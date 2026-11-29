@@ -83,7 +83,9 @@ export function getReplaySession(db: Db, owner: string, session: string) {
 // especially after partial exits. Never insert these records into real trades.
 export function replayAnalytics(db: Db, owner: string) {
   return db.transaction(() => {
-    const rows=db.prepare('SELECT * FROM replay_sessions WHERE user_id=? ORDER BY updated_at DESC').all(owner) as Row[];
+    // Randomized historical dates are not the practice account's chronology.
+    // Until virtual period analytics is implemented, expose finite backtests only.
+    const rows=db.prepare(`SELECT s.* FROM replay_sessions s JOIN replay_account_sessions m ON m.session_id=s.id JOIN replay_account_modes am ON am.account_id=m.account_id WHERE s.user_id=? AND am.mode='backtest' ORDER BY s.updated_at DESC`).all(owner) as Row[];
     const summaries=rows.map(row=>view(db,row));
     const accounts=summaries.filter(s=>!s.sealed).map(latest=>{
       const members=summaries.filter(s=>s.accountId===latest.accountId);
@@ -189,6 +191,7 @@ export function renameReplaySession(db: Db, owner: string, session: string, inpu
     if (row.revision !== input.revision) return {error:'Session changed on another device. Refresh the session list and try again.',status:409} as const;
     if (row.name !== name) {
       const m=membership(db,row);
+      if(m.mode==='practice')return {error:'Virtual month names are generated from the practice calendar.',status:400} as const;
       db.prepare('UPDATE replay_sessions SET name=?, revision=revision+1, updated_at=? WHERE id=? AND user_id=?')
         .run(name,new Date().toISOString(),session,owner);
       // Preserve legacy single-session rename behavior; named multi-session accounts remain independent.
