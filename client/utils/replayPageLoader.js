@@ -38,6 +38,14 @@ async function createReplayPageLoader(market,start,end,request,signal) {
     while(candles.length<=target)await readNext();
     return candles;
   };
-  return {fingerprint:index.replaySource,totalBars:index.totalBars,firstTime:Math.floor(Date.parse(index.pages[0].startTime)/1000),lastTime:Math.floor(Date.parse(index.pages[index.pages.length-1].endTime)/1000),readNext,readThrough,get candles(){return candles;}};
+  const readThroughTime=async time=>{
+    if(!Number.isFinite(time))throw Error('Invalid replay timestamp.');
+    // Load a first page even if the market has not opened; the chart's reveal
+    // clock still prevents any future prices from being displayed.
+    if(!candles.length)await readNext();
+    while(pageIndex<index.pages.length && Date.parse(index.pages[pageIndex].startTime)/1000<=time)await readNext();
+    return candles;
+  };
+  return {fingerprint:index.replaySource,totalBars:index.totalBars,firstTime:Math.floor(Date.parse(index.pages[0].startTime)/1000),lastTime:Math.floor(Date.parse(index.pages[index.pages.length-1].endTime)/1000),readNext,readThrough,readThroughTime,get nextPageStart(){return pageIndex<index.pages.length?Date.parse(index.pages[pageIndex].startTime)/1000:Infinity;},get candles(){return candles;}};
 }
 module.exports={createReplayPageLoader};
