@@ -46,6 +46,8 @@ The project has a test command in `package.json`; do not repeat older documentat
 
 ### Public distribution and chart engine policy
 
+- We own the TradeCanvas fork and should change it when a generic chart capability benefits performance, memory, correctness or maintainability. Do not accumulate app-specific workarounds for library responsibilities. Keep chart data management separate from RR Metrics execution and accounts; verify library tests and pinned-package integration before asking for a single Babylon acceptance run.
+
 - Public distribution through Unraid Community Applications (install/update without Docker Compose) is an approved long-term goal. See [PUBLIC-RELEASE-ROADMAP.md](PUBLIC-RELEASE-ROADMAP.md) for licence, security, packaging and release gates. Babylon remains the development/test installation.
 - TradeCanvas is the sole standard market-chart engine. Use its existing host APIs and improve the fork when necessary instead of introducing other price-chart libraries. Audit any existing analytics visualizations for suitable TradeCanvas reuse over time, without sacrificing their usability. Do not remove genuine historical attribution or notices. Lightweight Charts, KLineCharts and their unused Fancy Canvas dependency have been removed after inspecting client and server source and the dependency graph.
 
