@@ -269,13 +269,19 @@ test('MNQ development pool permits three months without weakening normal practic
  const {practiceAvailability,createReplaySession,saveReplaySession}=await import('../db/replay-sessions');
  assert.equal(practiceAvailability(db,'owner').testReady,true);assert.equal(practiceAvailability(db,'owner').ready,false);
  const meta={name:'Development',mode:'practice',startingBalance:50000};assert.equal(createReplaySession(db,'owner',meta),null);
- let session=createReplaySession(db,'owner',{...meta,developmentTest:true})!;assert.ok(session.developmentTest);
+ const mask={version:1,hideDates:true,shiftPrices:true};
+ assert.equal(createReplaySession(db,'owner',{...meta,developmentTest:true,mask:{...mask,version:2}}),null);
+ let session=createReplaySession(db,'owner',{...meta,developmentTest:true,mask})!;assert.ok(session.developmentTest);assert.deepEqual(session.mask,mask);
+ db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+ const accountId=session.accountId;
  const seen=new Set();for(let i=0;i<4;i++){
  if(i<3){assert.ok(!seen.has(session.startTime));seen.add(session.startTime);}else assert.ok(seen.has(session.startTime));
- const checkpoint={version:1,marketKey:'MNQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index:1,barCount:2,time:Date.parse(session.startTime)/1000+60,orderSequence:0,quantity:1,quantityPresets:[1,2,3,5,10],speed:83,speedMode:'time',orderType:'market',orderPrice:'',position:null,pendingOrder:null,layout:{v:1,kind:'grid',cells:[]}};
+ const checkpoint={version:1,maskVersion:1,marketKey:'MNQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index:1,barCount:2,time:Date.parse(session.startTime)/1000+60,orderSequence:0,quantity:1,quantityPresets:[1,2,3,5,10],speed:83,speedMode:'time',orderType:'market',orderPrice:'',position:null,pendingOrder:null,layout:{v:1,kind:'grid',cells:[]}};
  assert.equal('error' in saveReplaySession(db,'owner',session.id,{revision:0,checkpoint:{...checkpoint,marketKey:'NQ::'},trades:[]}),true);
+ assert.equal('error' in saveReplaySession(db,'owner',session.id,{revision:0,checkpoint:{...checkpoint,maskVersion:undefined},trades:[]}),true);
  assert.equal('error' in saveReplaySession(db,'owner',session.id,{revision:0,checkpoint,trades:[]}),false);
- session=createReplaySession(db,'owner',{name:'Next',mode:'practice',accountId:session.accountId,previousSessionId:session.id,previousRevision:1})!;assert.ok(session.developmentTest);
+ assert.equal(createReplaySession(db,'owner',{name:'Next',mode:'practice',accountId,previousSessionId:session.id,previousRevision:1,mask:{...mask,shiftPrices:false}}),null);
+ session=createReplaySession(db,'owner',{name:'Next',mode:'practice',accountId:session.accountId,previousSessionId:session.id,previousRevision:1})!;assert.ok(session.developmentTest);assert.deepEqual(session.mask,mask);
  }
  }finally{db.close();}
 });
