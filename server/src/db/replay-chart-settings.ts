@@ -2,20 +2,30 @@ import type { Db } from './connection';
 
 const UNITS = ['currency', 'points', 'ticks', 'percent'] as const;
 type Unit = typeof UNITS[number];
+const RETENTION = ['auto','10s','30s','1m','5m','15m','1h'] as const;
+export interface ReplayMemorySettings { rawPages: number; retainedResolution: typeof RETENTION[number] }
 export interface ReplayChartSettings {
   version: 1;
   labelUnits: Unit[];
+  memory?: ReplayMemorySettings;
 }
 
 export function validateReplayChartSettings(input: unknown): ReplayChartSettings | null {
   if (!input || typeof input !== 'object') return null;
-  const value = input as { version?: unknown; labelUnits?: unknown };
+  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown };
   if (value.version !== 1 || !Array.isArray(value.labelUnits) ||
       value.labelUnits.length < 1 || value.labelUnits.length > UNITS.length ||
       !value.labelUnits.every(unit => UNITS.includes(unit)) ||
       new Set(value.labelUnits).size !== value.labelUnits.length) return null;
   const chosen = value.labelUnits;
-  return { version: 1, labelUnits: UNITS.filter(unit => chosen.includes(unit)) };
+  const result:ReplayChartSettings={version:1,labelUnits:UNITS.filter(unit=>chosen.includes(unit))};
+  if(value.memory!==undefined){
+    if(!value.memory||typeof value.memory!=='object'||Array.isArray(value.memory))return null;
+    const m=value.memory as Partial<ReplayMemorySettings>;
+    if(!Number.isInteger(m.rawPages)||!([1,3,6,12] as unknown[]).includes(m.rawPages)||!RETENTION.includes(m.retainedResolution as typeof RETENTION[number]))return null;
+    result.memory={rawPages:m.rawPages!,retainedResolution:m.retainedResolution!};
+  }
+  return result;
 }
 
 export function readReplayChartSettings(db: Db, userId: string): ReplayChartSettings | null {
@@ -29,6 +39,8 @@ export function readReplayChartSettings(db: Db, userId: string): ReplayChartSett
 export function saveReplayChartSettings(db: Db, userId: string, settings: ReplayChartSettings): void {
   const validated = validateReplayChartSettings(settings);
   if (!validated) throw new Error('Invalid replay chart settings.');
+  // Older clients update only label units; do not erase the newer cache preference.
+  if(!validated.memory){const prior=readReplayChartSettings(db,userId);if(prior?.memory)validated.memory=prior.memory;}
   db.prepare(`INSERT INTO replay_chart_settings (user_id, settings_json, updated_at)
     VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET
     settings_json = excluded.settings_json, updated_at = excluded.updated_at`)
