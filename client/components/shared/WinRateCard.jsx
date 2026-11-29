@@ -26,14 +26,18 @@ const WinRateCard = ({ wins, losses, breakevens = 0, total, change, tooltip = 'W
           .win-rate-gauge-area { grid-column: 2; grid-row: 1; align-self: center; justify-self: end; }
           .win-rate-gauge { width: 96px !important; }
         }
-        @container win-rate (max-height: 150px) and (max-width: 219px) {
+        @container win-rate (max-height: 150px) and (width < 220px) {
           .win-rate-layout { gap: 2px; }
           .win-rate-header > div:first-child { margin-bottom: 2px; }
+          .win-rate-header .dashboard-tile-icon-button { width: 20px; height: 20px; }
           .win-rate-gauge-area { flex: 1 1 0%; min-height: 0; }
-          .win-rate-gauge { width: min(100%, 72px) !important; gap: 0; }
+          .win-rate-gauge { width: 100% !important; gap: 2px; }
+          .win-rate-gauge svg { display: none; }
+          .win-rate-compact-bar { display: flex; }
+          .win-rate-gauge span { height: 16px; }
           .win-rate-header .font-mono { font-size: 1.125rem; line-height: 1.25; }
         }
-        @container win-rate (min-height: 151px) {
+        @container win-rate (height > 150px) {
           .win-rate-layout { display: flex; flex-direction: column; height: 100%; min-height: 0; }
           .win-rate-gauge-area { flex: 1 1 0%; min-height: 0; display: flex; align-items: center; justify-content: center; }
           .win-rate-gauge { width: min(100%, 90cqh, 720px) !important; }
@@ -79,6 +83,13 @@ const WinRateCard = ({ wins, losses, breakevens = 0, total, change, tooltip = 'W
                 transform={`rotate(${losStartDeg}, ${cx}, ${cy})`} />
             )}
           </svg>
+          <div className="win-rate-compact-bar hidden h-1.5 w-full overflow-hidden rounded-full bg-bg-input" role="img" aria-label={`Trade distribution: ${wins} wins, ${neutral} breakeven, ${losses} losses`}>
+            {total > 0 && <>
+              <div className="bg-positive" style={{ width: `${wins / total * 100}%` }} />
+              <div className="bg-accent" style={{ width: `${neutral / total * 100}%` }} />
+              <div className="bg-negative" style={{ width: `${losses / total * 100}%` }} />
+            </>}
+          </div>
           <div className="flex w-full justify-between gap-1">
             <span className="inline-flex h-[clamp(20px,3cqw,30px)] min-w-[clamp(20px,3cqw,30px)] items-center justify-center rounded-full bg-positive/20 px-1 text-[clamp(9px,1.4cqw,14px)] font-bold text-positive">{wins}</span>
             {neutral > 0 && <span className="inline-flex h-[clamp(20px,3cqw,30px)] min-w-[clamp(20px,3cqw,30px)] items-center justify-center rounded-full bg-accent/20 px-1 text-[clamp(9px,1.4cqw,14px)] font-bold text-accent">{neutral}</span>}
