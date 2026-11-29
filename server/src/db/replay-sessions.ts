@@ -1,6 +1,6 @@
 import type { Db } from './connection';
 import { randomUUID } from 'node:crypto';
-import { availablePracticeMonths, pickPracticeMonth, PRACTICE_POOL_SIZE, type PracticeMonth } from './replay-practice';
+import { availablePracticeMonths, pickPracticeMonth, replayRangeCovered, PRACTICE_POOL_SIZE, type PracticeMonth } from './replay-practice';
 
 type Json = Record<string, any>;
 const record = (x: unknown): x is Json => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -160,14 +160,8 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
     if(!range)return null;
     // If any part of the fixed pool was removed, do not reroll the selected
     // month or seal the previous session. Restore the original data instead.
-    if(mode==='practice'){
-      const available=new Set(availablePracticeMonths(db,owner,monthPool?.length===3).map(m=>m.startTime+'|'+m.endTime));
-      if(!monthPool?.every(m=>available.has(m.startTime+'|'+m.endTime)))return null;
-    }
-    const covered=db.prepare(`SELECT d.id FROM market_data_file_datasets d JOIN market_data_files f
-      ON f.id=d.file_id AND f.user_id=d.user_id WHERE d.user_id=? AND f.import_status='ready'
-      AND d.data_kind!='trades' AND d.start_time<=? AND d.end_time>=? LIMIT 1`).get(owner,range.startTime,range.endTime);
-    if(!covered)return null;
+    if(mode==='practice' && !monthPool?.every(m=>replayRangeCovered(db,owner,m,monthPool.length===3)))return null;
+    if(!replayRangeCovered(db,owner,range,mode==='practice'&&monthPool?.length===3))return null;
     if(input.accountId==null){
       db.prepare('INSERT INTO replay_accounts(id,user_id,name,starting_balance_cents,created_at) VALUES(?,?,?,?,?)')
         .run(accountId,owner,(input.accountName??input.name).trim(),cents,now);
