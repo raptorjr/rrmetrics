@@ -36,3 +36,7 @@ One page header, two creation actions and one combined list replace nested mode 
 ### Progressive historical replay
 
 New sessions use a timestamp-only index and bounded candle pages. The real final bar is distinct from the buffer boundary; legacy checkpoints retain their original content-fingerprint path. Indexed prefixes remain in memory for charts and seeking; persistent indices, eviction, and warm-up before the selected period are follow-ups. See [Historical Market Data Architecture](HISTORICAL-MARKET-DATA-ARCHITECTURE.md).
+
+### Bounded replay memory
+
+Implemented in paged sessions: absolute-index execution windows, direct page access, independent exact-resolution chart history and profile-saved advanced cache settings. Chart rebuilds still stream historical bars from the beginning to preserve indicators; active charts retain all revealed bars at their selected resolution. Future work: persistent index, pre-session warm-up, efficient active-chart paging and indicator state, tick event cursor and execution.
