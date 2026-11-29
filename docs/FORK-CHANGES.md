@@ -1,3 +1,10 @@
+## Shared historical coverage and progressive replay
+
+- Compatible base-resolution datasets now form shared client/server coverage envelopes across adjacent candle intervals and ordinary CME equity/metal daily and weekend closures. Source symbols and base resolutions remain separate. This is metadata coverage, not proof of internal completeness; special holiday calendars are not yet modeled.
+- Backtests may span multiple files. The temporary MNQ development practice pool permits a trailing partial month (up to seven days, at least 75% calendar-span coverage, with the existing three-day leading tolerance). Normal practice still requires twelve months, with only recognized regular-closure clipping at month boundaries. Persisted practice ranges remain stable if additional data is imported.
+- New execution and context replay loads use a timestamp-only index, immutable-source fingerprint, and bounded 20,000-bar pages. Playback prefetches near its buffer boundary, waits without advancing if the next page is unavailable, and completes only at the full indexed final bar. The checkpoint stores the real total count and source mode; legacy content-hash checkpoints retain their existing loader. Explicit seeking and resume load the required prefix; future prices are not revealed to charts. Context charts indicate loading if behind the common clock.
+- The index still scans the timestamp column at startup, and previously loaded candle pages are retained in memory for chart history and backward seeking. Persistent indexing, bounded history eviction, pre-session indicator warm-up and tick-level loading remain future work. No database migration or TradeCanvas dependency change.
+
 ## Replay statistics layout polish
 
 - Reserve optional statistics rows across Today, Session and Account so switching scopes does not shrink the panel when a message or additional P/L detail is absent. Center the market-hour duration beneath the entire speed control group. No calculation or execution changes.
