@@ -5,6 +5,7 @@ const { createReplayPageLoader } = require('./replayPageLoader');
 // The exact source contract is part of a chart's identity, even if two
 // imported datasets have the same root instrument.
 function replayMarketSymbol(market) {
+  if(market.displaySymbol)return market.displaySymbol;
   return market.sourceSymbol ? market.instrument+' ['+market.sourceSymbol+']' : market.instrument;
 }
 function catalogueSymbols(markets) {
@@ -62,7 +63,7 @@ function cleanReplayLayout(layout,executionSymbol,markets,bank={},visibleCount=l
     sync:{...layout.sync,symbol:false,interval:false,drawings:true,replay:false},
     cells:cells.map(cell=>({...cell,chart:cell.chart?{...cell.chart,drawings:drawings[cell.symbol]||[]}:null}))};
 }
-async function loadContextSeries(market,start,end,request) {
+async function loadContextSeries(market,start,end,request,transformBar=null) {
   const params=new URLSearchParams({start:new Date(start).toISOString(),end:new Date(end).toISOString(),
     instrument:market.instrument,timeframe:market.baseTimeframe,sourceSymbol:market.sourceSymbol||'__none__'});
   const res=await request('/api/market-data/query?'+params.toString());
@@ -70,10 +71,10 @@ async function loadContextSeries(market,start,end,request) {
   if(!res.ok)throw Error(data.error||'Unable to load historical chart data.');
   const candles=normalizeOhlcvRows(data.bars||[]);
   if(candles.length<2||!/^[a-f0-9]{64}$/.test(data.fingerprint||''))throw Error('Historical chart data is incomplete.');
-  return {market,candles,baseTimeframe:market.baseTimeframe,fingerprint:data.fingerprint};
+  return {market,candles:transformBar?candles.map(transformBar):candles,baseTimeframe:market.baseTimeframe,fingerprint:data.fingerprint};
 }
-async function loadPagedContextSeries(market,start,end,replayTime,request) {
-  const loader=await createReplayPageLoader(market,start,end,request);
+async function loadPagedContextSeries(market,start,end,replayTime,request,transformBar=null) {
+  const loader=await createReplayPageLoader(market,start,end,request,undefined,undefined,transformBar);
   const candles=await loader.readThroughTime(replayTime);
   return {market,candles,baseTimeframe:market.baseTimeframe,fingerprint:loader.fingerprint,sourceMode:'paged-v1',loader};
 }
