@@ -4,12 +4,13 @@ const {createPortal}=require('react-dom');
 const {readChartTheme,saveChartTheme,resolveChartTheme}=require('../../utils/replayChartTheme');
 const {restoreReplayGridViews}=require('../../utils/replayChartViewport');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
-const { timeframeBucketStart } = require('@tradecanvas/chart');
+const { timeframeBucketStart, timeframeToMs } = require('@tradecanvas/chart');
+const { createReplayChartCache } = require('../../utils/replayChartCache');
 const { createReplayPageLoader } = require('../../utils/replayPageLoader');
-const { readChartHistory, arrayHistorySource } = require('../../utils/replayChartHistory');
+const { readChartHistory, arrayHistorySource, mergeReplayPatches } = require('../../utils/replayChartHistory');
 const { replayChartIntervals, timeframeSeconds } = require('../../utils/historicalReplay');
 const { toReplayChartPosition, snapReplayPrice, replayPositionColors } = require('../../utils/backtestingReplay');
-const { loadTradingDisplay, saveTradingDisplay, formatTradingAmounts, formatPendingDistance } = require('../../utils/replayTradingDisplay');
+const { loadReplayChartPreferences, saveReplayChartPreferences, defaultMemory, formatTradingAmounts, formatPendingDistance } = require('../../utils/replayTradingDisplay');
 const ReplayGoTo = require('./ReplayGoTo');
 const ReplayTradingSettings = require('./ReplayTradingSettings');
 const { addReplayTradingSettingsButton } = require('../../utils/replayTradingToolbar');
@@ -48,6 +49,9 @@ const ReplayTradeCanvasGrid = ({
   const settingsRef = useRef(null);
   const [labelUnits, setLabelUnits] = useState(['currency']);
   const savedUnitsRef = useRef(['currency']);
+  const savedMemoryRef=useRef(defaultMemory());
+  const [memoryDraft,setMemoryDraft]=useState(defaultMemory),[appliedMemory,setAppliedMemory]=useState(defaultMemory);
+  const inactiveChartCache=useRef(createReplayChartCache(timeframeToMs));
   const [settingsStatus, setSettingsStatus] = useState('loading');
   const [settingsError, setSettingsError] = useState('');
   const loadGeneration = useRef(0);
@@ -56,9 +60,9 @@ const ReplayTradeCanvasGrid = ({
     const generation = ++loadGeneration.current;
     setSettingsStatus('loading'); setSettingsError('');
     try {
-      const units = await loadTradingDisplay(authFetch);
+      const {units,memory}=await loadReplayChartPreferences(authFetch);
       if (!mountedRef.current || generation !== loadGeneration.current) return;
-      savedUnitsRef.current = units; setLabelUnits(units); setSettingsStatus('ready');
+      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);setSettingsStatus('ready');
     } catch {
       if (!mountedRef.current || generation !== loadGeneration.current) return;
       setSettingsStatus('load-error'); setSettingsError('Could not load saved settings. Retry to edit.');
@@ -77,16 +81,16 @@ const ReplayTradeCanvasGrid = ({
     void refreshSettings();
   };
   const cancelSettings = () => {
-    setLabelUnits(savedUnitsRef.current);
+    setLabelUnits(savedUnitsRef.current);setMemoryDraft(savedMemoryRef.current);
     setSettingsError('');
   };
   const saveSettings = async () => {
     if (settingsStatus !== 'ready') return;
     setSettingsStatus('saving'); setSettingsError('');
     try {
-      const units = await saveTradingDisplay(labelUnits, authFetch);
+      const {units,memory}=await saveReplayChartPreferences(labelUnits,memoryDraft,authFetch);
       if (!mountedRef.current) return;
-      savedUnitsRef.current = units; setLabelUnits(units); setSettingsStatus('ready');
+      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);setSettingsStatus('ready');
       settingsRef.current?.close();
     } catch {
       if (!mountedRef.current) return;
@@ -107,6 +111,10 @@ const ReplayTradeCanvasGrid = ({
   const chooseTheme=value=>{themeRef.current=value;setChartTheme(value);saveChartTheme(value);applyTheme();};
   const [activeChart,setActiveChart]=useState(0);
   const cacheRef=useRef(new Map()),requestsRef=useRef(new Map()),widgetStateRef=useRef(new WeakMap());
+  useEffect(()=>{
+    inactiveChartCache.current.configure(appliedMemory.retainedResolution);
+    if(pagedMode){pagedSource?.resizeCache(appliedMemory.rawPages);for(const series of cacheRef.current.values())series.loader?.resizeCache(appliedMemory.rawPages);}
+  },[appliedMemory,pagedSource,pagedMode]);
   const drawingBankRef=useRef(Object.create(null));
   const liveRef=useRef(null);
   const executionSymbol=executionMarket?replayMarketSymbol(executionMarket):ticker;
@@ -133,13 +141,17 @@ const ReplayTradeCanvasGrid = ({
     let state=historyStates.current.get(widget);
     const same=state&&state.identity===identity&&state.symbol===symbol&&state.tf===tf&&state.zone===zone;
     if(!same || (state?.progress&&live.replayTime<state.progress.through) || (state?.requestedTime&&live.replayTime<state.requestedTime)){
-      state={identity,symbol,tf,zone,progress:null,loading:true,failed:false,preserve:!!chart.getData().length};
-      historyStates.current.set(widget,state);
+      const backwards=!!state&&live.replayTime<(state.progress?.through??state.requestedTime??0);
+      if(state&&!same&&!backwards)inactiveChartCache.current.remember(state,chart.getData());
+      const cached=inactiveChartCache.current.take({identity,tf,zone},live.replayTime);
+      state={identity,symbol,tf,zone,progress:cached?.progress||null,seed:cached?.bars||null,loading:true,failed:false,preserve:!!chart.getData().length};
+      if(backwards){chart.setData([]);state.preserve=false;}
+      historyStates.current.set(widget,state);setGridRevision(v=>v+1);
     }
     if(jumped)state.scroll=true;
     if(state.failed)return;
     if(state.work)return state.work;
-    if(state.progress&&state.progress.through===live.replayTime){
+    if(!state.seed&&state.progress&&state.progress.through===live.replayTime){
       if(state.scroll){state.scroll=false;chart.scrollToEnd();}
       return;
     }
@@ -149,10 +161,12 @@ const ReplayTradeCanvasGrid = ({
     const work=(async()=>{
       try{
         const result=await readChartHistory(source,state.progress,target,timeframeSeconds(series.baseTimeframe),tf,series.baseTimeframe,timeframeBucketStart,zone);
-        if(!mountedRef.current||historyStates.current.get(widget)!==state||widget.getSymbol()!==symbol||widget.getTimeframe()!==tf||liveRef.current.replayTime<target)return;
-        if(result.rebuild){
+        if(!mountedRef.current||!gridRef.current?.getWidgets().includes(widget)||historyStates.current.get(widget)!==state||widget.getSymbol()!==symbol||widget.getTimeframe()!==tf||liveRef.current.replayTime<target)return;
+        if(result.rebuild||state.seed){
+          const bars=state.seed?mergeReplayPatches(state.seed,result.patches):result.patches;
+          state.seed=null;
           chart.setHostReplayViewport(state.preserve);
-          try{chart.setData(result.patches);}finally{chart.setHostReplayViewport(true);}
+          try{chart.setData(bars);}finally{chart.setHostReplayViewport(true);}
         }else if(result.patches.length){
           const previous=state.progress.last;
           for(const bar of result.patches){
@@ -204,7 +218,7 @@ const ReplayTradeCanvasGrid = ({
     const work=(savedSource&&savedSource.sourceMode!=='paged-v1'
       ? loadContextSeries(market,live.historicalStart,live.historicalEnd,authFetch)
       : live.pagedMode
-        ? createReplayPageLoader(market,live.historicalStart,live.historicalEnd,authFetch).then(loader=>({market,loader,baseTimeframe:market.baseTimeframe,fingerprint:loader.fingerprint,sourceMode:'paged-v1'}))
+        ? createReplayPageLoader(market,live.historicalStart,live.historicalEnd,authFetch,undefined,savedMemoryRef.current.rawPages).then(loader=>{loader.resizeCache(savedMemoryRef.current.rawPages);return {market,loader,baseTimeframe:market.baseTimeframe,fingerprint:loader.fingerprint,sourceMode:'paged-v1'};})
         : loadPagedContextSeries(market,live.historicalStart,live.historicalEnd,live.replayTime,authFetch)).then(series=>{
       cacheRef.current.set(symbol,series);return series;
     }).finally(()=>requestsRef.current.delete(symbol));
@@ -224,7 +238,7 @@ const ReplayTradeCanvasGrid = ({
     const source=seriesFor(symbol);
     // Clear the outgoing data before updating the allowed timeframe menu.
     // No chart may show another instrument's price under its new symbol.
-    if(liveRef.current.pagedMode){historyStates.current.delete(widget);chart.setData([]);}
+    if(liveRef.current.pagedMode){inactiveChartCache.current.remember(historyStates.current.get(widget),chart.getData());historyStates.current.delete(widget);chart.setData([]);}
     else loadReplayData(widget,[],market?.baseTimeframe||liveRef.current.baseTimeframe||timeframe,false);
     const intervals=intervalOptions(market);
     void widget.setHostTimeframes(intervals.menu,intervals.initial);
@@ -390,7 +404,7 @@ const ReplayTradeCanvasGrid = ({
       themeObserver.disconnect();appObserver.disconnect();
       if(captureRef)captureRef.current=null;
       if(pendingRef)pendingRef.current=null;
-      grid.destroy();historyWork.current.clear();historyStates.current=new WeakMap();
+      grid.destroy();historyWork.current.clear();historyStates.current=new WeakMap();inactiveChartCache.current.clear();
       gridRef.current = null;
     };
   }, []);
@@ -498,7 +512,7 @@ const ReplayTradeCanvasGrid = ({
       {contextError&&<div className="absolute bottom-3 left-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{contextError}<button className="ml-2 underline" onClick={()=>{for(const series of cacheRef.current.values())series.failed=false;for(const widget of gridRef.current?.getWidgets()||[]){const h=historyStates.current.get(widget);if(h?.failed)historyStates.current.delete(widget);}setContextError('');setGridRevision(v=>v+1);}}>Retry / dismiss</button></div>}
       <ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>
       <ReplayTradingSettings dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} spec={spec}
-        chartTheme={chartTheme} onChartThemeChange={chooseTheme} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />
+        chartTheme={chartTheme} onChartThemeChange={chooseTheme} memory={memoryDraft} onMemoryChange={setMemoryDraft} pagedMode={pagedMode} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />
     </>
   );
 };
