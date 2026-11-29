@@ -279,3 +279,25 @@ test('MNQ development pool permits three months without weakening normal practic
  }
  }finally{db.close();}
 });
+
+test('separate MNQ files support multi-month backtests and a three-month partial development pool',async()=>{
+ const db=new Database(':memory:');try{
+  db.pragma('foreign_keys = ON');db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  db.prepare("INSERT INTO profiles(id,email,password_hash,created_at) VALUES('owner','owner@example.test','','2026-01-01')").run();
+  db.prepare("INSERT INTO market_data_providers(id,user_id,provider_type,display_name) VALUES('p','owner','historical_futures','Historical Futures')").run();
+  const ranges=[['2026-09-01T00:00:00.000Z','2026-09-30T23:59:50.000Z'],['2026-10-01T00:00:00.000Z','2026-10-30T20:59:50.000Z'],['2026-11-01T23:00:00.000Z','2026-11-25T04:14:20.000Z']];
+  ranges.forEach(([start,end],i)=>{
+   db.prepare("INSERT INTO market_data_files(id,user_id,provider_id,original_filename,input_format,file_size_bytes,content_sha256,import_status,original_storage_key) VALUES(?,'owner','p',?,'parquet',1,?,'ready',?)").run('f'+i,'fixture'+i+'.parquet','hash'+i,'originals/f'+i);
+   db.prepare("INSERT INTO market_data_file_datasets(id,user_id,file_id,data_kind,instrument,timeframe,timestamp_unit,row_count,start_time,end_time,normalized_storage_key) VALUES(?,'owner',?,'ohlcv','MNQ','10s','ms',100,?,?,?)").run('d'+i,'f'+i,start,end,'normalized/d'+i);
+  });
+  const {practiceAvailability,createReplaySession}=await import('../db/replay-sessions');
+  assert.deepEqual(practiceAvailability(db,'owner'),{availableMonths:2,requiredMonths:12,ready:false,testMonths:3,testReady:true});
+  const startTime=ranges[0][0],endTime=ranges[2][1];
+  assert.ok(createReplaySession(db,'owner',{name:'Multi-file',startingBalance:50000,startTime,endTime}));
+  assert.ok(createReplaySession(db,'owner',{name:'Practice',startingBalance:50000,mode:'practice',developmentTest:true}));
+  db.prepare("UPDATE market_data_file_datasets SET source_symbol='MNQZ6' WHERE id='d2'").run();
+  assert.equal(createReplaySession(db,'owner',{name:'Mixed contracts',startingBalance:50000,startTime,endTime}),null);
+  db.prepare("UPDATE market_data_file_datasets SET source_symbol=NULL,start_time='2026-11-01T23:00:10.000Z' WHERE id='d2'").run();
+  assert.equal(createReplaySession(db,'owner',{name:'Real boundary gap',startingBalance:50000,startTime,endTime}),null);
+ }finally{db.close();}
+});

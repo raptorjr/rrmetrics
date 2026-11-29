@@ -5,6 +5,7 @@ const {useConfirm}=require('../shared/AppModal');
 const {allowedMinutes,closestAllowedTime}=require('../../utils/replayAccountPresentation');
 const { replayDatePopupPosition } = require('../../utils/replayDatePopup');
 const { authFetch } = require('../../helper.js');
+const { createReplayPageLoader } = require('../../utils/replayPageLoader');
 const ReplayTradeCanvasGrid = require('./ReplayTradeCanvasGrid').default;
 const ReplayTradeHistory = require('../shared/ReplayTradeHistory');
 const {replayTradingDay,buildReplayStatistics}=require('../../utils/replayDailyStats');
@@ -263,6 +264,9 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const [historicalDatasets, setHistoricalDatasets] = useState([]);
   const [selectedMarketKey, setSelectedMarketKey] = useState('');
   const [historicalLoading, setHistoricalLoading] = useState(false);
+  const [bufferLoading,setBufferLoading]=useState(false), [bufferError,setBufferError]=useState('');
+  const pageLoaderRef=useRef(null),bufferWorkRef=useRef(null);
+  const totalBarsRef=useRef(0);
   const [historicalTimeframe, setHistoricalTimeframe] = useState('1m');
   const historicalStart = session.startTime;
   const historicalEnd = session.endTime;
@@ -309,23 +313,39 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     const endTime = new Date(session.endTime);
     if (!startTime || !endTime || !Number.isFinite(startTime.getTime()) || !Number.isFinite(endTime.getTime()) || !isRangeWithinCoverage(startTime.getTime(), endTime.getTime(), selectedCoverage)) return undefined;
     let cancelled = false;
+    const controller=new AbortController();
+    pageLoaderRef.current=null;bufferWorkRef.current=null;totalBarsRef.current=0;
+    setBufferError('');setBufferLoading(false);
     const timer = setTimeout(async () => {
       setHistoricalLoading(true);setChartReady(false);
       setImportError('');
       try {
-        const params = new URLSearchParams({ start: startTime.toISOString(), end: endTime.toISOString(), instrument: selectedMarket.instrument, timeframe: baseTimeframe });
-        params.set('sourceSymbol', selectedMarket.sourceSymbol || '__none__');
-        const response = await authFetch('/api/market-data/query?' + params.toString());
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'Unable to prepare the selected historical market data.');
-        if (cancelled) return;
-        const baseCandles = normalizeOhlcvRows(data.bars || []);
-        const normalized = historicalTimeframe === baseTimeframe ? baseCandles : aggregateCandles(baseCandles, historicalTimeframe);
+        let baseCandles,normalized,fingerprint,barCount;
+        // Preserve existing content-hash checkpoints. New base-resolution sessions
+        // use a stable index and load only the pages required at the replay position.
+        if((!saved||saved.sourceMode==='paged-v1')&&historicalTimeframe===baseTimeframe){
+          const loader=await createReplayPageLoader(selectedMarket,startTime,endTime,authFetch,controller.signal);
+          if(saved&&(loader.fingerprint!==saved.fingerprint||loader.totalBars!==saved.barCount))throw Error('Historical source has changed. Saved trades remain available, but replay cannot safely resume.');
+          baseCandles=await loader.readThrough(Math.max(saved?.index??0,1));
+          if(cancelled)return;
+          normalized=baseCandles;fingerprint=loader.fingerprint;barCount=loader.totalBars;
+          pageLoaderRef.current=loader;
+        }else{
+          const params = new URLSearchParams({ start: startTime.toISOString(), end: endTime.toISOString(), instrument: selectedMarket.instrument, timeframe: baseTimeframe });
+          params.set('sourceSymbol', selectedMarket.sourceSymbol || '__none__');
+          const response = await authFetch('/api/market-data/query?' + params.toString(),{signal:controller.signal});
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Unable to prepare the selected historical market data.');
+          if (cancelled) return;
+          baseCandles = normalizeOhlcvRows(data.bars || []);
+          normalized = historicalTimeframe === baseTimeframe ? baseCandles : aggregateCandles(baseCandles, historicalTimeframe);
+          fingerprint=data.fingerprint;barCount=normalized.length;
+        }
         if (normalized.length < 2) throw new Error('There are not enough historical bars in this period to start replay.');
-        if (!/^[a-f0-9]{64}$/.test(data.fingerprint || '')) throw Error('Historical source fingerprint is missing.');
-        if (saved && (data.fingerprint !== saved.fingerprint || normalized.length !== saved.barCount || normalized[saved.index]?.time !== saved.time))
+        if (!/^[a-f0-9]{64}$/.test(fingerprint || '')) throw Error('Historical source fingerprint is missing.');
+        if (saved && (fingerprint !== saved.fingerprint || barCount !== saved.barCount || normalized[saved.index]?.time !== saved.time))
           throw Error('Historical source has changed. Saved trades remain available, but replay cannot safely resume.');
-        fingerprintRef.current=data.fingerprint;setMarketBaseCandles(baseCandles);
+        fingerprintRef.current=fingerprint;totalBarsRef.current=barCount;setMarketBaseCandles(baseCandles);
         candlesRef.current=normalized;setCandles(normalized);
         const index=saved?.index ?? 0;
         currentIndexRef.current=index;setCurrentIndex(index);setIsPlaying(false);
@@ -337,12 +357,12 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         setOrderType(saved?.orderType ?? 'market');setOrderPrice(saved?.orderPrice ?? '');setSpeed(restoreReplaySpeed(saved,timeframeSeconds(historicalTimeframe)));
         setMessage(saved ? '' : 'Select your execution market before trading.');
       } catch (loadError) {
-        if (!cancelled) { setMarketBaseCandles([]); setCandles([]); setCurrentIndex(0); currentIndexRef.current = 0; setImportError(loadError.message || 'Unable to prepare historical market data.'); }
+        if (!cancelled) { pageLoaderRef.current=null;totalBarsRef.current=0;setMarketBaseCandles([]); setCandles([]); setCurrentIndex(0); currentIndexRef.current = 0; setImportError(loadError.message || 'Unable to prepare historical market data.'); }
       } finally {
         if (!cancelled) setHistoricalLoading(false);
       }
     }, 350);
-    return () => { cancelled = true; clearTimeout(timer); };
+    return () => { cancelled = true; controller.abort();pageLoaderRef.current=null;bufferWorkRef.current=null;clearTimeout(timer); };
   }, [selectedMarketKey, baseTimeframe, historicalTimeframe, historicalStart, historicalEnd, selectedCoverage, historicalDatasets.length]);
   const spec = getInstrumentSpec(ticker);
   const currentCandle = candles[currentIndex] || candles[0];
@@ -368,15 +388,40 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const unrealizedPnl = position ? calculateTradePnl(position, currentPrice, spec.pointValue) : 0;
   const capitalExhausted=!position && Math.round((session.startingBalance+stats.netPnl)*100)<=0;
   const exhaustedNow=useCallback(()=>!positionRef.current && Math.round((session.startingBalance+closedTradesRef.current.reduce((sum,t)=>sum+t.pnl,0))*100)<=0,[session.startingBalance]);
-  const atPeriodEnd=candles.length>0 && currentIndex>=candles.length-1;
+  const totalBars=totalBarsRef.current;
+  const atPeriodEnd=totalBars>0 && currentIndex>=totalBars-1;
   const periodFinished=atPeriodEnd && !position && !pendingOrder;
-  const atPeriodEndNow=()=>candlesRef.current.length>0 && currentIndexRef.current>=candlesRef.current.length-1;
+  const atPeriodEndNow=()=>totalBarsRef.current>0 && currentIndexRef.current>=totalBarsRef.current-1;
   const canSeek = session.mode!=='practice' && !atPeriodEnd && !capitalExhausted && chartReady && !savingExit && !conflictRef.current && !position && !pendingOrder && closedTrades.length === 0;
 
   useEffect(() => { candlesRef.current = candles; }, [candles]);
   useEffect(() => { currentIndexRef.current = currentIndex; }, [currentIndex]);
   useEffect(() => { positionRef.current = position; }, [position]);
   useEffect(() => { pendingOrderRef.current = pendingOrder; }, [pendingOrder]);
+
+  const publishPage=(loader,data)=>{
+    if(pageLoaderRef.current!==loader)return false;
+    if(data.length>=candlesRef.current.length){candlesRef.current=data;setCandles(data);setMarketBaseCandles(data);}
+    return true;
+  };
+  const requestNextPage=()=>{
+    const loader=pageLoaderRef.current;
+    if(!loader||loader.candles.length>=loader.totalBars||exitRef.current||conflictRef.current)return Promise.resolve(false);
+    if(bufferWorkRef.current)return bufferWorkRef.current;
+    setBufferLoading(true);
+    const work=(async()=>{
+      try{return publishPage(loader,await loader.readNext());}
+      catch(e){if(pageLoaderRef.current===loader){setBufferError(e.message||'Unable to load next replay page.');setIsPlaying(false);}return false;}
+      finally{if(pageLoaderRef.current===loader){bufferWorkRef.current=null;setBufferLoading(false);}}
+    })();
+    bufferWorkRef.current=work;return work;
+  };
+  useEffect(()=>{
+    if(!chartReady||historicalLoading||bufferError||bufferLoading||!pageLoaderRef.current||candles.length>=totalBars)return;
+    // Aim for 30 wall-clock seconds of upcoming bars, with a modest floor.
+    const threshold=Math.max(250,Math.ceil(speed*30/Math.max(1,timeframeSeconds(historicalTimeframe))));
+    if(candles.length-currentIndex-1<=threshold)void requestNextPage();
+  },[chartReady,historicalLoading,bufferError,bufferLoading,candles.length,currentIndex,totalBars,speed,historicalTimeframe]);
 
   const commitFill = useCallback((result, reason, price) => {
     if (result.error) { setError(result.error); return; }
@@ -406,7 +451,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     setLockedMarket(true);
     const nextIndex = currentIndexRef.current + 1;
     const data = candlesRef.current;
-    if (nextIndex >= data.length) { setIsPlaying(false); return; }
+    // A temporarily exhausted buffer is not the end of the historical period.
+    if (nextIndex >= data.length) { if(atPeriodEndNow())setIsPlaying(false);return; }
     currentIndexRef.current = nextIndex; setCurrentIndex(nextIndex);
     const result = advanceReplayOrders(positionRef.current, pendingOrderRef.current, data[nextIndex], spec);
     if (result) {
@@ -414,7 +460,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       if (result.error) setError(result.error);
       else commitFill(result, result.reason, result.price);
     }
-    if (nextIndex >= data.length - 1) {
+    if (nextIndex >= totalBarsRef.current - 1) {
       setIsPlaying(false);
       pendingOrderRef.current=null;setPendingOrder(null);
       if(positionRef.current)closePosition(positionRef.current,data[nextIndex].close,data[nextIndex].time,'End of period');
@@ -429,6 +475,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     let last=performance.now(), carry=0;
     const interval = setInterval(() => {
       const now=performance.now();
+      if(currentIndexRef.current>=candlesRef.current.length-1){last=now;carry=0;return;}
       const step=replayStepBudget(now-last,carry,speed,timeframeSeconds(historicalTimeframe));last=now;carry=step.carry;
       for(let i=0;i<step.count && currentIndexRef.current<candlesRef.current.length-1;i++) {
         if(exitRef.current||conflictRef.current)break;
@@ -440,11 +487,25 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
 
   // Forward-only jump. Run the exact same execution path while a position or
   // working order exists; when flat, no bar can create an execution by itself.
-  const jumpToTime = option => {
+  const jumpToTime = async option => {
     if(!chartReady||historicalLoading||exitRef.current||conflictRef.current||exhaustedNow())return;
-    const target=nextGoToIndex(candlesRef.current,currentIndexRef.current,option.time,option.timeZone);
+    setIsPlaying(false);
+    let target=nextGoToIndex(candlesRef.current,currentIndexRef.current,option.time,option.timeZone);
+    const loader=pageLoaderRef.current;
+    if(target<0&&loader&&loader.candles.length<loader.totalBars){
+      setHistoricalLoading(true);
+      try{
+        while(target<0&&loader.candles.length<loader.totalBars){
+          const data=await loader.readNext();
+          if(!publishPage(loader,data)||exitRef.current||conflictRef.current)return;
+          target=nextGoToIndex(data,currentIndexRef.current,option.time,option.timeZone);
+        }
+      }catch(e){setBufferError(e.message||'Unable to load replay data.');return;}
+      finally{if(pageLoaderRef.current===loader)setHistoricalLoading(false);}
+    }
     if(target<0){setError('No later '+option.label+' with historical data in this session.');return;}
-    setIsPlaying(false);setLockedMarket(true);setError('');
+    if(exitRef.current||conflictRef.current||exhaustedNow())return;
+    setLockedMarket(true);setError('');
     while(currentIndexRef.current<target&&(positionRef.current||pendingOrderRef.current)){
       const before=currentIndexRef.current;
       advanceOneRef.current?.();
@@ -454,6 +515,21 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     currentIndexRef.current=target;setCurrentIndex(target);setJumpRevision(v=>v+1);
   };
 
+  const seekToIndex=async next=>{
+    if(!canSeek||historicalLoading||exitRef.current||conflictRef.current)return;
+    setIsPlaying(false);
+    const loader=pageLoaderRef.current;
+    if(next>=candlesRef.current.length){
+      if(!loader)return;
+      setHistoricalLoading(true);
+      try{if(!publishPage(loader,await loader.readThrough(next)))return;}
+      catch(e){setBufferError(e.message||'Unable to load replay data.');return;}
+      finally{if(pageLoaderRef.current===loader)setHistoricalLoading(false);}
+    }
+    if(exitRef.current||conflictRef.current||positionRef.current||pendingOrderRef.current||closedTradesRef.current.length)return;
+    if(next>0)setLockedMarket(true);
+    currentIndexRef.current=next;setCurrentIndex(next);setJumpRevision(v=>v+1);
+  };
   const handleMarketChange = event => {
     if (lockedMarket || exitRef.current || historicalLoading) return;
     const market=availableMarkets.find(item=>item.key===event.target.value);
@@ -587,7 +663,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     const candle=latestCandle(), layout=chartCaptureRef.current?.();
     if(!chartReady||historicalLoading||!candle||!layout||!fingerprintRef.current)return null;
     return {checkpoint:{version:1,marketKey:selectedMarketKey,timeframe:historicalTimeframe,fingerprint:fingerprintRef.current,
-      index:currentIndexRef.current,barCount:candlesRef.current.length,time:candle.time,orderSequence:orderSequence.current,
+      index:currentIndexRef.current,barCount:totalBarsRef.current,time:candle.time,orderSequence:orderSequence.current,
+      ...(pageLoaderRef.current?{sourceMode:'paged-v1'}:{}),
       quantity,quantityPresets,speed,speedMode:'time',orderType,orderPrice,position:positionRef.current,pendingOrder:pendingOrderRef.current,layout},trades:closedTradesRef.current};
   };
   const save=async({explicit=false}={})=>{
@@ -703,6 +780,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       {saveStatus!=='Saved'&&!/^(Saving|Restoring|Restarting|Not saved|Waiting)/.test(saveStatus)&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="alert">{saveStatus}</div>}
       {capitalExhausted&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="status">Account capital exhausted. Trading and restart are disabled. Save &amp; exit to review this session or create a new account.</div>}
       {periodFinished&&<div className="shrink-0 px-3 py-2 text-xs text-positive" role="status">{session.mode==='practice'?'Practice month complete. Save & exit to review the results and take a break before starting the next month.':'Backtest complete. Save & exit to review the results.'}</div>}
+      {bufferError&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="alert">{bufferError} <button type="button" className="underline" onClick={()=>{setBufferError('');void requestNextPage();}}>Retry loading</button></div>}
       {importError&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="alert">{importError}</div>}
       {conflictRef.current&&<div className="shrink-0 px-3 py-2 text-xs text-negative">Session changed on another device. Saving is blocked. <button onClick={async()=>{if(await askConfirm({title:'Discard unsaved changes?',message:'Discard unsaved changes on this device and return to the session list?',danger:true,confirmLabel:'Discard changes'}))onExit();}} className="underline">Return to session list</button></div>}
       <div className="flex-1 min-h-0 grid grid-cols-[minmax(0,1fr)_300px] gap-1 overflow-hidden" inert={savingExit||conflictRef.current?true:undefined}>
@@ -753,8 +831,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
                 setCurrentIndex(0);
               }} disabled={!candles.length || !canSeek || currentIndex === 0} title="Jump to beginning" aria-label="Jump to beginning" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none tracking-[-0.12em]">||◀</span></button>
               <button type="button" onClick={() => { if (!canSeek) return; setIsPlaying(false); const next = Math.max(0, currentIndexRef.current - 1); currentIndexRef.current = next; setCurrentIndex(next); }} disabled={!candles.length || !canSeek || currentIndex === 0} title="Previous candle" aria-label="Previous candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="inline-block rotate-180 text-xl leading-none">▶|</span></button>
-              <button type="button" onClick={() => {setLockedMarket(true);setIsPlaying(value => !value);}} disabled={capitalExhausted || !chartReady || !candles.length || (!isPlaying && currentIndex >= candles.length - 1)} aria-label={isPlaying ? 'Pause replay' : 'Play replay'} className="w-10 h-10 inline-flex items-center justify-center rounded-lg bg-accent text-accent-text text-sm font-semibold disabled:opacity-40">{isPlaying ? 'Ⅱ' : '▶'}</button>
-              <button type="button" onClick={() => { setIsPlaying(false); advanceOne(); }} disabled={capitalExhausted || !chartReady || !candles.length || currentIndex >= candles.length - 1} title="Next candle" aria-label="Next candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none">▶|</span></button>
+              <button type="button" onClick={() => {setLockedMarket(true);setIsPlaying(value => !value);}} disabled={capitalExhausted || !chartReady || !candles.length || (!isPlaying && atPeriodEnd) || !!bufferError || historicalLoading} aria-label={isPlaying ? 'Pause replay' : 'Play replay'} className="w-10 h-10 inline-flex items-center justify-center rounded-lg bg-accent text-accent-text text-sm font-semibold disabled:opacity-40">{isPlaying ? 'Ⅱ' : '▶'}</button>
+              <button type="button" onClick={() => { setIsPlaying(false); if(currentIndexRef.current>=candlesRef.current.length-1){void requestNextPage();return;}advanceOne(); }} disabled={capitalExhausted || !chartReady || !candles.length || atPeriodEnd || historicalLoading || !!bufferError} title="Next candle" aria-label="Next candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none">▶|</span></button>
               <button type="button" onClick={restartSession} disabled={session.mode==='practice'||atPeriodEnd||capitalExhausted||!chartReady||savingExit} title="Restart session and reset its simulated trades" aria-label="Restart session" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30 text-xl">↺</button>
               </div>
               <div className="justify-self-end flex flex-col items-center gap-1 text-xs text-text-secondary">
@@ -769,29 +847,23 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             <div className="flex items-center justify-between gap-3 text-xs">
               <div className="min-w-0">
                 <div className="font-medium text-text-primary">{currentCandle ? formatBarTime(currentCandle.time) : 'Waiting for historical data'}</div>
-                <div className="text-text-secondary">{candles.length ? (currentIndex + 1).toLocaleString() + ' of ' + candles.length.toLocaleString() + ' candles' : 'No candles loaded'}</div>
+                <div className="text-text-secondary">{candles.length ? (currentIndex + 1).toLocaleString() + ' of ' + totalBars.toLocaleString() + ' candles' + (bufferLoading&&currentIndex>=candles.length-1?' · buffering…':'') : 'No candles loaded'}</div>
               </div>
-              <div className="text-right text-text-secondary">{candles.length ? Math.round((currentIndex / Math.max(1, candles.length - 1)) * 100) + '%' : '—'}</div>
+              <div className="text-right text-text-secondary">{candles.length ? Math.round((currentIndex / Math.max(1, totalBars - 1)) * 100) + '%' : '—'}</div>
             </div>
             <input
               type="range"
               min="0"
-              max={Math.max(0, candles.length - 1)}
+              max={Math.max(0, totalBars - 1)}
               value={currentIndex}
-              disabled={!candles.length || !canSeek}
-              onChange={event => {
-                setIsPlaying(false);
-                const next = Number(event.target.value);
-                if(next>0)setLockedMarket(true);
-                currentIndexRef.current = next;
-                setCurrentIndex(next);
-              }}
+              disabled={!candles.length || !canSeek || historicalLoading || !!bufferError}
+              onChange={event => void seekToIndex(Number(event.target.value))}
               className="w-full accent-accent disabled:opacity-40"
               aria-label="Replay position"
             />
             <div className="flex justify-between text-xs text-text-secondary">
               <span>{candles.length ? formatBarTime(candles[0].time) : ''}</span>
-              <span>{candles.length ? formatBarTime(candles[candles.length - 1].time) : ''}</span>
+              <span>{candles.length ? formatBarTime(pageLoaderRef.current?.lastTime??candles[candles.length - 1].time) : ''}</span>
             </div>
             {!canSeek && <div className="text-xs text-text-secondary">{session.mode==='practice'?'Virtual practice is forward-only.':atPeriodEnd?'This period is complete.':'Rewind and seeking are disabled after a simulated trade to preserve execution history.'}</div>}
           </div>

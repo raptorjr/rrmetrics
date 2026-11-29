@@ -1,6 +1,6 @@
 import type { Db } from './connection';
 import { randomUUID } from 'node:crypto';
-import { availablePracticeMonths, pickPracticeMonth, PRACTICE_POOL_SIZE, type PracticeMonth } from './replay-practice';
+import { availablePracticeMonths, pickPracticeMonth, replayRangeCovered, PRACTICE_POOL_SIZE, type PracticeMonth } from './replay-practice';
 
 type Json = Record<string, any>;
 const record = (x: unknown): x is Json => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -160,14 +160,9 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
     if(!range)return null;
     // If any part of the fixed pool was removed, do not reroll the selected
     // month or seal the previous session. Restore the original data instead.
-    if(mode==='practice'){
-      const available=new Set(availablePracticeMonths(db,owner,monthPool?.length===3).map(m=>m.startTime+'|'+m.endTime));
-      if(!monthPool?.every(m=>available.has(m.startTime+'|'+m.endTime)))return null;
-    }
-    const covered=db.prepare(`SELECT d.id FROM market_data_file_datasets d JOIN market_data_files f
-      ON f.id=d.file_id AND f.user_id=d.user_id WHERE d.user_id=? AND f.import_status='ready'
-      AND d.data_kind!='trades' AND d.start_time<=? AND d.end_time>=? LIMIT 1`).get(owner,range.startTime,range.endTime);
-    if(!covered)return null;
+    const testPool=mode==='practice'&&monthPool?.length===3;
+    if(mode==='practice' && !monthPool?.every(m=>replayRangeCovered(db,owner,m,testPool)))return null;
+    if(!replayRangeCovered(db,owner,range,testPool))return null;
     if(input.accountId==null){
       db.prepare('INSERT INTO replay_accounts(id,user_id,name,starting_balance_cents,created_at) VALUES(?,?,?,?,?)')
         .run(accountId,owner,(input.accountName??input.name).trim(),cents,now);
@@ -246,7 +241,7 @@ export function deleteReplayAccount(db:Db,owner:string,accountId:string,input:un
 export function saveReplaySession(db: Db, owner: string, session: string, input: unknown) {
   if (!record(input) || !integer(input.revision) || !record(input.checkpoint) || !Array.isArray(input.trades)) return { error:'Invalid checkpoint.', status:400 } as const;
   const c = input.checkpoint, trades = input.trades;
-  if (c.version !== 1 || typeof c.marketKey !== 'string' || c.marketKey.length > 200 || typeof c.timeframe !== 'string'
+  if (c.version !== 1 || (c.sourceMode!=null&&c.sourceMode!=='paged-v1') || typeof c.marketKey !== 'string' || c.marketKey.length > 200 || typeof c.timeframe !== 'string'
     || typeof c.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(c.fingerprint)
     || !integer(c.index) || c.index < 0 || !integer(c.barCount) || c.barCount < 2 || c.index >= c.barCount || !integer(c.time)
     || !integer(c.orderSequence) || c.orderSequence < 0 || !qty(c.quantity)
@@ -265,7 +260,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
     if (c.time * 1000 < Date.parse(row.start_time) || c.time * 1000 > Date.parse(row.end_time)) return {error:'Replay time is outside this session.',status:400} as const;
     if(m.mode==='practice' && JSON.parse(m.monthPoolJson||'[]').length===3 && !c.marketKey.startsWith('MNQ::'))return {error:'Development test accounts use MNQ only.',status:400} as const;
     const prior = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null;
-    if (prior && (prior.marketKey !== c.marketKey || prior.timeframe !== c.timeframe || prior.fingerprint !== c.fingerprint || prior.barCount !== c.barCount)) return {error:'Session historical source changed.',status:409} as const;
+    if (prior && (prior.sourceMode !== c.sourceMode || prior.marketKey !== c.marketKey || prior.timeframe !== c.timeframe || prior.fingerprint !== c.fingerprint || prior.barCount !== c.barCount)) return {error:'Session historical source changed.',status:409} as const;
     if(prior && ((c.index===prior.index && c.time!==prior.time)||(c.index>prior.index && c.time<=prior.time)||(c.index<prior.index && c.time>=prior.time)))return {error:'Replay checkpoint time does not match its progress.',status:409} as const;
     // Reset is an explicit, revision-checked destructive operation, never a normal autosave.
     const restart = input.restart === true;

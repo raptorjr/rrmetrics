@@ -1,3 +1,4 @@
+const { baseCoverage, coversRange } = require('../../shared/historicalCoverage');
 const TIMEFRAME_SECONDS = {
   '10s': 10, '15s': 15, '30s': 30,
   '1m': 60, '2m': 120, '3m': 180, '5m': 300, '10m': 600, '15m': 900, '30m': 1800,
@@ -20,9 +21,10 @@ function compareTimeframes(a, b) {
 }
 
 function getAvailableMarkets(datasets) {
+  const coverage = new Map(baseCoverage(datasets).map(m=>[JSON.stringify([m.instrument,m.sourceSymbol]),m]));
   const grouped = new Map();
   (datasets || []).forEach(dataset => {
-    if (!dataset || dataset.data_kind === 'trades' || !dataset.instrument || !timeframeSeconds(dataset.timeframe)) return;
+    if (!dataset || (dataset.data_kind && dataset.data_kind !== 'ohlcv') || !dataset.instrument || !timeframeSeconds(dataset.timeframe) || !Number.isFinite(Date.parse(dataset.start_time)) || !Number.isFinite(Date.parse(dataset.end_time)) || Date.parse(dataset.end_time)<Date.parse(dataset.start_time)) return;
     const key = dataset.instrument + '::' + (dataset.source_symbol || '');
     if (!grouped.has(key)) grouped.set(key, {
       key,
@@ -43,18 +45,8 @@ function getAvailableMarkets(datasets) {
   return [...grouped.values()].map(market => {
     market.datasets.sort((a, b) => compareTimeframes(a.timeframe, b.timeframe));
     const base = market.datasets[0]?.timeframe;
-    // Coverage must match the base-resolution source actually queried by replay.
-    market.coverage = market.datasets
-      .filter(dataset => dataset.timeframe === base)
-      .map(dataset => ({ start: new Date(dataset.start_time).getTime(), end: new Date(dataset.end_time).getTime() }))
-      .filter(range => Number.isFinite(range.start) && Number.isFinite(range.end))
-      .sort((a, b) => a.start - b.start)
-      .reduce((ranges, range) => {
-        const previous = ranges[ranges.length - 1];
-        if (previous && range.start <= previous.end + 1000) previous.end = Math.max(previous.end, range.end);
-        else ranges.push({ ...range });
-        return ranges;
-      }, []);
+    // The same base-resolution envelopes are used by session creation on the server.
+    market.coverage = coverage.get(JSON.stringify([market.instrument,market.sourceSymbol]))?.ranges || [];
     const baseSeconds = timeframeSeconds(base);
     const available = new Set(market.timeframes);
     if (baseSeconds >= 60) {
@@ -118,8 +110,7 @@ function aggregateCandles(candles, targetTimeframe) {
 }
 
 function getSessionMarkets(datasets, start, end) {
-  return getAvailableMarkets(datasets).filter(m => m.datasets.some(d => d.timeframe === m.baseTimeframe &&
-    isRangeWithinCoverage(start, end, { start: Date.parse(d.start_time), end: Date.parse(d.end_time) })));
+  return getAvailableMarkets(datasets).filter(m => m.coverage.some(range=>coversRange(range,start,end)));
 }
 // The session form uses minute precision. Round inward so a displayed boundary
 // never selects an instant outside the imported source. Group identical periods
@@ -127,9 +118,9 @@ function getSessionMarkets(datasets, start, end) {
 function replaySessionRangeChoices(datasets) {
   const choices=new Map();
   for(const market of getAvailableMarkets(datasets)){
-    for(const dataset of market.datasets.filter(d=>d.timeframe===market.baseTimeframe)){
-      const start=Math.ceil(Date.parse(dataset.start_time)/60000)*60000;
-      const end=Math.floor(Date.parse(dataset.end_time)/60000)*60000;
+    for(const range of market.coverage){
+      const start=Math.ceil(range.start/60000)*60000;
+      const end=Math.floor(range.end/60000)*60000;
       if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)continue;
       const key=start+'|'+end;
       if(!choices.has(key))choices.set(key,{key,start,end,sourceLabels:[]});

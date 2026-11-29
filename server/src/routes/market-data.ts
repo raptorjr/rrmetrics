@@ -9,7 +9,7 @@ import { generateId } from '../utils/id';
 import { inspectOhlcvCsv, parseOhlcvCsv } from '../services/market-data-import';
 import { inspectOhlcvParquet, normalizeOhlcvParquet, writeOhlcvBarsToParquet } from '../services/market-data-parquet';
 import { inspectTradeTicksParquet, normalizeTradeTicksParquet, readTradeTicksParquetRange } from '../services/market-data-ticks';
-import { readOhlcvParquetRange } from '../services/market-data-query';
+import { readOhlcvParquetRange, readOhlcvParquetTimestamps, replayIndex } from '../services/market-data-query';
 
 type HonoEnv = {
   Bindings: Env;
@@ -370,9 +370,17 @@ marketData.get('/api/market-data/query', requiresLogin, async (c) => {
     return c.json({ error: 'Instrument and timeframe are required unless a datasetId is selected.' }, 400);
   }
 
+  const indexRequested = c.req.query('replayIndex') === '1';
+  const expectedSource = c.req.query('replaySource');
+  const paged = indexRequested || expectedSource !== undefined;
+  const scopeStart = expectedSource !== undefined ? Date.parse(c.req.query('replayStart') || '') : startTime;
+  const scopeEnd = expectedSource !== undefined ? Date.parse(c.req.query('replayEnd') || '') : endTime;
+  if (paged && (datasetId || !sourceSymbolRequested || !Number.isFinite(scopeStart) || !Number.isFinite(scopeEnd) || scopeStart > startTime || scopeEnd < endTime || (expectedSource !== undefined && !/^[a-f0-9]{64}$/.test(expectedSource)))) {
+    return c.json({error:'Invalid replay index or page scope.'},400);
+  }
   const baseQuery = `SELECT d.id, d.file_id, d.instrument, d.source_symbol, d.timeframe,
       d.row_count, d.start_time, d.end_time, d.normalized_storage_key,
-      f.original_filename, f.provider_id, f.imported_at
+      f.original_filename, f.provider_id, f.imported_at, f.content_sha256
     FROM market_data_file_datasets d
     JOIN market_data_files f ON f.id = d.file_id AND f.user_id = d.user_id
     WHERE d.user_id = ? AND f.import_status = 'ready'`;
@@ -386,7 +394,7 @@ marketData.get('/api/market-data/query', requiresLogin, async (c) => {
        ORDER BY f.imported_at DESC, d.start_time`,
     ).all(
       user.id, instrument, timeframe,
-      new Date(endTime).toISOString(), new Date(startTime).toISOString(),
+      new Date(scopeEnd).toISOString(), new Date(scopeStart).toISOString(),
       sourceSymbolRequested ? 1 : 0, sourceSymbol,
     ) as Array<any>;
 
@@ -416,11 +424,17 @@ marketData.get('/api/market-data/query', requiresLogin, async (c) => {
   // When source files overlap for the same contract/timeframe, prefer the most recently imported row at each timestamp.
   // This keeps replay automatic while making conflict resolution deterministic and traceable via the sources list.
   const barsByTimestamp = new Map<number, any>();
-  datasets.sort((a, b) => new Date(b.imported_at || 0).getTime() - new Date(a.imported_at || 0).getTime());
+  datasets.sort((a, b) => new Date(b.imported_at || 0).getTime() - new Date(a.imported_at || 0).getTime() || (paged ? String(a.id).localeCompare(String(b.id)) : 0));
+  // Normalized files are immutable, source-owned artifacts. A source change invalidates
+  // the index and any checkpoint using it, independently of the requested page.
+  const replaySource = paged ? crypto.createHash('sha256').update(JSON.stringify({version:1,scopeStart,scopeEnd,datasets:datasets.map(d=>[d.id,d.file_id,d.content_sha256,d.normalized_storage_key,d.row_count,d.start_time,d.end_time,d.imported_at])})).digest('hex') : undefined;
+  if(expectedSource !== undefined && replaySource !== expectedSource) return c.json({error:'Historical replay source changed. Reopen the session after restoring the original data.'},409);
+  const timestamps = new Set<number>();
   const startIso = new Date(startTime).toISOString();
   const endIso = new Date(endTime).toISOString();
   try {
     for (const dataset of datasets) {
+      if (!indexRequested && (Date.parse(dataset.start_time)>endTime || Date.parse(dataset.end_time)<startTime)) continue;
       const storageKey = String(dataset.normalized_storage_key);
       if (!storageKey.startsWith('normalized/')) throw new Error('Normalized market-data path failed validation.');
       const name = storageKey.slice('normalized/'.length);
@@ -428,6 +442,10 @@ marketData.get('/api/market-data/query', requiresLogin, async (c) => {
         throw new Error('Normalized market-data path failed validation.');
       }
       const normalizedPath = path.join(MARKET_DATA_NORMALIZED_DIR, name);
+      if(indexRequested){
+        for(const timestamp of await readOhlcvParquetTimestamps(normalizedPath,startTime,endTime)) timestamps.add(timestamp);
+        continue;
+      }
       const rows = await readOhlcvParquetRange(normalizedPath, startTime, endTime);
       for (const row of rows) {
         const timestamp = Number(row.timestamp);
@@ -439,6 +457,7 @@ marketData.get('/api/market-data/query', requiresLogin, async (c) => {
     return c.json({ error: 'Unable to read one or more normalized market-data datasets.' }, 500);
   }
 
+  if(indexRequested) return c.json({replaySource,...replayIndex(timestamps)});
   const bars = [...barsByTimestamp.values()].sort((a, b) => a.timestamp - b.timestamp);
   if (bars.length > 200_000) {
     return c.json({ error: 'The selected range is too large. Narrow the date range and try again.' }, 413);
@@ -451,6 +470,7 @@ marketData.get('/api/market-data/query', requiresLogin, async (c) => {
     startTime: startIso,
     endTime: endIso,
     totalBars: bars.length,
+    ...(paged ? {replaySource} : {}),
     fingerprint: crypto.createHash('sha256').update(JSON.stringify({ datasets: datasets.map(d=>d.id), bars })).digest('hex'),
     sources: datasets.map(dataset => ({
       datasetId: dataset.id,

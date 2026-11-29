@@ -232,3 +232,13 @@ Both files had zero invalid rows. The imported totals, first/last timestamps, sy
 The sample's `bid_sz` and `ask_sz` fields are source-provided executed-volume classifications. They are not best-bid/best-ask quote sizes or order-book depth. RR Metrics preserves them as supplied and does not infer aggressor side.
 
 **Not yet implemented:** tick-driven Chart Replay execution, quote/order-book data, queue position, partial fills, or tick-level slippage/fee simulation. The existing OHLCV Chart Replay remains unchanged.
+
+## Shared replay coverage and progressive loading
+
+The client and server use `shared/historicalCoverage.js` to merge compatible instrument/source-symbol/base-resolution ranges. Exact candle adjacency, overlaps and regular daily/weekend CME closures for explicitly listed futures roots are recognized in New York time (including DST). A gap containing any otherwise open time stays separate. No holiday calendar is inferred and catalogue ranges cannot identify missing candles inside a file.
+
+New replay consumers request `/api/market-data/query?replayIndex=1` with instrument, exact sourceSymbol, timeframe, start and end. The server reads only Parquet timestamps, deduplicates overlaps, returns a full count and ordered bounded page descriptors, and fingerprints the immutable source catalogue over the session scope. Page requests use `replayStart`, `replayEnd` and `replaySource` to validate the same full source selection. Actual page bars must match the index count and bounds before being appended. The original full-range query/fingerprint remains unchanged for legacy checkpoints. New checkpoints use `sourceMode: paged-v1`.
+
+Execution keeps a prefix of loaded bars and prefetches based on replay speed. Running out of buffered bars does not advance simulated time or close orders. Resume and explicit seeking load the necessary prefix; context charts fetch through the common replay time and prefetch near their next boundary. Future prices are not revealed. The existing request cap remains; pages are limited to 20,000 bars.
+
+This is progressive network/price loading, not yet bounded long-session memory: the server initially scans timestamp columns, and client pages already visited remain available for charts. Persisted timestamp indices, efficient direct seek/eviction with indicator warm-up, holiday calendars and tick-driven windows are later work. External modification of immutable normalized files is unsupported; restore original files if source validation fails.

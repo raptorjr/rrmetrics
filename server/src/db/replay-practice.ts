@@ -1,46 +1,47 @@
 import type { Db } from './connection';
 import { randomInt } from 'node:crypto';
+import { baseCoverage, coversRange, isRegularClosure, type HistoricalDataset } from '../../../shared/historicalCoverage';
 
 export type PracticeMonth = { startTime: string; endTime: string };
 export const PRACTICE_POOL_SIZE = 12;
 const MINUTE = 60_000;
-type Dataset = { instrument: string; source_symbol: string | null; timeframe: string; start_time: string; end_time: string };
-function seconds(value: string) {
-  const m = /^(\d+)(s|m|h|d)$/.exec(value);
-  return m ? Number(m[1]) * ({s:1,m:60,h:3600,d:86400}[m[2] as 's'|'m'|'h'|'d']) : 0;
+
+export function replayCoverage(db: Db, owner: string) {
+  const datasets = db.prepare(`SELECT d.instrument,d.source_symbol,d.timeframe,d.start_time,d.end_time,d.data_kind
+    FROM market_data_file_datasets d JOIN market_data_files f ON f.id=d.file_id AND f.user_id=d.user_id
+    WHERE d.user_id=? AND f.import_status='ready' AND d.data_kind='ohlcv'`).all(owner) as HistoricalDataset[];
+  return baseCoverage(datasets);
+}
+export function replayRangeCovered(db: Db, owner: string, range: PracticeMonth, test=false) {
+  return replayCoverage(db,owner).some(m=>(!test || m.instrument==='MNQ') && m.ranges.some(r=>coversRange(r,Date.parse(range.startTime),Date.parse(range.endTime))));
 }
 
-// Match the replay workspace: each selected range must fit one base-resolution
-// dataset. A coverage envelope is not a guarantee of uninterrupted trading data.
+// Metadata-only eligibility. Regular closures at month edges may be clipped;
+// unknown holidays and internal gaps are not inferred from catalogue metadata.
 export function availablePracticeMonths(db: Db, owner: string, test=false): PracticeMonth[] {
-  const datasets = db.prepare(`SELECT d.instrument,d.source_symbol,d.timeframe,d.start_time,d.end_time
-    FROM market_data_file_datasets d JOIN market_data_files f ON f.id=d.file_id AND f.user_id=d.user_id
-    WHERE d.user_id=? AND f.import_status='ready' AND d.data_kind!='trades'`).all(owner) as Dataset[];
-  const base = new Map<string,number>();
-  const key = (d: Dataset) => JSON.stringify([d.instrument,d.source_symbol || '']);
-  for (const d of datasets) {
-    const s=seconds(d.timeframe);
-    if(s>0)base.set(key(d),Math.min(base.get(key(d))??Infinity,s));
-  }
   const months=new Map<string,PracticeMonth>();
-  for(const d of datasets) {
-    if(test && d.instrument!=='MNQ')continue;
-    if(!base.has(key(d))||seconds(d.timeframe)!==base.get(key(d)))continue;
-    const start=Date.parse(d.start_time),end=Date.parse(d.end_time);
-    if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)continue;
-    const date=new Date(start);
-    let monthStart=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),1);
-    // Only select whole UTC calendar months within one base dataset envelope.
-    if(monthStart<start && (!test || start-monthStart>3*86400000))monthStart=Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,1);
-    while(monthStart<end){
-      const m=new Date(monthStart);
-      const next=Date.UTC(m.getUTCFullYear(),m.getUTCMonth()+1,1);
-      const monthEnd=next-MINUTE;
-      if(monthEnd>end && (!test || monthEnd-end>3*86400000))break;
-      const startTime=new Date(Math.max(monthStart,Math.ceil(start/MINUTE)*MINUTE)).toISOString();
-      const endTime=new Date(Math.min(monthEnd,Math.floor(end/MINUTE)*MINUTE)).toISOString();
-      if(endTime>startTime)months.set(new Date(monthStart).toISOString(),{startTime,endTime});
-      monthStart=next;
+  const day=86400000;
+  for(const market of replayCoverage(db,owner)) {
+    if(test && market.instrument!=='MNQ')continue;
+    for(const {start,end} of market.ranges) {
+      const date=new Date(start);
+      let monthStart=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),1);
+      while(monthStart<end){
+        const m=new Date(monthStart);
+        const next=Date.UTC(m.getUTCFullYear(),m.getUTCMonth()+1,1);
+        const monthEnd=next-MINUTE;
+        const clippedStart=Math.max(monthStart,Math.ceil(start/MINUTE)*MINUTE);
+        const clippedEnd=Math.min(monthEnd,Math.floor(end/MINUTE)*MINUTE);
+        const startOk=clippedStart===monthStart || isRegularClosure(market.instrument,monthStart,start-market.seconds*1000) || (test && clippedStart-monthStart<=3*day);
+        const endOk=clippedEnd===monthEnd || isRegularClosure(market.instrument,end+market.seconds*1000,monthEnd) || (test && monthEnd-clippedEnd<=7*day);
+        if(startOk && endOk && clippedEnd>clippedStart && (!test || clippedEnd-clippedStart >= (monthEnd-monthStart)*.75)){
+          const candidate={startTime:new Date(clippedStart).toISOString(),endTime:new Date(clippedEnd).toISOString()};
+          const key=new Date(monthStart).toISOString(), previous=months.get(key);
+          const length=(r:PracticeMonth)=>Date.parse(r.endTime)-Date.parse(r.startTime);
+          if(!previous || length(candidate)>length(previous) || (length(candidate)===length(previous) && candidate.startTime<previous.startTime))months.set(key,candidate);
+        }
+        monthStart=next;
+      }
     }
   }
   return [...months.values()].sort((a,b)=>b.startTime.localeCompare(a.startTime));

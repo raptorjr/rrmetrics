@@ -171,3 +171,19 @@ test('market hour estimate formats nominal duration at slow, intermediate and fa
  assert.equal(replayHourDuration(0),'—');
  assert.equal(replayHourDuration(NaN),'—');
 });
+
+test('shared base coverage joins exact intervals and regular CME closures, including a DST weekend',()=>{
+ const {getSessionMarkets,replaySessionRangeChoices}=require('./historicalReplay');
+ const row=(start_time,end_time,source_symbol=null,timeframe='10s')=>({instrument:'MNQ',timeframe,source_symbol,start_time,end_time,data_kind:'ohlcv'});
+ const start='2026-09-01T00:00:00Z',end='2026-11-25T04:14:20Z';
+ const data=[row(start,'2026-09-30T23:59:50Z'),row('2026-10-01T00:00:00Z','2026-10-30T20:59:50Z'),row('2026-11-01T23:00:00Z',end)];
+ const markets=getSessionMarkets(data,Date.parse(start),Date.parse(end));
+ assert.equal(markets.length,1);assert.equal(markets[0].coverage.length,1);
+ assert.equal(replaySessionRangeChoices(data).length,1);
+ assert.equal(getSessionMarkets([data[0],data[1],{...data[2],source_symbol:'MNQZ6'}],Date.parse(start),Date.parse(end)).length,0);
+ assert.equal(getSessionMarkets([data[0],data[1],{...data[2],timeframe:'1m'}],Date.parse(start),Date.parse(end)).length,0);
+ assert.equal(getSessionMarkets([data[0],data[1],{...data[2],start_time:'2026-11-01T23:00:10Z'}],Date.parse(start),Date.parse(end)).length,0);
+ const daily=[row('2026-11-02T20:00:00Z','2026-11-02T21:59:50Z'),row('2026-11-02T23:00:00Z','2026-11-03T00:00:00Z')];
+ assert.equal(getAvailableMarkets(daily)[0].coverage.length,1);
+ assert.equal(getAvailableMarkets([daily[0],{...daily[1],start_time:'2026-11-02T23:01:00Z'}])[0].coverage.length,2);
+});
