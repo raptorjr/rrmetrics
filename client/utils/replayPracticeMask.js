@@ -42,12 +42,12 @@ function practiceChartTimeFormatter(session){
 // A stable positive, tick-aligned translation per contract family and session.
 // No scaling, no rounding of underlying prices onto a new grid. Micro and
 // full-size versions of the same future share a translation.
+function stableHash(text){let hash=2166136261;for(const c of text)hash=Math.imul(hash^c.charCodeAt(0),16777619)>>>0;return hash;}
 function priceMaskOffset(session,instrument){
   if(!session?.mask?.shiftPrices)return 0;
   const root=String(instrument).toUpperCase(),family=({MNQ:'NQ',MES:'ES',MGC:'GC'})[root]||root;
   const spec=getInstrumentSpec(root);
-  let hash=2166136261;
-  for(const c of 'practice-mask-v1|'+session.id+'|'+family){hash=Math.imul(hash^c.charCodeAt(0),16777619)>>>0;}
+  const hash=stableHash('practice-mask-v1|'+session.id+'|'+family);
   const ticks=Math.max(1,Math.round((.20+.60*(hash/4294967296))*spec.basePrice/spec.tickSize));
   return Number((ticks*spec.tickSize).toFixed(spec.decimals));
 }
@@ -62,11 +62,9 @@ function practiceBarTransform(session,instrument){
 // only human-facing symbol names and descriptions are replaced.
 function practiceMarkets(markets,session){
   if(!session?.mask?.hideDates)return markets;
-  const groups=new Map();
-  for(const m of markets){const list=groups.get(m.instrument)||[];list.push(m);groups.set(m.instrument,list);}
   return markets.map(m=>{
-    const peers=groups.get(m.instrument).slice().sort((a,b)=>a.key.localeCompare(b.key));
-    const name=peers.length===1?m.instrument:m.instrument+' '+String.fromCharCode(65+peers.findIndex(p=>p.key===m.key));
+    // Stable even when new contracts are imported during an account's life.
+    const name=!m.sourceSymbol||m.sourceSymbol===m.instrument?m.instrument:m.instrument+' ['+stableHash('practice-symbol-v1|'+session.id+'|'+m.key).toString(36).toUpperCase()+']';
     return {...m,label:name,displaySymbol:name};
   });
 }
