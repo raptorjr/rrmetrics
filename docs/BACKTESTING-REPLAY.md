@@ -103,3 +103,8 @@ The drawing bank also retains drawings for markets temporarily absent from the v
 ## Current virtual practice mode
 
 See [VIRTUAL-TRADING-ROADMAP.md](VIRTUAL-TRADING-ROADMAP.md). Practice accounts own a fixed pool of twelve historical calendar months; the server draws without replacement and saves the choice with the session before replay starts. Each month carries forward the prior flat saved balance. The virtual month label is separate from the original source timestamp; date/price masking is not yet implemented. Practice playback is forward-only. When the final execution candle is reached, cancel pending orders and close remaining positions at its close. Saved completed periods cannot be reopened for trading. The user explicitly begins the next month from the account list.
+
+
+### Date/time picker layering
+
+The replay date/time picker is hosted inside its owning native modal and opened as a manual top-layer popover, retaining viewport-aware placement and internal scrolling. Escape dismisses the picker before the creation dialog. Verify this behavior on a small laptop viewport in the browser; geometry unit tests alone do not verify native top-layer behavior.

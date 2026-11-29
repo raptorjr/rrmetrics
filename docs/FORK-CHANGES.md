@@ -379,3 +379,8 @@ Update this changelog whenever a user-visible feature, importer/reconciliation b
 ### Simplified Virtual Trading page and temporary development testing
 
 One page header, two creation actions and one combined list replace nested mode tabs. Manual journal implementation and records remain intact but hidden. Standalone backtests are flat rows; practice accounts expand into months. Insufficient data opens a themed information dialog. Explicit development test accounts use three MNQ months, allowing up to three days of missing boundary coverage for testing only, and repeat the fixed pool without replacement while retaining twelve virtual months per year. Normal accounts still require twelve full covered months. Actual imported coverage and browser behavior need verification on Babylon. Remove the development option before public release.
+
+
+### Date/time picker layering
+
+The replay date/time picker is hosted inside its owning native modal and opened as a manual top-layer popover, retaining viewport-aware placement and internal scrolling. Escape dismisses the picker before the creation dialog. Verify this behavior on a small laptop viewport in the browser; geometry unit tests alone do not verify native top-layer behavior.
