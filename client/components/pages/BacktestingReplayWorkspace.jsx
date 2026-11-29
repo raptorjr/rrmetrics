@@ -346,11 +346,10 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const intervalSeconds = useMemo(() => getIntervalSeconds(candles), [candles]);
   const intervalLabel = historicalTimeframe || formatInterval(intervalSeconds);
   const stats = useMemo(() => calculateTradeStats(closedTrades), [closedTrades]);
-  const scopedStats=useMemo(()=>buildReplayStatistics(session.priorSessions||[],closedTrades,position,ticker),[session.priorSessions,closedTrades,position,ticker]);
+  const scopedStats=useMemo(()=>buildReplayStatistics(session.priorSessions||[],closedTrades,position,ticker,session.mode!=='practice'),[session.priorSessions,closedTrades,position,ticker,session.mode]);
   const tradingDay=replayTradingDay(currentCandle?.time);
-  // A random source month can recur in a later virtual year. Today's results
-  // must never include another virtual month's executions on the same date.
-  const todayStats=useMemo(()=>buildReplayStatistics([],closedTrades,position,ticker),[closedTrades,position,ticker]).day(tradingDay);
+  // For practice, prior months contribute to account totals but not Today.
+  const todayStats=scopedStats.day(tradingDay);
   const statisticsViews={today:todayStats,session:scopedStats.session,account:scopedStats.account};
   const displayStats=statisticsViews[statsScope];
   const views=Object.values(statisticsViews);
