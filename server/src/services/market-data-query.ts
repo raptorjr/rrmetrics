@@ -59,3 +59,28 @@ export async function readOhlcvParquetRange(
   bars.sort((a, b) => a.timestamp - b.timestamp);
   return bars;
 }
+
+/** Read the timestamp column only, without materializing future OHLCV prices. */
+export async function readOhlcvParquetTimestamps(filePath: string, startTime: number, endTime: number): Promise<number[]> {
+  if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || endTime < startTime) throw Error('Invalid timestamp range.');
+  const file = await asyncBufferFromFile(filePath);
+  const metadata = await parquetMetadataAsync(file);
+  const rows = await parquetReadObjects({
+    file, metadata, columns: ['timestamp'],
+    filter: { timestamp: { $gte: new Date(startTime), $lte: new Date(endTime) } },
+    usePageIndex: true, compressors,
+  });
+  return rows.map(row => row.timestamp instanceof Date ? row.timestamp.getTime() : Number(row.timestamp))
+    .filter(time=>Number.isSafeInteger(time) && time>=startTime && time<=endTime);
+}
+
+export const REPLAY_PAGE_BARS = 20_000;
+export function replayIndex(timestamps: Iterable<number>) {
+  const sorted = [...new Set(timestamps)].sort((a,b)=>a-b);
+  const pages: {startTime:string;endTime:string;firstIndex:number;count:number}[] = [];
+  for(let i=0;i<sorted.length;i+=REPLAY_PAGE_BARS){
+    const count=Math.min(REPLAY_PAGE_BARS,sorted.length-i);
+    pages.push({startTime:new Date(sorted[i]).toISOString(),endTime:new Date(sorted[i+count-1]).toISOString(),firstIndex:i,count});
+  }
+  return {totalBars:sorted.length,pages};
+}
