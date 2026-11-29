@@ -1,10 +1,10 @@
 import type { Db } from './connection';
 import { randomInt } from 'node:crypto';
+import { baseCoverage, coversRange, isRegularClosure, type HistoricalDataset } from '../../../shared/historicalCoverage';
 
 export type PracticeMonth = { startTime: string; endTime: string };
 export const PRACTICE_POOL_SIZE = 12;
 const MINUTE = 60_000;
-import { baseCoverage, coversRange, isRegularClosure, type HistoricalDataset } from '../../../shared/historicalCoverage';
 
 export function replayCoverage(db: Db, owner: string) {
   const datasets = db.prepare(`SELECT d.instrument,d.source_symbol,d.timeframe,d.start_time,d.end_time,d.data_kind
