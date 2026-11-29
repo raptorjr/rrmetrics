@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { asyncBufferFromFile, parquetMetadataAsync, parquetReadObjects } from 'hyparquet';
 import { parquetWriteBuffer } from 'hyparquet-writer';
 import { inspectOhlcvParquet, normalizeOhlcvParquet, writeOhlcvBarsToParquet } from './market-data-parquet';
-import { readOhlcvParquetRange } from './market-data-query';
+import { readOhlcvParquetRange, readOhlcvParquetTimestamps, replayIndex, REPLAY_PAGE_BARS } from './market-data-query';
 import { inspectTradeTicksParquet, normalizeTradeTicksParquet, readTradeTicksParquetRange } from './market-data-ticks';
 
 function makeParquet(columns: Array<{ name: string; data: unknown[]; type: string }>): Buffer {
@@ -127,6 +127,7 @@ test('queries a bounded time range from normalized Parquet data', async () => {
     assert.equal(bars.length, 1);
     assert.equal(bars[0].timestamp, base + 60_000);
     assert.equal(bars[0].close, 12);
+    assert.deepEqual(await readOhlcvParquetTimestamps(destination,base+60_000,base+120_000),[base+60_000,base+120_000]);
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
   }
@@ -287,4 +288,15 @@ test('reads Parquet nanosecond timestamps as raw BigInt instead of lossy JavaScr
   assert.equal(typeof rawRows[0].ts, 'bigint');
   assert.equal(String(rawRows[0].ts), base.toString());
   assert.equal(String(rawRows[1].ts), (base + 1n).toString());
+});
+
+test('replay index deduplicates overlapping timestamps and divides into bounded nonoverlapping pages',()=>{
+ const base=Date.parse('2026-11-09T14:30:00Z');
+ const times=Array.from({length:REPLAY_PAGE_BARS+3},(_,i)=>base+i*10000);
+ const index=replayIndex([...times.slice().reverse(),times[0],times[1]]);
+ assert.equal(index.totalBars,REPLAY_PAGE_BARS+3);
+ assert.deepEqual(index.pages.map(p=>[p.firstIndex,p.count]),[[0,REPLAY_PAGE_BARS],[REPLAY_PAGE_BARS,3]]);
+ assert.equal(Date.parse(index.pages[0].endTime),times[REPLAY_PAGE_BARS-1]);
+ assert.equal(Date.parse(index.pages[1].startTime),times[REPLAY_PAGE_BARS]);
+ assert.equal(Date.parse(index.pages[1].endTime),times[times.length-1]);
 });
