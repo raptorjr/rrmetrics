@@ -198,7 +198,7 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
               {[
                 { id: 'syncer', label: 'Trade Syncer', icon: Icons.RefreshCw },
                 
-                { id: 'backtesting', label: 'Backtesting', icon: Icons.FlaskConical },
+                { id: 'backtesting', label: 'Virtual Trading', icon: Icons.FlaskConical },
               ].map(item => {
                 const Icon = item.icon;
                 const isActive = currentPage === item.id;
