@@ -96,7 +96,7 @@ async function createReplayPageLoader(market,start,end,request,signal,cachePages
     return candles;
   };
   return {fingerprint:index.replaySource,totalBars:index.totalBars,firstTime:pages[0].firstTime,lastTime:pages[pages.length-1].lastTime,
-    readPageAt,peekPageAt,pageNumberAt,visitRevealed,resizeCache,get cacheSize(){return cache.size;},
+    readPageAt,peekPageAt,pageNumberAt,pageFirstIndexAt:absolute=>pages[pageNumberAt(absolute)].firstIndex,visitRevealed,resizeCache,get cacheSize(){return cache.size;},
     readNext,readThrough,readThroughTime,get nextPageStart(){return pageIndex<pages.length?pages[pageIndex].firstTime:Infinity;},get candles(){return candles;}};
 }
 module.exports={createReplayPageLoader,DEFAULT_CACHE_PAGES};
