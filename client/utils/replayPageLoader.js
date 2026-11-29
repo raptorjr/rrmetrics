@@ -3,7 +3,7 @@ const DEFAULT_CACHE_PAGES=3;
 
 // Page descriptors are immutable; index positions are absolute, never offsets in
 // the transient price cache. The same source fingerprint is used by paged-v1.
-async function createReplayPageLoader(market,start,end,request,signal,cachePages=DEFAULT_CACHE_PAGES) {
+async function createReplayPageLoader(market,start,end,request,signal,cachePages=DEFAULT_CACHE_PAGES,transformBar=null) {
   const scope={start:new Date(start).toISOString(),end:new Date(end).toISOString(),instrument:market.instrument,timeframe:market.baseTimeframe,sourceSymbol:market.sourceSymbol||'__none__'};
   const query=async params=>{
     const response=await request('/api/market-data/query?'+new URLSearchParams(params).toString(),signal?{signal}:undefined);
@@ -47,7 +47,7 @@ async function createReplayPageLoader(market,start,end,request,signal,cachePages
       const data=await query({...scope,start:page.startTime,end:page.endTime,replayStart:scope.start,replayEnd:scope.end,replaySource:index.replaySource});
       const bars=normalizeOhlcvRows(data.bars);
       if(data.replaySource!==index.replaySource||bars.length!==page.count||bars[0]?.time!==page.firstTime||bars[bars.length-1]?.time!==page.lastTime)throw Error('Historical replay page does not match its index. Restore the original data and retry.');
-      const result={number:n,firstIndex:page.firstIndex,bars};
+      const result={number:n,firstIndex:page.firstIndex,bars:transformBar?bars.map(transformBar):bars};
       if(generation===cacheGeneration){cache.set(n,result);resizeCache(maxPages);}
       return result;
     })();

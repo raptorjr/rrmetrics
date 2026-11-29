@@ -2,12 +2,13 @@ const React=require('react');
 const {useState,useMemo}=React;
 const {formatDateEST,formatTimeEST,getDisplayTimeZone}=require('../../utils/dateUtils');
 const {replayHistoryRows,replayFillSide}=require('../../utils/replayTradeHistory');
+const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const money=n=>(n<0?'-$':'$')+Math.abs(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const price=n=>n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:6});
-const time=n=>{const date=new Date(n*1000);return formatDateEST(date)+' '+formatTimeEST(date);};
 const PAGE_SIZE=25;
 const control='rounded border border-border px-2 py-1 text-text-primary disabled:opacity-40';
-function ReplayTradeHistory({trades}) {
+function ReplayTradeHistory({trades,session}) {
+  const time=n=>practiceTimeLabel(n,session);
   const rows=useMemo(()=>replayHistoryRows(trades),[trades]);
   const [page,setPage]=useState(0),[expanded,setExpanded]=useState(null);
   const pages=Math.max(1,Math.ceil(rows.length/PAGE_SIZE)),current=Math.min(page,pages-1);

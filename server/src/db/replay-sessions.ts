@@ -31,12 +31,13 @@ function rowFor(db: Db, owner: string, session: string) {
 function allTrades(db: Db, session: string): Json[] {
   return (db.prepare('SELECT trade_json FROM replay_session_trades WHERE session_id=? ORDER BY rowid').all(session) as {trade_json:string}[]).map(x => JSON.parse(x.trade_json));
 }
-type Membership = {mode:'backtest'|'practice';monthPoolJson:string|null;accountId:string;accountName:string;accountStartingBalanceCents:number;sequence:number;sessionCount:number};
+type Membership = {maskVersion:number|null;hideDates:number|null;shiftPrices:number|null;mode:'backtest'|'practice';monthPoolJson:string|null;accountId:string;accountName:string;accountStartingBalanceCents:number;sequence:number;sessionCount:number};
 function membership(db:Db,row:Row):Membership {
   return db.prepare(`SELECT a.id AS accountId,a.name AS accountName,a.starting_balance_cents AS accountStartingBalanceCents,
-    m.sequence,am.mode,am.month_pool_json AS monthPoolJson,(SELECT COUNT(*) FROM replay_account_sessions WHERE account_id=a.id) AS sessionCount
+    m.sequence,am.mode,am.month_pool_json AS monthPoolJson,pm.version AS maskVersion,pm.hide_dates AS hideDates,pm.shift_prices AS shiftPrices,(SELECT COUNT(*) FROM replay_account_sessions WHERE account_id=a.id) AS sessionCount
     FROM replay_account_sessions m JOIN replay_accounts a ON a.id=m.account_id
     JOIN replay_account_modes am ON am.account_id=a.id
+    LEFT JOIN replay_practice_mask pm ON pm.account_id=a.id
     WHERE m.session_id=? AND a.user_id=?`).get(row.id,row.user_id) as Membership;
 }
 function accountRows(db:Db,owner:string,accountId:string):Row[] {
@@ -52,6 +53,7 @@ function view(db: Db, row: Row, full = false) {
   const finished=!!checkpoint && checkpoint.index===checkpoint.barCount-1 && !checkpoint.position && !checkpoint.pendingOrder;
   const depleted=!checkpoint?.position && Math.round(row.starting_balance_cents+realized*100)<=0;
   return { id: row.id, accountId:m.accountId, accountName:m.accountName, accountStartingBalance:m.accountStartingBalanceCents/100,
+    mask:m.maskVersion===1?{version:1,hideDates:!!m.hideDates,shiftPrices:!!m.shiftPrices}:null,
     mode:m.mode,developmentTest:m.mode==='practice'&&JSON.parse(m.monthPoolJson||'[]').length===3,sequence:m.sequence,sessionCount:m.sessionCount,sealed,accountStatus:depleted?'depleted':'active',
     canContinue:m.mode==='practice' && !sealed && finished && Math.round(row.starting_balance_cents+realized*100)>0,
     lastReplayTime:checkpoint?new Date(checkpoint.time*1000).toISOString():null,
@@ -122,6 +124,7 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
     || (input.accountName != null && (typeof input.accountName !== 'string' || !input.accountName.trim() || input.accountName.length>120))
     || (input.developmentTest!=null && typeof input.developmentTest!=='boolean')
     || (input.developmentTest===true && (input.accountId!=null || input.mode!=='practice'))
+    || (input.mask!=null && (input.accountId!=null || input.mode!=='practice' || !record(input.mask) || input.mask.version!==1 || typeof input.mask.hideDates!=='boolean' || typeof input.mask.shiftPrices!=='boolean'))
     || (input.mode != null && !['backtest','practice'].includes(input.mode))) return null;
   const session = randomUUID(), now = new Date().toISOString();
   return db.transaction(()=>{
@@ -168,6 +171,7 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
         .run(accountId,owner,(input.accountName??input.name).trim(),cents,now);
       db.prepare('INSERT INTO replay_account_modes(account_id,mode,month_pool_json) VALUES(?,?,?)')
         .run(accountId,mode,monthPool?JSON.stringify(monthPool):null);
+      if(mode==='practice'&&input.mask&&(input.mask.hideDates||input.mask.shiftPrices))db.prepare('INSERT INTO replay_practice_mask(account_id,version,hide_dates,shift_prices) VALUES(?,?,?,?)').run(accountId,1,Number(input.mask.hideDates),Number(input.mask.shiftPrices));
     }else{
       // Invalidate stale clients only after the next period has been validated.
       db.prepare('UPDATE replay_sessions SET revision=revision+1 WHERE id=? AND user_id=?').run(input.previousSessionId,owner);
@@ -257,6 +261,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
     if (row.revision !== input.revision) return {error:'Session changed on another device. Reopen it before saving again.',status:409} as const;
     const m=membership(db,row);
     if(m.sequence<m.sessionCount)return {error:'This session is sealed because the account continued in a later session.',status:409} as const;
+    if((m.maskVersion??null)!==(c.maskVersion??null))return {error:'Practice masking version does not match this account. Reopen in a compatible RR Metrics version.',status:409} as const;
     if (c.time * 1000 < Date.parse(row.start_time) || c.time * 1000 > Date.parse(row.end_time)) return {error:'Replay time is outside this session.',status:400} as const;
     if(m.mode==='practice' && JSON.parse(m.monthPoolJson||'[]').length===3 && !c.marketKey.startsWith('MNQ::'))return {error:'Development test accounts use MNQ only.',status:400} as const;
     const prior = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null;

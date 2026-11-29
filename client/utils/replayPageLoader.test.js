@@ -100,3 +100,14 @@ test('superseded revealed visitor stops after its first source page',async()=>{
  const next=await loader.visitRevealed(0,times[5]/1000+10,10,(bars,offset)=>{visited.push([offset,bars.length]);return false});
  assert.deepEqual(visited,[[0,3]]);assert.equal(next,3);assert.equal(requests.length,2);
 });
+
+test('masked replay pages keep actual source identity and times while reloading identical simulation prices',async()=>{
+ const {practiceBarTransform,priceMaskOffset}=require('./replayPracticeMask');
+ const session={id:'practice-mask-test',mask:{version:1,hideDates:true,shiftPrices:true}};
+ const offset=priceMaskOffset(session,'MNQ');
+ const loader=await createReplayPageLoader(market,start,end,mock().request,undefined,1,practiceBarTransform(session,'MNQ'));
+ const page=await loader.readPageAt(4);assert.equal(page.bars[1].time,times[4]/1000);assert.equal(page.bars[1].close,15+offset);assert.equal(loader.fingerprint,source);
+ await loader.readPageAt(0);assert.equal(loader.cacheSize,1);
+ assert.deepEqual(await loader.readPageAt(4),page);
+ const visible=[];await loader.visitRevealed(3,times[4]/1000+10,10,items=>visible.push(...items));assert.deepEqual(visible,page.bars.slice(0,2));
+});

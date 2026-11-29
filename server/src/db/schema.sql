@@ -598,3 +598,12 @@ CREATE TABLE IF NOT EXISTS replay_account_modes (
 );
 INSERT OR IGNORE INTO replay_account_modes(account_id,mode)
   SELECT id,'backtest' FROM replay_accounts;
+
+-- Optional immutable practice masking, versioned independently of source data.
+-- Existing accounts have no row and retain their original presentation/prices.
+CREATE TABLE IF NOT EXISTS replay_practice_mask (
+  account_id TEXT PRIMARY KEY REFERENCES replay_accounts(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL CHECK(version=1),
+  hide_dates INTEGER NOT NULL CHECK(hide_dates IN (0,1)),
+  shift_prices INTEGER NOT NULL CHECK(shift_prices IN (0,1))
+);
