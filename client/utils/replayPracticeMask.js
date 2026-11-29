@@ -30,10 +30,13 @@ function practiceTimeLabel(seconds,session){
 function practiceChartTimeFormatter(session){
   if(!session?.mask?.hideDates)return null;
   return (ms,context)=>{
-    const zone=context?.timeZone||getDisplayTimeZone();
-    const day=virtualDay(ms,session.startTime,zone);
-    if(context?.kind==='crosshair'||context?.kind==='tooltip')return day+' · '+virtualTime(ms,zone,getTimeFormat());
-    return context?.kind==='time'?virtualTime(ms,zone,getTimeFormat()):day;
+    const setting=context?.timeZone;
+    const offset=typeof setting==='number'?setting*60000:0;
+    const zone=typeof setting==='number'?'UTC':setting||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+    const origin=new Date(Date.parse(session.startTime)+offset).toISOString();
+    const day=virtualDay(ms+offset,origin,zone);
+    if(context?.kind==='crosshair'||context?.kind==='tooltip')return day+' · '+virtualTime(ms+offset,zone,getTimeFormat());
+    return context?.kind==='time'?virtualTime(ms+offset,zone,getTimeFormat()):day;
   };
 }
 // A stable positive, tick-aligned translation per contract family and session.
@@ -51,7 +54,9 @@ function priceMaskOffset(session,instrument){
 function practiceBarTransform(session,instrument){
   const offset=priceMaskOffset(session,instrument);
   if(!offset)return null;
-  return bar=>({...bar,open:bar.open+offset,high:bar.high+offset,low:bar.low+offset,close:bar.close+offset});
+  // Preserve normal decimal futures ticks without introducing binary rounding noise.
+  const shift=value=>Number((value+offset).toPrecision(15));
+  return bar=>({...bar,open:shift(bar.open),high:shift(bar.high),low:shift(bar.low),close:shift(bar.close)});
 }
 // Keep catalogue keys and exact contract source IDs for queries/checkpoints;
 // only human-facing symbol names and descriptions are replaced.
