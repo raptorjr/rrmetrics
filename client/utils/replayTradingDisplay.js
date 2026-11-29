@@ -11,6 +11,25 @@ function normalizeTradingDisplay(value) {
   return chosen.length ? chosen : DEFAULT_UNITS.slice();
 }
 const SETTINGS_URL = '/api/backtesting/chart-settings';
+const RAW_CACHE_CHOICES=[1,3,6,12];
+const RETAINED_RESOLUTIONS=['auto','10s','30s','1m','5m','15m','1h'];
+const defaultMemory=()=>({rawPages:3,retainedResolution:'auto'});
+function normalizeReplayMemory(value){
+  return {rawPages:RAW_CACHE_CHOICES.includes(value?.rawPages)?value.rawPages:3,
+    retainedResolution:RETAINED_RESOLUTIONS.includes(value?.retainedResolution)?value.retainedResolution:'auto'};
+}
+async function loadReplayChartPreferences(request){
+  const response=await request(SETTINGS_URL);
+  if(!response.ok)throw Error('Could not load trading settings.');
+  const data=await response.json();
+  return {units:normalizeTradingDisplay(data.settings?.labelUnits),memory:normalizeReplayMemory(data.settings?.memory)};
+}
+async function saveReplayChartPreferences(units,memory,request){
+  const response=await request(SETTINGS_URL,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,labelUnits:normalizeTradingDisplay(units),memory:normalizeReplayMemory(memory)})});
+  if(!response.ok)throw Error('Could not save trading settings.');
+  const {settings}=await response.json();
+  return {units:normalizeTradingDisplay(settings.labelUnits),memory:normalizeReplayMemory(settings.memory)};
+}
 async function loadTradingDisplay(request) {
   const response = await request(SETTINGS_URL);
   if (!response.ok) throw new Error('Could not load trading settings.');
@@ -47,4 +66,4 @@ function formatPendingDistance(order, price, market, spec, units) {
   const label = formatTradingAmounts({ side: 'buy', entryPrice: market, currentPrice: price, openQuantity: order.quantity }, spec, units, true);
   return label ? label + ' away' : '';
 }
-module.exports = { LABEL_UNITS, normalizeTradingDisplay, loadTradingDisplay, saveTradingDisplay, formatTradingAmounts, formatPendingDistance };
+module.exports = { LABEL_UNITS, normalizeTradingDisplay, loadTradingDisplay, saveTradingDisplay, formatTradingAmounts, formatPendingDistance, RAW_CACHE_CHOICES, RETAINED_RESOLUTIONS, defaultMemory, normalizeReplayMemory, loadReplayChartPreferences, saveReplayChartPreferences };
