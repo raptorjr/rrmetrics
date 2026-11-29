@@ -22,6 +22,9 @@ async function createReplayPageLoader(market,start,end,request,signal,cachePages
   });
   if(expected!==index.totalBars)throw Error('Historical replay index count mismatch.');
   const cache=new Map(),requests=new Map();
+  let cacheGeneration=0;
+  // Inactive context markets retain source identity/index, not raw prices.
+  const clearCache=()=>{cacheGeneration++;cache.clear();};
   let maxPages=DEFAULT_CACHE_PAGES;
   const resizeCache=n=>{
     if(!Number.isInteger(n)||n<1||n>12)throw Error('Invalid replay cache size.');
@@ -39,13 +42,13 @@ async function createReplayPageLoader(market,start,end,request,signal,cachePages
     if(!Number.isInteger(n)||n<0||n>=pages.length)throw Error('Invalid replay page.');
     if(cache.has(n)){const result=cache.get(n);cache.delete(n);cache.set(n,result);return result;}
     if(requests.has(n))return requests.get(n);
-    const page=pages[n];
+    const page=pages[n],generation=cacheGeneration;
     const work=(async()=>{
       const data=await query({...scope,start:page.startTime,end:page.endTime,replayStart:scope.start,replayEnd:scope.end,replaySource:index.replaySource});
       const bars=normalizeOhlcvRows(data.bars);
       if(data.replaySource!==index.replaySource||bars.length!==page.count||bars[0]?.time!==page.firstTime||bars[bars.length-1]?.time!==page.lastTime)throw Error('Historical replay page does not match its index. Restore the original data and retry.');
       const result={number:n,firstIndex:page.firstIndex,bars};
-      cache.set(n,result);resizeCache(maxPages);
+      if(generation===cacheGeneration){cache.set(n,result);resizeCache(maxPages);}
       return result;
     })();
     requests.set(n,work);
@@ -96,7 +99,7 @@ async function createReplayPageLoader(market,start,end,request,signal,cachePages
     return candles;
   };
   return {fingerprint:index.replaySource,totalBars:index.totalBars,firstTime:pages[0].firstTime,lastTime:pages[pages.length-1].lastTime,
-    readPageAt,peekPageAt,pageNumberAt,pageFirstIndexAt:absolute=>pages[pageNumberAt(absolute)].firstIndex,visitRevealed,resizeCache,get cacheSize(){return cache.size;},
+    readPageAt,peekPageAt,pageNumberAt,pageFirstIndexAt:absolute=>pages[pageNumberAt(absolute)].firstIndex,visitRevealed,resizeCache,clearCache,get cacheSize(){return cache.size;},
     readNext,readThrough,readThroughTime,get nextPageStart(){return pageIndex<pages.length?pages[pageIndex].firstTime:Infinity;},get candles(){return candles;}};
 }
 module.exports={createReplayPageLoader,DEFAULT_CACHE_PAGES};
