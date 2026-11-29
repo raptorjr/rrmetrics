@@ -126,90 +126,135 @@ test('persistent replay accounts resume across clients, isolate trades and rejec
   } finally {db.close();}
 });
 
-test('legacy accounts migrate idempotently and sequential sessions carry balance without duplicating trade identity', async()=>{
+test('old simulated accounts become finite backtests without deleting records or re-enabling continuation', async()=>{
+  const db=new Database(':memory:');
+  try {
+    db.pragma('foreign_keys = ON');
+    const schema=fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8');
+    db.exec(schema.split('-- Account mode is immutable')[0]);
+    db.prepare("INSERT INTO profiles(id,email,password_hash,created_at) VALUES('owner','owner@example.test','','2026-01-01')").run();
+    const start='2025-01-01T00:00:00.000Z',end='2025-01-31T23:59:00.000Z';
+    db.prepare('INSERT INTO replay_sessions(id,user_id,name,start_time,end_time,starting_balance_cents,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run('old','owner','Old test',start,end,5000000,start,start);
+    db.exec(schema);db.exec(schema);
+    const {getReplaySession}=await import('../db/replay-sessions');
+    const session=getReplaySession(db,'owner','old')!;
+    assert.equal(session.accountId,'old');assert.equal(session.mode,'backtest');assert.equal(session.canContinue,false);
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM replay_account_modes").get() as any).n,1);
+    assert.equal(getReplaySession(db,'other','old'),null);
+  }finally{db.close();}
+});
+
+test('practice selects a fixed twelve-month pool without replacement, carries balance and isolates randomized dates', async()=>{
   const db=new Database(':memory:');
   try{
     db.pragma('foreign_keys = ON');
     const schema=fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8');
-    // Simulate the schema on Babylon before virtual accounts were introduced.
-    const legacy=schema.split('-- A virtual account owns a chronological sequence of replay sessions.')[0];
-    db.exec(legacy);
+    db.exec(schema);
     for(const id of ['owner','other'])db.prepare('INSERT INTO profiles(id,email,password_hash,created_at) VALUES(?,?,?,?)').run(id,id+'@example.test','','2026-01-01');
     db.prepare("INSERT INTO market_data_providers(id,user_id,provider_type,display_name) VALUES('p','owner','historical_futures','Historical Futures')").run();
     db.prepare("INSERT INTO market_data_files(id,user_id,provider_id,original_filename,input_format,file_size_bytes,content_sha256,import_status,original_storage_key) VALUES('f','owner','p','NQ.csv','csv',1,'hash','ready','originals/nq.csv')").run();
-    const start='2026-01-01T00:00:00.000Z',end='2026-01-01T00:10:00.000Z',later='2026-01-01T00:05:00.000Z';
-    db.prepare("INSERT INTO market_data_file_datasets(id,user_id,file_id,data_kind,instrument,timeframe,timestamp_unit,row_count,start_time,end_time,normalized_storage_key) VALUES('d','owner','f','ohlcv','NQ','1m','ms',11,?,?,'normalized/nq.parquet')").run(start,end);
-    db.prepare('INSERT INTO replay_sessions(id,user_id,name,start_time,end_time,starting_balance_cents,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run('legacy','owner','Practice',start,end,5000000,start,start);
-    db.exec(schema);db.exec(schema);
+    const start='2024-01-01T00:00:00.000Z',end='2025-01-31T23:59:00.000Z';
+    db.prepare("INSERT INTO market_data_file_datasets(id,user_id,file_id,data_kind,instrument,timeframe,timestamp_unit,row_count,start_time,end_time,normalized_storage_key) VALUES('d','owner','f','ohlcv','NQ','1m','ms',500000,?,?,'normalized/nq.parquet')").run(start,end);
     const app=(id:string)=>{const a=new Hono<{Bindings:Env;Variables:AuthContext}>();a.use('*',async(c,next)=>{c.set('db',db);c.set('user',{id,email:id+'@example.test'});await next();});a.route('/',backtesting);return a;};
-    const desktop=app('owner'),other=app('other'),url='/api/backtesting/replay-sessions';
+    const desktop=app('owner'),laptop=app('owner'),other=app('other'),url='/api/backtesting/replay-sessions';
     const write=(a:typeof desktop,uri:string,method:string,body:unknown)=>a.request(uri,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const get=async(id:string)=>(await (await desktop.request(url+'/'+id)).json() as any).session;
-    const base=(await get('legacy'));assert.equal(base.accountId,'legacy');assert.equal(base.canContinue,false);
-    const time=Date.parse(start)/1000;
-    const trade={id:'replay-1',direction:'long',quantity:1,entryPrice:100,exitPrice:110,entryTime:time,exitTime:time+60,pnl:200,rMultiple:2,fills:[
-      {direction:'long',quantity:1,price:100,time,kind:'entry'},
-      {direction:'short',quantity:1,price:110,time:time+60,kind:'exit'}]};
-    const checkpoint={version:1,marketKey:'NQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index:3,barCount:11,time:time+180,orderSequence:2,quantity:1,quantityPresets:[1,2,3,5,10],speed:2,orderType:'market',orderPrice:'',position:null,pendingOrder:null,layout:{v:1,kind:'grid',layout:'1x2',cells:[]}};
-    const save=url+'/legacy/checkpoint';
-    const next={name:'Second day',accountId:'legacy',previousSessionId:'legacy',previousRevision:1,startTime:later,endTime:end};
-    assert.equal((await write(desktop,url,'POST',next)).status,400);
-    assert.equal((await write(desktop,save,'PUT',{revision:0,checkpoint,trades:[trade]})).status,200);
-    assert.equal((await write(other,url,'POST',next)).status,400);
-    assert.equal((await write(desktop,url,'POST',{...next,startTime:start})).status,400);
-    assert.equal((await write(desktop,url,'POST',{...next,previousRevision:0})).status,400);
-    assert.equal((await write(desktop,url,'POST',{...next,previousSessionId:'wrong'})).status,400);
-    const created=await write(desktop,url,'POST',{...next,startingBalance:1});assert.equal(created.status,201);
-    const {session}=await created.json() as any;
-    assert.equal(session.startingBalance,50200);assert.equal(session.accountStartingBalance,50000);assert.equal(session.sequence,2);assert.equal(session.accountId,'legacy');
-    assert.deepEqual(session.priorSessions,[{id:'legacy',instrument:'NQ',trades:[trade]}]);
-    const sealed=await get('legacy');assert.equal(sealed.sealed,true);assert.equal(sealed.revision,2);assert.deepEqual(sealed.priorSessions,[]);
-    assert.equal((await write(desktop,save,'PUT',{revision:2,checkpoint,trades:[trade]})).status,409);
-    assert.equal((await write(desktop,url+'/legacy','DELETE',{revision:2})).status,409);
-    assert.equal((await write(desktop,url,'POST',next)).status,400);
-    const trade2={...trade,entryTime:time+300,exitTime:time+360,pnl:-50,exitPrice:97.5,fills:[{...trade.fills[0],time:time+300},{...trade.fills[1],time:time+360,price:97.5}]};
-    assert.equal((await write(desktop,url+'/'+session.id+'/checkpoint','PUT',{revision:0,checkpoint:{...checkpoint,index:2,barCount:6,time:time+420},trades:[trade2]})).status,200);
-    db.exec(schema);
-    const analytics=await (await desktop.request('/api/backtesting/replay-analytics')).json() as any;
-    assert.equal(analytics.accounts.length,1);assert.equal(analytics.accounts[0].key,'replay::legacy');
-    assert.equal(analytics.accounts[0].startingBalance,50000);assert.equal(analytics.accounts[0].balance,50150);assert.equal(analytics.accounts[0].realizedPnl,150);assert.equal(analytics.accounts[0].tradeCount,2);
-    assert.equal(new Set(analytics.trades.map((t:any)=>t._id)).size,2);
-    assert.ok(analytics.trades.every((t:any)=>t.replayAccountId==='legacy'));
-    assert.equal((await get('legacy')).trades[0].pnl,200);
-    assert.deepEqual((await get(session.id)).priorSessions,[{id:'legacy',instrument:'NQ',trades:[trade]}]);
-    assert.deepEqual(await (await other.request('/api/backtesting/replay-analytics')).json(),{accounts:[],trades:[]});
-    // A flat account with exhausted capital remains reviewable but cannot resume, restart or continue.
-    const lastSave=url+'/'+session.id+'/checkpoint';
-    const loss={...trade2,id:'replay-2',pnl:-50200,entryTime:time+420,exitTime:time+480,
-      fills:[{...trade2.fills[0],time:time+420},{...trade2.fills[1],time:time+480}]};
-    const exhaustedCheckpoint={...checkpoint,index:3,barCount:6,time:time+480};
-    const exhaustedTrades=[trade2,loss];
-    assert.equal((await write(desktop,lastSave,'PUT',{revision:1,checkpoint:exhaustedCheckpoint,trades:exhaustedTrades})).status,200);
-    const exhausted=await get(session.id);assert.equal(exhausted.accountStatus,'depleted');assert.equal(exhausted.canContinue,false);
-    assert.equal((await write(desktop,lastSave,'PUT',{revision:2,checkpoint:{...exhaustedCheckpoint,index:4,time:time+540},trades:exhaustedTrades})).status,409);
-    assert.equal((await write(desktop,lastSave,'PUT',{revision:2,restart:true,checkpoint:{...exhaustedCheckpoint,index:0,time:time+300},trades:[]})).status,409);
-    assert.equal((await write(desktop,url,'POST',{...next,previousSessionId:session.id,previousRevision:2,startTime:'2026-01-01T00:09:00.000Z'})).status,400);
-    assert.equal((await get(session.id)).trades.length,2);
-    // Saving unchanged executions/checkpoint is allowed, so save & exit still works.
-    assert.equal((await write(desktop,lastSave,'PUT',{revision:2,checkpoint:exhaustedCheckpoint,trades:exhaustedTrades})).status,200);
-    const accountUrl='/api/backtesting/replay-accounts/legacy';
-    const snapshot={sessions:[{id:'legacy',revision:2},{id:session.id,revision:3}]};
-    assert.equal((await write(other,accountUrl,'DELETE',snapshot)).status,404);
-    assert.equal((await write(desktop,accountUrl,'DELETE',{sessions:[snapshot.sessions[0]]})).status,409);
-    assert.equal((await write(desktop,accountUrl,'DELETE',{sessions:[snapshot.sessions[0],{id:session.id,revision:2}]})).status,409);
-    assert.equal((await write(desktop,url+'/'+session.id,'DELETE',{revision:2})).status,409);
-    assert.equal((await write(desktop,url+'/'+session.id,'DELETE',{revision:3})).status,200);
-    const reopened=await get('legacy');assert.equal(reopened.sealed,false);assert.equal(reopened.revision,3);
-    assert.equal(reopened.balance,50200);assert.equal(reopened.tradeCount,1);
-    assert.equal((await desktop.request(url+'/'+session.id)).status,404);
-    const again=await write(desktop,url,'POST',{...next,previousRevision:3});assert.equal(again.status,201);
-    const {session:third}=await again.json() as any;
-    assert.equal(third.sequence,2);assert.equal(third.startingBalance,50200);
-    assert.equal((await write(desktop,accountUrl,'DELETE',{sessions:[{id:'legacy',revision:4},{id:third.id,revision:0}]})).status,200);
+    const get=async(id:string)=>(await (await laptop.request(url+'/'+id)).json() as any).session;
+    const availability='/api/backtesting/practice-availability';
+    assert.deepEqual(await (await desktop.request(availability)).json(),{availableMonths:13,requiredMonths:12,ready:true});
+    assert.deepEqual(await (await other.request(availability)).json(),{availableMonths:0,requiredMonths:12,ready:false});
+    const meta={name:'My practice',mode:'practice',startingBalance:50000};
+    assert.equal((await write(other,url,'POST',meta)).status,400);
+    assert.equal((await write(desktop,url,'POST',{...meta,startTime:start,endTime:end})).status,400);
+    assert.equal((await write(desktop,url,'POST',{...meta,mode:'bad'})).status,400);
+    const created=await write(desktop,url,'POST',meta);assert.equal(created.status,201);
+    let session=(await created.json() as any).session;
+    const accountId=session.accountId;
+    assert.equal(session.mode,'practice');assert.equal(session.name,'Year 1 · January');assert.equal(session.accountName,'My practice');
+    const storedPool=(db.prepare('SELECT month_pool_json FROM replay_account_modes WHERE account_id=?').get(accountId) as any).month_pool_json;
+    const pool=JSON.parse(storedPool) as {startTime:string;endTime:string}[];
+    assert.equal(pool.length,12);assert.equal(pool.some(m=>m.startTime===start),false);
+    const used=new Set<string>();
+    const continuation=(s:any)=>({name:'Next month',mode:'practice',accountId,previousSessionId:s.id,previousRevision:s.revision});
+    const checkpoint=(s:any,index:number,extra:Record<string,unknown>={})=>({version:1,marketKey:'NQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index,barCount:11,time:Date.parse(s.startTime)/1000+index*60,orderSequence:2,quantity:1,quantityPresets:[1,2,3,5,10],speed:83,speedMode:'time',orderType:'market',orderPrice:'',position:null,pendingOrder:null,layout:{v:1,kind:'grid',layout:'1x2',cells:[]},...extra});
+    const trade=(s:any,pnl=200)=>{const time=Date.parse(s.startTime)/1000;return {id:'replay-1',direction:'long',quantity:1,entryPrice:100,exitPrice:110,entryTime:time,exitTime:time+60,pnl,rMultiple:2,fills:[{direction:'long',quantity:1,price:100,time,kind:'entry'},{direction:'short',quantity:1,price:110,time:time+60,kind:'exit'}]};};
+    const pending={id:'replay-2',direction:'long',quantity:1,type:'limit',triggerPrice:99,stopPrice:null,targetPrice:null};
+    const firstId=session.id;
+    // A partial month cannot continue, rewind, restart or accept orders at its final bar.
+    assert.equal((await write(desktop,url,'POST',continuation(session))).status,400);
+    const save=url+'/'+session.id+'/checkpoint';
+    assert.equal((await write(desktop,save,'PUT',{revision:0,checkpoint:checkpoint(session,3),trades:[trade(session)]})).status,200);
+    session=await get(session.id);
+    assert.equal(session.canContinue,false);assert.equal(session.balance,50200);
+    assert.equal((await write(desktop,url,'POST',continuation(session))).status,400);
+    assert.equal((await write(desktop,save,'PUT',{revision:1,restart:true,checkpoint:checkpoint(session,0),trades:[]})).status,409);
+    assert.equal((await write(desktop,save,'PUT',{revision:1,checkpoint:checkpoint(session,2),trades:[trade(session)]})).status,409);
+    assert.equal((await write(desktop,save,'PUT',{revision:1,checkpoint:checkpoint(session,10,{pendingOrder:pending}),trades:[trade(session)]})).status,400);
+    assert.equal((await write(desktop,url+'/'+session.id,'PATCH',{revision:1,name:'Reroll'})).status,400);
+    // Complete twelve distinct source months, then continue to year two.
+    for(let month=1;month<=12;month++){
+      assert.ok(pool.some(m=>m.startTime===session.startTime));
+      assert.equal(used.has(session.startTime),false);used.add(session.startTime);
+      assert.equal(session.sequence,month);assert.equal(session.startingBalance,50000+(month-1)*200);
+      const original=await get(session.id);assert.equal(original.startTime,session.startTime);
+      const payload={revision:session.revision,checkpoint:checkpoint(session,10),trades:[trade(session)]};
+      assert.equal((await write(desktop,url+'/'+session.id+'/checkpoint','PUT',payload)).status,200);
+      session=await get(session.id);
+      assert.equal(session.status,'completed');assert.equal(session.canContinue,true);
+      assert.equal((await write(desktop,url+'/'+session.id+'/checkpoint','PUT',{...payload,revision:session.revision,checkpoint:checkpoint(session,9)})).status,409);
+      assert.equal((await write(other,url,'POST',continuation(session))).status,400);
+      assert.equal((await write(desktop,url,'POST',{...continuation(session),previousRevision:session.revision-1})).status,400);
+      assert.equal((await write(desktop,url,'POST',{...continuation(session),startTime:start,endTime:end})).status,400);
+      if(month===1){
+        // Missing original pool data blocks continuation without sealing or rerolling.
+        db.prepare("UPDATE market_data_files SET import_status='uploaded' WHERE id='f'").run();
+        assert.equal((await write(desktop,url,'POST',continuation(session))).status,400);
+        assert.equal((await get(session.id)).revision,session.revision);
+        db.prepare("UPDATE market_data_files SET import_status='ready' WHERE id='f'").run();
+        // New data doesn't replace the already persisted pool.
+        db.prepare("UPDATE market_data_file_datasets SET end_time='2025-03-31T23:59:00.000Z' WHERE id='d'").run();
+      }
+      const nextRequest=continuation(session);
+      const next=await write(laptop,url,'POST',nextRequest);assert.equal(next.status,201);
+      const previous=await get(session.id);assert.equal(previous.sealed,true);assert.equal(previous.revision,session.revision+1);
+      assert.equal((await write(desktop,url,'POST',nextRequest)).status,400);
+      assert.equal((await write(desktop,url+'/'+session.id+'/checkpoint','PUT',{...payload,revision:previous.revision})).status,409);
+      session=(await next.json() as any).session;
+      assert.equal(session.accountId,accountId);
+      assert.equal(session.priorSessions.length,month);
+      assert.equal(session.priorSessions[0].id,firstId);
+      assert.equal(session.priorSessions[0].instrument,'NQ');
+      assert.equal(session.priorSessions[0].trades[0].pnl,200);
+      assert.equal(session.accountStartingBalance,50000);
+      assert.equal(session.startingBalance,50000+month*200);
+      assert.equal((db.prepare('SELECT month_pool_json FROM replay_account_modes WHERE account_id=?').get(accountId) as any).month_pool_json,storedPool);
+      db.exec(schema); // migration stays idempotent and never replaces the pool
+    }
+    assert.equal(used.size,12);assert.equal(session.sequence,13);assert.equal(session.name,'Year 2 · January');assert.ok(used.has(session.startTime));
+    assert.equal((await write(desktop,url+'/'+session.id,'DELETE',{revision:0})).status,409);
+    // Randomized history cannot leak into date-ordered shared analytics.
     assert.deepEqual(await (await desktop.request('/api/backtesting/replay-analytics')).json(),{accounts:[],trades:[]});
-    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM market_data_file_datasets WHERE id='d'").get() as any).n,1);
-    db.exec(schema);
-    assert.deepEqual(await (await desktop.request(url)).json(),{sessions:[]});
-
+    const loss=trade(session,-52400);
+    assert.equal((await write(desktop,url+'/'+session.id+'/checkpoint','PUT',{revision:0,checkpoint:checkpoint(session,10),trades:[loss]})).status,200);
+    const exhausted=await get(session.id);assert.equal(exhausted.accountStatus,'depleted');assert.equal(exhausted.canContinue,false);
+    assert.equal((await write(desktop,url,'POST',continuation(exhausted))).status,400);
+    const classic=(await (await write(desktop,url,'POST',{name:'Classic',mode:'backtest',startingBalance:10000,startTime:start,endTime:'2024-01-01T00:10:00.000Z'})).json() as any).session;
+    assert.equal(classic.mode,'backtest');
+    assert.equal((await write(desktop,url+'/'+classic.id+'/checkpoint','PUT',{revision:0,checkpoint:checkpoint(classic,10),trades:[]})).status,200);
+    const completed=await get(classic.id);assert.equal(completed.canContinue,false);assert.equal(completed.status,'completed');
+    assert.equal((await write(desktop,url,'POST',{...continuation(completed),accountId:classic.accountId})).status,400);
+    assert.equal((await write(desktop,url+'/'+classic.id+'/checkpoint','PUT',{revision:completed.revision,restart:true,checkpoint:checkpoint(classic,0),trades:[]})).status,409);
+    const accounts=(await (await desktop.request('/api/backtesting/replay-analytics')).json() as any).accounts;
+    assert.equal(accounts.length,1);assert.equal(accounts[0].id,classic.id);
+    const all=(await (await desktop.request(url)).json() as any).sessions;
+    const snapshot={sessions:all.filter((s:any)=>s.accountId===accountId).map((s:any)=>({id:s.id,revision:s.revision}))};
+    const accountUrl='/api/backtesting/replay-accounts/'+accountId;
+    assert.equal((await write(other,accountUrl,'DELETE',snapshot)).status,404);
+    assert.equal((await write(desktop,accountUrl,'DELETE',{sessions:snapshot.sessions.slice(1)})).status,409);
+    assert.equal((await write(desktop,accountUrl,'DELETE',snapshot)).status,200);
+    assert.equal((await get(classic.id)).mode,'backtest');
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM market_data_file_datasets').get() as any).n,1);
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM trades').get() as any).n,0);
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM backtesting_trades').get() as any).n,0);
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM replay_account_modes WHERE mode='practice'").get() as any).n,0);
   }finally{db.close();}
 });

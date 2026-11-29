@@ -587,3 +587,14 @@ INSERT OR IGNORE INTO replay_account_sessions(account_id,session_id,sequence)
   SELECT s.id,s.id,1 FROM replay_sessions s
   WHERE NOT EXISTS (SELECT 1 FROM replay_account_sessions m WHERE m.session_id=s.id);
 COMMIT;
+
+-- Account mode is immutable; old replay accounts become finite backtests without
+-- automatically deleting any user's data. New practice accounts own a fixed pool.
+CREATE TABLE IF NOT EXISTS replay_account_modes (
+  account_id TEXT PRIMARY KEY REFERENCES replay_accounts(id) ON DELETE CASCADE,
+  mode TEXT NOT NULL CHECK(mode IN ('backtest','practice')),
+  month_pool_json TEXT,
+  CHECK((mode='backtest' AND month_pool_json IS NULL) OR (mode='practice' AND month_pool_json IS NOT NULL))
+);
+INSERT OR IGNORE INTO replay_account_modes(account_id,mode)
+  SELECT id,'backtest' FROM replay_accounts;
