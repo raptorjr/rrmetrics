@@ -160,8 +160,8 @@ test('practice selects a fixed twelve-month pool without replacement, carries ba
     const write=(a:typeof desktop,uri:string,method:string,body:unknown)=>a.request(uri,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const get=async(id:string)=>(await (await laptop.request(url+'/'+id)).json() as any).session;
     const availability='/api/backtesting/practice-availability';
-    assert.deepEqual(await (await desktop.request(availability)).json(),{availableMonths:13,requiredMonths:12,ready:true});
-    assert.deepEqual(await (await other.request(availability)).json(),{availableMonths:0,requiredMonths:12,ready:false});
+    assert.deepEqual(await (await desktop.request(availability)).json(),{availableMonths:13,requiredMonths:12,ready:true,testMonths:0,testReady:false});
+    assert.deepEqual(await (await other.request(availability)).json(),{availableMonths:0,requiredMonths:12,ready:false,testMonths:0,testReady:false});
     const meta={name:'My practice',mode:'practice',startingBalance:50000};
     assert.equal((await write(other,url,'POST',meta)).status,400);
     assert.equal((await write(desktop,url,'POST',{...meta,startTime:start,endTime:end})).status,400);
@@ -257,4 +257,25 @@ test('practice selects a fixed twelve-month pool without replacement, carries ba
     assert.equal((db.prepare('SELECT COUNT(*) AS n FROM backtesting_trades').get() as any).n,0);
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM replay_account_modes WHERE mode='practice'").get() as any).n,0);
   }finally{db.close();}
+});
+
+test('MNQ development pool permits three months without weakening normal practice',async()=>{
+ const db=new Database(':memory:');try{
+ db.pragma('foreign_keys = ON');db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+ db.prepare("INSERT INTO profiles(id,email,password_hash,created_at) VALUES('owner','owner@example.test','','2026-01-01')").run();
+ db.prepare("INSERT INTO market_data_providers(id,user_id,provider_type,display_name) VALUES('p','owner','historical_futures','Historical Futures')").run();
+ db.prepare("INSERT INTO market_data_files(id,user_id,provider_id,original_filename,input_format,file_size_bytes,content_sha256,import_status,original_storage_key) VALUES('f','owner','p','MNQ.csv','csv',1,'hash','ready','originals/mnq.csv')").run();
+ db.prepare("INSERT INTO market_data_file_datasets(id,user_id,file_id,data_kind,instrument,timeframe,timestamp_unit,row_count,start_time,end_time,normalized_storage_key) VALUES('d','owner','f','ohlcv','MNQ','1m','ms',90000,?,?,'normalized/mnq.parquet')").run('2025-01-02T00:00:00.000Z','2025-03-30T23:59:00.000Z');
+ const {practiceAvailability,createReplaySession,saveReplaySession}=await import('../db/replay-sessions');
+ assert.equal(practiceAvailability(db,'owner').testReady,true);assert.equal(practiceAvailability(db,'owner').ready,false);
+ const meta={name:'Development',mode:'practice',startingBalance:50000};assert.equal(createReplaySession(db,'owner',meta),null);
+ let session=createReplaySession(db,'owner',{...meta,developmentTest:true})!;assert.ok(session.developmentTest);
+ const seen=new Set();for(let i=0;i<4;i++){
+ if(i<3){assert.ok(!seen.has(session.startTime));seen.add(session.startTime);}else assert.ok(seen.has(session.startTime));
+ const checkpoint={version:1,marketKey:'MNQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index:1,barCount:2,time:Date.parse(session.startTime)/1000+60,orderSequence:0,quantity:1,quantityPresets:[1,2,3,5,10],speed:83,speedMode:'time',orderType:'market',orderPrice:'',position:null,pendingOrder:null,layout:{v:1,kind:'grid',cells:[]}};
+ assert.equal('error' in saveReplaySession(db,'owner',session.id,{revision:0,checkpoint:{...checkpoint,marketKey:'NQ::'},trades:[]}),true);
+ assert.equal('error' in saveReplaySession(db,'owner',session.id,{revision:0,checkpoint,trades:[]}),false);
+ session=createReplaySession(db,'owner',{name:'Next',mode:'practice',accountId:session.accountId,previousSessionId:session.id,previousRevision:1})!;assert.ok(session.developmentTest);
+ }
+ }finally{db.close();}
 });
