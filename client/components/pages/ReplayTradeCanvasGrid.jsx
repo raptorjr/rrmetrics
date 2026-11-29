@@ -97,7 +97,7 @@ const ReplayTradeCanvasGrid = ({
   };
   const gridRef = useRef(null);
   const restoredRef = useRef(false);
-  const restoreStartedRef=useRef(false);
+  const restoreStartedRef=useRef(false),restoringViewsRef=useRef(!!restoreLayout);
   const [gridRevision,setGridRevision]=useState(0);
   const [chartTheme,setChartTheme]=useState(()=>readChartTheme());
   const themeRef=useRef(chartTheme), expectedThemeRef=useRef(null);
@@ -130,19 +130,20 @@ const ReplayTradeCanvasGrid = ({
       : cacheRef.current.get(symbol);
   };
   const historyStatus=(widget,through=liveRef.current.replayTime)=>liveRef.current.pagedMode?historyRef.current?.status(widget.getChart(),through*1000)||'loading':'ready';
-  const isExecution=widget=>canTradeReplayChart(widget,liveRef.current.executionSymbol,gridRef.current?.getWidgets()||[]) && !widgetStateRef.current.get(widget)?.loading && historyStatus(widget)==='ready';
+  const isExecution=widget=>canTradeReplayChart(widget,liveRef.current.executionSymbol,gridRef.current?.getWidgets()||[]) && !widgetStateRef.current.get(widget)?.loading;
+  const canInteract=widget=>isExecution(widget)&&historyStatus(widget)==='ready';
+  const reportHistoryError=error=>{if(mountedRef.current)setContextError(error.message||'Unable to load chart history.');};
   const syncShared=(jumped=false)=>{
     const grid=gridRef.current,live=liveRef.current,history=historyRef.current;
-    if(!grid||!history||!live.pagedMode||!live.replayTime)return Promise.resolve();
+    if(!grid||!history||!live.pagedMode||!live.replayTime||restoringViewsRef.current)return Promise.resolve();
     const views=grid.getWidgets().flatMap(widget=>{
       if(widgetStateRef.current.get(widget)?.loading)return [];
       const source=chartHistorySource(seriesFor(widget.getSymbol()));
       if(!source)return [];
+      widgetStateRef.current.set(widget,{...(widgetStateRef.current.get(widget)||{}),symbol:widget.getSymbol(),loading:false});
       return [{chart:widget.getChart(),source,timeframe:widget.getTimeframe(),zone:widget.getChart().getExchangeTimeZone()||null}];
     });
-    return history.sync(views,live.replayTime*1000,jumped).catch(error=>{
-      if(gridRef.current===grid)setContextError(error.message||'Unable to load chart history.');
-    });
+    try{return history.sync(views,live.replayTime*1000,jumped);}catch(error){return Promise.reject(error);}
   };
   const syncData=(widget,force=false,jumped=false)=>{
     const symbol=widget.getSymbol(),series=seriesFor(symbol);
@@ -199,11 +200,11 @@ const ReplayTradeCanvasGrid = ({
     const token={symbol,loading:!source,previous:old.loading?old.previous:old.symbol};
     widgetStateRef.current.set(widget,token);
     if(source){
-      void syncData(widget,true);setGridRevision(v=>v+1);
+      Promise.resolve(syncData(widget,true)).catch(reportHistoryError);setGridRevision(v=>v+1);
       return;
     }
     setContextError('');setGridRevision(v=>v+1);
-    if(liveRef.current.pagedMode)void syncShared();
+    if(liveRef.current.pagedMode)void syncShared().catch(reportHistoryError);
     const work=loadMarket(symbol).then(()=>{
       if(!gridRef.current?.getWidgets().includes(widget)||widgetStateRef.current.get(widget)!==token)return;
       widgetStateRef.current.set(widget,{...token,loading:false});
@@ -296,7 +297,7 @@ const ReplayTradeCanvasGrid = ({
         if(!peers.length&&Object.hasOwn(drawingBankRef.current,symbol))widget.getChart().setDrawings(JSON.parse(JSON.stringify(drawingBankRef.current[symbol])));
         setGridRevision(v=>v+1);
       },
-      onChartMenuItems: (widget,context)=>isExecution(widget)?guardMenuItems(interactionRef.current.chartMenuItems(context),()=>isExecution(widget)):[],
+      onChartMenuItems: (widget,context)=>canInteract(widget)?guardMenuItems(interactionRef.current.chartMenuItems(context),()=>canInteract(widget)):[],
       onActiveChange: index => {
         setActiveChart(index);
         if (onActiveChartChange) onActiveChartChange(index);
@@ -305,7 +306,7 @@ const ReplayTradeCanvasGrid = ({
         widget.setTheme(desiredTheme());
         const chart = widget.getChart();
         chart.setHostReplayViewport(true);
-        if(liveRef.current.pagedMode)chart.on('timeframeChange',()=>{void syncShared();setGridRevision(v=>v+1);});
+        if(liveRef.current.pagedMode)chart.on('timeframeChange',()=>{void syncShared().catch(reportHistoryError);setGridRevision(v=>v+1);});
         // Follow the actual candle body colours by default; explicit user volume colours win.
         const matchVolumeColors=()=>{
           const up=chart.getStyleValue('series.candlestick.upColor'),down=chart.getStyleValue('series.candlestick.downColor');
@@ -329,10 +330,10 @@ const ReplayTradeCanvasGrid = ({
           }
         }
         chart.setTradingConfig({ lineButtons: { reverse: false, trailStop: false, addStops: true, cancel: true, close: true, removeStops: true } });
-        chart.on('orderModify', event => {if(isExecution(widget))interactionRef.current.onOrderModify(event.payload);});
-        chart.on('orderCancel', event => {if(isExecution(widget))interactionRef.current.onOrderCancel(event.payload);});
-        chart.on('positionModify', event => {if(isExecution(widget))interactionRef.current.onPositionModify(event.payload);});
-        chart.on('positionClose', event => {if(isExecution(widget))interactionRef.current.onPositionClose(event.payload);});
+        chart.on('orderModify', event => {if(canInteract(widget))interactionRef.current.onOrderModify(event.payload);});
+        chart.on('orderCancel', event => {if(canInteract(widget))interactionRef.current.onOrderCancel(event.payload);});
+        chart.on('positionModify', event => {if(canInteract(widget))interactionRef.current.onPositionModify(event.payload);});
+        chart.on('positionClose', event => {if(canInteract(widget))interactionRef.current.onPositionClose(event.payload);});
         if(Object.hasOwn(drawingBankRef.current,widget.getSymbol()))chart.setDrawings(JSON.parse(JSON.stringify(drawingBankRef.current[widget.getSymbol()])));
         for(const event of ['drawingCreate','drawingUpdate','drawingRemove'])chart.on(event,()=>{
           if(restoredRef.current&&!widgetStateRef.current.get(widget)?.loading)rememberDrawings(widget,widget.getSymbol());
@@ -379,7 +380,7 @@ const ReplayTradeCanvasGrid = ({
   useLayoutEffect(()=>{
     const grid=gridRef.current;if(!grid)return;
     const jumped=appliedJumpRef.current!==jumpRevision;appliedJumpRef.current=jumpRevision;
-    if(liveRef.current.pagedMode){void syncShared(jumped);return;}
+    if(liveRef.current.pagedMode){void syncShared(jumped).catch(reportHistoryError);return;}
     grid.getWidgets().forEach(widget=>{
       if(!widgetStateRef.current.get(widget)?.loading)void syncData(widget,false,jumped);
       const symbol=widget.getSymbol(),series=cacheRef.current.get(symbol);
@@ -420,6 +421,7 @@ const ReplayTradeCanvasGrid = ({
         }
         if(gridRef.current!==grid)return;
         if(liveRef.current.pagedMode){
+          restoringViewsRef.current=false;
           await syncShared();
           if(gridRef.current!==grid)return;
           if(grid.getWidgets().some(widget=>historyStatus(widget)!=='ready'))throw Error('Unable to load the saved chart history.');
@@ -473,9 +475,10 @@ const ReplayTradeCanvasGrid = ({
         const history=historyStatus(widget);
         const behind=!pagedMode&&series?.loader&&series.loader.nextPageStart+timeframeSeconds(series.baseTimeframe)<=replayTime;
         const waiting=pagedMode&&history!=='ready';
-        return (state?.loading||behind||waiting)&&cell?createPortal(<div className="absolute inset-0 z-20 pointer-events-none flex items-center justify-center bg-bg-page/75"><div role="status" className="rounded-lg bg-bg-surface border border-border px-4 py-3 text-center text-sm text-text-primary shadow-lg"><div className="mx-auto mb-2 h-6 w-6 rounded-full border-2 border-accent border-t-transparent animate-spin"/>{series?.failed||history==='error'?'Historical chart data unavailable. Retry below.':<>Loading {marketFor(widget.getSymbol())?.label||widget.getSymbol()} historical data…</>}</div></div>,cell,'loading-'+index):null;
+        const catchingUp=waiting&&history!=='error'&&historyRef.current?.hasSnapshot(widget.getChart());
+        return (state?.loading||behind||waiting)&&cell?createPortal(<div className={catchingUp?'absolute top-2 right-2 z-20 pointer-events-none':'absolute inset-0 z-20 pointer-events-none flex items-center justify-center bg-bg-page/75'}><div role="status" className="rounded-lg bg-bg-surface border border-border px-4 py-3 text-center text-sm text-text-primary shadow-lg">{!catchingUp&&<div className="mx-auto mb-2 h-6 w-6 rounded-full border-2 border-accent border-t-transparent animate-spin"/>}{series?.failed||history==='error'?'Historical chart data unavailable. Retry below.':catchingUp?'Synchronizing…':<>Loading {marketFor(widget.getSymbol())?.label||widget.getSymbol()} historical data…</>}</div></div>,cell,'loading-'+index):null;
       })}
-      {contextError&&<div className="absolute bottom-3 left-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{contextError}<button className="ml-2 underline" onClick={()=>{for(const series of cacheRef.current.values())series.failed=false;historyRef.current?.retry();setContextError('');setGridRevision(v=>v+1);void syncShared();}}>Retry / dismiss</button></div>}
+      {contextError&&<div className="absolute bottom-3 left-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{contextError}<button className="ml-2 underline" onClick={()=>{for(const series of cacheRef.current.values())series.failed=false;historyRef.current?.retry();setContextError('');setGridRevision(v=>v+1);void syncShared().catch(reportHistoryError);}}>Retry / dismiss</button></div>}
       <ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>
       <ReplayTradingSettings dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} spec={spec}
         chartTheme={chartTheme} onChartThemeChange={chooseTheme} memory={memoryDraft} onMemoryChange={setMemoryDraft} pagedMode={pagedMode} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />
