@@ -52,7 +52,7 @@ function view(db: Db, row: Row, full = false) {
   const finished=!!checkpoint && checkpoint.index===checkpoint.barCount-1 && !checkpoint.position && !checkpoint.pendingOrder;
   const depleted=!checkpoint?.position && Math.round(row.starting_balance_cents+realized*100)<=0;
   return { id: row.id, accountId:m.accountId, accountName:m.accountName, accountStartingBalance:m.accountStartingBalanceCents/100,
-    mode:m.mode,sequence:m.sequence,sessionCount:m.sessionCount,sealed,accountStatus:depleted?'depleted':'active',
+    mode:m.mode,developmentTest:m.mode==='practice'&&JSON.parse(m.monthPoolJson||'[]').length===3,sequence:m.sequence,sessionCount:m.sessionCount,sealed,accountStatus:depleted?'depleted':'active',
     canContinue:m.mode==='practice' && !sealed && finished && Math.round(row.starting_balance_cents+realized*100)>0,
     lastReplayTime:checkpoint?new Date(checkpoint.time*1000).toISOString():null,
     name: row.name, description: row.description, startTime: row.start_time, endTime: row.end_time,
@@ -111,7 +111,8 @@ export function replayAnalytics(db: Db, owner: string) {
 }
 export function practiceAvailability(db: Db, owner: string) {
   const availableMonths=availablePracticeMonths(db,owner).length;
-  return {availableMonths,requiredMonths:PRACTICE_POOL_SIZE,ready:availableMonths>=PRACTICE_POOL_SIZE};
+  const testMonths=availablePracticeMonths(db,owner,true).length;
+  return {availableMonths,requiredMonths:PRACTICE_POOL_SIZE,ready:availableMonths>=PRACTICE_POOL_SIZE,testMonths,testReady:testMonths>=3};
 }
 export function createReplaySession(db: Db, owner: string, input: unknown) {
   if (!record(input) || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 120
@@ -119,6 +120,8 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
     || (input.accountId == null && (!number(input.startingBalance) || input.startingBalance < .01 || input.startingBalance > 1e9))
     || (input.accountId != null && (typeof input.accountId !== 'string' || typeof input.previousSessionId !== 'string' || !integer(input.previousRevision)))
     || (input.accountName != null && (typeof input.accountName !== 'string' || !input.accountName.trim() || input.accountName.length>120))
+    || (input.developmentTest!=null && typeof input.developmentTest!=='boolean')
+    || (input.developmentTest===true && (input.accountId!=null || input.mode!=='practice'))
     || (input.mode != null && !['backtest','practice'].includes(input.mode))) return null;
   const session = randomUUID(), now = new Date().toISOString();
   return db.transaction(()=>{
@@ -142,7 +145,10 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
       cents=Math.round(input.startingBalance*100);
       if(mode==='practice'){
         if(input.startTime!=null||input.endTime!=null)return null;
-        monthPool=availablePracticeMonths(db,owner).slice(0,PRACTICE_POOL_SIZE);
+        const test=input.developmentTest===true;
+        const required=test?3:PRACTICE_POOL_SIZE;
+        monthPool=availablePracticeMonths(db,owner,test).slice(0,required);
+        if(monthPool.length!==required)return null;
         range=pickPracticeMonth(monthPool,[]);
       }else{
         if(typeof input.startTime!=='string'||typeof input.endTime!=='string')return null;
@@ -155,8 +161,8 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
     // If any part of the fixed pool was removed, do not reroll the selected
     // month or seal the previous session. Restore the original data instead.
     if(mode==='practice'){
-      const available=new Set(availablePracticeMonths(db,owner).map(m=>m.startTime));
-      if(!monthPool?.every(m=>available.has(m.startTime)))return null;
+      const available=new Set(availablePracticeMonths(db,owner,monthPool?.length===3).map(m=>m.startTime+'|'+m.endTime));
+      if(!monthPool?.every(m=>available.has(m.startTime+'|'+m.endTime)))return null;
     }
     const covered=db.prepare(`SELECT d.id FROM market_data_file_datasets d JOIN market_data_files f
       ON f.id=d.file_id AND f.user_id=d.user_id WHERE d.user_id=? AND f.import_status='ready'
@@ -257,6 +263,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
     const m=membership(db,row);
     if(m.sequence<m.sessionCount)return {error:'This session is sealed because the account continued in a later session.',status:409} as const;
     if (c.time * 1000 < Date.parse(row.start_time) || c.time * 1000 > Date.parse(row.end_time)) return {error:'Replay time is outside this session.',status:400} as const;
+    if(m.mode==='practice' && JSON.parse(m.monthPoolJson||'[]').length===3 && !c.marketKey.startsWith('MNQ::'))return {error:'Development test accounts use MNQ only.',status:400} as const;
     const prior = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null;
     if (prior && (prior.marketKey !== c.marketKey || prior.timeframe !== c.timeframe || prior.fingerprint !== c.fingerprint || prior.barCount !== c.barCount)) return {error:'Session historical source changed.',status:409} as const;
     if(prior && ((c.index===prior.index && c.time!==prior.time)||(c.index>prior.index && c.time<=prior.time)||(c.index<prior.index && c.time>=prior.time)))return {error:'Replay checkpoint time does not match its progress.',status:409} as const;
