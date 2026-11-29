@@ -217,10 +217,12 @@ backtesting.put('/api/backtesting/account-view', requiresLogin, async (c) => {
 // Independent virtual replay accounts. Never write to broker or manual journal tables.
 backtesting.get('/api/backtesting/replay-sessions', requiresLogin, (c) =>
   c.json({ sessions: replaySessions.listReplaySessions(c.get('db'),c.get('user').id) }));
+backtesting.get('/api/backtesting/practice-availability', requiresLogin, (c) =>
+  c.json(replaySessions.practiceAvailability(c.get('db'),c.get('user').id)));
 backtesting.post('/api/backtesting/replay-sessions', requiresLogin, async (c) => {
   let body: unknown; try { body = await c.req.json(); } catch { return c.json({error:'Invalid session.'},400); }
   const session = replaySessions.createReplaySession(c.get('db'),c.get('user').id,body);
-  return session ? c.json({session},201) : c.json({error:'Choose a valid name and covered historical range. For a new account, enter a positive starting balance. To continue an account, its latest saved session must be flat, have no pending orders, and the new period must start after its last replay time. Refresh the session list if it changed.'},400);
+  return session ? c.json({session},201) : c.json({error:'Choose a valid name and positive starting balance. Backtesting requires a covered date range; virtual practice requires twelve fully covered historical months. Only a completed practice month with positive capital can continue. Refresh the list or restore missing historical data if it changed.'},400);
 });
 backtesting.get('/api/backtesting/replay-sessions/:id', requiresLogin, (c) => {
   const session = replaySessions.getReplaySession(c.get('db'),c.get('user').id,c.req.param('id'));
