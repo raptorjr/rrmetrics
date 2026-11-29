@@ -18,13 +18,20 @@ const WinRateCard = ({ wins, losses, breakevens = 0, total, change, tooltip = 'W
   const losStartDeg = 180 + (total > 0 ? ((wins + neutral) / total) * 180 : 0);
 
   return (
-    <div className="win-rate-card relative flex h-full min-h-0 min-w-0 flex-col gap-2 overflow-hidden rounded-xl border border-border bg-bg-surface p-5" style={{ containerType: 'size', containerName: 'win-rate' }}>
+    <div className="win-rate-card relative flex h-full min-h-0 min-w-0 flex-col gap-2 overflow-hidden rounded-xl border border-border bg-bg-surface p-3" style={{ containerType: 'size', containerName: 'win-rate' }}>
       <style>{`
-        @container win-rate (max-height: 150px) {
+        @container win-rate (max-height: 150px) and (min-width: 220px) {
           .win-rate-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(96px, 1fr); grid-template-rows: 1fr; align-items: center; gap: 8px; }
           .win-rate-header { grid-column: 1; grid-row: 1; }
           .win-rate-gauge-area { grid-column: 2; grid-row: 1; align-self: center; justify-self: end; }
           .win-rate-gauge { width: 96px !important; }
+        }
+        @container win-rate (max-height: 150px) and (max-width: 219px) {
+          .win-rate-layout { gap: 2px; }
+          .win-rate-header > div:first-child { margin-bottom: 2px; }
+          .win-rate-gauge-area { flex: 1 1 0%; min-height: 0; }
+          .win-rate-gauge { width: min(100%, 72px) !important; gap: 0; }
+          .win-rate-header .font-mono { font-size: 1.125rem; line-height: 1.25; }
         }
         @container win-rate (min-height: 151px) {
           .win-rate-layout { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -35,7 +42,7 @@ const WinRateCard = ({ wins, losses, breakevens = 0, total, change, tooltip = 'W
       <div className="win-rate-layout flex h-full min-h-0 min-w-0 flex-col gap-2">
       <div className="win-rate-header relative z-10 min-w-0 shrink-0">
         <div className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-text-secondary">
-          Win Rate <InfoTooltip text={tooltip} />
+          <span className="min-w-0">Win Rate</span> <InfoTooltip text={tooltip} />
         </div>
         <div className="flex items-baseline gap-2">
           <div className="font-mono text-2xl font-bold text-text-primary">{winRate.toFixed(1)}%</div>
