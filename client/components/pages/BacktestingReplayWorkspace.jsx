@@ -348,7 +348,9 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const stats = useMemo(() => calculateTradeStats(closedTrades), [closedTrades]);
   const scopedStats=useMemo(()=>buildReplayStatistics(session.priorSessions||[],closedTrades,position,ticker),[session.priorSessions,closedTrades,position,ticker]);
   const tradingDay=replayTradingDay(currentCandle?.time);
-  const todayStats=scopedStats.day(tradingDay);
+  // A random source month can recur in a later virtual year. Today's results
+  // must never include another virtual month's executions on the same date.
+  const todayStats=useMemo(()=>buildReplayStatistics([],closedTrades,position,ticker),[closedTrades,position,ticker]).day(tradingDay);
   const statisticsViews={today:todayStats,session:scopedStats.session,account:scopedStats.account};
   const displayStats=statisticsViews[statsScope];
   const views=Object.values(statisticsViews);
@@ -362,7 +364,10 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const unrealizedPnl = position ? calculateTradePnl(position, currentPrice, spec.pointValue) : 0;
   const capitalExhausted=!position && Math.round((session.startingBalance+stats.netPnl)*100)<=0;
   const exhaustedNow=useCallback(()=>!positionRef.current && Math.round((session.startingBalance+closedTradesRef.current.reduce((sum,t)=>sum+t.pnl,0))*100)<=0,[session.startingBalance]);
-  const canSeek = !capitalExhausted && chartReady && !savingExit && !conflictRef.current && !position && !pendingOrder && closedTrades.length === 0;
+  const atPeriodEnd=candles.length>0 && currentIndex>=candles.length-1;
+  const periodFinished=atPeriodEnd && !position && !pendingOrder;
+  const atPeriodEndNow=()=>candlesRef.current.length>0 && currentIndexRef.current>=candlesRef.current.length-1;
+  const canSeek = session.mode!=='practice' && !atPeriodEnd && !capitalExhausted && chartReady && !savingExit && !conflictRef.current && !position && !pendingOrder && closedTrades.length === 0;
 
   useEffect(() => { candlesRef.current = candles; }, [candles]);
   useEffect(() => { currentIndexRef.current = currentIndex; }, [currentIndex]);
@@ -405,8 +410,13 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       if (result.error) setError(result.error);
       else commitFill(result, result.reason, result.price);
     }
-    if (nextIndex >= data.length - 1) setIsPlaying(false);
-  }, [spec, commitFill, chartReady,exhaustedNow]);
+    if (nextIndex >= data.length - 1) {
+      setIsPlaying(false);
+      pendingOrderRef.current=null;setPendingOrder(null);
+      if(positionRef.current)closePosition(positionRef.current,data[nextIndex].close,data[nextIndex].time,'End of period');
+      setMessage('Period complete. Save & exit to review the results.');
+    }
+  }, [spec, commitFill, closePosition,chartReady,exhaustedNow]);
 
   useEffect(() => { advanceOneRef.current = advanceOne; }, [advanceOne]);
 
@@ -463,6 +473,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
 
   const openPosition = (direction, options = {}) => {
     if(exhaustedNow()){setError('Account capital exhausted. Create a new account to continue trading.');return;}
+    if(atPeriodEndNow()){setError('This historical period has ended. Save & exit to review the results.');return;}
     const candle = latestCandle();
     if (exitRef.current || conflictRef.current || !chartReady || !candle || historicalLoading) { setError('Select an available historical market and period before placing a trade.'); return; }
     if (pendingOrderRef.current) return;
@@ -549,6 +560,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       return items;
     }
     if (pending) return [{ label: 'Cancel pending order', onSelect: () => cancelPendingOrder(pending.id) }];
+    if(atPeriodEndNow())return [];
     // A menu opened on a previous market/session must not submit after data changes.
     const sessionBars = candlesRef.current;
     return replayOrderMenu(price, candle.close, quantityPresets, quantity,
@@ -630,10 +642,10 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     exitRef.current=false;setSavingExit(false);
   };
   const restartSession=async()=>{
-    if(!chartReady||savingExit||exitRef.current||conflictRef.current||exhaustedNow()||chartPendingRef.current?.())return;
+    if(session.mode==='practice'||atPeriodEndNow()||!chartReady||savingExit||exitRef.current||conflictRef.current||exhaustedNow()||chartPendingRef.current?.())return;
     setIsPlaying(false);
     if(!(await askConfirm({title:'Restart replay session?',message:'This permanently clears its simulated trades, open position and working orders and restores the starting balance. Chart drawings are cleared; layout and indicators are kept.',danger:true,confirmLabel:'Restart session'})))return;
-    if(!chartReady||savingExit||exitRef.current||conflictRef.current||exhaustedNow())return;
+    if(session.mode==='practice'||atPeriodEndNow()||!chartReady||savingExit||exitRef.current||conflictRef.current||exhaustedNow())return;
     exitRef.current=true;setIsPlaying(false);setSavingExit(true);
     try{
       if(saveInFlight.current)await saveInFlight.current;
@@ -686,6 +698,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       </header>
       {saveStatus!=='Saved'&&!/^(Saving|Restoring|Restarting|Not saved|Waiting)/.test(saveStatus)&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="alert">{saveStatus}</div>}
       {capitalExhausted&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="status">Account capital exhausted. Trading and restart are disabled. Save &amp; exit to review this session or create a new account.</div>}
+      {periodFinished&&<div className="shrink-0 px-3 py-2 text-xs text-positive" role="status">{session.mode==='practice'?'Practice month complete. Save & exit to review the results and take a break before starting the next month.':'Backtest complete. Save & exit to review the results.'}</div>}
       {importError&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="alert">{importError}</div>}
       {conflictRef.current&&<div className="shrink-0 px-3 py-2 text-xs text-negative">Session changed on another device. Saving is blocked. <button onClick={async()=>{if(await askConfirm({title:'Discard unsaved changes?',message:'Discard unsaved changes on this device and return to the session list?',danger:true,confirmLabel:'Discard changes'}))onExit();}} className="underline">Return to session list</button></div>}
       <div className="flex-1 min-h-0 grid grid-cols-[minmax(0,1fr)_300px] gap-1 overflow-hidden" inert={savingExit||conflictRef.current?true:undefined}>
@@ -738,7 +751,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
               <button type="button" onClick={() => { if (!canSeek) return; setIsPlaying(false); const next = Math.max(0, currentIndexRef.current - 1); currentIndexRef.current = next; setCurrentIndex(next); }} disabled={!candles.length || !canSeek || currentIndex === 0} title="Previous candle" aria-label="Previous candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="inline-block rotate-180 text-xl leading-none">▶|</span></button>
               <button type="button" onClick={() => {setLockedMarket(true);setIsPlaying(value => !value);}} disabled={capitalExhausted || !chartReady || !candles.length || (!isPlaying && currentIndex >= candles.length - 1)} aria-label={isPlaying ? 'Pause replay' : 'Play replay'} className="w-10 h-10 inline-flex items-center justify-center rounded-lg bg-accent text-accent-text text-sm font-semibold disabled:opacity-40">{isPlaying ? 'Ⅱ' : '▶'}</button>
               <button type="button" onClick={() => { setIsPlaying(false); advanceOne(); }} disabled={capitalExhausted || !chartReady || !candles.length || currentIndex >= candles.length - 1} title="Next candle" aria-label="Next candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none">▶|</span></button>
-              <button type="button" onClick={restartSession} disabled={capitalExhausted||!chartReady||savingExit} title="Restart session and reset its simulated trades" aria-label="Restart session" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30 text-xl">↺</button>
+              <button type="button" onClick={restartSession} disabled={session.mode==='practice'||atPeriodEnd||capitalExhausted||!chartReady||savingExit} title="Restart session and reset its simulated trades" aria-label="Restart session" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30 text-xl">↺</button>
               </div>
               <div className="justify-self-end flex flex-col items-center gap-1 text-xs text-text-secondary">
               <div className="flex items-center gap-2">
@@ -776,7 +789,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
               <span>{candles.length ? formatBarTime(candles[0].time) : ''}</span>
               <span>{candles.length ? formatBarTime(candles[candles.length - 1].time) : ''}</span>
             </div>
-            {!canSeek && <div className="text-xs text-text-secondary">Rewind and seeking are disabled after a simulated trade to preserve execution history.</div>}
+            {!canSeek && <div className="text-xs text-text-secondary">{session.mode==='practice'?'Virtual practice is forward-only.':atPeriodEnd?'This period is complete.':'Rewind and seeking are disabled after a simulated trade to preserve execution history.'}</div>}
           </div>
         </div>
 
@@ -798,7 +811,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             <div className="grid grid-cols-2 gap-2">
               {['long', 'short'].map(direction => {
                 const { error: draftError } = validateReplayOrderDraft(position, direction, quantity, orderType, orderPrice, currentPrice, spec);
-                const disabled = capitalExhausted || !chartReady || !candles.length || historicalLoading || !!pendingOrder || !!draftError;
+                const disabled = atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || !!pendingOrder || !!draftError;
                 const action = !position ? '' : position.direction === direction ? 'Add' : quantity === position.quantity ? 'Close' : 'Reduce';
                 return <button key={direction} type="button" onClick={() => openPosition(direction)} title={pendingOrder ? 'Cancel the working order before submitting another.' : draftError || undefined} disabled={disabled} className={'py-2 rounded-lg text-white text-sm font-semibold disabled:opacity-40 ' + (direction === 'long' ? 'bg-positive' : 'bg-negative')}>
                   {direction === 'long' ? 'BUY' : 'SELL'} {quantity} @ {orderType === 'stop_market' ? 'STOP' : orderType.toUpperCase()}
@@ -815,11 +828,11 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           </div>
 
           <div className="mt-auto shrink-0 bg-bg-surface border border-border rounded-lg p-3 space-y-2">
-            <h3 className="text-sm font-semibold">Backtest statistics</h3>
+            <h3 className="text-sm font-semibold">{session.mode==='practice'?'Practice statistics':'Backtest statistics'}</h3>
             <div className="flex rounded-lg bg-bg-input p-0.5 gap-0.5" role="group" aria-label="Statistics period">
-              {['today','session','account'].map(scope=><button key={scope} type="button" aria-pressed={statsScope===scope} onClick={()=>setStatsScope(scope)} className={'flex-1 rounded-md px-2 py-1.5 text-xs font-medium '+(statsScope===scope?'bg-accent text-accent-text':'text-text-secondary hover:text-text-primary')}>{scope[0].toUpperCase()+scope.slice(1)}</button>)}
+              {['today','session','account'].map(scope=><button key={scope} type="button" aria-pressed={statsScope===scope} onClick={()=>setStatsScope(scope)} className={'flex-1 rounded-md px-2 py-1.5 text-xs font-medium '+(statsScope===scope?'bg-accent text-accent-text':'text-text-secondary hover:text-text-primary')}>{scope==='session'&&session.mode==='practice'?'Month':scope[0].toUpperCase()+scope.slice(1)}</button>)}
             </div>
-            <p className="text-[10px] text-text-secondary" title={statsScope==='today'?'Historical trading date; day rolls at 18:00 New York time. Includes earlier sessions of this account.':undefined}>{statsScope==='today'?dayLabel+' · 18:00 ET rollover':statsScope==='session'?'Current replay session':'All sessions through current replay'}</p>
+            <p className="text-[10px] text-text-secondary" title={statsScope==='today'?'Historical trading date within this replay period; day rolls at 18:00 New York time.':undefined}>{statsScope==='today'?dayLabel+' · 18:00 ET rollover':statsScope==='session'?(session.mode==='practice'?'Current virtual month':'Current replay session'):'All sessions through current replay'}</p>
             <div className="grid grid-cols-2 gap-2">
               <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Closed trades</div><div className="text-xl font-semibold text-text-primary">{displayStats.total}</div></div>
               <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Win rate</div><div className="text-xl font-semibold text-text-primary">{displayStats.winRate.toFixed(1)}%</div></div>
