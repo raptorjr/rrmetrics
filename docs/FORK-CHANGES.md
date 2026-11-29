@@ -1,3 +1,10 @@
+## Bounded replay execution and independent chart history
+
+- Paged sessions now address execution bars by absolute session index, keep the current and prefetched pages, and discard completed execution pages independently of chart history. Resume and explicit seek address the required page directly. Forward Go to still evaluates every underlying bar while a position or working order exists.
+- Each active chart keeps its own exact-resolution revealed history. The host streams original bars into calendar-aware aggregates using TradeCanvas's bucket function, including the partially revealed current aggregate. Changing timeframe rebuilds from source or uses a valid cached aggregate; no future prices are exposed and no indicator warm-up is silently shortened. Legacy content-hash sessions keep their original loading behavior.
+- Advanced replay Settings: automatic three-page raw cache per market (1/3/6/12 selectable) and optional minimum resolution for retaining up to two inactive chart histories (automatic retains only active charts). Settings are profile-scoped, backward compatible, and do not alter execution resolution. Active fine-resolution charts still retain their own entire revealed history; direct chart rebuild/scroll is not yet a fully bounded indicator-state solution.
+- No database migration or TradeCanvas dependency change. Tick replay itself is not implemented; future tick pages must preserve nanosecond timestamps and equal-time source sequence rather than using candle deduplication.
+
 ## Shared historical coverage and progressive replay
 
 - Compatible base-resolution datasets now form shared client/server coverage envelopes across adjacent candle intervals and ordinary CME equity/metal daily and weekend closures. Source symbols and base resolutions remain separate. This is metadata coverage, not proof of internal completeness; special holiday calendars are not yet modeled.

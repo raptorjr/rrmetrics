@@ -47,3 +47,32 @@ test('page errors preserve previous prefix and allow retry; changed or truncated
   const original=await x.readNext();await assert.rejects(x.readNext(),/does not match/);assert.equal(x.candles,original);
  }
 });
+
+test('absolute seek fetches only the target page and evicts raw prices without building a prefix',async()=>{
+ const {request,requests}=mock();
+ const loader=await createReplayPageLoader(market,start,end,request,undefined,1);
+ const late=await loader.readPageAt(5);
+ assert.equal(late.firstIndex,3);assert.equal(late.bars[2].time,times[5]/1000);
+ assert.equal(requests.length,2);assert.equal(Date.parse(requests[1].get('start')),times[3]);
+ assert.equal(loader.candles.length,0);assert.equal(loader.pageFirstIndexAt(5),3);
+ const early=await loader.readPageAt(0);assert.equal(early.firstIndex,0);assert.equal(loader.cacheSize,1);assert.equal(loader.peekPageAt(5),null);
+ assert.equal(loader.pageFirstIndexAt(5),3);assert.equal(loader.totalBars,6);
+ const again=await loader.readPageAt(4);assert.deepEqual(again,late);assert.equal(requests.length,4);
+ loader.resizeCache(3);await loader.readPageAt(0);assert.equal(loader.cacheSize,2);
+ loader.resizeCache(1);assert.equal(loader.cacheSize,1);
+});
+test('revealed page visitor carries an absolute cursor through boundaries without reading future prices into chart history',async()=>{
+ const {request,requests}=mock();
+ const loader=await createReplayPageLoader(market,start,end,request,undefined,1);
+ const seen=[];
+ let next=await loader.visitRevealed(0,times[2]/1000+10,10,(bars,offset)=>seen.push([offset,bars.map(b=>b.time)]));
+ assert.equal(next,3);assert.equal(requests.length,2);
+ next=await loader.visitRevealed(next,times[3]/1000+10,10,(bars,offset)=>seen.push([offset,bars.map(b=>b.time)]));
+ assert.equal(next,4);assert.deepEqual(seen,[[0,times.slice(0,3).map(t=>t/1000)],[3,[times[3]/1000]]]);
+ assert.equal(loader.cacheSize,1);assert.equal(loader.candles.length,0);
+});
+test('random-access page failures are retryable and do not poison the bounded cache',async()=>{
+ const opts={fail:true};const loader=await createReplayPageLoader(market,start,end,mock(opts).request,undefined,1);
+ await assert.rejects(loader.readPageAt(4),/Source changed/);
+ assert.equal(loader.cacheSize,0);assert.equal((await loader.readPageAt(4)).firstIndex,3);
+});

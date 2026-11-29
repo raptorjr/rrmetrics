@@ -1,7 +1,7 @@
 const React = require('react');
-const { LABEL_UNITS, formatTradingAmounts } = require('../../utils/replayTradingDisplay');
+const { LABEL_UNITS, formatTradingAmounts, defaultMemory, RAW_CACHE_CHOICES, RETAINED_RESOLUTIONS } = require('../../utils/replayTradingDisplay');
 
-function ReplayTradingSettings({ dialogRef, units, onChange, spec, status, error, onRetry, onSave, onDiscard, chartTheme, onChartThemeChange }) {
+function ReplayTradingSettings({ dialogRef, units, onChange, spec, status, error, onRetry, onSave, onDiscard, chartTheme, onChartThemeChange, memory, onMemoryChange, pagedMode }) {
   const entry = spec.basePrice;
   const ready = status === 'ready';
   const saving = status === 'saving';
@@ -55,10 +55,19 @@ function ReplayTradingSettings({ dialogRef, units, onChange, spec, status, error
           <div className="flex flex-wrap items-center gap-2"><span className="text-red-400 font-semibold">SL</span><span>{preview(-80)}</span></div>
         </div>
         <p className="text-xs text-text-muted">Currency includes all contracts. Points, ticks and percentage describe price movement. Pending entries show distance from the current market, not profit or loss.</p>
+        <details className="border border-border rounded-lg p-3">
+          <summary className="font-semibold text-sm cursor-pointer">Advanced · historical data cache</summary>
+          <div className="space-y-3 mt-3">
+            <div><label className="block text-sm" htmlFor="rr-raw-cache">Raw source page cache per market</label><select id="rr-raw-cache" disabled={!ready} value={memory.rawPages} onChange={e=>onMemoryChange({...memory,rawPages:Number(e.target.value)})} className="mt-1 w-full rounded border border-border bg-bg-input px-2 py-2 text-sm">{RAW_CACHE_CHOICES.map(n=><option key={n} value={n}>{n===3?'Automatic · 3 pages':n+' '+(n===1?'page':'pages')}</option>)}</select><p className="text-xs text-text-secondary mt-1">Up to 20,000 source bars per page. A smaller cache uses less memory; execution always uses the original resolution.</p></div>
+            <div><label className="block text-sm" htmlFor="rr-chart-cache">Minimum retained inactive chart resolution</label><select id="rr-chart-cache" disabled={!ready} value={memory.retainedResolution} onChange={e=>onMemoryChange({...memory,retainedResolution:e.target.value})} className="mt-1 w-full rounded border border-border bg-bg-input px-2 py-2 text-sm">{RETAINED_RESOLUTIONS.map(tf=><option key={tf} value={tf}>{tf==='auto'?'Automatic · active charts only':tf}</option>)}</select><p className="text-xs text-text-secondary mt-1">Keep up to two recently used inactive chart series at or above this timeframe for quicker switching. Active charts keep their exact timeframe history; finer data can always be reloaded from disk.</p></div>
+            {!pagedMode&&<p className="text-xs text-text-secondary">These preferences apply to paged replay sessions, not legacy content-hash sessions.</p>}
+            <p className="text-xs text-text-secondary">Saved for all devices. Imported source files and indicator calculations are not changed.</p>
+          </div>
+        </details>
         {status === 'loading' && <p role="status" className="text-xs text-text-muted">Loading saved settings…</p>}
         {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-          <button type="button" disabled={!ready} className="text-sm text-text-secondary hover:text-text-primary disabled:opacity-40" onClick={() => onChange(['currency'])}>Reset defaults</button>
+          <button type="button" disabled={!ready} className="text-sm text-text-secondary hover:text-text-primary disabled:opacity-40" onClick={() => {onChange(['currency']);onMemoryChange(defaultMemory());}}>Reset defaults</button>
           <div className="flex items-center gap-2">
             <button type="button" disabled={saving} className="text-sm text-text-secondary disabled:opacity-40" onClick={close}>Cancel</button>
             {status === 'load-error' ? <button type="button" onClick={onRetry} className="rounded-lg bg-accent text-accent-text px-4 py-2 text-sm font-semibold">Retry</button> :

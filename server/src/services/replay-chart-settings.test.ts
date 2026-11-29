@@ -39,5 +39,14 @@ test('replay chart preferences persist per profile, validate requests and surviv
     db.exec(schema);
     assert.deepEqual(readReplayChartSettings(db, 'desktop-profile'), { version: 1, labelUnits: ['currency', 'ticks'] });
     assert.deepEqual(readReplayChartSettings(db, 'other-profile'), { version: 1, labelUnits: ['points'] });
+    const memory={rawPages:1,retainedResolution:'1m'};
+    assert.equal((await put(desktop,{version:1,labelUnits:['currency'],memory})).status,200);
+    assert.deepEqual(await (await laptop.request(url)).json(),{settings:{version:1,labelUnits:['currency'],memory}});
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
+    assert.deepEqual(readReplayChartSettings(db,'desktop-profile'),{version:1,labelUnits:['ticks'],memory});
+    assert.deepEqual(readReplayChartSettings(db,'other-profile'),{version:1,labelUnits:['points']});
+    for(const bad of [{rawPages:0,retainedResolution:'1m'},{rawPages:100,retainedResolution:'auto'},{rawPages:3,retainedResolution:'bad'},null]){
+      assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],memory:bad})).status,400);
+    }
   } finally { db.close(); }
 });

@@ -26,3 +26,12 @@ test('all units use correct direction, quantity and instrument tick size', () =>
   assert.equal(formatPendingDistance({ quantity: 2 }, 24980, 25000, spec, ['currency', 'ticks']), '$800.00 · 80 ticks away');
   assert.equal(formatPendingDistance({ quantity: 2 }, 24980, 0, spec, ['currency']), '');
 });
+
+test('advanced replay memory preferences round trip without affecting execution or label units',async()=>{
+ const {loadReplayChartPreferences,saveReplayChartPreferences,normalizeReplayMemory}=require('./replayTradingDisplay');
+ let stored=null;const request=async(url,options)=>{if(options?.method==='PUT')stored=JSON.parse(options.body);return {ok:true,json:async()=>({settings:stored})};};
+ assert.deepEqual(await loadReplayChartPreferences(request),{units:['currency'],memory:{rawPages:3,retainedResolution:'auto'}});
+ assert.deepEqual(await saveReplayChartPreferences(['points'],{rawPages:1,retainedResolution:'1m'},request),{units:['points'],memory:{rawPages:1,retainedResolution:'1m'}});
+ assert.deepEqual(await loadReplayChartPreferences(request),{units:['points'],memory:{rawPages:1,retainedResolution:'1m'}});
+ assert.deepEqual(normalizeReplayMemory({rawPages:500,retainedResolution:'bad'}),{rawPages:3,retainedResolution:'auto'});
+});
