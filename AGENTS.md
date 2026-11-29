@@ -38,6 +38,7 @@ Do not deploy to the user's running Unraid installation unless the user explicit
 
 - Preserve existing workflows and functionality unless a change explicitly calls for altering them.
 - Prefer reusable components and shared systems over duplicated implementations.
+- Treat the fork `raptorjr/tradecanvas` as a component we control. Implement reusable chart data, rendering, aggregation, indicator and memory improvements in the library when they belong there; keep RR Metrics-specific execution, accounts, persistence and data-source access in RR Metrics. Pin exact tested fork commits and verify both repositories before requesting a deployment.
 - TradeCanvas is the standard chart engine for all market-price, execution, replay and future live-trading charts. Do not introduce TradingView Lightweight Charts, KLineCharts or another competing market-chart library. Migrate remaining chart needs to TradeCanvas when suitable; existing lightweight statistical visualizations need not be rewritten gratuitously. Preserve required historical copyright and attribution notices.
 - Public distribution through Unraid Community Applications is a long-term product goal. Follow [the public release roadmap](docs/PUBLIC-RELEASE-ROADMAP.md); do not publish images or submit an application until the user explicitly approves release and the compliance/security gates are satisfied.
 - Maintain consistent visual language, responsive behaviour, accessibility, and clear explanations for trading metrics.
