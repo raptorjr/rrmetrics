@@ -240,7 +240,7 @@ export function deleteReplayAccount(db:Db,owner:string,accountId:string,input:un
 export function saveReplaySession(db: Db, owner: string, session: string, input: unknown) {
   if (!record(input) || !integer(input.revision) || !record(input.checkpoint) || !Array.isArray(input.trades)) return { error:'Invalid checkpoint.', status:400 } as const;
   const c = input.checkpoint, trades = input.trades;
-  if (c.version !== 1 || typeof c.marketKey !== 'string' || c.marketKey.length > 200 || typeof c.timeframe !== 'string'
+  if (c.version !== 1 || (c.sourceMode!=null&&c.sourceMode!=='paged-v1') || typeof c.marketKey !== 'string' || c.marketKey.length > 200 || typeof c.timeframe !== 'string'
     || typeof c.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(c.fingerprint)
     || !integer(c.index) || c.index < 0 || !integer(c.barCount) || c.barCount < 2 || c.index >= c.barCount || !integer(c.time)
     || !integer(c.orderSequence) || c.orderSequence < 0 || !qty(c.quantity)
@@ -259,7 +259,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
     if (c.time * 1000 < Date.parse(row.start_time) || c.time * 1000 > Date.parse(row.end_time)) return {error:'Replay time is outside this session.',status:400} as const;
     if(m.mode==='practice' && JSON.parse(m.monthPoolJson||'[]').length===3 && !c.marketKey.startsWith('MNQ::'))return {error:'Development test accounts use MNQ only.',status:400} as const;
     const prior = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null;
-    if (prior && (prior.marketKey !== c.marketKey || prior.timeframe !== c.timeframe || prior.fingerprint !== c.fingerprint || prior.barCount !== c.barCount)) return {error:'Session historical source changed.',status:409} as const;
+    if (prior && (prior.sourceMode !== c.sourceMode || prior.marketKey !== c.marketKey || prior.timeframe !== c.timeframe || prior.fingerprint !== c.fingerprint || prior.barCount !== c.barCount)) return {error:'Session historical source changed.',status:409} as const;
     if(prior && ((c.index===prior.index && c.time!==prior.time)||(c.index>prior.index && c.time<=prior.time)||(c.index<prior.index && c.time>=prior.time)))return {error:'Replay checkpoint time does not match its progress.',status:409} as const;
     // Reset is an explicit, revision-checked destructive operation, never a normal autosave.
     const restart = input.restart === true;
