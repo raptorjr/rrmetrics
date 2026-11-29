@@ -1,5 +1,6 @@
 import type { Db } from './connection';
 import { randomUUID } from 'node:crypto';
+import { availablePracticeMonths, pickPracticeMonth, PRACTICE_POOL_SIZE, type PracticeMonth } from './replay-practice';
 
 type Json = Record<string, any>;
 const record = (x: unknown): x is Json => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -30,11 +31,12 @@ function rowFor(db: Db, owner: string, session: string) {
 function allTrades(db: Db, session: string): Json[] {
   return (db.prepare('SELECT trade_json FROM replay_session_trades WHERE session_id=? ORDER BY rowid').all(session) as {trade_json:string}[]).map(x => JSON.parse(x.trade_json));
 }
-type Membership = {accountId:string;accountName:string;accountStartingBalanceCents:number;sequence:number;sessionCount:number};
+type Membership = {mode:'backtest'|'practice';monthPoolJson:string|null;accountId:string;accountName:string;accountStartingBalanceCents:number;sequence:number;sessionCount:number};
 function membership(db:Db,row:Row):Membership {
   return db.prepare(`SELECT a.id AS accountId,a.name AS accountName,a.starting_balance_cents AS accountStartingBalanceCents,
-    m.sequence,(SELECT COUNT(*) FROM replay_account_sessions WHERE account_id=a.id) AS sessionCount
+    m.sequence,am.mode,am.month_pool_json AS monthPoolJson,(SELECT COUNT(*) FROM replay_account_sessions WHERE account_id=a.id) AS sessionCount
     FROM replay_account_sessions m JOIN replay_accounts a ON a.id=m.account_id
+    JOIN replay_account_modes am ON am.account_id=a.id
     WHERE m.session_id=? AND a.user_id=?`).get(row.id,row.user_id) as Membership;
 }
 function accountRows(db:Db,owner:string,accountId:string):Row[] {
@@ -47,17 +49,18 @@ function view(db: Db, row: Row, full = false) {
   const realized = trades.reduce((sum,t) => sum + t.pnl, 0) + (checkpoint?.position?.realizedPnl ?? 0);
   const m=membership(db,row);
   const sealed=m.sequence<m.sessionCount;
+  const finished=!!checkpoint && checkpoint.index===checkpoint.barCount-1 && !checkpoint.position && !checkpoint.pendingOrder;
   const depleted=!checkpoint?.position && Math.round(row.starting_balance_cents+realized*100)<=0;
   return { id: row.id, accountId:m.accountId, accountName:m.accountName, accountStartingBalance:m.accountStartingBalanceCents/100,
-    sequence:m.sequence,sessionCount:m.sessionCount,sealed,accountStatus:depleted?'depleted':'active',
-    canContinue:!sealed && !!checkpoint && !checkpoint.position && !checkpoint.pendingOrder && Math.round(row.starting_balance_cents+realized*100)>0,
+    mode:m.mode,sequence:m.sequence,sessionCount:m.sessionCount,sealed,accountStatus:depleted?'depleted':'active',
+    canContinue:m.mode==='practice' && !sealed && finished && Math.round(row.starting_balance_cents+realized*100)>0,
     lastReplayTime:checkpoint?new Date(checkpoint.time*1000).toISOString():null,
     name: row.name, description: row.description, startTime: row.start_time, endTime: row.end_time,
     startingBalance: row.starting_balance_cents / 100, revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at,
     realizedPnl: realized, balance: row.starting_balance_cents / 100 + realized, tradeCount: trades.length,
     winRate: trades.length ? 100 * trades.filter(t => t.pnl > 0).length / trades.length : 0,
     progress: checkpoint ? Math.round(100 * checkpoint.index / Math.max(1, checkpoint.barCount - 1)) : 0,
-    status: sealed || (checkpoint && checkpoint.index === checkpoint.barCount - 1 && !checkpoint.position && !checkpoint.pendingOrder) ? 'completed' : 'in_progress',
+    status: sealed || finished ? 'completed' : 'in_progress',
     ...(full ? { checkpoint, trades } : {}) };
 }
 export function listReplaySessions(db: Db, owner: string) {
@@ -104,40 +107,71 @@ export function replayAnalytics(db: Db, owner: string) {
     return {accounts,trades};
   })();
 }
+export function practiceAvailability(db: Db, owner: string) {
+  const availableMonths=availablePracticeMonths(db,owner).length;
+  return {availableMonths,requiredMonths:PRACTICE_POOL_SIZE,ready:availableMonths>=PRACTICE_POOL_SIZE};
+}
 export function createReplaySession(db: Db, owner: string, input: unknown) {
   if (!record(input) || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 120
     || (input.description != null && (typeof input.description !== 'string' || input.description.length > 2000))
     || (input.accountId == null && (!number(input.startingBalance) || input.startingBalance < .01 || input.startingBalance > 1e9))
     || (input.accountId != null && (typeof input.accountId !== 'string' || typeof input.previousSessionId !== 'string' || !integer(input.previousRevision)))
     || (input.accountName != null && (typeof input.accountName !== 'string' || !input.accountName.trim() || input.accountName.length>120))
-    || typeof input.startTime !== 'string' || typeof input.endTime !== 'string') return null;
-  const start = Date.parse(input.startTime), end = Date.parse(input.endTime);
-  if (!number(start) || !number(end) || end <= start) return null;
-  const startIso = new Date(start).toISOString(), endIso = new Date(end).toISOString();
-  // First release supports a range contained in a ready OHLCV dataset.
-  const covered = db.prepare(`SELECT d.id FROM market_data_file_datasets d JOIN market_data_files f
-    ON f.id=d.file_id AND f.user_id=d.user_id WHERE d.user_id=? AND f.import_status='ready'
-    AND d.data_kind != 'trades' AND d.start_time<=? AND d.end_time>=? LIMIT 1`).get(owner,startIso,endIso);
-  if (!covered) return null;
+    || (input.mode != null && !['backtest','practice'].includes(input.mode))) return null;
   const session = randomUUID(), now = new Date().toISOString();
   return db.transaction(()=>{
     let accountId=session,sequence=1,cents=0;
+    const mode=input.accountId!=null?'practice':(input.mode??'backtest');
+    let monthPool:PracticeMonth[]|null=null;
+    let range:PracticeMonth|null=null;
     if(input.accountId!=null){
       accountId=input.accountId;
       const members=accountRows(db,owner,accountId),previous=members[members.length-1];
       if(!previous || previous.id!==input.previousSessionId || previous.revision!==input.previousRevision)return null;
       const summary=view(db,previous);
-      if(!summary.canContinue || !summary.lastReplayTime || start<=Date.parse(summary.lastReplayTime))return null;
+      if(!summary.canContinue || (input.mode!=null&&input.mode!=='practice') || input.startTime!=null || input.endTime!=null)return null;
+      const stored=membership(db,previous).monthPoolJson;
+      if(!stored)return null;
+      monthPool=JSON.parse(stored) as PracticeMonth[];
+      range=pickPracticeMonth(monthPool,members.map(row=>row.start_time));
+      if(!range)return null;
       cents=Math.round(summary.balance*100);sequence=members.length+1;
-      // Seal the predecessor and invalidate any other client's stale checkpoint.
-      db.prepare('UPDATE replay_sessions SET revision=revision+1 WHERE id=? AND user_id=?').run(previous.id,owner);
     }else{
       cents=Math.round(input.startingBalance*100);
+      if(mode==='practice'){
+        if(input.startTime!=null||input.endTime!=null)return null;
+        monthPool=availablePracticeMonths(db,owner).slice(0,PRACTICE_POOL_SIZE);
+        range=pickPracticeMonth(monthPool,[]);
+      }else{
+        if(typeof input.startTime!=='string'||typeof input.endTime!=='string')return null;
+        const start=Date.parse(input.startTime),end=Date.parse(input.endTime);
+        if(!number(start)||!number(end)||end<=start)return null;
+        range={startTime:new Date(start).toISOString(),endTime:new Date(end).toISOString()};
+      }
+    }
+    if(!range)return null;
+    // If any part of the fixed pool was removed, do not reroll the selected
+    // month or seal the previous session. Restore the original data instead.
+    if(mode==='practice'){
+      const available=new Set(availablePracticeMonths(db,owner).map(m=>m.startTime));
+      if(!monthPool?.every(m=>available.has(m.startTime)))return null;
+    }
+    const covered=db.prepare(`SELECT d.id FROM market_data_file_datasets d JOIN market_data_files f
+      ON f.id=d.file_id AND f.user_id=d.user_id WHERE d.user_id=? AND f.import_status='ready'
+      AND d.data_kind!='trades' AND d.start_time<=? AND d.end_time>=? LIMIT 1`).get(owner,range.startTime,range.endTime);
+    if(!covered)return null;
+    if(input.accountId==null){
       db.prepare('INSERT INTO replay_accounts(id,user_id,name,starting_balance_cents,created_at) VALUES(?,?,?,?,?)')
         .run(accountId,owner,(input.accountName??input.name).trim(),cents,now);
+      db.prepare('INSERT INTO replay_account_modes(account_id,mode,month_pool_json) VALUES(?,?,?)')
+        .run(accountId,mode,monthPool?JSON.stringify(monthPool):null);
+    }else{
+      // Invalidate stale clients only after the next period has been validated.
+      db.prepare('UPDATE replay_sessions SET revision=revision+1 WHERE id=? AND user_id=?').run(input.previousSessionId,owner);
     }
+    const sessionName=mode==='practice'?'Year '+(Math.floor((sequence-1)/12)+1)+' · '+new Date(Date.UTC(2000,(sequence-1)%12,1)).toLocaleString('en',{month:'long',timeZone:'UTC'}):input.name.trim();
     db.prepare(`INSERT INTO replay_sessions (id,user_id,name,description,start_time,end_time,starting_balance_cents,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?)`).run(session,owner,input.name.trim(),String(input.description ?? '').trim(),startIso,endIso,cents,now,now);
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(session,owner,sessionName,String(input.description ?? '').trim(),range.startTime,range.endTime,cents,now,now);
     db.prepare('INSERT INTO replay_account_sessions(account_id,session_id,sequence) VALUES(?,?,?)').run(accountId,session,sequence);
     return getReplaySession(db,owner,session);
   })();
@@ -171,6 +205,7 @@ export function deleteReplaySession(db: Db, owner: string, session: string, inpu
     if (!row) return {error:'Session not found.',status:404} as const;
     if (row.revision !== input.revision) return {error:'Session changed on another device. Refresh the session list and try again.',status:409} as const;
     const m=membership(db,row);
+    if(m.mode==='practice'&&m.sessionCount>1)return {error:'Practice months cannot be removed individually. Delete the entire account if you want to start over.',status:409} as const;
     if(m.sequence<m.sessionCount)return {error:'Earlier sessions cannot be deleted because later sessions depend on their balance.',status:409} as const;
     db.prepare('DELETE FROM replay_sessions WHERE id=? AND user_id=?').run(session,owner);
     if(m.sessionCount===1)db.prepare('DELETE FROM replay_accounts WHERE id=? AND user_id=?').run(m.accountId,owner);
@@ -223,6 +258,10 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
     if (prior && (prior.marketKey !== c.marketKey || prior.timeframe !== c.timeframe || prior.fingerprint !== c.fingerprint)) return {error:'Session historical source changed.',status:409} as const;
     // Reset is an explicit, revision-checked destructive operation, never a normal autosave.
     const restart = input.restart === true;
+    if(m.mode==='practice' && (restart || (prior && c.index<prior.index)))return {error:'Virtual practice cannot restart or rewind.',status:409} as const;
+    const completed=prior && prior.index===prior.barCount-1 && !prior.position && !prior.pendingOrder;
+    if(completed && (restart || c.index!==prior.index || c.position || c.pendingOrder || trades.length!==allTrades(db,session).length))return {error:'Completed replay periods are read-only.',status:409} as const;
+    if(c.index===c.barCount-1 && (c.position||c.pendingOrder))return {error:'Close positions and cancel orders at the end of the period.',status:400} as const;
     if (restart && (c.index !== 0 || c.position != null || c.pendingOrder != null || trades.length !== 0 || (prior && c.orderSequence < prior.orderSequence))) return {error:'Invalid restart checkpoint.',status:400} as const;
     const existing = allTrades(db,session);
     const incoming = new Map(trades.map(t=>[t.id,JSON.stringify(t)]));
