@@ -76,3 +76,27 @@ test('random-access page failures are retryable and do not poison the bounded ca
  await assert.rejects(loader.readPageAt(4),/Source changed/);
  assert.equal(loader.cacheSize,0);assert.equal((await loader.readPageAt(4)).firstIndex,3);
 });
+
+test('inactive context clearing releases raw pages and late requests do not refill the cache',async()=>{
+ const {request,requests}=mock();
+ let release,started;
+ const startedPromise=new Promise(resolve=>{started=resolve});
+ const gate=new Promise(resolve=>{release=resolve});
+ const loader=await createReplayPageLoader(market,start,end,async url=>{
+   if(new URLSearchParams(url.split('?')[1]).get('start')===new Date(times[3]).toISOString()){started();await gate;}
+   return request(url);
+ });
+ await loader.readPageAt(0);assert.equal(loader.cacheSize,1);
+ const pending=loader.readPageAt(4);await startedPromise;
+ loader.clearCache();assert.equal(loader.cacheSize,0);
+ release();await pending;
+ assert.equal(loader.cacheSize,0);assert.equal(loader.totalBars,6);
+ await loader.readPageAt(0);assert.equal(loader.cacheSize,1);assert.equal(requests.length,4);
+});
+test('superseded revealed visitor stops after its first source page',async()=>{
+ const {request,requests}=mock();
+ const loader=await createReplayPageLoader(market,start,end,request);
+ const visited=[];
+ const next=await loader.visitRevealed(0,times[5]/1000+10,10,(bars,offset)=>{visited.push([offset,bars.length]);return false});
+ assert.deepEqual(visited,[[0,3]]);assert.equal(next,3);assert.equal(requests.length,2);
+});

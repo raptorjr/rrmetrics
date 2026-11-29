@@ -1,45 +1,56 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const {timeframeBucketStart,resampleBars,timeframeToMs}=require('@tradecanvas/chart');
-const {readChartHistory,mergeReplayPatches,arrayHistorySource}=require('./replayChartHistory');
-const {createReplayChartCache}=require('./replayChartCache');
-const begin=Date.parse('2026-11-01T05:59:30Z')/1000;
-const raw=Array.from({length:125},(_,i)=>({time:begin+i*10,open:100+i,high:102+i,low:99+i,close:101+i,volume:i+1}));
+const {SharedChartHistory,resampleBars}=require('@tradecanvas/chart');
+const {chartHistorySource}=require('./replayChartSource');
+const start=Date.parse('2026-11-01T05:59:30Z')/1000;
+const raw=Array.from({length:125},(_,i)=>({time:start+i*10,open:100+i,high:102+i,low:99+i,close:101+i,volume:i+1}));
 const ms=bars=>bars.map(b=>({...b,time:b.time*1000}));
-function chunks(bars,size=7){
- return {async visitRevealed(from,time,interval,visit){let next=from;while(next<bars.length&&bars[next].time+interval<=time){const start=next;while(next<bars.length&&next-start<size&&bars[next].time+interval<=time)next++;await visit(bars.slice(start,next),start);}return next;}};
+function view(source,timeframe,zone){
+ let bars=[];
+ const chart={setData(next){bars=next.slice()},updateLastBar(b){bars[bars.length-1]=b},appendBars(next){bars.push(...next)},setHostReplayViewport(){},scrollToEnd(){}};
+ return {source,timeframe,zone,chart,get bars(){return bars}};
 }
-test('streamed aggregation matches TradeCanvas across chunks, DST and partial candles',async()=>{
- const zone='America/New_York';
- for(const tf of ['10s','30s','1m','5m','1h','4h','1d','1w','1M']){
-   const source=chunks(raw),series=[];let previous=null;
-   for(const count of [1,2,6,8,19,41,100,125]){
-     const time=raw[count-1].time+10;
-     const r=await readChartHistory(source,previous,time,10,tf,'10s',timeframeBucketStart,zone);
-     mergeReplayPatches(series,r.patches);
-     const expected=tf==='10s'?ms(raw.slice(0,count)):resampleBars(ms(raw.slice(0,count)),tf,{weekStartsOn:1,timeZone:zone,dates:false});
-     assert.deepEqual(series,expected,tf+' count '+count);
-     assert.equal(r.next,count);previous={next:r.next,last:r.last,through:r.through};
+test('RR Metrics adapter has stable source identity and passes milliseconds and contiguous revealed bars to TradeCanvas',async()=>{
+ const calls=[];
+ const loader={async visitRevealed(from,through,interval,visit){
+   calls.push({from,through,interval});let next=from;
+   while(next<raw.length&&raw[next].time+interval<=through){
+     const begin=next;
+     while(next<raw.length&&next-begin<7&&raw[next].time+interval<=through)next++;
+     if(await visit(raw.slice(begin,next),begin)===false)break;
    }
+   return next;
+ }};
+ const source=chartHistorySource({loader,baseTimeframe:'10s'});
+ assert.equal(source,chartHistorySource({loader,baseTimeframe:'10s'}));
+ const one=view(source,'1m','America/New_York'),two=view(source,'5m','America/New_York'),peer=view(source,'1m','America/New_York');
+ const manager=new SharedChartHistory();
+ for(const count of [1,2,6,8,19,41,100,125]){
+   await manager.sync([one,two,peer],(start+count*10)*1000);
+   for(const v of [one,two,peer])assert.deepEqual(v.bars,resampleBars(ms(raw.slice(0,count)),v.timeframe,{weekStartsOn:1,timeZone:v.zone,dates:false}));
+   assert.equal(one.bars[0],peer.bars[0]);
+   assert.equal(manager.status(one.chart),'ready');
  }
+ assert.equal(calls.length,8);assert.deepEqual(calls[1],{from:1,through:start+20,interval:10});
+ const rewind=manager.sync([one,two,peer],(start+40)*1000);
+ assert.deepEqual(one.bars,[]);
+ await rewind;assert.deepEqual(one.bars,resampleBars(ms(raw.slice(0,4)),'1m',{weekStartsOn:1,timeZone:one.zone,dates:false}));
 });
-test('rewinding rebuilds chart history from the beginning and cannot display prefetched future candles',async()=>{
- const source=arrayHistorySource(raw),tf='1m';
- const full=await readChartHistory(source,null,raw[124].time+10,10,tf,'10s',timeframeBucketStart,null);
- const earlier=await readChartHistory(source,full,raw[3].time+10,10,tf,'10s',timeframeBucketStart,null);
- assert.ok(earlier.rebuild);assert.equal(earlier.next,4);
- assert.deepEqual(earlier.patches,resampleBars(ms(raw.slice(0,4)),tf,{weekStartsOn:1,dates:false}));
- const none=await readChartHistory(source,null,raw[0].time+9,10,tf,'10s',timeframeBucketStart,null);
- assert.equal(none.next,0);assert.deepEqual(none.patches,[]);
+test('legacy immutable context source is bounded and only yields completed bars',async()=>{
+ const source=chartHistorySource({candles:raw,baseTimeframe:'10s'});
+ assert.equal(source,chartHistorySource({candles:raw,baseTimeframe:'10s'}));
+ let received=[];
+ assert.equal(await source.visit(0,(start+9)*1000,(bars)=>{received.push(...bars)}),0);
+ assert.equal(await source.visit(0,(start+20)*1000,(bars)=>{received.push(...bars)}),2);
+ assert.deepEqual(received,ms(raw.slice(0,2)));
 });
-test('inactive cache honors the user resolution floor and capacity and rejects future or other-source history',()=>{
- const cache=createReplayChartCache(timeframeToMs),identity={};
- const bar={time:1000,open:1,high:2,low:1,close:2,volume:1};
- const state=(tf,source=identity)=>({identity:source,tf,zone:null,progress:{next:1,last:bar,through:10}});
- cache.remember(state('1m'),[bar]);assert.equal(cache.size,0);
- cache.configure('1m');cache.remember(state('10s'),[bar]);assert.equal(cache.size,0);
- cache.remember(state('1m'),[bar]);cache.remember(state('5m'),[bar]);cache.remember(state('15m'),[bar]);
- assert.equal(cache.size,2);assert.equal(cache.take(state('1m'),20),null);
- assert.equal(cache.take(state('5m',{}),20),null);assert.equal(cache.take(state('5m'),9),null);
- const restored=cache.take(state('15m'),10);assert.deepEqual(restored.bars,[bar]);assert.notEqual(restored.bars[0],bar);
- cache.remember(state('1m'),[bar]);cache.configure('auto');assert.equal(cache.size,0);
+test('adapter propagates the stop signal to a paged reader',async()=>{
+ let accepted=0;
+ const loader={async visitRevealed(from,through,interval,visit){
+   let i=from;
+   while(i<raw.length){const result=await visit(raw.slice(i,i+1),i++);if(result===false)break;}
+   return i;
+ }};
+ const source=chartHistorySource({loader,baseTimeframe:'10s'});
+ const next=await source.visit(0,(start+1250)*1000,()=>{accepted++;return false});
+ assert.equal(next,1);assert.equal(accepted,1);
 });
