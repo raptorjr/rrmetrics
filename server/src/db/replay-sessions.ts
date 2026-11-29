@@ -160,8 +160,9 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
     if(!range)return null;
     // If any part of the fixed pool was removed, do not reroll the selected
     // month or seal the previous session. Restore the original data instead.
-    if(mode==='practice' && !monthPool?.every(m=>replayRangeCovered(db,owner,m,monthPool.length===3)))return null;
-    if(!replayRangeCovered(db,owner,range,mode==='practice'&&monthPool?.length===3))return null;
+    const testPool=mode==='practice'&&monthPool?.length===3;
+    if(mode==='practice' && !monthPool?.every(m=>replayRangeCovered(db,owner,m,testPool)))return null;
+    if(!replayRangeCovered(db,owner,range,testPool))return null;
     if(input.accountId==null){
       db.prepare('INSERT INTO replay_accounts(id,user_id,name,starting_balance_cents,created_at) VALUES(?,?,?,?,?)')
         .run(accountId,owner,(input.accountName??input.name).trim(),cents,now);
