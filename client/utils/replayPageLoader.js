@@ -65,7 +65,7 @@ async function createReplayPageLoader(market,start,end,request,signal,cachePages
       const offset=next-page.firstIndex;
       let end=offset;
       while(end<page.bars.length&&page.bars[end].time+interval<=replayTime)end++;
-      if(end>offset){await visit(page.bars.slice(offset,end),next);next+=end-offset;}
+      if(end>offset){const keepGoing=await visit(page.bars.slice(offset,end),next);next+=end-offset;if(keepGoing===false)break;}
       if(end<page.bars.length)break;
     }
     return next;
