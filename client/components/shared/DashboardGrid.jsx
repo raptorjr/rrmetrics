@@ -2,6 +2,7 @@ const React = require('react');
 const { useEffect, useMemo, useRef, useState } = React;
 
 const {
+  getDashboardColumns,
   MAX_COLUMNS,
   MAX_ROWS,
   clamp,
@@ -154,7 +155,7 @@ const DashboardGrid = ({ storageKey, items, defaultOrder, defaultVisible = defau
     if (!element) return undefined;
     const updateColumns = () => {
       const width = element.clientWidth;
-      setColumns(width < 640 ? 2 : width < 1024 ? 4 : 8);
+      setColumns(getDashboardColumns(width));
     };
     updateColumns();
     if (typeof ResizeObserver !== 'undefined') {
