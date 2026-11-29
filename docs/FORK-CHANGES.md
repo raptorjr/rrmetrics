@@ -1,3 +1,9 @@
+## Shared history in TradeCanvas
+
+- Paged replay delegates multi-chart history to the TradeCanvas fork: source pages are read once across active resolutions, identical timeframe/zone peers share immutable candle objects, and incremental append batches reduce render/indicator work. Rewind clears stale chart prices immediately. Saved layouts load their complete active view set before chart history reconstruction.
+- Replay waits for chart synchronization before continuing normal playback or allowing manual trade actions; source errors surface a retry action. Memory settings still control raw-page count and optional inactive-resolution retention.
+- Active chart histories and indicator outputs are not bounded yet; exact custom indicator support takes priority over trimming input. Tick execution remains separate future work. Existing checkpoint schema and source data are unchanged.
+
 ## Bounded replay execution and independent chart history
 
 - Paged sessions now address execution bars by absolute session index, keep the current and prefetched pages, and discard completed execution pages independently of chart history. Resume and explicit seek address the required page directly. Forward Go to still evaluates every underlying bar while a position or working order exists.
