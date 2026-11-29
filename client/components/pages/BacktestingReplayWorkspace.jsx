@@ -6,6 +6,7 @@ const {allowedMinutes,closestAllowedTime}=require('../../utils/replayAccountPres
 const { replayDatePopupPosition } = require('../../utils/replayDatePopup');
 const { authFetch } = require('../../helper.js');
 const { createReplayPageLoader } = require('../../utils/replayPageLoader');
+const { practiceTimeLabel,practiceBarTransform,practiceMarkets,virtualDay }=require('../../utils/replayPracticeMask');
 const ReplayTradeCanvasGrid = require('./ReplayTradeCanvasGrid').default;
 const ReplayTradeHistory = require('../shared/ReplayTradeHistory');
 const {replayTradingDay,buildReplayStatistics}=require('../../utils/replayDailyStats');
@@ -269,7 +270,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const advanceOneRef = useRef(null);
   const orderSequence = useRef(0);
 
-  const availableMarkets = useMemo(() => getSessionMarkets(historicalDatasets,Date.parse(session.startTime),Date.parse(session.endTime)).filter(m=>!session.developmentTest||m.instrument==='MNQ'), [historicalDatasets,session.startTime,session.endTime]);
+  const availableMarkets = useMemo(() => practiceMarkets(getSessionMarkets(historicalDatasets,Date.parse(session.startTime),Date.parse(session.endTime)).filter(m=>!session.developmentTest||m.instrument==='MNQ'),session), [historicalDatasets,session.startTime,session.endTime]);
   const selectedMarket = useMemo(() => availableMarkets.find(market => market.key === selectedMarketKey) || null, [availableMarkets, selectedMarketKey]);
   const baseTimeframe = selectedMarket?.baseTimeframe || '';
   const selectedCoverage = selectedMarket?.coverage.find(range=>isRangeWithinCoverage(Date.parse(session.startTime),Date.parse(session.endTime),range)) || null;
@@ -284,7 +285,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         if (cancelled) return;
         const datasets = data.datasets || [];
         setHistoricalDatasets(datasets);
-        const markets = getSessionMarkets(datasets,Date.parse(session.startTime),Date.parse(session.endTime)).filter(m=>!session.developmentTest||m.instrument==='MNQ');
+        const markets = practiceMarkets(getSessionMarkets(datasets,Date.parse(session.startTime),Date.parse(session.endTime)).filter(m=>!session.developmentTest||m.instrument==='MNQ'),session);
         const preferred = saved ? markets.find(m=>m.key===saved.marketKey) : markets.find(m=>m.instrument===ticker) || markets[0];
         if (!preferred) throw Error('Historical data for this session is unavailable. Saved trades are preserved; replay cannot continue.');
         if (saved && !preferred.availableTimeframes.includes(saved.timeframe)) throw Error('Saved execution timeframe is unavailable.');
@@ -315,7 +316,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         // Preserve existing content-hash checkpoints. New base-resolution sessions
         // use a stable index and load only the pages required at the replay position.
         if((!saved||saved.sourceMode==='paged-v1')&&historicalTimeframe===baseTimeframe){
-          const loader=await createReplayPageLoader(selectedMarket,startTime,endTime,authFetch,controller.signal);
+          const loader=await createReplayPageLoader(selectedMarket,startTime,endTime,authFetch,controller.signal,undefined,practiceBarTransform(session,selectedMarket.instrument));
           if(saved&&(loader.fingerprint!==saved.fingerprint||loader.totalBars!==saved.barCount))throw Error('Historical source has changed. Saved trades remain available, but replay cannot safely resume.');
           const page=await loader.readPageAt(saved?.index??0);
           if(cancelled)return;
@@ -329,6 +330,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           if (!response.ok) throw new Error(data.error || 'Unable to prepare the selected historical market data.');
           if (cancelled) return;
           baseCandles = normalizeOhlcvRows(data.bars || []);
+          const transform=practiceBarTransform(session,selectedMarket.instrument);if(transform)baseCandles=baseCandles.map(transform);
           normalized = historicalTimeframe === baseTimeframe ? baseCandles : aggregateCandles(baseCandles, historicalTimeframe);
           fingerprint=data.fingerprint;barCount=normalized.length;
         }
@@ -374,7 +376,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const reserveClosedPnl=views.some(needsClosedPnl);
   const reserveWarning=views.some(view=>view.realizedPnl==null);
   const reserveEmpty=views.some(view=>!view.total);
-  const dayLabel=tradingDay?new Date(tradingDay+'T00:00:00Z').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}):'Waiting for replay';
+  const dayLabel=tradingDay&&session.mask?.hideDates?virtualDay(currentCandle.time*1000,session.startTime,'America/New_York'):tradingDay?new Date(tradingDay+'T00:00:00Z').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}):'Waiting for replay';
   const unrealizedPnl = position ? calculateTradePnl(position, currentPrice, spec.pointValue) : 0;
   const capitalExhausted=!position && Math.round((session.startingBalance+stats.netPnl)*100)<=0;
   const exhaustedNow=useCallback(()=>!positionRef.current && Math.round((session.startingBalance+closedTradesRef.current.reduce((sum,t)=>sum+t.pnl,0))*100)<=0,[session.startingBalance]);
@@ -685,7 +687,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     const layout=chartCaptureRef.current?.();if(!layout)return null;
     return {checkpoint:{version:1,marketKey:selectedMarketKey,timeframe:historicalTimeframe,fingerprint:fingerprintRef.current,
       index:currentIndexRef.current,barCount:totalBarsRef.current,time:candle.time,orderSequence:orderSequence.current,
-      ...(pageLoaderRef.current?{sourceMode:'paged-v1'}:{}),
+      ...(pageLoaderRef.current?{sourceMode:'paged-v1'}:{}),...(session.mask?{maskVersion:session.mask.version}:{}),
       quantity,quantityPresets,speed,speedMode:'time',orderType,orderPrice,position:positionRef.current,pendingOrder:pendingOrderRef.current,layout},trades:closedTradesRef.current};
   };
   const save=async({explicit=false}={})=>{
@@ -784,13 +786,13 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
 
   return createPortal(
     <div ref={workspaceRef} data-replay-workspace="true" className="fixed inset-0 z-[9999] bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
-      <header className="shrink-0 grid grid-cols-[minmax(0,1fr)_minmax(0,6fr)_minmax(0,1fr)] items-center gap-3 border-b border-border bg-bg-surface px-3 py-2">
+      <header className="shrink-0 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-bg-surface px-3 py-2">
         <div className="min-w-0">
           <button type="button" disabled={savingExit||historicalLoading} onClick={()=>void saveExit()} className="max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40" title="Save & exit">← {savingExit?'Saving…':'Save & exit'}</button>
         </div>
         <div className="min-w-0 overflow-x-auto">
           <div data-replay-account-group="true" className="flex w-max mx-auto items-center gap-4 whitespace-nowrap text-xs bg-bg-input border border-border rounded-lg px-3 py-1.5">
-            <select aria-label="Switch replay session" title="Switch replay session" disabled={savingExit||conflictRef.current} value={session.id} onChange={e=>void saveExit(e.target.value)} className="shrink-0 max-w-[220px] bg-bg-input rounded px-2 py-1 text-sm font-semibold disabled:opacity-40">
+            <select aria-label="Switch replay session" disabled={savingExit||conflictRef.current} value={session.id} onChange={e=>void saveExit(e.target.value)} title={session.accountName+' · '+session.name} className="shrink-0 bg-bg-input rounded px-2 py-1 text-sm font-semibold disabled:opacity-40">
               <option value={session.id}>{session.accountName} · {session.name}</option>{sessions.filter(s=>s.id!==session.id).map(s=><option key={s.id} value={s.id}>{s.accountName} · {s.name}</option>)}
             </select>
             <div aria-hidden="true" className="self-stretch w-px bg-border"/>
@@ -823,7 +825,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           <div className="relative flex flex-1 min-h-0 min-w-0">
           <ReplayTradeCanvasGrid
             key={(selectedMarketKey || 'loading')+'|'+chartGeneration}
-            ticker={ticker} executionMarket={selectedMarket} markets={availableMarkets} historicalStart={historicalStart} historicalEnd={historicalEnd}
+            ticker={ticker} executionMarket={selectedMarket} markets={availableMarkets} historicalStart={historicalStart} historicalEnd={historicalEnd} practiceSession={session}
             fullHeight={true} captureRef={chartCaptureRef} pendingRef={chartPendingRef} restoreLayout={restartLayout || saved?.layout} onReady={setChartReady} onRestoreError={setImportError}
             timeframe={historicalTimeframe}
             availableTimeframes={selectedMarket?.availableTimeframes}
@@ -872,7 +874,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             </div>
             <div className="flex items-center justify-between gap-3 text-xs">
               <div className="min-w-0">
-                <div className="font-medium text-text-primary">{currentCandle ? formatBarTime(currentCandle.time) : 'Waiting for historical data'}</div>
+                <div className="font-medium text-text-primary">{currentCandle ? practiceTimeLabel(currentCandle.time,session) : 'Waiting for historical data'}</div>
                 <div className="text-text-secondary">{candles.length ? (currentIndex + 1).toLocaleString() + ' of ' + totalBars.toLocaleString() + ' candles' + (bufferLoading&&currentIndex>=candleOffset+candles.length-1?' · buffering…':'') : 'No candles loaded'}</div>
               </div>
               <div className="text-right text-text-secondary">{candles.length ? Math.round((currentIndex / Math.max(1, totalBars - 1)) * 100) + '%' : '—'}</div>
@@ -888,8 +890,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
               aria-label="Replay position"
             />
             <div className="flex justify-between text-xs text-text-secondary">
-              <span>{candles.length ? formatBarTime(pageLoaderRef.current?.firstTime??candles[0].time) : ''}</span>
-              <span>{candles.length ? formatBarTime(pageLoaderRef.current?.lastTime??candles[candles.length - 1].time) : ''}</span>
+              <span>{candles.length ? practiceTimeLabel(pageLoaderRef.current?.firstTime??candles[0].time,session) : ''}</span>
+              <span>{candles.length ? practiceTimeLabel(pageLoaderRef.current?.lastTime??candles[candles.length - 1].time,session) : ''}</span>
             </div>
             {!canSeek && <div className="text-xs text-text-secondary">{session.mode==='practice'?'Virtual practice is forward-only.':atPeriodEnd?'This period is complete.':'Rewind and seeking are disabled after a simulated trade to preserve execution history.'}</div>}
           </div>
@@ -954,7 +956,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
 
       <div className="shrink-0 bg-bg-surface border-t border-border px-3 py-1 max-h-[30vh] overflow-auto">
         <button className="w-full text-left text-xs text-text-secondary py-1" onClick={()=>setShowDetails(v=>!v)}>{showDetails?"▾":"▸"} Trade history · {closedTrades.length} closed</button>
-        {showDetails && <ReplayTradeHistory trades={closedTrades}/>}
+        {showDetails && <ReplayTradeHistory trades={closedTrades} session={session}/>}
       </div>
 
       <div className="shrink-0 px-3 py-1 text-xs text-text-secondary">
