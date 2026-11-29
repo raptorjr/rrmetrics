@@ -376,7 +376,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const reserveClosedPnl=views.some(needsClosedPnl);
   const reserveWarning=views.some(view=>view.realizedPnl==null);
   const reserveEmpty=views.some(view=>!view.total);
-  const dayLabel=tradingDay&&session.mask?.hideDates?virtualDay(currentCandle.time*1000,session.startTime,'America/New_York'):tradingDay?new Date(tradingDay+'T00:00:00Z').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}):'Waiting for replay';
+  const dayLabel=tradingDay&&session.mask?.hideDates?virtualDay(Date.parse(tradingDay+'T12:00:00Z'),session.startTime,'America/New_York'):tradingDay?new Date(tradingDay+'T00:00:00Z').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}):'Waiting for replay';
   const unrealizedPnl = position ? calculateTradePnl(position, currentPrice, spec.pointValue) : 0;
   const capitalExhausted=!position && Math.round((session.startingBalance+stats.netPnl)*100)<=0;
   const exhaustedNow=useCallback(()=>!positionRef.current && Math.round((session.startingBalance+closedTradesRef.current.reduce((sum,t)=>sum+t.pnl,0))*100)<=0,[session.startingBalance]);
@@ -815,7 +815,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         <div className="bg-bg-surface flex flex-col min-h-0 overflow-hidden min-w-0">
           <div className="shrink-0 flex items-center justify-between gap-3 px-3 py-1 border-b border-border">
             <div>
-              <div className="flex items-center gap-2"><span className="text-xs text-text-secondary">Execution instrument</span><select aria-label="Execution market" value={selectedMarketKey} onChange={handleMarketChange} disabled={lockedMarket||historicalLoading||!availableMarkets.length} className="bg-bg-input rounded px-2 py-1 text-sm text-text-primary">{availableMarkets.map(m=><option key={m.key} value={m.key}>{m.label}</option>)}</select><span className="text-xs text-text-secondary">{intervalLabel} execution</span></div>
+              <div className="flex items-center gap-2"><span className="text-xs text-text-secondary">Execution instrument</span><select aria-label="Execution market" value={selectedMarketKey} onChange={handleMarketChange} disabled={lockedMarket||historicalLoading||!availableMarkets.length} className="bg-bg-input rounded px-2 py-1 text-sm text-text-primary">{availableMarkets.map(m=><option key={m.key} value={m.key}>{m.label}</option>)}</select><span className="text-xs text-text-secondary">{intervalLabel} execution</span>{session.mask&&<span className="text-xs text-text-secondary" title={[session.mask.hideDates?'Historical dates hidden':'',session.mask.shiftPrices?'Price levels shifted':''].filter(Boolean).join(' · ')}>Blind practice</span>}</div>
             </div>
             <div className="text-right">
               <div className="font-mono text-text-primary text-lg">{formatPrice(currentPrice, spec.decimals)}</div>
@@ -936,7 +936,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             <div className="flex rounded-lg bg-bg-input p-0.5 gap-0.5" role="group" aria-label="Statistics period">
               {['today','session','account'].map(scope=><button key={scope} type="button" aria-pressed={statsScope===scope} onClick={()=>setStatsScope(scope)} className={'flex-1 rounded-md px-2 py-1.5 text-xs font-medium '+(statsScope===scope?'bg-accent text-accent-text':'text-text-secondary hover:text-text-primary')}>{scope==='session'&&session.mode==='practice'?'Month':scope[0].toUpperCase()+scope.slice(1)}</button>)}
             </div>
-            <p className="text-[10px] text-text-secondary" title={statsScope==='today'?'Historical trading date within this replay period; day rolls at 18:00 New York time.':undefined}>{statsScope==='today'?dayLabel+' · 18:00 ET rollover':statsScope==='session'?(session.mode==='practice'?'Current virtual month':'Current replay session'):'All sessions through current replay'}</p>
+            <p className="text-[10px] text-text-secondary" title={statsScope==='today'?'Trading day within this replay period; day rolls at 18:00 New York time.':undefined}>{statsScope==='today'?dayLabel+' · 18:00 ET rollover':statsScope==='session'?(session.mode==='practice'?'Current virtual month':'Current replay session'):'All sessions through current replay'}</p>
             <div className="grid grid-cols-2 gap-2">
               <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Closed trades</div><div className="text-xl font-semibold text-text-primary">{displayStats.total}</div></div>
               <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Win rate</div><div className="text-xl font-semibold text-text-primary">{displayStats.winRate.toFixed(1)}%</div></div>
