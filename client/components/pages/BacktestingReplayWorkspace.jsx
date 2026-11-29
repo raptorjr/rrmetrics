@@ -486,10 +486,10 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     let last=performance.now(), carry=0;
     const interval = setInterval(() => {
       const now=performance.now();
-      if(!barAt(currentIndexRef.current+1)){last=now;carry=0;return;}
+      if(seekingRef.current||!barAt(currentIndexRef.current+1)){last=now;carry=0;return;}
       const step=replayStepBudget(now-last,carry,speed,timeframeSeconds(historicalTimeframe));last=now;carry=step.carry;
       for(let i=0;i<step.count && !!barAt(currentIndexRef.current+1);i++) {
-        if(exitRef.current||conflictRef.current)break;
+        if(exitRef.current||conflictRef.current||seekingRef.current)break;
         advanceOneRef.current?.();
       }
     },50);
@@ -564,7 +564,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     finally{seekingRef.current=false;setHistoricalLoading(false);}
   };
   const handleMarketChange = event => {
-    if (lockedMarket || exitRef.current || historicalLoading) return;
+    if (lockedMarket || exitRef.current || seekingRef.current || historicalLoading) return;
     const market=availableMarkets.find(item=>item.key===event.target.value);
     if(!market)return;
     setChartReady(false);setIsPlaying(false);setHistoricalLoading(true);
@@ -798,7 +798,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     <div ref={workspaceRef} data-replay-workspace="true" className="fixed inset-0 z-[9999] bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
       <header className="shrink-0 grid grid-cols-[minmax(0,1fr)_minmax(0,6fr)_minmax(0,1fr)] items-center gap-3 border-b border-border bg-bg-surface px-3 py-2">
         <div className="min-w-0">
-          <button type="button" disabled={savingExit} onClick={()=>void saveExit()} className="max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40" title="Save & exit">← {savingExit?'Saving…':'Save & exit'}</button>
+          <button type="button" disabled={savingExit||historicalLoading} onClick={()=>void saveExit()} className="max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40" title="Save & exit">← {savingExit?'Saving…':'Save & exit'}</button>
         </div>
         <div className="min-w-0 overflow-x-auto">
           <div data-replay-account-group="true" className="flex w-max mx-auto items-center gap-4 whitespace-nowrap text-xs bg-bg-input border border-border rounded-lg px-3 py-1.5">
