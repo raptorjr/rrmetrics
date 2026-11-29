@@ -269,7 +269,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const advanceOneRef = useRef(null);
   const orderSequence = useRef(0);
 
-  const availableMarkets = useMemo(() => getSessionMarkets(historicalDatasets,Date.parse(session.startTime),Date.parse(session.endTime)), [historicalDatasets,session.startTime,session.endTime]);
+  const availableMarkets = useMemo(() => getSessionMarkets(historicalDatasets,Date.parse(session.startTime),Date.parse(session.endTime)).filter(m=>!session.developmentTest||m.instrument==='MNQ'), [historicalDatasets,session.startTime,session.endTime]);
   const selectedMarket = useMemo(() => availableMarkets.find(market => market.key === selectedMarketKey) || null, [availableMarkets, selectedMarketKey]);
   const baseTimeframe = selectedMarket?.baseTimeframe || '';
   const selectedCoverage = selectedMarket?.coverage.find(range=>isRangeWithinCoverage(Date.parse(session.startTime),Date.parse(session.endTime),range)) || null;
@@ -284,7 +284,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         if (cancelled) return;
         const datasets = data.datasets || [];
         setHistoricalDatasets(datasets);
-        const markets = getSessionMarkets(datasets,Date.parse(session.startTime),Date.parse(session.endTime));
+        const markets = getSessionMarkets(datasets,Date.parse(session.startTime),Date.parse(session.endTime)).filter(m=>!session.developmentTest||m.instrument==='MNQ');
         const preferred = saved ? markets.find(m=>m.key===saved.marketKey) : markets.find(m=>m.instrument===ticker) || markets[0];
         if (!preferred) throw Error('Historical data for this session is unavailable. Saved trades are preserved; replay cannot continue.');
         if (saved && !preferred.availableTimeframes.includes(saved.timeframe)) throw Error('Saved execution timeframe is unavailable.');

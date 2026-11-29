@@ -6,7 +6,7 @@ const { useState, useEffect } = React;
 const Icons = require('../shared/Icons');
 const ReplaySessionsPage = require('./ReplaySessionsPage');
 
-const BacktestingPage = ({onStatistics}) => {
+const ManualJournalPage = ({onStatistics}) => {
   const askConfirm=useConfirm();
   const [sessions, setSessions] = useState([]);
   const [activeTrades, setActiveTrades] = useState([]);
@@ -646,4 +646,5 @@ const BacktestingPage = ({onStatistics}) => {
 
 
 
-module.exports = BacktestingPage;
+// ManualJournalPage is retained for possible future restoration.
+module.exports = ({onStatistics}) => <ReplaySessionsPage onStatistics={onStatistics}/>;
