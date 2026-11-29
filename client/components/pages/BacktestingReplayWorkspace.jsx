@@ -76,8 +76,13 @@ const ReplayDateTimePicker = ({ value, onChange, min, max, dateFormat, timeForma
   const [open, setOpen] = useState(false);
   const pickerRef = useRef(null), popupRef=useRef(null), triggerRef=useRef(null);
   const [popupStyle,setPopupStyle]=useState({visibility:'hidden'});
+  const [popupHost,setPopupHost]=useState(null);
   React.useLayoutEffect(()=>{
     if(!open)return;
+    const popup=popupRef.current;
+    // A manual popover enters the native top layer above its containing modal.
+    // Keep the DOM inside that modal so its controls are not inert.
+    if(popup?.showPopover && !popup.matches(':popover-open'))popup.showPopover();
     const place=()=>{
       const trigger=triggerRef.current,popup=popupRef.current;
       if(!trigger||!popup)return;
@@ -86,7 +91,7 @@ const ReplayDateTimePicker = ({ value, onChange, min, max, dateFormat, timeForma
     place();window.addEventListener('resize',place);window.addEventListener('scroll',place,true);
     const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(place):null;
     if(observer&&popupRef.current)observer.observe(popupRef.current);
-    return()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true);observer?.disconnect();};
+    return()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true);observer?.disconnect();if(popup?.matches(':popover-open'))popup.hidePopover();};
   },[open]);
   useEffect(() => {
     if (!open) return undefined;
@@ -94,13 +99,13 @@ const ReplayDateTimePicker = ({ value, onChange, min, max, dateFormat, timeForma
       if (!pickerRef.current?.contains(event.target)&&!popupRef.current?.contains(event.target)) setOpen(false);
     };
     const handleKeyDown = event => {
-      if (event.key === 'Escape') {setOpen(false);triggerRef.current?.focus();}
+      if (event.key === 'Escape') {event.preventDefault();event.stopPropagation();setOpen(false);triggerRef.current?.focus();}
     };
     document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('keydown', handleKeyDown,true);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('keydown', handleKeyDown,true);
     };
   }, [open]);
   const [visibleMonth, setVisibleMonth] = useState(() => {
@@ -161,10 +166,10 @@ const ReplayDateTimePicker = ({ value, onChange, min, max, dateFormat, timeForma
   const monthStepAllowed = direction => monthIndex + direction >= minMonth && monthIndex + direction <= maxMonth;
   return (
     <div ref={pickerRef} className="relative">
-      <button ref={triggerRef} type="button" onClick={() => {if(!open)setPopupStyle({visibility:'hidden'});setOpen(current => !current);}} className="w-full text-left bg-bg-input border border-border rounded-lg px-3 py-2 text-sm text-text-primary" aria-expanded={open}>
+      <button ref={triggerRef} type="button" onClick={() => {if(!open){setPopupStyle({visibility:'hidden'});setPopupHost(triggerRef.current.closest('dialog[open]')||document.fullscreenElement||document.body);}setOpen(current => !current);}} className="w-full text-left bg-bg-input border border-border rounded-lg px-3 py-2 text-sm text-text-primary" aria-expanded={open}>
         {parts ? (displayDate + ' ' + (timeFormat === '24h' ? pad(hour) + ':' + pad(minute) : pad(displayHour) + ':' + pad(minute) + ' ' + (hour >= 12 ? 'PM' : 'AM'))) : 'Select date and time'}
       </button>
-      {open && createPortal(<div ref={popupRef} style={popupStyle} className="fixed z-[1100] rounded-xl border border-border bg-bg-surface shadow-2xl p-3 overflow-y-auto text-text-primary" role="dialog" aria-label="Choose date and time">
+      {open && popupHost && createPortal(<div ref={popupRef} popover="manual" style={{...popupStyle,margin:0,right:'auto',bottom:'auto'}} className="fixed z-[1100] rounded-xl border border-border bg-bg-surface shadow-2xl p-3 overflow-y-auto text-text-primary" role="dialog" aria-label="Choose date and time">
         <div className="flex items-center justify-between mb-3">
           <button type="button" disabled={!monthStepAllowed(-1)} onClick={() => setVisibleMonth(new Date(Date.UTC(visibleMonth.getUTCFullYear(), visibleMonth.getUTCMonth() - 1, 1)))} className="px-2 py-1 rounded hover:bg-bg-input disabled:opacity-30" aria-label="Previous month">‹</button>
           <div className="text-sm font-semibold text-text-primary">{monthLabel}</div>
@@ -194,7 +199,7 @@ const ReplayDateTimePicker = ({ value, onChange, min, max, dateFormat, timeForma
           </div>
         </div>
         <div className="flex justify-end mt-3"><button type="button" onClick={() => {setOpen(false);triggerRef.current?.focus();}} className="px-3 py-1.5 rounded-md text-xs font-medium bg-bg-input text-text-primary hover:bg-bg-page">Done</button></div>
-      </div>,document.body)}
+      </div>,popupHost)}
     </div>
   );
 };
