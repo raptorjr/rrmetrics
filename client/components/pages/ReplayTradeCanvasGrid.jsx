@@ -4,14 +4,14 @@ const {createPortal}=require('react-dom');
 const {readChartTheme,saveChartTheme,resolveChartTheme}=require('../../utils/replayChartTheme');
 const {restoreReplayGridViews}=require('../../utils/replayChartViewport');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
-const { replayChartIntervals } = require('../../utils/historicalReplay');
+const { replayChartIntervals, timeframeSeconds } = require('../../utils/historicalReplay');
 const { toReplayChartPosition, snapReplayPrice, replayPositionColors } = require('../../utils/backtestingReplay');
 const { loadTradingDisplay, saveTradingDisplay, formatTradingAmounts, formatPendingDistance } = require('../../utils/replayTradingDisplay');
 const ReplayGoTo = require('./ReplayGoTo');
 const ReplayTradingSettings = require('./ReplayTradingSettings');
 const { addReplayTradingSettingsButton } = require('../../utils/replayTradingToolbar');
 const { authFetch } = require('../../helper');
-const { replayMarketSymbol, catalogueSymbols, revealedCount, toChartBars, canTradeReplayChart, guardMenuItems, layoutSymbols, cleanReplayLayout, loadContextSeries, verifyContextSource } = require('../../utils/replayChartMarkets');
+const { replayMarketSymbol, catalogueSymbols, revealedCount, toChartBars, canTradeReplayChart, guardMenuItems, layoutSymbols, cleanReplayLayout, loadContextSeries, loadPagedContextSeries, verifyContextSource } = require('../../utils/replayChartMarkets');
 
 // The widget mutates its own base series when appending. Never give it
 // the React replay snapshot or another chart's array.
@@ -142,7 +142,10 @@ const ReplayTradeCanvasGrid = ({
     const market=marketFor(symbol);
     if(!market)throw Error('Historical chart market is unavailable: '+symbol);
     const live=liveRef.current;
-    const work=loadContextSeries(market,live.historicalStart,live.historicalEnd,authFetch).then(series=>{
+    const savedSource=restoreLayout?.rrContextSources?.[symbol];
+    const work=(savedSource&&savedSource.sourceMode!=='paged-v1'
+      ? loadContextSeries(market,live.historicalStart,live.historicalEnd,authFetch)
+      : loadPagedContextSeries(market,live.historicalStart,live.historicalEnd,live.replayTime,authFetch)).then(series=>{
       cacheRef.current.set(symbol,series);return series;
     }).finally(()=>requestsRef.current.delete(symbol));
     requestsRef.current.set(symbol,work);return work;
@@ -197,7 +200,7 @@ const ReplayTradeCanvasGrid = ({
       if(symbol===liveRef.current.executionSymbol)continue;
       const series=cacheRef.current.get(symbol);
       if(!series)throw Error('Missing historical context source: '+symbol);
-      sources[symbol]={marketKey:series.market.key,baseTimeframe:series.baseTimeframe,fingerprint:series.fingerprint};
+      sources[symbol]={marketKey:series.market.key,baseTimeframe:series.baseTimeframe,fingerprint:series.fingerprint,...(series.sourceMode?{sourceMode:series.sourceMode}:{})};
     }
     const layout=cleanReplayLayout(raw,liveRef.current.executionSymbol,liveRef.current.markets,drawingBankRef.current,grid.getWidgets().length,sources);
     drawingBankRef.current=Object.assign(Object.create(null),layout.rrDrawings);
@@ -335,6 +338,18 @@ const ReplayTradeCanvasGrid = ({
     const jumped=appliedJumpRef.current!==jumpRevision;appliedJumpRef.current=jumpRevision;
     grid.getWidgets().forEach(widget=>{
       if(!widgetStateRef.current.get(widget)?.loading)syncData(widget,false,jumped);
+      const symbol=widget.getSymbol(),series=cacheRef.current.get(symbol);
+      if(!series?.loader||series.failed||requestsRef.current.has(symbol)||series.loader.nextPageStart>replayTime+4*3600)return;
+      // Context charts share the execution clock but cannot execute orders.
+      // Prefetch near the next boundary; a lagging chart is visibly marked.
+      const work=series.loader.readThroughTime(replayTime+4*3600).then(candles=>{
+        series.candles=candles;
+      }).catch(error=>{
+        series.failed=true;if(gridRef.current===grid)setContextError(error.message||'Historical context page could not be loaded.');
+      }).finally(()=>{
+        requestsRef.current.delete(symbol);if(gridRef.current===grid)setGridRevision(v=>v+1);
+      });
+      requestsRef.current.set(symbol,work);
     });
   },[baseCandles,baseTimeframe,replayTime,jumpRevision,gridRevision]);
 
@@ -405,9 +420,11 @@ const ReplayTradeCanvasGrid = ({
       <div className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} />
       {gridRef.current?.getWidgets().map((widget,index)=>{
         const state=widgetStateRef.current.get(widget),cell=hostRef.current?.querySelectorAll('.tcw-grid-cell')[index];
-        return state?.loading&&cell?createPortal(<div className="absolute inset-0 z-20 pointer-events-none flex items-center justify-center bg-bg-page/75"><div role="status" className="rounded-lg bg-bg-surface border border-border px-4 py-3 text-center text-sm text-text-primary shadow-lg"><div className="mx-auto mb-2 h-6 w-6 rounded-full border-2 border-accent border-t-transparent animate-spin"/>Loading {marketFor(state.symbol)?.label||state.symbol} historical data…</div></div>,cell,'loading-'+index):null;
+        const series=cacheRef.current.get(widget.getSymbol());
+        const behind=series?.loader&&series.loader.nextPageStart+timeframeSeconds(series.baseTimeframe)<=replayTime;
+        return (state?.loading||behind)&&cell?createPortal(<div className="absolute inset-0 z-20 pointer-events-none flex items-center justify-center bg-bg-page/75"><div role="status" className="rounded-lg bg-bg-surface border border-border px-4 py-3 text-center text-sm text-text-primary shadow-lg"><div className="mx-auto mb-2 h-6 w-6 rounded-full border-2 border-accent border-t-transparent animate-spin"/>{series?.failed?'Historical context data unavailable. Retry below.':<>Loading {marketFor(state?.symbol)?.label||state?.symbol} historical data…</>}</div></div>,cell,'loading-'+index):null;
       })}
-      {contextError&&<div className="absolute bottom-3 left-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{contextError}<button className="ml-2 underline" onClick={()=>setContextError('')}>Dismiss</button></div>}
+      {contextError&&<div className="absolute bottom-3 left-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{contextError}<button className="ml-2 underline" onClick={()=>{for(const series of cacheRef.current.values())series.failed=false;setContextError('');setGridRevision(v=>v+1);}}>Retry / dismiss</button></div>}
       <ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>
       <ReplayTradingSettings dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} spec={spec}
         chartTheme={chartTheme} onChartThemeChange={chooseTheme} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />
