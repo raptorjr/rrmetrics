@@ -1,5 +1,6 @@
 const { timeframeSeconds } = require('./historicalReplay');
 const { normalizeOhlcvRows } = require('./backtestingReplay');
+const { createReplayPageLoader } = require('./replayPageLoader');
 
 // The exact source contract is part of a chart's identity, even if two
 // imported datasets have the same root instrument.
@@ -71,9 +72,14 @@ async function loadContextSeries(market,start,end,request) {
   if(candles.length<2||!/^[a-f0-9]{64}$/.test(data.fingerprint||''))throw Error('Historical chart data is incomplete.');
   return {market,candles,baseTimeframe:market.baseTimeframe,fingerprint:data.fingerprint};
 }
+async function loadPagedContextSeries(market,start,end,replayTime,request) {
+  const loader=await createReplayPageLoader(market,start,end,request);
+  const candles=await loader.readThroughTime(replayTime);
+  return {market,candles,baseTimeframe:market.baseTimeframe,fingerprint:loader.fingerprint,sourceMode:'paged-v1',loader};
+}
 function verifyContextSource(series,saved) {
-  if(saved&&(series.market.key!==saved.marketKey||series.baseTimeframe!==saved.baseTimeframe||series.fingerprint!==saved.fingerprint)){
+  if(saved&&(series.market.key!==saved.marketKey||series.baseTimeframe!==saved.baseTimeframe||series.fingerprint!==saved.fingerprint||series.sourceMode!==saved.sourceMode)){
     throw Error('Historical context source has changed: '+series.market.label+'. Saved trades are preserved.');
   }
 }
-module.exports={replayMarketSymbol,catalogueSymbols,revealedCount,toChartBars,canTradeReplayChart,guardMenuItems,layoutSymbols,cleanReplayLayout,loadContextSeries,verifyContextSource};
+module.exports={replayMarketSymbol,catalogueSymbols,revealedCount,toChartBars,canTradeReplayChart,guardMenuItems,layoutSymbols,cleanReplayLayout,loadContextSeries,loadPagedContextSeries,verifyContextSource};
