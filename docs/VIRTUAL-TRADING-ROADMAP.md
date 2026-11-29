@@ -40,3 +40,7 @@ New sessions use a timestamp-only index and bounded candle pages. The real final
 ### Bounded replay memory
 
 Implemented in paged sessions: absolute-index execution windows, direct page access, independent exact-resolution chart history and profile-saved advanced cache settings. Chart rebuilds still stream historical bars from the beginning to preserve indicators; active charts retain all revealed bars at their selected resolution. Future work: persistent index, pre-session warm-up, efficient active-chart paging and indicator state, tick event cursor and execution.
+
+### TradeCanvas-native history coordination
+
+Generic chart history sharing, aggregation and inactive cache policy moved to the controlled TradeCanvas fork. RR Metrics retains the simulation clock, immutable source access and execution buffers. Before requesting new deployment tests, verify the pinned library package and app integration. Active chart/indicator history paging and ordered tick execution are distinct next foundations; no silent indicator truncation.
