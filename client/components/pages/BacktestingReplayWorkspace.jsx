@@ -205,21 +205,6 @@ const ReplayDateTimePicker = ({ value, onChange, min, max, dateFormat, timeForma
   );
 };
 
-const getIntervalSeconds = data => {
-  const gaps = [];
-  for (let index = 1; index < Math.min(data.length, 30); index += 1) {
-    const gap = data[index].time - data[index - 1].time;
-    if (gap > 0) gaps.push(gap);
-  }
-  gaps.sort((a, b) => a - b);
-  return gaps.length ? gaps[Math.floor(gaps.length / 2)] : 60;
-};
-const formatInterval = seconds => seconds < 60
-  ? seconds + ' seconds'
-  : seconds < 3600
-    ? (seconds / 60) + ' minute' + (seconds === 60 ? '' : 's')
-    : (seconds / 3600) + ' hour' + (seconds === 3600 ? '' : 's');
-
 const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, onExit}) => {
   const askConfirm=useConfirm();
   const saved = session.checkpoint;
@@ -243,7 +228,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     return()=>{document.removeEventListener('fullscreenchange',update);document.body.style.overflow=old;};
   },[]);
   const [ticker, setTicker] = useState('NQ');
-  const [candles, setCandles] = useState([]);
+  const [executionWindow,setExecutionWindow]=useState(()=>({offset:0,bars:[]}));
+  const {offset:candleOffset,bars:candles}=executionWindow;
   const [marketBaseCandles, setMarketBaseCandles] = useState([]); // legacy content-hash sessions only
   const [pagedSource,setPagedSource]=useState(null);
   const [currentIndex, setCurrentIndex] = useState(80);
@@ -277,7 +263,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const candlesRef = useRef(candles);
   const barAt=index=>candlesRef.current[index-offsetRef.current];
   const loadedEnd=()=>offsetRef.current+candlesRef.current.length;
-  const installWindow=(offset,bars)=>{offsetRef.current=offset;candlesRef.current=bars;setCandles(bars);};
+  const installWindow=(offset,bars)=>{offsetRef.current=offset;candlesRef.current=bars;setExecutionWindow({offset,bars});};
   const positionRef = useRef(null);
   const pendingOrderRef = useRef(null);
   const advanceOneRef = useRef(null);
@@ -319,7 +305,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     if (!startTime || !endTime || !Number.isFinite(startTime.getTime()) || !Number.isFinite(endTime.getTime()) || !isRangeWithinCoverage(startTime.getTime(), endTime.getTime(), selectedCoverage)) return undefined;
     let cancelled = false;
     const controller=new AbortController();
-    pageLoaderRef.current=null;bufferWorkRef.current=null;totalBarsRef.current=0;seekingRef.current=false;offsetRef.current=0;setPagedSource(null);
+    pageLoaderRef.current=null;bufferWorkRef.current=null;totalBarsRef.current=0;seekingRef.current=false;installWindow(0,[]);setPagedSource(null);
     setBufferError('');setBufferLoading(false);
     const timer = setTimeout(async () => {
       setHistoricalLoading(true);setChartReady(false);
@@ -370,11 +356,10 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     return () => { cancelled = true; controller.abort();pageLoaderRef.current=null;bufferWorkRef.current=null;seekingRef.current=false;clearTimeout(timer); };
   }, [selectedMarketKey, baseTimeframe, historicalTimeframe, historicalStart, historicalEnd, selectedCoverage, historicalDatasets.length]);
   const spec = getInstrumentSpec(ticker);
-  const currentCandle = candles[currentIndex-offsetRef.current];
+  const currentCandle = candles[currentIndex-candleOffset];
   const replayTime = currentCandle ? currentCandle.time + timeframeSeconds(historicalTimeframe) : 0;
   const currentPrice = currentCandle ? currentCandle.close : 0;
-  const intervalSeconds = useMemo(() => getIntervalSeconds(candles), [candles]);
-  const intervalLabel = historicalTimeframe || formatInterval(intervalSeconds);
+  const intervalLabel=historicalTimeframe;
   const stats = useMemo(() => calculateTradeStats(closedTrades), [closedTrades]);
   const scopedStats=useMemo(()=>buildReplayStatistics(session.priorSessions||[],closedTrades,position,ticker,session.mode!=='practice'),[session.priorSessions,closedTrades,position,ticker,session.mode]);
   const tradingDay=replayTradingDay(currentCandle?.time);
@@ -888,7 +873,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             <div className="flex items-center justify-between gap-3 text-xs">
               <div className="min-w-0">
                 <div className="font-medium text-text-primary">{currentCandle ? formatBarTime(currentCandle.time) : 'Waiting for historical data'}</div>
-                <div className="text-text-secondary">{candles.length ? (currentIndex + 1).toLocaleString() + ' of ' + totalBars.toLocaleString() + ' candles' + (bufferLoading&&currentIndex>=offsetRef.current+candles.length-1?' · buffering…':'') : 'No candles loaded'}</div>
+                <div className="text-text-secondary">{candles.length ? (currentIndex + 1).toLocaleString() + ' of ' + totalBars.toLocaleString() + ' candles' + (bufferLoading&&currentIndex>=candleOffset+candles.length-1?' · buffering…':'') : 'No candles loaded'}</div>
               </div>
               <div className="text-right text-text-secondary">{candles.length ? Math.round((currentIndex / Math.max(1, totalBars - 1)) * 100) + '%' : '—'}</div>
             </div>
