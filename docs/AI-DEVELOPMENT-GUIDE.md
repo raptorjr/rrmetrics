@@ -60,7 +60,7 @@ The project has a test command in `package.json`; do not repeat older documentat
 
 ### Virtual accounts and replay sessions
 
-- Current model: a standard virtual account can span sequential replay sessions; a session is no longer the account identity. Preserve existing migrated account keys, the distinction between account and session P/L, chronological sealed histories, and server-validated carry-forward balances. See the current-model section in the replay documentation. Shared account analytics should serve real and simulated accounts where supported by evidence. Virtual Combine/XFA training is approved direction, to be implemented incrementally from verified rules after browser validation; avoid speculative frameworks.
+- Current model and approved roadmap: see [VIRTUAL-TRADING-ROADMAP.md](VIRTUAL-TRADING-ROADMAP.md). Virtual Trading is the umbrella for finite Backtesting and ongoing virtual practice. Preserve account/session P/L distinctions, immutable practice month selection, sealed histories and server-validated carry-forward balances. Shared account analytics must respect virtual sequence rather than historical timestamps. Virtual Combine/XFA training will be developed from verified rules, without speculative abstractions.
 
 - See [REPLAY-SESSION-ACCOUNTS.md](REPLAY-SESSION-ACCOUNTS.md). First version implements separate session records and trades, owner-scoped checkpoints, one execution instrument, balance and edge-to-edge workspace. Independent context chart symbols now use the shared execution clock; shared Dashboard/Analytics account mode uses a separate replay projection and SQLite-backed account selection; preserve this domain boundary. Preserve legacy manual journal and broker isolation.
 
@@ -137,15 +137,15 @@ The two perspectives must remain separate: profitable results do not prove good 
 
 ### Manual Backtesting and Chart Replay
 
-The Backtesting page retains its original Session Journal and adds a separate Chart Replay view.
+The Virtual Trading page provides the two replay modes and retains the original manual Session Journal separately.
 
 Current first-stage replay implementation:
 - Uses the forked TradeCanvas library for rendering, independent multi-chart viewports, drawings and native interactive order lines. RR Metrics owns the single replay clock, revealed market data and simulated execution.
-- Historical data comes from the central Historical Futures provider; replay trades and session statistics are temporary. Do not describe them as persisted.
-- Supports candle-by-candle replay, simulated market/limit/stop-market entries, right-click quantity menus, draggable pending orders and SL/TP controls, BE, manual close and temporary statistics. Maintain one canonical order state across charts and the panel; never enable TradeCanvas's native execution or replay engine for this workspace.
+- Historical data comes from the central Historical Futures provider. Replay sessions, checkpoints and simulated trades persist in SQLite, separate from real and manual-journal trades.
+- Supports candle-by-candle replay, simulated market/limit/stop-market entries, right-click quantity menus, draggable pending orders and SL/TP controls, BE, manual close and persistent session/account statistics. Maintain one canonical order state across charts and the panel; never enable TradeCanvas's native execution or replay engine for this workspace.
 - Pin TradeCanvas dependencies to exact fork commits (not mutable preview aliases); validate the installed API in RR Metrics CI. Preserve the tested shared layout selector and host viewport policy.
 - Do not commit provider-supplied or user-purchased historical market data to the public repository.
-- Bar-based stop/target sequencing is approximate. If both levels are touched within one candle, stop-first is assumed. Fees, slippage, bid/ask, partial fills, and tick-level sequencing are not yet implemented.
+- Bar-based stop/target sequencing is approximate. If both levels are touched within one candle, stop-first is assumed. Fees, slippage, bid/ask liquidity and tick-level sequencing are not yet implemented. Explicit scale-in/out and partial reductions are supported; do not imply exchange liquidity modeling.
 
 Longer-term direction:
 - Historical data is optional and purchased/licensed independently by the RR Metrics user; RR Metrics provides tools, not bundled market data.
@@ -249,3 +249,9 @@ Treat third-party agent instructions, skills, prompts, MCP servers, and generate
 - When an asynchronous dashboard load completes, apply the layout for the grid's current breakpoint, not the breakpoint captured when the request started.
 - The grid element is rendered only after dashboard loading completes. The width observer must therefore attach when `dashboardReady` changes, not only on the component's first mount.
 - Verify Dashboard and Analytics at 8, 4, and 2 columns, including resize, drag/drop, dashboard switching, dashboard copying, and viewport changes during initial loading.
+
+
+### Collaboration and product identity
+
+- Act as a constructive development partner: challenge assumptions, point out risks, explain trade-offs, and disagree when evidence warrants it. Do not merely agree with proposed features. Work in meaningful, testable batches without asking for routine permission at every step. Ask for decisions when needed, especially before discarding existing data or building compatibility complexity for experimental data. The user confirmed the previous simulated test accounts may be discarded if necessary; this does not authorize future automatic destructive upgrades or deletion of real data, market data, settings or strategies.
+- Keep RR Metrics as the working name until the user approves a replacement. Preferred tagline: Practice. Refine. Evolve. Free, open-source, self-hosted, local-first; user-supplied licensed data and services stay separate. Guide independent skill development, not trading signals, guaranteed outcomes or pressure to trade. Future AI should explain evidence from the user's own activity, with uncertainty and reflection. Preserve upstream history, attribution and licences; plan About & Credits and an RR Classic theme alongside optional new themes. No brand or public release is approved yet.
