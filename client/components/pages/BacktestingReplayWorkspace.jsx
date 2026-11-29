@@ -397,6 +397,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const atPeriodEnd=totalBars>0 && currentIndex>=totalBars-1;
   const periodFinished=atPeriodEnd && !position && !pendingOrder;
   const atPeriodEndNow=()=>totalBarsRef.current>0 && currentIndexRef.current>=totalBarsRef.current-1;
+  const chartClockBlocked=()=>{const candle=barAt(currentIndexRef.current);return !!(candle&&chartPendingRef.current?.('clock',candle.time+timeframeSeconds(historicalTimeframe)));};
   const canSeek = session.mode!=='practice' && !atPeriodEnd && !capitalExhausted && chartReady && !savingExit && !conflictRef.current && !position && !pendingOrder && closedTrades.length === 0;
 
   useEffect(() => { currentIndexRef.current = currentIndex; }, [currentIndex]);
@@ -486,7 +487,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     let last=performance.now(), carry=0;
     const interval = setInterval(() => {
       const now=performance.now();
-      if(seekingRef.current||!barAt(currentIndexRef.current+1)){last=now;carry=0;return;}
+      if(seekingRef.current||chartClockBlocked()||!barAt(currentIndexRef.current+1)){last=now;carry=0;return;}
       const step=replayStepBudget(now-last,carry,speed,timeframeSeconds(historicalTimeframe));last=now;carry=step.carry;
       for(let i=0;i<step.count && !!barAt(currentIndexRef.current+1);i++) {
         if(exitRef.current||conflictRef.current||seekingRef.current)break;
@@ -589,6 +590,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     if(atPeriodEndNow()){setError('This historical period has ended. Save & exit to review the results.');return;}
     const candle = latestCandle();
     if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || !candle || historicalLoading) { setError('Select an available historical market and period before placing a trade.'); return; }
+    if(chartClockBlocked()){setError('Wait for the charts to synchronize before placing an order.');return;}
     if (pendingOrderRef.current) return;
     const active = positionRef.current;
     const parsedQuantity = Number(options.quantity ?? quantity);
@@ -609,7 +611,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   };
 
   const applyPositionLevels = (id, changes) => {
-    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady) return;
+    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) return;
     const active = positionRef.current, candle = latestCandle();
     if (!active || active.id !== id || !candle) return;
     const result = updateReplayLevels(active, changes, candle.close, spec);
@@ -625,7 +627,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   };
 
   const modifyPendingOrder = ({ orderId, newPrice }) => {
-    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady) return;
+    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) return;
     const order = pendingOrderRef.current, candle = latestCandle();
     if (!order || order.id !== orderId || !candle) return;
     const price = snapReplayPrice(newPrice, spec);
@@ -638,20 +640,20 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   };
 
   const cancelPendingOrder = (id) => {
-    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady) return;
+    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) return;
     if (!pendingOrderRef.current || pendingOrderRef.current.id !== id) return;
     pendingOrderRef.current = null; setPendingOrder(null); setError(''); setMessage('Pending order cancelled.');
   };
 
   const closeFromChart = (id) => {
-    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady) return;
+    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) return;
     const active = positionRef.current, candle = latestCandle();
     if (active?.id === id && candle) closePosition(active, candle.close, candle.time, 'Manual close');
   };
 
   const chartMenuItems = (context) => {
     const candle = latestCandle();
-    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || historicalLoading || !candle || context.price == null || exhaustedNow()) return [];
+    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || historicalLoading || !candle || context.price == null || exhaustedNow() || chartClockBlocked()) return [];
     const price = snapReplayPrice(context.price, spec);
     if (!Number.isFinite(price) || price <= 0) return [];
     const active = positionRef.current, pending = pendingOrderRef.current;
@@ -693,8 +695,9 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const realized=stats.netPnl+realizedOpenPnl, balance=session.startingBalance+realized;
   const accountStart=session.accountStartingBalance??session.startingBalance, accountRealized=balance-accountStart;
   snapshotRef.current=()=>{
-    const candle=latestCandle(), layout=chartCaptureRef.current?.();
-    if(!chartReady||historicalLoading||seekingRef.current||!candle||!layout||!fingerprintRef.current)return null;
+    const candle=latestCandle();
+    if(!chartReady||historicalLoading||seekingRef.current||!candle||!fingerprintRef.current)return null;
+    const layout=chartCaptureRef.current?.();if(!layout)return null;
     return {checkpoint:{version:1,marketKey:selectedMarketKey,timeframe:historicalTimeframe,fingerprint:fingerprintRef.current,
       index:currentIndexRef.current,barCount:totalBarsRef.current,time:candle.time,orderSequence:orderSequence.current,
       ...(pageLoaderRef.current?{sourceMode:'paged-v1'}:{}),
@@ -735,7 +738,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     return()=>clearInterval(timer);
   },[chartReady,lockedMarket]);
   useEffect(()=>{
-    const warn=e=>{if(exitRef.current)return;let dirty=true;try{const snapshot=snapshotRef.current?.();dirty=!!snapshot&&JSON.stringify(snapshot)!==lastSavedRef.current;}catch{}if(dirty){e.preventDefault();e.returnValue='';}};
+    const warn=e=>{if(exitRef.current)return;let dirty=true;try{const snapshot=snapshotRef.current?.();dirty=!snapshot||JSON.stringify(snapshot)!==lastSavedRef.current;}catch{}if(dirty){e.preventDefault();e.returnValue='';}};
     window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);
   },[]);
   const saveExit=async(nextSessionId=null)=>{
@@ -870,7 +873,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
               }} disabled={!candles.length || !canSeek || historicalLoading || currentIndex === 0} title="Jump to beginning" aria-label="Jump to beginning" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none tracking-[-0.12em]">||◀</span></button>
               <button type="button" onClick={() => { if (!canSeek) return; void seekToIndex(Math.max(0, currentIndexRef.current - 1)); }} disabled={!candles.length || !canSeek || historicalLoading || currentIndex === 0} title="Previous candle" aria-label="Previous candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="inline-block rotate-180 text-xl leading-none">▶|</span></button>
               <button type="button" onClick={() => {setLockedMarket(true);setIsPlaying(value => !value);}} disabled={capitalExhausted || !chartReady || !candles.length || (!isPlaying && atPeriodEnd) || !!bufferError || historicalLoading} aria-label={isPlaying ? 'Pause replay' : 'Play replay'} className="w-10 h-10 inline-flex items-center justify-center rounded-lg bg-accent text-accent-text text-sm font-semibold disabled:opacity-40">{isPlaying ? 'Ⅱ' : '▶'}</button>
-              <button type="button" onClick={async () => { setIsPlaying(false); const before=currentIndexRef.current,loader=pageLoaderRef.current; if(!barAt(before+1))await requestNextPage();if(!seekingRef.current&&before===currentIndexRef.current&&loader===pageLoaderRef.current)advanceOneRef.current?.(); }} disabled={capitalExhausted || !chartReady || !candles.length || atPeriodEnd || historicalLoading || !!bufferError} title="Next candle" aria-label="Next candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none">▶|</span></button>
+              <button type="button" onClick={async () => { setIsPlaying(false); const before=currentIndexRef.current,loader=pageLoaderRef.current; if(!barAt(before+1))await requestNextPage();if(!seekingRef.current&&!chartClockBlocked()&&before===currentIndexRef.current&&loader===pageLoaderRef.current)advanceOneRef.current?.(); }} disabled={capitalExhausted || !chartReady || !candles.length || atPeriodEnd || historicalLoading || !!bufferError} title="Next candle" aria-label="Next candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none">▶|</span></button>
               <button type="button" onClick={restartSession} disabled={session.mode==='practice'||atPeriodEnd||capitalExhausted||!chartReady||savingExit||historicalLoading} title="Restart session and reset its simulated trades" aria-label="Restart session" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30 text-xl">↺</button>
               </div>
               <div className="justify-self-end flex flex-col items-center gap-1 text-xs text-text-secondary">
