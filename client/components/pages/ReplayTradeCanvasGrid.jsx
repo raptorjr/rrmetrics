@@ -6,6 +6,7 @@ const {restoreReplayGridViews}=require('../../utils/replayChartViewport');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const { SharedChartHistory } = require('@tradecanvas/chart');
 const { chartHistorySource } = require('../../utils/replayChartSource');
+const {practiceBarTransform,practiceChartTimeFormatter}=require('../../utils/replayPracticeMask');
 const { createReplayPageLoader } = require('../../utils/replayPageLoader');
 const { replayChartIntervals, timeframeSeconds } = require('../../utils/historicalReplay');
 const { toReplayChartPosition, snapReplayPrice, replayPositionColors } = require('../../utils/backtestingReplay');
@@ -29,7 +30,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 };
 
 const ReplayTradeCanvasGrid = ({
-  ticker, executionMarket, markets = [], historicalStart, historicalEnd,
+  ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession,
   fullHeight, captureRef, pendingRef, restoreLayout, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -173,10 +174,10 @@ const ReplayTradeCanvasGrid = ({
     const live=liveRef.current;
     const savedSource=restoreLayout?.rrContextSources?.[symbol];
     const work=(savedSource&&savedSource.sourceMode!=='paged-v1'
-      ? loadContextSeries(market,live.historicalStart,live.historicalEnd,authFetch)
+      ? loadContextSeries(market,live.historicalStart,live.historicalEnd,authFetch,practiceBarTransform(practiceSession,market.instrument))
       : live.pagedMode
-        ? createReplayPageLoader(market,live.historicalStart,live.historicalEnd,authFetch,contextAbortRef.current?.signal,savedMemoryRef.current.rawPages).then(loader=>{loader.resizeCache(savedMemoryRef.current.rawPages);return {market,loader,baseTimeframe:market.baseTimeframe,fingerprint:loader.fingerprint,sourceMode:'paged-v1'};})
-        : loadPagedContextSeries(market,live.historicalStart,live.historicalEnd,live.replayTime,authFetch)).then(series=>{
+        ? createReplayPageLoader(market,live.historicalStart,live.historicalEnd,authFetch,contextAbortRef.current?.signal,savedMemoryRef.current.rawPages,practiceBarTransform(practiceSession,market.instrument)).then(loader=>{loader.resizeCache(savedMemoryRef.current.rawPages);return {market,loader,baseTimeframe:market.baseTimeframe,fingerprint:loader.fingerprint,sourceMode:'paged-v1'};})
+        : loadPagedContextSeries(market,live.historicalStart,live.historicalEnd,live.replayTime,authFetch,practiceBarTransform(practiceSession,market.instrument))).then(series=>{
       cacheRef.current.set(symbol,series);return series;
     }).finally(()=>requestsRef.current.delete(symbol));
     requestsRef.current.set(symbol,work);return work;
@@ -261,7 +262,7 @@ const ReplayTradeCanvasGrid = ({
     // The widget's native ticket/account are disabled. Only its chart-level trading visuals emit intents to RR Metrics.
     const savedIntervals=restoreLayout?.cells?.map(cell=>cell.timeframe)||[];
     const intervals=replayChartIntervals(baseTimeframe||timeframe,availableTimeframes,readIntervals('tcw:tf-favorites'),[...readIntervals('tcw:tf-custom'),...savedIntervals]);
-    const tradingOptions = { overlayContainer: hostRef.current.closest('[data-replay-workspace]') || undefined, trading: false, chartOptions: { features: { trading: true, tradingContextMenu: false, defaultTimeframeFavorites: intervals.defaults, timeframes: intervals.menu } } };
+    const tradingOptions = { overlayContainer: hostRef.current.closest('[data-replay-workspace]') || undefined, trading: false, chartOptions: { ...(practiceSession?.mask?.hideDates?{timeFormatter:practiceChartTimeFormatter(practiceSession)}:{}), features: { trading: true, tradingContextMenu: false, defaultTimeframeFavorites: intervals.defaults, timeframes: intervals.menu } } };
     const intervalOptions={timeframes:intervals.menu, timeframe:intervals.initial};
     const cells = [{
       symbol: executionSymbol, symbols: catalogueSymbols(markets),
@@ -271,7 +272,7 @@ const ReplayTradeCanvasGrid = ({
       ...tradingOptions,
       // RR Metrics owns replay. Do not expose TradeCanvas's native replay
       // transport; retain the shared grid picker in the chart toolbar.
-      features: { replay: false, 'toolbar.replay': false, fullscreen: false, 'toolbar.fullscreen': false, 'dock.watchlist': false, depthLadder: false, symbolSearch: true, symbolTyping: false, 'hotkeys.symbolSearch': true, 'toolbar.compare': false, dragDropImport: false },
+      features: { replay: false, 'toolbar.replay': false, fullscreen: false, 'toolbar.fullscreen': false, 'dock.watchlist': false, depthLadder: false, symbolSearch: true, symbolTyping: false, 'hotkeys.symbolSearch': true, 'toolbar.compare': false, dragDropImport: false, ...(practiceSession?.mask?.hideDates?{goToDate:false,'hotkeys.goToDate':false}:{}) },
       resampleTimeframes: !liveRef.current.pagedMode,
     }];
     const grid = new ChartWidgetGrid(hostRef.current, {
@@ -281,7 +282,7 @@ const ReplayTradeCanvasGrid = ({
       // Apply replay restrictions to every future chart, not just cells[0].
       widget: {
         symbol: executionSymbol, symbols: catalogueSymbols(markets), ...intervalOptions, theme: desiredTheme(), ui: 'modern', ...tradingOptions, resampleTimeframes: !liveRef.current.pagedMode,
-        features: { replay: false, 'toolbar.replay': false, fullscreen: false, 'toolbar.fullscreen': false, 'dock.watchlist': false, depthLadder: false, symbolSearch: true, symbolTyping: false, 'hotkeys.symbolSearch': true, 'toolbar.compare': false, dragDropImport: false },
+        features: { replay: false, 'toolbar.replay': false, fullscreen: false, 'toolbar.fullscreen': false, 'dock.watchlist': false, depthLadder: false, symbolSearch: true, symbolTyping: false, 'hotkeys.symbolSearch': true, 'toolbar.compare': false, dragDropImport: false, ...(practiceSession?.mask?.hideDates?{goToDate:false,'hotkeys.goToDate':false}:{}) },
       },
       // Replace the native Replay button with the layout picker in the active
       // chart toolbar. TradeCanvas moves it with the active chart; no extra bar.
@@ -308,6 +309,7 @@ const ReplayTradeCanvasGrid = ({
         widget.setTheme(desiredTheme());
         const chart = widget.getChart();
         chart.setHostReplayViewport(true);
+        if(practiceSession?.mask?.hideDates)chart.setTimeFormatter(practiceChartTimeFormatter(practiceSession));
         if(liveRef.current.pagedMode)chart.on('timeframeChange',()=>{void syncShared().catch(reportHistoryError);setGridRevision(v=>v+1);});
         // Follow the actual candle body colours by default; explicit user volume colours win.
         const matchVolumeColors=()=>{
