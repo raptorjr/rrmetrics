@@ -136,6 +136,8 @@ const ReplayTradeCanvasGrid = ({
   const syncShared=(jumped=false)=>{
     const grid=gridRef.current,live=liveRef.current,history=historyRef.current;
     if(!grid||!history||!live.pagedMode||!live.replayTime||restoringViewsRef.current)return Promise.resolve();
+    const activeSymbols=new Set(grid.getWidgets().map(widget=>widget.getSymbol()));
+    for(const [symbol,series] of cacheRef.current)if(!activeSymbols.has(symbol)&&series.loader&&series.sourceMode==='paged-v1')series.loader.clearCache?.();
     const views=grid.getWidgets().flatMap(widget=>{
       if(widgetStateRef.current.get(widget)?.loading)return [];
       const source=chartHistorySource(seriesFor(widget.getSymbol()));
