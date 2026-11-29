@@ -1,12 +1,12 @@
 // Accumulate only the requested chart timeframe from fully revealed source bars.
 // The bucket function is supplied by TradeCanvas so calendar/week/DST semantics
 // agree with the chart engine. No execution state is stored in this consumer.
-function aggregateReplayPatch(previous,sourceBars,timeframe,baseTimeframe,bucketStart,zone){
+function aggregateReplayPatch(previous,sourceBars,timeframe,baseTimeframe,bucketStart,zone,dates=false){
   let last=previous?{...previous}:null;
   const patches=[];
   for(const source of sourceBars){
     const raw={time:source.time*1000,open:source.open,high:source.high,low:source.low,close:source.close,volume:Number(source.volume||0)};
-    const time=timeframe===baseTimeframe?raw.time:bucketStart(raw.time,timeframe,{weekStartsOn:1,timeZone:zone||undefined,dates:false});
+    const time=timeframe===baseTimeframe?raw.time:bucketStart(raw.time,timeframe,{weekStartsOn:1,timeZone:zone||undefined,dates});
     if(!Number.isFinite(time)||(last&&time<last.time))throw Error('Chart history buckets are not chronological.');
     if(last&&last.time===time){
       last={...last,high:Math.max(last.high,raw.high),low:Math.min(last.low,raw.low),close:raw.close,volume:last.volume+raw.volume};
@@ -29,7 +29,7 @@ async function readChartHistory(source,previous,replayTime,interval,timeframe,ba
   let next=rebuild?0:previous.next,last=rebuild?null:previous.last;
   const patches=[];
   next=await source.visitRevealed(next,replayTime,interval,async bars=>{
-    const result=aggregateReplayPatch(last,bars,timeframe,baseTimeframe,bucketStart,zone);
+    const result=aggregateReplayPatch(last,bars,timeframe,baseTimeframe,bucketStart,zone,interval>=86400);
     last=result.last;mergeReplayPatches(patches,result.patches);
   });
   return {next,last,through:replayTime,patches,rebuild};
