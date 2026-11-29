@@ -272,7 +272,7 @@ const ReplayTradeCanvasGrid = ({
       ...tradingOptions,
       // RR Metrics owns replay. Do not expose TradeCanvas's native replay
       // transport; retain the shared grid picker in the chart toolbar.
-      features: { replay: false, 'toolbar.replay': false, fullscreen: false, 'toolbar.fullscreen': false, 'dock.watchlist': false, depthLadder: false, symbolSearch: true, symbolTyping: false, 'hotkeys.symbolSearch': true, 'toolbar.compare': false, dragDropImport: false, ...(practiceSession?.mask?.hideDates?{goToDate:false,'hotkeys.goToDate':false}:{}) },
+      features: { replay: false, 'toolbar.replay': false, fullscreen: false, 'toolbar.fullscreen': false, 'dock.watchlist': false, depthLadder: false, symbolSearch: true, symbolTyping: false, 'hotkeys.symbolSearch': true, 'toolbar.compare': false, dragDropImport: false, ...(practiceSession?.mask?.hideDates?{goToDate:false,'hotkeys.goToDate':false,dataWindow:false,alerts:false,symbolInfo:false,drawingSettings:false,shareView:false,'menu.chart.exportData':false,marks:false}:{}) },
       resampleTimeframes: !liveRef.current.pagedMode,
     }];
     const grid = new ChartWidgetGrid(hostRef.current, {
@@ -282,7 +282,7 @@ const ReplayTradeCanvasGrid = ({
       // Apply replay restrictions to every future chart, not just cells[0].
       widget: {
         symbol: executionSymbol, symbols: catalogueSymbols(markets), ...intervalOptions, theme: desiredTheme(), ui: 'modern', ...tradingOptions, resampleTimeframes: !liveRef.current.pagedMode,
-        features: { replay: false, 'toolbar.replay': false, fullscreen: false, 'toolbar.fullscreen': false, 'dock.watchlist': false, depthLadder: false, symbolSearch: true, symbolTyping: false, 'hotkeys.symbolSearch': true, 'toolbar.compare': false, dragDropImport: false, ...(practiceSession?.mask?.hideDates?{goToDate:false,'hotkeys.goToDate':false}:{}) },
+        features: { replay: false, 'toolbar.replay': false, fullscreen: false, 'toolbar.fullscreen': false, 'dock.watchlist': false, depthLadder: false, symbolSearch: true, symbolTyping: false, 'hotkeys.symbolSearch': true, 'toolbar.compare': false, dragDropImport: false, ...(practiceSession?.mask?.hideDates?{goToDate:false,'hotkeys.goToDate':false,dataWindow:false,alerts:false,symbolInfo:false,drawingSettings:false,shareView:false,'menu.chart.exportData':false,marks:false}:{}) },
       },
       // Replace the native Replay button with the layout picker in the active
       // chart toolbar. TradeCanvas moves it with the active chart; no extra bar.
