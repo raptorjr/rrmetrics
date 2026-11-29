@@ -62,6 +62,8 @@ The project has a test command in `package.json`; do not repeat older documentat
 
 - Current model and approved roadmap: see [VIRTUAL-TRADING-ROADMAP.md](VIRTUAL-TRADING-ROADMAP.md). Virtual Trading is the umbrella for finite Backtesting and ongoing virtual practice. Preserve account/session P/L distinctions, immutable practice month selection, sealed histories and server-validated carry-forward balances. Shared account analytics must respect virtual sequence rather than historical timestamps. Virtual Combine/XFA training will be developed from verified rules, without speculative abstractions.
 
+- Historical replay uses absolute-index bounded execution windows and independent chart-resolution history; never reduce execution fidelity to save chart memory. Keep cache preferences server-backed. Tick pages must preserve precise timestamps and equal-time event order. See [HISTORICAL-MARKET-DATA-ARCHITECTURE.md](HISTORICAL-MARKET-DATA-ARCHITECTURE.md).
+
 - See [REPLAY-SESSION-ACCOUNTS.md](REPLAY-SESSION-ACCOUNTS.md). First version implements separate session records and trades, owner-scoped checkpoints, one execution instrument, balance and edge-to-edge workspace. Independent context chart symbols now use the shared execution clock; shared Dashboard/Analytics account mode uses a separate replay projection and SQLite-backed account selection; preserve this domain boundary. Preserve legacy manual journal and broker isolation.
 
 ### Dashboard and reusable components
