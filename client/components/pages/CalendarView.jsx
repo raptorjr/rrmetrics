@@ -9,7 +9,7 @@ const { getTradePL, groupTradesByDate } = require("../../utils/analytics");
 const { formatDuration, formatFullDateEST, formatTimeEST } = require("../../utils/dateUtils");
 const { isBreakevenTrade } = require("../../utils/tickValues");
 const formatCurrency = (value, currency = 'USD') => {
-  try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, minimumFractionDigits: Math.abs(Number(value)) >= 1000 ? 1 : 0, maximumFractionDigits: Math.abs(Number(value)) >= 1000 ? 1 : 0, notation: 'compact' }).format(value); }
+  try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, minimumFractionDigits: Math.abs(Number(value)) >= 1000 ? 2 : 0, maximumFractionDigits: Math.abs(Number(value)) >= 1000 ? 2 : 0, notation: 'compact' }).format(value); }
   catch { return `${currency} ${Number(value || 0).toFixed(0)}`; }
 };
 const { calcPercentChange } = require("../../utils/periodUtils");
@@ -550,10 +550,11 @@ const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyN
     }
   }
 
-  const colTemplate = 'repeat(7, 1fr) 1px 80px';
+  const colTemplate = 'repeat(7, minmax(0, 1fr)) 1px 80px';
 
   return (
     <>
+      <div className="overflow-x-auto min-w-0"><div className="min-w-[560px]">
       {/* Header row: day names + divider + "Week" column */}
       <div className="grid gap-1 mb-1" style={{ gridTemplateColumns: colTemplate }}>
         {DAY_NAMES.map(d => (
@@ -643,6 +644,7 @@ const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyN
           </div>
         );
       })}
+      </div></div>
     </>
   );
 };

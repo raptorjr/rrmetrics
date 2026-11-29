@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const {
+  getDashboardColumns,
   createStarterLayout,
   createBreakpointLayout,
   normalizeDashboardLayouts,
@@ -126,4 +127,10 @@ test('resizing at narrower breakpoints changes width in whole visible columns', 
 test('dashboard grid width observer attaches after dashboards finish loading', () => {
   const source = fs.readFileSync(path.join(__dirname, '../components/shared/DashboardGrid.jsx'), 'utf8');
   assert.match(source, /const element = gridRef\.current;[\s\S]*?if \(!element\) return undefined;[\s\S]*?\}, \[dashboardReady\]\);/);
+});
+
+ test('dashboard uses four columns at laptop content widths and eight only at wide widths', () => {
+  for (const [width, columns] of [[400,2],[639,2],[640,4],[1024,4],[1478,4],[1599,4],[1600,8],[2400,8]]) {
+    assert.equal(getDashboardColumns(width), columns, String(width));
+  }
 });

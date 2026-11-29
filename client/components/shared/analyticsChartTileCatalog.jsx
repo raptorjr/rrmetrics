@@ -340,8 +340,8 @@ const MonteCarloTile = ({ trades, settings, settingsControl }) => {
 const TradingScoreTile = ({ trades }) => {
   const result = useMemo(() => calculateTradingScore(trades), [trades]);
   const [view, setView] = useState('radar');
-  const center = { x: 190, y: 125 };
-  const radius = 92;
+  const center = { x: 210, y: 135 };
+  const radius = 100;
   const polar = (value, index, scale = 1) => {
     const angle = (-Math.PI / 2) + (index * Math.PI * 2 / result.metrics.length);
     const distance = radius * scale * (value / 100);
@@ -391,7 +391,7 @@ const TradingScoreTile = ({ trades }) => {
           </div>
           {view === 'radar' && (
             <div className="flex-1 min-h-0 min-w-0 flex items-center justify-center overflow-hidden">
-              <svg viewBox="0 0 380 250" role="img" aria-label="Radar chart of six RR Trading Score dimensions. Metric values appear below each label; hover for more details." className="w-full h-full max-h-full" preserveAspectRatio="xMidYMid meet">
+              <svg viewBox="0 0 420 270" role="img" aria-label="Radar chart of six RR Trading Score dimensions. Metric values appear below each label; hover for more details." className="w-full h-full max-h-full" preserveAspectRatio="xMidYMid meet">
                 {[20,40,60,80,100].map(level=>{
                   const pts=result.metrics.map((metric,index)=>polar(level,index));
                   return <polygon key={level} points={pts.map(p=>p.x+','+p.y).join(' ')} fill="none" stroke="rgb(var(--border))" strokeWidth="1"/>;
@@ -407,10 +407,10 @@ const TradingScoreTile = ({ trades }) => {
                     <title>{metric.label}: {metric.displayValue} · Score {Math.round(metric.score)}/100 · Weight {metric.weight}%&#10;{metric.explanation}</title>
                   </circle>;
                 })}
-                {labelPoints.map(({x,y,metric,anchor})=><text key={metric.id} x={x} y={y-2} textAnchor={anchor} fill="rgb(var(--text-secondary))" fontSize="9" className="cursor-help">
+                {labelPoints.map(({x,y,metric,anchor})=><text key={metric.id} x={x} y={y-2} textAnchor={anchor} fill="rgb(var(--text-secondary))" fontSize="12" className="cursor-help">
                   <title>{metric.label}: {metric.displayValue} · Score {Math.round(metric.score)}/100 · Weight {metric.weight}%&#10;{metric.explanation}</title>
                   <tspan x={x} dy="0">{metric.label}</tspan>
-                  <tspan x={x} dy="12" fill="rgb(var(--text-primary))" fontSize="10" fontWeight="600">{metric.displayValue}</tspan>
+                  <tspan x={x} dy="14" fill="rgb(var(--text-primary))" fontSize="12" fontWeight="600">{metric.displayValue}</tspan>
                 </text>)}
               </svg>
             </div>

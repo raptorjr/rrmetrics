@@ -913,3 +913,12 @@
     display: none;
   }
 }
+
+/* Compact metric cards must respond to their own content width. */
+@container avg-win-loss (width < 280px) {
+  .avg-win-loss-layout { flex-direction: column; align-items: stretch; gap: 0.25rem; }
+  .avg-win-loss-ratio > div:first-child { margin-bottom: 0.125rem; }
+  .avg-win-loss-ratio .dashboard-tile-icon-button { width: 20px; height: 20px; }
+  .avg-win-loss-ratio .font-mono { font-size: 1.25rem; line-height: 1.2; }
+  .avg-win-loss-breakdown { transform: none; gap: 0.25rem; }
+}

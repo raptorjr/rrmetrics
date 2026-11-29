@@ -74,3 +74,8 @@ Existing trades receive USD through an additive database migration. This preserv
 ## Verification status
 
 The Yearly view is present on the `development` branch and its GitHub Actions CI run passed. The view still needs interactive verification in the Babylon self-hosted installation before it should be treated as runtime-tested.
+
+
+### Compact calendar display
+
+Compact currency totals use two decimal places at absolute values of 1,000 or more (for example, $1.24K or -$1.24K in an English USD locale). Below that threshold the existing whole-unit display remains. The daily grid scrolls within narrow calendar tiles to preserve readable day cells rather than forcing the entire dashboard to scroll horizontally.

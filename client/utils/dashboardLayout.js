@@ -358,7 +358,11 @@ const createStarterLayout = (starter, items, currentOrder = []) => {
   return { gridVersion: 2, order, hidden, sizes, positions: completePositions(order, hidden, sizes) };
 };
 
+// Use the measured dashboard width, not the viewport or screen resolution.
+const getDashboardColumns = width => width < 640 ? 2 : width < 1600 ? 4 : 8;
+
 module.exports = {
+  getDashboardColumns,
   MAX_COLUMNS,
   MAX_ROWS,
   clamp,

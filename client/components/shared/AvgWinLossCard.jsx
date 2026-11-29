@@ -7,11 +7,11 @@ const AvgWinLossCard = ({ avgWin, avgLoss, tooltip = 'Compares the average size 
   const ratio = absLoss > 0 ? (avgWin / absLoss).toFixed(2) : avgWin > 0 ? '∞' : '0.00';
   const winPct = total > 0 ? (avgWin / total) * 100 : 50;
   return (
-    <div className="avg-win-loss-card bg-bg-surface border border-border rounded-xl p-3 sm:p-5">
+    <div className="avg-win-loss-card bg-bg-surface border border-border rounded-xl p-3">
       <div className="avg-win-loss-layout flex items-center gap-3 sm:gap-4">
         <div className="avg-win-loss-ratio min-w-0 shrink-0">
           <div className="text-text-secondary text-xs font-medium uppercase tracking-wider mb-2 flex items-center gap-1.5">
-            Avg Win / Loss <InfoTooltip text={tooltip} />
+            <span className="min-w-0">Avg Win / Loss</span> <InfoTooltip text={tooltip} />
           </div>
           <div className="font-mono text-3xl font-bold text-text-primary">{ratio}</div>
         </div>

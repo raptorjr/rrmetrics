@@ -362,3 +362,8 @@ Update this changelog whenever a user-visible feature, importer/reconciliation b
 
 - Fixed the grid-width observer so it attaches after the dashboard finishes loading and the grid element is mounted. This allows wide desktop screens to select the 8-column layout instead of remaining at the initial 2-column state.
 - Added a regression test to ensure the observer effect is tied to `dashboardReady`.
+
+
+### Responsive dashboard correction
+
+- Switch the measured dashboard grid to four columns below 1600px (two below 640px), preserving independent saved breakpoint layouts. Compact win-rate and average win/loss tiles adapt to their own available widths, and trading-score radar labels are larger. The daily calendar can scroll horizontally in narrow tiles instead of squeezing cells; compact calendar currency values at or above 1000 use two decimals. Browser verification on the laptop remains required.
