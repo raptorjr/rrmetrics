@@ -206,7 +206,7 @@ test('practice selects a fixed twelve-month pool without replacement, carries ba
       assert.equal((await write(desktop,url,'POST',{...continuation(session),startTime:start,endTime:end})).status,400);
       if(month===1){
         // Missing original pool data blocks continuation without sealing or rerolling.
-        db.prepare("UPDATE market_data_files SET import_status='pending' WHERE id='f'").run();
+        db.prepare("UPDATE market_data_files SET import_status='uploaded' WHERE id='f'").run();
         assert.equal((await write(desktop,url,'POST',continuation(session))).status,400);
         assert.equal((await get(session.id)).revision,session.revision);
         db.prepare("UPDATE market_data_files SET import_status='ready' WHERE id='f'").run();
