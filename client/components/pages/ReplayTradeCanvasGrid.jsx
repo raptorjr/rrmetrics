@@ -124,7 +124,9 @@ const ReplayTradeCanvasGrid = ({
     if(!series?.baseTimeframe)return;
     const state=widgetStateRef.current.get(widget)||{};
     const count=revealedCount(series.candles,series.baseTimeframe,liveRef.current.replayTime);
-    const same=state.candles===series.candles&&state.symbol===symbol&&state.base===series.baseTimeframe;
+    // Paged replay appends immutable candle objects to the existing prefix.
+    const samePrefix=state.candles===series.candles||(state.candles?.length>0&&state.candles.length<=series.candles.length&&state.candles[0]===series.candles[0]&&state.candles[state.candles.length-1]===series.candles[state.candles.length-1]);
+    const same=samePrefix&&state.symbol===symbol&&state.base===series.baseTimeframe;
     const previous=same?state.count||0:0;
     if(force||jumped||!same||count<previous||(!previous&&count>0)){
       loadReplayData(widget,toChartBars(series.candles,0,count),series.baseTimeframe,same&&!force&&previous>0);
