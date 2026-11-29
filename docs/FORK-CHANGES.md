@@ -367,3 +367,10 @@ Update this changelog whenever a user-visible feature, importer/reconciliation b
 ### Responsive dashboard correction
 
 - Switch the measured dashboard grid to four columns below 1600px (two below 640px), preserving independent saved breakpoint layouts. Compact win-rate and average win/loss tiles adapt to their own available widths, and trading-score radar labels are larger. The daily calendar can scroll horizontally in narrow tiles instead of squeezing cells; compact calendar currency values at or above 1000 use two decimals. Browser verification on the laptop remains required.
+
+
+### Virtual Trading — finite backtesting and ongoing practice
+
+- Renamed the replay navigation to Virtual Trading and separated finite, date-selected Backtesting from ongoing virtual practice. Account mode is immutable and stored server-side. Existing replay test accounts are categorized as backtests, without automatic deletion or continuation. Real trades, manual journal and market data remain separate.
+- Virtual practice uses a fixed twelve-month source pool and a server-selected month without replacement per virtual year. Selected dates persist; continuation requires a completed flat predecessor, matching revision, positive capital and available original pool coverage. Completed periods are read-only. Practice months cannot be restarted, rewound or individually removed from a multi-month account. Ending a period cancels orders and closes remaining positions at the last bar close.
+- Show virtual Year/Month names, carry balances, display period and account totals, and keep current-day practice results separate from previous virtual years. Shared Dashboard/Analytics for randomized practice are deferred until virtual chronology is implemented. Actual historical dates and prices remain visible. Browser acceptance and real dataset coverage validation are pending.
