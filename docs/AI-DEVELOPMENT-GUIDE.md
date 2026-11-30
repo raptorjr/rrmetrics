@@ -57,7 +57,8 @@ The project has a test command in `package.json`; do not repeat older documentat
 
 ### User experience across devices
 
-- User-level preferences should be server-backed (SQLite scoped to the existing local profile), not tied to a browser. Browser-local storage is appropriate only for genuinely device-specific state or an explicitly labelled cache.
+- User-level preferences should be server-backed (SQLite scoped to the existing local profile), not tied to a browser. Browser-local storage is appropriate only for genuinely device-specific state or an explicitly labelled cache. Sidebar collapse and remembered expanded width are intentionally device-specific so a laptop can remain compact independently of a desktop.
+- Prefer provider-specific import/synchronization entry points. The standalone Trade Syncer and generic CSV Settings entry are hidden from navigation, not deleted; preserve their implementation and existing data until a future product decision.
 - Appearance is a versioned profile-scoped named theme collection. Keep RR Classic immutable and preserve existing custom themes. Use semantic CSS variables for UI colors; do not hard-code a new accent or assume a dark background. Keep light/dark mode independent of the selected theme; every named theme has both palettes. Use approved shared semantic colors and make TradeCanvas canvas/chrome follow the active palette by default, while preserving explicit chart styling. Use the existing theme editor for customization.
 - Replay trading label settings use the server as the source of truth. Load before editing, preview locally, confirm saves, and show failures without silently overwriting the server with defaults. Chart layout persistence and replay-session persistence are separate future tasks where not already implemented.
 
