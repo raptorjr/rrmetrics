@@ -183,6 +183,8 @@ The user prefers a practical, methodical development process:
 - Work in meaningful batches and provide updates at milestones rather than narrating every small step.
 - Do not ask for approval of routine technical decisions when the safe approach is clear.
 - Ask only when a real product decision, ambiguity, or user-side verification is needed.
+- Collect four small user-requested refinements before implementing a batch; implement larger features and urgent correctness fixes immediately. Keep a clear pending list, test together, and avoid overwhelming the user with deployments.
+- Throughout RR Metrics, place optional explanations behind a small clickable ? beside the relevant label; use the shared InfoTooltip, including inside dialogs. Keep errors, warnings and essential action instructions visible.
 - Do not request unnecessary intermediate deployments.
 - Verify source changes, tests, type-checking, client builds, and CI before asking the user to test.
 - When requesting a live test, provide the exact deployment commands and a concise list of what to verify.

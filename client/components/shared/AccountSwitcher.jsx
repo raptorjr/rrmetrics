@@ -76,7 +76,7 @@ const AccountSwitcher = ({ trades, selectedAccounts, setSelectedAccounts, collap
   const present=accounts.filter(account=>selectedSet.has(account.key));
   const label = loading?'Loading…':isAllSelected ? 'All Accounts' : isNoneSelected||!present.length ? 'No Accounts' : present.length === 1 ? present[0].name : `${present.length} of ${accounts.length} accounts`;
 
-  const modeLabel=accountMode==='backtesting'?'Backtesting':'Trading';
+  const modeLabel=accountMode==='backtesting'?'Virtual':'Trading';
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -90,7 +90,7 @@ const AccountSwitcher = ({ trades, selectedAccounts, setSelectedAccounts, collap
       </PopoverTrigger>
       <PopoverContent className="w-72 p-0" align="start" side="right" sideOffset={8}>
         <div className="border-b border-border px-3 py-2"><p className="text-text-secondary text-xs font-medium uppercase tracking-wider">Accounts</p></div>
-        <div className="grid grid-cols-2 gap-1 p-2 border-b border-border">{['trading','backtesting'].map(mode=><button key={mode} type="button" disabled={!onAccountModeChange} aria-pressed={accountMode===mode} onClick={()=>{setSearch('');onAccountModeChange?.(mode);}} className={cn('px-2 py-1.5 rounded-md text-xs font-medium',accountMode===mode?'bg-accent text-accent-text':'bg-bg-input text-text-secondary hover:text-text-primary')}>{mode==='trading'?'Trading':'Backtesting'}</button>)}</div>
+        <div className="grid grid-cols-2 gap-1 p-2 border-b border-border">{['trading','backtesting'].map(mode=><button key={mode} type="button" disabled={!onAccountModeChange} aria-pressed={accountMode===mode} onClick={()=>{setSearch('');onAccountModeChange?.(mode);}} className={cn('px-2 py-1.5 rounded-md text-xs font-medium',accountMode===mode?'bg-accent text-accent-text':'bg-bg-input text-text-secondary hover:text-text-primary')}>{mode==='trading'?'Trading':'Virtual'}</button>)}</div>
         {loading&&<p className="px-3 py-2 text-xs text-text-secondary">Loading accounts…</p>}
         {accounts.length >= 5 && <div className="border-b border-border px-3 py-2"><input type="text" placeholder="Search accounts..." value={search} onChange={e => setSearch(e.target.value)} className="w-full bg-transparent text-sm text-text-primary placeholder:text-text-tertiary outline-none" /></div>}
         <div className="max-h-[340px] overflow-y-auto p-1">

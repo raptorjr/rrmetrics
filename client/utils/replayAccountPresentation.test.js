@@ -42,3 +42,12 @@ test('practice account play follows lifecycle rather than rounded progress',()=>
  const group=groupReplaySessions([second,first],'completed')[0];
  assert.equal(group.latest.id,'month2');assert.equal(practiceAccountAction(group.latest),'resume');
 });
+
+test('virtual practice accounts collapse by default without changing classic backtests',()=>{
+ const {accountIsCollapsed}=require('./replayAccountPresentation');
+ const practice={id:'a',latest:{mode:'practice'}},backtest={id:'b',latest:{mode:'backtest'}};
+ assert.equal(accountIsCollapsed(practice,{}),true);
+ assert.equal(accountIsCollapsed(practice,{a:false}),false);
+ assert.equal(accountIsCollapsed(backtest,{}),false);
+ assert.equal(accountIsCollapsed(backtest,{b:true}),true);
+});

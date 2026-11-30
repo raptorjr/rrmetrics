@@ -52,6 +52,21 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.equal((await put(desktop,{version:1,labelUnits:['points'],tagSide:'right'})).status,200);
     assert.equal(readReplayChartSettings(db,'desktop-profile')?.tagSide,'right');
     for(const tagSide of ['center',null,1])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],tagSide})).status,400);
+    assert.equal((await put(desktop,{version:1,labelUnits:['points'],showNavigation:false})).status,200);
+    assert.equal(readReplayChartSettings(db,'desktop-profile')?.showNavigation,false);
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
+    assert.equal(readReplayChartSettings(db,'desktop-profile')?.showNavigation,false);
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],showNavigation:true})).status,200);
+    assert.equal(readReplayChartSettings(db,'desktop-profile')?.showNavigation,true);
+    for(const showNavigation of ['false',null,0])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],showNavigation})).status,400);
+    const intro='/api/backtesting/virtual-introduction';
+    assert.deepEqual(await (await desktop.request(intro)).json(),{seen:false});
+    assert.deepEqual(await (await desktop.request(intro,{method:'PUT'})).json(),{seen:true});
+    assert.deepEqual(await (await laptop.request(intro)).json(),{seen:true});
+    assert.deepEqual(await (await other.request(intro)).json(),{seen:false});
+    assert.equal((await put(desktop,{version:1,labelUnits:['points']})).status,200);
+    db.exec(schema);
+    assert.deepEqual(await (await laptop.request(intro)).json(),{seen:true});
     for(const bad of [{rawPages:0,retainedResolution:'1m'},{rawPages:100,retainedResolution:'auto'},{rawPages:3,retainedResolution:'bad'},null]){
       assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],memory:bad})).status,400);
     }

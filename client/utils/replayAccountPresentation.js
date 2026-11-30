@@ -28,6 +28,9 @@ function practiceContinuation(latest){
   if(practiceAccountAction(latest)!=='next')return null;
   return {name:latest.accountName,mode:'practice',accountId:latest.accountId,previousSessionId:latest.id,previousRevision:latest.revision};
 }
+function accountIsCollapsed(group,overrides){
+  return overrides[group.id]??(group.latest.mode==='practice');
+}
 function sessionDefaultName(account){return 'Session '+((account?.sequence||0)+1);}
 
 // The picker uses ISO-like local wall-clock strings. Given a permitted hour or
@@ -45,4 +48,4 @@ function closestAllowedTime(date,hours,preferredHour,preferredMinute,min,max){
   const target=preferredHour*60+preferredMinute;
   return candidates.reduce((best,c)=>!best||Math.abs(c.hour*60+c.minute-target)<Math.abs(best.hour*60+best.minute-target)?c:best,null)?.value||null;
 }
-module.exports={practiceAccountAction,practiceContinuation,groupReplaySessions,sessionDefaultName,timeCandidate,timeAllowed,allowedMinutes,closestAllowedTime};
+module.exports={accountIsCollapsed,practiceAccountAction,practiceContinuation,groupReplaySessions,sessionDefaultName,timeCandidate,timeAllowed,allowedMinutes,closestAllowedTime};

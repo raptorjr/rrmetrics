@@ -1,3 +1,11 @@
+## Compact virtual trading UI batch
+
+- Practice accounts start collapsed; account Play remains directly accessible. The account selector displays Virtual rather than Backtesting, preserving its internal mode key and saved account selection.
+- Chart settings use Left/Right selection buttons, a live visual label preview, and a server-backed Show chart navigation controls preference (on by default). Cancel restores saved label and navigation preferences; Reset defaults restores the right side and visible navigation.
+- Shared information buttons open on click, dismiss on outside click or Escape, and render in the containing native dialog/fullscreen layer. Optional details in virtual trading and replay settings move behind these buttons; warnings/errors remain visible. Apply the same guideline throughout the app as interfaces are developed or refined.
+- First-visit Virtual Trading welcome uses the approved introduction and remains available through the page heading question mark. Versioned, owner-scoped dismissal is persisted independently in an additive feature_introductions table; other preferences cannot reset it.
+- Four small refinements form a batch for implementation/testing; larger features or urgent correctness fixes may proceed immediately.
+
 ## Virtual practice account Play action
 
 - Start or resume trading directly from the account row without expanding its months. If the latest month is complete and the server permits continuation, Play creates the next month using the existing revision-checked API, then opens it. No separate Next month button or confirmation dialog. The account row shows the current month and progress, or a completed/ready message between months. Completed sessions remain available for read-only review; depleted accounts cannot continue. Ordinary backtests retain their existing controls.

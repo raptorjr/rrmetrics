@@ -36,6 +36,8 @@ Do not deploy to the user's running Unraid installation unless the user explicit
 
 ## Product and UI principles
 
+- Batch small user-requested refinements: collect four distinct small changes, then implement and test the batch together. Larger features and urgent correctness/data-safety fixes may be implemented immediately. Track pending items explicitly; do not make users request each routine step.
+- Keep explanatory information compact throughout the app: put a small clickable ? beside the relevant label using the shared InfoTooltip; put optional detail in its popup. Keep actionable warnings, errors and essential instructions visible.
 - Automatic when possible, configurable when useful, and ask only when necessary. Use known data and sensible defaults; ask the user only when a meaningful trade-off or unknown preference remains.
 
 - Preserve existing workflows and functionality unless a change explicitly calls for altering them.
