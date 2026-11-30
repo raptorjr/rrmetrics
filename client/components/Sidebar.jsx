@@ -4,16 +4,20 @@ const Icons = require('./shared/Icons');
 const AccountSwitcher = require('./shared/AccountSwitcher');
 const { cn } = require('../lib/utils');
 
-const MIN_WIDTH = 64;
-const COLLAPSE_THRESHOLD = 140;
-const DEFAULT_WIDTH = 240;
+const {MIN_WIDTH,COLLAPSE_THRESHOLD,MAX_WIDTH,readSidebarLayout,saveSidebarLayout,toggleSidebarLayout,snapWidth}=require('../utils/sidebarLayout');
 
 const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, trades, selectedAccounts, setSelectedAccounts, accountBrokers, accountMode, onAccountModeChange, replayAccounts, accountLoading }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [width, setWidth] = useState(() => {
-    const stored = localStorage.getItem('sidebar-width');
-    return stored ? Number(stored) : DEFAULT_WIDTH;
-  });
+  const [width,setWidth]=useState(()=>readSidebarLayout(localStorage).width);
+  const expandedWidth=useRef(readSidebarLayout(localStorage).expandedWidth);
+  const widthRef=useRef(width);
+  const applyWidth=next=>{widthRef.current=next;setWidth(next);};
+  const toggleCollapsed=()=>{
+    const next=toggleSidebarLayout({width:widthRef.current,expandedWidth:expandedWidth.current});
+    expandedWidth.current=next.expandedWidth;
+    applyWidth(next.width);
+    saveSidebarLayout(localStorage,next.width,next.expandedWidth);
+  };
   const isDragging = useRef(false);
   const startX = useRef(0);
   const startWidth = useRef(0);
@@ -22,15 +26,16 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
 
   // Notify parent of collapsed state and width changes
   useEffect(() => {
-    if (onCollapsedChange) onCollapsedChange(isCollapsed);
-    if (onWidthChange) onWidthChange(isCollapsed ? MIN_WIDTH : width);
+    if (onCollapsedChange) onCollapsedChange(width < COLLAPSE_THRESHOLD);
+    if (onWidthChange) onWidthChange(width < COLLAPSE_THRESHOLD ? MIN_WIDTH : width);
   }, [width, isCollapsed]);
 
   const handleMouseDown = useCallback((e) => {
     e.preventDefault();
     isDragging.current = true;
     startX.current = e.clientX;
-    startWidth.current = width;
+    startWidth.current = widthRef.current;
+    if(startWidth.current>=COLLAPSE_THRESHOLD)expandedWidth.current=startWidth.current;
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
   }, [width]);
@@ -39,8 +44,8 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
     const handleMouseMove = (e) => {
       if (!isDragging.current) return;
       const delta = e.clientX - startX.current;
-      const newWidth = Math.max(MIN_WIDTH, Math.min(400, startWidth.current + delta));
-      setWidth(newWidth);
+      const newWidth = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, startWidth.current + delta));
+      applyWidth(newWidth);
     };
 
     const handleMouseUp = () => {
@@ -49,11 +54,10 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       // Snap to collapsed or expanded
-      setWidth(prev => {
-        const final = prev < COLLAPSE_THRESHOLD ? MIN_WIDTH : prev;
-        localStorage.setItem('sidebar-width', String(final));
-        return final;
-      });
+      const final=snapWidth(widthRef.current);
+      if(final>=COLLAPSE_THRESHOLD)expandedWidth.current=final;
+      applyWidth(final);
+      saveSidebarLayout(localStorage,final,expandedWidth.current);
     };
 
     document.addEventListener('mousemove', handleMouseMove);
@@ -61,6 +65,7 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
     return () => {
       document.removeEventListener('mousemove', handleMouseMove);
       document.removeEventListener('mouseup', handleMouseUp);
+      if(isDragging.current){isDragging.current=false;document.body.style.cursor='';document.body.style.userSelect='';}
     };
   }, []);
 
@@ -81,7 +86,7 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
     setSidebarOpen(false);
   };
 
-  const sidebarWidth = isCollapsed ? MIN_WIDTH : width;
+  const sidebarWidth = sidebarOpen ? Math.max(COLLAPSE_THRESHOLD,expandedWidth.current,width) : isCollapsed ? MIN_WIDTH : width;
 
   return (
     <>
@@ -108,23 +113,26 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
         style={{ width: sidebarWidth, transition: isDragging.current ? 'none' : 'width 0.2s ease' }}
       >
         {/* Logo */}
-        <div className={cn('px-3 pt-4 pb-3 border-b border-border', isCollapsed && 'flex justify-center')}>
-          <div className={cn('flex items-center gap-2.5 px-3', isCollapsed && 'px-0')}>
+        <div className={cn('px-3 pt-4 pb-3 border-b border-border flex items-center justify-between gap-1', isCollapsed && 'justify-center')}>
+          <div className={cn('flex items-center gap-2.5 min-w-0 px-1', isCollapsed && 'px-0')}>
             <div
               className="w-8 h-8 flex-shrink-0 bg-accent rounded-md"
               style={{ WebkitMaskImage: 'url(/assets/img/logo.svg)', WebkitMaskSize: 'contain', maskImage: 'url(/assets/img/logo.svg)', maskSize: 'contain' }}
               role="img"
               aria-label="RR Metrics"
             />
-            <span className={`text-text-primary font-semibold text-[15px] tracking-[3px] uppercase whitespace-nowrap transition-opacity duration-200 ${isCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'}`}>
+            <span className={`text-text-primary font-semibold text-[15px] tracking-[3px] uppercase whitespace-nowrap truncate transition-opacity duration-200 ${isCollapsed ? 'hidden' : 'opacity-100'}`}>
               RR Metrics
             </span>
           </div>
+          <button type="button" className="lg:hidden shrink-0 rounded-md p-1 text-text-secondary hover:bg-bg-surface" aria-label="Close menu" onClick={()=>setSidebarOpen(false)}><Icons.ChevronLeft className="w-5 h-5"/></button>
+          {!isCollapsed&&<button type="button" className="hidden lg:flex shrink-0 items-center justify-center w-7 h-8 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-surface" title="Collapse sidebar" aria-label="Collapse sidebar" aria-expanded="true" onClick={toggleCollapsed}><Icons.ChevronLeft className="w-5 h-5"/></button>}
         </div>
+        {isCollapsed&&<button type="button" className="hidden lg:flex mx-auto mt-2 shrink-0 items-center justify-center w-10 h-8 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-surface" title="Expand sidebar" aria-label="Expand sidebar" aria-expanded="false" onClick={toggleCollapsed}><Icons.ChevronRight className="w-5 h-5"/></button>}
 
         {/* Nav links */}
-        <div className="flex-1 py-4 px-3 flex flex-col">
-          <div className={cn('px-3 mb-3', isCollapsed && 'px-2')}>
+        <div className={cn("flex-1 min-h-0 overflow-y-auto py-4 px-3 flex flex-col",isCollapsed&&"px-2")}>
+          <div className={cn('px-3 mb-3', isCollapsed && 'px-0')}>
             <AccountSwitcher
               trades={trades}
               selectedAccounts={selectedAccounts}
@@ -142,7 +150,9 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
                   key={item.id}
                   href="#"
                   title={isCollapsed ? item.label : undefined}
-                  className={`flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors no-underline ${isCollapsed ? 'justify-center gap-0' : 'gap-3'} ${
+                  aria-label={item.label}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors no-underline ${isCollapsed ? '!px-0 justify-center gap-0' : 'gap-3'} ${
                     isActive
                       ? 'bg-bg-surface text-accent border-l-2 border-accent'
                       : 'text-text-secondary hover:text-text-primary hover:bg-bg-surface'
@@ -150,7 +160,7 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
                   onClick={(e) => { e.preventDefault(); handleNav(item.id); }}
                 >
                   <Icon className="w-5 h-5 flex-shrink-0" />
-                  <span className={`transition-opacity duration-200 whitespace-nowrap ${isCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'}`}>
+                  <span className={`transition-opacity duration-200 whitespace-nowrap ${isCollapsed ? 'hidden' : 'opacity-100'}`}>
                     {item.label}
                   </span>
                 </a>
@@ -169,7 +179,9 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
                     key={item.id}
                     href="#"
                     title={isCollapsed ? item.label : undefined}
-                    className={`flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors no-underline ${isCollapsed ? 'justify-center gap-0' : 'gap-3'} ${
+                  aria-label={item.label}
+                  aria-current={isActive ? 'page' : undefined}
+                    className={`flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors no-underline ${isCollapsed ? '!px-0 justify-center gap-0' : 'gap-3'} ${
                       isActive
                         ? 'bg-bg-surface text-accent border-l-2 border-accent'
                         : 'text-text-secondary hover:text-text-primary hover:bg-bg-surface'
@@ -177,7 +189,7 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
                     onClick={(e) => { e.preventDefault(); handleNav(item.id); }}
                   >
                     <Icon className="w-5 h-5 flex-shrink-0" />
-                    <span className={`transition-opacity duration-200 whitespace-nowrap ${isCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'}`}>
+                    <span className={`transition-opacity duration-200 whitespace-nowrap ${isCollapsed ? 'hidden' : 'opacity-100'}`}>
                       {item.label}
                     </span>
                   </a>
@@ -196,8 +208,6 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
             )}
             <div className="space-y-1">
               {[
-                { id: 'syncer', label: 'Trade Syncer', icon: Icons.RefreshCw },
-                
                 { id: 'backtesting', label: 'Virtual Trading', icon: Icons.FlaskConical },
               ].map(item => {
                 const Icon = item.icon;
@@ -207,7 +217,9 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
                     key={item.id}
                     href="#"
                     title={isCollapsed ? item.label : undefined}
-                    className={`flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors no-underline ${isCollapsed ? 'justify-center gap-0' : 'gap-3'} ${
+                  aria-label={item.label}
+                  aria-current={isActive ? 'page' : undefined}
+                    className={`flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors no-underline ${isCollapsed ? '!px-0 justify-center gap-0' : 'gap-3'} ${
                       isActive
                         ? 'bg-bg-surface text-accent border-l-2 border-accent'
                         : 'text-text-secondary hover:text-text-primary hover:bg-bg-surface'
@@ -215,7 +227,7 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
                     onClick={(e) => { e.preventDefault(); handleNav(item.id); }}
                   >
                     <Icon className="w-5 h-5 flex-shrink-0" />
-                    <span className={`transition-opacity duration-200 whitespace-nowrap ${isCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'}`}>
+                    <span className={`transition-opacity duration-200 whitespace-nowrap ${isCollapsed ? 'hidden' : 'opacity-100'}`}>
                       {item.label}
                     </span>
                   </a>
