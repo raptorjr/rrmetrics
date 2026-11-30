@@ -1,3 +1,5 @@
+const {filterVirtualTrades,previousVirtualTrades}=require('../../utils/virtualAnalytics');
+const {compareTradeExits}=require('../../utils/tradeChronology');
 const React = require("react");
 
 const KELLY_DRAWDOWN_STORAGE_KEY = 'rrmetrics_kelly_drawdown';
@@ -42,7 +44,7 @@ const { createPerformanceTiles } = require("../shared/performanceTileCatalog");
 
 
 
-const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtesting=false }) => {
+const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtesting=false,virtualPeriods=null }) => {
   const canvasRef = useRef(null);
   const barCanvasRef = useRef(null);
   const timeCanvasRef = useRef(null);
@@ -78,12 +80,12 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
   };
 
   const baseTradesForPeriod = applyEvalFilter(allTrades, evalFilter);
-  const dateRange = getDateRange(period);
-  const trades = filterTradesByDateRange(baseTradesForPeriod, dateRange);
+  const dateRange = virtualPeriods?null:getDateRange(period);
+  const trades = virtualPeriods?filterVirtualTrades(baseTradesForPeriod,virtualPeriods,period):filterTradesByDateRange(baseTradesForPeriod, dateRange);
   const stats = calculateAnalytics(trades);
 
-  const prevRange = getPreviousDateRange(period);
-  const prevTrades = prevRange ? filterTradesByDateRange(baseTradesForPeriod, prevRange) : null;
+  const prevRange = virtualPeriods?null:getPreviousDateRange(period);
+  const prevTrades = virtualPeriods?previousVirtualTrades(baseTradesForPeriod,virtualPeriods,period):prevRange ? filterTradesByDateRange(baseTradesForPeriod, prevRange) : null;
   const prevStats = prevTrades ? calculateAnalytics(prevTrades) : null;
   const showChange = period !== 'all' && prevStats;
 
@@ -106,7 +108,7 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
     const h = 300;
     const padding = { top: 30, right: 20, bottom: 40, left: 60 };
 
-    const sorted = [...trades].sort((a, b) => new Date(a.exitTime) - new Date(b.exitTime));
+    const sorted = [...trades].sort(compareTradeExits);
     const cumPL = [];
     let running = 0;
     sorted.forEach(t => {
@@ -373,7 +375,7 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
 
   // Streaks
   let bestWinStreak = 0, bestLossStreak = 0, tempStreak = 0, lastWin = null;
-  const sorted = [...trades].sort((a, b) => new Date(a.exitTime) - new Date(b.exitTime));
+  const sorted = [...trades].sort(compareTradeExits);
   sorted.forEach(t => {
     if (isBreakevenTrade(t)) { tempStreak = 0; lastWin = null; return; }
     const isWin = getTradePL(t) > 0;
@@ -398,14 +400,14 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
   const maxDrawdown = calculateMaxDrawdown(trades);
 
   // Sharpe & Sortino ratios
-  const sharpeRatio = calculateSharpeRatio(trades);
-  const sortinoRatio = calculateSortinoRatio(trades);
+  const sharpeRatio = virtualPeriods?null:calculateSharpeRatio(trades);
+  const sortinoRatio = virtualPeriods?null:calculateSortinoRatio(trades);
 
   // Kelly Criterion (based on $2000 max drawdown as bankroll)
   const kelly = calculateKellyCriterion(trades, kellyDrawdown);
 
   const performanceTiles = createPerformanceTiles({
-    stats, profitFactor, expectancy, maxDrawdown, sharpeRatio, sortinoRatio, kelly, kellyDrawdown,
+    stats, profitFactor, expectancy, maxDrawdown, sharpeRatio, sortinoRatio, kelly, kellyDrawdown, simulated:backtesting,
     onKellyDrawdownChange: handleKellyDrawdownChange,
     changes: {
       totalPL: showChange ? calcPercentChange(stats.totalPL, prevStats.totalPL) : null,
@@ -722,7 +724,7 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
     });
   }, [monteCarloResults, document.documentElement.dataset.theme]);
 
-  if (trades.length === 0 && period === 'all') {
+  if (trades.length === 0 && period === 'all' && !virtualPeriods) {
     return (
       <div className="space-y-6">
         <div>
@@ -744,7 +746,7 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
       {/* Period Filter + Eval filter */}
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex-1 min-w-0">
-          <PeriodFilter value={period} onChange={setPeriod} trades={allTrades} />
+          <PeriodFilter value={period} onChange={setPeriod} trades={allTrades} virtualPeriods={virtualPeriods} />
         </div>
         {!backtesting&&<EvalFilterControl trades={allTrades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} />}
       </div>
