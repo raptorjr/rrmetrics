@@ -87,10 +87,17 @@ function applyTheme(root,theme){
  const {colors,mode}=theme;
  root.setAttribute('data-theme',mode);
  root.setAttribute('data-appearance',theme.id);
+ // Both palettes remain available to charts with an independent mode override.
+ for(const mode of ['dark','light']){
+  const colors=theme.palettes[mode];
+  for(const [key,,variable] of FIELDS)root.style.setProperty('--rr-'+mode+'-'+variable,rgb(colors[key]).join(' '));
+  root.style.setProperty('--rr-'+mode+'-accent-text',rgb(accentText(colors.accent)).join(' '));
+ }
  for(const [key,,variable] of FIELDS)root.style.setProperty('--'+variable,rgb(colors[key]).join(' '));
  root.style.setProperty('--accent-text',rgb(accentText(colors.accent)).join(' '));
  const legacy=theme.id==='rr-classic'?(mode==='dark'?['#0a0a0a','#333333','#555555']:['#E8E8E8','#C0C0C0','#A0A0A0']):[colors.bgPage,colors.border,colors.textTertiary];
  ['--scrollbar-track','--scrollbar-thumb','--scrollbar-thumb-hover'].forEach((key,i)=>root.style.setProperty(key,legacy[i]));
+ root.setAttribute('data-appearance-colors',JSON.stringify(theme.palettes));
 }
 function contrastWarnings(colors){
  const pairs=[['Primary text on panels',colors.textPrimary,colors.bgSurface],['Primary text on background',colors.textPrimary,colors.bgPage],['Secondary text on panels',colors.textSecondary,colors.bgSurface],['Profit on panels',colors.positive,colors.bgSurface],['Loss on panels',colors.negative,colors.bgSurface],['Accent on panels',colors.accent,colors.bgSurface]];
