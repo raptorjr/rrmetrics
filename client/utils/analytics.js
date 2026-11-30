@@ -1,3 +1,4 @@
+const {tradeDayKey,compareTradeExits}=require('./tradeChronology');
 const { getPointValue, isBreakevenTrade } = require('./tickValues');
 const { toEST } = require('./dateUtils');
 
@@ -25,7 +26,7 @@ const calculateProfitFactor = (trades) => {
 
 const calculateMaxDrawdown = (trades) => {
   if (!trades || trades.length === 0) return 0;
-  const sorted = [...trades].sort((a, b) => new Date(a.exitTime) - new Date(b.exitTime));
+  const sorted = [...trades].sort(compareTradeExits);
   let peak = 0;
   let running = 0;
   let maxDrawdown = 0;
@@ -71,7 +72,7 @@ const calculateAnalytics = (trades) => {
   const bestTrade = Math.max(...allPLs);
   const worstTrade = Math.min(...allPLs);
 
-  const uniqueDays = new Set(trades.map(t => { const d = toEST(new Date(t.enterTime)); return `${d.year}-${d.month}-${d.day}`; }));
+  const uniqueDays = new Set(trades.map(t => tradeDayKey(t,'entry')));
   const avgTradesPerDay = uniqueDays.size > 0 ? trades.length / uniqueDays.size : 0;
 
   return {
@@ -250,8 +251,7 @@ const groupTradesByDate = (trades) => {
   const grouped = {};
   trades.forEach(trade => {
     const pl = getTradePL(trade);
-    const e = toEST(trade.exitTime);
-    const dateKey = `${e.year}-${String(e.month).padStart(2, '0')}-${String(e.day).padStart(2, '0')}`;
+    const dateKey = tradeDayKey(trade);
     if (!grouped[dateKey]) grouped[dateKey] = { totalPL: 0, tradeCount: 0, trades: [] };
     grouped[dateKey].totalPL += pl;
     grouped[dateKey].tradeCount++;
