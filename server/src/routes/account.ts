@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import * as profilesDb from '../db/profiles';
 import { requiresLogin } from '../middleware/auth';
+import {validateAppearance,legacyAppearance} from '../../../shared/appThemes.js';
 
 type HonoEnv = {
   Bindings: Env;
@@ -14,6 +15,37 @@ const account = new Hono<HonoEnv>();
 account.get('/api/account', requiresLogin, async (c) => {
   const profile = c.get('profile');
   return c.json({ account: profilesDb.toAPI(profile) });
+});
+
+// The new collection is authoritative once saved. Existing profile colors
+// remain untouched and initialize the collection for older installations.
+account.get('/api/preferences/appearance', requiresLogin, (c)=>{
+  try{
+    const profile=c.get('profile'),db=c.get('db');
+    const row=db.prepare('SELECT settings_json FROM appearance_settings WHERE user_id=?').get(profile.id) as {settings_json:string}|undefined;
+    const legacy=profilesDb.toAPI(profile);
+    const settings=row?validateAppearance(JSON.parse(row.settings_json)):legacyAppearance(legacy.theme,legacy.customColors);
+    if(!settings)throw Error('Stored appearance is invalid.');
+    return c.json({settings});
+  }catch(err){
+    console.error('Appearance load failed:',err);
+    return c.json({error:'Could not load themes.'},500);
+  }
+});
+account.put('/api/preferences/appearance', requiresLogin, async (c)=>{
+  let body:unknown;
+  try{body=await c.req.json();}catch{return c.json({error:'Invalid theme collection.'},400);}
+  const settings=validateAppearance(body);
+  if(!settings)return c.json({error:'Invalid theme collection.'},400);
+  try{
+    c.get('db').prepare(`INSERT INTO appearance_settings(user_id,settings_json,updated_at) VALUES(?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET settings_json=excluded.settings_json,updated_at=excluded.updated_at`)
+      .run(c.get('profile').id,JSON.stringify(settings),new Date().toISOString());
+    return c.json({settings});
+  }catch(err){
+    console.error('Appearance save failed:',err);
+    return c.json({error:'Could not save themes.'},500);
+  }
 });
 
 // POST /api/preferences/theme

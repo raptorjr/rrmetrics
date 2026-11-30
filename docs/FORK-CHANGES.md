@@ -1,3 +1,10 @@
+## Named appearance themes
+
+- Settings → Preferences → Appearance offers immutable built-ins RR Classic (original dark palette), RR Light (original light palette), and provisional Midnight Blue, Graphite, Ember and Daylight palettes. Existing custom profile colors become a named My previous theme when different from the original palette; the legacy columns are not removed or overwritten.
+- Users may duplicate, create, edit, rename, select and delete named custom palettes. Edit thirteen semantic colors, select the underlying light/dark mode, see an immediate app preview and swatch, and save or cancel. Accent foreground is chosen by relative contrast; low text/profit/loss contrast is reported in the editor. Built-ins cannot be overwritten.
+- The profile-scoped appearance collection is validated and persisted in an additive SQLite table, with a browser cache for startup only. The same gallery is used in onboarding. Existing app CSS variables remain the source of UI colors; `data-theme` remains light/dark for compatibility. TradeCanvas retains independent chart styling and follows the selected light/dark mode when configured to follow the app. No trading data changes or chart-library changes.
+- Semantic colors should be used for future app components instead of hard-coded foreground/background colors, except for intentionally independent brand assets or chart-specific styles. Exact historical alternative palette values were unavailable; provisional palettes can be revised after user feedback.
+
 ## Virtual account selector catalogue fix
 
 - Include both practice and classic backtest accounts in Virtual account discovery, including empty and partially completed months. Stable keys and server-persisted selections are unchanged.

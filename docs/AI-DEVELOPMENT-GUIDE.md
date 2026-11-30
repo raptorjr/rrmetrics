@@ -58,6 +58,7 @@ The project has a test command in `package.json`; do not repeat older documentat
 ### User experience across devices
 
 - User-level preferences should be server-backed (SQLite scoped to the existing local profile), not tied to a browser. Browser-local storage is appropriate only for genuinely device-specific state or an explicitly labelled cache.
+- Appearance is a versioned profile-scoped named theme collection. Keep RR Classic immutable and preserve existing custom themes. Use semantic CSS variables for UI colors; do not hard-code a new accent or assume a dark background. Keep light/dark mode distinct from the palette identity and preserve independent TradeCanvas chart styling. Use the existing theme editor for customization.
 - Replay trading label settings use the server as the source of truth. Load before editing, preview locally, confirm saves, and show failures without silently overwriting the server with defaults. Chart layout persistence and replay-session persistence are separate future tasks where not already implemented.
 
 ### Virtual accounts and replay sessions
