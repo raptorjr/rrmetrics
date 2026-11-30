@@ -1,7 +1,7 @@
 const React = require('react');
 const { useEffect, useLayoutEffect, useRef, useState } = React;
 const {createPortal}=require('react-dom');
-const {readChartTheme,saveChartTheme,resolveChartTheme}=require('../../utils/replayChartTheme');
+const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPaletteMode}=require('../../utils/replayChartTheme');
 const {restoreReplayGridViews}=require('../../utils/replayChartViewport');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const { SharedChartHistory } = require('@tradecanvas/chart');
@@ -9,6 +9,7 @@ const { chartHistorySource } = require('../../utils/replayChartSource');
 const {practiceBarTransform,practiceChartTimeFormatter}=require('../../utils/replayPracticeMask');
 const { createReplayPageLoader } = require('../../utils/replayPageLoader');
 const { replayChartIntervals, timeframeSeconds } = require('../../utils/historicalReplay');
+const {getAppliedTheme}=require('../../../shared/appThemes');
 const { toReplayChartPosition, snapReplayPrice, replayPositionColors } = require('../../utils/backtestingReplay');
 const { loadReplayChartPreferences, saveReplayChartPreferences, defaultMemory, formatTradingAmounts, formatPendingDistance } = require('../../utils/replayTradingDisplay');
 const ReplayGoTo = require('./ReplayGoTo');
@@ -109,7 +110,8 @@ const ReplayTradeCanvasGrid = ({
   const contextAbortRef=useRef(null);
   const [contextError,setContextError]=useState('');
   const desiredTheme=()=>resolveChartTheme(themeRef.current,document.documentElement.dataset.theme);
-  const applyTheme=()=>{const theme=desiredTheme();expectedThemeRef.current=theme;gridRef.current?.setTheme(theme);};
+  const desiredChartTheme=()=>chartPalette(getAppliedTheme(),desiredTheme());
+  const applyTheme=()=>{const theme=desiredChartTheme();expectedThemeRef.current=chartPaletteMode(theme);gridRef.current?.setTheme(theme);setGridRevision(v=>v+1);};
   const chooseTheme=value=>{themeRef.current=value;setChartTheme(value);saveChartTheme(value);applyTheme();};
   const [activeChart,setActiveChart]=useState(0);
   const cacheRef=useRef(new Map()),requestsRef=useRef(new Map()),widgetStateRef=useRef(new WeakMap());
@@ -280,7 +282,7 @@ const ReplayTradeCanvasGrid = ({
     const cells = [{
       symbol: executionSymbol, symbols: catalogueSymbols(markets),
       ...intervalOptions,
-      theme: desiredTheme(),
+      theme: desiredChartTheme(),
       ui: 'modern',
       ...tradingOptions,
       // RR Metrics owns replay. Do not expose TradeCanvas's native replay
@@ -294,7 +296,7 @@ const ReplayTradeCanvasGrid = ({
       cells,
       // Apply replay restrictions to every future chart, not just cells[0].
       widget: {
-        symbol: executionSymbol, symbols: catalogueSymbols(markets), ...intervalOptions, theme: desiredTheme(), ui: 'modern', ...tradingOptions, resampleTimeframes: !liveRef.current.pagedMode,
+        symbol: executionSymbol, symbols: catalogueSymbols(markets), ...intervalOptions, theme: desiredChartTheme(), ui: 'modern', ...tradingOptions, resampleTimeframes: !liveRef.current.pagedMode,
         features: replayWidgetFeatures,
       },
       // Replace the native Replay button with the layout picker in the active
@@ -307,7 +309,7 @@ const ReplayTradeCanvasGrid = ({
       sync: { symbol: false, interval: false, crosshair: true, time: false, drawings: true, replay: false },
       onChartSymbolChange: (widget,symbol)=>applySymbol(widget,symbol),
       onChartUnpark: widget=>{
-        widget.setTheme(desiredTheme());
+        widget.setTheme(desiredChartTheme());
         const symbol=widget.getSymbol();
         const peers=gridRef.current?.getWidgets().filter(w=>w!==widget&&w.getSymbol()===symbol)||[];
         if(!peers.length&&Object.hasOwn(drawingBankRef.current,symbol))widget.getChart().setDrawings(JSON.parse(JSON.stringify(drawingBankRef.current[symbol])));
@@ -319,7 +321,7 @@ const ReplayTradeCanvasGrid = ({
         if (onActiveChartChange) onActiveChartChange(index);
       },
       onChartAdd: widget => {
-        widget.setTheme(desiredTheme());
+        widget.setTheme(desiredChartTheme());
         const chart = widget.getChart();
         chart.setHostReplayViewport(true);
         if(practiceSession?.mask?.hideDates)chart.setTimeFormatter(practiceChartTimeFormatter(practiceSession));
@@ -360,17 +362,17 @@ const ReplayTradeCanvasGrid = ({
       },
     });
     gridRef.current = grid;
-    expectedThemeRef.current=desiredTheme();
+    expectedThemeRef.current=chartPaletteMode(desiredChartTheme());
     const themeObserver=new MutationObserver(()=>{
       if(!restoredRef.current)return;
       const actual=hostRef.current?.querySelector('.tcw-grid')?.dataset.tcwTheme;
       if((actual==='dark'||actual==='light')&&actual!==expectedThemeRef.current){
-        themeRef.current=actual;expectedThemeRef.current=actual;setChartTheme(actual);saveChartTheme(actual);
+        themeRef.current=actual;setChartTheme(actual);saveChartTheme(actual);applyTheme();
       }
     });
     themeObserver.observe(hostRef.current,{attributes:true,subtree:true,attributeFilter:['data-tcw-theme']});
-    const appObserver=new MutationObserver(()=>{if(themeRef.current==='app'&&restoredRef.current)applyTheme();});
-    appObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+    const appObserver=new MutationObserver(()=>{if(restoredRef.current)applyTheme();});
+    appObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-appearance-colors']});
     if(captureRef)captureRef.current=()=>captureLayout(grid);
     if(pendingRef)pendingRef.current=(mode,through)=>{
       const pending=()=>grid.getWidgets().some(w=>widgetStateRef.current.get(w)?.loading||historyStatus(w,through)==='loading');
@@ -467,7 +469,7 @@ const ReplayTradeCanvasGrid = ({
       // Context charts are read-only with respect to the execution account.
       if(!isExecution(widget)){chart.setOrders([]);chart.setPositions([]);return;}
       chart.setTradingConfig({ pricePrecision: spec.decimals, tagSide,
-        positionColors: replayPositionColors(position, currentPrice, spec),
+        positionColors: replayPositionColors(position, currentPrice, spec, getAppliedTheme().palettes[desiredTheme()]),
         positionLabel: ctx => {
           const label = formatTradingAmounts({ ...ctx, currentPrice }, spec, labelUnits);
           return (ctx.side === 'buy' ? 'Long' : 'Short') + (label ? ' ' + label : '');
@@ -493,6 +495,44 @@ const ReplayTradeCanvasGrid = ({
         [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.connection"],
         [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"] { display: none !important; }
         [data-replay-workspace] [data-hide-navigation="true"] .tcw-nav { display: none !important; }
+        [data-replay-workspace] .tcw-root[data-tcw-theme="dark"] {
+          --tcw-bg: rgb(var(--rr-dark-bg-surface));
+          --tcw-bg-surface: rgb(var(--rr-dark-bg-page));
+          --tcw-bg-elevated: rgb(var(--rr-dark-bg-input));
+          --tcw-border: rgb(var(--rr-dark-border));
+          --tcw-border-strong: rgb(var(--rr-dark-text-tertiary));
+          --tcw-text: rgb(var(--rr-dark-text-primary));
+          --tcw-text-dim: rgb(var(--rr-dark-text-secondary));
+          --tcw-text-muted: rgb(var(--rr-dark-text-tertiary));
+          --tcw-accent: rgb(var(--rr-dark-accent));
+          --tcw-accent-fill: rgb(var(--rr-dark-accent));
+          --tcw-accent-hover: rgb(var(--rr-dark-accent-secondary));
+          --tcw-accent-ink: rgb(var(--rr-dark-accent-text));
+          --tcw-bg-overlay: rgb(var(--rr-dark-bg-surface) / .8);
+          --tcw-accent-soft: rgb(var(--rr-dark-accent) / .14);
+          --tcw-accent-glow: rgb(var(--rr-dark-accent) / .22);
+          --tcw-accent-line: rgb(var(--rr-dark-accent) / .55);
+          --tcw-hover-bg: rgb(var(--rr-dark-text-primary) / .08);
+        }
+        [data-replay-workspace] .tcw-root[data-tcw-theme="light"] {
+          --tcw-bg: rgb(var(--rr-light-bg-surface));
+          --tcw-bg-surface: rgb(var(--rr-light-bg-page));
+          --tcw-bg-elevated: rgb(var(--rr-light-bg-input));
+          --tcw-border: rgb(var(--rr-light-border));
+          --tcw-border-strong: rgb(var(--rr-light-text-tertiary));
+          --tcw-text: rgb(var(--rr-light-text-primary));
+          --tcw-text-dim: rgb(var(--rr-light-text-secondary));
+          --tcw-text-muted: rgb(var(--rr-light-text-tertiary));
+          --tcw-accent: rgb(var(--rr-light-accent));
+          --tcw-accent-fill: rgb(var(--rr-light-accent));
+          --tcw-accent-hover: rgb(var(--rr-light-accent-secondary));
+          --tcw-accent-ink: rgb(var(--rr-light-accent-text));
+          --tcw-bg-overlay: rgb(var(--rr-light-bg-surface) / .8);
+          --tcw-accent-soft: rgb(var(--rr-light-accent) / .14);
+          --tcw-accent-glow: rgb(var(--rr-light-accent) / .22);
+          --tcw-accent-line: rgb(var(--rr-light-accent) / .55);
+          --tcw-hover-bg: rgb(var(--rr-light-text-primary) / .08);
+        }
         @keyframes rr-replay-sync-reveal {
           from { visibility: hidden; }
           to { visibility: visible; }

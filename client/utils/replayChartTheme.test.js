@@ -17,3 +17,16 @@ test('chart theme follows the application unless explicitly overridden',()=>{
  assert.equal(resolveChartTheme(readChartTheme(storage),'light'),'light');
  assert.equal(readChartTheme({getItem:()=>{throw Error('blocked');}}),'app');
 });
+
+test('TradeCanvas receives complete palette-specific themes in either mode',()=>{
+ const {chartPalette,chartPaletteMode}=require('./replayChartTheme');
+ const {PRESETS}=require('../../shared/appThemes');
+ for(const theme of PRESETS)for(const mode of ['dark','light']){
+  const c=theme.palettes[mode],chart=chartPalette(theme,mode);
+  assert.equal(chartPaletteMode(chart),mode);
+  assert.equal(chart.background,c.bgSurface);assert.equal(chart.text,c.textPrimary);
+  assert.equal(chart.grid,c.border);assert.equal(chart.candleUp,c.positive);assert.equal(chart.candleDown,c.negative);
+  assert.notEqual(chart.candleUp,chart.candleDown);assert.equal(chart.lineColor,c.accent);
+  assert.equal(chart.axisLabelBackground,c.bgInput);assert.equal(chart.name,mode);
+ }
+});
