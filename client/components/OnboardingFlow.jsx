@@ -2,6 +2,7 @@ const React = require('react');
 const { useState, useEffect, useRef } = React;
 const { authFetch } = require('../helper');
 const Icons = require('./shared/Icons');
+const ThemeSettings=require('./settings/ThemeSettings');
 
 const EXPERIENCE_LEVELS = [
   { id: 'beginner', label: 'Beginner', desc: 'Just getting started', icon: Icons.Target },
@@ -337,87 +338,13 @@ const BrokerConnectPage = ({ onNext, onSkip, ready }) => {
   );
 };
 
-const CustomizePage = ({ theme, customColors, onThemeChange, onNext, ready }) => {
-  const [selectedTheme, setSelectedTheme] = useState(theme === 'custom' ? 'dark' : theme);
-  const [accentColor, setAccentColor] = useState(customColors?.accent || '');
-
-  const handleThemeSelect = (t) => {
-    setSelectedTheme(t);
-    onThemeChange(t, { ...customColors, accent: accentColor || null });
-  };
-
-  const handleAccentChange = (hex) => {
-    setAccentColor(hex);
-    if (/^#[0-9A-Fa-f]{6}$/.test(hex)) {
-      onThemeChange(selectedTheme, { ...customColors, accent: hex });
-    }
-  };
-
-  const presetColors = ['#BFFF00', '#10B981', '#3B82F6', '#8B5CF6', '#EC4899', '#F59E0B', '#EF4444', '#06B6D4'];
-
-  return (
-    <div className="onboard-page-content">
-      <h1 className="text-3xl font-bold mb-2">
-        <span className="text-text-primary">Make it </span><span className="text-accent">yours</span><span className="text-text-primary">.</span>
-      </h1>
-      <p className="text-text-secondary text-base mb-8">Choose your look and feel.</p>
-
-      {/* Theme toggle */}
-      <div className="flex gap-3 justify-center mb-8">
-        {['dark', 'light'].map((t) => (
-          <button
-            key={t}
-            onClick={() => handleThemeSelect(t)}
-            className={`px-6 py-3 rounded-xl border transition-all duration-200 cursor-pointer capitalize font-medium ${
-              selectedTheme === t
-                ? 'border-accent bg-accent/10 text-accent'
-                : 'border-border bg-bg-surface text-text-secondary hover:border-accent/30'
-            }`}
-          >
-            {t === 'dark' ? 'Dark' : 'Light'}
-          </button>
-        ))}
-      </div>
-
-      {/* Accent color */}
-      <div className="w-full max-w-xs mx-auto mb-8">
-        <label className="text-text-secondary text-sm mb-3 block">Accent Color</label>
-        <div className="flex flex-wrap gap-2 justify-center mb-3">
-          {presetColors.map((color) => (
-            <button
-              key={color}
-              onClick={() => handleAccentChange(color)}
-              className="w-8 h-8 rounded-full border-2 transition-all duration-150 cursor-pointer"
-              style={{
-                backgroundColor: color,
-                borderColor: accentColor === color ? 'white' : 'transparent',
-                transform: accentColor === color ? 'scale(1.15)' : 'scale(1)',
-              }}
-            />
-          ))}
-        </div>
-        <div className="flex items-center gap-2 justify-center">
-          <input
-            type="color"
-            value={accentColor || '#BFFF00'}
-            onChange={(e) => handleAccentChange(e.target.value)}
-            className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent"
-          />
-          <input
-            type="text"
-            value={accentColor}
-            onChange={(e) => handleAccentChange(e.target.value)}
-            placeholder="#BFFF00"
-            className="bg-bg-input border border-border rounded-lg px-3 py-1.5 text-text-primary text-sm w-24 font-mono"
-          />
-        </div>
-      </div>
-
-      <p className="text-text-muted text-xs mb-6">Navigate to Settings &rarr; Preferences to change this later.</p>
-      <button onClick={onNext} className={`onboard-btn-primary transition-opacity duration-500 ${ready ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>Next</button>
-    </div>
-  );
-};
+const CustomizePage=({appearance,onNext,ready})=>(
+  <div className="onboard-page-content">
+    <h1 className="text-3xl font-bold mb-2">Make it <span className="text-accent">yours</span>.</h1>
+    <div className="w-full max-w-xl text-left mb-6"><ThemeSettings appearance={appearance}/></div>
+    <button onClick={onNext} disabled={appearance.busy} className={`onboard-btn-primary transition-opacity duration-500 ${ready?'opacity-100':'opacity-0 pointer-events-none'}`}>Next</button>
+  </div>
+);
 
 const GoodLuckPage = ({ onComplete }) => {
   useEffect(() => {
@@ -440,7 +367,7 @@ const GoodLuckPage = ({ onComplete }) => {
 
 // ── Main OnboardingFlow ──────────────────────────────────────────
 
-const OnboardingFlow = ({ onComplete, theme, customColors, onThemeChange }) => {
+const OnboardingFlow = ({ onComplete, appearance }) => {
   const [experience, setExperience] = useState(null);
   const [pageIndex, setPageIndex] = useState(0);
   const [direction, setDirection] = useState(1);
@@ -511,7 +438,7 @@ const OnboardingFlow = ({ onComplete, theme, customColors, onThemeChange }) => {
       case 'broker':
         return <BrokerConnectPage onNext={goNext} onSkip={goNext} ready={pageReady} />;
       case 'customize':
-        return <CustomizePage theme={theme} customColors={customColors} onThemeChange={onThemeChange} onNext={goNext} ready={pageReady} />;
+        return <CustomizePage appearance={appearance} onNext={goNext} ready={pageReady} />;
       case 'goodluck':
         return <GoodLuckPage onComplete={handleComplete} />;
       default:
