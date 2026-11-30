@@ -79,9 +79,9 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
     }
   };
 
-  const baseTradesForPeriod = applyEvalFilter(allTrades, evalFilter);
-  const dateRange = virtualPeriods?null:getDateRange(period);
-  const trades = virtualPeriods?filterVirtualTrades(baseTradesForPeriod,virtualPeriods,period):filterTradesByDateRange(baseTradesForPeriod, dateRange);
+  const baseTradesForPeriod = useMemo(()=>applyEvalFilter(allTrades,evalFilter),[allTrades,evalFilter]);
+  const dateRange = useMemo(()=>virtualPeriods?null:getDateRange(period),[virtualPeriods,period]);
+  const trades = useMemo(()=>virtualPeriods?filterVirtualTrades(baseTradesForPeriod,virtualPeriods,period):filterTradesByDateRange(baseTradesForPeriod,dateRange),[baseTradesForPeriod,virtualPeriods,period,dateRange]);
   const stats = calculateAnalytics(trades);
 
   const prevRange = virtualPeriods?null:getPreviousDateRange(period);
