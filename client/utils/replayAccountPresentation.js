@@ -17,6 +17,17 @@ function groupReplaySessions(sessions,filter='all'){
       sessionCount:ordered.length,sessions:ordered.filter(s=>filter==='all'||s.status===filter)};
   }).filter(group=>group.sessions.length);
 }
+// Account Play is driven by the authoritative lifecycle, not rounded progress.
+function practiceAccountAction(latest){
+  if(latest?.mode!=='practice'||latest.sealed||latest.accountStatus==='depleted')return null;
+  if(latest.canContinue&&latest.status==='completed')return 'next';
+  if(latest.status==='in_progress')return 'resume';
+  return null;
+}
+function practiceContinuation(latest){
+  if(practiceAccountAction(latest)!=='next')return null;
+  return {name:latest.accountName,mode:'practice',accountId:latest.accountId,previousSessionId:latest.id,previousRevision:latest.revision};
+}
 function sessionDefaultName(account){return 'Session '+((account?.sequence||0)+1);}
 
 // The picker uses ISO-like local wall-clock strings. Given a permitted hour or
@@ -34,4 +45,4 @@ function closestAllowedTime(date,hours,preferredHour,preferredMinute,min,max){
   const target=preferredHour*60+preferredMinute;
   return candidates.reduce((best,c)=>!best||Math.abs(c.hour*60+c.minute-target)<Math.abs(best.hour*60+best.minute-target)?c:best,null)?.value||null;
 }
-module.exports={groupReplaySessions,sessionDefaultName,timeCandidate,timeAllowed,allowedMinutes,closestAllowedTime};
+module.exports={practiceAccountAction,practiceContinuation,groupReplaySessions,sessionDefaultName,timeCandidate,timeAllowed,allowedMinutes,closestAllowedTime};
