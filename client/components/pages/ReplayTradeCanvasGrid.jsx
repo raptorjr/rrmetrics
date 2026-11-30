@@ -483,9 +483,13 @@ const ReplayTradeCanvasGrid = ({
   }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, executionSymbol]);
   return (
     <>
-      {/* The grid moves its active toolbar outside the widget's feature-scoped root. */}
+      {/* Shared toolbar/status bar leave the widget's feature-scoped root. Keep replay-only visibility rules on the workspace. */}
       <style>{`
-        [data-replay-workspace] .tcw-toolbar [data-role="fullscreen"] { display: none !important; }
+        [data-replay-workspace] .tcw-toolbar [data-role="fullscreen"],
+        [data-replay-workspace] .tcw-statusbar .tcw-range-bar,
+        [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.market"],
+        [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.connection"],
+        [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"] { display: none !important; }
         @keyframes rr-replay-sync-reveal {
           from { visibility: hidden; }
           to { visibility: visible; }

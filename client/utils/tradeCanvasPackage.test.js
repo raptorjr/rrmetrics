@@ -157,6 +157,18 @@ test('replay host disables native live status, range presets and calendar action
   assert.ok(source.includes("id:'rr-replay-go-to'"));
 });
 
+test('shared replay status bar remains hidden outside individual widget feature roots',()=>{
+  const fs=require('node:fs');
+  const source=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
+  const rule=source.match(/\[data-replay-workspace\] \.tcw-toolbar \[data-role="fullscreen"\],[\s\S]*?\{ display: none !important; \}/)?.[0];
+  assert.ok(rule);
+  assert.ok(rule.includes('[data-replay-workspace] .tcw-statusbar .tcw-range-bar'));
+  for(const key of ['market','connection','clock']){
+    assert.ok(rule.includes('[data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.'+key+'"]'),key);
+  }
+  assert.ok(!rule.includes('statusBar.scale'));
+});
+
 test('installed chart package supports independent static replay markets',()=>{
   assert.equal(typeof ChartWidget.prototype.setHostTimeframes,'function');
   assert.match(String(ChartWidgetGrid),/onChartSymbolChange/);

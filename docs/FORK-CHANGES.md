@@ -1,3 +1,7 @@
+## Shared replay status bar visibility correction
+
+- TradeCanvas's shared grid status bar is moved outside its individual widget root, so native per-widget feature CSS does not apply there even though the flags disable the corresponding behavior. Apply replay-workspace-scoped visibility rules to hide the entire range group, live market and connection status, and wall clock in both shared and individual bars, including active-chart changes. Keep native feature flags and the price scale controls. No library dependency changes; generic moved-bar feature scoping remains a potential library improvement.
+
 ## Simplified replay controls
 
 - Show the current simulation clock (last revealed candle close) centered below playback controls. Remove candle count and percentage labels; retain the session progress slider, start/end date labels, and meaningful data-loading feedback. End label uses the final candle's close time, consistent with the simulation clock.
