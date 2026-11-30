@@ -1,3 +1,11 @@
+## Virtual month setup continuity
+
+New practice months automatically reuse the previous month's portable chart arrangement, compatible timeframe and indicator configuration, preferred execution instrument, quantity presets and playback speed. Rebind exact contract or instrument root to current data; unavailable context markets fall back to the execution instrument. Old drawings, positions, orders, alerts, source fingerprints and viewport coordinates are not carried forward. Explicitly anchored/date-dependent indicator configurations are omitted. A normal same-month resume still uses the saved checkpoint and validates its original source. Browser acceptance remains required.
+
+## Automatic virtual-account market selection
+
+New normal practice accounts automatically include all supported imported markets when at least twelve common eligible calendar months exist. Otherwise the creation dialog offers maximal compatible market combinations and their common month counts. The server recomputes coverage, persists the chosen market roots and a fixed twelve-month pool, and checks every required market against every pooled period before continuing. Additional markets with full selected-period coverage may be used as context. Existing accounts and the three-month MNQ development pool retain their original behavior. Coverage remains metadata-based, not proof of internal gap-free data. Refreshing the pool at a future year boundary is deferred; new imports never silently reroll an existing pool.
+
 ## Practice masking and header sizing
 
 - Account selector uses the available header width instead of a fixed 220px cap; the account group can scroll on narrow screens.

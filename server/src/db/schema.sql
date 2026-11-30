@@ -607,3 +607,10 @@ CREATE TABLE IF NOT EXISTS replay_practice_mask (
   hide_dates INTEGER NOT NULL CHECK(hide_dates IN (0,1)),
   shift_prices INTEGER NOT NULL CHECK(shift_prices IN (0,1))
 );
+
+-- New normal practice accounts guarantee a fixed set of market roots. Legacy
+-- and three-month development accounts retain their existing pool semantics.
+CREATE TABLE IF NOT EXISTS replay_practice_markets (
+  account_id TEXT PRIMARY KEY REFERENCES replay_accounts(id) ON DELETE CASCADE,
+  instruments_json TEXT NOT NULL
+);

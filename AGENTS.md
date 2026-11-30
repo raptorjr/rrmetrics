@@ -36,6 +36,8 @@ Do not deploy to the user's running Unraid installation unless the user explicit
 
 ## Product and UI principles
 
+- Automatic when possible, configurable when useful, and ask only when necessary. Use known data and sensible defaults; ask the user only when a meaningful trade-off or unknown preference remains.
+
 - Preserve existing workflows and functionality unless a change explicitly calls for altering them.
 - Prefer reusable components and shared systems over duplicated implementations.
 - Treat the fork `raptorjr/tradecanvas` as a component we control. Implement reusable chart data, rendering, aggregation, indicator and memory improvements in the library when they belong there; keep RR Metrics-specific execution, accounts, persistence and data-source access in RR Metrics. Pin exact tested fork commits and verify both repositories before requesting a deployment.

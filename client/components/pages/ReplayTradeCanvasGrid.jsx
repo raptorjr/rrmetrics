@@ -31,7 +31,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession,
-  fullHeight, captureRef, pendingRef, restoreLayout, onReady, onRestoreError,
+  fullHeight, captureRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
   baseCandles, pagedSource, pagedMode=false,
@@ -414,8 +414,10 @@ const ReplayTradeCanvasGrid = ({
           await Promise.all(symbols.filter(s=>s!==executionSymbol).map(async symbol=>{
             const series=await loadMarket(symbol);
             const savedSource=restoreLayout.rrContextSources?.[symbol];
-            if(!savedSource)throw Error('Saved context source provenance is missing: '+symbol);
-            verifyContextSource(series,savedSource);
+            if(!freshLayout){
+              if(!savedSource)throw Error('Saved context source provenance is missing: '+symbol);
+              verifyContextSource(series,savedSource);
+            }
           }));
           if(gridRef.current!==grid)return;
           const layout=cleanReplayLayout(restoreLayout,executionSymbol,markets,restoreLayout.rrDrawings||{},restoreLayout.cells.length,restoreLayout.rrContextSources||{});
