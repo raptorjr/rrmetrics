@@ -339,5 +339,6 @@ test('practice automatically includes all compatible markets, asks only for cove
   db.prepare("UPDATE market_data_files SET import_status='ready' WHERE id='ES'").run();
   const continued=createReplaySession(db,'owner',next)!;assert.deepEqual(continued.requiredMarkets,['ES','MNQ']);
   assert.notEqual(continued.startTime,selected.startTime);
+  assert.equal(continued.checkpoint,null);assert.equal(continued.priorSetup?.marketKey,'MNQ::');assert.equal(continued.priorSetup?.quantity,1);assert.equal(continued.priorSetup?.speed,83);assert.equal(continued.priorSetup?.layout,null);
  }finally{db.close();}
 });
