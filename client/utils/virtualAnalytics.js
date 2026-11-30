@@ -34,7 +34,7 @@ function preparePracticePeriod(period){
  const replayDay=period.lastReplayTime?sourceDay(period.lastReplayTime):null;
  // Include actual exit days even if a final candle closed across the day boundary.
  const evidenceDays=[...byDay.keys(),...(replayDay?[replayDay]:[])].sort();
- const last=evidenceDays.at(-1),firstDay=[start,...byDay.keys()].filter(Boolean).sort()[0];
+ const last=period.status==='completed'?[end,...evidenceDays].filter(Boolean).sort().at(-1):evidenceDays.at(-1),firstDay=[start,...byDay.keys()].filter(Boolean).sort()[0];
  const lastDay=[end,last].filter(Boolean).sort().at(-1);
  const length=firstDay&&lastDay?Math.max(0,dayNumber(firstDay,lastDay)):0;
  const days=Array.from({length:Math.min(length,40)},(_,i)=>{
