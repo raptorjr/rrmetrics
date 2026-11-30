@@ -15,10 +15,10 @@ function virtualDay(ms,start,zone){
   const at=civilDay(ms,zone),begin=civilDay(Date.parse(start),zone);
   return 'Day '+String(at.day-begin.day+1).padStart(2,'0')+' · '+at.weekday;
 }
-function virtualTime(ms,zone,timeFormat='24h'){
-  const key=zone+'|'+timeFormat;
+function virtualTime(ms,zone,timeFormat='24h',seconds=true){
+  const key=zone+'|'+timeFormat+'|'+seconds;
   let f=clockFormatters.get(key);
-  if(!f){f=new Intl.DateTimeFormat(undefined,{timeZone:zone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:timeFormat==='24h'?'h23':'h12'});clockFormatters.set(key,f);}
+  if(!f){f=new Intl.DateTimeFormat(undefined,{timeZone:zone,hour:'2-digit',minute:'2-digit',...(seconds?{second:'2-digit'}:{}),hourCycle:timeFormat==='24h'?'h23':'h12'});clockFormatters.set(key,f);}
   return f.format(ms);
 }
 function practiceTimeLabel(seconds,session){
@@ -36,7 +36,24 @@ function practiceChartTimeFormatter(session){
     const origin=new Date(Date.parse(session.startTime)+offset).toISOString();
     const day=virtualDay(ms+offset,origin,zone);
     if(context?.kind==='crosshair'||context?.kind==='tooltip')return day+' · '+virtualTime(ms+offset,zone,getTimeFormat());
-    return context?.kind==='time'?virtualTime(ms+offset,zone,getTimeFormat()):day;
+    return context?.kind==='time'?virtualTime(ms+offset,zone,getTimeFormat(),false):day;
+  };
+}
+// The unmasked chart uses the same minute-only axis convention. Preserve
+// date boundary labels and precise crosshair/tooltip times.
+function replayChartTimeFormatter(session){
+  const blind=practiceChartTimeFormatter(session);
+  if(blind)return blind;
+  return (ms,context)=>{
+    const setting=context?.timeZone,offset=typeof setting==='number'?setting*60000:0;
+    const zone=typeof setting==='number'?'UTC':setting||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+    const date=ms+offset,kind=context?.kind;
+    if(kind==='time')return virtualTime(date,zone,getTimeFormat(),false);
+    if(kind==='year'||kind==='month'||kind==='day'){
+      const opts=kind==='year'?{year:'numeric'}:kind==='month'?{month:'short'}:{day:'numeric'};
+      return new Intl.DateTimeFormat(undefined,{timeZone:zone,...opts}).format(date);
+    }
+    return new Intl.DateTimeFormat(undefined,{timeZone:zone,year:'numeric',month:'short',day:'numeric'}).format(date)+' · '+virtualTime(date,zone,getTimeFormat());
   };
 }
 // A stable positive, tick-aligned translation per contract family and session.
@@ -68,4 +85,4 @@ function practiceMarkets(markets,session){
     return {...m,label:name,displaySymbol:name};
   });
 }
-module.exports={virtualDay,practiceTimeLabel,practiceChartTimeFormatter,priceMaskOffset,practiceBarTransform,practiceMarkets};
+module.exports={virtualDay,practiceTimeLabel,practiceChartTimeFormatter,replayChartTimeFormatter,priceMaskOffset,practiceBarTransform,practiceMarkets};
