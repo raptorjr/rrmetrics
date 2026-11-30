@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import * as profilesDb from '../db/profiles';
 import { requiresLogin } from '../middleware/auth';
-import {validateAppearance,legacyAppearance} from '../../../shared/appThemes.js';
+import {validateAppearance,migrateAppearance,legacyAppearance} from '../../../shared/appThemes.js';
 
 type HonoEnv = {
   Bindings: Env;
@@ -24,7 +24,7 @@ account.get('/api/preferences/appearance', requiresLogin, (c)=>{
     const profile=c.get('profile'),db=c.get('db');
     const row=db.prepare('SELECT settings_json FROM appearance_settings WHERE user_id=?').get(profile.id) as {settings_json:string}|undefined;
     const legacy=profilesDb.toAPI(profile);
-    const settings=row?validateAppearance(JSON.parse(row.settings_json)):legacyAppearance(legacy.theme,legacy.customColors);
+    const settings=row?migrateAppearance(JSON.parse(row.settings_json)):legacyAppearance(legacy.theme,legacy.customColors);
     if(!settings)throw Error('Stored appearance is invalid.');
     return c.json({settings});
   }catch(err){
