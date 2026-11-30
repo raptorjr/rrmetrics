@@ -577,6 +577,24 @@ CREATE TABLE IF NOT EXISTS replay_session_trades (
 );
 
 
+-- Optional real-time concentration preferences and fill observations.
+CREATE TABLE IF NOT EXISTS concentration_settings (
+  user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+  settings_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+-- Entry observations may refer to a still-open position, so the session
+-- is the foreign key. Explicit replay restart clears its observations.
+CREATE TABLE IF NOT EXISTS replay_concentration_observations (
+  session_id TEXT NOT NULL REFERENCES replay_sessions(id) ON DELETE CASCADE,
+  trade_id TEXT NOT NULL,
+  phase TEXT NOT NULL CHECK(phase IN ('entry','exit')),
+  active_ms INTEGER NOT NULL CHECK(active_ms BETWEEN 0 AND 86400000),
+  observed_at INTEGER NOT NULL,
+  cycles INTEGER NOT NULL CHECK(cycles BETWEEN 0 AND 8),
+  PRIMARY KEY(session_id,trade_id,phase)
+);
+
 -- A virtual account owns a chronological sequence of replay sessions.
 -- Legacy sessions retain their IDs as account IDs, preserving saved selections.
 CREATE TABLE IF NOT EXISTS replay_accounts (

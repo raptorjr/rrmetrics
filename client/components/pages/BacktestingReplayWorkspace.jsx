@@ -1,3 +1,4 @@
+const ConcentrationControls=require('../shared/ConcentrationControls');
 const React = require('react');
 const { useCallback, useEffect, useMemo, useRef, useState } = React;
 const { createPortal } = require('react-dom');
@@ -215,6 +216,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const chartPendingRef=useRef(null);
   const revisionRef = useRef(session.revision), saveInFlight = useRef(null), lastSavedRef = useRef('');
   const exitRef = useRef(false), conflictRef = useRef(false), snapshotRef = useRef(null);
+  const concentrationRef=useRef(null),concentrationQueue=useRef(new Map());
+  const [concentrationWarning,setConcentrationWarning]=useState('');
   const [jumpRevision,setJumpRevision]=useState(0);
   const [restartLayout,setRestartLayout]=useState(null), [chartGeneration,setChartGeneration]=useState(0);
   const [chartReady,setChartReady] = useState(false), [saveError,setSaveError] = useState('');
@@ -424,6 +427,14 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
 
   const commitFill = useCallback((result, reason, price) => {
     if (result.error) { setError(result.error); return; }
+    const phase=result.trade?'exit':!positionRef.current&&result.position?'entry':null;
+    if(phase){
+      const tradeId=result.trade?.id??result.position?.id;
+      try{
+        const observation=concentrationRef.current?.observe(tradeId,phase);
+        if(observation)concentrationQueue.current.set(tradeId+'|'+phase,observation);
+      }catch{/* Optional timing evidence must never interfere with a fill. */}
+    }
     positionRef.current = result.position; setPosition(result.position);
     if (result.trade) {
       closedTradesRef.current=closedTradesRef.current.concat(result.trade);
@@ -584,6 +595,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     const type = options.type ?? orderType;
     const { triggerPrice, error: orderError } = validateReplayOrderDraft(active, direction, parsedQuantity, type, options.price ?? orderPrice, candle.close, spec);
     if (orderError) { setError(orderError); return; }
+    concentrationRef.current?.resume();
     setLockedMarket(true);
     const order = { id: 'replay-' + (++orderSequence.current), direction, quantity: parsedQuantity, type, triggerPrice, stopPrice: null, targetPrice: null, positionId: active?.id ?? null };
     setQuantity(parsedQuantity); setOrderType(type); setOrderPrice(type === 'market' ? '' : String(triggerPrice));
@@ -703,15 +715,21 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       payload=snapshotRef.current?.();if(!payload){if(explicit)setSaveError('Could not save session: chart or replay data is not ready. Try Save & exit again.');return false;}key=JSON.stringify(payload);
     }
     catch(e){setSaveError('Could not capture session: '+e.message);return false;}
-    if(key===lastSavedRef.current){setSaveError('');return true;}
+    const observations=[...concentrationQueue.current.entries()];
+    if(key===lastSavedRef.current&&!observations.length){setSaveError('');return true;}
     setLockedMarket(true);
     const work=(async()=>{
       try{
         const response=await authFetch('/api/backtesting/replay-sessions/'+encodeURIComponent(session.id)+'/checkpoint',{
-          method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,revision:revisionRef.current})});
+          method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,revision:revisionRef.current,...(observations.length?{concentrationObservations:observations.map(([,value])=>value)}:{})})});
         const data=await response.json();
         if(!response.ok){if(response.status===409){conflictRef.current=true;setIsPlaying(false);}throw Error(data.error||'Save failed.');}
-        revisionRef.current=data.revision;lastSavedRef.current=key;setSaveError('');return true;
+        revisionRef.current=data.revision;lastSavedRef.current=key;
+        for(const [observationKey,value] of observations){
+          if(concentrationQueue.current.get(observationKey)===value)concentrationQueue.current.delete(observationKey);
+        }
+        if(data.concentrationIgnored)setConcentrationWarning('Some optional concentration observations could not be saved. Trade history was saved successfully.');
+        setSaveError('');return true;
       }catch(e){setSaveError(e.message||'Save failed');return false;}
     })();
     saveInFlight.current=work;
@@ -765,7 +783,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       const data=await response.json();
       if(!response.ok){if(response.status===409)conflictRef.current=true;throw Error(data.error||'Restart failed.');}
       revisionRef.current=data.revision;lastSavedRef.current=JSON.stringify({checkpoint,trades:[]});
-      positionRef.current=null;pendingOrderRef.current=null;closedTradesRef.current=[];
+      positionRef.current=null;pendingOrderRef.current=null;closedTradesRef.current=[];concentrationQueue.current.clear();setConcentrationWarning('');
       setPosition(null);setPendingOrder(null);setClosedTrades([]);setOrderType('market');setOrderPrice('');
       if(firstPage)installWindow(0,firstPage.bars);
       currentIndexRef.current=0;setCurrentIndex(0);setLockedMarket(true);setSaveError('');
@@ -801,6 +819,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           <button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button>
         </div>
       </header>
+      {concentrationWarning&&<div className="shrink-0 px-3 py-1 text-xs text-warning" role="status">{concentrationWarning} <button type="button" className="underline" onClick={()=>setConcentrationWarning('')}>Dismiss</button></div>}
       {saveError&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="alert">{saveError}</div>}
       {capitalExhausted&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="status">Account capital exhausted. Trading and restart are disabled. Save &amp; exit to review this session or create a new account.</div>}
       {periodFinished&&<div className="shrink-0 px-3 py-2 text-xs text-positive" role="status">{session.mode==='practice'?'Practice month complete. Save & exit to review the results and take a break before starting the next month.':'Backtest complete. Save & exit to review the results.'}</div>}
@@ -846,7 +865,11 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           </div>
           <div className="shrink-0 px-3 py-2 border-t border-border space-y-1">
             <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-              <div/>
+              <ConcentrationControls controllerRef={concentrationRef} ready={chartReady&&!historicalLoading&&!savingExit&&!periodFinished&&!capitalExhausted&&!bufferError&&!conflictRef.current}
+                playing={isPlaying} unsafe={!!position||!!pendingOrder} onPause={()=>{
+                  if(positionRef.current||pendingOrderRef.current||exitRef.current||conflictRef.current||seekingRef.current)return false;
+                  setIsPlaying(false);return true;
+                }}/>
               <div className="flex flex-col items-center gap-1">
               <div className="flex items-center justify-center gap-2">
               <button type="button" onClick={async () => {
@@ -857,8 +880,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
                 void seekToIndex(0);
               }} disabled={!candles.length || !canSeek || historicalLoading || currentIndex === 0} title="Jump to beginning" aria-label="Jump to beginning" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none tracking-[-0.12em]">||◀</span></button>
               <button type="button" onClick={() => { if (!canSeek) return; void seekToIndex(Math.max(0, currentIndexRef.current - 1)); }} disabled={!candles.length || !canSeek || historicalLoading || currentIndex === 0} title="Previous candle" aria-label="Previous candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="inline-block rotate-180 text-xl leading-none">▶|</span></button>
-              <button type="button" onClick={() => {setLockedMarket(true);setIsPlaying(value => !value);}} disabled={capitalExhausted || !chartReady || !candles.length || (!isPlaying && atPeriodEnd) || !!bufferError || historicalLoading} aria-label={isPlaying ? 'Pause replay' : 'Play replay'} className="w-10 h-10 inline-flex items-center justify-center rounded-lg bg-accent text-accent-text text-sm font-semibold disabled:opacity-40">{isPlaying ? 'Ⅱ' : '▶'}</button>
-              <button type="button" onClick={async () => { setIsPlaying(false); const before=currentIndexRef.current,loader=pageLoaderRef.current; if(!barAt(before+1))await requestNextPage();if(!seekingRef.current&&!chartClockBlocked()&&before===currentIndexRef.current&&loader===pageLoaderRef.current)advanceOneRef.current?.(); }} disabled={capitalExhausted || !chartReady || !candles.length || atPeriodEnd || historicalLoading || !!bufferError} title="Next candle" aria-label="Next candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none">▶|</span></button>
+              <button type="button" onClick={() => {if(!isPlaying)concentrationRef.current?.resume();setLockedMarket(true);setIsPlaying(value => !value);}} disabled={capitalExhausted || !chartReady || !candles.length || (!isPlaying && atPeriodEnd) || !!bufferError || historicalLoading} aria-label={isPlaying ? 'Pause replay' : 'Play replay'} className="w-10 h-10 inline-flex items-center justify-center rounded-lg bg-accent text-accent-text text-sm font-semibold disabled:opacity-40">{isPlaying ? 'Ⅱ' : '▶'}</button>
+              <button type="button" onClick={async () => { concentrationRef.current?.resume();setIsPlaying(false); const before=currentIndexRef.current,loader=pageLoaderRef.current; if(!barAt(before+1))await requestNextPage();if(!seekingRef.current&&!chartClockBlocked()&&before===currentIndexRef.current&&loader===pageLoaderRef.current)advanceOneRef.current?.(); }} disabled={capitalExhausted || !chartReady || !candles.length || atPeriodEnd || historicalLoading || !!bufferError} title="Next candle" aria-label="Next candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none">▶|</span></button>
               <button type="button" onClick={restartSession} disabled={session.mode==='practice'||atPeriodEnd||capitalExhausted||!chartReady||savingExit||historicalLoading} title="Restart session and reset its simulated trades" aria-label="Restart session" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30 text-xl">↺</button>
               </div>
               <div className="text-center text-xs font-medium text-text-primary tabular-nums whitespace-nowrap">{replayTime ? practiceTimeLabel(replayTime,session) : 'Waiting for historical data'}</div>

@@ -69,6 +69,12 @@ The project has a test command in `package.json`; do not repeat older documentat
 
 - See [REPLAY-SESSION-ACCOUNTS.md](REPLAY-SESSION-ACCOUNTS.md). First version implements separate session records and trades, owner-scoped checkpoints, one execution instrument, balance and edge-to-edge workspace. Independent context chart symbols now use the shared execution clock; shared Dashboard/Analytics account mode uses a separate replay projection and SQLite-backed account selection; preserve this domain boundary. Preserve legacy manual journal and broker isolation.
 
+### Concentration and breaks
+
+- The replay workspace has optional real-time concentration reminders (enabled by default, configurable per profile). The tab-local timer spans account switches; do not infer presence across devices or count simulated market time. Visible, focused playback counts without input; paused analysis counts until inactivity detection. Long background/system-sleep gaps are not charged as active time. Qualified absence resets the interval; overnight starts fresh. Breaks are never mandatory and cannot change virtual account risk or execution rules.
+- A manual break pauses playback only when flat and without working orders; a due reminder is non-modal, deferred to a quiet indicator while positions/orders are active. Manual resume is always possible. The timer never automatically starts playback.
+- Optional entry/exit timing evidence is appended with valid new replay checkpoints in a separate session-scoped table. Never reconstruct old timing or modify saved trade records. Missing evidence is not proof of fatigue or poor discipline. Future fatigue analysis needs sample-size safeguards and must distinguish observed concentration time from actual mental state.
+
 ### Dashboard and reusable components
 
 ### Dashboard persistence and remote access
