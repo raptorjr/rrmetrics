@@ -179,12 +179,26 @@ test('practice selects a fixed twelve-month pool without replacement, carries ba
     const trade=(s:any,pnl=200)=>{const time=Date.parse(s.startTime)/1000;return {id:'replay-1',direction:'long',quantity:1,entryPrice:100,exitPrice:110,entryTime:time,exitTime:time+60,pnl,rMultiple:2,fills:[{direction:'long',quantity:1,price:100,time,kind:'entry'},{direction:'short',quantity:1,price:110,time:time+60,kind:'exit'}]};};
     const pending={id:'replay-2',direction:'long',quantity:1,type:'limit',triggerPrice:99,stopPrice:null,targetPrice:null};
     const firstId=session.id;
+    const initialCatalogue=(await (await desktop.request('/api/backtesting/replay-analytics')).json() as any);
+    assert.equal(initialCatalogue.accounts.length,1);
+    assert.equal(initialCatalogue.accounts[0].key,'replay::'+accountId);
+    assert.equal(initialCatalogue.accounts[0].mode,'practice');
+    assert.equal(initialCatalogue.accounts[0].tradeCount,0);
+    assert.deepEqual(initialCatalogue.trades,[]);
+    assert.deepEqual(await (await other.request('/api/backtesting/replay-analytics')).json(),{accounts:[],trades:[]});
     // A partial month cannot continue, rewind, restart or accept orders at its final bar.
     assert.equal((await write(desktop,url,'POST',continuation(session))).status,400);
     const save=url+'/'+session.id+'/checkpoint';
     assert.equal((await write(desktop,save,'PUT',{revision:0,checkpoint:checkpoint(session,3),trades:[trade(session)]})).status,200);
     session=await get(session.id);
     assert.equal(session.canContinue,false);assert.equal(session.balance,50200);
+    const partialCatalogue=(await (await laptop.request('/api/backtesting/replay-analytics')).json() as any);
+    assert.equal(partialCatalogue.accounts.length,1);
+    const partial=partialCatalogue.accounts[0];
+    assert.equal(partial.id,accountId);assert.equal(partial.name,'My practice');assert.equal(partial.periodName,'Year 1 · January');
+    assert.equal(partial.progress,30);assert.equal(partial.startingBalance,50000);assert.equal(partial.balance,50200);
+    assert.equal(partial.realizedPnl,200);assert.equal(partial.tradeCount,1);assert.equal(partial.winRate,100);
+    assert.deepEqual(partialCatalogue.trades,[]);
     assert.equal((await write(desktop,url,'POST',continuation(session))).status,400);
     assert.equal((await write(desktop,save,'PUT',{revision:1,restart:true,checkpoint:checkpoint(session,0),trades:[]})).status,409);
     assert.equal((await write(desktop,save,'PUT',{revision:1,checkpoint:checkpoint(session,2),trades:[trade(session)]})).status,409);
@@ -231,8 +245,17 @@ test('practice selects a fixed twelve-month pool without replacement, carries ba
     }
     assert.equal(used.size,12);assert.equal(session.sequence,13);assert.equal(session.name,'Year 2 · January');assert.ok(used.has(session.startTime));
     assert.equal((await write(desktop,url+'/'+session.id,'DELETE',{revision:0})).status,409);
-    // Randomized history cannot leak into date-ordered shared analytics.
-    assert.deepEqual(await (await desktop.request('/api/backtesting/replay-analytics')).json(),{accounts:[],trades:[]});
+    // Account discovery includes all completed virtual months, but their randomized
+    // history cannot leak into date-ordered shared analytics.
+    const yearCatalogue=(await (await desktop.request('/api/backtesting/replay-analytics')).json() as any);
+    assert.equal(yearCatalogue.accounts.length,1);
+    assert.equal(yearCatalogue.accounts[0].id,accountId);
+    assert.equal(yearCatalogue.accounts[0].periodName,'Year 2 · January');
+    assert.equal(yearCatalogue.accounts[0].tradeCount,12);
+    assert.equal(yearCatalogue.accounts[0].balance,52400);
+    assert.equal(yearCatalogue.accounts[0].realizedPnl,2400);
+    assert.equal(yearCatalogue.accounts[0].startingBalance,50000);
+    assert.deepEqual(yearCatalogue.trades,[]);
     const loss=trade(session,-52400);
     assert.equal((await write(desktop,url+'/'+session.id+'/checkpoint','PUT',{revision:0,checkpoint:checkpoint(session,10),trades:[loss]})).status,200);
     const exhausted=await get(session.id);assert.equal(exhausted.accountStatus,'depleted');assert.equal(exhausted.canContinue,false);
@@ -244,7 +267,10 @@ test('practice selects a fixed twelve-month pool without replacement, carries ba
     assert.equal((await write(desktop,url,'POST',{...continuation(completed),accountId:classic.accountId})).status,400);
     assert.equal((await write(desktop,url+'/'+classic.id+'/checkpoint','PUT',{revision:completed.revision,restart:true,checkpoint:checkpoint(classic,0),trades:[]})).status,409);
     const accounts=(await (await desktop.request('/api/backtesting/replay-analytics')).json() as any).accounts;
-    assert.equal(accounts.length,1);assert.equal(accounts[0].id,classic.id);
+    assert.equal(accounts.length,2);
+    assert.equal(accounts.find((a:any)=>a.mode==='backtest').id,classic.id);
+    assert.equal(accounts.find((a:any)=>a.mode==='practice').id,accountId);
+    assert.equal(accounts.find((a:any)=>a.mode==='practice').accountStatus,'depleted');
     const all=(await (await desktop.request(url)).json() as any).sessions;
     const snapshot={sessions:all.filter((s:any)=>s.accountId===accountId).map((s:any)=>({id:s.id,revision:s.revision}))};
     const accountUrl='/api/backtesting/replay-accounts/'+accountId;
