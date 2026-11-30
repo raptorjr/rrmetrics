@@ -1,3 +1,4 @@
+import { validateConcentrationObservation } from './concentration-settings';
 import type { Db } from './connection';
 import { randomUUID } from 'node:crypto';
 import { availablePracticeMonths, pickPracticeMonth, replayRangeCovered, PRACTICE_POOL_SIZE, practiceMarketChoices, replayCoverage, coverageIncludes, type PracticeMonth } from './replay-practice';
@@ -333,11 +334,35 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
       return {error:'Account capital exhausted. Review the saved session or create a new account.',status:409} as const;
     if (!restart && existing.some(t=>incoming.get(t.id)!==JSON.stringify(t))) return {error:'Saved trade history cannot be changed or removed.',status:409} as const;
     if (!restart && (existing.length || prior?.position || prior?.pendingOrder) && prior && c.index < prior.index) return {error:'Cannot rewind executed history.',status:409} as const;
-    if (restart) db.prepare('DELETE FROM replay_session_trades WHERE session_id=?').run(session);
+    if (restart) {
+      db.prepare('DELETE FROM replay_concentration_observations WHERE session_id=?').run(session);
+      db.prepare('DELETE FROM replay_session_trades WHERE session_id=?').run(session);
+    }
     const insert = db.prepare('INSERT OR IGNORE INTO replay_session_trades(session_id,trade_id,trade_json) VALUES(?,?,?)');
     for (const t of trades) insert.run(session,t.id,JSON.stringify(t));
     db.prepare('UPDATE replay_sessions SET checkpoint_json=?, revision=revision+1, updated_at=? WHERE id=? AND user_id=?')
       .run(JSON.stringify(c),new Date().toISOString(),session,owner);
-    return { revision: row.revision+1 };
+    // Record optional fill observations only alongside newly committed execution
+    // evidence. Never modify trade JSON or retrospectively infer concentration.
+    // Malformed optional observations cannot prevent a valid trade checkpoint.
+    let concentrationIgnored=0;
+    if(input.concentrationObservations!==undefined&&!restart){
+      const samples=Array.isArray(input.concentrationObservations)?input.concentrationObservations:[];
+      if(!Array.isArray(input.concentrationObservations)||samples.length>2000)concentrationIgnored=samples.length||1;
+      else{
+        const existingIds=new Set(existing.map(t=>t.id));
+        const newClosed=new Set(trades.filter(t=>!existingIds.has(t.id)).map(t=>t.id));
+        const saveObservation=db.prepare(`INSERT OR IGNORE INTO replay_concentration_observations
+          (session_id,trade_id,phase,active_ms,observed_at,cycles) VALUES(?,?,?,?,?,?)`);
+        for(const raw of samples){
+          const sample=validateConcentrationObservation(raw);
+          const isNewEntry=sample&&prior?.position?.id!==sample.tradeId&&(c.position?.id===sample.tradeId||newClosed.has(sample.tradeId));
+          const valid=sample&&(sample.phase==='entry'?isNewEntry:newClosed.has(sample.tradeId));
+          if(!sample||!valid){concentrationIgnored++;continue;}
+          saveObservation.run(session,sample.tradeId,sample.phase,sample.activeMs,sample.observedAt,sample.cycles);
+        }
+      }
+    }
+    return { revision: row.revision+1, ...(concentrationIgnored?{concentrationIgnored}:{}) };
   })();
 }
