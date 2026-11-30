@@ -399,8 +399,7 @@ const App = () => {
     if(!isBacktesting||!scopedPractice.length)return classic;
     const mixed=scopedBacktests.length>0;
     return <div className="space-y-4">
-      <VirtualDashboardPage key={currentPage} accounts={scopedPractice} rawPeriods={scope.replay.practicePeriods||[]} mixed={mixed} analytics={currentPage==='analytics'} onOpen={()=>navigate('backtesting')}/>
-      {mixed&&classic}
+      <VirtualDashboardPage key={currentPage} accounts={scopedPractice} rawPeriods={scope.replay.practicePeriods||[]} mixed={mixed} analytics={currentPage==='analytics'} classic={classic} sidebarCollapsed={sidebarCollapsed}/>
     </div>;
   };
   const renderPage = () => {
