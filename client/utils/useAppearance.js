@@ -1,16 +1,16 @@
 const React=require('react');
 const {useState,useEffect,useLayoutEffect,useRef}=React;
 const {authFetch}=require('../helper');
-const {validateAppearance,legacyAppearance,activeTheme,applyTheme}=require('../../shared/appThemes');
+const {validateAppearance,migrateAppearance,legacyAppearance,activeTheme,applyTheme}=require('../../shared/appThemes');
 const URL='/api/preferences/appearance',KEY='rr:appearance:v1';
 function initial(){
- try{return validateAppearance(JSON.parse(localStorage.getItem(KEY)))||legacyAppearance(localStorage.getItem('theme'),JSON.parse(localStorage.getItem('customColors')));}
+ try{return migrateAppearance(JSON.parse(localStorage.getItem(KEY)))||legacyAppearance(localStorage.getItem('theme'),JSON.parse(localStorage.getItem('customColors')));}
  catch{return legacyAppearance('dark');}
 }
 async function request(options){
  const response=await authFetch(URL,options),data=await response.json();
  if(!response.ok)throw Error(data.error||'Theme request failed.');
- const settings=validateAppearance(data.settings);
+ const settings=migrateAppearance(data.settings);
  if(!settings)throw Error('Invalid theme settings received.');
  return settings;
 }
