@@ -1,3 +1,8 @@
+## Simplified replay controls
+
+- Show the current simulation clock (last revealed candle close) centered below playback controls. Remove candle count and percentage labels; retain the session progress slider, start/end date labels, and meaningful data-loading feedback. End label uses the final candle's close time, consistent with the simulation clock.
+- Disable native TradeCanvas range presets, range-driven timeframe changes, calendar/go-to actions, wall clock, live market status and feed connection indicators in both replay modes and all grid cells. Retain RR Metrics Go to, chart navigation, timeframes, chart time zone settings and price-scale controls.
+
 ## Replay status visual stability
 
 - Autosave runs silently in both replay modes; remove the routine Saved/Saving header status and reclaim its width. Keep the Save & exit button's busy state and visible save errors until a successful save. The save interval, checkpoint protocol and unload protection are unchanged.
