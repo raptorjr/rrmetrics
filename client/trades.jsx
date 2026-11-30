@@ -4,6 +4,7 @@ const React = require('react');
 const { NO_ACCOUNTS, getTradeAccountEntries } = require('./utils/accountIdentity');
 const { useState, useEffect } = React;
 const useAccountScope=require('./utils/useAccountScope');
+const useAppearance=require('./utils/useAppearance');
 const {filterAccountDomain,filterReplayAccounts,splitReplayAccounts,analyticsPage,tradingPage}=require('./utils/accountScope');
 const { createRoot } = require('react-dom/client');
 const { ConfirmationProvider }=require('./components/shared/AppModal');
@@ -60,10 +61,7 @@ const App = () => {
   const [toast, setToast] = useState(null);
   const [syncNotification, setSyncNotification] = useState(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark');
-  const [customColors, setCustomColors] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('customColors')) || {}; } catch { return {}; }
-  });
+  const appearance=useAppearance();
   const [dailyNotes, setDailyNotes] = useState([]);
   const [strategyRules, setStrategyRules] = useState([]);
   const [sidePanelOffset, setSidePanelOffset] = useState(0);
@@ -116,114 +114,15 @@ const App = () => {
 
   const triggerReload = () => setReloadTrades(!reloadTrades);
 
-  // Dynamic favicon matching accent color
-  useThemeFavicon(theme, customColors);
-
-  // Apply theme to DOM and persist
-  useEffect(() => {
-    const root = document.documentElement;
-    const hexToChannels = (hex) => {
-      const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
-      return [r, g, b];
-    };
-    const toRgbStr = (r, g, b) => `${r} ${g} ${b}`;
-    const clamp = (v) => Math.min(255, Math.max(0, Math.round(v)));
-
-    // 1. Set base theme
-    const baseTheme = theme === 'custom' ? 'dark' : theme;
-    root.setAttribute('data-theme', baseTheme);
-
-    // 2. Clear non-accent overrides
-    ['--bg-page', '--bg-surface', '--bg-input', '--border', '--text-primary', '--text-secondary', '--text-tertiary', '--text-muted', '--positive', '--negative'].forEach(p => root.style.removeProperty(p));
-
-    // 3. Apply accent if set (all users)
-    if (customColors.accent) {
-      const [r, g, b] = hexToChannels(customColors.accent);
-      root.style.setProperty('--accent', toRgbStr(r, g, b));
-      // Use custom text color for accent buttons if set and not pure black/white
-      if (customColors.textPrimary) {
-        const tp = customColors.textPrimary.toLowerCase();
-        if (tp !== '#000000' && tp !== '#ffffff') {
-          const [tr, tg, tb] = hexToChannels(customColors.textPrimary);
-          root.style.setProperty('--accent-text', toRgbStr(tr, tg, tb));
-        } else {
-          const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-          root.style.setProperty('--accent-text', luminance > 0.5 ? '0 0 0' : '255 255 255');
-        }
-      } else {
-        // Auto-compute accent-text based on luminance (WCAG relative luminance)
-        const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-        root.style.setProperty('--accent-text', luminance > 0.5 ? '0 0 0' : '255 255 255');
-      }
-    } else {
-      root.style.removeProperty('--accent');
-      root.style.removeProperty('--accent-text');
-    }
-
-    // 4. Apply full custom overrides (Elite custom theme only)
-    if (theme === 'custom') {
-      if (customColors.bgPage) {
-        const [r, g, b] = hexToChannels(customColors.bgPage);
-        root.style.setProperty('--bg-page', toRgbStr(r, g, b));
-      }
-      if (customColors.bgSurface) {
-        const [r, g, b] = hexToChannels(customColors.bgSurface);
-        root.style.setProperty('--bg-surface', toRgbStr(r, g, b));
-        root.style.setProperty('--bg-input', toRgbStr(clamp(r + 15), clamp(g + 15), clamp(b + 15)));
-        root.style.setProperty('--border', toRgbStr(clamp(r + 20), clamp(g + 20), clamp(b + 20)));
-      }
-      if (customColors.textPrimary) {
-        const [tr, tg, tb] = hexToChannels(customColors.textPrimary);
-        root.style.setProperty('--text-primary', toRgbStr(tr, tg, tb));
-        const bgHex = customColors.bgPage || '#050505';
-        const [br, bg2, bb] = hexToChannels(bgHex);
-        const blend = (fg, bg, a) => clamp(fg * a + bg * (1 - a));
-        root.style.setProperty('--text-secondary', toRgbStr(blend(tr, br, 0.6), blend(tg, bg2, 0.6), blend(tb, bb, 0.6)));
-        root.style.setProperty('--text-tertiary', toRgbStr(blend(tr, br, 0.43), blend(tg, bg2, 0.43), blend(tb, bb, 0.43)));
-        root.style.setProperty('--text-muted', toRgbStr(blend(tr, br, 0.25), blend(tg, bg2, 0.25), blend(tb, bb, 0.25)));
-      }
-      if (customColors.positive) { const [r, g, b] = hexToChannels(customColors.positive); root.style.setProperty('--positive', toRgbStr(r, g, b)); }
-      if (customColors.negative) { const [r, g, b] = hexToChannels(customColors.negative); root.style.setProperty('--negative', toRgbStr(r, g, b)); }
-    }
-
-    localStorage.setItem('theme', theme);
-    localStorage.setItem('customColors', JSON.stringify(customColors));
-  }, [theme, customColors]);
-
-  // Fetch theme from account on mount
-  useEffect(() => {
-    const fetchAccountTheme = async () => {
-      try {
-        const response = await authFetch('/api/account');
-        const data = await response.json();
-        if (data.account && data.account.theme) {
-          setTheme(data.account.theme);
-          if (data.account.customColors) setCustomColors(data.account.customColors);
-        }
-        if (data.account && data.account.onboardingCompleted === false) setShowOnboarding(true);
-      } catch (err) {
-        console.error('Failed to fetch account theme:', err);
-      }
-    };
-    fetchAccountTheme();
-  }, []);
-
-  const themeDebounceRef = React.useRef(null);
-
-  const handleThemeChange = (newTheme, newCustomColors) => {
-    setTheme(newTheme);
-    if (newCustomColors !== undefined) setCustomColors(newCustomColors);
-    const colorsToSave = newCustomColors !== undefined ? newCustomColors : customColors;
-
-    if (themeDebounceRef.current) clearTimeout(themeDebounceRef.current);
-    themeDebounceRef.current = setTimeout(() => {
-      authFetch('/api/preferences/theme', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ theme: newTheme, customColors: colorsToSave }),
-      }).catch(err => console.error('Failed to save theme:', err));
-    }, 300);
-  };
+  useThemeFavicon(appearance.theme.mode,appearance.theme.colors);
+  // Onboarding and appearance use independent profile-scoped preferences.
+  useEffect(()=>{
+    let alive=true;
+    authFetch('/api/account').then(response=>response.json()).then(data=>{
+      if(alive&&data.account?.onboardingCompleted===false)setShowOnboarding(true);
+    }).catch(err=>console.error('Failed to fetch account:',err));
+    return()=>{alive=false;};
+  },[]);
 
   useEffect(() => {
     const loadTradesFromServer = async () => {
@@ -535,7 +434,7 @@ const App = () => {
       case 'backtesting':
         return <BacktestingPage onStatistics={scope.ready?showStatistics:undefined} />;
       case 'settings':
-        return <SettingsPage onSyncComplete={triggerReload} onNavigate={navigate} onOpenImport={() => setCsvImportOpen(true)} theme={theme} onThemeChange={handleThemeChange} customColors={customColors} tags={tags} triggerReload={triggerReload} />;
+        return <SettingsPage onSyncComplete={triggerReload} onNavigate={navigate} onOpenImport={() => setCsvImportOpen(true)} appearance={appearance} tags={tags} triggerReload={triggerReload} />;
       case 'syncer':
         return <TradeSyncerPage />;
       case 'tradezella':
@@ -593,9 +492,7 @@ const App = () => {
       {showOnboarding && (
         <OnboardingFlow
           onComplete={() => setShowOnboarding(false)}
-          theme={theme}
-          customColors={customColors}
-          onThemeChange={handleThemeChange}
+          appearance={appearance}
         />
       )}
     </div>
