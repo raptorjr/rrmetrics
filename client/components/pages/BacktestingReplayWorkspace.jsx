@@ -217,10 +217,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const exitRef = useRef(false), conflictRef = useRef(false), snapshotRef = useRef(null);
   const [jumpRevision,setJumpRevision]=useState(0);
   const [restartLayout,setRestartLayout]=useState(null), [chartGeneration,setChartGeneration]=useState(0);
-  const [chartReady,setChartReady] = useState(false), [saveStatus,setSaveStatus] = useState(saved?'Restoring…':'Not saved yet');
-  useEffect(()=>{
-    if(chartReady)setSaveStatus(previous=>previous==='Restoring…'?'Saved':previous);
-  },[chartReady]);
+  const [chartReady,setChartReady] = useState(false), [saveError,setSaveError] = useState('');
   const [savingExit,setSavingExit] = useState(false), [fullscreen,setFullscreen] = useState(false);
   const [lockedMarket,setLockedMarket] = useState(!!saved), [showDetails,setShowDetails] = useState(false);
   const [statsScope,setStatsScope]=useState('today');
@@ -700,23 +697,22 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     try{
       if(chartPendingRef.current?.()){
         if(!explicit)return false;
-        setSaveStatus('Waiting for chart data…');
         await chartPendingRef.current('wait');
         if(conflictRef.current)return false;
       }
-      payload=snapshotRef.current?.();if(!payload)return false;key=JSON.stringify(payload);
+      payload=snapshotRef.current?.();if(!payload){if(explicit)setSaveError('Could not save session: chart or replay data is not ready. Try Save & exit again.');return false;}key=JSON.stringify(payload);
     }
-    catch(e){setSaveStatus('Could not capture session: '+e.message);return false;}
-    if(key===lastSavedRef.current){setSaveStatus('Saved');return true;}
-    setLockedMarket(true);setSaveStatus('Saving…');
+    catch(e){setSaveError('Could not capture session: '+e.message);return false;}
+    if(key===lastSavedRef.current){setSaveError('');return true;}
+    setLockedMarket(true);
     const work=(async()=>{
       try{
         const response=await authFetch('/api/backtesting/replay-sessions/'+encodeURIComponent(session.id)+'/checkpoint',{
           method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,revision:revisionRef.current})});
         const data=await response.json();
         if(!response.ok){if(response.status===409){conflictRef.current=true;setIsPlaying(false);}throw Error(data.error||'Save failed.');}
-        revisionRef.current=data.revision;lastSavedRef.current=key;setSaveStatus('Saved');return true;
-      }catch(e){setSaveStatus(e.message||'Save failed');return false;}
+        revisionRef.current=data.revision;lastSavedRef.current=key;setSaveError('');return true;
+      }catch(e){setSaveError(e.message||'Save failed');return false;}
     })();
     saveInFlight.current=work;
     try{return await work;}finally{if(saveInFlight.current===work)saveInFlight.current=null;}
@@ -764,7 +760,6 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       const firstPage=loader?await loader.readPageAt(0):null;
       const checkpoint={...payload.checkpoint,index:0,time:firstPage?firstPage.bars[0].time:candlesRef.current[0].time,position:null,pendingOrder:null,orderType:'market',orderPrice:''};
       checkpoint.layout=resetReplayChartLayout(checkpoint.layout);
-      setSaveStatus('Restarting…');
       const response=await authFetch('/api/backtesting/replay-sessions/'+encodeURIComponent(session.id)+'/checkpoint',{
         method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:revisionRef.current,restart:true,checkpoint,trades:[]})});
       const data=await response.json();
@@ -773,10 +768,10 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       positionRef.current=null;pendingOrderRef.current=null;closedTradesRef.current=[];
       setPosition(null);setPendingOrder(null);setClosedTrades([]);setOrderType('market');setOrderPrice('');
       if(firstPage)installWindow(0,firstPage.bars);
-      currentIndexRef.current=0;setCurrentIndex(0);setLockedMarket(true);setSaveStatus('Saved');
+      currentIndexRef.current=0;setCurrentIndex(0);setLockedMarket(true);setSaveError('');
       setError('');setMessage('');
       setRestartLayout(checkpoint.layout);setChartReady(false);setChartGeneration(v=>v+1);
-    }catch(e){setSaveStatus(e.message||'Restart failed');setError(e.message||'Restart failed');}
+    }catch(e){setSaveError(e.message||'Restart failed');setError(e.message||'Restart failed');}
     finally{exitRef.current=false;setSavingExit(false);}
   };
   const toggleFullscreen=async()=>{
@@ -803,11 +798,10 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           </div>
         </div>
         <div className="flex min-w-0 justify-end items-center gap-2">
-          <span role="status" className={'w-[7.5rem] shrink-0 text-right text-xs truncate '+(/^(Saved$|Saving|Restoring|Restarting|Not saved|Waiting)/.test(saveStatus)?'text-text-secondary':'text-negative')} title={saveStatus}>{saveStatus}</span>
           <button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button>
         </div>
       </header>
-      {saveStatus!=='Saved'&&!/^(Saving|Restoring|Restarting|Not saved|Waiting)/.test(saveStatus)&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="alert">{saveStatus}</div>}
+      {saveError&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="alert">{saveError}</div>}
       {capitalExhausted&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="status">Account capital exhausted. Trading and restart are disabled. Save &amp; exit to review this session or create a new account.</div>}
       {periodFinished&&<div className="shrink-0 px-3 py-2 text-xs text-positive" role="status">{session.mode==='practice'?'Practice month complete. Save & exit to review the results and take a break before starting the next month.':'Backtest complete. Save & exit to review the results.'}</div>}
       {bufferError&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="alert">{bufferError} <button type="button" className="underline" onClick={()=>{setBufferError('');void requestNextPage();}}>Retry loading</button></div>}

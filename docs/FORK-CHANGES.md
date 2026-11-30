@@ -1,6 +1,6 @@
 ## Replay status visual stability
 
-- Reserve fixed header space for save/exit and save status so autosave text no longer shifts the account group. Display Saved in the same slot.
+- Autosave runs silently in both replay modes; remove the routine Saved/Saving header status and reclaim its width. Keep the Save & exit button's busy state and visible save errors until a successful save. The save interval, checkpoint protocol and unload protection are unchanged.
 - Delay the compact synchronization notice by 750 ms for a chart with a valid snapshot; routine replay-clock updates remain unobtrusive. Initial chart loads and errors remain immediately visible, and all synchronization/trading guards are unchanged.
 
 ## Virtual month setup continuity
