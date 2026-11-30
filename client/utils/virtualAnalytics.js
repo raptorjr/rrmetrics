@@ -1,3 +1,4 @@
+const {virtualKey,compareTradeExits}=require('./tradeChronology');
 const {calculateAnalytics,calculateProfitFactor,calculateExpectancy}=require('./analytics');
 const {replayTradingDay,realizedByDay}=require('./replayDailyStats');
 const DAY=86400000;
@@ -8,7 +9,7 @@ const periodLabel=sequence=>'Year '+yearOf(sequence)+' · '+monthOf(sequence);
 const dayNumber=(start,key)=>Math.round((Date.parse(key)-Date.parse(start))/DAY)+1;
 const sourceDay=time=>replayTradingDay(Date.parse(time)/1000);
 const cents=n=>Math.round(n*100);
-const compareVirtualTrades=(a,b)=>a.virtualSequence-b.virtualSequence||Date.parse(a.exitTime)-Date.parse(b.exitTime)||a.virtualOrder-b.virtualOrder;
+const compareVirtualTrades=compareTradeExits;
 // Never invent a Gregorian date for virtual trades. Source timestamps are
 // retained solely for duration and exchange-day calculations within a month.
 function preparePracticePeriod(period){
@@ -34,13 +35,17 @@ function preparePracticePeriod(period){
  const replayDay=period.lastReplayTime?sourceDay(period.lastReplayTime):null;
  // Include actual exit days even if a final candle closed across the day boundary.
  const evidenceDays=[...byDay.keys(),...(replayDay?[replayDay]:[])].sort();
- const last=period.status==='completed'?[end,...evidenceDays].filter(Boolean).sort().at(-1):evidenceDays.at(-1),firstDay=[start,...byDay.keys()].filter(Boolean).sort()[0];
+ const last=period.status==='completed'?[end,...evidenceDays].filter(Boolean).sort().at(-1):evidenceDays.at(-1),firstDay=[start,...byDay.keys(),...trades.map(t=>t.entryDay)].filter(Boolean).sort()[0];
  const lastDay=[end,last].filter(Boolean).sort().at(-1);
  const length=firstDay&&lastDay?Math.max(0,dayNumber(firstDay,lastDay)):0;
  const days=Array.from({length:Math.min(length,40)},(_,i)=>{
   const key=new Date(Date.parse(firstDay)+i*DAY).toISOString().slice(0,10),d=byDay.get(key);
-  return {day:i+1,elapsed:!!last&&key<=last,closedTrades:d?.closedTrades||0,closedPnl:d?.closedPnl||0,realizedPnl:d?.unknown?null:(d?.realizedCents||0)/100};
+  return {day:i+1,weekday:new Date(key+'T12:00:00Z').getUTCDay(),elapsed:!!last&&key<=last,closedTrades:d?.closedTrades||0,closedPnl:d?.closedPnl||0,realizedPnl:d?.unknown?null:(d?.realizedCents||0)/100};
  });
+ for(const t of trades){
+  t.virtualEntryDayKey=virtualKey(period.sequence,dayNumber(firstDay,t.entryDay));
+  t.virtualExitDayKey=virtualKey(period.sequence,dayNumber(firstDay,t.exitDay));
+ }
  return {...period,year:yearOf(period.sequence),month:monthOf(period.sequence),label:periodLabel(period.sequence),trades,days};
 }
 function practicePeriodsForAccount(periods,accountId){
@@ -51,6 +56,21 @@ function filterPracticePeriods(periods,filter){
  if(filter.startsWith('year:'))return periods.filter(p=>p.year===Number(filter.slice(5)));
  if(filter.startsWith('month:'))return periods.filter(p=>p.sequence===Number(filter.slice(6)));
  return [];
+}
+function filterVirtualTrades(trades,periods,filter){
+ const sequences=new Set(filterPracticePeriods(periods,filter).map(p=>p.sequence));
+ return trades.filter(t=>sequences.has(t.virtualSequence));
+}
+function previousVirtualTrades(trades,periods,filter){
+ let previous=null;
+ if(typeof filter==='string'&&filter.startsWith('month:')){
+   const sequence=Number(filter.slice(6))-1;
+   if(periods.some(p=>p.sequence===sequence))previous='month:'+sequence;
+ }else if(typeof filter==='string'&&filter.startsWith('year:')){
+   const year=Number(filter.slice(5))-1;
+   if(periods.some(p=>p.year===year))previous='year:'+year;
+ }
+ return previous===null?null:filterVirtualTrades(trades,periods,previous);
 }
 function summarizePracticePeriods(periods){
  const sorted=[...periods].sort((a,b)=>a.sequence-b.sequence);
@@ -66,4 +86,4 @@ function summarizePracticePeriods(periods){
  return {trades,stats,realizedPnl,startingBalance,balance,maxDrawdown:maxDrawdown/100,curve,
   profitFactor:calculateProfitFactor(trades),expectancy:calculateExpectancy(stats)};
 }
-module.exports={yearOf,monthOf,periodLabel,compareVirtualTrades,preparePracticePeriod,practicePeriodsForAccount,filterPracticePeriods,summarizePracticePeriods};
+module.exports={yearOf,monthOf,periodLabel,compareVirtualTrades,preparePracticePeriod,practicePeriodsForAccount,filterPracticePeriods,summarizePracticePeriods,filterVirtualTrades,previousVirtualTrades};
