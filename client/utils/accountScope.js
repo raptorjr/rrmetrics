@@ -1,6 +1,6 @@
 const {NO_ACCOUNTS,getTradeAccountKey}=require('./accountIdentity');
 const replayKey=id=>'replay::'+id;
-const emptyReplay=()=>({accounts:[],trades:[]});
+const emptyReplay=()=>({accounts:[],trades:[],practicePeriods:[]});
 function filterAccountDomain(trades,mode,selected,accountBrokers={}){
   const domain=(trades||[]).filter(t=>mode==='backtesting'?t.domain==='backtesting':t.domain!=='backtesting');
   if(selected.includes(NO_ACCOUNTS))return [];
@@ -9,8 +9,7 @@ function filterAccountDomain(trades,mode,selected,accountBrokers={}){
 function filterReplayAccounts(accounts,selected){
   return (accounts||[]).filter(a=>!selected.includes(NO_ACCOUNTS)&&(!selected.length||selected.includes(a.key)));
 }
-// Practice summaries are valid in virtual sequence; historical-date charts
-// remain restricted to finite backtests until a virtual calendar exists.
+// Keep independent practice histories and historical-date backtests separate.
 function splitReplayAccounts(accounts){
   const practice=[],backtests=[];
   for(const account of accounts||[])(account.mode==='practice'?practice:backtests).push(account);

@@ -6,7 +6,7 @@ const {restoreReplayGridViews}=require('../../utils/replayChartViewport');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const { SharedChartHistory } = require('@tradecanvas/chart');
 const { chartHistorySource } = require('../../utils/replayChartSource');
-const {practiceBarTransform,practiceChartTimeFormatter}=require('../../utils/replayPracticeMask');
+const {practiceBarTransform,replayChartTimeFormatter}=require('../../utils/replayPracticeMask');
 const { createReplayPageLoader } = require('../../utils/replayPageLoader');
 const { replayChartIntervals, timeframeSeconds } = require('../../utils/historicalReplay');
 const {getAppliedTheme}=require('../../../shared/appThemes');
@@ -266,7 +266,7 @@ const ReplayTradeCanvasGrid = ({
     // The widget's native ticket/account are disabled. Only its chart-level trading visuals emit intents to RR Metrics.
     const savedIntervals=restoreLayout?.cells?.map(cell=>cell.timeframe)||[];
     const intervals=replayChartIntervals(baseTimeframe||timeframe,availableTimeframes,readIntervals('tcw:tf-favorites'),[...readIntervals('tcw:tf-custom'),...savedIntervals]);
-    const tradingOptions = { overlayContainer: hostRef.current.closest('[data-replay-workspace]') || undefined, trading: false, chartOptions: { ...(practiceSession?.mask?.hideDates?{timeFormatter:practiceChartTimeFormatter(practiceSession)}:{}), features: { trading: true, tradingContextMenu: false, defaultTimeframeFavorites: intervals.defaults, timeframes: intervals.menu } } };
+    const tradingOptions = { overlayContainer: hostRef.current.closest('[data-replay-workspace]') || undefined, trading: false, chartOptions: { timeFormatter:replayChartTimeFormatter(practiceSession), features: { trading: true, tradingContextMenu: false, defaultTimeframeFavorites: intervals.defaults, timeframes: intervals.menu } } };
     const intervalOptions={timeframes:intervals.menu, timeframe:intervals.initial};
     // Replay owns the clock and navigation. Native range shortcuts can also
     // change chart intervals, and the live-feed indicators use wall time.
@@ -324,7 +324,7 @@ const ReplayTradeCanvasGrid = ({
         widget.setTheme(desiredChartTheme());
         const chart = widget.getChart();
         chart.setHostReplayViewport(true);
-        if(practiceSession?.mask?.hideDates)chart.setTimeFormatter(practiceChartTimeFormatter(practiceSession));
+        chart.setTimeFormatter(replayChartTimeFormatter(practiceSession));
         if(liveRef.current.pagedMode)chart.on('timeframeChange',()=>{void syncShared().catch(reportHistoryError);setGridRevision(v=>v+1);});
         // Follow the actual candle body colours by default; explicit user volume colours win.
         const matchVolumeColors=()=>{

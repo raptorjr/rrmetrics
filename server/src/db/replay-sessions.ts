@@ -109,22 +109,27 @@ export function getReplaySession(db: Db, owner: string, session: string) {
 export function replayAnalytics(db: Db, owner: string) {
   return db.transaction(() => {
     // Account discovery includes both replay modes, even before any trades.
-    // Only the date-based trade projection is restricted to finite backtests:
-    // randomized historical timestamps are not the practice chronology.
+    // Historical-date trades stay separate from the virtual-period projection.
+    // Practice chronology is the immutable session sequence plus source trading day.
     const rows=db.prepare('SELECT * FROM replay_sessions WHERE user_id=? ORDER BY updated_at DESC').all(owner) as Row[];
-    const summaries=rows.map(row=>view(db,row));
+    const entries=rows.map(row=>view(db,row,true));
+    const summaries=entries.map(({checkpoint,trades,...summary})=>summary);
+    const evidence=new Map(entries.map(e=>[e.id,e]));
+    const membersByAccount=new Map<string,typeof entries>();
+    for(const entry of entries){const members=membersByAccount.get(entry.accountId)??[];members.push(entry);membersByAccount.set(entry.accountId,members);}
     const accounts=summaries.filter(s=>!s.sealed).map(latest=>{
-      const members=summaries.filter(s=>s.accountId===latest.accountId);
-      const trades=members.flatMap(s=>allTrades(db,s.id));
+      const members=membersByAccount.get(latest.accountId)??[];
+      const trades=members.flatMap(s=>s.trades??[]);
       return {...latest,id:latest.accountId,name:latest.accountName,periodName:latest.name,key:'replay::'+latest.accountId,provider:'replay',currencyCode:'USD',
         startingBalance:latest.accountStartingBalance,realizedPnl:latest.balance-latest.accountStartingBalance,
         tradeCount:trades.length,winRate:trades.length?100*trades.filter(t=>t.pnl>0).length/trades.length:0};
     });
     const classicIds=new Set(summaries.filter(s=>s.mode==='backtest').map(s=>s.id));
     const trades=rows.filter(row=>classicIds.has(row.id)).flatMap(row=>{
-      const checkpoint=row.checkpoint_json?JSON.parse(row.checkpoint_json):null;
-      const m=membership(db,row);
-      return allTrades(db,row.id).map(t=>({
+      const entry=evidence.get(row.id)!;
+      const checkpoint=entry.checkpoint;
+      const m=entry;
+      return (entry.trades??[]).map(t=>({
         _id:'replay::'+row.id+'::'+t.id,domain:'backtesting',replaySessionId:row.id,
         replayAccountId:m.accountId,account:m.accountName,ticker:checkpoint.marketKey.split('::')[0],direction:t.direction,
         quantity:t.direction==='short'?-t.quantity:t.quantity,enterPrice:t.entryPrice,exitPrice:t.exitPrice,
@@ -133,7 +138,16 @@ export function replayAnalytics(db: Db, owner: string) {
         rMultiple:t.rMultiple??null,fills:t.fills,
       }));
     });
-    return {accounts,trades};
+    const practicePeriods=summaries.filter(s=>s.mode==='practice').sort((a,b)=>a.accountId.localeCompare(b.accountId)||a.sequence-b.sequence).map(s=>{
+      const entry=evidence.get(s.id)!;
+      const cp=entry.checkpoint;
+      // Only analytics evidence, not the full (potentially large) chart checkpoint.
+      return {id:s.id,accountId:s.accountId,sequence:s.sequence,name:s.name,startTime:s.startTime,endTime:s.endTime,
+        lastReplayTime:s.lastReplayTime,startingBalance:s.startingBalance,balance:s.balance,realizedPnl:s.realizedPnl,
+        status:s.status,progress:s.progress,instrument:cp?.marketKey?.split('::')[0]??null,
+        position:cp?.position??null,trades:entry.trades??[]};
+    });
+    return {accounts,trades,...(practicePeriods.length?{practicePeriods}:{})};
   })();
 }
 export function practiceAvailability(db: Db, owner: string) {

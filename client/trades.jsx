@@ -33,7 +33,7 @@ const SettingsPage = require('./components/pages/SettingsPage');
 const PreMarketPage = require('./components/pages/PreMarketPage');
 const StrategyPage = require('./components/pages/StrategyPage');
 const BacktestingPage = require('./components/pages/BacktestingPage');
-const PracticeAccountSummary=require('./components/shared/PracticeAccountSummary');
+const VirtualDashboardPage=require('./components/pages/VirtualDashboardPage');
 const TradeSyncerPage = require('./components/pages/TradeSyncerPage');
 const TradeZellaImportPage = require('./components/pages/TradeZellaImportPage');
 const DotGrid = require('./components/shared/DotGrid');
@@ -399,8 +399,7 @@ const App = () => {
     if(!isBacktesting||!scopedPractice.length)return classic;
     const mixed=scopedBacktests.length>0;
     return <div className="space-y-4">
-      {!mixed&&<h1 className="text-2xl font-bold text-text-primary">{currentPage==='analytics'?'Analytics':'Dashboard'}</h1>}
-      <PracticeAccountSummary accounts={scopedPractice} mixed={mixed} onOpen={()=>navigate('backtesting')}/>
+      <VirtualDashboardPage key={currentPage} accounts={scopedPractice} rawPeriods={scope.replay.practicePeriods||[]} mixed={mixed} analytics={currentPage==='analytics'} onOpen={()=>navigate('backtesting')}/>
       {mixed&&classic}
     </div>;
   };

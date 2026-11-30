@@ -1,0 +1,69 @@
+const {calculateAnalytics,calculateProfitFactor,calculateExpectancy}=require('./analytics');
+const {replayTradingDay,realizedByDay}=require('./replayDailyStats');
+const DAY=86400000;
+const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const yearOf=sequence=>Math.floor((sequence-1)/12)+1;
+const monthOf=sequence=>MONTHS[(sequence-1)%12];
+const periodLabel=sequence=>'Year '+yearOf(sequence)+' · '+monthOf(sequence);
+const dayNumber=(start,key)=>Math.round((Date.parse(key)-Date.parse(start))/DAY)+1;
+const sourceDay=time=>replayTradingDay(Date.parse(time)/1000);
+const cents=n=>Math.round(n*100);
+const compareVirtualTrades=(a,b)=>a.virtualSequence-b.virtualSequence||Date.parse(a.exitTime)-Date.parse(b.exitTime)||a.virtualOrder-b.virtualOrder;
+// Never invent a Gregorian date for virtual trades. Source timestamps are
+// retained solely for duration and exchange-day calculations within a month.
+function preparePracticePeriod(period){
+ const start=sourceDay(period.startTime),end=sourceDay(period.endTime);
+ const byDay=new Map();
+ const get=key=>{if(!key)return null;if(!byDay.has(key))byDay.set(key,{closedTrades:0,closedPnl:0,realizedCents:0,unknown:false});return byDay.get(key);};
+ const trades=(period.trades||[]).map((t,index)=>({
+  _id:'replay::'+period.id+'::'+t.id,domain:'practice',replaySessionId:period.id,replayAccountId:period.accountId,
+  virtualSequence:period.sequence,virtualOrder:index,ticker:period.instrument,direction:t.direction,
+  quantity:t.direction==='short'?-t.quantity:t.quantity,enterPrice:t.entryPrice,exitPrice:t.exitPrice,
+  enterTime:new Date(t.entryTime*1000).toISOString(),exitTime:new Date(t.exitTime*1000).toISOString(),
+  entryDay:replayTradingDay(t.entryTime),exitDay:replayTradingDay(t.exitTime),
+  manualPL:t.pnl,grossPL:t.pnl,netPL:t.pnl,fees:0,currencyCode:'USD',rMultiple:t.rMultiple??null
+ })).sort(compareVirtualTrades);
+ for(const t of trades){const d=get(t.exitDay);if(d){d.closedTrades++;d.closedPnl+=t.manualPL;}}
+ function addRealized(t,open=false){
+  const allocation=realizedByDay(t,period.instrument,open);
+  for(const [key,value] of Object.entries(allocation.amounts)){const d=get(key);if(d)d.realizedCents+=value;}
+  for(const key of allocation.unknown){const d=get(key);if(d)d.unknown=true;}
+ }
+ for(const t of period.trades||[])addRealized(t);
+ if(period.position)addRealized(period.position,true);
+ const replayDay=period.lastReplayTime?sourceDay(period.lastReplayTime):null;
+ // Include actual exit days even if a final candle closed across the day boundary.
+ const evidenceDays=[...byDay.keys(),...(replayDay?[replayDay]:[])].sort();
+ const last=period.status==='completed'?[end,...evidenceDays].filter(Boolean).sort().at(-1):evidenceDays.at(-1),firstDay=[start,...byDay.keys()].filter(Boolean).sort()[0];
+ const lastDay=[end,last].filter(Boolean).sort().at(-1);
+ const length=firstDay&&lastDay?Math.max(0,dayNumber(firstDay,lastDay)):0;
+ const days=Array.from({length:Math.min(length,40)},(_,i)=>{
+  const key=new Date(Date.parse(firstDay)+i*DAY).toISOString().slice(0,10),d=byDay.get(key);
+  return {day:i+1,elapsed:!!last&&key<=last,closedTrades:d?.closedTrades||0,closedPnl:d?.closedPnl||0,realizedPnl:d?.unknown?null:(d?.realizedCents||0)/100};
+ });
+ return {...period,year:yearOf(period.sequence),month:monthOf(period.sequence),label:periodLabel(period.sequence),trades,days};
+}
+function practicePeriodsForAccount(periods,accountId){
+ return (periods||[]).filter(p=>p.accountId===accountId).sort((a,b)=>a.sequence-b.sequence).map(preparePracticePeriod);
+}
+function filterPracticePeriods(periods,filter){
+ if(filter==='all')return periods;
+ if(filter.startsWith('year:'))return periods.filter(p=>p.year===Number(filter.slice(5)));
+ if(filter.startsWith('month:'))return periods.filter(p=>p.sequence===Number(filter.slice(6)));
+ return [];
+}
+function summarizePracticePeriods(periods){
+ const sorted=[...periods].sort((a,b)=>a.sequence-b.sequence);
+ const trades=sorted.flatMap(p=>p.trades).sort(compareVirtualTrades);
+ const stats=calculateAnalytics(trades);
+ const activeDays=new Set(trades.map(t=>t.virtualSequence+'|'+t.entryDay));
+ stats.avgTradesPerDay=activeDays.size?trades.length/activeDays.size:0;
+ const realizedPnl=sorted.reduce((sum,p)=>sum+cents(p.realizedPnl),0)/100;
+ const startingBalance=sorted[0]?.startingBalance??null,balance=sorted.at(-1)?.balance??null;
+ let running=0,peak=0,maxDrawdown=0;
+ const curve=[0];
+ for(const t of trades){running+=cents(t.manualPL);peak=Math.max(peak,running);maxDrawdown=Math.max(maxDrawdown,peak-running);curve.push(running/100);}
+ return {trades,stats,realizedPnl,startingBalance,balance,maxDrawdown:maxDrawdown/100,curve,
+  profitFactor:calculateProfitFactor(trades),expectancy:calculateExpectancy(stats)};
+}
+module.exports={yearOf,monthOf,periodLabel,compareVirtualTrades,preparePracticePeriod,practicePeriodsForAccount,filterPracticePeriods,summarizePracticePeriods};

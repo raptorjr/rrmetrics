@@ -1,3 +1,9 @@
+## Virtual Dashboard and Analytics
+
+- Practice accounts now have an editable server-persisted Dashboard and Analytics layout, using shared valid performance tiles, account starting/saved balance, realized P/L, relative-day calendar, month/year results and balance/closed-trade P/L curves. Select virtual years or months; multiple selected practice accounts are inspected individually, never pooled on a fictional shared clock. Classic backtests remain separate. Account-list Statistics opens the practice dashboard directly.
+- Read-only analytics returns practice period evidence separately from classic trade projection, preserving recorded P/L, month sequence, original durations and fills. Daily realized amounts use existing reconciled partial-exit allocation, with unknown splits marked unavailable. Calendar day numbers follow the 18:00 New York futures day and source period, not invented Gregorian dates. Closed-trade drawdown excludes unrealized equity and open partial exits; no unsupported annualized risk or prop simulations are exposed in this release.
+- Theme deletion sits at the right of custom theme cards; built-ins cannot be deleted. Replay chart time axes show hour/minute only while crosshair retains precise seconds, for both masked and unmasked sessions. No database or TradeCanvas dependency changes.
+
 ## Paired light/dark appearance and chart palettes
 
 - Replace provisional palettes with the approved Nordic Slate, Graphite Copper and Midnight Blue values, plus RR Classic dark/light from the upstream stylesheet. Theme identity and appearance mode are independent server-backed preferences. Every built-in/custom theme contains both modes; edit either palette and preview live while retaining the other.

@@ -35,6 +35,7 @@ function ThemeSettings({appearance}){
   if(await save({...settings,activeId:item.id,customThemes:next})){setDraft(null);setPreview(null);}
  };
  const remove=async theme=>{
+  if(!theme.id.startsWith('custom:')||!settings.customThemes.some(t=>t.id===theme.id))return;
   if(!await confirmThemeDeletion({title:'Delete theme?',message:'Delete “'+theme.name+'”? Other themes and trading data are unaffected.',confirmLabel:'Delete',danger:true}))return;
   await save({...settings,activeId:settings.activeId===theme.id?'rr-classic':settings.activeId,customThemes:settings.customThemes.filter(t=>t.id!==theme.id)});
  };
@@ -46,7 +47,7 @@ function ThemeSettings({appearance}){
    <div className="flex items-center flex-wrap gap-2">
     {theme.id.startsWith('custom:')&&<button type="button" disabled={!ready||busy} onClick={()=>open(theme,true)} className="text-xs text-accent disabled:opacity-40">Edit</button>}
     <button type="button" disabled={!ready||busy||settings.customThemes.length>=40} onClick={()=>open(theme)} className="text-xs text-text-secondary hover:text-text-primary disabled:opacity-40">Duplicate</button>
-    {theme.id.startsWith('custom:')&&<button type="button" disabled={!ready||busy} onClick={()=>remove(theme)} className="text-xs text-negative disabled:opacity-40">Delete</button>}
+    {theme.id.startsWith('custom:')&&<button type="button" disabled={!ready||busy} onClick={()=>remove(theme)} className="ml-auto text-xs text-negative hover:underline disabled:opacity-40">Delete</button>}
    </div>
  </div>;
  return <div className="space-y-4">
