@@ -1,6 +1,6 @@
 import type { Db } from './connection';
 import { randomUUID } from 'node:crypto';
-import { availablePracticeMonths, pickPracticeMonth, replayRangeCovered, PRACTICE_POOL_SIZE, type PracticeMonth } from './replay-practice';
+import { availablePracticeMonths, pickPracticeMonth, replayRangeCovered, PRACTICE_POOL_SIZE, practiceMarketChoices, replayCoverage, coverageIncludes, type PracticeMonth } from './replay-practice';
 
 type Json = Record<string, any>;
 const record = (x: unknown): x is Json => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -31,13 +31,14 @@ function rowFor(db: Db, owner: string, session: string) {
 function allTrades(db: Db, session: string): Json[] {
   return (db.prepare('SELECT trade_json FROM replay_session_trades WHERE session_id=? ORDER BY rowid').all(session) as {trade_json:string}[]).map(x => JSON.parse(x.trade_json));
 }
-type Membership = {maskVersion:number|null;hideDates:number|null;shiftPrices:number|null;mode:'backtest'|'practice';monthPoolJson:string|null;accountId:string;accountName:string;accountStartingBalanceCents:number;sequence:number;sessionCount:number};
+type Membership = {requiredMarketsJson:string|null;maskVersion:number|null;hideDates:number|null;shiftPrices:number|null;mode:'backtest'|'practice';monthPoolJson:string|null;accountId:string;accountName:string;accountStartingBalanceCents:number;sequence:number;sessionCount:number};
 function membership(db:Db,row:Row):Membership {
   return db.prepare(`SELECT a.id AS accountId,a.name AS accountName,a.starting_balance_cents AS accountStartingBalanceCents,
-    m.sequence,am.mode,am.month_pool_json AS monthPoolJson,pm.version AS maskVersion,pm.hide_dates AS hideDates,pm.shift_prices AS shiftPrices,(SELECT COUNT(*) FROM replay_account_sessions WHERE account_id=a.id) AS sessionCount
+    m.sequence,am.mode,am.month_pool_json AS monthPoolJson,pm.version AS maskVersion,pm.hide_dates AS hideDates,pm.shift_prices AS shiftPrices,rm.instruments_json AS requiredMarketsJson,(SELECT COUNT(*) FROM replay_account_sessions WHERE account_id=a.id) AS sessionCount
     FROM replay_account_sessions m JOIN replay_accounts a ON a.id=m.account_id
     JOIN replay_account_modes am ON am.account_id=a.id
     LEFT JOIN replay_practice_mask pm ON pm.account_id=a.id
+    LEFT JOIN replay_practice_markets rm ON rm.account_id=a.id
     WHERE m.session_id=? AND a.user_id=?`).get(row.id,row.user_id) as Membership;
 }
 function accountRows(db:Db,owner:string,accountId:string):Row[] {
@@ -53,6 +54,7 @@ function view(db: Db, row: Row, full = false) {
   const finished=!!checkpoint && checkpoint.index===checkpoint.barCount-1 && !checkpoint.position && !checkpoint.pendingOrder;
   const depleted=!checkpoint?.position && Math.round(row.starting_balance_cents+realized*100)<=0;
   return { id: row.id, accountId:m.accountId, accountName:m.accountName, accountStartingBalance:m.accountStartingBalanceCents/100,
+    requiredMarkets:m.requiredMarketsJson?JSON.parse(m.requiredMarketsJson):null,
     mask:m.maskVersion===1?{version:1,hideDates:!!m.hideDates,shiftPrices:!!m.shiftPrices}:null,
     mode:m.mode,developmentTest:m.mode==='practice'&&JSON.parse(m.monthPoolJson||'[]').length===3,sequence:m.sequence,sessionCount:m.sessionCount,sealed,accountStatus:depleted?'depleted':'active',
     canContinue:m.mode==='practice' && !sealed && finished && Math.round(row.starting_balance_cents+realized*100)>0,
@@ -112,9 +114,9 @@ export function replayAnalytics(db: Db, owner: string) {
   })();
 }
 export function practiceAvailability(db: Db, owner: string) {
-  const availableMonths=availablePracticeMonths(db,owner).length;
-  const testMonths=availablePracticeMonths(db,owner,true).length;
-  return {availableMonths,requiredMonths:PRACTICE_POOL_SIZE,ready:availableMonths>=PRACTICE_POOL_SIZE,testMonths,testReady:testMonths>=3};
+  const {availableMonths,testMonths,imported,choices,automatic}=practiceMarketChoices(db,owner);
+  return {availableMonths,requiredMonths:PRACTICE_POOL_SIZE,ready:choices.length>0,testMonths,testReady:testMonths>=3,
+    importedMarkets:imported,marketChoices:choices.map(c=>({instruments:c.instruments,commonMonths:c.months.length})),automaticMarkets:automatic?.instruments??null};
 }
 export function createReplaySession(db: Db, owner: string, input: unknown) {
   if (!record(input) || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 120
@@ -124,6 +126,7 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
     || (input.accountName != null && (typeof input.accountName !== 'string' || !input.accountName.trim() || input.accountName.length>120))
     || (input.developmentTest!=null && typeof input.developmentTest!=='boolean')
     || (input.developmentTest===true && (input.accountId!=null || input.mode!=='practice'))
+    || (input.requiredMarkets!=null && (input.accountId!=null || input.mode!=='practice' || input.developmentTest===true || !Array.isArray(input.requiredMarkets) || !input.requiredMarkets.length || input.requiredMarkets.length>6 || !input.requiredMarkets.every((i:unknown)=>typeof i==='string') || new Set(input.requiredMarkets).size!==input.requiredMarkets.length))
     || (input.mask!=null && (input.accountId!=null || input.mode!=='practice' || !record(input.mask) || input.mask.version!==1 || typeof input.mask.hideDates!=='boolean' || typeof input.mask.shiftPrices!=='boolean'))
     || (input.mode != null && !['backtest','practice'].includes(input.mode))) return null;
   const session = randomUUID(), now = new Date().toISOString();
@@ -132,13 +135,16 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
     const mode=input.accountId!=null?'practice':(input.mode??'backtest');
     let monthPool:PracticeMonth[]|null=null;
     let range:PracticeMonth|null=null;
+    let requiredMarkets:string[]|null=null;
     if(input.accountId!=null){
       accountId=input.accountId;
       const members=accountRows(db,owner,accountId),previous=members[members.length-1];
       if(!previous || previous.id!==input.previousSessionId || previous.revision!==input.previousRevision)return null;
       const summary=view(db,previous);
       if(!summary.canContinue || (input.mode!=null&&input.mode!=='practice') || input.startTime!=null || input.endTime!=null)return null;
-      const stored=membership(db,previous).monthPoolJson;
+      const previousMembership=membership(db,previous);
+      requiredMarkets=previousMembership.requiredMarketsJson?JSON.parse(previousMembership.requiredMarketsJson):null;
+      const stored=previousMembership.monthPoolJson;
       if(!stored)return null;
       monthPool=JSON.parse(stored) as PracticeMonth[];
       range=pickPracticeMonth(monthPool,members.map(row=>row.start_time));
@@ -150,7 +156,14 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
         if(input.startTime!=null||input.endTime!=null)return null;
         const test=input.developmentTest===true;
         const required=test?3:PRACTICE_POOL_SIZE;
-        monthPool=availablePracticeMonths(db,owner,test).slice(0,required);
+        if(test)monthPool=availablePracticeMonths(db,owner,true).slice(0,required);
+        else{
+          const options=practiceMarketChoices(db,owner);
+          const requested=input.requiredMarkets?.slice().sort().join(',');
+          const choice=requested?options.choices.find(c=>c.instruments.join(',')===requested):options.automatic;
+          if(!choice)return null;
+          requiredMarkets=choice.instruments;monthPool=choice.months.slice(0,required);
+        }
         if(monthPool.length!==required)return null;
         range=pickPracticeMonth(monthPool,[]);
       }else{
@@ -164,13 +177,15 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
     // If any part of the fixed pool was removed, do not reroll the selected
     // month or seal the previous session. Restore the original data instead.
     const testPool=mode==='practice'&&monthPool?.length===3;
-    if(mode==='practice' && !monthPool?.every(m=>replayRangeCovered(db,owner,m,testPool)))return null;
+    const coverage=replayCoverage(db,owner);
+    if(mode==='practice' && !monthPool?.every(m=>coverageIncludes(coverage,m,requiredMarkets??(testPool?['MNQ']:[]))))return null;
     if(!replayRangeCovered(db,owner,range,testPool))return null;
     if(input.accountId==null){
       db.prepare('INSERT INTO replay_accounts(id,user_id,name,starting_balance_cents,created_at) VALUES(?,?,?,?,?)')
         .run(accountId,owner,(input.accountName??input.name).trim(),cents,now);
       db.prepare('INSERT INTO replay_account_modes(account_id,mode,month_pool_json) VALUES(?,?,?)')
         .run(accountId,mode,monthPool?JSON.stringify(monthPool):null);
+      if(requiredMarkets)db.prepare('INSERT INTO replay_practice_markets(account_id,instruments_json) VALUES(?,?)').run(accountId,JSON.stringify(requiredMarkets));
       if(mode==='practice'&&input.mask&&(input.mask.hideDates||input.mask.shiftPrices))db.prepare('INSERT INTO replay_practice_mask(account_id,version,hide_dates,shift_prices) VALUES(?,?,?,?)').run(accountId,1,Number(input.mask.hideDates),Number(input.mask.shiftPrices));
     }else{
       // Invalidate stale clients only after the next period has been validated.
