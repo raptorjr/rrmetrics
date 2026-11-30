@@ -847,6 +847,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           <div className="shrink-0 px-3 py-2 border-t border-border space-y-1">
             <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
               <div/>
+              <div className="flex flex-col items-center gap-1">
               <div className="flex items-center justify-center gap-2">
               <button type="button" onClick={async () => {
                 setIsPlaying(false);
@@ -860,6 +861,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
               <button type="button" onClick={async () => { setIsPlaying(false); const before=currentIndexRef.current,loader=pageLoaderRef.current; if(!barAt(before+1))await requestNextPage();if(!seekingRef.current&&!chartClockBlocked()&&before===currentIndexRef.current&&loader===pageLoaderRef.current)advanceOneRef.current?.(); }} disabled={capitalExhausted || !chartReady || !candles.length || atPeriodEnd || historicalLoading || !!bufferError} title="Next candle" aria-label="Next candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none">▶|</span></button>
               <button type="button" onClick={restartSession} disabled={session.mode==='practice'||atPeriodEnd||capitalExhausted||!chartReady||savingExit||historicalLoading} title="Restart session and reset its simulated trades" aria-label="Restart session" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30 text-xl">↺</button>
               </div>
+              <div className="text-center text-xs font-medium text-text-primary tabular-nums whitespace-nowrap">{replayTime ? practiceTimeLabel(replayTime,session) : 'Waiting for historical data'}</div>
+              </div>
               <div className="justify-self-end flex flex-col items-center gap-1 text-xs text-text-secondary">
               <div className="flex items-center gap-2">
                 <label htmlFor="replay-speed" title="Simulated active-market time per real second. Closed-market gaps are skipped.">Speed</label>
@@ -868,13 +871,6 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
               </div>
               <span className="text-[11px] tabular-nums whitespace-nowrap text-center" title="Theoretical duration at the selected speed. Actual playback depends on data and processing performance.">1 market hour ≈ {replayHourDuration(speed)}</span>
               </div>
-            </div>
-            <div className="flex items-center justify-between gap-3 text-xs">
-              <div className="min-w-0">
-                <div className="font-medium text-text-primary">{currentCandle ? practiceTimeLabel(currentCandle.time,session) : 'Waiting for historical data'}</div>
-                <div className="text-text-secondary">{candles.length ? (currentIndex + 1).toLocaleString() + ' of ' + totalBars.toLocaleString() + ' candles' + (bufferLoading&&currentIndex>=candleOffset+candles.length-1?' · buffering…':'') : 'No candles loaded'}</div>
-              </div>
-              <div className="text-right text-text-secondary">{candles.length ? Math.round((currentIndex / Math.max(1, totalBars - 1)) * 100) + '%' : '—'}</div>
             </div>
             <input
               type="range"
@@ -885,11 +881,13 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
               onChange={event => void seekToIndex(Number(event.target.value))}
               className="w-full accent-accent disabled:opacity-40"
               aria-label="Replay position"
+              aria-valuetext={replayTime ? practiceTimeLabel(replayTime,session) : undefined}
             />
             <div className="flex justify-between text-xs text-text-secondary">
               <span>{candles.length ? practiceTimeLabel(pageLoaderRef.current?.firstTime??candles[0].time,session) : ''}</span>
-              <span>{candles.length ? practiceTimeLabel(pageLoaderRef.current?.lastTime??candles[candles.length - 1].time,session) : ''}</span>
+              <span>{candles.length ? practiceTimeLabel((pageLoaderRef.current?.lastTime??candles[candles.length - 1].time)+timeframeSeconds(historicalTimeframe),session) : ''}</span>
             </div>
+            {bufferLoading&&currentIndex>=candleOffset+candles.length-1&&<div role="status" className="text-center text-xs text-text-secondary">Loading more historical data…</div>}
             {!canSeek && <div className="text-xs text-text-secondary">{session.mode==='practice'?'Virtual practice is forward-only.':atPeriodEnd?'This period is complete.':'Rewind and seeking are disabled after a simulated trade to preserve execution history.'}</div>}
           </div>
         </div>
