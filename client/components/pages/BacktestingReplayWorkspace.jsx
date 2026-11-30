@@ -9,6 +9,7 @@ const { createReplayPageLoader } = require('../../utils/replayPageLoader');
 const { practiceTimeLabel,practiceBarTransform,practiceMarkets,virtualDay }=require('../../utils/replayPracticeMask');
 const ReplayTradeCanvasGrid = require('./ReplayTradeCanvasGrid').default;
 const ReplayTradeHistory = require('../shared/ReplayTradeHistory');
+const {preferredPracticeMarket,carryPracticeLayout}=require('../../utils/replayChartMarkets');
 const {replayTradingDay,buildReplayStatistics}=require('../../utils/replayDailyStats');
 const {
   getInstrumentSpec,
@@ -209,6 +210,7 @@ const ReplayDateTimePicker = ({ value, onChange, min, max, dateFormat, timeForma
 const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, onExit}) => {
   const askConfirm=useConfirm();
   const saved = session.checkpoint;
+  const priorSetup = saved ? null : session.priorSetup;
   const workspaceRef = useRef(null), chartCaptureRef = useRef(null), fingerprintRef = useRef('');
   const chartPendingRef=useRef(null);
   const revisionRef = useRef(session.revision), saveInFlight = useRef(null), lastSavedRef = useRef('');
@@ -272,6 +274,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
 
   const availableMarkets = useMemo(() => practiceMarkets(getSessionMarkets(historicalDatasets,Date.parse(session.startTime),Date.parse(session.endTime)).filter(m=>!session.developmentTest||m.instrument==='MNQ'),session), [historicalDatasets,session.startTime,session.endTime]);
   const selectedMarket = useMemo(() => availableMarkets.find(market => market.key === selectedMarketKey) || null, [availableMarkets, selectedMarketKey]);
+  const carriedLayout = useMemo(()=>carryPracticeLayout(priorSetup,availableMarkets,selectedMarket),[priorSetup,availableMarkets,selectedMarket]);
   const baseTimeframe = selectedMarket?.baseTimeframe || '';
   const selectedCoverage = selectedMarket?.coverage.find(range=>isRangeWithinCoverage(Date.parse(session.startTime),Date.parse(session.endTime),range)) || null;
 
@@ -286,7 +289,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         const datasets = data.datasets || [];
         setHistoricalDatasets(datasets);
         const markets = practiceMarkets(getSessionMarkets(datasets,Date.parse(session.startTime),Date.parse(session.endTime)).filter(m=>!session.developmentTest||m.instrument==='MNQ'),session);
-        const preferred = saved ? markets.find(m=>m.key===saved.marketKey) : markets.find(m=>m.instrument===ticker) || markets[0];
+        const preferred = saved ? markets.find(m=>m.key===saved.marketKey) : preferredPracticeMarket(markets,priorSetup?.marketKey) || markets.find(m=>m.instrument===ticker) || markets[0];
         if (!preferred) throw Error('Historical data for this session is unavailable. Saved trades are preserved; replay cannot continue.');
         if (saved && !preferred.availableTimeframes.includes(saved.timeframe)) throw Error('Saved execution timeframe is unavailable.');
         setHistoricalTimeframe(saved?.timeframe || preferred.baseTimeframe);
@@ -346,8 +349,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         pendingOrderRef.current=saved?.pendingOrder ?? null;setPendingOrder(pendingOrderRef.current);
         closedTradesRef.current=session.trades || [];setClosedTrades(closedTradesRef.current);
         orderSequence.current=saved?.orderSequence ?? 0;
-        setQuantity(saved?.quantity ?? 1);setQuantityPresets(saved?.quantityPresets ?? [1,2,3,5,10]);
-        setOrderType(saved?.orderType ?? 'market');setOrderPrice(saved?.orderPrice ?? '');setSpeed(restoreReplaySpeed(saved,timeframeSeconds(historicalTimeframe)));
+        setQuantity(saved?.quantity ?? (priorSetup?.marketKey?.split('::')[0]===selectedMarket.instrument?priorSetup.quantity:1) ?? 1);setQuantityPresets(saved?.quantityPresets ?? priorSetup?.quantityPresets ?? [1,2,3,5,10]);
+        setOrderType(saved?.orderType ?? 'market');setOrderPrice(saved?.orderPrice ?? '');setSpeed(restoreReplaySpeed(saved||priorSetup,timeframeSeconds(historicalTimeframe)));
         setMessage(saved ? '' : 'Select your execution market before trading.');
       } catch (loadError) {
         if (!cancelled) { pageLoaderRef.current=null;totalBarsRef.current=0;setPagedSource(null);setMarketBaseCandles([]);installWindow(0,[]); setCurrentIndex(0); currentIndexRef.current = 0; setImportError(loadError.message || 'Unable to prepare historical market data.'); }
@@ -826,7 +829,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           <ReplayTradeCanvasGrid
             key={(selectedMarketKey || 'loading')+'|'+chartGeneration}
             ticker={ticker} executionMarket={selectedMarket} markets={availableMarkets} historicalStart={historicalStart} historicalEnd={historicalEnd} practiceSession={session}
-            fullHeight={true} captureRef={chartCaptureRef} pendingRef={chartPendingRef} restoreLayout={restartLayout || saved?.layout} onReady={setChartReady} onRestoreError={setImportError}
+            fullHeight={true} captureRef={chartCaptureRef} pendingRef={chartPendingRef} restoreLayout={restartLayout || saved?.layout || carriedLayout} freshLayout={!!(!restartLayout&&!saved&&carriedLayout)} onReady={setChartReady} onRestoreError={setImportError}
             timeframe={historicalTimeframe}
             availableTimeframes={selectedMarket?.availableTimeframes}
             baseCandles={marketBaseCandles}
