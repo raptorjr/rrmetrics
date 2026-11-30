@@ -16,7 +16,7 @@ function Swatch({theme}){
 function ThemeSettings({appearance}){
  const {settings,ready,busy,error,save,setPreview,retry}=appearance;
  const [draft,setDraft]=useState(null),[editing,setEditing]=useState(false);
- const confirm=useConfirm();
+ const confirmThemeDeletion=useConfirm();
  const current=activeTheme(settings);
  useEffect(()=>()=>setPreview(null),[setPreview]);
  const changeDraft=next=>{setDraft(next);setPreview(next);};
@@ -33,7 +33,7 @@ function ThemeSettings({appearance}){
   if(await save({...settings,activeId:item.id,customThemes:next})){setDraft(null);setPreview(null);}
  };
  const remove=async theme=>{
-  if(!await confirm({title:'Delete theme?',message:'Delete “'+theme.name+'”? Other themes and trading data are unaffected.',confirmLabel:'Delete',danger:true}))return;
+  if(!await confirmThemeDeletion({title:'Delete theme?',message:'Delete “'+theme.name+'”? Other themes and trading data are unaffected.',confirmLabel:'Delete',danger:true}))return;
   await save({...settings,activeId:settings.activeId===theme.id?'rr-classic':settings.activeId,customThemes:settings.customThemes.filter(t=>t.id!==theme.id)});
  };
  const select=theme=>{if(ready&&!busy&&settings.activeId!==theme.id)void save({...settings,activeId:theme.id});};
