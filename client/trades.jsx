@@ -19,6 +19,7 @@ const Toast = require('./components/shared/Toast');
 
 // Layout
 const Sidebar = require('./components/Sidebar');
+const {readSidebarLayout,COLLAPSE_THRESHOLD}=require('./utils/sidebarLayout');
 
 // Modal components
 const TradeFormPopup = require('./components/modals/TradeFormPopup');
@@ -65,16 +66,8 @@ const App = () => {
   const [dailyNotes, setDailyNotes] = useState([]);
   const [strategyRules, setStrategyRules] = useState([]);
   const [sidePanelOffset, setSidePanelOffset] = useState(0);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(
-    () => {
-      const stored = localStorage.getItem('sidebar-width');
-      return stored ? Number(stored) < 140 : localStorage.getItem('sidebar-collapsed') === 'true';
-    }
-  );
-  const [sidebarWidth, setSidebarWidth] = useState(() => {
-    const stored = localStorage.getItem('sidebar-width');
-    return stored ? Number(stored) : (localStorage.getItem('sidebar-collapsed') === 'true' ? 64 : 240);
-  });
+  const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>readSidebarLayout(localStorage).width<COLLAPSE_THRESHOLD);
+  const [sidebarWidth,setSidebarWidth]=useState(()=>readSidebarLayout(localStorage).width);
   const [evalFilter, setEvalFilterState] = useState(() => {
     const stored = localStorage.getItem('evalFilter');
     return ['all', 'exclude', 'only'].includes(stored) ? stored : 'exclude';
@@ -432,7 +425,7 @@ const App = () => {
       case 'backtesting':
         return <BacktestingPage onStatistics={scope.ready?showStatistics:undefined} />;
       case 'settings':
-        return <SettingsPage onSyncComplete={triggerReload} onNavigate={navigate} onOpenImport={() => setCsvImportOpen(true)} appearance={appearance} tags={tags} triggerReload={triggerReload} />;
+        return <SettingsPage onSyncComplete={triggerReload} onNavigate={navigate} appearance={appearance} tags={tags} triggerReload={triggerReload} />;
       case 'syncer':
         return <TradeSyncerPage />;
       case 'tradezella':
@@ -458,7 +451,7 @@ const App = () => {
         replayAccounts={scope.replay.accounts} accountLoading={!scope.ready||isBacktesting&&scope.replayLoading}
         accountBrokers={accountBrokers}
       />
-      <main className="flex-1 min-h-screen transition-[margin] duration-200 max-lg:!ml-0" style={{ marginLeft: sidebarWidth, paddingRight: sidePanelOffset }}>
+      <main className="flex-1 min-w-0 min-h-screen transition-[margin] duration-200 max-lg:!ml-0" style={{ marginLeft: sidebarWidth, paddingRight: sidePanelOffset }}>
         <div className="p-6 lg:p-8">
           {syncNotification && (
             <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-2 bg-info/10 border border-info/30 rounded-lg px-4 py-3 text-info text-sm shadow-xl max-w-[min(90vw,560px)]">
