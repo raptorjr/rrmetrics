@@ -19,7 +19,7 @@ const labels={focusMinutes:'Concentration interval (minutes)',breakMinutes:'Shor
 function ConcentrationControls({ready,playing,unsafe,onPause,controllerRef}){
  const [settings,setSettings]=useState(null),[state,setState]=useState(()=>fresh(Date.now()));
  const [error,setError]=useState(''),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[draft,setDraft]=useState(null);
- const settingsRef=useRef(null),stateRef=useRef(state),profileRef=useRef(null),lastPersist=useRef(0),lastPointer=useRef(0);
+ const settingsRef=useRef(null),stateRef=useRef(state),profileRef=useRef(null),lastPersist=useRef(0),lastPointer=useRef(0),mounted=useRef(false),loadVersion=useRef(0);
  const live=useRef({ready,playing});live.current={ready,playing};
  const update=(next,persist=false)=>{
   stateRef.current=next;setState(next);
@@ -32,17 +32,19 @@ function ConcentrationControls({ready,playing,unsafe,onPause,controllerRef}){
   return update(next);
  };
  const load=async()=>{
+  const version=++loadVersion.current;
   setLoading(true);setError('');
   try{
    const response=await authFetch(URL);if(!response.ok)throw Error('Could not load concentration settings.');
    const data=await response.json(),config=validateSettings(data.settings);
+   if(!mounted.current||version!==loadVersion.current)return;
    if(!config||typeof data.profileKey!=='string')throw Error('Invalid concentration settings.');
    profileRef.current=data.profileKey;settingsRef.current=config;setSettings(config);
    update(config.enabled?readState(data.profileKey,Date.now()):fresh(Date.now()),true);
-  }catch(e){setError(e.message||'Could not load concentration settings.');}
-  finally{setLoading(false);}
+  }catch(e){if(mounted.current&&version===loadVersion.current)setError(e.message||'Could not load concentration settings.');}
+  finally{if(mounted.current&&version===loadVersion.current)setLoading(false);}
  };
- useEffect(()=>{void load();},[]);
+ useEffect(()=>{mounted.current=true;void load();return()=>{mounted.current=false;loadVersion.current++;};},[]);
  useEffect(()=>{
   if(!settings?.enabled)return;
   const handle=event=>{
@@ -94,12 +96,13 @@ function ConcentrationControls({ready,playing,unsafe,onPause,controllerRef}){
    const response=await authFetch(URL,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(config)});
    if(!response.ok)throw Error('Could not save concentration settings.');
    const data=await response.json(),saved=validateSettings(data.settings);
+   if(!mounted.current)return;
    if(!saved)throw Error('Invalid saved settings.');
    settingsRef.current=saved;setSettings(saved);
    if(!saved.enabled||!settings?.enabled)update(fresh(Date.now()),true);
    setDraft(null);
-  }catch(e){setError(e.message||'Could not save concentration settings.');}
-  finally{setSaving(false);}
+  }catch(e){if(mounted.current)setError(e.message||'Could not save concentration settings.');}
+  finally{if(mounted.current)setSaving(false);}
  };
  const enabled=settings?.enabled===true,resting=enabled&&state.breakStartedAt!==null,due=enabled&&reminderDue(state,settings);
  const remaining=resting?Math.max(0,state.breakTargetMs-(Date.now()-state.breakStartedAt)):0;
@@ -110,10 +113,10 @@ function ConcentrationControls({ready,playing,unsafe,onPause,controllerRef}){
     <span aria-hidden="true">◷ </span>{loading?'Loading timer…':enabled?resting?'Break '+clock(remaining):clock(state.activeMs)+' / '+settings.focusMinutes+'m':'Concentration'}
    </button>
    {enabled&&!resting&&!due&&<button type="button" className={control} disabled={unsafe||!ready} onClick={start}>Take a break</button>}
-   {resting&&<button type="button" className={control+' text-accent'} onClick={resumeNow}>Resume</button>}
+   {resting&&<button type="button" className={control+' text-accent'} onClick={resumeNow}>End break</button>}
    {due&&!unsafe&&ready&&<><button type="button" className={control+' text-warning'} onClick={start}>Take a break</button><button type="button" className={control} onClick={delay}>Remind in {settings.snoozeMinutes}m</button></>}
   </div>
-  {loading?null:error&&!draft?<span role="alert" className="text-warning">{error} <button type="button" className="underline" onClick={()=>void load()}>Retry</button></span>:resting?<span role="status">{remaining===0?'Break complete · resume when ready':'Playback paused · resume whenever ready'}</span>:due?<span role="status" className="text-warning">{unsafe?'Break due · finish managing your position/order':ready?'Break suggested · '+Math.round(recommendedBreak(state,settings)/MINUTE)+' min':'Break due · waiting for replay'}</span>:enabled?<span>{state.wasActive?'Active concentration':'Timer suspended'}</span>:null}
+  {loading?null:error&&!draft?<span role="alert" className="text-warning">{error} <button type="button" className="underline" onClick={()=>void load()}>Retry</button></span>:resting?<span role="status">{remaining===0?'Break complete · resume when ready':'Playback paused · end break whenever ready'}</span>:due?<span role="status" className="text-warning">{unsafe?'Break due · finish managing your position/order':ready?'Break suggested · '+Math.round(recommendedBreak(state,settings)/MINUTE)+' min':'Break due · waiting for replay'}</span>:enabled?<span>{state.wasActive?'Active concentration':'Timer suspended'}</span>:null}
   {draft&&<AppModal title="Concentration and breaks" busy={saving} onCancel={()=>{setDraft(null);setError('');}}>
    <div className="space-y-3">
     <div className="flex items-center gap-2"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.enabled} disabled={saving} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>Enable concentration reminders</label><InfoTooltip text="Counts real time while replay is visible and focused. Playback counts even without input; paused analysis counts until the inactivity threshold. Breaks are optional. Entry and exit concentration observations are stored with saved replay sessions while enabled."/></div>
