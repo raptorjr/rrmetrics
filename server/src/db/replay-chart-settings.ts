@@ -9,11 +9,12 @@ export interface ReplayChartSettings {
   labelUnits: Unit[];
   memory?: ReplayMemorySettings;
   tagSide?: 'left' | 'right';
+  showNavigation?: boolean;
 }
 
 export function validateReplayChartSettings(input: unknown): ReplayChartSettings | null {
   if (!input || typeof input !== 'object') return null;
-  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown };
+  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown };
   if (value.version !== 1 || !Array.isArray(value.labelUnits) ||
       value.labelUnits.length < 1 || value.labelUnits.length > UNITS.length ||
       !value.labelUnits.every(unit => UNITS.includes(unit)) ||
@@ -30,6 +31,10 @@ export function validateReplayChartSettings(input: unknown): ReplayChartSettings
     if(value.tagSide!=='left'&&value.tagSide!=='right')return null;
     result.tagSide=value.tagSide;
   }
+  if(value.showNavigation!==undefined){
+    if(typeof value.showNavigation!=='boolean')return null;
+    result.showNavigation=value.showNavigation;
+  }
   return result;
 }
 
@@ -45,10 +50,11 @@ export function saveReplayChartSettings(db: Db, userId: string, settings: Replay
   const validated = validateReplayChartSettings(settings);
   if (!validated) throw new Error('Invalid replay chart settings.');
   // Older clients must not erase newer preferences they do not send.
-  if(!validated.memory||validated.tagSide===undefined){
+  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined){
     const prior=readReplayChartSettings(db,userId);
     if(!validated.memory&&prior?.memory)validated.memory=prior.memory;
     if(validated.tagSide===undefined&&prior?.tagSide!==undefined)validated.tagSide=prior.tagSide;
+    if(validated.showNavigation===undefined&&prior?.showNavigation!==undefined)validated.showNavigation=prior.showNavigation;
   }
   db.prepare(`INSERT INTO replay_chart_settings (user_id, settings_json, updated_at)
     VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET
