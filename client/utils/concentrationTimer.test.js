@@ -66,3 +66,9 @@ test('disabled timer and invalid settings cannot invent observations or retain a
  s=step(s,s.lastTick+1000,{}, {...cfg,enabled:false});
  assert.equal(s.activeMs,0);assert.equal(s.wasActive,false);assert.equal(reminderDue(s,{...cfg,enabled:false}),false);
 });
+test('ten minutes since last input is a qualifying paused absence, not twelve',()=>{
+ let s=step(fresh(0,day),0);s=advance(s,300);
+ s=step(s,s.lastTick,{playing:false,input:true});
+ s=advance(s,599,{playing:false});assert.ok(s.activeMs>=5*MINUTE);
+ s=advance(s,1,{playing:false});assert.equal(s.activeMs,0);assert.equal(s.cycles,1);
+});
