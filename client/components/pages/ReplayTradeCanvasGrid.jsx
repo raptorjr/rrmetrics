@@ -48,6 +48,7 @@ const ReplayTradeCanvasGrid = ({
   const goToRef = useRef(null);
   const settingsRef = useRef(null);
   const [labelUnits, setLabelUnits] = useState(['currency']);
+  const [tagSide,setTagSide]=useState('right'),savedTagSideRef=useRef('right');
   const savedUnitsRef = useRef(['currency']);
   const savedMemoryRef=useRef(defaultMemory());
   const [memoryDraft,setMemoryDraft]=useState(defaultMemory),[appliedMemory,setAppliedMemory]=useState(defaultMemory);
@@ -59,9 +60,9 @@ const ReplayTradeCanvasGrid = ({
     const generation = ++loadGeneration.current;
     setSettingsStatus('loading'); setSettingsError('');
     try {
-      const {units,memory}=await loadReplayChartPreferences(authFetch);
+      const {units,memory,tagSide:side}=await loadReplayChartPreferences(authFetch);
       if (!mountedRef.current || generation !== loadGeneration.current) return;
-      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);setSettingsStatus('ready');
+      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);setSettingsStatus('ready');
     } catch {
       if (!mountedRef.current || generation !== loadGeneration.current) return;
       setSettingsStatus('load-error'); setSettingsError('Could not load saved settings. Retry to edit.');
@@ -80,16 +81,16 @@ const ReplayTradeCanvasGrid = ({
     void refreshSettings();
   };
   const cancelSettings = () => {
-    setLabelUnits(savedUnitsRef.current);setMemoryDraft(savedMemoryRef.current);
+    setLabelUnits(savedUnitsRef.current);setMemoryDraft(savedMemoryRef.current);setTagSide(savedTagSideRef.current);
     setSettingsError('');
   };
   const saveSettings = async () => {
     if (settingsStatus !== 'ready') return;
     setSettingsStatus('saving'); setSettingsError('');
     try {
-      const {units,memory}=await saveReplayChartPreferences(labelUnits,memoryDraft,authFetch);
+      const {units,memory,tagSide:side}=await saveReplayChartPreferences(labelUnits,memoryDraft,authFetch,tagSide);
       if (!mountedRef.current) return;
-      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);setSettingsStatus('ready');
+      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);setSettingsStatus('ready');
       settingsRef.current?.close();
     } catch {
       if (!mountedRef.current) return;
@@ -464,7 +465,7 @@ const ReplayTradeCanvasGrid = ({
       const chart = widget.getChart();
       // Context charts are read-only with respect to the execution account.
       if(!isExecution(widget)){chart.setOrders([]);chart.setPositions([]);return;}
-      chart.setTradingConfig({ pricePrecision: spec.decimals,
+      chart.setTradingConfig({ pricePrecision: spec.decimals, tagSide,
         positionColors: replayPositionColors(position, currentPrice, spec),
         positionLabel: ctx => {
           const label = formatTradingAmounts({ ...ctx, currentPrice }, spec, labelUnits);
@@ -480,7 +481,7 @@ const ReplayTradeCanvasGrid = ({
       }] : []);
       chart.setPositions(position ? [toReplayChartPosition(position, spec)] : []);
     });
-  }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, executionSymbol]);
+  }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol]);
   return (
     <>
       {/* Shared toolbar/status bar leave the widget's feature-scoped root. Keep replay-only visibility rules on the workspace. */}
@@ -513,7 +514,7 @@ const ReplayTradeCanvasGrid = ({
       })}
       {contextError&&<div className="absolute bottom-3 left-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{contextError}<button className="ml-2 underline" onClick={()=>{for(const series of cacheRef.current.values())series.failed=false;historyRef.current?.retry();setContextError('');setGridRevision(v=>v+1);void syncShared().catch(reportHistoryError);}}>Retry / dismiss</button></div>}
       <ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>
-      <ReplayTradingSettings dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} spec={spec}
+      <ReplayTradingSettings dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} spec={spec}
         chartTheme={chartTheme} onChartThemeChange={chooseTheme} memory={memoryDraft} onMemoryChange={setMemoryDraft} pagedMode={pagedMode} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />
     </>
   );

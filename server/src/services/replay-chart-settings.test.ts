@@ -45,6 +45,13 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
     assert.deepEqual(readReplayChartSettings(db,'desktop-profile'),{version:1,labelUnits:['ticks'],memory});
     assert.deepEqual(readReplayChartSettings(db,'other-profile'),{version:1,labelUnits:['points']});
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],tagSide:'left'})).status,200);
+    assert.deepEqual(readReplayChartSettings(db,'desktop-profile'),{version:1,labelUnits:['ticks'],memory,tagSide:'left'});
+    assert.equal((await put(desktop,{version:1,labelUnits:['points']})).status,200);
+    assert.deepEqual(await (await laptop.request(url)).json(),{settings:{version:1,labelUnits:['points'],memory,tagSide:'left'}});
+    assert.equal((await put(desktop,{version:1,labelUnits:['points'],tagSide:'right'})).status,200);
+    assert.equal(readReplayChartSettings(db,'desktop-profile')?.tagSide,'right');
+    for(const tagSide of ['center',null,1])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],tagSide})).status,400);
     for(const bad of [{rawPages:0,retainedResolution:'1m'},{rawPages:100,retainedResolution:'auto'},{rawPages:3,retainedResolution:'bad'},null]){
       assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],memory:bad})).status,400);
     }

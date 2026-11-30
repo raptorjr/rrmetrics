@@ -1,3 +1,7 @@
+## Trading label placement
+
+- Replay chart Settings → Order and position labels → Label position offers Right (existing default) or Left. Preview changes immediately; Save & close persists the setting per profile across devices. Cancel restores the saved setting. Positions, protective lines and pending orders share the chosen edge; price-axis badges, hit areas and execution semantics are unchanged. The existing settings JSON accepts the optional `tagSide` field; older clients preserve it.
+
 ## Shared replay status bar visibility correction
 
 - TradeCanvas's shared grid status bar is moved outside its individual widget root, so native per-widget feature CSS does not apply there even though the flags disable the corresponding behavior. Apply replay-workspace-scoped visibility rules to hide the entire range group, live market and connection status, and wall clock in both shared and individual bars, including active-chart changes. Keep native feature flags and the price scale controls. No library dependency changes; generic moved-bar feature scoping remains a potential library improvement.

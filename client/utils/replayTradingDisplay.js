@@ -18,17 +18,18 @@ function normalizeReplayMemory(value){
   return {rawPages:RAW_CACHE_CHOICES.includes(value?.rawPages)?value.rawPages:3,
     retainedResolution:RETAINED_RESOLUTIONS.includes(value?.retainedResolution)?value.retainedResolution:'auto'};
 }
+const normalizeTagSide=value=>value==='left'?'left':'right';
 async function loadReplayChartPreferences(request){
   const response=await request(SETTINGS_URL);
   if(!response.ok)throw Error('Could not load trading settings.');
   const data=await response.json();
-  return {units:normalizeTradingDisplay(data.settings?.labelUnits),memory:normalizeReplayMemory(data.settings?.memory)};
+  return {units:normalizeTradingDisplay(data.settings?.labelUnits),memory:normalizeReplayMemory(data.settings?.memory),tagSide:normalizeTagSide(data.settings?.tagSide)};
 }
-async function saveReplayChartPreferences(units,memory,request){
-  const response=await request(SETTINGS_URL,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,labelUnits:normalizeTradingDisplay(units),memory:normalizeReplayMemory(memory)})});
+async function saveReplayChartPreferences(units,memory,request,tagSide='right'){
+  const response=await request(SETTINGS_URL,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,labelUnits:normalizeTradingDisplay(units),memory:normalizeReplayMemory(memory),tagSide:normalizeTagSide(tagSide)})});
   if(!response.ok)throw Error('Could not save trading settings.');
   const {settings}=await response.json();
-  return {units:normalizeTradingDisplay(settings.labelUnits),memory:normalizeReplayMemory(settings.memory)};
+  return {units:normalizeTradingDisplay(settings.labelUnits),memory:normalizeReplayMemory(settings.memory),tagSide:normalizeTagSide(settings.tagSide)};
 }
 async function loadTradingDisplay(request) {
   const response = await request(SETTINGS_URL);
@@ -66,4 +67,4 @@ function formatPendingDistance(order, price, market, spec, units) {
   const label = formatTradingAmounts({ side: 'buy', entryPrice: market, currentPrice: price, openQuantity: order.quantity }, spec, units, true);
   return label ? label + ' away' : '';
 }
-module.exports = { LABEL_UNITS, normalizeTradingDisplay, loadTradingDisplay, saveTradingDisplay, formatTradingAmounts, formatPendingDistance, RAW_CACHE_CHOICES, RETAINED_RESOLUTIONS, defaultMemory, normalizeReplayMemory, loadReplayChartPreferences, saveReplayChartPreferences };
+module.exports = { normalizeTagSide, LABEL_UNITS, normalizeTradingDisplay, loadTradingDisplay, saveTradingDisplay, formatTradingAmounts, formatPendingDistance, RAW_CACHE_CHOICES, RETAINED_RESOLUTIONS, defaultMemory, normalizeReplayMemory, loadReplayChartPreferences, saveReplayChartPreferences };

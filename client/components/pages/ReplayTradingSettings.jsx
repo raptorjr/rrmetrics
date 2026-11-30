@@ -1,7 +1,7 @@
 const React = require('react');
 const { LABEL_UNITS, formatTradingAmounts, defaultMemory, RAW_CACHE_CHOICES, RETAINED_RESOLUTIONS } = require('../../utils/replayTradingDisplay');
 
-function ReplayTradingSettings({ dialogRef, units, onChange, spec, status, error, onRetry, onSave, onDiscard, chartTheme, onChartThemeChange, memory, onMemoryChange, pagedMode }) {
+function ReplayTradingSettings({ dialogRef, units, onChange, tagSide, onTagSideChange, spec, status, error, onRetry, onSave, onDiscard, chartTheme, onChartThemeChange, memory, onMemoryChange, pagedMode }) {
   const entry = spec.basePrice;
   const ready = status === 'ready';
   const saving = status === 'saving';
@@ -31,6 +31,7 @@ function ReplayTradingSettings({ dialogRef, units, onChange, spec, status, error
         <div>
           <h3 className="font-semibold text-sm">Order and position labels</h3>
           <p className="text-xs text-text-muted mt-1">Choose one or more units. Preview changes immediately, then save them for all your devices.</p>
+          <div className="mt-3"><label htmlFor="rr-trading-tag-side" className="block text-sm">Label position</label><select id="rr-trading-tag-side" value={tagSide} disabled={!ready} onChange={e=>onTagSideChange(e.target.value)} className="mt-1 w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm"><option value="right">Right side</option><option value="left">Left side</option></select><p className="text-xs text-text-secondary mt-1">Move position, stop-loss, take-profit and pending order labels away from the newest candles.</p></div>
           <div className="mt-3 space-y-2">
             {LABEL_UNITS.map(unit => (
               <label key={unit.id} className="flex items-center gap-3 text-sm cursor-pointer">
@@ -67,7 +68,7 @@ function ReplayTradingSettings({ dialogRef, units, onChange, spec, status, error
         {status === 'loading' && <p role="status" className="text-xs text-text-muted">Loading saved settings…</p>}
         {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-          <button type="button" disabled={!ready} className="text-sm text-text-secondary hover:text-text-primary disabled:opacity-40" onClick={() => {onChange(['currency']);onMemoryChange(defaultMemory());}}>Reset defaults</button>
+          <button type="button" disabled={!ready} className="text-sm text-text-secondary hover:text-text-primary disabled:opacity-40" onClick={() => {onChange(['currency']);onTagSideChange('right');onMemoryChange(defaultMemory());}}>Reset defaults</button>
           <div className="flex items-center gap-2">
             <button type="button" disabled={saving} className="text-sm text-text-secondary disabled:opacity-40" onClick={close}>Cancel</button>
             {status === 'load-error' ? <button type="button" onClick={onRetry} className="rounded-lg bg-accent text-accent-text px-4 py-2 text-sm font-semibold">Retry</button> :

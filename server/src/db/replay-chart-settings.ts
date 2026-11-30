@@ -8,11 +8,12 @@ export interface ReplayChartSettings {
   version: 1;
   labelUnits: Unit[];
   memory?: ReplayMemorySettings;
+  tagSide?: 'left' | 'right';
 }
 
 export function validateReplayChartSettings(input: unknown): ReplayChartSettings | null {
   if (!input || typeof input !== 'object') return null;
-  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown };
+  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown };
   if (value.version !== 1 || !Array.isArray(value.labelUnits) ||
       value.labelUnits.length < 1 || value.labelUnits.length > UNITS.length ||
       !value.labelUnits.every(unit => UNITS.includes(unit)) ||
@@ -24,6 +25,10 @@ export function validateReplayChartSettings(input: unknown): ReplayChartSettings
     const m=value.memory as Partial<ReplayMemorySettings>;
     if(!Number.isInteger(m.rawPages)||!([1,3,6,12] as unknown[]).includes(m.rawPages)||!RETENTION.includes(m.retainedResolution as typeof RETENTION[number]))return null;
     result.memory={rawPages:m.rawPages!,retainedResolution:m.retainedResolution!};
+  }
+  if(value.tagSide!==undefined){
+    if(value.tagSide!=='left'&&value.tagSide!=='right')return null;
+    result.tagSide=value.tagSide;
   }
   return result;
 }
@@ -39,8 +44,12 @@ export function readReplayChartSettings(db: Db, userId: string): ReplayChartSett
 export function saveReplayChartSettings(db: Db, userId: string, settings: ReplayChartSettings): void {
   const validated = validateReplayChartSettings(settings);
   if (!validated) throw new Error('Invalid replay chart settings.');
-  // Older clients update only label units; do not erase the newer cache preference.
-  if(!validated.memory){const prior=readReplayChartSettings(db,userId);if(prior?.memory)validated.memory=prior.memory;}
+  // Older clients must not erase newer preferences they do not send.
+  if(!validated.memory||validated.tagSide===undefined){
+    const prior=readReplayChartSettings(db,userId);
+    if(!validated.memory&&prior?.memory)validated.memory=prior.memory;
+    if(validated.tagSide===undefined&&prior?.tagSide!==undefined)validated.tagSide=prior.tagSide;
+  }
   db.prepare(`INSERT INTO replay_chart_settings (user_id, settings_json, updated_at)
     VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET
     settings_json = excluded.settings_json, updated_at = excluded.updated_at`)
