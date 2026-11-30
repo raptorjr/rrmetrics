@@ -1,3 +1,8 @@
+## Virtual account selector catalogue fix
+
+- Include both practice and classic backtest accounts in Virtual account discovery, including empty and partially completed months. Stable keys and server-persisted selections are unchanged.
+- Show practice account totals and progress on Dashboard/Analytics rather than empty or misleading historical-date charts. Mixed selections show separate practice summaries and classic backtest charts; do not merge randomized dates into the historical calendar. Full virtual calendar and shared tile analytics remain a planned milestone.
+
 ## Compact virtual trading UI batch
 
 - Practice accounts start collapsed; account Play remains directly accessible. The account selector displays Virtual rather than Backtesting, preserving its internal mode key and saved account selection.
