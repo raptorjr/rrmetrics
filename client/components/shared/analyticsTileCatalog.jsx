@@ -48,7 +48,7 @@ const Preview = ({ item }) => (
 );
 const Panel = ({ title, children }) => <div className="dashboard-tile-panel h-full min-h-0 min-w-0 overflow-hidden flex flex-col bg-bg-surface border border-border rounded-xl p-3 md:p-4"><h3 className="shrink-0 text-text-primary font-semibold text-sm mb-2">{title}</h3><div className="dashboard-tile-panel-content flex-1 min-h-0 min-w-0">{children}</div></div>;
 
-const createAnalyticsTiles = (trades = []) => {
+const createAnalyticsTiles = (trades = [], compareTrades = (a,b)=>new Date(a.exitTime)-new Date(b.exitTime)) => {
   const definitions = Object.fromEntries(TILE_DEFINITIONS.map(item => [item.id, item]));
   const tile = (id, render) => ({ ...definitions[id], preview: <Preview item={definitions[id]} />, render });
   const longStats = calculateAnalytics(trades.filter(trade => Number(trade.quantity) > 0));
@@ -73,7 +73,7 @@ const createAnalyticsTiles = (trades = []) => {
     else data.losses++;
     data.totalPL += pl;
   });
-  const sorted = [...trades].sort((a, b) => new Date(a.exitTime) - new Date(b.exitTime));
+  const sorted = [...trades].sort(compareTrades);
   let bestWinStreak = 0, bestLossStreak = 0, streak = 0, previousWin = null;
   sorted.forEach(trade => {
     if (isBreakevenTrade(trade)) { streak = 0; previousWin = null; return; }
