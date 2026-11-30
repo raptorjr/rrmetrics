@@ -24,3 +24,21 @@ test('bounded time selection disables invalid minutes and adjusts to an allowed 
  assert.equal(closestAllowedTime(day,[13],13,0,min,max),null);
  assert.equal(closestAllowedTime(day,[14,15,16],12,0,min,max),day+'T14:35:00');
 });
+
+test('practice account play follows lifecycle rather than rounded progress',()=>{
+ const {practiceAccountAction,practiceContinuation}=require('./replayAccountPresentation');
+ const current={id:'month1',accountId:'a',accountName:'Practice',mode:'practice',status:'in_progress',accountStatus:'active',sealed:false,canContinue:false,progress:100,revision:7};
+ assert.equal(practiceAccountAction(current),'resume');
+ assert.equal(practiceContinuation(current),null);
+ const done={...current,status:'completed',canContinue:true};
+ assert.equal(practiceAccountAction(done),'next');
+ assert.deepEqual(practiceContinuation(done),{name:'Practice',mode:'practice',accountId:'a',previousSessionId:'month1',previousRevision:7});
+ for(const session of [{...done,sealed:true},{...done,accountStatus:'depleted'},{...done,canContinue:false},{...done,mode:'backtest'}]){
+  assert.equal(practiceAccountAction(session),null);assert.equal(practiceContinuation(session),null);
+ }
+ const next={...current,id:'month2',sequence:2,progress:0,revision:0};
+ const first={...done,sequence:1,tradeCount:0,winRate:0,accountStartingBalance:50000,balance:50000};
+ const second={...next,tradeCount:0,winRate:0,accountStartingBalance:50000,balance:50000};
+ const group=groupReplaySessions([second,first],'completed')[0];
+ assert.equal(group.latest.id,'month2');assert.equal(practiceAccountAction(group.latest),'resume');
+});
