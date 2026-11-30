@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const {virtualDay,practiceTimeLabel,practiceChartTimeFormatter,priceMaskOffset,practiceBarTransform,practiceMarkets}=require('./replayPracticeMask');
+const {virtualDay,practiceTimeLabel,practiceChartTimeFormatter,replayChartTimeFormatter,priceMaskOffset,practiceBarTransform,practiceMarkets}=require('./replayPracticeMask');
 const {getInstrumentSpec,applyReplayFill,advanceReplayOrders}=require('./backtestingReplay');
 const {replayMarketSymbol}=require('./replayChartMarkets');
 const session={id:'practice-month-one',startTime:'2026-10-31T23:00:00Z',mask:{version:1,hideDates:true,shiftPrices:true}};
@@ -45,4 +45,15 @@ test('masked catalogue aliases hide contract month codes without changing source
  const extra={...market,key:'MNQ::MNQH7',sourceSymbol:'MNQH7'};
  assert.equal(practiceMarkets([extra,market],session)[1].label,alias.label);
  assert.equal(practiceMarkets([market],{...session,mask:null})[0],market);
+});
+
+test('replay timeline displays minutes while crosshair preserves seconds in both modes',()=>{
+ const at=Date.parse('2026-11-01T06:30:24Z');
+ for(const source of [session,{...session,mask:null}]){
+  const f=replayChartTimeFormatter(source),ctx={timeZone:'America/New_York'};
+  assert.match(f(at,{...ctx,kind:'time'}),/01:30/);
+  assert.doesNotMatch(f(at,{...ctx,kind:'time'}),/:24/);
+  assert.match(f(at,{...ctx,kind:'crosshair'}),/:30:24/);
+  assert.match(f(at,{kind:'time',timeZone:330}),/12:00/);
+ }
 });
