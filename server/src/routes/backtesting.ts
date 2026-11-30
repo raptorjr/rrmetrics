@@ -1,3 +1,4 @@
+import { readConcentrationSettings, saveConcentrationSettings, validateConcentrationSettings } from '../db/concentration-settings';
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import * as backtestingDb from '../db/backtesting';
@@ -70,6 +71,19 @@ backtesting.put('/api/backtesting/go-to-settings', requiresLogin, async (c) => {
   if(!settings)return c.json({error:'Enter valid names and times for all Go to options.'},400);
   try{saveGoToSettings(c.get('db'),c.get('user').id,settings);return c.json({settings});}
   catch(err){console.error('Go to settings save failed:',err);return c.json({error:'Could not save Go to settings.'},500);}
+});
+
+// Concentration preferences are per profile, independently of chart/account.
+backtesting.get('/api/backtesting/concentration-settings', requiresLogin, (c)=>{
+  try{return c.json({settings:readConcentrationSettings(c.get('db'),c.get('user').id),profileKey:c.get('user').id});}
+  catch(err){console.error('Concentration settings load failed:',err);return c.json({error:'Could not load concentration settings.'},500);}
+});
+backtesting.put('/api/backtesting/concentration-settings', requiresLogin, async(c)=>{
+  let body:unknown;try{body=await c.req.json();}catch{return c.json({error:'Invalid concentration settings.'},400);}
+  const settings=validateConcentrationSettings(body);
+  if(!settings)return c.json({error:'Invalid concentration settings.'},400);
+  try{saveConcentrationSettings(c.get('db'),c.get('user').id,settings);return c.json({settings});}
+  catch(err){console.error('Concentration settings save failed:',err);return c.json({error:'Could not save concentration settings.'},500);}
 });
 
 // GET /api/backtesting/sessions — list all sessions with stats
