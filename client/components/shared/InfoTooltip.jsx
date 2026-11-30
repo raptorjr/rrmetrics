@@ -1,6 +1,6 @@
 const React = require('react');
 const ReactDOM = require('react-dom');
-const { useState, useRef, useEffect, useId } = React;
+const { useState, useRef, useEffect, useLayoutEffect, useId } = React;
 const InfoTooltip = ({ text, label='More information' }) => {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ top: 0, left: 8 });
@@ -11,12 +11,20 @@ const InfoTooltip = ({ text, label='More information' }) => {
     const dismiss=event=>{if(!button.current?.contains(event.target)&&!popup.current?.contains(event.target))setOpen(false);};
     const key=event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setOpen(false);button.current?.focus();}};
     const resize=()=>setOpen(false);
+    const scroll=event=>{if(!popup.current?.contains(event.target instanceof Node?event.target:null))setOpen(false);};
     document.addEventListener('pointerdown',dismiss);
     document.addEventListener('keydown',key,true);
     window.addEventListener('resize',resize);
-    window.addEventListener('scroll',resize,true);
-    return ()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',key,true);window.removeEventListener('resize',resize);window.removeEventListener('scroll',resize,true);};
+    window.addEventListener('scroll',scroll,true);
+    return ()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',key,true);window.removeEventListener('resize',resize);window.removeEventListener('scroll',scroll,true);};
   },[open]);
+  useLayoutEffect(()=>{
+    if(!open||!button.current||!popup.current)return;
+    const anchor=button.current.getBoundingClientRect(),box=popup.current.getBoundingClientRect();
+    const top=anchor.bottom+8+box.height<=window.innerHeight-8?anchor.bottom+8:Math.max(8,anchor.top-8-box.height);
+    const left=Math.max(8,Math.min(anchor.left,window.innerWidth-box.width-8));
+    setPosition({top,left});
+  },[open,text]);
   if(!text)return null;
   const toggle=event=>{
     event.stopPropagation();
