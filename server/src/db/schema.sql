@@ -420,6 +420,15 @@ CREATE TABLE IF NOT EXISTS replay_chart_settings (
   updated_at TEXT NOT NULL
 );
 
+-- Versioned first-visit introductions are acknowledged separately from other preferences.
+CREATE TABLE IF NOT EXISTS feature_introductions (
+  user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  feature_key TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  dismissed_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, feature_key)
+);
+
 CREATE TABLE IF NOT EXISTS replay_go_to_settings (
   user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
   settings_json TEXT NOT NULL,
