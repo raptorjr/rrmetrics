@@ -15,7 +15,7 @@ const formatCurrency = (value, currency = 'USD') => {
 };
 const { calcPercentChange } = require("../../utils/periodUtils");
 
-const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onDeleteNote, tags, strategyRules, onEditTrade, sidebarCollapsed, formattedDate }) => {
+const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onDeleteNote, tags, strategyRules, onEditTrade, sidebarCollapsed, formattedDate, realizedDay }) => {
   const [expandedTrade, setExpandedTrade] = useState(null);
   const [dailyChecks, setDailyChecks] = useState([]);
   const [tradeChecksMap, setTradeChecksMap] = useState({});
@@ -172,6 +172,7 @@ const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onD
           </div>
         </div>
 
+        {realizedDay&&<div className="px-6 py-2 border-b border-border text-xs text-text-secondary flex justify-between gap-2"><span>Realized cash P/L (including partial exits)</span><span className="font-medium text-text-primary">{realizedDay.realizedPnl===null?'Unavailable':new Intl.NumberFormat(undefined,{style:'currency',currency:'USD'}).format(realizedDay.realizedPnl)}</span></div>}
         {/* Trade list */}
         <div className="flex-1 overflow-y-auto px-6 py-3">
           {trades.length > 0 && (
@@ -352,6 +353,7 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
   };
   const resetMonth=()=>{setSelectedDay(null);if(virtual)setVirtualCursor(latestVirtualSequence);else setCurrentDate(new Date());};
   const dayLabel=key=>virtual?formatVirtualKey(key):null;
+  const realizedDay=key=>{if(!virtual)return null;const [y,m,d]=key.split('-').map(Number);return calendarMonthDays(y,m-1,virtualPeriods).find(day=>day.day===d)||null;};
   const activeMonth=virtualPeriods?.find(p=>p.sequence===cursor);
   const lastElapsed=activeMonth?.days.filter(d=>d.elapsed).at(-1)?.day;
   const currentVirtualDay=virtual&&cursor===latestVirtualSequence&&activeMonth?.status!=='completed'&&lastElapsed!=null?calendarKey(year,month,lastElapsed):null;
@@ -503,6 +505,7 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
         <DayDetailPanel
           dateKey={selectedDay}
           formattedDate={dayLabel(selectedDay)}
+          realizedDay={realizedDay(selectedDay)}
           dayData={dailyData[selectedDay] || { totalPL: 0, tradeCount: 0, trades: [] }}
           onClose={() => setSelectedDay(null)}
           dailyNotes={readOnly?[]:dailyNotes}
