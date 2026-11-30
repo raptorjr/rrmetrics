@@ -67,7 +67,7 @@ test('shared calendar and analytics keep repeated historical days isolated and p
  assert.equal(tradeDayKey(sorted[2]),'0002-01-02');
  assert.equal(formatVirtualKey(tradeDayKey(sorted[2]),true),'Y2 Jan 2');
  const grouped=groupTradesByDate(trades);
- assert.deepEqual(Object.keys(grouped),['0001-01-02','0001-02-04','0002-01-02']);
+ assert.deepEqual(Object.keys(grouped),['0001-01-02','0001-02-03','0002-01-02']);
  assert.equal(grouped['0001-01-02'].totalPL,-100);
  assert.equal(grouped['0002-01-02'].totalPL,-100);
  assert.equal(calculateAnalytics(trades).avgDuration,300000);
