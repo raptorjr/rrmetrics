@@ -45,6 +45,16 @@ test('persistent replay accounts resume across clients, isolate trades and rejec
     assert.equal((await write(desktop,viewUrl,'PUT',settings)).status,200);
     assert.equal((await write(desktop,viewUrl,'PUT',{...settings,backtesting:['manual::Practice']})).status,400);
     assert.equal((await write(desktop,viewUrl,'PUT',{...settings,trading:['replay::'+session.id]})).status,400);
+    const concentrationUrl='/api/backtesting/concentration-settings';
+    const defaultConcentration=await (await desktop.request(concentrationUrl)).json() as any;
+    assert.equal(defaultConcentration.settings.focusMinutes,45);
+    assert.equal(defaultConcentration.profileKey,'owner');
+    const concentration={...defaultConcentration.settings,focusMinutes:30};
+    assert.equal((await write(desktop,concentrationUrl,'PUT',concentration)).status,200);
+    assert.deepEqual(await (await laptop.request(concentrationUrl)).json(),{settings:concentration,profileKey:'owner'});
+    assert.equal((await (await other.request(concentrationUrl)).json() as any).settings.focusMinutes,45);
+    assert.equal((await write(desktop,concentrationUrl,'PUT',{...concentration,focusMinutes:0})).status,400);
+    assert.equal((await write(desktop,concentrationUrl,'PUT',{...concentration,longBreakMinutes:1})).status,400);
     const time=Date.parse(start)/1000;
     const closed={id:'replay-1',direction:'long',quantity:1,entryPrice:100,exitPrice:110,entryTime:time,exitTime:time+60,pnl:200,rMultiple:2,fills:[
       {direction:'long',quantity:1,price:100,time,kind:'entry'},
@@ -54,8 +64,14 @@ test('persistent replay accounts resume across clients, isolate trades and rejec
       {direction:'short',quantity:1,price:111,time:time+180,kind:'exit'}]};
     const checkpoint={version:1,marketKey:'NQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index:3,barCount:11,time:time+180,orderSequence:2,quantity:1,quantityPresets:[1,2,3,5,10],speed:2,orderType:'market',orderPrice:'',position:open,pendingOrder:null,layout:{v:1,kind:'grid',layout:'1x2',cells:[{chart:{drawings:[{id:'drawing'}]}},{}]}};
     const save=url+'/'+session.id+'/checkpoint', payload={revision:0,checkpoint,trades:[closed]};
-    assert.equal((await write(desktop,save,'PUT',payload)).status,200);
-    assert.equal((await write(laptop,save,'PUT',payload)).status,409);
+    const sample=(tradeId:string,phase:string,activeMs:number)=>({tradeId,phase,activeMs,cycles:1,observedAt:Date.parse('2026-11-30T12:00:00Z')});
+    const concentrationObservations=[sample('replay-1','entry',60000),sample('replay-1','exit',120000),sample('replay-2','entry',180000),sample('replay-99','entry',180000),sample('replay-2','exit',180000),sample('replay-2','entry',-1)];
+    const observed=await write(desktop,save,'PUT',{...payload,concentrationObservations});
+    assert.equal(observed.status,200);assert.equal((await observed.json() as any).concentrationIgnored,3);
+    const observationCount=(sid:string)=>(db.prepare('SELECT COUNT(*) AS n FROM replay_concentration_observations WHERE session_id=?').get(sid) as any).n;
+    assert.equal(observationCount(session.id),3);
+    assert.equal((db.prepare("SELECT active_ms FROM replay_concentration_observations WHERE session_id=? AND trade_id='replay-1' AND phase='entry'").get(session.id) as any).active_ms,60000);
+    assert.equal((await write(laptop,save,'PUT',{...payload,concentrationObservations})).status,409);
     assert.equal((await write(other,save,'PUT',{...payload,revision:1})).status,404);
     const restored=(await (await laptop.request(url+'/'+session.id)).json() as any).session;
     assert.deepEqual(restored.checkpoint,checkpoint);assert.deepEqual(restored.trades,[closed]);assert.deepEqual(restored.priorSessions,[]);
@@ -68,7 +84,9 @@ test('persistent replay accounts resume across clients, isolate trades and rejec
     assert.equal(restored.balance,50220);assert.equal(restored.tradeCount,1);assert.equal(restored.progress,30);
     assert.equal((await write(laptop,save,'PUT',{...payload,revision:1,trades:[]})).status,409);
     assert.equal((await write(laptop,save,'PUT',{...payload,revision:1,checkpoint:{...checkpoint,fingerprint:'b'.repeat(64)}})).status,409);
-    assert.equal((await write(laptop,save,'PUT',{...payload,revision:1})).status,200);
+    const retrospective=await write(laptop,save,'PUT',{...payload,revision:1,concentrationObservations:[sample('replay-1','entry',1),sample('replay-2','entry',1)]});
+    assert.equal(retrospective.status,200);assert.equal((await retrospective.json() as any).concentrationIgnored,2);
+    assert.equal(observationCount(session.id),3);
     db.exec(schema);
     db.prepare("DELETE FROM market_data_files WHERE id='f'").run();
     const again=(await (await laptop.request(url+'/'+session.id)).json() as any).session;
@@ -79,6 +97,7 @@ test('persistent replay accounts resume across clients, isolate trades and rejec
     assert.equal((await write(laptop,save,'PUT',{...reset,checkpoint:{...reset.checkpoint,position:open}})).status,400);
     for(const speed of [0,1201,1.5,'83'])assert.equal((await write(laptop,save,'PUT',{...reset,checkpoint:{...reset.checkpoint,speed}})).status,400);
     assert.equal((await write(laptop,save,'PUT',reset)).status,200);
+    assert.equal(observationCount(session.id),0);
     const restarted=(await (await laptop.request(url+'/'+session.id)).json() as any).session;
     assert.equal(restarted.revision,3);assert.equal(restarted.balance,50000);assert.equal(restarted.progress,0);assert.equal(restarted.trades.length,0);
     assert.deepEqual(restarted.checkpoint.layout,checkpoint.layout);assert.equal(restarted.checkpoint.speed,83);
@@ -100,10 +119,12 @@ test('persistent replay accounts resume across clients, isolate trades and rejec
     assert.deepEqual(afterRename.checkpoint,restarted.checkpoint);
     assert.deepEqual(afterRename.trades,restarted.trades);
     assert.equal(afterRename.balance,restarted.balance);
-    assert.equal((await write(desktop,save,'PUT',{revision:4,checkpoint,trades:[closed]})).status,200);
+    assert.equal((await write(desktop,save,'PUT',{revision:4,checkpoint,trades:[closed],concentrationObservations:[sample('replay-1','exit',60000)]})).status,200);
+    assert.equal(observationCount(session.id),1);
     // A different session can have the same trade ID; it must survive deletion.
     const otherSave=url+'/'+secondSession.id+'/checkpoint';
-    assert.equal((await write(desktop,otherSave,'PUT',payload)).status,200);
+    assert.equal((await write(desktop,otherSave,'PUT',{...payload,concentrationObservations:[sample('replay-1','entry',90000)]})).status,200);
+    assert.equal(observationCount(secondSession.id),1);
     assert.equal((await write(other,uri,'DELETE',{revision:5})).status,404);
     assert.equal((await write(laptop,uri,'DELETE',{})).status,400);
     assert.equal((await write(laptop,uri,'DELETE',{revision:4})).status,409);
@@ -111,6 +132,7 @@ test('persistent replay accounts resume across clients, isolate trades and rejec
     assert.equal((await desktop.request(uri)).status,404);
     assert.equal((await write(desktop,save,'PUT',{revision:5,checkpoint,trades:[closed]})).status,404);
     assert.equal((db.prepare('SELECT COUNT(*) AS n FROM replay_session_trades WHERE session_id=?').get(session.id) as any).n,0);
+    assert.equal(observationCount(session.id),0);assert.equal(observationCount(secondSession.id),1);
     const untouched=(await (await desktop.request(url+'/'+secondSession.id)).json() as any).session;
     assert.deepEqual(untouched.trades,[closed]);assert.equal(untouched.name,'Second');
     assert.equal((await write(laptop,url+'/'+secondSession.id,'PATCH',{revision:1,name:'Renamed second'})).status,200);
