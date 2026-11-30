@@ -300,8 +300,8 @@ function calculateTradePnl(position, exitPrice, pointValue) {
 }
 
 // The entry line, position tag and price-axis badge share one replay P/L colour.
-function replayPositionColors(position, currentPrice, spec) {
-  const profit = '#1fa874', loss = '#e8505b', neutral = '#4c8dff';
+function replayPositionColors(position, currentPrice, spec, colors) {
+  const profit = colors?.positive || '#1fa874', loss = colors?.negative || '#e8505b', neutral = colors?.info || '#4c8dff';
   const pnl = position && Number.isFinite(currentPrice) && currentPrice > 0
     ? calculateTradePnl(position, currentPrice, spec.pointValue) : 0;
   return { profit, loss, entry: pnl > 0 ? profit : pnl < 0 ? loss : neutral };
