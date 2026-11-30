@@ -1,4 +1,4 @@
-import { validateConcentrationObservation } from './concentration-settings';
+import { readConcentrationSettings, validateConcentrationObservation } from './concentration-settings';
 import type { Db } from './connection';
 import { randomUUID } from 'node:crypto';
 import { availablePracticeMonths, pickPracticeMonth, replayRangeCovered, PRACTICE_POOL_SIZE, practiceMarketChoices, replayCoverage, coverageIncludes, type PracticeMonth } from './replay-practice';
@@ -348,7 +348,9 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
     let concentrationIgnored=0;
     if(input.concentrationObservations!==undefined&&!restart){
       const samples=Array.isArray(input.concentrationObservations)?input.concentrationObservations:[];
-      if(!Array.isArray(input.concentrationObservations)||samples.length>2000)concentrationIgnored=samples.length||1;
+      let recordingEnabled=false;
+      try{recordingEnabled=readConcentrationSettings(db,owner).enabled;}catch{/* A broken optional preference must not block a trade save. */}
+      if(!recordingEnabled||!Array.isArray(input.concentrationObservations)||samples.length>2000)concentrationIgnored=samples.length||1;
       else{
         const existingIds=new Set(existing.map(t=>t.id));
         const newClosed=new Set(trades.filter(t=>!existingIds.has(t.id)).map(t=>t.id));
