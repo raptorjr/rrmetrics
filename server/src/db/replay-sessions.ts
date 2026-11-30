@@ -87,7 +87,20 @@ export function getReplaySession(db: Db, owner: string, session: string) {
   if(detail.mode==='practice'&&!detail.checkpoint&&detail.sequence>1){
     const previous=accountRows(db,owner,detail.accountId)[detail.sequence-2];
     const c=previous?.checkpoint_json?JSON.parse(previous.checkpoint_json):null;
-    if(c)priorSetup={marketKey:c.marketKey,speed:c.speed,speedMode:c.speedMode,timeframe:c.timeframe,quantity:c.quantity,quantityPresets:c.quantityPresets,layout:c.layout};
+    if(c){
+      const l=c.layout;
+      // Whitelist visual configuration. Do not transfer drawings, alerts,
+      // historical viewport coordinates, orders, positions or source hashes.
+      const cells=(Array.isArray(l?.cells)?l.cells:[]).slice(0,4).map((cell:Json)=>{
+        const chart=cell.chart;
+        const marketKey=l.rrMultiSymbol?l.rrContextSources?.[cell.symbol]?.marketKey??c.marketKey:c.marketKey;
+        const indicators=Array.isArray(chart?.indicators)?chart.indicators.filter((i:Json)=>record(i)&&!(/anchor/i.test(String(i.id)))&&!Object.keys(i.params??{}).some(k=>/anchor|timestamp|date|startTime|endTime/i.test(k))):[];
+        return {marketKey,timeframe:cell.timeframe,scaleMode:cell.scaleMode,invertScale:cell.invertScale,settings:cell.settings,
+          chart:chart?{version:chart.version,chartType:chart.chartType,chartTypeOptions:chart.chartTypeOptions,overrides:chart.overrides,locale:chart.locale,indicators,drawings:[],orders:[],positions:[],alerts:[]}:null};
+      });
+      priorSetup={marketKey:c.marketKey,speed:c.speed,speedMode:c.speedMode,timeframe:c.timeframe,quantity:c.quantity,quantityPresets:c.quantityPresets,
+        layout:l?.kind==='grid'&&cells.length?{v:1,kind:'grid',layout:l.layout,active:l.active,sync:l.sync,cells}:null};
+    }
   }
   return {...detail,priorSessions,priorSetup};
 }
