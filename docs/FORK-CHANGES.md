@@ -1,3 +1,7 @@
+## Virtual practice account Play action
+
+- Start or resume trading directly from the account row without expanding its months. If the latest month is complete and the server permits continuation, Play creates the next month using the existing revision-checked API, then opens it. No separate Next month button or confirmation dialog. The account row shows the current month and progress, or a completed/ready message between months. Completed sessions remain available for read-only review; depleted accounts cannot continue. Ordinary backtests retain their existing controls.
+
 ## Trading label placement
 
 - Replay chart Settings → Order and position labels → Label position offers Right (existing default) or Left. Preview changes immediately; Save & close persists the setting per profile across devices. Cancel restores the saved setting. Positions, protective lines and pending orders share the chosen edge; price-axis badges, hit areas and execution semantics are unchanged. The existing settings JSON accepts the optional `tagSide` field; older clients preserve it.
