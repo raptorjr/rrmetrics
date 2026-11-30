@@ -1,6 +1,6 @@
 ## Navigation and provider settings refinements
 
-- Desktop sidebar has a direct collapse/expand button, 64px icon-only mode with native hover labels and accessible names, and restores the last expanded width. Existing drag resize and mobile drawer are retained; width preference is local to the device/browser because screen sizes differ. The collapsed account picker remains available.
+- Desktop sidebar has a direct collapse/expand button, 64px icon-only mode with floating expanded navigation buttons on hover or keyboard focus (no content reflow) and accessible names, and restores the last expanded width. Existing drag resize and mobile drawer are retained; width preference is local to the device/browser because screen sizes differ. The collapsed account picker remains available.
 - Selecting an enabled provider scrolls to the shared configuration section after rendering, respecting reduced-motion preferences. Closing a provider or refreshing/saving its data does not trigger a scroll.
 - Hide the standalone Trade Syncer sidebar entry and general Import trades from CSV Settings card. Keep their implementation, the existing direct syncer route, APIs, provider-specific imports and stored data. No database or TradeCanvas changes.
 
