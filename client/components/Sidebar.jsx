@@ -1,10 +1,56 @@
 const React = require('react');
 const { useState, useRef, useEffect, useCallback } = React;
+const {createPortal}=require('react-dom');
 const Icons = require('./shared/Icons');
 const AccountSwitcher = require('./shared/AccountSwitcher');
 const { cn } = require('../lib/utils');
 
 const {MIN_WIDTH,COLLAPSE_THRESHOLD,MAX_WIDTH,readSidebarLayout,saveSidebarLayout,toggleSidebarLayout,snapWidth}=require('../utils/sidebarLayout');
+
+// Portal the expanded appearance out of the scrollable sidebar. The real link
+// stays in the navigation tree; portal clicks bubble to that same link.
+function SidebarLink({item,active,collapsed,expandedWidth,onNavigate}){
+  const [preview,setPreview]=useState(null);
+  const linkRef=useRef(null);
+  const Icon=item.icon;
+  const show=()=>{
+    if(!collapsed||!linkRef.current)return;
+    const rect=linkRef.current.getBoundingClientRect();
+    if(rect.right<=0||rect.bottom<=0||rect.top>=window.innerHeight)return;
+    setPreview({left:rect.left,top:rect.top,height:rect.height,width:Math.min(Math.max(184,expandedWidth-24),window.innerWidth-rect.left-8)});
+  };
+  const hide=()=>setPreview(null);
+  useEffect(()=>{
+    if(!collapsed){hide();return;}
+    // Do not leave a fixed overlay behind when the sidebar is scrolled,
+    // the viewport changes, or the window loses focus.
+    window.addEventListener('scroll',hide,true);
+    window.addEventListener('resize',hide);
+    window.addEventListener('blur',hide);
+    return()=>{
+      window.removeEventListener('scroll',hide,true);
+      window.removeEventListener('resize',hide);
+      window.removeEventListener('blur',hide);
+    };
+  },[collapsed]);
+  const base='flex items-center py-2.5 rounded-lg text-sm font-medium no-underline';
+  const colors=active?'bg-bg-surface text-accent border-l-2 border-accent':'text-text-secondary hover:text-text-primary hover:bg-bg-surface';
+  return <a ref={linkRef} href="#" aria-label={item.label} aria-current={active?'page':undefined}
+    className={cn(base,'transition-colors',collapsed?'justify-center px-0 gap-0':'px-3 gap-3',colors)}
+    onPointerEnter={e=>{if(e.pointerType!=='touch')show();}} onPointerLeave={hide}
+    onFocus={e=>{if(e.currentTarget.matches(':focus-visible'))show();}} onBlur={hide}
+    onKeyDown={e=>{if(e.key==='Escape')hide();}}
+    onClick={e=>{e.preventDefault();hide();onNavigate(item.id);}}>
+    <Icon className="w-5 h-5 flex-shrink-0"/>
+    {!collapsed&&<span className="whitespace-nowrap">{item.label}</span>}
+    {collapsed&&preview&&createPortal(
+      <span aria-hidden="true" className={cn(base,'fixed z-[60] px-3 gap-3 bg-bg-surface shadow-lg cursor-pointer select-none',active?'text-accent border-l-2 border-accent':'text-text-primary')}
+        style={preview}>
+        <Icon className="w-5 h-5 flex-shrink-0"/>
+        <span className="whitespace-nowrap truncate">{item.label}</span>
+      </span>,document.body)}
+  </a>;
+}
 
 const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, trades, selectedAccounts, setSelectedAccounts, accountBrokers, accountMode, onAccountModeChange, replayAccounts, accountLoading }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -142,59 +188,13 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
             />
           </div>
           <div className="space-y-1">
-            {navItems.map(item => {
-              const Icon = item.icon;
-              const isActive = currentPage === item.id;
-              return (
-                <a
-                  key={item.id}
-                  href="#"
-                  title={isCollapsed ? item.label : undefined}
-                  aria-label={item.label}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors no-underline ${isCollapsed ? '!px-0 justify-center gap-0' : 'gap-3'} ${
-                    isActive
-                      ? 'bg-bg-surface text-accent border-l-2 border-accent'
-                      : 'text-text-secondary hover:text-text-primary hover:bg-bg-surface'
-                  }`}
-                  onClick={(e) => { e.preventDefault(); handleNav(item.id); }}
-                >
-                  <Icon className="w-5 h-5 flex-shrink-0" />
-                  <span className={`transition-opacity duration-200 whitespace-nowrap ${isCollapsed ? 'hidden' : 'opacity-100'}`}>
-                    {item.label}
-                  </span>
-                </a>
-              );
-            })}
+            {navItems.map(item=><SidebarLink key={item.id} item={item} active={currentPage===item.id} collapsed={isCollapsed} expandedWidth={expandedWidth.current} onNavigate={handleNav}/>)}
           </div>
 
           <div className="mt-4">
             <div className="border-t border-border mx-2 mb-2" />
             <div className="space-y-1">
-              {secondaryNavItems.map(item => {
-                const Icon = item.icon;
-                const isActive = currentPage === item.id;
-                return (
-                  <a
-                    key={item.id}
-                    href="#"
-                    title={isCollapsed ? item.label : undefined}
-                  aria-label={item.label}
-                  aria-current={isActive ? 'page' : undefined}
-                    className={`flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors no-underline ${isCollapsed ? '!px-0 justify-center gap-0' : 'gap-3'} ${
-                      isActive
-                        ? 'bg-bg-surface text-accent border-l-2 border-accent'
-                        : 'text-text-secondary hover:text-text-primary hover:bg-bg-surface'
-                    }`}
-                    onClick={(e) => { e.preventDefault(); handleNav(item.id); }}
-                  >
-                    <Icon className="w-5 h-5 flex-shrink-0" />
-                    <span className={`transition-opacity duration-200 whitespace-nowrap ${isCollapsed ? 'hidden' : 'opacity-100'}`}>
-                      {item.label}
-                    </span>
-                  </a>
-                );
-              })}
+              {secondaryNavItems.map(item=><SidebarLink key={item.id} item={item} active={currentPage===item.id} collapsed={isCollapsed} expandedWidth={expandedWidth.current} onNavigate={handleNav}/>)}
             </div>
           </div>
 
@@ -207,32 +207,7 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
               </div>
             )}
             <div className="space-y-1">
-              {[
-                { id: 'backtesting', label: 'Virtual Trading', icon: Icons.FlaskConical },
-              ].map(item => {
-                const Icon = item.icon;
-                const isActive = currentPage === item.id;
-                return (
-                  <a
-                    key={item.id}
-                    href="#"
-                    title={isCollapsed ? item.label : undefined}
-                  aria-label={item.label}
-                  aria-current={isActive ? 'page' : undefined}
-                    className={`flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors no-underline ${isCollapsed ? '!px-0 justify-center gap-0' : 'gap-3'} ${
-                      isActive
-                        ? 'bg-bg-surface text-accent border-l-2 border-accent'
-                        : 'text-text-secondary hover:text-text-primary hover:bg-bg-surface'
-                    }`}
-                    onClick={(e) => { e.preventDefault(); handleNav(item.id); }}
-                  >
-                    <Icon className="w-5 h-5 flex-shrink-0" />
-                    <span className={`transition-opacity duration-200 whitespace-nowrap ${isCollapsed ? 'hidden' : 'opacity-100'}`}>
-                      {item.label}
-                    </span>
-                  </a>
-                );
-              })}
+              <SidebarLink item={{id:'backtesting',label:'Virtual Trading',icon:Icons.FlaskConical}} active={currentPage==='backtesting'} collapsed={isCollapsed} expandedWidth={expandedWidth.current} onNavigate={handleNav}/>
             </div>
           </div>
 
