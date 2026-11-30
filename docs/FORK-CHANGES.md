@@ -1,3 +1,8 @@
+## Replay status visual stability
+
+- Reserve fixed header space for save/exit and save status so autosave text no longer shifts the account group. Display Saved in the same slot.
+- Delay the compact synchronization notice by 750 ms for a chart with a valid snapshot; routine replay-clock updates remain unobtrusive. Initial chart loads and errors remain immediately visible, and all synchronization/trading guards are unchanged.
+
 ## Virtual month setup continuity
 
 New practice months automatically reuse the previous month's portable chart arrangement, compatible timeframe and indicator configuration, preferred execution instrument, quantity presets and playback speed. Rebind exact contract or instrument root to current data; unavailable context markets fall back to the execution instrument. Old drawings, positions, orders, alerts, source fingerprints and viewport coordinates are not carried forward. Explicitly anchored/date-dependent indicator configurations are omitted. A normal same-month resume still uses the saved checkpoint and validates its original source. Browser acceptance remains required.
