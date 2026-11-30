@@ -51,7 +51,7 @@ function tick(state,settings,{now,day=localDay(now),eligible,playing=false,input
   if(s.wasActive&&gap<=MAX_TICK)s.activeMs=Math.min(MAX_ACTIVE,s.activeMs+gap);
   s.idleSince=null;s.restCredited=false;
  }else{
-  s.idleSince=s.idleSince??now;
+  s.idleSince=s.idleSince??(eligible&&!playing?Math.min(now,s.lastInput):now);
   if(now-s.idleSince>=recommendedBreak(s,settings))s=creditRest(s,settings);
  }
  return {...s,lastTick:now,wasActive:engaged};
