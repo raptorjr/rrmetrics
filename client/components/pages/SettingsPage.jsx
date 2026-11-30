@@ -1,5 +1,5 @@
 const React = require('react');
-const { useState, useEffect, useCallback } = React;
+const { useState, useEffect, useCallback, useLayoutEffect, useRef } = React;
 const {useConfirm}=require('../shared/AppModal');
 const { authFetch } = require('../../helper.js');
 const { TAG_COLOR_PRESETS } = require('../../utils/tagConstants');
@@ -369,7 +369,7 @@ const RobinhoodBrokerSection = ({ hook, expandedBroker, toggleBroker, brokerHead
   );
 };
 
-const SettingsPage = ({ onSyncComplete, onNavigate, onOpenImport, appearance, tags, triggerReload }) => {
+const SettingsPage = ({ onSyncComplete, onNavigate, appearance, tags, triggerReload }) => {
   const askConfirm=useConfirm();
   const [activeTab, setActiveTab] = useState('providers');
   const [message, setMessage] = useState(null);
@@ -436,6 +436,15 @@ const SettingsPage = ({ onSyncComplete, onNavigate, onOpenImport, appearance, ta
   const [editTagColor, setEditTagColor] = useState('');
 
   const [expandedBroker, setExpandedBroker] = useState(null);
+  const providerConfigurationRef=useRef(null),requestedProviderScroll=useRef(null);
+  useLayoutEffect(()=>{
+    if(activeTab!=='providers'||!expandedBroker||requestedProviderScroll.current!==expandedBroker)return;
+    requestedProviderScroll.current=null;
+    const node=providerConfigurationRef.current;
+    if(!node)return;
+    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    node.scrollIntoView({behavior:reduced?'instant':'smooth',block:'start',inline:'nearest'});
+  },[activeTab,expandedBroker]);
 
   // --- Broker hooks (must be top-level, not in a loop) ---
   const hookOpts = { onSyncComplete, setMessage, setExpandedBroker };
@@ -911,7 +920,11 @@ const SettingsPage = ({ onSyncComplete, onNavigate, onOpenImport, appearance, ta
     { id: 'preferences', label: 'Preferences' },
   ];
 
-  const toggleBroker = (id) => setExpandedBroker(expandedBroker === id ? null : id);
+  const toggleBroker = (id) => {
+    const next=expandedBroker===id?null:id;
+    requestedProviderScroll.current=next;
+    setExpandedBroker(next);
+  };
 
   // Status dot color for a connection
   const statusDot = (conn) => {
@@ -990,16 +1003,6 @@ const SettingsPage = ({ onSyncComplete, onNavigate, onOpenImport, appearance, ta
             </div>
           )}
 
-          <div className="bg-bg-surface border border-border rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h3 className="text-text-primary font-semibold">Import trades from CSV</h3>
-              <p className="text-text-secondary text-sm mt-1">Import a general trading-history CSV. RR Metrics detects supported broker formats or lets you map columns manually.</p>
-            </div>
-            <button onClick={onOpenImport} className="flex items-center gap-2 px-4 py-2.5 bg-accent text-accent-text text-sm font-semibold rounded-lg hover:brightness-110 transition-all">
-              <Icons.Download className="w-4 h-4" /> Import CSV
-            </button>
-          </div>
-
           {/* Shared pool counter */}
           {(brokerHooks.tradovate.connectionsUsed > 0 || pxConnectionsUsed > 0) && (
             <div className="flex items-center gap-2 text-xs text-text-secondary">
@@ -1053,6 +1056,8 @@ const SettingsPage = ({ onSyncComplete, onNavigate, onOpenImport, appearance, ta
                         key={provider.key}
                         onClick={() => toggleBroker(provider.key)}
                         disabled={provider.comingSoon}
+                        aria-expanded={isExpanded}
+                        aria-controls={isExpanded?'provider-configuration':undefined}
                         className={`bg-bg-surface border rounded-xl p-4 flex flex-col items-center gap-2 text-center transition-all ${
                           provider.comingSoon ? 'opacity-75 cursor-not-allowed border-border' :
                           isExpanded ? 'border-accent ring-1 ring-accent/20 cursor-pointer' : 'border-border hover:border-accent/40 hover:bg-bg-page/50 cursor-pointer'
@@ -1077,6 +1082,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, onOpenImport, appearance, ta
                     );
                   })}
                 </div>
+                {expandedBroker&&<section id="provider-configuration" ref={providerConfigurationRef} aria-label="Provider configuration" className="scroll-mt-4">
                 {expandedBroker && expandedBroker !== 'projectx' && expandedBroker !== 'tradezella' && brokerHooks[expandedBroker] && (
                   <div className="mt-3">
                     <TradovateBrokerSection
@@ -1475,6 +1481,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, onOpenImport, appearance, ta
                     </div>
                   </div>
                 )}
+                </section>}
               </>
             );
           })()}
