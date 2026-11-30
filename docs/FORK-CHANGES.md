@@ -1,3 +1,9 @@
+## Paired light/dark appearance and chart palettes
+
+- Replace provisional palettes with the approved Nordic Slate, Graphite Copper and Midnight Blue values, plus RR Classic dark/light from the upstream stylesheet. Theme identity and appearance mode are independent server-backed preferences. Every built-in/custom theme contains both modes; edit either palette and preview live while retaining the other.
+- Version 2 reads version 1 collections without losing any saved custom colors. An existing single-mode custom theme receives RR Classic for its previously undefined opposite mode. Old provisional preset IDs map to the nearest approved theme (Ember → Graphite Copper, Daylight → Nordic Slate light, RR Light → RR Classic light).
+- The supplied muted color also supplies the existing subtle-text role; primary accent supplies info where not explicitly specified. RR Classic's previously undefined secondary accent uses its original information color. Non-classic themes share approved positive/negative/warning colors. Chart canvas and replay chrome use the selected palette and semantic position colors through the pinned TradeCanvas Theme API and scoped CSS; the existing optional chart-specific light/dark override uses the corresponding mode of that same theme. Explicit chart style overrides can still take precedence. No library pin or DB schema changes.
+
 ## Named appearance themes
 
 - Settings → Preferences → Appearance offers immutable built-ins RR Classic (original dark palette), RR Light (original light palette), and provisional Midnight Blue, Graphite, Ember and Daylight palettes. Existing custom profile colors become a named My previous theme when different from the original palette; the legacy columns are not removed or overwritten.
