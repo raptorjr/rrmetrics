@@ -81,7 +81,15 @@ export function getReplaySession(db: Db, owner: string, session: string) {
     instrument:previous.checkpoint_json?JSON.parse(previous.checkpoint_json).marketKey.split('::')[0]:null,
     trades:allTrades(db,previous.id),
   }));
-  return {...detail,priorSessions};
+  // A new practice month gets a configuration seed from the immediately
+  // preceding sealed month, never an execution checkpoint or old source data.
+  let priorSetup=null;
+  if(detail.mode==='practice'&&!detail.checkpoint&&detail.sequence>1){
+    const previous=accountRows(db,owner,detail.accountId)[detail.sequence-2];
+    const c=previous?.checkpoint_json?JSON.parse(previous.checkpoint_json):null;
+    if(c)priorSetup={marketKey:c.marketKey,speed:c.speed,speedMode:c.speedMode,timeframe:c.timeframe,quantity:c.quantity,quantityPresets:c.quantityPresets,layout:c.layout};
+  }
+  return {...detail,priorSessions,priorSetup};
 }
 // Read-only analytics projection. The replay trade's recorded P/L is authoritative,
 // especially after partial exits. Never insert these records into real trades.
