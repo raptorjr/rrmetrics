@@ -1,3 +1,4 @@
+const {tradeDayKey}=require('../../utils/tradeChronology');
 const React = require('react');
 const { useMemo, useState } = React;
 const InfoTooltip = require('./InfoTooltip');
@@ -23,10 +24,7 @@ const METHODOLOGY = [
   'Trading Quality is a separate future view and must not be inferred from financial results.',
 ];
 
-const getDayKey = trade => {
-  const date = toEST(trade.exitTime);
-  return date.year + '-' + String(date.month).padStart(2, '0') + '-' + String(date.day).padStart(2, '0');
-};
+const getDayKey = tradeDayKey;
 
 const getNormalizedPL = trade => {
   const quantity = Math.abs(Number(trade.quantity));
