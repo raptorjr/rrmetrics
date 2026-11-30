@@ -5,7 +5,7 @@ const Icons = require('./shared/Icons');
 const AccountSwitcher = require('./shared/AccountSwitcher');
 const { cn } = require('../lib/utils');
 
-const {MIN_WIDTH,COLLAPSE_THRESHOLD,MAX_WIDTH,readSidebarLayout,saveSidebarLayout,toggleSidebarLayout,snapWidth}=require('../utils/sidebarLayout');
+const {MIN_WIDTH,COLLAPSE_THRESHOLD,MAX_WIDTH,readSidebarLayout,saveSidebarLayout,toggleSidebarLayout,snapWidth,sidebarPreviewRect}=require('../utils/sidebarLayout');
 
 // Portal the expanded appearance out of the scrollable sidebar. The real link
 // stays in the navigation tree; portal clicks bubble to that same link.
@@ -16,8 +16,7 @@ function SidebarLink({item,active,collapsed,expandedWidth,onNavigate}){
   const show=()=>{
     if(!collapsed||!linkRef.current)return;
     const rect=linkRef.current.getBoundingClientRect();
-    if(rect.right<=0||rect.bottom<=0||rect.top>=window.innerHeight)return;
-    setPreview({left:rect.left,top:rect.top,height:rect.height,width:Math.min(Math.max(184,expandedWidth-24),window.innerWidth-rect.left-8)});
+    setPreview(sidebarPreviewRect(rect,expandedWidth,window.innerWidth,window.innerHeight,active));
   };
   const hide=()=>setPreview(null);
   useEffect(()=>{
@@ -45,7 +44,7 @@ function SidebarLink({item,active,collapsed,expandedWidth,onNavigate}){
     {!collapsed&&<span className="whitespace-nowrap">{item.label}</span>}
     {collapsed&&preview&&createPortal(
       <span aria-hidden="true" className={cn(base,'fixed z-[60] px-3 gap-3 bg-bg-surface shadow-lg cursor-pointer select-none',active?'text-accent border-l-2 border-accent':'text-text-primary')}
-        style={preview}>
+        onPointerDown={e=>e.preventDefault()} style={preview}>
         <Icon className="w-5 h-5 flex-shrink-0"/>
         <span className="whitespace-nowrap truncate">{item.label}</span>
       </span>,document.body)}
