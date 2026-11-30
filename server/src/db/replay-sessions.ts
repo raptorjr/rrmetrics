@@ -109,8 +109,8 @@ export function getReplaySession(db: Db, owner: string, session: string) {
 export function replayAnalytics(db: Db, owner: string) {
   return db.transaction(() => {
     // Account discovery includes both replay modes, even before any trades.
-    // Only the date-based trade projection is restricted to finite backtests:
-    // randomized historical timestamps are not the practice chronology.
+    // Historical-date trades stay separate from the virtual-period projection.
+    // Practice chronology is the immutable session sequence plus source trading day.
     const rows=db.prepare('SELECT * FROM replay_sessions WHERE user_id=? ORDER BY updated_at DESC').all(owner) as Row[];
     const summaries=rows.map(row=>view(db,row));
     const accounts=summaries.filter(s=>!s.sealed).map(latest=>{
@@ -133,7 +133,16 @@ export function replayAnalytics(db: Db, owner: string) {
         rMultiple:t.rMultiple??null,fills:t.fills,
       }));
     });
-    return {accounts,trades};
+    const practicePeriods=summaries.filter(s=>s.mode==='practice').sort((a,b)=>a.accountId.localeCompare(b.accountId)||a.sequence-b.sequence).map(s=>{
+      const row=rows.find(r=>r.id===s.id)!;
+      const cp=row.checkpoint_json?JSON.parse(row.checkpoint_json):null;
+      // Only analytics evidence, not the full (potentially large) chart checkpoint.
+      return {id:s.id,accountId:s.accountId,sequence:s.sequence,name:s.name,startTime:s.startTime,endTime:s.endTime,
+        lastReplayTime:s.lastReplayTime,startingBalance:s.startingBalance,balance:s.balance,realizedPnl:s.realizedPnl,
+        status:s.status,progress:s.progress,instrument:cp?.marketKey?.split('::')[0]??null,
+        position:cp?.position??null,trades:allTrades(db,s.id)};
+    });
+    return {accounts,trades,...(practicePeriods.length?{practicePeriods}:{})};
   })();
 }
 export function practiceAvailability(db: Db, owner: string) {
