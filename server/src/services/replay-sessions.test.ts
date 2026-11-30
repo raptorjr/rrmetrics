@@ -185,6 +185,9 @@ test('practice selects a fixed twelve-month pool without replacement, carries ba
     assert.equal(initialCatalogue.accounts[0].mode,'practice');
     assert.equal(initialCatalogue.accounts[0].tradeCount,0);
     assert.deepEqual(initialCatalogue.trades,[]);
+    assert.equal(initialCatalogue.practicePeriods.length,1);
+    assert.equal(initialCatalogue.practicePeriods[0].sequence,1);
+    assert.deepEqual(initialCatalogue.practicePeriods[0].trades,[]);
     assert.deepEqual(await (await other.request('/api/backtesting/replay-analytics')).json(),{accounts:[],trades:[]});
     // A partial month cannot continue, rewind, restart or accept orders at its final bar.
     assert.equal((await write(desktop,url,'POST',continuation(session))).status,400);
@@ -199,6 +202,10 @@ test('practice selects a fixed twelve-month pool without replacement, carries ba
     assert.equal(partial.progress,30);assert.equal(partial.startingBalance,50000);assert.equal(partial.balance,50200);
     assert.equal(partial.realizedPnl,200);assert.equal(partial.tradeCount,1);assert.equal(partial.winRate,100);
     assert.deepEqual(partialCatalogue.trades,[]);
+    assert.equal(partialCatalogue.practicePeriods[0].balance,50200);
+    assert.equal(partialCatalogue.practicePeriods[0].instrument,'NQ');
+    assert.equal(partialCatalogue.practicePeriods[0].trades[0].pnl,200);
+    assert.equal(partialCatalogue.practicePeriods[0].position,null);
     assert.equal((await write(desktop,url,'POST',continuation(session))).status,400);
     assert.equal((await write(desktop,save,'PUT',{revision:1,restart:true,checkpoint:checkpoint(session,0),trades:[]})).status,409);
     assert.equal((await write(desktop,save,'PUT',{revision:1,checkpoint:checkpoint(session,2),trades:[trade(session)]})).status,409);
@@ -256,6 +263,10 @@ test('practice selects a fixed twelve-month pool without replacement, carries ba
     assert.equal(yearCatalogue.accounts[0].realizedPnl,2400);
     assert.equal(yearCatalogue.accounts[0].startingBalance,50000);
     assert.deepEqual(yearCatalogue.trades,[]);
+    assert.deepEqual(yearCatalogue.practicePeriods.map((p:any)=>p.sequence),Array.from({length:13},(_,i)=>i+1));
+    assert.equal(yearCatalogue.practicePeriods[0].startingBalance,50000);
+    assert.equal(yearCatalogue.practicePeriods[12].balance,52400);
+    assert.equal(yearCatalogue.practicePeriods.reduce((n:number,p:any)=>n+p.trades.length,0),12);
     const loss=trade(session,-52400);
     assert.equal((await write(desktop,url+'/'+session.id+'/checkpoint','PUT',{revision:0,checkpoint:checkpoint(session,10),trades:[loss]})).status,200);
     const exhausted=await get(session.id);assert.equal(exhausted.accountStatus,'depleted');assert.equal(exhausted.canContinue,false);
