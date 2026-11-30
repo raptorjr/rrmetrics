@@ -9,6 +9,13 @@ function filterAccountDomain(trades,mode,selected,accountBrokers={}){
 function filterReplayAccounts(accounts,selected){
   return (accounts||[]).filter(a=>!selected.includes(NO_ACCOUNTS)&&(!selected.length||selected.includes(a.key)));
 }
+// Practice summaries are valid in virtual sequence; historical-date charts
+// remain restricted to finite backtests until a virtual calendar exists.
+function splitReplayAccounts(accounts){
+  const practice=[],backtests=[];
+  for(const account of accounts||[])(account.mode==='practice'?practice:backtests).push(account);
+  return {practice,backtests};
+}
 function analyticsPage(page){return page==='dashboard'||page==='analytics';}
 function tradingPage(page){return ['trades','strategy','premarket','syncer','tradezella'].includes(page);}
-module.exports={replayKey,emptyReplay,filterAccountDomain,filterReplayAccounts,analyticsPage,tradingPage};
+module.exports={splitReplayAccounts,replayKey,emptyReplay,filterAccountDomain,filterReplayAccounts,analyticsPage,tradingPage};
