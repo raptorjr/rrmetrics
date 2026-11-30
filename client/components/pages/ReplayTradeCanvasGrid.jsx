@@ -264,6 +264,17 @@ const ReplayTradeCanvasGrid = ({
     const intervals=replayChartIntervals(baseTimeframe||timeframe,availableTimeframes,readIntervals('tcw:tf-favorites'),[...readIntervals('tcw:tf-custom'),...savedIntervals]);
     const tradingOptions = { overlayContainer: hostRef.current.closest('[data-replay-workspace]') || undefined, trading: false, chartOptions: { ...(practiceSession?.mask?.hideDates?{timeFormatter:practiceChartTimeFormatter(practiceSession)}:{}), features: { trading: true, tradingContextMenu: false, defaultTimeframeFavorites: intervals.defaults, timeframes: intervals.menu } } };
     const intervalOptions={timeframes:intervals.menu, timeframe:intervals.initial};
+    // Replay owns the clock and navigation. Native range shortcuts can also
+    // change chart intervals, and the live-feed indicators use wall time.
+    // Keep the useful price scale switches and chart settings (time zone).
+    const replayWidgetFeatures={
+      replay:false,'toolbar.replay':false,fullscreen:false,'toolbar.fullscreen':false,'dock.watchlist':false,
+      depthLadder:false,symbolSearch:true,symbolTyping:false,'hotkeys.symbolSearch':true,'toolbar.compare':false,dragDropImport:false,
+      'statusBar.range':false,'statusBar.rangeTimeframe':false,'statusBar.goToDate':false,
+      'statusBar.market':false,'statusBar.connection':false,'statusBar.clock':false,
+      goToDate:false,'hotkeys.goToDate':false,'menu.chart.goToDate':false,
+      ...(practiceSession?.mask?.hideDates?{dataWindow:false,alerts:false,symbolInfo:false,drawingSettings:false,shareView:false,'menu.chart.exportData':false,marks:false}:{})
+    };
     const cells = [{
       symbol: executionSymbol, symbols: catalogueSymbols(markets),
       ...intervalOptions,
@@ -272,7 +283,7 @@ const ReplayTradeCanvasGrid = ({
       ...tradingOptions,
       // RR Metrics owns replay. Do not expose TradeCanvas's native replay
       // transport; retain the shared grid picker in the chart toolbar.
-      features: { replay: false, 'toolbar.replay': false, fullscreen: false, 'toolbar.fullscreen': false, 'dock.watchlist': false, depthLadder: false, symbolSearch: true, symbolTyping: false, 'hotkeys.symbolSearch': true, 'toolbar.compare': false, dragDropImport: false, ...(practiceSession?.mask?.hideDates?{goToDate:false,'hotkeys.goToDate':false,dataWindow:false,alerts:false,symbolInfo:false,drawingSettings:false,shareView:false,'menu.chart.exportData':false,marks:false}:{}) },
+      features: replayWidgetFeatures,
       resampleTimeframes: !liveRef.current.pagedMode,
     }];
     const grid = new ChartWidgetGrid(hostRef.current, {
@@ -282,7 +293,7 @@ const ReplayTradeCanvasGrid = ({
       // Apply replay restrictions to every future chart, not just cells[0].
       widget: {
         symbol: executionSymbol, symbols: catalogueSymbols(markets), ...intervalOptions, theme: desiredTheme(), ui: 'modern', ...tradingOptions, resampleTimeframes: !liveRef.current.pagedMode,
-        features: { replay: false, 'toolbar.replay': false, fullscreen: false, 'toolbar.fullscreen': false, 'dock.watchlist': false, depthLadder: false, symbolSearch: true, symbolTyping: false, 'hotkeys.symbolSearch': true, 'toolbar.compare': false, dragDropImport: false, ...(practiceSession?.mask?.hideDates?{goToDate:false,'hotkeys.goToDate':false,dataWindow:false,alerts:false,symbolInfo:false,drawingSettings:false,shareView:false,'menu.chart.exportData':false,marks:false}:{}) },
+        features: replayWidgetFeatures,
       },
       // Replace the native Replay button with the layout picker in the active
       // chart toolbar. TradeCanvas moves it with the active chart; no extra bar.
