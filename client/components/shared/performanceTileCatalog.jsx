@@ -39,12 +39,13 @@ const createPerformanceTiles = ({
   kellyDrawdown,
   onKellyDrawdownChange,
   changes = {},
+  simulated = false,
 }) => {
   const definitions = Object.fromEntries(PERFORMANCE_TILE_DEFINITIONS.map(item => [item.id, item]));
   const card = (id, render, settings = []) => ({ ...definitions[id], settings, render, preview: <TilePreview item={definitions[id]} /> });
 
   return [
-    card('totalPL', () => <StatCard label="Total P/L" tooltip="Net profit or loss across the selected trades, after fees and commissions." value={`$${stats.totalPL.toFixed(2)}`} color={stats.totalPL >= 0 ? 'text-positive' : 'text-negative'} change={changes.totalPL} />),
+    card('totalPL', () => <StatCard label="Total P/L" tooltip={simulated?'Completed-trade profit or loss before unmodeled fees and slippage. Excludes partial exits from open positions.':'Net profit or loss across the selected trades, after fees and commissions.'} value={`$${stats.totalPL.toFixed(2)}`} color={stats.totalPL >= 0 ? 'text-positive' : 'text-negative'} change={changes.totalPL} />),
     card('winRate', () => <WinRateCard wins={stats.wins} losses={stats.losses} breakevens={stats.breakevens} total={stats.totalTrades} change={changes.winRate} />),
     card('totalTrades', () => <StatCard label="Total Trades" tooltip="Number of closed trades in the selected period." value={stats.totalTrades} color="text-text-primary" subValue={`${stats.avgTradesPerDay.toFixed(1)} avg/day`} change={changes.totalTrades} />),
     card('avgDuration', () => <StatCard label="Avg Duration" tooltip="Average time between entry and exit across the selected trades." value={formatDuration(stats.avgDuration)} color="text-text-primary" />),
@@ -55,8 +56,8 @@ const createPerformanceTiles = ({
     card('profitFactor', () => <StatCard label="Profit Factor" tooltip="Gross profit divided by gross loss. A value above 1.00 means gross profits exceed gross losses; ∞ means there were profits but no losses." value={profitFactor === Infinity ? '∞' : profitFactor.toFixed(2)} color="text-text-primary" change={changes.profitFactor} />),
     card('expectancy', () => <StatCard label="Expectancy" tooltip="Average amount won or lost per trade over the selected sample. Positive expectancy means the average trade is profitable." value={`$${expectancy.toFixed(2)}`} color={expectancy >= 0 ? 'text-positive' : 'text-negative'} change={changes.expectancy} />),
     card('maxDrawdown', () => <StatCard label="Max Drawdown" tooltip="Largest peak-to-trough decline in cumulative P&L during the selected period." value={`$${maxDrawdown.toFixed(2)}`} color="text-negative" />),
-    card('sharpeRatio', () => <StatCard label="Sharpe Ratio" tooltip="Risk-adjusted return measuring reward per unit of total volatility. Higher is generally better." value={sharpeRatio === Infinity ? '∞' : sharpeRatio.toFixed(2)} color={sharpeRatio > 0 ? 'text-positive' : 'text-negative'} />),
-    card('sortinoRatio', () => <StatCard label="Sortino Ratio" tooltip="Risk-adjusted return that focuses on downside variability rather than penalizing upside fluctuations. Higher is generally better." value={sortinoRatio === Infinity ? '∞' : sortinoRatio.toFixed(2)} color={sortinoRatio > 0 ? 'text-positive' : 'text-negative'} />),
+    card('sharpeRatio', () => <StatCard label="Sharpe Ratio" tooltip={sharpeRatio===null?'Unavailable until daily virtual account return data is supported.':'Risk-adjusted return measuring reward per unit of total volatility. Higher is generally better.'} value={sharpeRatio===null?'—':sharpeRatio === Infinity ? '∞' : sharpeRatio.toFixed(2)} color={sharpeRatio===null?'text-text-secondary':sharpeRatio > 0 ? 'text-positive' : 'text-negative'} />),
+    card('sortinoRatio', () => <StatCard label="Sortino Ratio" tooltip={sortinoRatio===null?'Unavailable until daily virtual account return data is supported.':'Risk-adjusted return that focuses on downside variability rather than penalizing upside fluctuations. Higher is generally better.'} value={sortinoRatio===null?'—':sortinoRatio === Infinity ? '∞' : sortinoRatio.toFixed(2)} color={sortinoRatio===null?'text-text-secondary':sortinoRatio > 0 ? 'text-positive' : 'text-negative'} />),
     card('kellyRisk', ({ settingsControl } = {}) => (
       <div className="h-full min-h-0 rounded-xl bg-bg-surface border border-border p-3 flex flex-col justify-center">
         <div className="flex items-center justify-between gap-2 mb-2">

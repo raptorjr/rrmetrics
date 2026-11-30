@@ -49,3 +49,42 @@ test('day boundaries follow New York futures trading day and repeated historical
  assert.equal(summarizePracticePeriods(periods).stats.avgTradesPerDay,1);
  assert.equal(summarizePracticePeriods([]).balance,null);
 });
+
+test('shared calendar and analytics keep repeated historical days isolated and preserve original durations',()=>{
+ const {calendarMonthDays,monthWeeks,tradeDayKey,compareTradeExits,formatVirtualKey}=require('./tradeChronology');
+ const {groupTradesByDate,calculateAnalytics,calculateMaxDrawdown}=require('./analytics');
+ const {filterVirtualTrades,previousVirtualTrades}=require('./virtualAnalytics');
+ const t=trade('replay-1','2026-09-02T15:00:00Z','2026-09-02T15:05:00Z',-100);
+ const t2=trade('replay-1','2026-08-03T15:00:00Z','2026-08-03T15:05:00Z',200);
+ const periods=practicePeriodsForAccount([
+  period(13,'2026-09',1100,[t]),period(2,'2026-08',900,[t2]),period(1,'2026-09',1000,[t])
+ ],'a');
+ const trades=summarizePracticePeriods(periods).trades;
+ const sorted=[...trades].reverse().sort(compareTradeExits);
+ assert.deepEqual(sorted.map(t=>t.virtualSequence),[1,2,13]);
+ assert.equal(sorted[0].enterTime,'2026-09-02T15:00:00.000Z');
+ assert.equal(tradeDayKey(sorted[0]),'0001-01-02');
+ assert.equal(tradeDayKey(sorted[2]),'0002-01-02');
+ assert.equal(formatVirtualKey(tradeDayKey(sorted[2]),true),'Y2 Jan 2');
+ const grouped=groupTradesByDate(trades);
+ assert.deepEqual(Object.keys(grouped),['0001-01-02','0001-02-03','0002-01-02']);
+ assert.equal(grouped['0001-01-02'].totalPL,-100);
+ assert.equal(grouped['0002-01-02'].totalPL,-100);
+ assert.equal(calculateAnalytics(trades).avgDuration,300000);
+ assert.equal(calculateAnalytics(trades).avgTradesPerDay,1);
+ assert.equal(calculateMaxDrawdown([...trades].reverse()),100);
+ assert.equal(filterVirtualTrades(trades,periods,'month:2')[0].manualPL,200);
+ assert.equal(previousVirtualTrades(trades,periods,'month:2')[0].manualPL,-100);
+ assert.equal(previousVirtualTrades(trades,periods,'year:2').length,2);
+ assert.equal(previousVirtualTrades(trades,periods,'month:1'),null);
+ const january=calendarMonthDays(1,0,periods),february=calendarMonthDays(1,1,periods);
+ assert.equal(january[0].weekday,2); // 18:00 New York futures day at the source start
+ assert.equal(january[1].weekday,3);
+ assert.equal(february[0].weekday,6); // source start is Saturday, not a fictional February weekday
+ assert.equal(monthWeeks(january)[0][3].dateKey,'0001-01-02');
+ assert.equal(calendarMonthDays(1,2,periods).length,0);
+ assert.equal(calendarMonthDays(2026,1).length,28);
+ assert.equal(calendarMonthDays(2024,1).length,29);
+ assert.equal(calendarMonthDays(2024,1)[28].dateKey,'2024-02-29');
+ assert.equal(calendarMonthDays(1,0,periods)[10].elapsed,false);
+});

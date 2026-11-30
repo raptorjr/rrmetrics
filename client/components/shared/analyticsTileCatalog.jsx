@@ -1,3 +1,4 @@
+const {compareTradeExits}=require('../../utils/tradeChronology');
 const React = require('react');
 const { getTradePL, calculateAnalytics } = require('../../utils/analytics');
 const { isBreakevenTrade } = require('../../utils/tickValues');
@@ -48,7 +49,7 @@ const Preview = ({ item }) => (
 );
 const Panel = ({ title, children }) => <div className="dashboard-tile-panel h-full min-h-0 min-w-0 overflow-hidden flex flex-col bg-bg-surface border border-border rounded-xl p-3 md:p-4"><h3 className="shrink-0 text-text-primary font-semibold text-sm mb-2">{title}</h3><div className="dashboard-tile-panel-content flex-1 min-h-0 min-w-0">{children}</div></div>;
 
-const createAnalyticsTiles = (trades = [], compareTrades = (a,b)=>new Date(a.exitTime)-new Date(b.exitTime)) => {
+const createAnalyticsTiles = (trades = [], compareTrades = compareTradeExits) => {
   const definitions = Object.fromEntries(TILE_DEFINITIONS.map(item => [item.id, item]));
   const tile = (id, render) => ({ ...definitions[id], preview: <Preview item={definitions[id]} />, render });
   const longStats = calculateAnalytics(trades.filter(trade => Number(trade.quantity) > 0));

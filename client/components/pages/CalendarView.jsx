@@ -1,3 +1,4 @@
+const {calendarKey,calendarMonthDays,monthWeeks,formatVirtualKey}=require('../../utils/tradeChronology');
 const React = require("react");
 const { useState, useEffect } = React;
 const helper = require("../../helper.js");
@@ -14,13 +15,12 @@ const formatCurrency = (value, currency = 'USD') => {
 };
 const { calcPercentChange } = require("../../utils/periodUtils");
 
-const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onDeleteNote, tags, strategyRules, onEditTrade, sidebarCollapsed }) => {
+const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onDeleteNote, tags, strategyRules, onEditTrade, sidebarCollapsed, formattedDate, realizedDay }) => {
   const [expandedTrade, setExpandedTrade] = useState(null);
   const [dailyChecks, setDailyChecks] = useState([]);
   const [tradeChecksMap, setTradeChecksMap] = useState({});
   const [checksLoading, setChecksLoading] = useState(false);
-  const date = new Date(dateKey + 'T00:00:00');
-  const formatted = formatFullDateEST(date);
+  const formatted = formattedDate || formatFullDateEST(new Date(dateKey + 'T00:00:00'));
   const dayRules = strategyRules ? strategyRules.filter(r => r.type === 'day') : [];
   const tradeRules = strategyRules ? strategyRules.filter(r => r.type === 'trade') : [];
 
@@ -172,6 +172,7 @@ const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onD
           </div>
         </div>
 
+        {realizedDay&&<div className="px-6 py-2 border-b border-border text-xs text-text-secondary flex justify-between gap-2"><span>Realized cash P/L (including partial exits)</span><span className="font-medium text-text-primary">{realizedDay.realizedPnl===null?'Unavailable':new Intl.NumberFormat(undefined,{style:'currency',currency:'USD'}).format(realizedDay.realizedPnl)}</span></div>}
         {/* Trade list */}
         <div className="flex-1 overflow-y-auto px-6 py-3">
           {trades.length > 0 && (
@@ -331,15 +332,31 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, strategyRules, onOpenAddTrade, onEditTrade, sidebarCollapsed,readOnly=false }) => {
+const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, strategyRules, onOpenAddTrade, onEditTrade, sidebarCollapsed,readOnly=false,virtualPeriods=null }) => {
   const [viewMode, setViewMode] = useState('daily'); // 'daily' | 'heatmap' | 'monthly' | 'yearly'
   const [currentDate, setCurrentDate] = useState(()=>readOnly&&trades.length?new Date(trades.reduce((latest,t)=>Math.max(latest,new Date(t.exitTime).getTime()),-Infinity)):new Date());
+  const latestVirtualSequence=virtualPeriods?.at(-1)?.sequence||1;
+  const [virtualCursor,setVirtualCursor]=useState(latestVirtualSequence);
   const [selectedDay, setSelectedDay] = useState(null);
   const [selectedNoteDate, setSelectedNoteDate] = useState(null);
   const dailyData = groupTradesByDate(trades);
 
-  const year = currentDate.getFullYear();
-  const month = currentDate.getMonth();
+  const virtual=virtualPeriods!==null;
+  const cursor=Math.min(Math.max(1,virtualCursor),latestVirtualSequence);
+  const year=virtual?Math.floor((cursor-1)/12)+1:currentDate.getFullYear();
+  const month=virtual?(cursor-1)%12:currentDate.getMonth();
+  const latestYear=Math.floor((latestVirtualSequence-1)/12)+1;
+  const navigateMonth=(y,m)=>{
+    setSelectedDay(null);
+    if(virtual)setVirtualCursor(Math.max(1,Math.min(latestVirtualSequence,(y-1)*12+m+1)));
+    else setCurrentDate(new Date(y,m,1));
+  };
+  const resetMonth=()=>{setSelectedDay(null);if(virtual)setVirtualCursor(latestVirtualSequence);else setCurrentDate(new Date());};
+  const dayLabel=key=>virtual?formatVirtualKey(key):null;
+  const realizedDay=key=>{if(!virtual)return null;const [y,m,d]=key.split('-').map(Number);return calendarMonthDays(y,m-1,virtualPeriods).find(day=>day.day===d)||null;};
+  const activeMonth=virtualPeriods?.find(p=>p.sequence===cursor);
+  const lastElapsed=activeMonth?.days.filter(d=>d.elapsed).at(-1)?.day;
+  const currentVirtualDay=virtual&&cursor===latestVirtualSequence&&activeMonth?.status!=='completed'&&lastElapsed!=null?calendarKey(year,month,lastElapsed):null;
 
   const viewModes = [
     { id: 'daily', label: 'Daily', icon: Icons.Calendar },
@@ -356,9 +373,7 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
   let prevMonthPL = 0;
   let prevMonthTrades = 0;
   if (viewMode === 'daily') {
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dk = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    for (const {dateKey:dk} of calendarMonthDays(year,month,virtualPeriods)) {
       if (dailyData[dk]) {
         monthPL += dailyData[dk].totalPL;
         monthTrades += dailyData[dk].tradeCount;
@@ -369,9 +384,7 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
     // Previous month for % change
     const prevM = month === 0 ? 11 : month - 1;
     const prevY = month === 0 ? year - 1 : year;
-    const daysInPrevMonth = new Date(prevY, prevM + 1, 0).getDate();
-    for (let d = 1; d <= daysInPrevMonth; d++) {
-      const dk = `${prevY}-${String(prevM + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    for (const {dateKey:dk} of calendarMonthDays(prevY,prevM,virtualPeriods)) {
       if (dailyData[dk]) {
         prevMonthPL += dailyData[dk].totalPL;
         prevMonthTrades += dailyData[dk].tradeCount;
@@ -386,27 +399,27 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
         <div className="flex flex-wrap items-center gap-2">
           {viewMode !== 'heatmap' && (
             <button onClick={() => {
-              if (viewMode === 'daily') setCurrentDate(new Date(year, month - 1, 1));
-              else setCurrentDate(new Date(year - 1, 0, 1));
-            }} className="p-2 rounded-lg hover:bg-bg-input text-text-secondary transition-colors" aria-label="Previous month">
+              if (viewMode === 'daily') navigateMonth(year,month-1);
+              else navigateMonth(year-1,0);
+            }} disabled={virtual&&(viewMode==='daily'?cursor<=1:year<=1)} className="p-2 rounded-lg hover:bg-bg-input text-text-secondary transition-colors" aria-label="Previous month">
               <Icons.ChevronLeft />
             </button>
           )}
           <h3 className="text-text-primary font-semibold text-lg">
-            {viewMode === 'daily' ? `${MONTH_NAMES[month]} ${year}` : year}
+            {viewMode === 'daily' ? `${MONTH_NAMES[month]} ${virtual?'· Year ':''}${year}` : virtual?'Year '+year:year}
           </h3>
           {viewMode !== 'heatmap' && (
             <button onClick={() => {
-              if (viewMode === 'daily') setCurrentDate(new Date(year, month + 1, 1));
-              else setCurrentDate(new Date(year + 1, 0, 1));
-            }} className="p-2 rounded-lg hover:bg-bg-input text-text-secondary transition-colors" aria-label="Next month">
+              if (viewMode === 'daily') navigateMonth(year,month+1);
+              else navigateMonth(year+1,0);
+            }} disabled={virtual&&(viewMode==='daily'?cursor>=latestVirtualSequence:year>=latestYear)} className="p-2 rounded-lg hover:bg-bg-input text-text-secondary transition-colors" aria-label="Next month">
               <Icons.ChevronRight />
             </button>
           )}
           {viewMode === 'daily' && (
             <div className="flex bg-bg-input rounded-lg p-0.5">
-              <button type="button" onClick={() => setCurrentDate(new Date())} className="px-3 py-1.5 rounded-md text-xs font-medium transition-all text-text-tertiary hover:text-text-secondary">
-                This month
+              <button type="button" onClick={resetMonth} className="px-3 py-1.5 rounded-md text-xs font-medium transition-all text-text-tertiary hover:text-text-secondary">
+                {virtual?'Current month':'This month'}
               </button>
             </div>
           )}
@@ -434,11 +447,11 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
       {/* Heatmap has its own year nav */}
       {viewMode === 'heatmap' && (
         <div className="flex items-center gap-2 mb-4">
-          <button onClick={() => setCurrentDate(new Date(year - 1, 0, 1))} className="p-1.5 rounded-lg hover:bg-bg-input text-text-secondary transition-colors">
+          <button disabled={virtual&&year<=1} onClick={() => navigateMonth(year-1,0)} className="p-1.5 rounded-lg hover:bg-bg-input text-text-secondary transition-colors">
             <Icons.ChevronLeft />
           </button>
-          <span className="text-text-primary font-semibold text-lg">{year}</span>
-          <button onClick={() => setCurrentDate(new Date(year + 1, 0, 1))} className="p-1.5 rounded-lg hover:bg-bg-input text-text-secondary transition-colors">
+          <span className="text-text-primary font-semibold text-lg">{virtual?'Year '+year:year}</span>
+          <button disabled={virtual&&year>=latestYear} onClick={() => navigateMonth(year+1,0)} className="p-1.5 rounded-lg hover:bg-bg-input text-text-secondary transition-colors">
             <Icons.ChevronRight />
           </button>
         </div>
@@ -448,6 +461,8 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
         <DailyCalendar
           year={year}
           month={month}
+          virtualPeriods={virtualPeriods}
+          currentVirtualDay={currentVirtualDay}
           dailyData={dailyData}
           onSelectDay={setSelectedDay}
           onOpenNote={readOnly?undefined:setSelectedNoteDate}
@@ -459,6 +474,7 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
       {viewMode === 'heatmap' && (
         <YearHeatmap
           year={year}
+          virtualPeriods={virtualPeriods}
           dailyData={dailyData}
           onSelectDay={setSelectedDay}
         />
@@ -467,6 +483,7 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
       {viewMode === 'monthly' && (
         <MonthlyGrid
           year={year}
+          virtualPeriods={virtualPeriods}
           dailyData={dailyData}
         />
       )}
@@ -474,9 +491,10 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
       {viewMode === 'yearly' && (
         <YearlyGrid
           currentYear={year}
+          virtualPeriods={virtualPeriods}
           dailyData={dailyData}
           onSelectMonth={(selectedYear, selectedMonth) => {
-            setCurrentDate(new Date(selectedYear, selectedMonth, 1));
+            navigateMonth(selectedYear,selectedMonth);
             setViewMode('daily');
           }}
         />
@@ -486,6 +504,8 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
       {selectedDay && (
         <DayDetailPanel
           dateKey={selectedDay}
+          formattedDate={dayLabel(selectedDay)}
+          realizedDay={realizedDay(selectedDay)}
           dayData={dailyData[selectedDay] || { totalPL: 0, tradeCount: 0, trades: [] }}
           onClose={() => setSelectedDay(null)}
           dailyNotes={readOnly?[]:dailyNotes}
@@ -534,21 +554,9 @@ const DailyNotePopup = ({ dateKey, dailyNotes, onClose, onSave, onDelete }) => {
 };
 
 // --- Daily Calendar (original view) ---
-const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyNotes, onOpenAddTrade }) => {
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-  // Build weeks as rows: each week is an array of 7 day slots (null for empty)
-  const weeks = [];
-  let currentWeek = new Array(7).fill(null);
-  for (let day = 1; day <= daysInMonth; day++) {
-    const dow = new Date(year, month, day).getDay();
-    const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    currentWeek[dow] = { day, dateKey };
-    if (dow === 6 || day === daysInMonth) {
-      weeks.push(currentWeek);
-      currentWeek = new Array(7).fill(null);
-    }
-  }
+const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyNotes, onOpenAddTrade,virtualPeriods=null,currentVirtualDay=null }) => {
+  const virtual=virtualPeriods!==null;
+  const weeks=monthWeeks(calendarMonthDays(year,month,virtualPeriods));
 
   const colTemplate = 'repeat(7, minmax(0, 1fr)) 1px 80px';
 
@@ -586,11 +594,11 @@ const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyN
               const hasActivity = data !== undefined;
               const pl = hasActivity ? data.totalPL : 0;
               const hasNote = dailyNotes && dailyNotes.some(n => n.date === slot.dateKey);
-              const isFuture = slot.dateKey > (() => { const now = new Date(); return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0'); })();
+              const isFuture = virtual?!slot.elapsed:slot.dateKey > (() => { const now = new Date(); return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0'); })();
               const dayWins = hasActivity ? data.trades.filter(t => getTradePL(t) > 0).length : 0;
               const dayWinRate = hasActivity && data.tradeCount > 0 ? Math.round((dayWins / data.tradeCount) * 100) : null;
 
-              const isToday = slot.dateKey === (() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; })();
+              const isToday = virtual?slot.dateKey===currentVirtualDay:slot.dateKey === (() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; })();
               let bgClass = 'bg-bg-input';
               if (hasActivity) bgClass = pl >= 0 ? 'bg-positive/10 border-positive/30' : 'bg-negative/10 border-negative/30';
 
@@ -633,7 +641,7 @@ const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyN
             <div className={`h-24 rounded-lg border p-2 flex flex-col items-center justify-center ${
               weekTrades > 0 ? (weekPL >= 0 ? 'bg-positive/5 border-positive/20' : 'bg-negative/5 border-negative/20') : 'bg-bg-input border-border'
             }`}>
-              <div className="text-text-primary text-xs font-semibold">Week {getCalendarWeekNumber(year, month, week)}</div>
+              <div className="text-text-primary text-xs font-semibold">Week {virtual?wi+1:getCalendarWeekNumber(year, month, week)}</div>
               {weekTrades > 0 ? (
                 <>
                   <div className={`font-sans text-sm font-bold mt-1 ${weekPL >= 0 ? 'text-positive' : 'text-negative'}`}>{weekCurrencies.size === 1 ? formatCurrency(weekPL, [...weekCurrencies][0]) : 'Mixed currencies'}</div>
@@ -650,16 +658,20 @@ const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyN
 };
 
 // --- Year Heatmap (GitHub-style) ---
-const YearHeatmap = ({ year, dailyData, onSelectDay }) => {
+const YearHeatmap = ({ year, dailyData, onSelectDay,virtualPeriods=null }) => {
   const [tooltip, setTooltip] = useState(null);
 
+  const virtual=virtualPeriods!==null;
+  const yearPrefix=calendarKey(year,0,1).slice(0,5);
   // Build all days of the year
   const startDate = new Date(year, 0, 1);
   const endDate = new Date(year, 11, 31);
 
   // Collect all P/L values for the year to compute intensity scale
   const yearPLs = [];
-  for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
+  if(virtual){
+    Object.entries(dailyData).filter(([key])=>key.startsWith(yearPrefix)).forEach(([,day])=>yearPLs.push(Math.abs(day.totalPL)));
+  }else for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
     const dk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     if (dailyData[dk]) yearPLs.push(Math.abs(dailyData[dk].totalPL));
   }
@@ -668,7 +680,11 @@ const YearHeatmap = ({ year, dailyData, onSelectDay }) => {
   // Generate weeks (columns) with days (rows 0-6 = Sun-Sat)
   const weeks = [];
   let currentWeek = new Array(7).fill(null);
-  for (let d = new Date(startDate); d <= endDate; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+  if(virtual){
+    // Historical months can have unrelated weekday alignment. Start a new
+    // heatmap column at each virtual month boundary rather than invent dates.
+    for(let m=0;m<12;m++)weeks.push(...monthWeeks(calendarMonthDays(year,m,virtualPeriods)));
+  }else for (let d = new Date(startDate); d <= endDate; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
     const dow = d.getDay();
     const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     currentWeek[dow] = { dateKey, day: d.getDate(), month: d.getMonth() };
@@ -708,13 +724,14 @@ const YearHeatmap = ({ year, dailyData, onSelectDay }) => {
   });
 
   // Compute stats for the side panel
-  const tradingDays = Object.keys(dailyData).filter(k => k.startsWith(`${year}-`)).length;
-  const totalTrades = Object.keys(dailyData).filter(k => k.startsWith(`${year}-`)).reduce((s, k) => s + dailyData[k].tradeCount, 0);
-  const totalPL = Object.keys(dailyData).filter(k => k.startsWith(`${year}-`)).reduce((s, k) => s + dailyData[k].totalPL, 0);
+  const tradingDays = Object.keys(dailyData).filter(k => k.startsWith(yearPrefix)).length;
+  const totalTrades = Object.keys(dailyData).filter(k => k.startsWith(yearPrefix)).reduce((s, k) => s + dailyData[k].tradeCount, 0);
+  const totalPL = Object.keys(dailyData).filter(k => k.startsWith(yearPrefix)).reduce((s, k) => s + dailyData[k].totalPL, 0);
   const avgDailyTrades = tradingDays > 0 ? (totalTrades / tradingDays) : 0;
   const avgDailyPL = tradingDays > 0 ? (totalPL / tradingDays) : 0;
   const daysInYear = (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)) ? 366 : 365;
   const tradingWeekdays = (() => {
+    if(virtual)return weeks.flat().filter(d=>d?.elapsed&&d.weekday!==0&&d.weekday!==6).length;
     let count = 0;
     for (let d = new Date(year, 0, 1); d.getFullYear() === year; d.setDate(d.getDate() + 1)) {
       if (d.getDay() !== 0 && d.getDay() !== 6) count++;
@@ -722,8 +739,8 @@ const YearHeatmap = ({ year, dailyData, onSelectDay }) => {
     return count;
   })();
   const pctYearTrading = tradingWeekdays > 0 ? ((tradingDays / tradingWeekdays) * 100) : 0;
-  const winDays = Object.keys(dailyData).filter(k => k.startsWith(`${year}-`) && dailyData[k].totalPL > 0).length;
-  const lossDays = Object.keys(dailyData).filter(k => k.startsWith(`${year}-`) && dailyData[k].totalPL < 0).length;
+  const winDays = Object.keys(dailyData).filter(k => k.startsWith(yearPrefix) && dailyData[k].totalPL > 0).length;
+  const lossDays = Object.keys(dailyData).filter(k => k.startsWith(yearPrefix) && dailyData[k].totalPL < 0).length;
 
   return (
     <div>
@@ -798,7 +815,7 @@ const YearHeatmap = ({ year, dailyData, onSelectDay }) => {
             className="fixed z-50 bg-bg-page border border-border rounded-lg px-3 py-2 shadow-lg pointer-events-none"
             style={{ left: tooltip.x, top: tooltip.y, transform: 'translate(-50%, -100%)' }}
           >
-            <div className="text-[11px] text-text-secondary">{tooltip.dateKey}</div>
+            <div className="text-[11px] text-text-secondary">{virtual?formatVirtualKey(tooltip.dateKey):tooltip.dateKey}</div>
             <div className={`font-sans text-sm font-semibold ${tooltip.pl >= 0 ? 'text-positive' : 'text-negative'}`}>
               ${tooltip.pl.toFixed(2)}
             </div>
@@ -820,9 +837,9 @@ const YearHeatmap = ({ year, dailyData, onSelectDay }) => {
           </div>
         </div>
         <div className="bg-bg-input rounded-lg p-3 border border-border">
-          <div className="text-text-tertiary text-[10px] uppercase tracking-wider mb-1">Year Active</div>
+          <div className="text-text-tertiary text-[10px] uppercase tracking-wider mb-1">{virtual?'Period Active':'Year Active'}</div>
           <div className="font-sans text-lg font-bold text-text-primary">{pctYearTrading.toFixed(1)}%</div>
-          <div className="text-text-muted text-[10px] mt-0.5">{tradingDays} of {tradingWeekdays} weekdays</div>
+          <div className="text-text-muted text-[10px] mt-0.5">{tradingDays} of {tradingWeekdays} {virtual?'elapsed weekdays':'weekdays'}</div>
         </div>
         <div className="bg-bg-input rounded-lg p-3 border border-border">
           <div className="text-text-tertiary text-[10px] uppercase tracking-wider mb-1">Win / Loss Days</div>
@@ -839,7 +856,7 @@ const YearHeatmap = ({ year, dailyData, onSelectDay }) => {
 
 
 // --- Yearly Calendar (monthly performance matrix) ---
-const YearlyGrid = ({ currentYear, dailyData, onSelectMonth }) => {
+const YearlyGrid = ({ currentYear, dailyData, onSelectMonth,virtualPeriods=null }) => {
   const [metric, setMetric] = useState('pl');
 
   const monthStats = (year, month) => {
@@ -848,10 +865,7 @@ const YearlyGrid = ({ currentYear, dailyData, onSelectMonth }) => {
     let wins = 0;
     let decisiveTrades = 0;
     const currencies = new Set();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-    for (let day = 1; day <= daysInMonth; day++) {
-      const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    for (const {dateKey} of calendarMonthDays(year,month,virtualPeriods)) {
       const dayData = dailyData[dateKey];
       if (!dayData) continue;
       totalPL += dayData.totalPL;
@@ -875,8 +889,8 @@ const YearlyGrid = ({ currentYear, dailyData, onSelectMonth }) => {
   const yearsWithTrades = Object.keys(dailyData)
     .map(dateKey => Number(dateKey.slice(0, 4)))
     .filter(Number.isFinite);
-  const minYear = yearsWithTrades.length ? Math.min(...yearsWithTrades) : currentYear;
-  const maxYear = Math.max(currentYear, ...(yearsWithTrades.length ? yearsWithTrades : [currentYear]));
+  const minYear = virtualPeriods?1:yearsWithTrades.length ? Math.min(...yearsWithTrades) : currentYear;
+  const maxYear = virtualPeriods?Math.max(1,...virtualPeriods.map(p=>p.year)):Math.max(currentYear, ...(yearsWithTrades.length ? yearsWithTrades : [currentYear]));
   const years = [];
   for (let y = maxYear; y >= minYear; y--) years.push(y);
 
@@ -887,7 +901,7 @@ const YearlyGrid = ({ currentYear, dailyData, onSelectMonth }) => {
       tradeCount: acc.tradeCount + m.tradeCount,
     }), { totalPL: 0, tradeCount: 0 });
     const allTrades = months.reduce((acc, m) => {
-      const datePrefix = `${year}-${String(m.month + 1).padStart(2, '0')}-`;
+      const datePrefix = calendarKey(year,m.month,1).slice(0,8);
       Object.entries(dailyData).forEach(([key, day]) => {
         if (key.startsWith(datePrefix)) {
           day.trades.forEach(trade => {
@@ -966,9 +980,9 @@ const YearlyGrid = ({ currentYear, dailyData, onSelectMonth }) => {
       <button
         key={month}
         type="button"
-        disabled={!hasTrades}
+        disabled={virtualPeriods?!virtualPeriods.some(p=>p.sequence===(year-1)*12+month+1):!hasTrades}
         onClick={() => onSelectMonth(year, month)}
-        title={hasTrades ? `Open ${MONTH_NAMES[month]} ${year}` : 'No trades this month'}
+        title={virtualPeriods?`Open ${MONTH_NAMES[month]} · Year ${year}`:hasTrades ? `Open ${MONTH_NAMES[month]} ${year}` : 'No trades this month'}
         style={style}
         className={`min-h-[76px] rounded-lg border flex flex-col items-center justify-center p-2 transition-all ${hasTrades ? 'hover:brightness-125 cursor-pointer' : 'cursor-default'}`}
       >
@@ -1005,7 +1019,7 @@ const YearlyGrid = ({ currentYear, dailyData, onSelectMonth }) => {
 
           {rows.map(row => (
             <div key={row.year} className="grid gap-1.5 mb-1.5" style={{ gridTemplateColumns: 'minmax(76px, 0.9fr) repeat(12, minmax(66px, 1fr)) minmax(76px, 0.9fr)' }}>
-              <div className="min-h-[76px] rounded-lg border border-border bg-bg-input flex items-center justify-center text-sm font-semibold text-text-primary">{row.year}</div>
+              <div className="min-h-[76px] rounded-lg border border-border bg-bg-input flex items-center justify-center text-sm font-semibold text-text-primary">{virtualPeriods?'Year '+row.year:row.year}</div>
               {row.months.map(m => renderCell(m, row.year, m.month))}
               {renderCell({
                 totalPL: row.totalPL,
@@ -1022,16 +1036,14 @@ const YearlyGrid = ({ currentYear, dailyData, onSelectMonth }) => {
 };
 
 // --- Monthly Grid (P/L per month for the year) ---
-const MonthlyGrid = ({ year, dailyData }) => {
+const MonthlyGrid = ({ year, dailyData,virtualPeriods=null }) => {
   // Helper to aggregate a specific month
   const aggregateMonth = (y, mi) => {
     let totalPL = 0;
     let tradeCount = 0;
     let winDays = 0;
     let lossDays = 0;
-    const daysInMonth = new Date(y, mi + 1, 0).getDate();
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dk = `${y}-${String(mi + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    for (const {dateKey:dk} of calendarMonthDays(y,mi,virtualPeriods)) {
       if (dailyData[dk]) {
         totalPL += dailyData[dk].totalPL;
         tradeCount += dailyData[dk].tradeCount;

@@ -1,4 +1,10 @@
-## Virtual Dashboard and Analytics
+## Shared Dashboard and Calendar for virtual accounts
+
+- Reuse the normal Dashboard and Analytics pages, tile catalogues, saved layouts and the four Calendar views (Daily, Monthly, Yearly and Heatmap). The account adapter only selects a single virtual account or separate classic backtests; no special virtual tile UI. Old virtual layout settings are not deleted, but the normal shared layouts are now used.
+- Virtual day keys and source-period weekday slots preserve sequence when historical months repeat or arrive out of order. Completed-trade P/L, drawdown, streaks, daily bars, Trading Trend and Trading Score use that chronology; original prices and timestamps remain untouched. Account cash includes realized partial exits and is shown separately. Sharpe/Sortino remain visible but unavailable until virtual daily account returns are supported. Monte Carlo and Kelly remain hypothetical closed-trade-based estimates, not actual simulated firm-rule outcomes.
+- Virtual filters offer all time, year and month without inventing Gregorian dates. The heatmap uses separate virtual-month week columns, and the calendar is read-only for replay data. No database or TradeCanvas changes.
+
+## Virtual Dashboard and Analytics (superseded initial presentation)
 
 - Practice accounts now have an editable server-persisted Dashboard and Analytics layout, using shared valid performance tiles, account starting/saved balance, realized P/L, relative-day calendar, month/year results and balance/closed-trade P/L curves. Select virtual years or months; multiple selected practice accounts are inspected individually, never pooled on a fictional shared clock. Classic backtests remain separate. Account-list Statistics opens the practice dashboard directly.
 - Read-only analytics returns practice period evidence separately from classic trade projection, preserving recorded P/L, month sequence, original durations and fills. Daily realized amounts use existing reconciled partial-exit allocation, with unknown splits marked unavailable. Calendar day numbers follow the 18:00 New York futures day and source period, not invented Gregorian dates. Closed-trade drawdown excludes unrealized equity and open partial exits; no unsupported annualized risk or prop simulations are exposed in this release.

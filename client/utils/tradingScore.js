@@ -1,3 +1,4 @@
+const {compareTradeExits}=require('./tradeChronology');
 const { getTradePL, groupTradesByDate } = require('./analytics');
 
 const SCORE_WEIGHTS = {
@@ -15,7 +16,7 @@ const linearScore = (value, floor, ceiling) => clampScore(((value - floor) / (ce
 const calculateTradingScore = (trades = []) => {
   const validTrades = (Array.isArray(trades) ? trades : [])
     .filter(trade => trade && trade.exitTime && Number.isFinite(getTradePL(trade)))
-    .sort((a, b) => new Date(a.exitTime) - new Date(b.exitTime));
+    .sort(compareTradeExits);
 
   const totalTrades = validTrades.length;
   const daily = Object.values(groupTradesByDate(validTrades));
