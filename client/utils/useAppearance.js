@@ -1,5 +1,5 @@
 const React=require('react');
-const {useState,useEffect,useLayoutEffect,useRef}=React;
+const {useState,useEffect,useLayoutEffect,useRef,useMemo}=React;
 const {authFetch}=require('../helper');
 const {validateAppearance,migrateAppearance,legacyAppearance,activeTheme,applyTheme}=require('../../shared/appThemes');
 const URL='/api/preferences/appearance',KEY='rr:appearance:v1';
@@ -17,7 +17,7 @@ async function request(options){
 function useAppearance(){
  const [settings,setSettings]=useState(initial),[preview,setPreview]=useState(null),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[reload,setReload]=useState(0);
  const saving=useRef(false);
- const theme=preview||activeTheme(settings);
+ const theme=useMemo(()=>preview||activeTheme(settings),[preview,settings]);
  useLayoutEffect(()=>applyTheme(document.documentElement,theme),[theme]);
  useEffect(()=>{
   let alive=true;setReady(false);setError('');
