@@ -47,7 +47,7 @@ Do not deploy to the user's running Unraid installation unless the user explicit
 - Public distribution through Unraid Community Applications is a long-term product goal. Follow [the public release roadmap](docs/PUBLIC-RELEASE-ROADMAP.md); do not publish images or submit an application until the user explicitly approves release and the compliance/security gates are satisfied.
 - Maintain consistent visual language, responsive behaviour, accessibility, and clear explanations for trading metrics.
 - Use application-themed modal dialogs for app-controlled confirmations, warnings and text entry; never use blocking browser alert/confirm/prompt. Reuse AppModal and ConfirmationProvider/useConfirm. Native file pickers, permissions and beforeunload warnings are browser-owned exceptions.
-- For Dashboard and Analytics, preserve the shared tile-catalogue direction: useful components should be reusable, tile content should adapt to available space, and existing page layouts should not be disrupted without an explicit design decision.
+- For Dashboard and Analytics, preserve the shared tile-catalogue direction: useful components should be reusable, tile content should adapt to available space, and existing page layouts should not be disrupted without an explicit design decision. Real and virtual accounts are separate data domains, not separate user interfaces: reuse the same pages, tile catalogues, calendar views and saved layouts. Virtual chronology belongs in the shared data/period interface; never rewrite source timestamps or mix independent virtual accounts.
 - Keep visual/design decisions documented and distinguish established decisions from proposals and unfinished work.
 
 ## Documentation is part of the implementation
