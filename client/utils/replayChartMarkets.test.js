@@ -50,3 +50,22 @@ test('drawings from a parked symbol survive separately from an active symbol',()
   assert.deepEqual(saved.cells[0].chart.drawings,[]);
   assert.deepEqual(saved.cells[1].chart.drawings,[{id:'latest'}]);
 });
+
+test('new practice month rebinds chart configuration without prior source fingerprints or drawings',()=>{
+ const {preferredPracticeMarket,carryPracticeLayout}=require('./replayChartMarkets');
+ const execution={...markets[1],displaySymbol:'MNQ [NEW]'};
+ const context={...markets[2],displaySymbol:'MGC [NEW]'};
+ const setup={marketKey:'MNQ::MNQH6',layout:{kind:'grid',layout:'1x2',active:1,sync:{drawings:true},cells:[
+  {marketKey:'MNQ::MNQH6',timeframe:'5m',chart:{version:3,chartType:'candlestick',indicators:[{id:'ema',params:{period:20}}]}},
+  {marketKey:'MGC::MGCZ6',timeframe:'10s',chart:{version:3,chartType:'candlestick',drawings:[{id:'old'}],orders:[{}],alerts:[{}]}}
+ ]}};
+ assert.equal(preferredPracticeMarket([execution,context],setup.marketKey),execution);
+ const layout=carryPracticeLayout(setup,[execution,context],execution);
+ assert.equal(layout.layout,'1x2');assert.equal(layout.active,1);
+ assert.equal(layout.cells[0].symbol,execution.displaySymbol);assert.equal(layout.cells[0].timeframe,'5m');
+ assert.equal(layout.cells[1].symbol,context.displaySymbol);assert.notEqual(layout.cells[1].timeframe,'10s');
+ assert.deepEqual(layout.cells[0].chart.indicators,setup.layout.cells[0].chart.indicators);
+ assert.deepEqual(layout.cells[1].chart.drawings,[]);assert.deepEqual(layout.cells[1].chart.orders,[]);assert.deepEqual(layout.cells[1].chart.alerts,[]);
+ assert.deepEqual(layout.rrContextSources,{});assert.deepEqual(layout.rrDrawings,{});
+ assert.equal(carryPracticeLayout(setup,[execution],execution).cells[1].symbol,execution.displaySymbol);
+});
