@@ -21,4 +21,12 @@ function toggleSidebarLayout(layout){
  const width=snapWidth(layout.width);
  return width===MIN_WIDTH?{width:layout.expandedWidth,expandedWidth:layout.expandedWidth}:{width:MIN_WIDTH,expandedWidth:width};
 }
-module.exports={MIN_WIDTH,COLLAPSE_THRESHOLD,DEFAULT_WIDTH,MAX_WIDTH,normalizeWidth,snapWidth,readSidebarLayout,saveSidebarLayout,toggleSidebarLayout};
+// The preview is positioned against the actual collapsed link, not the
+// sidebar's scroll container. Preserve icon alignment and clamp to viewport.
+function sidebarPreviewRect(rect,expandedWidth,viewportWidth,viewportHeight,active=false){
+ if(rect.right<=0||rect.bottom<=0||rect.top>=viewportHeight||rect.left<0||rect.left>=viewportWidth-8)return null;
+ const width=Math.min(Math.max(184,normalizeWidth(expandedWidth)-24),viewportWidth-rect.left-8);
+ if(width<=rect.width)return null;
+ return {left:rect.left,top:rect.top,height:rect.height,width,paddingLeft:Math.max(0,(rect.width-20-(active?2:0))/2)};
+}
+module.exports={sidebarPreviewRect,MIN_WIDTH,COLLAPSE_THRESHOLD,DEFAULT_WIDTH,MAX_WIDTH,normalizeWidth,snapWidth,readSidebarLayout,saveSidebarLayout,toggleSidebarLayout};
