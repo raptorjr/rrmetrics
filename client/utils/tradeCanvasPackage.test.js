@@ -138,10 +138,24 @@ test('installed chart supports the native volume visibility and host style overr
 test('replay host disables native chart fullscreen in initial and future grid cells', () => {
   const fs=require('node:fs');
   const source=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
-  assert.equal(source.split("fullscreen: false, 'toolbar.fullscreen': false").length-1,2);
+  assert.equal(source.split("features: replayWidgetFeatures,").length-1,2);
+  assert.match(source,/fullscreen:\s*false\s*,\s*'toolbar\.fullscreen':\s*false/);
   assert.ok(source.includes('[data-replay-workspace] .tcw-toolbar [data-role="fullscreen"]'));
 });
 
+
+test('replay host disables native live status, range presets and calendar actions in all grid cells',()=>{
+  const fs=require('node:fs');
+  const source=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
+  const features=source.match(/const replayWidgetFeatures=\{([\s\S]*?)\n    \};/)?.[1];
+  assert.ok(features);
+  for(const key of ['statusBar.range','statusBar.rangeTimeframe','statusBar.goToDate','statusBar.market','statusBar.connection','statusBar.clock','hotkeys.goToDate','menu.chart.goToDate']){
+    assert.ok(features.includes("'"+key+"':false"),key);
+  }
+  assert.match(features,/\bgoToDate:false/);
+  assert.equal(source.split("features: replayWidgetFeatures,").length-1,2);
+  assert.ok(source.includes("id:'rr-replay-go-to'"));
+});
 
 test('installed chart package supports independent static replay markets',()=>{
   assert.equal(typeof ChartWidget.prototype.setHostTimeframes,'function');
