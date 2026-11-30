@@ -9,6 +9,7 @@ module.exports = {
     extend: {
       colors: {
         accent: 'rgb(var(--accent) / <alpha-value>)',
+        'accent-secondary': 'rgb(var(--accent-secondary) / <alpha-value>)',
         'accent-text': 'rgb(var(--accent-text) / <alpha-value>)',
         'bg-page': 'rgb(var(--bg-page) / <alpha-value>)',
         'bg-surface': 'rgb(var(--bg-surface) / <alpha-value>)',
