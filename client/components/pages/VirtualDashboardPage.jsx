@@ -35,12 +35,14 @@ function VirtualCalendar({periods}){
 function Curve({values,labels}){
  if(values.length<2)return <div className="h-full flex items-center justify-center text-sm text-text-secondary">No results yet</div>;
  const w=540,h=190,pad=14,left=86,right=15,bottom=28;
- const low=Math.min(...values),high=Math.max(...values),range=high-low||1;
+ let low=values.reduce((min,v)=>Math.min(min,v),Infinity),high=values.reduce((max,v)=>Math.max(max,v),-Infinity);
+ if(low===high){const padding=Math.max(1,Math.abs(low)*.01);low-=padding;high+=padding;}
+ const range=high-low;
  const x=i=>left+i*(w-left-right)/(values.length-1),y=v=>pad+(high-v)*(h-pad-bottom)/range;
  return <svg viewBox={'0 0 '+w+' '+h} className="w-full h-full min-h-[130px]" role="img" aria-label="Performance in virtual sequence">
   {[0,.5,1].map(f=>{const v=low+range*f;return <g key={f}><line x1={left} x2={w-right} y1={y(v)} y2={y(v)} stroke="rgb(var(--border))"/><text x={left-6} y={y(v)+4} textAnchor="end" fontSize="10" fill="rgb(var(--text-secondary))">{money(v)}</text></g>;})}
   <polyline fill="none" stroke="rgb(var(--accent))" strokeWidth="2" points={values.map((v,i)=>x(i)+','+y(v)).join(' ')}/>
-  {[0,values.length-1].map(i=><g key={i}><circle cx={x(i)} cy={y(values[i])} r="3" fill="rgb(var(--accent))"><title>{labels[i]}: {money(values[i])}</title></circle><text x={x(i)} y={h-7} textAnchor={i===0?'start':'end'} fontSize="10" fill="rgb(var(--text-secondary))">{labels[i]}</text></g>)}
+  {[...new Set(Array.from({length:Math.min(5,values.length)},(_,i)=>Math.round(i*(values.length-1)/Math.max(1,Math.min(5,values.length)-1))))].map(i=><g key={i}><circle cx={x(i)} cy={y(values[i])} r="3" fill="rgb(var(--accent))"><title>{labels[i]}: {money(values[i])}</title></circle><text x={x(i)} y={h-7} textAnchor={i===0?'start':i===values.length-1?'end':'middle'} fontSize="10" fill="rgb(var(--text-secondary))">{labels[i]}</text></g>)}
  </svg>;
 }
 function MonthResults({periods}){
@@ -70,11 +72,11 @@ function VirtualDashboardPage({accounts,rawPeriods,onOpen,analytics=false,mixed=
   statTile('practiceBalance','Saved balance',money(model.balance),'Realized account balance at the end of the selected period, including partial exits; excludes unrealized P/L.'),
   statTile('practiceRealized','Realized P/L',money(model.realizedPnl),'Change in saved cash balance over the selected virtual months, including realized partial exits.',tone(model.realizedPnl)),
   statTile('practiceStart','Starting balance',money(model.startingBalance),'Balance at the beginning of the selected virtual period.'),
-  ...createPerformanceTiles({...model,sharpeRatio:0,sortinoRatio:0,kelly:{kellyPct:0,optimalRisk:0},kellyDrawdown:0}).filter(t=>safeIds.has(t.id)),
+  ...createPerformanceTiles({...model,sharpeRatio:0,sortinoRatio:0,kelly:{kellyPct:0,optimalRisk:0},kellyDrawdown:0}).filter(t=>safeIds.has(t.id)).map(t=>t.id==='totalPL'?{...t,label:'Closed-trade P/L',description:'P/L of completed trades; excludes realized partial exits on open positions.',render:()=> <StatCard label="Closed-trade P/L" value={money(model.stats.totalPL)} color={tone(model.stats.totalPL)} tooltip="Recorded P/L of completed trades, before unmodeled fees and slippage. Open partial exits are excluded."/>}:t.id==='maxDrawdown'?{...t,label:'Closed-trade drawdown',description:'Largest peak-to-trough decline in closed-trade P/L in virtual sequence.',render:()=> <StatCard label="Closed-trade drawdown" value={money(model.maxDrawdown)} color="text-negative" tooltip="Largest peak-to-trough decline in completed-trade P/L, not mark-to-market equity."/>}:t),
   ...createAnalyticsTiles(model.trades,compareVirtualTrades),
   panelTile('virtualCalendar','Virtual calendar','Day numbers are relative to each historical month using the futures trading day (18:00 New York). Days are shown in sequence, not aligned to fictional weekdays. Realized P/L uses exit fills; an unreconciled daily split is shown as unavailable. Future days are dimmed.',()=> <VirtualCalendar periods={selected}/>,4,4),
   panelTile('virtualMonthly','Monthly results','Saved realized P/L and ending balance for each virtual month, including an unfinished month at its saved checkpoint.',()=> <MonthResults periods={selected}/>,4,3),
-  panelTile('virtualBalanceCurve','Monthly balance','Saved balances at each virtual month boundary and the latest checkpoint. Not mark-to-market equity.',()=> <Curve values={selected.length?[selected[0].startingBalance,...selected.map(p=>p.balance)]:[]} labels={['Start',...selected.map(p=>p.label)]}/>,4,2),
+  panelTile('virtualBalanceCurve','Monthly balance','Saved balances at each virtual month boundary and the latest checkpoint. Not mark-to-market equity.',()=> <Curve values={selected.length?[selected[0].startingBalance,...selected.map(p=>p.balance)]:[]} labels={['Start',...selected.map(p=>'Y'+p.year+' '+p.month.slice(0,3))]}/>,4,2),
   panelTile('virtualTradeCurve','Closed-trade P/L curve','Cumulative completed-trade P/L ordered by virtual month, then actual exit time within that month. Open partial exits are not included.',()=> <Curve values={model.curve} labels={model.curve.map((_,i)=>i===0?'Start':'Trade '+i)}/>,4,2)
  ];
  if(!account)return null;
