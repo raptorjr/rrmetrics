@@ -4,7 +4,7 @@ const React = require('react');
 const { NO_ACCOUNTS, getTradeAccountEntries } = require('./utils/accountIdentity');
 const { useState, useEffect } = React;
 const useAccountScope=require('./utils/useAccountScope');
-const {filterAccountDomain,filterReplayAccounts,analyticsPage,tradingPage}=require('./utils/accountScope');
+const {filterAccountDomain,filterReplayAccounts,splitReplayAccounts,analyticsPage,tradingPage}=require('./utils/accountScope');
 const { createRoot } = require('react-dom/client');
 const { ConfirmationProvider }=require('./components/shared/AppModal');
 require('./styles/globals.css');
@@ -32,6 +32,7 @@ const SettingsPage = require('./components/pages/SettingsPage');
 const PreMarketPage = require('./components/pages/PreMarketPage');
 const StrategyPage = require('./components/pages/StrategyPage');
 const BacktestingPage = require('./components/pages/BacktestingPage');
+const PracticeAccountSummary=require('./components/shared/PracticeAccountSummary');
 const TradeSyncerPage = require('./components/pages/TradeSyncerPage');
 const TradeZellaImportPage = require('./components/pages/TradeZellaImportPage');
 const DotGrid = require('./components/shared/DotGrid');
@@ -492,14 +493,24 @@ const App = () => {
   const filteredTrades=filterAccountDomain(trades,'trading',selectedAccounts,accountBrokers);
   const scopedTrades=isBacktesting?filterAccountDomain(scope.replay.trades,'backtesting',scope.settings.backtesting):filteredTrades;
   const scopedAccounts=filterReplayAccounts(scope.replay.accounts,scope.settings.backtesting);
-  const dashboardProps=isBacktesting?{trades:scopedTrades,backtesting:true,replayAccounts:scopedAccounts,evalFilter:'all',sidebarCollapsed}:{trades:filteredTrades,onOpenForm:openForm,onManualSync:handleManualSync,brokerStatuses,onOpenAddTrade:openFormWithDate,onEditTrade:openEditForm,dailyNotes,onSaveNote:handleSaveNote,onDeleteNote:handleDeleteNote,tags,strategyRules,evalFilter,setEvalFilter,sidebarCollapsed};
+  const {practice:scopedPractice,backtests:scopedBacktests}=splitReplayAccounts(scopedAccounts);
+  const dashboardProps=isBacktesting?{trades:scopedTrades,backtesting:true,replayAccounts:scopedBacktests,evalFilter:'all',sidebarCollapsed}:{trades:filteredTrades,onOpenForm:openForm,onManualSync:handleManualSync,brokerStatuses,onOpenAddTrade:openFormWithDate,onEditTrade:openEditForm,dailyNotes,onSaveNote:handleSaveNote,onDeleteNote:handleDeleteNote,tags,strategyRules,evalFilter,setEvalFilter,sidebarCollapsed};
 
+  const renderVirtualAnalytics=classic=>{
+    if(!isBacktesting||!scopedPractice.length)return classic;
+    const mixed=scopedBacktests.length>0;
+    return <div className="space-y-4">
+      {!mixed&&<h1 className="text-2xl font-bold text-text-primary">{currentPage==='analytics'?'Analytics':'Dashboard'}</h1>}
+      <PracticeAccountSummary accounts={scopedPractice} mixed={mixed} onOpen={()=>navigate('backtesting')}/>
+      {mixed&&classic}
+    </div>;
+  };
   const renderPage = () => {
     if(analyticsPage(currentPage)&&!scope.ready)return <div className="p-6 text-text-secondary text-sm">{scope.loadError?<><p role="alert">Could not load account preferences: {scope.loadError}</p><button className="text-accent underline mt-2" onClick={scope.retryLoad}>Retry</button></>:'Loading account preferences…'}</div>;
-    if(analyticsPage(currentPage)&&isBacktesting&&(scope.replayLoading||scope.replayError))return <div className="p-6 text-text-secondary text-sm">{scope.replayError?<><p role="alert">Could not load backtesting accounts: {scope.replayError}</p><button className="text-accent underline mt-2" onClick={scope.refreshReplay}>Retry</button></>:'Loading backtesting accounts…'}</div>;
+    if(analyticsPage(currentPage)&&isBacktesting&&(scope.replayLoading||scope.replayError))return <div className="p-6 text-text-secondary text-sm">{scope.replayError?<><p role="alert">Could not load virtual accounts: {scope.replayError}</p><button className="text-accent underline mt-2" onClick={scope.refreshReplay}>Retry</button></>:'Loading virtual accounts…'}</div>;
     switch (currentPage) {
       case 'dashboard':
-        return <DashboardPage key={mode} {...dashboardProps} />;
+        return renderVirtualAnalytics(<DashboardPage key={mode} {...dashboardProps} />);
       case 'trades':
         return (
           <TradeListPage
@@ -516,7 +527,7 @@ const App = () => {
           />
         );
       case 'analytics':
-        return <AnalyticsPage key={mode} trades={scopedTrades} backtesting={isBacktesting} evalFilter={isBacktesting?'all':evalFilter} setEvalFilter={isBacktesting?undefined:setEvalFilter} />;
+        return renderVirtualAnalytics(<AnalyticsPage key={mode} trades={scopedTrades} backtesting={isBacktesting} evalFilter={isBacktesting?'all':evalFilter} setEvalFilter={isBacktesting?undefined:setEvalFilter} />);
       case 'strategy':
         return <StrategyPage trades={filteredTrades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} />;
       case 'premarket':

@@ -108,18 +108,20 @@ export function getReplaySession(db: Db, owner: string, session: string) {
 // especially after partial exits. Never insert these records into real trades.
 export function replayAnalytics(db: Db, owner: string) {
   return db.transaction(() => {
-    // Randomized historical dates are not the practice account's chronology.
-    // Until virtual period analytics is implemented, expose finite backtests only.
-    const rows=db.prepare(`SELECT s.* FROM replay_sessions s JOIN replay_account_sessions m ON m.session_id=s.id JOIN replay_account_modes am ON am.account_id=m.account_id WHERE s.user_id=? AND am.mode='backtest' ORDER BY s.updated_at DESC`).all(owner) as Row[];
+    // Account discovery includes both replay modes, even before any trades.
+    // Only the date-based trade projection is restricted to finite backtests:
+    // randomized historical timestamps are not the practice chronology.
+    const rows=db.prepare('SELECT * FROM replay_sessions WHERE user_id=? ORDER BY updated_at DESC').all(owner) as Row[];
     const summaries=rows.map(row=>view(db,row));
     const accounts=summaries.filter(s=>!s.sealed).map(latest=>{
       const members=summaries.filter(s=>s.accountId===latest.accountId);
       const trades=members.flatMap(s=>allTrades(db,s.id));
-      return {...latest,id:latest.accountId,name:latest.accountName,key:'replay::'+latest.accountId,provider:'replay',currencyCode:'USD',
+      return {...latest,id:latest.accountId,name:latest.accountName,periodName:latest.name,key:'replay::'+latest.accountId,provider:'replay',currencyCode:'USD',
         startingBalance:latest.accountStartingBalance,realizedPnl:latest.balance-latest.accountStartingBalance,
         tradeCount:trades.length,winRate:trades.length?100*trades.filter(t=>t.pnl>0).length/trades.length:0};
     });
-    const trades=rows.flatMap(row=>{
+    const classicIds=new Set(summaries.filter(s=>s.mode==='backtest').map(s=>s.id));
+    const trades=rows.filter(row=>classicIds.has(row.id)).flatMap(row=>{
       const checkpoint=row.checkpoint_json?JSON.parse(row.checkpoint_json):null;
       const m=membership(db,row);
       return allTrades(db,row.id).map(t=>({

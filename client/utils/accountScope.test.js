@@ -35,3 +35,12 @@ test('multiple replay sessions share an account without merging real trade ident
  assert.equal(getTradeAccountKey(second),'replay::a');
  assert.deepEqual(filterAccountDomain([first,second,other],'backtesting',['replay::a']),[first,second]);
 });
+
+ test('virtual account selection includes practice without mixing it with historical-date backtests',()=>{
+ const {splitReplayAccounts}=require('./accountScope');
+ const practice={key:'replay::practice',mode:'practice',tradeCount:10},classic={key:'replay::classic',mode:'backtest',tradeCount:0};
+ assert.deepEqual(splitReplayAccounts(filterReplayAccounts([practice,classic],[])),{practice:[practice],backtests:[classic]});
+ assert.deepEqual(splitReplayAccounts(filterReplayAccounts([practice,classic],[practice.key])),{practice:[practice],backtests:[]});
+ assert.deepEqual(splitReplayAccounts(filterReplayAccounts([practice,classic],[classic.key])),{practice:[],backtests:[classic]});
+ assert.deepEqual(splitReplayAccounts(filterReplayAccounts([practice,classic],[NO_ACCOUNTS])),{practice:[],backtests:[]});
+ });
