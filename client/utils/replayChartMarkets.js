@@ -1,4 +1,4 @@
-const { timeframeSeconds } = require('./historicalReplay');
+const { timeframeSeconds,replayChartIntervals } = require('./historicalReplay');
 const { normalizeOhlcvRows } = require('./backtestingReplay');
 const { createReplayPageLoader } = require('./replayPageLoader');
 
@@ -83,4 +83,23 @@ function verifyContextSource(series,saved) {
     throw Error('Historical context source has changed: '+series.market.label+'. Saved trades are preserved.');
   }
 }
-module.exports={replayMarketSymbol,catalogueSymbols,revealedCount,toChartBars,canTradeReplayChart,guardMenuItems,layoutSymbols,cleanReplayLayout,loadContextSeries,loadPagedContextSeries,verifyContextSource};
+// Rebind a visual-only seed to the new month. Exact contract if available,
+ // otherwise the same instrument root, otherwise the execution instrument.
+function preferredPracticeMarket(markets,key){
+  if(!key)return null;
+  return markets.find(m=>m.key===key)||markets.find(m=>m.instrument===key.split('::')[0])||null;
+}
+function carryPracticeLayout(setup,markets,executionMarket){
+  const source=setup?.layout;
+  if(!source?.cells?.length||!executionMarket)return null;
+  const cells=source.cells.map(cell=>{
+    const market=cell.marketKey===setup.marketKey?executionMarket:preferredPracticeMarket(markets,cell.marketKey)||executionMarket;
+    const symbol=replayMarketSymbol(market);
+    const intervals=replayChartIntervals(market.baseTimeframe,market.availableTimeframes,[],[cell.timeframe]);
+    const timeframe=intervals.menu.includes(cell.timeframe)?cell.timeframe:intervals.initial;
+    const chart=cell.chart?{...cell.chart,symbol,timeframe,viewport:{barWidth:8,barSpacing:2,offset:0},drawings:[],orders:[],positions:[],alerts:[]}:null;
+    return {v:1,symbol,timeframe,scaleMode:cell.scaleMode,invertScale:cell.invertScale,settings:cell.settings,chart};
+  });
+  return {v:1,kind:'grid',layout:source.layout,active:source.active,sync:{...source.sync,symbol:false,interval:false,drawings:true,replay:false},rrMultiSymbol:true,rrDrawings:{},rrContextSources:{},cells};
+}
+module.exports={preferredPracticeMarket,carryPracticeLayout,replayMarketSymbol,catalogueSymbols,revealedCount,toChartBars,canTradeReplayChart,guardMenuItems,layoutSymbols,cleanReplayLayout,loadContextSeries,loadPagedContextSeries,verifyContextSource};
