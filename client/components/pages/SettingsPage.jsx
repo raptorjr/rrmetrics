@@ -8,6 +8,7 @@ const { useBrokerConnection, TRADOVATE_BROKERS, BROKER_CONFIGS } = require('../.
 const AccountManagementPanel = require('../settings/AccountManagementPanel');
 const TradeZellaImportPage = require('./TradeZellaImportPage');
 const HistoricalFuturesProviderPanel = require('../settings/HistoricalFuturesProviderPanel');
+const ThemeSettings=require('../settings/ThemeSettings');
 
 const TIME_ZONE_OPTIONS = (() => {
   try {
@@ -368,7 +369,7 @@ const RobinhoodBrokerSection = ({ hook, expandedBroker, toggleBroker, brokerHead
   );
 };
 
-const SettingsPage = ({ onSyncComplete, onNavigate, onOpenImport, theme, onThemeChange, customColors, tags, triggerReload }) => {
+const SettingsPage = ({ onSyncComplete, onNavigate, onOpenImport, appearance, tags, triggerReload }) => {
   const askConfirm=useConfirm();
   const [activeTab, setActiveTab] = useState('providers');
   const [message, setMessage] = useState(null);
@@ -1674,109 +1675,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, onOpenImport, theme, onTheme
             </select>
           </div>
 
-          {/* Dark / Light toggle */}
-          <div className="flex items-center justify-between py-3">
-            <div>
-              <div className="text-text-primary text-sm font-medium">Theme</div>
-              <div className="text-text-tertiary text-xs mt-0.5">Choose your preferred appearance</div>
-            </div>
-            <div className="flex gap-1 bg-bg-input rounded-lg p-1">
-              <button
-                className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-                  (theme === 'dark' || theme === 'custom') ? 'bg-bg-surface text-text-primary' : 'text-text-secondary hover:text-text-primary'
-                }`}
-                onClick={() => onThemeChange('dark', { accent: customColors.accent || null })}
-              >
-                Dark
-              </button>
-              <button
-                className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-                  theme === 'light' ? 'bg-bg-surface text-text-primary' : 'text-text-secondary hover:text-text-primary'
-                }`}
-                onClick={() => onThemeChange('light', { accent: customColors.accent || null })}
-              >
-                Light
-              </button>
-            </div>
-          </div>
-
-          {/* Accent color picker — all users */}
-          <div className="mt-4 pt-4 border-t border-border">
-            <div className="flex items-center justify-between mb-3">
-              <div className="text-text-secondary text-sm font-medium">Accent Color</div>
-              {customColors.accent && (
-                <button
-                  className="text-text-tertiary text-xs hover:text-text-secondary transition-colors"
-                  onClick={() => {
-                    const baseTheme = theme === 'custom' ? 'dark' : theme;
-                    onThemeChange(baseTheme, { ...customColors, accent: null });
-                  }}
-                >
-                  Reset to default
-                </button>
-              )}
-            </div>
-            <div className="flex items-center gap-3">
-              <input
-                type="color"
-                value={customColors.accent || (theme === 'light' ? '#10B981' : '#BFFF00')}
-                onChange={(e) => {
-                  const baseTheme = theme === 'custom' ? 'dark' : theme;
-                  onThemeChange(baseTheme, { ...customColors, accent: e.target.value });
-                }}
-                className="w-10 h-10 rounded-lg border border-border cursor-pointer bg-transparent p-0.5"
-              />
-              <div>
-                <div className="text-text-primary text-sm">Primary / Accent</div>
-                <div className="text-text-muted text-xs font-mono">
-                  {customColors.accent || (theme === 'light' ? '#10B981' : '#BFFF00')}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Full customization */}
-          <div className="mt-4 pt-4 border-t border-border">
-            <div className="text-text-secondary text-sm font-medium mb-3">Full Theme Customization</div>
-            {(
-              <div className="space-y-4">
-                <div className="grid grid-cols-3 gap-4">
-                  {[
-                    { key: 'bgPage', label: 'Background', defaultVal: '#0B0E14' },
-                    { key: 'bgSurface', label: 'Elements', defaultVal: '#111111' },
-                    { key: 'textPrimary', label: 'Text', defaultVal: '#FFFFFF' },
-                    { key: 'positive', label: 'Bullish (Positive)', defaultVal: '#10B981' },
-                    { key: 'negative', label: 'Bearish (Negative)', defaultVal: '#EF4444' },
-                  ].map(({ key, label, defaultVal }) => (
-                    <div key={key} className="flex items-center gap-3">
-                      <input
-                        type="color"
-                        value={(customColors && customColors[key]) || defaultVal}
-                        onChange={(e) => {
-                          const updated = { ...customColors, [key]: e.target.value };
-                          onThemeChange('custom', updated);
-                        }}
-                        className="w-10 h-10 rounded-lg border border-border cursor-pointer bg-transparent p-0.5"
-                      />
-                      <div>
-                        <div className="text-text-primary text-sm">{label}</div>
-                        <div className="text-text-muted text-xs font-mono">{(customColors && customColors[key]) || defaultVal}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <button
-                  className="text-text-tertiary text-xs hover:text-text-secondary transition-colors"
-                  onClick={() => {
-                    const defaults = { bgPage: '#050505', bgSurface: '#111111', textPrimary: '#FFFFFF', accent: customColors.accent, positive: '#10B981', negative: '#EF4444' };
-                    onThemeChange('custom', defaults);
-                  }}
-                >
-                  Reset colors to defaults
-                </button>
-              </div>
-            )}
-          </div>
+          <div className="mt-4 pt-4 border-t border-border"><ThemeSettings appearance={appearance}/></div>
         </div>
       )}
     </div>
