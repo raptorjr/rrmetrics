@@ -160,8 +160,8 @@ test('practice selects a fixed twelve-month pool without replacement, carries ba
     const write=(a:typeof desktop,uri:string,method:string,body:unknown)=>a.request(uri,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const get=async(id:string)=>(await (await laptop.request(url+'/'+id)).json() as any).session;
     const availability='/api/backtesting/practice-availability';
-    assert.deepEqual(await (await desktop.request(availability)).json(),{availableMonths:13,requiredMonths:12,ready:true,testMonths:0,testReady:false});
-    assert.deepEqual(await (await other.request(availability)).json(),{availableMonths:0,requiredMonths:12,ready:false,testMonths:0,testReady:false});
+    assert.deepEqual(await (await desktop.request(availability)).json(),{availableMonths:13,requiredMonths:12,ready:true,testMonths:0,testReady:false,importedMarkets:['NQ'],marketChoices:[{instruments:['NQ'],commonMonths:13}],automaticMarkets:['NQ']});
+    assert.deepEqual(await (await other.request(availability)).json(),{availableMonths:0,requiredMonths:12,ready:false,testMonths:0,testReady:false,importedMarkets:[],marketChoices:[],automaticMarkets:null});
     const meta={name:'My practice',mode:'practice',startingBalance:50000};
     assert.equal((await write(other,url,'POST',meta)).status,400);
     assert.equal((await write(desktop,url,'POST',{...meta,startTime:start,endTime:end})).status,400);
@@ -169,7 +169,7 @@ test('practice selects a fixed twelve-month pool without replacement, carries ba
     const created=await write(desktop,url,'POST',meta);assert.equal(created.status,201);
     let session=(await created.json() as any).session;
     const accountId=session.accountId;
-    assert.equal(session.mode,'practice');assert.equal(session.name,'Year 1 · January');assert.equal(session.accountName,'My practice');
+    assert.equal(session.mode,'practice');assert.equal(session.name,'Year 1 · January');assert.equal(session.accountName,'My practice');assert.deepEqual(session.requiredMarkets,['NQ']);
     const storedPool=(db.prepare('SELECT month_pool_json FROM replay_account_modes WHERE account_id=?').get(accountId) as any).month_pool_json;
     const pool=JSON.parse(storedPool) as {startTime:string;endTime:string}[];
     assert.equal(pool.length,12);assert.equal(pool.some(m=>m.startTime===start),false);
@@ -297,7 +297,7 @@ test('separate MNQ files support multi-month backtests and a three-month partial
    db.prepare("INSERT INTO market_data_file_datasets(id,user_id,file_id,data_kind,instrument,timeframe,timestamp_unit,row_count,start_time,end_time,normalized_storage_key) VALUES(?,'owner',?,'ohlcv','MNQ','10s','ms',100,?,?,?)").run('d'+i,'f'+i,start,end,'normalized/d'+i);
   });
   const {practiceAvailability,createReplaySession}=await import('../db/replay-sessions');
-  assert.deepEqual(practiceAvailability(db,'owner'),{availableMonths:2,requiredMonths:12,ready:false,testMonths:3,testReady:true});
+  assert.deepEqual(practiceAvailability(db,'owner'),{availableMonths:2,requiredMonths:12,ready:false,testMonths:3,testReady:true,importedMarkets:['MNQ'],marketChoices:[],automaticMarkets:null});
   const startTime=ranges[0][0],endTime=ranges[2][1];
   assert.ok(createReplaySession(db,'owner',{name:'Multi-file',startingBalance:50000,startTime,endTime}));
   assert.ok(createReplaySession(db,'owner',{name:'Practice',startingBalance:50000,mode:'practice',developmentTest:true}));
@@ -305,5 +305,39 @@ test('separate MNQ files support multi-month backtests and a three-month partial
   assert.equal(createReplaySession(db,'owner',{name:'Mixed contracts',startingBalance:50000,startTime,endTime}),null);
   db.prepare("UPDATE market_data_file_datasets SET source_symbol=NULL,start_time='2026-11-01T23:00:10.000Z' WHERE id='d2'").run();
   assert.equal(createReplaySession(db,'owner',{name:'Real boundary gap',startingBalance:50000,startTime,endTime}),null);
+ }finally{db.close();}
+});
+
+test('practice automatically includes all compatible markets, asks only for coverage compromises and freezes the chosen pool',async()=>{
+ const db=new Database(':memory:');try{
+  db.pragma('foreign_keys = ON');db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  db.prepare("INSERT INTO profiles(id,email,password_hash,created_at) VALUES('owner','owner@example.test','','2026-01-01')").run();
+  db.prepare("INSERT INTO market_data_providers(id,user_id,provider_type,display_name) VALUES('p','owner','historical_futures','Historical Futures')").run();
+  const add=(instrument:string,start:string,end:string)=>{
+    db.prepare("INSERT INTO market_data_files(id,user_id,provider_id,original_filename,input_format,file_size_bytes,content_sha256,import_status,original_storage_key) VALUES(?,'owner','p',?,'parquet',1,?,'ready',?)").run(instrument,instrument+'.parquet','hash'+instrument,'originals/'+instrument);
+    db.prepare("INSERT INTO market_data_file_datasets(id,user_id,file_id,data_kind,instrument,timeframe,timestamp_unit,row_count,start_time,end_time,normalized_storage_key) VALUES(?,'owner',?,'ohlcv',?,'1m','ms',500000,?,?,?)").run('d'+instrument,instrument,instrument,start,end,'normalized/'+instrument);
+  };
+  const start='2024-01-01T00:00:00.000Z',end='2024-12-31T23:59:00.000Z';
+  add('MNQ',start,end);add('ES',start,end);
+  const {practiceAvailability,createReplaySession,saveReplaySession,getReplaySession}=await import('../db/replay-sessions');
+  const meta={name:'Practice',mode:'practice',startingBalance:50000};
+  assert.deepEqual(practiceAvailability(db,'owner').automaticMarkets,['ES','MNQ']);
+  const automatic=createReplaySession(db,'owner',meta)!;assert.deepEqual(automatic.requiredMarkets,['ES','MNQ']);
+  add('GC','2025-01-01T00:00:00.000Z','2025-12-31T23:59:00.000Z');
+  const options=practiceAvailability(db,'owner');assert.equal(options.automaticMarkets,null);
+  assert.deepEqual(options.marketChoices,[{instruments:['ES','MNQ'],commonMonths:12},{instruments:['GC'],commonMonths:12}]);
+  assert.equal(createReplaySession(db,'owner',meta),null);
+  assert.equal(createReplaySession(db,'owner',{...meta,requiredMarkets:['ES','GC']}),null);
+  const selected=createReplaySession(db,'owner',{...meta,requiredMarkets:['MNQ','ES']})!;
+  assert.deepEqual(selected.requiredMarkets,['ES','MNQ']);
+  const checkpoint={version:1,marketKey:'MNQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index:1,barCount:2,time:Date.parse(selected.startTime)/1000+60,orderSequence:0,quantity:1,quantityPresets:[1,2,3,5,10],speed:83,speedMode:'time',orderType:'market',orderPrice:'',position:null,pendingOrder:null,layout:{v:1,kind:'grid',cells:[]}};
+  assert.equal('error' in saveReplaySession(db,'owner',selected.id,{revision:0,checkpoint,trades:[]}),false);
+  const next={name:'Next',mode:'practice',accountId:selected.accountId,previousSessionId:selected.id,previousRevision:1};
+  db.prepare("UPDATE market_data_files SET import_status='uploaded' WHERE id='ES'").run();
+  assert.equal(createReplaySession(db,'owner',next),null);
+  assert.equal(getReplaySession(db,'owner',selected.id)?.sealed,false);
+  db.prepare("UPDATE market_data_files SET import_status='ready' WHERE id='ES'").run();
+  const continued=createReplaySession(db,'owner',next)!;assert.deepEqual(continued.requiredMarkets,['ES','MNQ']);
+  assert.notEqual(continued.startTime,selected.startTime);
  }finally{db.close();}
 });
