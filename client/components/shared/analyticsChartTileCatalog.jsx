@@ -1,3 +1,4 @@
+const {compareTradeExits,tradeDayKey,formatVirtualKey}=require('../../utils/tradeChronology');
 const React = require('react');
 const { useMemo, useState } = React;
 const { getTradePL, runMonteCarloSimulation, groupTradesByDate } = require('../../utils/analytics');
@@ -261,7 +262,8 @@ const DailyNetPLTile = ({ trades }) => {
   const zeroY = yForValue(0);
   const gap = daily.length ? chartWidth / daily.length : chartWidth;
   const barWidth = Math.max(1, Math.min(8, gap * 0.72));
-  const dateLabel = value => { const [year,month,day] = value.split('-'); return month + '/' + day + '/' + year.slice(2); };
+  const virtual=trades.some(t=>t.virtualExitDayKey);
+  const dateLabel = value => { if(virtual)return formatVirtualKey(value,true); const [year,month,day] = value.split('-'); return month + '/' + day + '/' + year.slice(2); };
   const axisLabel = value => (value < 0 ? '-$' : '$') + Math.abs(value).toLocaleString('en-US', { maximumFractionDigits: 0 });
   return <Panel title={<span className="flex items-center gap-1">Net Daily P/L <InfoTooltip text="Net profit or loss for each trading day. Green bars are profitable days; red bars are losing days. The horizontal axis marks zero." /></span>}>
     <svg viewBox={'0 0 ' + width + ' ' + height} role="img" aria-label="Daily net profit and loss over time" preserveAspectRatio="none" className="dashboard-responsive-chart w-full flex-1 min-h-0">
@@ -277,7 +279,7 @@ const DailyNetPLTile = ({ trades }) => {
         const value=day.totalPL;
         const valueY=yForValue(value);
         const x=pad.left+index*gap+(gap-barWidth)/2;
-        return <rect key={date} x={x} y={Math.min(zeroY,valueY)} width={barWidth} height={Math.max(1,Math.abs(zeroY-valueY))} fill={value>=0?'rgb(var(--positive))':'rgb(var(--negative))'}><title>{date}: {day.tradeCount} trades · {(value < 0 ? '-$' : '$') + Math.abs(value).toFixed(2)}</title></rect>;
+        return <rect key={date} x={x} y={Math.min(zeroY,valueY)} width={barWidth} height={Math.max(1,Math.abs(zeroY-valueY))} fill={value>=0?'rgb(var(--positive))':'rgb(var(--negative))'}><title>{virtual?formatVirtualKey(date):date}: {day.tradeCount} trades · {(value < 0 ? '-$' : '$') + Math.abs(value).toFixed(2)}</title></rect>;
       })}
       {[0,1,2,3,4,5,6].map(index=>{
         const entry=daily[Math.round(index*(daily.length-1)/6)];
@@ -459,7 +461,7 @@ const createAnalyticsChartTiles = (trades = [], options = {}) => {
   const onEntryTimeModeChange = options.onEntryTimeModeChange || (() => {});
   const defs = Object.fromEntries(DEFINITIONS.map(item => [item.id, item]));
   const tile = (id, render) => ({ ...defs[id], preview: <Preview item={defs[id]} />, render });
-  const sorted = [...trades].sort((a, b) => new Date(a.exitTime) - new Date(b.exitTime));
+  const sorted = [...trades].sort(compareTradeExits);
   const cumulative = [];
   let running = 0;
   sorted.forEach(trade => { running += getTradePL(trade); cumulative.push(running); });
@@ -494,7 +496,7 @@ const createAnalyticsChartTiles = (trades = [], options = {}) => {
             <line x1={pad.left} x2={width-pad.right} y1={zeroY} y2={zeroY} stroke="rgb(var(--text-secondary))" strokeDasharray="4 4"/>
             {areaPath && <path d={areaPath} fill="url(#equity-area-gradient)"/>}
             {points.length>1 && <path d={path} fill="none" stroke={running>=0?'rgb(var(--positive))':'rgb(var(--negative))'} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>}
-            {[0,1,2,3,4,5,6].map(index=>{const pointIndex=Math.round(index*(sorted.length-1)/6); const isFirst=index===0, isLast=index===6; return sorted[pointIndex] ? <text key={index} x={pad.left+index*chartWidth/6} y={height-8} textAnchor={isFirst?'start':isLast?'end':'middle'} className={`chart-axis-label chart-x-label chart-x-label-${index}` } fill="rgb(var(--text-primary))" fontSize="12">{dateLabel(sorted[pointIndex].exitTime)}</text> : null;})}
+            {[0,1,2,3,4,5,6].map(index=>{const pointIndex=Math.round(index*(sorted.length-1)/6); const isFirst=index===0, isLast=index===6; return sorted[pointIndex] ? <text key={index} x={pad.left+index*chartWidth/6} y={height-8} textAnchor={isFirst?'start':isLast?'end':'middle'} className={`chart-axis-label chart-x-label chart-x-label-${index}` } fill="rgb(var(--text-primary))" fontSize="12">{sorted[pointIndex].virtualExitDayKey?formatVirtualKey(tradeDayKey(sorted[pointIndex]),true):dateLabel(sorted[pointIndex].exitTime)}</text> : null;})}
           </svg>
         </div>
       </div> : <p className="text-sm text-text-tertiary">No trades available</p>}
