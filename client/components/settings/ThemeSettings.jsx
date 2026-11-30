@@ -24,7 +24,7 @@ function ThemeSettings({appearance}){
  const open=(theme,edit=false)=>{
   if(!edit&&settings.customThemes.length>=40)return;
   setEditing(edit);
-  changeDraft({...theme,id:edit?theme.id:'custom:'+crypto.randomUUID(),name:edit?theme.name:theme.name+' copy',colors:{...theme.colors}});
+  changeDraft({...theme,id:edit?theme.id:'custom:'+Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join(''),name:edit?theme.name:(theme.name.slice(0,75)+' copy'),colors:{...theme.colors}});
  };
  const commit=async()=>{
   if(!draft||!draft.name.trim())return;
