@@ -17,14 +17,24 @@ const backtesting = new Hono<HonoEnv>();
 // This acknowledgement is monotonic and separate from chart settings.
 const VIRTUAL_INTRO_KEY='virtual-trading', VIRTUAL_INTRO_VERSION=1;
 backtesting.get('/api/backtesting/virtual-introduction', requiresLogin, (c)=>{
-  const row=c.get('db').prepare('SELECT version FROM feature_introductions WHERE user_id=? AND feature_key=?').get(c.get('user').id,VIRTUAL_INTRO_KEY) as {version:number}|undefined;
-  return c.json({seen:(row?.version??0)>=VIRTUAL_INTRO_VERSION});
+  try {
+    const row=c.get('db').prepare('SELECT version FROM feature_introductions WHERE user_id=? AND feature_key=?').get(c.get('user').id,VIRTUAL_INTRO_KEY) as {version:number}|undefined;
+    return c.json({seen:(row?.version??0)>=VIRTUAL_INTRO_VERSION});
+  }catch(err){
+    console.error('Virtual introduction load failed:',err);
+    return c.json({error:'Could not load introduction preference.'},500);
+  }
 });
 backtesting.put('/api/backtesting/virtual-introduction', requiresLogin, (c)=>{
-  c.get('db').prepare(`INSERT INTO feature_introductions(user_id,feature_key,version,dismissed_at) VALUES(?,?,?,?)
-    ON CONFLICT(user_id,feature_key) DO UPDATE SET version=excluded.version,dismissed_at=excluded.dismissed_at
-    WHERE feature_introductions.version<excluded.version`).run(c.get('user').id,VIRTUAL_INTRO_KEY,VIRTUAL_INTRO_VERSION,new Date().toISOString());
-  return c.json({seen:true});
+  try {
+    c.get('db').prepare(`INSERT INTO feature_introductions(user_id,feature_key,version,dismissed_at) VALUES(?,?,?,?)
+      ON CONFLICT(user_id,feature_key) DO UPDATE SET version=excluded.version,dismissed_at=excluded.dismissed_at
+      WHERE feature_introductions.version<excluded.version`).run(c.get('user').id,VIRTUAL_INTRO_KEY,VIRTUAL_INTRO_VERSION,new Date().toISOString());
+    return c.json({seen:true});
+  }catch(err){
+    console.error('Virtual introduction save failed:',err);
+    return c.json({error:'Could not save introduction preference.'},500);
+  }
 });
 
 // The implicit local profile, not a client-supplied ID, owns these preferences.
