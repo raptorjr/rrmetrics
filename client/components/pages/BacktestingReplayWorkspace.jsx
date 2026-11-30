@@ -791,7 +791,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     <div ref={workspaceRef} data-replay-workspace="true" className="fixed inset-0 z-[9999] bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
       <header className="shrink-0 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-bg-surface px-3 py-2">
         <div className="min-w-0">
-          <button type="button" disabled={savingExit||historicalLoading} onClick={()=>void saveExit()} className="max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40" title="Save & exit">← {savingExit?'Saving…':'Save & exit'}</button>
+          <button type="button" disabled={savingExit||historicalLoading} onClick={()=>void saveExit()} className="w-[7.5rem] max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40" title="Save & exit">← {savingExit?'Saving…':'Save & exit'}</button>
         </div>
         <div className="min-w-0 overflow-x-auto">
           <div data-replay-account-group="true" className="flex w-max mx-auto items-center gap-4 whitespace-nowrap text-xs bg-bg-input border border-border rounded-lg px-3 py-1.5">
@@ -803,7 +803,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           </div>
         </div>
         <div className="flex min-w-0 justify-end items-center gap-2">
-          <span role="status" className={'min-w-0 text-xs truncate '+(/^(Saving|Restoring|Restarting|Not saved|Waiting)/.test(saveStatus)?'text-text-secondary':'text-negative')} title={saveStatus==='Saved'?undefined:saveStatus}>{saveStatus==='Saved'?'':saveStatus}</span>
+          <span role="status" className={'w-[7.5rem] shrink-0 text-right text-xs truncate '+(/^(Saved$|Saving|Restoring|Restarting|Not saved|Waiting)/.test(saveStatus)?'text-text-secondary':'text-negative')} title={saveStatus}>{saveStatus}</span>
           <button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button>
         </div>
       </header>
