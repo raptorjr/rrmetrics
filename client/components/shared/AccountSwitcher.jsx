@@ -81,7 +81,7 @@ const AccountSwitcher = ({ trades, selectedAccounts, setSelectedAccounts, collap
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button title={modeLabel+' · '+label} className={cn('flex items-center w-full px-3 py-2.5 rounded-lg border border-border bg-bg-input/50 hover:bg-bg-input transition-colors text-sm text-left', collapsed && 'justify-center px-2')}>
+        <button title={modeLabel+' · '+label} aria-label={'Select accounts · '+modeLabel+' · '+label} className={cn('flex items-center w-full px-3 py-2.5 rounded-lg border border-border bg-bg-input/50 hover:bg-bg-input transition-colors text-sm text-left', collapsed && 'justify-center px-2')}>
           <Avatar className="h-6 w-6 flex-shrink-0">
             <AvatarFallback className="text-[10px] font-semibold text-text-secondary bg-accent/15">{isAllSelected ? 'A' : isNoneSelected ? '0' : label.charAt(0).toUpperCase()}</AvatarFallback>
           </Avatar>
