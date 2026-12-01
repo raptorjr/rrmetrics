@@ -1,4 +1,3 @@
-import { listRiskProfiles, writeRiskProfile, deleteRiskProfile } from '../db/risk-profiles';
 import { readConcentrationSettings, saveConcentrationSettings, validateConcentrationSettings } from '../db/concentration-settings';
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
@@ -87,23 +86,6 @@ backtesting.put('/api/backtesting/concentration-settings', requiresLogin, async(
   catch(err){console.error('Concentration settings save failed:',err);return c.json({error:'Could not save concentration settings.'},500);}
 });
 
-// Personal risk profiles are optional and owner-scoped, not broker rules.
-backtesting.get('/api/backtesting/risk-profiles', requiresLogin, (c)=>c.json({profiles:listRiskProfiles(c.get('db'),c.get('user').id)}));
-backtesting.post('/api/backtesting/risk-profiles', requiresLogin, async(c)=>{
- let body:unknown;try{body=await c.req.json();}catch{return c.json({error:'Invalid profile.'},400);}
- const result=writeRiskProfile(c.get('db'),c.get('user').id,null,body);
- return 'error' in result?c.json({error:result.error},result.status):c.json(result,201);
-});
-backtesting.put('/api/backtesting/risk-profiles/:id', requiresLogin, async(c)=>{
- let body:unknown;try{body=await c.req.json();}catch{return c.json({error:'Invalid profile.'},400);}
- const result=writeRiskProfile(c.get('db'),c.get('user').id,c.req.param('id'),body);
- return 'error' in result?c.json({error:result.error},result.status):c.json(result);
-});
-backtesting.delete('/api/backtesting/risk-profiles/:id', requiresLogin, async(c)=>{
- let body:unknown;try{body=await c.req.json();}catch{return c.json({error:'Invalid profile.'},400);}
- const result=deleteRiskProfile(c.get('db'),c.get('user').id,c.req.param('id'),body);
- return 'error' in result?c.json({error:result.error},result.status):c.json(result);
-});
 backtesting.put('/api/backtesting/replay-sessions/:id/risk-profile', requiresLogin, async(c)=>{
  let body:unknown;try{body=await c.req.json();}catch{return c.json({error:'Invalid assignment.'},400);}
  const result=replaySessions.assignReplayRisk(c.get('db'),c.get('user').id,c.req.param('id'),body);
