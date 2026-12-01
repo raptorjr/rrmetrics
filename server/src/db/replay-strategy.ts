@@ -21,13 +21,13 @@ export function validStrategyCheckpoint(db:Db,owner:string,c:Json,prior:Json|nul
  };
  const chosen=c.strategyChecklist??null;
  const selected=chosen===null?null:resolve(chosen);
- if(chosen!==null&&(!selected||!object(chosen)||Object.keys(chosen).length!==3||!validAnswers(selected.definition,chosen.answers)))return false;
+ if(chosen!==null&&(!selected||!object(chosen)||Object.keys(chosen).some(k=>!['strategyId','version','answers','policy'].includes(k))||(chosen.policy!==undefined&&!['fixed','preferred','latest'].includes(chosen.policy))||!validAnswers(selected.definition,chosen.answers)))return false;
  if(restart)return chosen===null||chosen.answers.length===0;
  if(prior&&prior.index===prior.barCount-1&&!prior.position&&!prior.pendingOrder&&!same(prior.strategyChecklist,chosen))return false;
  // Do not change strategy while the same position or working order continues.
  const samePosition=!!prior?.position&&(prior.position.id===c.position?.id);
  const samePending=!!prior?.pendingOrder&&(prior.pendingOrder.id===c.pendingOrder?.id);
- if((samePosition||samePending)&&!sameRef(prior?.strategyChecklist,chosen))return false;
+ if((samePosition||samePending)&&(!sameRef(prior?.strategyChecklist,chosen)||(prior?.strategyChecklist?.policy??'fixed')!==(chosen?.policy??'fixed')))return false;
  const seen=new Map<string,Json>();
  const evidence=(raw:unknown,latest:number)=>{
   if(!object(raw)||Object.keys(raw).length!==6||!validOrderId(raw.orderId,c.orderSequence)||!Number.isSafeInteger(raw.submittedAt)||raw.submittedAt<startTime||raw.submittedAt>latest||typeof raw.acknowledged!=='boolean')return false;

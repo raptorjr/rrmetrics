@@ -4,6 +4,13 @@
 - Six optional realized daily loss/profit and completed-round-trip count rules; choose Disabled, Warning or Enforced independently. Realized cash includes partial exits, percent limits use opening daily cash, daily reset follows 18:00 New York historical time. Lockouts prevent new or increased exposure while allowing protection, reductions, closing and playback. Explicit personal overrides are recorded and saved before new exposure resumes.
 - Append-only risk trigger/override observations and assignment snapshots remain separate from trade P/L. Existing accounts/data unchanged; additive schema, no TradeCanvas changes. No equity liquidation, prop rule enforcement or live trading; see [PERSONAL-RISK-MANAGEMENT.md](PERSONAL-RISK-MANAGEMENT.md). Browser acceptance remains required.
 
+## Strategy version and visual refinement batch
+
+- Published strategies retain parent version lineage and now have an explicit preferred version, independent of newest publication. The version tree supports branching from any published version, with existing selected versions remaining pinned by default. The existing Change dialog offers preferred, latest and specific versions, dynamic change notes, parent version and full definition preview. Automatic policies resolve only on opening a flat, uncompleted session without working orders, including the next virtual month. A change clears draft answers and displays the old and new version; original execution evidence remains immutable. Archived strategies retain their saved selection rather than auto-upgrading. Additive preference table, no trade migration.
+- Date-range and month controls share a 34px height; empty endpoints say Start date and End date.
+- Provider filters use existing provider identities, All / Prop Firms / Market Data / Brokers. TradeZella remains under All; coming-soon brokers retain their status. No unimplemented market-data capabilities are advertised. Remove aggregate connection counters, preserve connection limits and provider-specific status/configuration.
+- TradeCanvas #17 (pinned 7885cb9) draws white execution arrows, quantities and solid connectors with thin dark contrast outlines; direction and filled/outlined entry/exit semantics are unchanged.
+
 ## Chart execution history
 
 - Native TradeCanvas read-only execution overlay (TradeCanvas #16, pinned b078885) uses time-indexed history and price-anchored fills on the containing candle, optional related-execution lines and quantity labels, hover detail with masked time support. Does not use native paper execution or change recorded trades.

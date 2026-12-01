@@ -86,16 +86,16 @@ const DateRangePicker = ({ startDate, endDate, onChange }) => {
 
   return (
     <div className="relative" ref={rootRef}>
-      <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-3 px-3 py-2.5 bg-bg-input border border-border rounded-lg text-sm text-text-primary hover:border-accent transition-colors min-w-[270px]">
-        <span className="text-text-secondary">{startDate ? displayDate(startDate) : 'All dates'}</span>
+      <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-3 px-3 h-[34px] bg-bg-input border border-border rounded-lg text-sm text-text-primary hover:border-accent transition-colors min-w-[270px]">
+        <span className="text-text-secondary">{startDate ? displayDate(startDate) : 'Start date'}</span>
         <span className="text-text-muted">→</span>
-        <span className="text-text-secondary">{endDate ? displayDate(endDate) : startDate ? 'Select end' : 'Any date'}</span>
+        <span className="text-text-secondary">{endDate ? displayDate(endDate) : 'End date'}</span>
         <span className="ml-auto text-text-muted">▾</span>
       </button>
       {open && (
         <div className="absolute left-0 top-full mt-2 z-[80] bg-bg-surface border border-border rounded-xl shadow-2xl overflow-hidden w-[min(760px,calc(100vw-32px))]">
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-border">
-            <div className="font-semibold text-sm text-text-primary">{displayDate(startDate)} <span className="text-text-muted mx-2">→</span> {displayDate(endDate)}</div>
+            <div className="font-semibold text-sm text-text-primary">{displayDate(startDate)} <span className="text-text-muted mx-2">→</span> {endDate?displayDate(endDate):'End date'}</div>
             <button type="button" onClick={() => { onChange({ startDate: '', endDate: '' }); setSelectingEnd(false); }} className="text-xs text-text-secondary hover:text-text-primary">Clear dates</button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_180px]">

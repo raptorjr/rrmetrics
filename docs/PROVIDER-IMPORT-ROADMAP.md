@@ -57,3 +57,7 @@ Start with manual uploads using the shared import pipeline. Next add optional pr
 5. Publish honest provider verification status, supported formats and limitations, with regression tests in CI. Continue real-world validation as permitted. Consider companion app only after the server-side workflow is reliable.
 
 No existing provider is removed and no new broker API or CSV import capability is claimed by this planning change.
+
+## Provider category presentation
+
+The Settings provider grid is filtered by capability membership, with All, Prop Firms, Market Data and Brokers. Each provider has one stable identity and configuration panel. Existing capabilities determine category membership; a future provider can belong to multiple categories without duplicating connection credentials or tiles in All. No additional market-data capability is inferred merely from a broker's external offerings. TradeZella is a journal importer under All. Coming-soon provider tiles retain that status. Aggregate connection counts are hidden; connection-limit enforcement and per-tile status remain unchanged. Category-specific configuration sections will be added when a provider actually supports multiple capabilities.

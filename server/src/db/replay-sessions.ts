@@ -1,5 +1,5 @@
 import { validManagementObservations } from './replay-reviews';
-import { getPublishedStrategy } from './strategy-catalogue';
+import { getPublishedStrategy, resolveStrategyPolicy } from './strategy-catalogue';
 import { validStrategyCheckpoint } from './replay-strategy';
 import { findRiskProfile, readRiskAssignment, recordRiskAssignment, readRiskHistory, RULE_IDS, type RiskProfile } from './risk-profiles';
 import { readConcentrationSettings, validateConcentrationObservation } from './concentration-settings';
@@ -109,8 +109,11 @@ export function getReplaySession(db: Db, owner: string, session: string) {
         layout:l?.kind==='grid'&&cells.length?{v:1,kind:'grid',layout:l.layout,active:l.active,sync:l.sync,cells}:null};
     }
   }
-  const selectedStrategy=strategyRef?getPublishedStrategy(db,owner,strategyRef.strategyId,strategyRef.version):null;
-  return {...detail,priorSessions,priorSetup,selectedStrategy,strategySelectionUnavailable:!!strategyRef&&!selectedStrategy,riskProfile:readRiskAssignment(db,owner,detail.accountId),riskHistory:readRiskHistory(db,session)};
+  const strategyPolicy=strategyRef?.policy??'fixed';
+  const safeBoundary=detail.status!=='completed'&&!detail.checkpoint?.position&&!detail.checkpoint?.pendingOrder;
+  const selectedStrategy=strategyRef?(safeBoundary?resolveStrategyPolicy(db,owner,strategyRef.strategyId,strategyRef.version,strategyPolicy):getPublishedStrategy(db,owner,strategyRef.strategyId,strategyRef.version)):null;
+  const strategyVersionChanged=!!selectedStrategy&&selectedStrategy.version!==strategyRef?.version;
+  return {...detail,priorSessions,priorSetup,selectedStrategy,strategyPolicy,strategyVersionChanged,strategyPreviousVersion:strategyVersionChanged?strategyRef.version:null,strategySelectionUnavailable:!!strategyRef&&!selectedStrategy,riskProfile:readRiskAssignment(db,owner,detail.accountId),riskHistory:readRiskHistory(db,session)};
 }
 // Read-only analytics projection. The replay trade's recorded P/L is authoritative,
 // especially after partial exits. Never insert these records into real trades.
