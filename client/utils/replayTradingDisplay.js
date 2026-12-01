@@ -1,3 +1,4 @@
+const {normalizeExecutionHistory}=require('./replayExecutionHistory');
 const LABEL_UNITS = [
   { id: 'currency', label: 'Currency ($)' },
   { id: 'points', label: 'Points' },
@@ -23,13 +24,13 @@ async function loadReplayChartPreferences(request){
   const response=await request(SETTINGS_URL);
   if(!response.ok)throw Error('Could not load trading settings.');
   const data=await response.json();
-  return {units:normalizeTradingDisplay(data.settings?.labelUnits),memory:normalizeReplayMemory(data.settings?.memory),tagSide:normalizeTagSide(data.settings?.tagSide),showNavigation:data.settings?.showNavigation!==false};
+  return {units:normalizeTradingDisplay(data.settings?.labelUnits),memory:normalizeReplayMemory(data.settings?.memory),tagSide:normalizeTagSide(data.settings?.tagSide),showNavigation:data.settings?.showNavigation!==false,executionHistory:normalizeExecutionHistory(data.settings?.executionHistory)};
 }
-async function saveReplayChartPreferences(units,memory,request,tagSide='right',showNavigation=true){
-  const response=await request(SETTINGS_URL,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,labelUnits:normalizeTradingDisplay(units),memory:normalizeReplayMemory(memory),tagSide:normalizeTagSide(tagSide),showNavigation:showNavigation!==false})});
+async function saveReplayChartPreferences(units,memory,request,tagSide='right',showNavigation=true,executionHistory){
+  const response=await request(SETTINGS_URL,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,labelUnits:normalizeTradingDisplay(units),memory:normalizeReplayMemory(memory),tagSide:normalizeTagSide(tagSide),showNavigation:showNavigation!==false,...(executionHistory!==undefined?{executionHistory:normalizeExecutionHistory(executionHistory)}:{})})});
   if(!response.ok)throw Error('Could not save trading settings.');
   const {settings}=await response.json();
-  return {units:normalizeTradingDisplay(settings.labelUnits),memory:normalizeReplayMemory(settings.memory),tagSide:normalizeTagSide(settings.tagSide),showNavigation:settings.showNavigation!==false};
+  return {units:normalizeTradingDisplay(settings.labelUnits),memory:normalizeReplayMemory(settings.memory),tagSide:normalizeTagSide(settings.tagSide),showNavigation:settings.showNavigation!==false,executionHistory:normalizeExecutionHistory(settings.executionHistory)};
 }
 async function loadTradingDisplay(request) {
   const response = await request(SETTINGS_URL);
