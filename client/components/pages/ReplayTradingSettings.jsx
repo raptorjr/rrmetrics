@@ -1,11 +1,13 @@
+const {defaultExecutionHistory,validExecutionCount,MAX_COMPLETED_TRADES}=require('../../utils/replayExecutionHistory');
 const React = require('react');
 const InfoTooltip=require('../shared/InfoTooltip');
 const { LABEL_UNITS, formatTradingAmounts, defaultMemory, RAW_CACHE_CHOICES, RETAINED_RESOLUTIONS } = require('../../utils/replayTradingDisplay');
 
-function ReplayTradingSettings({ dialogRef, units, onChange, tagSide, onTagSideChange, showNavigation, onNavigationChange, spec, status, error, onRetry, onSave, onDiscard, chartTheme, onChartThemeChange, memory, onMemoryChange, pagedMode }) {
+function ReplayTradingSettings({ dialogRef, units, onChange, tagSide, onTagSideChange, showNavigation, onNavigationChange, spec, status, error, onRetry, onSave, onDiscard, chartTheme, onChartThemeChange, memory, onMemoryChange, pagedMode, executionHistory, onExecutionHistoryChange }) {
   const entry = spec.basePrice;
   const ready = status === 'ready';
   const saving = status === 'saving';
+  const validCount=validExecutionCount(executionHistory.count);
   const close = () => { if (!saving) dialogRef.current?.close(); };
   const preview = (ticks) => formatTradingAmounts({
     side: 'buy', entryPrice: entry, currentPrice: entry + ticks * spec.tickSize, openQuantity: 1,
@@ -59,6 +61,17 @@ function ReplayTradingSettings({ dialogRef, units, onChange, tagSide, onTagSideC
           </div>
         </div>
         <div className="flex items-center gap-2"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showNavigation} disabled={!ready} onChange={e=>onNavigationChange(e.target.checked)}/>Show chart navigation controls</label><InfoTooltip text="Show or hide the zoom, scroll and reset buttons that appear when hovering near the bottom of the chart. Mouse and keyboard navigation remain available."/></div>
+        <div className="space-y-2 border-t border-border pt-3">
+          <div className="flex items-center gap-2"><h3 className="font-semibold text-sm">Trade history on chart</h3><InfoTooltip text="Shows recorded fills for the current replay period on its execution instrument. The limit counts completed trades, not individual fills. The open position is included independently. Filled triangles increase exposure, outlined triangles reduce it. Hover a marker for details; related fills can be joined in recorded order. Non-time-aligned charts do not show execution history."/></div>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={executionHistory.enabled} disabled={!ready} onChange={e=>onExecutionHistoryChange(h=>({...h,enabled:e.target.checked}))}/>Show executions</label>
+          <fieldset disabled={!ready||!executionHistory.enabled} className="space-y-2 disabled:opacity-50">
+            <legend className="text-xs text-text-secondary mb-1">Completed trades to display</legend>
+            {['last','custom','all'].map(mode=><div key={mode} className="flex gap-2 items-center text-sm min-h-[34px]"><label className="flex items-center gap-2"><input type="radio" name="rr-execution-history-mode" checked={executionHistory.mode===mode} onChange={()=>onExecutionHistoryChange(h=>({...h,mode,count:validExecutionCount(h.count)?h.count:5}))}/>{mode==='last'?'Last trade':mode==='custom'?'Last':'All trades'}</label>{mode==='custom'&&<><input aria-label="Number of completed trades" type="number" min="1" max={MAX_COMPLETED_TRADES} step="1" value={executionHistory.count} disabled={executionHistory.mode!=='custom'} onChange={e=>onExecutionHistoryChange(h=>({...h,count:e.target.value}))} aria-invalid={!validCount} className="w-24 rounded border border-border bg-bg-input px-2 py-1 text-sm disabled:opacity-50"/><span>trades</span></>}</div>)}
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={executionHistory.connect} onChange={e=>onExecutionHistoryChange(h=>({...h,connect:e.target.checked}))}/>Connect related executions</label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={executionHistory.quantities} onChange={e=>onExecutionHistoryChange(h=>({...h,quantities:e.target.checked}))}/>Show execution quantities</label>
+          </fieldset>
+          {!validCount&&<p role="alert" className="text-xs text-negative">Enter a whole number between 1 and {MAX_COMPLETED_TRADES.toLocaleString()}.</p>}
+        </div>
         <details className="border border-border rounded-lg p-3">
           <summary className="font-semibold text-sm cursor-pointer">Advanced · historical data cache</summary>
           <div className="space-y-3 mt-3">
@@ -71,11 +84,11 @@ function ReplayTradingSettings({ dialogRef, units, onChange, tagSide, onTagSideC
         {status === 'loading' && <p role="status" className="text-xs text-text-muted">Loading saved settings…</p>}
         {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-          <button type="button" disabled={!ready} className="text-sm text-text-secondary hover:text-text-primary disabled:opacity-40" onClick={() => {onChange(['currency']);onTagSideChange('right');onNavigationChange(true);onMemoryChange(defaultMemory());}}>Reset defaults</button>
+          <button type="button" disabled={!ready} className="text-sm text-text-secondary hover:text-text-primary disabled:opacity-40" onClick={() => {onChange(['currency']);onTagSideChange('right');onNavigationChange(true);onMemoryChange(defaultMemory());onExecutionHistoryChange(defaultExecutionHistory());}}>Reset defaults</button>
           <div className="flex items-center gap-2">
             <button type="button" disabled={saving} className="text-sm text-text-secondary disabled:opacity-40" onClick={close}>Cancel</button>
             {status === 'load-error' ? <button type="button" onClick={onRetry} className="rounded-lg bg-accent text-accent-text px-4 py-2 text-sm font-semibold">Retry</button> :
-              <button type="button" disabled={!ready} className="rounded-lg bg-accent text-accent-text px-4 py-2 text-sm font-semibold disabled:opacity-40" onClick={onSave}>{saving ? 'Saving…' : 'Save & close'}</button>}
+              <button type="button" disabled={!ready||!validCount} className="rounded-lg bg-accent text-accent-text px-4 py-2 text-sm font-semibold disabled:opacity-40" onClick={onSave}>{saving ? 'Saving…' : 'Save & close'}</button>}
           </div>
         </div>
       </div>

@@ -50,3 +50,5 @@ Retrospective reviews use an additive replay_trade_reviews table keyed to the sa
 ## Educational examples
 
 The catalogue contains a separate collapsible read-only collection of three illustrative strategies. Examples are not published catalogue records, have no verified performance, cannot be edited or deleted, and cannot be selected in the workspace. Creating from an example copies its definition into an independent draft with Record only and a zero optional threshold; the source disclaimer is carried into its notes. The user must explicitly save and publish their own version before selecting it.
+
+The reusable execution-history overlay has been added to TradeCanvas and connected to the replay workspace. This is the rendering foundation for chart-based Trade Review; the review popup itself still needs a historical chart, bounded reveal points and review navigation. Do not treat the replay overlay as completed review reconstruction.

@@ -59,6 +59,13 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],showNavigation:true})).status,200);
     assert.equal(readReplayChartSettings(db,'desktop-profile')?.showNavigation,true);
     for(const showNavigation of ['false',null,0])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],showNavigation})).status,400);
+    const executionHistory={enabled:true,mode:'custom',count:17,connect:false,quantities:true};
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],executionHistory})).status,200);
+    assert.deepEqual(readReplayChartSettings(db,'desktop-profile')?.executionHistory,executionHistory);
+    assert.equal((await put(desktop,{version:1,labelUnits:['points']})).status,200);
+    assert.deepEqual(readReplayChartSettings(db,'desktop-profile')?.executionHistory,executionHistory);
+    assert.equal(readReplayChartSettings(db,'other-profile')?.executionHistory,undefined);
+    for(const bad of [{...executionHistory,count:0},{...executionHistory,count:1.5},{...executionHistory,count:20001},{...executionHistory,mode:'invalid'},{...executionHistory,enabled:1},null])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],executionHistory:bad})).status,400);
     const intro='/api/backtesting/virtual-introduction';
     assert.deepEqual(await (await desktop.request(intro)).json(),{seen:false});
     assert.deepEqual(await (await desktop.request(intro,{method:'PUT'})).json(),{seen:true});
