@@ -23,7 +23,7 @@ const ConnectionRow = ({ name, connection, brokerType, onSync }) => {
       } else {
         const count = data.synced || 0;
         setResult({ type: 'success', message: count > 0 ? `Synced ${count} trade${count !== 1 ? 's' : ''}` : 'Already up to date' });
-        if (count > 0) onSync();
+        onSync();
       }
     } catch {
       setResult({ type: 'error', message: 'Sync failed' });
@@ -124,7 +124,7 @@ const SyncAllButton = ({ brokerType, label, onSync }) => {
       } else {
         const total = data.results?.reduce((sum, r) => sum + (r.tradesImported || 0), 0) || 0;
         setResult({ type: 'success', message: total > 0 ? `Synced ${total} trade${total !== 1 ? 's' : ''}` : 'Already up to date' });
-        if (total > 0) onSync();
+        onSync();
       }
     } catch {
       setResult({ type: 'error', message: 'Sync failed' });
