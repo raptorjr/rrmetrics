@@ -4,6 +4,11 @@
 - Six optional realized daily loss/profit and completed-round-trip count rules; choose Disabled, Warning or Enforced independently. Realized cash includes partial exits, percent limits use opening daily cash, daily reset follows 18:00 New York historical time. Lockouts prevent new or increased exposure while allowing protection, reductions, closing and playback. Explicit personal overrides are recorded and saved before new exposure resumes.
 - Append-only risk trigger/override observations and assignment snapshots remain separate from trade P/L. Existing accounts/data unchanged; additive schema, no TradeCanvas changes. No equity liquidation, prop rule enforcement or live trading; see [PERSONAL-RISK-MANAGEMENT.md](PERSONAL-RISK-MANAGEMENT.md). Browser acceptance remains required.
 
+## Chart execution history
+
+- Native TradeCanvas read-only execution overlay (TradeCanvas #16, pinned b078885) uses time-indexed history and price-anchored fills on the containing candle, optional related-execution lines and quantity labels, hover detail with masked time support. Does not use native paper execution or change recorded trades.
+- Replay chart Settings offers Last trade, Last N trades (default 5), All trades and show/hide, lines and quantities. The count is complete current-period round trips plus any open position. Only execution-instrument panes show the markers; earlier virtual months are excluded. Profile-scoped backward-compatible preferences; no schema migration. Trade Review chart remains a subsequent integration.
+
 ## Trade synchronization display refresh
 
 - Fix stale automatic-sync refresh closure; reload shared trades on every observed changed sync completion (including zero imports), manual sync and return to a visible browser tab. Ignore superseded fetch responses. No changes to the importer, reconciliation or scheduled interval.
