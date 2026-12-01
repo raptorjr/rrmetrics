@@ -65,7 +65,7 @@ const PeriodFilter = ({ value, onChange, trades, virtualPeriods=null }) => {
         <button
           type="button"
           onClick={() => setShowMonthPicker(!showMonthPicker)}
-          className={`flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg border transition-all ${isMonthSelected ? 'bg-accent text-accent-text border-accent' : 'bg-bg-input text-text-secondary border-border hover:text-text-primary'}`}
+          className={`flex items-center gap-1.5 px-3 h-[34px] text-sm font-medium rounded-lg border transition-all ${isMonthSelected ? 'bg-accent text-accent-text border-accent' : 'bg-bg-input text-text-secondary border-border hover:text-text-primary'}`}
         >
           <Icons.Calendar className="w-3.5 h-3.5" />
           {getLabel()}
