@@ -78,8 +78,19 @@ export function deleteRiskProfile(db:Db,owner:string,id:string,raw:unknown){
   const p=db.prepare('SELECT current_version FROM risk_profiles WHERE id=? AND user_id=? AND archived=0').get(id,owner) as {current_version:number}|undefined;
   if(!p)return {error:'Profile not found.',status:404} as const;
   if(!obj(raw)||raw.version!==p.current_version)return {error:'Profile changed. Reload before deleting.',status:409} as const;
-  const used=db.prepare('SELECT 1 FROM replay_risk_assignments r JOIN replay_accounts a ON a.id=r.account_id WHERE a.user_id=? AND r.profile_id=? LIMIT 1').get(owner,id);
-  if(used)return {error:'This profile is assigned to an account. Select a replacement or Unrestricted first.',status:409} as const;
+  const assigned=db.prepare(`SELECT a.id,m.mode,s.checkpoint_json,s.starting_balance_cents,s.id AS session_id
+    FROM replay_risk_assignments r JOIN replay_accounts a ON a.id=r.account_id
+    JOIN replay_account_modes m ON m.account_id=a.id JOIN replay_account_sessions x ON x.account_id=a.id
+    JOIN replay_sessions s ON s.id=x.session_id
+    WHERE a.user_id=? AND r.profile_id=? AND x.sequence=(SELECT MAX(sequence) FROM replay_account_sessions WHERE account_id=a.id)`).all(owner,id) as {id:string;mode:string;checkpoint_json:string|null;starting_balance_cents:number;session_id:string}[];
+  const active=assigned.some(a=>{
+    const cp=a.checkpoint_json?JSON.parse(a.checkpoint_json):null;
+    if(cp?.position||cp?.pendingOrder)return true;
+    if(a.mode==='backtest'&&cp&&cp.index===cp.barCount-1)return false;
+    const trades=db.prepare('SELECT trade_json FROM replay_session_trades WHERE session_id=?').all(a.session_id) as {trade_json:string}[];
+    return a.starting_balance_cents+Math.round(trades.reduce((sum,t)=>sum+JSON.parse(t.trade_json).pnl,0)*100)>0;
+  });
+  if(active)return {error:'This profile is assigned to an account. Select a replacement or Unrestricted first.',status:409} as const;
   // Archive only; version evidence is immutable.
   db.prepare('UPDATE risk_profiles SET archived=1 WHERE id=? AND user_id=?').run(id,owner);
   return {deleted:true};
@@ -98,5 +109,5 @@ export function recordRiskAssignment(db:Db,accountId:string,sessionId:string,pro
  db.prepare('INSERT INTO replay_risk_assignment_history(session_id,profile_json,replay_time,trade_count,created_at) VALUES(?,?,?,?,?)').run(sessionId,JSON.stringify(profile),time,tradeCount,new Date().toISOString());
 }
 export function readRiskHistory(db:Db,sessionId:string){
- return (db.prepare('SELECT profile_json,replay_time,trade_count FROM replay_risk_assignment_history WHERE session_id=? ORDER BY id').all(sessionId) as {profile_json:string;replay_time:number|null;trade_count:number}[]).map(r=>({profile:JSON.parse(r.profile_json),time:r.replay_time,tradeCount:r.trade_count}));
+ return (db.prepare('SELECT profile_json,replay_time,trade_count FROM replay_risk_assignment_history WHERE session_id=? ORDER BY id').all(sessionId) as {profile_json:string;replay_time:number|null;trade_count:number}[]).map(r=>({profile:JSON.parse(r.profile_json) as RiskProfile,time:r.replay_time,tradeCount:r.trade_count}));
 }
