@@ -106,3 +106,16 @@ export function mutateStrategy(db:Db,owner:string,id:string,raw:unknown){
   return {strategy:getStrategy(db,owner,id)!};
  })();
 }
+
+export function getPublishedStrategy(db:Db,owner:string,id:unknown,version:unknown){
+ if(typeof id!=='string'||typeof version!=='number'||!Number.isSafeInteger(version)||version<1)return null;
+ const row=db.prepare(`SELECT s.archived,v.definition_json,v.published_at,v.source_version FROM trading_strategies s
+ JOIN trading_strategy_versions v ON v.strategy_id=s.id WHERE s.id=? AND s.user_id=? AND v.version=?`).get(id,owner,version) as (VersionRow&{archived:number})|undefined;
+ if(!row)return null;
+ return {id,version,archived:!!row.archived,definition:JSON.parse(row.definition_json) as StrategyDefinition,publishedAt:row.published_at,sourceVersion:row.source_version};
+}
+export function listPublishedStrategies(db:Db,owner:string){
+ const rows=db.prepare(`SELECT s.id,v.version,json_extract(v.definition_json,'$.name') AS name FROM trading_strategies s JOIN trading_strategy_versions v ON v.strategy_id=s.id
+ WHERE s.user_id=? AND s.archived=0 ORDER BY s.updated_at DESC,s.id,v.version DESC`).all(owner) as {id:string;version:number;name:string}[];
+ return rows;
+}

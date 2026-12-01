@@ -1,3 +1,5 @@
+import { getPublishedStrategy } from './strategy-catalogue';
+import { validStrategyCheckpoint } from './replay-strategy';
 import { findRiskProfile, readRiskAssignment, recordRiskAssignment, readRiskHistory, RULE_IDS, type RiskProfile } from './risk-profiles';
 import { readConcentrationSettings, validateConcentrationObservation } from './concentration-settings';
 import type { Db } from './connection';
@@ -86,10 +88,12 @@ export function getReplaySession(db: Db, owner: string, session: string) {
   // A new practice month gets a configuration seed from the immediately
   // preceding sealed month, never an execution checkpoint or old source data.
   let priorSetup=null;
+  let strategyRef=detail.checkpoint?.strategyChecklist??null;
   if(detail.mode==='practice'&&!detail.checkpoint&&detail.sequence>1){
     const previous=accountRows(db,owner,detail.accountId)[detail.sequence-2];
     const c=previous?.checkpoint_json?JSON.parse(previous.checkpoint_json):null;
     if(c){
+      strategyRef=c.strategyChecklist??null;
       const l=c.layout;
       // Whitelist visual configuration. Do not transfer drawings, alerts,
       // historical viewport coordinates, orders, positions or source hashes.
@@ -104,7 +108,8 @@ export function getReplaySession(db: Db, owner: string, session: string) {
         layout:l?.kind==='grid'&&cells.length?{v:1,kind:'grid',layout:l.layout,active:l.active,sync:l.sync,cells}:null};
     }
   }
-  return {...detail,priorSessions,priorSetup,riskProfile:readRiskAssignment(db,owner,detail.accountId),riskHistory:readRiskHistory(db,session)};
+  const selectedStrategy=strategyRef?getPublishedStrategy(db,owner,strategyRef.strategyId,strategyRef.version):null;
+  return {...detail,priorSessions,priorSetup,selectedStrategy,strategySelectionUnavailable:!!strategyRef&&!selectedStrategy,riskProfile:readRiskAssignment(db,owner,detail.accountId),riskHistory:readRiskHistory(db,session)};
 }
 // Read-only analytics projection. The replay trade's recorded P/L is authoritative,
 // especially after partial exits. Never insert these records into real trades.
@@ -399,6 +404,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
     if (!restart && existing.some(t=>incoming.get(t.id)!==JSON.stringify(t))) return {error:'Saved trade history cannot be changed or removed.',status:409} as const;
     if (!restart && (existing.length || prior?.position || prior?.pendingOrder) && prior && c.index < prior.index) return {error:'Cannot rewind executed history.',status:409} as const;
     if(!validRiskEvents(db,row,m.accountId,c,prior,restart,trades.length,existing.length))return {error:'Invalid or changed personal risk history.',status:400} as const;
+    if(!validStrategyCheckpoint(db,owner,c,prior,trades,existing,Date.parse(row.start_time)/1000,restart))return {error:'Invalid or changed strategy checklist evidence.',status:400} as const;
     if (restart) {
       // Reset is explicit; retain the currently assigned version, not discarded attempts.
       const currentRisk=readRiskAssignment(db,owner,m.accountId);

@@ -1,10 +1,15 @@
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import { requiresLogin } from '../middleware/auth';
-import { createStrategy, getStrategy, listStrategies, mutateStrategy } from '../db/strategy-catalogue';
+import { createStrategy, getStrategy, listStrategies, mutateStrategy, getPublishedStrategy, listPublishedStrategies } from '../db/strategy-catalogue';
 
 const catalogue=new Hono<{Bindings:Env;Variables:AuthContext}>();
 catalogue.get('/api/strategies',requiresLogin,c=>c.json({strategies:listStrategies(c.get('db'),c.get('user').id)}));
+catalogue.get('/api/strategies/published',requiresLogin,c=>c.json({strategies:listPublishedStrategies(c.get('db'),c.get('user').id)}));
+catalogue.get('/api/strategies/:id/versions/:version',requiresLogin,c=>{
+ const strategy=getPublishedStrategy(c.get('db'),c.get('user').id,c.req.param('id'),Number(c.req.param('version')));
+ return strategy?c.json({strategy}):c.json({error:'Published strategy version not found.'},404);
+});
 catalogue.get('/api/strategies/:id',requiresLogin,c=>{
  const strategy=getStrategy(c.get('db'),c.get('user').id,c.req.param('id'));
  return strategy?c.json({strategy}):c.json({error:'Strategy not found.'},404);

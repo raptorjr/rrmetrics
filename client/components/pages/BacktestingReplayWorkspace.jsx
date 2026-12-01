@@ -1,3 +1,5 @@
+const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
+const {evaluateChecklist,setAnswer,makeEvidence}=require('../../../server/src/shared/strategy-checklist');
 const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
 const {riskRequest}=require('../shared/RiskProfileManager');
 const {evaluateRisk,overrideRisk,increasesExposure,RULES}=require('../../utils/personalRisk');
@@ -227,6 +229,15 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const [savingExit,setSavingExit] = useState(false), [fullscreen,setFullscreen] = useState(false);
   const [lockedMarket,setLockedMarket] = useState(!!saved), [showDetails,setShowDetails] = useState(false);
   const [statsScope,setStatsScope]=useState('today');
+  const [strategySelection,setStrategySelection]=useState(()=>({strategy:session.selectedStrategy??null,answers:session.selectedStrategy?saved?.strategyChecklist?.answers??[]:[]}));
+  const strategySelectionRef=useRef(strategySelection);
+  const [strategyUnavailable,setStrategyUnavailable]=useState(!!session.strategySelectionUnavailable);
+  const strategyUnavailableRef=useRef(!!session.strategySelectionUnavailable);
+  const strategyPromptRef=useRef(false);
+  const strategyOverrideRef=useRef(false),[strategyArmed,setStrategyArmed]=useState(false);
+  const disarmStrategy=()=>{strategyOverrideRef.current=false;setStrategyArmed(false);};
+  const updateStrategySelection=next=>{strategySelectionRef.current=next;setStrategySelection(next);disarmStrategy();};
+  const clearStrategyAnswers=()=>updateStrategySelection({...strategySelectionRef.current,answers:[]});
   const [riskProfile,setRiskProfile]=useState(session.riskProfile);
   const riskProfileRef=useRef(session.riskProfile);
   const riskEventsRef=useRef(saved?.riskEvents||[]);
@@ -495,7 +506,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   }, [spec, commitFill]);
 
   const advanceOne = useCallback(() => {
-    if (exitRef.current || conflictRef.current || !chartReady || exhaustedNow()) {setIsPlaying(false);return;}
+    if (exitRef.current || conflictRef.current || strategyPromptRef.current || !chartReady || exhaustedNow()) {setIsPlaying(false);return;}
     setLockedMarket(true);
     const nextIndex = currentIndexRef.current + 1;
     const nextBar = barAt(nextIndex);
@@ -527,7 +538,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       if(seekingRef.current||chartClockBlocked()||!barAt(currentIndexRef.current+1)){last=now;carry=0;return;}
       const step=replayStepBudget(now-last,carry,speed,timeframeSeconds(historicalTimeframe));last=now;carry=step.carry;
       for(let i=0;i<step.count && !!barAt(currentIndexRef.current+1);i++) {
-        if(exitRef.current||conflictRef.current||seekingRef.current)break;
+        if(exitRef.current||conflictRef.current||seekingRef.current||strategyPromptRef.current)break;
         advanceOneRef.current?.();
       }
     },50);
@@ -537,7 +548,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   // Forward-only jump. Run the exact same execution path while a position or
   // working order exists; when flat, no bar can create an execution by itself.
   const jumpToTime = async option => {
-    if(!chartReady||historicalLoading||seekingRef.current||exitRef.current||conflictRef.current||exhaustedNow())return;
+    if(!chartReady||historicalLoading||seekingRef.current||exitRef.current||conflictRef.current||strategyPromptRef.current||exhaustedNow())return;
     setIsPlaying(false);
     const loader=pageLoaderRef.current;
     const origin=barAt(currentIndexRef.current);
@@ -583,7 +594,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   };
 
   const seekToIndex=async next=>{
-    if(!canSeek||historicalLoading||seekingRef.current||exitRef.current||conflictRef.current||!Number.isSafeInteger(next)||next<0||next>=totalBarsRef.current)return;
+    if(!canSeek||historicalLoading||seekingRef.current||exitRef.current||conflictRef.current||strategyPromptRef.current||!Number.isSafeInteger(next)||next<0||next>=totalBarsRef.current)return;
     setIsPlaying(false);
     const loader=pageLoaderRef.current;
     seekingRef.current=true;setHistoricalLoading(true);
@@ -622,11 +633,11 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     setError('');
   };
 
-  const openPosition = (direction, options = {}) => {
+  const openPosition = async (direction, options = {}) => {
     if(exhaustedNow()){setError('Account capital exhausted. Create a new account to continue trading.');return;}
     if(atPeriodEndNow()){setError('This historical period has ended. Save & exit to review the results.');return;}
     const candle = latestCandle();
-    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || !candle || historicalLoading) { setError('Select an available historical market and period before placing a trade.'); return; }
+    if (exitRef.current || conflictRef.current || seekingRef.current || strategyPromptRef.current || !chartReady || !candle || historicalLoading) { setError('Select an available historical market and period before placing a trade.'); return; }
     if(chartClockBlocked()){setError('Wait for the charts to synchronize before placing an order.');return;}
     if (pendingOrderRef.current) return;
     const active = positionRef.current;
@@ -635,15 +646,43 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     const { triggerPrice, error: orderError } = validateReplayOrderDraft(active, direction, parsedQuantity, type, options.price ?? orderPrice, candle.close, spec);
     if (orderError) { setError(orderError); return; }
     if(increasesExposure(active,direction)&&(riskOverridePending.current||syncRisk(candle.time).rows.some(r=>r.locked))){setError('Personal risk lockout: new or increased exposure is disabled.');return;}
+    const adds=increasesExposure(active,direction);
+    const selection=strategySelectionRef.current;
+    let acknowledged=false;
+    if(adds&&strategyUnavailableRef.current){setError('Saved strategy unavailable. Choose a strategy or No strategy before adding exposure.');return;}
+    if(adds&&selection.strategy){
+      const assessment=evaluateChecklist(selection.strategy.definition,selection.answers);
+      const mode=selection.strategy.definition.enforcement;
+      if(!assessment.eligible&&mode!=='off'){
+        if(mode==='lock'&&!strategyOverrideRef.current){setError('Strategy entry restricted. Complete the checklist or explicitly allow one override.');return;}
+        const source=fingerprintRef.current;
+        disarmStrategy();strategyPromptRef.current=true;setIsPlaying(false);
+        try{
+          const missing=assessment.checks.filter(c=>c.kind!=='optional'&&c.satisfied!==true).map(c=>c.label+' ('+(c.satisfied===null?'unanswered':'not satisfied')+')');
+          const optional=assessment.optionalCount&&assessment.optionalPercent<selection.strategy.definition.minimumOptionalPercent?'Optional confirmation: '+Math.floor(assessment.optionalPercent*10)/10+'% / '+selection.strategy.definition.minimumOptionalPercent+'%.':'';
+          acknowledged=await askConfirm({title:mode==='lock'?'Override strategy for this order?':'Strategy entry warning',message:[selection.strategy.definition.name+' · v'+selection.strategy.version,'Your selected checklist requirements are not met.',...missing,optional,'Playback is paused. Continuing records your original answers and this acknowledgement. Personal risk limits still apply.'].filter(Boolean).join('\n'),confirmLabel:mode==='lock'?'Override and submit':'Continue and submit'});
+        }catch(e){setError(e.message||'Could not acknowledge checklist.');return;}
+        finally{strategyPromptRef.current=false;}
+        if(!acknowledged)return;
+        // A confirmation may outlive the order's original chart or execution state.
+        if(exitRef.current||conflictRef.current||seekingRef.current||fingerprintRef.current!==source||latestCandle()?.time!==candle.time||positionRef.current!==active||pendingOrderRef.current||strategySelectionRef.current!==selection||atPeriodEndNow()||exhaustedNow()||chartClockBlocked()){setError('Order context changed. Review the current setup and submit again.');return;}
+        if(riskOverridePending.current||syncRisk(candle.time).rows.some(r=>r.locked)){setError('Personal risk lockout: new or increased exposure is disabled.');return;}
+      }
+    }
     concentrationRef.current?.resume();
     setLockedMarket(true);
-    const order = { id: 'replay-' + (++orderSequence.current), direction, quantity: parsedQuantity, type, triggerPrice, stopPrice: null, targetPrice: null, positionId: active?.id ?? null };
+    const orderId='replay-' + (++orderSequence.current);
+    const strategyEvidence=adds?makeEvidence(selection.strategy,selection.answers,orderId,candle.time,acknowledged):null;
+    const order = { id: orderId, direction, quantity: parsedQuantity, type, triggerPrice, stopPrice: null, targetPrice: null, positionId: active?.id ?? null, ...(strategyEvidence?{strategyEvidence}:{}) };
     setQuantity(parsedQuantity); setOrderType(type); setOrderPrice(type === 'market' ? '' : String(triggerPrice));
     if (type === 'market') {
       const reason = !active ? 'Market entry' : active.direction === direction ? 'Scale in' : 'Scale out';
-      commitFill(applyReplayFill(active, order, candle.close, candle.time, spec, reason), reason, candle.close);
+      const result=applyReplayFill(active,order,candle.close,candle.time,spec,reason);
+      commitFill(result, reason, candle.close);
+      if(adds&&!result.error)clearStrategyAnswers();
     } else {
       pendingOrderRef.current = order; setPendingOrder(order);
+      if(adds)clearStrategyAnswers();
       setMessage((direction === 'long' ? 'Buy' : 'Sell') + ' ' + type.replace('_', ' ') + ' order placed at ' + formatPrice(triggerPrice, spec.decimals) + '.');
       setError('');
     }
@@ -714,7 +753,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       return items;
     }
     if (pending) return [{ label: 'Cancel pending order', onSelect: () => cancelPendingOrder(pending.id) }];
-    if(atPeriodEndNow()||riskOverridePending.current||syncRisk(candle.time).rows.some(r=>r.locked))return [];
+    const selected=strategySelectionRef.current;
+    if(atPeriodEndNow()||strategyPromptRef.current||riskOverridePending.current||syncRisk(candle.time).rows.some(r=>r.locked)||strategyUnavailableRef.current||(selected.strategy?.definition.enforcement==='lock'&&!evaluateChecklist(selected.strategy.definition,selected.answers).eligible&&!strategyOverrideRef.current))return [];
     // A menu opened on a previous market/session must not submit after data changes.
     const source = fingerprintRef.current, menuTime=candle.time;
     return replayOrderMenu(price, candle.close, quantityPresets, quantity,
@@ -730,6 +770,22 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     setQuantityPresets(values); setQuantity(values[0]); setEditingPresets(false); setError('');
   };
 
+  const strategyReady=chartReady&&!historicalLoading&&!savingExit&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted;
+  const canEditStrategy=strategyReady&&!pendingOrder;
+  const canChangeStrategy=canEditStrategy&&!position;
+  const chooseStrategy=version=>{
+    if(!chartReady||historicalLoading||exitRef.current||conflictRef.current||seekingRef.current||strategyPromptRef.current||positionRef.current||pendingOrderRef.current||atPeriodEndNow()||exhaustedNow())throw Error('Choose a strategy while flat and without working orders.');
+    strategyUnavailableRef.current=false;setStrategyUnavailable(false);
+    updateStrategySelection({strategy:version,answers:[]});setIsPlaying(false);setError('');
+  };
+  const editStrategyAnswer=(id,answer)=>{
+    if(!canEditStrategy||pendingOrderRef.current||strategyPromptRef.current||exitRef.current||conflictRef.current)return;
+    const current=strategySelectionRef.current;
+    updateStrategySelection({...current,answers:setAnswer(current.answers,id,answer)});
+  };
+  const strategyAssessment=strategySelection.strategy?evaluateChecklist(strategySelection.strategy.definition,strategySelection.answers):null;
+  const strategyBlocked=strategyUnavailable||(strategySelection.strategy?.definition.enforcement==='lock'&&!strategyAssessment?.eligible&&!strategyArmed);
+
   const realizedOpenPnl=position?.realizedPnl ?? 0;
   const realized=stats.netPnl+realizedOpenPnl, balance=session.startingBalance+realized;
   const accountStart=session.accountStartingBalance??session.startingBalance, accountRealized=balance-accountStart;
@@ -740,7 +796,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     return {checkpoint:{version:1,marketKey:selectedMarketKey,timeframe:historicalTimeframe,fingerprint:fingerprintRef.current,
       index:currentIndexRef.current,barCount:totalBarsRef.current,time:candle.time,orderSequence:orderSequence.current,
       ...(pageLoaderRef.current?{sourceMode:'paged-v1'}:{}),...(session.mask?{maskVersion:session.mask.version}:{}),
-      quantity,quantityPresets,speed,speedMode:'time',orderType,orderPrice,position:positionRef.current,pendingOrder:pendingOrderRef.current,layout,...(riskEventsRef.current.length?{riskEvents:riskEventsRef.current}:{})},trades:closedTradesRef.current};
+      quantity,quantityPresets,speed,speedMode:'time',orderType,orderPrice,position:positionRef.current,pendingOrder:pendingOrderRef.current,layout,...(riskEventsRef.current.length?{riskEvents:riskEventsRef.current}:{}),...(strategySelectionRef.current.strategy?{strategyChecklist:{strategyId:strategySelectionRef.current.strategy.id,version:strategySelectionRef.current.strategy.version,answers:strategySelectionRef.current.answers}}:strategyUnavailableRef.current&&saved?.strategyChecklist?{strategyChecklist:saved.strategyChecklist}:{})},trades:closedTradesRef.current};
   };
   const save=async({explicit=false}={})=>{
     if(conflictRef.current)return false;
@@ -804,16 +860,16 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     }finally{exitRef.current=false;setRiskBusy(false);}
   };
   useEffect(()=>{
-    if(!chartReady||!lockedMarket)return;
+    if(!chartReady||(!lockedMarket&&!strategySelection.strategy))return;
     const timer=setInterval(()=>{if(!exitRef.current&&!conflictRef.current&&!saveInFlight.current)void saveRef.current();},5000);
     return()=>clearInterval(timer);
-  },[chartReady,lockedMarket]);
+  },[chartReady,lockedMarket,strategySelection.strategy]);
   useEffect(()=>{
     const warn=e=>{if(exitRef.current)return;let dirty=true;try{const snapshot=snapshotRef.current?.();dirty=!snapshot||JSON.stringify(snapshot)!==lastSavedRef.current;}catch{}if(dirty){e.preventDefault();e.returnValue='';}};
     window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);
   },[]);
   const saveExit=async(nextSessionId=null)=>{
-    if(savingExit||exitRef.current||seekingRef.current)return;
+    if(savingExit||exitRef.current||seekingRef.current||strategyPromptRef.current)return;
     const navigate=async()=>{
       if(document.fullscreenElement===workspaceRef.current)try{await document.exitFullscreen();}catch{}
       if(nextSessionId)await onSwitchSession(nextSessionId);else onExit();
@@ -830,7 +886,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     exitRef.current=false;setSavingExit(false);
   };
   const restartSession=async()=>{
-    if(session.mode==='practice'||atPeriodEndNow()||!chartReady||savingExit||exitRef.current||seekingRef.current||conflictRef.current||exhaustedNow()||chartPendingRef.current?.())return;
+    if(session.mode==='practice'||atPeriodEndNow()||!chartReady||savingExit||exitRef.current||seekingRef.current||conflictRef.current||strategyPromptRef.current||exhaustedNow()||chartPendingRef.current?.())return;
     setIsPlaying(false);
     if(!(await askConfirm({title:'Restart replay session?',message:'This permanently clears its simulated trades, open position and working orders and restores the starting balance. Chart drawings are cleared; layout and indicators are kept.',danger:true,confirmLabel:'Restart session'})))return;
     if(session.mode==='practice'||atPeriodEndNow()||!chartReady||savingExit||exitRef.current||seekingRef.current||conflictRef.current||exhaustedNow())return;
@@ -843,7 +899,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       const loader=pageLoaderRef.current;
       if(bufferWorkRef.current)await bufferWorkRef.current;
       const firstPage=loader?await loader.readPageAt(0):null;
-      const checkpoint={...payload.checkpoint,index:0,time:firstPage?firstPage.bars[0].time:candlesRef.current[0].time,position:null,pendingOrder:null,orderType:'market',orderPrice:''};delete checkpoint.riskEvents;
+      const checkpoint={...payload.checkpoint,index:0,time:firstPage?firstPage.bars[0].time:candlesRef.current[0].time,position:null,pendingOrder:null,orderType:'market',orderPrice:''};delete checkpoint.riskEvents;if(checkpoint.strategyChecklist)checkpoint.strategyChecklist={...checkpoint.strategyChecklist,answers:[]};
       checkpoint.layout=resetReplayChartLayout(checkpoint.layout);
       const response=await authFetch('/api/backtesting/replay-sessions/'+encodeURIComponent(session.id)+'/checkpoint',{
         method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:revisionRef.current,restart:true,checkpoint,trades:[]})});
@@ -851,7 +907,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       if(!response.ok){if(response.status===409)conflictRef.current=true;throw Error(data.error||'Restart failed.');}
       revisionRef.current=data.revision;lastSavedRef.current=JSON.stringify({checkpoint,trades:[]});
       positionRef.current=null;pendingOrderRef.current=null;closedTradesRef.current=[];concentrationQueue.current.clear();setConcentrationWarning('');riskEventsRef.current=[];riskOverridePending.current=false;setRiskSavePending(false);riskResultRef.current={rows:[],events:[],day:null};setRiskRows([]);riskReadyRef.current=false;
-      setPosition(null);setPendingOrder(null);setClosedTrades([]);setOrderType('market');setOrderPrice('');
+      setPosition(null);setPendingOrder(null);setClosedTrades([]);setOrderType('market');setOrderPrice('');clearStrategyAnswers();
       if(firstPage)installWindow(0,firstPage.bars);
       currentIndexRef.current=0;setCurrentIndex(0);setLockedMarket(true);setSaveError('');
       setError('');setMessage('');
@@ -1000,7 +1056,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             <div className="grid grid-cols-2 gap-2">
               {['long', 'short'].map(direction => {
                 const { error: draftError } = validateReplayOrderDraft(position, direction, quantity, orderType, orderPrice, currentPrice, spec);
-                const disabled = atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || !!pendingOrder || !!draftError || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)));
+                const disabled = atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || !!pendingOrder || !!draftError || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)||strategyBlocked));
                 const action = !position ? '' : position.direction === direction ? 'Add' : quantity === position.quantity ? 'Close' : 'Reduce';
                 return <button key={direction} type="button" onClick={() => openPosition(direction)} title={pendingOrder ? 'Cancel the working order before submitting another.' : draftError || undefined} disabled={disabled} className={'py-2 rounded-lg text-white text-sm font-semibold disabled:opacity-40 ' + (direction === 'long' ? 'bg-positive' : 'bg-negative')}>
                   {direction === 'long' ? 'BUY' : 'SELL'} {quantity} @ {orderType === 'stop_market' ? 'STOP' : orderType.toUpperCase()}
@@ -1016,6 +1072,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             {error && <p className="text-xs text-negative">{error}</p>}{message && <p className="text-xs text-text-secondary">{message}</p>}
           </div>
 
+          <ReplayStrategyPanel selection={strategySelection} unavailable={strategyUnavailable} canChange={canChangeStrategy} canEdit={canEditStrategy} pending={pendingOrder} armed={strategyArmed} onArm={()=>{if(!canEditStrategy||pendingOrderRef.current||strategyPromptRef.current)return;strategyOverrideRef.current=!strategyOverrideRef.current;setStrategyArmed(strategyOverrideRef.current);}} onSelect={chooseStrategy} onAnswer={editStrategyAnswer} onClear={()=>{if(canEditStrategy&&!pendingOrderRef.current)clearStrategyAnswers();}} onPause={()=>setIsPlaying(false)}/>
           <ReplayRiskPanel profile={riskProfile} rows={riskRows} pendingSave={riskSavePending} ready={chartReady&&!historicalLoading&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted} canAssign={canAssignRisk} onAssign={assignRisk} onOverride={overridePersonalRisk} onPause={()=>setIsPlaying(false)}/>
           <div className="mt-auto shrink-0 bg-bg-surface border border-border rounded-lg p-3 space-y-2">
             <h3 className="text-sm font-semibold">{session.mode==='practice'?'Practice statistics':'Backtest statistics'}</h3>

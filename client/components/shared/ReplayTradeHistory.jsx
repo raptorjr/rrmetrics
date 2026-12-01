@@ -1,3 +1,4 @@
+const ReplayStrategyEvidence=require('./ReplayStrategyEvidence');
 const React=require('react');
 const {useState,useMemo}=React;
 const {formatDateEST,formatTimeEST,getDisplayTimeZone}=require('../../utils/dateUtils');
@@ -29,6 +30,7 @@ function ReplayTradeHistory({trades,session}) {
         {expanded===trade.id&&<tr><td colSpan={10} className="p-3 bg-bg-input"><p className="font-semibold text-text-primary mb-2">Executions · recorded fill order</p>
           <table className="w-full text-xs text-left"><thead><tr className="text-text-secondary">{['#','Time','Type','Side','Quantity','Price','Reason'].map(label=><th scope="col" key={label} className="p-1">{label}</th>)}</tr></thead>
           <tbody>{trade.fills.map((fill,i)=><tr key={i} className="border-t border-border text-text-primary"><td className="p-1">{i+1}</td><td className="p-1">{time(fill.time)}</td><td className="p-1">{fill.kind==='entry'?'Entry':'Exit'}</td><td className="p-1">{replayFillSide(fill)}</td><td className="p-1">{fill.quantity}</td><td className="p-1">{price(fill.price)}</td><td className="p-1">{fill.reason||'—'}</td></tr>)}</tbody></table>
+          <ReplayStrategyEvidence fills={trade.fills} session={session}/>
         </td></tr>}
       </React.Fragment>)}</tbody>
     </table></div>

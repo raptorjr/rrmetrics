@@ -224,10 +224,11 @@ function validateReplayQuantity(position, direction, quantity) {
 
 function createReplayPosition(order, price, time) {
   const initialRiskPoints = order.stopPrice == null ? null : Math.abs(price - order.stopPrice);
-  return { ...order, entryPrice: price, entryTime: time, initialRiskPoints,
+  const {strategyEvidence,...positionOrder}=order;
+  return { ...positionOrder, entryPrice: price, entryTime: time, initialRiskPoints,
     riskBudgetPoints: initialRiskPoints == null ? null : initialRiskPoints * order.quantity,
     riskIncomplete: false, realizedPnl: 0,
-    fills: [{ direction: order.direction, quantity: order.quantity, price, time, kind: 'entry' }] };
+    fills: [{ direction: order.direction, quantity: order.quantity, price, time, kind: 'entry', ...(strategyEvidence?{strategyEvidence}: {}) }] };
 }
 
 function applyReplayFill(position, order, price, time, spec, reason) {
@@ -236,7 +237,7 @@ function applyReplayFill(position, order, price, time, spec, reason) {
   if (!Number.isFinite(price) || price <= 0) return { error: 'Invalid fill price.' };
   if (!position) return { position: createReplayPosition(order, price, time) };
   const sameSide = order.direction === position.direction;
-  const fill = { direction: order.direction, quantity: order.quantity, price, time, kind: sameSide ? 'entry' : 'exit', reason };
+  const fill = { direction: order.direction, quantity: order.quantity, price, time, kind: sameSide ? 'entry' : 'exit', reason, ...(sameSide&&order.strategyEvidence?{strategyEvidence:order.strategyEvidence}: {}) };
   const fills = [...position.fills, fill];
   if (sameSide) {
     const quantity = position.quantity + order.quantity;

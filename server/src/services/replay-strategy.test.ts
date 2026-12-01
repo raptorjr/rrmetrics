@@ -1,0 +1,92 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import path from 'node:path';
+import {Hono} from 'hono';
+import type {Env,AuthContext} from '../bindings';
+import backtesting from '../routes/backtesting';
+import catalogue from '../routes/strategy-catalogue';
+
+test('replay strategy versions, resumable answers and immutable original execution evidence',async()=>{
+ const db=new Database(':memory:');
+ try{
+  db.pragma('foreign_keys=ON');db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  for(const id of ['owner','other'])db.prepare('INSERT INTO profiles(id,email,password_hash) VALUES(?,?,?)').run(id,id+'@example.test','');
+  db.prepare("INSERT INTO market_data_providers(id,user_id,provider_type,display_name) VALUES('p','owner','historical_futures','Historical Futures')").run();
+  db.prepare("INSERT INTO market_data_files(id,user_id,provider_id,original_filename,input_format,file_size_bytes,content_sha256,import_status,original_storage_key) VALUES('f','owner','p','NQ.csv','csv',1,'hash','ready','originals/nq.csv')").run();
+  const start='2026-01-05T15:00:00.000Z',end='2026-01-05T15:10:00.000Z';
+  db.prepare("INSERT INTO market_data_file_datasets(id,user_id,file_id,data_kind,instrument,timeframe,timestamp_unit,row_count,start_time,end_time,normalized_storage_key) VALUES('d','owner','f','ohlcv','NQ','1m','ms',11,?,?,'normalized/nq.parquet')").run(start,end);
+  const app=(id:string)=>{const a=new Hono<{Bindings:Env;Variables:AuthContext}>();a.use('*',async(c,next)=>{c.set('db',db);c.set('user',{id,email:id+'@example.test'});await next();});a.route('/',backtesting);a.route('/',catalogue);return a;};
+  const owner=app('owner'),other=app('other'),root='/api/strategies',sessions='/api/backtesting/replay-sessions';
+  const write=(a:typeof owner,url:string,method:string,body:unknown)=>a.request(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const get=async(a:typeof owner,url:string)=>await (await a.request(url)).json() as any;
+  const definition={name:'Setup',description:'',notes:'',changeNote:'',minimumOptionalPercent:0,enforcement:'lock',conditions:[{id:'entry',section:'entry',kind:'required',label:'Confirmation',notes:''}]};
+  const newStrategy=await write(owner,root,'POST',definition);assert.equal(newStrategy.status,201);
+  const id=(await newStrategy.json() as any).strategy.id,url=root+'/'+id;
+  assert.deepEqual((await get(owner,root+'/published')).strategies,[]);
+  assert.equal((await write(owner,url,'PUT',{action:'publish',revision:0})).status,200);
+  assert.deepEqual((await get(owner,root+'/published')).strategies,[{id,version:1,name:'Setup'}]);
+  assert.equal((await other.request(url+'/versions/1')).status,404);
+  assert.equal((await owner.request(url+'/versions/2')).status,404);
+  const meta={name:'Strategy session',startingBalance:10000,startTime:start,endTime:end};
+  const created=await write(owner,sessions,'POST',meta);assert.equal(created.status,201);
+  const session=(await created.json() as any).session;
+  assert.equal(session.selectedStrategy,null);
+  const sessionUrl=sessions+'/'+session.id,saveUrl=sessionUrl+'/checkpoint',time=Date.parse(start)/1000;
+  let revision=0;
+  const selection={strategyId:id,version:1,answers:[{id:'entry',answer:'yes'}]};
+  const blank={...selection,answers:[]};
+  const checkpoint={version:1,marketKey:'NQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index:0,barCount:11,time,orderSequence:0,quantity:1,quantityPresets:[1,2,3,5,10],speed:2,orderType:'market',orderPrice:'',position:null,pendingOrder:null,layout:{v:1,kind:'grid',cells:[{}]},strategyChecklist:selection};
+  const attempt=async(c:any,trades:any[]=[],status=200,restart=false)=>{
+   const res=await write(owner,saveUrl,'PUT',{revision,checkpoint:c,trades,...(restart?{restart:true}:{})});
+   assert.equal(res.status,status,await res.clone().text());if(status===200)revision=(await res.json() as any).revision;
+  };
+  await attempt({...checkpoint,strategyChecklist:{...selection,version:2}},[],400);
+  await attempt({...checkpoint,strategyChecklist:{...selection,answers:[{id:'bad',answer:'yes'}]}},[],400);
+  await attempt(checkpoint);
+  let restored=(await get(owner,sessionUrl)).session;
+  assert.deepEqual(restored.checkpoint.strategyChecklist,selection);assert.equal(restored.selectedStrategy.version,1);
+  // New publication must not silently change the selected version.
+  assert.equal((await write(owner,url,'PUT',{action:'startDraft',revision:1,sourceVersion:1})).status,200);
+  assert.equal((await write(owner,url,'PUT',{action:'saveDraft',revision:2,definition:{...definition,name:'Changed'}})).status,200);
+  assert.equal((await write(owner,url,'PUT',{action:'publish',revision:3})).status,200);
+  assert.equal((await get(owner,sessionUrl)).session.selectedStrategy.definition.name,'Setup');
+  const ev={...selection,orderId:'replay-1',submittedAt:time,acknowledged:false};
+  const pending={id:'replay-1',direction:'long',quantity:1,type:'limit',triggerPrice:99,stopPrice:null,targetPrice:null,positionId:null,strategyEvidence:ev};
+  const working={...checkpoint,orderSequence:1,pendingOrder:pending,strategyChecklist:blank};
+  await attempt({...working,pendingOrder:{...pending,strategyEvidence:{...ev,answers:[]}}},[],400);
+  await attempt({...working,pendingOrder:{...pending,strategyEvidence:undefined}},[],400);
+  await attempt(working);
+  await attempt({...working,pendingOrder:{...pending,strategyEvidence:{...ev,answers:[],acknowledged:true}}},[],400);
+  await attempt({...working,pendingOrder:{...pending,triggerPrice:98}});
+  const entry={direction:'long',quantity:1,price:98,time:time+60,kind:'entry',strategyEvidence:ev};
+  const position={id:'replay-1',direction:'long',quantity:1,entryPrice:98,entryTime:time+60,stopPrice:null,targetPrice:null,realizedPnl:0,fills:[entry]};
+  const opened={...working,index:1,time:time+60,pendingOrder:null,position};
+  await attempt({...opened,position:{...position,fills:[{...entry,strategyEvidence:undefined}]}},[],400);
+  await attempt(opened);
+  await attempt({...opened,strategyChecklist:{...blank,version:2}},[],400);
+  await attempt({...opened,position:{...position,fills:[{...entry,strategyEvidence:{...ev,answers:[],acknowledged:true}}]}},[],400);
+  const ev2={...blank,orderId:'replay-2',submittedAt:time+60,acknowledged:true};
+  const add={direction:'long',quantity:1,price:99,time:time+60,kind:'entry',strategyEvidence:ev2};
+  const increased={...opened,orderSequence:2,position:{...position,quantity:2,entryPrice:98.5,fills:[entry,add]}};
+  await attempt({...increased,position:{...increased.position,fills:[entry,{...add,strategyEvidence:{...ev2,acknowledged:false}}]}},[],400);
+  await attempt(increased);
+  const exit={direction:'short',quantity:2,price:100,time:time+120,kind:'exit'};
+  const trade={id:'replay-1',direction:'long',quantity:2,entryPrice:98.5,exitPrice:100,entryTime:time+60,exitTime:time+120,pnl:60,rMultiple:null,fills:[entry,add,exit]};
+  const closed={...increased,index:2,time:time+120,position:null};
+  await attempt(closed,[trade]);
+  // Explicit deselection while flat; previous entry records retain their version.
+  const unselected={...closed,strategyChecklist:undefined};
+  await attempt(unselected,[trade]);
+  restored=(await get(owner,sessionUrl)).session;
+  assert.equal(restored.selectedStrategy,null);assert.deepEqual(restored.trades[0],trade);
+  // Archive only removes the version from new choices; historical definitions remain resolvable.
+  assert.equal((await write(owner,url,'PUT',{action:'archive',revision:4})).status,200);
+  assert.deepEqual((await get(owner,root+'/published')).strategies,[]);
+  assert.equal((await get(owner,url+'/versions/1')).strategy.definition.name,'Setup');
+  assert.equal((await get(owner,url+'/versions/1')).strategy.archived,true);
+  await attempt({...unselected,index:0,time,strategyChecklist:undefined},[],200,true);
+  assert.deepEqual((await get(owner,sessionUrl)).session.trades,[]);
+ }finally{db.close();}
+});
