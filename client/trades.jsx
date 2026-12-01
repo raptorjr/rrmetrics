@@ -33,6 +33,7 @@ const AnalyticsPage = require('./components/pages/AnalyticsPage');
 const SettingsPage = require('./components/pages/SettingsPage');
 const PreMarketPage = require('./components/pages/PreMarketPage');
 const StrategyPage = require('./components/pages/StrategyPage');
+const RiskManagementPage = require('./components/pages/RiskManagementPage');
 const BacktestingPage = require('./components/pages/BacktestingPage');
 const VirtualDashboardPage=require('./components/pages/VirtualDashboardPage');
 const TradeSyncerPage = require('./components/pages/TradeSyncerPage');
@@ -420,6 +421,8 @@ const App = () => {
         return renderVirtualAnalytics(<AnalyticsPage key={mode} trades={scopedTrades} backtesting={isBacktesting} evalFilter={isBacktesting?'all':evalFilter} setEvalFilter={isBacktesting?undefined:setEvalFilter} />);
       case 'strategy':
         return <StrategyPage trades={filteredTrades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} />;
+      case 'risk-management':
+        return <RiskManagementPage />;
       case 'premarket':
         return <PreMarketPage trades={filteredTrades} />;
       case 'backtesting':
