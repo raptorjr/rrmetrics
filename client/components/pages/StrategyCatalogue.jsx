@@ -1,3 +1,4 @@
+const {examples,disclaimer,copyExample}=require('../../utils/strategyExamples');
 const React=require('react');
 const {useState,useEffect,useRef}=React;
 const {authFetch}=require('../../helper');
@@ -96,6 +97,8 @@ function StrategyCatalogue(){
   else setDetail(null);
   setDialogError('');
  };
+ const [examplesOpen,setExamplesOpen]=useState(false),[examplePreview,setExamplePreview]=useState(null);
+ const startExample=id=>{setExamplePreview(null);setDetail(null);setShowVersion(null);setDialogError('');setDraft(copyExample(id));};
  const visible=list.filter(s=>showArchived||!s.archived);
  return <section className="space-y-4">
   <div className="flex flex-wrap justify-between items-center gap-2">
@@ -111,6 +114,12 @@ function StrategyCatalogue(){
     <p className="text-xs text-text-secondary">{s.latestVersion?'Version '+s.latestVersion:'Unpublished'}{s.latestVersion&&s.hasDraft?' · New draft':''} · {s.conditionCount} conditions</p>
    </button>)}
   </div>}
+  <section className="rounded-xl border border-border bg-bg-surface p-4 space-y-3">
+   <button type="button" aria-expanded={examplesOpen} className="w-full text-left flex justify-between gap-2 items-center" onClick={()=>setExamplesOpen(v=>!v)}><span className="font-semibold text-sm">Educational strategy examples</span><span className="text-xs text-text-secondary">{examplesOpen?'Hide':'Show'} · {examples.length} examples</span></button>
+   <p className="text-xs text-text-secondary">{disclaimer}</p>
+   {examplesOpen&&<div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">{examples.map(e=><div key={e.id} className="rounded-lg border border-border p-3 space-y-2"><div className="flex items-center justify-between gap-2"><strong className="text-sm">{e.definition.name}</strong><span className="text-[10px] text-text-secondary">Example</span></div><p className="text-xs text-text-secondary">{e.definition.description}</p><p className="text-xs text-text-secondary">{e.definition.conditions.length} conditions · Read only</p><div className="flex flex-wrap gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>setExamplePreview(e)}>View example</button><button type="button" className={primary} disabled={busy||loading||!!error} onClick={()=>startExample(e.id)}>Create draft</button></div></div>)}</div>}
+  </section>
+  {examplePreview&&<AppModal title={examplePreview.definition.name+' · Example'} wide onCancel={()=>setExamplePreview(null)}><div className="space-y-3"><p className="rounded-lg border border-border p-3 text-sm text-text-secondary">{disclaimer}</p><DefinitionView definition={examplePreview.definition}/><div className="flex justify-end gap-2"><button type="button" className={secondary} onClick={()=>setExamplePreview(null)}>Close</button><button type="button" className={primary} disabled={busy||loading||!!error} onClick={()=>startExample(examplePreview.id)}>Create from example</button></div></div></AppModal>}
   {(detail||draft)&&<AppModal title={draft?(detail?'Edit strategy draft':'Create strategy'):showVersion?(showVersion.version?'Published version '+showVersion.version:'Saved draft'):detail.draft?.name??detail.versions[0]?.definition.name??'Strategy'} wide busy={busy} onCancel={close}>
    {draft?<form className="space-y-4" onSubmit={save}><DefinitionEditor value={draft} onChange={setDraft} disabled={busy}/>{dialogError&&<p role="alert" className="text-sm text-negative">{dialogError}</p>}<div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={close}>Cancel</button><button className={primary} disabled={busy||!draft.name.trim()||draft.conditions.some(c=>!c.label.trim())}>Save draft</button></div></form>:
     showVersion?<div className="space-y-3"><p className="text-xs text-text-secondary">{showVersion.version?'Read-only · Published '+new Date(showVersion.publishedAt).toLocaleString():'Saved draft · Not published'}{showVersion.sourceVersion?' · Based on v'+showVersion.sourceVersion:''}</p><DefinitionView definition={showVersion.definition}/>{dialogError&&<p role="alert" className="text-sm text-negative">{dialogError}</p>}<div className="flex justify-end flex-wrap gap-2"><button type="button" className={secondary} disabled={busy} onClick={close}>Back</button>{showVersion.version&&!detail.archived&&!detail.draft&&<button type="button" className={primary} disabled={busy} onClick={()=>mutate('startDraft',{sourceVersion:showVersion.version})}>Create draft from this version</button>}</div></div>:

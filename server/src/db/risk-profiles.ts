@@ -5,7 +5,7 @@ export const RULE_IDS=['dailyLoss','dailyProfit','trades','wins','losses','strea
 type RuleId=typeof RULE_IDS[number];
 type Rule={mode:'off'|'warn'|'lock';value:number;unit:'usd'|'percent'|'count'};
 type Rules=Record<RuleId,Rule>;
-export type RiskProfile={id:string;name:string;version:number;builtIn:boolean;rules:Rules};
+export type RiskProfile={id:string;name:string;version:number;builtIn:boolean;rules:Rules;pauseOnRisk?:boolean};
 const defaults:Rules={
  dailyLoss:{mode:'off',value:2,unit:'percent'},
  dailyProfit:{mode:'off',value:3,unit:'percent'},
@@ -36,9 +36,10 @@ export function validateRiskRules(raw:unknown):Rules|null{
 }
 type ProfileRow={id:string;name:string;version:number;rules_json:string};
 function materialize(row:ProfileRow):RiskProfile{
- const rules=validateRiskRules(JSON.parse(row.rules_json));
+ const stored=JSON.parse(row.rules_json);
+ const rules=validateRiskRules(stored.rules??stored);
  if(!rules)throw Error('Invalid stored risk profile.');
- return {id:row.id,name:row.name,version:row.version,builtIn:false,rules};
+ return {id:row.id,name:row.name,version:row.version,builtIn:false,rules,...(stored.pauseOnRisk===false?{pauseOnRisk:false}:{})};
 }
 export function listRiskProfiles(db:Db,owner:string):RiskProfile[]{
  const rows=db.prepare(`SELECT p.id,v.name,v.version,v.rules_json FROM risk_profiles p JOIN risk_profile_versions v
@@ -54,7 +55,8 @@ export function findRiskProfile(db:Db,owner:string,id:unknown,version:unknown,al
 }
 export function writeRiskProfile(db:Db,owner:string,id:string|null,raw:unknown){
  if(!obj(raw)||typeof raw.name!=='string'||!raw.name.trim()||raw.name.trim().length>80)return {error:'Enter a profile name of up to 80 characters.',status:400} as const;
- const rules=validateRiskRules(raw.rules);if(!rules)return {error:'Enter valid risk rules.',status:400} as const;
+ const rules=validateRiskRules(raw.rules);if(raw.pauseOnRisk!==undefined&&typeof raw.pauseOnRisk!=='boolean')return {error:'Invalid pause preference.',status:400} as const;
+ if(!rules)return {error:'Enter valid risk rules.',status:400} as const;
  return db.transaction(()=>{
   let profileId=id??randomUUID(),version=1;
   if(id){
@@ -68,7 +70,7 @@ export function writeRiskProfile(db:Db,owner:string,id:string|null,raw:unknown){
    if(listRiskProfiles(db,owner).filter(p=>!p.builtIn).length>=100)return {error:'Profile limit reached.',status:400} as const;
    db.prepare('INSERT INTO risk_profiles(id,user_id,current_version,archived) VALUES(?,?,1,0)').run(profileId,owner);
   }
-  db.prepare('INSERT INTO risk_profile_versions(profile_id,version,name,rules_json,created_at) VALUES(?,?,?,?,?)').run(profileId,version,raw.name.trim(),JSON.stringify(rules),new Date().toISOString());
+  db.prepare('INSERT INTO risk_profile_versions(profile_id,version,name,rules_json,created_at) VALUES(?,?,?,?,?)').run(profileId,version,raw.name.trim(),JSON.stringify({rules,pauseOnRisk:raw.pauseOnRisk!==false}),new Date().toISOString());
   return {profile:findRiskProfile(db,owner,profileId,version)!};
  })();
 }

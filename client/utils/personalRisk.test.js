@@ -65,3 +65,18 @@ test('unreconciled multi-day partial P/L is unavailable rather than a fabricated
  const r=evaluateRisk(p,session,[bad],null,'NQ',next,[]);
  assert.equal(r.rows[0].value,null);assert.equal(r.rows[0].locked,false);assert.equal(r.events.length,0);
 });
+
+test('risk notices group newly reached rules and never repeat saved triggers',()=>{
+ const {riskNotice}=require('./personalRisk');
+ const p={rules:{dailyLoss:{mode:'warn',unit:'usd'},trades:{mode:'lock',unit:'count'}}};
+ const first={kind:'trigger',rule:'dailyLoss',value:210,limit:200};
+ const second={kind:'trigger',rule:'trades',value:5,limit:5};
+ const result={events:[first,second]};
+ const notice=riskNotice(p,[],result);
+ assert.equal(notice.pause,true);
+ assert.deepEqual(notice.items.map(r=>r.mode),['warn','lock']);
+ assert.equal(riskNotice(p,result.events,result),null);
+ assert.equal(riskNotice(p,result.events,result,notice),notice);
+ assert.equal(riskNotice({...p,pauseOnRisk:false},[],result).pause,false);
+ assert.equal(riskNotice({...p,pauseOnRisk:false},[first],result,notice).pause,true);
+});
