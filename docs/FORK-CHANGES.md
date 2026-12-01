@@ -4,6 +4,12 @@
 - Six optional realized daily loss/profit and completed-round-trip count rules; choose Disabled, Warning or Enforced independently. Realized cash includes partial exits, percent limits use opening daily cash, daily reset follows 18:00 New York historical time. Lockouts prevent new or increased exposure while allowing protection, reductions, closing and playback. Explicit personal overrides are recorded and saved before new exposure resumes.
 - Append-only risk trigger/override observations and assignment snapshots remain separate from trade P/L. Existing accounts/data unchanged; additive schema, no TradeCanvas changes. No equity liquidation, prop rule enforcement or live trading; see [PERSONAL-RISK-MANAGEMENT.md](PERSONAL-RISK-MANAGEMENT.md). Browser acceptance remains required.
 
+## Strategy checklist in Virtual Trading
+
+- Published strategy versions are optionally selected in the replay workspace, with persistent three-state context/entry answers, optional threshold, record-only/warning/enforced assistance and explicit one-order override. No strategy by default; flat/no working order to change version; practice continuation inherits version, clears answers.
+- Entry and scale-in orders snapshot exact version and answers at submission; pending fills retain original evidence, answers clear after order placement. Existing reductions/protective exits and personal risk gates remain independent. Original assessments are available in expanded trade history, with submission/fill time and unknowns preserved. Canceled orders do not create trade evidence.
+- Owner/version-validated, immutable saved entry evidence and selected checklist in existing replay JSON; no new DB tables, no real-trade or TradeCanvas changes. Post-trade review and strategy analytics deferred. See [STRATEGY-DEVELOPMENT.md](STRATEGY-DEVELOPMENT.md).
+
 ## Strategy catalogue and versioning v1
 
 - Strategy is now a shared account-neutral page with Strategies, General rules and Analytics tabs. Create named drafts with descriptions, notes, ordered market context/entry/management/exit conditions, required/optional/prohibited classifications and future optional-confirmation/assistance preferences. Publish immutable numbered versions, inspect history and branch a new draft from any published version. Archive/restore preserves drafts and publications.
