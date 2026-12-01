@@ -38,3 +38,7 @@ The server resolves definitions by owner and exact version; validates condition 
 2. Published-version selection, three-state pre-entry checklist, voluntary assistance and immutable order-time entry evidence (implemented; browser acceptance required).
 3. Post-trade review, hide unrevealed candles, separate original entry observations from retrospective assessments; no hindsight rewriting. Preserve missing data as unknown.
 4. Adherence/strategy comparison and Trading Quality: separate financial results from adherence; condition-level evidence, sample sizes, uncertainty, different instrument/currency/position-size effects, and overfitting. Do not treat correlation as causation or equate profitable trades with sound decisions. Imported trades without original observations are not rule violations.
+
+## Educational examples
+
+The catalogue contains a separate collapsible read-only collection of three illustrative strategies. Examples are not published catalogue records, have no verified performance, cannot be edited or deleted, and cannot be selected in the workspace. Creating from an example copies its definition into an independent draft with Record only and a zero optional threshold; the source disclaimer is carried into its notes. The user must explicitly save and publish their own version before selecting it.
