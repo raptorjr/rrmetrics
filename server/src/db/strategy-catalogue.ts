@@ -115,7 +115,7 @@ export function getPublishedStrategy(db:Db,owner:string,id:unknown,version:unkno
  return {id,version,archived:!!row.archived,definition:JSON.parse(row.definition_json) as StrategyDefinition,publishedAt:row.published_at,sourceVersion:row.source_version};
 }
 export function listPublishedStrategies(db:Db,owner:string){
- const rows=db.prepare(`SELECT s.id,v.version,v.definition_json FROM trading_strategies s JOIN trading_strategy_versions v ON v.strategy_id=s.id
- WHERE s.user_id=? AND s.archived=0 ORDER BY s.updated_at DESC,s.id,v.version DESC`).all(owner) as {id:string;version:number;definition_json:string}[];
- return rows.map(r=>({id:r.id,version:r.version,name:(JSON.parse(r.definition_json) as StrategyDefinition).name}));
+ const rows=db.prepare(`SELECT s.id,v.version,json_extract(v.definition_json,'$.name') AS name FROM trading_strategies s JOIN trading_strategy_versions v ON v.strategy_id=s.id
+ WHERE s.user_id=? AND s.archived=0 ORDER BY s.updated_at DESC,s.id,v.version DESC`).all(owner) as {id:string;version:number;name:string}[];
+ return rows;
 }
