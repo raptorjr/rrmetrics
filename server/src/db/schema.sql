@@ -685,3 +685,11 @@ CREATE TABLE IF NOT EXISTS trading_strategy_versions (
 CREATE TABLE IF NOT EXISTS archived_strategy_rules (
  rule_id TEXT PRIMARY KEY REFERENCES strategy_rules(id) ON DELETE CASCADE, archived_at TEXT NOT NULL
 );
+
+-- Retrospective reviews are independent of immutable saved replay executions.
+CREATE TABLE IF NOT EXISTS replay_trade_reviews (
+ session_id TEXT NOT NULL, trade_id TEXT NOT NULL,
+ revision INTEGER NOT NULL CHECK(revision>0), review_json TEXT NOT NULL, updated_at TEXT NOT NULL,
+ PRIMARY KEY(session_id,trade_id),
+ FOREIGN KEY(session_id,trade_id) REFERENCES replay_session_trades(session_id,trade_id) ON DELETE CASCADE
+);

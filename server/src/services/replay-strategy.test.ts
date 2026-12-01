@@ -21,7 +21,7 @@ test('replay strategy versions, resumable answers and immutable original executi
   const owner=app('owner'),other=app('other'),root='/api/strategies',sessions='/api/backtesting/replay-sessions';
   const write=(a:typeof owner,url:string,method:string,body:unknown)=>a.request(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const get=async(a:typeof owner,url:string)=>await (await a.request(url)).json() as any;
-  const definition={name:'Setup',description:'',notes:'',changeNote:'',minimumOptionalPercent:0,enforcement:'lock',conditions:[{id:'entry',section:'entry',kind:'required',label:'Confirmation',notes:''}]};
+  const definition={name:'Setup',description:'',notes:'',changeNote:'',minimumOptionalPercent:0,enforcement:'lock',conditions:[{id:'entry',section:'entry',kind:'required',label:'Confirmation',notes:''},{id:'manage',section:'management',kind:'prohibited',label:'Widen stop',notes:''},{id:'exit',section:'exit',kind:'required',label:'Follow exit plan',notes:''}]};
   const newStrategy=await write(owner,root,'POST',definition);assert.equal(newStrategy.status,201);
   const id=(await newStrategy.json() as any).strategy.id,url=root+'/'+id;
   assert.deepEqual((await get(owner,root+'/published')).strategies,[]);
@@ -62,9 +62,19 @@ test('replay strategy versions, resumable answers and immutable original executi
   await attempt({...working,pendingOrder:{...pending,triggerPrice:98}});
   const entry={direction:'long',quantity:1,price:98,time:time+60,kind:'entry',strategyEvidence:ev};
   const position={id:'replay-1',direction:'long',quantity:1,entryPrice:98,entryTime:time+60,stopPrice:null,targetPrice:null,realizedPnl:0,fills:[entry]};
-  const opened={...working,index:1,time:time+60,pendingOrder:null,position};
+  const opened:any={...working,index:1,time:time+60,pendingOrder:null,position};
   await attempt({...opened,position:{...position,fills:[{...entry,strategyEvidence:undefined}]}},[],400);
   await attempt(opened);
+  const reviewUrl=sessionUrl+'/reviews',tradeReviewUrl=reviewUrl+'/replay-1';
+  const reviewBody={revision:0,notes:'Reflection',completed:false,answers:[{id:'manage',answer:'no'},{id:'exit',answer:'yes'}],entryReviews:[{orderId:'replay-1',answers:[{id:'entry',answer:'no'}]}]};
+  assert.equal((await write(owner,tradeReviewUrl,'PUT',reviewBody)).status,404);
+  const observation={tradeId:'replay-1',conditionId:'manage',answer:'yes',time:time+60};
+  await attempt({...opened,managementObservations:[{...observation,conditionId:'entry'}]},[],400);
+  await attempt({...opened,managementObservations:[{...observation,time:time+61}]},[],400);
+  await attempt({...opened,managementObservations:[observation]});
+  await attempt({...opened,managementObservations:[{...observation,answer:'no'}]},[],400);
+  await attempt(opened,[],400);
+  opened.managementObservations=[observation];
   await attempt({...opened,strategyChecklist:{...blank,version:2}},[],400);
   await attempt({...opened,position:{...position,fills:[{...entry,strategyEvidence:{...ev,answers:[],acknowledged:true}}]}},[],400);
   const ev2={...blank,orderId:'replay-2',submittedAt:time+60,acknowledged:true};
@@ -75,7 +85,19 @@ test('replay strategy versions, resumable answers and immutable original executi
   const exit={direction:'short',quantity:2,price:100,time:time+120,kind:'exit'};
   const trade={id:'replay-1',direction:'long',quantity:2,entryPrice:98.5,exitPrice:100,entryTime:time+60,exitTime:time+120,pnl:60,rMultiple:null,fills:[entry,add,exit]};
   const closed={...increased,index:2,time:time+120,position:null};
+  closed.managementObservations=[observation,{...observation,answer:'no',time:time+120}];
   await attempt(closed,[trade]);
+  await attempt({...closed,managementObservations:[...closed.managementObservations,{...observation,answer:'unknown',time:time+120}]},[trade],400);
+  assert.equal((await other.request(reviewUrl)).status,404);
+  assert.equal((await write(other,tradeReviewUrl,'PUT',reviewBody)).status,404);
+  assert.equal((await write(owner,tradeReviewUrl,'PUT',{...reviewBody,answers:[{id:'entry',answer:'yes'}]})).status,400);
+  assert.equal((await write(owner,tradeReviewUrl,'PUT',{...reviewBody,entryReviews:[{orderId:'replay-99',answers:[]}]})).status,400);
+  assert.equal((await write(owner,tradeReviewUrl,'PUT',reviewBody)).status,200);
+  assert.equal((await write(owner,tradeReviewUrl,'PUT',reviewBody)).status,409);
+  assert.equal((await write(owner,tradeReviewUrl,'PUT',{...reviewBody,revision:1,completed:true})).status,200);
+  const review=(await get(owner,reviewUrl)).reviews[0];assert.equal(review.completed,true);assert.equal(review.revision,2);assert.deepEqual(review.entryReviews,reviewBody.entryReviews);
+  assert.equal((await get(owner,sessionUrl)).session.revision,revision);
+  assert.deepEqual((await get(owner,sessionUrl)).session.trades,[trade]);
   // Explicit deselection while flat; previous entry records retain their version.
   const unselected={...closed,strategyChecklist:undefined};
   await attempt(unselected,[trade]);
@@ -86,7 +108,8 @@ test('replay strategy versions, resumable answers and immutable original executi
   assert.deepEqual((await get(owner,root+'/published')).strategies,[]);
   assert.equal((await get(owner,url+'/versions/1')).strategy.definition.name,'Setup');
   assert.equal((await get(owner,url+'/versions/1')).strategy.archived,true);
-  await attempt({...unselected,index:0,time,strategyChecklist:undefined},[],200,true);
+  await attempt({...unselected,index:0,time,strategyChecklist:undefined,managementObservations:undefined},[],200,true);
+  assert.deepEqual((await get(owner,reviewUrl)).reviews,[]);
   assert.deepEqual((await get(owner,sessionUrl)).session.trades,[]);
  }finally{db.close();}
 });

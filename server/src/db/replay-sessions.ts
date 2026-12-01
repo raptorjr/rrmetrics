@@ -1,3 +1,4 @@
+import { validManagementObservations } from './replay-reviews';
 import { getPublishedStrategy } from './strategy-catalogue';
 import { validStrategyCheckpoint } from './replay-strategy';
 import { findRiskProfile, readRiskAssignment, recordRiskAssignment, readRiskHistory, RULE_IDS, type RiskProfile } from './risk-profiles';
@@ -405,6 +406,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
     if (!restart && (existing.length || prior?.position || prior?.pendingOrder) && prior && c.index < prior.index) return {error:'Cannot rewind executed history.',status:409} as const;
     if(!validRiskEvents(db,row,m.accountId,c,prior,restart,trades.length,existing.length))return {error:'Invalid or changed personal risk history.',status:400} as const;
     if(!validStrategyCheckpoint(db,owner,c,prior,trades,existing,Date.parse(row.start_time)/1000,restart))return {error:'Invalid or changed strategy checklist evidence.',status:400} as const;
+    if(!validManagementObservations(db,owner,c,prior,trades,existing,restart))return {error:'Invalid or changed trade management observations.',status:400} as const;
     if (restart) {
       // Reset is explicit; retain the currently assigned version, not discarded attempts.
       const currentRisk=readRiskAssignment(db,owner,m.accountId);
