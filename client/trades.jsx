@@ -141,12 +141,13 @@ const App = () => {
     loadTags();
   }, [reloadTrades]);
 
-  useEffect(() => {
+  const refreshStrategyRules=React.useCallback(()=>{
     authFetch('/api/strategy/rules')
       .then(r => r.json())
       .then(data => { if (data.rules) setStrategyRules(data.rules); })
       .catch(() => {});
   }, []);
+  useEffect(()=>{refreshStrategyRules();},[refreshStrategyRules]);
 
   useEffect(() => {
     const loadDailyNotes = async () => {
@@ -420,7 +421,7 @@ const App = () => {
       case 'analytics':
         return renderVirtualAnalytics(<AnalyticsPage key={mode} trades={scopedTrades} backtesting={isBacktesting} evalFilter={isBacktesting?'all':evalFilter} setEvalFilter={isBacktesting?undefined:setEvalFilter} />);
       case 'strategy':
-        return <StrategyPage trades={filteredTrades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} />;
+        return <StrategyPage trades={filteredTrades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} onRulesChanged={refreshStrategyRules} />;
       case 'risk-management':
         return <RiskManagementPage />;
       case 'premarket':
