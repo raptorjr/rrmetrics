@@ -1,6 +1,6 @@
 const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
 const {riskRequest}=require('../shared/RiskProfileManager');
-const {evaluateRisk,overrideRisk,increasesExposure,RULES,profileKey}=require('../../utils/personalRisk');
+const {evaluateRisk,overrideRisk,increasesExposure,RULES}=require('../../utils/personalRisk');
 const ConcentrationControls=require('../shared/ConcentrationControls');
 const React = require('react');
 const { useCallback, useEffect, useMemo, useRef, useState } = React;
@@ -234,6 +234,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const [riskRows,setRiskRows]=useState([]);
   const riskReadyRef=useRef(false);
   const [riskBusy,setRiskBusy]=useState(false);
+  const riskOverridePending=useRef(false),[riskSavePending,setRiskSavePending]=useState(false);
   useEffect(()=>{
     const update=()=>setFullscreen(document.fullscreenElement===workspaceRef.current);
     document.addEventListener('fullscreenchange',update);
@@ -633,7 +634,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     const type = options.type ?? orderType;
     const { triggerPrice, error: orderError } = validateReplayOrderDraft(active, direction, parsedQuantity, type, options.price ?? orderPrice, candle.close, spec);
     if (orderError) { setError(orderError); return; }
-    if(increasesExposure(active,direction)&&syncRisk(candle.time).rows.some(r=>r.locked)){setError('Personal risk lockout: new or increased exposure is disabled.');return;}
+    if(increasesExposure(active,direction)&&(riskOverridePending.current||syncRisk(candle.time).rows.some(r=>r.locked))){setError('Personal risk lockout: new or increased exposure is disabled.');return;}
     concentrationRef.current?.resume();
     setLockedMarket(true);
     const order = { id: 'replay-' + (++orderSequence.current), direction, quantity: parsedQuantity, type, triggerPrice, stopPrice: null, targetPrice: null, positionId: active?.id ?? null };
@@ -713,7 +714,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       return items;
     }
     if (pending) return [{ label: 'Cancel pending order', onSelect: () => cancelPendingOrder(pending.id) }];
-    if(atPeriodEndNow()||syncRisk(candle.time).rows.some(r=>r.locked))return [];
+    if(atPeriodEndNow()||riskOverridePending.current||syncRisk(candle.time).rows.some(r=>r.locked))return [];
     // A menu opened on a previous market/session must not submit after data changes.
     const source = fingerprintRef.current, menuTime=candle.time;
     return replayOrderMenu(price, candle.close, quantityPresets, quantity,
@@ -764,6 +765,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         const data=await response.json();
         if(!response.ok){if(response.status===409){conflictRef.current=true;setIsPlaying(false);}throw Error(data.error||'Save failed.');}
         revisionRef.current=data.revision;lastSavedRef.current=key;
+        if(riskOverridePending.current&&JSON.stringify(payload.checkpoint.riskEvents??[])===JSON.stringify(riskEventsRef.current)){riskOverridePending.current=false;setRiskSavePending(false);}
         for(const [observationKey,value] of observations){
           if(concentrationQueue.current.get(observationKey)===value)concentrationQueue.current.delete(observationKey);
         }
@@ -796,6 +798,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       const current=syncRisk(candle.time,true);
       if(!current.rows.some(r=>r.locked))return;
       riskEventsRef.current=overrideRisk(riskProfileRef.current,current,candle.time,reason);
+      riskOverridePending.current=true;setRiskSavePending(true);
       syncRisk(candle.time,true);
       if(!(await save({explicit:true})))throw Error('Could not save your override. Keep this session open and retry saving.');
     }finally{exitRef.current=false;setRiskBusy(false);}
@@ -847,7 +850,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       const data=await response.json();
       if(!response.ok){if(response.status===409)conflictRef.current=true;throw Error(data.error||'Restart failed.');}
       revisionRef.current=data.revision;lastSavedRef.current=JSON.stringify({checkpoint,trades:[]});
-      positionRef.current=null;pendingOrderRef.current=null;closedTradesRef.current=[];concentrationQueue.current.clear();setConcentrationWarning('');riskEventsRef.current=[];riskResultRef.current={rows:[],events:[],day:null};setRiskRows([]);riskReadyRef.current=false;
+      positionRef.current=null;pendingOrderRef.current=null;closedTradesRef.current=[];concentrationQueue.current.clear();setConcentrationWarning('');riskEventsRef.current=[];riskOverridePending.current=false;setRiskSavePending(false);riskResultRef.current={rows:[],events:[],day:null};setRiskRows([]);riskReadyRef.current=false;
       setPosition(null);setPendingOrder(null);setClosedTrades([]);setOrderType('market');setOrderPrice('');
       if(firstPage)installWindow(0,firstPage.bars);
       currentIndexRef.current=0;setCurrentIndex(0);setLockedMarket(true);setSaveError('');
@@ -997,7 +1000,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             <div className="grid grid-cols-2 gap-2">
               {['long', 'short'].map(direction => {
                 const { error: draftError } = validateReplayOrderDraft(position, direction, quantity, orderType, orderPrice, currentPrice, spec);
-                const disabled = atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || !!pendingOrder || !!draftError || (increasesExposure(position,direction)&&riskRows.some(r=>r.locked));
+                const disabled = atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || !!pendingOrder || !!draftError || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)));
                 const action = !position ? '' : position.direction === direction ? 'Add' : quantity === position.quantity ? 'Close' : 'Reduce';
                 return <button key={direction} type="button" onClick={() => openPosition(direction)} title={pendingOrder ? 'Cancel the working order before submitting another.' : draftError || undefined} disabled={disabled} className={'py-2 rounded-lg text-white text-sm font-semibold disabled:opacity-40 ' + (direction === 'long' ? 'bg-positive' : 'bg-negative')}>
                   {direction === 'long' ? 'BUY' : 'SELL'} {quantity} @ {orderType === 'stop_market' ? 'STOP' : orderType.toUpperCase()}
@@ -1013,7 +1016,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             {error && <p className="text-xs text-negative">{error}</p>}{message && <p className="text-xs text-text-secondary">{message}</p>}
           </div>
 
-          <ReplayRiskPanel profile={riskProfile} rows={riskRows} ready={chartReady&&!historicalLoading&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted} canAssign={canAssignRisk} onAssign={assignRisk} onOverride={overridePersonalRisk} onPause={()=>setIsPlaying(false)}/>
+          <ReplayRiskPanel profile={riskProfile} rows={riskRows} pendingSave={riskSavePending} ready={chartReady&&!historicalLoading&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted} canAssign={canAssignRisk} onAssign={assignRisk} onOverride={overridePersonalRisk} onPause={()=>setIsPlaying(false)}/>
           <div className="mt-auto shrink-0 bg-bg-surface border border-border rounded-lg p-3 space-y-2">
             <h3 className="text-sm font-semibold">{session.mode==='practice'?'Practice statistics':'Backtest statistics'}</h3>
             <div className="flex rounded-lg bg-bg-input p-0.5 gap-0.5" role="group" aria-label="Statistics period">
