@@ -23,7 +23,7 @@ export function validStrategyCheckpoint(db:Db,owner:string,c:Json,prior:Json|nul
  const selected=chosen===null?null:resolve(chosen);
  if(chosen!==null&&(!selected||!object(chosen)||Object.keys(chosen).length!==3||!validAnswers(selected.definition,chosen.answers)))return false;
  if(restart)return chosen===null||chosen.answers.length===0;
- if(prior?.index===prior?.barCount-1&&!prior.position&&!prior.pendingOrder&&!same(prior.strategyChecklist,chosen))return false;
+ if(prior&&prior.index===prior.barCount-1&&!prior.position&&!prior.pendingOrder&&!same(prior.strategyChecklist,chosen))return false;
  // Do not change strategy while the same position or working order continues.
  const samePosition=!!prior?.position&&(prior.position.id===c.position?.id);
  const samePending=!!prior?.pendingOrder&&(prior.pendingOrder.id===c.pendingOrder?.id);
