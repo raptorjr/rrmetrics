@@ -21,3 +21,7 @@ Risk events live alongside checkpoints and are append-only for ordinary saves; p
 ## Deferred
 
 Equity-based daily loss and optional liquidation, capital-exhaustion enforcement while positions remain open, percentage risk based on verified available firm drawdown, per-trade risk, position sizing, required stop loss, minimum planned R/R, cooldowns, hours, profit giveback, adherence analytics and comparative behavioural analysis. No current live-order or firm-rule enforcement. Never imply that a bar-based realized loss limit guarantees maximum losses; open/unrealized losses, gaps and fills may exceed it. Personal risk cannot override future verified simulated firm constraints. Browser acceptance and actual execution-model validation remain required.
+
+## Risk notifications
+
+Newly recorded warnings and lockouts are grouped per evaluation and draw attention immediately. By default replay stops after processing the triggering execution bar, including forward jumps and batched fast playback. A themed acknowledgement dialog shows the reached values and thresholds; dismissing it does not resume playback or override a lockout. Custom profile versions can opt out of pausing, in which case an acknowledgeable non-modal alert is shown while playback continues. Existing and built-in versions default to pausing; old rules JSON remains readable and custom edits create new immutable versions. Already recorded triggers do not repeat on reload or re-evaluation; the acknowledgement UI itself is not a new persistent risk event.
