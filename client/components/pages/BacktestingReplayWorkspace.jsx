@@ -236,7 +236,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const [reviewTrade,setReviewTrade]=useState(null),[reviewBusy,setReviewBusy]=useState(false);
   const reviewOpeningRef=useRef(false);
   const [reviewNotice,setReviewNotice]=useState(null);
-  const [strategySelection,setStrategySelection]=useState(()=>({strategy:session.selectedStrategy??null,answers:session.selectedStrategy?saved?.strategyChecklist?.answers??[]:[]}));
+  const [strategySelection,setStrategySelection]=useState(()=>({strategy:session.selectedStrategy??null,policy:session.strategyPolicy??'fixed',answers:session.selectedStrategy&&!session.strategyVersionChanged?saved?.strategyChecklist?.answers??[]:[]}));
   const strategySelectionRef=useRef(strategySelection);
   const [strategyUnavailable,setStrategyUnavailable]=useState(!!session.strategySelectionUnavailable);
   const strategyUnavailableRef=useRef(!!session.strategySelectionUnavailable);
@@ -788,10 +788,10 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const strategyReady=chartReady&&!historicalLoading&&!savingExit&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted;
   const canEditStrategy=strategyReady&&!pendingOrder;
   const canChangeStrategy=canEditStrategy&&!position;
-  const chooseStrategy=version=>{
+  const chooseStrategy=(version,policy='fixed')=>{
     if(!chartReady||historicalLoading||exitRef.current||conflictRef.current||seekingRef.current||strategyPromptRef.current||positionRef.current||pendingOrderRef.current||atPeriodEndNow()||exhaustedNow())throw Error('Choose a strategy while flat and without working orders.');
     strategyUnavailableRef.current=false;setStrategyUnavailable(false);
-    updateStrategySelection({strategy:version,answers:[]});setIsPlaying(false);setError('');
+    updateStrategySelection({strategy:version,policy,answers:[]});setIsPlaying(false);setError('');
   };
   const editStrategyAnswer=(id,answer)=>{
     if(!canEditStrategy||pendingOrderRef.current||strategyPromptRef.current||exitRef.current||conflictRef.current)return;
@@ -820,7 +820,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     return {checkpoint:{version:1,marketKey:selectedMarketKey,timeframe:historicalTimeframe,fingerprint:fingerprintRef.current,
       index:currentIndexRef.current,barCount:totalBarsRef.current,time:candle.time,orderSequence:orderSequence.current,
       ...(pageLoaderRef.current?{sourceMode:'paged-v1'}:{}),...(session.mask?{maskVersion:session.mask.version}:{}),
-      quantity,quantityPresets,speed,speedMode:'time',orderType,orderPrice,position:positionRef.current,pendingOrder:pendingOrderRef.current,layout,...(riskEventsRef.current.length?{riskEvents:riskEventsRef.current}:{}),...(managementRef.current.length?{managementObservations:managementRef.current}:{}),...(strategySelectionRef.current.strategy?{strategyChecklist:{strategyId:strategySelectionRef.current.strategy.id,version:strategySelectionRef.current.strategy.version,answers:strategySelectionRef.current.answers}}:strategyUnavailableRef.current&&saved?.strategyChecklist?{strategyChecklist:saved.strategyChecklist}:{})},trades:closedTradesRef.current};
+      quantity,quantityPresets,speed,speedMode:'time',orderType,orderPrice,position:positionRef.current,pendingOrder:pendingOrderRef.current,layout,...(riskEventsRef.current.length?{riskEvents:riskEventsRef.current}:{}),...(managementRef.current.length?{managementObservations:managementRef.current}:{}),...(strategySelectionRef.current.strategy?{strategyChecklist:{strategyId:strategySelectionRef.current.strategy.id,version:strategySelectionRef.current.strategy.version,...(strategySelectionRef.current.policy!=='fixed'?{policy:strategySelectionRef.current.policy}:{}),answers:strategySelectionRef.current.answers}}:strategyUnavailableRef.current&&saved?.strategyChecklist?{strategyChecklist:saved.strategyChecklist}:{})},trades:closedTradesRef.current};
   };
   const save=async({explicit=false}={})=>{
     if(conflictRef.current)return false;
@@ -1102,7 +1102,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             {error && <p className="text-xs text-negative">{error}</p>}{message && <p className="text-xs text-text-secondary">{message}</p>}
           </div>
 
-          <ReplayStrategyPanel position={position} managementObservations={managementObservations} onManagementAnswer={observeManagement} canObserve={strategyReady&&!!position} selection={strategySelection} unavailable={strategyUnavailable} canChange={canChangeStrategy} canEdit={canEditStrategy} pending={pendingOrder} armed={strategyArmed} onArm={()=>{if(!canEditStrategy||pendingOrderRef.current||strategyPromptRef.current)return;strategyOverrideRef.current=!strategyOverrideRef.current;setStrategyArmed(strategyOverrideRef.current);}} onSelect={chooseStrategy} onAnswer={editStrategyAnswer} onClear={()=>{if(canEditStrategy&&!pendingOrderRef.current)clearStrategyAnswers();}} onPause={()=>setIsPlaying(false)}/>
+          <ReplayStrategyPanel versionChange={session.strategyVersionChanged?{from:session.strategyPreviousVersion,to:session.selectedStrategy?.version}:null} position={position} managementObservations={managementObservations} onManagementAnswer={observeManagement} canObserve={strategyReady&&!!position} selection={strategySelection} unavailable={strategyUnavailable} canChange={canChangeStrategy} canEdit={canEditStrategy} pending={pendingOrder} armed={strategyArmed} onArm={()=>{if(!canEditStrategy||pendingOrderRef.current||strategyPromptRef.current)return;strategyOverrideRef.current=!strategyOverrideRef.current;setStrategyArmed(strategyOverrideRef.current);}} onSelect={chooseStrategy} onAnswer={editStrategyAnswer} onClear={()=>{if(canEditStrategy&&!pendingOrderRef.current)clearStrategyAnswers();}} onPause={()=>setIsPlaying(false)}/>
           <ReplayRiskPanel profile={riskProfile} rows={riskRows} pendingSave={riskSavePending} ready={chartReady&&!historicalLoading&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted} canAssign={canAssignRisk} onAssign={assignRisk} onOverride={overridePersonalRisk} onPause={()=>setIsPlaying(false)}/>
           <div className="mt-auto shrink-0 bg-bg-surface border border-border rounded-lg p-3 space-y-2">
             <h3 className="text-sm font-semibold">{session.mode==='practice'?'Practice statistics':'Backtest statistics'}</h3>
