@@ -18,7 +18,7 @@ function riskRows(profile,metrics,events,day){
  const key=profileKey(profile);
  return RULES.flatMap(([id,label])=>{
   const rule=profile.rules[id];if(rule.mode==='off')return [];
-  const limit=rule.unit==='percent'?(metrics.baseline==null?null:Math.round(metrics.baseline*rule.value)/100):rule.value;
+  const limit=rule.unit==='percent'?(metrics.baseline==null?null:Math.max(.01,Math.round(metrics.baseline*rule.value)/100)):rule.value;
   const value=metrics[id],related=events.filter(e=>e.day===day&&e.profileKey===key&&e.rule===id);
   const triggered=related.some(e=>e.kind==='trigger'),overridden=related.some(e=>e.kind==='override');
   const reached=value!=null&&limit!=null&&(rule.unit==='count'?value>=limit:Math.round(value*100)>=Math.round(limit*100));
@@ -30,13 +30,13 @@ function evaluateRisk(profile,session,closed,position,instrument,time,events){
  if(!day||!profile||!RULES.some(([id])=>profile.rules[id].mode!=='off'))return {rows:[],events,day};
  const metrics=riskMetrics(session,closed,position,instrument,day);
  let rows=riskRows(profile,metrics,events,day);
- const additions=rows.filter(r=>r.reached&&!r.triggered).map(r=>({kind:'trigger',profileKey:profileKey(profile),day,rule:r.id,time,value:r.value,limit:r.limit}));
+ const additions=rows.filter(r=>r.reached&&!r.triggered).map(r=>({kind:'trigger',profileKey:profileKey(profile),day,rule:r.id,time,tradeCount:closed.length,positionId:position?.id??null,value:r.value,limit:r.limit}));
  const next=additions.length?events.concat(additions):events;
  if(additions.length)rows=riskRows(profile,metrics,next,day);
- return {rows,events:next,day};
+ return {rows,events:next,day,tradeCount:closed.length,positionId:position?.id??null};
 }
 function overrideRisk(profile,result,time,reason=''){
- const additions=result.rows.filter(r=>r.locked&&r.triggered).map(r=>({kind:'override',profileKey:profileKey(profile),day:result.day,rule:r.id,time,reason:reason.trim().slice(0,500)}));
+ const additions=result.rows.filter(r=>r.locked&&r.triggered).map(r=>({kind:'override',profileKey:profileKey(profile),day:result.day,rule:r.id,time,tradeCount:result.tradeCount,positionId:result.positionId,reason:reason.trim().slice(0,500)}));
  return result.events.concat(additions);
 }
 module.exports={RULES,profileKey,increasesExposure,riskMetrics,riskRows,evaluateRisk,overrideRisk};
