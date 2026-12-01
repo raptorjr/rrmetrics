@@ -4,6 +4,10 @@
 - Six optional realized daily loss/profit and completed-round-trip count rules; choose Disabled, Warning or Enforced independently. Realized cash includes partial exits, percent limits use opening daily cash, daily reset follows 18:00 New York historical time. Lockouts prevent new or increased exposure while allowing protection, reductions, closing and playback. Explicit personal overrides are recorded and saved before new exposure resumes.
 - Append-only risk trigger/override observations and assignment snapshots remain separate from trade P/L. Existing accounts/data unchanged; additive schema, no TradeCanvas changes. No equity liquidation, prop rule enforcement or live trading; see [PERSONAL-RISK-MANAGEMENT.md](PERSONAL-RISK-MANAGEMENT.md). Browser acceptance remains required.
 
+## Trade synchronization display refresh
+
+- Fix stale automatic-sync refresh closure; reload shared trades on every observed changed sync completion (including zero imports), manual sync and return to a visible browser tab. Ignore superseded fetch responses. No changes to the importer, reconciliation or scheduled interval.
+
 ## Trade management and review foundation
 
 - Switch the Strategy panel automatically to Trade management on an actual opening fill (including pending orders), allow switching back to Entry checklist for scale-ins, and return to entry after closing. Optional timestamped management observations are append-only checkpoint evidence, never entry restrictions.

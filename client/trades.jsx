@@ -1,5 +1,6 @@
 const helper = require('./helper.js');
 const { authFetch } = helper;
+const {nextReloadRevision,syncRefreshState}=require('./utils/tradeSyncRefresh');
 const React = require('react');
 const { NO_ACCOUNTS, getTradeAccountEntries } = require('./utils/accountIdentity');
 const { useState, useEffect } = React;
@@ -49,7 +50,7 @@ const App = () => {
     if (params.get('tab')) return params.get('tab');
     return 'dashboard';
   });
-  const [reloadTrades, setReloadTrades] = useState(false);
+  const [reloadTrades, setReloadTrades] = useState(0);
   const [trades, setTrades] = useState([]);
   const [accountBrokers, setAccountBrokers] = useState({});
   const [tags, setTags] = useState([]);
@@ -106,7 +107,7 @@ const App = () => {
     if(cleaned.length!==selectedAccounts.length||cleaned.some((v,i)=>v!==selectedAccounts[i]))setSelectedAccounts(cleaned.length?cleaned:[NO_ACCOUNTS]);
   },[scope.ready,trades,accountBrokers,selectedAccounts]);
 
-  const triggerReload = () => setReloadTrades(!reloadTrades);
+  const triggerReload = React.useCallback(() => setReloadTrades(nextReloadRevision), []);
 
   useThemeFavicon(appearance.theme.mode,appearance.theme.colors);
   // Onboarding and appearance use independent profile-scoped preferences.
@@ -119,13 +120,23 @@ const App = () => {
   },[]);
 
   useEffect(() => {
+    let active=true;
+    const controller=new AbortController();
     const loadTradesFromServer = async () => {
-      const response = await authFetch('/api/getTrades');
-      const data = await response.json();
-      setTrades(data.trades);
-      if (data.accountBrokers) setAccountBrokers(data.accountBrokers);
+      try {
+        const response = await authFetch('/api/getTrades',{signal:controller.signal,cache:'no-store'});
+        if(!response.ok)throw Error('HTTP '+response.status);
+        const data = await response.json();
+        if(!Array.isArray(data.trades))throw Error('Invalid trades response');
+        if(!active)return;
+        setTrades(data.trades);
+        if (data.accountBrokers) setAccountBrokers(data.accountBrokers);
+      } catch(err) {
+        if(active)console.error('Failed to refresh journal trades:',err);
+      }
     };
-    loadTradesFromServer();
+    void loadTradesFromServer();
+    return()=>{active=false;controller.abort();};
   }, [reloadTrades]);
 
   useEffect(() => {
@@ -271,8 +282,7 @@ const App = () => {
   useEffect(() => {
     let active = true;
     let checking = false;
-    let initialized = false;
-    const lastSeenAttempts = {};
+    let previous = null;
 
     const checkTopstepAutoSync = async () => {
       if (checking) return;
@@ -283,15 +293,11 @@ const App = () => {
         const data = await response.json();
         if (!active) return;
 
-        for (const connection of data.connections || []) {
-          const attemptedAt = connection.autoSyncLastAttemptAt;
-          if (!attemptedAt) continue;
-
-          const previousAttempt = lastSeenAttempts[connection.connectionId];
-          lastSeenAttempts[connection.connectionId] = attemptedAt;
-          if (!initialized || !previousAttempt || previousAttempt === attemptedAt) continue;
-
-          const result = connection.autoSyncLastResult || {};
+        if(!Array.isArray(data.connections))return;
+        const observed=syncRefreshState(previous,data.connections);
+        previous=observed.next;
+        if(observed.refresh)triggerReload();
+        for(const result of observed.notifications){
           if (result.error) {
             setSyncNotification(`Topstep automatic sync failed: ${result.error}`);
           } else {
@@ -299,13 +305,11 @@ const App = () => {
             setSyncNotification(imported > 0
               ? `Topstep: ${imported} new trade${imported === 1 ? '' : 's'} imported`
               : 'Topstep automatic sync complete — no new trades');
-            if (imported > 0) triggerReload();
           }
           setTimeout(() => {
             if (active) setSyncNotification(null);
           }, 6000);
         }
-        initialized = true;
       } catch (err) {
         console.error('Failed to check Topstep automatic sync status:', err);
       } finally {
@@ -315,11 +319,14 @@ const App = () => {
 
     checkTopstepAutoSync();
     const intervalId = setInterval(checkTopstepAutoSync, 15000);
+    const onVisible=()=>{if(document.visibilityState==='visible'){triggerReload();void checkTopstepAutoSync();}};
+    document.addEventListener('visibilitychange',onVisible);
     return () => {
       active = false;
       clearInterval(intervalId);
+      document.removeEventListener('visibilitychange',onVisible);
     };
-  }, []);
+  }, [triggerReload]);
 
   const handleManualSync = async () => {
     const hasExpired = brokerStatuses.some(b =>
@@ -329,7 +336,6 @@ const App = () => {
       setSyncPopupOpen(true);
       return;
     }
-    let anyNewTrades = false;
     for (const broker of brokerStatuses) {
       const conns = (broker.connections || []).filter(c => c.configured);
       if (conns.length === 0) continue;
@@ -366,17 +372,16 @@ const App = () => {
         setSyncNotification(syncFailed
           ? 'Topstep sync failed'
           : `Topstep incremental sync complete — ${totalNewTrades} new trade${totalNewTrades === 1 ? '' : 's'} imported`);
-        if (totalNewTrades > 0) anyNewTrades = true;
       } else if (totalSynced > 0) {
         setSyncNotification(`Synced ${totalSynced} new trade${totalSynced !== 1 ? 's' : ''} from ${broker.name}`);
-        anyNewTrades = true;
       } else if (syncFailed) {
         setSyncNotification(`Failed to sync ${broker.name}`);
       } else {
         setSyncNotification(`${broker.name} is up to date`);
       }
     }
-    if (anyNewTrades) triggerReload();
+    // Refresh even for zero imports: the browser may have missed earlier syncs.
+    triggerReload();
     setTimeout(() => setSyncNotification(null), 4000);
   };
 
