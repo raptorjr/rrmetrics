@@ -1003,7 +1003,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             pagedMode={!!baseTimeframe&&historicalTimeframe===baseTimeframe&&(!saved||saved.sourceMode==='paged-v1')}
             replayTime={replayTime}
             baseTimeframe={baseTimeframe}
-            position={position}
+            position={position} closedTrades={closedTrades}
             pendingOrder={pendingOrder}
             spec={spec}
             currentPrice={currentPrice}
