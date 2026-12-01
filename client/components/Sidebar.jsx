@@ -43,7 +43,7 @@ function SidebarLink({item,active,collapsed,expandedWidth,onNavigate}){
     <Icon className="w-5 h-5 flex-shrink-0"/>
     {!collapsed&&<span className="whitespace-nowrap">{item.label}</span>}
     {collapsed&&preview&&createPortal(
-      <span aria-hidden="true" className={cn(base,'fixed z-[60] px-3 gap-3 bg-bg-surface shadow-lg cursor-pointer select-none',active?'text-accent border-l-2 border-accent':'text-text-primary')}
+      <span aria-hidden="true" className={cn(base,'fixed z-[60] px-3 gap-3 bg-bg-surface shadow-lg ring-1 ring-inset ring-border cursor-pointer select-none',active?'text-accent border-l-2 border-accent':'text-text-primary')}
         onPointerDown={e=>e.preventDefault()} style={preview}>
         <Icon className="w-5 h-5 flex-shrink-0"/>
         <span className="whitespace-nowrap truncate">{item.label}</span>
