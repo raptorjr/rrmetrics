@@ -753,7 +753,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       return items;
     }
     if (pending) return [{ label: 'Cancel pending order', onSelect: () => cancelPendingOrder(pending.id) }];
-    if(atPeriodEndNow()||strategyPromptRef.current||riskOverridePending.current||syncRisk(candle.time).rows.some(r=>r.locked))return [];
+    const selected=strategySelectionRef.current;
+    if(atPeriodEndNow()||strategyPromptRef.current||riskOverridePending.current||syncRisk(candle.time).rows.some(r=>r.locked)||strategyUnavailableRef.current||(selected.strategy?.definition.enforcement==='lock'&&!evaluateChecklist(selected.strategy.definition,selected.answers).eligible&&!strategyOverrideRef.current))return [];
     // A menu opened on a previous market/session must not submit after data changes.
     const source = fingerprintRef.current, menuTime=candle.time;
     return replayOrderMenu(price, candle.close, quantityPresets, quantity,
@@ -885,7 +886,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     exitRef.current=false;setSavingExit(false);
   };
   const restartSession=async()=>{
-    if(session.mode==='practice'||atPeriodEndNow()||!chartReady||savingExit||exitRef.current||seekingRef.current||conflictRef.current||exhaustedNow()||chartPendingRef.current?.())return;
+    if(session.mode==='practice'||atPeriodEndNow()||!chartReady||savingExit||exitRef.current||seekingRef.current||conflictRef.current||strategyPromptRef.current||exhaustedNow()||chartPendingRef.current?.())return;
     setIsPlaying(false);
     if(!(await askConfirm({title:'Restart replay session?',message:'This permanently clears its simulated trades, open position and working orders and restores the starting balance. Chart drawings are cleared; layout and indicators are kept.',danger:true,confirmLabel:'Restart session'})))return;
     if(session.mode==='practice'||atPeriodEndNow()||!chartReady||savingExit||exitRef.current||seekingRef.current||conflictRef.current||exhaustedNow())return;
