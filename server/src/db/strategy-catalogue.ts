@@ -12,10 +12,10 @@ const bad=(error:string,status:Failure['status']=400):Failure=>({error,status});
 const object=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const string=(x:unknown,max:number):x is string=>typeof x==='string'&&x.length<=max;
 export function validateStrategyDefinition(raw:unknown):StrategyDefinition|null{
- if(!object(raw)||!string(raw.name,120)||!raw.name.trim()||!string(raw.description,4000)||!string(raw.notes,12000)||!string(raw.changeNote,2000)||!Array.isArray(raw.conditions)||raw.conditions.length>100||typeof raw.minimumOptionalPercent!=='number'||!Number.isInteger(raw.minimumOptionalPercent)||raw.minimumOptionalPercent<0||raw.minimumOptionalPercent>100||!['off','warn','lock'].includes(String(raw.enforcement)))return null;
+ if(!object(raw)||!string(raw.name,120)||!raw.name.trim()||!string(raw.description,4000)||!string(raw.notes,12000)||!string(raw.changeNote,2000)||!Array.isArray(raw.conditions)||raw.conditions.length>100||typeof raw.minimumOptionalPercent!=='number'||!Number.isInteger(raw.minimumOptionalPercent)||raw.minimumOptionalPercent<0||raw.minimumOptionalPercent>100||(typeof raw.enforcement!=='string'||!['off','warn','lock'].includes(raw.enforcement)))return null;
  const ids=new Set<string>(),conditions:Condition[]=[];
  for(const c of raw.conditions){
-  if(!object(c)||!string(c.id,80)||!/^[a-zA-Z0-9_-]+$/.test(c.id)||ids.has(c.id)||!SECTIONS.includes(c.section as Condition['section'])||!['required','optional','prohibited'].includes(String(c.kind))||!string(c.label,500)||!c.label.trim()||!string(c.notes,2000))return null;
+  if(!object(c)||!string(c.id,80)||!/^[a-zA-Z0-9_-]+$/.test(c.id)||ids.has(c.id)||!SECTIONS.includes(c.section as Condition['section'])||(typeof c.kind!=='string'||!['required','optional','prohibited'].includes(c.kind))||!string(c.label,500)||!c.label.trim()||!string(c.notes,2000))return null;
   ids.add(c.id);conditions.push({id:c.id,section:c.section as Condition['section'],kind:c.kind as Condition['kind'],label:c.label.trim(),notes:c.notes.trim()});
  }
  const optional=conditions.some(c=>['context','entry'].includes(c.section)&&c.kind==='optional');
@@ -59,7 +59,7 @@ export function createStrategy(db:Db,owner:string,raw:unknown){
  })();
 }
 export function mutateStrategy(db:Db,owner:string,id:string,raw:unknown){
- if(!object(raw)||typeof raw.revision!=='number'||!Number.isSafeInteger(raw.revision)||!['saveDraft','startDraft','publish','discardDraft','archive','restore'].includes(String(raw.action)))return bad('Invalid strategy action.');
+ if(!object(raw)||typeof raw.revision!=='number'||!Number.isSafeInteger(raw.revision)||(typeof raw.action!=='string'||!['saveDraft','startDraft','publish','discardDraft','archive','restore'].includes(raw.action)))return bad('Invalid strategy action.');
  return db.transaction(()=>{
   const row=rowFor(db,owner,id);
   if(!row)return bad('Strategy not found.',404);
