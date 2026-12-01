@@ -63,7 +63,7 @@ function DefinitionView({definition:d}){
 }
 function StrategyCatalogue(){
  const [list,setList]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[detail,setDetail]=useState(null),[draft,setDraft]=useState(null),[showVersion,setShowVersion]=useState(null),[showArchived,setShowArchived]=useState(false),[busy,setBusy]=useState(false),[dialogError,setDialogError]=useState('');
- const lock=useRef(false),alive=useRef(false),confirm=useConfirm();
+ const lock=useRef(false),alive=useRef(false),askConfirm=useConfirm();
  const load=async()=>{setLoading(true);setError('');try{const data=await request();if(alive.current)setList(data.strategies);}catch(e){if(alive.current)setError(e.message);}finally{if(alive.current)setLoading(false);}};
  useEffect(()=>{alive.current=true;void load();return()=>{alive.current=false;};},[]);
  const task=async(fn,dialog=false)=>{
@@ -81,16 +81,16 @@ function StrategyCatalogue(){
   else await task(async()=>{const {strategy}=await request(url,'POST',draft);if(alive.current){setDraft(null);setDetail(strategy);await load();}},true);
  };
  const discard=async()=>{
-  if(await confirm({title:'Discard draft?',message:'Discard the saved unpublished draft? Published versions remain unchanged.',danger:true,confirmLabel:'Discard draft'}))await mutate('discardDraft');
+  if(await askConfirm({title:'Discard draft?',message:'Discard the saved unpublished draft? Published versions remain unchanged.',danger:true,confirmLabel:'Discard draft'}))await mutate('discardDraft');
  };
  const publish=async()=>{
-  if(await confirm({title:'Publish strategy version?',message:'The saved draft becomes an immutable version. You can create another draft later without changing this version.',confirmLabel:'Publish version'}))await mutate('publish');
+  if(await askConfirm({title:'Publish strategy version?',message:'The saved draft becomes an immutable version. You can create another draft later without changing this version.',confirmLabel:'Publish version'}))await mutate('publish');
  };
  const close=async()=>{
   if(lock.current)return;
   if(draft){
    const initial=detail?.draft??fresh();
-   if(JSON.stringify(draft)!==JSON.stringify(initial)&&!(await confirm({title:'Discard unsaved changes?',message:'Your last saved draft will remain. Unsaved changes in this editor will be lost.',confirmLabel:'Discard changes',danger:true})))return;
+   if(JSON.stringify(draft)!==JSON.stringify(initial)&&!(await askConfirm({title:'Discard unsaved changes?',message:'Your last saved draft will remain. Unsaved changes in this editor will be lost.',confirmLabel:'Discard changes',danger:true})))return;
    setDraft(null);
   }else if(showVersion)setShowVersion(null);
   else setDetail(null);
@@ -119,7 +119,7 @@ function StrategyCatalogue(){
      {detail.draft&&<section className="rounded-lg border border-border p-3 space-y-2"><h4 className="font-semibold text-sm">Saved draft{detail.draftSourceVersion?' · Based on v'+detail.draftSourceVersion:''}</h4><p className="text-xs text-text-secondary">{detail.draft.conditions.length} conditions · Not published</p><p className="text-sm text-text-secondary break-words whitespace-pre-wrap">{detail.draft.description}</p>{detail.archived&&<button type="button" className={secondary} disabled={busy} onClick={()=>setShowVersion({definition:detail.draft,sourceVersion:detail.draftSourceVersion})}>View saved draft</button>}{!detail.archived&&<div className="flex flex-wrap gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>setDraft(copy(detail.draft))}>Edit draft</button><button type="button" className={primary} disabled={busy} onClick={publish}>Publish version</button>{detail.versions.length>0&&<button type="button" className="text-negative text-xs" disabled={busy} onClick={discard}>Discard draft</button>}</div>}</section>}
      <section className="space-y-2"><h4 className="text-sm font-semibold">Version history</h4>{!detail.versions.length&&<p className="text-xs text-text-secondary">No published versions yet.</p>}{detail.versions.map(v=><button key={v.version} type="button" className="rounded-lg border border-border p-3 text-left w-full space-y-1 hover:border-accent" disabled={busy} onClick={()=>setShowVersion(v)}><div className="flex justify-between gap-2 text-sm"><strong>Version {v.version} · {v.definition.name}</strong><span className="text-xs text-text-secondary">{new Date(v.publishedAt).toLocaleDateString()}</span></div><p className="text-xs text-text-secondary break-words whitespace-pre-wrap">{v.definition.changeNote||'No change note'}</p></button>)}</section>
      {dialogError&&<p role="alert" className="text-sm text-negative">{dialogError}</p>}
-     <div className="flex flex-wrap justify-between gap-2"><button type="button" className={secondary} disabled={busy} onClick={async()=>{if(detail.archived)await mutate('restore');else if(await confirm({title:'Archive strategy?',message:'The draft and all published versions will be preserved. You can restore the strategy later.',confirmLabel:'Archive'}))await mutate('archive');}}>{detail.archived?'Restore strategy':'Archive strategy'}</button><div className="flex gap-2 flex-wrap">{!detail.archived&&!detail.draft&&detail.versions.length>0&&<button type="button" className={primary} disabled={busy} onClick={()=>mutate('startDraft',{sourceVersion:detail.versions[0].version})}>New draft</button>}<button type="button" className={secondary} disabled={busy} onClick={close}>Close</button></div></div>
+     <div className="flex flex-wrap justify-between gap-2"><button type="button" className={secondary} disabled={busy} onClick={async()=>{if(detail.archived)await mutate('restore');else if(await askConfirm({title:'Archive strategy?',message:'The draft and all published versions will be preserved. You can restore the strategy later.',confirmLabel:'Archive'}))await mutate('archive');}}>{detail.archived?'Restore strategy':'Archive strategy'}</button><div className="flex gap-2 flex-wrap">{!detail.archived&&!detail.draft&&detail.versions.length>0&&<button type="button" className={primary} disabled={busy} onClick={()=>mutate('startDraft',{sourceVersion:detail.versions[0].version})}>New draft</button>}<button type="button" className={secondary} disabled={busy} onClick={close}>Close</button></div></div>
     </div>}
   </AppModal>}
  </section>;
