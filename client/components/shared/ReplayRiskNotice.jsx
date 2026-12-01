@@ -12,6 +12,6 @@ function ReplayRiskNotice({notice,onAcknowledge,modalReady=true}){
   <div className="flex justify-end"><button type="button" className="rounded-lg bg-accent text-accent-text px-4 py-2 text-sm font-semibold" onClick={onAcknowledge}>Acknowledge</button></div>
  </div>;
  if(notice.pause)return modalReady?<AppModal title="Risk limit reached" onCancel={onAcknowledge}>{body}</AppModal>:null;
- return <section role="alert" className={'rounded-lg border-2 p-3 shrink-0 '+(locked?'border-negative':'border-warning')}>{body}</section>;
+ return <section role="alert" className={'absolute top-16 right-3 z-[70] w-[360px] max-w-[calc(100%-1.5rem)] max-h-[70dvh] overflow-y-auto rounded-lg bg-bg-surface shadow-xl border-2 p-3 '+(locked?'border-negative':'border-warning')}>{body}</section>;
 }
 module.exports=ReplayRiskNotice;
