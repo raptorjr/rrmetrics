@@ -29,6 +29,10 @@ test('personal risk profile lifecycle, immutable versions, account assignment an
   assert.equal((await write(desktop,profiles,'POST',{name:'bad',rules:{...rules,streak:{mode:'lock',value:1.5,unit:'count'}}})).status,400);
   const created=await write(desktop,profiles,'POST',{name:'My risk',rules});assert.equal(created.status,201);
   const p=(await created.json() as any).profile;
+  // Simulate the legacy plain rules JSON shape: default to pausing without rewriting the version.
+  db.prepare('UPDATE risk_profile_versions SET rules_json=? WHERE profile_id=? AND version=1').run(JSON.stringify(rules),p.id);
+  assert.notEqual((await get(desktop,profiles)).profiles.find((x:any)=>x.id===p.id).pauseOnRisk,false);
+  assert.equal((await write(desktop,profiles,'POST',{name:'Invalid pause',rules,pauseOnRisk:'false'})).status,400);
   assert.equal((await get(other,profiles)).profiles.length,3);
   assert.equal((await write(other,profiles+'/'+p.id,'PUT',{name:'stolen',version:1,rules})).status,404);
   const meta={name:'Risk session',startingBalance:10000,startTime:start,endTime:end};
@@ -38,8 +42,8 @@ test('personal risk profile lifecycle, immutable versions, account assignment an
   const riskUrl=sessions+'/'+s.id+'/risk-profile',saveUrl=sessions+'/'+s.id+'/checkpoint';
   assert.equal((await write(other,riskUrl,'PUT',{revision:0,profile:{id:'unrestricted',version:1}})).status,404);
   assert.equal((await write(desktop,profiles+'/'+p.id,'DELETE',{version:1})).status,409);
-  const update=await write(desktop,profiles+'/'+p.id,'PUT',{name:'Revised',version:1,rules:{...rules,dailyLoss:{mode:'warn',value:200,unit:'usd'}}});
-  assert.equal(update.status,200);assert.equal((await update.json() as any).profile.version,2);
+  const update=await write(desktop,profiles+'/'+p.id,'PUT',{name:'Revised',version:1,pauseOnRisk:false,rules:{...rules,dailyLoss:{mode:'warn',value:200,unit:'usd'}}});
+  assert.equal(update.status,200);const revised=(await update.json() as any).profile;assert.equal(revised.version,2);assert.equal(revised.pauseOnRisk,false);
   assert.equal((await write(desktop,profiles+'/'+p.id,'PUT',{name:'stale',version:1,rules})).status,409);
   assert.equal((await get(desktop,sessions+'/'+s.id)).session.riskProfile.rules.dailyLoss.value,100);
   const time=Date.parse(start)/1000;
@@ -55,7 +59,7 @@ test('personal risk profile lifecycle, immutable versions, account assignment an
   assert.equal((await save(1,[trigger,override])).status,200);
   assert.equal((await write(desktop,riskUrl,'PUT',{revision:1,profile:{id:p.id,version:2}})).status,409);
   assert.equal((await write(desktop,riskUrl,'PUT',{revision:2,profile:{id:p.id,version:2}})).status,200);
-  assert.equal((await get(desktop,sessions+'/'+s.id)).session.riskHistory.length,2);
+  const assigned=(await get(desktop,sessions+'/'+s.id)).session;assert.equal(assigned.riskHistory.length,2);assert.equal(assigned.riskProfile.pauseOnRisk,false);
   assert.equal((await save(3,[trigger,override])).status,200);
   assert.equal((await write(desktop,riskUrl,'PUT',{revision:4,profile:{id:'unrestricted',version:1}})).status,200);
   assert.equal((await write(desktop,profiles+'/'+p.id,'DELETE',{version:2})).status,200);
