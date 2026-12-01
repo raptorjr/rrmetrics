@@ -30,8 +30,16 @@ test('all units use correct direction, quantity and instrument tick size', () =>
 test('advanced replay memory preferences round trip without affecting execution or label units',async()=>{
  const {loadReplayChartPreferences,saveReplayChartPreferences,normalizeReplayMemory}=require('./replayTradingDisplay');
  let stored=null;const request=async(url,options)=>{if(options?.method==='PUT')stored=JSON.parse(options.body);return {ok:true,json:async()=>({settings:stored})};};
- assert.deepEqual(await loadReplayChartPreferences(request),{units:['currency'],memory:{rawPages:3,retainedResolution:'auto'},tagSide:'right',showNavigation:true});
- assert.deepEqual(await saveReplayChartPreferences(['points'],{rawPages:1,retainedResolution:'1m'},request,'left',false),{units:['points'],memory:{rawPages:1,retainedResolution:'1m'},tagSide:'left',showNavigation:false});
- assert.deepEqual(await loadReplayChartPreferences(request),{units:['points'],memory:{rawPages:1,retainedResolution:'1m'},tagSide:'left',showNavigation:false});
+ assert.deepEqual(await loadReplayChartPreferences(request),{units:['currency'],memory:{rawPages:3,retainedResolution:'auto'},tagSide:'right',showNavigation:true,executionHistory:{enabled:true,mode:'custom',count:5,connect:true,quantities:true}});
+ assert.deepEqual(await saveReplayChartPreferences(['points'],{rawPages:1,retainedResolution:'1m'},request,'left',false),{units:['points'],memory:{rawPages:1,retainedResolution:'1m'},tagSide:'left',showNavigation:false,executionHistory:{enabled:true,mode:'custom',count:5,connect:true,quantities:true}});
+ assert.deepEqual(await loadReplayChartPreferences(request),{units:['points'],memory:{rawPages:1,retainedResolution:'1m'},tagSide:'left',showNavigation:false,executionHistory:{enabled:true,mode:'custom',count:5,connect:true,quantities:true}});
  assert.deepEqual(normalizeReplayMemory({rawPages:500,retainedResolution:'bad'}),{rawPages:3,retainedResolution:'auto'});
+});
+
+test('execution history settings round-trip without affecting label units',async()=>{
+ const {loadReplayChartPreferences,saveReplayChartPreferences}=require('./replayTradingDisplay');
+ let stored=null;const request=async(url,options)=>{if(options?.method==='PUT')stored=JSON.parse(options.body);return {ok:true,json:async()=>({settings:stored})};};
+ const history={enabled:true,mode:'custom',count:17,connect:false,quantities:true};
+ assert.deepEqual((await saveReplayChartPreferences(['ticks'],{rawPages:3,retainedResolution:'auto'},request,'right',true,history)).executionHistory,history);
+ assert.deepEqual((await loadReplayChartPreferences(request)).executionHistory,history);
 });
