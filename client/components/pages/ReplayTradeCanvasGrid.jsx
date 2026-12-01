@@ -1,12 +1,13 @@
 const React = require('react');
-const { useEffect, useLayoutEffect, useRef, useState } = React;
+const { useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 const {createPortal}=require('react-dom');
 const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPaletteMode}=require('../../utils/replayChartTheme');
 const {restoreReplayGridViews}=require('../../utils/replayChartViewport');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const { SharedChartHistory } = require('@tradecanvas/chart');
 const { chartHistorySource } = require('../../utils/replayChartSource');
-const {practiceBarTransform,replayChartTimeFormatter}=require('../../utils/replayPracticeMask');
+const {defaultExecutionHistory,validExecutionCount,replayExecutionHistory}=require('../../utils/replayExecutionHistory');
+const {practiceTimeLabel,practiceBarTransform,replayChartTimeFormatter}=require('../../utils/replayPracticeMask');
 const { createReplayPageLoader } = require('../../utils/replayPageLoader');
 const { replayChartIntervals, timeframeSeconds } = require('../../utils/historicalReplay');
 const {getAppliedTheme}=require('../../../shared/appThemes');
@@ -38,7 +39,7 @@ const ReplayTradeCanvasGrid = ({
   baseCandles, pagedSource, pagedMode=false,
   replayTime,
   baseTimeframe,
-  position,
+  position, closedTrades=[],
   pendingOrder,
   onActiveChartChange, onGoTo, jumpRevision=0,
   spec, currentPrice, chartMenuItems, onOrderModify, onOrderCancel, onPositionModify, onPositionClose,
@@ -52,6 +53,7 @@ const ReplayTradeCanvasGrid = ({
   const [tagSide,setTagSide]=useState('right'),savedTagSideRef=useRef('right');
   const [showNavigation,setShowNavigation]=useState(true),savedNavigationRef=useRef(true);
   const savedUnitsRef = useRef(['currency']);
+  const [executionHistory,setExecutionHistory]=useState(defaultExecutionHistory),savedExecutionHistoryRef=useRef(defaultExecutionHistory());
   const savedMemoryRef=useRef(defaultMemory());
   const [memoryDraft,setMemoryDraft]=useState(defaultMemory),[appliedMemory,setAppliedMemory]=useState(defaultMemory);
   const [settingsStatus, setSettingsStatus] = useState('loading');
@@ -62,9 +64,9 @@ const ReplayTradeCanvasGrid = ({
     const generation = ++loadGeneration.current;
     setSettingsStatus('loading'); setSettingsError('');
     try {
-      const {units,memory,tagSide:side,showNavigation:navigation}=await loadReplayChartPreferences(authFetch);
+      const {units,memory,tagSide:side,showNavigation:navigation,executionHistory:history}=await loadReplayChartPreferences(authFetch);
       if (!mountedRef.current || generation !== loadGeneration.current) return;
-      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);setSettingsStatus('ready');
+      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);savedExecutionHistoryRef.current=history;setExecutionHistory(history);setSettingsStatus('ready');
     } catch {
       if (!mountedRef.current || generation !== loadGeneration.current) return;
       setSettingsStatus('load-error'); setSettingsError('Could not load saved settings. Retry to edit.');
@@ -83,16 +85,16 @@ const ReplayTradeCanvasGrid = ({
     void refreshSettings();
   };
   const cancelSettings = () => {
-    setLabelUnits(savedUnitsRef.current);setMemoryDraft(savedMemoryRef.current);setTagSide(savedTagSideRef.current);setShowNavigation(savedNavigationRef.current);
+    setLabelUnits(savedUnitsRef.current);setMemoryDraft(savedMemoryRef.current);setTagSide(savedTagSideRef.current);setShowNavigation(savedNavigationRef.current);setExecutionHistory(savedExecutionHistoryRef.current);
     setSettingsError('');
   };
   const saveSettings = async () => {
-    if (settingsStatus !== 'ready') return;
+    if (settingsStatus !== 'ready'||!validExecutionCount(executionHistory.count)) return;
     setSettingsStatus('saving'); setSettingsError('');
     try {
-      const {units,memory,tagSide:side,showNavigation:navigation}=await saveReplayChartPreferences(labelUnits,memoryDraft,authFetch,tagSide,showNavigation);
+      const {units,memory,tagSide:side,showNavigation:navigation,executionHistory:history}=await saveReplayChartPreferences(labelUnits,memoryDraft,authFetch,tagSide,showNavigation,executionHistory);
       if (!mountedRef.current) return;
-      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);setSettingsStatus('ready');
+      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);savedExecutionHistoryRef.current=history;setExecutionHistory(history);setSettingsStatus('ready');
       settingsRef.current?.close();
     } catch {
       if (!mountedRef.current) return;
@@ -100,6 +102,10 @@ const ReplayTradeCanvasGrid = ({
     }
   };
   const gridRef = useRef(null);
+  const appliedExecutionsRef=useRef(new WeakMap());
+  const openId=position?.id,openFills=position?.fills;
+  const chartExecutions=useMemo(()=>replayExecutionHistory(closedTrades,openId?{id:openId,fills:openFills}:null,executionHistory),[closedTrades,openId,openFills,executionHistory]);
+  const executionOptions=useMemo(()=>({connect:executionHistory.connect,quantities:executionHistory.quantities,formatTime:ms=>practiceTimeLabel(ms/1000,practiceSession)}),[executionHistory.connect,executionHistory.quantities,practiceSession]);
   const restoredRef = useRef(false);
   const restoreStartedRef=useRef(false),restoringViewsRef=useRef(!!restoreLayout);
   const [gridRevision,setGridRevision]=useState(0);
@@ -195,7 +201,7 @@ const ReplayTradeCanvasGrid = ({
     if(old.symbol&&old.symbol!==symbol&&restoredRef.current&&!old.loading)rememberDrawings(widget,old.symbol);
     const other=gridRef.current?.getWidgets().find(w=>w!==widget&&w.getSymbol()===symbol&&!widgetStateRef.current.get(w)?.loading);
     chart.setDrawings(JSON.parse(JSON.stringify(other?other.getChart().getDrawings():drawingBankRef.current[symbol]||[])));
-    chart.setOrders([]);chart.setPositions([]);
+    chart.setOrders([]);chart.setPositions([]);chart.setExecutionHistory([]);appliedExecutionsRef.current.delete(chart);
     chart.setFeatures({trading:symbol===liveRef.current.executionSymbol});
     const source=seriesFor(symbol);
     // Clear the outgoing data before updating the allowed timeframe menu.
@@ -485,6 +491,17 @@ const ReplayTradeCanvasGrid = ({
       chart.setPositions(position ? [toReplayChartPosition(position, spec)] : []);
     });
   }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol]);
+  // Reindex only when trade evidence, display settings or the chart identity changes.
+  useEffect(()=>{
+    const grid=gridRef.current;if(!grid)return;
+    grid.getWidgets().forEach(widget=>{
+      const chart=widget.getChart(),trades=isExecution(widget)?chartExecutions:null;
+      const previous=appliedExecutionsRef.current.get(chart);
+      if(previous?.trades===trades&&previous?.options===executionOptions)return;
+      chart.setExecutionHistory(trades??[],executionOptions);
+      appliedExecutionsRef.current.set(chart,{trades,options:executionOptions});
+    });
+  },[chartExecutions,executionOptions,executionSymbol,gridRevision]);
   return (
     <>
       {/* Shared toolbar/status bar leave the widget's feature-scoped root. Keep replay-only visibility rules on the workspace. */}
@@ -557,7 +574,7 @@ const ReplayTradeCanvasGrid = ({
       {contextError&&<div className="absolute bottom-3 left-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{contextError}<button className="ml-2 underline" onClick={()=>{for(const series of cacheRef.current.values())series.failed=false;historyRef.current?.retry();setContextError('');setGridRevision(v=>v+1);void syncShared().catch(reportHistoryError);}}>Retry / dismiss</button></div>}
       <ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>
       <ReplayTradingSettings dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} showNavigation={showNavigation} onNavigationChange={setShowNavigation} spec={spec}
-        chartTheme={chartTheme} onChartThemeChange={chooseTheme} memory={memoryDraft} onMemoryChange={setMemoryDraft} pagedMode={pagedMode} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />
+        executionHistory={executionHistory} onExecutionHistoryChange={setExecutionHistory} chartTheme={chartTheme} onChartThemeChange={chooseTheme} memory={memoryDraft} onMemoryChange={setMemoryDraft} pagedMode={pagedMode} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />
     </>
   );
 };
