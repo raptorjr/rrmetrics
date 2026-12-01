@@ -1,4 +1,4 @@
-const {RiskProfileManager,RiskProfileSelect,riskRequest}=require('../shared/RiskProfileManager');
+const {RiskProfileSelect,riskRequest}=require('../shared/RiskProfileManager');
 const {profileKey}=require('../../utils/personalRisk');
 const React = require('react');
 const { useEffect, useState, useRef, useLayoutEffect } = React;
@@ -62,7 +62,7 @@ function ReplaySessionsPage({onStatistics}) {
   const [active,setActive] = useState(null), [creating,setCreating] = useState(false), [busy,setBusy] = useState(true);
   const [error,setError] = useState(''), [filter,setFilter] = useState('all');
   const [history,setHistory]=useState(null);
-  const [riskManager,setRiskManager]=useState(false),[riskProfiles,setRiskProfiles]=useState([]),[riskChoice,setRiskChoice]=useState('unrestricted:1'),[riskLoadError,setRiskLoadError]=useState('');
+  const [riskProfiles,setRiskProfiles]=useState([]),[riskChoice,setRiskChoice]=useState('unrestricted:1'),[riskLoadError,setRiskLoadError]=useState('');
   const loadRiskProfiles=()=>{setRiskLoadError('');return riskRequest().then(d=>setRiskProfiles(d.profiles)).catch(e=>{setRiskProfiles([]);setRiskLoadError(e.message);});};
   const [collapsed,setCollapsed]=useState({});
   const isCollapsed=group=>accountIsCollapsed(group,collapsed);
@@ -202,7 +202,7 @@ function ReplaySessionsPage({onStatistics}) {
   </div>;
   const groups=groupReplaySessions(sessions,filter);
   return <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><h1 className="text-2xl font-bold text-text-primary">Virtual Trading</h1><button type="button" className="dashboard-tile-icon-button shrink-0" aria-label="About Virtual Trading" onClick={()=>{setWelcomeError('');setWelcome(true);}}>?</button></div><div className="flex flex-wrap gap-2"><button type="button" className={secondary} onClick={()=>setRiskManager(true)}>Risk profiles</button><button type="button" className={secondary} disabled={busy} onClick={()=>openCreate('backtest')}>+ Create backtest</button><button type="button" className={primary} disabled={busy} onClick={()=>openCreate('practice')}>+ Create account</button></div></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><h1 className="text-2xl font-bold text-text-primary">Virtual Trading</h1><button type="button" className="dashboard-tile-icon-button shrink-0" aria-label="About Virtual Trading" onClick={()=>{setWelcomeError('');setWelcome(true);}}>?</button></div><div className="flex flex-wrap gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>openCreate('backtest')}>+ Create backtest</button><button type="button" className={primary} disabled={busy} onClick={()=>openCreate('practice')}>+ Create account</button></div></div>
     {welcome&&!creating&&!action&&!info&&<AppModal title="Welcome to Virtual Trading" onCancel={dismissWelcome} busy={welcomeBusy}>
       <div className="space-y-4 text-sm text-text-secondary">
         <p className="italic">Practice. Refine. Evolve.</p>
@@ -221,7 +221,6 @@ function ReplaySessionsPage({onStatistics}) {
       {actionError&&<p role="alert" className="text-sm text-negative">{actionError}</p>}
       <div className="flex justify-end gap-2"><button autoFocus={action.kind!=='rename'} type="button" className={secondary} disabled={actionBusy} onClick={closeAction}>Cancel</button><button type="submit" disabled={actionBusy||(action.kind==='rename'&&!renameName.trim())} className={action.kind==='rename'?primary:'bg-negative text-white rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-40'}>{actionBusy?'Working…':action.kind==='rename'?'Save':action.kind==='deleteAccount'?'Delete account':'Delete session'}</button></div>
     </form></AppModal>}
-    {riskManager&&<RiskProfileManager onClose={()=>setRiskManager(false)} onChanged={loadRiskProfiles}/>}
     {creating&&<AppModal title={practice?'Create virtual practice account':'Create backtest'} busy={busy} wide={!practice} onCancel={()=>setCreating(false)}><form onSubmit={create} className="space-y-4">
       <label className="block text-sm text-text-secondary">{practice?'Account name':'Backtest name'}<input required className={input+' mt-1'} maxLength={120} value={name} onChange={e=>setName(e.target.value)}/></label>
       {practice&&<><label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={developmentTest} disabled={!practiceAvailability?.testReady||!practiceAvailability?.ready} onChange={e=>setDevelopmentTest(e.target.checked)}/>Development test — MNQ (3 months)</label>{developmentTest?<p className="text-xs text-text-secondary">Temporary test account: three eligible MNQ calendar months, reused after each cycle. Not representative of independent historical samples.</p>:null}</>}
@@ -233,7 +232,7 @@ function ReplaySessionsPage({onStatistics}) {
       <div className="text-xs text-text-secondary space-y-1"><p>{eligible.length?'Available for the entire selected period:':'Choose a period within compatible base-resolution historical coverage.'}</p>{eligible.length>0&&<div className="flex flex-wrap gap-1.5">{eligible.map(m=><span key={m.key} className="rounded border border-border bg-bg-input px-2 py-1 text-text-primary">{m.label} · {m.baseTimeframe}</span>)}</div>}{eligible.length>0&&<p>Select the execution instrument after opening the session.</p>}</div></>}
       <><label className="block text-sm text-text-secondary">Starting balance ($)<input required type="number" min=".01" max="1000000000" step=".01" className={input+' mt-1'} value={balance} onChange={e=>setBalance(e.target.value)}/></label>
       <div className="flex flex-wrap gap-2">{[5000,10000,25000,50000,100000,250000].map(n=><button key={n} type="button" className={Number(balance)===n?primary:secondary} onClick={()=>setBalance(String(n))}>{n/1000}K</button>)}</div></>
-      <div className="space-y-1"><label className="text-sm text-text-secondary">Personal risk profile</label>{riskProfiles.length?<RiskProfileSelect profiles={riskProfiles} value={riskChoice} onChange={setRiskChoice} disabled={busy}/>:<p className="text-xs text-text-secondary">Unrestricted{riskLoadError?" — profile list unavailable.":" — loading optional profiles…"}</p>}<p className="text-xs text-text-secondary">Optional. You can change the profile later while flat.</p></div>
+      <div className="space-y-1"><label className="text-sm text-text-secondary">Personal risk profile</label>{riskProfiles.length?<RiskProfileSelect profiles={riskProfiles} value={riskChoice} onChange={setRiskChoice} disabled={busy}/>:<p className="text-xs text-text-secondary">Unrestricted{riskLoadError?" — profile list unavailable.":" — loading optional profiles…"}</p>}<p className="text-xs text-text-secondary">Optional. Manage profiles under Risk Management. You can change the assigned profile later while flat.</p></div>
       {error&&<p role="alert" className="text-xs text-negative">{error}</p>}
       <div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>setCreating(false)}>Cancel</button><button className={primary} disabled={busy||!creationReady||(!practice&&!eligible.length)||(!(Number(balance)>0)||!name.trim())||(riskChoice!=='unrestricted:1'&&!riskProfiles.some(p=>profileKey(p)===riskChoice))}>{practice?'Create account':'Create backtest'}</button></div>
     </form></AppModal>}
