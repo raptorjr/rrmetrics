@@ -39,4 +39,12 @@ function overrideRisk(profile,result,time,reason=''){
  const additions=result.rows.filter(r=>r.locked&&r.triggered).map(r=>({kind:'override',profileKey:profileKey(profile),day:result.day,rule:r.id,time,tradeCount:result.tradeCount,positionId:result.positionId,reason:reason.trim().slice(0,500)}));
  return result.events.concat(additions);
 }
-module.exports={RULES,profileKey,increasesExposure,riskMetrics,riskRows,evaluateRisk,overrideRisk};
+// Only newly recorded triggers notify, not repeated evaluation or restoration.
+function riskNotice(profile,previousEvents,result,existing=null){
+ const items=result.events.slice(previousEvents.length).filter(e=>e.kind==='trigger').map(e=>{
+  const rule=profile.rules[e.rule];return {...e,mode:rule.mode,unit:rule.unit};
+ });
+ if(!items.length)return existing;
+ return {pause:!!existing?.pause||profile.pauseOnRisk!==false,items:[...(existing?.items??[]),...items]};
+}
+module.exports={riskNotice,RULES,profileKey,increasesExposure,riskMetrics,riskRows,evaluateRisk,overrideRisk};
