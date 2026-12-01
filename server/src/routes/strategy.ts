@@ -16,7 +16,7 @@ strategy.get('/api/strategy/rules', requiresLogin, async (c) => {
   const db = c.get('db');
 
   try {
-    const rules = await strategyDb.getRules(db, user.id);
+    const rules = await strategyDb.getRules(db, user.id,c.req.query('includeArchived')==='1');
     return c.json({ rules });
   } catch (err) {
     console.error('getRules error:', err);
@@ -31,12 +31,12 @@ strategy.post('/api/strategy/rules', requiresLogin, async (c) => {
   const body = await c.req.json();
   const { label, type } = body;
 
-  if (!label || !type || !['trade', 'day'].includes(type)) {
+  if (typeof label!=='string'||!label.trim()||label.length>500||!type||!['trade', 'day'].includes(type)) {
     return c.json({ error: 'label and type (trade|day) are required' }, 400);
   }
 
   try {
-    const rule = await strategyDb.createRule(db, user.id, label, type);
+    const rule = await strategyDb.createRule(db, user.id, label.trim(), type);
     return c.json(rule);
   } catch (err) {
     console.error('createRule error:', err);
@@ -51,16 +51,18 @@ strategy.put('/api/strategy/rules/:id', requiresLogin, async (c) => {
   const ruleId = c.req.param('id');
   const body = await c.req.json();
 
+  if(!body||typeof body!=='object'||Array.isArray(body)||(body.label!==undefined&&(typeof body.label!=='string'||!body.label.trim()||body.label.length>500))||(body.sortOrder!==undefined&&!Number.isSafeInteger(body.sortOrder)))return c.json({error:'Invalid rule update.'},400);
   try {
-    const rule = await strategyDb.updateRule(db, user.id, ruleId, body);
+    const rule = await strategyDb.updateRule(db, user.id, ruleId, {...body,...(body.label!==undefined?{label:body.label.trim()}: {})});
     return c.json(rule);
   } catch (err) {
+    if(err instanceof strategyDb.StrategyRuleConflict)return c.json({error:err.message},409);
     console.error('updateRule error:', err);
     return c.json({ error: 'Failed to update rule' }, 500);
   }
 });
 
-// DELETE /api/strategy/rules/:id — delete a rule (cascade deletes checks)
+// DELETE /api/strategy/rules/:id — archive a rule, retaining historical checks
 strategy.delete('/api/strategy/rules/:id', requiresLogin, async (c) => {
   const user = c.get('user');
   const db = c.get('db');
@@ -68,11 +70,17 @@ strategy.delete('/api/strategy/rules/:id', requiresLogin, async (c) => {
 
   try {
     await strategyDb.deleteRule(db, user.id, ruleId);
-    return c.json({ message: 'Rule deleted' });
+    return c.json({ message: 'Rule archived' });
   } catch (err) {
+    if(err instanceof strategyDb.StrategyRuleConflict)return c.json({error:err.message},409);
     console.error('deleteRule error:', err);
     return c.json({ error: 'Failed to delete rule' }, 500);
   }
+});
+
+strategy.post('/api/strategy/rules/:id/restore',requiresLogin,async c=>{
+ try{return c.json(await strategyDb.restoreRule(c.get('db'),c.get('user').id,c.req.param('id')));}
+ catch(err){if(err instanceof strategyDb.StrategyRuleConflict)return c.json({error:err.message},409);throw err;}
 });
 
 // GET /api/strategy/checks/trade/:tradeId — checks for a trade
@@ -105,6 +113,7 @@ strategy.post('/api/strategy/checks/trade', requiresLogin, async (c) => {
     const check = await strategyDb.upsertTradeRuleCheck(db, user.id, tradeId, ruleId, followed);
     return c.json(check);
   } catch (err) {
+    if(err instanceof strategyDb.StrategyRuleConflict)return c.json({error:err.message},409);
     console.error('upsertTradeRuleCheck error:', err);
     return c.json({ error: 'Failed to save trade check' }, 500);
   }
@@ -140,6 +149,7 @@ strategy.post('/api/strategy/checks/daily', requiresLogin, async (c) => {
     const check = await strategyDb.upsertDailyRuleCheck(db, user.id, ruleId, date, followed);
     return c.json(check);
   } catch (err) {
+    if(err instanceof strategyDb.StrategyRuleConflict)return c.json({error:err.message},409);
     console.error('upsertDailyRuleCheck error:', err);
     return c.json({ error: 'Failed to save daily check' }, 500);
   }
@@ -152,7 +162,7 @@ strategy.get('/api/strategy/analytics', requiresLogin, async (c) => {
 
   try {
     const [rules, allTradeChecks, allDailyChecks] = await Promise.all([
-      strategyDb.getRules(db, user.id),
+      strategyDb.getRules(db, user.id,true),
       strategyDb.getAllTradeRuleChecks(db, user.id),
       strategyDb.getAllDailyRuleChecks(db, user.id),
     ]);
