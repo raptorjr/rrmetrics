@@ -560,7 +560,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   // Forward-only jump. Run the exact same execution path while a position or
   // working order exists; when flat, no bar can create an execution by itself.
   const jumpToTime = async option => {
-    if(!chartReady||historicalLoading||seekingRef.current||exitRef.current||conflictRef.current||strategyPromptRef.current||riskNoticeRef.current?.pause||exhaustedNow())return;
+    if(!chartReady||historicalLoading||seekingRef.current||exitRef.current||conflictRef.current||strategyPromptRef.current||reviewOpeningRef.current||riskNoticeRef.current?.pause||exhaustedNow())return;
     setIsPlaying(false);
     const loader=pageLoaderRef.current;
     const origin=barAt(currentIndexRef.current);
@@ -650,7 +650,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     if(exhaustedNow()){setError('Account capital exhausted. Create a new account to continue trading.');return;}
     if(atPeriodEndNow()){setError('This historical period has ended. Save & exit to review the results.');return;}
     const candle = latestCandle();
-    if (exitRef.current || conflictRef.current || seekingRef.current || strategyPromptRef.current || !chartReady || !candle || historicalLoading) { setError('Select an available historical market and period before placing a trade.'); return; }
+    if (exitRef.current || conflictRef.current || seekingRef.current || strategyPromptRef.current || reviewOpeningRef.current || !chartReady || !candle || historicalLoading) { setError('Select an available historical market and period before placing a trade.'); return; }
     if(chartClockBlocked()){setError('Wait for the charts to synchronize before placing an order.');return;}
     if (pendingOrderRef.current) return;
     const active = positionRef.current;
@@ -899,7 +899,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);
   },[]);
   const saveExit=async(nextSessionId=null)=>{
-    if(savingExit||exitRef.current||seekingRef.current||strategyPromptRef.current)return;
+    if(savingExit||exitRef.current||seekingRef.current||strategyPromptRef.current||reviewOpeningRef.current)return;
     const navigate=async()=>{
       if(document.fullscreenElement===workspaceRef.current)try{await document.exitFullscreen();}catch{}
       if(nextSessionId)await onSwitchSession(nextSessionId);else onExit();
@@ -1033,8 +1033,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
                 void seekToIndex(0);
               }} disabled={!candles.length || !canSeek || historicalLoading || currentIndex === 0} title="Jump to beginning" aria-label="Jump to beginning" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none tracking-[-0.12em]">||◀</span></button>
               <button type="button" onClick={() => { if (!canSeek) return; void seekToIndex(Math.max(0, currentIndexRef.current - 1)); }} disabled={!candles.length || !canSeek || historicalLoading || currentIndex === 0} title="Previous candle" aria-label="Previous candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="inline-block rotate-180 text-xl leading-none">▶|</span></button>
-              <button type="button" onClick={() => {if(!isPlaying)concentrationRef.current?.resume();setLockedMarket(true);setIsPlaying(value => !value);}} disabled={capitalExhausted || !chartReady || !candles.length || (!isPlaying && atPeriodEnd) || !!bufferError || historicalLoading} aria-label={isPlaying ? 'Pause replay' : 'Play replay'} className="w-10 h-10 inline-flex items-center justify-center rounded-lg bg-accent text-accent-text text-sm font-semibold disabled:opacity-40">{isPlaying ? 'Ⅱ' : '▶'}</button>
-              <button type="button" onClick={async () => { concentrationRef.current?.resume();setIsPlaying(false); const before=currentIndexRef.current,loader=pageLoaderRef.current; if(!barAt(before+1))await requestNextPage();if(!seekingRef.current&&!chartClockBlocked()&&before===currentIndexRef.current&&loader===pageLoaderRef.current)advanceOneRef.current?.(); }} disabled={capitalExhausted || !chartReady || !candles.length || atPeriodEnd || historicalLoading || !!bufferError} title="Next candle" aria-label="Next candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none">▶|</span></button>
+              <button type="button" onClick={() => {if(!isPlaying)concentrationRef.current?.resume();setLockedMarket(true);setIsPlaying(value => !value);}} disabled={reviewBusy || capitalExhausted || !chartReady || !candles.length || (!isPlaying && atPeriodEnd) || !!bufferError || historicalLoading} aria-label={isPlaying ? 'Pause replay' : 'Play replay'} className="w-10 h-10 inline-flex items-center justify-center rounded-lg bg-accent text-accent-text text-sm font-semibold disabled:opacity-40">{isPlaying ? 'Ⅱ' : '▶'}</button>
+              <button type="button" onClick={async () => { concentrationRef.current?.resume();setIsPlaying(false); const before=currentIndexRef.current,loader=pageLoaderRef.current; if(!barAt(before+1))await requestNextPage();if(!seekingRef.current&&!chartClockBlocked()&&before===currentIndexRef.current&&loader===pageLoaderRef.current)advanceOneRef.current?.(); }} disabled={reviewBusy || capitalExhausted || !chartReady || !candles.length || atPeriodEnd || historicalLoading || !!bufferError} title="Next candle" aria-label="Next candle" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30"><span aria-hidden="true" className="text-xl leading-none">▶|</span></button>
               <button type="button" onClick={restartSession} disabled={session.mode==='practice'||atPeriodEnd||capitalExhausted||!chartReady||savingExit||historicalLoading} title="Restart session and reset its simulated trades" aria-label="Restart session" className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-border text-text-secondary hover:text-text-primary disabled:opacity-30 text-xl">↺</button>
               </div>
               <div className="text-center text-xs font-medium text-text-primary tabular-nums whitespace-nowrap">{replayTime ? practiceTimeLabel(replayTime,session) : 'Waiting for historical data'}</div>
@@ -1086,7 +1086,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             <div className="grid grid-cols-2 gap-2">
               {['long', 'short'].map(direction => {
                 const { error: draftError } = validateReplayOrderDraft(position, direction, quantity, orderType, orderPrice, currentPrice, spec);
-                const disabled = atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || !!pendingOrder || !!draftError || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)||strategyBlocked));
+                const disabled = reviewBusy || atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || !!pendingOrder || !!draftError || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)||strategyBlocked));
                 const action = !position ? '' : position.direction === direction ? 'Add' : quantity === position.quantity ? 'Close' : 'Reduce';
                 return <button key={direction} type="button" onClick={() => openPosition(direction)} title={pendingOrder ? 'Cancel the working order before submitting another.' : draftError || undefined} disabled={disabled} className={'py-2 rounded-lg text-white text-sm font-semibold disabled:opacity-40 ' + (direction === 'long' ? 'bg-positive' : 'bg-negative')}>
                   {direction === 'long' ? 'BUY' : 'SELL'} {quantity} @ {orderType === 'stop_market' ? 'STOP' : orderType.toUpperCase()}
