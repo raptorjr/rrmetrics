@@ -1,4 +1,5 @@
 const ReplayRiskNotice=require('../shared/ReplayRiskNotice');
+const ReplayTradeReview=require('../shared/ReplayTradeReview');
 const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
 const {evaluateChecklist,setAnswer,makeEvidence}=require('../../../server/src/shared/strategy-checklist');
 const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
@@ -230,6 +231,11 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const [savingExit,setSavingExit] = useState(false), [fullscreen,setFullscreen] = useState(false);
   const [lockedMarket,setLockedMarket] = useState(!!saved), [showDetails,setShowDetails] = useState(false);
   const [statsScope,setStatsScope]=useState('today');
+  const [managementObservations,setManagementObservations]=useState(saved?.managementObservations??[]);
+  const managementRef=useRef(saved?.managementObservations??[]);
+  const [reviewTrade,setReviewTrade]=useState(null),[reviewBusy,setReviewBusy]=useState(false);
+  const reviewOpeningRef=useRef(false);
+  const [reviewNotice,setReviewNotice]=useState(null);
   const [strategySelection,setStrategySelection]=useState(()=>({strategy:session.selectedStrategy??null,answers:session.selectedStrategy?saved?.strategyChecklist?.answers??[]:[]}));
   const strategySelectionRef=useRef(strategySelection);
   const [strategyUnavailable,setStrategyUnavailable]=useState(!!session.strategySelectionUnavailable);
@@ -490,6 +496,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     positionRef.current = result.position; setPosition(result.position);
     if (result.trade) {
       closedTradesRef.current=closedTradesRef.current.concat(result.trade);
+      setReviewNotice(result.trade);
       setClosedTrades(closedTradesRef.current);
       setMessage('Position closed: ' + reason + ' · ' + formatMoney(result.trade.pnl));
       // Never let an adjustment survive a flat position.
@@ -511,7 +518,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   }, [spec, commitFill]);
 
   const advanceOne = useCallback(() => {
-    if (exitRef.current || conflictRef.current || strategyPromptRef.current || riskNoticeRef.current?.pause || !chartReady || exhaustedNow()) {setIsPlaying(false);return;}
+    if (exitRef.current || conflictRef.current || strategyPromptRef.current || riskNoticeRef.current?.pause || reviewOpeningRef.current || !chartReady || exhaustedNow()) {setIsPlaying(false);return;}
     setLockedMarket(true);
     const nextIndex = currentIndexRef.current + 1;
     const nextBar = barAt(nextIndex);
@@ -543,7 +550,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       if(seekingRef.current||chartClockBlocked()||!barAt(currentIndexRef.current+1)){last=now;carry=0;return;}
       const step=replayStepBudget(now-last,carry,speed,timeframeSeconds(historicalTimeframe));last=now;carry=step.carry;
       for(let i=0;i<step.count && !!barAt(currentIndexRef.current+1);i++) {
-        if(exitRef.current||conflictRef.current||seekingRef.current||strategyPromptRef.current||riskNoticeRef.current?.pause)break;
+        if(exitRef.current||conflictRef.current||seekingRef.current||strategyPromptRef.current||riskNoticeRef.current?.pause||reviewOpeningRef.current)break;
         advanceOneRef.current?.();
       }
     },50);
@@ -791,6 +798,15 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     const current=strategySelectionRef.current;
     updateStrategySelection({...current,answers:setAnswer(current.answers,id,answer)});
   };
+  const observeManagement=(conditionId,answer)=>{
+    const active=positionRef.current,selected=strategySelectionRef.current.strategy,candle=latestCandle();
+    const evidence=active?.fills?.find(f=>f.kind==='entry')?.strategyEvidence;
+    if(!strategyReady||!active||!selected||!candle||exitRef.current||conflictRef.current||seekingRef.current||strategyPromptRef.current||evidence?.strategyId!==selected.id||evidence.version!==selected.version||!selected.definition.conditions.some(c=>c.id===conditionId&&c.section==='management'))return;
+    const previous=managementRef.current.filter(e=>e.tradeId===active.id&&e.conditionId===conditionId).at(-1);
+    if((previous?.answer??'unknown')===answer)return;
+    if(managementRef.current.length>=20000){setError('Management observation limit reached for this session. Use the post-trade review instead.');return;}
+    managementRef.current=[...managementRef.current,{tradeId:active.id,conditionId,answer,time:candle.time}];setManagementObservations(managementRef.current);
+  };
   const strategyAssessment=strategySelection.strategy?evaluateChecklist(strategySelection.strategy.definition,strategySelection.answers):null;
   const strategyBlocked=strategyUnavailable||(strategySelection.strategy?.definition.enforcement==='lock'&&!strategyAssessment?.eligible&&!strategyArmed);
 
@@ -804,7 +820,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     return {checkpoint:{version:1,marketKey:selectedMarketKey,timeframe:historicalTimeframe,fingerprint:fingerprintRef.current,
       index:currentIndexRef.current,barCount:totalBarsRef.current,time:candle.time,orderSequence:orderSequence.current,
       ...(pageLoaderRef.current?{sourceMode:'paged-v1'}:{}),...(session.mask?{maskVersion:session.mask.version}:{}),
-      quantity,quantityPresets,speed,speedMode:'time',orderType,orderPrice,position:positionRef.current,pendingOrder:pendingOrderRef.current,layout,...(riskEventsRef.current.length?{riskEvents:riskEventsRef.current}:{}),...(strategySelectionRef.current.strategy?{strategyChecklist:{strategyId:strategySelectionRef.current.strategy.id,version:strategySelectionRef.current.strategy.version,answers:strategySelectionRef.current.answers}}:strategyUnavailableRef.current&&saved?.strategyChecklist?{strategyChecklist:saved.strategyChecklist}:{})},trades:closedTradesRef.current};
+      quantity,quantityPresets,speed,speedMode:'time',orderType,orderPrice,position:positionRef.current,pendingOrder:pendingOrderRef.current,layout,...(riskEventsRef.current.length?{riskEvents:riskEventsRef.current}:{}),...(managementRef.current.length?{managementObservations:managementRef.current}:{}),...(strategySelectionRef.current.strategy?{strategyChecklist:{strategyId:strategySelectionRef.current.strategy.id,version:strategySelectionRef.current.strategy.version,answers:strategySelectionRef.current.answers}}:strategyUnavailableRef.current&&saved?.strategyChecklist?{strategyChecklist:saved.strategyChecklist}:{})},trades:closedTradesRef.current};
   };
   const save=async({explicit=false}={})=>{
     if(conflictRef.current)return false;
@@ -841,6 +857,12 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     try{return await work;}finally{if(saveInFlight.current===work)saveInFlight.current=null;}
   };
   const saveRef=useRef(save);saveRef.current=save;
+  const openTradeReview=async trade=>{
+    if(reviewOpeningRef.current||exitRef.current||conflictRef.current||seekingRef.current||strategyPromptRef.current||riskNoticeRef.current?.pause||positionRef.current||pendingOrderRef.current)return;
+    reviewOpeningRef.current=true;setReviewBusy(true);setIsPlaying(false);
+    try{if(!await saveRef.current({explicit:true}))return;setReviewTrade(trade);setReviewNotice(old=>old?.id===trade.id?null:old);}
+    finally{reviewOpeningRef.current=false;setReviewBusy(false);}
+  };
   const canAssignRisk=chartReady&&!historicalLoading&&!savingExit&&!riskBusy&&!conflictRef.current&&!position&&!pendingOrder&&!capitalExhausted&&!atPeriodEnd;
   const assignRisk=async profile=>{
     if(exitRef.current||conflictRef.current||seekingRef.current||positionRef.current||pendingOrderRef.current||!chartReady||atPeriodEndNow()||exhaustedNow())throw Error('Pause at a ready, flat session without working orders.');
@@ -907,14 +929,14 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       const loader=pageLoaderRef.current;
       if(bufferWorkRef.current)await bufferWorkRef.current;
       const firstPage=loader?await loader.readPageAt(0):null;
-      const checkpoint={...payload.checkpoint,index:0,time:firstPage?firstPage.bars[0].time:candlesRef.current[0].time,position:null,pendingOrder:null,orderType:'market',orderPrice:''};delete checkpoint.riskEvents;if(checkpoint.strategyChecklist)checkpoint.strategyChecklist={...checkpoint.strategyChecklist,answers:[]};
+      const checkpoint={...payload.checkpoint,index:0,time:firstPage?firstPage.bars[0].time:candlesRef.current[0].time,position:null,pendingOrder:null,orderType:'market',orderPrice:''};delete checkpoint.riskEvents;delete checkpoint.managementObservations;if(checkpoint.strategyChecklist)checkpoint.strategyChecklist={...checkpoint.strategyChecklist,answers:[]};
       checkpoint.layout=resetReplayChartLayout(checkpoint.layout);
       const response=await authFetch('/api/backtesting/replay-sessions/'+encodeURIComponent(session.id)+'/checkpoint',{
         method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:revisionRef.current,restart:true,checkpoint,trades:[]})});
       const data=await response.json();
       if(!response.ok){if(response.status===409)conflictRef.current=true;throw Error(data.error||'Restart failed.');}
       revisionRef.current=data.revision;lastSavedRef.current=JSON.stringify({checkpoint,trades:[]});
-      positionRef.current=null;pendingOrderRef.current=null;closedTradesRef.current=[];concentrationQueue.current.clear();setConcentrationWarning('');riskEventsRef.current=[];riskOverridePending.current=false;setRiskSavePending(false);riskResultRef.current={rows:[],events:[],day:null};setRiskRows([]);riskReadyRef.current=false;acknowledgeRisk();
+      positionRef.current=null;pendingOrderRef.current=null;closedTradesRef.current=[];concentrationQueue.current.clear();setConcentrationWarning('');riskEventsRef.current=[];riskOverridePending.current=false;setRiskSavePending(false);riskResultRef.current={rows:[],events:[],day:null};setRiskRows([]);riskReadyRef.current=false;acknowledgeRisk();managementRef.current=[];setManagementObservations([]);setReviewNotice(null);
       setPosition(null);setPendingOrder(null);setClosedTrades([]);setOrderType('market');setOrderPrice('');clearStrategyAnswers();
       if(firstPage)installWindow(0,firstPage.bars);
       currentIndexRef.current=0;setCurrentIndex(0);setLockedMarket(true);setSaveError('');
@@ -1080,7 +1102,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             {error && <p className="text-xs text-negative">{error}</p>}{message && <p className="text-xs text-text-secondary">{message}</p>}
           </div>
 
-          <ReplayStrategyPanel selection={strategySelection} unavailable={strategyUnavailable} canChange={canChangeStrategy} canEdit={canEditStrategy} pending={pendingOrder} armed={strategyArmed} onArm={()=>{if(!canEditStrategy||pendingOrderRef.current||strategyPromptRef.current)return;strategyOverrideRef.current=!strategyOverrideRef.current;setStrategyArmed(strategyOverrideRef.current);}} onSelect={chooseStrategy} onAnswer={editStrategyAnswer} onClear={()=>{if(canEditStrategy&&!pendingOrderRef.current)clearStrategyAnswers();}} onPause={()=>setIsPlaying(false)}/>
+          <ReplayStrategyPanel position={position} managementObservations={managementObservations} onManagementAnswer={observeManagement} canObserve={strategyReady&&!!position} selection={strategySelection} unavailable={strategyUnavailable} canChange={canChangeStrategy} canEdit={canEditStrategy} pending={pendingOrder} armed={strategyArmed} onArm={()=>{if(!canEditStrategy||pendingOrderRef.current||strategyPromptRef.current)return;strategyOverrideRef.current=!strategyOverrideRef.current;setStrategyArmed(strategyOverrideRef.current);}} onSelect={chooseStrategy} onAnswer={editStrategyAnswer} onClear={()=>{if(canEditStrategy&&!pendingOrderRef.current)clearStrategyAnswers();}} onPause={()=>setIsPlaying(false)}/>
           <ReplayRiskPanel profile={riskProfile} rows={riskRows} pendingSave={riskSavePending} ready={chartReady&&!historicalLoading&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted} canAssign={canAssignRisk} onAssign={assignRisk} onOverride={overridePersonalRisk} onPause={()=>setIsPlaying(false)}/>
           <div className="mt-auto shrink-0 bg-bg-surface border border-border rounded-lg p-3 space-y-2">
             <h3 className="text-sm font-semibold">{session.mode==='practice'?'Practice statistics':'Backtest statistics'}</h3>
@@ -1105,11 +1127,13 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         </div>
       </div>
 
+      {reviewNotice&&!position&&!pendingOrder&&<div className="shrink-0 flex items-center justify-between gap-2 flex-wrap bg-bg-surface border-t border-border px-3 py-2 text-xs"><span>Trade ready for review · <strong>{formatMoney(reviewNotice.pnl)}</strong></span><div className="flex items-center gap-2"><button type="button" className="text-text-secondary px-2 py-1" onClick={()=>setReviewNotice(null)}>Review later</button><button type="button" className="rounded border border-border bg-bg-input px-3 py-1 text-accent disabled:opacity-40" disabled={reviewBusy||historicalLoading||savingExit||!!notice?.pause} onClick={()=>void openTradeReview(reviewNotice)}>Review now</button></div></div>}
       <div className="shrink-0 bg-bg-surface border-t border-border px-3 py-1 max-h-[30vh] overflow-auto">
         <button className="w-full text-left text-xs text-text-secondary py-1" onClick={()=>setShowDetails(v=>!v)}>{showDetails?"▾":"▸"} Trade history · {closedTrades.length} closed</button>
-        {showDetails && <ReplayTradeHistory trades={closedTrades} session={session}/>}
+        {showDetails && <ReplayTradeHistory trades={closedTrades} session={session} onReview={openTradeReview} reviewDisabled={reviewBusy||!!position||!!pendingOrder||historicalLoading||savingExit||!!notice?.pause} reviewRefresh={reviewTrade}/>}
       </div>
 
+      {reviewTrade&&<ReplayTradeReview trade={reviewTrade} session={session} observations={managementObservations} onClose={()=>setReviewTrade(null)}/>}
       <ReplayRiskNotice notice={notice} onAcknowledge={acknowledgeRisk} modalReady={!riskBusy&&!historicalLoading&&!savingExit}/>
       <div className="shrink-0 px-3 py-1 text-xs text-text-secondary">
         <p>Simulated account · one completed trade per flat position · gross P/L before fees and slippage.</p>
