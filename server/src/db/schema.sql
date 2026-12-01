@@ -667,3 +667,21 @@ CREATE TABLE IF NOT EXISTS replay_risk_assignment_history (
  profile_json TEXT NOT NULL, replay_time INTEGER, trade_count INTEGER NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS replay_risk_history_session ON replay_risk_assignment_history(session_id,id);
+
+-- Shared strategy catalogue: one mutable draft and immutable published snapshots.
+CREATE TABLE IF NOT EXISTS trading_strategies (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0), archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
+ draft_json TEXT, draft_source_version INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS trading_strategies_owner ON trading_strategies(user_id,archived,updated_at);
+CREATE TABLE IF NOT EXISTS trading_strategy_versions (
+ strategy_id TEXT NOT NULL REFERENCES trading_strategies(id) ON DELETE CASCADE,
+ version INTEGER NOT NULL CHECK(version>0), source_version INTEGER, definition_json TEXT NOT NULL, published_at TEXT NOT NULL,
+ PRIMARY KEY(strategy_id,version),
+ FOREIGN KEY(strategy_id,source_version) REFERENCES trading_strategy_versions(strategy_id,version)
+);
+-- Retired legacy general rules retain their original labels and all checks.
+CREATE TABLE IF NOT EXISTS archived_strategy_rules (
+ rule_id TEXT PRIMARY KEY REFERENCES strategy_rules(id) ON DELETE CASCADE, archived_at TEXT NOT NULL
+);
