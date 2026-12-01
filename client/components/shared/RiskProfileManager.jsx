@@ -24,12 +24,12 @@ function RiskProfileManager(){
  const lock=useRef(false);
  useEffect(()=>{let alive=true;riskRequest().then(d=>{if(alive)setProfiles(d.profiles);}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[]);
  const changeRule=(id,change)=>setDraft(d=>({...d,rules:{...d.rules,[id]:{...d.rules[id],...change}}}));
- const edit=(profile,copy=false)=>{setError('');setDeleting(null);setDraft({id:copy?null:profile.id,name:copy?profile.name+' copy':profile.name,version:profile.version,rules:Object.fromEntries(Object.entries(profile.rules).map(([k,r])=>[k,{...r,value:String(r.value)}]))});};
+ const edit=(profile,copy=false)=>{setError('');setDeleting(null);setDraft({id:copy?null:profile.id,name:copy?profile.name+' copy':profile.name,version:profile.version,pauseOnRisk:profile.pauseOnRisk!==false,rules:Object.fromEntries(Object.entries(profile.rules).map(([k,r])=>[k,{...r,value:String(r.value)}]))});};
  const save=async e=>{
   e.preventDefault();if(lock.current||!draft)return;
   lock.current=true;setBusy(true);setError('');
   try{
-   const body={name:draft.name,version:draft.version,rules:Object.fromEntries(Object.entries(draft.rules).map(([k,r])=>[k,{...r,value:Number(r.value)}]))};
+   const body={name:draft.name,version:draft.version,pauseOnRisk:draft.pauseOnRisk,rules:Object.fromEntries(Object.entries(draft.rules).map(([k,r])=>[k,{...r,value:Number(r.value)}]))};
    const {profile}=await riskRequest(draft.id?url+'/'+encodeURIComponent(draft.id):url,draft.id?'PUT':'POST',body);
    setProfiles(old=>[...old.filter(p=>p.id!==profile.id),profile]);setDraft(null);
   }catch(e){setError(e.message);}finally{lock.current=false;setBusy(false);}
@@ -67,6 +67,7 @@ function RiskProfileManager(){
     {r.unit!=='count'&&<select aria-label={label+' unit'} className="rounded border border-border bg-bg-input text-sm px-1" value={r.unit} disabled={r.mode==='off'} onChange={e=>changeRule(id,{unit:e.target.value})}><option value="usd">$</option><option value="percent">%</option></select>}</div>
     <select id={'risk-mode-'+id} className={input} value={r.mode} onChange={e=>changeRule(id,{mode:e.target.value})}><option value="off">Disabled</option><option value="warn">Warning</option><option value="lock">Enforced</option></select>
    </div>;})}
+   <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={draft.pauseOnRisk} onChange={e=>setDraft(d=>({...d,pauseOnRisk:e.target.checked}))}/><span>Pause playback on risk warnings and lockouts <InfoTooltip text="Enabled by default. When disabled, new warnings and lockouts are still shown, but playback continues. Acknowledging a lockout does not override it."/></span></label>
    <p className="text-xs text-text-secondary">{draft.id?'Saving creates a new version. Existing assigned accounts keep their selected version.':'Suggested values are editable starting points, not required trading rules.'}</p>
    {error&&<p role="alert" className="text-sm text-negative">{error}</p>}
    <div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>{setDraft(null);setError('');}}>Cancel</button><button type="submit" className={primary} disabled={busy}>{busy?'Saving…':'Save profile'}</button></div>
