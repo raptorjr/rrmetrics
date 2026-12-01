@@ -4,17 +4,19 @@ const UNITS = ['currency', 'points', 'ticks', 'percent'] as const;
 type Unit = typeof UNITS[number];
 const RETENTION = ['auto','10s','30s','1m','5m','15m','1h'] as const;
 export interface ReplayMemorySettings { rawPages: number; retainedResolution: typeof RETENTION[number] }
+export interface ReplayExecutionHistorySettings { enabled:boolean; mode:'last'|'custom'|'all'; count:number; connect:boolean; quantities:boolean }
 export interface ReplayChartSettings {
   version: 1;
   labelUnits: Unit[];
   memory?: ReplayMemorySettings;
   tagSide?: 'left' | 'right';
   showNavigation?: boolean;
+  executionHistory?: ReplayExecutionHistorySettings;
 }
 
 export function validateReplayChartSettings(input: unknown): ReplayChartSettings | null {
   if (!input || typeof input !== 'object') return null;
-  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown };
+  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown; executionHistory?: unknown };
   if (value.version !== 1 || !Array.isArray(value.labelUnits) ||
       value.labelUnits.length < 1 || value.labelUnits.length > UNITS.length ||
       !value.labelUnits.every(unit => UNITS.includes(unit)) ||
@@ -35,6 +37,11 @@ export function validateReplayChartSettings(input: unknown): ReplayChartSettings
     if(typeof value.showNavigation!=='boolean')return null;
     result.showNavigation=value.showNavigation;
   }
+  if(value.executionHistory!==undefined){
+    const h=value.executionHistory as Partial<ReplayExecutionHistorySettings>|null;
+    if(!h||typeof h!=='object'||Array.isArray(h)||typeof h.enabled!=='boolean'||!['last','custom','all'].includes(String(h.mode))||typeof h.mode!=='string'||typeof h.count!=='number'||!Number.isSafeInteger(h.count)||h.count<1||h.count>20000||typeof h.connect!=='boolean'||typeof h.quantities!=='boolean')return null;
+    result.executionHistory={enabled:h.enabled,mode:h.mode!,count:h.count,connect:h.connect,quantities:h.quantities};
+  }
   return result;
 }
 
@@ -50,11 +57,12 @@ export function saveReplayChartSettings(db: Db, userId: string, settings: Replay
   const validated = validateReplayChartSettings(settings);
   if (!validated) throw new Error('Invalid replay chart settings.');
   // Older clients must not erase newer preferences they do not send.
-  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined){
+  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.executionHistory===undefined){
     const prior=readReplayChartSettings(db,userId);
     if(!validated.memory&&prior?.memory)validated.memory=prior.memory;
     if(validated.tagSide===undefined&&prior?.tagSide!==undefined)validated.tagSide=prior.tagSide;
     if(validated.showNavigation===undefined&&prior?.showNavigation!==undefined)validated.showNavigation=prior.showNavigation;
+    if(validated.executionHistory===undefined&&prior?.executionHistory)validated.executionHistory=prior.executionHistory;
   }
   db.prepare(`INSERT INTO replay_chart_settings (user_id, settings_json, updated_at)
     VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET
