@@ -1,0 +1,42 @@
+const {replayTradingDay,buildReplayStatistics}=require('./replayDailyStats');
+const RULES=[
+ ['dailyLoss','Daily loss'],['dailyProfit','Daily profit target'],['trades','Closed trades'],['wins','Winning trades'],['losses','Losing trades'],['streak','Consecutive losses']
+];
+const profileKey=p=>p.id+':'+p.version;
+const increasesExposure=(position,direction)=>!position||position.direction===direction;
+function riskMetrics(session,closed,position,instrument,day){
+ const stats=buildReplayStatistics([],closed,position,instrument,false).day(day);
+ let streak=0;
+ for(const trade of closed){if(replayTradingDay(trade.exitTime)===day)streak=trade.pnl<0?streak+1:0;}
+ const cash=session.startingBalance+closed.reduce((n,t)=>n+t.pnl,0)+(position?.realizedPnl??0);
+ const realized=stats.realizedPnl;
+ const baseline=realized==null?null:Math.max(0,cash-realized);
+ return {baseline,dailyLoss:realized==null?null:Math.max(0,-realized),dailyProfit:realized==null?null:Math.max(0,realized),trades:stats.total,wins:stats.wins,losses:stats.losses,streak};
+}
+function riskRows(profile,metrics,events,day){
+ if(!profile||!day)return [];
+ const key=profileKey(profile);
+ return RULES.flatMap(([id,label])=>{
+  const rule=profile.rules[id];if(rule.mode==='off')return [];
+  const limit=rule.unit==='percent'?(metrics.baseline==null?null:Math.max(.01,Math.round(metrics.baseline*rule.value)/100)):rule.value;
+  const value=metrics[id],related=events.filter(e=>e.day===day&&e.profileKey===key&&e.rule===id);
+  const triggered=related.some(e=>e.kind==='trigger'),overridden=related.some(e=>e.kind==='override');
+  const reached=value!=null&&limit!=null&&(rule.unit==='count'?value>=limit:Math.round(value*100)>=Math.round(limit*100));
+  return [{id,label,mode:rule.mode,unit:rule.unit,value,limit,reached,triggered,overridden,locked:rule.mode==='lock'&&!overridden&&(triggered||reached)}];
+ });
+}
+function evaluateRisk(profile,session,closed,position,instrument,time,events){
+ const day=replayTradingDay(time);
+ if(!day||!profile||!RULES.some(([id])=>profile.rules[id].mode!=='off'))return {rows:[],events,day};
+ const metrics=riskMetrics(session,closed,position,instrument,day);
+ let rows=riskRows(profile,metrics,events,day);
+ const additions=rows.filter(r=>r.reached&&!r.triggered).map(r=>({kind:'trigger',profileKey:profileKey(profile),day,rule:r.id,time,tradeCount:closed.length,positionId:position?.id??null,value:r.value,limit:r.limit}));
+ const next=additions.length?events.concat(additions):events;
+ if(additions.length)rows=riskRows(profile,metrics,next,day);
+ return {rows,events:next,day,tradeCount:closed.length,positionId:position?.id??null};
+}
+function overrideRisk(profile,result,time,reason=''){
+ const additions=result.rows.filter(r=>r.locked&&r.triggered).map(r=>({kind:'override',profileKey:profileKey(profile),day:result.day,rule:r.id,time,tradeCount:result.tradeCount,positionId:result.positionId,reason:reason.trim().slice(0,500)}));
+ return result.events.concat(additions);
+}
+module.exports={RULES,profileKey,increasesExposure,riskMetrics,riskRows,evaluateRisk,overrideRisk};

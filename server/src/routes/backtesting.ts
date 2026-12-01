@@ -86,6 +86,12 @@ backtesting.put('/api/backtesting/concentration-settings', requiresLogin, async(
   catch(err){console.error('Concentration settings save failed:',err);return c.json({error:'Could not save concentration settings.'},500);}
 });
 
+backtesting.put('/api/backtesting/replay-sessions/:id/risk-profile', requiresLogin, async(c)=>{
+ let body:unknown;try{body=await c.req.json();}catch{return c.json({error:'Invalid assignment.'},400);}
+ const result=replaySessions.assignReplayRisk(c.get('db'),c.get('user').id,c.req.param('id'),body);
+ return 'error' in result?c.json({error:result.error},result.status):c.json(result);
+});
+
 // GET /api/backtesting/sessions — list all sessions with stats
 backtesting.get('/api/backtesting/sessions', requiresLogin, async (c) => {
   const user = c.get('user');

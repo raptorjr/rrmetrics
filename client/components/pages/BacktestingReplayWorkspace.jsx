@@ -1,3 +1,6 @@
+const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
+const {riskRequest}=require('../shared/RiskProfileManager');
+const {evaluateRisk,overrideRisk,increasesExposure,RULES}=require('../../utils/personalRisk');
 const ConcentrationControls=require('../shared/ConcentrationControls');
 const React = require('react');
 const { useCallback, useEffect, useMemo, useRef, useState } = React;
@@ -224,6 +227,14 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const [savingExit,setSavingExit] = useState(false), [fullscreen,setFullscreen] = useState(false);
   const [lockedMarket,setLockedMarket] = useState(!!saved), [showDetails,setShowDetails] = useState(false);
   const [statsScope,setStatsScope]=useState('today');
+  const [riskProfile,setRiskProfile]=useState(session.riskProfile);
+  const riskProfileRef=useRef(session.riskProfile);
+  const riskEventsRef=useRef(saved?.riskEvents||[]);
+  const riskResultRef=useRef({rows:[],events:riskEventsRef.current,day:null});
+  const [riskRows,setRiskRows]=useState([]);
+  const riskReadyRef=useRef(false);
+  const [riskBusy,setRiskBusy]=useState(false);
+  const riskOverridePending=useRef(false),[riskSavePending,setRiskSavePending]=useState(false);
   useEffect(()=>{
     const update=()=>setFullscreen(document.fullscreenElement===workspaceRef.current);
     document.addEventListener('fullscreenchange',update);
@@ -388,7 +399,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const periodFinished=atPeriodEnd && !position && !pendingOrder;
   const atPeriodEndNow=()=>totalBarsRef.current>0 && currentIndexRef.current>=totalBarsRef.current-1;
   const chartClockBlocked=()=>{const candle=barAt(currentIndexRef.current);return !!(candle&&chartPendingRef.current?.('clock',candle.time+timeframeSeconds(historicalTimeframe)));};
-  const canSeek = session.mode!=='practice' && !atPeriodEnd && !capitalExhausted && chartReady && !savingExit && !conflictRef.current && !position && !pendingOrder && closedTrades.length === 0;
+  const canSeek = !riskEventsRef.current.length && session.mode!=='practice' && !atPeriodEnd && !capitalExhausted && chartReady && !savingExit && !conflictRef.current && !position && !pendingOrder && closedTrades.length === 0;
 
   useEffect(() => { currentIndexRef.current = currentIndex; }, [currentIndex]);
   useEffect(() => { positionRef.current = position; }, [position]);
@@ -425,6 +436,31 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     if(loadedEnd()-currentIndex-1<=threshold)void requestNextPage();
   },[chartReady,historicalLoading,bufferError,bufferLoading,candles.length,currentIndex,totalBars,speed,historicalTimeframe]);
 
+  // Evaluate after every execution and at each new simulated trading day.
+  // Refs keep batched replay steps and chart menu submissions synchronous.
+  const syncRisk=useCallback((time,force=false)=>{
+    const profile=riskProfileRef.current;
+    if(!profile||!RULES.some(([id])=>profile.rules[id].mode!=='off')){
+      if(riskResultRef.current.rows.length){riskResultRef.current={rows:[],events:riskEventsRef.current,day:null};setRiskRows([]);}
+      return riskResultRef.current;
+    }
+    const day=replayTradingDay(time);
+    if(!force&&riskResultRef.current.day===day)return riskResultRef.current;
+    const result=evaluateRisk(profile,session,closedTradesRef.current,positionRef.current,ticker,time,riskEventsRef.current);
+    riskEventsRef.current=result.events;riskResultRef.current=result;setRiskRows(result.rows);
+    const pending=pendingOrderRef.current;
+    if(pending&&result.rows.some(r=>r.locked)&&increasesExposure(positionRef.current,pending.direction)){
+      pendingOrderRef.current=null;setPendingOrder(null);
+      setMessage('Working entry order cancelled by your personal risk limit.');
+    }
+    return result;
+  },[session.startingBalance,ticker]);
+  useEffect(()=>{
+    if(chartReady&&!historicalLoading&&currentCandle){
+      syncRisk(currentCandle.time,!riskReadyRef.current);riskReadyRef.current=true;
+    }else riskReadyRef.current=false;
+  },[chartReady,historicalLoading,currentCandle?.time,syncRisk]);
+
   const commitFill = useCallback((result, reason, price) => {
     if (result.error) { setError(result.error); return; }
     const phase=result.trade?'exit':!positionRef.current&&result.position?'entry':null;
@@ -447,7 +483,9 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       setMessage(reason + ' @ ' + formatPrice(price, spec.decimals) + ' · ' + result.position.quantity + ' open');
     }
     setError('');
-  }, [spec.decimals,exhaustedNow]);
+    const fillTime=result.trade?.exitTime??result.position?.fills?.at(-1)?.time;
+    if(Number.isFinite(fillTime))syncRisk(fillTime,true);
+  }, [spec.decimals,exhaustedNow,syncRisk]);
 
   const closePosition = useCallback((activePosition, exitPrice, exitTime, reason) => {
     const result = applyReplayFill(activePosition, {
@@ -464,6 +502,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     // A temporarily exhausted buffer is not the end of the historical period.
     if (!nextBar) { if(atPeriodEndNow())setIsPlaying(false);return; }
     currentIndexRef.current = nextIndex; setCurrentIndex(nextIndex);
+    syncRisk(nextBar.time);
     const result = advanceReplayOrders(positionRef.current, pendingOrderRef.current, nextBar, spec);
     if (result) {
       pendingOrderRef.current = result.pendingOrder; setPendingOrder(result.pendingOrder);
@@ -476,7 +515,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       if(positionRef.current)closePosition(positionRef.current,nextBar.close,nextBar.time,'End of period');
       setMessage('Period complete. Save & exit to review the results.');
     }
-  }, [spec, commitFill, closePosition,chartReady,exhaustedNow]);
+  }, [spec, commitFill, closePosition,chartReady,exhaustedNow,syncRisk]);
 
   useEffect(() => { advanceOneRef.current = advanceOne; }, [advanceOne]);
 
@@ -595,6 +634,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     const type = options.type ?? orderType;
     const { triggerPrice, error: orderError } = validateReplayOrderDraft(active, direction, parsedQuantity, type, options.price ?? orderPrice, candle.close, spec);
     if (orderError) { setError(orderError); return; }
+    if(increasesExposure(active,direction)&&(riskOverridePending.current||syncRisk(candle.time).rows.some(r=>r.locked))){setError('Personal risk lockout: new or increased exposure is disabled.');return;}
     concentrationRef.current?.resume();
     setLockedMarket(true);
     const order = { id: 'replay-' + (++orderSequence.current), direction, quantity: parsedQuantity, type, triggerPrice, stopPrice: null, targetPrice: null, positionId: active?.id ?? null };
@@ -674,7 +714,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       return items;
     }
     if (pending) return [{ label: 'Cancel pending order', onSelect: () => cancelPendingOrder(pending.id) }];
-    if(atPeriodEndNow())return [];
+    if(atPeriodEndNow()||riskOverridePending.current||syncRisk(candle.time).rows.some(r=>r.locked))return [];
     // A menu opened on a previous market/session must not submit after data changes.
     const source = fingerprintRef.current, menuTime=candle.time;
     return replayOrderMenu(price, candle.close, quantityPresets, quantity,
@@ -700,7 +740,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     return {checkpoint:{version:1,marketKey:selectedMarketKey,timeframe:historicalTimeframe,fingerprint:fingerprintRef.current,
       index:currentIndexRef.current,barCount:totalBarsRef.current,time:candle.time,orderSequence:orderSequence.current,
       ...(pageLoaderRef.current?{sourceMode:'paged-v1'}:{}),...(session.mask?{maskVersion:session.mask.version}:{}),
-      quantity,quantityPresets,speed,speedMode:'time',orderType,orderPrice,position:positionRef.current,pendingOrder:pendingOrderRef.current,layout},trades:closedTradesRef.current};
+      quantity,quantityPresets,speed,speedMode:'time',orderType,orderPrice,position:positionRef.current,pendingOrder:pendingOrderRef.current,layout,...(riskEventsRef.current.length?{riskEvents:riskEventsRef.current}:{})},trades:closedTradesRef.current};
   };
   const save=async({explicit=false}={})=>{
     if(conflictRef.current)return false;
@@ -725,6 +765,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         const data=await response.json();
         if(!response.ok){if(response.status===409){conflictRef.current=true;setIsPlaying(false);}throw Error(data.error||'Save failed.');}
         revisionRef.current=data.revision;lastSavedRef.current=key;
+        if(riskOverridePending.current&&JSON.stringify(payload.checkpoint.riskEvents??[])===JSON.stringify(riskEventsRef.current)){riskOverridePending.current=false;setRiskSavePending(false);}
         for(const [observationKey,value] of observations){
           if(concentrationQueue.current.get(observationKey)===value)concentrationQueue.current.delete(observationKey);
         }
@@ -736,6 +777,32 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     try{return await work;}finally{if(saveInFlight.current===work)saveInFlight.current=null;}
   };
   const saveRef=useRef(save);saveRef.current=save;
+  const canAssignRisk=chartReady&&!historicalLoading&&!savingExit&&!riskBusy&&!conflictRef.current&&!position&&!pendingOrder&&!capitalExhausted&&!atPeriodEnd;
+  const assignRisk=async profile=>{
+    if(exitRef.current||conflictRef.current||seekingRef.current||positionRef.current||pendingOrderRef.current||!chartReady||atPeriodEndNow()||exhaustedNow())throw Error('Pause at a ready, flat session without working orders.');
+    exitRef.current=true;setRiskBusy(true);setIsPlaying(false);
+    try{
+      if(!(await save({explicit:true})))throw Error('Save the current session before changing the profile.');
+      const data=await riskRequest('/api/backtesting/replay-sessions/'+encodeURIComponent(session.id)+'/risk-profile','PUT',{revision:revisionRef.current,profile:{id:profile.id,version:profile.version}});
+      revisionRef.current=data.revision;
+      riskProfileRef.current=data.profile;setRiskProfile(data.profile);
+      syncRisk(latestCandle()?.time,true);
+      if(!(await save({explicit:true})))throw Error('Profile assigned, but risk evidence could not be saved. Check the save error.');
+    }finally{exitRef.current=false;setRiskBusy(false);}
+  };
+  const overridePersonalRisk=async reason=>{
+    if(exitRef.current||conflictRef.current||seekingRef.current||!chartReady)throw Error('Replay is not ready.');
+    const candle=latestCandle();if(!candle)throw Error('Replay is not ready.');
+    exitRef.current=true;setRiskBusy(true);setIsPlaying(false);
+    try{
+      const current=syncRisk(candle.time,true);
+      if(!current.rows.some(r=>r.locked))return;
+      riskEventsRef.current=overrideRisk(riskProfileRef.current,current,candle.time,reason);
+      riskOverridePending.current=true;setRiskSavePending(true);
+      syncRisk(candle.time,true);
+      if(!(await save({explicit:true})))throw Error('Could not save your override. Keep this session open and retry saving.');
+    }finally{exitRef.current=false;setRiskBusy(false);}
+  };
   useEffect(()=>{
     if(!chartReady||!lockedMarket)return;
     const timer=setInterval(()=>{if(!exitRef.current&&!conflictRef.current&&!saveInFlight.current)void saveRef.current();},5000);
@@ -776,14 +843,14 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       const loader=pageLoaderRef.current;
       if(bufferWorkRef.current)await bufferWorkRef.current;
       const firstPage=loader?await loader.readPageAt(0):null;
-      const checkpoint={...payload.checkpoint,index:0,time:firstPage?firstPage.bars[0].time:candlesRef.current[0].time,position:null,pendingOrder:null,orderType:'market',orderPrice:''};
+      const checkpoint={...payload.checkpoint,index:0,time:firstPage?firstPage.bars[0].time:candlesRef.current[0].time,position:null,pendingOrder:null,orderType:'market',orderPrice:''};delete checkpoint.riskEvents;
       checkpoint.layout=resetReplayChartLayout(checkpoint.layout);
       const response=await authFetch('/api/backtesting/replay-sessions/'+encodeURIComponent(session.id)+'/checkpoint',{
         method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:revisionRef.current,restart:true,checkpoint,trades:[]})});
       const data=await response.json();
       if(!response.ok){if(response.status===409)conflictRef.current=true;throw Error(data.error||'Restart failed.');}
       revisionRef.current=data.revision;lastSavedRef.current=JSON.stringify({checkpoint,trades:[]});
-      positionRef.current=null;pendingOrderRef.current=null;closedTradesRef.current=[];concentrationQueue.current.clear();setConcentrationWarning('');
+      positionRef.current=null;pendingOrderRef.current=null;closedTradesRef.current=[];concentrationQueue.current.clear();setConcentrationWarning('');riskEventsRef.current=[];riskOverridePending.current=false;setRiskSavePending(false);riskResultRef.current={rows:[],events:[],day:null};setRiskRows([]);riskReadyRef.current=false;
       setPosition(null);setPendingOrder(null);setClosedTrades([]);setOrderType('market');setOrderPrice('');
       if(firstPage)installWindow(0,firstPage.bars);
       currentIndexRef.current=0;setCurrentIndex(0);setLockedMarket(true);setSaveError('');
@@ -933,7 +1000,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             <div className="grid grid-cols-2 gap-2">
               {['long', 'short'].map(direction => {
                 const { error: draftError } = validateReplayOrderDraft(position, direction, quantity, orderType, orderPrice, currentPrice, spec);
-                const disabled = atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || !!pendingOrder || !!draftError;
+                const disabled = atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || !!pendingOrder || !!draftError || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)));
                 const action = !position ? '' : position.direction === direction ? 'Add' : quantity === position.quantity ? 'Close' : 'Reduce';
                 return <button key={direction} type="button" onClick={() => openPosition(direction)} title={pendingOrder ? 'Cancel the working order before submitting another.' : draftError || undefined} disabled={disabled} className={'py-2 rounded-lg text-white text-sm font-semibold disabled:opacity-40 ' + (direction === 'long' ? 'bg-positive' : 'bg-negative')}>
                   {direction === 'long' ? 'BUY' : 'SELL'} {quantity} @ {orderType === 'stop_market' ? 'STOP' : orderType.toUpperCase()}
@@ -949,6 +1016,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             {error && <p className="text-xs text-negative">{error}</p>}{message && <p className="text-xs text-text-secondary">{message}</p>}
           </div>
 
+          <ReplayRiskPanel profile={riskProfile} rows={riskRows} pendingSave={riskSavePending} ready={chartReady&&!historicalLoading&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted} canAssign={canAssignRisk} onAssign={assignRisk} onOverride={overridePersonalRisk} onPause={()=>setIsPlaying(false)}/>
           <div className="mt-auto shrink-0 bg-bg-surface border border-border rounded-lg p-3 space-y-2">
             <h3 className="text-sm font-semibold">{session.mode==='practice'?'Practice statistics':'Backtest statistics'}</h3>
             <div className="flex rounded-lg bg-bg-input p-0.5 gap-0.5" role="group" aria-label="Statistics period">

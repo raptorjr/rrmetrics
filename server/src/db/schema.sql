@@ -647,3 +647,23 @@ CREATE TABLE IF NOT EXISTS replay_practice_markets (
   account_id TEXT PRIMARY KEY REFERENCES replay_accounts(id) ON DELETE CASCADE,
   instruments_json TEXT NOT NULL
 );
+
+-- Personal risk profiles: append-only versions and session assignment evidence.
+CREATE TABLE IF NOT EXISTS risk_profiles (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ current_version INTEGER NOT NULL CHECK(current_version>0), archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS risk_profile_versions (
+ profile_id TEXT NOT NULL REFERENCES risk_profiles(id) ON DELETE CASCADE,
+ version INTEGER NOT NULL, name TEXT NOT NULL, rules_json TEXT NOT NULL, created_at TEXT NOT NULL,
+ PRIMARY KEY(profile_id,version)
+);
+CREATE TABLE IF NOT EXISTS replay_risk_assignments (
+ account_id TEXT PRIMARY KEY REFERENCES replay_accounts(id) ON DELETE CASCADE,
+ profile_id TEXT NOT NULL, profile_version INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS replay_risk_assignment_history (
+ id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES replay_sessions(id) ON DELETE CASCADE,
+ profile_json TEXT NOT NULL, replay_time INTEGER, trade_count INTEGER NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS replay_risk_history_session ON replay_risk_assignment_history(session_id,id);

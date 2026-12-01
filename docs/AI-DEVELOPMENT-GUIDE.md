@@ -70,6 +70,11 @@ The project has a test command in `package.json`; do not repeat older documentat
 
 - See [REPLAY-SESSION-ACCOUNTS.md](REPLAY-SESSION-ACCOUNTS.md). First version implements separate session records and trades, owner-scoped checkpoints, one execution instrument, balance and edge-to-edge workspace. Independent context chart symbols now use the shared execution clock; shared Dashboard/Analytics account mode uses a separate replay projection and SQLite-backed account selection; preserve this domain boundary. Preserve legacy manual journal and broker isolation.
 
+### Personal risk management
+
+- The application helps traders become the trader they want to be, not the trader we think they should be. Assistance is optional; use sensible suggested defaults without compulsory personal rules, trading pressure, or judgment. The user explicitly chooses warning or enforcement and may choose Unrestricted or override personal restrictions with recorded evidence. Future simulated firm constraints remain separate and non-overridable.
+- See [PERSONAL-RISK-MANAGEMENT.md](PERSONAL-RISK-MANAGEMENT.md). Immutable built-in templates, custom immutable versions, account-pinned assignments and explicit archived deletion preserve prior evidence. Manage reusable risk profiles in the dedicated Risk Management page and shared /api/risk-profiles API, independent of account type or selected account mode. Account-specific assignment and enforcement remain in their respective execution domains. First version supports realized daily P/L and completed-trade counts in replay only. Do not equate realized limits with an equity/margin or liquidation model; never rewrite past adherence or invent missing evidence.
+
 ### Concentration and breaks
 
 - The replay workspace has optional real-time concentration reminders (enabled by default, configurable per profile). The tab-local timer spans account switches; do not infer presence across devices or count simulated market time. Visible, focused playback counts without input; paused analysis counts until inactivity detection. Long background/system-sleep gaps are not charged as active time. Qualified absence resets the interval; overnight starts fresh. Breaks are never mandatory and cannot change virtual account risk or execution rules.

@@ -119,6 +119,7 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
     { id: 'trades', label: 'Trades', icon: Icons.List },
     { id: 'analytics', label: 'Analytics', icon: Icons.BarChart },
     { id: 'strategy', label: 'Strategy', icon: Icons.Target },
+    { id: 'risk-management', label: 'Risk Management', icon: Icons.ShieldCheck },
     { id: 'premarket', label: 'Pre-Market', icon: Icons.Sunrise },
   ];
 
