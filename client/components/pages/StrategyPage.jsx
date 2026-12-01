@@ -7,7 +7,7 @@ const StrategyCatalogue=require('./StrategyCatalogue');
 const {useConfirm}=require('../shared/AppModal');
 
 const StrategyPage = ({ trades, evalFilter, setEvalFilter, onRulesChanged }) => {
-  const confirm=useConfirm();
+  const askConfirm=useConfirm();
   const [ruleError,setRuleError]=useState('');
   const [ruleBusy,setRuleBusy]=useState(false);
   const [analyticsError,setAnalyticsError]=useState('');
@@ -104,7 +104,7 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter, onRulesChanged }) => 
   };
 
   const handleDeleteRule = async (ruleId) => {
-    if(ruleBusy||!(await confirm({title:'Archive general rule?',message:'The rule will no longer appear in active checklists. Its historical checks and label will be preserved. You can restore it later.',confirmLabel:'Archive rule'})))return;
+    if(ruleBusy||!(await askConfirm({title:'Archive general rule?',message:'The rule will no longer appear in active checklists. Its historical checks and label will be preserved. You can restore it later.',confirmLabel:'Archive rule'})))return;
     setRuleBusy(true);setRuleError('');
     try {
       const resp=await authFetch('/api/strategy/rules/'+encodeURIComponent(ruleId),{method:'DELETE'});
