@@ -64,7 +64,15 @@ test('personal risk profile lifecycle, immutable versions, account assignment an
   assert.equal(restored.riskHistory[0].profile.rules.dailyLoss.value,100);
   assert.deepEqual(restored.checkpoint.riskEvents,[trigger,override]);
   assert.equal((await write(desktop,sessions,'POST',{...meta,riskProfile:{id:p.id,version:2}})).status,400);
-  const blank=await write(desktop,sessions,'POST',meta);assert.equal(blank.status,201);assert.equal((await blank.json() as any).session.riskProfile.id,'unrestricted');
+  const blank=await write(desktop,sessions,'POST',meta);assert.equal(blank.status,201);
+  const blankSession=(await blank.json() as any).session;assert.equal(blankSession.riskProfile.id,'unrestricted');
+  // Pre-trade navigation may move backward even after a profile assignment.
+  const blankUrl=sessions+'/'+blankSession.id;
+  assert.equal((await write(desktop,blankUrl+'/checkpoint','PUT',{revision:0,checkpoint:{...checkpoint,index:5,time:time+300},trades:[]})).status,200);
+  assert.equal((await write(desktop,blankUrl+'/risk-profile','PUT',{revision:1,profile:{id:'structured',version:1}})).status,200);
+  const largeLoss={...trade,exitPrice:85,pnl:-300,fills:[trade.fills[0],{...trade.fills[1],price:85}]};
+  const earlierTrigger={...trigger,profileKey:'structured:1',value:300,limit:200};
+  assert.equal((await write(desktop,blankUrl+'/checkpoint','PUT',{revision:2,checkpoint:{...checkpoint,riskEvents:[earlierTrigger]},trades:[largeLoss]})).status,200);
   assert.equal((await write(desktop,sessions,'POST',{...meta,riskProfile:{id:'guided',version:2}})).status,400);
  }finally{db.close();}
 });
