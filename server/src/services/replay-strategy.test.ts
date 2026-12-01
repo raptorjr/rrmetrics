@@ -52,6 +52,23 @@ test('replay strategy versions, resumable answers and immutable original executi
   assert.equal((await write(owner,url,'PUT',{action:'saveDraft',revision:2,definition:{...definition,name:'Changed'}})).status,200);
   assert.equal((await write(owner,url,'PUT',{action:'publish',revision:3})).status,200);
   assert.equal((await get(owner,sessionUrl)).session.selectedStrategy.definition.name,'Setup');
+  // Opt-in latest resolves at a flat reopening, but does not mutate the saved checkpoint.
+  await attempt({...checkpoint,strategyChecklist:{...selection,policy:'latest'}});
+  let upgraded=(await get(owner,sessionUrl)).session;
+  assert.equal(upgraded.selectedStrategy.version,2);assert.equal(upgraded.strategyVersionChanged,true);
+  assert.equal(upgraded.checkpoint.strategyChecklist.version,1);
+  assert.equal(upgraded.strategyPolicy,'latest');
+  await attempt({...checkpoint,strategyChecklist:{...selection,policy:'invalid'}},[],400);
+  await attempt(checkpoint);
+  const preferred=await get(owner,url);assert.equal(preferred.strategy.preferredVersion,1);
+  // A preferred designation must name a published version of this strategy.
+  assert.equal((await write(owner,url,'PUT',{action:'setPreferred',revision:4,version:99})).status,404);
+  assert.equal((await write(other,url,'PUT',{action:'setPreferred',revision:4,version:2})).status,404);
+  assert.equal((await write(owner,url,'PUT',{action:'setPreferred',revision:4,version:2})).status,200);
+  await attempt({...checkpoint,strategyChecklist:{...selection,policy:'preferred'}});
+  upgraded=(await get(owner,sessionUrl)).session;
+  assert.equal(upgraded.selectedStrategy.version,2);assert.equal(upgraded.strategyPreviousVersion,1);
+  await attempt(checkpoint);
   const ev={...selection,orderId:'replay-1',submittedAt:time,acknowledged:false};
   const pending={id:'replay-1',direction:'long',quantity:1,type:'limit',triggerPrice:99,stopPrice:null,targetPrice:null,positionId:null,strategyEvidence:ev};
   const working={...checkpoint,orderSequence:1,pendingOrder:pending,strategyChecklist:blank};
@@ -104,7 +121,7 @@ test('replay strategy versions, resumable answers and immutable original executi
   restored=(await get(owner,sessionUrl)).session;
   assert.equal(restored.selectedStrategy,null);assert.deepEqual(restored.trades[0],trade);
   // Archive only removes the version from new choices; historical definitions remain resolvable.
-  assert.equal((await write(owner,url,'PUT',{action:'archive',revision:4})).status,200);
+  assert.equal((await write(owner,url,'PUT',{action:'archive',revision:5})).status,200);
   assert.deepEqual((await get(owner,root+'/published')).strategies,[]);
   assert.equal((await get(owner,url+'/versions/1')).strategy.definition.name,'Setup');
   assert.equal((await get(owner,url+'/versions/1')).strategy.archived,true);
