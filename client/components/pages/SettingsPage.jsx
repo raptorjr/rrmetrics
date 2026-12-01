@@ -9,6 +9,7 @@ const AccountManagementPanel = require('../settings/AccountManagementPanel');
 const TradeZellaImportPage = require('./TradeZellaImportPage');
 const HistoricalFuturesProviderPanel = require('../settings/HistoricalFuturesProviderPanel');
 const ThemeSettings=require('../settings/ThemeSettings');
+const {providerCategories}=require('../../utils/providerCategories');
 
 const TIME_ZONE_OPTIONS = (() => {
   try {
@@ -216,7 +217,7 @@ const TradovateBrokerSection = ({ hook, expandedBroker, toggleBroker, brokerHead
                 </>
               ) : (
                 <div className="flex items-center justify-between pt-2 border-t border-border">
-                  <span className="text-xs text-text-muted">{connectionLimit > 0 ? `${connectionsUsed} / ${connectionLimit} broker connections` : `${connectionsUsed} broker connections`}</span>
+                  <span/>
                   <div className="flex items-center gap-3">
                     {isTradovateGroup && (
                       <select value={environment} onChange={(e) => setEnvironment(e.target.value)}
@@ -352,7 +353,7 @@ const RobinhoodBrokerSection = ({ hook, expandedBroker, toggleBroker, brokerHead
                 </>
               ) : (
                 <div className="flex items-center justify-between pt-2 border-t border-border">
-                  <span className="text-xs text-text-muted">{connectionLimit > 0 ? `${connectionsUsed} / ${connectionLimit} broker connections` : `${connectionsUsed} broker connections`}</span>
+                  <span/>
                   <button onClick={handleConnect} disabled={connecting || atConnectionLimit}
                     className="flex items-center gap-1.5 px-3 py-1.5 bg-bg-input border border-border text-text-primary text-xs font-medium rounded-lg hover:border-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     title={atConnectionLimit ? 'Connection limit reached' : `Add another ${label} connection`}>
@@ -372,6 +373,7 @@ const RobinhoodBrokerSection = ({ hook, expandedBroker, toggleBroker, brokerHead
 const SettingsPage = ({ onSyncComplete, onNavigate, appearance, tags, triggerReload }) => {
   const askConfirm=useConfirm();
   const [activeTab, setActiveTab] = useState('providers');
+  const [providerFilter,setProviderFilter]=useState('All');
   const [message, setMessage] = useState(null);
   const [timeFormat, setTimeFormat] = useState(() => {
     try { return localStorage.getItem('rrmetrics_time_format') === '24h' ? '24h' : '12h'; }
@@ -1003,14 +1005,9 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, tags, triggerRel
             </div>
           )}
 
-          {/* Shared pool counter */}
-          {(brokerHooks.tradovate.connectionsUsed > 0 || pxConnectionsUsed > 0) && (
-            <div className="flex items-center gap-2 text-xs text-text-secondary">
-              <span className="px-2 py-1 bg-bg-surface border border-border rounded-md font-medium">
-                {brokerHooks.tradovate.connectionLimit > 0 ? `${brokerHooks.tradovate.connectionsUsed} / ${brokerHooks.tradovate.connectionLimit}` : brokerHooks.tradovate.connectionsUsed} broker connections
-              </span>
-            </div>
-          )}
+          <div role="group" aria-label="Provider category" className="flex flex-wrap gap-1 bg-bg-input rounded-lg p-1 w-fit">
+            {['All','Prop Firms','Market Data','Brokers'].map(category=><button type="button" key={category} aria-pressed={providerFilter===category} className={'px-4 py-2 rounded-md text-sm font-medium '+(providerFilter===category?'bg-bg-surface text-text-primary':'text-text-secondary hover:text-text-primary')} onClick={()=>{setProviderFilter(category);setExpandedBroker(null);requestedProviderScroll.current=null;}}>{category}</button>)}
+          </div>
 
           {/* Unified broker and prop-firm grid */}
           {(() => {
@@ -1039,6 +1036,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, tags, triggerRel
             };
 
             const sortedProviders = providers
+              .filter(provider=>providerFilter==='All'||providerCategories(provider).includes(providerFilter))
               .map(provider => ({ ...provider, ...getProviderStatus(provider) }))
               .sort((a, b) => {
                 const aConnected = a.configured > 0 ? 1 : 0;
@@ -1082,7 +1080,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, tags, triggerRel
                     );
                   })}
                 </div>
-                {expandedBroker&&<section id="provider-configuration" ref={providerConfigurationRef} aria-label="Provider configuration" className="scroll-mt-4">
+                {expandedBroker&&sortedProviders.some(p=>p.key===expandedBroker)&&<section id="provider-configuration" ref={providerConfigurationRef} aria-label="Provider configuration" className="scroll-mt-4">
                 {expandedBroker && expandedBroker !== 'projectx' && expandedBroker !== 'tradezella' && brokerHooks[expandedBroker] && (
                   <div className="mt-3">
                     <TradovateBrokerSection
@@ -1443,7 +1441,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, tags, triggerRel
                               </>
                             ) : (
                               <div className="flex items-center justify-between pt-2 border-t border-border">
-                                <span className="text-xs text-text-muted">{pxConnectionLimit > 0 ? `${pxConnectionsUsed} / ${pxConnectionLimit} broker connections` : `${pxConnectionsUsed} broker connections`}</span>
+                                <span/>
                                 <button onClick={() => setPxShowNewForm(true)} disabled={pxConnectionsUsed >= pxConnectionLimit && pxConnectionLimit > 0}
                                   className="flex items-center gap-1.5 px-3 py-1.5 bg-bg-input border border-border text-text-primary text-xs font-medium rounded-lg hover:border-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                   title={pxConnectionsUsed >= pxConnectionLimit && pxConnectionLimit > 0 ? 'Connection limit reached' : 'Add another Topstep connection'}>
