@@ -16,5 +16,5 @@ function splitReplayAccounts(accounts){
   return {practice,backtests};
 }
 function analyticsPage(page){return page==='dashboard'||page==='analytics';}
-function tradingPage(page){return ['trades','strategy','premarket','syncer','tradezella'].includes(page);}
+function tradingPage(page){return ['trades','premarket','syncer','tradezella'].includes(page);}
 module.exports={splitReplayAccounts,replayKey,emptyReplay,filterAccountDomain,filterReplayAccounts,analyticsPage,tradingPage};

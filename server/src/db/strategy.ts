@@ -7,6 +7,8 @@ interface StrategyRuleAPI {
   type: 'trade' | 'day';
   sortOrder: number;
   createdAt: string;
+  archived: boolean;
+  hasChecks: boolean;
 }
 
 interface RuleCheckAPI {
@@ -30,6 +32,8 @@ function ruleRowToAPI(row: any): StrategyRuleAPI {
     type: row.type,
     sortOrder: row.sort_order,
     createdAt: row.created_at,
+    archived: !!row.archived,
+    hasChecks: !!row.has_checks,
   };
 }
 
@@ -52,13 +56,26 @@ function dailyCheckRowToAPI(row: any): DailyRuleCheckAPI {
 }
 
 // --- Strategy Rules ---
+// Retiring a general rule must not delete existing assessments.
+const ruleProjection=`SELECT r.*, a.rule_id IS NOT NULL AS archived,
+ (EXISTS(SELECT 1 FROM trade_rule_checks t WHERE t.rule_id=r.id) OR EXISTS(SELECT 1 FROM daily_rule_checks d WHERE d.rule_id=r.id)) AS has_checks
+ FROM strategy_rules r LEFT JOIN archived_strategy_rules a ON a.rule_id=r.id`;
+export class StrategyRuleConflict extends Error {}
+function ownedRule(db:Db,userId:string,ruleId:string){
+ return db.prepare(ruleProjection+' WHERE r.id=? AND r.user_id=?').get(ruleId,userId) as any;
+}
+function assertRule(db:Db,userId:string,ruleId:string,type:'trade'|'day'){
+ const rule=ownedRule(db,userId,ruleId);
+ if(!rule||rule.type!==type||rule.archived)throw new StrategyRuleConflict('Rule unavailable or archived.');
+}
 
 export async function getRules(
   db: Db,
   userId: string,
+  includeArchived=false,
 ): Promise<StrategyRuleAPI[]> {
   const rows = db
-    .prepare('SELECT * FROM strategy_rules WHERE user_id = ? ORDER BY sort_order ASC')
+    .prepare(ruleProjection+' WHERE r.user_id=?'+(includeArchived?'':' AND a.rule_id IS NULL')+' ORDER BY r.sort_order ASC,r.id')
     .all(userId);
   return rows.map(ruleRowToAPI);
 }
@@ -86,9 +103,7 @@ export async function createRule(
      VALUES (?, ?, ?, ?, ?, ?)`,
   ).run(id, userId, label, type, nextOrder, new Date().toISOString());
 
-  const row = db
-    .prepare('SELECT * FROM strategy_rules WHERE id = ? AND user_id = ?')
-    .get(id, userId);
+  const row = ownedRule(db,userId,id);
   return ruleRowToAPI(row);
 }
 
@@ -98,6 +113,9 @@ export async function updateRule(
   ruleId: string,
   updates: { label?: string; sortOrder?: number },
 ): Promise<StrategyRuleAPI> {
+  const current=ownedRule(db,userId,ruleId);
+  if(!current||current.archived)throw new StrategyRuleConflict('Rule unavailable or archived.');
+  if(updates.label!==undefined&&updates.label!==current.label&&current.has_checks)throw new StrategyRuleConflict('This rule has recorded checks. Archive it and create a new rule to preserve history.');
   const columns: string[] = [];
   const values: unknown[] = [];
   if (updates.label !== undefined) {
@@ -116,9 +134,7 @@ export async function updateRule(
     if (result.changes === 0) throw new Error('Rule not found');
   }
 
-  const row = db
-    .prepare('SELECT * FROM strategy_rules WHERE id = ? AND user_id = ?')
-    .get(ruleId, userId);
+  const row = ownedRule(db,userId,ruleId);
   if (!row) throw new Error('Rule not found');
   return ruleRowToAPI(row);
 }
@@ -128,8 +144,13 @@ export async function deleteRule(
   userId: string,
   ruleId: string,
 ): Promise<void> {
-  // Cascade deletes handled by FK constraints on trade_rule_checks and daily_rule_checks
-  db.prepare('DELETE FROM strategy_rules WHERE id = ? AND user_id = ?').run(ruleId, userId);
+  if(!ownedRule(db,userId,ruleId))throw new StrategyRuleConflict('Rule not found.');
+  db.prepare('INSERT OR IGNORE INTO archived_strategy_rules(rule_id,archived_at) VALUES(?,?)').run(ruleId,new Date().toISOString());
+}
+export async function restoreRule(db:Db,userId:string,ruleId:string):Promise<StrategyRuleAPI>{
+ if(!ownedRule(db,userId,ruleId))throw new StrategyRuleConflict('Rule not found.');
+ db.prepare('DELETE FROM archived_strategy_rules WHERE rule_id=?').run(ruleId);
+ return ruleRowToAPI(ownedRule(db,userId,ruleId));
 }
 
 // --- Trade Rule Checks ---
@@ -162,6 +183,8 @@ export async function upsertTradeRuleCheck(
   ruleId: string,
   followed: boolean,
 ): Promise<TradeRuleCheckAPI> {
+  assertRule(db,userId,ruleId,'trade');
+  if(!db.prepare('SELECT 1 FROM trades WHERE id=? AND user_id=?').get(tradeId,userId))throw new StrategyRuleConflict('Trade not found.');
   db.prepare(
     `INSERT INTO trade_rule_checks (id, user_id, trade_id, rule_id, followed)
      VALUES (?, ?, ?, ?, ?)
@@ -206,6 +229,7 @@ export async function upsertDailyRuleCheck(
   date: string,
   followed: boolean,
 ): Promise<DailyRuleCheckAPI> {
+  assertRule(db,userId,ruleId,'day');
   db.prepare(
     `INSERT INTO daily_rule_checks (id, user_id, rule_id, check_date, followed)
      VALUES (?, ?, ?, ?, ?)

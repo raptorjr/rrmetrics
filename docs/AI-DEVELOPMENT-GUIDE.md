@@ -70,6 +70,10 @@ The project has a test command in `package.json`; do not repeat older documentat
 
 - See [REPLAY-SESSION-ACCOUNTS.md](REPLAY-SESSION-ACCOUNTS.md). First version implements separate session records and trades, owner-scoped checkpoints, one execution instrument, balance and edge-to-edge workspace. Independent context chart symbols now use the shared execution clock; shared Dashboard/Analytics account mode uses a separate replay projection and SQLite-backed account selection; preserve this domain boundary. Preserve legacy manual journal and broker isolation.
 
+### Strategy development
+
+- See [STRATEGY-DEVELOPMENT.md](STRATEGY-DEVELOPMENT.md). Shared Strategy page and /api/strategies catalogue are account-neutral, with editable drafts and immutable published versions. Preserve historical definition snapshots and selected versions; publishing does not automatically change account assignments. Required/optional/prohibited conditions are grouped by context, entry, management and exit. Checklist assistance is voluntary; first stage saves definitions and preferences only, with no order enforcement. Legacy general rules remain independent; archive rather than delete and do not relabel assessed rules. Distinguish unanswered from explicitly broken, and original pre-entry assessment from hindsight review. Do not invent missing analytics or infer execution quality from profitability.
+
 ### Personal risk management
 
 - The application helps traders become the trader they want to be, not the trader we think they should be. Assistance is optional; use sensible suggested defaults without compulsory personal rules, trading pressure, or judgment. The user explicitly chooses warning or enforcement and may choose Unrestricted or override personal restrictions with recorded evidence. Future simulated firm constraints remain separate and non-overridable.

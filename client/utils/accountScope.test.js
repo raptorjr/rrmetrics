@@ -44,3 +44,9 @@ test('multiple replay sessions share an account without merging real trade ident
  assert.deepEqual(splitReplayAccounts(filterReplayAccounts([practice,classic],[classic.key])),{practice:[],backtests:[classic]});
  assert.deepEqual(splitReplayAccounts(filterReplayAccounts([practice,classic],[NO_ACCOUNTS])),{practice:[],backtests:[]});
  });
+
+test('shared strategy and risk management catalogue navigation is account neutral',()=>{
+ const {tradingPage,analyticsPage}=require('./accountScope');
+ for(const page of ['strategy','risk-management']){assert.equal(tradingPage(page),false);assert.equal(analyticsPage(page),false);}
+ assert.equal(tradingPage('trades'),true);
+});

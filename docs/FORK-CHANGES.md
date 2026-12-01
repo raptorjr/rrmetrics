@@ -4,6 +4,12 @@
 - Six optional realized daily loss/profit and completed-round-trip count rules; choose Disabled, Warning or Enforced independently. Realized cash includes partial exits, percent limits use opening daily cash, daily reset follows 18:00 New York historical time. Lockouts prevent new or increased exposure while allowing protection, reductions, closing and playback. Explicit personal overrides are recorded and saved before new exposure resumes.
 - Append-only risk trigger/override observations and assignment snapshots remain separate from trade P/L. Existing accounts/data unchanged; additive schema, no TradeCanvas changes. No equity liquidation, prop rule enforcement or live trading; see [PERSONAL-RISK-MANAGEMENT.md](PERSONAL-RISK-MANAGEMENT.md). Browser acceptance remains required.
 
+## Strategy catalogue and versioning v1
+
+- Strategy is now a shared account-neutral page with Strategies, General rules and Analytics tabs. Create named drafts with descriptions, notes, ordered market context/entry/management/exit conditions, required/optional/prohibited classifications and future optional-confirmation/assistance preferences. Publish immutable numbered versions, inspect history and branch a new draft from any published version. Archive/restore preserves drafts and publications.
+- General rules retain existing check data. Archive instead of destructive rule deletion; assessed labels cannot be rewritten. Shared retrospective checklists distinguish unanswered, followed and not followed; legacy Analytics shows supported recorded adherence counts, including archived rules, rather than crashing on unprovided metrics.
+- Additive SQLite tables, owner-scoped revision-checked /api/strategies mutations. No order/checklist integration yet; no TradeCanvas, real trade or replay checkpoint changes. See [STRATEGY-DEVELOPMENT.md](STRATEGY-DEVELOPMENT.md).
+
 ## Navigation and provider settings refinements
 
 - Desktop sidebar has a direct collapse/expand button, 64px icon-only mode with floating expanded navigation buttons on hover or keyboard focus (no content reflow) and accessible names, and restores the last expanded width. Existing drag resize and mobile drawer are retained; width preference is local to the device/browser because screen sizes differ. The collapsed account picker remains available.

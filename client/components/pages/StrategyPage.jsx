@@ -3,8 +3,14 @@ const { useState, useEffect } = React;
 const { authFetch } = require('../../helper');
 const Icons = require('../shared/Icons');
 const EvalFilterControl = require('../shared/EvalFilterControl');
+const StrategyCatalogue=require('./StrategyCatalogue');
+const {useConfirm}=require('../shared/AppModal');
 
-const StrategyPage = ({ trades, evalFilter, setEvalFilter }) => {
+const StrategyPage = ({ trades, evalFilter, setEvalFilter, onRulesChanged }) => {
+  const askConfirm=useConfirm();
+  const [ruleError,setRuleError]=useState('');
+  const [ruleBusy,setRuleBusy]=useState(false);
+  const [analyticsError,setAnalyticsError]=useState('');
   const [rules, setRules] = useState([]);
   const [analytics, setAnalytics] = useState([]);
   const [disciplineScore, setDisciplineScore] = useState(0);
@@ -17,22 +23,25 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter }) => {
   const [newRuleType, setNewRuleType] = useState('trade');
   const [editingId, setEditingId] = useState(null);
   const [editingLabel, setEditingLabel] = useState('');
-  const [activeTab, setActiveTab] = useState('rules');
+  const [activeTab, setActiveTab] = useState('strategies');
 
   const fetchRules = async () => {
     try {
-      const resp = await authFetch('/api/strategy/rules');
+      const resp = await authFetch('/api/strategy/rules?includeArchived=1');
       const data = await resp.json();
-      if (!data.error) setRules(data.rules || []);
+      if(!resp.ok||data.error)throw Error(data.error||'Could not load general rules.');
+      setRules(data.rules || []);
     } catch (err) {
-      console.error('Failed to fetch rules:', err);
+      setRuleError(err.message||'Could not load general rules.');
     }
   };
 
   const fetchAnalytics = async () => {
+    setAnalyticsError('');
     try {
       const resp = await authFetch(`/api/strategy/analytics${evalFilter !== 'all' ? `?evalFilter=${evalFilter}` : ''}`);
       const data = await resp.json();
+      if(!resp.ok||data.error)throw Error(data.error||'Could not load legacy rule analytics.');
       if (!data.error) {
         setAnalytics(data.analytics || []);
         setDisciplineScore(data.disciplineScore || 0);
@@ -41,7 +50,7 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter }) => {
         setDailyRuleStates(data.dailyRuleStates || []);
       }
     } catch (err) {
-      console.error('Failed to fetch analytics:', err);
+      setAnalyticsError(err.message||'Could not load legacy rule analytics.');
     }
   };
 
@@ -54,7 +63,8 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter }) => {
   }, [evalFilter]);
 
   const handleAddRule = async () => {
-    if (!newRuleLabel.trim()) return;
+    if (!newRuleLabel.trim()||ruleBusy) return;
+    setRuleBusy(true);setRuleError('');
     try {
       const resp = await authFetch('/api/strategy/rules', {
         method: 'POST',
@@ -62,18 +72,20 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter }) => {
         body: JSON.stringify({ label: newRuleLabel.trim(), type: newRuleType }),
       });
       const rule = await resp.json();
+      if(!resp.ok||rule.error)throw Error(rule.error||'Could not create rule.');
       if (!rule.error) {
         setRules(prev => [...prev, rule]);
         setNewRuleLabel('');
-        fetchAnalytics();
+        onRulesChanged?.();fetchAnalytics();
       }
     } catch (err) {
-      console.error('Failed to add rule:', err);
-    }
+      setRuleError(err.message);
+    }finally{setRuleBusy(false);}
   };
 
   const handleUpdateRule = async (ruleId) => {
-    if (!editingLabel.trim()) return;
+    if (!editingLabel.trim()||ruleBusy) return;
+    setRuleBusy(true);setRuleError('');
     try {
       const resp = await authFetch(`/api/strategy/rules/${ruleId}`, {
         method: 'PUT',
@@ -81,49 +93,52 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter }) => {
         body: JSON.stringify({ label: editingLabel.trim() }),
       });
       const updated = await resp.json();
+      if(!resp.ok||updated.error)throw Error(updated.error||'Could not update rule.');
       if (!updated.error) {
         setRules(prev => prev.map(r => r._id === ruleId ? updated : r));
-        setEditingId(null);
+        setEditingId(null);onRulesChanged?.();fetchAnalytics();
       }
     } catch (err) {
-      console.error('Failed to update rule:', err);
-    }
+      setRuleError(err.message);
+    }finally{setRuleBusy(false);}
   };
 
   const handleDeleteRule = async (ruleId) => {
+    if(ruleBusy||!(await askConfirm({title:'Archive general rule?',message:'The rule will no longer appear in active checklists. Its historical checks and label will be preserved. You can restore it later.',confirmLabel:'Archive rule'})))return;
+    setRuleBusy(true);setRuleError('');
     try {
-      await authFetch(`/api/strategy/rules/${ruleId}`, { method: 'DELETE' });
-      setRules(prev => prev.filter(r => r._id !== ruleId));
-      fetchAnalytics();
-    } catch (err) {
-      console.error('Failed to delete rule:', err);
-    }
+      const resp=await authFetch('/api/strategy/rules/'+encodeURIComponent(ruleId),{method:'DELETE'});
+      const data=await resp.json();if(!resp.ok||data.error)throw Error(data.error||'Could not archive rule.');
+      await fetchRules();onRulesChanged?.();fetchAnalytics();
+    }catch(err){setRuleError(err.message);}finally{setRuleBusy(false);}
+  };
+  const handleRestoreRule=async ruleId=>{
+    if(ruleBusy)return;setRuleBusy(true);setRuleError('');
+    try{
+      const resp=await authFetch('/api/strategy/rules/'+encodeURIComponent(ruleId)+'/restore',{method:'POST'});
+      const data=await resp.json();if(!resp.ok||data.error)throw Error(data.error||'Could not restore rule.');
+      await fetchRules();onRulesChanged?.();fetchAnalytics();
+    }catch(err){setRuleError(err.message);}finally{setRuleBusy(false);}
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <Icons.RefreshCw className="w-5 h-5 animate-spin text-text-muted" />
-      </div>
-    );
-  }
 
-  const tradeRules = rules.filter(r => r.type === 'trade');
-  const dayRules = rules.filter(r => r.type === 'day');
+  const tradeRules = rules.filter(r => r.type === 'trade'&&!r.archived);
+  const dayRules = rules.filter(r => r.type === 'day'&&!r.archived);
+  const archivedRules=rules.filter(r=>r.archived);
 
   return (
     <div>
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-text-primary text-2xl font-bold">Strategy</h1>
-          <p className="text-text-secondary text-sm mt-1">Define and track your trading rules</p>
+          <p className="text-text-secondary text-sm mt-1">Develop strategies and track your general trading rules</p>
         </div>
-        {trades && <EvalFilterControl trades={trades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} />}
+        {activeTab==='analytics'&&trades&&analytics.length>0&&analytics.every(a=>Number.isFinite(a.winRateFollowed)&&Number.isFinite(a.winRateBroken))&&<EvalFilterControl trades={trades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} />}
       </div>
 
       {/* Tabs */}
       <div className="flex gap-1 mb-6 bg-bg-surface rounded-lg p-1 w-fit">
-        {['rules', 'analytics'].map(tab => (
+        {['strategies','rules', 'analytics'].map(tab => (
           <button
             key={tab}
             className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
@@ -133,13 +148,17 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter }) => {
             }`}
             onClick={() => setActiveTab(tab)}
           >
-            {tab === 'rules' ? 'Rules' : 'Analytics'}
+            {tab==='strategies'?'Strategies':tab === 'rules' ? 'General rules' : 'Analytics'}
           </button>
         ))}
       </div>
 
-      {activeTab === 'rules' && (
+      {activeTab==='strategies'&&<StrategyCatalogue/>}
+      {activeTab!=='strategies'&&loading&&<div className="flex justify-center py-10"><Icons.RefreshCw className="w-5 h-5 animate-spin text-text-muted"/></div>}
+      {activeTab === 'rules' && !loading && (
         <div className="space-y-6">
+          <p className="text-sm text-text-secondary">General rules remain independent of named strategies. Existing trade and daily checks are preserved.</p>
+          {ruleError&&<p role="alert" className="text-sm text-negative">{ruleError}</p>}
           {/* Add new rule */}
           <div className="bg-bg-surface border border-border rounded-xl p-5">
             <h3 className="text-text-primary font-semibold text-sm mb-3">Add New Rule</h3>
@@ -157,13 +176,14 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter }) => {
                 className="flex-1 px-3 py-2 bg-bg-input border border-border rounded-lg text-text-primary text-sm placeholder-text-muted focus:outline-none focus:border-accent"
                 placeholder="e.g., Wait for confirmation before entry"
                 value={newRuleLabel}
+                maxLength={500}
                 onChange={(e) => setNewRuleLabel(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleAddRule()}
               />
               <button
                 className="px-4 py-2 bg-accent text-accent-text text-sm font-semibold rounded-lg hover:brightness-110 transition-all disabled:opacity-50"
                 onClick={handleAddRule}
-                disabled={!newRuleLabel.trim()}
+                disabled={!newRuleLabel.trim()||ruleBusy}
               >
                 Add
               </button>
@@ -190,7 +210,7 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter }) => {
                           onKeyDown={(e) => e.key === 'Enter' && handleUpdateRule(rule._id)}
                           autoFocus
                         />
-                        <button className="text-positive text-xs font-medium" onClick={() => handleUpdateRule(rule._id)}>Save</button>
+                        <button className="text-positive text-xs font-medium" disabled={ruleBusy} onClick={() => handleUpdateRule(rule._id)}>Save</button>
                         <button className="text-text-muted text-xs" onClick={() => setEditingId(null)}>Cancel</button>
                       </>
                     ) : (
@@ -198,16 +218,17 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter }) => {
                         <Icons.Target className="w-4 h-4 text-accent flex-shrink-0" />
                         <span className="flex-1 text-text-primary text-sm">{rule.label}</span>
                         <button
-                          className="text-text-muted hover:text-text-secondary text-xs"
+                          className="text-text-muted hover:text-text-secondary text-xs disabled:opacity-40"
+                          disabled={rule.hasChecks||ruleBusy} title={rule.hasChecks?'Recorded checks exist. Archive and create a replacement to change the meaning.':undefined}
                           onClick={() => { setEditingId(rule._id); setEditingLabel(rule.label); }}
                         >
                           Edit
                         </button>
                         <button
                           className="text-text-muted hover:text-negative text-xs"
-                          onClick={() => handleDeleteRule(rule._id)}
+                          disabled={ruleBusy} onClick={() => handleDeleteRule(rule._id)}
                         >
-                          Delete
+                          Archive
                         </button>
                       </>
                     )}
@@ -237,7 +258,7 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter }) => {
                           onKeyDown={(e) => e.key === 'Enter' && handleUpdateRule(rule._id)}
                           autoFocus
                         />
-                        <button className="text-positive text-xs font-medium" onClick={() => handleUpdateRule(rule._id)}>Save</button>
+                        <button className="text-positive text-xs font-medium" disabled={ruleBusy} onClick={() => handleUpdateRule(rule._id)}>Save</button>
                         <button className="text-text-muted text-xs" onClick={() => setEditingId(null)}>Cancel</button>
                       </>
                     ) : (
@@ -245,16 +266,17 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter }) => {
                         <Icons.Target className="w-4 h-4 text-info flex-shrink-0" />
                         <span className="flex-1 text-text-primary text-sm">{rule.label}</span>
                         <button
-                          className="text-text-muted hover:text-text-secondary text-xs"
+                          className="text-text-muted hover:text-text-secondary text-xs disabled:opacity-40"
+                          disabled={rule.hasChecks||ruleBusy} title={rule.hasChecks?'Recorded checks exist. Archive and create a replacement to change the meaning.':undefined}
                           onClick={() => { setEditingId(rule._id); setEditingLabel(rule.label); }}
                         >
                           Edit
                         </button>
                         <button
                           className="text-text-muted hover:text-negative text-xs"
-                          onClick={() => handleDeleteRule(rule._id)}
+                          disabled={ruleBusy} onClick={() => handleDeleteRule(rule._id)}
                         >
-                          Delete
+                          Archive
                         </button>
                       </>
                     )}
@@ -263,10 +285,19 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter }) => {
               </div>
             )}
           </div>
+          {archivedRules.length>0&&<section className="bg-bg-surface border border-border rounded-xl p-5 space-y-3"><h3 className="font-semibold text-sm">Archived general rules</h3><p className="text-xs text-text-secondary">Historical checks are retained. Restore a rule to include it in active checklists again.</p>{archivedRules.map(rule=><div key={rule._id} className="flex items-center gap-2 justify-between text-sm border border-border rounded-lg p-2"><span className="break-words">{rule.label} <span className="text-xs text-text-secondary">· {rule.type==='trade'?'Trade':'Daily'}</span></span><button type="button" className="text-accent text-xs underline" disabled={ruleBusy} onClick={()=>handleRestoreRule(rule._id)}>Restore</button></div>)}</section>}
         </div>
       )}
 
-      {activeTab === 'analytics' && (() => {
+      {activeTab === 'analytics' && !loading && (() => {
+        // The current server returns counts, not the richer historical UI's
+        // win-rate/PF/combination fields. Do not invent missing observations.
+        if(analyticsError)return <p role="alert" className="text-sm text-negative">{analyticsError}</p>;
+        if(!analytics.length||!analytics.every(a=>Number.isFinite(a.winRateFollowed)&&Number.isFinite(a.winRateBroken)&&Number.isFinite(a.profitFactorFollowed)&&Number.isFinite(a.profitFactorBroken)))return <section className="bg-bg-surface border border-border rounded-xl p-5 space-y-3">
+          <h3 className="font-semibold text-sm">Legacy general rule checks</h3>
+          <p className="text-xs text-text-secondary">Recorded real-account checks across your journal, including archived rules. Unanswered items are not counted. Named-strategy analytics and verified P/L comparisons are not available yet.</p>
+          {analytics.length?<div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-xs text-text-secondary"><th className="text-left p-2">Rule</th><th className="text-right p-2">Followed</th><th className="text-right p-2">Broken</th><th className="text-right p-2">Adherence</th></tr></thead><tbody>{analytics.map(a=><tr key={a.ruleId} className="border-t border-border"><td className="p-2">{a.label}{rules.find(r=>r._id===a.ruleId)?.archived?' (archived)':''}</td><td className="text-right p-2 tabular-nums">{a.followedCount}</td><td className="text-right p-2 tabular-nums">{a.brokenCount}</td><td className="text-right p-2 tabular-nums">{a.total?a.adherenceRate.toFixed(0)+'%':'—'}</td></tr>)}</tbody></table></div>:<p className="text-sm text-text-secondary">No rule check data yet.</p>}
+        </section>;
         // Computed values for analytics tab
         const tradeAnalytics = analytics.filter(a => a.type === 'trade');
         const dayAnalytics = analytics.filter(a => a.type === 'day');
