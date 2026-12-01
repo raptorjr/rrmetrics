@@ -1081,7 +1081,6 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           </div>
 
           <ReplayStrategyPanel selection={strategySelection} unavailable={strategyUnavailable} canChange={canChangeStrategy} canEdit={canEditStrategy} pending={pendingOrder} armed={strategyArmed} onArm={()=>{if(!canEditStrategy||pendingOrderRef.current||strategyPromptRef.current)return;strategyOverrideRef.current=!strategyOverrideRef.current;setStrategyArmed(strategyOverrideRef.current);}} onSelect={chooseStrategy} onAnswer={editStrategyAnswer} onClear={()=>{if(canEditStrategy&&!pendingOrderRef.current)clearStrategyAnswers();}} onPause={()=>setIsPlaying(false)}/>
-          <ReplayRiskNotice notice={notice} onAcknowledge={acknowledgeRisk} modalReady={!riskBusy&&!historicalLoading&&!savingExit}/>
           <ReplayRiskPanel profile={riskProfile} rows={riskRows} pendingSave={riskSavePending} ready={chartReady&&!historicalLoading&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted} canAssign={canAssignRisk} onAssign={assignRisk} onOverride={overridePersonalRisk} onPause={()=>setIsPlaying(false)}/>
           <div className="mt-auto shrink-0 bg-bg-surface border border-border rounded-lg p-3 space-y-2">
             <h3 className="text-sm font-semibold">{session.mode==='practice'?'Practice statistics':'Backtest statistics'}</h3>
@@ -1111,6 +1110,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         {showDetails && <ReplayTradeHistory trades={closedTrades} session={session}/>}
       </div>
 
+      <ReplayRiskNotice notice={notice} onAcknowledge={acknowledgeRisk} modalReady={!riskBusy&&!historicalLoading&&!savingExit}/>
       <div className="shrink-0 px-3 py-1 text-xs text-text-secondary">
         <p>Simulated account · one completed trade per flat position · gross P/L before fees and slippage.</p>
       </div>
