@@ -1,3 +1,4 @@
+import { findRiskProfile, readRiskAssignment, recordRiskAssignment, readRiskHistory, RULE_IDS } from './risk-profiles';
 import { readConcentrationSettings, validateConcentrationObservation } from './concentration-settings';
 import type { Db } from './connection';
 import { randomUUID } from 'node:crypto';
@@ -103,7 +104,7 @@ export function getReplaySession(db: Db, owner: string, session: string) {
         layout:l?.kind==='grid'&&cells.length?{v:1,kind:'grid',layout:l.layout,active:l.active,sync:l.sync,cells}:null};
     }
   }
-  return {...detail,priorSessions,priorSetup};
+  return {...detail,priorSessions,priorSetup,riskProfile:readRiskAssignment(db,owner,detail.accountId),riskHistory:readRiskHistory(db,session)};
 }
 // Read-only analytics projection. The replay trade's recorded P/L is authoritative,
 // especially after partial exits. Never insert these records into real trades.
@@ -212,6 +213,10 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
       }
     }
     if(!range)return null;
+    const requestedRisk=input.accountId==null&&input.riskProfile!=null?input.riskProfile:null;
+    if(input.accountId!=null&&input.riskProfile!=null)return null;
+    const chosenRisk=requestedRisk==null?null:record(requestedRisk)?findRiskProfile(db,owner,requestedRisk.id,requestedRisk.version):null;
+    if(requestedRisk!=null&&!chosenRisk)return null;
     // If any part of the fixed pool was removed, do not reroll the selected
     // month or seal the previous session. Restore the original data instead.
     const testPool=mode==='practice'&&monthPool?.length===3;
@@ -233,8 +238,49 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
     db.prepare(`INSERT INTO replay_sessions (id,user_id,name,description,start_time,end_time,starting_balance_cents,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?)`).run(session,owner,sessionName,String(input.description ?? '').trim(),range.startTime,range.endTime,cents,now,now);
     db.prepare('INSERT INTO replay_account_sessions(account_id,session_id,sequence) VALUES(?,?,?)').run(accountId,session,sequence);
+    const inheritedRisk=chosenRisk??readRiskAssignment(db,owner,accountId);
+    if(inheritedRisk.id!=='unrestricted')recordRiskAssignment(db,accountId,session,inheritedRisk,null,0);
     return getReplaySession(db,owner,session);
   })();
+}
+// Change a personal profile only at a saved, flat execution boundary.
+export function assignReplayRisk(db:Db,owner:string,session:string,input:unknown){
+ if(!record(input)||!integer(input.revision)||!record(input.profile))return {error:'Invalid risk assignment.',status:400} as const;
+ return db.transaction(()=>{
+  const row=rowFor(db,owner,session);
+  if(!row)return {error:'Session not found.',status:404} as const;
+  if(row.revision!==input.revision)return {error:'Session changed on another device. Reopen it before assigning risk.',status:409} as const;
+  const detail=view(db,row,true);
+  if(detail.sealed||detail.status==='completed'||detail.accountStatus==='depleted'||detail.checkpoint?.position||detail.checkpoint?.pendingOrder)return {error:'Choose a risk profile in an active session while flat and without working orders.',status:409} as const;
+  const profile=findRiskProfile(db,owner,input.profile.id,input.profile.version);
+  if(!profile)return {error:'Risk profile version unavailable.',status:400} as const;
+  const current=readRiskAssignment(db,owner,detail.accountId);
+  if(current.id===profile.id&&current.version===profile.version)return {profile,revision:row.revision};
+  recordRiskAssignment(db,detail.accountId,session,profile,detail.checkpoint?.time??null,detail.tradeCount);
+  db.prepare('UPDATE replay_sessions SET revision=revision+1,updated_at=? WHERE id=? AND user_id=?').run(new Date().toISOString(),session,owner);
+  return {profile,revision:row.revision+1};
+ })();
+}
+// Validate optional append-only risk evidence independently of trading history.
+function validRiskEvents(db:Db,owner:string,session:string,c:Json,prior:Json|null,restart:boolean){
+ const old=prior?.riskEvents??[],next=c.riskEvents??[];
+ if(!Array.isArray(old)||!Array.isArray(next)||next.length>20000)return false;
+ if(restart)return next.length===0;
+ if(next.length<old.length||old.some((e:unknown,i:number)=>JSON.stringify(e)!==JSON.stringify(next[i])))return false;
+ const profiles=readRiskHistory(db,session).map(h=>h.profile);
+ const known=new Map(profiles.map(p=>[p.id+':'+p.version,p]));
+ const seen=new Set<string>();
+ for(const e of next){
+  if(!record(e)||!['trigger','override'].includes(e.kind)||typeof e.profileKey!=='string'||!RULE_IDS.includes(e.rule)||typeof e.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.day)||!integer(e.time)||e.time>c.time)return false;
+  const p=known.get(e.profileKey),rule=p?.rules?.[e.rule];
+  if(!rule||rule.mode==='off')return false;
+  const key=e.profileKey+'|'+e.day+'|'+e.rule;
+  if(seen.has(key+'|'+e.kind))return false;
+  if(e.kind==='trigger'&&(!number(e.value)||e.value<0||!number(e.limit)||e.limit<0||e.value+0.005<e.limit))return false;
+  if(e.kind==='override'&&(rule.mode!=='lock'||!seen.has(key+'|trigger')||typeof e.reason!=='string'||e.reason.length>500))return false;
+  seen.add(key+'|'+e.kind);
+ }
+ return true;
 }
 // Metadata mutations are explicit and revision checked, like checkpoint resets.
 // A stale list on another device must not delete newly saved executions.
@@ -334,7 +380,12 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
       return {error:'Account capital exhausted. Review the saved session or create a new account.',status:409} as const;
     if (!restart && existing.some(t=>incoming.get(t.id)!==JSON.stringify(t))) return {error:'Saved trade history cannot be changed or removed.',status:409} as const;
     if (!restart && (existing.length || prior?.position || prior?.pendingOrder) && prior && c.index < prior.index) return {error:'Cannot rewind executed history.',status:409} as const;
+    if(!validRiskEvents(db,owner,session,c,prior,restart))return {error:'Invalid or changed personal risk history.',status:400} as const;
     if (restart) {
+      // Reset is explicit; retain the currently assigned version, not discarded attempts.
+      const currentRisk=readRiskAssignment(db,owner,m.accountId);
+      db.prepare('DELETE FROM replay_risk_assignment_history WHERE session_id=?').run(session);
+      if(currentRisk.id!=='unrestricted')recordRiskAssignment(db,m.accountId,session,currentRisk,c.time,0);
       db.prepare('DELETE FROM replay_concentration_observations WHERE session_id=?').run(session);
       db.prepare('DELETE FROM replay_session_trades WHERE session_id=?').run(session);
     }
