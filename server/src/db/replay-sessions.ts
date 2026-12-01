@@ -268,7 +268,7 @@ function riskTradingDay(time:number){
  const p=Object.fromEntries(riskDayFormatter.formatToParts(new Date(time*1000)).map(part=>[part.type,part.value]));
  return new Date(Date.UTC(+p.year,+p.month-1,+p.day+(+p.hour>=18?1:0))).toISOString().slice(0,10);
 }
-function validRiskEvents(db:Db,row:Row,accountId:string,c:Json,prior:Json|null,restart:boolean,tradeCount:number){
+function validRiskEvents(db:Db,row:Row,accountId:string,c:Json,prior:Json|null,restart:boolean,tradeCount:number,previousTradeCount:number){
  const old=prior?.riskEvents??[],next=c.riskEvents??[];
  if(!Array.isArray(old)||!Array.isArray(next)||next.length>20000)return false;
  if(restart)return next.length===0;
@@ -277,14 +277,18 @@ function validRiskEvents(db:Db,row:Row,accountId:string,c:Json,prior:Json|null,r
  const history=readRiskHistory(db,row.id);
  const current=readRiskAssignment(db,row.user_id,accountId);
  const currentKey=current.id+':'+current.version;
- const assignedAt=history.at(-1)?.time??null;
+ const assignment=history.at(-1);
+ // Classic backtests may seek backward before any execution evidence exists.
+ // Assignment history remains ordered by mutation, not by the pre-trade cursor.
+ const assignedAt=assignment&&assignment.tradeCount>0?assignment.time:null;
+ const previousTime=old.length||previousTradeCount||prior?.position||prior?.pendingOrder?prior?.time:null;
  const known=new Map<string,RiskProfile>(history.map(h=>[h.profile.id+':'+h.profile.version,h.profile]));
  const seen=new Set<string>();
  let lastTime=-Infinity,lastCount=0;
  for(let i=0;i<next.length;i++){
   const e=next[i];
   if(!record(e)||!['trigger','override'].includes(e.kind)||typeof e.profileKey!=='string'||!RULE_IDS.includes(e.rule)||typeof e.day!=='string'||!integer(e.time)||e.time>c.time||e.time*1000<Date.parse(row.start_time)||riskTradingDay(e.time)!==e.day||!integer(e.tradeCount)||e.tradeCount<lastCount||e.tradeCount>tradeCount||e.time<lastTime||(e.positionId!==null&&!id(e.positionId)))return false;
-  if(i>=old.length&&(e.profileKey!==currentKey||e.time<(prior?.time??-Infinity)||e.time<(assignedAt??-Infinity)))return false;
+  if(i>=old.length&&(e.profileKey!==currentKey||e.time<(previousTime??-Infinity)||e.time<(assignedAt??-Infinity)))return false;
   lastTime=e.time;lastCount=e.tradeCount;
   const p=known.get(e.profileKey),rule=p?.rules?.[e.rule as keyof RiskProfile['rules']];
   if(!rule||rule.mode==='off')return false;
@@ -394,7 +398,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
       return {error:'Account capital exhausted. Review the saved session or create a new account.',status:409} as const;
     if (!restart && existing.some(t=>incoming.get(t.id)!==JSON.stringify(t))) return {error:'Saved trade history cannot be changed or removed.',status:409} as const;
     if (!restart && (existing.length || prior?.position || prior?.pendingOrder) && prior && c.index < prior.index) return {error:'Cannot rewind executed history.',status:409} as const;
-    if(!validRiskEvents(db,row,m.accountId,c,prior,restart,trades.length))return {error:'Invalid or changed personal risk history.',status:400} as const;
+    if(!validRiskEvents(db,row,m.accountId,c,prior,restart,trades.length,existing.length))return {error:'Invalid or changed personal risk history.',status:400} as const;
     if (restart) {
       // Reset is explicit; retain the currently assigned version, not discarded attempts.
       const currentRisk=readRiskAssignment(db,owner,m.accountId);
