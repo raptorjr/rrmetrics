@@ -118,3 +118,7 @@ docker compose up -d --force-recreate
 ```
 
 Automatic sync remains disabled after deployment until enabled per connection in Settings.
+
+### Journal refresh after sync
+
+The open journal uses a functional refresh revision rather than a captured boolean toggle. On observing changed automatic-attempt or last-successful-sync timestamps, it reloads the shared trades data from the server even when the most recent attempt imported zero trades. This also covers a suspended browser missing an earlier import. Returning to a visible tab requests a fresh snapshot; manual sync reloads the journal even with zero new trades. The browser does not start additional Topstep imports. Superseded trade fetches cannot overwrite a newer response.
