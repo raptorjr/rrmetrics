@@ -6,6 +6,7 @@ import path from 'node:path';
 import {Hono} from 'hono';
 import type {Env,AuthContext} from '../bindings';
 import backtesting from '../routes/backtesting';
+import riskProfiles from '../routes/risk-profiles';
 test('personal risk profile lifecycle, immutable versions, account assignment and evidence',async()=>{
  const db=new Database(':memory:');
  try{
@@ -15,8 +16,8 @@ test('personal risk profile lifecycle, immutable versions, account assignment an
   db.prepare("INSERT INTO market_data_files(id,user_id,provider_id,original_filename,input_format,file_size_bytes,content_sha256,import_status,original_storage_key) VALUES('f','owner','p','NQ.csv','csv',1,'hash','ready','originals/nq.csv')").run();
   const start='2026-01-05T15:00:00.000Z',end='2026-01-05T15:10:00.000Z';
   db.prepare("INSERT INTO market_data_file_datasets(id,user_id,file_id,data_kind,instrument,timeframe,timestamp_unit,row_count,start_time,end_time,normalized_storage_key) VALUES('d','owner','f','ohlcv','NQ','1m','ms',11,?,?,'normalized/nq.parquet')").run(start,end);
-  const app=(id:string)=>{const a=new Hono<{Bindings:Env;Variables:AuthContext}>();a.use('*',async(c,next)=>{c.set('db',db);c.set('user',{id,email:id+'@example.test'});await next();});a.route('/',backtesting);return a;};
-  const desktop=app('owner'),other=app('other'),profiles='/api/backtesting/risk-profiles',sessions='/api/backtesting/replay-sessions';
+  const app=(id:string)=>{const a=new Hono<{Bindings:Env;Variables:AuthContext}>();a.use('*',async(c,next)=>{c.set('db',db);c.set('user',{id,email:id+'@example.test'});await next();});a.route('/',backtesting);a.route('/',riskProfiles);return a;};
+  const desktop=app('owner'),other=app('other'),profiles='/api/risk-profiles',sessions='/api/backtesting/replay-sessions';
   const write=(a:typeof desktop,url:string,method:string,body:unknown)=>a.request(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const get=async(a:typeof desktop,url:string)=>await (await a.request(url)).json() as any;
   const built=(await get(desktop,profiles)).profiles;
