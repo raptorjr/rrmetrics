@@ -28,8 +28,13 @@ function rowFor(db:Db,owner:string,id:string){
 function versions(db:Db,id:string):Version[]{
  return (db.prepare('SELECT version,source_version,definition_json,published_at FROM trading_strategy_versions WHERE strategy_id=? ORDER BY version DESC').all(id) as VersionRow[]).map(r=>({version:r.version,sourceVersion:r.source_version,definition:JSON.parse(r.definition_json),publishedAt:r.published_at}));
 }
+function preferred(db:Db,id:string,all:Version[]):number|null{
+ const row=db.prepare('SELECT preferred_version FROM trading_strategy_preferences WHERE strategy_id=?').get(id) as {preferred_version:number}|undefined;
+ // Existing strategies use their first publication until explicitly designated.
+ return row?.preferred_version??all.at(-1)?.version??null;
+}
 function detail(db:Db,row:Row){
- return {id:row.id,revision:row.revision,archived:!!row.archived,draft:row.draft_json?JSON.parse(row.draft_json) as StrategyDefinition:null,draftSourceVersion:row.draft_source_version,versions:versions(db,row.id),createdAt:row.created_at,updatedAt:row.updated_at};
+ return {id:row.id,revision:row.revision,archived:!!row.archived,draft:row.draft_json?JSON.parse(row.draft_json) as StrategyDefinition:null,draftSourceVersion:row.draft_source_version,versions:versions(db,row.id),preferredVersion:preferred(db,row.id,versions(db,row.id)),createdAt:row.created_at,updatedAt:row.updated_at};
 }
 export function getStrategy(db:Db,owner:string,id:string){
  const row=rowFor(db,owner,id);return row?detail(db,row):null;
@@ -59,7 +64,7 @@ export function createStrategy(db:Db,owner:string,raw:unknown){
  })();
 }
 export function mutateStrategy(db:Db,owner:string,id:string,raw:unknown){
- if(!object(raw)||typeof raw.revision!=='number'||!Number.isSafeInteger(raw.revision)||(typeof raw.action!=='string'||!['saveDraft','startDraft','publish','discardDraft','archive','restore'].includes(raw.action)))return bad('Invalid strategy action.');
+ if(!object(raw)||typeof raw.revision!=='number'||!Number.isSafeInteger(raw.revision)||(typeof raw.action!=='string'||!['saveDraft','startDraft','publish','discardDraft','archive','restore','setPreferred'].includes(raw.action)))return bad('Invalid strategy action.');
  return db.transaction(()=>{
   const row=rowFor(db,owner,id);
   if(!row)return bad('Strategy not found.',404);
@@ -76,6 +81,11 @@ export function mutateStrategy(db:Db,owner:string,id:string,raw:unknown){
   }else{
    if(archived)return bad('Restore this strategy before editing.',409);
    switch(raw.action){
+    case 'setPreferred':{
+     if(!all.some(v=>v.version===raw.version))return bad('Published version not found.',404);
+     db.prepare('INSERT INTO trading_strategy_preferences(strategy_id,preferred_version) VALUES(?,?) ON CONFLICT(strategy_id) DO UPDATE SET preferred_version=excluded.preferred_version').run(id,raw.version);
+     break;
+    }
     case 'saveDraft':{
      if(!draft)return bad('Start a new draft first.',409);
      const definition=validateStrategyDefinition(raw.definition);
@@ -95,6 +105,7 @@ export function mutateStrategy(db:Db,owner:string,id:string,raw:unknown){
      if(!definition)return bad('Invalid saved draft.');
      const version=(all[0]?.version??0)+1;
      db.prepare('INSERT INTO trading_strategy_versions(strategy_id,version,source_version,definition_json,published_at) VALUES(?,?,?,?,?)').run(id,version,source,JSON.stringify(definition),now);
+     if(!all.length)db.prepare('INSERT OR IGNORE INTO trading_strategy_preferences(strategy_id,preferred_version) VALUES(?,?)').run(id,version);
      draft=null;source=null;break;
     }
     case 'discardDraft':
@@ -118,4 +129,12 @@ export function listPublishedStrategies(db:Db,owner:string){
  const rows=db.prepare(`SELECT s.id,v.version,json_extract(v.definition_json,'$.name') AS name FROM trading_strategies s JOIN trading_strategy_versions v ON v.strategy_id=s.id
  WHERE s.user_id=? AND s.archived=0 ORDER BY s.updated_at DESC,s.id,v.version DESC`).all(owner) as {id:string;version:number;name:string}[];
  return rows;
+}
+
+export function resolveStrategyPolicy(db:Db,owner:string,id:string,version:number,policy:unknown){
+ const fixed=getPublishedStrategy(db,owner,id,version);
+ if(!fixed||fixed.archived||!['preferred','latest'].includes(String(policy)))return fixed;
+ const all=versions(db,id);
+ const target=policy==='preferred'?preferred(db,id,all):all[0]?.version;
+ return target==null?fixed:getPublishedStrategy(db,owner,id,target)??fixed;
 }
