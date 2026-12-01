@@ -22,7 +22,7 @@ function ReplayStrategyPanel({selection,unavailable,canChange,canEdit,pending,ar
  const positionId=position?.id??null;
  const original=position?.fills?.find(f=>f.kind==='entry')?.strategyEvidence;
  const canManage=!!original&&original.strategyId===strategy?.id&&original.version===strategy?.version;
- useEffect(()=>{setView(canManage?'management':'entry');},[positionId,canManage]);
+ useEffect(()=>{setView(canManage?'management':'entry');if(canManage)setExpanded(true);},[positionId,canManage]);
  const management=strategy?.definition.conditions.filter(c=>c.section==='management')??[];
  const managementView=canManage&&view==='management';
  useEffect(()=>{
@@ -63,13 +63,7 @@ function ReplayStrategyPanel({selection,unavailable,canChange,canEdit,pending,ar
      const items=evaluation.checks.filter(c=>c.section===section);
      if(!items.length)return null;
      return <div key={section} className="space-y-2"><h4 className="text-[11px] font-semibold text-text-secondary">{section==='context'?'Market context':'Entry conditions'}</h4>
-      {items.map(c=><div key={c.id} className="space-y-1">
-       <div className="flex items-start justify-between gap-1"><span className="text-xs break-words min-w-0">{c.label}</span><span className={'text-[10px] shrink-0 '+(c.kind==='prohibited'?'text-negative':'text-text-secondary')}>{c.kind==='required'?'Required':c.kind==='optional'?'Optional':'Prohibited'}</span></div>
-       {c.notes&&<p className="text-[10px] text-text-secondary whitespace-pre-wrap break-words">{c.notes}</p>}
-       <div role="group" aria-label={c.label} className="flex rounded bg-bg-input p-0.5 gap-0.5">
-        {['unknown','yes','no'].map(a=><button key={a} type="button" disabled={!canEdit} aria-pressed={a===c.answer} onClick={()=>onAnswer(c.id,a)} className={'flex-1 min-w-0 h-8 rounded border px-1 text-[10px] leading-none whitespace-nowrap disabled:opacity-50 '+(a===c.answer?(a==='unknown'?'bg-bg-surface text-text-primary border-border':c.satisfied?'bg-positive/10 text-positive border-transparent':c.kind==='optional'?'bg-bg-surface text-text-secondary border-border':'bg-negative/10 text-negative border-transparent'):'border-transparent text-text-secondary hover:text-text-primary')}>{a==='unknown'?'Unanswered':a==='yes'?'Yes':'No'}</button>)}
-       </div>
-      </div>)}
+      {items.map(c=><ReviewAnswer key={c.id} condition={c} answer={c.answer} disabled={!canEdit} onChange={a=>onAnswer(c.id,a)}/>)} 
      </div>;
     })}
     {!evaluation.checks.length&&<p className="text-xs text-text-secondary">No pre-entry conditions in this version. Management and exit conditions are for later review.</p>}
