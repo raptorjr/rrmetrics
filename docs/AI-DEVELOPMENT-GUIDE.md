@@ -73,7 +73,7 @@ The project has a test command in `package.json`; do not repeat older documentat
 ### Personal risk management
 
 - The application helps traders become the trader they want to be, not the trader we think they should be. Assistance is optional; use sensible suggested defaults without compulsory personal rules, trading pressure, or judgment. The user explicitly chooses warning or enforcement and may choose Unrestricted or override personal restrictions with recorded evidence. Future simulated firm constraints remain separate and non-overridable.
-- See [PERSONAL-RISK-MANAGEMENT.md](PERSONAL-RISK-MANAGEMENT.md). Immutable built-in templates, custom immutable versions, account-pinned assignments and explicit archived deletion preserve prior evidence. First version supports realized daily P/L and completed-trade counts in replay only. Do not equate realized limits with an equity/margin or liquidation model; never rewrite past adherence or invent missing evidence.
+- See [PERSONAL-RISK-MANAGEMENT.md](PERSONAL-RISK-MANAGEMENT.md). Immutable built-in templates, custom immutable versions, account-pinned assignments and explicit archived deletion preserve prior evidence. Manage reusable risk profiles in the dedicated Risk Management page and shared /api/risk-profiles API, independent of account type or selected account mode. Account-specific assignment and enforcement remain in their respective execution domains. First version supports realized daily P/L and completed-trade counts in replay only. Do not equate realized limits with an equity/margin or liquidation model; never rewrite past adherence or invent missing evidence.
 
 ### Concentration and breaks
 
