@@ -4,6 +4,13 @@
 - Six optional realized daily loss/profit and completed-round-trip count rules; choose Disabled, Warning or Enforced independently. Realized cash includes partial exits, percent limits use opening daily cash, daily reset follows 18:00 New York historical time. Lockouts prevent new or increased exposure while allowing protection, reductions, closing and playback. Explicit personal overrides are recorded and saved before new exposure resumes.
 - Append-only risk trigger/override observations and assignment snapshots remain separate from trade P/L. Existing accounts/data unchanged; additive schema, no TradeCanvas changes. No equity liquidation, prop rule enforcement or live trading; see [PERSONAL-RISK-MANAGEMENT.md](PERSONAL-RISK-MANAGEMENT.md). Browser acceptance remains required.
 
+## Workspace refinements
+
+- Floating collapsed sidebar previews have an inset theme-aware frame without changing their geometry.
+- Checklist response buttons have constant height, equal widths and border geometry regardless of answer; status and enforced override controls reserve space to avoid reflow.
+- Newly reached personal risk warnings and lockouts produce grouped notifications. Pause and acknowledge by default; custom profile versions can opt out of pausing (non-modal alert). Fast replay and forward jumps stop at the triggering execution bar; acknowledgement does not unlock or restart playback.
+- Three protected educational strategy examples are read-only and separate from published strategies. Copy to an independent draft; no verified performance claims.
+
 ## Strategy checklist in Virtual Trading
 
 - Published strategy versions are optionally selected in the replay workspace, with persistent three-state context/entry answers, optional threshold, record-only/warning/enforced assistance and explicit one-order override. No strategy by default; flat/no working order to change version; practice continuation inherits version, clears answers.
