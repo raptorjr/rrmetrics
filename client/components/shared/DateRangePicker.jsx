@@ -86,7 +86,7 @@ const DateRangePicker = ({ startDate, endDate, onChange }) => {
 
   return (
     <div className="relative" ref={rootRef}>
-      <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-3 px-3 h-9 bg-bg-input border border-border rounded-lg text-sm text-text-primary hover:border-accent transition-colors min-w-[270px]">
+      <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-3 px-3 h-[34px] bg-bg-input border border-border rounded-lg text-sm text-text-primary hover:border-accent transition-colors min-w-[270px]">
         <span className="text-text-secondary">{startDate ? displayDate(startDate) : 'Start date'}</span>
         <span className="text-text-muted">→</span>
         <span className="text-text-secondary">{endDate ? displayDate(endDate) : 'End date'}</span>
