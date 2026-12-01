@@ -681,6 +681,12 @@ CREATE TABLE IF NOT EXISTS trading_strategy_versions (
  PRIMARY KEY(strategy_id,version),
  FOREIGN KEY(strategy_id,source_version) REFERENCES trading_strategy_versions(strategy_id,version)
 );
+-- Preferred version is independent of immutable published definitions.
+CREATE TABLE IF NOT EXISTS trading_strategy_preferences (
+ strategy_id TEXT PRIMARY KEY REFERENCES trading_strategies(id) ON DELETE CASCADE,
+ preferred_version INTEGER NOT NULL,
+ FOREIGN KEY(strategy_id,preferred_version) REFERENCES trading_strategy_versions(strategy_id,version)
+);
 -- Retired legacy general rules retain their original labels and all checks.
 CREATE TABLE IF NOT EXISTS archived_strategy_rules (
  rule_id TEXT PRIMARY KEY REFERENCES strategy_rules(id) ON DELETE CASCADE, archived_at TEXT NOT NULL
