@@ -1,3 +1,4 @@
+import { listReplayReviews, writeReplayReview } from '../db/replay-reviews';
 import { readConcentrationSettings, saveConcentrationSettings, validateConcentrationSettings } from '../db/concentration-settings';
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
@@ -290,5 +291,14 @@ backtesting.put('/api/backtesting/replay-sessions/:id/checkpoint', requiresLogin
   let body: unknown; try { body = await c.req.json(); } catch { return c.json({error:'Invalid checkpoint.'},400); }
   const result = replaySessions.saveReplaySession(c.get('db'),c.get('user').id,c.req.param('id'),body);
   return 'error' in result ? c.json({error:result.error},result.status) : c.json(result);
+});
+backtesting.get('/api/backtesting/replay-sessions/:id/reviews',requiresLogin,c=>{
+ const reviews=listReplayReviews(c.get('db'),c.get('user').id,c.req.param('id'));
+ return reviews?c.json({reviews}):c.json({error:'Session not found.'},404);
+});
+backtesting.put('/api/backtesting/replay-sessions/:id/reviews/:tradeId',requiresLogin,async c=>{
+ let body:unknown;try{body=await c.req.json();}catch{return c.json({error:'Invalid review.'},400);}
+ const result=writeReplayReview(c.get('db'),c.get('user').id,c.req.param('id'),c.req.param('tradeId'),body);
+ return 'error' in result?c.json({error:result.error},result.status):c.json(result);
 });
 export default backtesting;
