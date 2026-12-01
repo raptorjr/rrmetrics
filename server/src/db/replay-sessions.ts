@@ -1,4 +1,4 @@
-import { findRiskProfile, readRiskAssignment, recordRiskAssignment, readRiskHistory, RULE_IDS } from './risk-profiles';
+import { findRiskProfile, readRiskAssignment, recordRiskAssignment, readRiskHistory, RULE_IDS, type RiskProfile } from './risk-profiles';
 import { readConcentrationSettings, validateConcentrationObservation } from './concentration-settings';
 import type { Db } from './connection';
 import { randomUUID } from 'node:crypto';
@@ -262,21 +262,35 @@ export function assignReplayRisk(db:Db,owner:string,session:string,input:unknown
  })();
 }
 // Validate optional append-only risk evidence independently of trading history.
-function validRiskEvents(db:Db,owner:string,session:string,c:Json,prior:Json|null,restart:boolean){
+const riskDayFormatter=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'});
+function riskTradingDay(time:number){
+ if(!Number.isFinite(new Date(time*1000).getTime()))return null;
+ const p=Object.fromEntries(riskDayFormatter.formatToParts(new Date(time*1000)).map(part=>[part.type,part.value]));
+ return new Date(Date.UTC(+p.year,+p.month-1,+p.day+(+p.hour>=18?1:0))).toISOString().slice(0,10);
+}
+function validRiskEvents(db:Db,row:Row,accountId:string,c:Json,prior:Json|null,restart:boolean,tradeCount:number){
  const old=prior?.riskEvents??[],next=c.riskEvents??[];
  if(!Array.isArray(old)||!Array.isArray(next)||next.length>20000)return false;
  if(restart)return next.length===0;
  if(next.length<old.length||old.some((e:unknown,i:number)=>JSON.stringify(e)!==JSON.stringify(next[i])))return false;
- const profiles=readRiskHistory(db,session).map(h=>h.profile);
- const known=new Map(profiles.map(p=>[p.id+':'+p.version,p]));
+ if(next.length===old.length)return true;
+ const history=readRiskHistory(db,row.id);
+ const current=readRiskAssignment(db,row.user_id,accountId);
+ const currentKey=current.id+':'+current.version;
+ const assignedAt=history.at(-1)?.time??null;
+ const known=new Map<string,RiskProfile>(history.map(h=>[h.profile.id+':'+h.profile.version,h.profile]));
  const seen=new Set<string>();
- for(const e of next){
-  if(!record(e)||!['trigger','override'].includes(e.kind)||typeof e.profileKey!=='string'||!RULE_IDS.includes(e.rule)||typeof e.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.day)||!integer(e.time)||e.time>c.time)return false;
-  const p=known.get(e.profileKey),rule=p?.rules?.[e.rule];
+ let lastTime=-Infinity,lastCount=0;
+ for(let i=0;i<next.length;i++){
+  const e=next[i];
+  if(!record(e)||!['trigger','override'].includes(e.kind)||typeof e.profileKey!=='string'||!RULE_IDS.includes(e.rule)||typeof e.day!=='string'||!integer(e.time)||e.time>c.time||e.time*1000<Date.parse(row.start_time)||riskTradingDay(e.time)!==e.day||!integer(e.tradeCount)||e.tradeCount<lastCount||e.tradeCount>tradeCount||e.time<lastTime||(e.positionId!==null&&!id(e.positionId)))return false;
+  if(i>=old.length&&(e.profileKey!==currentKey||e.time<(prior?.time??-Infinity)||e.time<(assignedAt??-Infinity)))return false;
+  lastTime=e.time;lastCount=e.tradeCount;
+  const p=known.get(e.profileKey),rule=p?.rules?.[e.rule as keyof RiskProfile['rules']];
   if(!rule||rule.mode==='off')return false;
   const key=e.profileKey+'|'+e.day+'|'+e.rule;
   if(seen.has(key+'|'+e.kind))return false;
-  if(e.kind==='trigger'&&(!number(e.value)||e.value<0||!number(e.limit)||e.limit<0||e.value+0.005<e.limit))return false;
+  if(e.kind==='trigger'&&(!number(e.value)||e.value<0||!number(e.limit)||e.limit<=0||Math.round(e.value*100)<Math.round(e.limit*100)||(rule.unit!=='percent'&&e.limit!==rule.value)||(rule.unit==='count'&&!integer(e.value))))return false;
   if(e.kind==='override'&&(rule.mode!=='lock'||!seen.has(key+'|trigger')||typeof e.reason!=='string'||e.reason.length>500))return false;
   seen.add(key+'|'+e.kind);
  }
@@ -380,7 +394,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
       return {error:'Account capital exhausted. Review the saved session or create a new account.',status:409} as const;
     if (!restart && existing.some(t=>incoming.get(t.id)!==JSON.stringify(t))) return {error:'Saved trade history cannot be changed or removed.',status:409} as const;
     if (!restart && (existing.length || prior?.position || prior?.pendingOrder) && prior && c.index < prior.index) return {error:'Cannot rewind executed history.',status:409} as const;
-    if(!validRiskEvents(db,owner,session,c,prior,restart))return {error:'Invalid or changed personal risk history.',status:400} as const;
+    if(!validRiskEvents(db,row,m.accountId,c,prior,restart,trades.length))return {error:'Invalid or changed personal risk history.',status:400} as const;
     if (restart) {
       // Reset is explicit; retain the currently assigned version, not discarded attempts.
       const currentRisk=readRiskAssignment(db,owner,m.accountId);
