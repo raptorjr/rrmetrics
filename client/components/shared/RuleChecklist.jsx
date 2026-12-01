@@ -8,24 +8,26 @@ const RuleChecklist = ({ rules, checks, onToggle, loading }) => {
     <div className="space-y-1.5">
       {rules.map(rule => {
         const check = checks.find(ch => ch.ruleId === rule._id);
-        const followed = check ? check.followed : false;
+        const followed = check?.followed===true;
+        const status=!check?'Unanswered':followed?'Followed':'Not followed';
         return (
           <button
             key={rule._id}
             className={`flex items-center gap-2 w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
               followed
                 ? 'bg-positive/10 text-positive'
-                : 'bg-bg-input text-text-secondary hover:text-text-primary'
+                 : check ? 'bg-negative/10 text-negative' : 'bg-bg-input text-text-secondary hover:text-text-primary'
             }`}
             onClick={() => onToggle(rule._id, !followed)}
             disabled={loading}
+            aria-label={rule.label+' — '+status+'. Toggle assessment.'}
           >
             <span className={`w-4 h-4 rounded border flex items-center justify-center flex-shrink-0 ${
               followed ? 'bg-positive border-positive' : 'border-border'
             }`}>
-              {followed && <Icons.Check className="w-3 h-3 text-white" />}
+              {followed ? <Icons.Check className="w-3 h-3 text-white" /> : check ? <span aria-hidden="true">×</span> : null}
             </span>
-            {rule.label}
+            <span className="flex-1">{rule.label}</span><span className="text-[10px] shrink-0">{status}</span>
           </button>
         );
       })}
