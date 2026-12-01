@@ -121,13 +121,6 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter, onRulesChanged }) => 
     }catch(err){setRuleError(err.message);}finally{setRuleBusy(false);}
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <Icons.RefreshCw className="w-5 h-5 animate-spin text-text-muted" />
-      </div>
-    );
-  }
 
   const tradeRules = rules.filter(r => r.type === 'trade'&&!r.archived);
   const dayRules = rules.filter(r => r.type === 'day'&&!r.archived);
@@ -140,7 +133,7 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter, onRulesChanged }) => 
           <h1 className="text-text-primary text-2xl font-bold">Strategy</h1>
           <p className="text-text-secondary text-sm mt-1">Develop strategies and track your general trading rules</p>
         </div>
-        {activeTab==='analytics'&&trades && <EvalFilterControl trades={trades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} />}
+        {activeTab==='analytics'&&trades&&analytics.length>0&&analytics.every(a=>Number.isFinite(a.winRateFollowed)&&Number.isFinite(a.winRateBroken))&&<EvalFilterControl trades={trades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} />}
       </div>
 
       {/* Tabs */}
@@ -161,7 +154,8 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter, onRulesChanged }) => 
       </div>
 
       {activeTab==='strategies'&&<StrategyCatalogue/>}
-      {activeTab === 'rules' && (
+      {activeTab!=='strategies'&&loading&&<div className="flex justify-center py-10"><Icons.RefreshCw className="w-5 h-5 animate-spin text-text-muted"/></div>}
+      {activeTab === 'rules' && !loading && (
         <div className="space-y-6">
           <p className="text-sm text-text-secondary">General rules remain independent of named strategies. Existing trade and daily checks are preserved.</p>
           {ruleError&&<p role="alert" className="text-sm text-negative">{ruleError}</p>}
@@ -182,6 +176,7 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter, onRulesChanged }) => 
                 className="flex-1 px-3 py-2 bg-bg-input border border-border rounded-lg text-text-primary text-sm placeholder-text-muted focus:outline-none focus:border-accent"
                 placeholder="e.g., Wait for confirmation before entry"
                 value={newRuleLabel}
+                maxLength={500}
                 onChange={(e) => setNewRuleLabel(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleAddRule()}
               />
@@ -294,7 +289,7 @@ const StrategyPage = ({ trades, evalFilter, setEvalFilter, onRulesChanged }) => 
         </div>
       )}
 
-      {activeTab === 'analytics' && (() => {
+      {activeTab === 'analytics' && !loading && (() => {
         // The current server returns counts, not the richer historical UI's
         // win-rate/PF/combination fields. Do not invent missing observations.
         if(analyticsError)return <p role="alert" className="text-sm text-negative">{analyticsError}</p>;
