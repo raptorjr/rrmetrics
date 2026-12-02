@@ -59,8 +59,7 @@ const { getTradePL, calculateAnalytics, calculateExpectancy, calculateProfitFact
 const { formatDuration } = require('../../utils/dateUtils');
 
 
-const DashboardPage = ({ trades, onOpenForm, onManualSync, brokerStatuses, onOpenAddTrade, onEditTrade, dailyNotes, onSaveNote, onDeleteNote, tags, strategyRules, evalFilter, setEvalFilter, sidebarCollapsed,backtesting=false,replayAccounts=[],virtualPeriods=null,instrumentSelection=null,onInstrumentChange }) => {
-  const [period, setPeriod] = useState('all');
+const DashboardPage = ({ trades, onOpenForm, onManualSync, brokerStatuses, onOpenAddTrade, onEditTrade, dailyNotes, onSaveNote, onDeleteNote, tags, strategyRules, evalFilter, setEvalFilter, sidebarCollapsed,backtesting=false,replayAccounts=[],virtualPeriods=null,instrumentSelection=null,onInstrumentChange,period='all',setPeriod }) => {
   const [syncing, setSyncing] = useState(false);
   const [kellyDrawdown, setKellyDrawdown] = useState(readKellyDrawdown);
   const [monteCarloSettings, setMonteCarloSettings] = useState(readMonteCarloSettings);

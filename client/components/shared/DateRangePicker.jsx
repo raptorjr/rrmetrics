@@ -10,11 +10,13 @@ const sameDay = (a, b) => a && b && toISO(a) === toISO(b);
 const monthLabel = date => date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 const displayDate = value => value ? fromISO(value).toLocaleDateString(undefined, { month: 'short', day: '2-digit', year: 'numeric' }) : 'Start date';
 
-const DateRangePicker = ({ startDate, endDate, onChange, inline=false }) => {
+const DateRangePicker = ({ startDate, endDate, onChange, inline=false,panelOnly=false,onClose }) => {
   const [open, setOpen] = useState(false);
   const [leftMonth, setLeftMonth] = useState(() => monthStart(fromISO(startDate) || new Date()));
   const [selectingEnd, setSelectingEnd] = useState(false);
   const rootRef = useRef(null);
+  const closePicker=()=>{setOpen(false);if(panelOnly)onClose?.();};
+  const expanded=panelOnly||open;
 
   useEffect(() => {
     const close = event => { if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false); };
@@ -41,7 +43,7 @@ const DateRangePicker = ({ startDate, endDate, onChange, inline=false }) => {
     onChange({ startDate: from ? toISO(from) : '', endDate: to ? toISO(to) : '' });
     setLeftMonth(monthStart(from || today));
     setSelectingEnd(false);
-    setOpen(false);
+    closePicker();
   };
 
   const chooseDate = date => {
@@ -55,7 +57,7 @@ const DateRangePicker = ({ startDate, endDate, onChange, inline=false }) => {
     const to = date < start ? start : date;
     onChange({ startDate: toISO(from), endDate: toISO(to) });
     setSelectingEnd(false);
-    setOpen(false);
+    closePicker();
   };
 
   const renderMonth = date => {
@@ -85,14 +87,14 @@ const DateRangePicker = ({ startDate, endDate, onChange, inline=false }) => {
   };
 
   return (
-    <div className={inline?("relative min-w-0 max-w-full "+(open?"w-full":"")):"relative"} ref={rootRef}>
-      <button type="button" onClick={() => setOpen(!open)} className={"flex items-center gap-2 px-3 bg-bg-input border border-border rounded-lg text-sm text-text-primary hover:border-accent transition-colors "+(inline?"max-w-full flex-wrap min-h-[34px]":"min-w-[270px] h-[34px]")} aria-expanded={open}>
+    <div className={inline?("relative min-w-0 max-w-full "+(expanded?"w-full":"")):"relative"} ref={rootRef}>
+      {!panelOnly&&<button type="button" onClick={() => setOpen(!open)} className={"flex items-center gap-2 px-3 bg-bg-input border border-border rounded-lg text-sm text-text-primary hover:border-accent transition-colors "+(inline?"max-w-full flex-wrap min-h-[34px]":"min-w-[270px] h-[34px]")} aria-expanded={open}>
         <span className="text-text-secondary">{startDate ? displayDate(startDate) : 'Start date'}</span>
         <span className="text-text-muted">→</span>
         <span className="text-text-secondary">{endDate ? displayDate(endDate) : 'End date'}</span>
         <span className="ml-auto text-text-muted">▾</span>
-      </button>
-      {open && (
+      </button>}
+      {expanded && (
         <div className={"mt-2 bg-bg-surface border border-border rounded-xl overflow-hidden "+(inline?"w-full":"absolute left-0 top-full z-[80] shadow-2xl w-[min(760px,calc(100vw-32px))]")}>
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-border">
             <div className="font-semibold text-sm text-text-primary">{displayDate(startDate)} <span className="text-text-muted mx-2">→</span> {endDate?displayDate(endDate):'End date'}</div>
@@ -119,7 +121,7 @@ const DateRangePicker = ({ startDate, endDate, onChange, inline=false }) => {
           </div>
           <div className="px-4 py-3 border-t border-border flex items-center justify-between">
             <span className="text-[11px] text-text-muted">{selectingEnd ? 'Choose an end date' : 'Choose a start date'}</span>
-            <button type="button" onClick={() => setOpen(false)} className="px-3 py-1.5 rounded-md bg-accent text-accent-text text-xs font-semibold">Done</button>
+            <button type="button" onClick={closePicker} className="px-3 py-1.5 rounded-md bg-accent text-accent-text text-xs font-semibold">Done</button>
           </div>
         </div>
       )}

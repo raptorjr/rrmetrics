@@ -51,6 +51,17 @@ test('persistent replay accounts resume across clients, isolate trades and rejec
     assert.deepEqual(await (await other.request(viewUrl)).json(),{settings:null});
     assert.equal((await write(desktop,viewUrl,'PUT',{...settings,instruments:{trading:null,backtesting:['']}})).status,400);
     assert.equal((await write(desktop,viewUrl,'PUT',settings)).status,200);
+    const journalFilters={periods:{trading:{type:'custom',startDate:'2026-11-01',endDate:'2026-11-30'},backtesting:'month-2025-03',practice:'month:13'},evaluation:'only',trades:{searchTicker:'MNQ',sideFilters:['long','wins'],filterTags:['tag-a'],trackingView:'all'}};
+    const filterSettings={...instrumentSettings,journalFilters};
+    assert.equal((await write(desktop,viewUrl,'PUT',filterSettings)).status,200);
+    assert.deepEqual(await (await laptop.request(viewUrl)).json(),{settings:{...filterSettings,instruments:{trading:['MNQ','MGC'],backtesting:[]}}});
+    assert.deepEqual(await (await other.request(viewUrl)).json(),{settings:null});
+    for(const periods of [{...journalFilters.periods,trading:'month:13'},{...journalFilters.periods,practice:'month-2025-03'},{...journalFilters.periods,trading:{type:'custom',startDate:'2026-02-30',endDate:''}},{...journalFilters.periods,trading:{type:'custom',startDate:'2026-12-01',endDate:'2026-11-30'}}]){
+      assert.equal((await write(laptop,viewUrl,'PUT',{...filterSettings,journalFilters:{...journalFilters,periods}})).status,400);
+    }
+    assert.equal((await write(laptop,viewUrl,'PUT',{...filterSettings,journalFilters:{...journalFilters,trades:{...journalFilters.trades,sideFilters:['unknown']}}})).status,400);
+    assert.deepEqual(await (await desktop.request(viewUrl)).json(),{settings:{...filterSettings,instruments:{trading:['MNQ','MGC'],backtesting:[]}}});
+    assert.equal((await write(desktop,viewUrl,'PUT',settings)).status,200);
     const concentrationUrl='/api/backtesting/concentration-settings';
     const defaultConcentration=await (await desktop.request(concentrationUrl)).json() as any;
     assert.equal(defaultConcentration.settings.focusMinutes,45);

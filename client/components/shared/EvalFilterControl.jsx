@@ -1,7 +1,7 @@
 const React = require('react');
 
-const EvalFilterControl = ({ trades, evalFilter, setEvalFilter }) => {
-  if (!trades.some(t => t.isEval)) return null;
+const EvalFilterControl = ({ trades, evalFilter, setEvalFilter, forceVisible=false }) => {
+  if (!forceVisible&&!trades.some(t => t.isEval)) return null;
   return (
     <div className="flex-shrink-0 flex border border-border rounded-lg overflow-hidden text-xs font-medium">
       {[

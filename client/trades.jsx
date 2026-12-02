@@ -5,6 +5,7 @@ const React = require('react');
 const { NO_ACCOUNTS, getTradeAccountEntries } = require('./utils/accountIdentity');
 const { useState, useEffect } = React;
 const useAccountScope=require('./utils/useAccountScope');
+const {defaultJournalFilters,updateJournalFilters}=require('./utils/journalFilterPreferences');
 const useAppearance=require('./utils/useAppearance');
 const {filterAccountDomain,filterReplayAccounts,splitReplayAccounts,analyticsPage,tradingPage}=require('./utils/accountScope');
 const { createRoot } = require('react-dom/client');
@@ -70,24 +71,25 @@ const App = () => {
   const [sidePanelOffset, setSidePanelOffset] = useState(0);
   const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>readSidebarLayout(localStorage).width<COLLAPSE_THRESHOLD);
   const [sidebarWidth,setSidebarWidth]=useState(()=>readSidebarLayout(localStorage).width);
-  const [evalFilter, setEvalFilterState] = useState(() => {
-    const stored = localStorage.getItem('evalFilter');
-    return ['all', 'exclude', 'only'].includes(stored) ? stored : 'exclude';
-  });
-
-  const setEvalFilter = (val) => {
-    setEvalFilterState(val);
-    localStorage.setItem('evalFilter', val);
-  };
-
   const scope=useAccountScope(currentPage);
+  const legacyFilters=React.useMemo(defaultJournalFilters,[]);
+  const journalFilters=scope.settings.journalFilters||legacyFilters;
+  const updateFilters=fn=>scope.update(old=>updateJournalFilters(old,fn,legacyFilters));
+  const evalFilter=journalFilters.evaluation;
+  const setEvalFilter=value=>updateFilters(old=>({...old,evaluation:value}));
+  useEffect(()=>{
+    if(scope.ready&&!scope.settings.journalFilters)updateFilters(old=>old);
+  },[scope.ready,scope.settings.journalFilters]);
   const selectedAccounts=scope.settings.trading;
   const setSelectedAccounts=value=>scope.setSelection('trading',value);
   const mode=tradingPage(currentPage)?'trading':scope.settings.mode;
   const isBacktesting=mode==='backtesting';
   const instrumentSelection=scope.settings.instruments?.[mode]??null;
   const setInstrumentSelection=value=>scope.update(old=>({...old,instruments:{trading:null,backtesting:null,...old.instruments,[mode]:value}}));
-  const instrumentProps={instrumentSelection,onInstrumentChange:setInstrumentSelection};
+  const setPeriodFor=(domain,value)=>updateFilters(old=>({...old,periods:{...old.periods,[domain]:value}}));
+  const filterProps={instrumentSelection,onInstrumentChange:setInstrumentSelection,period:journalFilters.periods[mode],setPeriod:value=>setPeriodFor(mode,value)};
+  const practicePeriodProps={period:journalFilters.periods.practice,setPeriod:value=>setPeriodFor('practice',value)};
+  const tradeFilterProps={tradeFilters:journalFilters.trades,setTradeFilters:fn=>updateFilters(old=>({...old,trades:typeof fn==='function'?fn(old.trades):fn}))};
   const navigate=page=>{
     if(tradingPage(page))scope.setMode('trading');
     setCurrentPage(page);
@@ -402,7 +404,7 @@ const App = () => {
     if(!isBacktesting||!scopedPractice.length)return classic;
     const mixed=scopedBacktests.length>0;
     return <div className="space-y-4">
-      <VirtualDashboardPage {...instrumentProps} key={currentPage} accounts={scopedPractice} rawPeriods={scope.replay.practicePeriods||[]} mixed={mixed} analytics={currentPage==='analytics'} classic={classic} sidebarCollapsed={sidebarCollapsed}/>
+      <VirtualDashboardPage {...filterProps} practicePeriodProps={practicePeriodProps} key={currentPage} accounts={scopedPractice} rawPeriods={scope.replay.practicePeriods||[]} mixed={mixed} analytics={currentPage==='analytics'} classic={classic} sidebarCollapsed={sidebarCollapsed}/>
     </div>;
   };
   const renderPage = () => {
@@ -410,11 +412,11 @@ const App = () => {
     if(analyticsPage(currentPage)&&isBacktesting&&(scope.replayLoading||scope.replayError))return <div className="p-6 text-text-secondary text-sm">{scope.replayError?<><p role="alert">Could not load virtual accounts: {scope.replayError}</p><button className="text-accent underline mt-2" onClick={scope.refreshReplay}>Retry</button></>:'Loading virtual accounts…'}</div>;
     switch (currentPage) {
       case 'dashboard':
-        return renderVirtualAnalytics(<DashboardPage key={mode} {...dashboardProps} {...instrumentProps} />);
+        return renderVirtualAnalytics(<DashboardPage key={mode} {...dashboardProps} {...filterProps} />);
       case 'trades':
         return (
           <TradeListPage
-            {...instrumentProps}
+            {...filterProps} {...tradeFilterProps}
             trades={filteredTrades}
             triggerReload={triggerReload}
             onEdit={(trade) => { setForceEditModal(true); setEditingTrade(trade); setIsFormOpen(true); }}
@@ -428,7 +430,7 @@ const App = () => {
           />
         );
       case 'analytics':
-        return renderVirtualAnalytics(<AnalyticsPage {...instrumentProps} key={mode} trades={scopedTrades} backtesting={isBacktesting} evalFilter={isBacktesting?'all':evalFilter} setEvalFilter={isBacktesting?undefined:setEvalFilter} />);
+        return renderVirtualAnalytics(<AnalyticsPage {...filterProps} key={mode} trades={scopedTrades} backtesting={isBacktesting} evalFilter={isBacktesting?'all':evalFilter} setEvalFilter={isBacktesting?undefined:setEvalFilter} />);
       case 'strategy':
         return <StrategyPage trades={filteredTrades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} onRulesChanged={refreshStrategyRules} />;
       case 'risk-management':
@@ -444,7 +446,7 @@ const App = () => {
       case 'tradezella':
         return <TradeZellaImportPage triggerReload={triggerReload} />;
       default:
-        return <DashboardPage key={mode} {...dashboardProps} {...instrumentProps} />;
+        return <DashboardPage key={mode} {...dashboardProps} {...filterProps} />;
     }
   };
 
@@ -467,7 +469,7 @@ const App = () => {
       <main className="flex-1 min-w-0 min-h-screen transition-[margin] duration-200 max-lg:!ml-0" style={{ marginLeft: sidebarWidth, paddingRight: sidePanelOffset }}>
         <div className="p-6 lg:p-8">
           {syncNotification && (
-            <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-2 bg-info/10 border border-info/30 rounded-lg px-4 py-3 text-info text-sm shadow-xl max-w-[min(90vw,560px)]">
+            <div role="status" style={toast?{bottom:112}:undefined} className="fixed bottom-4 right-4 z-[95] pointer-events-none flex items-center gap-2 bg-bg-surface border border-info/30 rounded-lg px-4 py-3 text-info text-sm shadow-xl max-w-[min(90vw,560px)]">
               <Icons.RefreshCw className="w-4 h-4 animate-spin shrink-0" />
               <span>{syncNotification}</span>
             </div>

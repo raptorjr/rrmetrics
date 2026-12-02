@@ -4,7 +4,7 @@ const { MONTH_LABELS } = require('../../utils/periodUtils');
 const Icons = require('./Icons');
 const DateRangePicker = require('./DateRangePicker');
 
-const PeriodFilter = ({ value, onChange, trades, virtualPeriods=null,inline=false }) => {
+const PeriodFilter = ({ value, onChange, trades, virtualPeriods=null,inline=false,part=null,onClose }) => {
   const [showMonthPicker, setShowMonthPicker] = useState(false);
   const pickerRef = useRef(null);
   const isMonthSelected = typeof value === 'string' && (virtualPeriods?value.startsWith('month:'):value.startsWith('month-'));
@@ -17,7 +17,11 @@ const PeriodFilter = ({ value, onChange, trades, virtualPeriods=null,inline=fals
     if (years.size === 0) years.add(new Date().getFullYear());
     return Array.from(years).sort((a, b) => b - a);
   })();
-  const [pickerYear, setPickerYear] = useState(tradeYears[0] || (virtualPeriods?1:new Date().getFullYear()));
+  const [pickerYear, setPickerYear] = useState(()=>{
+    if(isMonthSelected)return virtualPeriods?Math.floor((Number(value.slice(6))-1)/12)+1:Number(value.slice(6,10));
+    if(virtualPeriods&&typeof value==='string'&&value.startsWith('year:'))return Number(value.slice(5));
+    return tradeYears[0] || (virtualPeriods?1:new Date().getFullYear());
+  });
 
   useEffect(() => {
     const handleClick = event => {
@@ -52,25 +56,25 @@ const PeriodFilter = ({ value, onChange, trades, virtualPeriods=null,inline=fals
 
   return (
     <div className={inline?"flex flex-wrap items-start gap-2 min-w-0":"flex items-center gap-2"}>
-      {virtualPeriods?<select aria-label="Virtual year" className="px-3 py-1.5 rounded-lg text-sm border border-border bg-bg-input text-text-primary" value={isMonthSelected?'month':value} onChange={e=>onChange(e.target.value)}>
+      {part!=='month'&&(virtualPeriods?<select aria-label="Virtual year" className="px-3 py-1.5 rounded-lg text-sm border border-border bg-bg-input text-text-primary" value={isMonthSelected?'month':value} onChange={e=>onChange(e.target.value)}>
         <option value="all">All time</option>
         {isMonthSelected&&<option value="month" disabled>Selected month</option>}
         {tradeYears.map(year=><option key={year} value={'year:'+year}>Year {year}</option>)}
-      </select>:<DateRangePicker inline={inline}
+      </select>:<DateRangePicker inline={inline} panelOnly={part==='date'} onClose={onClose}
         startDate={isCustomRange ? value.startDate : monthStart}
         endDate={isCustomRange ? value.endDate : monthEnd}
         onChange={({ startDate, endDate }) => onChange(startDate || endDate ? { type: 'custom', startDate, endDate } : 'all')}
-      />}
-      <div className="relative max-w-full" ref={pickerRef}>
-        <button
+      />)}
+      {(!part||part==='month')&&<div className="relative max-w-full" ref={pickerRef}>
+        {!part&&<button
           type="button"
           onClick={() => setShowMonthPicker(!showMonthPicker)}
           className={`flex items-center gap-1.5 px-3 h-[34px] text-sm font-medium rounded-lg border transition-all ${isMonthSelected ? 'bg-accent text-accent-text border-accent' : 'bg-bg-input text-text-secondary border-border hover:text-text-primary'}`}
         >
           <Icons.Calendar className="w-3.5 h-3.5" />
           {getLabel()}
-        </button>
-        {showMonthPicker && (
+        </button>}
+        {(showMonthPicker||part==='month') && (
           <div className={"mt-1 bg-bg-surface border border-border rounded-xl p-4 w-[260px] max-w-full "+(inline?"":"absolute top-full left-0 z-50 shadow-lg")}>
             <div className="flex items-center justify-between mb-3">
               <button type="button" disabled={!!virtualPeriods&&pickerYear<=1} onClick={() => setPickerYear(pickerYear - 1)} className="p-1 rounded hover:bg-bg-input text-text-secondary transition-colors"><Icons.ChevronLeft className="w-4 h-4" /></button>
@@ -83,7 +87,7 @@ const PeriodFilter = ({ value, onChange, trades, virtualPeriods=null,inline=fals
                 const active = value === monthValue;
                 const hasTrades = monthsWithTrades.has(index);
                 return (
-                  <button key={index} type="button" disabled={!!virtualPeriods&&!hasTrades} onClick={() => { onChange(monthValue); setShowMonthPicker(false); }}
+                  <button key={index} type="button" disabled={!!virtualPeriods&&!hasTrades} onClick={() => { onChange(monthValue); setShowMonthPicker(false);onClose?.(); }}
                     className={`px-2 py-1.5 text-xs font-medium rounded-lg transition-all ${active ? 'bg-accent text-accent-text' : hasTrades ? 'bg-bg-input text-text-primary hover:bg-accent/20' : 'text-text-muted hover:bg-bg-input'}`}>
                     {label}
                   </button>
@@ -92,7 +96,7 @@ const PeriodFilter = ({ value, onChange, trades, virtualPeriods=null,inline=fals
             </div>
           </div>
         )}
-      </div>
+      </div>}
     </div>
   );
 };

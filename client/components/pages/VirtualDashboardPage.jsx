@@ -7,7 +7,7 @@ const {practicePeriodsForAccount,summarizePracticePeriods}=require('../../utils/
 
 // Domain selection only: all dashboard, chart and calendar rendering belongs
 // to the same pages and tile catalogues as imported accounts.
-function VirtualDashboardPage({accounts,rawPeriods,classic,analytics=false,mixed=false,sidebarCollapsed,instrumentSelection=null,onInstrumentChange}){
+function VirtualDashboardPage({accounts,rawPeriods,classic,analytics=false,mixed=false,sidebarCollapsed,instrumentSelection=null,onInstrumentChange,practicePeriodProps}){
  const [chosen,setChosen]=useState(null);
  const classicSelected=mixed&&chosen==='classic';
  const account=accounts.find(a=>a.id===chosen)||accounts[0];
@@ -29,7 +29,7 @@ function VirtualDashboardPage({accounts,rawPeriods,classic,analytics=false,mixed
   </div>
   {classicSelected?classic:<>
    {account.developmentTest&&<p className="text-xs text-warning">Development account: historical source months are reused after three months.</p>}
-   <Page instrumentSelection={instrumentSelection} onInstrumentChange={onInstrumentChange} key={account.id} trades={model.trades} virtualPeriods={periods} backtesting evalFilter="all" sidebarCollapsed={sidebarCollapsed}/>
+   <Page {...practicePeriodProps} instrumentSelection={instrumentSelection} onInstrumentChange={onInstrumentChange} key={account.id} trades={model.trades} virtualPeriods={periods} backtesting evalFilter="all" sidebarCollapsed={sidebarCollapsed}/>
   </>}
  </div>;
 }

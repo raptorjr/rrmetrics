@@ -44,7 +44,7 @@ const { createPerformanceTiles } = require("../shared/performanceTileCatalog");
 
 
 
-const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtesting=false,virtualPeriods=null,instrumentSelection=null,onInstrumentChange }) => {
+const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtesting=false,virtualPeriods=null,instrumentSelection=null,onInstrumentChange,period='all',setPeriod }) => {
   const canvasRef = useRef(null);
   const barCanvasRef = useRef(null);
   const timeCanvasRef = useRef(null);
@@ -56,7 +56,6 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
   const [showTimeTable, setShowTimeTable] = useState(false);
   const [dayPLMode, setDayPLMode] = useState('total');
   const [timePLMode, setTimePLMode] = useState(readEntryTimeMode);
-  const [period, setPeriod] = useState('all');
   const [kellyDrawdown, setKellyDrawdown] = useState(readKellyDrawdown);
 
   const handleTimePLModeChange = mode => {

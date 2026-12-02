@@ -560,3 +560,10 @@ The replay date/time picker is hosted inside its owning native modal and opened 
 
 - Dashboard, Analytics and Trades use a compact sticky summary and click-to-expand shared filter panel. Expanding does not change content height; changes apply live and Done, Escape or an outside click collapse the panel. Date range, month and instruments share the same group. The panel scrolls on short screens and nested calendars expand inline instead of overflowing the overlay.
 - Trades uses the shared period picker and date range calculation, preserving its direction/outcome, tags and all-trades ticker text search. Presentation controls (view mode, columns and dashboard layout) remain outside. Reset clears restrictions, including evaluation exclusion where visible. Date periods remain page-local and instrument choices retain their existing server persistence. No schema or trade data changes.
+
+
+### Floating filter bar refinements
+
+- Individual Date range, Month, Instrument, Evaluation, Direction, Outcome, Tags and Ticker search buttons expand one subsection at a time inside the panel. The active count leads the collapsed summary.
+- Common periods and evaluation selections now persist in authenticated account-view preferences across page navigation and sessions; traditional replay calendar periods and virtual year/month periods are separate from real trading. Trades-specific restrictions and view mode persist independently; existing account and instrument selections are preserved. Legacy evaluation selection is migrated from browser storage. Existing settings remain readable without a schema migration.
+- Automatic trade sync status moved from top centre to the lower right, beneath the filter overlay; it does not intercept pointer events.
