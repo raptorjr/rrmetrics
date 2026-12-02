@@ -60,7 +60,7 @@ function cleanReplayLayout(layout,executionSymbol,markets,bank={},visibleCount=l
     }
   }
   return {...layout,rrMultiSymbol:true,rrDrawings:drawings,rrContextSources:sources,
-    sync:{...layout.sync,symbol:false,interval:false,drawings:true,replay:false},
+    sync:{...layout.sync,symbol:layout.sync?.symbol===true,interval:false,drawings:true,replay:false},
     cells:cells.map(cell=>({...cell,chart:cell.chart?{...cell.chart,drawings:drawings[cell.symbol]||[]}:null}))};
 }
 async function loadContextSeries(market,start,end,request,transformBar=null) {
@@ -100,6 +100,6 @@ function carryPracticeLayout(setup,markets,executionMarket){
     const chart=cell.chart?{...cell.chart,symbol,timeframe,viewport:{barWidth:8,barSpacing:2,offset:0},drawings:[],orders:[],positions:[],alerts:[]}:null;
     return {v:1,symbol,timeframe,scaleMode:cell.scaleMode,invertScale:cell.invertScale,settings:cell.settings,chart};
   });
-  return {v:1,kind:'grid',layout:source.layout,active:source.active,sync:{...source.sync,symbol:false,interval:false,drawings:true,replay:false},rrMultiSymbol:true,rrDrawings:{},rrContextSources:{},cells};
+  return {v:1,kind:'grid',layout:source.layout,active:source.active,sync:{...source.sync,symbol:source.sync?.symbol===true,interval:false,drawings:true,replay:false},rrMultiSymbol:true,rrDrawings:{},rrContextSources:{},cells};
 }
 module.exports={preferredPracticeMarket,carryPracticeLayout,replayMarketSymbol,catalogueSymbols,revealedCount,toChartBars,canTradeReplayChart,guardMenuItems,layoutSymbols,cleanReplayLayout,loadContextSeries,loadPagedContextSeries,verifyContextSource};

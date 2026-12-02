@@ -1,3 +1,7 @@
+## Market synchronization toggle in shared chart toolbar
+
+- Replaces symbol information with a link toggle beside the market selector. Enable to align visible charts immediately with the active chart and synchronize subsequent market changes, preserving independent timeframes where supported. Disable to choose markets independently. The sync setting is retained in saved layouts and practice continuation. Uses TradeCanvas's native symbol synchronization; no change to execution books, pending orders or existing trades.
+
 ## In-workspace backtest Today statistics
 
 - Both replay versions share the compact statistics card. Backtests show the current simulated trading day only; practice accounts retain Today, Month and Account. Multi-market metrics combine all books and realized partial exits, not just the selected chart. Existing historical day rollover and date masking are preserved.

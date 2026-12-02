@@ -330,6 +330,7 @@ const ReplayTradeCanvasGrid = ({
       layouts: false,
       sharedToolbar: true,
       layoutPickerInToolbar: true,
+      symbolSyncInToolbar: true,
       sharedDrawingTools: true,
       sync: { symbol: false, interval: false, crosshair: true, time: false, drawings: true, replay: false },
       onChartSymbolChange: (widget,symbol)=>{

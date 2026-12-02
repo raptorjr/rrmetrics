@@ -69,3 +69,15 @@ test('new practice month rebinds chart configuration without prior source finger
  assert.deepEqual(layout.rrContextSources,{});assert.deepEqual(layout.rrDrawings,{});
  assert.equal(carryPracticeLayout(setup,[execution],execution).cells[1].symbol,execution.displaySymbol);
 });
+
+test('market-only sync survives capture and new practice months without linking timeframes or replay',()=>{
+ const {carryPracticeLayout}=require('./replayChartMarkets');
+ const m={key:'MNQ::',instrument:'MNQ',sourceSymbol:'',baseTimeframe:'1m',availableTimeframes:['1m','5m','15m']};
+ const raw={v:1,kind:'grid',layout:'1x2',rrMultiSymbol:true,active:0,sync:{symbol:true,interval:true,replay:true,drawings:true},cells:[{symbol:'MNQ',timeframe:'1m',chart:{drawings:[]}},{symbol:'MNQ',timeframe:'15m',chart:{drawings:[]}}]};
+ const saved=cleanReplayLayout(raw,'MNQ',[m]);
+ assert.equal(saved.sync.symbol,true);assert.equal(saved.sync.interval,false);assert.equal(saved.sync.replay,false);
+ assert.deepEqual(saved.cells.map(c=>c.timeframe),['1m','15m']);
+ const carried=carryPracticeLayout({marketKey:m.key,layout:{...saved,cells:saved.cells.map(c=>({...c,marketKey:m.key}))}},[m],m);
+ assert.equal(carried.sync.symbol,true);assert.equal(carried.sync.interval,false);assert.deepEqual(carried.cells.map(c=>c.timeframe),['1m','15m']);
+ assert.equal(cleanReplayLayout({...raw,sync:{symbol:false}},'MNQ',[m]).sync.symbol,false);
+});
