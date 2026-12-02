@@ -88,3 +88,17 @@ test('shared calendar and analytics keep repeated historical days isolated and p
  assert.equal(calendarMonthDays(2024,1)[28].dateKey,'2024-02-29');
  assert.equal(calendarMonthDays(1,0,periods)[10].elapsed,false);
 });
+test('multi-market practice daily realization uses each contract multiplier and all open books',()=>{
+ const day='2026-09-01T15:00:00Z',next='2026-09-02T15:00:00Z';
+ const make=(instrument,id,multiplier)=>({instrument,id,direction:'long',quantity:1,entryTime:ts(day),entryPrice:100,realizedPnl:multiplier*3,fills:[
+  {kind:'entry',direction:'long',quantity:3,price:100,time:ts(day)},
+  {kind:'exit',direction:'short',quantity:1,price:101,time:ts(day)},
+  {kind:'exit',direction:'short',quantity:1,price:102,time:ts(next)}]});
+ const positions=[make('MNQ','a',2),make('MGC','b',10)];
+ const p=preparePracticePeriod(period(1,'2026-09',1000,[],{instrument:null,positions,realizedPnl:36,balance:1036}));
+ assert.equal(p.days[0].realizedPnl,12);assert.equal(p.days[1].realizedPnl,24);
+ assert.equal(summarizePracticePeriods([p]).realizedPnl,36);
+ const closed={...positions[0],quantity:3,exitTime:ts(next),exitPrice:102,realizedPnl:undefined,pnl:12,fills:[...positions[0].fills,{kind:'exit',direction:'short',quantity:1,price:103,time:ts(next)}]};
+ const q=preparePracticePeriod(period(1,'2026-09',1000,[closed],{instrument:null}));
+ assert.equal(q.trades[0].ticker,'MNQ');assert.equal(q.days[0].realizedPnl,2);assert.equal(q.days[1].realizedPnl,10);
+});
