@@ -217,7 +217,8 @@ test('host trading handlers initialize in read-only Live and stay available for 
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
  assert.match(source,/const tradingOptions = hostTradingOptions\(/);
  assert.equal(source.split('...tradingOptions,').length-1,2,'initial and future grid cells use the same initialization');
- assert.match(source,/workspaceAllowsExecution\(liveMode,liveRef\.current\.paperMode\)&&canTradeReplayChart/);
+ assert.match(source,/workspaceAllowsExecution\(liveMode,liveRef\.current\.paperMode\)&&\(liveRef\.current\.marketBooks\?/);
+ assert.match(source,/canTradeReplayChart\(widget,liveRef\.current\.executionSymbol/);
  assert.match(source,/if\(!isExecution\(widget\)\)\{chart\.setOrders\(\[\]\);chart\.setPositions\(\[\]\);return;\}/);
  assert.doesNotMatch(source,/chart\.setFeatures\(\{trading:isExecution\(widget\)\}\)/);
 });

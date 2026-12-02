@@ -36,7 +36,7 @@ Save & exit captures all books and source identities, waits for the server revis
 4. Wire active chart/market picker, market-scoped overlay/intents, account header and positions/orders overview to the authoritative books. Remove the separate execution market selector only when both chart and ticket routing are verified. Preserve chart state on symbol changes. Verify standard backtesting and existing single-market practice sessions on Babylon with real historical overlap. Test MNQ/ES/MGC or whatever exact sources have common coverage, simultaneous long/short, pending orders, partial exits, hidden market SL/TP, account totals, switching active charts, Save & exit/resume, risk and strategy.
 5. Apply the same provider-neutral account/market intent boundaries to the new Live layout. Provider settings allow trading independently of import/sync, default none, explicit current eligible accounts only. Group by firm/broker/connection, use one selected execution account, use stored credentials under secure authentication. Provider positions/order IDs/fills/balance are authoritative. No auto-login, no broker orders until security/compliance review and separate Practice acceptance. The RR-local simulation is not the eventual Live execution engine.
 
-Remaining phases are not implemented. Existing single-market replay remains authoritative in the current UI until the new integrated model is verified.
+Saved-account integration remains unfinished. Existing single-market replay remains authoritative for saved sessions; the isolated acceptance preview below exercises the multi-market UI and bounded historical clock without changing those records.
 
 
 ### First interactive acceptance preview

@@ -11,7 +11,7 @@ const {replayMarketSymbol}=require('../../utils/replayChartMarkets');
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const {loadMultiMarketPreview}=require('../../utils/multiMarketPreview');
 const {createMultiMarketReplay,marketBook,advanceMarketFrame,submitMarketReplayOrder,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,closeMarketReplayPosition,multiMarketTotals}=require('../../utils/multiMarketReplay');
-const {INSTRUMENT_SPECS,calculateTradePnl,replayOrderMenu,seedReplayOrderPrice,replayBreakevenPrice,canMoveToBreakeven}=require('../../utils/backtestingReplay');
+const {INSTRUMENT_SPECS,calculateTradePnl,replayOrderMenu,seedReplayOrderPrice,replayBreakevenPrice,canMoveToBreakeven,snapReplayPrice}=require('../../utils/backtestingReplay');
 const {MARKET_DRAFT,afterTicketSubmission}=require('../../utils/orderTicketDraft');
 const money=n=>(n<0?'-$':'$')+Math.abs(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const control='rounded-lg bg-bg-input border border-border px-3 py-1.5 text-sm disabled:opacity-40';
@@ -28,7 +28,7 @@ function MultiMarketPreviewWorkspace({session,datasets,onExit}){
  const apply=result=>{if(result.error){setError(result.error);return false;}setError('');commit(result.state);return true;};
  useEffect(()=>{
   let alive=true;const controller=new AbortController();
-  setLoadError('');setLoaded(null);setChartReady(false);setPlaying(false);
+  setLoadError('');setLoaded(null);stateRef.current=null;setState(null);indexRef.current=-1;setIndex(-1);setChartReady(false);setPlaying(false);
   loadMultiMarketPreview(datasets,session,authFetch,controller.signal).then(result=>{
    if(!alive)return;
    let next=createMultiMarketReplay(result.sources);
@@ -107,16 +107,18 @@ function MultiMarketPreviewWorkspace({session,datasets,onExit}){
  };
  const menu=(ctx,key)=>{
   const s=stateRef.current,b=marketBook(s,key),p=b?.position,o=b?.pendingOrder,sp=INSTRUMENT_SPECS[b?.instrument],current=b?.lastBar?.close;
-  if(!canAct(key)||!Number.isFinite(ctx.price))return [];
+  if(!canAct(key)||ctx.price==null||!Number.isFinite(ctx.price))return [];
+  const clicked=snapReplayPrice(ctx.price,sp);
+  if(!Number.isFinite(clicked)||clicked<=0)return [];
   const items=[];
   if(p){
    items.push({label:'Close position',onSelect:()=>close(key,p.id)});
    if(canMoveToBreakeven(p,current,sp))items.push({label:'Move to breakeven',onSelect:()=>breakeven(key,p.id)});
-   if(p.direction==='long'?ctx.price<current:ctx.price>current)items.push({label:'Set stop loss',onSelect:()=>protect(key,p.id,{stopPrice:ctx.price})});
-   if(p.direction==='long'?ctx.price>current:ctx.price<current)items.push({label:'Set take profit',onSelect:()=>protect(key,p.id,{targetPrice:ctx.price})});
+   if(p.direction==='long'?clicked<current:clicked>current)items.push({label:'Set stop loss',onSelect:()=>protect(key,p.id,{stopPrice:clicked})});
+   if(p.direction==='long'?clicked>current:clicked<current)items.push({label:'Set take profit',onSelect:()=>protect(key,p.id,{targetPrice:clicked})});
   }
   if(o)items.push({label:'Cancel pending order',onSelect:()=>cancel(key,o.id)});
-  if(!o&&canEnter(key))items.push(...replayOrderMenu(ctx.price,current,quantityPresets,quantity,v=>Number(v).toFixed(sp.decimals),draft=>{
+  if(!o&&canEnter(key))items.push(...replayOrderMenu(clicked,current,quantityPresets,quantity,v=>Number(v).toFixed(sp.decimals),draft=>{
    const latest=marketBook(stateRef.current,key);
    if(latest?.position?.id!==p?.id||latest?.position?.quantity!==p?.quantity||latest?.pendingOrder){setError('Order context changed. Reopen the chart menu.');return;}
    submit(key,draft);
@@ -130,9 +132,9 @@ function MultiMarketPreviewWorkspace({session,datasets,onExit}){
    return [replayMarketSymbol(m),{...b,spec:INSTRUMENT_SPECS[b.instrument],currentPrice:b.lastBar?.close||0,closedTrades:state.trades.filter(t=>t.marketKey===m.key)}];
   }));
  },[loaded,state]);
- const positions=state?.books.filter(b=>b.position).map(b=>({...b.position,marketKey:b.key,label:loaded.markets.find(m=>m.key===b.key).label,
-  unrealizedPnl:calculateTradePnl(b.position,b.lastBar.close,INSTRUMENT_SPECS[b.instrument].pointValue),stale:!fresh(state,b),closeDisabled:!ready||!fresh(state,b)}))||[];
- const orders=state?.books.filter(b=>b.pendingOrder).map(b=>({...b.pendingOrder,marketKey:b.key,label:loaded.markets.find(m=>m.key===b.key).label}))||[];
+ const positions=loaded&&state?state.books.filter(b=>b.position).map(b=>({...b.position,marketKey:b.key,label:loaded.markets.find(m=>m.key===b.key).label,
+  unrealizedPnl:calculateTradePnl(b.position,b.lastBar.close,INSTRUMENT_SPECS[b.instrument].pointValue),stale:!fresh(state,b),closeDisabled:!ready||!fresh(state,b)})):[];
+ const orders=loaded&&state?state.books.filter(b=>b.pendingOrder).map(b=>({...b.pendingOrder,marketKey:b.key,label:loaded.markets.find(m=>m.key===b.key).label})):[];
  const exportPreview=()=>{
   const payload={mode:'isolated-multi-market-historical-preview',range:{start:session.startTime,end:session.endTime},sources:loaded.sources.map(({bars,...s})=>s),state:stateRef.current};
   const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='rr-multi-market-preview.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
