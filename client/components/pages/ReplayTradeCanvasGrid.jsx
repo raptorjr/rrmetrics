@@ -4,6 +4,7 @@ const {createPortal}=require('react-dom');
 const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPaletteMode}=require('../../utils/replayChartTheme');
 const {restoreReplayGridViews}=require('../../utils/replayChartViewport');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
+const {workspaceChartFeatures}=require('../../utils/workspaceChartFeatures');
 const { SharedChartHistory } = require('@tradecanvas/chart');
 const { chartHistorySource } = require('../../utils/replayChartSource');
 const {defaultExecutionHistory,validExecutionCount,replayExecutionHistory}=require('../../utils/replayExecutionHistory');
@@ -285,15 +286,7 @@ const ReplayTradeCanvasGrid = ({
     // Replay owns the clock and navigation. Native range shortcuts can also
     // change chart intervals, and the live-feed indicators use wall time.
     // Keep the useful price scale switches and chart settings (time zone).
-    const replayWidgetFeatures={
-      replay:false,'toolbar.replay':false,fullscreen:false,'toolbar.fullscreen':false,'dock.watchlist':false,
-      depthLadder:false,symbolSearch:true,symbolTyping:false,'hotkeys.symbolSearch':true,'toolbar.compare':false,dragDropImport:false,
-      'statusBar.range':false,'statusBar.rangeTimeframe':false,'statusBar.goToDate':false,
-      'statusBar.market':false,'statusBar.connection':false,'statusBar.clock':false,
-      goToDate:false,'hotkeys.goToDate':false,'menu.chart.goToDate':false,
-      ...(liveMode?{goToDate:true,'hotkeys.goToDate':true,'menu.chart.goToDate':true,'statusBar.goToDate':true,'statusBar.clock':true}:{}),
-       ...(practiceSession?.mask?.hideDates?{dataWindow:false,alerts:false,symbolInfo:false,drawingSettings:false,shareView:false,'menu.chart.exportData':false,marks:false}:{})
-    };
+    const replayWidgetFeatures=workspaceChartFeatures(liveMode,!!practiceSession?.mask?.hideDates);
     const cells = [{
       symbol: executionSymbol, symbols: catalogueSymbols(markets),
       ...intervalOptions,
@@ -515,11 +508,13 @@ const ReplayTradeCanvasGrid = ({
     <>
       {/* Shared toolbar/status bar leave the widget's feature-scoped root. Keep replay-only visibility rules on the workspace. */}
       <style>{`
+        ${!liveMode?`
         [data-replay-workspace] .tcw-toolbar [data-role="fullscreen"],
         [data-replay-workspace] .tcw-statusbar .tcw-range-bar,
+        [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"] { display: none !important; }
+        `:''}
         [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.market"],
-        [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.connection"],
-        ${liveMode?'[data-replay-workspace] .rr-unused-live-selector':'[data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"]'} { display: none !important; }
+        [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.connection"] { display: none !important; }
         [data-replay-workspace] [data-hide-navigation="true"] .tcw-nav { display: none !important; }
         [data-replay-workspace] .tcw-root[data-tcw-theme="dark"] {
           --tcw-bg: rgb(var(--rr-dark-bg-surface));

@@ -1,7 +1,7 @@
 // Version 1 practice presentation. Original source times/identities are never
 // rewritten: day numbering is a label, not a synthetic trading calendar.
 const {getInstrumentSpec}=require('./backtestingReplay');
-const {formatDateEST,formatTimeEST,getDisplayTimeZone,getTimeFormat}=require('./dateUtils');
+const {formatDateEST,formatTimeEST,formatDisplayDate,getDisplayTimeZone,getTimeFormat}=require('./dateUtils');
 const DAY=86400000;
 const dateFormatters=new Map(),clockFormatters=new Map();
 function civilDay(ms,zone){
@@ -32,7 +32,7 @@ function practiceChartTimeFormatter(session){
   return (ms,context)=>{
     const setting=context?.timeZone;
     const offset=typeof setting==='number'?setting*60000:0;
-    const zone=typeof setting==='number'?'UTC':setting||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+    const zone=typeof setting==='number'?'UTC':setting||getDisplayTimeZone();
     const origin=new Date(Date.parse(session.startTime)+offset).toISOString();
     const day=virtualDay(ms+offset,origin,zone);
     if(context?.kind==='crosshair'||context?.kind==='tooltip')return day+' · '+virtualTime(ms+offset,zone,getTimeFormat());
@@ -46,14 +46,14 @@ function replayChartTimeFormatter(session){
   if(blind)return blind;
   return (ms,context)=>{
     const setting=context?.timeZone,offset=typeof setting==='number'?setting*60000:0;
-    const zone=typeof setting==='number'?'UTC':setting||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+    const zone=typeof setting==='number'?'UTC':setting||getDisplayTimeZone();
     const date=ms+offset,kind=context?.kind;
     if(kind==='time')return virtualTime(date,zone,getTimeFormat(),false);
     if(kind==='year'||kind==='month'||kind==='day'){
       const opts=kind==='year'?{year:'numeric'}:kind==='month'?{month:'short'}:{day:'numeric'};
       return new Intl.DateTimeFormat(undefined,{timeZone:zone,...opts}).format(date);
     }
-    return new Intl.DateTimeFormat(undefined,{timeZone:zone,year:'numeric',month:'short',day:'numeric'}).format(date)+' · '+virtualTime(date,zone,getTimeFormat());
+    return formatDisplayDate(date,zone)+' · '+virtualTime(date,zone,getTimeFormat());
   };
 }
 // A stable positive, tick-aligned translation per contract family and session.

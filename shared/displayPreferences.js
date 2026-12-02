@@ -1,0 +1,33 @@
+const DEFAULT_DISPLAY=Object.freeze({dateFormat:'auto',timeFormat:'12h',timeZone:'auto'});
+const DATE_FORMATS=['auto','dmy-dot','dmy-slash','mdy-slash','ymd-dash'];
+const DISPLAY_KEYS={dateFormat:'rrmetrics_date_format',timeFormat:'rrmetrics_time_format',timeZone:'rrmetrics_time_zone'};
+function validDisplayField(key,value){
+ if(key==='dateFormat')return DATE_FORMATS.includes(value);
+ if(key==='timeFormat')return value==='12h'||value==='24h';
+ if(key==='timeZone'){
+  if(value==='auto')return true;
+  if(typeof value!=='string'||value.length>128||!value||/^[+-]/.test(value))return false;
+  try{new Intl.DateTimeFormat('en-US',{timeZone:value});return true;}catch{return false;}
+ }
+ return false;
+}
+function validateDisplayPreferences(input){
+ if(!input||typeof input!=='object'||Array.isArray(input))return null;
+ const fields=Object.keys(DEFAULT_DISPLAY);
+ if(!fields.every(key=>validDisplayField(key,input[key])))return null;
+ return Object.fromEntries(fields.map(key=>[key,input[key]]));
+}
+function readLegacyDisplay(storage){
+ const result={...DEFAULT_DISPLAY};let found=false;
+ try{
+  for(const [key,storageKey] of Object.entries(DISPLAY_KEYS)){
+   const value=storage.getItem(storageKey);
+   if(value!==null&&validDisplayField(key,value)){result[key]=value;found=true;}
+  }
+ }catch{}
+ return found?result:null;
+}
+function mirrorDisplay(settings,storage){
+ try{for(const [key,storageKey] of Object.entries(DISPLAY_KEYS))storage.setItem(storageKey,settings[key]);}catch{}
+}
+module.exports={DEFAULT_DISPLAY,DISPLAY_KEYS,validDisplayField,validateDisplayPreferences,readLegacyDisplay,mirrorDisplay};

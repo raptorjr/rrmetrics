@@ -12,6 +12,9 @@ const formatDuration = (milliseconds) => {
 };
 
 const EST_TZ = 'America/New_York';
+const {validateDisplayPreferences}=require('../../shared/displayPreferences');
+let activeDisplayPreferences=null;
+const setActiveDisplayPreferences=value=>{activeDisplayPreferences=validateDisplayPreferences(value);};
 
 // Format a date in EST timezone - returns an object with EST components
 const toEST = (date) => {
@@ -38,7 +41,8 @@ const toEST = (date) => {
 const getDisplayTimeZone = () => {
   let preference = 'auto';
   try {
-    if (typeof localStorage !== 'undefined') preference = localStorage.getItem('rrmetrics_time_zone') || 'auto';
+    if(activeDisplayPreferences)preference=activeDisplayPreferences.timeZone;
+    else if (typeof localStorage !== 'undefined') preference = localStorage.getItem('rrmetrics_time_zone') || 'auto';
   } catch {}
   if (preference !== 'auto') {
     try {
@@ -54,7 +58,7 @@ const getDisplayTimeZone = () => {
 // Trading-session calculations remain on EST_TZ; these helpers only format instants.
 const getDateFormat = () => {
   try {
-    return localStorage.getItem('rrmetrics_date_format') || 'auto';
+    return activeDisplayPreferences?.dateFormat || localStorage.getItem('rrmetrics_date_format') || 'auto';
   } catch {
     return 'auto';
   }
@@ -62,17 +66,15 @@ const getDateFormat = () => {
 
 const getTimeFormat = () => {
   try {
-    return localStorage.getItem('rrmetrics_time_format') === '24h' ? '24h' : '12h';
+    return (activeDisplayPreferences?.timeFormat || localStorage.getItem('rrmetrics_time_format')) === '24h' ? '24h' : '12h';
   } catch {
     return '12h';
   }
 };
 
-const formatDateEST = (dateString) => {
+const formatDisplayDate = (dateString,timeZone=getDisplayTimeZone(),format=getDateFormat()) => {
   const date = new Date(dateString);
   if (!Number.isFinite(date.getTime())) return '—';
-  const timeZone = getDisplayTimeZone();
-  const format = getDateFormat();
   if (format === 'auto') {
     return date.toLocaleDateString(undefined, {
       month: 'short', day: 'numeric', year: 'numeric', timeZone,
@@ -88,6 +90,8 @@ const formatDateEST = (dateString) => {
   if (format === 'ymd-dash') return `${values.year}-${values.month}-${values.day}`;
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone });
 };
+
+const formatDateEST=dateString=>formatDisplayDate(dateString);
 
 // Legacy name retained for existing imports; trade times use the selected user time zone.
 const formatTimeEST = (dateString) => {
@@ -115,4 +119,4 @@ const getESTOffset = (date) => {
   return diffHours === -4 ? '-04:00' : '-05:00';
 };
 
-module.exports = { formatDuration, EST_TZ, toEST, getDisplayTimeZone, getDateFormat, getTimeFormat, formatDateEST, formatTimeEST, formatDateTimeEST, formatFullDateEST, getESTOffset };
+module.exports = { setActiveDisplayPreferences, formatDisplayDate, formatDuration, EST_TZ, toEST, getDisplayTimeZone, getDateFormat, getTimeFormat, formatDateEST, formatTimeEST, formatDateTimeEST, formatFullDateEST, getESTOffset };
