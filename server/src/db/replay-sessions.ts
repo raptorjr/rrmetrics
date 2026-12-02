@@ -485,7 +485,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
 // Internal finite-backtest V2 transaction. No route calls this yet. Until
 // account-wide risk/strategy, concentration, practice masks and final
 // settlement are wired, do not enable saved multi-market trading in the UI.
-const v2Fields=new Set(['version','cursor','orderSequence','books','layout','speed','speedMode','quantity','quantityPresets','orderType','orderPrice','riskEvents']);
+const v2Fields=new Set(['version','cursor','orderSequence','books','layout','speed','speedMode','quantity','quantityPresets','orderType','orderPrice','riskEvents','strategyChecklist','managementObservations']);
 function v2Workspace(c:Json){
  return Object.keys(c).every(k=>v2Fields.has(k))&&c.speedMode==='time'&&integer(c.speed)&&c.speed>=1&&c.speed<=1200&&qty(c.quantity)
   &&Array.isArray(c.quantityPresets)&&c.quantityPresets.length===5&&c.quantityPresets.every(qty)&&type(c.orderType)
@@ -538,8 +538,7 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
  try{
   validateMarketExecution(c,trades);
   if(!v2Workspace(c)||c.books.length<2)throw Error('Invalid multi-market workspace.');
-  const executions=[...trades,...c.books.flatMap((b:Json)=>[b.position,b.pendingOrder].filter(Boolean))] as Json[];
-  if(executions.some(t=>t.strategyEvidence!=null||t.fills?.some((f:Json)=>f.strategyEvidence!=null)))throw Error('Strategy evidence is not enabled for multi-market saves.');
+
  }catch{return {error:'Invalid multi-market execution or workspace.',status:400} as const;}
  const first=rowFor(db,owner,session);
  if(!first)return {error:'Session not found.',status:404} as const;
@@ -567,6 +566,8 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
    validateMarketExecutionTransition(prior,existing,c,trades);
   }catch{return {error:'Saved source or execution history changed.',status:409} as const;}
   if(!validV2RiskSnapshot(db,row,membership(db,row).accountId,c,prior,trades,existing))return {error:'Invalid or changed multi-market personal risk history.',status:400} as const;
+  if(!validStrategyCheckpoint(db,owner,c,prior,trades,existing,start/1000,false))return {error:'Invalid or changed multi-market strategy evidence.',status:400} as const;
+  if(!validManagementObservations(db,owner,c,prior,trades,existing,false))return {error:'Invalid or changed multi-market management observations.',status:400} as const;
   const next=executionSummary(c),previous=executionSummary(prior);
   const finalClock=Math.min(...c.cursor.sources.map((s:Json)=>s.lastTime+s.intervalSeconds));
   if(c.cursor.clock===finalClock&&(next.positions.length||next.working))return {error:'Close positions and cancel orders at the end of the period.',status:400} as const;

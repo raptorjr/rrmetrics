@@ -71,9 +71,9 @@ function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey}){
  useEffect(()=>{
   const controller=new AbortController();
   setSource(null);setResult(null);setSourceError('');setWindowError('');
-  loadReviewSource(session,authFetch,controller.signal).then(data=>{if(!controller.signal.aborted)setSource(data);}).catch(e=>{if(!controller.signal.aborted)setSourceError(e.message);});
+  loadReviewSource(session,authFetch,controller.signal,trade).then(data=>{if(!controller.signal.aborted)setSource(data);}).catch(e=>{if(!controller.signal.aborted)setSourceError(e.message);});
   return()=>controller.abort();
- },[session,retry]);
+ },[session,trade.marketKey,trade.instrument,retry]);
  // Schedule at most one update per 75 ms while the range input is moving.
  // Coalesce intermediate positions but do not wait for pointer release.
  useEffect(()=>{
