@@ -618,3 +618,8 @@ Default explicit Demo source generates synthetic tick-aligned history and stream
 ### Paper trading acceptance refinements
 
 User passed all six initial market execution/SL/TP/scale/close tests in offline Demo. Paper chart menu now exposes valid order types for scaling while a position is open, filters quantities by net-position constraints, and offers explicitly labeled one-tick-away pending prices when clicking exactly at market. No new order choices while a working order exists; stale menu state and latest-price validation still gate submission. Virtual menu behavior unchanged. Shared order panel has an opt-in stable market-pending presentation for Paper: retain submission locks and cancellation, avoid large transient card and opacity flash, reserve a compact status row and consistent position metrics. Actual browser acceptance pending.
+
+
+### Compact Paper order feedback and Live price scale
+
+Restore compact ticket layout: no permanently reserved market-pending status row, no routine success text. Keep actual order lock; show a translucent non-layout overlay with cancellation only when a market order remains working for one second. Rejections remain visible, normal pending limit/stop controls unchanged, Virtual ticket behavior retained. Live chart updates use widget incremental same-time last-bar replacement and append, avoiding full reload per trade. Detect older corrections and rolling retained history; preserve manual price range on same-series full reload while keeping the new horizontal anchor. No package upgrade or broker access. Browser acceptance pending.

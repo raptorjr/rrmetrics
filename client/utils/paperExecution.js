@@ -28,7 +28,7 @@ function checkPaperStream(state,previous,tick,now){
 }
 function createPaperSession(contractId,spec){
  if(typeof contractId!=='string'||!contractId||!validSpec(spec))throw Error('Valid contract specification required');
- return {contractId,spec,position:null,pendingOrder:null,trades:[],sequence:0,protectiveAfter:0,protectiveReceivedAfter:0,pausedReason:'',message:''};
+ return {contractId,spec,position:null,pendingOrder:null,trades:[],sequence:0,protectiveAfter:0,protectiveReceivedAfter:0,pausedReason:'',message:'',executionError:''};
 }
 function pausePaper(state,reason){
  if(!state||state.pausedReason||(!state.position&&!state.pendingOrder))return state;
@@ -47,7 +47,7 @@ function submitPaperOrder(state,draft,tick,now){
  const {triggerPrice,error}=validateReplayOrderDraft(state.position,direction,quantity,type,draft.price,tick.price,state.spec);
  if(error)return {error};
  const sequence=state.sequence+1;
- return {state:{...state,sequence,pendingOrder:{id:'paper-'+sequence,direction,type,quantity,triggerPrice,positionId:state.position?.id??null,stopPrice:null,targetPrice:null,afterMs:tick.ms,afterReceivedAt:now},message:'Paper '+type.replace('_',' ')+' submitted; waiting for a qualifying trade.'}};
+ return {state:{...state,executionError:'',sequence,pendingOrder:{id:'paper-'+sequence,direction,type,quantity,triggerPrice,positionId:state.position?.id??null,stopPrice:null,targetPrice:null,afterMs:tick.ms,afterReceivedAt:now},message:'Paper '+type.replace('_',' ')+' submitted; waiting for a qualifying trade.'}};
 }
 function cancelPaperOrder(state,id){
  return state?.pendingOrder?.id===id?{...state,pendingOrder:null,pausedReason:state.position?state.pausedReason:'',message:'Paper order cancelled.'}:state;
@@ -68,8 +68,8 @@ function modifyPaperLevels(state,id,changes,tick,now){
 function finishFill(state,order,tick,reason){
  const {afterMs,afterReceivedAt,...fillOrder}=order;
  const result=applyReplayFill(state.position,fillOrder,tick.price,tick.ms/1000,state.spec,reason);
- if(result.error)return {...state,pendingOrder:null,message:result.error};
- return {...state,position:result.position,pendingOrder:null,trades:result.trade?[...state.trades,result.trade]:state.trades,message:reason+' @ '+tick.price,protectiveAfter:result.position?Math.max(state.protectiveAfter,tick.ms):0,protectiveReceivedAfter:result.position?tick.receivedAt:0};
+ if(result.error)return {...state,pendingOrder:null,message:result.error,executionError:result.error};
+ return {...state,executionError:'',position:result.position,pendingOrder:null,trades:result.trade?[...state.trades,result.trade]:state.trades,message:reason+' @ '+tick.price,protectiveAfter:result.position?Math.max(state.protectiveAfter,tick.ms):0,protectiveReceivedAfter:result.position?tick.receivedAt:0};
 }
 function advancePaperTrade(state,tick,now){
  if(!state||state.pausedReason||tick.contractId!==state.contractId||!freshTrade(tick,now))return state;

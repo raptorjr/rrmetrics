@@ -200,7 +200,7 @@ The user prefers a practical, methodical development process:
 - Work in meaningful batches and provide updates at milestones rather than narrating every small step.
 - Do not ask for approval of routine technical decisions when the safe approach is clear.
 - Ask only when a real product decision, ambiguity, or user-side verification is needed.
-- Collect four small user-requested refinements before implementing a batch; reaching four is the instruction to start implementation and verification immediately, without another confirmation; implement larger features and urgent correctness fixes immediately. Keep a clear pending list, test together, and avoid overwhelming the user with deployments.
+- Temporarily suspend the four-change batching rule during Live/Paper acceptance (user request, 2026-12-02). Implement requested refinements directly until the user reinstates batching. Deferred journal items: hide manual New Trade/Add Trade entry points (retain functionality/editing); integrate automatic import/sync status into the existing anchored refresh button. Keep these on the backlog, not silently discarded.
 - Throughout RR Metrics, place optional explanations behind a small clickable ? beside the relevant label; use the shared InfoTooltip, including inside dialogs. Keep errors, warnings and essential action instructions visible.
 - Do not request unnecessary intermediate deployments.
 - Verify source changes, tests, type-checking, client builds, and CI before asking the user to test.

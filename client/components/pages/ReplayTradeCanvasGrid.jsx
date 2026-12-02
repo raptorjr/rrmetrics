@@ -3,6 +3,7 @@ const { useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 const {createPortal}=require('react-dom');
 const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPaletteMode}=require('../../utils/replayChartTheme');
 const {restoreReplayGridViews}=require('../../utils/replayChartViewport');
+const {liveChartUpdate,preserveLivePriceScale}=require('../../utils/liveChartUpdates');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const {workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution}=require('../../utils/workspaceChartFeatures');
 const { SharedChartHistory } = require('@tradecanvas/chart');
@@ -167,9 +168,16 @@ const ReplayTradeCanvasGrid = ({
     if(liveMode){
       if(!force&&state.candles===series.candles&&state.symbol===symbol)return;
       const previous=state.candles||[],next=series.candles;
-      const append=state.symbol===symbol&&previous.length>0&&next.length===previous.length+1&&previous[0]===next[0]&&previous[previous.length-1]===next[previous.length-1];
-      if(append&&!force)widget.appendDataBar(toChartBars(next,next.length-1,next.length)[0]);
-      else loadReplayData(widget,toChartBars(next,0,next.length),series.baseTimeframe,previous.length>0&&state.symbol===symbol);
+      const sameSeries=state.symbol===symbol&&state.base===series.baseTimeframe;
+      const update=liveChartUpdate(previous,next,sameSeries,force);
+      if(update.kind==='tail'){
+        // appendDataBar also REPLACES the last bar at the same timestamp
+        // and resamples its forming higher-timeframe candle in the widget.
+        for(const bar of toChartBars(next,update.start,next.length))widget.appendDataBar(bar);
+      }else{
+        const preserve=previous.length>0&&sameSeries;
+        preserveLivePriceScale(widget.getChart(),()=>loadReplayData(widget,toChartBars(next,0,next.length),series.baseTimeframe,preserve),preserve);
+      }
       widgetStateRef.current.set(widget,{...state,symbol,candles:next,base:series.baseTimeframe,count:next.length});return;
     }
     const count=revealedCount(series.candles,series.baseTimeframe,liveRef.current.replayTime);
