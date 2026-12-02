@@ -30,3 +30,16 @@ test('TradeCanvas receives complete palette-specific themes in either mode',()=>
   assert.equal(chart.axisLabelBackground,c.bgInput);assert.equal(chart.name,mode);
  }
 });
+
+test('market sync uses a persistent theme-aware highlight rather than a hover-only style',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const source=fs.readFileSync(path.join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
+ for(const pseudo of ['',':hover']){
+  const selector='[data-replay-workspace] .tcw-toolbar [data-role="symbolSync"][aria-pressed="true"]'+pseudo+' {';
+  const start=source.indexOf(selector);
+  assert.ok(start>=0);
+  const rule=source.slice(start,source.indexOf('}',start)+1);
+  assert.ok(rule.includes('background: var(--tcw-accent-fill)'));
+  assert.ok(rule.includes('color: var(--tcw-accent-ink)'));
+ }
+});
