@@ -11,6 +11,8 @@ const { formatDuration, formatDateEST, formatTimeEST } = require('../../utils/da
 const { TAG_COLOR_PRESETS } = require('../../utils/tagConstants');
 const Icons = require('../shared/Icons');
 const DateRangePicker = require('../shared/DateRangePicker');
+const InstrumentFilter=require('../shared/InstrumentFilter');
+const {filterInstruments}=require('../../utils/instrumentFilter');
 const RuleChecklist = require('../shared/RuleChecklist');
 
 
@@ -93,7 +95,7 @@ const DailyMetric = ({ label, value, valueClass = 'text-text-primary' }) => (
   </div>
 );
 
-const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strategyRules, dailyNotes = [], onSaveNote, onDeleteNote }) => {
+const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strategyRules, dailyNotes = [], onSaveNote, onDeleteNote,instrumentSelection=null,onInstrumentChange }) => {
   const [searchTicker, setSearchTicker] = useState('');
   const [sortField, setSortField] = useState('exitTime');
   const [sortDir, setSortDir] = useState('desc');
@@ -123,7 +125,7 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
 
   useEffect(() => {
     setSelectedTradeIds(new Set());
-  }, [searchTicker, dateFrom, dateTo, sideFilters, filterTags]);
+  }, [searchTicker, dateFrom, dateTo, sideFilters, filterTags,instrumentSelection]);
 
   const COLUMN_DEFS = [
     { id: 'date', label: 'Date', alwaysOn: true },
@@ -328,7 +330,7 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
     setBulkActionLoading(false);
   };
 
-  let filtered = deletingIds.size > 0 ? trades.filter(t => !deletingIds.has(t._id)) : trades;
+  let filtered = filterInstruments(trades,instrumentSelection).filter(t=>!deletingIds.has(t._id));
 
   if (searchTicker && trackingView === 'all') {
     const terms = searchTicker.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -537,13 +539,14 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
 
       {/* Filter bar */}
       <div className="flex flex-wrap items-center gap-3">
+        <InstrumentFilter trades={trades} value={instrumentSelection} onChange={value=>{setSelectedTradeIds(new Set());setBulkDeleteConfirm(false);setBulkTagPickerOpen(false);onInstrumentChange?.(value);}}/>
         {trackingView === 'all' && (
           <>
             <div className="relative flex-1 min-w-[200px] max-w-xs">
               <Icons.Search className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted w-4 h-4" />
               <input
                 type="text"
-                placeholder="Search tickers (comma-separated)..."
+                placeholder="Search ticker text..."
                 value={searchTicker}
                 onChange={(e) => setSearchTicker(e.target.value.toUpperCase())}
                 className="w-full pl-9 pr-4 py-2.5 bg-bg-input border border-border rounded-lg text-text-primary text-sm placeholder-text-muted focus:outline-none focus:border-accent transition-colors"

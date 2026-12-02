@@ -154,7 +154,7 @@ Do not calculate or display Trading Quality based only on imported outcomes. Rev
 The two perspectives must remain separate: profitable results do not prove good execution, and a losing period does not necessarily indicate poor execution.
 #### Follow-up backlog
 
-- Add ticker/instrument filtering to the shared Dashboard and Analytics filter system. The current filter supports dates but not tickers; users should be able to select one or more instruments so Trading Trend and other affected analytics can be scoped to the selected ticker(s). Keep this as a product backlog item until the shared filter UX and data-flow implications have been designed.
+- Shared instrument filtering is implemented in Dashboard, Analytics and Trades. Profile-scoped account-view settings persist separate trading and replay selections (null = all; empty array = none). Discover available symbols from the selected account history before date filtering; retain explicitly selected unavailable symbols rather than silently broadening scope. Normalize recognized futures delivery contracts to their root for filtering and Trading Trend identity only; keep micro/standard distinct and preserve raw tickers, original P/L and chronological data. Filter previous-period comparisons identically. Calendar date navigation stays independent; account-wide realized cash and balances are not filtered.
 
 ### Manual Backtesting and Chart Replay
 

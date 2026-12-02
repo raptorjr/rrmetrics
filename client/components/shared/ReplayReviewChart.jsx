@@ -101,8 +101,8 @@ function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey}){
    {(!displayed||error||!displayed.bars.length)&&<div className="absolute inset-0 z-10 bg-bg-surface flex flex-col items-center justify-center gap-3 text-center p-4">
     {error?<><p role="alert" className="text-sm text-text-secondary">{session.mask?.hideDates?'Original historical data could not be verified or loaded.':error} Review answers and notes remain available.</p><button className="px-3 py-2 rounded border border-border text-sm" onClick={()=>{setResult(null);setRetry(v=>v+1);}}>Retry chart</button></>:<p className="text-sm text-text-secondary">{ready?'No completed source bars available at this decision.':'Loading historical context…'}</p>}
    </div>}
+   {!ready&&displayed&&!error&&<div className="absolute top-12 right-3 z-20 pointer-events-none rounded-md border border-border bg-bg-surface shadow-sm px-2.5 py-1.5 text-[11px] text-text-secondary flex items-center gap-2" role="status"><span aria-hidden="true" className="w-3 h-3 rounded-full border border-border border-t-accent animate-spin"/>Updating chart…</div>}
   </div>
-  {!ready&&displayed&&!error&&<p className="shrink-0 text-[11px] text-text-secondary" role="status">Updating chart to selected time…</p>}
   {displayed&&displayed.truncated&&<p className="shrink-0 text-xs text-warning">Long trade: displaying the most recent 120,000 source bars. Earlier executions may be outside the chart window.</p>}
   <p className="text-[11px] text-text-secondary shrink-0">Reconstructed at the original replay bar resolution, not a tick-by-tick reconstruction. Chart annotations are temporary and stage-local.</p>
  </div>;
