@@ -17,7 +17,7 @@ function preparePracticePeriod(period){
  const byDay=new Map();
  const get=key=>{if(!key)return null;if(!byDay.has(key))byDay.set(key,{closedTrades:0,closedPnl:0,realizedCents:0,unknown:false});return byDay.get(key);};
  const trades=(period.trades||[]).map((t,index)=>({
-  _id:'replay::'+period.id+'::'+t.id,domain:'practice',replaySessionId:period.id,replayAccountId:period.accountId,
+  _id:'replay::'+period.id+'::'+t.id,domain:'practice',replaySessionId:period.id,replayTradeId:t.id,replayAccountId:period.accountId,
   virtualSequence:period.sequence,virtualOrder:index,ticker:period.instrument,direction:t.direction,
   quantity:t.direction==='short'?-t.quantity:t.quantity,enterPrice:t.entryPrice,exitPrice:t.exitPrice,
   enterTime:new Date(t.entryTime*1000).toISOString(),exitTime:new Date(t.exitTime*1000).toISOString(),

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { formatDateEST, formatTimeEST } = require('./dateUtils');
+const { formatDateEST, formatTimeEST, formatDateTimeEST } = require('./dateUtils');
 
 const originalLocalStorage = global.localStorage;
 let preferences;
@@ -48,4 +48,12 @@ test('automatic date format follows the browser locale', () => {
     month: 'short', day: 'numeric', year: 'numeric', timeZone: 'Europe/Oslo',
   });
   assert.equal(formatDateEST(instant), expected);
+});
+
+test('combined strategy timestamp respects date, clock and timezone together',()=>{
+ const instant='2026-11-09T23:30:00Z';
+ assert.equal(formatDateTimeEST(instant),'10.11.2026 00:30');
+ preferences.rrmetrics_time_zone='America/New_York';preferences.rrmetrics_date_format='ymd-dash';preferences.rrmetrics_time_format='12h';
+ assert.equal(formatDateTimeEST(instant),'2026-11-09 06:30 PM');
+ assert.equal(formatDateTimeEST(null),'—');
 });

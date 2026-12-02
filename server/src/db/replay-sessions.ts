@@ -141,7 +141,7 @@ export function replayAnalytics(db: Db, owner: string) {
       const checkpoint=entry.checkpoint;
       const m=entry;
       return (entry.trades??[]).map(t=>({
-        _id:'replay::'+row.id+'::'+t.id,domain:'backtesting',replaySessionId:row.id,
+        _id:'replay::'+row.id+'::'+t.id,domain:'backtesting',replaySessionId:row.id,replayTradeId:t.id,
         replayAccountId:m.accountId,account:m.accountName,ticker:checkpoint.marketKey.split('::')[0],direction:t.direction,
         quantity:t.direction==='short'?-t.quantity:t.quantity,enterPrice:t.entryPrice,exitPrice:t.exitPrice,
         enterTime:new Date(t.entryTime*1000).toISOString(),exitTime:new Date(t.exitTime*1000).toISOString(),
