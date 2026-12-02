@@ -102,3 +102,11 @@ test('multi-market practice daily realization uses each contract multiplier and 
  const q=preparePracticePeriod(period(1,'2026-09',1000,[closed],{instrument:null}));
  assert.equal(q.trades[0].ticker,'MNQ');assert.equal(q.days[0].realizedPnl,2);assert.equal(q.days[1].realizedPnl,10);
 });
+test('practice drawdown uses completed reveal order across different execution intervals without changing fill timestamps',()=>{
+ const a={...trade('fast','2026-09-01T15:00:00Z','2026-09-01T15:02:50Z',100),revealedAt:ts('2026-09-01T15:03:00Z'),instrument:'MNQ'};
+ const b={...trade('slow','2026-09-01T15:00:00Z','2026-09-01T15:02:00Z',-50),revealedAt:ts('2026-09-01T15:04:00Z'),instrument:'MGC'};
+ const p=preparePracticePeriod(period(1,'2026-09',1000,[a,b],{executionVersion:2}));
+ const summary=summarizePracticePeriods([p]);
+ assert.deepEqual(summary.trades.map(t=>t.replayTradeId),['fast','slow']);
+ assert.deepEqual(summary.curve,[0,100,50]);assert.equal(summary.trades[1].exitTime,'2026-09-01T15:02:00.000Z');
+});

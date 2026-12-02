@@ -18,7 +18,7 @@ function preparePracticePeriod(period){
  const get=key=>{if(!key)return null;if(!byDay.has(key))byDay.set(key,{closedTrades:0,closedPnl:0,realizedCents:0,unknown:false});return byDay.get(key);};
  const trades=(period.trades||[]).map((t,index)=>({
   _id:'replay::'+period.id+'::'+t.id,domain:'practice',replaySessionId:period.id,replayTradeId:t.id,replayAccountId:period.accountId,
-  virtualSequence:period.sequence,virtualOrder:index,ticker:t.instrument??period.instrument,direction:t.direction,
+  virtualSequence:period.sequence,virtualOrder:index,...(Number.isFinite(t.revealedAt)?{revealedAt:t.revealedAt}:{}),ticker:t.instrument??period.instrument,direction:t.direction,
   quantity:t.direction==='short'?-t.quantity:t.quantity,enterPrice:t.entryPrice,exitPrice:t.exitPrice,
   enterTime:new Date(t.entryTime*1000).toISOString(),exitTime:new Date(t.exitTime*1000).toISOString(),
   entryDay:replayTradingDay(t.entryTime),exitDay:replayTradingDay(t.exitTime),
@@ -32,7 +32,7 @@ function preparePracticePeriod(period){
  }
  for(const t of period.trades||[])addRealized(t);
  for(const position of period.positions??(period.position?[period.position]:[]))addRealized(position,true);
- const replayDay=period.lastReplayTime?sourceDay(period.lastReplayTime):null;
+ const replayDay=period.lastReplayTime?(period.executionVersion===2?replayTradingDay(Date.parse(period.lastReplayTime)/1000-1):sourceDay(period.lastReplayTime)):null;
  // Include actual exit days even if a final candle closed across the day boundary.
  const evidenceDays=[...byDay.keys(),...(replayDay?[replayDay]:[])].sort();
  const last=period.status==='completed'?[end,...evidenceDays].filter(Boolean).sort().at(-1):evidenceDays.at(-1),firstDay=[start,...byDay.keys(),...trades.map(t=>t.entryDay)].filter(Boolean).sort()[0];
