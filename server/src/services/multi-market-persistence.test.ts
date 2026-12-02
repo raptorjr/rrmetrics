@@ -58,7 +58,15 @@ test('internal V2 SQLite save is atomic, owner/revision scoped, source verified 
   const badBoundary=clone(payload);badBoundary.checkpoint.cursor.sources[1].nextIndex=3;
   assert.equal((await save('owner',badBoundary) as any).status,409);
   assert.equal(getReplaySession(db,'owner',session)!.revision,0);
-  assert.deepEqual(await save('owner',payload),{revision:1});
+  const observation=(tradeId:string,phase:'entry'|'exit',activeMs:number)=>({tradeId,phase,activeMs,observedAt:1700000000000,cycles:1});
+  const readObservations=()=>db.prepare('SELECT trade_id,phase,active_ms FROM replay_concentration_observations WHERE session_id=? ORDER BY trade_id,phase').all(session);
+  const initialEvidence=[observation('replay-1','entry',60000),observation('replay-2','entry',65000),observation('replay-2','exit',70000),observation('replay-99','entry',999)];
+  assert.deepEqual(await save('owner',{...payload,concentrationObservations:initialEvidence}),{revision:1,concentrationIgnored:1});
+  assert.deepEqual(readObservations(),[
+   {trade_id:'replay-1',phase:'entry',active_ms:60000},
+   {trade_id:'replay-2',phase:'entry',active_ms:65000},
+   {trade_id:'replay-2',phase:'exit',active_ms:70000}
+  ]);
   assert.equal((await save('owner',payload) as any).status,409);
   const restored=getReplaySession(db,'owner',session)!;
   assert.deepEqual(restored.checkpoint,checkpoint);assert.deepEqual(restored.trades,state.trades);
@@ -83,7 +91,15 @@ test('internal V2 SQLite save is atomic, owner/revision scoped, source verified 
   assert.equal((await save('owner',next) as any).status,409);
   assert.equal(getReplaySession(db,'owner',session)!.balance,9992);
   db.prepare("UPDATE market_data_file_datasets SET normalized_storage_key=? WHERE id='MGC'").run(key);
-  assert.deepEqual(await save('owner',next),{revision:2});
+  assert.deepEqual(await save('owner',{...next,concentrationObservations:[observation('replay-1','entry',999),observation('replay-1','exit',80000),observation('replay-2','exit',999)]}),{revision:2,concentrationIgnored:2});
+  assert.deepEqual(readObservations(),[
+   {trade_id:'replay-1',phase:'entry',active_ms:60000},
+   {trade_id:'replay-1',phase:'exit',active_ms:80000},
+   {trade_id:'replay-2',phase:'entry',active_ms:65000},
+   {trade_id:'replay-2',phase:'exit',active_ms:70000}
+  ]);
+  assert.equal((await save('owner',{...next,revision:1,concentrationObservations:[observation('replay-1','exit',999)]}) as any).status,409);
+  assert.equal(readObservations().length,4);
   const result=replayAnalytics(db,'owner');
   assert.deepEqual(result.trades.map(t=>t.ticker),['MGC','MNQ']);
   assert.equal(getReplaySession(db,'owner',session)!.tradeCount,2);

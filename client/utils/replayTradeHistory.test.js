@@ -15,3 +15,7 @@ test('fill direction describes the executed side, not the round-trip side',()=>{
   assert.equal(replayFillSide({direction:'long',kind:'exit'}),'Buy');
   assert.equal(replayFillSide({direction:'short',kind:'exit'}),'Sell');
 });
+test('multi-market history sorts by completed reveal, not the earlier opening timestamp of a longer bar',()=>{
+ const trades=[{id:'first',exitTime:90,revealedAt:100},{id:'second',exitTime:60,revealedAt:120},{id:'third',exitTime:110,revealedAt:120}];
+ assert.deepEqual(replayHistoryRows(trades).map(t=>t.id),['third','second','first']);
+});

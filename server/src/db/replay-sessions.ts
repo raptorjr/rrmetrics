@@ -190,7 +190,7 @@ export function replayAnalytics(db: Db, owner: string) {
       return {id:s.id,accountId:s.accountId,sequence:s.sequence,name:s.name,startTime:s.startTime,endTime:s.endTime,
         lastReplayTime:s.lastReplayTime,startingBalance:s.startingBalance,balance:s.balance,realizedPnl:s.realizedPnl,
         status:s.status,progress:s.progress,instrument:singleInstrument(cp??null),
-        position:cp?.position??null,...(cp?.version===2?{positions:executionSummary(cp).positions}:{}),trades:entry.trades??[]};
+        position:cp?.position??null,...(cp?.version===2?{executionVersion:2,positions:executionSummary(cp).positions}:{}),trades:entry.trades??[]};
     });
     return {accounts,trades,...(practicePeriods.length?{practicePeriods}:{})};
   })();
@@ -460,37 +460,38 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
       db.prepare('DELETE FROM replay_session_trades WHERE session_id=?').run(session);
     }
     commitSnapshot(db,row,c,trades);
-    // Record optional fill observations only alongside newly committed execution
-    // evidence. Never modify trade JSON or retrospectively infer concentration.
-    // Malformed optional observations cannot prevent a valid trade checkpoint.
-    let concentrationIgnored=0;
-    if(input.concentrationObservations!==undefined&&!restart){
-      const samples=Array.isArray(input.concentrationObservations)?input.concentrationObservations:[];
-      let recordingEnabled=false;
-      try{recordingEnabled=readConcentrationSettings(db,owner).enabled;}catch{/* A broken optional preference must not block a trade save. */}
-      if(!recordingEnabled||!Array.isArray(input.concentrationObservations)||samples.length>2000)concentrationIgnored=samples.length||1;
-      else{
-        const existingIds=new Set(existing.map(t=>t.id));
-        const newClosed=new Set(trades.filter(t=>!existingIds.has(t.id)).map(t=>t.id));
-        const saveObservation=db.prepare(`INSERT OR IGNORE INTO replay_concentration_observations
-          (session_id,trade_id,phase,active_ms,observed_at,cycles) VALUES(?,?,?,?,?,?)`);
-        for(const raw of samples){
-          const sample=validateConcentrationObservation(raw);
-          const isNewEntry=sample&&prior?.position?.id!==sample.tradeId&&(c.position?.id===sample.tradeId||newClosed.has(sample.tradeId));
-          const valid=sample&&(sample.phase==='entry'?isNewEntry:newClosed.has(sample.tradeId));
-          if(!sample||!valid){concentrationIgnored++;continue;}
-          saveObservation.run(session,sample.tradeId,sample.phase,sample.activeMs,sample.observedAt,sample.cycles);
-        }
-      }
-    }
+    const concentrationIgnored=restart?0:saveConcentrationEvidence(db,row,c,prior,trades,existing,input.concentrationObservations);
     return { revision: row.revision+1, ...(concentrationIgnored?{concentrationIgnored}:{}) };
   })();
 }
 
 
+// Optional real-time observations belong to the actual position ID, not
+// the active market or the order ID of a scale-in. Share both checkpoint paths.
+function saveConcentrationEvidence(db:Db,row:Row,c:Json,prior:Json|null,trades:Json[],existing:Json[],raw:unknown){
+ if(raw===undefined)return 0;
+ const samples=Array.isArray(raw)?raw:[];
+ let recordingEnabled=false;
+ try{recordingEnabled=readConcentrationSettings(db,row.user_id).enabled;}catch{/* A broken optional preference must not block a trade save. */}
+ if(!recordingEnabled||!Array.isArray(raw)||samples.length>2000)return samples.length||1;
+ const existingIds=new Set(existing.map(t=>t.id));
+ const newClosed=new Set(trades.filter(t=>!existingIds.has(t.id)).map(t=>t.id));
+ const priorOpen=new Set(executionSummary(prior).positions.map(p=>p.id));
+ const currentOpen=new Set(executionSummary(c).positions.map(p=>p.id));
+ const insert=db.prepare(`INSERT OR IGNORE INTO replay_concentration_observations
+   (session_id,trade_id,phase,active_ms,observed_at,cycles) VALUES(?,?,?,?,?,?)`);
+ let ignored=0;
+ for(const sampleRaw of samples){
+  const sample=validateConcentrationObservation(sampleRaw);
+  const isNewEntry=sample&&!priorOpen.has(sample.tradeId)&&(currentOpen.has(sample.tradeId)||newClosed.has(sample.tradeId));
+  if(!sample||!(sample.phase==='entry'?isNewEntry:newClosed.has(sample.tradeId))){ignored++;continue;}
+  insert.run(row.id,sample.tradeId,sample.phase,sample.activeMs,sample.observedAt,sample.cycles);
+ }
+ return ignored;
+}
+
 // Internal V2 transaction for finite and fixed-pool multi-market accounts.
-// No route calls this yet; the compatible workspace and concentration
-// integration remain gates before enabling it.
+// No route calls this yet; the compatible workspace remains a gate before enabling it.
 const v2Fields=new Set(['version','cursor','orderSequence','books','layout','speed','speedMode','quantity','quantityPresets','orderType','orderPrice','riskEvents','strategyChecklist','managementObservations','maskVersion']);
 function v2Workspace(c:Json){
  return Object.keys(c).every(k=>v2Fields.has(k))&&c.speedMode==='time'&&integer(c.speed)&&c.speed>=1&&c.speed<=1200&&qty(c.quantity)
@@ -539,7 +540,7 @@ function validV2RiskSnapshot(db:Db,row:Row,accountId:string,c:Json,prior:Json|nu
 }
 export async function saveMultiMarketReplaySession(db:Db,owner:string,session:string,input:unknown,normalizedDir?:string){
  if(!record(input)||!integer(input.revision)||input.revision<0||!record(input.checkpoint)||!Array.isArray(input.trades)
-  ||Object.keys(input).some(k=>!['revision','checkpoint','trades'].includes(k))||JSON.stringify(input).length>MAX_CHECKPOINT)return {error:'Invalid or oversized multi-market checkpoint.',status:400} as const;
+  ||Object.keys(input).some(k=>!['revision','checkpoint','trades','concentrationObservations'].includes(k))||JSON.stringify(input).length>MAX_CHECKPOINT)return {error:'Invalid or oversized multi-market checkpoint.',status:400} as const;
  const c=input.checkpoint,trades=input.trades as Json[];
  try{
   validateMarketExecution(c,trades);
@@ -599,6 +600,7 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
   const depleted=!!prior&&!previous.positions.length&&Math.round(row.starting_balance_cents+realized*100)<=0;
   if((previous.finished||depleted)&&(next.time!==previous.time||next.positions.length||next.working||trades.length!==existing.length||c.orderSequence!==prior.orderSequence))return {error:'Completed or depleted replay periods are read-only.',status:409} as const;
   commitSnapshot(db,row,c,trades);
-  return {revision:row.revision+1};
+  const concentrationIgnored=saveConcentrationEvidence(db,row,c,prior,trades,existing,input.concentrationObservations);
+  return {revision:row.revision+1,...(concentrationIgnored?{concentrationIgnored}:{})};
  })();
 }

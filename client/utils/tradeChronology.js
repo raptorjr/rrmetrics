@@ -12,7 +12,7 @@ const tradeDayKey=(trade,field='exit')=>{
 };
 function compareTradeExits(a,b){
   if(Number.isInteger(a.virtualSequence)&&Number.isInteger(b.virtualSequence)){
-    return a.virtualSequence-b.virtualSequence||Date.parse(a.exitTime)-Date.parse(b.exitTime)||(a.virtualOrder??0)-(b.virtualOrder??0);
+    return a.virtualSequence-b.virtualSequence||(Number.isFinite(a.revealedAt)&&Number.isFinite(b.revealedAt)?a.revealedAt-b.revealedAt:Date.parse(a.exitTime)-Date.parse(b.exitTime))||(a.virtualOrder??0)-(b.virtualOrder??0);
   }
   return Date.parse(a.exitTime)-Date.parse(b.exitTime);
 }
