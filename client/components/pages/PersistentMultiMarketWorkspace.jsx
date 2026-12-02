@@ -33,7 +33,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const askConfirm=useConfirm(),saved=session.checkpoint;
  const [model,setModel]=useState(null),modelRef=useRef(null);
  const [loadError,setLoadError]=useState(''),[loadRevision,setLoadRevision]=useState(0),[chartReady,setChartReady]=useState(false),chartReadyRef=useRef(false);
- const [playing,setPlaying]=useState(false),playingRef=useRef(false),[busy,setBusy]=useState(false),lock=useRef(null),mounted=useRef(false);
+ const [playing,setPlaying]=useState(false),playingRef=useRef(false),[busy,setBusy]=useState(false),lock=useRef(null),closing=useRef(false),mounted=useRef(false);
  const [error,setError]=useState(''),[saveError,setSaveError]=useState(''),[savedStatus,setSavedStatus]=useState(''),[notice,setNotice]=useState(null),noticeRef=useRef(null);
  const [review,setReview]=useState(null),[reviewRefresh,setReviewRefresh]=useState(0),[editingPresets,setEditingPresets]=useState(false),[presetDraft,setPresetDraft]=useState(['1','2','3','5','10']);
  const [armed,setArmed]=useState(false),armedRef=useRef(false),previousTicket=useRef(MARKET_DRAFT);
@@ -73,10 +73,11 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  // A busy operation is never allowed to commit into a different session.
  const exclusive=async(fn,visible=true)=>{
   if(lock.current)throw Error('Replay is busy. Retry when the current operation finishes.');
-  const token={};lock.current=token;if(visible)setBusy(true);
-  try{return await fn();}finally{if(lock.current===token){lock.current=null;if(visible&&mounted.current)setBusy(false);}}
+  let release;
+  const token={done:new Promise(resolve=>{release=resolve;})};lock.current=token;if(visible)setBusy(true);
+  try{return await fn();}finally{if(lock.current===token){lock.current=null;release();if(visible&&mounted.current)setBusy(false);}}
  };
- const command=async(fn)=>{try{return await exclusive(fn);}catch(e){if(mounted.current)setError(e.message);return false;}};
+ const command=async(fn)=>{try{if(closing.current)throw Error('Saving and exiting.');return await exclusive(fn);}catch(e){if(mounted.current)setError(e.message);return false;}};
  const collect=(before,after)=>{
   const prior=new Set([...before.trades,...before.books.flatMap(b=>b.position?[b.position]:[])].map(t=>t.id));
   const closed=new Set(before.trades.map(t=>t.id));
@@ -98,9 +99,9 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   const problem=result.outcomes?.find(o=>o.error);setError(problem?.error??'');return true;
  };
  const saveInside=async(explicit=false)=>{
-  const m=modelRef.current;
-  if(!m||!chartReadyRef.current)throw Error('Historical charts are not ready to save.');
+  if(!modelRef.current||!chartReadyRef.current)throw Error('Historical charts are not ready to save.');
   if(explicit)await chartPendingRef.current?.('wait');
+  const m=modelRef.current;
   if(!readyNow(m))throw Error('Wait for the historical charts to synchronize before saving.');
   const layout=captureRef.current?.();
   if(!layout)throw Error('Chart layout is not ready.');
@@ -115,15 +116,18 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  };
  const save=async(explicit=false)=>{if(lock.current)return false;try{return await exclusive(()=>saveInside(explicit),explicit);}catch(e){if(explicit||writer.current.conflict)setSaveError(e.message);return false;}};
  const saveRef=useRef(save);saveRef.current=save;
- useEffect(()=>{const timer=setInterval(()=>{if(readyNow()&&!lock.current)void saveRef.current(false);},5000);return()=>clearInterval(timer);},[]);
+ useEffect(()=>{const timer=setInterval(()=>{if(!closing.current&&readyNow()&&!lock.current)void saveRef.current(false);},5000);return()=>clearInterval(timer);},[]);
  const exit=async()=>{
-  setPlay(false);
-  if(lock.current){setError('Replay is busy. Try Save & exit again.');return;}
-  if(!modelRef.current||!chartReadyRef.current||writer.current.conflict){
-   if(await askConfirm({title:'Close without saving?',message:'Any changes since the last successful save will be lost. Previously saved trades remain intact.',confirmLabel:'Close without saving',danger:true}))onExit();
-   return;
-  }
-  if(await save(true))onExit();
+  if(closing.current)return;
+  closing.current=true;setPlay(false);
+  try{
+   if(lock.current)await lock.current.done;
+   if(!modelRef.current||!chartReadyRef.current||writer.current.conflict){
+    if(await askConfirm({title:'Close without saving?',message:'Any changes since the last successful save will be lost. Previously saved trades remain intact.',confirmLabel:'Close without saving',danger:true}))onExit();
+    return;
+   }
+   if(await save(true))onExit();
+  }finally{closing.current=false;}
  };
  const step=async(m)=>{
   if(!readyNow(m)||done(m)||m.selectionDirty||m.overridePending||noticeRef.current?.pause)return false;
@@ -135,7 +139,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  // inactive gaps using the same preview convention; speed is theoretical.
  const tickRef=useRef(null);
  tickRef.current=async budget=>{
-  if(lock.current||!playingRef.current)return 0;
+  if(closing.current||lock.current||!playingRef.current)return 0;
   const m=modelRef.current;
   if(!readyNow(m)||done(m)||m.selectionDirty||m.overridePending||noticeRef.current?.pause)return 0;
   try{return await exclusive(async()=>{
@@ -157,12 +161,12 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    if(alive)timer=setTimeout(loop,25);
   };void loop();return()=>{alive=false;clearTimeout(timer);};
  },[playing]);
- const togglePlay=()=>{const m=modelRef.current;if(!readyNow(m)||lock.current||done(m)||m.overridePending||m.selectionDirty||noticeRef.current?.pause)return;concentrationRef.current?.resume();setPlay(!playingRef.current);};
+ const togglePlay=()=>{if(playingRef.current){setPlay(false);return;}const m=modelRef.current;if(!readyNow(m)||lock.current||done(m)||m.overridePending||m.selectionDirty||noticeRef.current?.pause)return;concentrationRef.current?.resume();setPlay(true);};
  const next=()=>{setPlay(false);void command(async()=>{concentrationRef.current?.resume();return step(modelRef.current);});};
  const changeFocus=key=>{
   const m=modelRef.current;if(!m||!m.loaded.markets.some(x=>x.key===key)||key===m.activeKey)return;
-  // Do not change evidence or draft during an asynchronous order/confirmation.
-  // Active chart still updates; submission is tied to its explicit market.
+  // A changed focus clears the context-specific draft and assessment.
+  // In-flight submissions verify the exact captured model before committing.
   arm(false);previousTicket.current=MARKET_DRAFT;
   commit({...m,activeKey:key,ticket:{...m.ticket,orderType:'market',orderPrice:''},selection:{...m.selection,answers:[]}});
  };
@@ -219,7 +223,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   if(!o&&!m.overridePending&&!m.selectionDirty)items.push(...replayOrderMenu(clicked,current,m.ticket.quantityPresets,m.ticket.quantity,v=>Number(v).toFixed(sp.decimals),draft=>{
    const latest=marketBook(modelRef.current.state,key);
    if(latest?.position?.id!==p?.id||latest?.position?.quantity!==p?.quantity||latest?.pendingOrder){setError('Order context changed. Reopen the chart menu.');return;}
-   void submit(key,draft,{fromChart:true});
+   void submit(key,draft,{type:draft.type,fromChart:true});
   },{spec:sp,position:p}));
   return items;
  };
@@ -257,7 +261,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    await saveInside(true);
   });
  };
- const reviewTrade=trade=>{setPlay(false);void command(async()=>{await saveInside(true);setReview(trade);return true;});};
+ const reviewTrade=trade=>{setPlay(false);void command(async()=>{if(unsafe(modelRef.current.state))throw Error('Close positions and cancel orders before opening a review.');await saveInside(true);setReview(trade);return true;});};
  const switchTo=id=>{setPlay(false);void command(async()=>{await saveInside(true);await onSwitchSession(id);return true;});};
  const m=model,state=m?.state,loaded=m?.loaded,ticket=m?.ticket,active=state&&marketBook(state,m.activeKey),market=loaded?.markets.find(x=>x.key===m.activeKey);
  const spec=INSTRUMENT_SPECS[active?.instrument]||INSTRUMENT_SPECS.MNQ,price=active?.lastBar?.close||0,position=active?.position,pendingOrder=active?.pendingOrder;
@@ -301,11 +305,11 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
      </div>
      <div className="shrink-0 border-t border-border px-3 py-2 space-y-1">
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-       <ConcentrationControls controllerRef={concentrationRef} ready={ready&&!finished} playing={playing} unsafe={!flat} onPause={()=>{if(unsafe(modelRef.current.state)||lock.current)return false;setPlay(false);return true;}}/>
+       <ConcentrationControls controllerRef={concentrationRef} ready={chartReady&&!finished&&!writer.current.conflict} playing={playing} unsafe={!flat} onPause={()=>{if(unsafe(modelRef.current.state)||lock.current)return false;setPlay(false);return true;}}/>
        <div className="flex flex-col items-center gap-1"><div className="flex gap-2">
         <button type="button" className="w-10 h-10 rounded-lg border border-border opacity-30" disabled title="Multi-market replay is forward-only">||◀</button>
         <button type="button" className="w-10 h-10 rounded-lg border border-border opacity-30" disabled title="Multi-market replay is forward-only">◀|</button>
-        <button type="button" className="w-10 h-10 rounded-lg bg-accent text-accent-text font-semibold disabled:opacity-40" disabled={!ready||finished||m.selectionDirty||m.overridePending||notice?.pause} onClick={togglePlay} aria-label={playing?'Pause replay':'Play replay'}>{playing?'Ⅱ':'▶'}</button>
+        <button type="button" className="w-10 h-10 rounded-lg bg-accent text-accent-text font-semibold disabled:opacity-40" disabled={!playing&&(!ready||finished||m.selectionDirty||m.overridePending||notice?.pause)} onClick={togglePlay} aria-label={playing?'Pause replay':'Play replay'}>{playing?'Ⅱ':'▶'}</button>
         <button type="button" className="w-10 h-10 rounded-lg border border-border disabled:opacity-30" disabled={!ready||finished||m.selectionDirty||m.overridePending||notice?.pause} onClick={next} aria-label="Next candle">▶|</button>
         <button type="button" className="w-10 h-10 rounded-lg border border-border opacity-30" disabled title="Multi-market restart is not enabled">↺</button>
        </div><span className="text-xs tabular-nums">{practiceTimeLabel(state.clock,session)}</span></div>
@@ -327,7 +331,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
       onArm={()=>{if(!lock.current)arm(!armedRef.current);}} onSelect={chooseStrategy} onAnswer={(id,answer)=>{if(!lock.current&&canEdit)patch({selection:{...modelRef.current.selection,answers:setAnswer(modelRef.current.selection.answers,id,answer)}});}} onClear={()=>{if(!lock.current&&canEdit)patch({selection:{...modelRef.current.selection,answers:[]}});}} onPause={()=>setPlay(false)}/>
     </aside>
    </div>
-   <details className="shrink-0 max-h-[34vh] overflow-auto border-t border-border bg-bg-surface"><summary className="cursor-pointer px-3 py-2 text-sm">Trade history · {state.trades.length} closed</summary><ReplayTradeHistory trades={state.trades} session={session} showMarket onReview={reviewTrade} reviewDisabled={!ready} reviewRefresh={reviewRefresh}/></details>
+   <details className="shrink-0 max-h-[34vh] overflow-auto border-t border-border bg-bg-surface"><summary className="cursor-pointer px-3 py-2 text-sm">Trade history · {state.trades.length} closed</summary><ReplayTradeHistory trades={state.trades} session={session} showMarket onReview={reviewTrade} reviewDisabled={!ready||!flat} reviewRefresh={reviewRefresh}/></details>
   </>}
   <ReplayRiskNotice notice={notice} onAcknowledge={()=>{noticeRef.current=null;setNotice(null);}} modalReady={!busy&&!review}/>
   {review&&<ReplayTradeReview trade={review} session={session} queue={state.trades} onClose={()=>{setReview(null);setReviewRefresh(n=>n+1);}}/>}
