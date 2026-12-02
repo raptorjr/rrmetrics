@@ -1,5 +1,5 @@
 const React=require('react');
-const {useState,useRef,useEffect,useMemo}=React;
+const {useState,useRef,useEffect,useMemo,useLayoutEffect}=React;
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const {secureOrigin}=require('../../utils/liveDiagnostics');
 const {startMarketSession}=require('../../utils/liveMarketData');
@@ -9,8 +9,26 @@ const usePaperTrading=require('../../utils/usePaperTrading');
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const field='w-full min-w-0 px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm';
-function LiveChartWorkspace({leaveGuard}){
- const paper=usePaperTrading(leaveGuard);
+// Only the visual chart is detached during navigation. Its capture API
+// excludes working orders/positions; the still-running simulator remains
+// authoritative and supplies the current overlays on return.
+function LiveChartSurface({generation,layoutCache,contractId,...props}){
+ const captureRef=useRef(null);
+ const saved=useRef(layoutCache.current?.generation===generation&&layoutCache.current?.contractId===contractId?layoutCache.current.layout:null);
+ useLayoutEffect(()=>()=>{
+  try{
+   const layout=captureRef.current?.();
+   if(layout)layoutCache.current={generation,contractId,layout};
+  }catch{
+   // Keep the last valid snapshot if a chart is still restoring. Never
+   // stop the feed or discard simulated positions for a chart UI error.
+  }
+ },[generation,contractId,layoutCache]);
+ return <ChartGrid {...props} captureRef={captureRef} restoreLayout={saved.current}/>;
+}
+function LiveChartWorkspace({visible=true,onFeedActivity}){
+ const paper=usePaperTrading();
+ const layoutCache=useRef(null);
  const secure=secureOrigin(window.location,window.isSecureContext);
  const [symbol,setSymbol]=useState('MNQ'),[live,setLive]=useState(false),[status,setStatus]=useState('Disconnected'),[active,setActive]=useState(false),[data,setData]=useState(null),[chartError,setChartError]=useState('');
  const user=useRef(null),key=useRef(null),session=useRef(null),accessInput=useRef(null),accessKey=useRef(''),unlockRef=useRef(null);
@@ -19,6 +37,8 @@ function LiveChartWorkspace({leaveGuard}){
  const [showFeedDetails,setShowFeedDetails]=useState(false);
  const [expandedWorkspace,setExpandedWorkspace]=useState(false);
  const demo=method==='demo';
+ useEffect(()=>{onFeedActivity?.(active);},[active,onFeedActivity]);
+ useEffect(()=>{if(!visible)setExpandedWorkspace(false);},[visible]);
  useEffect(()=>()=>{session.current?.abort();session.current=null;unlockRef.current?.abort();unlockRef.current=null;accessKey.current='';},[]);
  const lock=()=>{unlockRef.current?.abort();unlockRef.current=null;accessKey.current='';setConnections(null);setConnectionId('');setUnlocking(false);setAccessError('');};
  const unlock=async()=>{
@@ -62,6 +82,9 @@ function LiveChartWorkspace({leaveGuard}){
  };
  const money=value=>Number.isFinite(value)?(value<0?'-':'')+String.fromCharCode(36)+Math.abs(value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
  const paperDemo=paper.state?.contractId.startsWith('RR-DEMO:');
+ // Keep this component (and all feed/session hooks) mounted, but remove
+ // the visual tree and its global chart shortcuts when another page is open.
+ if(!visible)return null;
  return <div className={expandedWorkspace?'fixed inset-0 z-[9999] bg-bg-page text-text-primary flex flex-col overflow-y-auto p-2 gap-2':'space-y-2 min-w-0'}>
   {demo&&<div className="shrink-0 rounded-lg border border-border bg-bg-surface px-3 py-2 flex items-center justify-between gap-2 text-xs"><strong className="text-warning">DEMO · Synthetic market data</strong><span className="text-text-secondary">No Topstep connection or real orders.</span></div>}
   <section className="shrink-0 rounded-xl border border-border bg-bg-surface p-3 space-y-3">
@@ -105,7 +128,7 @@ function LiveChartWorkspace({leaveGuard}){
    </div>
    <div className="flex flex-1 min-h-0 min-w-0 overflow-auto flex-col lg:flex-row">
     <div className="relative flex flex-1 min-h-[320px] min-w-0">
-    <ChartGrid key={generation} liveMode ticker={market.displaySymbol} executionMarket={market} markets={markets} fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={market.availableTimeframes} baseCandles={data.bars} replayTime={Math.floor(Date.now()/1000)} spec={paperHere?paper.state.spec:spec} currentPrice={paperHere?paper.currentPrice:price} onRestoreError={setChartError} paperMode={paperHere} position={paperHere?paper.state.position:null} pendingOrder={paperHere?paper.state.pendingOrder:null} closedTrades={paperHere?paper.state.trades:[]} chartMenuItems={paper.chartMenuItems} onOrderModify={paper.modifyPendingOrder} onOrderCancel={({orderId})=>paper.cancelPendingOrder(orderId)} onPositionModify={({positionId,stopLoss,takeProfit})=>paper.applyPositionLevels(positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={({positionId})=>paper.closeFromChart(positionId)}/>
+    <LiveChartSurface key={generation} generation={generation} layoutCache={layoutCache} contractId={data.contract.id} liveMode ticker={market.displaySymbol} executionMarket={market} markets={markets} fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={market.availableTimeframes} baseCandles={data.bars} replayTime={Math.floor(Date.now()/1000)} spec={paperHere?paper.state.spec:spec} currentPrice={paperHere?paper.currentPrice:price} onRestoreError={setChartError} paperMode={paperHere} position={paperHere?paper.state.position:null} pendingOrder={paperHere?paper.state.pendingOrder:null} closedTrades={paperHere?paper.state.trades:[]} chartMenuItems={paper.chartMenuItems} onOrderModify={paper.modifyPendingOrder} onOrderCancel={({orderId})=>paper.cancelPendingOrder(orderId)} onPositionModify={({positionId,stopLoss,takeProfit})=>paper.applyPositionLevels(positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={({positionId})=>paper.closeFromChart(positionId)}/>
     </div>
     {paperHere&&<aside className="shrink-0 lg:w-[300px] overflow-y-auto p-2 border-l border-border"><TradingOrderPanel {...paper.ticket}/><div className="mt-2 rounded-lg border border-border p-3 text-xs space-y-2"><h3 className="font-semibold text-sm">Paper session statistics</h3><div className="flex justify-between"><span>Completed trades</span><strong>{paper.stats.total}</strong></div><div className="flex justify-between"><span>Win rate</span><strong>{paper.stats.winRate.toFixed(1)}%</strong></div><div className="flex justify-between"><span>Realized P/L</span><strong>{paper.realized.toFixed(2)} USD</strong></div></div></aside>}
    </div>

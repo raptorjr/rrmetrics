@@ -628,3 +628,8 @@ Restore compact ticket layout: no permanently reserved market-pending status row
 ### Order ticket selection and context action priority
 
 Both Virtual and Paper retain the ticket's selected type, draft price and quantity when an order is submitted from the chart or closed through a chart action. A successful pending order submitted directly from the ticket restores the previous type/price selection (Market fallback if no earlier draft is available). Working order details remain separate; dragging a pending order never rewrites the next-order draft. Keep all existing validation and single-working-order locks. TradeCanvas host chart actions are prioritized above native chart commands, with a separator; other menu ordering is unchanged. Offline acceptance pending.
+
+
+### Live navigation continuity
+
+Keep a single Live session host mounted after first visit across journal/Virtual page navigation and Live Diagnostics tab. Remove visibility-only suspension and navigation discard guard. Detach and restore chart layout in memory while retaining the market stream, temporary simulator and ticket state. Diagnostics require disconnecting active feed. Preserve interruption/freshness guards and unload warning; show resume/cancel overlay over ticket on genuine suspension. No persistence across reloads or broker changes.

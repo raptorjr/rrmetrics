@@ -305,7 +305,7 @@ test('paper menu and ticket keep order guards and compact transient market statu
  assert.match(panel,/const disabled = !!pendingOrder \|\| !!draftError \|\| blocked\(direction\)/);
  assert.match(panel,/Waiting for market execution/);
  assert.match(panel,/setTimeout\(\(\)=>setWaitingId\(marketOrderId\),1000\)/);
- assert.match(panel,/const showWaiting=!!marketOrderId&&waitingId===marketOrderId/);
+ assert.match(panel,/const showWaiting=!suspension&&!!marketOrderId&&waitingId===marketOrderId/);
  assert.match(panel,/!stableMarketPending&&message/);
  assert.doesNotMatch(panel,/min-h-\[22px\]/);
 });

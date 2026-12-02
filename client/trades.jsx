@@ -93,14 +93,15 @@ const App = () => {
   const filterProps={instrumentSelection,onInstrumentChange:setInstrumentSelection,period:journalFilters.periods[mode],setPeriod:value=>setPeriodFor(mode,value)};
   const practicePeriodProps={period:journalFilters.periods.practice,setPeriod:value=>setPeriodFor('practice',value)};
   const tradeFilterProps={tradeFilters:journalFilters.trades,setTradeFilters:fn=>updateFilters(old=>({...old,trades:typeof fn==='function'?fn(old.trades):fn}))};
-  const liveLeaveGuard=React.useRef(null);
-  const navigate=async page=>{
-    if(currentPage==='live'&&page!=='live'&&liveLeaveGuard.current&&!(await liveLeaveGuard.current()))return;
+  // Once opened, Live belongs to the lifetime of this RR browser tab,
+  // not the currently selected journal page or account domain.
+  const [liveVisited,setLiveVisited]=useState(currentPage==='live');
+  const navigate=page=>{
+    if(page==='live')setLiveVisited(true);
     if(tradingPage(page))scope.setMode('trading');
     setCurrentPage(page);
   };
-  const changeMode=async next=>{
-    if(currentPage==='live'&&next==='backtesting'&&liveLeaveGuard.current&&!(await liveLeaveGuard.current()))return;
+  const changeMode=next=>{
     if(next==='backtesting'){setIsFormOpen(false);setEditingTrade(null);setPrefillDate(null);}
     scope.setMode(next);
     if(next==='backtesting'&&!analyticsPage(currentPage))setCurrentPage('dashboard');
@@ -444,7 +445,7 @@ const App = () => {
       case 'premarket':
         return <PreMarketPage trades={filteredTrades} />;
       case 'live':
-        return <LivePage leaveGuard={liveLeaveGuard} />;
+        return null; // Stable Live host is rendered independently below.
       case 'backtesting':
         return <BacktestingPage onStatistics={scope.ready?showStatistics:undefined} />;
       case 'settings':
@@ -484,6 +485,7 @@ const App = () => {
           )}
           {scope.saveError&&<div role="alert" className="mb-3 text-sm text-negative">Account preferences could not be saved. <button className="underline" onClick={scope.retrySave}>Retry</button></div>}
           {displayPreferences.loading?<div role="status" className="p-6 text-sm text-text-secondary">Loading display preferences…</div>:<>{displayPreferences.error&&!displayPreferences.ready&&<div role="alert" className="mb-3 text-sm text-negative">{displayPreferences.error} <button type="button" className="underline" onClick={displayPreferences.retry}>Retry</button></div>}{renderPage()}</>}
+          {liveVisited&&<div hidden={currentPage!=='live'||displayPreferences.loading}><LivePage visible={currentPage==='live'&&!displayPreferences.loading}/></div>}
         </div>
       </main>
 
