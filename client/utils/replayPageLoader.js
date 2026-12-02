@@ -73,6 +73,14 @@ async function createReplayPageLoader(market,start,end,request,signal,cachePages
     }
     return next;
   };
+  // Start a read-only review at the first page overlapping its context
+  // window instead of replaying every earlier page in the session.
+  const firstIndexAtOrAfterTime=time=>{
+    if(!Number.isFinite(time))throw Error('Invalid review timestamp.');
+    let lo=0,hi=pages.length;
+    while(lo<hi){const mid=(lo+hi)>>1;if(pages[mid].lastTime<time)lo=mid+1;else hi=mid;}
+    return lo===pages.length?index.totalBars:pages[lo].firstIndex;
+  };
   // Legacy prefix API remains for existing consumers; bounded consumers use
   // readPageAt/visitRevealed instead. No price prefix is built by those calls.
   let candles=[],pageIndex=0,inFlight=null;
@@ -99,7 +107,7 @@ async function createReplayPageLoader(market,start,end,request,signal,cachePages
     return candles;
   };
   return {fingerprint:index.replaySource,totalBars:index.totalBars,firstTime:pages[0].firstTime,lastTime:pages[pages.length-1].lastTime,
-    readPageAt,peekPageAt,pageNumberAt,pageFirstIndexAt:absolute=>pages[pageNumberAt(absolute)].firstIndex,visitRevealed,resizeCache,clearCache,get cacheSize(){return cache.size;},
+    readPageAt,peekPageAt,pageNumberAt,pageFirstIndexAt:absolute=>pages[pageNumberAt(absolute)].firstIndex,firstIndexAtOrAfterTime,visitRevealed,resizeCache,clearCache,get cacheSize(){return cache.size;},
     readNext,readThrough,readThroughTime,get nextPageStart(){return pageIndex<pages.length?pages[pageIndex].firstTime:Infinity;},get candles(){return candles;}};
 }
 module.exports={createReplayPageLoader,DEFAULT_CACHE_PAGES};
