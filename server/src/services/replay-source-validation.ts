@@ -1,10 +1,9 @@
 import {createHash} from 'node:crypto';
-import path from 'node:path';
 import type {Db} from '../db/connection';
 import {replayCoverage} from '../db/replay-practice';
 import {coversRange} from '../../../shared/historicalCoverage';
 import {MARKET_DATA_NORMALIZED_DIR} from '../config';
-import {readOhlcvParquetTimestamps} from './market-data-query';
+import {replayTimestampCache} from './replay-timestamp-cache';
 
 type Dataset={id:string;file_id:string;instrument:string;source_symbol:string|null;timeframe:string;row_count:number;start_time:string;end_time:string;normalized_storage_key:string;original_filename:string;provider_id:string;imported_at:string|null;content_sha256:string};
 type Source={key:string;instrument:string;intervalSeconds:number;fingerprint:string;barCount:number;firstTime:number;lastTime:number;nextIndex:number;lastTimeRevealed:number};
@@ -36,28 +35,16 @@ export function assertMarketSourceIdentities(db:Db,owner:string,start:number,end
  const coverage=replayCoverage(db,owner);
  for(const source of cursor.sources)sourceDatasets(db,owner,start,end,source,coverage);
 }
-function normalizedPath(dir:string,key:string){
- if(!key.startsWith('normalized/'))throw Error('Invalid normalized historical path.');
- const name=key.slice('normalized/'.length);
- if(!name||path.basename(name)!==name||name.includes('..'))throw Error('Invalid normalized historical path.');
- return path.join(dir,name);
-}
-// Initial internal server integration: read only the timestamp column and
-// prove the absolute cut from both neighboring bars. Do not retain OHLCV or
-// read future prices. A bounded reusable index cache is required before
-// exposing this on frequent workspace autosaves.
+// Verify the exact absolute cut using a shared timestamp-only index.
 export async function verifyMarketSourceBoundaries(db:Db,owner:string,start:number,end:number,cursor:MarketCursor,dir=MARKET_DATA_NORMALIZED_DIR){
  const coverage=replayCoverage(db,owner);
  for(const source of cursor.sources){
   const datasets=sourceDatasets(db,owner,start,end,source,coverage);
-  const timestamps=new Set<number>();
-  for(const d of datasets){
-   for(const time of await readOhlcvParquetTimestamps(normalizedPath(dir,d.normalized_storage_key),start,end))timestamps.add(time);
-  }
-  const times=[...timestamps].sort((a,b)=>a-b).map(t=>Math.floor(t/1000));
-  if(times.length!==source.barCount||times[0]!==source.firstTime||times.at(-1)!==source.lastTime||
-   times.some((t,i)=>i>0&&t<=times[i-1])||times[source.nextIndex-1]!==source.lastTimeRevealed||
+  const index=await replayTimestampCache.get(owner,source.fingerprint,start,end,datasets,dir);
+  const seconds=(i:number)=>Math.floor((index.at(i)??NaN)/1000);
+  if(index.length!==source.barCount||seconds(0)!==source.firstTime||seconds(index.length-1)!==source.lastTime||
+   !index.uniqueSeconds||seconds(source.nextIndex-1)!==source.lastTimeRevealed||
    source.lastTimeRevealed+source.intervalSeconds>cursor.clock||
-   (source.nextIndex<times.length&&times[source.nextIndex]+source.intervalSeconds<=cursor.clock))throw Error('Historical replay boundary does not match the saved cursor.');
+   (source.nextIndex<index.length&&seconds(source.nextIndex)+source.intervalSeconds<=cursor.clock))throw Error('Historical replay boundary does not match the saved cursor.');
  }
 }

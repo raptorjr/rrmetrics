@@ -9,7 +9,8 @@ import { generateId } from '../utils/id';
 import { inspectOhlcvCsv, parseOhlcvCsv } from '../services/market-data-import';
 import { inspectOhlcvParquet, normalizeOhlcvParquet, writeOhlcvBarsToParquet } from '../services/market-data-parquet';
 import { inspectTradeTicksParquet, normalizeTradeTicksParquet, readTradeTicksParquetRange } from '../services/market-data-ticks';
-import { readOhlcvParquetRange, readOhlcvParquetTimestamps, replayIndex } from '../services/market-data-query';
+import { readOhlcvParquetRange, replayIndex } from '../services/market-data-query';
+import { replayTimestampCache } from '../services/replay-timestamp-cache';
 import { selectPagedReplayDatasets, pagedReplayFingerprint } from '../services/replay-source-validation';
 
 type HonoEnv = {
@@ -432,12 +433,15 @@ marketData.get('/api/market-data/query', requiresLogin, async (c) => {
   // the index and any checkpoint using it, independently of the requested page.
   const replaySource = paged ? pagedReplayFingerprint(scopeStart,scopeEnd,datasets) : undefined;
   if(expectedSource !== undefined && replaySource !== expectedSource) return c.json({error:'Historical replay source changed. Reopen the session after restoring the original data.'},409);
-  const timestamps = new Set<number>();
   const startIso = new Date(startTime).toISOString();
   const endIso = new Date(endTime).toISOString();
   try {
+    if(indexRequested){
+      const index=await replayTimestampCache.get(user.id,replaySource!,startTime,endTime,datasets,MARKET_DATA_NORMALIZED_DIR);
+      return c.json({replaySource,...replayIndex(index.values())});
+    }
     for (const dataset of datasets) {
-      if (!indexRequested && (Date.parse(dataset.start_time)>endTime || Date.parse(dataset.end_time)<startTime)) continue;
+      if (Date.parse(dataset.start_time)>endTime || Date.parse(dataset.end_time)<startTime) continue;
       const storageKey = String(dataset.normalized_storage_key);
       if (!storageKey.startsWith('normalized/')) throw new Error('Normalized market-data path failed validation.');
       const name = storageKey.slice('normalized/'.length);
@@ -445,10 +449,6 @@ marketData.get('/api/market-data/query', requiresLogin, async (c) => {
         throw new Error('Normalized market-data path failed validation.');
       }
       const normalizedPath = path.join(MARKET_DATA_NORMALIZED_DIR, name);
-      if(indexRequested){
-        for(const timestamp of await readOhlcvParquetTimestamps(normalizedPath,startTime,endTime)) timestamps.add(timestamp);
-        continue;
-      }
       const rows = await readOhlcvParquetRange(normalizedPath, startTime, endTime);
       for (const row of rows) {
         const timestamp = Number(row.timestamp);
@@ -460,7 +460,6 @@ marketData.get('/api/market-data/query', requiresLogin, async (c) => {
     return c.json({ error: 'Unable to read one or more normalized market-data datasets.' }, 500);
   }
 
-  if(indexRequested) return c.json({replaySource,...replayIndex(timestamps)});
   const bars = [...barsByTimestamp.values()].sort((a, b) => a.timestamp - b.timestamp);
   if (bars.length > 200_000) {
     return c.json({ error: 'The selected range is too large. Narrow the date range and try again.' }, 413);
