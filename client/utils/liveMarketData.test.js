@@ -41,7 +41,9 @@ test('batched market trades build and roll candles, while sparse quote updates a
 test('disconnect is a distinct button outside the connection form',()=>{
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/LiveChartWorkspace.jsx'),'utf8');
  assert.match(source,/\{!active&&<button key="connect" type="submit"/);
- assert.match(source,/<\/form>\s*\{active&&<button key="disconnect" type="button"/);
+ const formEnd=source.indexOf('</form>',source.indexOf('<form onSubmit={connect}'));
+ assert.ok(formEnd>0);
+ assert.ok(source.indexOf('{active&&<button key="disconnect" type="button"',formEnd)>formEnd);
  assert.match(source,/const current=session.current;session.current=null;current\?\.abort\(\)/);
 });
 

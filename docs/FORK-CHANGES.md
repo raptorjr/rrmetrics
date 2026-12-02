@@ -608,3 +608,8 @@ Do not suspend on an isolated source timestamp outlier; reject it and wait for a
 ### Live/Paper chart overlay initialization
 
 Initialize TradeCanvas's headless TradingManager and pointer handlers when the Live grid is constructed, as in Virtual Trading. Switching on the runtime chart feature after construction does not enable its internal manager or register drag handlers in pinned 7885cb9. Native widget execution remains disabled; RR guards all host intents and clears orders/positions outside the active paper session. Do not recreate the grid on starting/ending Paper Trading or disable its initialized overlay capability on each mode change. No broker operations or library version change.
+
+
+### Offline Live workspace
+
+Default explicit Demo source generates synthetic tick-aligned history and streamed trades in the browser, without provider authentication, REST or WebSockets. Share actual live chart/paper execution components and distinct demo identity/export. Condense connected controls into a status strip, move feed details behind an optional disclosure, add expanded workspace view and compact temporary account metrics. Existing Topstep access gate and imports unchanged. Demo requires no API key or secure origin; no broker orders or persistent trade data. Desktop acceptance pending.
