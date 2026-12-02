@@ -5,6 +5,7 @@ const {authFetch}=require('../../helper');
 const {useConfirm}=require('../shared/AppModal');
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
+const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
 const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
@@ -340,7 +341,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
       {(m.selectionDirty||m.overridePending)&&<p className="text-xs text-warning">Save the pending strategy or risk decision before continuing.</p>}
      </div>
     </div>
-    <aside className="overflow-y-auto space-y-2 p-1 bg-bg-page">
+    <aside className="min-h-0 overflow-y-auto flex flex-col gap-2 p-1 bg-bg-page">
      <TradingOrderPanel {...ticketProps}/>
      <OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel}/>
      {!fresh(state,active)&&<p className="text-xs text-warning px-2">Selected market has no current completed candle.</p>}
@@ -348,6 +349,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
      <ReplayRiskPanel profile={m.profile} rows={m.risk.rows} pendingSave={m.overridePending} ready={ready&&!finished} canAssign={canChange} onAssign={assignRisk} onOverride={override} onPause={()=>setPlay(false)}/>
      <ReplayStrategyPanel selection={m.selection} unavailable={m.unavailable} pending={pendingOrder} position={position} managementObservations={m.management} onManagementAnswer={managementAnswer} canObserve={ready&&!finished&&!!position} canChange={canChange} canEdit={canEdit} armed={armed}
       onArm={()=>{if(!lock.current)arm(!armedRef.current);}} onSelect={chooseStrategy} onAnswer={(id,answer)=>{if(!lock.current&&canEdit)patch({selection:{...modelRef.current.selection,answers:setAnswer(modelRef.current.selection.answers,id,answer)}});}} onClear={()=>{if(!lock.current&&canEdit)patch({selection:{...modelRef.current.selection,answers:[]}});}} onPause={()=>setPlay(false)}/>
+     <ReplayStatisticsPanel session={session} closedTrades={state.trades} openBooks={state.books} replayTime={state.clock-1} unrealizedPnl={totals.unrealized}/>
     </aside>
    </div>
    <details className="shrink-0 max-h-[34vh] overflow-auto border-t border-border bg-bg-surface"><summary className="cursor-pointer px-3 py-2 text-sm">Trade history · {state.trades.length} closed</summary><ReplayTradeHistory trades={state.trades} session={session} showMarket onReview={reviewTrade} reviewDisabled={!ready||!flat} reviewRefresh={reviewRefresh}/></details>

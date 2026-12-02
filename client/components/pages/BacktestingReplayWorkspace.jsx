@@ -1,5 +1,6 @@
 const {MARKET_DRAFT,afterTicketSubmission}=require('../../utils/orderTicketDraft');
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
+const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
 const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
 const ReplayRiskNotice=require('../shared/ReplayRiskNotice');
 const ReplayTradeReview=require('../shared/ReplayTradeReview');
@@ -17,11 +18,11 @@ const {allowedMinutes,closestAllowedTime}=require('../../utils/replayAccountPres
 const { replayDatePopupPosition } = require('../../utils/replayDatePopup');
 const { authFetch } = require('../../helper.js');
 const { createReplayPageLoader } = require('../../utils/replayPageLoader');
-const { practiceTimeLabel,practiceBarTransform,practiceMarkets,virtualDay }=require('../../utils/replayPracticeMask');
+const { practiceTimeLabel,practiceBarTransform,practiceMarkets }=require('../../utils/replayPracticeMask');
 const ReplayTradeCanvasGrid = require('./ReplayTradeCanvasGrid').default;
 const ReplayTradeHistory = require('../shared/ReplayTradeHistory');
 const {preferredPracticeMarket,carryPracticeLayout}=require('../../utils/replayChartMarkets');
-const {replayTradingDay,buildReplayStatistics}=require('../../utils/replayDailyStats');
+const {replayTradingDay}=require('../../utils/replayDailyStats');
 const {
   getInstrumentSpec,
   normalizeOhlcvRows,
@@ -233,7 +234,6 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const [chartReady,setChartReady] = useState(false), [saveError,setSaveError] = useState('');
   const [savingExit,setSavingExit] = useState(false), [fullscreen,setFullscreen] = useState(false);
   const [lockedMarket,setLockedMarket] = useState(!!saved), [showDetails,setShowDetails] = useState(false);
-  const [statsScope,setStatsScope]=useState('today');
   const [managementObservations,setManagementObservations]=useState(saved?.managementObservations??[]);
   const managementRef=useRef(saved?.managementObservations??[]);
   const [reviewTrade,setReviewTrade]=useState(null),[reviewBusy,setReviewBusy]=useState(false);
@@ -401,20 +401,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const currentPrice = currentCandle ? currentCandle.close : 0;
   const intervalLabel=historicalTimeframe;
   const stats = useMemo(() => calculateTradeStats(closedTrades), [closedTrades]);
-  const scopedStats=useMemo(()=>buildReplayStatistics(session.priorSessions||[],closedTrades,position,ticker,session.mode!=='practice'),[session.priorSessions,closedTrades,position,ticker,session.mode]);
-  const tradingDay=replayTradingDay(currentCandle?.time);
-  // For practice, prior months contribute to account totals but not Today.
-  const todayStats=scopedStats.day(tradingDay);
-  const statisticsViews={today:todayStats,session:scopedStats.session,account:scopedStats.account};
-  const displayStats=statisticsViews[statsScope];
-  const views=Object.values(statisticsViews);
-  const needsClosedPnl=view=>view.realizedPnl==null||Math.abs(view.realizedPnl-view.netPnl)>=.005;
-  // Reserve the optional rows whenever any scope needs them, so selecting a
-  // different scope does not move the entire bottom-aligned statistics card.
-  const reserveClosedPnl=views.some(needsClosedPnl);
-  const reserveWarning=views.some(view=>view.realizedPnl==null);
-  const reserveEmpty=views.some(view=>!view.total);
-  const dayLabel=tradingDay&&session.mask?.hideDates?virtualDay(Date.parse(tradingDay+'T12:00:00Z'),session.startTime,'America/New_York'):tradingDay?new Date(tradingDay+'T00:00:00Z').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}):'Waiting for replay';
+  const statisticsBooks=useMemo(()=>position?[{position,instrument:ticker}]:[],[position,ticker]);
   const unrealizedPnl = position ? calculateTradePnl(position, currentPrice, spec.pointValue) : 0;
   const capitalExhausted=!position && Math.round((session.startingBalance+stats.netPnl)*100)<=0;
   const exhaustedNow=useCallback(()=>!positionRef.current && Math.round((session.startingBalance+closedTradesRef.current.reduce((sum,t)=>sum+t.pnl,0))*100)<=0,[session.startingBalance]);
@@ -957,10 +944,6 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     try{if(document.fullscreenElement===workspaceRef.current)await document.exitFullscreen();else await workspaceRef.current.requestFullscreen();}
     catch{setError('Fullscreen is not available in this browser.');}
   };
-  const statsProfitFactor = displayStats.profitFactor == null
-    ? (displayStats.grossProfit > 0 ? '∞' : '—')
-    : displayStats.profitFactor.toFixed(2);
-
   return createPortal(
     <div ref={workspaceRef} data-replay-workspace="true" className="fixed inset-0 z-[9999] bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
       <header className="shrink-0 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-bg-surface px-3 py-2">
@@ -1073,26 +1056,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
 
           <ReplayStrategyPanel versionChange={session.strategyVersionChanged?{from:session.strategyPreviousVersion,to:session.selectedStrategy?.version}:null} position={position} managementObservations={managementObservations} onManagementAnswer={observeManagement} canObserve={strategyReady&&!!position} selection={strategySelection} unavailable={strategyUnavailable} canChange={canChangeStrategy} canEdit={canEditStrategy} pending={pendingOrder} armed={strategyArmed} onArm={()=>{if(!canEditStrategy||pendingOrderRef.current||strategyPromptRef.current)return;strategyOverrideRef.current=!strategyOverrideRef.current;setStrategyArmed(strategyOverrideRef.current);}} onSelect={chooseStrategy} onAnswer={editStrategyAnswer} onClear={()=>{if(canEditStrategy&&!pendingOrderRef.current)clearStrategyAnswers();}} onPause={()=>setIsPlaying(false)}/>
           <ReplayRiskPanel profile={riskProfile} rows={riskRows} pendingSave={riskSavePending} ready={chartReady&&!historicalLoading&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted} canAssign={canAssignRisk} onAssign={assignRisk} onOverride={overridePersonalRisk} onPause={()=>setIsPlaying(false)}/>
-          <div className="mt-auto shrink-0 bg-bg-surface border border-border rounded-lg p-3 space-y-2">
-            <h3 className="text-sm font-semibold">{session.mode==='practice'?'Practice statistics':'Backtest statistics'}</h3>
-            <div className="flex rounded-lg bg-bg-input p-0.5 gap-0.5" role="group" aria-label="Statistics period">
-              {['today','session','account'].map(scope=><button key={scope} type="button" aria-pressed={statsScope===scope} onClick={()=>setStatsScope(scope)} className={'flex-1 rounded-md px-2 py-1.5 text-xs font-medium '+(statsScope===scope?'bg-accent text-accent-text':'text-text-secondary hover:text-text-primary')}>{scope==='session'&&session.mode==='practice'?'Month':scope[0].toUpperCase()+scope.slice(1)}</button>)}
-            </div>
-            <p className="text-[10px] text-text-secondary" title={statsScope==='today'?'Trading day within this replay period; day rolls at 18:00 New York time.':undefined}>{statsScope==='today'?dayLabel+' · 18:00 ET rollover':statsScope==='session'?(session.mode==='practice'?'Current virtual month':'Current replay session'):'All sessions through current replay'}</p>
-            <div className="grid grid-cols-2 gap-2">
-              <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Closed trades</div><div className="text-xl font-semibold text-text-primary">{displayStats.total}</div></div>
-              <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Win rate</div><div className="text-xl font-semibold text-text-primary">{displayStats.winRate.toFixed(1)}%</div></div>
-              <div><div className="text-[10px] uppercase tracking-wider text-text-secondary" title="Includes realized partial exits, excludes unrealized P/L and unmodeled costs">Realized P/L</div><div className={'text-lg font-semibold '+(displayStats.realizedPnl==null?'text-text-secondary':displayStats.realizedPnl<0?'text-negative':'text-positive')}>{displayStats.realizedPnl==null?'—':formatMoney(displayStats.realizedPnl)}</div></div>
-              <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Profit factor</div><div className="text-lg font-semibold text-text-primary">{statsProfitFactor}</div></div>
-              <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Average win</div><div className="text-sm font-semibold text-positive">{displayStats.wins?formatMoney(displayStats.grossProfit/displayStats.wins):'—'}</div></div>
-              <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Average loss</div><div className="text-sm font-semibold text-negative">{displayStats.losses?formatMoney(-displayStats.grossLoss/displayStats.losses):'—'}</div></div>
-            </div>
-            <div className="border-t border-border pt-2 flex justify-between text-xs"><span className="text-text-secondary">Wins / losses / BE</span><span className="text-text-primary">{displayStats.wins} / {displayStats.losses} / {displayStats.breakeven}</span></div>
-            {reserveClosedPnl&&<div aria-hidden={!needsClosedPnl(displayStats)} className={'flex justify-between text-xs gap-2 '+(needsClosedPnl(displayStats)?'':'invisible')}><span className="text-text-secondary" title="Entire P/L of trades completed in this period; realized exits may have occurred on other days.">Closed trade P/L</span><strong className={displayStats.netPnl>=0?'text-positive':'text-negative'}>{formatMoney(displayStats.netPnl)}</strong></div>}
-            {reserveWarning&&<p aria-hidden={displayStats.realizedPnl!=null} className={'text-xs text-text-secondary '+(displayStats.realizedPnl==null?'':'invisible')}>Daily realized P/L unavailable: saved fills could not be reconciled across trading days.</p>}
-            {position&&<div className="flex justify-between text-xs gap-2"><span className="text-text-secondary">Unrealized P/L (open position)</span><strong className={unrealizedPnl>=0?'text-positive':'text-negative'}>{formatMoney(unrealizedPnl)}</strong></div>}
-            {reserveEmpty&&<p aria-hidden={!!displayStats.total} className={'text-xs text-text-secondary '+(displayStats.total?'invisible':'')}>No completed trades in this period.</p>}
-          </div>
+          <ReplayStatisticsPanel session={session} closedTrades={closedTrades} openBooks={statisticsBooks} replayTime={currentCandle?.time} legacyInstrument={ticker} unrealizedPnl={unrealizedPnl}/>
         </div>
       </div>
 
