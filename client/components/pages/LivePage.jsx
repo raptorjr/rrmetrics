@@ -3,7 +3,7 @@ const {useState,useRef,useEffect}=React;
 const {secureOrigin,reportText,runDiagnostics,STEPS}=require('../../utils/liveDiagnostics');
 const button='px-4 py-2 rounded-lg text-sm font-medium border border-border text-text-primary bg-bg-input hover:border-accent disabled:opacity-50';
 const field='w-full min-w-0 px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm';
-function LivePage(){
+function Diagnostics(){
  const [symbol,setSymbol]=useState('MNQ'),[live,setLive]=useState(false),[busy,setBusy]=useState(false);
  const [rows,setRows]=useState(()=>STEPS.map(label=>({label,status:'Not run'})));
  const [report,setReport]=useState(''),[copyStatus,setCopyStatus]=useState('');
@@ -29,7 +29,6 @@ function LivePage(){
   catch{reportRef.current?.focus();reportRef.current?.select();setCopyStatus('Report selected. Copy it using your browser.');}
  };
  return <div className="space-y-4 max-w-4xl mx-auto">
-  <header className="pl-12 lg:pl-0"><h1 className="text-2xl font-bold text-text-primary">Live</h1><p className="text-sm text-text-secondary mt-1">Browser connection diagnostics · Paper Trading foundation</p></header>
   <section className="rounded-xl border border-border bg-bg-surface p-4 space-y-3">
    <div className="flex flex-wrap gap-2 items-center justify-between"><h2 className="font-semibold text-text-primary">TopstepX / ProjectX</h2><span className="text-xs text-text-secondary border border-border rounded-full px-2 py-1">Read-only diagnostics</span></div>
    <p className="text-sm text-text-secondary">Tests run directly from this device. No order placement, modification or cancellation is implemented. Existing journal imports are unaffected.</p>
@@ -59,5 +58,10 @@ function LivePage(){
   </section>
   {!!report&&<section className="rounded-xl border border-border bg-bg-surface p-4 space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold text-text-primary">Shareable diagnostic report</h2><button className={button} type="button" onClick={copy}>Copy report</button></div><p className="text-xs text-text-secondary">Contains only test statuses, timings and sanitized summaries. No API keys, tokens, account names, identifiers, balances or raw messages.</p><textarea ref={reportRef} readOnly value={report} rows={13} className={field+' font-mono resize-y'} aria-label="Diagnostic report"/>{copyStatus&&<p role="status" className="text-xs text-text-secondary">{copyStatus}</p>}</section>}
  </div>;
+}
+const LiveChartWorkspace=require('./LiveChartWorkspace');
+function LivePage(){
+ const [tab,setTab]=useState('chart');
+ return <div className="space-y-3 min-w-0"><header className="flex flex-wrap items-center justify-between gap-2 pl-12 lg:pl-0"><h1 className="text-2xl font-bold text-text-primary">Live</h1><div className="flex gap-1" role="group" aria-label="Live workspace">{[['chart','Live chart'],['diagnostics','Diagnostics']].map(([id,label])=><button type="button" key={id} onClick={()=>setTab(id)} aria-pressed={tab===id} className={'px-3 py-2 rounded-lg border border-border text-sm '+(tab===id?'bg-accent text-accent-text':'bg-bg-surface text-text-secondary')}>{label}</button>)}</div></header>{tab==='chart'?<LiveChartWorkspace/>:<Diagnostics/>}</div>;
 }
 module.exports=LivePage;

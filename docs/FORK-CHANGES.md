@@ -573,3 +573,8 @@ The replay date/time picker is hosted inside its owning native modal and opened 
 
 - New Live sidebar entry under Tools. Test ProjectX directly from the current browser: empty REST probe, manual API-key authentication, active accounts and contract discovery, native JSON SignalR handshakes and read-only subscriptions, quote/trade event reception. Copy sanitized results for troubleshooting. No orders or persistent credential changes.
 - Credentialed tests require HTTPS or localhost. The existing journal provider key is not exposed via a new server route (local RR has no application authentication). CSP permits only the additional fixed Topstep REST and secure WebSocket hosts. No database changes.
+
+
+### Live chart foundation
+
+Desktop direct browser diagnostics verified by user (10/10). Live chart and Diagnostics tabs. Shared TradeCanvas grid uses actual prices/dates and one-minute trade aggregation with completed REST bars for initial context, event counts and connection status. No order execution, market-data persistence, automatic reconnect or multi-symbol live subscription yet. First streamed minute explicitly partial; no quote-volume mixing or fabricated missing candles. Credential security unchanged.
