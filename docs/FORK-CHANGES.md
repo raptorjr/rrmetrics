@@ -567,3 +567,9 @@ The replay date/time picker is hosted inside its owning native modal and opened 
 - Individual Date range, Month, Instrument, Evaluation, Direction, Outcome, Tags and Ticker search buttons expand one subsection at a time inside the panel. The active count leads the collapsed summary.
 - Common periods and evaluation selections now persist in authenticated account-view preferences across page navigation and sessions; traditional replay calendar periods and virtual year/month periods are separate from real trading. Trades-specific restrictions and view mode persist independently; existing account and instrument selections are preserved. Legacy evaluation selection is migrated from browser storage. Existing settings remain readable without a schema migration.
 - Automatic trade sync status moved from top centre to the lower right, beneath the filter overlay; it does not intercept pointer events.
+
+
+### Live workspace: browser connectivity diagnostics
+
+- New Live sidebar entry under Tools. Test ProjectX directly from the current browser: empty REST probe, manual API-key authentication, active accounts and contract discovery, native JSON SignalR handshakes and read-only subscriptions, quote/trade event reception. Copy sanitized results for troubleshooting. No orders or persistent credential changes.
+- Credentialed tests require HTTPS or localhost. The existing journal provider key is not exposed via a new server route (local RR has no application authentication). CSP permits only the additional fixed Topstep REST and secure WebSocket hosts. No database changes.

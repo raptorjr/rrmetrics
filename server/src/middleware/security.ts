@@ -17,7 +17,7 @@ export const securityHeaders = createMiddleware<{ Bindings: Env }>(async (c, nex
       "font-src 'self' https://fonts.gstatic.com",
       "img-src 'self' data: blob:",
       "frame-src https://accounts.google.com",
-      "connect-src 'self'",
+      "connect-src 'self' https://api.topstepx.com wss://rtc.topstepx.com",
     ].join('; '),
   );
   c.res.headers.set('X-Content-Type-Options', 'nosniff');

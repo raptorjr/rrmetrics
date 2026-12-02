@@ -1,0 +1,165 @@
+// Deliberately bounded diagnostic-only client. No broker execution methods.
+// Never propagate provider messages, URLs, payloads, account IDs or secrets
+// into the report. WebSocket URLs contain a short-lived bearer token.
+const API='https://api.topstepx.com/api';
+const HUB='wss://rtc.topstepx.com/hubs/';
+const RS='\x1e';
+const STEPS=['Browser REST preflight','Authentication','Account retrieval','Contract discovery','User WebSocket','User subscription','Market WebSocket','Quote subscription','Live quotes','Live trades'];
+const ROUTES=new Set(['Auth/loginKey','Account/search','Contract/search']);
+const METHODS={user:new Set(['SubscribeAccounts','SubscribeOrders','SubscribePositions','SubscribeTrades']),market:new Set(['SubscribeContractQuotes','SubscribeContractTrades'])};
+class DiagnosticError extends Error {}
+const fault=message=>new DiagnosticError(message);
+const safeError=error=>error instanceof DiagnosticError?error.message:'Unexpected diagnostic failure (details withheld)';
+function secureOrigin(location,secureContext){
+ return !!secureContext&&(location.protocol==='https:'||['localhost','127.0.0.1','[::1]'].includes(location.hostname));
+}
+function reportText(rows,environment){
+ return ['RR Live diagnostics v1','Transport: '+(environment.secure?'secure context':'insecure context'),'Device: '+(environment.mobile?'mobile':'desktop'), 'Market data: '+(environment.live?'live entitlement':'sim entitlement'),'Instrument: '+(environment.symbol==='MNQ'?'MNQ':environment.symbol==='MGC'?'MGC':'ES'),...rows.map(r=>r.label+': '+r.status+(r.detail?' — '+r.detail:'')+(Number.isFinite(r.ms)?' ('+r.ms+' ms)':''))].join('\n');
+}
+async function post(route,body,token,signal,fetcher=fetch,probe=false){
+ if(!ROUTES.has(route))throw fault('Endpoint not permitted');
+ const controller=new AbortController();
+ const cancel=()=>controller.abort();
+ if(signal?.aborted)cancel();
+ signal?.addEventListener('abort',cancel,{once:true});
+ const timer=setTimeout(cancel,12000);
+ try{
+  let res;
+  try{res=await fetcher(API+'/'+route,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal});}
+  catch{throw fault(signal?.aborted?'Cancelled':controller.signal.aborted?'REST request timed out':'Browser network request blocked or failed (CSP, CORS or connectivity)');}
+  if(probe){await res.body?.cancel().catch(()=>{});return res.status;}
+  if(!res.ok)throw fault('HTTP '+res.status);
+  let data;
+  try{data=await res.json();}catch{throw fault('Invalid JSON response');}
+  if(data?.success!==true||data.errorCode!==0)throw fault('Provider rejected request'+(Number.isInteger(data?.errorCode)?' (code '+data.errorCode+')':''));
+  return data;
+ }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
+}
+function parseFrames(text){
+ if(typeof text!=='string'||text.length>2_000_000||!text.endsWith(RS))throw fault('Invalid SignalR text frame');
+ try{return text.split(RS).slice(0,-1).map(s=>JSON.parse(s));}catch{throw fault('Invalid SignalR JSON frame');}
+}
+// Minimal JSON SignalR transport for the documented skipNegotiation diagnostic.
+// Not a general-purpose trading connection. All calls are read-only subscriptions.
+function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
+ return new Promise((resolve,reject)=>{
+  if(!METHODS[hub]||signal?.aborted){reject(fault('Cancelled or invalid hub'));return;}
+  let socket,ready=false,closed=false,seq=0,timer,ping;
+  const pending=new Map();
+  function finish(reason){
+   if(closed)return;closed=true;clearTimeout(timer);clearInterval(ping);
+   signal?.removeEventListener('abort',abort);
+   for(const p of pending.values()){clearTimeout(p.timer);p.reject(reason);}
+   pending.clear();
+   if(socket&&(socket.readyState===0||socket.readyState===1))socket.close();
+   if(!ready)reject(reason);
+  }
+  const abort=()=>finish(fault('Cancelled'));
+  const close=()=>finish(fault('Connection closed'));
+  function send(message){socket.send(JSON.stringify(message)+RS);}
+  const invoke=(method,args=[])=>new Promise((res,rej)=>{
+   if(!METHODS[hub].has(method)||closed||!ready){rej(fault('Subscription unavailable'));return;}
+   const id=String(++seq),timeout=setTimeout(()=>{pending.delete(id);rej(fault('Subscription acknowledgement timed out'));},8000);
+   pending.set(id,{resolve:res,reject:rej,timer:timeout});
+   try{send({type:1,invocationId:id,target:method,arguments:args});}catch{clearTimeout(timeout);pending.delete(id);rej(fault('Subscription send failed'));}
+  });
+  try{socket=new WebSocketImpl(HUB+hub+'?access_token='+encodeURIComponent(token));}
+  catch{reject(fault('WebSocket could not be opened'));return;}
+  timer=setTimeout(()=>finish(fault('WebSocket handshake timed out')),12000);
+  signal?.addEventListener('abort',abort,{once:true});
+  socket.onopen=()=>{try{send({protocol:'json',version:1});}catch{finish(fault('SignalR handshake send failed'));}};
+  socket.onerror=()=>finish(fault('WebSocket network or origin failure'));
+  socket.onclose=e=>finish(fault('WebSocket closed (code '+(Number.isInteger(e.code)?e.code:0)+')'));
+  socket.onmessage=e=>{
+   try{
+    for(const frame of parseFrames(e.data)){
+     if(!ready){
+      if(!frame||typeof frame!=='object'||Array.isArray(frame)||frame.error||Object.keys(frame).length!==0){finish(fault('SignalR handshake rejected'));return;}
+      ready=true;clearTimeout(timer);
+      ping=setInterval(()=>{try{send({type:6});}catch{finish(fault('WebSocket ping failed'));}},15000);
+      resolve({invoke,close,isOpen:()=>!closed});continue;
+     }
+     if(frame?.type===3){
+      const p=pending.get(frame.invocationId);
+      if(p){pending.delete(frame.invocationId);clearTimeout(p.timer);if(frame.error)p.reject(fault('Provider rejected subscription'));else p.resolve();}
+     }else if(frame?.type===1&&typeof frame.target==='string'){onEvent(frame.target,frame.arguments);}
+     else if(frame?.type===7){finish(fault('Provider closed SignalR connection'));return;}
+    }
+   }catch{finish(fault('Invalid SignalR message'));}
+  };
+ });
+}
+function waitForMarket(events,hub,signal,duration=20000){
+ return new Promise(resolve=>{
+  let timer;
+  const end=()=>{clearInterval(timer);signal?.removeEventListener('abort',end);resolve();};
+  if(signal?.aborted){resolve();return;}
+  const start=Date.now();
+  signal?.addEventListener('abort',end,{once:true});
+  timer=setInterval(()=>{if((events.quotes&&events.trades)||!hub.isOpen()||Date.now()-start>=duration)end();},200);
+ });
+}
+async function runDiagnostics({username,apiKey,symbol='MNQ',live=false,secure,signal,onUpdate,fetcher=fetch,WebSocketImpl=WebSocket}){
+ const rows=STEPS.map(label=>({label,status:'Not run'}));
+ let token=null,userHub=null,marketHub=null;
+ const put=(index,status,detail,ms)=>{rows[index]={label:STEPS[index],status,detail,ms};onUpdate(rows.map(r=>({...r})));};
+ const step=async(index,fn)=>{
+  if(signal?.aborted){put(index,'Cancelled');return null;}
+  put(index,'Running');const start=Date.now();
+  try{const result=await fn();put(index,'Passed',result?.detail,Date.now()-start);return result;}
+  catch(e){put(index,signal?.aborted?'Cancelled':'Failed',safeError(e),Date.now()-start);return null;}
+ };
+ try{
+  await step(0,async()=>({detail:'HTTP '+await post('Auth/loginKey',{},null,signal,fetcher,true)+' (empty request; browser could read response)'}));
+  if(!secure){put(1,'Not run','HTTPS or localhost required for credentials');return rows;}
+  const auth=await step(1,async()=>{
+   const data=await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher);
+   if(typeof data.token!=='string'||!data.token)throw fault('Missing session token');
+   token=data.token;return {detail:'Token received; not included in report'};
+  });
+  username='';apiKey='';
+  if(!auth)return rows;
+  let account=null,contract=null;
+  await step(2,async()=>{
+   const data=await post('Account/search',{onlyActiveAccounts:true},token,signal,fetcher);
+   if(!Array.isArray(data.accounts))throw fault('Missing account array');
+   account=data.accounts.find(a=>a?.isVisible&&Number.isSafeInteger(a.id))||null;
+   return {detail:data.accounts.length+' active account(s); identifiers withheld'};
+  });
+  await step(3,async()=>{
+   const data=await post('Contract/search',{searchText:symbol,live},token,signal,fetcher);
+   if(!Array.isArray(data.contracts))throw fault('Missing contract array');
+   contract=data.contracts.find(c=>c?.activeContract&&typeof c.id==='string'&&typeof c.name==='string'&&c.name.toUpperCase().startsWith(symbol))||null;
+   if(!contract)throw fault('No matching active contract for selected data entitlement');
+   return {detail:'Active contract found'};
+  });
+  await step(4,async()=>{userHub=await openHub('user',token,signal,()=>{},WebSocketImpl);return {detail:'SignalR handshake accepted'};});
+  if(userHub)await step(5,async()=>{
+   await userHub.invoke('SubscribeAccounts');
+   if(account){for(const method of ['SubscribeOrders','SubscribePositions','SubscribeTrades'])await userHub.invoke(method,[account.id]);}
+   return {detail:account?'Account and account-specific subscriptions acknowledged':'Account subscription acknowledged; no visible account for further tests'};
+  });
+  // Close the user hub before opening the market hub; no need to wait for an account change.
+  userHub?.close();userHub=null;
+  const events={quotes:0,trades:0};
+  await step(6,async()=>{marketHub=await openHub('market',token,signal,(target,args)=>{
+   if(!contract||!Array.isArray(args)||args[0]!==contract.id||args[1]==null)return;
+   if(target==='GatewayQuote'&&typeof args[1]==='object')events.quotes++;
+   if(target==='GatewayTrade'&&typeof args[1]==='object')events.trades++;
+  },WebSocketImpl);return {detail:'SignalR handshake accepted'};});
+  if(marketHub&&contract){
+   const sub=await step(7,async()=>{await marketHub.invoke('SubscribeContractQuotes',[contract.id]);return {detail:'Quote subscription acknowledged'};});
+   let tradeSub=false;
+   try{await marketHub.invoke('SubscribeContractTrades',[contract.id]);tradeSub=true;}catch{}
+   if(sub||tradeSub){
+    put(8,'Running','Waiting up to 20 seconds');put(9,'Running','Waiting up to 20 seconds');
+    const start=Date.now();await waitForMarket(events,marketHub,signal);
+    for(const [index,count,ack] of [[8,events.quotes,!!sub],[9,events.trades,tradeSub]]){
+     put(index,signal?.aborted?'Cancelled':count?'Passed':!ack?'Failed':'Inconclusive',count?count+' event(s) received; values withheld':!ack?'Subscription not acknowledged':marketHub.isOpen()?'No events observed; market may be closed or entitlement limited':'Connection closed before events arrived',Date.now()-start);
+    }
+   }else{put(8,'Not run','Quote subscription failed');put(9,'Failed','Trade subscription not acknowledged');}
+  }
+ }finally{userHub?.close();marketHub?.close();token=null;username='';apiKey='';}
+ return rows;
+}
+module.exports={secureOrigin,reportText,parseFrames,post,openHub,runDiagnostics,STEPS};
