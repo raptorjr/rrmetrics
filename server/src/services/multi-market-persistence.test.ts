@@ -4,12 +4,15 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {createReplaySession,getReplaySession,replayAnalytics,saveMultiMarketReplaySession,saveReplaySession} from '../db/replay-sessions';
+import {createReplaySession,getReplaySession,replayAnalytics,saveMultiMarketReplaySession,saveReplaySession,assignReplayRisk} from '../db/replay-sessions';
+import {writeRiskProfile,findRiskProfile,deleteRiskProfile} from '../db/risk-profiles';
 import {writeOhlcvBarsToParquet} from './market-data-parquet';
 import {selectPagedReplayDatasets,pagedReplayFingerprint} from './replay-source-validation';
 const {createMergedReplayCursor}=require('../../../client/utils/mergedReplayCursor');
 const {createMultiMarketReplay,advanceMarketFrame,submitMarketReplayOrder,marketBook,closeMarketReplayPosition}=require('../../../client/utils/multiMarketReplay');
 const {createMarketExecutionCheckpoint,restoreMarketExecution}=require('../../../client/utils/multiMarketCheckpoint');
+const {syncMarketRisk,submitRiskManagedMarketOrder,advanceRiskManagedMarketFrame}=require('../../../client/utils/multiMarketRisk');
+const {overrideRisk}=require('../../../client/utils/personalRisk');
 const clone=(x:any)=>JSON.parse(JSON.stringify(x));
 
 test('internal V2 SQLite save is atomic, owner/revision scoped, source verified and instrument aware',async()=>{
@@ -83,5 +86,53 @@ test('internal V2 SQLite save is atomic, owner/revision scoped, source verified 
   assert.deepEqual(result.trades.map(t=>t.ticker),['MGC','MNQ']);
   assert.equal(getReplaySession(db,'owner',session)!.tradeCount,2);
   assert.equal((await save('owner',next) as any).status,409);
+
+  // The same real source fixture also exercises risk history and assignment.
+  const unrestricted=findRiskProfile(db,'owner','unrestricted',1)!;
+  const custom=writeRiskProfile(db,'owner',null,{name:'Ten dollar limit',rules:{...unrestricted.rules,dailyLoss:{mode:'lock',unit:'usd',value:10}}});
+  assert.ok('profile' in custom);
+  const profile=custom.profile!;
+  const riskDetail=createReplaySession(db,'owner',{name:'Risk V2',startingBalance:10000,startTime,endTime,riskProfile:{id:profile.id,version:1}})!;
+  const riskSave=(raw:unknown)=>saveMultiMarketReplaySession(db,'owner',riskDetail.id,raw,dir);
+  const ctx={profile,session:riskDetail,events:[] as any[]};
+  const rc=createMergedReplayCursor(sources);
+  let frame=await rc.nextFrame(rc.initial()),rs=advanceMarketFrame(createMultiMarketReplay(sources),frame.clock,frame.events).state;
+  rs=submitRiskManagedMarketOrder(rs,'MGC::',{type:'market',direction:'short',quantity:1},ctx).state;
+  rs=submitRiskManagedMarketOrder(rs,'MNQ::',{type:'limit',direction:'long',quantity:1,price:98},ctx).state;
+  const riskPayload=(revision:number,events:any[],execution=rs)=>({revision,checkpoint:{...snapshot(),...createMarketExecutionCheckpoint(execution,frame.checkpoint),riskEvents:events},trades:execution.trades});
+  assert.deepEqual(await riskSave(riskPayload(0,[])),{revision:1});
+  assert.equal((assignReplayRisk(db,'owner',riskDetail.id,{revision:1,profile:{id:'unrestricted',version:1}}) as any).status,409);
+  assert.equal((deleteRiskProfile(db,'owner',profile.id,{version:1}) as any).status,409);
+  frame=await rc.nextFrame(frame.checkpoint);
+  rs=advanceRiskManagedMarketFrame(rs,frame.clock,frame.events,ctx).state;
+  const {closeRiskManagedMarketPosition}=require('../../../client/utils/multiMarketRisk');
+  const loss=closeRiskManagedMarketPosition(rs,'MGC::',marketBook(rs,'MGC::').position.id,ctx);
+  rs=loss.state;
+  const events=loss.risk.events;
+  assert.equal(events.length,1);assert.equal(events[0].value,10);
+  assert.equal(marketBook(rs,'MNQ::').pendingOrder,null);
+  assert.equal((await riskSave(riskPayload(1,[])) as any).status,400);
+  assert.deepEqual(await riskSave(riskPayload(1,events)),{revision:2});
+  const resumedRisk=getReplaySession(db,'owner',riskDetail.id)!;
+  assert.deepEqual(resumedRisk.checkpoint.riskEvents,events);assert.equal(resumedRisk.riskProfile.id,profile.id);
+  const badEntry=submitMarketReplayOrder(rs,'MNQ::',{type:'market',direction:'long',quantity:1}).state;
+  assert.equal((await riskSave(riskPayload(2,events,badEntry)) as any).status,400);
+  const overrides=overrideRisk(profile,loss.risk,rs.clock-1,'Reviewed');
+  assert.equal((await riskSave(riskPayload(2,overrides,badEntry)) as any).status,400);
+  assert.equal((await riskSave(riskPayload(2,[{...events[0],value:11}])) as any).status,400);
+  assert.deepEqual(await riskSave(riskPayload(2,overrides)),{revision:3});
+  const added=submitRiskManagedMarketOrder(rs,'MNQ::',{type:'market',direction:'long',quantity:1},{...ctx,events:overrides});
+  assert.equal(added.error,undefined);
+  assert.deepEqual(await riskSave(riskPayload(3,overrides,added.state)),{revision:4});
+  assert.equal((assignReplayRisk(db,'owner',riskDetail.id,{revision:4,profile:{id:'unrestricted',version:1}}) as any).status,409);
+  // A separate saved flat account permits a revision-checked profile change.
+  const flat=createReplaySession(db,'owner',{name:'Flat V2',startingBalance:10000,startTime,endTime})!;
+  const flatState=advanceMarketFrame(createMultiMarketReplay(sources),frame.clock,frame.events).state;
+  const flatSave={revision:0,checkpoint:{...snapshot(),...createMarketExecutionCheckpoint(flatState,frame.checkpoint)},trades:[]};
+  assert.deepEqual(await saveMultiMarketReplaySession(db,'owner',flat.id,flatSave,dir),{revision:1});
+  assert.equal((assignReplayRisk(db,'other',flat.id,{revision:1,profile:{id:profile.id,version:1}}) as any).status,404);
+  assert.equal((assignReplayRisk(db,'owner',flat.id,{revision:0,profile:{id:profile.id,version:1}}) as any).status,409);
+  assert.equal((assignReplayRisk(db,'owner',flat.id,{revision:1,profile:{id:profile.id,version:1}}) as any).revision,2);
+  assert.equal(getReplaySession(db,'owner',flat.id)!.riskHistory.at(-1)!.time,frame.clock-1);
  }finally{db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });

@@ -6,6 +6,7 @@ import { readConcentrationSettings, validateConcentrationObservation } from './c
 import type { Db } from './connection';
 import { randomUUID } from 'node:crypto';
 import { assertMarketSourceIdentities, verifyMarketSourceBoundaries } from '../services/replay-source-validation';
+const {evaluateMarketRisk}=require('../../../client/utils/personalRisk') as {evaluateMarketRisk:(profile:RiskProfile,session:{startingBalance:number},trades:Json[],books:Json[],time:number,events:Json[])=>{rows:{locked:boolean}[];events:Json[]}};
 const {validateMarketExecution}=require('../../../client/utils/multiMarketCheckpoint') as {validateMarketExecution:(checkpoint:unknown,trades:unknown)=>boolean};
 const {validateMarketExecutionTransition}=require('../../../client/utils/multiMarketCheckpointTransition') as {validateMarketExecutionTransition:(prior:unknown,priorTrades:unknown,next:unknown,nextTrades:unknown)=>boolean};
 import { availablePracticeMonths, pickPracticeMonth, replayRangeCovered, PRACTICE_POOL_SIZE, practiceMarketChoices, replayCoverage, coverageIncludes, type PracticeMonth } from './replay-practice';
@@ -291,13 +292,13 @@ export function assignReplayRisk(db:Db,owner:string,session:string,input:unknown
   if(!row)return {error:'Session not found.',status:404} as const;
   if(row.revision!==input.revision)return {error:'Session changed on another device. Reopen it before assigning risk.',status:409} as const;
   const detail=view(db,row,true);
-  if(detail.checkpoint?.version===2)return {error:'Multi-market risk assignment is not enabled yet.',status:409} as const;
-  if(detail.sealed||detail.status==='completed'||detail.accountStatus==='depleted'||detail.checkpoint?.position||detail.checkpoint?.pendingOrder)return {error:'Choose a risk profile in an active session while flat and without working orders.',status:409} as const;
+  const execution=executionSummary(detail.checkpoint??null);
+  if(detail.sealed||detail.status==='completed'||detail.accountStatus==='depleted'||execution.positions.length||execution.working)return {error:'Choose a risk profile in an active session while flat and without working orders.',status:409} as const;
   const profile=findRiskProfile(db,owner,input.profile.id,input.profile.version);
   if(!profile)return {error:'Risk profile version unavailable.',status:400} as const;
   const current=readRiskAssignment(db,owner,detail.accountId);
   if(current.id===profile.id&&current.version===profile.version)return {profile,revision:row.revision};
-  recordRiskAssignment(db,detail.accountId,session,profile,detail.checkpoint?.time??null,detail.tradeCount);
+  recordRiskAssignment(db,detail.accountId,session,profile,detail.checkpoint?.version===2?detail.checkpoint.cursor.clock-1:detail.checkpoint?.time??null,detail.tradeCount);
   db.prepare('UPDATE replay_sessions SET revision=revision+1,updated_at=? WHERE id=? AND user_id=?').run(new Date().toISOString(),session,owner);
   return {profile,revision:row.revision+1};
  })();
@@ -322,13 +323,14 @@ function validRiskEvents(db:Db,row:Row,accountId:string,c:Json,prior:Json|null,r
  // Classic backtests may seek backward before any execution evidence exists.
  // Assignment history remains ordered by mutation, not by the pre-trade cursor.
  const assignedAt=assignment&&assignment.tradeCount>0?assignment.time:null;
- const previousTime=old.length||previousTradeCount||prior?.position||prior?.pendingOrder?prior?.time:null;
+ const previousTime=prior?.version===2?prior.cursor.clock-1:old.length||previousTradeCount||prior?.position||prior?.pendingOrder?prior?.time:null;
+ const time=c.version===2?c.cursor.clock-1:c.time;
  const known=new Map<string,RiskProfile>(history.map(h=>[h.profile.id+':'+h.profile.version,h.profile]));
  const seen=new Set<string>();
  let lastTime=-Infinity,lastCount=0;
  for(let i=0;i<next.length;i++){
   const e=next[i];
-  if(!record(e)||!['trigger','override'].includes(e.kind)||typeof e.profileKey!=='string'||!RULE_IDS.includes(e.rule)||typeof e.day!=='string'||!integer(e.time)||e.time>c.time||e.time*1000<Date.parse(row.start_time)||riskTradingDay(e.time)!==e.day||!integer(e.tradeCount)||e.tradeCount<lastCount||e.tradeCount>tradeCount||e.time<lastTime||(e.positionId!==null&&!id(e.positionId)))return false;
+  if(!record(e)||!['trigger','override'].includes(e.kind)||typeof e.profileKey!=='string'||!RULE_IDS.includes(e.rule)||typeof e.day!=='string'||!integer(e.time)||e.time>time||e.time*1000<Date.parse(row.start_time)||riskTradingDay(e.time)!==e.day||!integer(e.tradeCount)||e.tradeCount<lastCount||e.tradeCount>tradeCount||e.time<lastTime||(e.positionId!==null&&!id(e.positionId)))return false;
   if(i>=old.length&&(e.profileKey!==currentKey||e.time<(previousTime??-Infinity)||e.time<(assignedAt??-Infinity)))return false;
   lastTime=e.time;lastCount=e.tradeCount;
   const p=known.get(e.profileKey),rule=p?.rules?.[e.rule as keyof RiskProfile['rules']];
@@ -483,12 +485,51 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
 // Internal finite-backtest V2 transaction. No route calls this yet. Until
 // account-wide risk/strategy, concentration, practice masks and final
 // settlement are wired, do not enable saved multi-market trading in the UI.
-const v2Fields=new Set(['version','cursor','orderSequence','books','layout','speed','speedMode','quantity','quantityPresets','orderType','orderPrice']);
+const v2Fields=new Set(['version','cursor','orderSequence','books','layout','speed','speedMode','quantity','quantityPresets','orderType','orderPrice','riskEvents']);
 function v2Workspace(c:Json){
  return Object.keys(c).every(k=>v2Fields.has(k))&&c.speedMode==='time'&&integer(c.speed)&&c.speed>=1&&c.speed<=1200&&qty(c.quantity)
   &&Array.isArray(c.quantityPresets)&&c.quantityPresets.length===5&&c.quantityPresets.every(qty)&&type(c.orderType)
   &&typeof c.orderPrice==='string'&&c.orderPrice.length<=80&&record(c.layout)&&c.layout.v===1&&c.layout.kind==='grid'
   &&Array.isArray(c.layout.cells)&&c.layout.cells.length>=1&&c.layout.cells.length<=4;
+}
+// Validate saved risk evidence against the combined current snapshot. Like
+// V1, this is a browser simulator, not independent market re-execution.
+// An override must commit separately before any new exposure/clock advance.
+function validV2RiskSnapshot(db:Db,row:Row,accountId:string,c:Json,prior:Json|null,trades:Json[],existing:Json[]){
+ if(!validRiskEvents(db,row,accountId,c,prior,false,trades.length,existing.length))return false;
+ const events=(c.riskEvents??[]) as Json[],old=(prior?.riskEvents??[]) as Json[];
+ const profile=readRiskAssignment(db,row.user_id,accountId),key=profile.id+':'+profile.version;
+ const books=c.books.map((b:Json,i:number)=>({...b,instrument:c.cursor.sources[i].instrument})) as Json[];
+ const executions=[...trades,...books.flatMap(b=>b.position?[b.position]:[])];
+ const oldOpen=new Map<string,Json>((prior?.books??[]).flatMap((b:Json)=>b.position?[[b.position.id,b.position]]:[]));
+ const savedIds=new Set(existing.map(t=>t.id)),allIds=new Set(executions.map(t=>t.id));
+ const sources=new Map<string,Json>(c.cursor.sources.map((s:Json)=>[s.key,s]));
+ const additions=events.slice(old.length);
+ if(additions.some(e=>e.positionId!==null&&!allIds.has(e.positionId)))return false;
+ const newlyOverridden=additions.some(e=>e.kind==='override');
+ if(newlyOverridden&&(!prior||c.cursor.clock!==prior.cursor.clock||c.orderSequence!==prior.orderSequence||trades.length!==existing.length||
+  JSON.stringify(c.books)!==JSON.stringify(prior.books)))return false;
+ // A lock already committed at an earlier save remains authoritative until
+ // a separately saved override or a new historical trading day.
+ const wasLocked=(time:number)=>{
+  const day=riskTradingDay(time);
+  return RULE_IDS.some(rule=>profile.rules[rule].mode==='lock'&&old.some(e=>e.profileKey===key&&e.day===day&&e.rule===rule&&e.kind==='trigger'&&e.time<=time)
+   &&!old.some(e=>e.profileKey===key&&e.day===day&&e.rule===rule&&e.kind==='override'&&e.time<=time));
+ };
+ for(const t of executions){
+  if(savedIds.has(t.id))continue;
+  const source=sources.get(t.marketKey)!;
+  for(const f of t.fills.slice(oldOpen.get(t.id)?.fills.length??0)){
+   const time=f.time+source.intervalSeconds-1;
+   if(f.kind==='entry'&&wasLocked(time))return false;
+  }
+ }
+ const risk=evaluateMarketRisk(profile,{startingBalance:row.starting_balance_cents/100},trades,books,c.cursor.clock-1,events);
+ // Every reached current-day threshold must have recorded evidence. No
+ // exposure-increasing order can remain working under an active lock.
+ if(risk.events.length!==events.length)return false;
+ if(risk.rows.some(r=>r.locked)&&books.some(b=>b.pendingOrder&&(!b.position||b.pendingOrder.direction===b.position.direction)))return false;
+ return true;
 }
 export async function saveMultiMarketReplaySession(db:Db,owner:string,session:string,input:unknown,normalizedDir?:string){
  if(!record(input)||!integer(input.revision)||input.revision<0||!record(input.checkpoint)||!Array.isArray(input.trades)
@@ -507,7 +548,7 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
  const checkEligible=(row:Row)=>{
   const m=membership(db,row);
   const prior=row.checkpoint_json?JSON.parse(row.checkpoint_json):null;
-  return m.mode==='backtest'&&m.sequence===m.sessionCount&&m.maskVersion==null&&(!prior||prior.version===2)&&readRiskAssignment(db,owner,m.accountId).id==='unrestricted';
+  return m.mode==='backtest'&&m.sequence===m.sessionCount&&m.maskVersion==null&&(!prior||prior.version===2);
  };
  if(!checkEligible(first))return {error:'This account is not eligible for the internal multi-market save path.',status:409} as const;
  if(c.cursor.sources.some((s:Json)=>s.firstTime*1000<start||s.lastTime*1000>end))return {error:'Historical sources are outside this session.',status:400} as const;
@@ -525,6 +566,7 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
    assertMarketSourceIdentities(db,owner,start,end,c.cursor);
    validateMarketExecutionTransition(prior,existing,c,trades);
   }catch{return {error:'Saved source or execution history changed.',status:409} as const;}
+  if(!validV2RiskSnapshot(db,row,membership(db,row).accountId,c,prior,trades,existing))return {error:'Invalid or changed multi-market personal risk history.',status:400} as const;
   const next=executionSummary(c),previous=executionSummary(prior);
   const finalClock=Math.min(...c.cursor.sources.map((s:Json)=>s.lastTime+s.intervalSeconds));
   if(c.cursor.clock===finalClock&&(next.positions.length||next.working))return {error:'Close positions and cancel orders at the end of the period.',status:400} as const;
