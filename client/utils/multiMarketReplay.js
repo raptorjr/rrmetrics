@@ -38,7 +38,7 @@ function applyResult(state,book,result,revealedAt){
 // The caller owns merging/paging all registered streams and must prove that
 // the frame is complete. A missing candle is never synthesized or filled.
 // Raw candle.time stays the original source timestamp, not the reveal clock.
-function advanceMarketFrame(state,clock,events){
+function advanceMarketFrame(state,clock,events,beforeExposure=null){
  if(!Number.isSafeInteger(clock)||clock<=0||(state.clock!==null&&clock<=state.clock)
     ||!Array.isArray(events)||!events.length)return {error:'Invalid or repeated replay clock.'};
  const byKey=new Map();
@@ -56,21 +56,50 @@ function advanceMarketFrame(state,clock,events){
  // Stable configured order for ties, not chart focus or arrival order.
  let next={...state,clock};
  const outcomes=[];
- for(const original of state.books){
-  const bar=byKey.get(original.key);
-  if(!bar)continue;
-  const book={...marketBook(next,original.key),lastBar:bar};
-  next=replaceBook(next,book);
-  const result=advanceReplayOrders(book.position,book.pendingOrder,bar,specOf(book));
-  if(!result)continue;
+ const apply=(book,result)=>{
+  if(!result)return;
   if(result.error){
    next=replaceBook(next,{...book,pendingOrder:result.pendingOrder});
    outcomes.push({marketKey:book.key,error:result.error});
-   continue;
+   return;
   }
   const applied=applyResult(next,book,result,clock);
   next=applied.state;
   outcomes.push({marketKey:book.key,reason:result.reason,price:result.price,trade:applied.trade});
+ };
+ const adds=book=>book.pendingOrder&&(!book.position||book.position.direction===book.pendingOrder.direction);
+ if(!beforeExposure){
+  // Legacy preview semantics remain intact.
+  for(const original of state.books){
+   const bar=byKey.get(original.key);
+   if(!bar)continue;
+   const book={...marketBook(next,original.key),lastBar:bar};
+   next=replaceBook(next,book);
+   apply(book,advanceReplayOrders(book.position,book.pendingOrder,bar,specOf(book)));
+  }
+ }else{
+  // Atomic risk-managed frame: publish marks, process protective exits
+  // and reductions in ALL markets, then assess account-wide limits.
+  // Never let an earlier configured market fill new exposure before a
+  // later configured market's same-frame loss/reduction is known.
+  for(const original of state.books){
+   const bar=byKey.get(original.key);
+   if(!bar)continue;
+   const book={...marketBook(next,original.key),lastBar:bar};
+   next=replaceBook(next,book);
+   apply(book,advanceReplayOrders(book.position,adds(book)?null:book.pendingOrder,bar,specOf(book)));
+  }
+  const allow=beforeExposure(next);
+  for(const original of state.books){
+   const book=marketBook(next,original.key);
+   if(!adds(book))continue;
+   if(!allow){
+    next=replaceBook(next,{...book,pendingOrder:null});
+    outcomes.push({marketKey:book.key,reason:'Personal risk lockout: working exposure cancelled'});
+   }else if(byKey.has(book.key)){
+    apply(book,advanceReplayOrders(book.position,book.pendingOrder,book.lastBar,specOf(book)));
+   }
+  }
  }
  return {state:next,outcomes};
 }
