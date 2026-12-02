@@ -76,7 +76,14 @@ function usePaperTrading(leaveGuard){
    if(!pending)items.push({label:'Close position at market',onSelect:()=>closeFromChart(p.id)});
   }
   if(pending)items.push({label:'Cancel pending order',onSelect:()=>cancelPendingOrder(pending.id)});
-  return p||pending?items:replayOrderMenu(price,t.price,quantityPresets,quantity,v=>formatPrice(v,s.spec.decimals),order=>openPosition(order.direction,order));
+  // An open position does not prevent valid scale-in/out orders.
+  // Never show new orders while another is working, and reject a menu
+  // selection if its session/order state changed since the menu opened.
+  if(!pending)items.push(...replayOrderMenu(price,t.price,quantityPresets,quantity,v=>formatPrice(v,s.spec.decimals),order=>{
+   if(stateRef.current===s)openPosition(order.direction,order);
+   else setError('Trading state changed. Reopen the chart menu.');
+  },{spec:s.spec,position:p}));
+  return items;
  };
  const savePresets=()=>{const values=presetDraft.map(Number);if(values.some(v=>!Number.isInteger(v)||v<1||v>100)){setError('Each preset must be a whole number from 1 to 100.');return;}setQuantityPresets(values);setQuantity(values[0]);setEditingPresets(false);setError('');};
  const exportSession=()=>{
@@ -87,7 +94,7 @@ function usePaperTrading(leaveGuard){
  const stats=calculateTradeStats(state?.trades||[]),position=state?.position||null,pendingOrder=state?.pendingOrder||null;
  const unrealizedPnl=position&&currentPrice>0?calculateTradePnl(position,currentPrice,spec.pointValue):0,realizedOpenPnl=position?.realizedPnl??0;
  return {state,ready,available,error,timingReport:()=>({...timingRef.current,lastEligibleAgeMs:tickRef.current?Date.now()-tickRef.current.receivedAt:null}),start,reset,resume,exportSession,disconnect,onStatus,onTrade,onIntegrityIssue:()=>pause('Rejected market trade message; execution suspended.'),chartMenuItems,modifyPendingOrder,cancelPendingOrder,applyPositionLevels,closeFromChart,stats,realized:stats.netPnl+realizedOpenPnl,unrealizedPnl,currentPrice,
-  ticket:{orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading:!ready,unrealizedPnl,realizedOpenPnl,error,message:state?.message,changeOrderType:type=>{setOrderType(type);setOrderPrice(seedReplayOrderPrice(type,tickRef.current?.price,spec));setError('');},setOrderPrice,setError,resetOrderPrice:()=>setOrderPrice(seedReplayOrderPrice(orderType,tickRef.current?.price,spec)),adjustQuantity:delta=>setQuantity(v=>Math.max(1,Math.min(100,v+delta))),setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked:()=>!ready,closeDisabled:!ready||!!pendingOrder}
+  ticket:{stableMarketPending:true,orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading:!ready,unrealizedPnl,realizedOpenPnl,error,message:state?.message,changeOrderType:type=>{setOrderType(type);setOrderPrice(seedReplayOrderPrice(type,tickRef.current?.price,spec));setError('');},setOrderPrice,setError,resetOrderPrice:()=>setOrderPrice(seedReplayOrderPrice(orderType,tickRef.current?.price,spec)),adjustQuantity:delta=>setQuantity(v=>Math.max(1,Math.min(100,v+delta))),setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked:()=>!ready,closeDisabled:!ready||!!pendingOrder}
  };
 }
 module.exports=usePaperTrading;

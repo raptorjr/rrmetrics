@@ -277,3 +277,31 @@ test('open position colour follows unrealized P/L for either side, not previousl
   assert.equal(replayPositionColors(scaled, 100.25, spec).entry, '#1fa874');
   assert.equal(replayPositionColors(scaled, 100, spec).entry, '#e8505b');
 });
+
+
+test('paper menu offers explicitly priced adjacent pending orders at market and valid scale quantities',()=>{
+ const spec={tickSize:.25,decimals:2,pointValue:2},submitted=[];
+ const menu=replayOrderMenu(100,100,[1,2,5],1,String,order=>submitted.push(order),{spec});
+ assert.deepEqual(menu.map(x=>x.label),['Market Buy','Market Sell','Stop Buy @ 100.25','Limit Sell @ 100.25','Limit Buy @ 99.75','Stop Sell @ 99.75']);
+ menu[4].submenu[1].onSelect();
+ assert.deepEqual(submitted,[{direction:'long',type:'limit',quantity:2,price:99.75}]);
+ const position={direction:'long',quantity:2};
+ const scaling=replayOrderMenu(99,100,[1,2,5],1,String,()=>{},{spec,position});
+ assert.deepEqual(scaling.map(x=>x.label),['Market Buy','Market Sell','Limit Buy @ 99','Stop Sell @ 99']);
+ assert.equal(scaling[0].submenu.length,3);
+ assert.equal(scaling[1].submenu.length,2);
+ assert.equal(scaling[3].submenu.length,2);
+ // Virtual's existing behavior is preserved unless the optional spec is supplied.
+ assert.deepEqual(replayOrderMenu(100,100,[1,2],1,String,()=>{}).map(x=>x.label),['Market Buy','Market Sell']);
+});
+test('paper menu and ticket keep order guards and compact transient market status',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const hook=fs.readFileSync(path.join(__dirname,'usePaperTrading.js'),'utf8');
+ const panel=fs.readFileSync(path.join(__dirname,'../components/shared/TradingOrderPanel.jsx'),'utf8');
+ assert.match(hook,/if\(!pending\)items\.push\(\.\.\.replayOrderMenu/);
+ assert.match(hook,/if\(stateRef\.current===s\)openPosition/);
+ assert.match(panel,/const transient=stableMarketPending&&pendingOrder\?\.type==='market'/);
+ assert.match(panel,/\{pendingOrder && !transient &&/);
+ assert.match(panel,/const disabled = !!pendingOrder \|\| !!draftError \|\| blocked\(direction\)/);
+ assert.match(panel,/Working market order/);
+});

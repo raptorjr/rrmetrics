@@ -613,3 +613,8 @@ Initialize TradeCanvas's headless TradingManager and pointer handlers when the L
 ### Offline Live workspace
 
 Default explicit Demo source generates synthetic tick-aligned history and streamed trades in the browser, without provider authentication, REST or WebSockets. Share actual live chart/paper execution components and distinct demo identity/export. Condense connected controls into a status strip, move feed details behind an optional disclosure, add expanded workspace view and compact temporary account metrics. Existing Topstep access gate and imports unchanged. Demo requires no API key or secure origin; no broker orders or persistent trade data. Desktop acceptance pending.
+
+
+### Paper trading acceptance refinements
+
+User passed all six initial market execution/SL/TP/scale/close tests in offline Demo. Paper chart menu now exposes valid order types for scaling while a position is open, filters quantities by net-position constraints, and offers explicitly labeled one-tick-away pending prices when clicking exactly at market. No new order choices while a working order exists; stale menu state and latest-price validation still gate submission. Virtual menu behavior unchanged. Shared order panel has an opt-in stable market-pending presentation for Paper: retain submission locks and cancellation, avoid large transient card and opacity flash, reserve a compact status row and consistent position metrics. Actual browser acceptance pending.
