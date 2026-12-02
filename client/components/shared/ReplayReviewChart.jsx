@@ -22,7 +22,7 @@ const reviewFeatures={
 // chart stays mounted while scrubbing Management. Stage changes reset the
 // decision-local tools; timeframe changes only resample revealed bars.
 function ReviewChartView({result,source,session,timeframe,onTimeframe}){
- const host=useRef(null),widgetRef=useRef(null),initialized=useRef(false),callback=useRef(onTimeframe),[error,setError]=useState('');
+ const host=useRef(null),widgetRef=useRef(null),callback=useRef(onTimeframe),[error,setError]=useState('');
  callback.current=onTimeframe;
  useLayoutEffect(()=>{
   if(!host.current)return;
@@ -44,9 +44,9 @@ function ReviewChartView({result,source,session,timeframe,onTimeframe}){
    chart.setTimeFormatter(replayChartTimeFormatter(session));
    chart.setTimeZone(getDisplayTimeZone());
    chart.setHostReplayViewport(true);
-   widgetRef.current=widget;initialized.current=false;
+   widgetRef.current=widget;
   }catch(e){widget?.destroy();widget=null;setError('Unable to initialize review chart.');}
-  return()=>{widgetRef.current=null;initialized.current=false;widget?.destroy();};
+  return()=>{widgetRef.current=null;widget?.destroy();};
  },[source,session]);
  useLayoutEffect(()=>{
   const widget=widgetRef.current;if(!widget||!result)return;
@@ -54,7 +54,7 @@ function ReviewChartView({result,source,session,timeframe,onTimeframe}){
    widget.setData(result.bars,source.baseTimeframe);
    const chart=widget.getChart();
    chart.setExecutionHistory(result.history,{connect:true,quantities:true,formatTime:ms=>practiceTimeLabel(ms/1000,session)});
-   if(!initialized.current&&result.bars.length){chart.scrollToEnd();initialized.current=true;}
+   if(result.bars.length){chart.scrollToEnd();}
   }catch(e){setError('Unable to update review chart.');}
  },[result,source,session]);
  return <div className="relative flex-1 min-h-0 min-w-0">
