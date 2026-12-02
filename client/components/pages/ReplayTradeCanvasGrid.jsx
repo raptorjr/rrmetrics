@@ -126,7 +126,7 @@ const ReplayTradeCanvasGrid = ({
   const cacheRef=useRef(new Map()),requestsRef=useRef(new Map()),widgetStateRef=useRef(new WeakMap());
   useEffect(()=>{
     historyRef.current?.configure(appliedMemory.retainedResolution);
-    if(pagedMode){pagedSource?.resizeCache(appliedMemory.rawPages);for(const series of cacheRef.current.values())series.loader?.resizeCache(appliedMemory.rawPages);}
+    if(pagedMode){pagedSource?.resizeCache(appliedMemory.rawPages);for(const series of [...cacheRef.current.values(),...Object.values(marketSeries??{})])series.loader?.resizeCache(appliedMemory.rawPages);}
   },[appliedMemory,pagedSource,pagedMode]);
   const drawingBankRef=useRef(Object.create(null));
   const liveRef=useRef(null);
@@ -197,6 +197,8 @@ const ReplayTradeCanvasGrid = ({
     widgetStateRef.current.set(widget,{...state,symbol,candles:series.candles,base:series.baseTimeframe,count});
   };
   const loadMarket=async symbol=>{
+    const supplied=liveRef.current.marketSeries?.[symbol];
+    if(supplied?.market&&supplied.loader)return supplied;
     const cached=cacheRef.current.get(symbol);if(cached)return cached;
     if(requestsRef.current.has(symbol))return requestsRef.current.get(symbol);
     const market=marketFor(symbol);
@@ -262,8 +264,9 @@ const ReplayTradeCanvasGrid = ({
     const raw={...grid.captureLayout(),rrMultiSymbol:true};
     const sources={};
     for(const symbol of layoutSymbols(raw,liveRef.current.executionSymbol)){
-      if(symbol===liveRef.current.executionSymbol)continue;
-      const series=cacheRef.current.get(symbol);
+      const supplied=liveRef.current.marketSeries?.[symbol];
+      if(symbol===liveRef.current.executionSymbol&&!supplied?.loader)continue;
+      const series=supplied?.loader?supplied:cacheRef.current.get(symbol);
       if(!series)throw Error('Missing historical context source: '+symbol);
       sources[symbol]={marketKey:series.market.key,baseTimeframe:series.baseTimeframe,fingerprint:series.fingerprint,...(series.sourceMode?{sourceMode:series.sourceMode}:{})};
     }
@@ -456,7 +459,7 @@ const ReplayTradeCanvasGrid = ({
         let restoredLayout=null;
         if(restoreLayout){
           const symbols=layoutSymbols(restoreLayout,executionSymbol);
-          await Promise.all(symbols.filter(s=>s!==executionSymbol).map(async symbol=>{
+          await Promise.all(symbols.filter(s=>s!==executionSymbol||liveRef.current.marketSeries?.[s]?.loader).map(async symbol=>{
             const series=await loadMarket(symbol);
             const savedSource=restoreLayout.rrContextSources?.[symbol];
             if(!freshLayout){
