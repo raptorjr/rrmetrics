@@ -121,6 +121,15 @@ function moveMarketReplayOrder(state,key,orderId,newPrice){
 }
 // Gross USD account totals, not a margin model. Partial realized exits
 // belong to open books until the complete round trip enters closed history.
+function closeMarketReplayPosition(state,key,positionId){
+ const book=currentBook(state,key);
+ if(!book?.position||book.position.id!==positionId)return {error:'Position or current market mark unavailable.'};
+ const position=book.position;
+ const order={direction:position.direction==='long'?'short':'long',quantity:position.quantity};
+ const result=applyReplayFill(position,order,book.lastBar.close,book.lastBar.time,specOf(book),'Manual close');
+ // Close and cancel the adjustment for this position atomically.
+ return applyResult(state,book,{...result,pendingOrder:null},state.clock);
+}
 function multiMarketTotals(state,startingBalance){
  if(!Number.isFinite(startingBalance))throw Error('Invalid starting balance.');
  const realized=state.trades.reduce((sum,t)=>sum+t.pnl,0)+state.books.reduce((sum,b)=>sum+(b.position?.realizedPnl??0),0);
@@ -128,4 +137,4 @@ function multiMarketTotals(state,startingBalance){
  const cents=n=>Math.round(n*100)/100;
  return {realized:cents(realized),unrealized:cents(unrealized),balance:cents(startingBalance+realized),equity:cents(startingBalance+realized+unrealized)};
 }
-module.exports={createMultiMarketReplay,marketBook,advanceMarketFrame,submitMarketReplayOrder,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,multiMarketTotals};
+module.exports={createMultiMarketReplay,marketBook,advanceMarketFrame,submitMarketReplayOrder,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,closeMarketReplayPosition,multiMarketTotals};

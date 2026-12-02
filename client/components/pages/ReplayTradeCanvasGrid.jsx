@@ -35,6 +35,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
+  marketSeries=null, marketBooks=null, onMarketFocus,
   fullHeight, captureRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -47,7 +48,7 @@ const ReplayTradeCanvasGrid = ({
   spec, currentPrice, chartMenuItems, onOrderModify, onOrderCancel, onPositionModify, onPositionClose,
 }) => {
   const interactionRef = useRef(null);
-  interactionRef.current = { chartMenuItems, onOrderModify, onOrderCancel, onPositionModify, onPositionClose };
+  interactionRef.current = { chartMenuItems, onOrderModify, onOrderCancel, onPositionModify, onPositionClose, onMarketFocus };
   const hostRef = useRef(null);
   const goToRef = useRef(null);
   const settingsRef = useRef(null);
@@ -121,7 +122,7 @@ const ReplayTradeCanvasGrid = ({
   const desiredChartTheme=()=>chartPalette(getAppliedTheme(),desiredTheme());
   const applyTheme=()=>{const theme=desiredChartTheme();expectedThemeRef.current=chartPaletteMode(theme);gridRef.current?.setTheme(theme);setGridRevision(v=>v+1);};
   const chooseTheme=value=>{themeRef.current=value;setChartTheme(value);saveChartTheme(value);applyTheme();};
-  const [activeChart,setActiveChart]=useState(0);
+  const [activeChart,setActiveChart]=useState(0),activeChartRef=useRef(0);
   const cacheRef=useRef(new Map()),requestsRef=useRef(new Map()),widgetStateRef=useRef(new WeakMap());
   useEffect(()=>{
     historyRef.current?.configure(appliedMemory.retainedResolution);
@@ -130,7 +131,7 @@ const ReplayTradeCanvasGrid = ({
   const drawingBankRef=useRef(Object.create(null));
   const liveRef=useRef(null);
   const executionSymbol=executionMarket?replayMarketSymbol(executionMarket):ticker;
-  liveRef.current={executionSymbol,markets,baseCandles,baseTimeframe,replayTime,historicalStart,historicalEnd,pagedSource,pagedMode,paperMode};
+  liveRef.current={executionSymbol,markets,baseCandles,baseTimeframe,replayTime,historicalStart,historicalEnd,pagedSource,pagedMode,paperMode,marketSeries,marketBooks};
   const readIntervals=key=>{try{const value=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(value)?value.filter(v=>typeof v==='string'):[];}catch{return [];}};
   const intervalOptions=market=>replayChartIntervals(market?.baseTimeframe||baseTimeframe||timeframe,
     market?.availableTimeframes||availableTimeframes,readIntervals('tcw:tf-favorites'),
@@ -138,12 +139,14 @@ const ReplayTradeCanvasGrid = ({
   const marketFor=symbol=>liveRef.current.markets.find(m=>replayMarketSymbol(m)===symbol);
   const seriesFor=symbol=>{
     const live=liveRef.current;
+    if(live.marketSeries)return Object.hasOwn(live.marketSeries,symbol)?live.marketSeries[symbol]:null;
     return symbol===live.executionSymbol
       ? {candles:live.baseCandles,baseTimeframe:live.baseTimeframe,loader:live.pagedSource}
       : cacheRef.current.get(symbol);
   };
   const historyStatus=(widget,through=liveRef.current.replayTime)=>liveRef.current.pagedMode?historyRef.current?.status(widget.getChart(),through*1000)||'loading':'ready';
-  const isExecution=widget=>workspaceAllowsExecution(liveMode,liveRef.current.paperMode)&&canTradeReplayChart(widget,liveRef.current.executionSymbol,gridRef.current?.getWidgets()||[]) && !widgetStateRef.current.get(widget)?.loading;
+  const bookFor=widget=>liveRef.current.marketBooks?.[widget.getSymbol()];
+  const isExecution=widget=>workspaceAllowsExecution(liveMode,liveRef.current.paperMode)&&(liveRef.current.marketBooks?!!bookFor(widget)&&!!gridRef.current?.getWidgets().includes(widget):canTradeReplayChart(widget,liveRef.current.executionSymbol,gridRef.current?.getWidgets()||[])) && !widgetStateRef.current.get(widget)?.loading;
   const canInteract=widget=>isExecution(widget)&&historyStatus(widget)==='ready';
   const reportHistoryError=error=>{if(mountedRef.current)setContextError(error.message||'Unable to load chart history.');};
   const syncShared=(jumped=false)=>{
@@ -219,7 +222,7 @@ const ReplayTradeCanvasGrid = ({
     const other=gridRef.current?.getWidgets().find(w=>w!==widget&&w.getSymbol()===symbol&&!widgetStateRef.current.get(w)?.loading);
     chart.setDrawings(JSON.parse(JSON.stringify(other?other.getChart().getDrawings():drawingBankRef.current[symbol]||[])));
     chart.setOrders([]);chart.setPositions([]);chart.setExecutionHistory([]);appliedExecutionsRef.current.delete(chart);
-    chart.setFeatures({trading:symbol===liveRef.current.executionSymbol});
+    chart.setFeatures({trading:liveRef.current.marketBooks?!!liveRef.current.marketBooks[symbol]:symbol===liveRef.current.executionSymbol});
     const source=seriesFor(symbol);
     // Clear the outgoing data before updating the allowed timeframe menu.
     // No chart may show another instrument's price under its new symbol.
@@ -326,7 +329,10 @@ const ReplayTradeCanvasGrid = ({
       layoutPickerInToolbar: true,
       sharedDrawingTools: true,
       sync: { symbol: false, interval: false, crosshair: true, time: false, drawings: true, replay: false },
-      onChartSymbolChange: (widget,symbol)=>applySymbol(widget,symbol),
+      onChartSymbolChange: (widget,symbol)=>{
+        applySymbol(widget,symbol);
+        if(gridRef.current?.getWidgets()[activeChartRef.current]===widget)interactionRef.current.onMarketFocus?.(marketFor(symbol)?.key);
+      },
       onChartUnpark: widget=>{
         widget.setTheme(desiredChartTheme());
         const symbol=widget.getSymbol();
@@ -334,9 +340,14 @@ const ReplayTradeCanvasGrid = ({
         if(!peers.length&&Object.hasOwn(drawingBankRef.current,symbol))widget.getChart().setDrawings(JSON.parse(JSON.stringify(drawingBankRef.current[symbol])));
         setGridRevision(v=>v+1);
       },
-      onChartMenuItems: (widget,context)=>canInteract(widget)?guardMenuItems(interactionRef.current.chartMenuItems(context),()=>canInteract(widget)):[],
+      onChartMenuItems: (widget,context)=>{
+        if(!canInteract(widget))return [];
+        const symbol=widget.getSymbol(),key=marketFor(symbol)?.key;
+        return guardMenuItems(interactionRef.current.chartMenuItems(context,key),()=>canInteract(widget)&&widget.getSymbol()===symbol);
+      },
       onActiveChange: index => {
-        setActiveChart(index);
+        activeChartRef.current=index;setActiveChart(index);
+        const widget=gridRef.current?.getWidgets()[index];if(widget)interactionRef.current.onMarketFocus?.(marketFor(widget.getSymbol())?.key);
         if (onActiveChartChange) onActiveChartChange(index);
       },
       onChartAdd: widget => {
@@ -353,7 +364,7 @@ const ReplayTradeCanvasGrid = ({
         };
         matchVolumeColors();chart.on('styleChange',matchVolumeColors);chart.on('themeChange',matchVolumeColors);
         addReplayTradingSettingsButton(widget, () => openSettingsRef.current());
-        const goToButton=!liveMode&&widget.addToolbarButton({id:'rr-replay-go-to',label:'Go to',text:'Go to',side:'left',onClick:button=>{
+        const goToButton=!liveMode&&!marketSeries&&widget.addToolbarButton({id:'rr-replay-go-to',label:'Go to',text:'Go to',side:'left',onClick:button=>{
           const anchor=button.getClientRects().length?button:button.closest('.tcw-toolbar')?.querySelector('.tcw-toolbar-more');
           goToRef.current?.(anchor||button);
         }});
@@ -368,10 +379,10 @@ const ReplayTradeCanvasGrid = ({
           }
         }
         chart.setTradingConfig({ lineButtons: { reverse: false, trailStop: false, addStops: true, cancel: true, close: true, removeStops: true } });
-        chart.on('orderModify', event => {if(canInteract(widget))interactionRef.current.onOrderModify(event.payload);});
-        chart.on('orderCancel', event => {if(canInteract(widget))interactionRef.current.onOrderCancel(event.payload);});
-        chart.on('positionModify', event => {if(canInteract(widget))interactionRef.current.onPositionModify(event.payload);});
-        chart.on('positionClose', event => {if(canInteract(widget))interactionRef.current.onPositionClose(event.payload);});
+        chart.on('orderModify', event => {if(canInteract(widget))interactionRef.current.onOrderModify(event.payload,marketFor(widget.getSymbol())?.key);});
+        chart.on('orderCancel', event => {if(canInteract(widget))interactionRef.current.onOrderCancel(event.payload,marketFor(widget.getSymbol())?.key);});
+        chart.on('positionModify', event => {if(canInteract(widget))interactionRef.current.onPositionModify(event.payload,marketFor(widget.getSymbol())?.key);});
+        chart.on('positionClose', event => {if(canInteract(widget))interactionRef.current.onPositionClose(event.payload,marketFor(widget.getSymbol())?.key);});
         if(Object.hasOwn(drawingBankRef.current,widget.getSymbol()))chart.setDrawings(JSON.parse(JSON.stringify(drawingBankRef.current[widget.getSymbol()])));
         for(const event of ['drawingCreate','drawingUpdate','drawingRemove'])chart.on(event,()=>{
           if(restoredRef.current&&!widgetStateRef.current.get(widget)?.loading)rememberDrawings(widget,widget.getSymbol());
@@ -488,34 +499,44 @@ const ReplayTradeCanvasGrid = ({
       // Keep initialized chart trading handlers intact across Live/Paper
       // transitions. Clearing host state is independent of feature setup.
       if(!isExecution(widget)){chart.setOrders([]);chart.setPositions([]);return;}
-      chart.setTradingConfig({ pricePrecision: spec.decimals, tagSide,
-        positionColors: replayPositionColors(position, currentPrice, spec, getAppliedTheme().palettes[desiredTheme()]),
+      const marketBook=bookFor(widget);
+      const chartPosition=marketBook?marketBook.position:position;
+      const chartOrder=marketBook?marketBook.pendingOrder:pendingOrder;
+      const chartSpec=marketBook?marketBook.spec:spec;
+      const chartPrice=marketBook?marketBook.currentPrice:currentPrice;
+      chart.setTradingConfig({ pricePrecision: chartSpec.decimals, tagSide,
+        positionColors: replayPositionColors(chartPosition, chartPrice, chartSpec, getAppliedTheme().palettes[desiredTheme()]),
         positionLabel: ctx => {
-          const label = formatTradingAmounts({ ...ctx, currentPrice }, spec, labelUnits);
+          const label = formatTradingAmounts({ ...ctx, currentPrice:chartPrice }, chartSpec, labelUnits);
           return (ctx.side === 'buy' ? 'Long' : 'Short') + (label ? ' ' + label : '');
         },
-        protectiveAmountLabel: ctx => formatTradingAmounts({ ...ctx, currentPrice: snapReplayPrice(ctx.currentPrice, spec) }, spec, labelUnits),
-        orderDetailLabel: (order, price) => formatPendingDistance(order, snapReplayPrice(price, spec), currentPrice, spec, labelUnits),
+        protectiveAmountLabel: ctx => formatTradingAmounts({ ...ctx, currentPrice: snapReplayPrice(ctx.currentPrice, chartSpec) }, chartSpec, labelUnits),
+        orderDetailLabel: (order, price) => formatPendingDistance(order, snapReplayPrice(price, chartSpec), chartPrice, chartSpec, labelUnits),
       });
-      chart.setOrders(pendingOrder && pendingOrder.type!=='market' ? [{
-        id: pendingOrder.id, side: pendingOrder.direction === 'long' ? 'buy' : 'sell',
-        type: pendingOrder.type === 'stop_market' ? 'stop' : 'limit', price: pendingOrder.triggerPrice,
-        quantity: pendingOrder.quantity, draggable: true,
+      chart.setOrders(chartOrder && chartOrder.type!=='market' ? [{
+        id: chartOrder.id, side: chartOrder.direction === 'long' ? 'buy' : 'sell',
+        type: chartOrder.type === 'stop_market' ? 'stop' : 'limit', price: chartOrder.triggerPrice,
+        quantity: chartOrder.quantity, draggable: true,
       }] : []);
-      chart.setPositions(position ? [toReplayChartPosition(position, spec)] : []);
+      chart.setPositions(chartPosition ? [toReplayChartPosition(chartPosition, chartSpec)] : []);
     });
-  }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol,paperMode]);
+  }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol,paperMode,marketBooks]);
   // Reindex only when trade evidence, display settings or the chart identity changes.
   useEffect(()=>{
     const grid=gridRef.current;if(!grid)return;
     grid.getWidgets().forEach(widget=>{
-      const chart=widget.getChart(),trades=isExecution(widget)?chartExecutions:null;
+      const chart=widget.getChart(),book=bookFor(widget),trades=isExecution(widget)?(book?replayExecutionHistory(book.closedTrades,book.position,executionHistory):chartExecutions):null;
       const previous=appliedExecutionsRef.current.get(chart);
       if(previous?.trades===trades&&previous?.options===executionOptions)return;
       chart.setExecutionHistory(trades??[],executionOptions);
       appliedExecutionsRef.current.set(chart,{trades,options:executionOptions});
     });
-  },[chartExecutions,executionOptions,executionSymbol,gridRevision,paperMode]);
+  },[chartExecutions,executionOptions,executionSymbol,gridRevision,paperMode,marketBooks,executionHistory]);
+  useEffect(()=>{
+    if(!marketBooks)return;
+    const widgets=gridRef.current?.getWidgets()||[],widget=widgets[Math.min(activeChartRef.current,widgets.length-1)];
+    if(widget)interactionRef.current.onMarketFocus?.(marketFor(widget.getSymbol())?.key);
+  },[gridRevision,activeChart]);
   return (
     <>
       {/* Shared toolbar/status bar leave the widget's feature-scoped root. Keep replay-only visibility rules on the workspace. */}
@@ -588,7 +609,7 @@ const ReplayTradeCanvasGrid = ({
         return (state?.loading||behind||waiting)&&cell?createPortal(<div className={catchingUp?'rr-replay-sync-pending absolute top-2 right-2 z-20 pointer-events-none':'absolute inset-0 z-20 pointer-events-none flex items-center justify-center bg-bg-page/75'}><div role="status" className="rounded-lg bg-bg-surface border border-border px-4 py-3 text-center text-sm text-text-primary shadow-lg">{!catchingUp&&<div className="mx-auto mb-2 h-6 w-6 rounded-full border-2 border-accent border-t-transparent animate-spin"/>}{series?.failed||history==='error'?'Historical chart data unavailable. Retry below.':catchingUp?'Synchronizing…':<>Loading {marketFor(widget.getSymbol())?.label||widget.getSymbol()} historical data…</>}</div></div>,cell,'loading-'+index):null;
       })}
       {contextError&&<div className="absolute bottom-3 left-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{contextError}<button className="ml-2 underline" onClick={()=>{for(const series of cacheRef.current.values())series.failed=false;historyRef.current?.retry();setContextError('');setGridRevision(v=>v+1);void syncShared().catch(reportHistoryError);}}>Retry / dismiss</button></div>}
-      {!liveMode&&<ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>}
+      {!liveMode&&!marketSeries&&<ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>}
       <ReplayTradingSettings dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} showNavigation={showNavigation} onNavigationChange={setShowNavigation} spec={spec}
         executionHistory={executionHistory} onExecutionHistoryChange={setExecutionHistory} chartTheme={chartTheme} onChartThemeChange={chooseTheme} memory={memoryDraft} onMemoryChange={setMemoryDraft} pagedMode={pagedMode} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />
     </>

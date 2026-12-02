@@ -1,0 +1,40 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {createPreviewFrames}=require('./multiMarketPreview');
+const {createMultiMarketReplay,advanceMarketFrame,submitMarketReplayOrder,marketBook,closeMarketReplayPosition}=require('./multiMarketReplay');
+const bar=(time,close)=>({time,open:close,high:close,low:close,close});
+test('merged real candle frames include ties and stop at earliest market end',()=>{
+ const sources=[{key:'a',instrument:'MNQ',intervalSeconds:10,bars:[bar(0,100),bar(10,101),bar(20,102),bar(30,103),bar(40,104),bar(50,105),bar(60,106)]},{key:'b',instrument:'MGC',intervalSeconds:30,bars:[bar(0,200),bar(30,201)]}];
+ const r=createPreviewFrames(sources);
+ assert.equal(r.cutoff,60);assert.equal(r.initialIndex,2);
+ assert.deepEqual(r.frames.map(f=>[f.clock,f.events.map(e=>e.marketKey)]),[[10,['a']],[20,['a']],[30,['a','b']],[40,['a']],[50,['a']],[60,['a','b']]]);
+ let s=createMultiMarketReplay(sources);
+ for(let i=0;i<=r.initialIndex;i++)s=advanceMarketFrame(s,r.frames[i].clock,r.frames[i].events).state;
+ s=submitMarketReplayOrder(s,'a',{direction:'long',quantity:1,type:'market'}).state;
+ s=submitMarketReplayOrder(s,'b',{direction:'short',quantity:1,type:'market'}).state;
+ const a=marketBook(s,'a').position,b=marketBook(s,'b').position;
+ s=advanceMarketFrame(s,r.frames[3].clock,r.frames[3].events).state;
+ assert.ok(closeMarketReplayPosition(s,'b',b.id).error);
+ assert.ok(closeMarketReplayPosition(s,'a',b.id).error);
+ s=closeMarketReplayPosition(s,'a',a.id).state;
+ assert.equal(s.trades[0].marketKey,'a');assert.equal(s.trades[0].pnl,2);
+ assert.equal(marketBook(s,'b').position.id,b.id);
+});
+test('overlap, malformed candles and duplicate market sources fail closed',()=>{
+ const a={key:'a',intervalSeconds:10,bars:[bar(0,100),bar(10,101)]},b={key:'b',intervalSeconds:10,bars:[bar(100,200),bar(110,201)]};
+ assert.throws(()=>createPreviewFrames([a,b]));
+ assert.throws(()=>createPreviewFrames([a,{...a}]));
+ assert.throws(()=>createPreviewFrames([a,{...b,bars:[bar(0,200),bar(0,201)]}]));
+});
+test('preview is explicitly isolated and uses market-scoped chart routing',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const read=p=>fs.readFileSync(path.join(__dirname,'../components/',p),'utf8');
+ const page=read('pages/ReplaySessionsPage.jsx'),workspace=read('pages/MultiMarketPreviewWorkspace.jsx'),grid=read('pages/ReplayTradeCanvasGrid.jsx');
+ assert.match(page,/if\(preview\)return <MultiMarketPreviewWorkspace/);
+ assert.match(page,/session\.mode==='backtest'&&<button[^>]+onClick=\{\(\)=>action\('multiMarketPreview'\)\}/);
+ assert.doesNotMatch(workspace,/\/api\/backtesting\/replay-sessions/);
+ assert.match(workspace,/No strategy\/risk enforcement/);
+ assert.match(workspace,/marketSeries=\{loaded\.series\} marketBooks=\{books\}/);
+ assert.match(grid,/widget\.getSymbol\(\)===symbol/);
+ assert.match(grid,/marketFor\(widget\.getSymbol\(\)\)\?\.key/);
+});
