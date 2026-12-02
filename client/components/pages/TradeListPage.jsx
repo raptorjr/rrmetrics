@@ -95,7 +95,7 @@ const DailyMetric = ({ label, value, valueClass = 'text-text-primary' }) => (
   </div>
 );
 
-const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strategyRules, dailyNotes = [], onSaveNote, onDeleteNote,instrumentSelection=null,onInstrumentChange,period='all',setPeriod,tradeFilters,setTradeFilters }) => {
+const TradeListPage = ({ trades, triggerReload, onEdit, tags, strategyRules, dailyNotes = [], onSaveNote, onDeleteNote,instrumentSelection=null,onInstrumentChange,period='all',setPeriod,tradeFilters,setTradeFilters }) => {
   const {searchTicker,sideFilters,filterTags,trackingView}=tradeFilters;
   const updateTradeFilter=(key,value)=>setTradeFilters(old=>({...old,[key]:typeof value==='function'?value(old[key]):value}));
   const setSearchTicker=value=>updateTradeFilter('searchTicker',value);
@@ -567,12 +567,6 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
         <div>
           <h1 className="text-2xl font-bold text-text-primary">Trades</h1>
           <p className="text-text-secondary text-sm mt-1">Manage and review your trade history</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <button className="flex items-center gap-2 px-4 py-2.5 bg-accent text-accent-text text-sm font-semibold rounded-lg hover:brightness-110 transition-all" onClick={onOpenForm}>
-            <Icons.Plus className="w-4 h-4" />
-            New Trade
-          </button>
         </div>
       </div>
 

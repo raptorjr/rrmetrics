@@ -1,6 +1,6 @@
 const helper = require('./helper.js');
 const { authFetch } = helper;
-const {nextReloadRevision,syncRefreshState}=require('./utils/tradeSyncRefresh');
+const {nextReloadRevision,syncRefreshState,createSyncNotice,selectSyncNotice}=require('./utils/tradeSyncRefresh');
 const React = require('react');
 const { NO_ACCOUNTS, getTradeAccountEntries } = require('./utils/accountIdentity');
 const { useState, useEffect } = React;
@@ -65,7 +65,22 @@ const App = () => {
   const [syncPopupOpen, setSyncPopupOpen] = useState(false);
   const [brokerStatuses, setBrokerStatuses] = useState([]);
   const [toast, setToast] = useState(null);
-  const [syncNotification, setSyncNotification] = useState(null);
+  const [autoSyncNotice, setAutoSyncNotice] = useState(null);
+  const [manualSyncNotice, setManualSyncNotice] = useState(null);
+  const manualSyncLock=React.useRef(false);
+  const syncNotification=selectSyncNotice(autoSyncNotice,manualSyncNotice);
+  // Expiry belongs to the displayed result, never to an earlier attempt.
+  // Busy notices stay visible until the corresponding operation completes.
+  useEffect(()=>{
+    if(!autoSyncNotice||autoSyncNotice.busy)return;
+    const timer=setTimeout(()=>setAutoSyncNotice(old=>old===autoSyncNotice?null:old),autoSyncNotice.duration);
+    return ()=>clearTimeout(timer);
+  },[autoSyncNotice]);
+  useEffect(()=>{
+    if(!manualSyncNotice||manualSyncNotice.busy)return;
+    const timer=setTimeout(()=>setManualSyncNotice(old=>old===manualSyncNotice?null:old),manualSyncNotice.duration);
+    return ()=>clearTimeout(timer);
+  },[manualSyncNotice]);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const appearance=useAppearance();
   const displayPreferences=useDisplayPreferences();
@@ -235,6 +250,8 @@ const App = () => {
     const autoSync = async () => {
       const statuses = [];
       let anyNewTrades = false;
+      let startupResult=null;
+      let startupBusy=null;
 
       for (const { apiBase, brokerParam, label, autoSyncOnMount = true } of SYNC_BROKERS) {
         try {
@@ -251,7 +268,8 @@ const App = () => {
           statuses.push({ name: label, apiBase, brokerParam, connections: conns, ...statusData });
 
           if (configuredConns.length > 0 && autoSyncOnMount) {
-            setSyncNotification(`Syncing trades from ${label}...`);
+            startupBusy=createSyncNotice(`Syncing trades from ${label}...`,{busy:true});
+            setAutoSyncNotice(startupBusy);
             let totalSynced = 0;
 
             for (const conn of configuredConns) {
@@ -269,7 +287,7 @@ const App = () => {
             }
 
             if (totalSynced > 0) {
-              setSyncNotification(`Synced ${totalSynced} new trade${totalSynced !== 1 ? 's' : ''} from ${label}`);
+              startupResult=createSyncNotice(`Synced ${totalSynced} new trade${totalSynced !== 1 ? 's' : ''} from ${label}`);
               anyNewTrades = true;
             }
           }
@@ -278,12 +296,8 @@ const App = () => {
         }
       }
 
-      if (anyNewTrades) {
-        triggerReload();
-        setTimeout(() => setSyncNotification(null), 4000);
-      } else {
-        setSyncNotification(null);
-      }
+      if (anyNewTrades) triggerReload();
+      if(startupBusy)setAutoSyncNotice(old=>old===startupBusy?startupResult:old);
       setBrokerStatuses(statuses);
     };
     autoSync();
@@ -311,16 +325,13 @@ const App = () => {
         if(observed.refresh)triggerReload();
         for(const result of observed.notifications){
           if (result.error) {
-            setSyncNotification(`Topstep automatic sync failed: ${result.error}`);
+            setAutoSyncNotice(createSyncNotice(`Topstep automatic sync failed: ${result.error}`,{error:true,duration:6000}));
           } else {
             const imported = Number(result.newTradesImported || 0);
-            setSyncNotification(imported > 0
+            setAutoSyncNotice(createSyncNotice(imported > 0
               ? `Topstep: ${imported} new trade${imported === 1 ? '' : 's'} imported`
-              : 'Topstep automatic sync complete — no new trades');
+              : 'Topstep automatic sync complete — no new trades',{duration:6000}));
           }
-          setTimeout(() => {
-            if (active) setSyncNotification(null);
-          }, 6000);
         }
       } catch (err) {
         console.error('Failed to check Topstep automatic sync status:', err);
@@ -341,6 +352,7 @@ const App = () => {
   }, [triggerReload]);
 
   const handleManualSync = async () => {
+    if(manualSyncLock.current)return;
     const hasExpired = brokerStatuses.some(b =>
       (b.connections || []).some(c => c.expired)
     );
@@ -348,11 +360,13 @@ const App = () => {
       setSyncPopupOpen(true);
       return;
     }
+    manualSyncLock.current=true;
+    try {
     for (const broker of brokerStatuses) {
       const conns = (broker.connections || []).filter(c => c.configured);
       if (conns.length === 0) continue;
 
-      setSyncNotification(`Syncing trades from ${broker.name}...`);
+      setManualSyncNotice(createSyncNotice(`Syncing trades from ${broker.name}...`,{busy:true}));
       let totalSynced = 0;
       let totalNewTrades = 0;
       let syncFailed = false;
@@ -381,20 +395,20 @@ const App = () => {
       }
 
       if (broker.name === 'Topstep') {
-        setSyncNotification(syncFailed
+        setManualSyncNotice(createSyncNotice(syncFailed
           ? 'Topstep sync failed'
-          : `Topstep incremental sync complete — ${totalNewTrades} new trade${totalNewTrades === 1 ? '' : 's'} imported`);
+          : `Topstep incremental sync complete — ${totalNewTrades} new trade${totalNewTrades === 1 ? '' : 's'} imported`,{error:syncFailed}));
       } else if (totalSynced > 0) {
-        setSyncNotification(`Synced ${totalSynced} new trade${totalSynced !== 1 ? 's' : ''} from ${broker.name}`);
+        setManualSyncNotice(createSyncNotice(`Synced ${totalSynced} new trade${totalSynced !== 1 ? 's' : ''} from ${broker.name}`));
       } else if (syncFailed) {
-        setSyncNotification(`Failed to sync ${broker.name}`);
+        setManualSyncNotice(createSyncNotice(`Failed to sync ${broker.name}`,{error:true}));
       } else {
-        setSyncNotification(`${broker.name} is up to date`);
+        setManualSyncNotice(createSyncNotice(`${broker.name} is up to date`));
       }
     }
     // Refresh even for zero imports: the browser may have missed earlier syncs.
     triggerReload();
-    setTimeout(() => setSyncNotification(null), 4000);
+    } finally { manualSyncLock.current=false; }
   };
 
   const openForm = () => { setForceEditModal(true); setIsFormOpen(true); };
@@ -405,7 +419,7 @@ const App = () => {
   const scopedTrades=isBacktesting?filterAccountDomain(scope.replay.trades,'backtesting',scope.settings.backtesting):filteredTrades;
   const scopedAccounts=filterReplayAccounts(scope.replay.accounts,scope.settings.backtesting);
   const {practice:scopedPractice,backtests:scopedBacktests}=splitReplayAccounts(scopedAccounts);
-  const dashboardProps=isBacktesting?{trades:scopedTrades,backtesting:true,replayAccounts:scopedBacktests,evalFilter:'all',sidebarCollapsed}:{trades:filteredTrades,onOpenForm:openForm,onManualSync:handleManualSync,brokerStatuses,onOpenAddTrade:openFormWithDate,onEditTrade:openEditForm,dailyNotes,onSaveNote:handleSaveNote,onDeleteNote:handleDeleteNote,tags,strategyRules,evalFilter,setEvalFilter,sidebarCollapsed};
+  const dashboardProps=isBacktesting?{trades:scopedTrades,backtesting:true,replayAccounts:scopedBacktests,evalFilter:'all',sidebarCollapsed}:{trades:filteredTrades,onManualSync:handleManualSync,brokerStatuses,syncNotification,onEditTrade:openEditForm,dailyNotes,onSaveNote:handleSaveNote,onDeleteNote:handleDeleteNote,tags,strategyRules,evalFilter,setEvalFilter,sidebarCollapsed};
 
   const renderVirtualAnalytics=classic=>{
     if(!isBacktesting||!scopedPractice.length)return classic;
@@ -428,7 +442,6 @@ const App = () => {
             triggerReload={triggerReload}
             onEdit={(trade) => { setForceEditModal(true); setEditingTrade(trade); setIsFormOpen(true); }}
            
-            onOpenForm={openForm}
             tags={tags}
             strategyRules={strategyRules}
             dailyNotes={dailyNotes}
@@ -459,6 +472,7 @@ const App = () => {
     }
   };
 
+  const dashboardSyncVisible=currentPage==='dashboard'&&!isBacktesting&&scope.ready&&!displayPreferences.loading&&brokerStatuses.length>0;
   return (
     <SidePanelContext.Provider value={setSidePanelOffset}>
     <DotGrid />
@@ -477,10 +491,10 @@ const App = () => {
       />
       <main className="flex-1 min-w-0 min-h-screen transition-[margin] duration-200 max-lg:!ml-0" style={{ marginLeft: sidebarWidth, paddingRight: sidePanelOffset }}>
         <div className="p-6 lg:p-8">
-          {syncNotification && (
-            <div role="status" style={toast?{bottom:112}:undefined} className="fixed bottom-4 right-4 z-[95] pointer-events-none flex items-center gap-2 bg-bg-surface border border-info/30 rounded-lg px-4 py-3 text-info text-sm shadow-xl max-w-[min(90vw,560px)]">
-              <Icons.RefreshCw className="w-4 h-4 animate-spin shrink-0" />
-              <span>{syncNotification}</span>
+          {syncNotification&&!dashboardSyncVisible && (
+            <div role="status" style={toast?{bottom:112}:undefined} className={`fixed bottom-4 right-4 z-[95] pointer-events-none flex items-center gap-2 bg-bg-surface border rounded-lg px-4 py-3 text-sm shadow-xl max-w-[min(90vw,560px)] ${syncNotification.error?'border-negative/30 text-negative':'border-info/30 text-info'}`}>
+              <Icons.RefreshCw className={`w-4 h-4 shrink-0 ${syncNotification.busy?'animate-spin':''}`} />
+              <span className="break-words min-w-0">{syncNotification.message}</span>
             </div>
           )}
           {scope.saveError&&<div role="alert" className="mb-3 text-sm text-negative">Account preferences could not be saved. <button className="underline" onClick={scope.retrySave}>Retry</button></div>}

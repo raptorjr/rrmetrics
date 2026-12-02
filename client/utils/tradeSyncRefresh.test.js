@@ -23,3 +23,17 @@ test('sync observer refreshes on first snapshot and every changed completion inc
  state=syncRefreshState(state.next,[]);
  assert.equal(state.refresh,true);
 });
+const {createSyncNotice,selectSyncNotice}=require('./tradeSyncRefresh');
+test('manual in-flight sync remains visible over scheduled results, with busy and error states distinct',()=>{
+ const running=createSyncNotice('Manual sync',{busy:true});
+ const automatic=createSyncNotice('Topstep complete',{duration:6000});
+ assert.equal(selectSyncNotice(automatic,running),running);
+ assert.equal(selectSyncNotice(automatic,null),automatic);
+ assert.equal(automatic.busy,false);
+ assert.equal(automatic.duration,6000);
+ const failure=createSyncNotice('Sync failed',{error:true});
+ assert.equal(selectSyncNotice(automatic,failure),failure);
+ assert.equal(failure.error,true);
+ assert.equal(failure.busy,false);
+ assert.equal(selectSyncNotice(null,null),null);
+});
