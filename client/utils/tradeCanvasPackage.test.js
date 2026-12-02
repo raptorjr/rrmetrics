@@ -159,7 +159,10 @@ test('replay host disables native live status, range presets and calendar action
   for(const key of ['statusBar.range','statusBar.goToDate','statusBar.clock','hotkeys.goToDate','menu.chart.goToDate','goToDate'])assert.equal(live[key],true,key);
   for(const key of ['statusBar.rangeTimeframe','statusBar.market','statusBar.connection','replay'])assert.equal(live[key],false,key);
   assert.equal(source.split("features: replayWidgetFeatures,").length-1,2);
-  assert.ok(source.includes("const goToButton=!liveMode&&widget.addToolbarButton({id:'rr-replay-go-to'"));
+  // Saved single-market replay still exposes Go to; the bounded multi-market
+  // preview deliberately has no seek support. Live continues to omit it.
+  assert.ok(source.includes("const goToButton=!liveMode&&!marketSeries&&widget.addToolbarButton({id:'rr-replay-go-to'"));
+  assert.ok(source.includes('{!liveMode&&!marketSeries&&<ReplayGoTo'));
 });
 
 test('shared replay status bar remains hidden outside individual widget feature roots',()=>{
@@ -217,7 +220,8 @@ test('host trading handlers initialize in read-only Live and stay available for 
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
  assert.match(source,/const tradingOptions = hostTradingOptions\(/);
  assert.equal(source.split('...tradingOptions,').length-1,2,'initial and future grid cells use the same initialization');
- assert.match(source,/workspaceAllowsExecution\(liveMode,liveRef\.current\.paperMode\)&&canTradeReplayChart/);
+ assert.match(source,/workspaceAllowsExecution\(liveMode,liveRef\.current\.paperMode\)&&\(liveRef\.current\.marketBooks\?/);
+ assert.match(source,/canTradeReplayChart\(widget,liveRef\.current\.executionSymbol/);
  assert.match(source,/if\(!isExecution\(widget\)\)\{chart\.setOrders\(\[\]\);chart\.setPositions\(\[\]\);return;\}/);
  assert.doesNotMatch(source,/chart\.setFeatures\(\{trading:isExecution\(widget\)\}\)/);
 });

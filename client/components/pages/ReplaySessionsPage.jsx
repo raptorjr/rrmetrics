@@ -6,6 +6,7 @@ const { createPortal } = require('react-dom');
 const { authFetch } = require('../../helper');
 const { replaySessionRangeChoices, getSessionMarkets } = require('../../utils/historicalReplay');
 const Workspace = require('./BacktestingReplayWorkspace').default;
+const MultiMarketPreviewWorkspace=require('./MultiMarketPreviewWorkspace');
 const ReplayTradeHistory = require('../shared/ReplayTradeHistory');
 const {AppModal}=require('../shared/AppModal');
 const InfoTooltip=require('../shared/InfoTooltip');
@@ -50,6 +51,7 @@ function SessionActions({session,disabled,onAction,onStatistics,onHistory}){
       <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
     </button>
     {open&&createPortal(<div ref={menu} style={style} className="fixed z-[1100] rounded-lg border border-border bg-bg-surface shadow-xl p-1 text-sm" role="group" aria-label="Session actions">
+      {session.mode==='backtest'&&<button type="button" onClick={()=>action('multiMarketPreview')} className="w-full rounded px-3 py-2 text-left text-accent hover:bg-bg-input">Multi-market preview</button>}
       {session.mode!=='practice'&&onStatistics&&<button type="button" onClick={()=>{setOpen(false);onStatistics(session.accountId);}} className="w-full flex items-center gap-2 rounded px-3 py-2 text-left text-text-primary hover:bg-bg-input"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M3 3v18h18M7 16l4-5 4 3 5-8"/></svg>Statistics</button>}
       <button type="button" onClick={()=>{setOpen(false);onHistory(session.id);}} className="w-full flex items-center gap-2 rounded px-3 py-2 text-left text-text-primary hover:bg-bg-input"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h8"/></svg>Trade history</button>
       {session.mode!=='practice'&&<button type="button" onClick={()=>action('rename')} className="w-full flex items-center gap-2 rounded px-3 py-2 text-left text-text-primary hover:bg-bg-input"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></svg>Rename</button>}
@@ -61,7 +63,7 @@ function ReplaySessionsPage({onStatistics}) {
   const [sessions,setSessions] = useState([]), [datasets,setDatasets] = useState([]);
   const [active,setActive] = useState(null), [creating,setCreating] = useState(false), [busy,setBusy] = useState(true);
   const [error,setError] = useState(''), [filter,setFilter] = useState('all');
-  const [history,setHistory]=useState(null);
+  const [history,setHistory]=useState(null),[preview,setPreview]=useState(null);
   const [riskProfiles,setRiskProfiles]=useState([]),[riskChoice,setRiskChoice]=useState('unrestricted:1'),[riskLoadError,setRiskLoadError]=useState('');
   const loadRiskProfiles=()=>{setRiskLoadError('');return riskRequest().then(d=>setRiskProfiles(d.profiles)).catch(e=>{setRiskProfiles([]);setRiskLoadError(e.message);});};
   const [collapsed,setCollapsed]=useState({});
@@ -138,6 +140,7 @@ function ReplaySessionsPage({onStatistics}) {
     } catch(e) {setError(e.message);} finally {setBusy(false);}
   };
   const openAction=(kind,session)=>{
+    if(kind==='multiMarketPreview'){if(session.mode==='backtest')setPreview(session);return;}
     setActionError('');setRenameName(session.name);setAction({kind,session});
   };
   const openAccountDelete=group=>{setActionError('');setAction({kind:'deleteAccount',group,sessions:sessions.filter(s=>s.accountId===group.id)});};
@@ -194,6 +197,7 @@ function ReplaySessionsPage({onStatistics}) {
     if(session.sealed||session.status==='completed'||session.accountStatus==='depleted')throw Error('This session is read-only. Open its trade history from the session list.');
     setActive(session);
   };
+  if(preview)return <MultiMarketPreviewWorkspace key={preview.id} session={preview} datasets={datasets} onExit={()=>setPreview(null)}/>;
   if(active) return <Workspace key={active.id} session={active} sessions={sessions.filter(s=>s.mode===active.mode&&!s.sealed&&s.status!=='completed'&&s.accountStatus!=='depleted')} onSwitchSession={switchSession} onExit={()=>{setActive(null);void load();}}/>;
   if(history)return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold text-text-primary">{history.name} · Trade history</h2><p className="text-sm text-text-muted">{history.accountName} · Session {history.sequence} · Saved executions, read-only · Editable reviews{history.accountStatus==='depleted'?' · Capital exhausted':''}</p></div><button type="button" className={secondary} onClick={()=>{setHistory(null);void load();}}>← Virtual Trading</button></div>

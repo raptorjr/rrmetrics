@@ -633,3 +633,8 @@ Both Virtual and Paper retain the ticket's selected type, draft price and quanti
 ### Live navigation continuity
 
 Keep a single Live session host mounted after first visit across journal/Virtual page navigation and Live Diagnostics tab. Remove visibility-only suspension and navigation discard guard. Detach and restore chart layout in memory while retaining the market stream, temporary simulator and ticket state. Diagnostics require disconnecting active feed. Preserve interruption/freshness guards and unload warning; show resume/cancel overlay over ticket on genuine suspension. No persistence across reloads or broker changes.
+
+
+### Multi-market historical acceptance preview
+
+Explicit action on normal Backtest sessions opens isolated temporary execution over verified overlapping imported markets, with bounded data, merged completed-bar clock and per-market orders/positions. Chart selector and active chart route the shared ticket; chart order actions bind to their own market. Compact account-wide positions and orders include close/cancel actions; redundant instrument/last-close row removed in preview. Account state remains unchanged, preview export only; no risk/strategy enforcement or saved-session integration yet. See MULTI-MARKET-EXECUTION.md.
