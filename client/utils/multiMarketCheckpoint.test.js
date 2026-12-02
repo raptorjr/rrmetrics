@@ -54,3 +54,59 @@ test('restore rejects altered source fingerprint and mismatched absolute cursor 
  const boundary=clone(cp);boundary.cursor.sources[1].nextIndex=3;
  await assert.rejects(restoreMarketExecution(merged,boundary,state.trades),/boundary/);
 });
+
+const {validateMarketExecutionTransition}=require('./multiMarketCheckpointTransition');
+const {closeMarketReplayPosition,moveMarketReplayOrder}=require('./multiMarketReplay');
+test('normal checkpoint transition accepts identical saves, new fills and completed prior positions',async()=>{
+ const {cursor,state,merged}=await fixture(),prior=createMarketExecutionCheckpoint(state,cursor);
+ assert.equal(validateMarketExecutionTransition(null,[],prior,state.trades),true);
+ assert.equal(validateMarketExecutionTransition(prior,state.trades,clone(prior),clone(state.trades)),true);
+ const frame=await merged.nextFrame(cursor);
+ let next=advanceMarketFrame(state,frame.clock,frame.events).state;
+ next=closeMarketReplayPosition(next,'MNQ::',marketBook(next,'MNQ::').position.id).state;
+ const cp=createMarketExecutionCheckpoint(next,frame.checkpoint);
+ assert.equal(validateMarketExecutionTransition(prior,state.trades,cp,next.trades),true);
+});
+test('checkpoint transition accepts a previously saved pending entry becoming a position',async()=>{
+ const {cursor,state,merged}=await fixture(),prior=createMarketExecutionCheckpoint(state,cursor);
+ let next=state,c=cursor;
+ for(let i=0;i<2;i++){
+  const frame=await merged.nextFrame(c);c=frame.checkpoint;
+  next=advanceMarketFrame(next,frame.clock,frame.events).state;
+ }
+ assert.equal(marketBook(next,'MGC::').position.id,prior.books[1].pendingOrder.id);
+ assert.equal(validateMarketExecutionTransition(prior,state.trades,createMarketExecutionCheckpoint(next,c),next.trades),true);
+});
+test('normal save cannot erase or rewrite an open position or its entry evidence',async()=>{
+ const {cursor,state}=await fixture(),prior=createMarketExecutionCheckpoint(state,cursor);
+ for(const change of [
+  c=>{c.books[0].position=null},
+  c=>{c.books[0].position.fills[0].strategyEvidence={changed:true}},
+ ]){
+  const next=clone(prior);change(next);
+  assert.equal(validateMarketExecution(next,state.trades),true);
+  assert.throws(()=>validateMarketExecutionTransition(prior,state.trades,next,state.trades),/open position/);
+ }
+});
+test('normal save cannot rewrite or remove completed history',async()=>{
+ const {cursor,state}=await fixture(),prior=createMarketExecutionCheckpoint(state,cursor);
+ const modified=clone(state.trades);modified[0].reason='rewritten';
+ assert.throws(()=>validateMarketExecutionTransition(prior,state.trades,prior,modified),/completed trade history/);
+ assert.throws(()=>validateMarketExecutionTransition(prior,state.trades,prior,[]),/completed trade history/);
+});
+test('normal save protects source identity, order sequence and allocated IDs',async()=>{
+ const {cursor,state}=await fixture(),prior=createMarketExecutionCheckpoint(state,cursor);
+ const identity=clone(prior);identity.cursor.sources[1].fingerprint='c'.repeat(64);
+ assert.throws(()=>validateMarketExecutionTransition(prior,state.trades,identity,state.trades),/source identity/);
+ const reused=clone(prior);reused.books[1].pendingOrder.id='replay-3';
+ assert.throws(()=>validateMarketExecutionTransition(prior,state.trades,reused,state.trades),/allocated order ID/);
+ const lower=clone(reused);lower.orderSequence=4;
+ assert.throws(()=>validateMarketExecutionTransition(prior,state.trades,lower,state.trades),/cannot rewind/);
+});
+test('working order can move but cannot change its immutable identity during a save',async()=>{
+ const {cursor,state}=await fixture(),prior=createMarketExecutionCheckpoint(state,cursor);
+ const moved=moveMarketReplayOrder(state,'MGC::',prior.books[1].pendingOrder.id,204).state;
+ assert.equal(validateMarketExecutionTransition(prior,state.trades,createMarketExecutionCheckpoint(moved,cursor),moved.trades),true);
+ const bad=clone(prior);bad.books[1].pendingOrder.quantity=2;
+ assert.throws(()=>validateMarketExecutionTransition(prior,state.trades,bad,state.trades),/working order identity/);
+});
