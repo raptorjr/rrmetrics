@@ -593,3 +593,8 @@ Date format, 12/24-hour time format and time zone now have an independent profil
 ### Live feed corrections
 
 Decode individual and batched GatewayTrade and GatewayQuote payloads, distinguish legitimate sparse quotes from rejected data, aggregate actual trade volumes only and preserve candle snapshot identity for quote-only updates. Show feed status separately when trades/candles have not arrived, and copy a sanitized feed report with batch counts and rejection categories. Disconnect is a separate button outside the connect form; invalidate session before abort. Actual live message shape and chart updates require acceptance testing.
+
+
+### Temporary paper execution
+
+Live chart acceptance confirmed by user. Added opt-in temporary RR-only paper session using streamed transactions and shared Virtual order panel, fill accounting, chart intents and history. Market/stop use observed trades, no inferred historical or gap fills; stale/hidden/disconnected exposure suspends until explicitly resumed on the same contract. Export or discard temporary session; no database/journal writes, broker execution, fee/liquidity modeling or personal risk/strategy enforcement yet.

@@ -4,8 +4,12 @@ const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const {secureOrigin}=require('../../utils/liveDiagnostics');
 const {startMarketSession}=require('../../utils/liveMarketData');
 const {liveRequest}=require('../../utils/liveAccess');
+const usePaperTrading=require('../../utils/usePaperTrading');
+const TradingOrderPanel=require('../shared/TradingOrderPanel');
+const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const field='w-full min-w-0 px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm';
-function LiveChartWorkspace(){
+function LiveChartWorkspace({leaveGuard}){
+ const paper=usePaperTrading(leaveGuard);
  const secure=secureOrigin(window.location,window.isSecureContext);
  const [symbol,setSymbol]=useState('MNQ'),[live,setLive]=useState(false),[status,setStatus]=useState('Disconnected'),[active,setActive]=useState(false),[data,setData]=useState(null),[chartError,setChartError]=useState('');
  const user=useRef(null),key=useRef(null),session=useRef(null),accessInput=useRef(null),accessKey=useRef(''),unlockRef=useRef(null);
@@ -21,26 +25,28 @@ function LiveChartWorkspace(){
   catch(e){if(unlockRef.current===controller)setAccessError(e.message);}
   finally{if(unlockRef.current===controller){unlockRef.current=null;setUnlocking(false);}}
  };
- const disconnect=e=>{e?.preventDefault();e?.stopPropagation();const current=session.current;session.current=null;current?.abort();setActive(false);setStatus('Disconnected');};
+ const disconnect=e=>{e?.preventDefault();e?.stopPropagation();const current=session.current;session.current=null;current?.abort();paper.disconnect();setActive(false);setStatus('Disconnected');};
  const connect=async e=>{
   e.preventDefault();if(!secure||session.current)return;
   if(method==='stored'&&(!accessKey.current||!connectionId))return;
   if(method==='manual'&&(!key.current?.value||!user.current?.value))return;
-  const controller=new AbortController();session.current=controller;setActive(true);setData(null);setChartError('');setGeneration(v=>v+1);
+  const controller=new AbortController();session.current=controller;paper.disconnect();setActive(true);setData(null);setChartError('');setGeneration(v=>v+1);
   const username=method==='manual'?user.current.value.trim():'',apiKey=method==='manual'?key.current.value.trim():'';
   if(key.current)key.current.value='';
   const getSession=method==='stored'?signal=>liveRequest('session',accessKey.current,{connectionId},signal):undefined;
   try{
    await startMarketSession({username,apiKey,getSession,symbol,live,signal:controller.signal,onStatus:s=>{
-    if(session.current!==controller)return;setStatus(s);
+    if(session.current!==controller)return;paper.onStatus(s);setStatus(s);
     if(s.startsWith('Disconnected')){controller.abort();session.current=null;setActive(false);}
-   },onData:d=>{if(session.current===controller)setData(d);}});
-  }catch(e){if(session.current===controller){controller.abort();session.current=null;setActive(false);setStatus('Connection failed — '+(e.message||'Unknown error'));}}
+   },onData:d=>{if(session.current===controller)setData(d);},onTrade:t=>{if(session.current===controller)paper.onTrade(t);},onIntegrityIssue:()=>{if(session.current===controller)paper.onIntegrityIssue();}});
+  }catch(e){if(session.current===controller){controller.abort();session.current=null;paper.disconnect();setActive(false);setStatus('Connection failed — '+(e.message||'Unknown error'));}}
  };
  const market=useMemo(()=>data?{key:data.contract.id,instrument:data.contract.name,sourceSymbol:data.contract.name,displaySymbol:data.contract.name,label:data.contract.name,baseTimeframe:'1m',availableTimeframes:['1m','2m','3m','5m','10m','15m','30m','1h','2h','4h','1d']}:null,[data?.contract.id]);
  const markets=useMemo(()=>market?[market]:[],[market]);
  const spec=useMemo(()=>({decimals:Math.max(0,String(data?.contract.tickSize||0.25).split('.')[1]?.length||0),tickSize:data?.contract.tickSize||0.25,tickValue:data?.contract.tickValue||0}),[data?.contract.id]);
  const price=data?.quote?.price??data?.bars?.at(-1)?.close;
+ const contractSpec=useMemo(()=>({decimals:Math.max(0,String(data?.contract.tickSize).split('.')[1]?.length||0),tickSize:data?.contract.tickSize,pointValue:data?.contract.tickValue/data?.contract.tickSize}),[data?.contract.id]);
+ const paperHere=!!paper.state&&paper.state.contractId===data?.contract.id;
  const ready=!!data&&!!market;
  const [copyStatus,setCopyStatus]=useState('');
  const copyFeedReport=async()=>{
@@ -56,20 +62,25 @@ function LiveChartWorkspace(){
     {!active&&method==='stored'&&connections&&<label className="text-xs text-text-secondary flex-1 min-w-[150px]">Topstep provider<select className={field+' mt-1'} value={connectionId} onChange={e=>setConnectionId(e.target.value)}>{connections.length?connections.map(c=><option key={c.id} value={c.id}>{c.label}</option>):<option value="">No configured Topstep connection</option>}</select></label>}
     {!active&&method==='manual'&&<><label className="text-xs text-text-secondary flex-1 min-w-[130px]">Topstep username<input ref={user} required disabled={!secure} autoComplete="off" autoCapitalize="none" spellCheck={false} className={field+' mt-1'}/></label>
     <label className="text-xs text-text-secondary flex-1 min-w-[130px]">API key<input ref={key} type="password" required disabled={!secure} autoComplete="off" spellCheck={false} className={field+' mt-1'}/></label></>}
-    <label className="text-xs text-text-secondary">Instrument<select value={symbol} disabled={active} onChange={e=>setSymbol(e.target.value)} className={field+' mt-1'}>{['MNQ','MGC','ES','NQ','GC','MES'].map(s=><option key={s}>{s}</option>)}</select></label>
-    <label className="text-xs text-text-secondary">Data entitlement<select value={live?'live':'sim'} disabled={active} onChange={e=>setLive(e.target.value==='live')} className={field+' mt-1'}><option value="sim">Simulated</option><option value="live">Live</option></select></label>
+    <label className="text-xs text-text-secondary">Instrument<select value={symbol} disabled={active||!!paper.state} onChange={e=>setSymbol(e.target.value)} className={field+' mt-1'}>{['MNQ','MGC','ES','NQ','GC','MES'].map(s=><option key={s}>{s}</option>)}</select></label>
+    <label className="text-xs text-text-secondary">Data entitlement<select value={live?'live':'sim'} disabled={active||!!paper.state} onChange={e=>setLive(e.target.value==='live')} className={field+' mt-1'}><option value="sim">Simulated</option><option value="live">Live</option></select></label>
     {!active&&<button key="connect" type="submit" className="px-4 py-2 rounded-lg bg-accent text-accent-text text-sm font-medium disabled:opacity-50" disabled={!secure||(method==='stored'&&(!connections||!connectionId))}>Connect</button>}
    </form>
    {active&&<button key="disconnect" type="button" className="px-3 py-2 rounded-lg border border-border text-sm" onClick={disconnect}>Disconnect</button>}
-   <div className="flex flex-wrap items-center justify-between gap-2"><p role="status" className={'text-sm '+(status==='Connected'?'text-positive':'text-text-secondary')}>{status}</p><p className="text-xs text-text-secondary">Read-only · No paper or broker orders yet</p></div>
+   <div className="flex flex-wrap items-center justify-between gap-2"><p role="status" className={'text-sm '+(status==='Connected'?'text-positive':'text-text-secondary')}>{status}</p><p className="text-xs text-text-secondary">{paper.state?'PAPER TRADING · RR simulation only':'Read-only market data · No broker orders'}</p></div>
   </section>
+  {ready&&!paper.state&&<div className="flex flex-wrap items-center gap-2"><button type="button" disabled={!active||status!=='Connected'} onClick={()=>paper.start(data.contract.id,contractSpec)} className="rounded-lg bg-accent text-accent-text px-4 py-2 text-sm font-semibold disabled:opacity-40">Start temporary Paper Trading</button><span className="text-xs text-text-secondary">Local simulated fills; nothing sent to Topstep.</span>{paper.error&&<span role="alert" className="text-xs text-negative">{paper.error}</span>}</div>}
+  {paper.state&&<div className="rounded-lg border border-border p-3 flex flex-wrap items-center gap-3 text-xs"><strong className="text-text-primary">Temporary paper session</strong><span>Not saved to journal. No fees, liquidity or queue model.</span><span className="ml-auto">Realized P/L <strong className={paper.realized>=0?'text-positive':'text-negative'}>{paper.realized.toFixed(2)} USD</strong></span><button type="button" className="underline" onClick={paper.exportSession}>Export session</button><button type="button" className="underline" onClick={paper.reset}>End session</button>{paper.state.pausedReason&&<div role="alert" className="w-full text-warning">{paper.state.pausedReason} No fills inferred during the interruption. <button type="button" className="underline disabled:opacity-40" disabled={!paper.available()} onClick={paper.resume}>Resume simulation</button></div>}{ready&&!paperHere&&<p role="alert" className="w-full text-negative">Original contract is unavailable. Export or end this paper session; no fills will occur on the new contract.</p>}</div>}
   {ready&&<section data-replay-workspace className="rounded-xl border border-border bg-bg-surface flex flex-col min-w-0 overflow-hidden" style={{height:'max(430px, calc(100dvh - 245px))'}}>
    <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-border">
     <div><div className="text-sm font-semibold text-text-primary">{market.label}</div><div className="text-xs text-text-secondary">1m source · actual dates and prices · {data.bars.length} bars</div></div>
     <div className="text-right"><div className="font-mono text-lg text-text-primary">{Number.isFinite(price)?price.toFixed(spec.decimals):'—'}</div><div className="text-xs text-text-secondary">{data.quoteCount} quotes · {data.tradeCount} trades</div></div>
    </div>
-   <div className="relative flex flex-1 min-h-0 min-w-0">
-    <ChartGrid key={generation} liveMode ticker={market.displaySymbol} executionMarket={market} markets={markets} fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={market.availableTimeframes} baseCandles={data.bars} replayTime={Math.floor(Date.now()/1000)} spec={spec} currentPrice={price} onRestoreError={setChartError}/>
+   <div className="flex flex-1 min-h-0 min-w-0 overflow-auto flex-col lg:flex-row">
+    <div className="relative flex flex-1 min-h-[320px] min-w-0">
+    <ChartGrid key={generation} liveMode ticker={market.displaySymbol} executionMarket={market} markets={markets} fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={market.availableTimeframes} baseCandles={data.bars} replayTime={Math.floor(Date.now()/1000)} spec={paperHere?paper.state.spec:spec} currentPrice={paperHere?paper.currentPrice:price} onRestoreError={setChartError} paperMode={paperHere} position={paperHere?paper.state.position:null} pendingOrder={paperHere?paper.state.pendingOrder:null} closedTrades={paperHere?paper.state.trades:[]} chartMenuItems={paper.chartMenuItems} onOrderModify={paper.modifyPendingOrder} onOrderCancel={({orderId})=>paper.cancelPendingOrder(orderId)} onPositionModify={({positionId,stopLoss,takeProfit})=>paper.applyPositionLevels(positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={({positionId})=>paper.closeFromChart(positionId)}/>
+    </div>
+    {paperHere&&<aside className="shrink-0 lg:w-[300px] overflow-y-auto p-2 border-l border-border"><TradingOrderPanel {...paper.ticket}/><div className="mt-2 rounded-lg border border-border p-3 text-xs space-y-2"><h3 className="font-semibold text-sm">Paper session statistics</h3><div className="flex justify-between"><span>Completed trades</span><strong>{paper.stats.total}</strong></div><div className="flex justify-between"><span>Win rate</span><strong>{paper.stats.winRate.toFixed(1)}%</strong></div><div className="flex justify-between"><span>Realized P/L</span><strong>{paper.realized.toFixed(2)} USD</strong></div></div></aside>}
    </div>
    <div className="shrink-0 px-3 py-2 border-t border-border text-xs text-text-secondary flex flex-wrap gap-x-3 gap-y-1">
     <span>First streamed minute may be partial; history is completed bars only.</span>
@@ -80,6 +91,7 @@ function LiveChartWorkspace(){
     {chartError&&<span role="alert" className="text-negative">{chartError}</span>}
    </div>
   </section>}
+  {paper.state&&<section className="rounded-xl border border-border bg-bg-surface p-3"><h2 className="font-semibold text-sm mb-2">Paper trade history</h2><ReplayTradeHistory trades={paper.state.trades} session={{id:'temporary-paper'}} reviewEnabled={false}/></section>}
   {!ready&&<div className="rounded-xl border border-border bg-bg-surface p-8 text-center text-sm text-text-secondary">{active?'Preparing history and live stream…':'Connect to display the same TradeCanvas chart grid used in Virtual Trading.'}</div>}
  </div>;
 }

@@ -60,8 +60,8 @@ function Diagnostics(){
  </div>;
 }
 const LiveChartWorkspace=require('./LiveChartWorkspace');
-function LivePage(){
+function LivePage({leaveGuard}){
  const [tab,setTab]=useState('chart');
- return <div className="space-y-3 min-w-0"><header className="flex flex-wrap items-center justify-between gap-2 pl-12 lg:pl-0"><h1 className="text-2xl font-bold text-text-primary">Live</h1><div className="flex gap-1" role="group" aria-label="Live workspace">{[['chart','Live chart'],['diagnostics','Diagnostics']].map(([id,label])=><button type="button" key={id} onClick={()=>setTab(id)} aria-pressed={tab===id} className={'px-3 py-2 rounded-lg border border-border text-sm '+(tab===id?'bg-accent text-accent-text':'bg-bg-surface text-text-secondary')}>{label}</button>)}</div></header>{tab==='chart'?<LiveChartWorkspace/>:<Diagnostics/>}</div>;
+ return <div className="space-y-3 min-w-0"><header className="flex flex-wrap items-center justify-between gap-2 pl-12 lg:pl-0"><h1 className="text-2xl font-bold text-text-primary">Live</h1><div className="flex gap-1" role="group" aria-label="Live workspace">{[['chart','Live chart'],['diagnostics','Diagnostics']].map(([id,label])=><button type="button" key={id} onClick={async()=>{if(id===tab)return;if(tab==='chart'&&leaveGuard?.current&&!(await leaveGuard.current()))return;setTab(id);}} aria-pressed={tab===id} className={'px-3 py-2 rounded-lg border border-border text-sm '+(tab===id?'bg-accent text-accent-text':'bg-bg-surface text-text-secondary')}>{label}</button>)}</div></header>{tab==='chart'?<LiveChartWorkspace leaveGuard={leaveGuard}/>:<Diagnostics/>}</div>;
 }
 module.exports=LivePage;

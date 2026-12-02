@@ -38,7 +38,7 @@ function createMinuteSeries(history,cutoff){
   snapshot(){return [...initial,...[...buckets.values()].sort((a,b)=>a.bar.time-b.bar.time).map(b=>b.bar)].slice(-MAX_BARS);}
  };
 }
-async function startMarketSession({username,apiKey,getSession,symbol,live,signal,onStatus,onData,now=Date.now,fetcher=fetch,WebSocketImpl=WebSocket}){
+async function startMarketSession({username,apiKey,getSession,symbol,live,signal,onStatus,onData,onTrade,onIntegrityIssue,now=Date.now,fetcher=fetch,WebSocketImpl=WebSocket}){
  let hub,token,timer,series,quote=null,lastReceived=0,lastTradeReceived=0,dirty=false,barsDirty=true,publishedBars=[],buffer=[],overflow=false,cutoff=0,tradeCount=0,quoteCount=0,beforeCutoff=0;
  const counts={sparseQuotes:0,invalidQuotes:0,invalidTrades:0,tradeBatches:0,quoteBatches:0};
  const invalidTradeReasons={shape:0,timestamp:0,price:0,volume:0},invalidQuoteReasons={shape:0,timestamp:0,price:0};
@@ -64,6 +64,7 @@ async function startMarketSession({username,apiKey,getSession,symbol,live,signal
    for(const name of Object.keys(invalidTradeReasons))invalidTradeReasons[name]+=decoded.invalidTradeReasons[name];
    for(const name of Object.keys(invalidQuoteReasons))invalidQuoteReasons[name]+=decoded.invalidQuoteReasons[name];
    dirty=true;
+   if(decoded.invalidTrades&&series)onIntegrityIssue?.();
    // Sparse bid/ask-only quote messages are legitimate, not malformed.
    if(decoded.sparseQuotes||decoded.quotes.length||decoded.trades.length)lastReceived=now();
    for(const q of decoded.quotes){
@@ -73,7 +74,7 @@ async function startMarketSession({username,apiKey,getSession,symbol,live,signal
    for(const t of decoded.trades){
     tradeCount++;lastTradeReceived=now();
     if(series){
-     if(series.add(t))barsDirty=true;else beforeCutoff++;
+     if(series.add(t)){barsDirty=true;onTrade?.({...t,receivedAt:now(),contractId:contract.id});}else beforeCutoff++;
     }else if(buffer.length<MAX_BUFFER)buffer.push(t);else overflow=true;
    }
   },WebSocketImpl);
