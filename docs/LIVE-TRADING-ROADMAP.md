@@ -8,6 +8,12 @@ Run Live from a trusted HTTPS deployment or localhost through an SSH tunnel to t
 
 Enter Topstep username and API key from the TopstepX API settings page. The current local server is unauthenticated: do not add a route that reveals existing stored credentials or bearer tokens. Diagnostic inputs and token remain in browser memory during explicit tests; no persistent storage, no raw error text or payloads in the shareable report. All connections close on completion, cancellation or page navigation; market events are counted for up to 20 seconds. No events is inconclusive, especially outside trading hours. Browser developer network tools may still show credentials and token-bearing WebSocket URLs; do not share screenshots or raw network logs. Key is not scoped read-only by the provider merely because our client only invokes read methods. No new order-capable APIs. Existing journal imports unaffected.
 
+## Desktop verification and first chart milestone
+
+User's 2026-12-02 desktop localhost SSH-tunnel report: all 10 diagnostics passed, including authenticated REST, contract discovery, User and Market SignalR handshakes, subscription acknowledgements, 14 quote events and one trade event. Sim entitlement, MNQ. This is scoped connectivity evidence, not broker execution or mobile approval.
+
+Live defaults to the chart tab with Diagnostics retained separately. The same ReplayTradeCanvasGrid is used with liveMode: real dates/prices, native date navigation, shared chart theme, indicators, drawings and multi-pane layout. Replay and order actions disabled. All panes show the selected contract initially. Completed 1-minute REST history (up to three days / 5,000 bars) is stitched with timestamped market trades from the subscription minute onward; quotes are display-only and never contribute volume. The first streamed minute is explicitly partial; no invented gap candles or overlapping partial REST volume. The chart refreshes at most four times per second, retains viewport using existing grid policy, and flags stale/closed connections; reconnect manually to backfill after interruptions. No persistence of market data, credentials, or orders. Actual chart/history behavior requires desktop acceptance testing.
+
 ## Later milestones (not implemented)
 
 1. Verify actual REST and streaming from desktop and iPhone; clarify Topstep's current personal-device, authentication and market-data terms before enabling execution. Verify mobile suspend/reconnect and data freshness.

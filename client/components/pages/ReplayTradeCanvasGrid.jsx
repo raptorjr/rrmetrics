@@ -32,7 +32,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 };
 
 const ReplayTradeCanvasGrid = ({
-  ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession,
+  ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false,
   fullHeight, captureRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -141,7 +141,7 @@ const ReplayTradeCanvasGrid = ({
       : cacheRef.current.get(symbol);
   };
   const historyStatus=(widget,through=liveRef.current.replayTime)=>liveRef.current.pagedMode?historyRef.current?.status(widget.getChart(),through*1000)||'loading':'ready';
-  const isExecution=widget=>canTradeReplayChart(widget,liveRef.current.executionSymbol,gridRef.current?.getWidgets()||[]) && !widgetStateRef.current.get(widget)?.loading;
+  const isExecution=widget=>!liveMode&&canTradeReplayChart(widget,liveRef.current.executionSymbol,gridRef.current?.getWidgets()||[]) && !widgetStateRef.current.get(widget)?.loading;
   const canInteract=widget=>isExecution(widget)&&historyStatus(widget)==='ready';
   const reportHistoryError=error=>{if(mountedRef.current)setContextError(error.message||'Unable to load chart history.');};
   const syncShared=(jumped=false)=>{
@@ -163,6 +163,14 @@ const ReplayTradeCanvasGrid = ({
     if(!series?.baseTimeframe)return;
     if(liveRef.current.pagedMode)return syncShared(jumped);
     const state=widgetStateRef.current.get(widget)||{};
+    if(liveMode){
+      if(!force&&state.candles===series.candles&&state.symbol===symbol)return;
+      const previous=state.candles||[],next=series.candles;
+      const append=state.symbol===symbol&&previous.length>0&&next.length===previous.length+1&&previous[0]===next[0]&&previous[previous.length-1]===next[previous.length-1];
+      if(append&&!force)widget.appendDataBar(toChartBars(next,next.length-1,next.length)[0]);
+      else loadReplayData(widget,toChartBars(next,0,next.length),series.baseTimeframe,previous.length>0&&state.symbol===symbol);
+      widgetStateRef.current.set(widget,{...state,symbol,candles:next,base:series.baseTimeframe,count:next.length});return;
+    }
     const count=revealedCount(series.candles,series.baseTimeframe,liveRef.current.replayTime);
     // Paged replay appends immutable candle objects to the existing prefix.
     const samePrefix=state.candles===series.candles||(state.candles?.length>0&&state.candles.length<=series.candles.length&&state.candles[0]===series.candles[0]&&state.candles[state.candles.length-1]===series.candles[state.candles.length-1]);
@@ -202,7 +210,7 @@ const ReplayTradeCanvasGrid = ({
     const other=gridRef.current?.getWidgets().find(w=>w!==widget&&w.getSymbol()===symbol&&!widgetStateRef.current.get(w)?.loading);
     chart.setDrawings(JSON.parse(JSON.stringify(other?other.getChart().getDrawings():drawingBankRef.current[symbol]||[])));
     chart.setOrders([]);chart.setPositions([]);chart.setExecutionHistory([]);appliedExecutionsRef.current.delete(chart);
-    chart.setFeatures({trading:symbol===liveRef.current.executionSymbol});
+    chart.setFeatures({trading:!liveMode&&symbol===liveRef.current.executionSymbol});
     const source=seriesFor(symbol);
     // Clear the outgoing data before updating the allowed timeframe menu.
     // No chart may show another instrument's price under its new symbol.
@@ -272,7 +280,7 @@ const ReplayTradeCanvasGrid = ({
     // The widget's native ticket/account are disabled. Only its chart-level trading visuals emit intents to RR Metrics.
     const savedIntervals=restoreLayout?.cells?.map(cell=>cell.timeframe)||[];
     const intervals=replayChartIntervals(baseTimeframe||timeframe,availableTimeframes,readIntervals('tcw:tf-favorites'),[...readIntervals('tcw:tf-custom'),...savedIntervals]);
-    const tradingOptions = { overlayContainer: hostRef.current.closest('[data-replay-workspace]') || undefined, trading: false, chartOptions: { timeFormatter:replayChartTimeFormatter(practiceSession), features: { trading: true, tradingContextMenu: false, defaultTimeframeFavorites: intervals.defaults, timeframes: intervals.menu } } };
+    const tradingOptions = { overlayContainer: hostRef.current.closest('[data-replay-workspace]') || undefined, trading: false, chartOptions: { timeFormatter:replayChartTimeFormatter(practiceSession), features: { trading: !liveMode, tradingContextMenu: false, defaultTimeframeFavorites: intervals.defaults, timeframes: intervals.menu } } };
     const intervalOptions={timeframes:intervals.menu, timeframe:intervals.initial};
     // Replay owns the clock and navigation. Native range shortcuts can also
     // change chart intervals, and the live-feed indicators use wall time.
@@ -283,7 +291,8 @@ const ReplayTradeCanvasGrid = ({
       'statusBar.range':false,'statusBar.rangeTimeframe':false,'statusBar.goToDate':false,
       'statusBar.market':false,'statusBar.connection':false,'statusBar.clock':false,
       goToDate:false,'hotkeys.goToDate':false,'menu.chart.goToDate':false,
-      ...(practiceSession?.mask?.hideDates?{dataWindow:false,alerts:false,symbolInfo:false,drawingSettings:false,shareView:false,'menu.chart.exportData':false,marks:false}:{})
+      ...(liveMode?{goToDate:true,'hotkeys.goToDate':true,'menu.chart.goToDate':true,'statusBar.goToDate':true,'statusBar.clock':true}:{}),
+       ...(practiceSession?.mask?.hideDates?{dataWindow:false,alerts:false,symbolInfo:false,drawingSettings:false,shareView:false,'menu.chart.exportData':false,marks:false}:{})
     };
     const cells = [{
       symbol: executionSymbol, symbols: catalogueSymbols(markets),
@@ -340,7 +349,7 @@ const ReplayTradeCanvasGrid = ({
         };
         matchVolumeColors();chart.on('styleChange',matchVolumeColors);chart.on('themeChange',matchVolumeColors);
         addReplayTradingSettingsButton(widget, () => openSettingsRef.current());
-        const goToButton=widget.addToolbarButton({id:'rr-replay-go-to',label:'Go to',text:'Go to',side:'left',onClick:button=>{
+        const goToButton=!liveMode&&widget.addToolbarButton({id:'rr-replay-go-to',label:'Go to',text:'Go to',side:'left',onClick:button=>{
           const anchor=button.getClientRects().length?button:button.closest('.tcw-toolbar')?.querySelector('.tcw-toolbar-more');
           goToRef.current?.(anchor||button);
         }});
@@ -510,7 +519,7 @@ const ReplayTradeCanvasGrid = ({
         [data-replay-workspace] .tcw-statusbar .tcw-range-bar,
         [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.market"],
         [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.connection"],
-        [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"] { display: none !important; }
+        ${liveMode?'[data-replay-workspace] .rr-unused-live-selector':'[data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"]'} { display: none !important; }
         [data-replay-workspace] [data-hide-navigation="true"] .tcw-nav { display: none !important; }
         [data-replay-workspace] .tcw-root[data-tcw-theme="dark"] {
           --tcw-bg: rgb(var(--rr-dark-bg-surface));
@@ -572,7 +581,7 @@ const ReplayTradeCanvasGrid = ({
         return (state?.loading||behind||waiting)&&cell?createPortal(<div className={catchingUp?'rr-replay-sync-pending absolute top-2 right-2 z-20 pointer-events-none':'absolute inset-0 z-20 pointer-events-none flex items-center justify-center bg-bg-page/75'}><div role="status" className="rounded-lg bg-bg-surface border border-border px-4 py-3 text-center text-sm text-text-primary shadow-lg">{!catchingUp&&<div className="mx-auto mb-2 h-6 w-6 rounded-full border-2 border-accent border-t-transparent animate-spin"/>}{series?.failed||history==='error'?'Historical chart data unavailable. Retry below.':catchingUp?'Synchronizing…':<>Loading {marketFor(widget.getSymbol())?.label||widget.getSymbol()} historical data…</>}</div></div>,cell,'loading-'+index):null;
       })}
       {contextError&&<div className="absolute bottom-3 left-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{contextError}<button className="ml-2 underline" onClick={()=>{for(const series of cacheRef.current.values())series.failed=false;historyRef.current?.retry();setContextError('');setGridRevision(v=>v+1);void syncShared().catch(reportHistoryError);}}>Retry / dismiss</button></div>}
-      <ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>
+      {!liveMode&&<ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>}
       <ReplayTradingSettings dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} showNavigation={showNavigation} onNavigationChange={setShowNavigation} spec={spec}
         executionHistory={executionHistory} onExecutionHistoryChange={setExecutionHistory} chartTheme={chartTheme} onChartThemeChange={chooseTheme} memory={memoryDraft} onMemoryChange={setMemoryDraft} pagedMode={pagedMode} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />
     </>

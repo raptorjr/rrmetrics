@@ -5,7 +5,7 @@ const API='https://api.topstepx.com/api';
 const HUB='wss://rtc.topstepx.com/hubs/';
 const RS='\x1e';
 const STEPS=['Browser REST preflight','Authentication','Account retrieval','Contract discovery','User WebSocket','User subscription','Market WebSocket','Quote subscription','Live quotes','Live trades'];
-const ROUTES=new Set(['Auth/loginKey','Account/search','Contract/search']);
+const ROUTES=new Set(['Auth/loginKey','Account/search','Contract/search','History/retrieveBars']);
 const METHODS={user:new Set(['SubscribeAccounts','SubscribeOrders','SubscribePositions','SubscribeTrades']),market:new Set(['SubscribeContractQuotes','SubscribeContractTrades'])};
 class DiagnosticError extends Error {}
 const fault=message=>new DiagnosticError(message);
