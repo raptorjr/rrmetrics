@@ -64,3 +64,8 @@ User needs to trade in TopstepX during market hours and reports API testing logs
 ### Offline acceptance: first execution group
 
 User reports market entry, SL/TP drag and modification, scale-in average/quantity, scale-out realized P/L and chart close passed. Pending-order, multi-chart/viewport, expanded workspace and interruption tests remain unverified. Reported only market choices and a flashing ticket on scale-in/out. Paper menu now adds valid pending choices for open positions when no order is working; at exact market price adjacent tick alternatives are explicitly labeled, not silently shifted. Ticket retains all pending-order submission locks with compact transient status and stable layout. No Topstep authentication required for further tests.
+
+
+### Compact ticket and manual price scaling
+
+User requested removal of reserved status space and routine success feedback. Show delayed market-order overlay after 1 second only, retain cancel and submission locks, report actual errors. Live price axis reset traced to full setData on forming bar replacement; use pinned TradeCanvas appendDataBar same-timestamp update API, including higher intervals. For late corrections or bounded window rollovers, preserve manual Y range on same-contract replace while respecting the chart's new X anchor. User suspended four-change batching during acceptance. No Topstep session required.
