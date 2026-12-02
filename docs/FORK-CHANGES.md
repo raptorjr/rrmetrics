@@ -583,3 +583,8 @@ Desktop direct browser diagnostics verified by user (10/10). Live chart and Diag
 ### Live provider reuse
 
 Opt-in administrator-generated RR Live access key unlocks stored Topstep providers for read-only chart sessions. Dedicated protected token route uses the existing encrypted credentials to issue a separate ephemeral ProjectX token, never exports the permanent key or journal token. No database or deployment configuration changes. Manual credentials remain available; expiry prompts reconnect. See LIVE-TRADING-ROADMAP.md for setup, security limits and rotation/disable.
+
+
+### Shared date/time preferences and Live chart controls
+
+Date format, 12/24-hour time format and time zone now have an independent profile-scoped SQLite record. Existing explicit browser preferences initialize it once; an empty browser does not create defaults or overwrite existing settings. Startup loads the server values and mirrors them for legacy local readers. Field changes save independently; failures are visible. Charts use the configured date format and time-format helper, with explicit chart time-zone overrides retained. Live restores native fullscreen, range navigation, date navigation and clock while keeping RR execution/replay, unsupported range-driven intervals and native feed status disabled. Virtual restrictions unchanged. Native market/connection status not enabled because RR owns the stream and does not provide authoritative market session metadata yet.

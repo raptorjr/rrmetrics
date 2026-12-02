@@ -7,6 +7,7 @@ const { useState, useEffect } = React;
 const useAccountScope=require('./utils/useAccountScope');
 const {defaultJournalFilters,updateJournalFilters}=require('./utils/journalFilterPreferences');
 const useAppearance=require('./utils/useAppearance');
+const useDisplayPreferences=require('./utils/useDisplayPreferences');
 const {filterAccountDomain,filterReplayAccounts,splitReplayAccounts,analyticsPage,tradingPage}=require('./utils/accountScope');
 const { createRoot } = require('react-dom/client');
 const { ConfirmationProvider }=require('./components/shared/AppModal');
@@ -67,6 +68,7 @@ const App = () => {
   const [syncNotification, setSyncNotification] = useState(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const appearance=useAppearance();
+  const displayPreferences=useDisplayPreferences();
   const [dailyNotes, setDailyNotes] = useState([]);
   const [strategyRules, setStrategyRules] = useState([]);
   const [sidePanelOffset, setSidePanelOffset] = useState(0);
@@ -443,7 +445,7 @@ const App = () => {
       case 'backtesting':
         return <BacktestingPage onStatistics={scope.ready?showStatistics:undefined} />;
       case 'settings':
-        return <SettingsPage onSyncComplete={triggerReload} onNavigate={navigate} appearance={appearance} tags={tags} triggerReload={triggerReload} />;
+        return <SettingsPage onSyncComplete={triggerReload} onNavigate={navigate} appearance={appearance} displayPreferences={displayPreferences} tags={tags} triggerReload={triggerReload} />;
       case 'syncer':
         return <TradeSyncerPage />;
       case 'tradezella':
@@ -478,7 +480,7 @@ const App = () => {
             </div>
           )}
           {scope.saveError&&<div role="alert" className="mb-3 text-sm text-negative">Account preferences could not be saved. <button className="underline" onClick={scope.retrySave}>Retry</button></div>}
-          {renderPage()}
+          {displayPreferences.loading?<div role="status" className="p-6 text-sm text-text-secondary">Loading display preferences…</div>:<>{displayPreferences.error&&!displayPreferences.ready&&<div role="alert" className="mb-3 text-sm text-negative">{displayPreferences.error} <button type="button" className="underline" onClick={displayPreferences.retry}>Retry</button></div>}{renderPage()}</>}
         </div>
       </main>
 

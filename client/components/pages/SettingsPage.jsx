@@ -370,43 +370,20 @@ const RobinhoodBrokerSection = ({ hook, expandedBroker, toggleBroker, brokerHead
   );
 };
 
-const SettingsPage = ({ onSyncComplete, onNavigate, appearance, tags, triggerReload }) => {
+const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferences, tags, triggerReload }) => {
   const askConfirm=useConfirm();
   const [activeTab, setActiveTab] = useState('providers');
   const [providerFilter,setProviderFilter]=useState('All');
   const [message, setMessage] = useState(null);
-  const [timeFormat, setTimeFormat] = useState(() => {
-    try { return localStorage.getItem('rrmetrics_time_format') === '24h' ? '24h' : '12h'; }
-    catch { return '12h'; }
-  });
-
-  const handleTimeFormatChange = (format) => {
-    setTimeFormat(format);
-    try { localStorage.setItem('rrmetrics_time_format', format); } catch {}
-  };
-
-  const [dateFormat, setDateFormat] = useState(() => {
-    try { return localStorage.getItem('rrmetrics_date_format') || 'auto'; }
-    catch { return 'auto'; }
-  });
-  const handleDateFormatChange = (format) => {
-    setDateFormat(format);
-    try { localStorage.setItem('rrmetrics_date_format', format); } catch {}
-  };
-
-  const [timeZone, setTimeZone] = useState(() => {
-    try { return localStorage.getItem('rrmetrics_time_zone') || 'auto'; }
-    catch { return 'auto'; }
-  });
+  const {timeFormat,dateFormat,timeZone}=displayPreferences.settings;
+  const displayDisabled=!displayPreferences.ready||displayPreferences.busy;
+  const handleTimeFormatChange=format=>displayPreferences.save('timeFormat',format);
+  const handleDateFormatChange=format=>displayPreferences.save('dateFormat',format);
+  const handleTimeZoneChange=zone=>displayPreferences.save('timeZone',zone);
   const detectedTimeZone = (() => {
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; }
     catch { return 'UTC'; }
   })();
-
-  const handleTimeZoneChange = (zone) => {
-    setTimeZone(zone);
-    try { localStorage.setItem('rrmetrics_time_zone', zone); } catch {}
-  };
 
   // --- ProjectX multi-connection state ---
   const [pxConnections, setPxConnections] = useState([]);
@@ -1622,6 +1599,9 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, tags, triggerRel
       {activeTab === 'preferences' && (
         <div className="bg-bg-surface border border-border rounded-xl p-6">
           <h3 className="text-text-primary font-semibold mb-4">Preferences</h3>
+          <p className="mb-2 text-xs text-text-secondary">Date and time preferences are saved to your RR profile and shared across devices and addresses.</p>
+          {displayPreferences.error&&<p role="alert" className="mb-2 text-xs text-negative">{displayPreferences.error} {!displayPreferences.ready&&<button className="underline" onClick={displayPreferences.retry}>Retry</button>}</p>}
+          {displayPreferences.busy&&<p role="status" className="text-xs text-text-secondary">Saving preferences…</p>}
 
           {/* Time format */}
           <div className="flex items-center justify-between py-3 border-b border-border">
@@ -1632,12 +1612,14 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, tags, triggerRel
             <div className="flex gap-1 bg-bg-input rounded-lg p-1">
               <button
                 className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${timeFormat === '12h' ? 'bg-bg-surface text-text-primary' : 'text-text-secondary hover:text-text-primary'}`}
+                disabled={displayDisabled}
                 onClick={() => handleTimeFormatChange('12h')}
               >
                 12-hour
               </button>
               <button
                 className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${timeFormat === '24h' ? 'bg-bg-surface text-text-primary' : 'text-text-secondary hover:text-text-primary'}`}
+                disabled={displayDisabled}
                 onClick={() => handleTimeFormatChange('24h')}
               >
                 24-hour
@@ -1652,6 +1634,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, tags, triggerRel
               <div className="text-text-tertiary text-xs mt-0.5">Choose how dates are entered and displayed in the trade editor</div>
             </div>
             <select
+              disabled={displayDisabled}
               value={dateFormat}
               onChange={(e) => handleDateFormatChange(e.target.value)}
               className="min-w-56 max-w-full px-3 py-2 bg-bg-input border border-border rounded-lg text-sm text-text-primary focus:outline-none focus:border-accent"
@@ -1671,6 +1654,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, tags, triggerRel
               <div className="text-text-tertiary text-xs mt-0.5">Choose the time zone used for displayed trade dates and times</div>
             </div>
             <select
+              disabled={displayDisabled}
               value={timeZone}
               onChange={(e) => handleTimeZoneChange(e.target.value)}
               className="min-w-56 max-w-full px-3 py-2 bg-bg-input border border-border rounded-lg text-sm text-text-primary focus:outline-none focus:border-accent"

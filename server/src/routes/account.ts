@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import * as profilesDb from '../db/profiles';
+import {readDisplayPreferences,initializeDisplayPreferences,updateDisplayPreference} from '../db/display-preferences';
 import { requiresLogin } from '../middleware/auth';
 import {validateAppearance,migrateAppearance,legacyAppearance} from '../../../shared/appThemes.js';
 
@@ -46,6 +47,25 @@ account.put('/api/preferences/appearance', requiresLogin, async (c)=>{
     console.error('Appearance save failed:',err);
     return c.json({error:'Could not save themes.'},500);
   }
+});
+
+// Profile-scoped formatting; no implicit defaults are persisted on GET, so
+// opening a new browser cannot erase the original browser's legacy choices.
+account.get('/api/preferences/display', requiresLogin, (c)=>{
+  c.header('Cache-Control','no-store');
+  try{return c.json({settings:readDisplayPreferences(c.get('db'),c.get('profile').id)});}
+  catch{return c.json({error:'Could not load display preferences.'},500);}
+});
+account.put('/api/preferences/display', requiresLogin, async (c)=>{
+  c.header('Cache-Control','no-store');
+  const body=await c.req.json().catch(()=>null);
+  try{
+    const settings=c.req.query('initialize')==='1'
+      ?initializeDisplayPreferences(c.get('db'),c.get('profile').id,body)
+      :updateDisplayPreference(c.get('db'),c.get('profile').id,body?.key,body?.value);
+    if(!settings)return c.json({error:'Invalid display preferences.'},400);
+    return c.json({settings});
+  }catch{return c.json({error:'Could not save display preferences.'},500);}
 });
 
 // POST /api/preferences/theme
