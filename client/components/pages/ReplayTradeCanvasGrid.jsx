@@ -591,6 +591,16 @@ const ReplayTradeCanvasGrid = ({
           --tcw-accent-line: rgb(var(--rr-light-accent) / .55);
           --tcw-hover-bg: rgb(var(--rr-light-text-primary) / .08);
         }
+        /* Match RR's selected controls, not the library's transient hover state.
+           TradeCanvas supplies the grid's authoritative aria-pressed value. */
+        [data-replay-workspace] .tcw-toolbar [data-role="symbolSync"][aria-pressed="true"] {
+          background: var(--tcw-accent-fill);
+          color: var(--tcw-accent-ink);
+        }
+        [data-replay-workspace] .tcw-toolbar [data-role="symbolSync"][aria-pressed="true"]:hover {
+          background: var(--tcw-accent-fill);
+          color: var(--tcw-accent-ink);
+        }
         @keyframes rr-replay-sync-reveal {
           from { visibility: hidden; }
           to { visibility: visible; }

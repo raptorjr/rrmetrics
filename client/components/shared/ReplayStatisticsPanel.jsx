@@ -19,7 +19,7 @@ function ReplayStatisticsPanel({session,closedTrades,openBooks,replayTime,unreal
  const hasPosition=openBooks.some(b=>b.position);
  const statsProfitFactor=displayStats.profitFactor==null?(displayStats.grossProfit>0?'∞':'—'):displayStats.profitFactor.toFixed(2);
  return (<div className="mt-auto shrink-0 bg-bg-surface border border-border rounded-lg p-3 space-y-2">
-            <h3 className="text-sm font-semibold">{practice?'Practice statistics':'Backtest statistics · Today'}</h3>
+            <h3 className="text-sm font-semibold">{practice?'Practice statistics':'Backtest statistics'}</h3>
             {practice&&<div className="flex rounded-lg bg-bg-input p-0.5 gap-0.5" role="group" aria-label="Statistics period">
               {['today','session','account'].map(scope=><button key={scope} type="button" aria-pressed={statsScope===scope} onClick={()=>setStatsScope(scope)} className={'flex-1 rounded-md px-2 py-1.5 text-xs font-medium '+(statsScope===scope?'bg-accent text-accent-text':'text-text-secondary hover:text-text-primary')}>{scope==='session'&&practice?'Month':scope[0].toUpperCase()+scope.slice(1)}</button>)}
             </div>}
