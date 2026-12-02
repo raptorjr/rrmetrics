@@ -44,3 +44,43 @@ test('disconnect is a distinct button outside the connection form',()=>{
  assert.match(source,/<\/form>\s*\{active&&<button key="disconnect" type="button"/);
  assert.match(source,/const current=session.current;session.current=null;current\?\.abort\(\)/);
 });
+
+test('live session accepts batched trades through websocket, rolls bars, and stops on abort',async()=>{
+ const {startMarketSession}=require('./liveMarketData');
+ const {parseFrames}=require('./liveDiagnostics');
+ const controller=new AbortController(),id='CON.TEST';
+ let socket,updates=[];
+ const emit=(target,payload)=>socket.onmessage({data:JSON.stringify({type:1,target,arguments:[id,payload]})+'\x1e'});
+ class FakeSocket{
+  constructor(){socket=this;this.readyState=1;queueMicrotask(()=>this.onopen());}
+  send(raw){
+   const msg=parseFrames(raw)[0];
+   if(msg.protocol)queueMicrotask(()=>this.onmessage({data:'{}\x1e'}));
+   else if(msg.type===1)queueMicrotask(()=>this.onmessage({data:JSON.stringify({type:3,invocationId:msg.invocationId})+'\x1e'}));
+  }
+  close(){this.readyState=3;}
+ }
+ const fetcher=async url=>{
+  const data=url.endsWith('Contract/search')?{contracts:[{id,name:'MNQZ6',activeContract:true,tickSize:.25,tickValue:.5}]}:{bars:[{t:iso(cutoff-60000),o:10,h:12,l:9,c:11,v:4}]};
+  return {ok:true,json:async()=>({success:true,errorCode:0,...data})};
+ };
+ const session=await startMarketSession({getSession:async()=>({token:'test-token',expiresAt:cutoff+86400000}),symbol:'MNQ',live:false,signal:controller.signal,onStatus:()=>{},onData:d=>updates.push(d),now:()=>cutoff+2000,fetcher,WebSocketImpl:FakeSocket});
+ try{
+  const first=updates.at(-1).bars;
+  emit('GatewayQuote',{timestamp:iso(cutoff),lastPrice:12});
+  await new Promise(r=>setTimeout(r,300));
+  assert.equal(updates.at(-1).bars,first,'quote-only update must not reset chart');
+  emit('GatewayTrade',[{timestamp:iso(cutoff+100),price:12,volume:2},{timestamp:iso(cutoff+60100),price:13,volume:3}]);
+  await new Promise(r=>setTimeout(r,300));
+  assert.equal(updates.at(-1).tradeCount,2);
+  assert.equal(updates.at(-1).bars.length,3);
+  assert.equal(updates.at(-1).bars.at(-1).close,13);
+  assert.equal(updates.at(-1).bars.at(-1).volume,3);
+  controller.abort();
+  const count=updates.length;
+  emit('GatewayTrade',{timestamp:iso(cutoff+60200),price:14,volume:1});
+  await new Promise(r=>setTimeout(r,300));
+  assert.equal(updates.length,count);
+  assert.equal(socket.readyState,3);
+ }finally{controller.abort();session.close();}
+});
