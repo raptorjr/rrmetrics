@@ -2,33 +2,44 @@ const React=require('react');
 const {useState,useRef,useEffect}=React;
 const {useConfirm}=require('../components/shared/AppModal');
 const {seedReplayOrderPrice,replayBreakevenPrice,canMoveToBreakeven,replayOrderMenu,snapReplayPrice,calculateTradePnl,calculateTradeStats}=require('./backtestingReplay');
-const {FRESH_MS,validSpec,freshTrade,createPaperSession,pausePaper,resumePaper,submitPaperOrder,cancelPaperOrder,modifyPaperOrder,modifyPaperLevels,advancePaperTrade}=require('./paperExecution');
+const {FRESH_MS,validSpec,freshTrade,checkPaperStream,createPaperSession,pausePaper,resumePaper,submitPaperOrder,cancelPaperOrder,modifyPaperOrder,modifyPaperLevels,advancePaperTrade}=require('./paperExecution');
 const formatPrice=(value,decimals)=>Number(value).toLocaleString(undefined,{minimumFractionDigits:decimals,maximumFractionDigits:decimals});
 function usePaperTrading(leaveGuard){
  const askConfirm=useConfirm(),stateRef=useRef(null),tickRef=useRef(null),connectedRef=useRef(false);
  const [state,setState]=useState(null),[error,setError]=useState('');
+ const timingRef=useRef({fresh:0,ahead:0,late:0,invalid:0,outOfOrder:0,lastOffsetMs:null,minOffsetMs:null,maxOffsetMs:null});
  const [quantity,setQuantity]=useState(1),[quantityPresets,setQuantityPresets]=useState([1,2,3,5,10]),[editingPresets,setEditingPresets]=useState(false),[presetDraft,setPresetDraft]=useState(['1','2','3','5','10']),[orderType,setOrderType]=useState('market'),[orderPrice,setOrderPrice]=useState('');
  const commit=next=>{if(next!==stateRef.current){stateRef.current=next;setState(next);}};
  const pause=reason=>commit(pausePaper(stateRef.current,reason));
- const disconnect=()=>{connectedRef.current=false;tickRef.current=null;pause('Market connection interrupted.');};
+ const disconnect=()=>{connectedRef.current=false;tickRef.current=null;timingRef.current={fresh:0,ahead:0,late:0,invalid:0,outOfOrder:0,lastOffsetMs:null,minOffsetMs:null,maxOffsetMs:null};pause('Market connection interrupted.');};
  const onStatus=status=>{connectedRef.current=status==='Connected';if(!connectedRef.current)pause('Market data unavailable: '+status);};
  const onTrade=t=>{
   const now=Date.now(),previous=tickRef.current;
   if(document.visibilityState!=='visible'){pause('Browser was hidden.');return;}
-  if(previous&&previous.contractId===t.contractId&&t.ms<previous.ms)return;
-  if(previous&&t.receivedAt-previous.receivedAt>=FRESH_MS)pause('Market trade stream interrupted.');
-  if(!freshTrade(t,now)){pause('Delayed or invalid market trade timestamp.');return;}
+  const result=checkPaperStream(stateRef.current,previous,t,now);
+  const timing=timingRef.current;timing[result.reason]++;
+  if(Number.isFinite(t.ms)&&Number.isFinite(t.receivedAt)){
+   const offset=t.receivedAt-t.ms;
+   timing.lastOffsetMs=offset;timing.minOffsetMs=Math.min(timing.minOffsetMs??offset,offset);timing.maxOffsetMs=Math.max(timing.maxOffsetMs??offset,offset);
+  }
+  commit(result.state);
+  if(!result.accepted)return;
   tickRef.current=t;
   if(connectedRef.current)commit(advancePaperTrade(stateRef.current,t,now));
  };
  useEffect(()=>{
   const hide=()=>{if(document.visibilityState!=='visible'){tickRef.current=null;pause('Browser was hidden.');}};
   document.addEventListener('visibilitychange',hide);
+  const timer=setInterval(()=>{
+   if(!stateRef.current||!connectedRef.current)return;
+   const last=tickRef.current,now=Date.now();
+   if(!last||now-last.receivedAt>=FRESH_MS||now<last.receivedAt)pause('No eligible market trades for 15 seconds or device clock changed.');
+  },500);
   const warn=e=>{if(stateRef.current){e.preventDefault();e.returnValue='';}};
   window.addEventListener('beforeunload',warn);
   const guard=async()=>!stateRef.current||await askConfirm({title:'Leave temporary Paper Trading?',message:'Leaving Live discards this temporary paper session, including simulated orders, positions and trade results. Export the session first if you want to keep a copy.',confirmLabel:'Discard and leave'});
   if(leaveGuard)leaveGuard.current=guard;
-  return()=>{document.removeEventListener('visibilitychange',hide);window.removeEventListener('beforeunload',warn);if(leaveGuard?.current===guard)leaveGuard.current=null;};
+  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',hide);window.removeEventListener('beforeunload',warn);if(leaveGuard?.current===guard)leaveGuard.current=null;};
  },[leaveGuard,askConfirm]);
  const start=(contractId,spec)=>{
   if(stateRef.current)return;
@@ -75,7 +86,7 @@ function usePaperTrading(leaveGuard){
  };
  const stats=calculateTradeStats(state?.trades||[]),position=state?.position||null,pendingOrder=state?.pendingOrder||null;
  const unrealizedPnl=position&&currentPrice>0?calculateTradePnl(position,currentPrice,spec.pointValue):0,realizedOpenPnl=position?.realizedPnl??0;
- return {state,ready,available,error,start,reset,resume,exportSession,disconnect,onStatus,onTrade,onIntegrityIssue:()=>pause('Rejected market trade message; execution suspended.'),chartMenuItems,modifyPendingOrder,cancelPendingOrder,applyPositionLevels,closeFromChart,stats,realized:stats.netPnl+realizedOpenPnl,unrealizedPnl,currentPrice,
+ return {state,ready,available,error,timingReport:()=>({...timingRef.current,lastEligibleAgeMs:tickRef.current?Date.now()-tickRef.current.receivedAt:null}),start,reset,resume,exportSession,disconnect,onStatus,onTrade,onIntegrityIssue:()=>pause('Rejected market trade message; execution suspended.'),chartMenuItems,modifyPendingOrder,cancelPendingOrder,applyPositionLevels,closeFromChart,stats,realized:stats.netPnl+realizedOpenPnl,unrealizedPnl,currentPrice,
   ticket:{orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading:!ready,unrealizedPnl,realizedOpenPnl,error,message:state?.message,changeOrderType:type=>{setOrderType(type);setOrderPrice(seedReplayOrderPrice(type,tickRef.current?.price,spec));setError('');},setOrderPrice,setError,resetOrderPrice:()=>setOrderPrice(seedReplayOrderPrice(orderType,tickRef.current?.price,spec)),adjustQuantity:delta=>setQuantity(v=>Math.max(1,Math.min(100,v+delta))),setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked:()=>!ready,closeDisabled:!ready||!!pendingOrder}
  };
 }

@@ -598,3 +598,8 @@ Decode individual and batched GatewayTrade and GatewayQuote payloads, distinguis
 ### Temporary paper execution
 
 Live chart acceptance confirmed by user. Added opt-in temporary RR-only paper session using streamed transactions and shared Virtual order panel, fill accounting, chart intents and history. Market/stop use observed trades, no inferred historical or gap fills; stale/hidden/disconnected exposure suspends until explicitly resumed on the same contract. Export or discard temporary session; no database/journal writes, broker execution, fee/liquidity modeling or personal risk/strategy enforcement yet.
+
+
+### Paper timing correction
+
+Do not suspend on an isolated source timestamp outlier; reject it and wait for an eligible observed trade, suspend if eligible updates cease for 15 seconds. Bound provider clock skew, separate source timestamp watermark from action receipt time, preserve original fill timestamps, clear flat suspension after cancellation and expose sanitized timing diagnostics. No broker execution or persistence changes.

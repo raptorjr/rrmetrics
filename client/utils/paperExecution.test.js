@@ -50,3 +50,50 @@ test('cancel and replace do not use prior trades; stale prices do not submit',()
  assert.equal(advance(s,tick(2,97)),s);
  s=cancelPaperOrder(s,id1);assert.equal(s.pendingOrder,null);assert.equal(advance(s,tick(4,97)),s);
 });
+
+test('small provider-clock skew does not prevent next observed trade filling a new order',()=>{
+ let s=createPaperSession(id,spec);
+ const observed={...tick(0,100),ms:t-8000};
+ s=submit(s,{direction:'long',type:'market',quantity:1},observed,t+1);
+ assert.equal(advance(s,observed),s);
+ // A source timestamp behind the device is valid, but a pre-order observation is not.
+ s=advance(s,{...tick(2,101),ms:t-7998});
+ assert.equal(s.position.entryPrice,101);
+ assert.equal(s.position.entryTime,(t-7998)/1000);
+ let future=createPaperSession(id,spec);
+ future=submit(future,{direction:'short',type:'market',quantity:1},{...tick(0,100),ms:t+5000},t+1);
+ future=advance(future,{...tick(2,99),ms:t+5002});
+ assert.equal(future.position.entryPrice,99);
+});
+test('isolated timestamp outliers are rejected without pausing a healthy pending order',()=>{
+ const {checkPaperStream}=require('./paperExecution');
+ let s=createPaperSession(id,spec),previous=tick(0,100);
+ s=submit(s,{direction:'long',type:'market',quantity:1},previous,t+1);
+ const ahead={...tick(2,110),ms:t+60000};
+ const r=checkPaperStream(s,previous,ahead,t+2);
+ assert.equal(r.accepted,false);assert.equal(r.reason,'ahead');assert.equal(r.state,s);
+ assert.equal(advance(s,ahead),s);
+ const valid=tick(3,101);
+ assert.equal(checkPaperStream(s,previous,valid,t+3).accepted,true);
+ assert.equal(advance(s,valid).position.entryPrice,101);
+ const late={...tick(4,110),ms:t-30000};
+ assert.equal(checkPaperStream(s,previous,late,t+4).reason,'late');
+ assert.equal(checkPaperStream(s,previous,late,t+4).state,s);
+});
+test('sustained absence of eligible trades suspends; cancellation clears flat suspension',()=>{
+ const {checkPaperStream}=require('./paperExecution');
+ let s=createPaperSession(id,spec),previous=tick(0,100);
+ s=submit(s,{direction:'long',type:'market',quantity:1},previous,t+1);
+ const r=checkPaperStream(s,previous,tick(16000,110),t+16000);
+ assert.equal(r.accepted,true);assert.ok(r.state.pausedReason);
+ assert.equal(advance(r.state,tick(16000,110)),r.state);
+ const cancelled=cancelPaperOrder(r.state,r.state.pendingOrder.id);
+ assert.equal(cancelled.pausedReason,'');assert.equal(cancelled.pendingOrder,null);
+});
+test('same provider timestamp after submission is eligible only with new receipt; source ordering retained',()=>{
+ let s=createPaperSession(id,spec),previous=tick(0,100);
+ s=submit(s,{direction:'long',type:'market',quantity:1},previous,t+1);
+ assert.equal(advance(s,{...tick(1,101),ms:t}),s);
+ assert.equal(advance(s,{...tick(2,101),ms:t-1}),s);
+ assert.equal(advance(s,{...tick(2,101),ms:t}).position.entryPrice,101);
+});
