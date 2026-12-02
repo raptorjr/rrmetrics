@@ -4,6 +4,13 @@
 - Six optional realized daily loss/profit and completed-round-trip count rules; choose Disabled, Warning or Enforced independently. Realized cash includes partial exits, percent limits use opening daily cash, daily reset follows 18:00 New York historical time. Lockouts prevent new or increased exposure while allowing protection, reductions, closing and playback. Explicit personal overrides are recorded and saved before new exposure resumes.
 - Append-only risk trigger/override observations and assignment snapshots remain separate from trade P/L. Existing accounts/data unchanged; additive schema, no TradeCanvas changes. No equity liquidation, prop rule enforcement or live trading; see [PERSONAL-RISK-MANAGEMENT.md](PERSONAL-RISK-MANAGEMENT.md). Browser acceptance remains required.
 
+## Review and strategy refinements
+
+- Strategy catalogue publication dates and timestamps use the shared app date, time and time-zone preferences; practice timestamps remain masked.
+- Calendar day trade cards open the existing review workspace for simulated trades using the saved session and original trade IDs, showing Review, Continue review or Reviewed and refreshing status on return. The day remains selected; queue navigation covers that day's trades in the same session.
+- Management slider updates automatically, coalescing intermediate positions while retaining the same TradeCanvas chart and analysis tools. Rewind hides any stale future bars, and the current decision stays in view at the existing zoom. Go to time removed; one-bar navigation retained.
+- Review-only hover chart navigation disabled; other chart contexts are unchanged. No migration or TradeCanvas dependency change.
+
 ## Chart-based trade review
 
 - Large responsive TradeCanvas review workspace with Entry/Scale-in, Management time navigation, Reduction/Exit and Full trade views, independent assessment/notes and optional P/L reveal only in full view. Uses existing read-only white execution overlay. Native chart analysis tools operate on independently reconstructed, mask-consistent and reveal-bounded data. Source fingerprint, count and checkpoint timestamp verified; unavailable or changed history leaves the review form usable. Decision-local annotations, no trading state or layout writes.
