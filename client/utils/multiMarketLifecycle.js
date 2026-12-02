@@ -1,0 +1,38 @@
+// Lifecycle host for persistent multi-market replay. Only a verified
+// merged cursor may decide the last executable candle of each market.
+const {multiMarketTotals,marketBook,cancelMarketReplayOrder}=require('./multiMarketReplay');
+const {advanceRiskManagedMarketFrame,submitRiskManagedMarketOrder,closeRiskManagedMarketPosition}=require('./multiMarketRisk');
+function capitalExhausted(state,session){
+ return !state.books.some(b=>b.position)&&Math.round(multiMarketTotals(state,session.startingBalance).balance*100)<=0;
+}
+function stopIfDepleted(result,session){
+ if(!result.state)return result;
+ const depleted=capitalExhausted(result.state,session);
+ if(!depleted)return {...result,depleted:false};
+ let state=result.state;
+ for(const b of state.books)if(b.pendingOrder)state=cancelMarketReplayOrder(state,b.key,b.pendingOrder.id).state;
+ return {...result,state,depleted:true};
+}
+// Read and settle atomically: a failed look-ahead does not advance either
+// the cursor or the execution state. Existing preview still uses raw frames.
+async function advanceLifecycleFrame(merged,state,cursor,context){
+ if(capitalExhausted(state,context.session))return {error:'Account capital exhausted.'};
+ const frame=await merged.nextFrame(cursor);
+ if(!frame)return {error:'Historical period completed.'};
+ const ended=await merged.endedMarkets(frame.checkpoint);
+ const ending=frame.events.map(e=>e.marketKey).filter(key=>ended.includes(key));
+ if(state.books.some(b=>ended.includes(b.key)&&!ending.includes(b.key)&&(b.position||b.pendingOrder)))return {error:'A finished market contains unsettled exposure.'};
+ const result=advanceRiskManagedMarketFrame(state,frame.clock,frame.events,{...context,allowExposure:s=>!capitalExhausted(s,context.session)},ending);
+ if(result.error)return result;
+ return {...stopIfDepleted(result,context.session),cursor:frame.checkpoint,endedMarkets:ended,finished:frame.clock===merged.endClock};
+}
+async function submitLifecycleOrder(merged,state,cursor,key,draft,context){
+ if(capitalExhausted(state,context.session))return {error:'Account capital exhausted.'};
+ if(state.clock!==cursor.clock)return {error:'Execution cursor changed.'};
+ if((await merged.endedMarkets(cursor)).includes(key))return {error:'This market has reached its final eligible candle.'};
+ return stopIfDepleted(submitRiskManagedMarketOrder(state,key,draft,context),context.session);
+}
+function closeLifecyclePosition(state,key,positionId,context){
+ return stopIfDepleted(closeRiskManagedMarketPosition(state,key,positionId,context),context.session);
+}
+module.exports={capitalExhausted,advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition};

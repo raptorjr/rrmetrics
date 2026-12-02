@@ -1,4 +1,6 @@
 import {createHash} from 'node:crypto';
+import path from 'node:path';
+import {readOhlcvParquetRange} from './market-data-query';
 import type {Db} from '../db/connection';
 import {replayCoverage} from '../db/replay-practice';
 import {coversRange} from '../../../shared/historicalCoverage';
@@ -36,8 +38,10 @@ export function assertMarketSourceIdentities(db:Db,owner:string,start:number,end
  for(const source of cursor.sources)sourceDatasets(db,owner,start,end,source,coverage);
 }
 // Verify the exact absolute cut using a shared timestamp-only index.
-export async function verifyMarketSourceBoundaries(db:Db,owner:string,start:number,end:number,cursor:MarketCursor,dir=MARKET_DATA_NORMALIZED_DIR){
- const coverage=replayCoverage(db,owner);
+export async function verifyMarketSourceBoundaries(db:Db,owner:string,start:number,end:number,cursor:MarketCursor,dir=MARKET_DATA_NORMALIZED_DIR,settlements:{marketKey:string;time:number;price:number}[]=[],offset:(instrument:string)=>number=()=>0){
+ const coverage=replayCoverage(db,owner),ended=new Set<string>();
+ const finalClock=Math.min(...cursor.sources.map(s=>s.lastTime+s.intervalSeconds));
+ for(const item of settlements)if(!cursor.sources.some(s=>s.key===item.marketKey))throw Error('Settlement market unavailable.');
  for(const source of cursor.sources){
   const datasets=sourceDatasets(db,owner,start,end,source,coverage);
   const index=await replayTimestampCache.get(owner,source.fingerprint,start,end,datasets,dir);
@@ -46,5 +50,22 @@ export async function verifyMarketSourceBoundaries(db:Db,owner:string,start:numb
    !index.uniqueSeconds||seconds(source.nextIndex-1)!==source.lastTimeRevealed||
    source.lastTimeRevealed+source.intervalSeconds>cursor.clock||
    (source.nextIndex<index.length&&seconds(source.nextIndex)+source.intervalSeconds<=cursor.clock))throw Error('Historical replay boundary does not match the saved cursor.');
+  if(source.nextIndex===index.length||seconds(source.nextIndex)+source.intervalSeconds>finalClock)ended.add(source.key);
+  for(const item of settlements.filter(s=>s.marketKey===source.key)){
+   if(!ended.has(source.key)||item.time!==source.lastTimeRevealed)throw Error('Settlement is not at the last eligible source candle.');
+   // Use the identical source precedence as the paged OHLCV query.
+   const stamp=index.at(source.nextIndex-1)!;
+   let close:number|undefined;
+   for(const d of orderedPagedDatasets(datasets)){
+    if(Date.parse(d.start_time)>stamp||Date.parse(d.end_time)<stamp)continue;
+    const key=d.normalized_storage_key;
+    const name=key.slice('normalized/'.length);
+    if(!key.startsWith('normalized/')||!name||path.basename(name)!==name||name.includes('..'))throw Error('Invalid normalized historical path.');
+    const bar=(await readOhlcvParquetRange(path.join(dir,name),stamp,stamp))[0];
+    if(bar){close=bar.close;break;}
+   }
+   if(close===undefined||Math.abs(Number((close+offset(source.instrument)).toPrecision(15))-item.price)>1e-6)throw Error('Settlement price differs from the original historical close.');
+  }
  }
+ return ended;
 }

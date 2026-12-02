@@ -59,6 +59,19 @@ function createMergedReplayCursor(sources){
   });
   if(latest!==cp.clock)fail('Checkpoint clock is not the latest completed frame.');
  };
+ // Terminal status is derived from the exact next absolute index, not a
+ // guess from timeframe spacing. Only identities leave this look-ahead.
+ const endedMarkets=async cp=>{
+  validate(cp);
+  const ended=await Promise.all(cp.sources.map(async(s,i)=>{
+   if(!s.nextIndex)return null;
+   if(s.nextIndex===s.barCount)return s.key;
+   const next=await read(i,s.nextIndex);
+   if(next.time<=s.lastTimeRevealed||next.time+s.intervalSeconds<=cp.clock)fail('Invalid next market boundary.');
+   return next.time+s.intervalSeconds>endClock?s.key:null;
+  }));
+  return ended.filter(Boolean);
+ };
  const nextFrame=async cp=>{
   validate(cp);
   if(cp.clock===endClock)return null;
@@ -98,6 +111,6 @@ function createMergedReplayCursor(sources){
   }));
   return {checkpoint:{version:1,clock:cp.clock,sources:cp.sources.map(s=>({...s}))},marks};
  };
- return {initial,nextFrame,restore,firstClock,endClock};
+ return {initial,nextFrame,restore,endedMarkets,firstClock,endClock};
 }
 module.exports={createMergedReplayCursor};

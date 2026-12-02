@@ -18,7 +18,7 @@ function preparePracticePeriod(period){
  const get=key=>{if(!key)return null;if(!byDay.has(key))byDay.set(key,{closedTrades:0,closedPnl:0,realizedCents:0,unknown:false});return byDay.get(key);};
  const trades=(period.trades||[]).map((t,index)=>({
   _id:'replay::'+period.id+'::'+t.id,domain:'practice',replaySessionId:period.id,replayTradeId:t.id,replayAccountId:period.accountId,
-  virtualSequence:period.sequence,virtualOrder:index,ticker:period.instrument,direction:t.direction,
+  virtualSequence:period.sequence,virtualOrder:index,ticker:t.instrument??period.instrument,direction:t.direction,
   quantity:t.direction==='short'?-t.quantity:t.quantity,enterPrice:t.entryPrice,exitPrice:t.exitPrice,
   enterTime:new Date(t.entryTime*1000).toISOString(),exitTime:new Date(t.exitTime*1000).toISOString(),
   entryDay:replayTradingDay(t.entryTime),exitDay:replayTradingDay(t.exitTime),
@@ -26,12 +26,12 @@ function preparePracticePeriod(period){
  })).sort(compareVirtualTrades);
  for(const t of trades){const d=get(t.exitDay);if(d){d.closedTrades++;d.closedPnl+=t.manualPL;}}
  function addRealized(t,open=false){
-  const allocation=realizedByDay(t,period.instrument,open);
+  const allocation=realizedByDay(t,t.instrument??period.instrument,open);
   for(const [key,value] of Object.entries(allocation.amounts)){const d=get(key);if(d)d.realizedCents+=value;}
   for(const key of allocation.unknown){const d=get(key);if(d)d.unknown=true;}
  }
  for(const t of period.trades||[])addRealized(t);
- if(period.position)addRealized(period.position,true);
+ for(const position of period.positions??(period.position?[period.position]:[]))addRealized(position,true);
  const replayDay=period.lastReplayTime?sourceDay(period.lastReplayTime):null;
  // Include actual exit days even if a final candle closed across the day boundary.
  const evidenceDays=[...byDay.keys(),...(replayDay?[replayDay]:[])].sort();
