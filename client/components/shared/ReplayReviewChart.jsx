@@ -35,7 +35,7 @@ function ReviewChartView({result,source,session,timeframe,onTimeframe}){
    const theme=chartPalette(getAppliedTheme(),resolveChartTheme(readChartTheme(),document.documentElement.dataset.theme));
    widget=new ChartWidget(host.current,{
     symbol,timeframe:initial,timeframes:allowed,theme,ui:'modern',trading:false,layouts:false,shareUrl:false,
-    overlayContainer:host.current.closest('dialog')||host.current,
+    overlayContainer:host.current,
     features:{...reviewFeatures,...(session.mask?.hideDates?{dataWindow:false,symbolInfo:false,drawingSettings:false,marks:false}:{})},
     chartOptions:{timeFormatter:replayChartTimeFormatter(session),timeZone:getDisplayTimeZone(),features:{trading:false,tradingContextMenu:false,timeframes:allowed,defaultTimeframeFavorites:intervals.defaults.filter(tf=>allowed.includes(tf))}},
     resampleTimeframes:true,onTimeframeChange:tf=>callback.current?.(tf)
@@ -70,7 +70,7 @@ function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey}){
  latest.current={source,session,trade,reveal,decisionKey,stageKey};
  useEffect(()=>{
   const controller=new AbortController();
-  setSource(null);setResult(null);setSourceError('');
+  setSource(null);setResult(null);setSourceError('');setWindowError('');
   loadReviewSource(session,authFetch,controller.signal).then(data=>{if(!controller.signal.aborted)setSource(data);}).catch(e=>{if(!controller.signal.aborted)setSourceError(e.message);});
   return()=>controller.abort();
  },[session,retry]);
@@ -91,16 +91,19 @@ function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey}){
  },[source,requestRevision]);
  useEffect(()=>()=>{clearTimeout(timer.current);timer.current=null;active.current?.abort();generation.current++;},[]);
  const ready=result?.key===decisionKey&&result?.source===source;
+ const safePrevious=result?.source===source&&result?.stage===stageKey&&stageKey==='management'&&result?.data.through<=reveal.through;
+ const displayed=ready||safePrevious?result.data:null;
  const error=sourceError||windowError;
  return <div className="flex flex-col min-h-0 h-full gap-2">
   <div className="flex items-center justify-between flex-wrap gap-2 text-xs text-text-secondary shrink-0"><span>Market context · {practiceTimeLabel(reveal.time,session)}</span><span>Read-only · future bars hidden</span></div>
   <div className="relative flex-1 min-h-0 flex flex-col">
-   {source&&<ReviewChartView key={stageKey} result={ready?result.data:null} source={source} session={session} timeframe={timeframe} onTimeframe={setTimeframe}/>}
-   {(!ready||error||!result?.data.bars.length)&&<div className="absolute inset-0 z-10 bg-bg-surface flex flex-col items-center justify-center gap-3 text-center p-4">
+   {source&&<ReviewChartView key={stageKey} result={displayed} source={source} session={session} timeframe={timeframe} onTimeframe={setTimeframe}/>}
+   {(!displayed||error||!displayed.bars.length)&&<div className="absolute inset-0 z-10 bg-bg-surface flex flex-col items-center justify-center gap-3 text-center p-4">
     {error?<><p role="alert" className="text-sm text-text-secondary">{session.mask?.hideDates?'Original historical data could not be verified or loaded.':error} Review answers and notes remain available.</p><button className="px-3 py-2 rounded border border-border text-sm" onClick={()=>{setResult(null);setRetry(v=>v+1);}}>Retry chart</button></>:<p className="text-sm text-text-secondary">{ready?'No completed source bars available at this decision.':'Loading historical context…'}</p>}
    </div>}
   </div>
-  {ready&&result.data.truncated&&<p className="shrink-0 text-xs text-warning">Long trade: displaying the most recent 120,000 source bars. Earlier executions may be outside the chart window.</p>}
+  {!ready&&displayed&&!error&&<p className="shrink-0 text-[11px] text-text-secondary" role="status">Updating chart to selected time…</p>}
+  {displayed&&displayed.truncated&&<p className="shrink-0 text-xs text-warning">Long trade: displaying the most recent 120,000 source bars. Earlier executions may be outside the chart window.</p>}
   <p className="text-[11px] text-text-secondary shrink-0">Reconstructed at the original replay bar resolution, not a tick-by-tick reconstruction. Chart annotations are temporary and stage-local.</p>
  </div>;
 }
