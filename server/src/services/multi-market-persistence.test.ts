@@ -170,7 +170,7 @@ test('internal V2 SQLite save is atomic, owner/revision scoped, source verified 
   assert.equal((writeReplayReview(db,'owner',strategyDetail.id,'replay-2',{...review,entryReviews:[{orderId:'replay-1',answers:[]}]}) as any).status,400);
   assert.ok('review' in writeReplayReview(db,'owner',strategyDetail.id,'replay-2',review));
   const savedStrategy=getReplaySession(db,'owner',strategyDetail.id)!;
-  assert.equal(savedStrategy.trades[0].instrument,'MGC');
+  assert.equal(savedStrategy.trades?.[0]?.instrument,'MGC');
   assert.deepEqual(savedStrategy.checkpoint.managementObservations,observations);
   assert.equal(savedStrategy.selectedStrategy?.id,strategyId);
  }finally{db.close();fs.rmSync(dir,{recursive:true,force:true});}
