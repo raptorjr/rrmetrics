@@ -1,0 +1,103 @@
+// Account-wide reveal cursor over bounded replay page loaders.
+// No price prefix or global array of frames is retained. The immutable
+// cursor is advanced by the host only after its execution frame succeeds.
+const {INSTRUMENT_SPECS}=require('./backtestingReplay');
+const fail=message=>{throw Error(message);};
+const whole=n=>Number.isSafeInteger(n)&&n>=0;
+const fingerprint=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+const validBar=b=>b&&whole(b.time)&&[b.open,b.high,b.low,b.close].every(n=>Number.isFinite(n)&&n>0)
+ &&b.high>=Math.max(b.open,b.low,b.close)&&b.low<=Math.min(b.open,b.high,b.close);
+function createMergedReplayCursor(sources){
+ if(!Array.isArray(sources)||sources.length<1||sources.length>6)fail('Invalid merged replay source count.');
+ const keys=new Set(),roots=new Set();
+ const descriptors=sources.map(({key,instrument,intervalSeconds,loader})=>{
+  if(typeof key!=='string'||!key||keys.has(key)||roots.has(instrument)||!Object.hasOwn(INSTRUMENT_SPECS,instrument)
+   ||!whole(intervalSeconds)||intervalSeconds<1||!loader||!fingerprint(loader.fingerprint)
+   ||!whole(loader.totalBars)||loader.totalBars<2||!whole(loader.firstTime)||!whole(loader.lastTime)||loader.lastTime<=loader.firstTime
+   ||!whole(loader.firstTime+intervalSeconds)||!whole(loader.lastTime+intervalSeconds)
+   ||typeof loader.readPageAt!=='function')fail('Invalid or ambiguous merged replay source.');
+  keys.add(key);roots.add(instrument);
+  return Object.freeze({key,instrument,intervalSeconds,fingerprint:loader.fingerprint,barCount:loader.totalBars,firstTime:loader.firstTime,lastTime:loader.lastTime});
+ });
+ // Use the accepted preview's common completed-bar overlap. The eventual
+ // account host must explicitly settle positions at its execution boundary.
+ const firstClock=Math.max(...descriptors.map(d=>d.firstTime+d.intervalSeconds));
+ const endClock=Math.min(...descriptors.map(d=>d.lastTime+d.intervalSeconds));
+ if(firstClock>=endClock)fail('No usable common replay period.');
+ const initial=()=>({version:1,clock:null,sources:descriptors.map(d=>({...d,nextIndex:0,lastTimeRevealed:null}))});
+ const read=async(i,index)=>{
+  const d=descriptors[i],loader=sources[i].loader;
+  if(loader.fingerprint!==d.fingerprint||loader.totalBars!==d.barCount)fail('Historical source changed.');
+  if(!whole(index)||index>=d.barCount)fail('Invalid merged replay source index.');
+  const page=loader.peekPageAt?.(index)||await loader.readPageAt(index);
+  const b=page?.bars?.[index-page.firstIndex];
+  if(!validBar(b)||b.time<d.firstTime||b.time>d.lastTime
+   ||(index===0&&b.time!==d.firstTime)||(index===d.barCount-1&&b.time!==d.lastTime)
+   ||!whole(b.time+d.intervalSeconds))fail('Historical source returned an invalid candle.');
+  return {...b};
+ };
+ // Validate shape, source identities and basic cursor invariants at every
+ // call; restore additionally checks the actual preceding and next bars.
+ const validate=cp=>{
+  if(!cp||cp.version!==1||!Array.isArray(cp.sources)||cp.sources.length!==descriptors.length
+   ||(cp.clock!==null&&(!whole(cp.clock)||cp.clock>endClock)))fail('Invalid merged replay checkpoint.');
+  let latest=null;
+  cp.sources.forEach((s,i)=>{
+   const d=descriptors[i];
+   if(!s||Object.keys(d).some(k=>s[k]!==d[k]))fail('Historical source identity or fingerprint changed.');
+   if(!whole(s.nextIndex)||s.nextIndex>d.barCount)fail('Invalid source cursor index.');
+   if(s.nextIndex===0){
+    if(s.lastTimeRevealed!==null||(cp.clock!==null&&d.firstTime+d.intervalSeconds<=cp.clock))fail('Missing revealed market data.');
+   }else{
+    if(!whole(s.lastTimeRevealed)||s.lastTimeRevealed<d.firstTime||s.lastTimeRevealed>d.lastTime
+     ||(s.nextIndex===1&&s.lastTimeRevealed!==d.firstTime)
+     ||(s.nextIndex===d.barCount&&s.lastTimeRevealed!==d.lastTime))fail('Invalid last revealed market time.');
+    const time=s.lastTimeRevealed+d.intervalSeconds;
+    if(cp.clock===null||time>cp.clock)fail('Checkpoint contains unrevealed data.');
+    latest=latest===null?time:Math.max(latest,time);
+   }
+  });
+  if(latest!==cp.clock)fail('Checkpoint clock is not the latest completed frame.');
+ };
+ const nextFrame=async cp=>{
+  validate(cp);
+  if(cp.clock===endClock)return null;
+  // No cursor mutation until every stream has supplied its next candle.
+  // A page failure cannot commit part of a simultaneous reveal frame.
+  const next=await Promise.all(cp.sources.map((s,i)=>s.nextIndex===s.barCount?null:read(i,s.nextIndex)));
+  let clock=Infinity;
+  next.forEach((b,i)=>{
+   if(!b)return;
+   const s=cp.sources[i],time=b.time+s.intervalSeconds;
+   if((s.lastTimeRevealed!==null&&b.time<=s.lastTimeRevealed)||(cp.clock!==null&&time<=cp.clock))fail('Historical source cursor is not chronological.');
+   clock=Math.min(clock,time);
+  });
+  if(!Number.isFinite(clock)||clock>endClock)fail('Historical replay ended before the common boundary.');
+  const events=[];
+  const progressed=cp.sources.map((s,i)=>{
+   const bar=next[i];
+   if(!bar||bar.time+s.intervalSeconds!==clock)return {...s};
+   events.push({marketKey:s.key,bar});
+   return {...s,nextIndex:s.nextIndex+1,lastTimeRevealed:bar.time};
+  });
+  return {clock,events,checkpoint:{version:1,clock,sources:progressed}};
+ };
+ // Verify the exact persisted cut in each stream, not just its hash/count.
+ // Read at most the two neighbouring bars per source, never replay its prefix
+ // or apply any old order fills. The returned marks seed restored books.
+ const restore=async cp=>{
+  validate(cp);
+  const marks=await Promise.all(cp.sources.map(async(s,i)=>{
+   const previous=s.nextIndex>0?await read(i,s.nextIndex-1):null;
+   const next=s.nextIndex<s.barCount?await read(i,s.nextIndex):null;
+   if(previous?.time!==(s.lastTimeRevealed??undefined)
+    ||(previous&&previous.time+s.intervalSeconds>cp.clock)
+    ||(next&&cp.clock!==null&&next.time+s.intervalSeconds<=cp.clock)
+    ||(previous&&next&&previous.time>=next.time))fail('Saved cursor does not match the revealed source boundary.');
+   return {marketKey:s.key,bar:previous};
+  }));
+  return {checkpoint:{version:1,clock:cp.clock,sources:cp.sources.map(s=>({...s}))},marks};
+ };
+ return {initial,nextFrame,restore,firstClock,endClock};
+}
+module.exports={createMergedReplayCursor};
