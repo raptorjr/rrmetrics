@@ -95,13 +95,15 @@ const DailyMetric = ({ label, value, valueClass = 'text-text-primary' }) => (
   </div>
 );
 
-const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strategyRules, dailyNotes = [], onSaveNote, onDeleteNote,instrumentSelection=null,onInstrumentChange }) => {
-  const [searchTicker, setSearchTicker] = useState('');
+const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strategyRules, dailyNotes = [], onSaveNote, onDeleteNote,instrumentSelection=null,onInstrumentChange,period='all',setPeriod,tradeFilters,setTradeFilters }) => {
+  const {searchTicker,sideFilters,filterTags,trackingView}=tradeFilters;
+  const updateTradeFilter=(key,value)=>setTradeFilters(old=>({...old,[key]:typeof value==='function'?value(old[key]):value}));
+  const setSearchTicker=value=>updateTradeFilter('searchTicker',value);
+  const setSideFilters=value=>updateTradeFilter('sideFilters',value);
+  const setFilterTags=value=>updateTradeFilter('filterTags',value);
+  const setTrackingView=value=>updateTradeFilter('trackingView',value);
   const [sortField, setSortField] = useState('exitTime');
   const [sortDir, setSortDir] = useState('desc');
-  const [period,setPeriod]=useState('all');
-  const [sideFilters, setSideFilters] = useState([]);
-  const [filterTags, setFilterTags] = useState([]);
   const [showNewTagInline, setShowNewTagInline] = useState(false);
   const [inlineTagName, setInlineTagName] = useState('');
   const [inlineTagColor, setInlineTagColor] = useState(TAG_COLOR_PRESETS[0]);
@@ -116,14 +118,13 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
   const [bulkTagPickerOpen, setBulkTagPickerOpen] = useState(false);
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
-  const [trackingView, setTrackingView] = useState('day');
   const [expandedGroups, setExpandedGroups] = useState({});
   const [editingNoteDate, setEditingNoteDate] = useState(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [noteSaving, setNoteSaving] = useState(false);
 
   useEffect(() => {
-    setSelectedTradeIds(new Set());
+    setSelectedTradeIds(new Set());setBulkDeleteConfirm(false);setBulkTagPickerOpen(false);
   }, [searchTicker, period, sideFilters, filterTags,instrumentSelection,trackingView]);
 
   const COLUMN_DEFS = [
@@ -463,55 +464,12 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
   const formatDateTime = (dateString) => formatDateEST(dateString);
 
   const formatTime = (dateString) => formatTimeEST(dateString);
-
-  return (
-    <div className="space-y-6">
-      <JournalFilterBar trades={trades} period={period} onPeriodChange={setPeriod} instrumentSelection={instrumentSelection}
-        onInstrumentChange={value=>{setSelectedTradeIds(new Set());setBulkDeleteConfirm(false);setBulkTagPickerOpen(false);onInstrumentChange?.(value);}}
-        extraSummary={[...sideFilters.map(x=>({long:'Long',short:'Short',wins:'Wins',losses:'Losses'}[x]||x)),...(filterTags.length?[filterTags.length+' tag'+(filterTags.length===1?'':'s')]:[]),...(trackingView==='all'&&searchTicker.trim()?['Ticker search: '+searchTicker.trim()]:[])]}
-        onResetExtra={()=>{setSearchTicker('');setSideFilters([]);setFilterTags([]);setSelectedTradeIds(new Set());setBulkDeleteConfirm(false);setBulkTagPickerOpen(false);}}>
-        {trackingView === 'all' && (
-          <>
-            <div className="relative flex-1 min-w-[200px] max-w-xs">
-              <Icons.Search className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted w-4 h-4" />
-              <input
-                type="text"
-                placeholder="Search ticker text..."
-                value={searchTicker}
-                onChange={(e) => setSearchTicker(e.target.value.toUpperCase())}
-                className="w-full pl-9 pr-4 py-2.5 bg-bg-input border border-border rounded-lg text-text-primary text-sm placeholder-text-muted focus:outline-none focus:border-accent transition-colors"
-                style={{ textTransform: 'uppercase' }}
-                autoComplete="off"
-              />
-            </div>
-          </>
-        )}
-        <div className="space-y-2"><p className="text-xs font-medium text-text-secondary">Direction and outcome</p><div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { id: 'long', label: 'Long', activeClass: 'bg-positive/15 border-positive/50 text-positive' },
-            { id: 'short', label: 'Short', activeClass: 'bg-negative/15 border-negative/50 text-negative' },
-            { id: 'wins', label: 'Wins', activeClass: 'bg-positive/15 border-positive/50 text-positive' },
-            { id: 'losses', label: 'Losses', activeClass: 'bg-negative/15 border-negative/50 text-negative' },
-          ].map(opt => {
-            const isActive = sideFilters.includes(opt.id);
-            return (
-              <button
-                key={opt.id}
-                className={`px-2.5 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-                  isActive
-                    ? opt.activeClass
-                    : 'bg-bg-input border-border text-text-secondary hover:text-text-primary'
-                }`}
-                onClick={() => setSideFilters(prev =>
-                  prev.includes(opt.id) ? prev.filter(f => f !== opt.id) : [...prev, opt.id]
-                )}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div></div>
-        <div className="space-y-2"><p className="text-xs font-medium text-text-secondary">Tags</p><div className="flex flex-wrap items-center gap-1.5">
+  const filterChoices=(options)=><div className="flex flex-wrap items-center gap-2">{options.map(({id,label})=><button key={id} type="button" aria-pressed={sideFilters.includes(id)} className={'px-3 py-1.5 rounded-lg text-sm border '+(sideFilters.includes(id)?'bg-accent/15 border-accent text-accent':'bg-bg-input border-border text-text-secondary hover:text-text-primary')} onClick={()=>setSideFilters(prev=>prev.includes(id)?prev.filter(f=>f!==id):[...prev,id])}>{label}</button>)}</div>;
+  const direction=sideFilters.filter(x=>x==='long'||x==='short'),outcome=sideFilters.filter(x=>x==='wins'||x==='losses');
+  const extraSections=[
+    {id:'direction',label:direction.length?direction.map(x=>x==='long'?'Long':'Short').join(', '):'Direction',active:direction.length>0,content:filterChoices([{id:'long',label:'Long'},{id:'short',label:'Short'}])},
+    {id:'outcome',label:outcome.length?outcome.map(x=>x==='wins'?'Wins':'Losses').join(', '):'Outcome',active:outcome.length>0,content:filterChoices([{id:'wins',label:'Wins'},{id:'losses',label:'Losses'}])},
+    {id:'tags',label:filterTags.length?filterTags.length+' tag'+(filterTags.length===1?'':'s'):'Tags',active:filterTags.length>0,content:(<div className="flex flex-wrap items-center gap-1.5">
           {tags && tags.map(tag => {
             const isActive = filterTags.includes(tag._id);
             return (
@@ -538,6 +496,7 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
               </button>
             );
           })}
+          {filterTags.filter(id=>!tags?.some(tag=>tag._id===id)).map(id=><button key={id} type="button" className="px-2.5 py-1.5 rounded-full text-xs border border-border text-text-secondary" onClick={()=>setFilterTags(old=>old.filter(x=>x!==id))}>Unavailable tag ×</button>)}
           {!showNewTagInline ? (
             <button
               className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border border-dashed border-border text-text-tertiary hover:text-text-primary hover:border-accent transition-colors"
@@ -583,9 +542,26 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
               </button>
             </div>
           )}
-        </div></div>
+        </div>)},
+    ...(trackingView==='all'?[{id:'ticker',label:searchTicker.trim()?'Ticker: '+searchTicker.trim():'Ticker search',active:!!searchTicker.trim(),content:(<div className="relative flex-1 min-w-[200px] max-w-xs">
+              <Icons.Search className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted w-4 h-4" />
+              <input
+                type="text"
+                placeholder="Search ticker text..."
+                value={searchTicker}
+                onChange={(e) => setSearchTicker(e.target.value.toUpperCase())}
+                className="w-full pl-9 pr-4 py-2.5 bg-bg-input border border-border rounded-lg text-text-primary text-sm placeholder-text-muted focus:outline-none focus:border-accent transition-colors"
+                style={{ textTransform: 'uppercase' }}
+                autoComplete="off" maxLength={512} aria-label="Search ticker text"
+              />
+            </div>)}]:[])
+  ];
 
-      </JournalFilterBar>
+  return (
+    <div className="space-y-6">
+      <JournalFilterBar trades={trades} period={period} onPeriodChange={setPeriod} instrumentSelection={instrumentSelection}
+        onInstrumentChange={onInstrumentChange} extraSections={extraSections}
+        onResetExtra={()=>setTradeFilters(old=>({...old,searchTicker:'',sideFilters:[],filterTags:[]}))}/>
       {/* Header */}
       <div className="!mt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>

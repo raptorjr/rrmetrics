@@ -3,11 +3,12 @@ const {useState,useRef,useEffect}=React;
 const {authFetch}=require('../helper');
 const {NO_ACCOUNTS}=require('./accountIdentity');
 const {emptyReplay}=require('./accountScope');
+const {defaultJournalFilters}=require('./journalFilterPreferences');
 const url='/api/backtesting/account-view';
 const defaults=()=>{
   let trading=[];try{const saved=JSON.parse(localStorage.getItem('rrmetrics_selectedAccounts'));if(Array.isArray(saved))trading=saved.filter(x=>typeof x==='string'&&x.length>0&&x.length<=512&&!x.startsWith('replay::')).slice(0,10000);}catch{}
   if(trading.includes(NO_ACCOUNTS))trading=[NO_ACCOUNTS];
-  return {version:1,mode:'trading',trading,backtesting:[]};
+  return {version:1,mode:'trading',trading,backtesting:[],journalFilters:defaultJournalFilters()};
 };
 async function request(url,options){
   const res=await authFetch(url,options),data=await res.json();
