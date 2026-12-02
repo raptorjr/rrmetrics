@@ -48,7 +48,7 @@ function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,review
       </React.Fragment>)}</tbody>
     </table></div>
     {!filtered.length&&<p className="text-xs text-text-secondary">No pending reviews.</p>}
-    {review&&<ReplayTradeReview trade={review} session={session} onClose={()=>setReview(null)}/>}
+    {review&&<ReplayTradeReview trade={review} session={session} queue={filtered} onClose={()=>setReview(null)}/>}
     {pages>1&&<div className="flex items-center justify-end gap-2 text-xs text-text-secondary"><span>{current*PAGE_SIZE+1}–{Math.min((current+1)*PAGE_SIZE,filtered.length)} of {filtered.length}</span><button type="button" className={control} disabled={current===0} onClick={()=>{setPage(current-1);setExpanded(null);}}>Previous</button><button type="button" className={control} disabled={current===pages-1} onClick={()=>{setPage(current+1);setExpanded(null);}}>Next</button></div>}
   </div>;
 }
