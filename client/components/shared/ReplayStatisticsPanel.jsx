@@ -3,16 +3,15 @@ const {useMemo,useState}=React;
 const {buildMarketReplayStatistics,replayTradingDay,replayStatisticsDayLabel}=require('../../utils/replayDailyStats');
 const formatMoney=value=>(value<0?'-$':'$')+Math.abs(value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 // One presentation and metric definition for both replay execution versions.
-// Backtests intentionally show Today only; practice retains Month and Account.
+// Identical Today, Month and Account controls for both account modes.
 function ReplayStatisticsPanel({session,closedTrades,openBooks,replayTime,unrealizedPnl,legacyInstrument=null}){
  const practice=session.mode==='practice';
- const [chosenScope,setStatsScope]=useState('today');
- const statsScope=practice?chosenScope:'today';
- const scopedStats=useMemo(()=>buildMarketReplayStatistics(practice?session.priorSessions||[]:[],closedTrades,openBooks,false,legacyInstrument),[practice,session.priorSessions,closedTrades,openBooks,legacyInstrument]);
+ const [statsScope,setStatsScope]=useState('today');
+ const scopedStats=useMemo(()=>buildMarketReplayStatistics(session.priorSessions||[],closedTrades,openBooks,false,legacyInstrument),[session.priorSessions,closedTrades,openBooks,legacyInstrument]);
  const tradingDay=replayTradingDay(replayTime);
- const statisticsViews={today:scopedStats.day(tradingDay),session:scopedStats.session,account:scopedStats.account};
+ const statisticsViews={today:scopedStats.day(tradingDay),month:practice?scopedStats.session:scopedStats.month(tradingDay),account:scopedStats.account};
  const displayStats=statisticsViews[statsScope];
- const views=practice?Object.values(statisticsViews):[displayStats];
+ const views=Object.values(statisticsViews);
  const needsClosedPnl=view=>view.realizedPnl==null||Math.abs(view.realizedPnl-view.netPnl)>=.005;
  const reserveClosedPnl=views.some(needsClosedPnl),reserveWarning=views.some(view=>view.realizedPnl==null),reserveEmpty=views.some(view=>!view.total);
  const dayLabel=replayStatisticsDayLabel(tradingDay,session);
@@ -20,10 +19,10 @@ function ReplayStatisticsPanel({session,closedTrades,openBooks,replayTime,unreal
  const statsProfitFactor=displayStats.profitFactor==null?(displayStats.grossProfit>0?'∞':'—'):displayStats.profitFactor.toFixed(2);
  return (<div className="mt-auto shrink-0 bg-bg-surface border border-border rounded-lg p-3 space-y-2">
             <h3 className="text-sm font-semibold">{practice?'Practice statistics':'Backtest statistics'}</h3>
-            {practice&&<div className="flex rounded-lg bg-bg-input p-0.5 gap-0.5" role="group" aria-label="Statistics period">
-              {['today','session','account'].map(scope=><button key={scope} type="button" aria-pressed={statsScope===scope} onClick={()=>setStatsScope(scope)} className={'flex-1 rounded-md px-2 py-1.5 text-xs font-medium '+(statsScope===scope?'bg-accent text-accent-text':'text-text-secondary hover:text-text-primary')}>{scope==='session'&&practice?'Month':scope[0].toUpperCase()+scope.slice(1)}</button>)}
-            </div>}
-            <p className="text-[10px] text-text-secondary" title={statsScope==='today'?'Trading day within this replay period; day rolls at 18:00 New York time.':undefined}>{statsScope==='today'?dayLabel+' · 18:00 ET rollover':statsScope==='session'?'Current virtual month':'All sessions through current replay'}</p>
+            <div className="flex rounded-lg bg-bg-input p-0.5 gap-0.5" role="group" aria-label="Statistics period">
+              {['today','month','account'].map(scope=><button key={scope} type="button" aria-pressed={statsScope===scope} onClick={()=>setStatsScope(scope)} className={'flex-1 rounded-md px-2 py-1.5 text-xs font-medium '+(statsScope===scope?'bg-accent text-accent-text':'text-text-secondary hover:text-text-primary')}>{scope[0].toUpperCase()+scope.slice(1)}</button>)}
+            </div>
+            <p className="text-[10px] text-text-secondary" title={statsScope==='today'?'Trading day within this replay period; day rolls at 18:00 New York time.':undefined}>{statsScope==='today'?dayLabel+' · 18:00 ET rollover':statsScope==='month'?'Current month':'All sessions through current replay'}</p>
             <div className="grid grid-cols-2 gap-2">
               <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Closed trades</div><div className="text-xl font-semibold text-text-primary">{displayStats.total}</div></div>
               <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Win rate</div><div className="text-xl font-semibold text-text-primary">{displayStats.winRate.toFixed(1)}%</div></div>

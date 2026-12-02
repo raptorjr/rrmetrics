@@ -81,3 +81,29 @@ test('Today combines all execution books, excludes prior practice months and rol
  assert.doesNotMatch(replayStatisticsDayLabel('2026-11-03',mask),/2026|Nov/);
  assert.equal(replayStatisticsDayLabel(null,mask),'Waiting for replay');
 });
+
+test('historical Month isolates the current trading month while Account retains earlier months and all partial cash',()=>{
+ const {buildMarketReplayStatistics}=require('./replayDailyStats');
+ const boundary=time('2026-10-31T22:00:00Z');
+ assert.equal(replayTradingDay(boundary-1),'2026-10-31');
+ assert.equal(replayTradingDay(boundary),'2026-11-01');
+ const spec=INSTRUMENT_SPECS.MGC;
+ const initial=applyReplayFill(null,{id:'replay-1',direction:'long',quantity:2},100,boundary-120,spec).position;
+ const reduced=applyReplayFill(initial,{direction:'short',quantity:1},102,boundary-60,spec).position;
+ const closed={...applyReplayFill(reduced,{direction:'short',quantity:1},103,boundary+60,spec).trade,instrument:'MGC'};
+ const mnq=applyReplayFill(null,{id:'replay-2',direction:'long',quantity:2},100,boundary+120,INSTRUMENT_SPECS.MNQ).position;
+ const open=applyReplayFill(mnq,{direction:'short',quantity:1},105,boundary+180,INSTRUMENT_SPECS.MNQ).position;
+ const stats=buildMarketReplayStatistics([],[closed],[{instrument:'MNQ',position:open}],false);
+ assert.equal(stats.month('2026-10-31').total,0);
+ assert.equal(stats.month('2026-10-31').realizedPnl,20);
+ assert.equal(stats.month('2026-11-01').total,1);
+ assert.equal(stats.month('2026-11-01').netPnl,50);
+ assert.equal(stats.month('2026-11-01').realizedPnl,40);
+ assert.equal(stats.account.realizedPnl,60);
+ assert.equal(stats.month('2026-12-01').total,0);
+ assert.equal(stats.month(null).realizedPnl,0);
+ const unknown=buildMarketReplayStatistics([],[{...closed,pnl:999}],[],false);
+ assert.equal(unknown.month('2026-10-31').realizedPnl,null);
+ assert.equal(unknown.month('2026-11-01').realizedPnl,null);
+ assert.equal(unknown.account.realizedPnl,999);
+});
