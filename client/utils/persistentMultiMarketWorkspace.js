@@ -1,0 +1,99 @@
+const {INSTRUMENT_SPECS}=require('./backtestingReplay');
+const {getSessionMarkets,timeframeSeconds}=require('./historicalReplay');
+const {createReplayPageLoader}=require('./replayPageLoader');
+const {practiceMarkets,practiceBarTransform}=require('./replayPracticeMask');
+const {replayMarketSymbol,carryPracticeLayout}=require('./replayChartMarkets');
+const {createMergedReplayCursor}=require('./mergedReplayCursor');
+const {createMultiMarketReplay}=require('./multiMarketReplay');
+const {createMarketExecutionCheckpoint,restoreMarketExecution}=require('./multiMarketCheckpoint');
+const {advanceLifecycleFrame}=require('./multiMarketLifecycle');
+const {syncMarketRisk}=require('./multiMarketRisk');
+
+function availableExecutionMarkets(datasets,session){
+ return getSessionMarkets(datasets,Date.parse(session.startTime),Date.parse(session.endTime)).filter(m=>Object.hasOwn(INSTRUMENT_SPECS,m.instrument));
+}
+// Existing V1 execution is never silently converted. New practice accounts
+// use their frozen market set; new classic accounts may select multi-market.
+function usePersistentMultiMarket(datasets,session){
+ if(session.checkpoint)return session.checkpoint.version===2;
+ if(session.priorSetup?.executionVersion===2)return true;
+ if(session.mode==='practice')return session.sequence===1&&!session.developmentTest&&(session.requiredMarkets?.length??0)>1;
+ const all=availableExecutionMarkets(datasets,session);
+ return all.filter(m=>all.filter(n=>n.instrument===m.instrument).length===1).length>=2;
+}
+function executionMarkets(datasets,session){
+ const all=availableExecutionMarkets(datasets,session),saved=session.checkpoint;
+ if(saved?.version===2){
+  return saved.cursor.sources.map(source=>{
+   const market=all.find(m=>m.key===source.key&&m.instrument===source.instrument&&timeframeSeconds(m.baseTimeframe)===source.intervalSeconds);
+   if(!market)throw Error('Original saved execution source is unavailable. Saved trades are preserved.');
+   return market;
+  });
+ }
+ if(saved)throw Error('An existing single-market checkpoint cannot be converted.');
+ if(session.mode==='practice'){
+  return (session.requiredMarkets??[]).map(root=>{
+   const matching=all.filter(m=>m.instrument===root);
+   if(matching.length!==1)throw Error('Practice requires one unambiguous historical source for '+root+'.');
+   return matching[0];
+  });
+ }
+ return all.filter(m=>all.filter(n=>n.instrument===m.instrument).length===1).sort((a,b)=>a.key.localeCompare(b.key));
+}
+async function loadPersistentMarketReplay(datasets,session,request,signal){
+ const markets=practiceMarkets(executionMarkets(datasets,session),session);
+ if(markets.length<2||markets.length>6)throw Error('Multi-market trading requires two to six unambiguous execution markets.');
+ const loaders=await Promise.all(markets.map(m=>createReplayPageLoader(m,session.startTime,session.endTime,request,signal,2,practiceBarTransform(session,m.instrument))));
+ const sources=markets.map((m,i)=>({key:m.key,instrument:m.instrument,intervalSeconds:timeframeSeconds(m.baseTimeframe),loader:loaders[i]}));
+ const merged=createMergedReplayCursor(sources),saved=session.checkpoint;
+ const series=Object.fromEntries(markets.map((m,i)=>[replayMarketSymbol(m),{market:m,loader:loaders[i],baseTimeframe:m.baseTimeframe,fingerprint:loaders[i].fingerprint,sourceMode:'paged-v1'}]));
+ let state,cursor,risk,endedMarkets;
+ if(saved){
+  ({state,cursor}=await restoreMarketExecution(merged,saved,session.trades??[]));
+  ({state,risk}=syncMarketRisk(state,{profile:session.riskProfile,session,events:saved.riskEvents??[]}));
+  endedMarkets=await merged.endedMarkets(cursor);
+ }else{
+  state=createMultiMarketReplay(sources);cursor=merged.initial();
+  do{
+   if(signal?.aborted)throw Error('Historical loading cancelled.');
+   const result=await advanceLifecycleFrame(merged,state,cursor,{profile:session.riskProfile,session,events:risk?.events??[]});
+   if(result.error)throw Error(result.error);
+   ({state,cursor,risk,endedMarkets}=result);
+  }while(cursor.clock<merged.firstClock);
+  if(endedMarkets.length===markets.length)throw Error('No usable overlapping trading period.');
+ }
+ if(state.books.some(b=>endedMarkets.includes(b.key)&&(b.position||b.pendingOrder)))throw Error('Saved market exposure was not settled.');
+ return {markets,sources,series,merged,state,cursor,risk,endedMarkets,restoreLayout:saved?.layout??carryPracticeLayout(session.priorSetup,markets,markets[0]),freshLayout:!saved};
+}
+function workspaceSnapshot({state,cursor,session,layout,ticket,riskEvents,selection,unavailable,management}){
+ const checkpoint={...createMarketExecutionCheckpoint(state,cursor),layout,...ticket,speedMode:'time',...(session.mask?{maskVersion:session.mask.version}:{}),
+  ...(riskEvents.length?{riskEvents}:{}),...(management.length?{managementObservations:management}:{}),
+  ...(selection.strategy?{strategyChecklist:{strategyId:selection.strategy.id,version:selection.strategy.version,...(selection.policy!=='fixed'?{policy:selection.policy}:{}),answers:selection.answers}}:unavailable&&session.checkpoint?.strategyChecklist?{strategyChecklist:session.checkpoint.strategyChecklist}:{})};
+ return {checkpoint,trades:state.trades};
+}
+// One writer per mounted workspace. Never retry a stale revision, or mark
+// the current snapshot saved merely because an older request succeeded.
+function createCheckpointWriter(revision,request){
+ let saved=null,conflict=false,busy=false;
+ return {
+  get revision(){return revision;},get conflict(){return conflict;},get busy(){return busy;},
+  async save(payload,observations=[]){
+   if(conflict)throw Error('Session changed on another device. Reopen before saving.');
+   if(busy)throw Error('A checkpoint save is already in progress.');
+   const key=JSON.stringify(payload);
+   if(key===saved&&!observations.length)return {revision};
+   busy=true;
+   try{
+    const response=await request({...payload,revision,...(observations.length?{concentrationObservations:observations}:{})});
+    if(response.status===409)conflict=true;
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||'Save failed.');
+    if(!Number.isSafeInteger(data.revision)||data.revision!==revision+1){conflict=true;throw Error('Unexpected checkpoint revision. Reopen before saving.');}
+    revision=data.revision;saved=key;return data;
+   }finally{busy=false;}
+  },
+  markConflict(){conflict=true;},
+  assigned(next){if(!Number.isSafeInteger(next)||next!==revision+1||busy){conflict=true;throw Error('Unexpected risk assignment revision. Reopen session.');}revision=next;saved=null;}
+ };
+}
+module.exports={usePersistentMultiMarket,executionMarkets,loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter};

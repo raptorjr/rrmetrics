@@ -1,0 +1,70 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {usePersistentMultiMarket,executionMarkets,loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter}=require('./persistentMultiMarketWorkspace');
+const {submitLifecycleOrder,advanceLifecycleFrame}=require('./multiMarketLifecycle');
+const {practiceBarTransform}=require('./replayPracticeMask');
+const {replayMarketSymbol}=require('./replayChartMarkets');
+const t=Date.parse('2026-01-05T15:00:00Z'),iso=ms=>new Date(ms).toISOString();
+const session={id:'s',mode:'backtest',sequence:1,startTime:iso(t),endTime:iso(t+240000),startingBalance:10000,revision:0,checkpoint:null,riskProfile:null};
+const instruments=['MNQ','MGC'];
+const datasets=instruments.map(instrument=>({instrument,source_symbol:'',timeframe:'1m',data_kind:'ohlcv',start_time:session.startTime,end_time:session.endTime}));
+function fixture(){
+ const hashes={MNQ:'a'.repeat(64),MGC:'b'.repeat(64)},requests=[];
+ const bars=Object.fromEntries(instruments.map((instrument,i)=>[instrument,Array.from({length:5},(_,j)=>({timestamp:t+j*60000,open:100+100*i+j,high:100+100*i+j,low:100+100*i+j,close:100+100*i+j,volume:1}))]));
+ const request=async url=>{
+  const q=new URLSearchParams(url.split('?')[1]),instrument=q.get('instrument');
+  const data=bars[instrument];requests.push({instrument,index:q.has('replayIndex'),start:q.get('start')});
+  if(q.has('replayIndex'))return {ok:true,json:async()=>({replaySource:hashes[instrument],totalBars:5,pages:[{firstIndex:0,count:2,startTime:iso(t),endTime:iso(t+60000)},{firstIndex:2,count:2,startTime:iso(t+120000),endTime:iso(t+180000)},{firstIndex:4,count:1,startTime:iso(t+240000),endTime:iso(t+240000)}]})};
+  return {ok:true,json:async()=>({replaySource:hashes[instrument],bars:data.filter(b=>b.timestamp>=Date.parse(q.get('start'))&&b.timestamp<=Date.parse(q.get('end')))})};
+ };
+ return {request,hashes,requests};
+}
+const ticket={speed:83,quantity:1,quantityPresets:[1,2,3,5,10],orderType:'market',orderPrice:''};
+const selection={strategy:null,policy:'fixed',answers:[]};
+test('new eligible sessions choose V2 without converting V1 or guessing required practice contracts',()=>{
+ assert.equal(usePersistentMultiMarket(datasets,session),true);
+ assert.equal(usePersistentMultiMarket(datasets,{...session,checkpoint:{version:1}}),false);
+ assert.equal(usePersistentMultiMarket([],{...session,checkpoint:{version:2}}),true);
+ assert.equal(usePersistentMultiMarket(datasets,{...session,mode:'practice',sequence:2,requiredMarkets:instruments}),false);
+ assert.equal(usePersistentMultiMarket(datasets,{...session,mode:'practice',sequence:2,priorSetup:{executionVersion:2}}),true);
+ assert.throws(()=>executionMarkets([...datasets,{...datasets[0],source_symbol:'alternate'}],{...session,mode:'practice',requiredMarkets:instruments}),/unambiguous/);
+});
+test('persistent host shares bounded masked loaders with chart series and restores exact cursor without replaying trades',async()=>{
+ const {request,hashes,requests}=fixture();
+ const practice={...session,mode:'practice',requiredMarkets:instruments,mask:{version:1,hideDates:true,shiftPrices:true}};
+ const loaded=await loadPersistentMarketReplay(datasets,practice,request);
+ assert.equal(loaded.state.clock,t/1000+60);assert.equal(loaded.cursor.sources.length,2);
+ for(const [i,m] of loaded.markets.entries()){
+  assert.strictEqual(loaded.series[replayMarketSymbol(m)].loader,loaded.sources[i].loader);
+  assert.equal(loaded.sources[i].loader.candles.length,0);
+  assert.equal(loaded.series[replayMarketSymbol(m)].fingerprint,hashes[m.instrument]);
+ }
+ assert.ok(requests.filter(r=>!r.index).every(r=>Date.parse(r.start)<=t+60000));
+ let state=(await submitLifecycleOrder(loaded.merged,loaded.state,loaded.cursor,'MNQ::',{type:'market',direction:'long',quantity:1},{profile:null,session:practice,events:[]})).state;
+ state=(await submitLifecycleOrder(loaded.merged,state,loaded.cursor,'MGC::',{type:'limit',direction:'short',quantity:1,price:state.books[1].lastBar.close+1},{profile:null,session:practice,events:[]})).state;
+ const snapshot=workspaceSnapshot({state,cursor:loaded.cursor,session:practice,layout:{v:1,kind:'grid',cells:[{}]},ticket,riskEvents:[],selection,management:[]});
+ assert.equal(snapshot.checkpoint.maskVersion,1);assert.equal(snapshot.checkpoint.speed,83);
+ assert.equal(snapshot.checkpoint.books[0].position.instrument,'MNQ');
+ assert.equal(snapshot.checkpoint.books[1].pendingOrder.instrument,'MGC');
+ const saved={...practice,checkpoint:snapshot.checkpoint,trades:snapshot.trades};
+ const restored=await loadPersistentMarketReplay(datasets,saved,request);
+ assert.deepEqual(restored.state,JSON.parse(JSON.stringify(state)));
+ assert.deepEqual(restored.cursor,loaded.cursor);
+ assert.equal(restored.freshLayout,false);
+ hashes.MNQ='c'.repeat(64);
+ await assert.rejects(loadPersistentMarketReplay(datasets,saved,request),/identity or fingerprint/);
+ await assert.rejects(loadPersistentMarketReplay([datasets[0]],saved,request),/Original saved/);
+});
+test('revision writer deduplicates unchanged snapshots, serializes writes and stops permanently on conflict',async()=>{
+ const calls=[];let release;
+ const writer=createCheckpointWriter(4,async payload=>{calls.push(payload);if(calls.length===1)await new Promise(r=>{release=r;});return {ok:calls.length!==3,status:calls.length===3?409:200,json:async()=>calls.length===3?{error:'Changed on another device'}:{revision:payload.revision+1}};});
+ const payload={checkpoint:{version:2},trades:[]};
+ const first=writer.save(payload);
+ await assert.rejects(writer.save(payload),/already in progress/);
+ release();assert.deepEqual(await first,{revision:5});
+ assert.deepEqual(await writer.save(payload),{revision:5});assert.equal(calls.length,1);
+ writer.assigned(6);
+ assert.deepEqual(await writer.save(payload,[{tradeId:'replay-1'}]),{revision:7});assert.equal(calls[1].revision,6);
+ await assert.rejects(writer.save({...payload,trades:[{}]}),/Changed/);assert.equal(writer.conflict,true);
+ await assert.rejects(writer.save(payload),/Reopen/);assert.equal(calls.length,3);assert.equal(writer.revision,7);
+});
