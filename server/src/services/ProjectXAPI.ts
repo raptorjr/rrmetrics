@@ -118,11 +118,12 @@ export class ProjectXAPI {
    * Authenticate with the ProjectX API using username + API key.
    * Returns the session token (valid for 24 hours).
    */
-  async authenticate(userName: string, apiKey: string): Promise<string> {
+  async authenticate(userName: string, apiKey: string, signal?: AbortSignal): Promise<string> {
     const response = await fetch(`${BASE_URL}/Auth/loginKey`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', accept: 'text/plain' },
       body: JSON.stringify({ userName, apiKey }),
+      signal,
     });
 
     if (!response.ok) {

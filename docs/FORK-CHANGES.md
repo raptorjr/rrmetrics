@@ -578,3 +578,8 @@ The replay date/time picker is hosted inside its owning native modal and opened 
 ### Live chart foundation
 
 Desktop direct browser diagnostics verified by user (10/10). Live chart and Diagnostics tabs. Shared TradeCanvas grid uses actual prices/dates and one-minute trade aggregation with completed REST bars for initial context, event counts and connection status. No order execution, market-data persistence, automatic reconnect or multi-symbol live subscription yet. First streamed minute explicitly partial; no quote-volume mixing or fabricated missing candles. Credential security unchanged.
+
+
+### Live provider reuse
+
+Opt-in administrator-generated RR Live access key unlocks stored Topstep providers for read-only chart sessions. Dedicated protected token route uses the existing encrypted credentials to issue a separate ephemeral ProjectX token, never exports the permanent key or journal token. No database or deployment configuration changes. Manual credentials remain available; expiry prompts reconnect. See LIVE-TRADING-ROADMAP.md for setup, security limits and rotation/disable.

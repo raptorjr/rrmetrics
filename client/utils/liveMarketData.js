@@ -45,13 +45,15 @@ function createMinuteSeries(history,cutoff){
   snapshot(){return [...initial,...[...buckets.values()].sort((a,b)=>a.bar.time-b.bar.time).map(b=>b.bar)].slice(-MAX_BARS);}
  };
 }
-async function startMarketSession({username,apiKey,symbol,live,signal,onStatus,onData,now=Date.now,fetcher=fetch,WebSocketImpl=WebSocket}){
+async function startMarketSession({username,apiKey,getSession,symbol,live,signal,onStatus,onData,now=Date.now,fetcher=fetch,WebSocketImpl=WebSocket}){
  let hub,token,timer,series,quote=null,lastReceived=0,dirty=false,buffer=[],overflow=false,cutoff=0,tradeCount=0,quoteCount=0,invalid=0;
  const stop=()=>{clearInterval(timer);hub?.close();token=null;buffer=[];signal?.removeEventListener('abort',stop);};
  signal?.addEventListener('abort',stop,{once:true});
  try{
   onStatus('Authenticating');
-  const auth=await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher);
+  const auth=getSession?await getSession(signal):await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher);
+  const expiresAt=Number.isFinite(auth.expiresAt)?auth.expiresAt:now()+24*60*60*1000;
+  if(signal?.aborted)throw Error('Cancelled');
   username='';apiKey='';
   if(typeof auth.token!=='string'||!auth.token)throw Error('Missing session token');
   token=auth.token;
@@ -89,6 +91,7 @@ async function startMarketSession({username,apiKey,symbol,live,signal,onStatus,o
   let freshBefore=null;
   timer=setInterval(()=>{
    if(signal?.aborted){stop();return;}
+   if(now()>=expiresAt-60000){stop();onStatus('Disconnected — session expiring; reconnect');return;}
    if(!hub.isOpen()){stop();onStatus('Disconnected — reconnect to reload history');return;}
    const fresh=lastReceived>0&&now()-lastReceived<15000;
    if(fresh!==freshBefore){freshBefore=fresh;onStatus(fresh?'Connected':'Waiting for market data / stale');}
