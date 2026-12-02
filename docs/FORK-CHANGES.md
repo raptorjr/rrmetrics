@@ -588,3 +588,8 @@ Opt-in administrator-generated RR Live access key unlocks stored Topstep provide
 ### Shared date/time preferences and Live chart controls
 
 Date format, 12/24-hour time format and time zone now have an independent profile-scoped SQLite record. Existing explicit browser preferences initialize it once; an empty browser does not create defaults or overwrite existing settings. Startup loads the server values and mirrors them for legacy local readers. Field changes save independently; failures are visible. Charts use the configured date format and time-format helper, with explicit chart time-zone overrides retained. Live restores native fullscreen, range navigation, date navigation and clock while keeping RR execution/replay, unsupported range-driven intervals and native feed status disabled. Virtual restrictions unchanged. Native market/connection status not enabled because RR owns the stream and does not provide authoritative market session metadata yet.
+
+
+### Live feed corrections
+
+Decode individual and batched GatewayTrade and GatewayQuote payloads, distinguish legitimate sparse quotes from rejected data, aggregate actual trade volumes only and preserve candle snapshot identity for quote-only updates. Show feed status separately when trades/candles have not arrived, and copy a sanitized feed report with batch counts and rejection categories. Disconnect is a separate button outside the connect form; invalidate session before abort. Actual live message shape and chart updates require acceptance testing.

@@ -1,5 +1,6 @@
 // Read-only live market source; source timestamps define minute boundaries.
 const {post,openHub}=require('./liveDiagnostics');
+const {tradeEvent,quoteEvent,decodeMarketEvent}=require('./projectxMarketEvents');
 const MINUTE=60000,MAX_BARS=5000,MAX_BUFFER=50000;
 const finite=v=>typeof v==='number'&&Number.isFinite(v);
 const minute=t=>Math.floor(t/MINUTE)*MINUTE;
@@ -12,14 +13,6 @@ function normalizeHistory(rows,cutoff){
   map.set(t,{time:t/1000,open:o,high:h,low:l,close:c,volume:v});
  }
  return [...map.values()].sort((a,b)=>a.time-b.time).slice(-MAX_BARS);
-}
-function tradeEvent(data){
- const ms=Date.parse(data?.timestamp);
- return finite(ms)&&finite(data?.price)&&finite(data?.volume)&&data.volume>0?{ms,price:data.price,volume:data.volume}:null;
-}
-function quoteEvent(data){
- const ms=Date.parse(data?.timestamp||data?.lastUpdated);
- return finite(ms)&&finite(data?.lastPrice)?{ms,price:data.lastPrice}:null;
 }
 function createMinuteSeries(history,cutoff){
  const initial=history.slice(-MAX_BARS),buckets=new Map();
@@ -46,7 +39,9 @@ function createMinuteSeries(history,cutoff){
  };
 }
 async function startMarketSession({username,apiKey,getSession,symbol,live,signal,onStatus,onData,now=Date.now,fetcher=fetch,WebSocketImpl=WebSocket}){
- let hub,token,timer,series,quote=null,lastReceived=0,dirty=false,buffer=[],overflow=false,cutoff=0,tradeCount=0,quoteCount=0,invalid=0;
+ let hub,token,timer,series,quote=null,lastReceived=0,lastTradeReceived=0,dirty=false,barsDirty=true,publishedBars=[],buffer=[],overflow=false,cutoff=0,tradeCount=0,quoteCount=0,beforeCutoff=0;
+ const counts={sparseQuotes:0,invalidQuotes:0,invalidTrades:0,tradeBatches:0,quoteBatches:0};
+ const invalidTradeReasons={shape:0,timestamp:0,price:0,volume:0},invalidQuoteReasons={shape:0,timestamp:0,price:0};
  const stop=()=>{clearInterval(timer);hub?.close();token=null;buffer=[];signal?.removeEventListener('abort',stop);};
  signal?.addEventListener('abort',stop,{once:true});
  try{
@@ -63,15 +58,23 @@ async function startMarketSession({username,apiKey,getSession,symbol,live,signal
   if(!contract)throw Error('No matching active contract');
   onStatus('Connecting market stream');
   hub=await openHub('market',token,signal,(target,args)=>{
-   if(signal?.aborted||!Array.isArray(args)||args[0]!==contract.id)return;
-   if(target==='GatewayQuote'){
-    const q=quoteEvent(args[1]);if(!q){invalid++;return;}
-    if(!quote||q.ms>=quote.ms){quote=q;lastReceived=now();quoteCount++;dirty=true;}
-   }else if(target==='GatewayTrade'){
-    const t=tradeEvent(args[1]);if(!t){invalid++;return;}
-    lastReceived=now();tradeCount++;
-    if(series){if(series.add(t))dirty=true;}
-    else if(buffer.length<MAX_BUFFER)buffer.push(t);else overflow=true;
+   if(signal?.aborted||!Array.isArray(args)||args[0]!==contract.id||!['GatewayTrade','GatewayQuote'].includes(target))return;
+   const decoded=decodeMarketEvent(target,args,contract.id);
+   for(const name of Object.keys(counts))counts[name]+=decoded[name];
+   for(const name of Object.keys(invalidTradeReasons))invalidTradeReasons[name]+=decoded.invalidTradeReasons[name];
+   for(const name of Object.keys(invalidQuoteReasons))invalidQuoteReasons[name]+=decoded.invalidQuoteReasons[name];
+   dirty=true;
+   // Sparse bid/ask-only quote messages are legitimate, not malformed.
+   if(decoded.sparseQuotes||decoded.quotes.length||decoded.trades.length)lastReceived=now();
+   for(const q of decoded.quotes){
+    quoteCount++;
+    if(!quote||q.ms>=quote.ms)quote=q;
+   }
+   for(const t of decoded.trades){
+    tradeCount++;lastTradeReceived=now();
+    if(series){
+     if(series.add(t))barsDirty=true;else beforeCutoff++;
+    }else if(buffer.length<MAX_BUFFER)buffer.push(t);else overflow=true;
    }
   },WebSocketImpl);
   await hub.invoke('SubscribeContractQuotes',[contract.id]);
@@ -84,18 +87,27 @@ async function startMarketSession({username,apiKey,getSession,symbol,live,signal
   const bars=normalizeHistory(history.bars,cutoff);
   if(!bars.length)throw Error('No completed one-minute history returned');
   series=createMinuteSeries(bars,cutoff);
-  for(const t of buffer)series.add(t);
+  for(const t of buffer){if(!series.add(t))beforeCutoff++;}
   buffer=[];
-  const publish=()=>onData({bars:series.snapshot(),quote,lastReceived,tradeCount,quoteCount,invalid,cutoff,contract:{id:contract.id,name:contract.name,tickSize:contract.tickSize,tickValue:contract.tickValue}});
-  publish();dirty=false;onStatus('Connected');
-  let freshBefore=null;
+  const publish=()=>{
+   if(barsDirty){publishedBars=series.snapshot();barsDirty=false;}
+   onData({bars:publishedBars,quote,lastReceived,lastTradeReceived,tradeCount,quoteCount,beforeCutoff,...counts,invalidTradeReasons:{...invalidTradeReasons},invalidQuoteReasons:{...invalidQuoteReasons},cutoff,contract:{id:contract.id,name:contract.name,tickSize:contract.tickSize,tickValue:contract.tickValue}});
+  };
+  publish();dirty=false;
+  let statusBefore='';
+  const updateStatus=()=>{
+   const fresh=lastReceived>0&&now()-lastReceived<15000;
+   const tradeFresh=lastTradeReceived>0&&now()-lastTradeReceived<15000;
+   const next=!fresh?'Waiting for market data / stale':!tradeFresh?'Connected — waiting for market trades':publishedBars.at(-1)?.time*1000<cutoff?'Connected — waiting for streamed candles':'Connected';
+   if(next!==statusBefore){statusBefore=next;onStatus(next);}
+  };
+  updateStatus();
   timer=setInterval(()=>{
    if(signal?.aborted){stop();return;}
    if(now()>=expiresAt-60000){stop();onStatus('Disconnected — session expiring; reconnect');return;}
    if(!hub.isOpen()){stop();onStatus('Disconnected — reconnect to reload history');return;}
-   const fresh=lastReceived>0&&now()-lastReceived<15000;
-   if(fresh!==freshBefore){freshBefore=fresh;onStatus(fresh?'Connected':'Waiting for market data / stale');}
    if(dirty){dirty=false;publish();}
+   updateStatus();
   },250);
   return {close:stop};
  }catch(e){stop();throw e;}
