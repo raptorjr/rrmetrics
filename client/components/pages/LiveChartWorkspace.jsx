@@ -21,7 +21,7 @@ function LiveChartWorkspace(){
   catch(e){if(unlockRef.current===controller)setAccessError(e.message);}
   finally{if(unlockRef.current===controller){unlockRef.current=null;setUnlocking(false);}}
  };
- const disconnect=()=>{session.current?.abort();session.current=null;setActive(false);setStatus('Disconnected');};
+ const disconnect=e=>{e?.preventDefault();e?.stopPropagation();const current=session.current;session.current=null;current?.abort();setActive(false);setStatus('Disconnected');};
  const connect=async e=>{
   e.preventDefault();if(!secure||session.current)return;
   if(method==='stored'&&(!accessKey.current||!connectionId))return;
@@ -42,6 +42,11 @@ function LiveChartWorkspace(){
  const spec=useMemo(()=>({decimals:Math.max(0,String(data?.contract.tickSize||0.25).split('.')[1]?.length||0),tickSize:data?.contract.tickSize||0.25,tickValue:data?.contract.tickValue||0}),[data?.contract.id]);
  const price=data?.quote?.price??data?.bars?.at(-1)?.close;
  const ready=!!data&&!!market;
+ const [copyStatus,setCopyStatus]=useState('');
+ const copyFeedReport=async()=>{
+  const lines=['RR Live feed report v2','Status: '+status,'Price quotes: '+data.quoteCount,'Market trades: '+data.tradeCount,'Trade batches: '+data.tradeBatches,'Quote batches: '+data.quoteBatches,'Sparse quotes: '+data.sparseQuotes,'Rejected trades: '+data.invalidTrades,'Rejected quotes: '+data.invalidQuotes,'Trades outside retained stream window: '+data.beforeCutoff,'Rejected trade reasons: '+JSON.stringify(data.invalidTradeReasons),'Rejected quote reasons: '+JSON.stringify(data.invalidQuoteReasons),'Bars: '+data.bars.length,'Last candle: '+new Date(data.bars.at(-1).time*1000).toISOString()];
+  try{await navigator.clipboard.writeText(lines.join('\n'));setCopyStatus('Copied');}catch{setCopyStatus('Could not copy report.');}
+ };
  return <div className="space-y-3 min-w-0">
   <section className="rounded-xl border border-border bg-bg-surface p-3 space-y-3">
    {!secure&&<p role="alert" className="text-sm text-text-secondary">Use HTTPS or the existing localhost SSH tunnel to connect. Credentials are disabled on insecure origins.</p>}
@@ -53,8 +58,9 @@ function LiveChartWorkspace(){
     <label className="text-xs text-text-secondary flex-1 min-w-[130px]">API key<input ref={key} type="password" required disabled={!secure} autoComplete="off" spellCheck={false} className={field+' mt-1'}/></label></>}
     <label className="text-xs text-text-secondary">Instrument<select value={symbol} disabled={active} onChange={e=>setSymbol(e.target.value)} className={field+' mt-1'}>{['MNQ','MGC','ES','NQ','GC','MES'].map(s=><option key={s}>{s}</option>)}</select></label>
     <label className="text-xs text-text-secondary">Data entitlement<select value={live?'live':'sim'} disabled={active} onChange={e=>setLive(e.target.value==='live')} className={field+' mt-1'}><option value="sim">Simulated</option><option value="live">Live</option></select></label>
-    {active?<button type="button" className="px-3 py-2 rounded-lg border border-border text-sm" onClick={disconnect}>Disconnect</button>:<button type="submit" className="px-4 py-2 rounded-lg bg-accent text-accent-text text-sm font-medium disabled:opacity-50" disabled={!secure||(method==='stored'&&(!connections||!connectionId))}>Connect</button>}
+    {!active&&<button key="connect" type="submit" className="px-4 py-2 rounded-lg bg-accent text-accent-text text-sm font-medium disabled:opacity-50" disabled={!secure||(method==='stored'&&(!connections||!connectionId))}>Connect</button>}
    </form>
+   {active&&<button key="disconnect" type="button" className="px-3 py-2 rounded-lg border border-border text-sm" onClick={disconnect}>Disconnect</button>}
    <div className="flex flex-wrap items-center justify-between gap-2"><p role="status" className={'text-sm '+(status==='Connected'?'text-positive':'text-text-secondary')}>{status}</p><p className="text-xs text-text-secondary">Read-only · No paper or broker orders yet</p></div>
   </section>
   {ready&&<section data-replay-workspace className="rounded-xl border border-border bg-bg-surface flex flex-col min-w-0 overflow-hidden" style={{height:'max(430px, calc(100dvh - 245px))'}}>
@@ -67,7 +73,9 @@ function LiveChartWorkspace(){
    </div>
    <div className="shrink-0 px-3 py-2 border-t border-border text-xs text-text-secondary flex flex-wrap gap-x-3 gap-y-1">
     <span>First streamed minute may be partial; history is completed bars only.</span>
-    {data.invalid>0&&<span>{data.invalid} invalid events ignored.</span>}
+    {(data.invalidTrades>0||data.invalidQuotes>0)&&<span className="text-warning">Rejected: {data.invalidTrades} trades, {data.invalidQuotes} quotes.</span>}
+    {active&&status!=='Connected'&&<span className="text-warning">Chart may be stale — {status}.</span>}
+    <button type="button" className="ml-auto underline" onClick={copyFeedReport}>Copy feed report</button>{copyStatus&&<span role="status">{copyStatus}</span>}
     {!active&&<span className="text-warning">Disconnected snapshot — not current.</span>}
     {chartError&&<span role="alert" className="text-negative">{chartError}</span>}
    </div>

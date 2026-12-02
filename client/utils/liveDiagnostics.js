@@ -4,6 +4,7 @@
 const API='https://api.topstepx.com/api';
 const HUB='wss://rtc.topstepx.com/hubs/';
 const RS='\x1e';
+const {decodeMarketEvent}=require('./projectxMarketEvents');
 const STEPS=['Browser REST preflight','Authentication','Account retrieval','Contract discovery','User WebSocket','User subscription','Market WebSocket','Quote subscription','Live quotes','Live trades'];
 const ROUTES=new Set(['Auth/loginKey','Account/search','Contract/search','History/retrieveBars']);
 const METHODS={user:new Set(['SubscribeAccounts','SubscribeOrders','SubscribePositions','SubscribeTrades']),market:new Set(['SubscribeContractQuotes','SubscribeContractTrades'])};
@@ -143,9 +144,10 @@ async function runDiagnostics({username,apiKey,symbol='MNQ',live=false,secure,si
   userHub?.close();userHub=null;
   const events={quotes:0,trades:0};
   await step(6,async()=>{marketHub=await openHub('market',token,signal,(target,args)=>{
-   if(!contract||!Array.isArray(args)||args[0]!==contract.id||args[1]==null)return;
-   if(target==='GatewayQuote'&&typeof args[1]==='object')events.quotes++;
-   if(target==='GatewayTrade'&&typeof args[1]==='object')events.trades++;
+   if(!contract)return;
+   const decoded=decodeMarketEvent(target,args,contract.id);
+   events.quotes+=decoded.quotes.length;
+   events.trades+=decoded.trades.length;
   },WebSocketImpl);return {detail:'SignalR handshake accepted'};});
   if(marketHub&&contract){
    const sub=await step(7,async()=>{await marketHub.invoke('SubscribeContractQuotes',[contract.id]);return {detail:'Quote subscription acknowledged'};});
