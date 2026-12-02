@@ -138,35 +138,43 @@ test('installed chart supports the native volume visibility and host style overr
 test('replay host disables native chart fullscreen in initial and future grid cells', () => {
   const fs=require('node:fs');
   const source=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
+  const {workspaceChartFeatures}=require('./workspaceChartFeatures');
   assert.equal(source.split("features: replayWidgetFeatures,").length-1,2);
-  assert.match(source,/fullscreen:\s*false\s*,\s*'toolbar\.fullscreen':\s*false/);
+  assert.match(source,/workspaceChartFeatures\(liveMode,!!practiceSession\?\.mask\?\.hideDates\)/);
+  assert.equal(workspaceChartFeatures(false).fullscreen,false);
+  assert.equal(workspaceChartFeatures(false)['toolbar.fullscreen'],false);
+  assert.equal(workspaceChartFeatures(true).fullscreen,true);
+  assert.equal(workspaceChartFeatures(true)['toolbar.fullscreen'],true);
   assert.ok(source.includes('[data-replay-workspace] .tcw-toolbar [data-role="fullscreen"]'));
 });
-
 
 test('replay host disables native live status, range presets and calendar actions in all grid cells',()=>{
   const fs=require('node:fs');
   const source=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
-  const features=source.match(/const replayWidgetFeatures=\{([\s\S]*?)\n    \};/)?.[1];
-  assert.ok(features);
-  for(const key of ['statusBar.range','statusBar.rangeTimeframe','statusBar.goToDate','statusBar.market','statusBar.connection','statusBar.clock','hotkeys.goToDate','menu.chart.goToDate']){
-    assert.ok(features.includes("'"+key+"':false"),key);
+  const {workspaceChartFeatures}=require('./workspaceChartFeatures');
+  const features=workspaceChartFeatures(false),live=workspaceChartFeatures(true);
+  for(const key of ['statusBar.range','statusBar.rangeTimeframe','statusBar.goToDate','statusBar.market','statusBar.connection','statusBar.clock','hotkeys.goToDate','menu.chart.goToDate','goToDate']){
+    assert.equal(features[key],false,key);
   }
-  assert.match(features,/\bgoToDate:false/);
+  for(const key of ['statusBar.range','statusBar.goToDate','statusBar.clock','hotkeys.goToDate','menu.chart.goToDate','goToDate'])assert.equal(live[key],true,key);
+  for(const key of ['statusBar.rangeTimeframe','statusBar.market','statusBar.connection','replay'])assert.equal(live[key],false,key);
   assert.equal(source.split("features: replayWidgetFeatures,").length-1,2);
-  assert.ok(source.includes("id:'rr-replay-go-to'"));
+  assert.ok(source.includes("const goToButton=!liveMode&&widget.addToolbarButton({id:'rr-replay-go-to'"));
 });
 
 test('shared replay status bar remains hidden outside individual widget feature roots',()=>{
   const fs=require('node:fs');
   const source=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
-  const rule=source.match(/\[data-replay-workspace\] \.tcw-toolbar \[data-role="fullscreen"\],[\s\S]*?\{ display: none !important; \}/)?.[0];
-  assert.ok(rule);
-  assert.ok(rule.includes('[data-replay-workspace] .tcw-statusbar .tcw-range-bar'));
-  for(const key of ['market','connection','clock']){
-    assert.ok(rule.includes('[data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.'+key+'"]'),key);
-  }
-  assert.ok(!rule.includes('statusBar.scale'));
+  const replayRule=source.match(/\$\{!liveMode\?\x60([\s\S]*?)\x60:''\}/)?.[1];
+  assert.ok(replayRule);
+  assert.ok(replayRule.includes('[data-replay-workspace] .tcw-toolbar [data-role="fullscreen"]'));
+  assert.ok(replayRule.includes('[data-replay-workspace] .tcw-statusbar .tcw-range-bar'));
+  assert.ok(replayRule.includes('[data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"]'));
+  const commonRule=source.match(/\[data-replay-workspace\] \.tcw-statusbar \[data-tcw-part~="statusBar.market"\],[\s\S]*?\{ display: none !important; \}/)?.[0];
+  assert.ok(commonRule);
+  assert.ok(commonRule.includes('[data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.connection"]'));
+  assert.ok(!replayRule.includes('statusBar.scale'));
+  assert.ok(!commonRule.includes('statusBar.scale'));
 });
 
 test('installed chart package supports independent static replay markets',()=>{
