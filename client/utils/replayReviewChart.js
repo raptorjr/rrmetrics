@@ -29,7 +29,16 @@ function reviewDecisions(trade){
  steps.push({id:'full',stage:'full',label:'Full trade',time:trade.exitTime});
  return steps;
 }
+// V2 review always resolves the trade's own immutable source, never the
+// active chart, account's first market, or a root-only fallback.
+function reviewCheckpoint(checkpoint,trade){
+ if(checkpoint?.version!==2)return checkpoint;
+ const source=checkpoint.cursor?.sources?.find(s=>s.key===trade?.marketKey&&s.instrument===trade?.instrument);
+ if(!source||source.nextIndex<1||!Number.isSafeInteger(source.intervalSeconds)||source.intervalSeconds<=0)throw Error('Original trade market source is unavailable.');
+ return {marketKey:source.key,timeframe:source.intervalSeconds+'s',fingerprint:source.fingerprint,barCount:source.barCount,index:source.nextIndex-1,time:source.lastTimeRevealed,sourceMode:'paged-v1',multiMarket:true,source};
+}
 function reviewReveal(trade,decision,checkpoint,{managementTime,after=false}={}){
+ checkpoint=reviewCheckpoint(checkpoint,trade);
  const interval=timeframeSeconds(checkpoint?.timeframe);
  if(!interval||!Number.isFinite(checkpoint?.time))throw Error('Original execution timeframe is unavailable.');
  const selectedTime=decision.stage==='management'?Math.max(trade.entryTime,Math.min(trade.exitTime,Number.isFinite(managementTime)?managementTime:trade.entryTime)):decision.time;
@@ -41,8 +50,8 @@ function reviewReveal(trade,decision,checkpoint,{managementTime,after=false}={})
  // fill, even when several fills share an identical source timestamp.
  return {time,through,fills,selectedTime,interval};
 }
-async function loadReviewSource(session,request,signal){
- const checkpoint=session.checkpoint;
+async function loadReviewSource(session,request,signal,trade){
+ const checkpoint=reviewCheckpoint(session.checkpoint,trade);
  if(!checkpoint?.marketKey||!checkpoint.fingerprint||!timeframeSeconds(checkpoint.timeframe))throw Error('This trade has no saved historical source.');
  const split=checkpoint.marketKey.indexOf('::');
  if(split<1)throw Error('Saved execution instrument is unavailable.');
@@ -50,7 +59,9 @@ async function loadReviewSource(session,request,signal){
  const response=await request('/api/market-data/datasets',{signal});
  const data=await response.json();if(!response.ok)throw Error('Historical market-data catalogue unavailable.');
  const matching=(data.datasets??[]).filter(d=>d.instrument===instrument&&(d.source_symbol||'')===sourceSymbol&&(!d.data_kind||d.data_kind==='ohlcv')&&timeframeSeconds(d.timeframe));
- const baseTimeframe=checkpoint.sourceMode==='paged-v1'?checkpoint.timeframe:matching.sort((a,b)=>timeframeSeconds(a.timeframe)-timeframeSeconds(b.timeframe))[0]?.timeframe;
+ const exact=[...new Set(matching.filter(d=>timeframeSeconds(d.timeframe)===timeframeSeconds(checkpoint.timeframe)).map(d=>d.timeframe))];
+ // Reject ambiguous resolution aliases rather than opening a different source.
+ const baseTimeframe=checkpoint.multiMarket?(exact.length===1?exact[0]:null):checkpoint.sourceMode==='paged-v1'?checkpoint.timeframe:matching.sort((a,b)=>timeframeSeconds(a.timeframe)-timeframeSeconds(b.timeframe))[0]?.timeframe;
  if(!baseTimeframe||!matching.some(d=>d.timeframe===baseTimeframe)||timeframeSeconds(baseTimeframe)>timeframeSeconds(checkpoint.timeframe))throw Error('Original market data is unavailable.');
  const market={instrument,sourceSymbol,baseTimeframe,key:checkpoint.marketKey};
  const transform=practiceBarTransform(session,instrument),baseInterval=timeframeSeconds(baseTimeframe);
@@ -59,6 +70,7 @@ async function loadReviewSource(session,request,signal){
   if(loader.fingerprint!==checkpoint.fingerprint||loader.totalBars!==checkpoint.barCount)throw Error('Original historical source has changed.');
   const page=await loader.readPageAt(checkpoint.index);
   if(page.bars[checkpoint.index-page.firstIndex]?.time!==checkpoint.time)throw Error('Original replay checkpoint no longer matches.');
+  if(checkpoint.multiMarket&&(loader.firstTime!==checkpoint.source.firstTime||loader.lastTime!==checkpoint.source.lastTime))throw Error('Original replay source bounds changed.');
   return {market,baseTimeframe,baseInterval,loader};
  }
  const params=new URLSearchParams({start:session.startTime,end:session.endTime,instrument,timeframe:baseTimeframe,sourceSymbol:sourceSymbol||'__none__'});
@@ -99,4 +111,4 @@ function reviewQueue(selected,trades){
  if(!seen.has(selected.id))queue.unshift(selected);
  return queue;
 }
-module.exports={reviewDecisions,reviewReveal,loadReviewSource,readReviewWindow,reviewQueue,MAX_REVIEW_BARS};
+module.exports={reviewCheckpoint,reviewDecisions,reviewReveal,loadReviewSource,readReviewWindow,reviewQueue,MAX_REVIEW_BARS};

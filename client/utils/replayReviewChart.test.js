@@ -81,3 +81,27 @@ test('review queue preserves caller order and never loses the chosen trade',()=>
  assert.deepEqual(reviewQueue(trade,[other,trade,other]).map(t=>t.id),['trade-2','trade-1']);
  assert.deepEqual(reviewQueue(trade,[other]).map(t=>t.id),['trade-1','trade-2']);
 });
+test('multi-market review uses the selected trade source, its reveal boundary and exact fingerprint',async()=>{
+ const a={key:'MNQ::',instrument:'MNQ',intervalSeconds:10,fingerprint,barCount:12,firstTime:start,lastTime:start+110,nextIndex:9,lastTimeRevealed:start+80};
+ const b={key:'MGC::contract',instrument:'MGC',intervalSeconds:60,fingerprint:'b'.repeat(64),barCount:3,firstTime:start,lastTime:start+120,nextIndex:2,lastTimeRevealed:start+60};
+ const cp={version:2,cursor:{clock:start+120,sources:[a,b]}};
+ const target={...trade,marketKey:a.key,instrument:a.instrument};
+ const gold={...trade,marketKey:b.key,instrument:b.instrument,entryTime:start,exitTime:start+60,fills:[{time:start,kind:'entry',direction:'long',price:200,quantity:1},{time:start+60,kind:'exit',direction:'short',price:201,quantity:1}]};
+ assert.equal(reviewReveal(target,reviewDecisions(target).at(-1),cp,{after:true}).through,start+90);
+ assert.equal(reviewReveal(gold,reviewDecisions(gold).at(-1),cp,{after:true}).through,start+120);
+ assert.throws(()=>reviewReveal({...gold,marketKey:a.key},reviewDecisions(gold)[0],cp),/source/);
+ const iso=t=>new Date(t*1000).toISOString();
+ const request=async url=>{
+  if(url.includes('datasets'))return {ok:true,json:async()=>({datasets:[{instrument:'MNQ',source_symbol:'',timeframe:'10s'},{instrument:'MGC',source_symbol:'contract',timeframe:'1m'}]})};
+  const q=new URLSearchParams(url.split('?')[1]);
+  assert.equal(q.get('instrument'),'MGC');assert.equal(q.get('sourceSymbol'),'contract');assert.equal(q.get('timeframe'),'1m');
+  if(q.has('replayIndex'))return {ok:true,json:async()=>({replaySource:b.fingerprint,totalBars:3,pages:[{firstIndex:0,count:3,startTime:iso(start),endTime:iso(start+120)}]})};
+  return {ok:true,json:async()=>({replaySource:b.fingerprint,bars:[0,60,120].map((delta,i)=>({...bar(start+delta,i),timestamp:(start+delta)*1000}))})};
+ };
+ const multi={...session,endTime:iso(start+120),checkpoint:cp};
+ const source=await loadReviewSource(multi,request,undefined,gold);
+ assert.equal(source.market.key,b.key);assert.equal(source.baseTimeframe,'1m');
+ const result=await readReviewWindow(source,multi,gold,reviewReveal(gold,reviewDecisions(gold).at(-1),cp,{after:true}));
+ assert.equal(result.bars.length,2);
+ await assert.rejects(loadReviewSource({...multi,checkpoint:{...cp,cursor:{...cp.cursor,sources:[a,{...b,fingerprint:'c'.repeat(64)}]}}},request,undefined,gold),/changed/);
+});

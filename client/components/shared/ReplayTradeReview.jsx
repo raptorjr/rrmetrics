@@ -8,7 +8,7 @@ const ReplayReviewChart=require('./ReplayReviewChart');
 const {setAnswer}=require('../../../server/src/shared/strategy-checklist');
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const {timeframeSeconds}=require('../../utils/historicalReplay');
-const {reviewDecisions,reviewReveal,reviewQueue}=require('../../utils/replayReviewChart');
+const {reviewCheckpoint,reviewDecisions,reviewReveal,reviewQueue}=require('../../utils/replayReviewChart');
 const secondary='rounded-lg border border-border bg-bg-input px-3 py-2 text-sm disabled:opacity-40';
 const primary='rounded-lg bg-accent text-accent-text px-4 py-2 text-sm font-semibold disabled:opacity-40';
 const versionKey=e=>e.strategyId+':'+e.version;
@@ -89,7 +89,9 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
  const definition=first?versions[versionKey(first)]?.definition:null;
  const selectStep=id=>{setStepId(id);setShowResult(false);setAfter(false);};
  const moveStep=delta=>{const target=steps[steps.indexOf(decision)+delta];if(target)selectStep(target.id);};
- const interval=timeframeSeconds(chartSession?.checkpoint?.timeframe??session.checkpoint?.timeframe)||60;
+ let sourceCheckpoint=null;
+ try{sourceCheckpoint=reviewCheckpoint(chartSession?.checkpoint??session.checkpoint,trade);}catch{/* Missing source remains reviewable. */}
+ const interval=timeframeSeconds(sourceCheckpoint?.timeframe)||60;
  const goManagement=time=>{const t=Math.max(trade.entryTime,Math.min(trade.exitTime,time));setManagementTime(t);};
  let reveal=null;
  try{if(chartSession?.checkpoint)reveal=reviewReveal(trade,decision,chartSession.checkpoint,{managementTime,after});}catch{/* Missing source must not prevent review. */}
@@ -103,7 +105,7 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
  return <AppModal title="Trade review" workspace busy={busy} onCancel={close}>
   <div className="flex flex-col flex-1 min-h-0 gap-3">
    <div className="flex flex-wrap justify-between items-center gap-2 shrink-0 text-xs text-text-secondary">
-    <div className="flex gap-2 items-center"><span className="font-semibold text-text-primary">{trade.direction.toUpperCase()}</span><span>{labelTime(decisionTime)}</span>{draft?.completed&&<span className="text-positive">Reviewed</span>}</div>
+    <div className="flex gap-2 items-center"><span className="font-semibold text-text-primary">{trade.instrument?trade.instrument+' · ':''}{trade.direction.toUpperCase()}</span><span>{labelTime(decisionTime)}</span>{draft?.completed&&<span className="text-positive">Reviewed</span>}</div>
     <div className="flex items-center gap-2"><button type="button" className={secondary} disabled={busy||index===0} onClick={()=>leave(()=>onNavigate(index-1))}>← Previous trade</button><span>Trade {index+1} of {total}</span><button type="button" className={secondary} disabled={busy||index+1>=total} onClick={()=>leave(()=>onNavigate(index+1))}>Next trade →</button></div>
    </div>
    <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -119,7 +121,7 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
     <button type="button" className={secondary} disabled={managementTime>=trade.exitTime} onClick={()=>goManagement(managementTime+interval)}>+1 bar</button>
    </div>}
    {decision.stage==='full'&&<div className="flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-    <label className="flex items-center gap-2 text-text-secondary"><input type="checkbox" checked={after} disabled={!chartSession?.checkpoint||chartSession.checkpoint.time<=trade.exitTime} onChange={e=>setAfter(e.target.checked)}/>Show up to 30 minutes after exit (already replayed)</label>
+    <label className="flex items-center gap-2 text-text-secondary"><input type="checkbox" checked={after} disabled={!chartSession?.checkpoint||!sourceCheckpoint||sourceCheckpoint.time<=trade.exitTime} onChange={e=>setAfter(e.target.checked)}/>Show up to 30 minutes after exit (already replayed)</label>
     <button type="button" className="text-accent underline" onClick={()=>setShowResult(v=>!v)}>{showResult?'Hide P/L':'Show P/L'}</button>
     {showResult&&<strong className={trade.pnl<0?'text-negative':'text-positive'}>{trade.pnl.toLocaleString(undefined,{style:'currency',currency:'USD'})}</strong>}
    </div>}
@@ -139,7 +141,7 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
        <p className="text-xs text-text-secondary">{decision.stage==='management'?'Navigate through the trade and record your overall management assessment.':'These exit answers apply to the complete trade, including any reductions.'}</p>
        {!definition?.conditions.some(c=>c.section===decision.stage)&&<p className="text-xs text-text-secondary">No recorded strategy conditions for this section.</p>}
        {definition?.conditions.filter(c=>c.section===decision.stage).map(c=>{
-        const observed=decision.stage==='management'?observations.filter(e=>e.tradeId===trade.id&&e.conditionId===c.id&&e.time<=managementTime):[];
+        const observed=decision.stage==='management'?observations.filter(e=>e.tradeId===trade.id&&e.conditionId===c.id&&e.time<=managementTime+(sourceCheckpoint?.multiMarket?interval-1:0)):[];
         return <div key={c.id} className="space-y-1">{decision.stage==='management'&&<details className="text-xs text-text-secondary"><summary>Original observations: {observed.length?display(observed.at(-1).answer)+' · '+observed.length+' recorded':'Unanswered'}</summary>{observed.map((e,i)=><p key={i}>{labelTime(e.time)} · {display(e.answer)}</p>)}</details>}<ReviewAnswer condition={c} answer={draft.answers.find(a=>a.id===c.id)?.answer} disabled={busy} onChange={a=>setDraft(old=>({...old,answers:setAnswer(old.answers,c.id,a)}))}/></div>;
        })}
       </section>}

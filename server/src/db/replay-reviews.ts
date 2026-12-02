@@ -12,13 +12,20 @@ export function validManagementObservations(db:Db,owner:string,c:Json,prior:Json
  if(restart)return next.length===0;
  if(next.length<old.length||old.some((e:unknown,i:number)=>!same(e,next[i])))return false;
  if(next.length===old.length)return true;
- const previousIds=new Set(existing.map(t=>t.id)),byTrade=new Map([...trades,...(c.position?[c.position]:[])].map(t=>[t.id,t]));
+ const multi=c.version===2;
+ const positions:Json[]=multi?c.books.flatMap((b:Json)=>b.position?[b.position]:[]):c.position?[c.position]:[];
+ const currentTime=multi?c.cursor.clock-1:c.time;
+ const previousTime=prior?.version===2?prior.cursor.clock-1:prior?.time??-Infinity;
+ const sources=new Map<string,Json>(multi?c.cursor.sources.map((s:Json)=>[s.key,s]):[]);
+ const previousIds=new Set(existing.map(t=>t.id)),byTrade=new Map([...trades,...positions].map(t=>[t.id,t]));
  const definitions=new Map<string,ReturnType<typeof getPublishedStrategy>>();
  let lastTime=old.at(-1)?.time??-Infinity;
  for(const e of next.slice(old.length)){
-  if(!object(e)||Object.keys(e).length!==4||typeof e.tradeId!=='string'||typeof e.conditionId!=='string'||!answer(e.answer)||!Number.isSafeInteger(e.time)||e.time<lastTime||e.time<(prior?.time??-Infinity)||e.time>c.time||previousIds.has(e.tradeId))return false;
+  if(!object(e)||Object.keys(e).length!==4||typeof e.tradeId!=='string'||typeof e.conditionId!=='string'||!answer(e.answer)||!Number.isSafeInteger(e.time)||e.time<lastTime||e.time<previousTime||e.time>currentTime||previousIds.has(e.tradeId))return false;
   const trade=byTrade.get(e.tradeId),entry=trade&&firstEvidence(trade);
-  if(!trade||!entry||e.time<trade.entryTime||e.time>(trade.exitTime??c.time))return false;
+  if(!trade||!entry)return false;
+  const offset=multi?(sources.get(trade.marketKey)?.intervalSeconds??0)-1:0;
+  if(e.time<trade.entryTime+offset||e.time>(trade.exitTime==null?currentTime:trade.exitTime+offset))return false;
   const key=entry.strategyId+':'+entry.version;
   if(!definitions.has(key))definitions.set(key,getPublishedStrategy(db,owner,entry.strategyId,entry.version));
   if(!definitions.get(key)?.definition.conditions.some(x=>x.section==='management'&&x.id===e.conditionId))return false;
