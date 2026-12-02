@@ -194,3 +194,30 @@ test('RR Metrics does not install retired market-chart libraries',()=>{
   }
   assert.ok(manifest.dependencies['@tradecanvas/chart']);
 });
+
+test('host trading handlers initialize in read-only Live and stay available for Paper mode',()=>{
+ const {hostTradingOptions,workspaceAllowsExecution}=require('./workspaceChartFeatures');
+ const opts=hostTradingOptions(undefined,()=>'',{defaults:['1m'],menu:['1m','5m']});
+ assert.equal(opts.trading,false,'native widget broker must remain disabled');
+ assert.equal(opts.chartOptions.features.trading,true,'headless manager and interaction handlers must initialize');
+ assert.equal(opts.chartOptions.features.tradingContextMenu,false);
+ assert.equal(workspaceAllowsExecution(true,false),false,'read-only Live must reject order intents and clear overlays');
+ assert.equal(workspaceAllowsExecution(true,true),true);
+ assert.equal(workspaceAllowsExecution(false,false),true,'Virtual Trading retains its existing capabilities');
+ // Use the installed package's actual position renderer and trading manager.
+ const {TradingManager}=require('@tradecanvas/core');
+ const manager=new TradingManager({enabled:opts.chartOptions.features.trading});
+ const {toReplayChartPosition}=require('./backtestingReplay');
+ const position={id:'paper-1',direction:'long',quantity:1,entryPrice:100,stopPrice:98,targetPrice:104};
+ manager.setPositions([toReplayChartPosition(position,{pointValue:2})]);
+ assert.equal(manager.getPositions()[0].stopLoss,98);
+ assert.equal(manager.getPositions()[0].takeProfit,104);
+ manager.setPositions([]);
+ assert.deepEqual(manager.getPositions(),[]);
+ const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
+ assert.match(source,/const tradingOptions = hostTradingOptions\(/);
+ assert.equal(source.split('...tradingOptions,').length-1,2,'initial and future grid cells use the same initialization');
+ assert.match(source,/workspaceAllowsExecution\(liveMode,liveRef\.current\.paperMode\)&&canTradeReplayChart/);
+ assert.match(source,/if\(!isExecution\(widget\)\)\{chart\.setOrders\(\[\]\);chart\.setPositions\(\[\]\);return;\}/);
+ assert.doesNotMatch(source,/chart\.setFeatures\(\{trading:isExecution\(widget\)\}\)/);
+});

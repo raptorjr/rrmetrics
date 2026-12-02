@@ -11,4 +11,12 @@ function workspaceChartFeatures(liveMode=false,hideDates=false){
   ...(!liveMode&&hideDates?{dataWindow:false,alerts:false,symbolInfo:false,drawingSettings:false,shareView:false,'menu.chart.exportData':false,marks:false}:{})
  };
 }
-module.exports={workspaceChartFeatures};
+// The native widget's ticket/execution is disabled in every RR workspace.
+// The headless chart's separate trading capability must start enabled:
+// TradeCanvas initializes both TradingManager.config.enabled and pointer
+// handlers only in its constructor. Runtime setFeatures(true) is not enough.
+function hostTradingOptions(overlayContainer,timeFormatter,intervals){
+ return {overlayContainer,trading:false,chartOptions:{timeFormatter,features:{trading:true,tradingContextMenu:false,defaultTimeframeFavorites:intervals.defaults,timeframes:intervals.menu}}};
+}
+function workspaceAllowsExecution(liveMode,paperMode){return !liveMode||!!paperMode;}
+module.exports={workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution};
