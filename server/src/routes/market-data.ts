@@ -10,6 +10,7 @@ import { inspectOhlcvCsv, parseOhlcvCsv } from '../services/market-data-import';
 import { inspectOhlcvParquet, normalizeOhlcvParquet, writeOhlcvBarsToParquet } from '../services/market-data-parquet';
 import { inspectTradeTicksParquet, normalizeTradeTicksParquet, readTradeTicksParquetRange } from '../services/market-data-ticks';
 import { readOhlcvParquetRange, readOhlcvParquetTimestamps, replayIndex } from '../services/market-data-query';
+import { selectPagedReplayDatasets, pagedReplayFingerprint } from '../services/replay-source-validation';
 
 type HonoEnv = {
   Bindings: Env;
@@ -384,7 +385,9 @@ marketData.get('/api/market-data/query', requiresLogin, async (c) => {
     FROM market_data_file_datasets d
     JOIN market_data_files f ON f.id = d.file_id AND f.user_id = d.user_id
     WHERE d.user_id = ? AND f.import_status = 'ready'`;
-  const datasets = datasetId
+  const datasets = paged
+    ? selectPagedReplayDatasets(db,user.id,instrument!,timeframe!,sourceSymbol,scopeStart,scopeEnd)
+    : datasetId
     ? db.prepare(`${baseQuery} AND d.id = ?`).all(user.id, datasetId) as Array<any>
     : db.prepare(
       `${baseQuery}
@@ -427,7 +430,7 @@ marketData.get('/api/market-data/query', requiresLogin, async (c) => {
   datasets.sort((a, b) => new Date(b.imported_at || 0).getTime() - new Date(a.imported_at || 0).getTime() || (paged ? String(a.id).localeCompare(String(b.id)) : 0));
   // Normalized files are immutable, source-owned artifacts. A source change invalidates
   // the index and any checkpoint using it, independently of the requested page.
-  const replaySource = paged ? crypto.createHash('sha256').update(JSON.stringify({version:1,scopeStart,scopeEnd,datasets:datasets.map(d=>[d.id,d.file_id,d.content_sha256,d.normalized_storage_key,d.row_count,d.start_time,d.end_time,d.imported_at])})).digest('hex') : undefined;
+  const replaySource = paged ? pagedReplayFingerprint(scopeStart,scopeEnd,datasets) : undefined;
   if(expectedSource !== undefined && replaySource !== expectedSource) return c.json({error:'Historical replay source changed. Reopen the session after restoring the original data.'},409);
   const timestamps = new Set<number>();
   const startIso = new Date(startTime).toISOString();

@@ -5,6 +5,9 @@ import { findRiskProfile, readRiskAssignment, recordRiskAssignment, readRiskHist
 import { readConcentrationSettings, validateConcentrationObservation } from './concentration-settings';
 import type { Db } from './connection';
 import { randomUUID } from 'node:crypto';
+import { assertMarketSourceIdentities, verifyMarketSourceBoundaries } from '../services/replay-source-validation';
+const {validateMarketExecution}=require('../../../client/utils/multiMarketCheckpoint') as {validateMarketExecution:(checkpoint:unknown,trades:unknown)=>boolean};
+const {validateMarketExecutionTransition}=require('../../../client/utils/multiMarketCheckpointTransition') as {validateMarketExecutionTransition:(prior:unknown,priorTrades:unknown,next:unknown,nextTrades:unknown)=>boolean};
 import { availablePracticeMonths, pickPracticeMonth, replayRangeCovered, PRACTICE_POOL_SIZE, practiceMarketChoices, replayCoverage, coverageIncludes, type PracticeMonth } from './replay-practice';
 
 type Json = Record<string, any>;
@@ -50,25 +53,52 @@ function accountRows(db:Db,owner:string,accountId:string):Row[] {
   return db.prepare(`SELECT s.* FROM replay_account_sessions m JOIN replay_sessions s ON s.id=m.session_id
     JOIN replay_accounts a ON a.id=m.account_id WHERE a.id=? AND a.user_id=? AND s.user_id=? ORDER BY m.sequence`).all(accountId,owner,owner) as Row[];
 }
+// Keep legacy v1 raw-candle progress intact. V2 stores a common reveal
+// clock and multiple independent books; never interpret missing v1 fields as flat.
+function executionSummary(checkpoint:Json|null){
+ if(!checkpoint)return {positions:[] as Json[],working:false,finished:false,time:null as number|null,progress:0};
+ if(checkpoint.version===2){
+  const positions=checkpoint.books.flatMap((b:Json)=>b.position?[b.position]:[]) as Json[];
+  const working=checkpoint.books.some((b:Json)=>b.pendingOrder!=null);
+  const start=Math.max(...checkpoint.cursor.sources.map((s:Json)=>s.firstTime+s.intervalSeconds));
+  const end=Math.min(...checkpoint.cursor.sources.map((s:Json)=>s.lastTime+s.intervalSeconds));
+  const time=checkpoint.cursor.clock as number;
+  const finished=time===end&&!positions.length&&!working;
+  return {positions,working,finished,time,progress:time===end?100:Math.min(99,Math.max(0,Math.round(100*(time-start)/Math.max(1,end-start))))};
+ }
+ const positions=checkpoint.position?[checkpoint.position]:[];
+ return {positions,working:!!checkpoint.pendingOrder,finished:checkpoint.index===checkpoint.barCount-1&&!checkpoint.position&&!checkpoint.pendingOrder,
+  time:checkpoint.time as number,progress:Math.round(100*checkpoint.index/Math.max(1,checkpoint.barCount-1))};
+}
+function singleInstrument(checkpoint:Json|null){return checkpoint?.version===1?checkpoint.marketKey.split('::')[0]:null;}
+function commitSnapshot(db:Db,row:Row,checkpoint:Json,trades:Json[]){
+ const insert=db.prepare('INSERT OR IGNORE INTO replay_session_trades(session_id,trade_id,trade_json) VALUES(?,?,?)');
+ for(const t of trades)insert.run(row.id,t.id,JSON.stringify(t));
+ const updated=db.prepare('UPDATE replay_sessions SET checkpoint_json=?, revision=revision+1, updated_at=? WHERE id=? AND user_id=? AND revision=?')
+  .run(JSON.stringify(checkpoint),new Date().toISOString(),row.id,row.user_id,row.revision);
+ if(updated.changes!==1)throw Error('Replay revision changed during transaction.');
+}
+
 function view(db: Db, row: Row, full = false) {
   const checkpoint = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null;
   const trades = allTrades(db, row.id);
-  const realized = trades.reduce((sum,t) => sum + t.pnl, 0) + (checkpoint?.position?.realizedPnl ?? 0);
+  const execution=executionSummary(checkpoint);
+  const realized = trades.reduce((sum,t) => sum + t.pnl, 0) + execution.positions.reduce((sum,p)=>sum+p.realizedPnl,0);
   const m=membership(db,row);
   const sealed=m.sequence<m.sessionCount;
-  const finished=!!checkpoint && checkpoint.index===checkpoint.barCount-1 && !checkpoint.position && !checkpoint.pendingOrder;
-  const depleted=!checkpoint?.position && Math.round(row.starting_balance_cents+realized*100)<=0;
+  const finished=execution.finished;
+  const depleted=!execution.positions.length && Math.round(row.starting_balance_cents+realized*100)<=0;
   return { id: row.id, accountId:m.accountId, accountName:m.accountName, accountStartingBalance:m.accountStartingBalanceCents/100,
     requiredMarkets:m.requiredMarketsJson?JSON.parse(m.requiredMarketsJson):null,
     mask:m.maskVersion===1?{version:1,hideDates:!!m.hideDates,shiftPrices:!!m.shiftPrices}:null,
     mode:m.mode,developmentTest:m.mode==='practice'&&JSON.parse(m.monthPoolJson||'[]').length===3,sequence:m.sequence,sessionCount:m.sessionCount,sealed,accountStatus:depleted?'depleted':'active',
     canContinue:m.mode==='practice' && !sealed && finished && Math.round(row.starting_balance_cents+realized*100)>0,
-    lastReplayTime:checkpoint?new Date(checkpoint.time*1000).toISOString():null,
+    lastReplayTime:execution.time===null?null:new Date(execution.time*1000).toISOString(),
     name: row.name, description: row.description, startTime: row.start_time, endTime: row.end_time,
     startingBalance: row.starting_balance_cents / 100, revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at,
     realizedPnl: realized, balance: row.starting_balance_cents / 100 + realized, tradeCount: trades.length,
     winRate: trades.length ? 100 * trades.filter(t => t.pnl > 0).length / trades.length : 0,
-    progress: checkpoint ? Math.round(100 * checkpoint.index / Math.max(1, checkpoint.barCount - 1)) : 0,
+    progress: execution.progress,
     status: sealed || finished ? 'completed' : 'in_progress',
     ...(full ? { checkpoint, trades } : {}) };
 }
@@ -83,7 +113,7 @@ export function getReplaySession(db: Db, owner: string, session: string) {
   // Never send other accounts or the selected session's trades a second time.
   const priorSessions=accountRows(db,owner,detail.accountId).slice(0,detail.sequence-1).map(previous=>({
     id:previous.id,
-    instrument:previous.checkpoint_json?JSON.parse(previous.checkpoint_json).marketKey.split('::')[0]:null,
+    instrument:singleInstrument(previous.checkpoint_json?JSON.parse(previous.checkpoint_json):null),
     trades:allTrades(db,previous.id),
   }));
   // A new practice month gets a configuration seed from the immediately
@@ -110,7 +140,8 @@ export function getReplaySession(db: Db, owner: string, session: string) {
     }
   }
   const strategyPolicy=strategyRef?.policy??'fixed';
-  const safeBoundary=detail.status!=='completed'&&!detail.checkpoint?.position&&!detail.checkpoint?.pendingOrder;
+  const execution=executionSummary(detail.checkpoint??null);
+  const safeBoundary=detail.status!=='completed'&&!execution.positions.length&&!execution.working;
   const selectedStrategy=strategyRef?(safeBoundary?resolveStrategyPolicy(db,owner,strategyRef.strategyId,strategyRef.version,strategyPolicy):getPublishedStrategy(db,owner,strategyRef.strategyId,strategyRef.version)):null;
   const strategyVersionChanged=!!selectedStrategy&&selectedStrategy.version!==strategyRef?.version;
   return {...detail,priorSessions,priorSetup,selectedStrategy,strategyPolicy,strategyVersionChanged,strategyPreviousVersion:strategyVersionChanged?strategyRef.version:null,strategySelectionUnavailable:!!strategyRef&&!selectedStrategy,riskProfile:readRiskAssignment(db,owner,detail.accountId),riskHistory:readRiskHistory(db,session)};
@@ -142,7 +173,7 @@ export function replayAnalytics(db: Db, owner: string) {
       const m=entry;
       return (entry.trades??[]).map(t=>({
         _id:'replay::'+row.id+'::'+t.id,domain:'backtesting',replaySessionId:row.id,replayTradeId:t.id,
-        replayAccountId:m.accountId,account:m.accountName,ticker:checkpoint.marketKey.split('::')[0],direction:t.direction,
+        replayAccountId:m.accountId,account:m.accountName,ticker:checkpoint.version===2?t.instrument:checkpoint.marketKey.split('::')[0],direction:t.direction,
         quantity:t.direction==='short'?-t.quantity:t.quantity,enterPrice:t.entryPrice,exitPrice:t.exitPrice,
         enterTime:new Date(t.entryTime*1000).toISOString(),exitTime:new Date(t.exitTime*1000).toISOString(),
         manualPL:t.pnl,grossPL:t.pnl,netPL:t.pnl,fees:0,currencyCode:'USD',
@@ -260,6 +291,7 @@ export function assignReplayRisk(db:Db,owner:string,session:string,input:unknown
   if(!row)return {error:'Session not found.',status:404} as const;
   if(row.revision!==input.revision)return {error:'Session changed on another device. Reopen it before assigning risk.',status:409} as const;
   const detail=view(db,row,true);
+  if(detail.checkpoint?.version===2)return {error:'Multi-market risk assignment is not enabled yet.',status:409} as const;
   if(detail.sealed||detail.status==='completed'||detail.accountStatus==='depleted'||detail.checkpoint?.position||detail.checkpoint?.pendingOrder)return {error:'Choose a risk profile in an active session while flat and without working orders.',status:409} as const;
   const profile=findRiskProfile(db,owner,input.profile.id,input.profile.version);
   if(!profile)return {error:'Risk profile version unavailable.',status:400} as const;
@@ -391,6 +423,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
     if (c.time * 1000 < Date.parse(row.start_time) || c.time * 1000 > Date.parse(row.end_time)) return {error:'Replay time is outside this session.',status:400} as const;
     if(m.mode==='practice' && JSON.parse(m.monthPoolJson||'[]').length===3 && !c.marketKey.startsWith('MNQ::'))return {error:'Development test accounts use MNQ only.',status:400} as const;
     const prior = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null;
+    if(prior&&prior.version!==1)return {error:'Reopen this session in its compatible execution workspace.',status:409} as const;
     if (prior && (prior.sourceMode !== c.sourceMode || prior.marketKey !== c.marketKey || prior.timeframe !== c.timeframe || prior.fingerprint !== c.fingerprint || prior.barCount !== c.barCount)) return {error:'Session historical source changed.',status:409} as const;
     if(prior && ((c.index===prior.index && c.time!==prior.time)||(c.index>prior.index && c.time<=prior.time)||(c.index<prior.index && c.time>=prior.time)))return {error:'Replay checkpoint time does not match its progress.',status:409} as const;
     // Reset is an explicit, revision-checked destructive operation, never a normal autosave.
@@ -418,10 +451,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
       db.prepare('DELETE FROM replay_concentration_observations WHERE session_id=?').run(session);
       db.prepare('DELETE FROM replay_session_trades WHERE session_id=?').run(session);
     }
-    const insert = db.prepare('INSERT OR IGNORE INTO replay_session_trades(session_id,trade_id,trade_json) VALUES(?,?,?)');
-    for (const t of trades) insert.run(session,t.id,JSON.stringify(t));
-    db.prepare('UPDATE replay_sessions SET checkpoint_json=?, revision=revision+1, updated_at=? WHERE id=? AND user_id=?')
-      .run(JSON.stringify(c),new Date().toISOString(),session,owner);
+    commitSnapshot(db,row,c,trades);
     // Record optional fill observations only alongside newly committed execution
     // evidence. Never modify trade JSON or retrospectively infer concentration.
     // Malformed optional observations cannot prevent a valid trade checkpoint.
@@ -447,4 +477,61 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
     }
     return { revision: row.revision+1, ...(concentrationIgnored?{concentrationIgnored}:{}) };
   })();
+}
+
+
+// Internal finite-backtest V2 transaction. No route calls this yet. Until
+// account-wide risk/strategy, concentration, practice masks and final
+// settlement are wired, do not enable saved multi-market trading in the UI.
+const v2Fields=new Set(['version','cursor','orderSequence','books','layout','speed','speedMode','quantity','quantityPresets','orderType','orderPrice']);
+function v2Workspace(c:Json){
+ return Object.keys(c).every(k=>v2Fields.has(k))&&c.speedMode==='time'&&integer(c.speed)&&c.speed>=1&&c.speed<=1200&&qty(c.quantity)
+  &&Array.isArray(c.quantityPresets)&&c.quantityPresets.length===5&&c.quantityPresets.every(qty)&&type(c.orderType)
+  &&typeof c.orderPrice==='string'&&c.orderPrice.length<=80&&record(c.layout)&&c.layout.v===1&&c.layout.kind==='grid'
+  &&Array.isArray(c.layout.cells)&&c.layout.cells.length>=1&&c.layout.cells.length<=4;
+}
+export async function saveMultiMarketReplaySession(db:Db,owner:string,session:string,input:unknown,normalizedDir?:string){
+ if(!record(input)||!integer(input.revision)||input.revision<0||!record(input.checkpoint)||!Array.isArray(input.trades)
+  ||Object.keys(input).some(k=>!['revision','checkpoint','trades'].includes(k))||JSON.stringify(input).length>MAX_CHECKPOINT)return {error:'Invalid or oversized multi-market checkpoint.',status:400} as const;
+ const c=input.checkpoint,trades=input.trades as Json[];
+ try{
+  validateMarketExecution(c,trades);
+  if(!v2Workspace(c)||c.books.length<2)throw Error('Invalid multi-market workspace.');
+  const executions=[...trades,...c.books.flatMap((b:Json)=>[b.position,b.pendingOrder].filter(Boolean))] as Json[];
+  if(executions.some(t=>t.strategyEvidence!=null||t.fills?.some((f:Json)=>f.strategyEvidence!=null)))throw Error('Strategy evidence is not enabled for multi-market saves.');
+ }catch{return {error:'Invalid multi-market execution or workspace.',status:400} as const;}
+ const first=rowFor(db,owner,session);
+ if(!first)return {error:'Session not found.',status:404} as const;
+ if(first.revision!==input.revision)return {error:'Session changed on another device. Reopen it before saving again.',status:409} as const;
+ const start=Date.parse(first.start_time),end=Date.parse(first.end_time);
+ const checkEligible=(row:Row)=>{
+  const m=membership(db,row);
+  const prior=row.checkpoint_json?JSON.parse(row.checkpoint_json):null;
+  return m.mode==='backtest'&&m.sequence===m.sessionCount&&m.maskVersion==null&&(!prior||prior.version===2)&&readRiskAssignment(db,owner,m.accountId).id==='unrestricted';
+ };
+ if(!checkEligible(first))return {error:'This account is not eligible for the internal multi-market save path.',status:409} as const;
+ if(c.cursor.sources.some((s:Json)=>s.firstTime*1000<start||s.lastTime*1000>end))return {error:'Historical sources are outside this session.',status:400} as const;
+ try{
+  await verifyMarketSourceBoundaries(db,owner,start,end,c.cursor,normalizedDir);
+ }catch{return {error:'Original historical source or cursor boundary unavailable.',status:409} as const;}
+ // No asynchronous work within SQLite's synchronous transaction. Repeat
+ // revision, eligibility and source identity checks after the file read.
+ return db.transaction(()=>{
+  const row=rowFor(db,owner,session);
+  if(!row)return {error:'Session not found.',status:404} as const;
+  if(row.revision!==input.revision||row.start_time!==first.start_time||row.end_time!==first.end_time||!checkEligible(row))return {error:'Session changed. Reopen it before saving again.',status:409} as const;
+  const prior=row.checkpoint_json?JSON.parse(row.checkpoint_json):null,existing=allTrades(db,session);
+  try{
+   assertMarketSourceIdentities(db,owner,start,end,c.cursor);
+   validateMarketExecutionTransition(prior,existing,c,trades);
+  }catch{return {error:'Saved source or execution history changed.',status:409} as const;}
+  const next=executionSummary(c),previous=executionSummary(prior);
+  const finalClock=Math.min(...c.cursor.sources.map((s:Json)=>s.lastTime+s.intervalSeconds));
+  if(c.cursor.clock===finalClock&&(next.positions.length||next.working))return {error:'Close positions and cancel orders at the end of the period.',status:400} as const;
+  const realized=existing.reduce((sum,t)=>sum+t.pnl,0)+previous.positions.reduce((sum,p)=>sum+p.realizedPnl,0);
+  const depleted=!!prior&&!previous.positions.length&&Math.round(row.starting_balance_cents+realized*100)<=0;
+  if((previous.finished||depleted)&&(next.time!==previous.time||next.positions.length||next.working||trades.length!==existing.length||c.orderSequence!==prior.orderSequence))return {error:'Completed or depleted replay periods are read-only.',status:409} as const;
+  commitSnapshot(db,row,c,trades);
+  return {revision:row.revision+1};
+ })();
 }
