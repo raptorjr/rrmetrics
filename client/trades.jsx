@@ -93,11 +93,14 @@ const App = () => {
   const filterProps={instrumentSelection,onInstrumentChange:setInstrumentSelection,period:journalFilters.periods[mode],setPeriod:value=>setPeriodFor(mode,value)};
   const practicePeriodProps={period:journalFilters.periods.practice,setPeriod:value=>setPeriodFor('practice',value)};
   const tradeFilterProps={tradeFilters:journalFilters.trades,setTradeFilters:fn=>updateFilters(old=>({...old,trades:typeof fn==='function'?fn(old.trades):fn}))};
-  const navigate=page=>{
+  const liveLeaveGuard=React.useRef(null);
+  const navigate=async page=>{
+    if(currentPage==='live'&&page!=='live'&&liveLeaveGuard.current&&!(await liveLeaveGuard.current()))return;
     if(tradingPage(page))scope.setMode('trading');
     setCurrentPage(page);
   };
-  const changeMode=next=>{
+  const changeMode=async next=>{
+    if(currentPage==='live'&&next==='backtesting'&&liveLeaveGuard.current&&!(await liveLeaveGuard.current()))return;
     if(next==='backtesting'){setIsFormOpen(false);setEditingTrade(null);setPrefillDate(null);}
     scope.setMode(next);
     if(next==='backtesting'&&!analyticsPage(currentPage))setCurrentPage('dashboard');
@@ -441,7 +444,7 @@ const App = () => {
       case 'premarket':
         return <PreMarketPage trades={filteredTrades} />;
       case 'live':
-        return <LivePage />;
+        return <LivePage leaveGuard={liveLeaveGuard} />;
       case 'backtesting':
         return <BacktestingPage onStatistics={scope.ready?showStatistics:undefined} />;
       case 'settings':

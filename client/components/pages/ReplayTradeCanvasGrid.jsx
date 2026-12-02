@@ -33,7 +33,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 };
 
 const ReplayTradeCanvasGrid = ({
-  ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false,
+  ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
   fullHeight, captureRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -129,7 +129,7 @@ const ReplayTradeCanvasGrid = ({
   const drawingBankRef=useRef(Object.create(null));
   const liveRef=useRef(null);
   const executionSymbol=executionMarket?replayMarketSymbol(executionMarket):ticker;
-  liveRef.current={executionSymbol,markets,baseCandles,baseTimeframe,replayTime,historicalStart,historicalEnd,pagedSource,pagedMode};
+  liveRef.current={executionSymbol,markets,baseCandles,baseTimeframe,replayTime,historicalStart,historicalEnd,pagedSource,pagedMode,paperMode};
   const readIntervals=key=>{try{const value=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(value)?value.filter(v=>typeof v==='string'):[];}catch{return [];}};
   const intervalOptions=market=>replayChartIntervals(market?.baseTimeframe||baseTimeframe||timeframe,
     market?.availableTimeframes||availableTimeframes,readIntervals('tcw:tf-favorites'),
@@ -142,7 +142,7 @@ const ReplayTradeCanvasGrid = ({
       : cacheRef.current.get(symbol);
   };
   const historyStatus=(widget,through=liveRef.current.replayTime)=>liveRef.current.pagedMode?historyRef.current?.status(widget.getChart(),through*1000)||'loading':'ready';
-  const isExecution=widget=>!liveMode&&canTradeReplayChart(widget,liveRef.current.executionSymbol,gridRef.current?.getWidgets()||[]) && !widgetStateRef.current.get(widget)?.loading;
+  const isExecution=widget=>(!liveMode||liveRef.current.paperMode)&&canTradeReplayChart(widget,liveRef.current.executionSymbol,gridRef.current?.getWidgets()||[]) && !widgetStateRef.current.get(widget)?.loading;
   const canInteract=widget=>isExecution(widget)&&historyStatus(widget)==='ready';
   const reportHistoryError=error=>{if(mountedRef.current)setContextError(error.message||'Unable to load chart history.');};
   const syncShared=(jumped=false)=>{
@@ -211,7 +211,7 @@ const ReplayTradeCanvasGrid = ({
     const other=gridRef.current?.getWidgets().find(w=>w!==widget&&w.getSymbol()===symbol&&!widgetStateRef.current.get(w)?.loading);
     chart.setDrawings(JSON.parse(JSON.stringify(other?other.getChart().getDrawings():drawingBankRef.current[symbol]||[])));
     chart.setOrders([]);chart.setPositions([]);chart.setExecutionHistory([]);appliedExecutionsRef.current.delete(chart);
-    chart.setFeatures({trading:!liveMode&&symbol===liveRef.current.executionSymbol});
+    chart.setFeatures({trading:(!liveMode||liveRef.current.paperMode)&&symbol===liveRef.current.executionSymbol});
     const source=seriesFor(symbol);
     // Clear the outgoing data before updating the allowed timeframe menu.
     // No chart may show another instrument's price under its new symbol.
@@ -281,7 +281,7 @@ const ReplayTradeCanvasGrid = ({
     // The widget's native ticket/account are disabled. Only its chart-level trading visuals emit intents to RR Metrics.
     const savedIntervals=restoreLayout?.cells?.map(cell=>cell.timeframe)||[];
     const intervals=replayChartIntervals(baseTimeframe||timeframe,availableTimeframes,readIntervals('tcw:tf-favorites'),[...readIntervals('tcw:tf-custom'),...savedIntervals]);
-    const tradingOptions = { overlayContainer: hostRef.current.closest('[data-replay-workspace]') || undefined, trading: false, chartOptions: { timeFormatter:replayChartTimeFormatter(practiceSession), features: { trading: !liveMode, tradingContextMenu: false, defaultTimeframeFavorites: intervals.defaults, timeframes: intervals.menu } } };
+    const tradingOptions = { overlayContainer: hostRef.current.closest('[data-replay-workspace]') || undefined, trading: false, chartOptions: { timeFormatter:replayChartTimeFormatter(practiceSession), features: { trading: !liveMode||paperMode, tradingContextMenu: false, defaultTimeframeFavorites: intervals.defaults, timeframes: intervals.menu } } };
     const intervalOptions={timeframes:intervals.menu, timeframe:intervals.initial};
     // Replay owns the clock and navigation. Native range shortcuts can also
     // change chart intervals, and the live-feed indicators use wall time.
@@ -474,7 +474,8 @@ const ReplayTradeCanvasGrid = ({
     if (!grid) return;
     grid.getWidgets().forEach(widget => {
       const chart = widget.getChart();
-      // Context charts are read-only with respect to the execution account.
+      // Chart overlays emit RR-local intents; native execution is always off.
+      if(liveMode)chart.setFeatures({trading:isExecution(widget)});
       if(!isExecution(widget)){chart.setOrders([]);chart.setPositions([]);return;}
       chart.setTradingConfig({ pricePrecision: spec.decimals, tagSide,
         positionColors: replayPositionColors(position, currentPrice, spec, getAppliedTheme().palettes[desiredTheme()]),
@@ -485,14 +486,14 @@ const ReplayTradeCanvasGrid = ({
         protectiveAmountLabel: ctx => formatTradingAmounts({ ...ctx, currentPrice: snapReplayPrice(ctx.currentPrice, spec) }, spec, labelUnits),
         orderDetailLabel: (order, price) => formatPendingDistance(order, snapReplayPrice(price, spec), currentPrice, spec, labelUnits),
       });
-      chart.setOrders(pendingOrder ? [{
+      chart.setOrders(pendingOrder && pendingOrder.type!=='market' ? [{
         id: pendingOrder.id, side: pendingOrder.direction === 'long' ? 'buy' : 'sell',
         type: pendingOrder.type === 'stop_market' ? 'stop' : 'limit', price: pendingOrder.triggerPrice,
         quantity: pendingOrder.quantity, draggable: true,
       }] : []);
       chart.setPositions(position ? [toReplayChartPosition(position, spec)] : []);
     });
-  }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol]);
+  }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol,paperMode]);
   // Reindex only when trade evidence, display settings or the chart identity changes.
   useEffect(()=>{
     const grid=gridRef.current;if(!grid)return;
@@ -503,7 +504,7 @@ const ReplayTradeCanvasGrid = ({
       chart.setExecutionHistory(trades??[],executionOptions);
       appliedExecutionsRef.current.set(chart,{trades,options:executionOptions});
     });
-  },[chartExecutions,executionOptions,executionSymbol,gridRevision]);
+  },[chartExecutions,executionOptions,executionSymbol,gridRevision,paperMode]);
   return (
     <>
       {/* Shared toolbar/status bar leave the widget's feature-scoped root. Keep replay-only visibility rules on the workspace. */}
