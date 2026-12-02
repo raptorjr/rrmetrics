@@ -200,17 +200,29 @@ function canMoveToBreakeven(position, marketPrice, spec) {
     && (position.stopPrice == null || (long ? position.stopPrice < price : position.stopPrice > price));
 }
 
-function replayOrderMenu(price, marketPrice, presets, quantity, format, submit) {
+function replayOrderMenu(price, marketPrice, presets, quantity, format, submit, options={}) {
   if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(marketPrice) || marketPrice <= 0) return [];
   const quantities = [...new Set([...presets, quantity])].filter(q => Number.isInteger(q) && q >= 1 && q <= 100);
-  const choices = [['long', 'market', 'Market Buy'], ['short', 'market', 'Market Sell']];
-  if (price > marketPrice) choices.push(['long', 'stop_market', 'Stop Buy'], ['short', 'limit', 'Limit Sell']);
-  else if (price < marketPrice) choices.push(['long', 'limit', 'Limit Buy'], ['short', 'stop_market', 'Stop Sell']);
-  return choices.map(([direction, type, label]) => ({
-    label: type === 'market' ? label : label + ' @ ' + format(price),
-    onSelect: () => {},
-    submenu: quantities.map(q => ({ label: label + ' ' + q, onSelect: () => submit({ direction, type, quantity: q, price }) })),
-  }));
+  const choices = [['long', 'market', 'Market Buy', price], ['short', 'market', 'Market Sell', price]];
+  if (price > marketPrice) choices.push(['long', 'stop_market', 'Stop Buy', price], ['short', 'limit', 'Limit Sell', price]);
+  else if (price < marketPrice) choices.push(['long', 'limit', 'Limit Buy', price], ['short', 'stop_market', 'Stop Sell', price]);
+  else if(options.spec?.tickSize>0){
+    // Clicking exactly at the market must not hide every pending-order
+    // action. Offer explicitly labeled adjacent valid prices instead.
+    const above=snapReplayPrice(marketPrice+options.spec.tickSize,options.spec);
+    const below=snapReplayPrice(marketPrice-options.spec.tickSize,options.spec);
+    if(above>marketPrice)choices.push(['long','stop_market','Stop Buy',above],['short','limit','Limit Sell',above]);
+    if(below>0&&below<marketPrice)choices.push(['long','limit','Limit Buy',below],['short','stop_market','Stop Sell',below]);
+  }
+  return choices.flatMap(([direction, type, label, orderPrice]) => {
+    const allowed=quantities.filter(q=>!validateReplayQuantity(options.position,direction,q));
+    if(!allowed.length)return [];
+    return [{
+      label: type === 'market' ? label : label + ' @ ' + format(orderPrice),
+      onSelect: () => {},
+      submenu: allowed.map(q => ({ label: label + ' ' + q, onSelect: () => submit({ direction, type, quantity: q, price:orderPrice }) })),
+    }];
+  });
 }
 
 // One net position; one working entry/adjustment order. No implicit reversal.
