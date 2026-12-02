@@ -739,7 +739,7 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
     <div className="space-y-6">
       <JournalFilterBar trades={allTrades} period={period} onPeriodChange={setPeriod} virtualPeriods={virtualPeriods} instrumentSelection={instrumentSelection} onInstrumentChange={onInstrumentChange} evalFilter={evalFilter} onEvalChange={backtesting?undefined:setEvalFilter}/>
       {/* Header */}
-      <div>
+      <div className="!mt-2">
         <h1 className="text-2xl font-bold text-text-primary">Analytics</h1>
         <p className="text-text-secondary text-sm mt-1">{backtesting?'Simulated performance · completed trades, before fees and slippage':'Detailed performance analysis'}</p>
       </div>

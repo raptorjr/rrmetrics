@@ -150,7 +150,7 @@ const DashboardPage = ({ trades, onOpenForm, onManualSync, brokerStatuses, onOpe
     <div className="space-y-6">
       <JournalFilterBar trades={trades} period={period} onPeriodChange={setPeriod} virtualPeriods={virtualPeriods} instrumentSelection={instrumentSelection} onInstrumentChange={onInstrumentChange} evalFilter={evalFilter} onEvalChange={backtesting?undefined:setEvalFilter}/>
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="!mt-2 flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-text-primary">Dashboard</h1>
           <p className="text-text-secondary text-sm mt-1">{backtesting?'Simulated performance · completed trades, before fees and slippage':'Overview of your trading performance'}</p>

@@ -86,7 +86,7 @@ const DateRangePicker = ({ startDate, endDate, onChange, inline=false }) => {
 
   return (
     <div className={inline?("relative min-w-0 max-w-full "+(open?"w-full":"")):"relative"} ref={rootRef}>
-      <button type="button" onClick={() => setOpen(!open)} className={"flex items-center gap-2 px-3 h-[34px] bg-bg-input border border-border rounded-lg text-sm text-text-primary hover:border-accent transition-colors "+(inline?"max-w-full flex-wrap h-auto min-h-[34px]":"min-w-[270px]")} aria-expanded={open}>
+      <button type="button" onClick={() => setOpen(!open)} className={"flex items-center gap-2 px-3 bg-bg-input border border-border rounded-lg text-sm text-text-primary hover:border-accent transition-colors "+(inline?"max-w-full flex-wrap min-h-[34px]":"min-w-[270px] h-[34px]")} aria-expanded={open}>
         <span className="text-text-secondary">{startDate ? displayDate(startDate) : 'Start date'}</span>
         <span className="text-text-muted">→</span>
         <span className="text-text-secondary">{endDate ? displayDate(endDate) : 'End date'}</span>
