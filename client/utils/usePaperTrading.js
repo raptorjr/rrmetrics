@@ -81,8 +81,8 @@ function usePaperTrading(leaveGuard){
  const savePresets=()=>{const values=presetDraft.map(Number);if(values.some(v=>!Number.isInteger(v)||v<1||v>100)){setError('Each preset must be a whole number from 1 to 100.');return;}setQuantityPresets(values);setQuantity(values[0]);setEditingPresets(false);setError('');};
  const exportSession=()=>{
   const s=stateRef.current;if(!s)return;
-  const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,mode:'temporary-paper',...s},null,2)],{type:'application/json'}));
-  const link=document.createElement('a');link.href=url;link.download='rr-paper-session.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,mode:s.contractId.startsWith('RR-DEMO:')?'offline-demo-paper':'temporary-paper',...s},null,2)],{type:'application/json'}));
+  const link=document.createElement('a');link.href=url;link.download=s.contractId.startsWith('RR-DEMO:')?'rr-demo-paper-session.json':'rr-paper-session.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  };
  const stats=calculateTradeStats(state?.trades||[]),position=state?.position||null,pendingOrder=state?.pendingOrder||null;
  const unrealizedPnl=position&&currentPrice>0?calculateTradePnl(position,currentPrice,spec.pointValue):0,realizedOpenPnl=position?.realizedPnl??0;
