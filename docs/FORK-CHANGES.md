@@ -554,3 +554,9 @@ The replay date/time picker is hosted inside its owning native modal and opened 
 
 - Dashboard, Analytics and Trades share the server-backed multi-instrument selection within real or replay mode. Recognized futures delivery contracts are grouped by root without modifying trade records or merging micro and standard contracts. All/none are distinct; unavailable selected instruments stay visible and can be cleared. Current/previous period statistics and Calendar completed trades use the selected instruments. Account balances remain account-wide and filtered virtual Calendar details omit the account-wide realized-cash figure. Existing account settings default to all instruments without a schema migration. The existing Trades ticker text search remains available for more specific searches.
 - Management review displays the transient update status inside the chart as an absolute-positioned, non-interactive overlay, preserving chart height during scrubbing. No changes to chart reconstruction or reveal rules.
+
+
+### Shared floating filter bar v1
+
+- Dashboard, Analytics and Trades use a compact sticky summary and click-to-expand shared filter panel. Expanding does not change content height; changes apply live and Done, Escape or an outside click collapse the panel. Date range, month and instruments share the same group. The panel scrolls on short screens and nested calendars expand inline instead of overflowing the overlay.
+- Trades uses the shared period picker and date range calculation, preserving its direction/outcome, tags and all-trades ticker text search. Presentation controls (view mode, columns and dashboard layout) remain outside. Reset clears restrictions, including evaluation exclusion where visible. Date periods remain page-local and instrument choices retain their existing server persistence. No schema or trade data changes.

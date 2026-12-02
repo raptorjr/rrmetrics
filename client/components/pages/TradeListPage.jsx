@@ -10,8 +10,8 @@ const AvgWinLossCard = require('../shared/AvgWinLossCard');
 const { formatDuration, formatDateEST, formatTimeEST } = require('../../utils/dateUtils');
 const { TAG_COLOR_PRESETS } = require('../../utils/tagConstants');
 const Icons = require('../shared/Icons');
-const DateRangePicker = require('../shared/DateRangePicker');
-const InstrumentFilter=require('../shared/InstrumentFilter');
+const JournalFilterBar=require('../shared/JournalFilterBar');
+const {getDateRange,filterTradesByDateRange}=require('../../utils/periodUtils');
 const {filterInstruments}=require('../../utils/instrumentFilter');
 const RuleChecklist = require('../shared/RuleChecklist');
 
@@ -99,8 +99,7 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
   const [searchTicker, setSearchTicker] = useState('');
   const [sortField, setSortField] = useState('exitTime');
   const [sortDir, setSortDir] = useState('desc');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [period,setPeriod]=useState('all');
   const [sideFilters, setSideFilters] = useState([]);
   const [filterTags, setFilterTags] = useState([]);
   const [showNewTagInline, setShowNewTagInline] = useState(false);
@@ -125,7 +124,7 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
 
   useEffect(() => {
     setSelectedTradeIds(new Set());
-  }, [searchTicker, dateFrom, dateTo, sideFilters, filterTags,instrumentSelection]);
+  }, [searchTicker, period, sideFilters, filterTags,instrumentSelection,trackingView]);
 
   const COLUMN_DEFS = [
     { id: 'date', label: 'Date', alwaysOn: true },
@@ -358,15 +357,7 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
     });
   }
 
-  if (dateFrom) {
-    const from = new Date(dateFrom);
-    filtered = filtered.filter(t => new Date(t.exitTime) >= from);
-  }
-  if (dateTo) {
-    const to = new Date(dateTo);
-    to.setHours(23, 59, 59, 999);
-    filtered = filtered.filter(t => new Date(t.exitTime) <= to);
-  }
+  filtered=filterTradesByDateRange(filtered,getDateRange(period));
 
   filtered = [...filtered].sort((a, b) => {
     let valA, valB;
@@ -475,71 +466,10 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-text-primary">Trades</h1>
-          <p className="text-text-secondary text-sm mt-1">Manage and review your trade history</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <button className="flex items-center gap-2 px-4 py-2.5 bg-accent text-accent-text text-sm font-semibold rounded-lg hover:brightness-110 transition-all" onClick={onOpenForm}>
-            <Icons.Plus className="w-4 h-4" />
-            New Trade
-          </button>
-        </div>
-      </div>
-
-
-      <div className="flex items-center gap-1 bg-bg-surface border border-border rounded-lg p-1 w-fit">
-        {[
-          { id: 'day', label: 'Day' },
-          { id: 'week', label: 'Week' },
-          { id: 'all', label: 'All' },
-        ].map(view => (
-          <button
-            key={view.id}
-            type="button"
-            onClick={() => setTrackingView(view.id)}
-            className={'px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ' + (trackingView === view.id ? 'bg-accent text-accent-text' : 'text-text-secondary hover:text-text-primary')}
-          >
-            {view.label}
-          </button>
-        ))}
-      </div>
-
-      {trackingView === 'all' && (
-        <CustomizableStats
-          storageKey="rrmetrics_trades_all_tiles"
-          defaultOrder={['netPL', 'profitFactor', 'winRate', 'avgWinLoss', 'totalTrades', 'bestTrade', 'worstTrade', 'avgDuration']}
-          defaultVisible={['netPL', 'profitFactor', 'winRate', 'avgWinLoss']}
-          items={[
-            { id: 'netPL', label: 'Net cumulative P&L', render: () => <StatCard label={hasMixedCurrencies ? 'Net P&L · Mixed currencies' : 'Net cumulative P&L · ' + (currencyCodes[0] || 'USD')} value={formatAggregateMoney(calculateAnalytics(filtered).totalPL)} tooltip="Net profit or loss across the selected trades, after fees and commissions." color={hasMixedCurrencies ? 'text-text-secondary' : calculateAnalytics(filtered).totalPL >= 0 ? 'text-positive' : 'text-negative'} subValue={hasMixedCurrencies ? 'Choose one currency for comparable totals' : filtered.length + ' closed trades'} /> },
-            { id: 'profitFactor', label: 'Profit factor', render: () => {
-              const grossWins = filtered.reduce((sum, trade) => sum + Math.max(0, getTradePL(trade)), 0);
-              const grossLosses = filtered.reduce((sum, trade) => sum + Math.max(0, -getTradePL(trade)), 0);
-              const factor = grossLosses > 0 ? grossWins / grossLosses : grossWins > 0 ? Infinity : 0;
-              return <StatCard label="Profit factor" value={hasMixedCurrencies ? '—' : factor === Infinity ? '∞' : factor.toFixed(2)} color="text-text-primary" subValue={hasMixedCurrencies ? 'Multiple currencies' : undefined} tooltip="Gross profit divided by gross loss. Above 1.00 means gross profits exceed gross losses; below 1.00 means gross losses are larger." />;
-            } },
-            { id: 'winRate', label: 'Trade win %', render: () => <WinRateCard wins={calculateAnalytics(filtered).wins} losses={calculateAnalytics(filtered).losses} breakevens={calculateAnalytics(filtered).breakevens} total={filtered.length} /> },
-            { id: 'avgWinLoss', label: 'Avg Win / Loss', render: () => <AvgWinLossCard avgWin={calculateAnalytics(filtered).avgWin} avgLoss={calculateAnalytics(filtered).avgLoss} /> },
-            { id: 'totalTrades', label: 'Total trades', render: () => <StatCard label="Total trades" value={filtered.length} color="text-text-primary" tooltip="Number of closed trades in the selected period." /> },
-            { id: 'bestTrade', label: 'Best trade', render: () => <StatCard label="Best trade" value={hasMixedCurrencies ? '—' : formatMoney(filtered.length ? Math.max(...filtered.map(getTradePL)) : 0)} color="text-positive" tooltip="The highest net P&L from a single trade in the selected period." /> },
-            { id: 'worstTrade', label: 'Worst trade', render: () => <StatCard label="Worst trade" value={hasMixedCurrencies ? '—' : formatMoney(filtered.length ? Math.min(...filtered.map(getTradePL)) : 0)} color="text-negative" tooltip="The lowest net P&L from a single trade in the selected period." /> },
-            { id: 'avgDuration', label: 'Average duration', render: () => <StatCard label="Average duration" value={filtered.length ? formatDuration(filtered.reduce((sum, trade) => sum + (new Date(trade.exitTime) - new Date(trade.enterTime)), 0) / filtered.length) : '—'} color="text-text-primary" tooltip="Average time between entry and exit across the selected trades." /> },
-          ]}
-        />
-      )}
-
-      {trackingView !== 'all' && (
-        <div className="flex items-center justify-between text-xs text-text-tertiary">
-          <span>{groupedTrades.length} {trackingView === 'day' ? 'trading days' : 'trading weeks'} · {filtered.length} trades</span>
-          <button type="button" className="hover:text-text-primary" onClick={() => setExpandedGroups({})}>Expand all</button>
-        </div>
-      )}
-
-      {/* Filter bar */}
-      <div className="flex flex-wrap items-center gap-3">
-        <InstrumentFilter trades={trades} value={instrumentSelection} onChange={value=>{setSelectedTradeIds(new Set());setBulkDeleteConfirm(false);setBulkTagPickerOpen(false);onInstrumentChange?.(value);}}/>
+      <JournalFilterBar trades={trades} period={period} onPeriodChange={setPeriod} instrumentSelection={instrumentSelection}
+        onInstrumentChange={value=>{setSelectedTradeIds(new Set());setBulkDeleteConfirm(false);setBulkTagPickerOpen(false);onInstrumentChange?.(value);}}
+        extraSummary={[...sideFilters.map(x=>({long:'Long',short:'Short',wins:'Wins',losses:'Losses'}[x]||x)),...(filterTags.length?[filterTags.length+' tag'+(filterTags.length===1?'':'s')]:[]),...(trackingView==='all'&&searchTicker.trim()?['Ticker search: '+searchTicker.trim()]:[])]}
+        onResetExtra={()=>{setSearchTicker('');setSideFilters([]);setFilterTags([]);setSelectedTradeIds(new Set());setBulkDeleteConfirm(false);setBulkTagPickerOpen(false);}}>
         {trackingView === 'all' && (
           <>
             <div className="relative flex-1 min-w-[200px] max-w-xs">
@@ -556,8 +486,7 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
             </div>
           </>
         )}
-        <DateRangePicker startDate={dateFrom} endDate={dateTo} onChange={({ startDate, endDate }) => { setDateFrom(startDate); setDateTo(endDate); }} />
-        <div className="flex items-center gap-1.5">
+        <div className="space-y-2"><p className="text-xs font-medium text-text-secondary">Direction and outcome</p><div className="flex flex-wrap items-center gap-1.5">
           {[
             { id: 'long', label: 'Long', activeClass: 'bg-positive/15 border-positive/50 text-positive' },
             { id: 'short', label: 'Short', activeClass: 'bg-negative/15 border-negative/50 text-negative' },
@@ -581,8 +510,8 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
               </button>
             );
           })}
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        </div></div>
+        <div className="space-y-2"><p className="text-xs font-medium text-text-secondary">Tags</p><div className="flex flex-wrap items-center gap-1.5">
           {tags && tags.map(tag => {
             const isActive = filterTags.includes(tag._id);
             return (
@@ -654,7 +583,41 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
               </button>
             </div>
           )}
+        </div></div>
+
+      </JournalFilterBar>
+      {/* Header */}
+      <div className="!mt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-text-primary">Trades</h1>
+          <p className="text-text-secondary text-sm mt-1">Manage and review your trade history</p>
         </div>
+        <div className="flex items-center gap-3">
+          <button className="flex items-center gap-2 px-4 py-2.5 bg-accent text-accent-text text-sm font-semibold rounded-lg hover:brightness-110 transition-all" onClick={onOpenForm}>
+            <Icons.Plus className="w-4 h-4" />
+            New Trade
+          </button>
+        </div>
+      </div>
+
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center gap-1 bg-bg-surface border border-border rounded-lg p-1 w-fit">
+        {[
+          { id: 'day', label: 'Day' },
+          { id: 'week', label: 'Week' },
+          { id: 'all', label: 'All' },
+        ].map(view => (
+          <button
+            key={view.id}
+            type="button"
+            onClick={() => setTrackingView(view.id)}
+            className={'px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ' + (trackingView === view.id ? 'bg-accent text-accent-text' : 'text-text-secondary hover:text-text-primary')}
+          >
+            {view.label}
+          </button>
+        ))}
+      </div>
         <div className="flex items-center gap-3">
           {trackingView === 'all' && <span className="text-text-tertiary text-sm">{filtered.length} trade{filtered.length !== 1 ? 's' : ''}</span>}
           <div className="relative">
@@ -692,6 +655,36 @@ const TradeListPage = ({ trades, triggerReload, onEdit, onOpenForm, tags, strate
           </div>
         </div>
       </div>
+
+      {trackingView === 'all' && (
+        <CustomizableStats
+          storageKey="rrmetrics_trades_all_tiles"
+          defaultOrder={['netPL', 'profitFactor', 'winRate', 'avgWinLoss', 'totalTrades', 'bestTrade', 'worstTrade', 'avgDuration']}
+          defaultVisible={['netPL', 'profitFactor', 'winRate', 'avgWinLoss']}
+          items={[
+            { id: 'netPL', label: 'Net cumulative P&L', render: () => <StatCard label={hasMixedCurrencies ? 'Net P&L · Mixed currencies' : 'Net cumulative P&L · ' + (currencyCodes[0] || 'USD')} value={formatAggregateMoney(calculateAnalytics(filtered).totalPL)} tooltip="Net profit or loss across the selected trades, after fees and commissions." color={hasMixedCurrencies ? 'text-text-secondary' : calculateAnalytics(filtered).totalPL >= 0 ? 'text-positive' : 'text-negative'} subValue={hasMixedCurrencies ? 'Choose one currency for comparable totals' : filtered.length + ' closed trades'} /> },
+            { id: 'profitFactor', label: 'Profit factor', render: () => {
+              const grossWins = filtered.reduce((sum, trade) => sum + Math.max(0, getTradePL(trade)), 0);
+              const grossLosses = filtered.reduce((sum, trade) => sum + Math.max(0, -getTradePL(trade)), 0);
+              const factor = grossLosses > 0 ? grossWins / grossLosses : grossWins > 0 ? Infinity : 0;
+              return <StatCard label="Profit factor" value={hasMixedCurrencies ? '—' : factor === Infinity ? '∞' : factor.toFixed(2)} color="text-text-primary" subValue={hasMixedCurrencies ? 'Multiple currencies' : undefined} tooltip="Gross profit divided by gross loss. Above 1.00 means gross profits exceed gross losses; below 1.00 means gross losses are larger." />;
+            } },
+            { id: 'winRate', label: 'Trade win %', render: () => <WinRateCard wins={calculateAnalytics(filtered).wins} losses={calculateAnalytics(filtered).losses} breakevens={calculateAnalytics(filtered).breakevens} total={filtered.length} /> },
+            { id: 'avgWinLoss', label: 'Avg Win / Loss', render: () => <AvgWinLossCard avgWin={calculateAnalytics(filtered).avgWin} avgLoss={calculateAnalytics(filtered).avgLoss} /> },
+            { id: 'totalTrades', label: 'Total trades', render: () => <StatCard label="Total trades" value={filtered.length} color="text-text-primary" tooltip="Number of closed trades in the selected period." /> },
+            { id: 'bestTrade', label: 'Best trade', render: () => <StatCard label="Best trade" value={hasMixedCurrencies ? '—' : formatMoney(filtered.length ? Math.max(...filtered.map(getTradePL)) : 0)} color="text-positive" tooltip="The highest net P&L from a single trade in the selected period." /> },
+            { id: 'worstTrade', label: 'Worst trade', render: () => <StatCard label="Worst trade" value={hasMixedCurrencies ? '—' : formatMoney(filtered.length ? Math.min(...filtered.map(getTradePL)) : 0)} color="text-negative" tooltip="The lowest net P&L from a single trade in the selected period." /> },
+            { id: 'avgDuration', label: 'Average duration', render: () => <StatCard label="Average duration" value={filtered.length ? formatDuration(filtered.reduce((sum, trade) => sum + (new Date(trade.exitTime) - new Date(trade.enterTime)), 0) / filtered.length) : '—'} color="text-text-primary" tooltip="Average time between entry and exit across the selected trades." /> },
+          ]}
+        />
+      )}
+
+      {trackingView !== 'all' && (
+        <div className="flex items-center justify-between text-xs text-text-tertiary">
+          <span>{groupedTrades.length} {trackingView === 'day' ? 'trading days' : 'trading weeks'} · {filtered.length} trades</span>
+          <button type="button" className="hover:text-text-primary" onClick={() => setExpandedGroups({})}>Expand all</button>
+        </div>
+      )}
 
       {/* Bulk action bar — shown when one or more trades are checkbox-selected */}
       {selectedTradeIds.size > 0 && (

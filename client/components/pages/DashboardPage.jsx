@@ -45,10 +45,8 @@ const ChangeIndicator = require('../shared/ChangeIndicator');
 const WinRateCard = require('../shared/WinRateCard');
 const AvgWinLossCard = require('../shared/AvgWinLossCard');
 const StatCard = require('../shared/StatCard');
-const PeriodFilter = require('../shared/PeriodFilter');
-const InstrumentFilter=require('../shared/InstrumentFilter');
+const JournalFilterBar=require('../shared/JournalFilterBar');
 const {filterInstruments}=require('../../utils/instrumentFilter');
-const EvalFilterControl = require('../shared/EvalFilterControl');
 const DashboardGrid = require('../shared/DashboardGrid');
 const { createPerformanceTiles } = require('../shared/performanceTileCatalog');
 const { createAnalyticsTiles } = require('../shared/analyticsTileCatalog');
@@ -150,8 +148,9 @@ const DashboardPage = ({ trades, onOpenForm, onManualSync, brokerStatuses, onOpe
 
   return (
     <div className="space-y-6">
+      <JournalFilterBar trades={trades} period={period} onPeriodChange={setPeriod} virtualPeriods={virtualPeriods} instrumentSelection={instrumentSelection} onInstrumentChange={onInstrumentChange} evalFilter={evalFilter} onEvalChange={backtesting?undefined:setEvalFilter}/>
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="!mt-2 flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-text-primary">Dashboard</h1>
           <p className="text-text-secondary text-sm mt-1">{backtesting?'Simulated performance · completed trades, before fees and slippage':'Overview of your trading performance'}</p>
@@ -177,14 +176,6 @@ const DashboardPage = ({ trades, onOpenForm, onManualSync, brokerStatuses, onOpe
         </div>
       </div>
 
-      {/* Period Filter + Eval filter */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex-1 min-w-0">
-          <PeriodFilter value={period} onChange={setPeriod} trades={trades} virtualPeriods={virtualPeriods} />
-        </div>
-        <InstrumentFilter trades={trades} value={instrumentSelection} onChange={onInstrumentChange}/>
-        {!backtesting&&<EvalFilterControl trades={trades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} />}
-      </div>
 
       {backtesting&&!virtualPeriods&&<div className="text-xs text-text-secondary">{replayAccounts.length} selected replay account(s) · {baseTrades.length} matching completed trade(s) before period filtering. P/L charts exclude open positions and use historical exit dates; combining accounts pools completed trades, not cash balances.</div>}
       <DashboardGrid
