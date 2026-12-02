@@ -93,4 +93,10 @@ async function readReviewWindow(source,session,trade,reveal,signal){
  const history=replayExecutionHistory([{...trade,fills:reveal.fills}],null,{enabled:true,mode:'all',count:1,connect:true,quantities:true});
  return {bars,history,truncated,from,through};
 }
-module.exports={reviewDecisions,reviewReveal,loadReviewSource,readReviewWindow,MAX_REVIEW_BARS};
+function reviewQueue(selected,trades){
+ const seen=new Set(),queue=[];
+ for(const t of trades){if(t?.id&&!seen.has(t.id)){seen.add(t.id);queue.push(t);}}
+ if(!seen.has(selected.id))queue.unshift(selected);
+ return queue;
+}
+module.exports={reviewDecisions,reviewReveal,loadReviewSource,readReviewWindow,reviewQueue,MAX_REVIEW_BARS};
