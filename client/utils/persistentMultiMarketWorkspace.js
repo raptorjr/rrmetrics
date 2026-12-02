@@ -92,6 +92,7 @@ function createCheckpointWriter(revision,request){
     revision=data.revision;saved=key;return data;
    }finally{busy=false;}
   },
+  markConflict(){conflict=true;},
   assigned(next){if(!Number.isSafeInteger(next)||next!==revision+1||busy){conflict=true;throw Error('Unexpected risk assignment revision. Reopen session.');}revision=next;saved=null;}
  };
 }

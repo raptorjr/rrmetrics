@@ -1,3 +1,7 @@
+## Persistent multi-market Virtual Trading (initial acceptance)
+
+- New eligible historical sessions trade independent books on one shared replay clock, with the shared chart grid, order ticket, continuous speed control and account-level risk/strategy evidence. Existing saved single-market sessions retain V1; the isolated preview remains temporary. Saved multi-market sessions restore paused with their original data provenance. Forward-only playback in this initial version. Browser acceptance pending.
+
 ## Journal action cleanup and sync notices
 
 - Hide manual trade creation from Dashboard, Trades and the trading Calendar, retaining the existing form/API and editing workflow. The separate legacy manual backtesting journal remains available.

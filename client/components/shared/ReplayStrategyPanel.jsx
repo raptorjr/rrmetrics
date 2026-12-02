@@ -44,13 +44,13 @@ function ReplayStrategyPanel({versionChange,selection,unavailable,canChange,canE
   if(lock.current||!canChange)return;
   lock.current=true;setBusy(true);setError('');
   try{
-   if(choice==='none')onSelect(null,'fixed');
+   if(choice==='none')await onSelect(null,'fixed');
    else{
     if(!resolvedVersion||details?.id!==choice)throw Error('Choose a published strategy version.');
     if(choice===strategy?.id&&resolvedVersion.version===strategy.version&&policy===(selection.policy??'fixed')&&!unavailable){setChoosing(false);return;}
     const {strategy:version}=await request('/api/strategies/'+encodeURIComponent(choice)+'/versions/'+resolvedVersion.version);
     if(version.archived)throw Error('This strategy was archived. Choose another strategy.');
-    onSelect(version,policy);
+    await onSelect(version,policy);
    }
    setExpanded(true);setChoosing(false);
   }catch(e){setError(e.message);}finally{lock.current=false;setBusy(false);}
