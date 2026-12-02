@@ -548,3 +548,9 @@ One page header, two creation actions and one combined list replace nested mode 
 ### Date/time picker layering
 
 The replay date/time picker is hosted inside its owning native modal and opened as a manual top-layer popover, retaining viewport-aware placement and internal scrolling. Escape dismisses the picker before the creation dialog. Verify this behavior on a small laptop viewport in the browser; geometry unit tests alone do not verify native top-layer behavior.
+
+
+### Shared instrument filtering and review update indicator
+
+- Dashboard, Analytics and Trades share the server-backed multi-instrument selection within real or replay mode. Recognized futures delivery contracts are grouped by root without modifying trade records or merging micro and standard contracts. All/none are distinct; unavailable selected instruments stay visible and can be cleared. Current/previous period statistics and Calendar completed trades use the selected instruments. Account balances remain account-wide and filtered virtual Calendar details omit the account-wide realized-cash figure. Existing account settings default to all instruments without a schema migration. The existing Trades ticker text search remains available for more specific searches.
+- Management review displays the transient update status inside the chart as an absolute-positioned, non-interactive overlay, preserving chart height during scrubbing. No changes to chart reconstruction or reveal rules.

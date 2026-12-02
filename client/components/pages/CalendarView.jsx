@@ -369,7 +369,7 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, strategyRules, onOpenAddTrade, onEditTrade, sidebarCollapsed,readOnly=false,virtualPeriods=null }) => {
+const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, strategyRules, onOpenAddTrade, onEditTrade, sidebarCollapsed,readOnly=false,virtualPeriods=null,instrumentFiltered=false }) => {
   const [viewMode, setViewMode] = useState('daily'); // 'daily' | 'heatmap' | 'monthly' | 'yearly'
   const [currentDate, setCurrentDate] = useState(()=>readOnly&&trades.length?new Date(trades.reduce((latest,t)=>Math.max(latest,new Date(t.exitTime).getTime()),-Infinity)):new Date());
   const latestVirtualSequence=virtualPeriods?.at(-1)?.sequence||1;
@@ -390,7 +390,7 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
   };
   const resetMonth=()=>{setSelectedDay(null);if(virtual)setVirtualCursor(latestVirtualSequence);else setCurrentDate(new Date());};
   const dayLabel=key=>virtual?formatVirtualKey(key):null;
-  const realizedDay=key=>{if(!virtual)return null;const [y,m,d]=key.split('-').map(Number);return calendarMonthDays(y,m-1,virtualPeriods).find(day=>day.day===d)||null;};
+  const realizedDay=key=>{if(!virtual||instrumentFiltered)return null;const [y,m,d]=key.split('-').map(Number);return calendarMonthDays(y,m-1,virtualPeriods).find(day=>day.day===d)||null;};
   const activeMonth=virtualPeriods?.find(p=>p.sequence===cursor);
   const lastElapsed=activeMonth?.days.filter(d=>d.elapsed).at(-1)?.day;
   const currentVirtualDay=virtual&&cursor===latestVirtualSequence&&activeMonth?.status!=='completed'&&lastElapsed!=null?calendarKey(year,month,lastElapsed):null;

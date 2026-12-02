@@ -1,4 +1,5 @@
 const {tradeDayKey}=require('../../utils/tradeChronology');
+const {instrumentKey}=require('../../utils/instrumentFilter');
 const React = require('react');
 const { useMemo, useState } = React;
 const InfoTooltip = require('./InfoTooltip');
@@ -115,7 +116,7 @@ const TradingTrendTile = ({ trades = [] }) => {
     const recentMetrics = enoughData ? getPeriodMetrics(recent.days) : null;
     const previousMetrics = enoughData ? getPeriodMetrics(previous.days) : null;
     const comparisonTickers = new Set([...previous.days, ...recent.days]
-      .flatMap(day => day.trades.map(trade => trade.ticker).filter(Boolean)));
+      .flatMap(day => day.trades.map(instrumentKey)));
     const assessment = !enoughData
       ? { status: 'Insufficient data', reason: 'Two complete comparison windows with at least 30 trades each are required.' }
       : comparisonTickers.size !== 1

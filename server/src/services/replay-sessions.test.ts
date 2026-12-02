@@ -45,6 +45,12 @@ test('persistent replay accounts resume across clients, isolate trades and rejec
     assert.equal((await write(desktop,viewUrl,'PUT',settings)).status,200);
     assert.equal((await write(desktop,viewUrl,'PUT',{...settings,backtesting:['manual::Practice']})).status,400);
     assert.equal((await write(desktop,viewUrl,'PUT',{...settings,trading:['replay::'+session.id]})).status,400);
+    const instrumentSettings={...settings,instruments:{trading:['MNQ','MGC','MNQ'],backtesting:[]}};
+    assert.equal((await write(desktop,viewUrl,'PUT',instrumentSettings)).status,200);
+    assert.deepEqual(await (await laptop.request(viewUrl)).json(),{settings:{...settings,instruments:{trading:['MNQ','MGC'],backtesting:[]}}});
+    assert.deepEqual(await (await other.request(viewUrl)).json(),{settings:null});
+    assert.equal((await write(desktop,viewUrl,'PUT',{...settings,instruments:{trading:null,backtesting:['']}})).status,400);
+    assert.equal((await write(desktop,viewUrl,'PUT',settings)).status,200);
     const concentrationUrl='/api/backtesting/concentration-settings';
     const defaultConcentration=await (await desktop.request(concentrationUrl)).json() as any;
     assert.equal(defaultConcentration.settings.focusMinutes,45);

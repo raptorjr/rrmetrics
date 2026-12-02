@@ -38,13 +38,15 @@ const AvgWinLossCard = require("../shared/AvgWinLossCard");
 const ChangeIndicator = require("../shared/ChangeIndicator");
 const WinRateCard = require("../shared/WinRateCard");
 const PeriodFilter = require("../shared/PeriodFilter");
+const InstrumentFilter=require('../shared/InstrumentFilter');
+const {filterInstruments}=require('../../utils/instrumentFilter');
 const EvalFilterControl = require("../shared/EvalFilterControl");
 const CustomizableStats = require("../shared/CustomizableStats");
 const { createPerformanceTiles } = require("../shared/performanceTileCatalog");
 
 
 
-const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtesting=false,virtualPeriods=null }) => {
+const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtesting=false,virtualPeriods=null,instrumentSelection=null,onInstrumentChange }) => {
   const canvasRef = useRef(null);
   const barCanvasRef = useRef(null);
   const timeCanvasRef = useRef(null);
@@ -79,7 +81,7 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
     }
   };
 
-  const baseTradesForPeriod = useMemo(()=>applyEvalFilter(allTrades,evalFilter),[allTrades,evalFilter]);
+  const baseTradesForPeriod = useMemo(()=>filterInstruments(applyEvalFilter(allTrades,evalFilter),instrumentSelection),[allTrades,evalFilter,instrumentSelection]);
   const dateRange = useMemo(()=>virtualPeriods?null:getDateRange(period),[virtualPeriods,period]);
   const trades = useMemo(()=>virtualPeriods?filterVirtualTrades(baseTradesForPeriod,virtualPeriods,period):filterTradesByDateRange(baseTradesForPeriod,dateRange),[baseTradesForPeriod,virtualPeriods,period,dateRange]);
   const stats = calculateAnalytics(trades);
@@ -724,7 +726,7 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
     });
   }, [monteCarloResults, document.documentElement.dataset.theme]);
 
-  if (trades.length === 0 && period === 'all' && !virtualPeriods) {
+  if (allTrades.length === 0 && instrumentSelection===null && period === 'all' && !virtualPeriods) {
     return (
       <div className="space-y-6">
         <div>
@@ -748,12 +750,13 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
         <div className="flex-1 min-w-0">
           <PeriodFilter value={period} onChange={setPeriod} trades={allTrades} virtualPeriods={virtualPeriods} />
         </div>
+        <InstrumentFilter trades={allTrades} value={instrumentSelection} onChange={onInstrumentChange}/>
         {!backtesting&&<EvalFilterControl trades={allTrades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} />}
       </div>
 
       {trades.length === 0 ? (
         <div className="bg-bg-surface border border-border rounded-xl p-8 text-center">
-          <p className="text-text-secondary text-sm">No trades found for this period</p>
+          <p className="text-text-secondary text-sm">No trades match the selected filters</p>
         </div>
       ) : (<>
 

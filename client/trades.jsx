@@ -85,6 +85,9 @@ const App = () => {
   const setSelectedAccounts=value=>scope.setSelection('trading',value);
   const mode=tradingPage(currentPage)?'trading':scope.settings.mode;
   const isBacktesting=mode==='backtesting';
+  const instrumentSelection=scope.settings.instruments?.[mode]??null;
+  const setInstrumentSelection=value=>scope.update(old=>({...old,instruments:{trading:null,backtesting:null,...old.instruments,[mode]:value}}));
+  const instrumentProps={instrumentSelection,onInstrumentChange:setInstrumentSelection};
   const navigate=page=>{
     if(tradingPage(page))scope.setMode('trading');
     setCurrentPage(page);
@@ -399,18 +402,19 @@ const App = () => {
     if(!isBacktesting||!scopedPractice.length)return classic;
     const mixed=scopedBacktests.length>0;
     return <div className="space-y-4">
-      <VirtualDashboardPage key={currentPage} accounts={scopedPractice} rawPeriods={scope.replay.practicePeriods||[]} mixed={mixed} analytics={currentPage==='analytics'} classic={classic} sidebarCollapsed={sidebarCollapsed}/>
+      <VirtualDashboardPage {...instrumentProps} key={currentPage} accounts={scopedPractice} rawPeriods={scope.replay.practicePeriods||[]} mixed={mixed} analytics={currentPage==='analytics'} classic={classic} sidebarCollapsed={sidebarCollapsed}/>
     </div>;
   };
   const renderPage = () => {
-    if(analyticsPage(currentPage)&&!scope.ready)return <div className="p-6 text-text-secondary text-sm">{scope.loadError?<><p role="alert">Could not load account preferences: {scope.loadError}</p><button className="text-accent underline mt-2" onClick={scope.retryLoad}>Retry</button></>:'Loading account preferences…'}</div>;
+    if((analyticsPage(currentPage)||currentPage==='trades')&&!scope.ready)return <div className="p-6 text-text-secondary text-sm">{scope.loadError?<><p role="alert">Could not load account preferences: {scope.loadError}</p><button className="text-accent underline mt-2" onClick={scope.retryLoad}>Retry</button></>:'Loading account preferences…'}</div>;
     if(analyticsPage(currentPage)&&isBacktesting&&(scope.replayLoading||scope.replayError))return <div className="p-6 text-text-secondary text-sm">{scope.replayError?<><p role="alert">Could not load virtual accounts: {scope.replayError}</p><button className="text-accent underline mt-2" onClick={scope.refreshReplay}>Retry</button></>:'Loading virtual accounts…'}</div>;
     switch (currentPage) {
       case 'dashboard':
-        return renderVirtualAnalytics(<DashboardPage key={mode} {...dashboardProps} />);
+        return renderVirtualAnalytics(<DashboardPage key={mode} {...dashboardProps} {...instrumentProps} />);
       case 'trades':
         return (
           <TradeListPage
+            {...instrumentProps}
             trades={filteredTrades}
             triggerReload={triggerReload}
             onEdit={(trade) => { setForceEditModal(true); setEditingTrade(trade); setIsFormOpen(true); }}
@@ -424,7 +428,7 @@ const App = () => {
           />
         );
       case 'analytics':
-        return renderVirtualAnalytics(<AnalyticsPage key={mode} trades={scopedTrades} backtesting={isBacktesting} evalFilter={isBacktesting?'all':evalFilter} setEvalFilter={isBacktesting?undefined:setEvalFilter} />);
+        return renderVirtualAnalytics(<AnalyticsPage {...instrumentProps} key={mode} trades={scopedTrades} backtesting={isBacktesting} evalFilter={isBacktesting?'all':evalFilter} setEvalFilter={isBacktesting?undefined:setEvalFilter} />);
       case 'strategy':
         return <StrategyPage trades={filteredTrades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} onRulesChanged={refreshStrategyRules} />;
       case 'risk-management':
@@ -440,7 +444,7 @@ const App = () => {
       case 'tradezella':
         return <TradeZellaImportPage triggerReload={triggerReload} />;
       default:
-        return <DashboardPage key={mode} {...dashboardProps} />;
+        return <DashboardPage key={mode} {...dashboardProps} {...instrumentProps} />;
     }
   };
 

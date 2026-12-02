@@ -46,6 +46,8 @@ const WinRateCard = require('../shared/WinRateCard');
 const AvgWinLossCard = require('../shared/AvgWinLossCard');
 const StatCard = require('../shared/StatCard');
 const PeriodFilter = require('../shared/PeriodFilter');
+const InstrumentFilter=require('../shared/InstrumentFilter');
+const {filterInstruments}=require('../../utils/instrumentFilter');
 const EvalFilterControl = require('../shared/EvalFilterControl');
 const DashboardGrid = require('../shared/DashboardGrid');
 const { createPerformanceTiles } = require('../shared/performanceTileCatalog');
@@ -59,7 +61,7 @@ const { getTradePL, calculateAnalytics, calculateExpectancy, calculateProfitFact
 const { formatDuration } = require('../../utils/dateUtils');
 
 
-const DashboardPage = ({ trades, onOpenForm, onManualSync, brokerStatuses, onOpenAddTrade, onEditTrade, dailyNotes, onSaveNote, onDeleteNote, tags, strategyRules, evalFilter, setEvalFilter, sidebarCollapsed,backtesting=false,replayAccounts=[],virtualPeriods=null }) => {
+const DashboardPage = ({ trades, onOpenForm, onManualSync, brokerStatuses, onOpenAddTrade, onEditTrade, dailyNotes, onSaveNote, onDeleteNote, tags, strategyRules, evalFilter, setEvalFilter, sidebarCollapsed,backtesting=false,replayAccounts=[],virtualPeriods=null,instrumentSelection=null,onInstrumentChange }) => {
   const [period, setPeriod] = useState('all');
   const [syncing, setSyncing] = useState(false);
   const [kellyDrawdown, setKellyDrawdown] = useState(readKellyDrawdown);
@@ -103,7 +105,7 @@ const DashboardPage = ({ trades, onOpenForm, onManualSync, brokerStatuses, onOpe
     try { await onManualSync(); } finally { setSyncing(false); }
   };
 
-  const baseTrades = useMemo(() => applyEvalFilter(trades, evalFilter), [trades, evalFilter]);
+  const baseTrades = useMemo(() => filterInstruments(applyEvalFilter(trades, evalFilter),instrumentSelection), [trades, evalFilter,instrumentSelection]);
   const dateRange = useMemo(() => virtualPeriods?null:getDateRange(period), [period,virtualPeriods]);
   const filteredTrades = useMemo(() => virtualPeriods?filterVirtualTrades(baseTrades,virtualPeriods,period):filterTradesByDateRange(baseTrades, dateRange), [baseTrades, dateRange,virtualPeriods,period]);
   const stats = calculateAnalytics(filteredTrades);
@@ -138,7 +140,7 @@ const DashboardPage = ({ trades, onOpenForm, onManualSync, brokerStatuses, onOpe
     defaultColumns: 4,
     defaultRows: 5,
     preview: <div className="h-[82px] rounded-md border border-border bg-bg-page p-2 flex flex-col justify-between"><div className="flex items-center justify-between"><span className="text-[10px] font-semibold text-text-secondary">Trading Calendar</span><span className="text-[9px] text-text-tertiary">Monthly</span></div><div className="grid grid-cols-7 gap-1">{Array.from({ length: 21 }, (_, index) => <span key={index} className={`h-2 rounded-[2px] ${[2, 5, 9, 12, 16, 19].includes(index) ? 'bg-positive/70' : [7, 14].includes(index) ? 'bg-negative/70' : 'bg-bg-input'}`} />)}</div></div>,
-    render: () => <CalendarView key={virtualPeriods?'practice':backtesting?'replay':'trading'} virtualPeriods={virtualPeriods} readOnly={backtesting} trades={baseTrades} dailyNotes={dailyNotes} onSaveNote={onSaveNote} onDeleteNote={onDeleteNote} tags={tags} strategyRules={strategyRules} onOpenAddTrade={onOpenAddTrade} onEditTrade={onEditTrade} sidebarCollapsed={sidebarCollapsed} />,
+    render: () => <CalendarView key={virtualPeriods?'practice':backtesting?'replay':'trading'} virtualPeriods={virtualPeriods} readOnly={backtesting} trades={baseTrades} dailyNotes={dailyNotes} onSaveNote={onSaveNote} onDeleteNote={onDeleteNote} tags={tags} strategyRules={strategyRules} onOpenAddTrade={onOpenAddTrade} onEditTrade={onEditTrade} sidebarCollapsed={sidebarCollapsed} instrumentFiltered={instrumentSelection!==null} />,
   }]).concat(createAnalyticsTiles(filteredTrades), createAnalyticsChartTiles(filteredTrades, {
     monteCarloSettings,
     onMonteCarloSettingsChange: handleMonteCarloSettingsChange,
@@ -180,10 +182,11 @@ const DashboardPage = ({ trades, onOpenForm, onManualSync, brokerStatuses, onOpe
         <div className="flex-1 min-w-0">
           <PeriodFilter value={period} onChange={setPeriod} trades={trades} virtualPeriods={virtualPeriods} />
         </div>
+        <InstrumentFilter trades={trades} value={instrumentSelection} onChange={onInstrumentChange}/>
         {!backtesting&&<EvalFilterControl trades={trades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} />}
       </div>
 
-      {backtesting&&!virtualPeriods&&<div className="text-xs text-text-secondary">{replayAccounts.length} selected replay account(s) · {trades.length} completed trade(s). P/L charts exclude open positions and use historical exit dates; combining accounts pools completed trades, not cash balances.</div>}
+      {backtesting&&!virtualPeriods&&<div className="text-xs text-text-secondary">{replayAccounts.length} selected replay account(s) · {baseTrades.length} matching completed trade(s) before period filtering. P/L charts exclude open positions and use historical exit dates; combining accounts pools completed trades, not cash balances.</div>}
       <DashboardGrid
         storageKey="rrmetrics_dashboard_tiles"
         defaultOrder={['totalPL', 'winRate', 'totalTrades', 'avgDuration', 'avgWinLoss', 'bestTrade', 'worstTrade', 'breakevenRate', 'profitFactor', 'expectancy', 'maxDrawdown', 'sharpeRatio', 'sortinoRatio', 'kellyRisk', 'tradingCalendar', 'longShortBreakdown', 'detailedStatistics', 'tickerPerformance', 'dailyNetPL', 'equityCurve', 'performanceByDay', 'performanceByEntryTime', 'monteCarloSimulation', 'tradingScore']}
