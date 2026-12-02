@@ -1,0 +1,131 @@
+// Foundation for Virtual Trading multi-market execution. Deliberately not
+// connected to the workspace/checkpoint API yet: account-wide risk, strategy,
+// chronological source paging and persistence must be integrated before UI use.
+// Exact historical market keys, NOT chart indices or root symbols, own exposure.
+const {
+ INSTRUMENT_SPECS,validateReplayOrderDraft,applyReplayFill,advanceReplayOrders,
+ updateReplayLevels,validateReplayEntry,validateReplayLevels,snapReplayPrice,
+ calculateTradePnl,
+}=require('./backtestingReplay');
+
+function createMultiMarketReplay(markets){
+ if(!Array.isArray(markets)||!markets.length)throw Error('At least one execution market is required.');
+ const keys=new Set();
+ const books=markets.map(({key,instrument,intervalSeconds})=>{
+  if(typeof key!=='string'||!key||keys.has(key)||!Object.hasOwn(INSTRUMENT_SPECS,instrument)
+     ||!Number.isSafeInteger(intervalSeconds)||intervalSeconds<=0)throw Error('Invalid execution market identity or resolution.');
+  keys.add(key);
+  return {key,instrument,intervalSeconds,position:null,pendingOrder:null,lastBar:null};
+ });
+ return {clock:null,sequence:0,books,trades:[]};
+}
+function marketBook(state,key){return state.books.find(b=>b.key===key);}
+const specOf=book=>INSTRUMENT_SPECS[book.instrument];
+function replaceBook(state,book){
+ return {...state,books:state.books.map(b=>b.key===book.key?book:b)};
+}
+function identifyTrade(book,trade,revealedAt){
+ return {...trade,marketKey:book.key,instrument:book.instrument,revealedAt};
+}
+function applyResult(state,book,result,revealedAt){
+ if(result.error)return {error:result.error};
+ const trade=result.trade?identifyTrade(book,result.trade,revealedAt):null;
+ const next=replaceBook(state,{...book,position:result.position,
+  pendingOrder:trade?null:result.pendingOrder===undefined?book.pendingOrder:result.pendingOrder});
+ return {state:trade?{...next,trades:[...next.trades,trade]}:next,trade};
+}
+// A frame contains every actual candle completed at this shared timestamp.
+// The caller owns merging/paging all registered streams and must prove that
+// the frame is complete. A missing candle is never synthesized or filled.
+// Raw candle.time stays the original source timestamp, not the reveal clock.
+function advanceMarketFrame(state,clock,events){
+ if(!Number.isSafeInteger(clock)||clock<=0||(state.clock!==null&&clock<=state.clock)
+    ||!Array.isArray(events)||!events.length)return {error:'Invalid or repeated replay clock.'};
+ const byKey=new Map();
+ for(const event of events){
+  const book=marketBook(state,event?.marketKey),b=event?.bar;
+  if(!book||byKey.has(book.key)||!b||!Number.isSafeInteger(b.time)||b.time<0
+     ||b.time+book.intervalSeconds!==clock
+     ||(book.lastBar&&b.time<=book.lastBar.time)
+     ||![b.open,b.high,b.low,b.close].every(p=>Number.isFinite(p)&&p>0)
+     ||b.high<Math.max(b.open,b.low,b.close)||b.low>Math.min(b.open,b.close)){
+   return {error:'Invalid, duplicate or unrevealed market candle.'};
+  }
+  byKey.set(book.key,{...b});
+ }
+ // Stable configured order for ties, not chart focus or arrival order.
+ let next={...state,clock};
+ const outcomes=[];
+ for(const original of state.books){
+  const bar=byKey.get(original.key);
+  if(!bar)continue;
+  const book={...marketBook(next,original.key),lastBar:bar};
+  next=replaceBook(next,book);
+  const result=advanceReplayOrders(book.position,book.pendingOrder,bar,specOf(book));
+  if(!result)continue;
+  if(result.error){
+   next=replaceBook(next,{...book,pendingOrder:result.pendingOrder});
+   outcomes.push({marketKey:book.key,error:result.error});
+   continue;
+  }
+  const applied=applyResult(next,book,result,clock);
+  next=applied.state;
+  outcomes.push({marketKey:book.key,reason:result.reason,price:result.price,trade:applied.trade});
+ }
+ return {state:next,outcomes};
+}
+// Initial core uses a currently completed candle as the submission mark.
+// Never fill a manual market order using an old mark from a closed/lagging
+// market. UI eligibility for mixed-resolution streams will be designed
+// against the merged clock and verified source coverage before integration.
+function currentBook(state,key){
+ const book=marketBook(state,key);
+ return book?.lastBar&&book.lastBar.time+book.intervalSeconds===state.clock?book:null;
+}
+function submitMarketReplayOrder(state,key,draft){
+ const book=currentBook(state,key);
+ if(!book)return {error:'No current completed candle for this market.'};
+ if(book.pendingOrder)return {error:'Cancel the working order for this market first.'};
+ if(!['long','short'].includes(draft?.direction)||!['market','limit','stop_market'].includes(draft?.type))return {error:'Invalid order type or direction.'};
+ const {direction,type,quantity}=draft,spec=specOf(book),bar=book.lastBar;
+ const {triggerPrice,error}=validateReplayOrderDraft(book.position,direction,quantity,type,draft.price,bar.close,spec);
+ if(error)return {error};
+ if(!Number.isSafeInteger(state.sequence+1))return {error:'Order sequence exhausted.'};
+ const sequence=state.sequence+1;
+ const order={id:'replay-'+sequence,direction,type,quantity,triggerPrice,stopPrice:null,targetPrice:null,positionId:book.position?.id??null,
+  marketKey:book.key,instrument:book.instrument,...(draft.strategyEvidence?{strategyEvidence:draft.strategyEvidence}:{})};
+ const next={...state,sequence};
+ if(type!=='market')return {state:replaceBook(next,{...book,pendingOrder:order}),order};
+ const reason=!book.position?'Market entry':book.position.direction===direction?'Scale in':'Scale out';
+ const result=applyReplayFill(book.position,order,bar.close,bar.time,spec,reason);
+ return applyResult(next,book,result,state.clock);
+}
+function changeMarketProtection(state,key,positionId,changes){
+ const book=currentBook(state,key);
+ if(!book?.position||book.position.id!==positionId)return {error:'Position or current market mark unavailable.'};
+ const result=updateReplayLevels(book.position,changes,book.lastBar.close,specOf(book));
+ return result.error?result:{state:replaceBook(state,{...book,position:result.position})};
+}
+function cancelMarketReplayOrder(state,key,orderId){
+ const book=marketBook(state,key);
+ if(!book?.pendingOrder||book.pendingOrder.id!==orderId)return {error:'Working order not found in this market.'};
+ return {state:replaceBook(state,{...book,pendingOrder:null})};
+}
+function moveMarketReplayOrder(state,key,orderId,newPrice){
+ const book=currentBook(state,key),order=book?.pendingOrder;
+ if(!order||order.id!==orderId)return {error:'Working order or current market mark unavailable.'};
+ const spec=specOf(book),triggerPrice=snapReplayPrice(newPrice,spec);
+ const error=validateReplayEntry(order.direction,order.type,triggerPrice,book.lastBar.close)
+  ||validateReplayLevels(order.direction,triggerPrice,order.stopPrice,order.targetPrice);
+ return error?{error}:{state:replaceBook(state,{...book,pendingOrder:{...order,triggerPrice}})};
+}
+// Gross USD account totals, not a margin model. Partial realized exits
+// belong to open books until the complete round trip enters closed history.
+function multiMarketTotals(state,startingBalance){
+ if(!Number.isFinite(startingBalance))throw Error('Invalid starting balance.');
+ const realized=state.trades.reduce((sum,t)=>sum+t.pnl,0)+state.books.reduce((sum,b)=>sum+(b.position?.realizedPnl??0),0);
+ const unrealized=state.books.reduce((sum,b)=>sum+(b.position?calculateTradePnl(b.position,b.lastBar.close,specOf(b).pointValue):0),0);
+ const cents=n=>Math.round(n*100)/100;
+ return {realized:cents(realized),unrealized:cents(unrealized),balance:cents(startingBalance+realized),equity:cents(startingBalance+realized+unrealized)};
+}
+module.exports={createMultiMarketReplay,marketBook,advanceMarketFrame,submitMarketReplayOrder,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,multiMarketTotals};

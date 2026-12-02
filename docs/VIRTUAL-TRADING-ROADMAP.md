@@ -56,3 +56,8 @@ New normal practice accounts automatically include all supported imported market
 ### Carry practice setup into the next month
 
 New practice months automatically reuse the previous month's portable chart arrangement, compatible timeframe and indicator configuration, preferred execution instrument, quantity presets and playback speed. Rebind exact contract or instrument root to current data; unavailable context markets fall back to the execution instrument. Old drawings, positions, orders, alerts, source fingerprints and viewport coordinates are not carried forward. Explicitly anchored/date-dependent indicator configurations are omitted. A normal same-month resume still uses the saved checkpoint and validates its original source. Browser acceptance remains required.
+
+
+### Multi-market execution priority (2026-12-02)
+
+User approved multi-market Virtual Trading before the redesigned provider-connected Live workspace. See [MULTI-MARKET-EXECUTION.md](MULTI-MARKET-EXECUTION.md) for active chart routing, one shared reveal clock, per-market books, source provenance, versioned checkpoints, account-wide risk and acceptance. First pure execution foundation is implemented; existing UI/checkpoint still single-market until integration. Use a finite normal backtest over verified overlapping imported data for testing. Do not build persistent local paper accounts or weaken Live security. Later Live shares the Virtual workspace layout with visible RR sidebar, provider-grouped eligible execution account selector, explicit Connect/Disconnect and independent opt-in trading permission in provider settings. Practice-account API execution is the first provider-connected target, not a new local simulation product.
