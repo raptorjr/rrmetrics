@@ -1,5 +1,6 @@
 const {MARKET_DRAFT,afterTicketSubmission}=require('../../utils/orderTicketDraft');
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
+const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
 const ReplayRiskNotice=require('../shared/ReplayRiskNotice');
 const ReplayTradeReview=require('../shared/ReplayTradeReview');
 const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
@@ -966,15 +967,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         <div className="min-w-0">
           <button type="button" disabled={savingExit||historicalLoading} onClick={()=>void saveExit()} className="w-[7.5rem] max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40" title="Save & exit">← {savingExit?'Saving…':'Save & exit'}</button>
         </div>
-        <div className="min-w-0 overflow-x-auto">
-          <div data-replay-account-group="true" className="flex w-max mx-auto items-center gap-4 whitespace-nowrap text-xs bg-bg-input border border-border rounded-lg px-3 py-1.5">
-            <select aria-label="Switch replay session" disabled={savingExit||conflictRef.current} value={session.id} onChange={e=>void saveExit(e.target.value)} title={session.accountName+' · '+session.name} className="shrink-0 bg-bg-input rounded px-2 py-1 text-sm font-semibold disabled:opacity-40">
-              <option value={session.id}>{session.accountName} · {session.name}</option>{sessions.filter(s=>s.id!==session.id).map(s=><option key={s.id} value={s.id}>{s.accountName} · {s.name}</option>)}
-            </select>
-            <div aria-hidden="true" className="self-stretch w-px bg-border"/>
-            {[['Starting',accountStart],['Balance',balance],['Equity',balance+unrealizedPnl],['Realized P/L',accountRealized],['Unrealized P/L',unrealizedPnl]].map(([label,value])=><div key={label}><span className="text-text-secondary mr-2">{label}</span><strong className={label.includes('P/L')?(value<0?'text-negative':'text-positive'):'text-text-primary'}>{formatMoney(value)}</strong></div>)}
-          </div>
-        </div>
+        <ReplayAccountPanel session={session} sessions={sessions} disabled={savingExit||conflictRef.current} onSwitchSession={saveExit} startingBalance={accountStart} balance={balance} equity={balance+unrealizedPnl} realized={accountRealized} unrealized={unrealizedPnl}/>
         <div className="flex min-w-0 justify-end items-center gap-2">
           <button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button>
         </div>
