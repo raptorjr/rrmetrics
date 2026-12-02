@@ -44,7 +44,9 @@ function realizedByDay(trade,instrument,open=false){
   amounts[days[days.length-1]]+=cents(total)-Object.values(amounts).reduce((sum,n)=>sum+n,0);
   return {amounts,unknown:[]};
 }
-function buildReplayStatistics(priorSessions,closedTrades,position,instrument,includePriorDays=true){
+// Open books carry their own exact instrument; legacy callers retain the
+// original single-market signature and source fallback.
+function buildMarketReplayStatistics(priorSessions,closedTrades,openBooks,includePriorDays=true,legacyInstrument=null){
   const priorTrades=priorSessions.flatMap(s=>s.trades);
   const days=new Map();
   const get=day=>{
@@ -57,11 +59,11 @@ function buildReplayStatistics(priorSessions,closedTrades,position,instrument,in
     for(const [day,amount] of Object.entries(amounts))get(day).cents+=amount;
     for(const day of unknown)get(day).unknown=true;
   };
-  if(includePriorDays)for(const s of priorSessions)for(const t of s.trades)add(t,s.instrument);
-  for(const t of closedTrades)add(t,instrument);
-  if(position)add(position,instrument,true);
+  if(includePriorDays)for(const s of priorSessions)for(const t of s.trades)add(t,t.instrument??s.instrument);
+  for(const t of closedTrades)add(t,t.instrument??legacyInstrument);
+  for(const book of openBooks)if(book.position)add(book.position,book.instrument,true);
   const session=calculateTradeStats(closedTrades),account=calculateTradeStats([...priorTrades,...closedTrades]);
-  const openRealized=position?.realizedPnl??0;
+  const openRealized=openBooks.reduce((sum,b)=>sum+(b.position?.realizedPnl??0),0);
   return {
     session:{...session,realizedPnl:session.netPnl+openRealized},
     account:{...account,realizedPnl:account.netPnl+openRealized},
@@ -71,4 +73,7 @@ function buildReplayStatistics(priorSessions,closedTrades,position,instrument,in
     }
   };
 }
-module.exports={replayTradingDay,realizedByDay,buildReplayStatistics};
+function buildReplayStatistics(priorSessions,closedTrades,position,instrument,includePriorDays=true){
+  return buildMarketReplayStatistics(priorSessions,closedTrades,position?[{position,instrument}]:[],includePriorDays,instrument);
+}
+module.exports={replayTradingDay,realizedByDay,buildReplayStatistics,buildMarketReplayStatistics};
