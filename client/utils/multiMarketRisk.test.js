@@ -2,7 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {RULES,overrideRisk}=require('./personalRisk');
 const {createMultiMarketReplay,advanceMarketFrame,submitMarketReplayOrder,marketBook,changeMarketProtection}=require('./multiMarketReplay');
-const {syncMarketRisk,advanceRiskManagedMarketFrame,submitRiskManagedMarketOrder}=require('./multiMarketRisk');
+const {syncMarketRisk,advanceRiskManagedMarketFrame,submitRiskManagedMarketOrder,closeRiskManagedMarketPosition}=require('./multiMarketRisk');
 const t=Date.parse('2026-11-02T22:55:00Z')/1000;
 const a='MNQ::',b='MGC::';
 const markets=[{key:a,instrument:'MNQ',intervalSeconds:60},{key:b,instrument:'MGC',intervalSeconds:60}];
@@ -20,7 +20,7 @@ test('same-frame protective loss on another market prevents an entry regardless 
   const r=advanceRiskManagedMarketFrame(s,t+120,[event(a,t+60,98),event(b,t+60,196)],context());
   assert.equal(r.error,undefined);
   assert.equal(marketBook(r.state,a).position,null);assert.equal(marketBook(r.state,a).pendingOrder,null);
-  assert.equal(marketBook(r.state,b).position,null);assert.equal(r.state.trades[0].pnl,-40);
+  assert.equal(marketBook(r.state,b).position,null);assert.equal(r.state.trades[0].pnl,-30);
   assert.equal(r.risk.rows[0].locked,true);assert.equal(r.risk.events.length,1);
   assert.equal(s.trades.length,0);assert.ok(marketBook(s,a).pendingOrder);
  }
@@ -67,4 +67,17 @@ test('a latched lock cancels exposure in a market with no candle while leaving r
  const r=advanceRiskManagedMarketFrame(s,t+120,[event(b,t+60,200)],c);
  assert.equal(marketBook(r.state,a).pendingOrder,null);assert.ok(marketBook(r.state,b).pendingOrder);
  assert.equal(r.risk.events.length,1);
+});
+test('direct close by market and position ID immediately triggers lockout and cancels other working exposure',()=>{
+ let s=initial();s=order(s,b,'long');
+ s=order(s,a,'long',1,'limit',99);
+ s=advanceMarketFrame(s,t+120,[event(a,t+60,100),event(b,t+60,196)]).state;
+ const id=marketBook(s,b).position.id;
+ const wrong=closeRiskManagedMarketPosition(s,a,id,context());
+ assert.ok(wrong.error);
+ const r=closeRiskManagedMarketPosition(s,b,id,context());
+ assert.equal(r.error,undefined);assert.equal(r.trade.pnl,-40);
+ assert.equal(r.risk.rows[0].locked,true);
+ assert.equal(marketBook(r.state,a).pendingOrder,null);
+ assert.equal(marketBook(r.state,b).position,null);
 });

@@ -3,7 +3,7 @@
 // impose broker liquidation or new position-sizing rules.
 const {evaluateMarketRisk,increasesExposure,RULES}=require('./personalRisk');
 const {replayTradingDay}=require('./replayDailyStats');
-const {advanceMarketFrame,submitMarketReplayOrder,marketBook,cancelMarketReplayOrder}=require('./multiMarketReplay');
+const {advanceMarketFrame,submitMarketReplayOrder,marketBook,cancelMarketReplayOrder,closeMarketReplayPosition}=require('./multiMarketReplay');
 const active=profile=>!!profile&&RULES.some(([id])=>profile.rules[id].mode!=='off');
 const locked=result=>result.rows.some(r=>r.locked);
 const riskTime=state=>state.clock-1;
@@ -48,4 +48,16 @@ function submitRiskManagedMarketOrder(state,key,draft,context){
  const after=syncMarketRisk(submitted.state,{...context,events:before.risk.events});
  return {...submitted,...after};
 }
-module.exports={syncMarketRisk,advanceRiskManagedMarketFrame,submitRiskManagedMarketOrder};
+// The Open positions list / chart close action uses the exact position ID
+// and also evaluates the new account totals immediately, not next frame.
+function closeRiskManagedMarketPosition(state,key,positionId,context){
+ const book=marketBook(state,key);
+ if(!book||book.lastBar?.time+book.intervalSeconds!==state.clock)return {error:'No current completed candle for this market.'};
+ if(active(context.profile)&&replayTradingDay(book.lastBar.time)!==replayTradingDay(riskTime(state)))return {error:'A risk-enabled execution candle crosses the trading-day boundary.'};
+ const before=syncMarketRisk(state,context);
+ const closed=closeMarketReplayPosition(before.state,key,positionId);
+ if(closed.error)return {...before,error:closed.error};
+ const after=syncMarketRisk(closed.state,{...context,events:before.risk.events});
+ return {...closed,...after};
+}
+module.exports={syncMarketRisk,advanceRiskManagedMarketFrame,submitRiskManagedMarketOrder,closeRiskManagedMarketPosition};
