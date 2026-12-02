@@ -173,5 +173,26 @@ test('internal V2 SQLite save is atomic, owner/revision scoped, source verified 
   assert.equal(savedStrategy.trades?.[0]?.instrument,'MGC');
   assert.deepEqual(savedStrategy.checkpoint.managementObservations,observations);
   assert.equal(savedStrategy.selectedStrategy?.id,strategyId);
+
+  // A real source settlement at the terminal frame must use the final close,
+  // not simply a mathematically reconciled but fabricated fill.
+  const lifecycle=require('../../../client/utils/multiMarketLifecycle');
+  const settledDetail=createReplaySession(db,'owner',{name:'Settlement V2',startingBalance:10000,startTime,endTime})!;
+  const lc=createMergedReplayCursor(sources),lcContext={session:settledDetail,profile:null,events:[]};
+  let lr=await lifecycle.advanceLifecycleFrame(lc,createMultiMarketReplay(sources),lc.initial(),lcContext);
+  let ls=(await lifecycle.submitLifecycleOrder(lc,lr.state,lr.cursor,'MNQ::',{type:'market',direction:'long',quantity:1},lcContext)).state;
+  ls=(await lifecycle.submitLifecycleOrder(lc,ls,lr.cursor,'MGC::',{type:'market',direction:'short',quantity:1},lcContext)).state;
+  const lifecyclePayload=(revision:number,execution:any,c:any)=>({revision,checkpoint:{...snapshot(),...createMarketExecutionCheckpoint(execution,c)},trades:execution.trades});
+  const saveLifecycle=(raw:unknown)=>saveMultiMarketReplaySession(db,'owner',settledDetail.id,raw,dir);
+  assert.deepEqual(await saveLifecycle(lifecyclePayload(0,ls,lr.cursor)),{revision:1});
+  while(!lr.finished){lr=await lifecycle.advanceLifecycleFrame(lc,ls,lr.cursor,lcContext);assert.equal(lr.error,undefined);ls=lr.state;}
+  const complete=lifecyclePayload(1,ls,lr.cursor);
+  const forgedClose=clone(complete);
+  const tr=forgedClose.trades[0];tr.fills.at(-1).price+=1;tr.exitPrice+=1;tr.pnl+=2;
+  assert.equal((await saveLifecycle(forgedClose) as any).status,409);
+  assert.deepEqual(await saveLifecycle(complete),{revision:2});
+  const completed=getReplaySession(db,'owner',settledDetail.id)!;
+  assert.equal(completed.status,'completed');assert.equal(completed.progress,100);assert.equal(completed.balance,9968);
+
  }finally{db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });

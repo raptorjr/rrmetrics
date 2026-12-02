@@ -38,7 +38,7 @@ function applyResult(state,book,result,revealedAt){
 // The caller owns merging/paging all registered streams and must prove that
 // the frame is complete. A missing candle is never synthesized or filled.
 // Raw candle.time stays the original source timestamp, not the reveal clock.
-function advanceMarketFrame(state,clock,events,beforeExposure=null){
+function advanceMarketFrame(state,clock,events,beforeExposure=null,endingMarkets=[]){
  if(!Number.isSafeInteger(clock)||clock<=0||(state.clock!==null&&clock<=state.clock)
     ||!Array.isArray(events)||!events.length)return {error:'Invalid or repeated replay clock.'};
  const byKey=new Map();
@@ -53,6 +53,8 @@ function advanceMarketFrame(state,clock,events,beforeExposure=null){
   }
   byKey.set(book.key,{...b});
  }
+ const ending=new Set(endingMarkets);
+ if([...ending].some(key=>!byKey.has(key))||ending.size&&!beforeExposure)return {error:'Invalid market settlement boundary.'};
  // Stable configured order for ties, not chart focus or arrival order.
  let next={...state,clock};
  const outcomes=[];
@@ -88,6 +90,20 @@ function advanceMarketFrame(state,clock,events,beforeExposure=null){
    const book={...marketBook(next,original.key),lastBar:bar};
    next=replaceBook(next,book);
    apply(book,advanceReplayOrders(book.position,adds(book)?null:book.pendingOrder,bar,specOf(book)));
+  }
+  // End each book on its own final eligible completed candle, after
+  // protections/reductions and before any exposure-increasing fills.
+  for(const key of ending){
+   const book=marketBook(next,key);
+   if(book.position){
+    const position=book.position;
+    const result=applyReplayFill(position,{direction:position.direction==='long'?'short':'long',quantity:position.quantity},book.lastBar.close,book.lastBar.time,specOf(book),'End of period');
+    if(result.error)return result;
+    apply(book,{...result,pendingOrder:null,reason:'End of period',price:book.lastBar.close});
+   }else if(book.pendingOrder){
+    next=replaceBook(next,{...book,pendingOrder:null});
+    outcomes.push({marketKey:key,reason:'End of period: working order cancelled'});
+   }
   }
   const allow=beforeExposure(next);
   for(const original of state.books){

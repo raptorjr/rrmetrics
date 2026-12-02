@@ -27,12 +27,12 @@ function syncMarketRisk(state,context){
 // completed frame selects the trading day, including bars ending at 18:00
 // NY. Risk-enabled frames spanning that day boundary are rejected rather
 // than assigning a fill to a different day from its recorded timestamp.
-function advanceRiskManagedMarketFrame(state,clock,events,context){
+function advanceRiskManagedMarketFrame(state,clock,events,context,endingMarkets=[]){
  if(context.overridePending)return {error:'Save the personal risk override before advancing playback.'};
  if(!Number.isSafeInteger(clock)||!Array.isArray(events))return {error:'Invalid replay frame.'};
  if(active(context.profile)&&events.some(e=>replayTradingDay(e?.bar?.time)!==replayTradingDay(clock-1)))return {error:'A risk-enabled execution candle crosses the trading-day boundary.'};
  let risk;
- const result=advanceMarketFrame(state,clock,events,next=>{risk=evaluate(next,context);return !locked(risk);});
+ const result=advanceMarketFrame(state,clock,events,next=>{risk=evaluate(next,context);return !locked(risk)&&(!context.allowExposure||context.allowExposure(next));},endingMarkets);
  if(result.error)return result;
  return {...result,risk};
 }
