@@ -38,7 +38,7 @@ test('masked V2 practice settles original prices, preserves frozen sources and c
   assert.ok(session);assert.deepEqual(session.requiredMarkets,['MGC','MNQ']);assert.deepEqual(session.mask,mask);
   const a=Date.parse(session.startTime),b=Date.parse(session.endTime);
   const sources=[...sourceBars].map(([instrument,raw])=>{
-   const bars=raw.filter(c=>c.time*1000>=a&&c.time*1000<=b).map(practiceBarTransform(session,instrument));
+   const bars=raw.filter(c=>c.time*1000>=a&&c.time*1000<=b).map((bar:any)=>practiceBarTransform(session,instrument)(bar));
    const datasets=selectPagedReplayDatasets(db,'owner',instrument,'1m',null,a,b);
    return {key:instrument+'::',instrument,intervalSeconds:60,loader:{fingerprint:pagedReplayFingerprint(a,b,datasets),totalBars:bars.length,firstTime:bars[0].time,lastTime:bars.at(-1).time,readPageAt:async(i:number)=>({firstIndex:i,bars:[bars[i]]})}};
   });
