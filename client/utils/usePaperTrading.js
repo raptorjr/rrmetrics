@@ -1,6 +1,7 @@
 const React=require('react');
 const {useState,useRef,useEffect}=React;
 const {useConfirm}=require('../components/shared/AppModal');
+const {MARKET_DRAFT,afterTicketSubmission}=require('./orderTicketDraft');
 const {seedReplayOrderPrice,replayBreakevenPrice,canMoveToBreakeven,replayOrderMenu,snapReplayPrice,calculateTradePnl,calculateTradeStats}=require('./backtestingReplay');
 const {FRESH_MS,validSpec,freshTrade,checkPaperStream,createPaperSession,pausePaper,resumePaper,submitPaperOrder,cancelPaperOrder,modifyPaperOrder,modifyPaperLevels,advancePaperTrade}=require('./paperExecution');
 const formatPrice=(value,decimals)=>Number(value).toLocaleString(undefined,{minimumFractionDigits:decimals,maximumFractionDigits:decimals});
@@ -9,6 +10,7 @@ function usePaperTrading(leaveGuard){
  const [state,setState]=useState(null),[error,setError]=useState('');
  const timingRef=useRef({fresh:0,ahead:0,late:0,invalid:0,outOfOrder:0,lastOffsetMs:null,minOffsetMs:null,maxOffsetMs:null});
  const [quantity,setQuantity]=useState(1),[quantityPresets,setQuantityPresets]=useState([1,2,3,5,10]),[editingPresets,setEditingPresets]=useState(false),[presetDraft,setPresetDraft]=useState(['1','2','3','5','10']),[orderType,setOrderType]=useState('market'),[orderPrice,setOrderPrice]=useState('');
+ const previousTicket=useRef(MARKET_DRAFT);
  const commit=next=>{if(next!==stateRef.current){stateRef.current=next;setState(next);}};
  const pause=reason=>commit(pausePaper(stateRef.current,reason));
  const disconnect=()=>{connectedRef.current=false;tickRef.current=null;timingRef.current={fresh:0,ahead:0,late:0,invalid:0,outOfOrder:0,lastOffsetMs:null,minOffsetMs:null,maxOffsetMs:null};pause('Market connection interrupted.');};
@@ -44,7 +46,7 @@ function usePaperTrading(leaveGuard){
  const start=(contractId,spec)=>{
   if(stateRef.current)return;
   if(!validSpec(spec)||!connectedRef.current||!freshTrade(tickRef.current,Date.now())||tickRef.current.contractId!==contractId){setError('Wait for a fresh trade and valid contract specification.');return;}
-  setError('');commit(createPaperSession(contractId,spec));
+  setError('');previousTicket.current=MARKET_DRAFT;setOrderType('market');setOrderPrice('');commit(createPaperSession(contractId,spec));
  };
  const reset=async()=>{
   const existing=stateRef.current;if(!existing)return;
@@ -59,7 +61,10 @@ function usePaperTrading(leaveGuard){
  const openPosition=(direction,options={})=>{
   if(!available()){setError('Fresh uninterrupted trades required.');return;}
   const draft={direction,type:options.type??orderType,quantity:Number(options.quantity??quantity),price:options.price??orderPrice};
-  if(apply(submitPaperOrder(stateRef.current,draft,tickRef.current,Date.now()))){setQuantity(draft.quantity);setOrderType(draft.type);setOrderPrice(draft.type==='market'?'':String(stateRef.current.pendingOrder.triggerPrice));}
+  if(apply(submitPaperOrder(stateRef.current,draft,tickRef.current,Date.now()))){
+   const restore=afterTicketSubmission({options,type:draft.type,previous:previousTicket.current});
+   if(restore){setOrderType(restore.type);setOrderPrice(restore.price);previousTicket.current=MARKET_DRAFT;}
+  }
  };
  const cancelPendingOrder=id=>{commit(cancelPaperOrder(stateRef.current,id));setError('');};
  const applyPositionLevels=(id,changes)=>{if(!available())return setError('Fresh uninterrupted trades required.');apply(modifyPaperLevels(stateRef.current,id,changes,tickRef.current,Date.now()));};
@@ -94,7 +99,7 @@ function usePaperTrading(leaveGuard){
  const stats=calculateTradeStats(state?.trades||[]),position=state?.position||null,pendingOrder=state?.pendingOrder||null;
  const unrealizedPnl=position&&currentPrice>0?calculateTradePnl(position,currentPrice,spec.pointValue):0,realizedOpenPnl=position?.realizedPnl??0;
  return {state,ready,available,error,timingReport:()=>({...timingRef.current,lastEligibleAgeMs:tickRef.current?Date.now()-tickRef.current.receivedAt:null}),start,reset,resume,exportSession,disconnect,onStatus,onTrade,onIntegrityIssue:()=>pause('Rejected market trade message; execution suspended.'),chartMenuItems,modifyPendingOrder,cancelPendingOrder,applyPositionLevels,closeFromChart,stats,realized:stats.netPnl+realizedOpenPnl,unrealizedPnl,currentPrice,
-  ticket:{stableMarketPending:true,orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading:!ready,unrealizedPnl,realizedOpenPnl,error:error||state?.executionError,message:state?.message,changeOrderType:type=>{setOrderType(type);setOrderPrice(seedReplayOrderPrice(type,tickRef.current?.price,spec));setError('');},setOrderPrice,setError,resetOrderPrice:()=>setOrderPrice(seedReplayOrderPrice(orderType,tickRef.current?.price,spec)),adjustQuantity:delta=>setQuantity(v=>Math.max(1,Math.min(100,v+delta))),setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked:()=>!ready,closeDisabled:!ready||!!pendingOrder}
+  ticket:{stableMarketPending:true,orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading:!ready,unrealizedPnl,realizedOpenPnl,error:error||state?.executionError,message:state?.message,changeOrderType:type=>{if(type===orderType)return;previousTicket.current={type:orderType,price:orderPrice};setOrderType(type);setOrderPrice(seedReplayOrderPrice(type,tickRef.current?.price,spec));setError('');},setOrderPrice,setError,resetOrderPrice:()=>setOrderPrice(seedReplayOrderPrice(orderType,tickRef.current?.price,spec)),adjustQuantity:delta=>setQuantity(v=>Math.max(1,Math.min(100,v+delta))),setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked:()=>!ready,closeDisabled:!ready||!!pendingOrder}
  };
 }
 module.exports=usePaperTrading;

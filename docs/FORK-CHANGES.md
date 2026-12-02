@@ -623,3 +623,8 @@ User passed all six initial market execution/SL/TP/scale/close tests in offline 
 ### Compact Paper order feedback and Live price scale
 
 Restore compact ticket layout: no permanently reserved market-pending status row, no routine success text. Keep actual order lock; show a translucent non-layout overlay with cancellation only when a market order remains working for one second. Rejections remain visible, normal pending limit/stop controls unchanged, Virtual ticket behavior retained. Live chart updates use widget incremental same-time last-bar replacement and append, avoiding full reload per trade. Detect older corrections and rolling retained history; preserve manual price range on same-series full reload while keeping the new horizontal anchor. No package upgrade or broker access. Browser acceptance pending.
+
+
+### Order ticket selection and context action priority
+
+Both Virtual and Paper retain the ticket's selected type, draft price and quantity when an order is submitted from the chart or closed through a chart action. A successful pending order submitted directly from the ticket restores the previous type/price selection (Market fallback if no earlier draft is available). Working order details remain separate; dragging a pending order never rewrites the next-order draft. Keep all existing validation and single-working-order locks. TradeCanvas host chart actions are prioritized above native chart commands, with a separator; other menu ordering is unchanged. Offline acceptance pending.
