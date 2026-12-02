@@ -36,7 +36,7 @@ function reviewReveal(trade,decision,checkpoint,{managementTime,after=false}={})
  const time=decision.stage==='full'&&after?Math.min(checkpoint.time,selectedTime+1800):selectedTime;
  const through=Math.min(time,checkpoint.time)+interval;
  const lastIndex=decision.fillIndex??trade.fills.length-1;
- const fills=trade.fills.filter((f,i)=>i<=lastIndex&&f.time<=selectedTime);
+ const fills=trade.fills.filter((f,i)=>i<=lastIndex&&f.time<=Math.min(selectedTime,checkpoint.time));
  // Never include another trade's markers or executions after the selected
  // fill, even when several fills share an identical source timestamp.
  return {time,through,fills,selectedTime,interval};
