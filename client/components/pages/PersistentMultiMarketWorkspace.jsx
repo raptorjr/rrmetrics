@@ -5,6 +5,7 @@ const {authFetch}=require('../../helper');
 const {useConfirm}=require('../shared/AppModal');
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
+const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const ReplayTradeReview=require('../shared/ReplayTradeReview');
@@ -31,6 +32,15 @@ const context=(model,session)=>({profile:model.profile,session,events:model.risk
 const empty=[];
 function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onSwitchSession}){
  const askConfirm=useConfirm(),saved=session.checkpoint;
+ const workspaceRef=useRef(null),[fullscreen,setFullscreen]=useState(false),[savingExit,setSavingExit]=useState(false);
+ useEffect(()=>{
+  const update=()=>setFullscreen(document.fullscreenElement===workspaceRef.current);
+  document.addEventListener('fullscreenchange',update);
+  const old=document.body.style.overflow;document.body.style.overflow='hidden';
+  return()=>{document.removeEventListener('fullscreenchange',update);document.body.style.overflow=old;};
+ },[]);
+ const leaveFullscreen=async()=>{if(document.fullscreenElement===workspaceRef.current)try{await document.exitFullscreen();}catch{}};
+ const toggleFullscreen=async()=>{try{if(document.fullscreenElement===workspaceRef.current)await document.exitFullscreen();else await workspaceRef.current.requestFullscreen();}catch{setError('Fullscreen is not available in this browser.');}};
  const [model,setModel]=useState(null),modelRef=useRef(null);
  const [loadError,setLoadError]=useState(''),[loadRevision,setLoadRevision]=useState(0),[chartReady,setChartReady]=useState(false),chartReadyRef=useRef(false);
  const [playing,setPlaying]=useState(false),playingRef=useRef(false),[busy,setBusy]=useState(false),lock=useRef(null),closing=useRef(false),mounted=useRef(false);
@@ -119,15 +129,15 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  useEffect(()=>{const timer=setInterval(()=>{if(!closing.current&&readyNow()&&!lock.current)void saveRef.current(false);},5000);return()=>clearInterval(timer);},[]);
  const exit=async()=>{
   if(closing.current)return;
-  closing.current=true;setPlay(false);
+  closing.current=true;setSavingExit(true);setPlay(false);
   try{
    if(lock.current)await lock.current.done;
    if(!modelRef.current||!chartReadyRef.current||writer.current.conflict){
-    if(await askConfirm({title:'Close without saving?',message:'Any changes since the last successful save will be lost. Previously saved trades remain intact.',confirmLabel:'Close without saving',danger:true}))onExit();
+    if(await askConfirm({title:'Close without saving?',message:'Any changes since the last successful save will be lost. Previously saved trades remain intact.',confirmLabel:'Close without saving',danger:true})){await leaveFullscreen();onExit();}
     return;
    }
-   if(await save(true))onExit();
-  }finally{closing.current=false;}
+   if(await save(true)){await leaveFullscreen();onExit();}
+  }finally{closing.current=false;if(mounted.current)setSavingExit(false);}
  };
  const step=async(m)=>{
   if(!readyNow(m)||done(m)||m.selectionDirty||m.overridePending||noticeRef.current?.pause)return false;
@@ -262,7 +272,16 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   });
  };
  const reviewTrade=trade=>{setPlay(false);void command(async()=>{if(unsafe(modelRef.current.state))throw Error('Close positions and cancel orders before opening a review.');await saveInside(true);setReview(trade);return true;});};
- const switchTo=id=>{setPlay(false);void command(async()=>{await saveInside(true);await onSwitchSession(id);return true;});};
+ const switchTo=async id=>{
+  if(id===session.id||!onSwitchSession||closing.current)return;
+  closing.current=true;setSavingExit(true);setPlay(false);
+  try{
+   if(lock.current)await lock.current.done;
+   if(!await save(true))return;
+   await leaveFullscreen();await onSwitchSession(id);
+  }catch(e){setError(e.message||'Could not open session.');}
+  finally{closing.current=false;if(mounted.current)setSavingExit(false);}
+ };
  const m=model,state=m?.state,loaded=m?.loaded,ticket=m?.ticket,active=state&&marketBook(state,m.activeKey),market=loaded?.markets.find(x=>x.key===m.activeKey);
  const spec=INSTRUMENT_SPECS[active?.instrument]||INSTRUMENT_SPECS.MNQ,price=active?.lastBar?.close||0,position=active?.position,pendingOrder=active?.pendingOrder;
  const ready=!!m&&chartReady&&!busy&&!writer.current.conflict,finished=!!m&&done(m),flat=!!m&&!unsafe(state);
@@ -270,6 +289,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const positions=state?state.books.filter(b=>b.position).map(b=>({...b.position,marketKey:b.key,label:loaded.markets.find(x=>x.key===b.key).label,unrealizedPnl:calculateTradePnl(b.position,b.lastBar.close,INSTRUMENT_SPECS[b.instrument].pointValue),stale:!fresh(state,b),closeDisabled:!ready||!fresh(state,b)})):[];
  const orders=state?state.books.filter(b=>b.pendingOrder).map(b=>({...b.pendingOrder,label:loaded.markets.find(x=>x.key===b.key).label})):[];
  const totals=state?multiMarketTotals(state,session.startingBalance):null;
+ const accountStart=session.accountStartingBalance??session.startingBalance;
  const progress=m?Math.max(0,Math.min(100,100*(state.clock-loaded.merged.firstClock)/(loaded.merged.endClock-loaded.merged.firstClock))):0;
  const ticketProps=m?{...ticket,spec,pendingOrder,position,editingPresets,presetDraft,currentPrice:price,historicalLoading:!ready,unrealizedPnl:position?calculateTradePnl(position,price,spec.pointValue):0,realizedOpenPnl:position?.realizedPnl||0,error,
   changeOrderType:type=>{previousTicket.current={type:ticket.orderType,price:ticket.orderPrice};updateTicket({orderType:type,orderPrice:seedReplayOrderPrice(type,price,spec)});},
@@ -283,12 +303,11 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const canChange=ready&&!finished&&flat&&!m?.overridePending;
  const canEdit=ready&&!finished&&!pendingOrder&&!m?.selectionDirty&&!m?.overridePending;
  const managementAnswer=(conditionId,answer)=>{const now=modelRef.current,b=marketBook(now.state,now.activeKey);if(lock.current||!readyNow(now)||done(now)||!b?.position||!now.selection.strategy?.definition.conditions.some(c=>c.id===conditionId&&c.section==='management'))return;const old=now.management.filter(e=>e.tradeId===b.position.id&&e.conditionId===conditionId).at(-1);if((old?.answer??'unknown')===answer||now.management.length>=20000)return;patch({management:[...now.management,{tradeId:b.position.id,conditionId,answer,time:now.state.clock-1}]});};
- return createPortal(<div data-replay-workspace="true" className="fixed inset-0 z-[9999] bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
-  <header className="shrink-0 flex items-center gap-3 justify-between border-b border-border bg-bg-surface px-3 py-2">
-   <button className={control} disabled={busy} onClick={exit}>← Save &amp; exit</button>
-   <div className="min-w-0 overflow-x-auto"><div className="flex w-max mx-auto items-center gap-3 whitespace-nowrap text-xs rounded-lg border border-border bg-bg-input px-3 py-2"><strong className="text-sm">{session.accountName} · {session.name}</strong>{totals&&[['Starting',session.startingBalance],['Balance',totals.balance],['Equity',totals.equity],['Realized P/L',totals.realized],['Unrealized P/L',totals.unrealized]].map(([label,n])=><span key={label} className="text-text-secondary">{label} <strong className={label.includes('P/L')?(n<0?'text-negative':'text-positive'):'text-text-primary'}>{money(n)}</strong></span>)}</div></div>
-   {sessions.length>1&&onSwitchSession&&<select aria-label="Switch virtual session" className={control+' max-w-[150px]'} value={session.id} disabled={!ready} onChange={e=>switchTo(e.target.value)}>{sessions.map(s=><option key={s.id} value={s.id}>{s.accountName} · {s.name}</option>)}</select>}
-   <button className={control} disabled={!ready} onClick={()=>{setPlay(false);void save(true);}}>Save</button>
+ return createPortal(<div ref={workspaceRef} data-replay-workspace="true" className="fixed inset-0 z-[9999] bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
+  <header className="shrink-0 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-bg-surface px-3 py-2">
+   <div className="min-w-0"><button type="button" disabled={savingExit||busy} onClick={exit} className="w-[7.5rem] max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40" title="Save &amp; exit">← {savingExit?'Saving…':'Save & exit'}</button></div>
+   <ReplayAccountPanel session={session} sessions={sessions} disabled={!ready||savingExit||!onSwitchSession} onSwitchSession={switchTo} startingBalance={accountStart} balance={totals?.balance} equity={totals?.equity} realized={totals?totals.balance-accountStart:null} unrealized={totals?.unrealized}/>
+   <div className="flex min-w-0 justify-end items-center gap-2"><button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button></div>
   </header>
   {saveError&&<div role="alert" className="shrink-0 px-3 py-2 text-xs text-negative">{saveError}</div>}
   {loadError?<div role="alert" className="p-6 text-negative text-sm">{loadError} <button className="underline" onClick={()=>setLoadRevision(v=>v+1)}>Retry</button></div>:!loaded?<div role="status" className="p-6 text-text-secondary">Loading historical markets…</div>:<>
