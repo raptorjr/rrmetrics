@@ -69,3 +69,8 @@ User reports market entry, SL/TP drag and modification, scale-in average/quantit
 ### Compact ticket and manual price scaling
 
 User requested removal of reserved status space and routine success feedback. Show delayed market-order overlay after 1 second only, retain cancel and submission locks, report actual errors. Live price axis reset traced to full setData on forming bar replacement; use pinned TradeCanvas appendDataBar same-timestamp update API, including higher intervals. For late corrections or bounded window rollovers, preserve manual Y range on same-contract replace while respecting the chart's new X anchor. User suspended four-change batching during acceptance. No Topstep session required.
+
+
+### Ticket selection and menu priority
+
+User requested returning to previous order type after pending submission and placing RR chart context actions first. Chart orders are one-shot and leave the panel draft intact; successful ticket-origin pending orders restore the prior explicit type/price, default Market when no prior draft exists. Limit/stop details and drag state remain independent of ticket preferences. Shared behavior across Virtual and Paper; existing order locks stay in effect. Native chart commands remain below host actions. No Topstep session required.

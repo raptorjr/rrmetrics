@@ -1,3 +1,4 @@
+const {MARKET_DRAFT,afterTicketSubmission}=require('../../utils/orderTicketDraft');
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const ReplayRiskNotice=require('../shared/ReplayRiskNotice');
 const ReplayTradeReview=require('../shared/ReplayTradeReview');
@@ -276,6 +277,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const [presetDraft, setPresetDraft] = useState(['1', '2', '3', '5', '10']);
   const [orderType, setOrderType] = useState('market');
   const [orderPrice, setOrderPrice] = useState('');
+  const previousTicket=useRef(MARKET_DRAFT);
   const [pendingOrder, setPendingOrder] = useState(null);
   const [position, setPosition] = useState(null);
   const [closedTrades, setClosedTrades] = useState(session.trades || []);
@@ -382,7 +384,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         closedTradesRef.current=session.trades || [];setClosedTrades(closedTradesRef.current);
         orderSequence.current=saved?.orderSequence ?? 0;
         setQuantity(saved?.quantity ?? (priorSetup?.marketKey?.split('::')[0]===selectedMarket.instrument?priorSetup.quantity:1) ?? 1);setQuantityPresets(saved?.quantityPresets ?? priorSetup?.quantityPresets ?? [1,2,3,5,10]);
-        setOrderType(saved?.orderType ?? 'market');setOrderPrice(saved?.orderPrice ?? '');setSpeed(restoreReplaySpeed(saved||priorSetup,timeframeSeconds(historicalTimeframe)));
+        previousTicket.current=MARKET_DRAFT;setOrderType(saved?.orderType ?? 'market');setOrderPrice(saved?.orderPrice ?? '');setSpeed(restoreReplaySpeed(saved||priorSetup,timeframeSeconds(historicalTimeframe)));
         setMessage(saved ? '' : 'Select your execution market before trading.');
       } catch (loadError) {
         if (!cancelled) { pageLoaderRef.current=null;totalBarsRef.current=0;setPagedSource(null);setMarketBaseCandles([]);installWindow(0,[]); setCurrentIndex(0); currentIndexRef.current = 0; setImportError(loadError.message || 'Unable to prepare historical market data.'); }
@@ -636,6 +638,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   };
   const latestCandle = () => barAt(currentIndexRef.current);
   const changeOrderType = type => {
+    if(type===orderType)return;
+    previousTicket.current={type:orderType,price:orderPrice};
     setOrderType(type);
     setOrderPrice(seedReplayOrderPrice(type, latestCandle()?.close, spec));
     setError('');
@@ -690,7 +694,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     const orderId='replay-' + (++orderSequence.current);
     const strategyEvidence=adds?makeEvidence(selection.strategy,selection.answers,orderId,candle.time,acknowledged):null;
     const order = { id: orderId, direction, quantity: parsedQuantity, type, triggerPrice, stopPrice: null, targetPrice: null, positionId: active?.id ?? null, ...(strategyEvidence?{strategyEvidence}:{}) };
-    setQuantity(parsedQuantity); setOrderType(type); setOrderPrice(type === 'market' ? '' : String(triggerPrice));
+    // A chart order must not replace the ticket's selected type, price or quantity.
+    const restore=afterTicketSubmission({options,type,previous:previousTicket.current});
     if (type === 'market') {
       const reason = !active ? 'Market entry' : active.direction === direction ? 'Scale in' : 'Scale out';
       const result=applyReplayFill(active,order,candle.close,candle.time,spec,reason);
@@ -698,6 +703,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       if(adds&&!result.error)clearStrategyAnswers();
     } else {
       pendingOrderRef.current = order; setPendingOrder(order);
+      if(restore){setOrderType(restore.type);setOrderPrice(restore.price);previousTicket.current=MARKET_DRAFT;}
       if(adds)clearStrategyAnswers();
       setMessage((direction === 'long' ? 'Buy' : 'Sell') + ' ' + type.replace('_', ' ') + ' order placed at ' + formatPrice(triggerPrice, spec.decimals) + '.');
       setError('');
@@ -730,7 +736,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     if (error) { setError(error); return; }
     const updated = { ...order, triggerPrice: price };
     pendingOrderRef.current = updated; setPendingOrder(updated);
-    setOrderPrice(String(price)); setError(''); setMessage('Pending order moved.');
+    setError(''); setMessage('Pending order moved.');
   };
 
   const cancelPendingOrder = (id) => {
@@ -938,7 +944,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       if(!response.ok){if(response.status===409)conflictRef.current=true;throw Error(data.error||'Restart failed.');}
       revisionRef.current=data.revision;lastSavedRef.current=JSON.stringify({checkpoint,trades:[]});
       positionRef.current=null;pendingOrderRef.current=null;closedTradesRef.current=[];concentrationQueue.current.clear();setConcentrationWarning('');riskEventsRef.current=[];riskOverridePending.current=false;setRiskSavePending(false);riskResultRef.current={rows:[],events:[],day:null};setRiskRows([]);riskReadyRef.current=false;acknowledgeRisk();managementRef.current=[];setManagementObservations([]);setReviewNotice(null);
-      setPosition(null);setPendingOrder(null);setClosedTrades([]);setOrderType('market');setOrderPrice('');clearStrategyAnswers();
+      setPosition(null);setPendingOrder(null);setClosedTrades([]);previousTicket.current=MARKET_DRAFT;setOrderType('market');setOrderPrice('');clearStrategyAnswers();
       if(firstPage)installWindow(0,firstPage.bars);
       currentIndexRef.current=0;setCurrentIndex(0);setLockedMarket(true);setSaveError('');
       setError('');setMessage('');
