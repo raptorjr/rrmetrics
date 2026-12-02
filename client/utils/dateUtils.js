@@ -99,6 +99,8 @@ const formatTimeEST = (dateString) => {
   });
 };
 
+const formatDateTimeEST = instant => Number.isFinite(new Date(instant).getTime()) && instant != null ? formatDateEST(instant)+' '+formatTimeEST(instant) : '—';
+
 const formatFullDateEST = (dateString) => {
   return new Date(dateString).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: EST_TZ });
 };
@@ -113,4 +115,4 @@ const getESTOffset = (date) => {
   return diffHours === -4 ? '-04:00' : '-05:00';
 };
 
-module.exports = { formatDuration, EST_TZ, toEST, getDisplayTimeZone, getDateFormat, getTimeFormat, formatDateEST, formatTimeEST, formatFullDateEST, getESTOffset };
+module.exports = { formatDuration, EST_TZ, toEST, getDisplayTimeZone, getDateFormat, getTimeFormat, formatDateEST, formatTimeEST, formatDateTimeEST, formatFullDateEST, getESTOffset };
