@@ -37,6 +37,7 @@ const PreMarketPage = require('./components/pages/PreMarketPage');
 const StrategyPage = require('./components/pages/StrategyPage');
 const RiskManagementPage = require('./components/pages/RiskManagementPage');
 const BacktestingPage = require('./components/pages/BacktestingPage');
+const LivePage = require('./components/pages/LivePage');
 const VirtualDashboardPage=require('./components/pages/VirtualDashboardPage');
 const TradeSyncerPage = require('./components/pages/TradeSyncerPage');
 const TradeZellaImportPage = require('./components/pages/TradeZellaImportPage');
@@ -437,6 +438,8 @@ const App = () => {
         return <RiskManagementPage />;
       case 'premarket':
         return <PreMarketPage trades={filteredTrades} />;
+      case 'live':
+        return <LivePage />;
       case 'backtesting':
         return <BacktestingPage onStatistics={scope.ready?showStatistics:undefined} />;
       case 'settings':
