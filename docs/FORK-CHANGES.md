@@ -603,3 +603,8 @@ Live chart acceptance confirmed by user. Added opt-in temporary RR-only paper se
 ### Paper timing correction
 
 Do not suspend on an isolated source timestamp outlier; reject it and wait for an eligible observed trade, suspend if eligible updates cease for 15 seconds. Bound provider clock skew, separate source timestamp watermark from action receipt time, preserve original fill timestamps, clear flat suspension after cancellation and expose sanitized timing diagnostics. No broker execution or persistence changes.
+
+
+### Live/Paper chart overlay initialization
+
+Initialize TradeCanvas's headless TradingManager and pointer handlers when the Live grid is constructed, as in Virtual Trading. Switching on the runtime chart feature after construction does not enable its internal manager or register drag handlers in pinned 7885cb9. Native widget execution remains disabled; RR guards all host intents and clears orders/positions outside the active paper session. Do not recreate the grid on starting/ending Paper Trading or disable its initialized overlay capability on each mode change. No broker operations or library version change.

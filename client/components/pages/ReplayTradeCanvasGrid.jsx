@@ -4,7 +4,7 @@ const {createPortal}=require('react-dom');
 const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPaletteMode}=require('../../utils/replayChartTheme');
 const {restoreReplayGridViews}=require('../../utils/replayChartViewport');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
-const {workspaceChartFeatures}=require('../../utils/workspaceChartFeatures');
+const {workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution}=require('../../utils/workspaceChartFeatures');
 const { SharedChartHistory } = require('@tradecanvas/chart');
 const { chartHistorySource } = require('../../utils/replayChartSource');
 const {defaultExecutionHistory,validExecutionCount,replayExecutionHistory}=require('../../utils/replayExecutionHistory');
@@ -142,7 +142,7 @@ const ReplayTradeCanvasGrid = ({
       : cacheRef.current.get(symbol);
   };
   const historyStatus=(widget,through=liveRef.current.replayTime)=>liveRef.current.pagedMode?historyRef.current?.status(widget.getChart(),through*1000)||'loading':'ready';
-  const isExecution=widget=>(!liveMode||liveRef.current.paperMode)&&canTradeReplayChart(widget,liveRef.current.executionSymbol,gridRef.current?.getWidgets()||[]) && !widgetStateRef.current.get(widget)?.loading;
+  const isExecution=widget=>workspaceAllowsExecution(liveMode,liveRef.current.paperMode)&&canTradeReplayChart(widget,liveRef.current.executionSymbol,gridRef.current?.getWidgets()||[]) && !widgetStateRef.current.get(widget)?.loading;
   const canInteract=widget=>isExecution(widget)&&historyStatus(widget)==='ready';
   const reportHistoryError=error=>{if(mountedRef.current)setContextError(error.message||'Unable to load chart history.');};
   const syncShared=(jumped=false)=>{
@@ -211,7 +211,7 @@ const ReplayTradeCanvasGrid = ({
     const other=gridRef.current?.getWidgets().find(w=>w!==widget&&w.getSymbol()===symbol&&!widgetStateRef.current.get(w)?.loading);
     chart.setDrawings(JSON.parse(JSON.stringify(other?other.getChart().getDrawings():drawingBankRef.current[symbol]||[])));
     chart.setOrders([]);chart.setPositions([]);chart.setExecutionHistory([]);appliedExecutionsRef.current.delete(chart);
-    chart.setFeatures({trading:(!liveMode||liveRef.current.paperMode)&&symbol===liveRef.current.executionSymbol});
+    chart.setFeatures({trading:symbol===liveRef.current.executionSymbol});
     const source=seriesFor(symbol);
     // Clear the outgoing data before updating the allowed timeframe menu.
     // No chart may show another instrument's price under its new symbol.
@@ -281,7 +281,10 @@ const ReplayTradeCanvasGrid = ({
     // The widget's native ticket/account are disabled. Only its chart-level trading visuals emit intents to RR Metrics.
     const savedIntervals=restoreLayout?.cells?.map(cell=>cell.timeframe)||[];
     const intervals=replayChartIntervals(baseTimeframe||timeframe,availableTimeframes,readIntervals('tcw:tf-favorites'),[...readIntervals('tcw:tf-custom'),...savedIntervals]);
-    const tradingOptions = { overlayContainer: hostRef.current.closest('[data-replay-workspace]') || undefined, trading: false, chartOptions: { timeFormatter:replayChartTimeFormatter(practiceSession), features: { trading: !liveMode||paperMode, tradingContextMenu: false, defaultTimeframeFavorites: intervals.defaults, timeframes: intervals.menu } } };
+    // TradingManager and pointer handlers must be enabled at construction,
+    // even if Live is initially read-only. Only RR's active session may
+    // populate overlays or handle intents; the native widget broker is off.
+    const tradingOptions = hostTradingOptions(hostRef.current.closest('[data-replay-workspace]') || undefined,replayChartTimeFormatter(practiceSession),intervals);
     const intervalOptions={timeframes:intervals.menu, timeframe:intervals.initial};
     // Replay owns the clock and navigation. Native range shortcuts can also
     // change chart intervals, and the live-feed indicators use wall time.
@@ -474,8 +477,8 @@ const ReplayTradeCanvasGrid = ({
     if (!grid) return;
     grid.getWidgets().forEach(widget => {
       const chart = widget.getChart();
-      // Chart overlays emit RR-local intents; native execution is always off.
-      if(liveMode)chart.setFeatures({trading:isExecution(widget)});
+      // Keep initialized chart trading handlers intact across Live/Paper
+      // transitions. Clearing host state is independent of feature setup.
       if(!isExecution(widget)){chart.setOrders([]);chart.setPositions([]);return;}
       chart.setTradingConfig({ pricePrecision: spec.decimals, tagSide,
         positionColors: replayPositionColors(position, currentPrice, spec, getAppliedTheme().palettes[desiredTheme()]),

@@ -49,3 +49,8 @@ User confirmed the batched streaming fix works on desktop. Live now offers an ex
 ### Paper timestamp safeguards
 
 User's MGC acceptance exposed repeated suspension on individual timestamp outliers while quotes and trades continued. The actual source/receipt offset was not captured in the original screenshot. The simulator now distinguishes arrival freshness, bounded source clock skew (absolute 15 seconds) and source ordering. Individual outliers are excluded from execution; suspend active risk if no eligible trades for 15 seconds, a clock rollback, hidden browser, connection interruption or rejected trade payload. New/modified orders and protection use both action receipt time and last observed source timestamp, never compare unrelated clocks as a single cutoff. Cancel clears a suspended session when flat and no order remains. Feed report v3 includes numeric timing counts/offsets and suspension reason, no credentials. These are temporary simulator safeguards, not proof of provider latency or production execution fidelity.
+
+
+### Paper chart interaction acceptance
+
+User confirmed simulated fills but not active position lines or SL/TP. Pinned TradeCanvas `Chart.ts` constructor sets TradingManager enabled and installs interaction handlers based on `features.trading`; `setFeatures` does not install these handlers or enable that manager. Use the same initial headless chart options as Virtual Trading even for read-only Live. The separate widget `trading:false` prevents native execution. Active paper state and matching symbol gate overlays and callbacks, clearing host state when inactive. No remount required. Verify actual active position, pending order and draggable protection on Babylon.
