@@ -1,0 +1,83 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {reviewDecisions,reviewReveal,loadReviewSource,readReviewWindow,reviewQueue}=require('./replayReviewChart');
+const {aggregateCandles}=require('./historicalReplay');
+const {priceMaskOffset}=require('./replayPracticeMask');
+const start=Date.parse('2026-01-05T15:00:00Z')/1000;
+const fingerprint='a'.repeat(64);
+const bar=(time,i)=>({time,open:100+i,high:101+i,low:99+i,close:100+i,volume:1});
+const base=Array.from({length:12},(_,i)=>bar(start+i*10,i));
+const fills=[
+ {time:start+20,kind:'entry',direction:'long',price:102,quantity:1,strategyEvidence:{submittedAt:start+10}},
+ {time:start+30,kind:'entry',direction:'long',price:103,quantity:1,strategyEvidence:{submittedAt:start+30}},
+ {time:start+30,kind:'exit',direction:'short',price:104,quantity:1},
+ {time:start+50,kind:'exit',direction:'short',price:105,quantity:1}
+];
+const trade={id:'trade-1',entryTime:start+20,exitTime:start+50,fills};
+const checkpoint={marketKey:'MNQ::',timeframe:'10s',fingerprint,index:8,barCount:12,time:start+80};
+const session={id:'session-1',startTime:new Date(start*1000).toISOString(),endTime:new Date((start+110)*1000).toISOString(),checkpoint};
+const steps=reviewDecisions(trade);
+test('review follows recorded submission, scale-in, management, partial exit and final exit',()=>{
+ assert.deepEqual(steps.map(s=>s.label),['Entry','Scale-in 1','Management','Reduction 1','Exit','Full trade']);
+ const entry=reviewReveal(trade,steps[0],checkpoint);
+ assert.equal(entry.through,start+20);assert.deepEqual(entry.fills,[]);
+ const add=reviewReveal(trade,steps[1],checkpoint);
+ assert.equal(add.through,start+40);assert.deepEqual(add.fills,fills.slice(0,2));
+ const reduction=reviewReveal(trade,steps[3],checkpoint);
+ assert.deepEqual(reduction.fills,fills.slice(0,3));
+ assert.deepEqual(reviewReveal(trade,steps[2],checkpoint,{managementTime:start+20}).fills,[fills[0]]);
+ assert.deepEqual(reviewReveal(trade,steps[4],checkpoint).fills,fills);
+ assert.equal(reviewReveal(trade,steps[5],checkpoint,{after:true}).through,start+90);
+ assert.equal(reviewReveal(trade,steps[5],checkpoint).through,start+60);
+ const noEvidence={...trade,fills:[{...fills[0],strategyEvidence:undefined},...fills.slice(1)]};
+ assert.equal(reviewDecisions(noEvidence)[0].time,start+20);
+ assert.equal(reviewDecisions(noEvidence)[0].hasSubmission,false);
+});
+test('review window only passes fully revealed raw bars to the chart, including a partial higher-timeframe candle',async()=>{
+ const reveal=reviewReveal(trade,steps[1],checkpoint);
+ const source={baseInterval:10,baseTimeframe:'10s',base:base.map((b,i)=>i===4?{...b,high:999}:b)};
+ const result=await readReviewWindow(source,session,trade,reveal);
+ assert.equal(result.bars.length,4);assert.equal(result.bars.at(-1).time,(start+30)*1000);
+ assert.equal(result.history[0].executions.length,2);
+ const aggregated=aggregateCandles(result.bars.map(b=>({...b,time:b.time/1000})),'1m');
+ assert.equal(aggregated.length,1);assert.equal(aggregated[0].high,104);
+ assert.equal(aggregated[0].close,103);
+});
+test('review source checks the original saved fingerprint and applies only the practice price mask',async()=>{
+ const raw=base.map(b=>({...b,timestamp:b.time*1000}));
+ const request=async url=>({ok:true,json:async()=>url.includes('datasets')?{datasets:[{instrument:'MNQ',source_symbol:'',data_kind:'ohlcv',timeframe:'10s'}]}:{fingerprint,bars:raw}});
+ const masked={...session,mask:{version:1,hideDates:true,shiftPrices:true}};
+ const source=await loadReviewSource(masked,request);
+ assert.equal(source.base[0].open,100+priceMaskOffset(masked,'MNQ'));
+ assert.equal(source.base[0].time,start);
+ await assert.rejects(loadReviewSource({...session,checkpoint:{...checkpoint,fingerprint:'b'.repeat(64)}},request),/changed/);
+ await assert.rejects(loadReviewSource({...session,checkpoint:{...checkpoint,index:7}},request),/no longer matches/);
+});
+test('paged reviews verify checkpoint and visit only the selected reveal window',async()=>{
+ const requests=[];
+ const sourceId=fingerprint,split=6;
+ const bars=base.map(b=>({...b,timestamp:b.time*1000}));
+ const iso=t=>new Date(t*1000).toISOString();
+ const request=async url=>{
+  requests.push(url);
+  const q=new URLSearchParams(url.split('?')[1]);
+  if(url.includes('datasets'))return {ok:true,json:async()=>({datasets:[{instrument:'MNQ',source_symbol:'',data_kind:'ohlcv',timeframe:'10s'}]})};
+  if(q.has('replayIndex'))return {ok:true,json:async()=>({replaySource:sourceId,totalBars:12,pages:[{firstIndex:0,count:6,startTime:iso(start),endTime:iso(start+50)},{firstIndex:6,count:6,startTime:iso(start+60),endTime:iso(start+110)}]})};
+  return {ok:true,json:async()=>({replaySource:sourceId,bars:Date.parse(q.get('start'))===start*1000?bars.slice(0,split):bars.slice(split)})};
+ };
+ const paged={...session,checkpoint:{...checkpoint,sourceMode:'paged-v1'}};
+ const source=await loadReviewSource(paged,request);
+ assert.equal(source.loader.candles.length,0);
+ assert.equal(source.loader.firstIndexAtOrAfterTime(start+70),6);
+ assert.equal(source.loader.firstIndexAtOrAfterTime(start+120),12);
+ const result=await readReviewWindow(source,paged,trade,reviewReveal(trade,steps[0],checkpoint));
+ assert.equal(result.bars.length,2);assert.equal(result.history[0].executions.length,0);
+ assert.equal(source.loader.candles.length,0);
+ assert.equal(requests.length,4);
+ await assert.rejects(loadReviewSource({...paged,checkpoint:{...paged.checkpoint,fingerprint:'b'.repeat(64)}},request),/changed/);
+});
+test('review queue preserves caller order and never loses the chosen trade',()=>{
+ const other={...trade,id:'trade-2'};
+ assert.deepEqual(reviewQueue(trade,[other,trade,other]).map(t=>t.id),['trade-2','trade-1']);
+ assert.deepEqual(reviewQueue(trade,[other]).map(t=>t.id),['trade-1','trade-2']);
+});

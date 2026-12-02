@@ -1133,7 +1133,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         {showDetails && <ReplayTradeHistory trades={closedTrades} session={session} onReview={openTradeReview} reviewDisabled={reviewBusy||!!position||!!pendingOrder||historicalLoading||savingExit||!!notice?.pause} reviewRefresh={reviewTrade}/>}
       </div>
 
-      {reviewTrade&&<ReplayTradeReview trade={reviewTrade} session={session} observations={managementObservations} onClose={()=>setReviewTrade(null)}/>}
+      {reviewTrade&&<ReplayTradeReview trade={reviewTrade} session={session} queue={[...closedTrades].reverse()} observations={managementObservations} onClose={()=>setReviewTrade(null)}/>}
       <ReplayRiskNotice notice={notice} onAcknowledge={acknowledgeRisk} modalReady={!riskBusy&&!historicalLoading&&!savingExit}/>
       <div className="shrink-0 px-3 py-1 text-xs text-text-secondary">
         <p>Simulated account · one completed trade per flat position · gross P/L before fees and slippage.</p>

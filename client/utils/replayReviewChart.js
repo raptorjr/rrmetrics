@@ -1,0 +1,102 @@
+const {timeframeSeconds,aggregateCandles}=require('./historicalReplay');
+const {normalizeOhlcvRows}=require('./backtestingReplay');
+const {createReplayPageLoader}=require('./replayPageLoader');
+const {practiceBarTransform}=require('./replayPracticeMask');
+const {replayExecutionHistory}=require('./replayExecutionHistory');
+const MAX_REVIEW_BARS=120000;
+const CONTEXT_SECONDS=24*3600;
+
+// Source timestamps identify the opening of the simulator's fully processed
+// execution bar, not a tick-precise decision instant. Use exactly the reveal
+// boundary used by the workspace (bar time + execution interval).
+function reviewDecisions(trade){
+ let entries=0,exits=0;
+ const steps=[];
+ trade.fills.forEach((f,i)=>{
+  if(f.kind==='entry'){
+   const ordinal=entries++;
+   steps.push({id:'entry-'+i,stage:'entry',label:ordinal?'Scale-in '+ordinal:'Entry',time:f.strategyEvidence?.submittedAt??f.time,fillIndex:i,hasSubmission:!!f.strategyEvidence});
+  }else exits++;
+ });
+ steps.push({id:'management',stage:'management',label:'Management',time:trade.entryTime});
+ let exit=0;
+ trade.fills.forEach((f,i)=>{
+  if(f.kind==='exit'){
+   exit++;
+   steps.push({id:'exit-'+i,stage:'exit',label:exit===exits?'Exit':'Reduction '+exit,time:f.time,fillIndex:i});
+  }
+ });
+ steps.push({id:'full',stage:'full',label:'Full trade',time:trade.exitTime});
+ return steps;
+}
+function reviewReveal(trade,decision,checkpoint,{managementTime,after=false}={}){
+ const interval=timeframeSeconds(checkpoint?.timeframe);
+ if(!interval||!Number.isFinite(checkpoint?.time))throw Error('Original execution timeframe is unavailable.');
+ const selectedTime=decision.stage==='management'?Math.max(trade.entryTime,Math.min(trade.exitTime,Number.isFinite(managementTime)?managementTime:trade.entryTime)):decision.time;
+ const time=decision.stage==='full'&&after?Math.min(checkpoint.time,selectedTime+1800):selectedTime;
+ const through=Math.min(time,checkpoint.time)+interval;
+ const lastIndex=decision.fillIndex??trade.fills.length-1;
+ const fills=trade.fills.filter((f,i)=>i<=lastIndex&&f.time<=Math.min(selectedTime,checkpoint.time));
+ // Never include another trade's markers or executions after the selected
+ // fill, even when several fills share an identical source timestamp.
+ return {time,through,fills,selectedTime,interval};
+}
+async function loadReviewSource(session,request,signal){
+ const checkpoint=session.checkpoint;
+ if(!checkpoint?.marketKey||!checkpoint.fingerprint||!timeframeSeconds(checkpoint.timeframe))throw Error('This trade has no saved historical source.');
+ const split=checkpoint.marketKey.indexOf('::');
+ if(split<1)throw Error('Saved execution instrument is unavailable.');
+ const instrument=checkpoint.marketKey.slice(0,split),sourceSymbol=checkpoint.marketKey.slice(split+2);
+ const response=await request('/api/market-data/datasets',{signal});
+ const data=await response.json();if(!response.ok)throw Error('Historical market-data catalogue unavailable.');
+ const matching=(data.datasets??[]).filter(d=>d.instrument===instrument&&(d.source_symbol||'')===sourceSymbol&&(!d.data_kind||d.data_kind==='ohlcv')&&timeframeSeconds(d.timeframe));
+ const baseTimeframe=checkpoint.sourceMode==='paged-v1'?checkpoint.timeframe:matching.sort((a,b)=>timeframeSeconds(a.timeframe)-timeframeSeconds(b.timeframe))[0]?.timeframe;
+ if(!baseTimeframe||!matching.some(d=>d.timeframe===baseTimeframe)||timeframeSeconds(baseTimeframe)>timeframeSeconds(checkpoint.timeframe))throw Error('Original market data is unavailable.');
+ const market={instrument,sourceSymbol,baseTimeframe,key:checkpoint.marketKey};
+ const transform=practiceBarTransform(session,instrument),baseInterval=timeframeSeconds(baseTimeframe);
+ if(checkpoint.sourceMode==='paged-v1'){
+  const loader=await createReplayPageLoader(market,session.startTime,session.endTime,request,signal,2,transform);
+  if(loader.fingerprint!==checkpoint.fingerprint||loader.totalBars!==checkpoint.barCount)throw Error('Original historical source has changed.');
+  const page=await loader.readPageAt(checkpoint.index);
+  if(page.bars[checkpoint.index-page.firstIndex]?.time!==checkpoint.time)throw Error('Original replay checkpoint no longer matches.');
+  return {market,baseTimeframe,baseInterval,loader};
+ }
+ const params=new URLSearchParams({start:session.startTime,end:session.endTime,instrument,timeframe:baseTimeframe,sourceSymbol:sourceSymbol||'__none__'});
+ const res=await request('/api/market-data/query?'+params,{signal}),raw=await res.json();
+ if(!res.ok||raw.fingerprint!==checkpoint.fingerprint)throw Error('Original historical source has changed or is unavailable.');
+ const base=normalizeOhlcvRows(raw.bars||[]);
+ const execution=checkpoint.timeframe===baseTimeframe?base:aggregateCandles(base,checkpoint.timeframe);
+ if(execution.length!==checkpoint.barCount||execution[checkpoint.index]?.time!==checkpoint.time)throw Error('Original replay checkpoint no longer matches.');
+ return {market,baseTimeframe,baseInterval,base:transform?base.map(transform):base};
+}
+async function readReviewWindow(source,session,trade,reveal,signal){
+ const from=Math.max(Date.parse(session.startTime)/1000,Math.min(trade.entryTime,reveal.selectedTime)-CONTEXT_SECONDS);
+ const through=reveal.through,interval=source.baseInterval;
+ let chunks=[],count=0,truncated=false;
+ const consume=bars=>{
+  if(signal?.aborted)throw Error('Review cancelled.');
+  const accepted=bars.filter(b=>b.time>=from&&b.time+interval<=through);
+  if(!accepted.length)return;
+  chunks.push(accepted);count+=accepted.length;
+  while(count>MAX_REVIEW_BARS&&chunks.length){
+   truncated=true;const excess=count-MAX_REVIEW_BARS;
+   if(chunks[0].length<=excess){count-=chunks.shift().length;}
+   else{chunks[0]=chunks[0].slice(excess);count-=excess;}
+  }
+ };
+ if(source.loader){
+  // The range lookup skips all pages before the context window. Only
+  // completed base bars enter the chart, including the final partial aggregate.
+  await source.loader.visitRevealed(source.loader.firstIndexAtOrAfterTime(from),through,interval,consume);
+ }else consume(source.base);
+ const bars=chunks.flat().map(b=>({...b,time:b.time*1000}));
+ const history=replayExecutionHistory([{...trade,fills:reveal.fills}],null,{enabled:true,mode:'all',count:1,connect:true,quantities:true});
+ return {bars,history,truncated,from,through};
+}
+function reviewQueue(selected,trades){
+ const seen=new Set(),queue=[];
+ for(const t of trades){if(t?.id&&!seen.has(t.id)){seen.add(t.id);queue.push(t);}}
+ if(!seen.has(selected.id))queue.unshift(selected);
+ return queue;
+}
+module.exports={reviewDecisions,reviewReveal,loadReviewSource,readReviewWindow,reviewQueue,MAX_REVIEW_BARS};
