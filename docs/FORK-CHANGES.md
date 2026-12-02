@@ -1,3 +1,7 @@
+## In-workspace backtest Today statistics
+
+- Both replay versions share the compact statistics card. Backtests show the current simulated trading day only; practice accounts retain Today, Month and Account. Multi-market metrics combine all books and realized partial exits, not just the selected chart. Existing historical day rollover and date masking are preserved.
+
 ## Persistent multi-market Virtual Trading (initial acceptance)
 
 - New eligible historical sessions trade independent books on one shared replay clock, with the shared chart grid, order ticket, continuous speed control and account-level risk/strategy evidence. Existing saved single-market sessions retain V1; the isolated preview remains temporary. Saved multi-market sessions restore paused with their original data provenance. Forward-only playback in this initial version. Browser acceptance pending. Both replay versions share the original centered account panel, embedded session selector, fullscreen control and Save & exit workflow; no separate Save button. Multi-market account starting balance and cumulative realized P/L include earlier practice months.

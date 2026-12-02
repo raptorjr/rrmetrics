@@ -76,4 +76,11 @@ function buildMarketReplayStatistics(priorSessions,closedTrades,openBooks,includ
 function buildReplayStatistics(priorSessions,closedTrades,position,instrument,includePriorDays=true){
   return buildMarketReplayStatistics(priorSessions,closedTrades,position?[{position,instrument}]:[],includePriorDays,instrument);
 }
-module.exports={replayTradingDay,realizedByDay,buildReplayStatistics,buildMarketReplayStatistics};
+// The trading-day label must never expose an actual historical date in a
+// blind practice account. Preserve the existing single-market presentation.
+function replayStatisticsDayLabel(day,session){
+ if(!day)return 'Waiting for replay';
+ if(session.mask?.hideDates)return require('./replayPracticeMask').virtualDay(Date.parse(day+'T12:00:00Z'),session.startTime,'America/New_York');
+ return new Date(day+'T00:00:00Z').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'});
+}
+module.exports={replayTradingDay,realizedByDay,buildReplayStatistics,buildMarketReplayStatistics,replayStatisticsDayLabel};

@@ -60,3 +60,24 @@ test('unreconciled multi-day allocation remains unavailable without changing sto
  assert.equal(stats.account.realizedPnl,999);
  assert.equal(stats.day('2026-11-03').netPnl,999);
 });
+
+test('Today combines all execution books, excludes prior practice months and rolls at the historical day boundary',()=>{
+ const {buildMarketReplayStatistics,replayStatisticsDayLabel}=require('./replayDailyStats');
+ const closed=(instrument,exit,t)=>{
+  const spec=INSTRUMENT_SPECS[instrument];
+  const p=applyReplayFill(null,{id:'replay-1',direction:'long',quantity:1},100,t-60,spec).position;
+  return {...applyReplayFill(p,{direction:'short',quantity:1},exit,t,spec).trade,instrument};
+ };
+ const mnq=closed('MNQ',110,after+60),mgc=closed('MGC',99,after+120),previous=closed('MGC',110,after);
+ const position=applyReplayFill(null,{id:'replay-3',direction:'long',quantity:2},100,after,INSTRUMENT_SPECS.MGC).position;
+ const partial=applyReplayFill(position,{direction:'short',quantity:1},102,after+60,INSTRUMENT_SPECS.MGC).position;
+ const stats=buildMarketReplayStatistics([{instrument:'MGC',trades:[previous]}],[mnq,mgc],[{instrument:'MGC',position:partial}],false);
+ const today=stats.day(replayTradingDay(after+121));
+ assert.equal(today.total,2);assert.equal(today.winRate,50);assert.equal(today.profitFactor,2);assert.equal(today.realizedPnl,30);
+ assert.equal(stats.day(replayTradingDay(before)).total,0);
+ assert.equal(stats.account.total,3);assert.equal(stats.account.realizedPnl,130);
+ const mask={mask:{hideDates:true},startTime:'2026-11-01T00:00:00Z'};
+ assert.match(replayStatisticsDayLabel('2026-11-03',mask),/^Day /);
+ assert.doesNotMatch(replayStatisticsDayLabel('2026-11-03',mask),/2026|Nov/);
+ assert.equal(replayStatisticsDayLabel(null,mask),'Waiting for replay');
+});
