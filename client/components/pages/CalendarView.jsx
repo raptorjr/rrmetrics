@@ -1,3 +1,5 @@
+const ReplayTradeReview=require('../shared/ReplayTradeReview');
+const {calendarReviewIdentity,calendarReviewGroups,calendarReviewSelection}=require('../../utils/calendarReview');
 const {calendarKey,calendarMonthDays,monthWeeks,formatVirtualKey}=require('../../utils/tradeChronology');
 const React = require("react");
 const { useState, useEffect } = React;
@@ -17,6 +19,36 @@ const { calcPercentChange } = require("../../utils/periodUtils");
 
 const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onDeleteNote, tags, strategyRules, onEditTrade, sidebarCollapsed, formattedDate, realizedDay }) => {
   const [expandedTrade, setExpandedTrade] = useState(null);
+  const [review,setReview]=useState(null),[reviewLoading,setReviewLoading]=useState(null),[reviewError,setReviewError]=useState(''),[reviewStatuses,setReviewStatuses]=useState({}),[reviewRevision,setReviewRevision]=useState(0);
+  const reviewGroupsKey=JSON.stringify(calendarReviewGroups(dayData.trades));
+  const reviewRequest=React.useRef(null);
+  useEffect(()=>{
+    const controller=new AbortController();
+    const groups=JSON.parse(reviewGroupsKey);
+    setReviewStatuses({});setReviewError('');
+    for(const group of groups){
+      authFetch('/api/backtesting/replay-sessions/'+encodeURIComponent(group.sessionId)+'/reviews',{signal:controller.signal}).then(async res=>{
+        const data=await res.json();if(!res.ok)throw Error(data.error||'Could not load review status.');
+        const statuses=Object.fromEntries((data.reviews||[]).map(r=>[r.tradeId,r.completed?'Reviewed':'Draft']));
+        if(!controller.signal.aborted)setReviewStatuses(old=>({...old,[group.sessionId]:statuses}));
+      }).catch(()=>{if(!controller.signal.aborted)setReviewError('Some review statuses could not be loaded.');});
+    }
+    return()=>controller.abort();
+  },[reviewGroupsKey,reviewRevision]);
+  useEffect(()=>()=>reviewRequest.current?.abort(),[]);
+  const openReview=async projected=>{
+    const ref=calendarReviewIdentity(projected);if(!ref||reviewRequest.current)return;
+    const controller=new AbortController();reviewRequest.current=controller;setReviewLoading(projected._id);setReviewError('');
+    try{
+      const response=await authFetch('/api/backtesting/replay-sessions/'+encodeURIComponent(ref.sessionId),{signal:controller.signal});
+      const data=await response.json();if(!response.ok)throw Error('Could not load saved trade.');
+      const selection=calendarReviewSelection(projected,dayData.trades,data.session);
+      if(!selection)throw Error('Saved trade no longer exists.');
+      if(!controller.signal.aborted)setReview({...selection,session:data.session});
+    }catch(e){if(!controller.signal.aborted)setReviewError(e.message||'Could not open trade review.');}
+    finally{if(reviewRequest.current===controller)reviewRequest.current=null;if(!controller.signal.aborted)setReviewLoading(null);}
+  };
+  const closeReview=()=>{setReview(null);setReviewRevision(v=>v+1);};
   const [dailyChecks, setDailyChecks] = useState([]);
   const [tradeChecksMap, setTradeChecksMap] = useState({});
   const [checksLoading, setChecksLoading] = useState(false);
@@ -113,7 +145,7 @@ const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onD
   }, [dateKey, dailyNotes]);
 
   useEffect(() => {
-    const handleEscape = (e) => { if (e.key === 'Escape') onClose(); };
+    const handleEscape = (e) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) onClose(); };
     document.addEventListener('keydown', handleEscape);
     return () => document.removeEventListener('keydown', handleEscape);
   }, [onClose]);
@@ -132,7 +164,7 @@ const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onD
     setNoteSaving(false);
   };
 
-  return (
+  return (<>
     <div className="fixed inset-0 z-40 flex justify-end" onClick={onClose}>
       <div className="w-[480px] max-w-full h-full flex flex-col bg-bg-surface border-l border-border shadow-2xl" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
@@ -175,6 +207,7 @@ const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onD
         {realizedDay&&<div className="px-6 py-2 border-b border-border text-xs text-text-secondary flex justify-between gap-2"><span>Realized cash P/L (including partial exits)</span><span className="font-medium text-text-primary">{realizedDay.realizedPnl===null?'Unavailable':new Intl.NumberFormat(undefined,{style:'currency',currency:'USD'}).format(realizedDay.realizedPnl)}</span></div>}
         {/* Trade list */}
         <div className="flex-1 overflow-y-auto px-6 py-3">
+          {reviewError&&<p role="alert" className="text-xs text-negative mb-2">{reviewError} <button type="button" className="underline" onClick={()=>setReviewRevision(v=>v+1)}>Retry statuses</button></p>}
           {trades.length > 0 && (
             <div className="space-y-2 mb-4">
               {trades.map(trade => {
@@ -184,6 +217,8 @@ const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onD
                 const exitTime = formatTimeEST(trade.exitTime);
                 const isLong = trade.quantity > 0;
                 const isExpanded = expandedTrade === trade._id;
+                const reviewRef=calendarReviewIdentity(trade),reviewStatus=reviewRef?reviewStatuses[reviewRef.sessionId]?.[reviewRef.tradeId]:null;
+                const reviewLabel=reviewStatus==='Reviewed'?'Reviewed':reviewStatus==='Draft'?'Continue review':'Review';
                 const tradeTags = tags && trade.tags ? tags.filter(tag => trade.tags.includes(tag._id)) : [];
                 return (
                   <div key={trade._id} className="rounded-lg bg-bg-input border border-border overflow-hidden">
@@ -218,6 +253,7 @@ const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onD
                         <Icons.ChevronDown className={`w-3.5 h-3.5 text-text-muted transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
                       </div>
                     </button>
+                    {reviewRef&&<div className="flex justify-end px-3 pb-2"><button type="button" className="rounded border border-border px-2 py-1 text-xs text-accent disabled:opacity-40" disabled={!!reviewLoading} onClick={()=>void openReview(trade)}>{reviewLoading===trade._id?'Opening…':reviewLabel}</button></div>}
                     {isExpanded && (
                       <div className="px-3 pb-3 border-t border-border/50 pt-2.5 space-y-2">
                         <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
@@ -322,7 +358,8 @@ const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onD
         </div>
       </div>
     </div>
-  );
+    {review&&<ReplayTradeReview trade={review.trade} session={review.session} queue={review.queue} onClose={closeReview}/>}
+  </>);
 };
 
 // =====================================================
