@@ -638,3 +638,8 @@ Keep a single Live session host mounted after first visit across journal/Virtual
 ### Multi-market historical acceptance preview
 
 Explicit action on normal Backtest sessions opens isolated temporary execution over verified overlapping imported markets, with bounded data, merged completed-bar clock and per-market orders/positions. Chart selector and active chart route the shared ticket; chart order actions bind to their own market. Compact account-wide positions and orders include close/cancel actions; redundant instrument/last-close row removed in preview. Account state remains unchanged, preview export only; no risk/strategy enforcement or saved-session integration yet. See MULTI-MARKET-EXECUTION.md.
+
+
+### Replay manual price scale
+
+Pin TradeCanvas preview `d0a3df71e32f9d4d09a7fcaa70d6a4770dc23923` (TradeCanvas PR #19, tested and merged). Host-owned same-market series replacements/timeframe resampling retain manual price-axis range and mode. Different market changes continue to clear and refit the chart. Browser confirmation remains needed.
