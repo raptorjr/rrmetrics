@@ -37,10 +37,8 @@ const StatCard = require("../shared/StatCard");
 const AvgWinLossCard = require("../shared/AvgWinLossCard");
 const ChangeIndicator = require("../shared/ChangeIndicator");
 const WinRateCard = require("../shared/WinRateCard");
-const PeriodFilter = require("../shared/PeriodFilter");
-const InstrumentFilter=require('../shared/InstrumentFilter');
+const JournalFilterBar=require('../shared/JournalFilterBar');
 const {filterInstruments}=require('../../utils/instrumentFilter');
-const EvalFilterControl = require("../shared/EvalFilterControl");
 const CustomizableStats = require("../shared/CustomizableStats");
 const { createPerformanceTiles } = require("../shared/performanceTileCatalog");
 
@@ -739,20 +737,13 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
 
   return (
     <div className="space-y-6">
+      <JournalFilterBar trades={allTrades} period={period} onPeriodChange={setPeriod} virtualPeriods={virtualPeriods} instrumentSelection={instrumentSelection} onInstrumentChange={onInstrumentChange} evalFilter={evalFilter} onEvalChange={backtesting?undefined:setEvalFilter}/>
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold text-text-primary">Analytics</h1>
         <p className="text-text-secondary text-sm mt-1">{backtesting?'Simulated performance · completed trades, before fees and slippage':'Detailed performance analysis'}</p>
       </div>
 
-      {/* Period Filter + Eval filter */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex-1 min-w-0">
-          <PeriodFilter value={period} onChange={setPeriod} trades={allTrades} virtualPeriods={virtualPeriods} />
-        </div>
-        <InstrumentFilter trades={allTrades} value={instrumentSelection} onChange={onInstrumentChange}/>
-        {!backtesting&&<EvalFilterControl trades={allTrades} evalFilter={evalFilter} setEvalFilter={setEvalFilter} />}
-      </div>
 
       {trades.length === 0 ? (
         <div className="bg-bg-surface border border-border rounded-xl p-8 text-center">

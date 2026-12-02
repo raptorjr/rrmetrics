@@ -4,7 +4,7 @@ const { MONTH_LABELS } = require('../../utils/periodUtils');
 const Icons = require('./Icons');
 const DateRangePicker = require('./DateRangePicker');
 
-const PeriodFilter = ({ value, onChange, trades, virtualPeriods=null }) => {
+const PeriodFilter = ({ value, onChange, trades, virtualPeriods=null,inline=false }) => {
   const [showMonthPicker, setShowMonthPicker] = useState(false);
   const pickerRef = useRef(null);
   const isMonthSelected = typeof value === 'string' && (virtualPeriods?value.startsWith('month:'):value.startsWith('month-'));
@@ -51,17 +51,17 @@ const PeriodFilter = ({ value, onChange, trades, virtualPeriods=null }) => {
   })() : '';
 
   return (
-    <div className="flex items-center gap-2">
+    <div className={inline?"flex flex-wrap items-start gap-2 min-w-0":"flex items-center gap-2"}>
       {virtualPeriods?<select aria-label="Virtual year" className="px-3 py-1.5 rounded-lg text-sm border border-border bg-bg-input text-text-primary" value={isMonthSelected?'month':value} onChange={e=>onChange(e.target.value)}>
         <option value="all">All time</option>
         {isMonthSelected&&<option value="month" disabled>Selected month</option>}
         {tradeYears.map(year=><option key={year} value={'year:'+year}>Year {year}</option>)}
-      </select>:<DateRangePicker
+      </select>:<DateRangePicker inline={inline}
         startDate={isCustomRange ? value.startDate : monthStart}
         endDate={isCustomRange ? value.endDate : monthEnd}
         onChange={({ startDate, endDate }) => onChange(startDate || endDate ? { type: 'custom', startDate, endDate } : 'all')}
       />}
-      <div className="relative" ref={pickerRef}>
+      <div className="relative max-w-full" ref={pickerRef}>
         <button
           type="button"
           onClick={() => setShowMonthPicker(!showMonthPicker)}
@@ -71,7 +71,7 @@ const PeriodFilter = ({ value, onChange, trades, virtualPeriods=null }) => {
           {getLabel()}
         </button>
         {showMonthPicker && (
-          <div className="absolute top-full left-0 mt-1 z-50 bg-bg-surface border border-border rounded-xl shadow-lg p-4 w-[260px]">
+          <div className={"mt-1 bg-bg-surface border border-border rounded-xl p-4 w-[260px] max-w-full "+(inline?"":"absolute top-full left-0 z-50 shadow-lg")}>
             <div className="flex items-center justify-between mb-3">
               <button type="button" disabled={!!virtualPeriods&&pickerYear<=1} onClick={() => setPickerYear(pickerYear - 1)} className="p-1 rounded hover:bg-bg-input text-text-secondary transition-colors"><Icons.ChevronLeft className="w-4 h-4" /></button>
               <span className="text-sm font-semibold text-text-primary">{virtualPeriods?'Year '+pickerYear:pickerYear}</span>
