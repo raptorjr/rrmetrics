@@ -70,6 +70,14 @@ function buildMarketReplayStatistics(priorSessions,closedTrades,openBooks,includ
     day:date=>{
       const d=days.get(date);
       return {...calculateTradeStats(d?.trades||[]),realizedPnl:d?.unknown?null:(d?.cents||0)/100};
+    },
+    // Month follows the current historical trading date (including the
+    // New York evening rollover), not the full finite backtest range.
+    // Reuse the reconciled daily bins so partial exits are not double-counted.
+    month:date=>{
+      const month=typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)?date.slice(0,7):null;
+      const matching=month?[...days.entries()].filter(([day])=>typeof day==='string'&&day.startsWith(month+'-')).map(([,d])=>d):[];
+      return {...calculateTradeStats(matching.flatMap(d=>d.trades)),realizedPnl:matching.some(d=>d.unknown)?null:matching.reduce((sum,d)=>sum+d.cents,0)/100};
     }
   };
 }

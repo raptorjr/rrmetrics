@@ -2,9 +2,9 @@
 
 - Replaces symbol information with a link toggle beside the market selector. Enable to align visible charts immediately with the active chart and synchronize subsequent market changes, preserving independent timeframes where supported. Disable to choose markets independently. The active Sync button retains the selected theme's accent highlight, even when the pointer leaves it. The sync setting is retained in saved layouts and practice continuation. Uses TradeCanvas's native symbol synchronization; no change to execution books, pending orders or existing trades.
 
-## In-workspace backtest Today statistics
+## Shared in-workspace replay statistics
 
-- Both replay versions share the compact statistics card. Backtests use the heading “Backtest statistics” and show the current simulated trading day only; practice accounts retain Today, Month and Account. Multi-market metrics combine all books and realized partial exits, not just the selected chart. Existing historical day rollover and date masking are preserved.
+- Both replay versions share the compact statistics card. Both account modes expose Today, Month and Account in the same card; only the heading differs. Month uses the current historical trading month for finite backtests and the current virtual period for practice. Multi-market metrics combine all books and realized partial exits, not just the selected chart. Existing historical day rollover and date masking are preserved.
 
 ## Persistent multi-market Virtual Trading (initial acceptance)
 
