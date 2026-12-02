@@ -19,4 +19,12 @@ function syncRefreshState(previous,connections){
  if(previous&&previous.size!==next.size)refresh=true;
  return {next,refresh,notifications};
 }
-module.exports={nextReloadRevision,syncRefreshState};
+// Separate manual and automatic notices: a background poll must not hide an
+// in-flight manual request or allow a duplicate manual submission.
+function createSyncNotice(message,{busy=false,error=false,duration=4000}={}){
+ return {message,busy,error,duration};
+}
+function selectSyncNotice(automatic,manual){
+ return manual?.busy?manual:automatic?.busy?automatic:manual??automatic;
+}
+module.exports={nextReloadRevision,syncRefreshState,createSyncNotice,selectSyncNotice};

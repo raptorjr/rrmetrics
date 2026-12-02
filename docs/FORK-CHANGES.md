@@ -1,3 +1,8 @@
+## Journal action cleanup and sync notices
+
+- Hide manual trade creation from Dashboard, Trades and the trading Calendar, retaining the existing form/API and editing workflow. The separate legacy manual backtesting journal remains available.
+- The existing Dashboard refresh button expands left over the header for import/sync progress and results, with its refresh icon anchored. Results collapse automatically and only active progress spins. Manual requests stay guarded across navigation. On pages without the Dashboard button, keep the non-obstructive lower-right status. No importer, schedule, account or schema changes.
+
 ## Personal risk management v1
 
 - The dedicated Risk Management sidebar page and shared /api/risk-profiles endpoint offer immutable Unrestricted, Guided practice and Structured practice templates, custom duplication/editing, immutable versions and archival deletion. New/existing accounts default to unrestricted; explicitly select or change a pinned profile version while flat and without working orders. Practice months inherit the current assignment; snapshots preserve historical settings.
