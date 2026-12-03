@@ -185,3 +185,16 @@ test('single-source shared workspace starts V3, persists multiple orders, restor
  assert.equal(r.state.books[0].position,null);
  assert.equal(r.cursor.clock,resumed.merged.endClock);
 });
+
+
+test('single-root Practice retains covered context charts without granting them execution books',async()=>{
+ const {request}=fixture();
+ const practice={...session,mode:'practice',requiredMarkets:['MNQ']};
+ const loaded=await loadPersistentMarketReplay(datasets,practice,request);
+ assert.deepEqual(loaded.markets.map(m=>m.instrument),['MNQ']);
+ assert.deepEqual(loaded.chartMarkets.map(m=>m.instrument).sort(),['MGC','MNQ']);
+ assert.equal(Object.keys(loaded.series).length,1);
+ assert.equal(loaded.state.books.length,1);
+ const dev=await loadPersistentMarketReplay(datasets,{...practice,developmentTest:true,requiredMarkets:null},request);
+ assert.deepEqual(dev.chartMarkets.map(m=>m.instrument),['MNQ']);
+});
