@@ -13,7 +13,7 @@ const {advanceLifecycleFrame,submitLifecycleOrder}=require('../../../client/util
 const {createMarketExecutionCheckpoint}=require('../../../client/utils/multiMarketCheckpoint');
 const {practiceBarTransform}=require('../../../client/utils/replayPracticeMask');
 const {practicePeriodsForAccount,summarizePracticePeriods}=require('../../../client/utils/virtualAnalytics');
-for(const [version,single] of [[2,false],[3,false],[3,true]] as const)test('masked V'+version+' '+(single?'single':'multi')+' market practice settles original prices, preserves frozen sources and carries cash into a distinct month',async()=>{
+for(const [version,single,development] of [[2,false,false],[3,false,false],[3,true,false],[3,true,true]] as const)test('masked V'+version+' '+(development?'MNQ development':single?'single':'multi')+' market practice settles original prices, preserves frozen sources and carries cash into a distinct month',async()=>{
  const db=new Database(':memory:');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rr-practice-v2-'));
  try{
@@ -26,6 +26,7 @@ for(const [version,single] of [[2,false],[3,false],[3,true]] as const)test('mask
   const start=Date.UTC(2025,0,1),end=Date.UTC(2026,0,1)-60000;
   const sourceBars=new Map<string,any[]>();
   for(const [instrument,basePrice] of [['MNQ',100],['MGC',200]] as const){
+   if(single&&!development&&instrument!=='MNQ')continue;
    const file=instrument+'.parquet';
    const bars=Array.from({length:12},(_,m)=>[Date.UTC(2025,m,1),Date.UTC(2025,m,1,0,1),Date.UTC(2025,m+1,1)-60000].map((stamp,i)=>({time:stamp/1000,open:basePrice+i,high:basePrice+i,low:basePrice+i,close:basePrice+i,volume:1}))).flat();
    sourceBars.set(instrument,bars);
@@ -34,8 +35,8 @@ for(const [version,single] of [[2,false],[3,false],[3,true]] as const)test('mask
    db.prepare("INSERT INTO market_data_file_datasets(id,user_id,file_id,data_kind,instrument,timeframe,timestamp_unit,row_count,start_time,end_time,normalized_storage_key) VALUES(?,'owner',?,'ohlcv',?,'1m','ms',?,?,?,?)").run(instrument,instrument,instrument,bars.length,iso(start),iso(end),'normalized/'+file);
   }
   const mask={version:1,hideDates:true,shiftPrices:true};
-  const session=createReplaySession(db,'owner',{name:'Practice',mode:'practice',startingBalance:10000,mask,riskProfile:{id:'guided',version:1},...(single?{requiredMarkets:['MNQ']}:{})})!;
-  assert.ok(session);assert.deepEqual(session.requiredMarkets,single?['MNQ']:['MGC','MNQ']);assert.deepEqual(session.mask,mask);
+  const session=createReplaySession(db,'owner',{name:'Practice',mode:'practice',startingBalance:10000,mask,riskProfile:{id:'guided',version:1},...(development?{developmentTest:true}:single?{requiredMarkets:['MNQ']}:{})})!;
+  assert.ok(session);assert.deepEqual(session.requiredMarkets,development?null:single?['MNQ']:['MGC','MNQ']);assert.deepEqual(session.mask,mask);
   const a=Date.parse(session.startTime),b=Date.parse(session.endTime);
   const sources=[...sourceBars].filter(([instrument])=>!single||instrument==='MNQ').map(([instrument,raw])=>{
    const bars=raw.filter(c=>c.time*1000>=a&&c.time*1000<=b).map((bar:any)=>practiceBarTransform(session,instrument)(bar));
