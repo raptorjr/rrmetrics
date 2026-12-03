@@ -287,6 +287,11 @@ backtesting.delete('/api/backtesting/replay-accounts/:id', requiresLogin, async 
   const result=replaySessions.deleteReplayAccount(c.get('db'),c.get('user').id,c.req.param('id'),body);
   return 'error' in result?c.json({error:result.error},result.status):c.json(result);
 });
+backtesting.post('/api/backtesting/replay-sessions/:id/upgrade-execution',requiresLogin,async c=>{
+ let body:unknown;try{body=await c.req.json();}catch{return c.json({error:'Invalid execution upgrade request.'},400);}
+ const result=await replaySessions.upgradeLegacyReplaySession(c.get('db'),c.get('user').id,c.req.param('id'),body);
+ return 'error' in result?c.json({error:result.error},result.status):c.json(result);
+});
 backtesting.put('/api/backtesting/replay-sessions/:id/checkpoint', requiresLogin, async (c) => {
   let body: unknown; try { body = await c.req.json(); } catch { return c.json({error:'Invalid checkpoint.'},400); }
   const checkpoint=body&&typeof body==='object'?(body as {checkpoint?:{version?:unknown}}).checkpoint:null;
