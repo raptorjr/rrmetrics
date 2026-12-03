@@ -23,6 +23,15 @@ const ticket={speed:83,quantity:1,quantityPresets:[1,2,3,5,10],orderType:'market
 const selection={strategy:null,policy:'fixed',answers:[]};
 test('new eligible sessions choose the multi-market workspace without converting V1 or guessing required practice contracts',()=>{
  assert.equal(usePersistentMultiMarket(datasets,session),true);
+ assert.equal(usePersistentMultiMarket(datasets.slice(0,1),session),true);
+ assert.equal(usePersistentMultiMarket([{...datasets[0],source_symbol:'A'},{...datasets[0],source_symbol:'B'}],session),false);
+ const single={...session,mode:'practice',requiredMarkets:['MNQ']};
+ assert.equal(usePersistentMultiMarket(datasets,single),true);
+ const dev={...single,developmentTest:true,requiredMarkets:null};
+ assert.equal(usePersistentMultiMarket(datasets,dev),true);
+ assert.deepEqual(executionMarkets(datasets,dev).map(m=>m.instrument),['MNQ']);
+ assert.equal(usePersistentMultiMarket(datasets,{...dev,sequence:2,priorSetup:{marketKey:'MNQ::'}}),true);
+ assert.equal(usePersistentMultiMarket(datasets,{...single,sequence:2,priorSetup:{marketKey:'MGC::'}}),false);
  assert.equal(usePersistentMultiMarket(datasets,{...session,checkpoint:{version:1}}),false);
  assert.equal(usePersistentMultiMarket([],{...session,checkpoint:{version:2}}),true);
  assert.equal(usePersistentMultiMarket([],{...session,checkpoint:{version:3}}),true);
@@ -152,4 +161,27 @@ test('flat unrestricted forward jumps preserve the full execution state and matc
  assert.equal(validateMarketExecutionTransition(prior,s.trades,createMarketExecutionCheckpoint(result.state,result.cursor),result.state.trades),true);
  await assert.rejects(advanceIdleToClock(loaded,result.state,loaded.merged.firstClock,practice,null,[]),/not allowed/);
  await assert.rejects(advanceIdleToClock(loaded,s,loaded.merged.endClock,practice,profile,[]),/not allowed/);
+});
+
+
+test('single-source shared workspace starts V3, persists multiple orders, restores and settles the exact source',async()=>{
+ const {request}=fixture();
+ const single=datasets.slice(0,1),loaded=await loadPersistentMarketReplay(single,session,request);
+ assert.equal(loaded.markets.length,1);assert.equal(loaded.state.books.length,1);
+ let state=loaded.state;
+ const ctx={profile:null,session,events:[]};
+ for(const price of [98,99]){
+  const result=await submitLifecycleOrder(loaded.merged,state,loaded.cursor,'MNQ::',{type:'limit',direction:'long',quantity:1,price},ctx);
+  assert.equal(result.error,undefined);state=result.state;
+ }
+ const payload=workspaceSnapshot({state,cursor:loaded.cursor,session,layout:{v:1,kind:'grid',cells:[{}]},ticket,riskEvents:[],selection,management:[]});
+ assert.equal(payload.checkpoint.version,3);assert.equal(payload.checkpoint.books[0].pendingOrders.length,2);
+ const resumed=await loadPersistentMarketReplay(single,{...session,checkpoint:payload.checkpoint,trades:payload.trades},request);
+ assert.deepEqual(resumed.state,JSON.parse(JSON.stringify(state)));
+ assert.deepEqual(resumed.cursor,loaded.cursor);
+ let r={state:resumed.state,cursor:resumed.cursor,finished:false};
+ while(!r.finished){r=await advanceLifecycleFrame(resumed.merged,r.state,r.cursor,ctx);assert.equal(r.error,undefined);}
+ assert.equal(r.state.books[0].pendingOrders.length,0);
+ assert.equal(r.state.books[0].position,null);
+ assert.equal(r.cursor.clock,resumed.merged.endClock);
 });
