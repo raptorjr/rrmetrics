@@ -28,3 +28,11 @@ test('persistent jumps translate the saved frontier position rather than scrolli
  assert.ok(grid.includes('syncReplayJumpViews(widgets,()=>syncShared(false)'));
  assert.ok(grid.includes("widget=>historyStatus(widget,clock)==='ready'"));
 });
+
+test('transient market freshness warning is only shown at a paused actionable frame',()=>{
+ assert.ok(source.includes('{!playing&&!busy&&!finished&&!fresh(state,active)&&!m.endedMarkets.includes(active?.key)&&<p'));
+ assert.ok(source.includes('blocked:direction=>!ready||finished||!fresh(state,active)'));
+ assert.ok(source.includes('closeDisabled:!ready||!fresh(state,active)'));
+ assert.ok(source.includes('const canAct=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&fresh(m.state,marketBook(m.state,key))'));
+ assert.ok(source.includes('Selected market has reached its final eligible candle.'));
+});

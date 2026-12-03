@@ -474,7 +474,9 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
     <aside className="min-h-0 overflow-y-auto flex flex-col gap-2 p-1 bg-bg-page">
      <TradingOrderPanel {...ticketProps}/>
      <OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel}/>
-     {!fresh(state,active)&&!m.endedMarkets.includes(active?.key)&&<p className="text-xs text-warning px-2">No new candle for the selected market at this replay time. Advance to its next candle to trade.</p>}
+     {/* An intermediate merged frame can belong to another market. This is
+          normal during playback; only show the actionable hint when paused. */}
+     {!playing&&!busy&&!finished&&!fresh(state,active)&&!m.endedMarkets.includes(active?.key)&&<p className="text-xs text-warning px-2">No new candle for the selected market at this replay time. Advance to its next candle to trade.</p>}
      {m.endedMarkets.includes(active?.key)&&<p className="text-xs text-warning px-2">Selected market has reached its final eligible candle.</p>}
      <ReplayRiskPanel profile={m.profile} rows={m.risk.rows} pendingSave={m.overridePending} ready={ready&&!finished} canAssign={canChange} onAssign={assignRisk} onOverride={override} onPause={()=>setPlay(false)}/>
      <ReplayStrategyPanel selection={m.selection} unavailable={m.unavailable} workingEntryCount={workingOrders(active).filter(o=>o.intent==='entry').length} position={position} managementObservations={m.management} onManagementAnswer={managementAnswer} canObserve={ready&&!finished&&!!position} canChange={canChange} canEdit={canEdit} armed={armed}

@@ -1,3 +1,7 @@
+## Replay market availability hint
+
+- Suppress the transient no-new-candle hint during playback and navigation. Show it when paused on a genuinely non-current market frame; terminal-market notices and all stale-price execution guards remain unchanged.
+
 ## Replay candle boundaries and jump viewport
 
 - Previous candle targets the selected market's actual prior completion, not an unrelated market's intermediate clock. Go to and slider jumps retain each chart's zoom, manual price scale and relative candle position rather than scrolling to the default end. Genuine market data gaps remain protected against stale-price fills.
