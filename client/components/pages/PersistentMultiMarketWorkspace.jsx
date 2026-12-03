@@ -16,7 +16,7 @@ const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
 const ConcentrationControls=require('../shared/ConcentrationControls');
 const {replayMarketSymbol}=require('../../utils/replayChartMarkets');
 const {replayChartBucket}=require('../../utils/replayChartStep');
-const {replayControlPresentation,showStalePositionMark}=require('../../utils/replayControlPresentation');
+const {replayControlPresentation}=require('../../utils/replayControlPresentation');
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const {replaySpeedAtPercent,replaySpeedPercent,restoreReplaySpeed,timeframeSeconds,clearReplayChartViewport,resetReplayChartLayout}=require('../../utils/historicalReplay');
 const {createReplayRateMeter,replayRateLabel}=require('../../utils/replayRateMeter');
@@ -564,7 +564,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const presentation=replayControlPresentation({loaded:!!m,chartReady,conflict:writer.current.conflict,busy,navigating:navigating.current,playing});
  const displayReady=presentation.ready&&!finished;
  const books=useMemo(()=>!loaded||!state?null:Object.fromEntries(loaded.markets.map(x=>{const b=marketBook(state,x.key);return [replayMarketSymbol(x),{...b,spec:INSTRUMENT_SPECS[b.instrument],currentPrice:b.lastBar?.close||0,closedTrades:state.trades.filter(t=>t.marketKey===x.key)}];})),[loaded,state]);
- const positions=state?state.books.filter(b=>b.position).map(b=>({...b.position,marketKey:b.key,label:loaded.markets.find(x=>x.key===b.key).label,unrealizedPnl:calculateTradePnl(b.position,b.lastBar.close,INSTRUMENT_SPECS[b.instrument].pointValue),stale:showStalePositionMark(state,b,{playing,navigating:busy&&navigating.current}),closeDisabled:!ready||!(fresh(state,b)||playing&&hasShortActionGap(state,b))})):[];
+ const positions=state?state.books.filter(b=>b.position).map(b=>({...b.position,marketKey:b.key,label:loaded.markets.find(x=>x.key===b.key).label,unrealizedPnl:calculateTradePnl(b.position,b.lastBar.close,INSTRUMENT_SPECS[b.instrument].pointValue),stale:!fresh(state,b),closeDisabled:!ready||!(fresh(state,b)||playing&&hasShortActionGap(state,b))})):[];
  const orders=state?state.books.flatMap(b=>workingOrders(b).map(o=>({...o,label:loaded.markets.find(x=>x.key===b.key).label,decimals:INSTRUMENT_SPECS[b.instrument].decimals,cancelDisabled:!ready}))):[];
  const totals=state?multiMarketTotals(state,session.startingBalance):null;
  const accountStart=session.accountStartingBalance??session.startingBalance;
@@ -624,7 +624,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
     </div>
     <aside className="min-h-0 overflow-y-auto flex flex-col gap-2 p-1 bg-bg-page">
      <TradingOrderPanel {...ticketProps}/>
-     <OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel}/>
+     <OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel} compactMarkDetails/>
      {/* An intermediate merged frame can belong to another market. This is
           normal during playback; only show the actionable hint when paused. */}
      {!playing&&!busy&&!finished&&!fresh(state,active)&&!m.endedMarkets.includes(active?.key)&&<p className="text-xs text-warning px-2">No new candle for the selected market at this replay time. Advance to its next candle to trade.</p>}

@@ -70,10 +70,17 @@ test('order and risk/strategy appearance is independent of temporary locks but e
 });
 
 
-test('open positions use the presentation-only stale mark warning while retaining execution guards',()=>{
- assert.ok(source.includes('stale:showStalePositionMark(state,b,{playing,navigating:busy&&navigating.current})'));
+test('replay position details use a fixed header tooltip and never insert a stale-mark footnote or asterisk',()=>{
+ assert.ok(source.includes('stale:!fresh(state,b)'));
+ assert.ok(source.includes('<OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel} compactMarkDetails/>'));
  assert.ok(source.includes('closeDisabled:!ready||!(fresh(state,b)||playing&&hasShortActionGap(state,b))'));
  const panel=fs.readFileSync(path.join(__dirname,'../components/shared/OpenTradingPositions.jsx'),'utf8');
- assert.ok(panel.includes('positions.some(p=>p.stale)'));
- assert.ok(panel.includes("p.stale?'*':''"));
+ // Compact replay renders one stable header control, no conditionally
+ // inserted explanation row, and truthful per-position hover details.
+ assert.ok(panel.includes('compactMarkDetails=false'));
+ assert.ok(panel.includes('{compactMarkDetails&&<InfoTooltip label="About open-position prices"'));
+ assert.ok(panel.includes("{!compactMarkDetails&&p.stale?'*':''}"));
+ assert.ok(panel.includes('{!compactMarkDetails&&positions.some(p=>p.stale)&&<p'));
+ assert.ok(panel.includes("title={p.stale?'Last completed price; no current candle.'"));
+ assert.ok(panel.includes('disabled={p.closeDisabled}'));
 });
