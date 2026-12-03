@@ -96,3 +96,33 @@ test('persistent workspace upgrades V2 books without rewriting old fills or the 
  assert.deepEqual(v3.cursor,v2.cursor);
  validateMarketExecution(v3,state.trades);
 });
+
+test('empty navigation preserves the global sequence, exact marks and all source identities',async()=>{
+ const {emptyNavigationState,canNavigateBacktest}=require('./persistentMultiMarketWorkspace');
+ const {validateMarketNavigation,validateMarketExecutionTransition}=require('./multiMarketCheckpointTransition');
+ const {createMarketExecutionCheckpoint}=require('./multiMarketCheckpoint');
+ const {submitMarketReplayOrder,cancelMarketReplayOrder}=require('./multiMarketReplay');
+ const {request}=fixture(),loaded=await loadPersistentMarketReplay(datasets,session,request);
+ let s=submitMarketReplayOrder(loaded.state,'MNQ::',{type:'limit',direction:'long',quantity:1,price:99}).state;
+ assert.equal(canNavigateBacktest(session,s,[],[]),false);
+ s=cancelMarketReplayOrder(s,'MNQ::','replay-1').state;
+ assert.equal(canNavigateBacktest(session,s,[],[]),true);
+ assert.equal(canNavigateBacktest({...session,mode:'practice'},s,[],[]),false);
+ assert.equal(canNavigateBacktest(session,s,[{}],[]),false);
+ const first=createMarketExecutionCheckpoint(s,loaded.cursor);
+ const later=await emptyNavigationState(loaded,s,loaded.merged.firstClock+120,session,null,'seek');
+ const laterCp=createMarketExecutionCheckpoint(later.state,later.cursor);
+ assert.equal(later.state.sequence,1);
+ assert.equal(validateMarketNavigation(first,[],laterCp,[],'seek'),true);
+ assert.equal(validateMarketNavigation(laterCp,[],first,[],'seek'),true);
+ assert.throws(()=>validateMarketExecutionTransition(laterCp,[],first,[]),/cannot rewind/);
+ const traded=submitMarketReplayOrder(later.state,'MNQ::',{type:'market',direction:'long',quantity:1}).state;
+ const open=createMarketExecutionCheckpoint(traded,later.cursor);
+ await assert.rejects(emptyNavigationState(loaded,traded,loaded.merged.firstClock,session,null,'seek'),/Cannot seek/);
+ const restarted=await emptyNavigationState(loaded,traded,loaded.merged.firstClock,session,null,'restart');
+ const reset=createMarketExecutionCheckpoint(restarted.state,restarted.cursor);
+ assert.equal(reset.orderSequence,2);
+ assert.equal(validateMarketNavigation(open,[],reset,[],'restart'),true);
+ assert.throws(()=>validateMarketNavigation(open,[],reset,[],'seek'),/Cannot seek|sequence/);
+ await assert.rejects(emptyNavigationState(loaded,traded,loaded.merged.firstClock,{...session,mode:'practice'},null,'restart'),/forward-only/);
+});

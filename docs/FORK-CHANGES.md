@@ -1,3 +1,7 @@
+## Multi-market backtest navigation
+
+- Restore beginning, previous candle, seekable progress, and explicit restart in unfinished multi-market backtests. Seeking is restricted to sessions without trades, exposure or risk/management evidence; restart requires confirmation and preserves source identities, order sequence, strategy and risk assignment while clearing attempt history and chart drawings. Go to reuses existing schedules: empty backtests seek directly; other sessions advance through all execution frames and respect risk pauses. Practice remains forward-only; completed/depleted sessions remain read-only. Browser acceptance pending.
+
 ## Multiple pending orders in Virtual Trading
 
 - Persistent multi-market backtests and practice sessions support independent entry and reducing orders on each market, including several scale-in and partial-exit levels. All orders appear on the corresponding charts and in the working-order list. Each can be moved or cancelled by its own ID. Existing net-position, whole-position protection and risk rules remain; aggregate reservations prevent unintended reversal or oversized positions. Automatic saving preserves the entire queue; older V2 multi-market sessions upgrade without rewriting execution evidence. Legacy V1 single-market sessions retain their original execution path for now. Browser acceptance pending.

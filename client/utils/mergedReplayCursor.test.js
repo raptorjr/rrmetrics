@@ -93,3 +93,30 @@ test('rejects source ambiguity and restores empty cursors without exposing futur
  const cp=cursor.initial();
  assert.deepEqual((await cursor.restore(cp)).marks,[{marketKey:'MNQ::',bar:null},{marketKey:'MGC::',bar:null}]);
 });
+
+test('seek snaps to a verified common frame in gaps and supports backwards cuts without accumulating candles',async()=>{
+ const {sources,cursor}=await setup();
+ const late=await cursor.seek(start+85);
+ assert.equal(late.checkpoint.clock,start+80);
+ assert.deepEqual(late.checkpoint.sources.map(s=>s.nextIndex),[7,2]);
+ assert.deepEqual(late.marks.map(m=>m.bar.time),[start+70,start+30]);
+ const early=await cursor.seek(cursor.firstClock);
+ assert.equal(early.checkpoint.clock,start+30);
+ assert.deepEqual(early.checkpoint.sources.map(s=>s.nextIndex),[3,1]);
+ assert.equal((await cursor.nextFrame(early.checkpoint)).clock,start+40);
+ assert.equal((await cursor.seek(cursor.endClock)).checkpoint.clock,cursor.endClock);
+ await assert.rejects(cursor.seek(cursor.firstClock-1),/outside/);
+ await assert.rejects(cursor.seek(cursor.endClock+1),/outside/);
+ for(const s of sources){assert.equal(s.loader.candles.length,0);assert.ok(s.loader.cacheSize<=1);}
+});
+test('Go to uses the selected source and skips already revealed or unavailable occurrences',async()=>{
+ const {cursor}=await setup();
+ const first=(await cursor.seek(cursor.firstClock)).checkpoint;
+ // The fixture starts at 22:13:20 UTC; the 22:14 opening is raw time
+ // start+40, completed at start+50 on MNQ and start+90 on MGC.
+ const option={time:'22:14',timeZone:'UTC'};
+ assert.equal(await cursor.nextScheduledClock(first,'MNQ::',option),start+50);
+ assert.equal(await cursor.nextScheduledClock(first,'MGC::',option),start+90);
+ assert.equal(await cursor.nextScheduledClock((await cursor.seek(start+50)).checkpoint,'MNQ::',option),null);
+ assert.equal(await cursor.nextScheduledClock(first,'MNQ::',{time:'23:00',timeZone:'UTC'}),null);
+});

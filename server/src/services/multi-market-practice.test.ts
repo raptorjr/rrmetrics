@@ -55,6 +55,8 @@ for(const version of [2,3])test('masked V'+version+' practice settles original p
   const first=payload(0);
   assert.equal((await save({...first,checkpoint:{...first.checkpoint,maskVersion:undefined}}) as any).status,409);
   assert.deepEqual(await save(first),{revision:1});
+  assert.equal((await save({...first,revision:1,navigation:'seek'}) as any).status,409);
+  assert.equal((await save({...first,revision:1,navigation:'restart'}) as any).status,409);
   const next=(revision:number)=>createReplaySession(db,'owner',{name:'Next',mode:'practice',accountId:session.accountId,previousSessionId:session.id,previousRevision:revision});
   assert.equal(next(1),null);
   while(!r.finished){r=await advanceLifecycleFrame(merged,state,r.cursor,{...ctx,events:r.risk.events});assert.equal(r.error,undefined);state=r.state;}
