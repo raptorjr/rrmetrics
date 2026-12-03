@@ -21,3 +21,10 @@ test('Go to status cannot resize charts and Previous never requests scroll-to-en
  assert.ok(source.includes('scroll?clearReplayChartViewport(oldLayout):oldLayout'));
  assert.ok(source.includes('canSkipIdleFrames(m.state,session,m.profile,m.overridePending)'));
 });
+
+test('persistent jumps translate the saved frontier position rather than scrolling to the default end',()=>{
+ const grid=fs.readFileSync(path.join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
+ assert.ok(grid.includes('if(jumped&&liveRef.current.marketSeries)'));
+ assert.ok(grid.includes('syncReplayJumpViews(widgets,()=>syncShared(false)'));
+ assert.ok(grid.includes("widget=>historyStatus(widget,clock)==='ready'"));
+});

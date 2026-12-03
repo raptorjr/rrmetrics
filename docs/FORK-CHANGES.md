@@ -1,3 +1,7 @@
+## Replay candle boundaries and jump viewport
+
+- Previous candle targets the selected market's actual prior completion, not an unrelated market's intermediate clock. Go to and slider jumps retain each chart's zoom, manual price scale and relative candle position rather than scrolling to the default end. Genuine market data gaps remain protected against stale-price fills.
+
 ## Replay navigation performance and chart stability
 
 - Go to status overlays the chart without changing its size. Schedule and candle step searches use page indexes, and unrestricted flat accounts can fast-seek forward without processing empty execution frames. Open orders, positions and enabled risk rules still use normal frame processing. Previous candle retains the chart viewport; TradeCanvas keeps verified candles instead of clearing/rebuilding the historical prefix. Browser acceptance pending.

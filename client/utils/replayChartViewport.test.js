@@ -26,3 +26,22 @@ test('restoring a replaced or unmounted grid stops before applying views',async(
  assert.equal(await restoreReplayGridViews({getWidgets:()=>widgets},layout,()=>false,async()=>{frame++;}),false);
  assert.deepEqual(events,[['resize','NQ']]);
 });
+
+test('explicit jumps preserve each chart frontier position, zoom and manual price range',async()=>{
+ const {syncReplayJumpViews}=require('./replayChartViewport');
+ const calls=[];
+ function fixture(symbol,offset,count,autoScale){
+  let length=count;
+  const view={barWidth:6,barSpacing:2,offset,plotWidth:800,priceRange:{min:100,max:200},autoScale};
+  const chart={captureHostReplayView:()=>view,getData:()=>({length}),restoreHostReplayView:next=>calls.push([symbol,next])};
+  return {getChart:()=>chart,getSymbol:()=>symbol,getTimeframe:()=>'1h',setLength:n=>{length=n},view};
+ }
+ const a=fixture('GC',300,100,false),b=fixture('MNQ',-20,50,true);
+ assert.equal(await syncReplayJumpViews([a,b],async()=>{a.setLength(250);b.setLength(20)},()=>true,()=>true),true);
+ assert.deepEqual(calls,[['GC',{...a.view,offset:1500}],['MNQ',{...b.view,offset:-260}]]);
+ calls.length=0;
+ assert.equal(await syncReplayJumpViews([a,b],async()=>{},()=>false,()=>true),false);
+ assert.deepEqual(calls,[]);
+ assert.equal(await syncReplayJumpViews([a,b],async()=>{},()=>true,w=>w===a),true);
+ assert.equal(calls.length,1);
+});

@@ -139,3 +139,20 @@ test('candle stepping follows the selected chart bucket rather than the finest m
  assert.equal(await cursor.displayedStepClock(cut,'MNQ::','previous',bucket),cursor.firstClock);
  assert.equal(await cursor.displayedStepClock((await cursor.seek(start+80)).checkpoint,'MNQ::','next',bucket),cursor.endClock);
 });
+
+test('Previous uses the selected market completion before a gap, not another market frame',async()=>{
+ const a=fixture('MNQ',10,[0,10,20,30,40,50,60,70,80,90,100,110],'a'.repeat(64),100);
+ const b=fixture('MGC',30,[0,30,90],'b'.repeat(64),200);
+ const sources=await Promise.all([a.build(),b.build()]),cursor=createMergedReplayCursor(sources);
+ const bucket=t=>t;
+ const latest=(await cursor.seek(start+120)).checkpoint;
+ const target=await cursor.displayedStepClock(latest,'MGC::','previous',bucket);
+ assert.equal(target,start+60);
+ const restored=await cursor.seek(target);
+ assert.equal(restored.checkpoint.clock,start+60);
+ const selected=restored.checkpoint.sources.find(s=>s.key==='MGC::');
+ assert.equal(selected.lastTimeRevealed+selected.intervalSeconds,restored.checkpoint.clock);
+ assert.equal(await cursor.displayedStepClock(restored.checkpoint,'MGC::','next',bucket),start+120);
+ const first=(await cursor.seek(start+30)).checkpoint;
+ assert.equal(await cursor.displayedStepClock(first,'MGC::','previous',bucket),first.clock);
+});
