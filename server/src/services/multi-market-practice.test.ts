@@ -77,6 +77,35 @@ for(const [version,single,development] of [[2,false,false],[3,false,false],[3,tr
   assert.equal((await save(payload(3)) as any).status,409);
   const legacy={version:1,maskVersion:1,marketKey:'MNQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index:0,barCount:3,time:Date.parse(continued.startTime)/1000,orderSequence:0,speedMode:'time',speed:60,quantity:1,quantityPresets:[1,2,3,5,10],orderType:'market',orderPrice:'',position:null,pendingOrder:null,layout:{v:1,kind:'grid',cells:[]}};
   assert.equal((saveReplaySession(db,'owner',continued.id,{revision:0,checkpoint:legacy,trades:[]}) as any).status,409);
+  // A sealed V1 development month may transition at the next month only.
+  // The predecessor snapshot/trades are never converted or rewritten.
+  if(development){
+   const old=createReplaySession(db,'owner',{name:'Legacy MNQ development',mode:'practice',startingBalance:10000,mask,developmentTest:true})!;
+   const oldStart=Date.parse(old.startTime),oldEnd=Date.parse(old.endTime);
+   const oldBars=sourceBars.get('MNQ')!.filter(c=>c.time*1000>=oldStart&&c.time*1000<=oldEnd);
+   const oldCp={...legacy,index:oldBars.length-1,barCount:oldBars.length,time:oldBars.at(-1).time,
+    fingerprint:pagedReplayFingerprint(oldStart,oldEnd,selectPagedReplayDatasets(db,'owner','MNQ','1m',null,oldStart,oldEnd)),
+    sourceMode:'paged-v1'};
+   assert.deepEqual(saveReplaySession(db,'owner',old.id,{revision:0,checkpoint:oldCp,trades:[]}),{revision:1});
+   const oldJson=(db.prepare('SELECT checkpoint_json FROM replay_sessions WHERE id=?').get(old.id) as any).checkpoint_json;
+   const newMonth=createReplaySession(db,'owner',{name:'Continue legacy',mode:'practice',accountId:old.accountId,previousSessionId:old.id,previousRevision:1})!;
+   assert.ok(newMonth);assert.equal(newMonth.priorSetup?.marketKey,'MNQ::');assert.equal(newMonth.startingBalance,10000);
+   const ns=Date.parse(newMonth.startTime),ne=Date.parse(newMonth.endTime);
+   const newSources=[...sourceBars].map(([instrument,raw])=>{
+    const bars=raw.filter(c=>c.time*1000>=ns&&c.time*1000<=ne).map((bar:any)=>practiceBarTransform(newMonth,instrument)(bar));
+    return {key:instrument+'::',instrument,intervalSeconds:60,loader:{fingerprint:pagedReplayFingerprint(ns,ne,selectPagedReplayDatasets(db,'owner',instrument,'1m',null,ns,ne)),totalBars:bars.length,firstTime:bars[0].time,lastTime:bars.at(-1).time,readPageAt:async(i:number)=>({firstIndex:i,bars:[bars[i]]})}};
+   });
+   const makeNew=async(instrument:string)=>{
+    const selected=newSources.filter(s=>s.instrument===instrument),cursor=createMergedReplayCursor(selected);
+    const frame=await advanceLifecycleFrame(cursor,createMultiMarketReplay(selected,{multipleOrders:true}),cursor.initial(),{profile:newMonth.riskProfile,session:newMonth,events:[]});
+    return {revision:0,checkpoint:{...payload(0).checkpoint,...createMarketExecutionCheckpoint(frame.state,frame.cursor),riskEvents:[]},trades:[]};
+   };
+   assert.equal((await saveMultiMarketReplaySession(db,'owner',newMonth.id,await makeNew('MGC'),dir) as any).status,409);
+   assert.deepEqual(await saveMultiMarketReplaySession(db,'owner',newMonth.id,await makeNew('MNQ'),dir),{revision:1});
+   assert.equal((db.prepare('SELECT checkpoint_json FROM replay_sessions WHERE id=?').get(old.id) as any).checkpoint_json,oldJson);
+   assert.equal(getReplaySession(db,'owner',old.id)!.sealed,true);
+   assert.equal(getReplaySession(db,'owner',newMonth.id)!.checkpoint.version,3);
+  }
   const analytics=replayAnalytics(db,'owner');
   assert.equal(analytics.practicePeriods?.find(p=>p.id===session.id)?.executionVersion,version);
   const periods=practicePeriodsForAccount(analytics.practicePeriods,session.accountId),summary=summarizePracticePeriods(periods);
