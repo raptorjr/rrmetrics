@@ -5,10 +5,12 @@ import { findRiskProfile, readRiskAssignment, recordRiskAssignment, readRiskHist
 import { readConcentrationSettings, validateConcentrationObservation } from './concentration-settings';
 import type { Db } from './connection';
 import { randomUUID } from 'node:crypto';
-import { assertMarketSourceIdentities, verifyMarketSourceBoundaries } from '../services/replay-source-validation';
-const {priceMaskOffset}=require('../../../client/utils/replayPracticeMask') as {priceMaskOffset:(session:Json,instrument:string)=>number};
+import { assertMarketSourceIdentities, verifyMarketSourceBoundaries, verifiedLegacyPagedCursor } from '../services/replay-source-validation';
+const {priceMaskOffset,practiceMarkets}=require('../../../client/utils/replayPracticeMask') as {priceMaskOffset:(session:Json,instrument:string)=>number;practiceMarkets:(markets:Json[],session:Json)=>Json[]};
+const {replayMarketSymbol,layoutSymbols}=require('../../../client/utils/replayChartMarkets') as {replayMarketSymbol:(market:Json)=>string;layoutSymbols:(layout:Json,executionSymbol:string)=>string[]};
+const {restoreReplaySpeed}=require('../../../client/utils/historicalReplay') as {restoreReplaySpeed:(checkpoint:Json,intervalSeconds:number)=>number};
 const {evaluateMarketRisk}=require('../../../client/utils/personalRisk') as {evaluateMarketRisk:(profile:RiskProfile,session:{startingBalance:number},trades:Json[],books:Json[],time:number,events:Json[])=>{rows:{locked:boolean}[];events:Json[]}};
-const {workingOrders}=require('../../../client/utils/replayOrderQueue') as {workingOrders:(book:Json)=>Json[]};
+const {workingOrders,orderIntent}=require('../../../client/utils/replayOrderQueue') as {workingOrders:(book:Json)=>Json[];orderIntent:(position:Json|null,direction:string)=>string};
 const {validateMarketExecution}=require('../../../client/utils/multiMarketCheckpoint') as {validateMarketExecution:(checkpoint:unknown,trades:unknown)=>boolean};
 const {validateMarketExecutionTransition,validateMarketNavigation}=require('../../../client/utils/multiMarketCheckpointTransition') as {validateMarketExecutionTransition:(prior:unknown,priorTrades:unknown,next:unknown,nextTrades:unknown)=>boolean;validateMarketNavigation:(prior:unknown,priorTrades:unknown,next:unknown,nextTrades:unknown,action:string)=>boolean};
 import { availablePracticeMonths, pickPracticeMonth, replayRangeCovered, PRACTICE_POOL_SIZE, practiceMarketChoices, replayCoverage, coverageIncludes, type PracticeMonth } from './replay-practice';
@@ -539,6 +541,87 @@ function validV2RiskSnapshot(db:Db,row:Row,accountId:string,c:Json,prior:Json|nu
  if(risk.rows.some(r=>r.locked)&&books.some(b=>workingOrders(b).some(o=>Array.isArray(b.pendingOrders)?o.intent==='entry':(!b.position||o.direction===b.position.direction))))return false;
  return true;
 }
+function requiredReplayRoots(m:Membership):string[]{
+ return m.requiredMarketsJson?JSON.parse(m.requiredMarketsJson):JSON.parse(m.monthPoolJson||'[]').length===3?['MNQ']:[];
+}
+
+// Explicit revision-checked representation upgrade. Only the server reads
+// the saved V1 facts, derives the verified cursor and adds source attribution.
+// A rejected upgrade does not write anything; V1 remains usable.
+export async function upgradeLegacyReplaySession(db:Db,owner:string,session:string,input:unknown,normalizedDir?:string){
+ if(!record(input)||Object.keys(input).some(k=>k!=='revision')||!integer(input.revision)||input.revision<0)return {error:'Invalid execution upgrade request.',status:400} as const;
+ const first=rowFor(db,owner,session);
+ if(!first)return {error:'Session not found.',status:404} as const;
+ if(first.revision!==input.revision)return {error:'Session changed on another device. Reopen before upgrading.',status:409} as const;
+ const old=first.checkpoint_json?JSON.parse(first.checkpoint_json):null;
+ const keep=(reason:string)=>{
+  const row=rowFor(db,owner,session);
+  if(!row||row.revision!==first.revision)return {error:'Session changed. Reopen before upgrading.',status:409} as const;
+  return {session:{...getReplaySession(db,owner,session)!,executionCompatibility:reason},upgraded:false as const};
+ };
+ if(old?.version!==1)return {session:getReplaySession(db,owner,session)!,upgraded:false as const};
+ if(old.sourceMode!=='paged-v1')return keep('This older session uses a legacy historical-data format. Its original execution engine is retained.');
+ const m=membership(db,first),existing=allTrades(db,session),summary=executionSummary(old);
+ const cash=first.starting_balance_cents+existing.reduce((n,t)=>n+t.pnl*100,0);
+ if(m.sequence!==m.sessionCount||summary.finished||(!summary.positions.length&&Math.round(cash)<=0))return keep('Completed, sealed or depleted legacy periods are kept unchanged.');
+ const root=singleInstrument(old);
+ if(m.mode==='practice'){
+  const required=requiredReplayRoots(m);
+  if(required.length!==1||required[0]!==root)return keep('This legacy Practice account has a different frozen market configuration. Its original execution engine is retained.');
+ }
+ if((m.maskVersion??null)!==(old.maskVersion??null))return keep('The saved mask is not compatible with a verified execution upgrade.');
+ const start=Date.parse(first.start_time),end=Date.parse(first.end_time);
+ let c:Json,trades:Json[];
+ try{
+  const fillTimes=[...existing,...(old.position?[old.position]:[])].flatMap(t=>t.fills.map((f:Json)=>f.time));
+  const cursor=await verifiedLegacyPagedCursor(db,owner,start,end,old,fillTimes,normalizedDir);
+  const source=cursor.sources[0];
+  if(source.instrument!==root||cursor.clock>=source.lastTime+source.intervalSeconds||riskTradingDay(old.time)!==riskTradingDay(cursor.clock-1))throw Error('Incompatible legacy execution boundary.');
+  const addFacts=(raw:Json,extra:Json)=>{
+   if(Object.entries(extra).some(([key,value])=>Object.hasOwn(raw,key)&&raw[key]!==value))throw Error('Conflicting saved attribution.');
+   return {...raw,...extra};
+  };
+  const marketFacts={marketKey:source.key,instrument:source.instrument};
+  trades=existing.map(t=>addFacts(t,{...marketFacts,revealedAt:t.exitTime+source.intervalSeconds}));
+  const pos=old.position?addFacts(old.position,marketFacts):null;
+  const orders=old.pendingOrder?[addFacts(old.pendingOrder,{...marketFacts,positionId:old.pendingOrder.positionId??null,intent:orderIntent(pos,old.pendingOrder.direction)})]:[];
+  const mask=m.maskVersion===1?{version:1,hideDates:!!m.hideDates,shiftPrices:!!m.shiftPrices}:null;
+  const contextMarkets=practiceMarkets(replayCoverage(db,owner).filter(k=>k.ranges.some(r=>r.start<=start&&r.end>=end)).filter(k=>JSON.parse(m.monthPoolJson||'[]').length!==3||k.instrument==='MNQ').map(k=>({key:k.instrument+'::'+k.sourceSymbol,instrument:k.instrument,sourceSymbol:k.sourceSymbol,baseTimeframe:k.timeframe,label:k.instrument})),{id:session,mask});
+  const primary=practiceMarkets([{key:source.key,instrument:source.instrument,sourceSymbol:source.key.slice(source.instrument.length+2),baseTimeframe:old.timeframe,label:source.instrument}],{id:session,mask})[0];
+  const symbol=replayMarketSymbol(primary),originalLayout=old.layout;
+  if(!record(originalLayout)||!Array.isArray(originalLayout.cells)||!originalLayout.cells.length)throw Error('Legacy layout is unavailable.');
+  const provenance={marketKey:source.key,baseTimeframe:old.timeframe,fingerprint:source.fingerprint,sourceMode:'paged-v1'};
+  const rrContextSources={...(originalLayout.rrContextSources??{})};
+  if(rrContextSources[symbol]&&JSON.stringify(rrContextSources[symbol])!==JSON.stringify(provenance))throw Error('Legacy primary chart provenance differs.');
+  rrContextSources[symbol]=provenance;
+  for(const name of layoutSymbols(originalLayout,symbol)){
+   if(name===symbol)continue;
+   const chart=contextMarkets.find(k=>replayMarketSymbol(k)===name),savedSource=rrContextSources[name];
+   if(!chart||!record(savedSource)||savedSource.marketKey!==chart.key||savedSource.baseTimeframe!==chart.baseTimeframe||!/^[a-f0-9]{64}$/.test(savedSource.fingerprint??''))throw Error('Legacy context chart provenance unavailable.');
+  }
+  c={version:3,cursor,orderSequence:old.orderSequence,books:[{key:source.key,position:pos,pendingOrders:orders}],
+   layout:{...originalLayout,rrContextSources},speed:restoreReplaySpeed(old,source.intervalSeconds),speedMode:'time',
+   quantity:old.quantity,quantityPresets:old.quantityPresets,orderType:old.orderType,orderPrice:old.orderPrice,
+   ...Object.fromEntries(['maskVersion','riskEvents','strategyChecklist','managementObservations'].filter(k=>Object.hasOwn(old,k)).map(k=>[k,old[k]]))};
+  validateMarketExecution(c,trades);
+  if(!v2Workspace(c)||JSON.stringify({checkpoint:c,trades}).length>MAX_CHECKPOINT)throw Error('Invalid converted workspace.');
+ }catch{return keep('The original source, cursor, fills or chart layout could not be verified for the shared engine. No saved data was changed.');}
+ // No async work in the transaction. Recheck all persisted facts before the
+ // additive attribution update, and retain every pre-existing fill and value.
+ return db.transaction(()=>{
+  const row=rowFor(db,owner,session);
+  if(!row||row.revision!==first.revision||row.checkpoint_json!==first.checkpoint_json||row.start_time!==first.start_time||row.end_time!==first.end_time||JSON.stringify(allTrades(db,session))!==JSON.stringify(existing))return {error:'Session changed. Reopen before upgrading.',status:409} as const;
+  try{
+   assertMarketSourceIdentities(db,owner,start,end,c.cursor);
+   if(!validV2RiskSnapshot(db,row,m.accountId,c,c,trades,trades)||!validStrategyCheckpoint(db,owner,c,c,trades,trades,start/1000,false))throw Error('Existing risk or strategy evidence is incompatible.');
+  }catch{return keep('Existing risk or strategy evidence could not be verified for the shared engine. No saved data was changed.');}
+  const update=db.prepare('UPDATE replay_session_trades SET trade_json=? WHERE session_id=? AND trade_id=?');
+  for(const t of trades)if(update.run(JSON.stringify(t),session,t.id).changes!==1)throw Error('Legacy trade changed during upgrade.');
+  commitSnapshot(db,row,c,trades);
+  return {session:getReplaySession(db,owner,session)!,upgraded:true as const};
+ })();
+}
+
 export async function saveMultiMarketReplaySession(db:Db,owner:string,session:string,input:unknown,normalizedDir?:string){
  if(!record(input)||!integer(input.revision)||input.revision<0||!record(input.checkpoint)||!Array.isArray(input.trades)
   ||Object.keys(input).some(k=>!['revision','checkpoint','trades','concentrationObservations','navigation'].includes(k))||JSON.stringify(input).length>MAX_CHECKPOINT)return {error:'Invalid or oversized multi-market checkpoint.',status:400} as const;
@@ -561,7 +644,7 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
   if(navigation!==undefined)return false;
   // Development accounts retain their existing MNQ-only restriction;
   // ordinary practice always uses exactly the frozen required roots.
-  const required:string[]=m.requiredMarketsJson?JSON.parse(m.requiredMarketsJson):JSON.parse(m.monthPoolJson||'[]').length===3?['MNQ']:[];
+  const required=requiredReplayRoots(m);
   if(!required.length||JSON.stringify([...required].sort())!==JSON.stringify(c.cursor.sources.map((s:Json)=>s.instrument).sort()))return false;
   if(!prior&&m.sequence>1){
    const previous=accountRows(db,owner,m.accountId)[m.sequence-2];

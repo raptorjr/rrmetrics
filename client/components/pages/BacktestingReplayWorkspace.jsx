@@ -964,6 +964,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           <button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button>
         </div>
       </header>
+      {session.executionCompatibility&&<div className="shrink-0 px-3 py-1 text-xs text-text-secondary" role="status">{session.executionCompatibility}</div>}
       {concentrationWarning&&<div className="shrink-0 px-3 py-1 text-xs text-warning" role="status">{concentrationWarning} <button type="button" className="underline" onClick={()=>setConcentrationWarning('')}>Dismiss</button></div>}
       {saveError&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="alert">{saveError}</div>}
       {capitalExhausted&&<div className="shrink-0 px-3 py-2 text-xs text-negative" role="status">Account capital exhausted. Trading and restart are disabled. Save &amp; exit to review this session or create a new account.</div>}
