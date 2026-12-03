@@ -36,7 +36,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
-  marketSeries=null, marketBooks=null, onMarketFocus,
+  marketSeries=null, marketBooks=null, onMarketFocus, activeViewRef,
   fullHeight, captureRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -409,6 +409,10 @@ const ReplayTradeCanvasGrid = ({
     const appObserver=new MutationObserver(()=>{if(restoredRef.current)applyTheme();});
     appObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-appearance-colors']});
     if(captureRef)captureRef.current=()=>captureLayout(grid);
+    if(activeViewRef)activeViewRef.current=()=>{
+      const widgets=grid.getWidgets(),widget=widgets[Math.min(activeChartRef.current,widgets.length-1)];
+      return widget?{key:marketFor(widget.getSymbol())?.key,timeframe:widget.getTimeframe(),zone:widget.getChart().getExchangeTimeZone()||null}:null;
+    };
     if(pendingRef)pendingRef.current=(mode,through)=>{
       const pending=()=>grid.getWidgets().some(w=>widgetStateRef.current.get(w)?.loading||historyStatus(w,through)==='loading');
       if(mode==='clock')return liveRef.current.pagedMode&&grid.getWidgets().some(w=>widgetStateRef.current.get(w)?.loading||historyStatus(w,through)!=='ready');
@@ -423,6 +427,7 @@ const ReplayTradeCanvasGrid = ({
     return () => {
       themeObserver.disconnect();appObserver.disconnect();
       if(captureRef)captureRef.current=null;
+      if(activeViewRef)activeViewRef.current=null;
       if(pendingRef)pendingRef.current=null;
       history.dispose();historyRef.current=null;contextAbortRef.current?.abort();contextAbortRef.current=null;
       grid.destroy();

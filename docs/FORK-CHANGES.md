@@ -1,3 +1,7 @@
+## Playback navigation refinements
+
+- Go to jumps visually in one update while still executing all intervening orders and risk checks. The progress slider previews the historical date/time during dragging. Previous and Next candle follow the active chart's actual timeframe and market data gaps, using the same candle buckets as the chart.
+
 ## Multi-market backtest navigation
 
 - Restore beginning, previous candle, seekable progress, and explicit restart in unfinished multi-market backtests. Seeking is restricted to sessions without trades, exposure or risk/management evidence; restart requires confirmation and preserves source identities, order sequence, strategy and risk assignment while clearing attempt history and chart drawings. Go to reuses existing schedules: empty backtests seek directly; other sessions advance through all execution frames and respect risk pauses. Practice remains forward-only; completed/depleted sessions remain read-only. Browser acceptance pending.
