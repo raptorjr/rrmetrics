@@ -1,3 +1,7 @@
+## Replay price marker colour
+
+- TradeCanvas price-axis last-price marker and line now follow the forming OHLC candle's open, rather than the previous tick or previous candle close, consistently through host replay updates, timeframe changes and historical jumps. Existing custom marker colours remain available.
+
 ## Stable replay trading controls
 
 - Separate temporary playback/navigation availability from the displayed state of the order ticket, Personal risk and Strategy controls. The risk status no longer changes to Waiting for replay during routine navigation. Actual order and mutation guards, risk restrictions, invalid draft indications, and native disabled states remain enforced; paused market gaps still visibly restrict trading.
