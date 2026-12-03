@@ -546,7 +546,7 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
  if(navigation!==undefined&&(!['seek','restart'].includes(String(navigation))||typeof navigation!=='string'||input.concentrationObservations!==undefined))return {error:'Invalid replay navigation request.',status:400} as const;
  try{
   validateMarketExecution(c,trades);
-  if(!v2Workspace(c)||c.books.length<2)throw Error('Invalid multi-market workspace.');
+  if(!v2Workspace(c))throw Error('Invalid replay workspace.');
 
  }catch{return {error:'Invalid multi-market execution or workspace.',status:400} as const;}
  const first=rowFor(db,owner,session);
@@ -559,15 +559,20 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
   if(m.sequence!==m.sessionCount||(m.maskVersion??null)!==(c.maskVersion??null)||(prior&&![2,3].includes(prior.version)))return false;
   if(m.mode==='backtest')return true;
   if(navigation!==undefined)return false;
+  // Development accounts retain their existing MNQ-only restriction;
+  // ordinary practice always uses exactly the frozen required roots.
+  const required:string[]=m.requiredMarketsJson?JSON.parse(m.requiredMarketsJson):JSON.parse(m.monthPoolJson||'[]').length===3?['MNQ']:[];
+  if(!required.length||JSON.stringify([...required].sort())!==JSON.stringify(c.cursor.sources.map((s:Json)=>s.instrument).sort()))return false;
   if(!prior&&m.sequence>1){
    const previous=accountRows(db,owner,m.accountId)[m.sequence-2];
-   const version=previous?.checkpoint_json?JSON.parse(previous.checkpoint_json).version:null;
+   const checkpoint=previous?.checkpoint_json?JSON.parse(previous.checkpoint_json):null;
+   const version=checkpoint?.version;
+   // Only a new period can cross the V1/V3 boundary; the sealed period
+   // remains unchanged. Never silently add markets to a legacy account.
+   if(version===1)return c.version===3&&required.length===1&&singleInstrument(checkpoint)===required[0];
    if(![2,3].includes(version)||(version===3&&c.version!==3))return false;
   }
-  // A persistent practice account uses exactly the frozen required roots.
-  // Single-market and three-month development accounts stay on V1.
-  const required=m.requiredMarketsJson?JSON.parse(m.requiredMarketsJson):[];
-  return required.length>=2&&JSON.stringify([...required].sort())===JSON.stringify(c.cursor.sources.map((s:Json)=>s.instrument).sort());
+  return true;
  };
  if(!checkEligible(first))return {error:'This account is not eligible for the internal multi-market save path.',status:409} as const;
  if(c.cursor.sources.some((s:Json)=>s.firstTime*1000<start||s.lastTime*1000>end))return {error:'Historical sources are outside this session.',status:400} as const;

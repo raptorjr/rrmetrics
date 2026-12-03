@@ -18,7 +18,7 @@ const {replayMarketSymbol}=require('../../utils/replayChartMarkets');
 const {replayChartBucket}=require('../../utils/replayChartStep');
 const {replayControlPresentation}=require('../../utils/replayControlPresentation');
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
-const {replaySpeedAtPercent,replaySpeedPercent,clearReplayChartViewport,resetReplayChartLayout}=require('../../utils/historicalReplay');
+const {replaySpeedAtPercent,replaySpeedPercent,restoreReplaySpeed,timeframeSeconds,clearReplayChartViewport,resetReplayChartLayout}=require('../../utils/historicalReplay');
 const {createReplayRateMeter,replayRateLabel}=require('../../utils/replayRateMeter');
 const {replayPerformance:perf}=require('../../utils/replayPerformance');
 const {advancePlaybackBatch,MAX_PLAYBACK_BATCH_FRAMES}=require('../../utils/replayPlaybackBatch');
@@ -91,7 +91,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
     selection:{strategy:session.selectedStrategy??null,policy:session.strategyPolicy??'fixed',answers:sameStrategy?saved?.strategyChecklist?.answers??[]:[]},
     unavailable:!!session.strategySelectionUnavailable,selectionDirty:!!session.strategyVersionChanged,
     overridePending:false,management:saved?.managementObservations??[],
-    ticket:{speed:saved?.speed??session.priorSetup?.speed??60,quantity:saved?.quantity??session.priorSetup?.quantity??1,quantityPresets:saved?.quantityPresets??session.priorSetup?.quantityPresets??[1,2,3,5,10],orderType:saved?.orderType??'market',orderPrice:saved?.orderPrice??''}});
+    ticket:{speed:restoreReplaySpeed(saved||session.priorSetup,timeframeSeconds(session.priorSetup?.timeframe||market.baseTimeframe)),quantity:saved?.quantity??session.priorSetup?.quantity??1,quantityPresets:saved?.quantityPresets??session.priorSetup?.quantityPresets??[1,2,3,5,10],orderType:saved?.orderType??'market',orderPrice:saved?.orderPrice??''}});
   }).catch(e=>{if(!controller.signal.aborted)setLoadError(e.message||'Unable to load historical replay.');});
   return()=>{mounted.current=false;controller.abort();playingRef.current=false;};
  },[session.id,loadRevision]);
@@ -219,7 +219,12 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const togglePlay=()=>{if(playingRef.current){setPlay(false);void alignPausedMarket();return;}const m=modelRef.current;if(!readyNow(m)||lock.current||done(m)||m.overridePending||m.selectionDirty||noticeRef.current?.pause)return;concentrationRef.current?.resume();setPlay(true);};
  const selectedStepClock=(m,direction)=>{
   const view=activeViewRef.current?.(),market=m.loaded.markets.find(x=>x.key===view?.key);
-  if(!market)throw Error('Select an execution chart first.');
+  if(!market){
+   // Context charts cannot drive an unrelated source's execution steps.
+   const execution=m.loaded.markets.find(x=>x.key===m.activeKey);
+   if(!execution)throw Error('Select an execution chart first.');
+   return m.loaded.merged.displayedStepClock(m.cursor,execution.key,direction,replayChartBucket({timeframe:execution.baseTimeframe},execution.baseTimeframe));
+  }
   return m.loaded.merged.displayedStepClock(m.cursor,market.key,direction,replayChartBucket(view,market.baseTimeframe));
  };
  const changeFocus=key=>{
@@ -525,7 +530,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_300px] gap-1 overflow-auto">
     <div className="relative flex flex-col min-h-[320px] lg:min-h-0 min-w-0 overflow-hidden bg-bg-surface">
      <div className="relative flex flex-1 min-w-0 min-h-0" inert={busy&&navigating.current?true:undefined}>
-      <ChartGrid key={chartGeneration} ticker={loaded.markets[0].instrument} executionMarket={loaded.markets[0]} markets={loaded.markets} marketSeries={loaded.series} marketBooks={books} onMarketFocus={changeFocus} activeViewRef={activeViewRef}
+      <ChartGrid key={chartGeneration} ticker={loaded.markets[0].instrument} executionMarket={loaded.markets[0]} markets={loaded.chartMarkets??loaded.markets} marketSeries={loaded.series} marketBooks={books} onMarketFocus={changeFocus} activeViewRef={activeViewRef}
        fullHeight timeframe={loaded.markets[0].baseTimeframe} baseTimeframe={loaded.markets[0].baseTimeframe} availableTimeframes={loaded.markets[0].availableTimeframes}
        baseCandles={empty} pagedMode pagedSource={loaded.sources[0].loader} historicalStart={session.startTime} historicalEnd={session.endTime} practiceSession={session}
        replayTime={state.clock} onGoTo={goTo} jumpRevision={jumpRevision} spec={spec} currentPrice={price} captureRef={captureRef} pendingRef={chartPendingRef} restoreLayout={loaded.restoreLayout} freshLayout={loaded.freshLayout} onReady={setReady} onRestoreError={setError}

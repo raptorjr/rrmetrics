@@ -39,6 +39,34 @@ test('internal V2 SQLite save is atomic, owner/revision scoped, source verified 
    const fingerprint=pagedReplayFingerprint(start,end,datasets);
    sources.push({key:instrument+'::',instrument,intervalSeconds:60,loader:{fingerprint,totalBars:5,firstTime:time,lastTime:time+240,readPageAt:async(i:number)=>({firstIndex:i,bars:[bars[i]]})}});
   }
+  // A single book uses the same source-verified V3 transaction, including
+  // pending order queues, partial fills, final settlement and legacy rejection.
+  const solo=createReplaySession(db,'owner',{name:'Single market V3',startingBalance:10000,startTime,endTime})!;
+  const lcSolo=require('../../../client/utils/multiMarketLifecycle');
+  const soloSources=sources.slice(0,1),soloMerged=createMergedReplayCursor(soloSources);
+  const soloCtx={session:solo,profile:null,events:[]};
+  let soloR=await lcSolo.advanceLifecycleFrame(soloMerged,createMultiMarketReplay(soloSources,{multipleOrders:true}),soloMerged.initial(),soloCtx);
+  let soloState=soloR.state;
+  for(const price of [101,102]){
+   const order=await lcSolo.submitLifecycleOrder(soloMerged,soloState,soloR.cursor,'MNQ::',{type:'limit',direction:'short',quantity:1,price},soloCtx);
+   assert.equal(order.error,undefined);soloState=order.state;
+  }
+  const soloPayload=(revision:number)=>({revision,checkpoint:{...createMarketExecutionCheckpoint(soloState,soloR.cursor),layout:{kind:'grid',v:1,cells:[{}]},speedMode:'time',speed:1200,quantity:1,quantityPresets:[1,2,3,4,5],orderType:'market',orderPrice:''},trades:soloState.trades});
+  const saveSolo=(raw:unknown)=>saveMultiMarketReplaySession(db,'owner',solo.id,raw,dir);
+  assert.deepEqual(await saveSolo(soloPayload(0)),{revision:1});
+  const soloSaved=getReplaySession(db,'owner',solo.id)!;
+  assert.equal(soloSaved.checkpoint.books[0].pendingOrders.length,2);
+  assert.deepEqual((await restoreMarketExecution(soloMerged,soloSaved.checkpoint,soloSaved.trades)).state,clone(soloState));
+  const soloBad=clone(soloPayload(1));soloBad.checkpoint.cursor.sources[0].nextIndex=2;
+  assert.equal((await saveSolo(soloBad) as any).status,409);
+  while(!soloR.finished){soloR=await lcSolo.advanceLifecycleFrame(soloMerged,soloState,soloR.cursor,soloCtx);assert.equal(soloR.error,undefined);soloState=soloR.state;}
+  assert.deepEqual(await saveSolo(soloPayload(1)),{revision:2});
+  const soloCompleted=getReplaySession(db,'owner',solo.id)!;
+  assert.equal(soloCompleted.status,'completed');assert.equal(soloCompleted.tradeCount,1);
+  assert.equal(soloCompleted.trades?.[0]?.instrument,'MNQ');
+  // Keep the existing multi-market projection assertions isolated.
+  db.prepare('DELETE FROM replay_sessions WHERE id=?').run(solo.id);
+  db.prepare('DELETE FROM replay_accounts WHERE id=?').run(solo.accountId);
   const detail=createReplaySession(db,'owner',{name:'V2 test',startingBalance:10000,startTime,endTime})!;
   const session=detail.id;
   const merged=createMergedReplayCursor(sources);

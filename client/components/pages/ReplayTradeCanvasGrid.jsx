@@ -141,7 +141,7 @@ const ReplayTradeCanvasGrid = ({
   const marketFor=symbol=>liveRef.current.markets.find(m=>replayMarketSymbol(m)===symbol);
   const seriesFor=symbol=>{
     const live=liveRef.current;
-    if(live.marketSeries)return Object.hasOwn(live.marketSeries,symbol)?live.marketSeries[symbol]:null;
+    if(live.marketSeries)return Object.hasOwn(live.marketSeries,symbol)?live.marketSeries[symbol]:cacheRef.current.get(symbol);
     return symbol===live.executionSymbol
       ? {candles:live.baseCandles,baseTimeframe:live.baseTimeframe,loader:live.pagedSource}
       : cacheRef.current.get(symbol);
