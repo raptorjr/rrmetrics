@@ -56,6 +56,22 @@ async function createReplayPageLoader(market,start,end,request,signal,cachePages
   };
   const readPageAt=absolute=>readPage(pageNumberAt(absolute));
   const peekPageAt=absolute=>cache.get(pageNumberAt(absolute))||null;
+  // Binary-search immutable page timestamps before touching raw prices.
+  // The monotonic predicate is evaluated on timestamps, not on candle data.
+  // At most one page is required for the exact within-page boundary.
+  const firstMatchingIndex=async(predicate,from=0,to=index.totalBars)=>{
+    if(typeof predicate!=='function'||!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<from||to>index.totalBars)throw Error('Invalid indexed replay search.');
+    if(from===to)return to;
+    let lo=pageNumberAt(from),hi=pageNumberAt(to-1)+1;
+    while(lo<hi){const mid=Math.floor((lo+hi)/2);if(predicate(pages[mid].lastTime))hi=mid;else lo=mid+1;}
+    if(lo>=pages.length||pages[lo].firstIndex>=to)return to;
+    const descriptor=pages[lo],first=Math.max(from,descriptor.firstIndex),end=Math.min(to,descriptor.firstIndex+descriptor.count);
+    if(predicate(descriptor.firstTime))return first;
+    const page=await readPage(lo);
+    let a=first,b=end;
+    while(a<b){const mid=Math.floor((a+b)/2);if(predicate(page.bars[mid-page.firstIndex].time))b=mid;else a=mid+1;}
+    return a;
+  };
   // A consumer can stream a revealed prefix without keeping all source prices.
   // It owns any aggregated result, and must not reveal an incomplete base bar.
   const visitRevealed=async (from,replayTime,interval,visit)=>{
@@ -107,7 +123,7 @@ async function createReplayPageLoader(market,start,end,request,signal,cachePages
     return candles;
   };
   return {fingerprint:index.replaySource,totalBars:index.totalBars,firstTime:pages[0].firstTime,lastTime:pages[pages.length-1].lastTime,
-    readPageAt,peekPageAt,pageNumberAt,pageFirstIndexAt:absolute=>pages[pageNumberAt(absolute)].firstIndex,firstIndexAtOrAfterTime,visitRevealed,resizeCache,clearCache,get cacheSize(){return cache.size;},
+    readPageAt,peekPageAt,pageNumberAt,pageFirstIndexAt:absolute=>pages[pageNumberAt(absolute)].firstIndex,firstIndexAtOrAfterTime,firstMatchingIndex,visitRevealed,resizeCache,clearCache,get cacheSize(){return cache.size;},
     readNext,readThrough,readThroughTime,get nextPageStart(){return pageIndex<pages.length?pages[pageIndex].firstTime:Infinity;},get candles(){return candles;}};
 }
 module.exports={createReplayPageLoader,DEFAULT_CACHE_PAGES};

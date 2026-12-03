@@ -32,7 +32,7 @@ test('RR Metrics adapter has stable source identity and passes milliseconds and 
  }
  assert.equal(calls.length,8);assert.deepEqual(calls[1],{from:1,through:start+20,interval:10});
  const rewind=manager.sync([one,two,peer],(start+40)*1000);
- assert.deepEqual(one.bars,[]);
+ assert.deepEqual(one.bars,resampleBars(ms(raw.slice(0,3)),'1m',{weekStartsOn:1,timeZone:one.zone,dates:false}));
  await rewind;assert.deepEqual(one.bars,resampleBars(ms(raw.slice(0,4)),'1m',{weekStartsOn:1,timeZone:one.zone,dates:false}));
 });
 test('legacy immutable context source is bounded and only yields completed bars',async()=>{

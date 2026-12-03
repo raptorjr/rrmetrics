@@ -13,3 +13,11 @@ test('scheduled jump and next candle commit one final clock, not a series of int
  assert.ok(source.includes('practiceTimeLabel(seekDraft??state.clock,session)'));
  assert.ok(source.includes("await navigate('seek',target);}finally{setSeekDraft(null);}"));
 });
+
+test('Go to status cannot resize charts and Previous never requests scroll-to-end',()=>{
+ assert.ok(source.includes('role="status" className="absolute z-40 top-12 right-3'));
+ assert.ok(source.includes("return await navigateInside('seek',target,false)"));
+ assert.ok(source.includes('}else if(scroll)setJumpRevision(n=>n+1)'));
+ assert.ok(source.includes('scroll?clearReplayChartViewport(oldLayout):oldLayout'));
+ assert.ok(source.includes('canSkipIdleFrames(m.state,session,m.profile,m.overridePending)'));
+});

@@ -1,3 +1,7 @@
+## Replay navigation performance and chart stability
+
+- Go to status overlays the chart without changing its size. Schedule and candle step searches use page indexes, and unrestricted flat accounts can fast-seek forward without processing empty execution frames. Open orders, positions and enabled risk rules still use normal frame processing. Previous candle retains the chart viewport; TradeCanvas keeps verified candles instead of clearing/rebuilding the historical prefix. Browser acceptance pending.
+
 ## Playback navigation refinements
 
 - Go to jumps visually in one update while still executing all intervening orders and risk checks. The progress slider previews the historical date/time during dragging. Previous and Next candle follow the active chart's actual timeframe and market data gaps, using the same candle buckets as the chart.

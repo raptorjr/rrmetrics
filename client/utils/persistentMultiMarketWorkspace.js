@@ -6,7 +6,8 @@ const {replayMarketSymbol,carryPracticeLayout}=require('./replayChartMarkets');
 const {createMergedReplayCursor}=require('./mergedReplayCursor');
 const {createMultiMarketReplay}=require('./multiMarketReplay');
 const {createMarketExecutionCheckpoint,restoreMarketExecution,upgradeMarketExecutionCheckpoint}=require('./multiMarketCheckpoint');
-const {advanceLifecycleFrame}=require('./multiMarketLifecycle');
+const {advanceLifecycleFrame,capitalExhausted}=require('./multiMarketLifecycle');
+const {RULES}=require('./personalRisk');
 const {syncMarketRisk}=require('./multiMarketRisk');
 const {workingOrders}=require('./replayOrderQueue');
 
@@ -111,4 +112,20 @@ async function emptyNavigationState(loaded,state,target,session,profile,action){
  if(result.risk.events.length)throw Error('Navigation cannot create risk evidence.');
  return {...result,cursor,endedMarkets:await loaded.merged.endedMarkets(cursor)};
 }
-module.exports={usePersistentMultiMarket,executionMarkets,loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState};
+// A flat unrestricted account cannot generate fills or new risk evidence
+// between these clocks. Preserve all prior trades, masks, order IDs and
+// evidence, and advance through the ordinary monotonic checkpoint path.
+function canSkipIdleFrames(state,session,profile,overridePending=false){
+ return !overridePending&&!capitalExhausted(state,session)&&!state.books.some(b=>b.position||workingOrders(b).length)&&
+  (!profile||RULES.every(([id])=>profile.rules?.[id]?.mode==='off'));
+}
+async function advanceIdleToClock(loaded,state,target,session,profile,events,overridePending=false){
+ if(!canSkipIdleFrames(state,session,profile,overridePending)||target<state.clock)throw Error('Idle forward seek is not allowed.');
+ const {checkpoint:cursor,marks}=await loaded.merged.seek(target);
+ if(cursor.clock<state.clock)throw Error('Idle forward seek cannot rewind.');
+ const next={...state,clock:cursor.clock,books:state.books.map((b,i)=>({...b,lastBar:marks[i].bar}))};
+ const result=syncMarketRisk(next,{profile,session,events});
+ if(result.risk.events.length!==events.length)throw Error('Idle forward seek cannot create risk evidence.');
+ return {...result,cursor,endedMarkets:await loaded.merged.endedMarkets(cursor)};
+}
+module.exports={canSkipIdleFrames,advanceIdleToClock,usePersistentMultiMarket,executionMarkets,loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState};
