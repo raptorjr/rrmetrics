@@ -1,4 +1,4 @@
-const {compareTradeExits,tradeDayKey,formatVirtualKey}=require('../../utils/tradeChronology');
+const {compareTradeExits,tradeDayKey,formatVirtualKey,tradeExitWeekday}=require('../../utils/tradeChronology');
 const React = require('react');
 const { useMemo, useState } = React;
 const { getTradePL, runMonteCarloSimulation, groupTradesByDate } = require('../../utils/analytics');
@@ -10,7 +10,7 @@ const TradingTrendTile = require('./TradingTrendTile');
 
 const DEFINITIONS = [
   { id: 'dailyNetPL', label: 'Net Daily P/L', category: 'Charts', minColumns: 2, minRows: 2, defaultColumns: 6, defaultRows: 2, description: "Shows net profit and loss for each trading day over time." },
-  { id: 'equityCurve', label: 'Equity Curve', category: 'Charts', minColumns: 1, minRows: 2, defaultColumns: 4, defaultRows: 2, description: "Tracks cumulative profit and loss in exit-time order across the selected trades." },
+  { id: 'equityCurve', label: 'Equity Curve', category: 'Charts', minColumns: 1, minRows: 2, defaultColumns: 4, defaultRows: 2, description: "Tracks cumulative completed-trade profit and loss in execution reveal order for replay, and exit-time order for imported trades." },
   { id: 'performanceByDay', label: 'Performance by Day', category: 'Charts', minColumns: 1, minRows: 2, defaultColumns: 4, defaultRows: 2, description: "Shows total profit and loss grouped by weekday of trade exit." },
   { id: 'performanceByEntryTime', label: 'Performance by Entry Time', category: 'Charts', minColumns: 1, minRows: 2, defaultColumns: 6, defaultRows: 2, description: "Groups trades into 30-minute entry-time buckets and compares average or total P/L." },
   { id: 'monteCarloSimulation', label: 'Monte Carlo Simulation', category: 'Risk', minColumns: 2, minRows: 2, defaultColumns: 6, defaultRows: 2, description: "Runs repeated simulations of the observed trade outcomes to estimate evaluation pass probability and time to pass." },
@@ -189,11 +189,7 @@ const PerformanceByDayTile = ({ trades }) => {
   const stats = useMemo(() => {
     const days = dayNames.map((day, index) => ({ day, index, count: 0, wins: 0, losses: 0, breakevens: 0, totalPL: 0 }));
     trades.forEach(trade => {
-      const weekday = new Intl.DateTimeFormat('en-US', {
-        timeZone: getDisplayTimeZone(),
-        weekday: 'short',
-      }).format(new Date(trade.exitTime));
-      const day = days[dayNames.indexOf(weekday)];
+      const day = days[tradeExitWeekday(trade,getDisplayTimeZone())];
       const pl = getTradePL(trade);
       day.count++; day.totalPL += pl;
       if (isBreakevenTrade(trade)) day.breakevens++;
@@ -207,7 +203,7 @@ const PerformanceByDayTile = ({ trades }) => {
   const chartWidth = width - pad.left - pad.right, chartHeight = height - pad.top - pad.bottom;
   const yForValue = value => pad.top + ((axis.max - value) / (axis.max - axis.min)) * chartHeight;
   const zeroY = yForValue(0), gap = chartWidth / 7, barWidth = gap * 0.58;
-  return <Panel title={<span className="flex items-center gap-1">Performance by Day <InfoTooltip text="Groups trades by the weekday they exited, using your selected display time zone. Avg P/L is the average result per trade for that weekday; Total P/L is the combined result. The table breaks results down into trade count, wins, losses, win rate, total P/L and average P/L." /></span>}>
+  return <Panel title={<span className="flex items-center gap-1">Performance by Day <InfoTooltip text="Groups replay trades by the weekday of their Calendar exit day; imported trades use your selected display time zone. Avg P/L is the average result per trade for that weekday; Total P/L is the combined result. The table breaks results down into trade count, wins, losses, win rate, total P/L and average P/L." /></span>}>
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 mb-1">
       <div className="flex bg-bg-input rounded-lg p-0.5 text-xs">
         <button onClick={() => setMode('avg')} className={'px-2.5 py-1 rounded-md ' + (mode === 'avg' ? 'bg-accent text-accent-text' : 'text-text-secondary')}>Avg P/L</button>
