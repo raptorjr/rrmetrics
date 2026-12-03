@@ -156,6 +156,37 @@ function createMergedReplayCursor(sources){
   }
   return null;
  };
- return {initial,nextFrame,restore,endedMarkets,seek,nextScheduledClock,firstClock,endClock};
+ // A displayed candle may contain many source bars. Locate its actual
+ // bucket boundaries, not an arbitrary number of execution-clock ticks.
+ // The host supplies the exact same bucket function used by chart history.
+ const displayedStepClock=async(cp,key,direction,bucket)=>{
+  validate(cp);
+  const i=descriptors.findIndex(d=>d.key===key);
+  if(i<0||!['previous','next'].includes(direction)||typeof bucket!=='function'||cp.clock===null)fail('Invalid chart step.');
+  const d=descriptors[i],s=cp.sources[i];
+  if(!s.nextIndex)fail('No revealed candle for the selected chart.');
+  const current=bucket(s.lastTimeRevealed);
+  if(!Number.isFinite(current))fail('Invalid chart candle boundary.');
+  if(direction==='previous'){
+   let lo=0,hi=s.nextIndex;
+   while(lo<hi){
+    const mid=Math.floor((lo+hi)/2),bar=await read(i,mid);
+    if(bucket(bar.time)<current)lo=mid+1;else hi=mid;
+   }
+   if(lo===0)return firstClock;
+   const first=await read(i,lo);
+   return Math.max(firstClock,first.time+d.intervalSeconds-1);
+  }
+  let lo=s.nextIndex,hi=d.barCount;
+  while(lo<hi){
+   const mid=Math.floor((lo+hi)/2),bar=await read(i,mid);
+   if(bucket(bar.time)<=current)lo=mid+1;else hi=mid;
+  }
+  // No later displayed candle before the account boundary: process the
+  // remaining execution frames and settle normally.
+  if(lo>=d.barCount)return endClock;
+  return Math.min(endClock,(await read(i,lo)).time+d.intervalSeconds);
+ };
+ return {initial,nextFrame,restore,endedMarkets,seek,nextScheduledClock,displayedStepClock,firstClock,endClock};
 }
 module.exports={createMergedReplayCursor};
