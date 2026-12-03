@@ -25,6 +25,12 @@ async function request(url, options) {
   if (!response.ok) throw Error(data.error || 'Request failed.');
   return data;
 }
+async function compatibleReplaySession(session){
+ if(session.checkpoint?.version!==1)return session;
+ const {session:compatible}=await request('/api/backtesting/replay-sessions/'+encodeURIComponent(session.id)+'/upgrade-execution',{
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:session.revision})});
+ return compatible;
+}
 function SessionActions({session,disabled,onAction,onStatistics,onHistory}){
   const trigger=useRef(null),menu=useRef(null);
   const [open,setOpen]=useState(false),[style,setStyle]=useState({visibility:'hidden'});
@@ -168,7 +174,7 @@ function ReplaySessionsPage({onStatistics}) {
   };
   const resume = async id => {
     setBusy(true);setError('');
-    try { const {session}=await request('/api/backtesting/replay-sessions/'+encodeURIComponent(id));if(session.sealed||session.status==='completed'||session.accountStatus==='depleted'){setHistory(session);return;}setActive(session); }
+    try { const {session}=await request('/api/backtesting/replay-sessions/'+encodeURIComponent(id));if(session.sealed||session.status==='completed'||session.accountStatus==='depleted'){setHistory(session);return;}setActive(await compatibleReplaySession(session)); }
     catch(e){setError(e.message);}finally{setBusy(false);}
   };
   const playAccount=async group=>{
@@ -197,7 +203,7 @@ function ReplaySessionsPage({onStatistics}) {
   const switchSession=async id=>{
     const {session}=await request('/api/backtesting/replay-sessions/'+encodeURIComponent(id));
     if(session.sealed||session.status==='completed'||session.accountStatus==='depleted')throw Error('This session is read-only. Open its trade history from the session list.');
-    setActive(session);
+    setActive(await compatibleReplaySession(session));
   };
   if(preview)return <MultiMarketPreviewWorkspace key={preview.id} session={preview} datasets={datasets} onExit={()=>setPreview(null)}/>;
   if(active&&usePersistentMultiMarket(datasets,active))return <PersistentMultiMarketWorkspace key={active.id} session={active} datasets={datasets} sessions={sessions.filter(s=>s.mode===active.mode&&!s.sealed&&s.status!=='completed'&&s.accountStatus!=='depleted')} onSwitchSession={switchSession} onExit={()=>{setActive(null);void load();}}/>;
