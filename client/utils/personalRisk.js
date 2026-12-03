@@ -1,4 +1,4 @@
-const {replayTradingDay,buildMarketReplayStatistics}=require('./replayDailyStats');
+const {replayTradingDay,executionTradingDay,executionInterval,buildMarketReplayStatistics}=require('./replayDailyStats');
 const RULES=[
  ['dailyLoss','Daily loss'],['dailyProfit','Daily profit target'],['trades','Closed trades'],['wins','Winning trades'],['losses','Losing trades'],['streak','Consecutive losses']
 ];
@@ -7,7 +7,7 @@ const increasesExposure=(position,direction)=>!position||position.direction===di
 function marketRiskMetrics(session,closed,books,day,legacyInstrument=null){
  const stats=buildMarketReplayStatistics([],closed,books,false,legacyInstrument).day(day);
  let streak=0;
- for(const trade of closed){if(replayTradingDay(trade.exitTime)===day)streak=trade.pnl<0?streak+1:0;}
+ for(const trade of closed){if(executionTradingDay(trade.exitTime,executionInterval(trade,books))===day)streak=trade.pnl<0?streak+1:0;}
  const cash=session.startingBalance+closed.reduce((n,t)=>n+t.pnl,0) +books.reduce((sum,b)=>sum+(b.position?.realizedPnl??0),0);
  const realized=stats.realizedPnl;
  const baseline=realized==null?null:Math.max(0,cash-realized);
