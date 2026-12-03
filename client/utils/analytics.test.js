@@ -202,3 +202,39 @@ test('Sharpe ratio handles constant daily P/L without reporting zero risk-adjust
   assert.equal(calculateSharpeRatio(flatDays), 0);
   assert.equal(calculateSortinoRatio(positiveDays), Infinity);
 });
+
+
+test('Calendar and shared analytics use the same decisive-trade win rate',()=>{
+ const {calculateWinRate,groupTradesByDate}=require('./analytics');
+ const trades=[makeTrade(100),makeTrade(-40),makeTrade(0),{...makeTrade(0,0.1),manualPL:undefined}];
+ const day=Object.values(groupTradesByDate(trades))[0];
+ assert.equal(day.tradeCount,4);
+ assert.equal(calculateWinRate(day.trades),50);
+ assert.equal(calculateAnalytics(day.trades).winRate,50);
+ assert.equal(calculateWinRate([makeTrade(0)]),0);
+ assert.equal(calculateWinRate([]),0);
+});
+test('classic replay drawdown follows actual reveal order, with stable same-frame order and legacy fallback',()=>{
+ const {compareTradeExits}=require('./tradeChronology');
+ const base=Date.parse('2026-01-05T15:00:00Z')/1000;
+ const t=(id,pnl,raw,reveal,order,session='a')=>({...makeTrade(pnl),domain:'backtesting',replaySessionId:session,replayTradeId:id,exitTime:new Date((base+raw)*1000).toISOString(),...(reveal==null?{}:{revealedAt:base+reveal,replayOrder:order})});
+ const a=t('fast',100,50,60,0),b=t('slow',-50,0,120,1),c=t('same-cut',-80,110,120,2);
+ const trades=[c,b,a];
+ assert.deepEqual([...trades].sort(compareTradeExits).map(t=>t.replayTradeId),['fast','slow','same-cut']);
+ assert.equal(calculateMaxDrawdown(trades),130);
+ assert.equal(calculateMaxDrawdown(trades.map(({revealedAt,replayOrder,...t})=>t)),80);
+ const pooled=[t('legacy',-10,90,null,0,'b'),c,b,a];
+ assert.deepEqual(pooled.sort(compareTradeExits).map(t=>t.replayTradeId),['fast','legacy','slow','same-cut']);
+ assert.deepEqual([b,c].sort(compareTradeExits),[b,c]);
+});
+test('replay weekday charts agree with virtual and classic Calendar days independently of display timezone',()=>{
+ const {tradeExitWeekday,tradeDayKey}=require('./tradeChronology');
+ const instant='2026-09-06T22:05:00Z';
+ const classic={domain:'backtesting',exitTime:instant};
+ const practice={domain:'practice',exitTime:instant,exitDay:'2026-09-07',virtualExitDayKey:'0001-01-07'};
+ assert.equal(tradeDayKey(classic),'2026-09-06');
+ assert.equal(tradeExitWeekday(classic,'Europe/Stockholm'),0);
+ assert.equal(tradeExitWeekday(practice,'America/New_York'),1);
+ assert.equal(tradeExitWeekday(practice,'Europe/Stockholm'),1);
+ assert.equal(tradeExitWeekday({exitTime:instant},'Europe/Stockholm'),1);
+});
