@@ -273,5 +273,44 @@ test('internal V2 SQLite save is atomic, owner/revision scoped, source verified 
   assert.equal((await rSave(rPayload(1,invalid,lost.risk.events)) as any).status,400);
   assert.deepEqual(await rSave(rPayload(1,lost.state,lost.risk.events)),{revision:2});
   assert.deepEqual(getReplaySession(db,'owner',queueRisk.id)!.checkpoint.books[0].pendingOrders,[]);
+
+  // Navigation is a separate revision-checked transaction. Ordinary saves
+  // never rewind; only an explicit restart discards a traded attempt.
+  const navigationDetail=createReplaySession(db,'owner',{name:'Navigation V3',startingBalance:10000,startTime,endTime,riskProfile:{id:profile.id,version:1}})!;
+  const nc=createMergedReplayCursor(sources);
+  const navLoaded={merged:nc,sources};
+  const {emptyNavigationState}=require('../../../client/utils/persistentMultiMarketWorkspace');
+  const navContext={session:navigationDetail,profile,events:[]};
+  let nr=await lifecycle.advanceLifecycleFrame(nc,createMultiMarketReplay(sources,{multipleOrders:true}),nc.initial(),navContext);
+  const navSave=(raw:unknown)=>saveMultiMarketReplaySession(db,'owner',navigationDetail.id,raw,dir);
+  const navPayload=(revision:number,r:any,action?:string)=>({revision,checkpoint:{...snapshot(),...createMarketExecutionCheckpoint(r.state,r.cursor),...(r.risk.events.length?{riskEvents:r.risk.events}:{})},trades:r.state.trades,...(action?{navigation:action}:{})});
+  assert.deepEqual(await navSave(navPayload(0,nr)),{revision:1});
+  const firstNav=nr;
+  nr=await emptyNavigationState(navLoaded,nr.state,nc.firstClock+120,navigationDetail,profile,'seek');
+  assert.deepEqual(await navSave(navPayload(1,nr,'seek')),{revision:2});
+  assert.equal((await navSave(navPayload(2,firstNav)) as any).status,409);
+  assert.equal((await navSave(navPayload(1,firstNav,'seek')) as any).status,409);
+  assert.deepEqual(await navSave(navPayload(2,firstNav,'seek')),{revision:3});
+  nr=await emptyNavigationState(navLoaded,nr.state,nc.firstClock+120,navigationDetail,profile,'seek');
+  assert.deepEqual(await navSave(navPayload(3,nr,'seek')),{revision:4});
+  nr.state=submitMarketReplayOrder(nr.state,'MNQ::',{type:'market',direction:'long',quantity:2}).state;
+  nr.state=closeMarketReplayPosition(nr.state,'MNQ::',marketBook(nr.state,'MNQ::').position.id).state;
+  nr.state=submitMarketReplayOrder(nr.state,'MGC::',{type:'limit',direction:'short',quantity:1,price:204}).state;
+  assert.deepEqual(await navSave(navPayload(4,nr)),{revision:5});
+  const reset=await emptyNavigationState(navLoaded,nr.state,nc.firstClock,navigationDetail,profile,'restart');
+  assert.equal((await navSave(navPayload(5,reset,'seek')) as any).status,409);
+  assert.equal((await navSave(navPayload(5,reset)) as any).status,409);
+  assert.equal(getReplaySession(db,'owner',navigationDetail.id)!.tradeCount,1);
+  assert.deepEqual(await navSave(navPayload(5,reset,'restart')),{revision:6});
+  const restarted=getReplaySession(db,'owner',navigationDetail.id)!;
+  assert.equal(restarted.balance,10000);assert.equal(restarted.tradeCount,0);
+  assert.equal(restarted.checkpoint.orderSequence,nr.state.sequence);
+  assert.ok(restarted.checkpoint.books.every((b:any)=>!b.position&&!b.pendingOrders.length));
+  assert.equal(restarted.riskProfile.id,profile.id);assert.equal(restarted.riskHistory.length,1);
+  assert.equal(restarted.lastReplayTime,new Date(nc.firstClock*1000).toISOString());
+  assert.equal((await navSave(navPayload(5,nr)) as any).status,409);
+  const endNav=await emptyNavigationState(navLoaded,reset.state,nc.endClock,navigationDetail,profile,'seek');
+  assert.deepEqual(await navSave(navPayload(6,endNav,'seek')),{revision:7});
+  assert.equal((await navSave(navPayload(7,reset,'restart')) as any).status,409);
  }finally{db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });

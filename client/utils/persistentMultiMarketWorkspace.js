@@ -97,4 +97,18 @@ function createCheckpointWriter(revision,request){
   assigned(next){if(!Number.isSafeInteger(next)||next!==revision+1||busy){conflict=true;throw Error('Unexpected risk assignment revision. Reopen session.');}revision=next;saved=null;}
  };
 }
-module.exports={usePersistentMultiMarket,executionMarkets,loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter};
+function canNavigateBacktest(session,state,riskEvents,management){
+ return session.mode==='backtest'&&!state.trades.length&&!state.books.some(b=>b.position||workingOrders(b).length)&&!riskEvents.length&&!management.length;
+}
+async function emptyNavigationState(loaded,state,target,session,profile,action){
+ if(!['seek','restart'].includes(action)||session.mode!=='backtest')throw Error('Virtual practice is forward-only.');
+ if(action==='seek'&&(state.trades.length||state.books.some(b=>b.position||workingOrders(b).length)))throw Error('Cannot seek after execution or while orders are working.');
+ if(action==='restart'&&target!==loaded.merged.firstClock)throw Error('Restart requires the first common frame.');
+ const {checkpoint:cursor,marks}=await loaded.merged.seek(target);
+ const fresh=createMultiMarketReplay(loaded.sources,{multipleOrders:true});
+ const empty={...fresh,clock:cursor.clock,sequence:state.sequence,books:fresh.books.map((b,i)=>({...b,lastBar:marks[i].bar}))};
+ const result=syncMarketRisk(empty,{profile,session,events:[]});
+ if(result.risk.events.length)throw Error('Navigation cannot create risk evidence.');
+ return {...result,cursor,endedMarkets:await loaded.merged.endedMarkets(cursor)};
+}
+module.exports={usePersistentMultiMarket,executionMarkets,loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState};

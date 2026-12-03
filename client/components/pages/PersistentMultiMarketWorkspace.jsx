@@ -16,8 +16,8 @@ const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
 const ConcentrationControls=require('../shared/ConcentrationControls');
 const {replayMarketSymbol}=require('../../utils/replayChartMarkets');
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
-const {replaySpeedAtPercent,replaySpeedPercent,replayHourDuration}=require('../../utils/historicalReplay');
-const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter}=require('../../utils/persistentMultiMarketWorkspace');
+const {replaySpeedAtPercent,replaySpeedPercent,replayHourDuration,clearReplayChartViewport,resetReplayChartLayout}=require('../../utils/historicalReplay');
+const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState}=require('../../utils/persistentMultiMarketWorkspace');
 const {marketBook,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
 const {advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition,capitalExhausted}=require('../../utils/multiMarketLifecycle');
 const {syncMarketRisk}=require('../../utils/multiMarketRisk');
@@ -45,6 +45,8 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const toggleFullscreen=async()=>{try{if(document.fullscreenElement===workspaceRef.current)await document.exitFullscreen();else await workspaceRef.current.requestFullscreen();}catch{setError('Fullscreen is not available in this browser.');}};
  const [model,setModel]=useState(null),modelRef=useRef(null);
  const [loadError,setLoadError]=useState(''),[loadRevision,setLoadRevision]=useState(0),[chartReady,setChartReady]=useState(false),chartReadyRef=useRef(false);
+ const [jumpRevision,setJumpRevision]=useState(0),[chartGeneration,setChartGeneration]=useState(0),[seekDraft,setSeekDraft]=useState(null),seekDraftRef=useRef(null);
+ const [goingTo,setGoingTo]=useState(false),stopGoTo=useRef(false),navigating=useRef(false);
  const [playing,setPlaying]=useState(false),playingRef=useRef(false),[busy,setBusy]=useState(false),lock=useRef(null),closing=useRef(false),mounted=useRef(false);
  const [error,setError]=useState(''),[saveError,setSaveError]=useState(''),[savedStatus,setSavedStatus]=useState(''),[notice,setNotice]=useState(null),noticeRef=useRef(null);
  const [review,setReview]=useState(null),[reviewRefresh,setReviewRefresh]=useState(0),[editingPresets,setEditingPresets]=useState(false),[presetDraft,setPresetDraft]=useState(['1','2','3','5','10']);
@@ -61,6 +63,8 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const setReady=ready=>{chartReadyRef.current=ready;setChartReady(ready);};
  const readyNow=(m=modelRef.current)=>!!m&&chartReadyRef.current&&!writer.current.conflict&&!chartPendingRef.current?.('clock',m.state.clock);
  const done=m=>m.state.clock===m.loaded.merged.endClock||capitalExhausted(m.state,session);
+ const maySeek=m=>!!m&&!done(m)&&!m.selectionDirty&&!m.overridePending&&!m.unavailable&&!noticeRef.current?.pause&&canNavigateBacktest(session,m.state,m.risk.events,m.management);
+ const mayRestart=m=>!!m&&session.mode==='backtest'&&!done(m)&&!m.unavailable&&!m.selectionDirty&&!m.overridePending;
  useEffect(()=>{
   mounted.current=true;const controller=new AbortController();
   setLoadError('');setReady(false);setPlay(false);
@@ -131,7 +135,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  useEffect(()=>{const timer=setInterval(()=>{if(!closing.current&&readyNow()&&!lock.current)void saveRef.current(false);},5000);return()=>clearInterval(timer);},[]);
  const exit=async()=>{
   if(closing.current)return;
-  closing.current=true;setSavingExit(true);setPlay(false);
+  closing.current=true;stopGoTo.current=true;setSavingExit(true);setPlay(false);
   try{
    if(lock.current)await lock.current.done;
    if(!modelRef.current||!chartReadyRef.current||writer.current.conflict){
@@ -176,11 +180,95 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const togglePlay=()=>{if(playingRef.current){setPlay(false);return;}const m=modelRef.current;if(!readyNow(m)||lock.current||done(m)||m.overridePending||m.selectionDirty||noticeRef.current?.pause)return;concentrationRef.current?.resume();setPlay(true);};
  const next=()=>{setPlay(false);void command(async()=>{concentrationRef.current?.resume();return step(modelRef.current);});};
  const changeFocus=key=>{
-  const m=modelRef.current;if(!m||!m.loaded.markets.some(x=>x.key===key)||key===m.activeKey)return;
+  const m=modelRef.current;if(!m||navigating.current||!m.loaded.markets.some(x=>x.key===key)||key===m.activeKey)return;
   // A changed focus clears the context-specific draft and assessment.
   // In-flight submissions verify the exact captured model before committing.
   arm(false);previousTicket.current=MARKET_DRAFT;
   commit({...m,activeKey:key,ticket:{...m.ticket,orderType:'market',orderPrice:''},selection:{...m.selection,answers:[]}});
+ };
+ // Save the old cut before a revision-checked navigation; do not show
+ // the new execution state until its checkpoint has been accepted.
+ const navigateInside=async(action,target)=>{
+  let m=modelRef.current;
+  if(!readyNow(m)||(action==='seek'?!maySeek(m):!mayRestart(m)))throw Error('Replay navigation is not available.');
+  await saveInside(true);
+  m=modelRef.current;
+  if(!readyNow(m)||(action==='seek'?!maySeek(m):!mayRestart(m)))throw Error('Replay navigation context changed.');
+  const next=await emptyNavigationState(m.loaded,m.state,target,session,m.profile,action);
+  if(action==='seek'&&next.state.clock===m.state.clock)return true;
+  const oldLayout=captureRef.current?.();
+  if(!oldLayout)throw Error('Chart layout is not ready.');
+  const restart=action==='restart',layout=restart?resetReplayChartLayout(oldLayout):clearReplayChartViewport(oldLayout);
+  const selection=restart?{...m.selection,answers:[]}:m.selection;
+  const ticket=restart?{...m.ticket,orderType:'market',orderPrice:''}:m.ticket;
+  const management=restart?[]:m.management;
+  const payload=workspaceSnapshot({state:next.state,cursor:next.cursor,session,layout,ticket,riskEvents:next.risk.events,selection,unavailable:m.unavailable,management});
+  await writer.current.save({...payload,navigation:action});
+  if(!mounted.current)return false;
+  arm(false);setSaveError('');setError('');setSavedStatus('Saved');
+  if(restart){
+   observations.current.clear();noticeRef.current=null;setNotice(null);setReview(null);setReviewRefresh(n=>n+1);previousTicket.current=MARKET_DRAFT;
+   setReady(false);setChartGeneration(n=>n+1);
+  }else setJumpRevision(n=>n+1);
+  commit({...modelRef.current,...next,selection,ticket,management,loaded:restart?{...m.loaded,restoreLayout:layout,freshLayout:false}:m.loaded});
+  return true;
+ };
+ const navigate=async(action,target)=>{
+  setPlay(false);
+  if(lock.current)await lock.current.done;
+  return command(async()=>{navigating.current=true;try{return await navigateInside(action,target);}finally{navigating.current=false;}});
+ };
+ const jumpStart=async()=>{
+  setPlay(false);
+  const m=modelRef.current;if(!maySeek(m))return;
+  if(await askConfirm({title:'Jump to beginning?',message:'All charts will return to the first common completed frame.',confirmLabel:'Jump to beginning'}))await navigate('seek',m.loaded.merged.firstClock);
+ };
+ const previous=()=>{
+  const m=modelRef.current;if(maySeek(m)&&m.state.clock>m.loaded.merged.firstClock)void navigate('seek',m.state.clock-1);
+ };
+ const restart=async()=>{
+  setPlay(false);
+  const m=modelRef.current;if(!mayRestart(m))return;
+  if(await askConfirm({title:'Restart replay session?',message:'This permanently clears simulated trades, open positions, working orders and trade reviews for this session, and restores the starting balance. Chart drawings are cleared; layout and indicators are kept.',danger:true,confirmLabel:'Restart session'}))await navigate('restart',m.loaded.merged.firstClock);
+ };
+ const goTo=async option=>{
+  setPlay(false);
+  if(lock.current)await lock.current.done;
+  return command(async()=>{
+   let m=modelRef.current;
+   if(!readyNow(m)||done(m)||m.selectionDirty||m.overridePending||noticeRef.current?.pause)throw Error('Replay is not ready for Go to.');
+   stopGoTo.current=false;navigating.current=true;setGoingTo(true);
+   try{
+    const target=await m.loaded.merged.nextScheduledClock(m.cursor,m.activeKey,option);
+    if(target==null)throw Error('No matching scheduled occurrence in the remaining historical data.');
+    if(stopGoTo.current||closing.current)return false;
+    if(maySeek(m))return await navigateInside('seek',target);
+    // With evidence (or in Practice), advance every intervening frame.
+    let count=0,lastError='';
+    while(m.state.clock<target&&!done(m)&&!stopGoTo.current&&!closing.current&&mounted.current&&!noticeRef.current?.pause){
+     let r;
+     try{r=await advanceLifecycleFrame(m.loaded.merged,m.state,m.cursor,context(m,session));}
+     catch(e){lastError=e.message;break;}
+     if(r.error){lastError=r.error;break;}
+     collect(m.state,r.state);
+     noticeRef.current=riskNotice(m.profile,m.risk.events,r.risk,noticeRef.current);
+     m={...m,state:r.state,cursor:r.cursor,risk:r.risk,endedMarkets:r.endedMarkets};
+     const problem=r.outcomes?.find(o=>o.error);if(problem){lastError=problem.error;break;}
+     if(++count%100===0){
+      commit({...modelRef.current,state:m.state,cursor:m.cursor,risk:m.risk,endedMarkets:m.endedMarkets});
+      await new Promise(resolve=>setTimeout(resolve,0));
+     }
+    }
+    if(!mounted.current)return false;
+    commit({...modelRef.current,state:m.state,cursor:m.cursor,risk:m.risk,endedMarkets:m.endedMarkets});
+    setJumpRevision(n=>n+1);setNotice(noticeRef.current);setError(lastError);
+    return !lastError;
+   }finally{navigating.current=false;setGoingTo(false);}
+  });
+ };
+ const finishSeek=()=>{
+  const target=seekDraftRef.current;seekDraftRef.current=null;setSeekDraft(null);
+  if(target!=null)void navigate('seek',target);
  };
  const canAct=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&fresh(m.state,marketBook(m.state,key))&&!m.endedMarkets.includes(key);
  const addingBlocked=(m,direction,key)=>increasesExposure(marketBook(m.state,key)?.position,direction)&&(m.overridePending||m.selectionDirty||noticeRef.current?.pause||m.risk.rows.some(r=>r.locked)||m.unavailable||(m.selection.strategy?.definition.enforcement==='lock'&&!evaluateChecklist(m.selection.strategy.definition,m.selection.answers).eligible&&!armedRef.current));
@@ -277,7 +365,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const reviewTrade=trade=>{setPlay(false);void command(async()=>{if(unsafe(modelRef.current.state))throw Error('Close positions and cancel orders before opening a review.');await saveInside(true);setReview(trade);return true;});};
  const switchTo=async id=>{
   if(id===session.id||!onSwitchSession||closing.current)return;
-  closing.current=true;setSavingExit(true);setPlay(false);
+  closing.current=true;stopGoTo.current=true;setSavingExit(true);setPlay(false);
   try{
    if(lock.current)await lock.current.done;
    if(!await save(true))return;
@@ -303,6 +391,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   cancelPendingOrder:id=>cancel(m.activeKey,id),closeFromChart:id=>close(m.activeKey,id),moveToBreakeven:()=>breakeven(m.activeKey,position?.id),
   blocked:direction=>!ready||finished||!fresh(state,active)||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),
   closeDisabled:!ready||!fresh(state,active),compactPositions:true,marketLabel:market?.label}:null;
+ const canSeek=ready&&maySeek(m),canRestart=ready&&mayRestart(m);
  const canChange=ready&&!finished&&flat&&!m?.overridePending;
  const canEdit=ready&&!finished&&!m?.selectionDirty&&!m?.overridePending;
  const managementAnswer=(conditionId,answer)=>{const now=modelRef.current,b=marketBook(now.state,now.activeKey);if(lock.current||!readyNow(now)||done(now)||!b?.position||!now.selection.strategy?.definition.conditions.some(c=>c.id===conditionId&&c.section==='management'))return;const old=now.management.filter(e=>e.tradeId===b.position.id&&e.conditionId===conditionId).at(-1);if((old?.answer??'unknown')===answer||now.management.length>=20000)return;patch({management:[...now.management,{tradeId:b.position.id,conditionId,answer,time:now.state.clock-1}]});};
@@ -316,11 +405,11 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   {loadError?<div role="alert" className="p-6 text-negative text-sm">{loadError} <button className="underline" onClick={()=>setLoadRevision(v=>v+1)}>Retry</button></div>:!loaded?<div role="status" className="p-6 text-text-secondary">Loading historical markets…</div>:<>
    <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_300px] gap-1 overflow-auto">
     <div className="flex flex-col min-h-[320px] lg:min-h-0 min-w-0 overflow-hidden bg-bg-surface">
-     <div className="relative flex flex-1 min-w-0 min-h-0">
-      <ChartGrid ticker={loaded.markets[0].instrument} executionMarket={loaded.markets[0]} markets={loaded.markets} marketSeries={loaded.series} marketBooks={books} onMarketFocus={changeFocus}
+     <div className="relative flex flex-1 min-w-0 min-h-0" inert={busy&&navigating.current?true:undefined}>
+      <ChartGrid key={chartGeneration} ticker={loaded.markets[0].instrument} executionMarket={loaded.markets[0]} markets={loaded.markets} marketSeries={loaded.series} marketBooks={books} onMarketFocus={changeFocus}
        fullHeight timeframe={loaded.markets[0].baseTimeframe} baseTimeframe={loaded.markets[0].baseTimeframe} availableTimeframes={loaded.markets[0].availableTimeframes}
        baseCandles={empty} pagedMode pagedSource={loaded.sources[0].loader} historicalStart={session.startTime} historicalEnd={session.endTime} practiceSession={session}
-       replayTime={state.clock} spec={spec} currentPrice={price} captureRef={captureRef} pendingRef={chartPendingRef} restoreLayout={loaded.restoreLayout} freshLayout={loaded.freshLayout} onReady={setReady} onRestoreError={setError}
+       replayTime={state.clock} onGoTo={goTo} jumpRevision={jumpRevision} spec={spec} currentPrice={price} captureRef={captureRef} pendingRef={chartPendingRef} restoreLayout={loaded.restoreLayout} freshLayout={loaded.freshLayout} onReady={setReady} onRestoreError={setError}
        position={position} closedTrades={state.trades} chartMenuItems={menu}
        onOrderModify={({orderId,newPrice},key)=>move(key,orderId,newPrice)} onOrderCancel={({orderId},key)=>cancel(key,orderId)}
        onPositionModify={({positionId,stopLoss,takeProfit},key)=>protect(key,positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={({positionId},key)=>close(key,positionId)}/>
@@ -329,17 +418,18 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
        <ConcentrationControls controllerRef={concentrationRef} ready={chartReady&&!finished&&!writer.current.conflict} playing={playing} unsafe={!flat} onPause={()=>{if(unsafe(modelRef.current.state)||lock.current)return false;setPlay(false);return true;}}/>
        <div className="flex flex-col items-center gap-1"><div className="flex gap-2">
-        <button type="button" className="w-10 h-10 rounded-lg border border-border opacity-30" disabled title="Multi-market replay is forward-only">||◀</button>
-        <button type="button" className="w-10 h-10 rounded-lg border border-border opacity-30" disabled title="Multi-market replay is forward-only">◀|</button>
+        <button type="button" className="w-10 h-10 rounded-lg border border-border disabled:opacity-30" disabled={!canSeek||state.clock===loaded.merged.firstClock} onClick={jumpStart} title="Jump to beginning" aria-label="Jump to beginning">||◀</button>
+        <button type="button" className="w-10 h-10 rounded-lg border border-border disabled:opacity-30" disabled={!canSeek||state.clock===loaded.merged.firstClock} onClick={previous} title="Previous candle" aria-label="Previous candle">◀|</button>
         <button type="button" className="w-10 h-10 rounded-lg bg-accent text-accent-text font-semibold disabled:opacity-40" disabled={!playing&&(!ready||finished||m.selectionDirty||m.overridePending||notice?.pause)} onClick={togglePlay} aria-label={playing?'Pause replay':'Play replay'}>{playing?'Ⅱ':'▶'}</button>
         <button type="button" className="w-10 h-10 rounded-lg border border-border disabled:opacity-30" disabled={!ready||finished||m.selectionDirty||m.overridePending||notice?.pause} onClick={next} aria-label="Next candle">▶|</button>
-        <button type="button" className="w-10 h-10 rounded-lg border border-border opacity-30" disabled title="Multi-market restart is not enabled">↺</button>
+        <button type="button" className="w-10 h-10 rounded-lg border border-border disabled:opacity-30" disabled={!canRestart} onClick={restart} title="Restart session and reset its simulated trades" aria-label="Restart session">↺</button>
        </div><span className="text-xs tabular-nums">{practiceTimeLabel(state.clock,session)}</span></div>
        <div className="justify-self-end flex flex-col items-center gap-1 text-xs text-text-secondary"><div className="flex items-center gap-2"><label htmlFor="multi-replay-speed">Speed</label><input id="multi-replay-speed" type="range" min="0" max="100" step="any" value={replaySpeedPercent(ticket.speed)} onChange={e=>updateTicket({speed:replaySpeedAtPercent(Number(e.target.value))})} className="w-24 sm:w-36 accent-accent" aria-valuetext={ticket.speed+' times real time'}/><strong className="tabular-nums">{ticket.speed}×</strong></div><span className="text-[11px]">1 market hour ≈ {replayHourDuration(ticket.speed)}</span></div>
       </div>
-      <div className="h-1.5 rounded-full bg-bg-input" role="progressbar" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-accent rounded-full" style={{width:progress+'%'}}/></div>
+      {maySeek(m)?<input type="range" disabled={!canSeek} min={loaded.merged.firstClock} max={loaded.merged.endClock} step={1} value={seekDraft??state.clock} aria-label="Replay progress" aria-valuetext={practiceTimeLabel(seekDraft??state.clock,session)} className="w-full accent-accent" onChange={e=>{setPlay(false);const value=Number(e.target.value);seekDraftRef.current=value;setSeekDraft(value);}} onPointerUp={finishSeek} onKeyUp={finishSeek} onBlur={finishSeek} onPointerCancel={()=>{seekDraftRef.current=null;setSeekDraft(null);}}/>:<div className="h-1.5 rounded-full bg-bg-input" role="progressbar" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-accent rounded-full" style={{width:progress+'%'}}/></div>}
       <div className="flex justify-between text-xs text-text-secondary"><span>{practiceTimeLabel(loaded.merged.firstClock,session)}</span><span>{practiceTimeLabel(loaded.merged.endClock,session)}</span></div>
-      <p className="text-xs text-text-secondary">{finished?(capitalExhausted(state,session)?'Account capital exhausted.':'Period complete. All markets settled.'):'Multi-market playback is forward-only.'} {savedStatus&&' · '+savedStatus}</p>
+      {goingTo&&<div role="status" className="flex items-center justify-between text-xs text-text-secondary">Advancing to scheduled time… <button type="button" className="text-accent underline" onClick={()=>{stopGoTo.current=true;}}>Stop Go to</button></div>}
+      <p className="text-xs text-text-secondary">{finished?(capitalExhausted(state,session)?'Account capital exhausted.':'Period complete. All markets settled.'):session.mode==='practice'?'Virtual practice is forward-only.':canSeek?'Seek to any frame before trading.':'Rewind and seeking are disabled after execution or risk evidence.'} {savedStatus&&' · '+savedStatus}</p>
       {(m.selectionDirty||m.overridePending)&&<p className="text-xs text-warning">Save the pending strategy or risk decision before continuing.</p>}
      </div>
     </div>

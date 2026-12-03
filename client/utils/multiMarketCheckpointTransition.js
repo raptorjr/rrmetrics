@@ -90,4 +90,24 @@ function validateMarketExecutionTransition(prior,priorTrades,next,nextTrades){
  if([...oldPositions.keys()].some(id=>!continued.has(id)))fail('Saved open position cannot disappear without a completed trade.');
  return true;
 }
-module.exports={validateMarketExecutionTransition};
+// Separate, explicitly requested navigation transaction. Ordinary autosaves
+// remain forward-only. No representation downgrade or market substitution.
+const hasEvidence=(checkpoint,trades)=>trades.length>0||checkpoint.books.some(b=>b.position||workingOrders(b).length)||
+ (checkpoint.riskEvents??[]).length>0||(checkpoint.managementObservations??[]).length>0;
+function validateMarketNavigation(prior,priorTrades,next,nextTrades,action){
+ if(!prior||!['seek','restart'].includes(action))fail('Navigation requires an existing checkpoint.');
+ validateMarketExecution(prior,priorTrades);validateMarketExecution(next,nextTrades);
+ if(prior.version===3&&next.version!==3)fail('Working-order checkpoint cannot downgrade.');
+ if(prior.orderSequence!==next.orderSequence||prior.cursor.sources.length!==next.cursor.sources.length||
+  next.cursor.sources.some((s,i)=>immutableSourceFields.some(key=>s[key]!==prior.cursor.sources[i][key])))fail('Saved market identity or order sequence changed.');
+ const first=Math.max(...next.cursor.sources.map(s=>s.firstTime+s.intervalSeconds));
+ const end=Math.min(...next.cursor.sources.map(s=>s.lastTime+s.intervalSeconds));
+ if(prior.cursor.clock>=end||next.cursor.clock<first||hasEvidence(next,nextTrades))fail('Navigation requires an uncompleted, empty destination.');
+ const selection=c=>c.strategyChecklist?{strategyId:c.strategyChecklist.strategyId,version:c.strategyChecklist.version,policy:c.strategyChecklist.policy??'fixed'}:null;
+ if(!same(selection(prior),selection(next)))fail('Navigation cannot change the selected strategy.');
+ if(action==='seek'){
+  if(hasEvidence(prior,priorTrades)||!same(prior.strategyChecklist??null,next.strategyChecklist??null))fail('Cannot seek after execution or risk evidence.');
+ }else if(next.cursor.clock!==first||(next.strategyChecklist?.answers??[]).length)fail('Restart must return to the first common frame and clear draft answers.');
+ return true;
+}
+module.exports={validateMarketExecutionTransition,validateMarketNavigation};
