@@ -1,3 +1,9 @@
+## Replay statistics consistency
+
+- Completed-trade win rate excludes breakeven trades consistently in replay workspace, session/account list, shared Dashboard/Analytics and daily Calendar. Account summaries carry exact win/decisive counts rather than reconstructing them from percentages. Breakeven trades still count toward trade count and expectancy.
+- Classic V2/V3 analytics projection retains verified reveal time and saved trade order, preserving original entry/exit timestamps for durations and date grouping. Cumulative P/L, drawdown and streaks follow actual reveal order, including mixed execution intervals; pooled independent backtests remain completed-trade statistics, not an account equity model.
+- Replay weekday charts use the same historical Calendar exit-day classification, including the 18:00 New York Practice trading-day rollover. Classic historical dates retain the existing New York civil-day grouping; imported accounts retain their existing weekday conventions. No persisted execution changes. Browser acceptance pending.
+
 ## Verified paged V1 execution upgrade
 
 - Opening an active V1 session attempts a server-owned, owner/revision-scoped conversion only when the original paged historical source and absolute cursor can be verified, fills reconcile with the same source, risk/strategy evidence remains valid, and the saved layout and Practice eligibility are compatible. V3 adds exact market/instrument/reveal attribution to completed trades and preserves all original trade values, IDs, fills and evidence; position and working-order state is preserved with explicit queue intent. Changes are atomic with the checkpoint revision. No schema change. Legacy content-hash/aggregated, ambiguous/incompatible, read-only and unverified periods remain untouched on their original engine, with a compatibility explanation. Babylon migration acceptance pending.
