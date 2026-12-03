@@ -162,7 +162,7 @@ const ReplayTradeCanvasGrid = ({
         timeframe:widget?.getTimeframe(),clock:liveRef.current.replayTime,...details});
     }catch{}
   };
-  const interactionFacts=widget=>({allowed:canInteract(widget),execution:isExecution(widget),history:historyStatus(widget),loading:!!widgetStateRef.current.get(widget)?.loading,restoring:restoringViewsRef.current,native:nativeChartFacts(widget.getChart())});
+  const interactionFacts=widget=>{try{return {allowed:canInteract(widget),execution:isExecution(widget),history:historyStatus(widget),loading:!!widgetStateRef.current.get(widget)?.loading,restoring:restoringViewsRef.current,native:nativeChartFacts(widget.getChart())};}catch{return {unavailable:true};}};
   const routeChartIntent=(widget,name,event)=>{
     const allowed=canInteract(widget),payload=event.payload,key=marketFor(widget.getSymbol())?.key;
     if(interactionRef.current.actionTrace)traceWidget(widget,'chart.'+name,{...interactionFacts(widget),payload:chartPayloadFacts(payload)});
