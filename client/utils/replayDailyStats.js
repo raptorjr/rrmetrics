@@ -12,28 +12,39 @@ function replayTradingDay(time){
   return new Date(Date.UTC(+p.year,+p.month-1,+p.day+(+p.hour>=18?1:0))).toISOString().slice(0,10);
 }
 const cents=n=>Math.round(n*100);
+// For a verified shared-engine source, execution is revealed only when
+// the candle completes. Attribute it to the last instant of that candle,
+// including candles ending EXACTLY at 18:00. Legacy uses original fill time.
+// Neither fill timestamps nor prices are changed.
+function executionTradingDay(time,intervalSeconds){
+ return replayTradingDay(Number.isFinite(time)&&Number.isSafeInteger(intervalSeconds)&&intervalSeconds>0?time+intervalSeconds-1:time);
+}
+function executionInterval(trade,books){
+ return books.find(b=>b.key===trade.marketKey)?.intervalSeconds;
+}
 
 // Completed round trips are counted on their final exit day. Cash P/L is
 // instead assigned to actual exit days, including partial reductions.
 // Reconstruct using the same weighted open cost basis as the execution engine.
 // A stored total remains authoritative; never invent a multi-day split when
 // execution evidence cannot be reconciled with it.
-function realizedByDay(trade,instrument,open=false){
+function realizedByDay(trade,instrument,open=false,intervalSeconds){
+  const dayOf=time=>executionTradingDay(time,intervalSeconds);
   const fills=trade.fills||[],total=open?trade.realizedPnl:trade.pnl;
-  const days=[...new Set(fills.filter(f=>f.kind==='exit').map(f=>replayTradingDay(f.time)))];
-  if(!days.length)return {amounts:{},unknown:open&&total===0?[]:[replayTradingDay(trade.exitTime||trade.entryTime)]};
+  const days=[...new Set(fills.filter(f=>f.kind==='exit').map(f=>dayOf(f.time)))];
+  if(!days.length)return {amounts:{},unknown:open&&total===0?[]:[dayOf(trade.exitTime||trade.entryTime)]};
   if(days.length===1&&days[0]&&Number.isFinite(total))return {amounts:{[days[0]]:cents(total)},unknown:[]};
   const spec=INSTRUMENT_SPECS[instrument],amounts={};
   const fail=()=>({amounts:{},unknown:days});
   if(!spec||!Number.isFinite(total)||days.includes(null))return fail();
   let quantity=0,entryPrice=0,lastTime=-Infinity;
   for(const f of fills){
-    if(!Number.isFinite(f.price)||!Number.isInteger(f.quantity)||f.quantity<=0||f.time<lastTime||!replayTradingDay(f.time))return fail();
+    if(!Number.isFinite(f.price)||!Number.isInteger(f.quantity)||f.quantity<=0||f.time<lastTime||!dayOf(f.time))return fail();
     lastTime=f.time;
     if(f.kind==='entry'&&f.direction===trade.direction){
       entryPrice=(entryPrice*quantity+f.price*f.quantity)/(quantity+f.quantity);quantity+=f.quantity;
     }else if(f.kind==='exit'&&f.direction!==trade.direction&&quantity>=f.quantity){
-      const day=replayTradingDay(f.time);
+      const day=dayOf(f.time);
       amounts[day]=(amounts[day]||0)+calculateTradePnl({direction:trade.direction,entryPrice,quantity:f.quantity},f.price,spec.pointValue);
       quantity-=f.quantity;
     }else return fail();
@@ -53,15 +64,15 @@ function buildMarketReplayStatistics(priorSessions,closedTrades,openBooks,includ
     if(!days.has(day))days.set(day,{trades:[],cents:0,unknown:false});
     return days.get(day);
   };
-  const add=(trade,symbol,open=false)=>{
-    if(!open)get(replayTradingDay(trade.exitTime)).trades.push(trade);
-    const {amounts,unknown}=realizedByDay(trade,symbol,open);
+  const add=(trade,symbol,open=false,intervalSeconds)=>{
+    if(!open)get(executionTradingDay(trade.exitTime,intervalSeconds)).trades.push(trade);
+    const {amounts,unknown}=realizedByDay(trade,symbol,open,intervalSeconds);
     for(const [day,amount] of Object.entries(amounts))get(day).cents+=amount;
     for(const day of unknown)get(day).unknown=true;
   };
-  if(includePriorDays)for(const s of priorSessions)for(const t of s.trades)add(t,t.instrument??s.instrument);
-  for(const t of closedTrades)add(t,t.instrument??legacyInstrument);
-  for(const book of openBooks)if(book.position)add(book.position,book.instrument,true);
+  if(includePriorDays)for(const s of priorSessions)for(const t of s.trades)add(t,t.instrument??s.instrument,false,s.executionIntervals?.[t.marketKey]);
+  for(const t of closedTrades)add(t,t.instrument??legacyInstrument,false,executionInterval(t,openBooks));
+  for(const book of openBooks)if(book.position)add(book.position,book.instrument,true,book.intervalSeconds);
   const session=calculateTradeStats(closedTrades),account=calculateTradeStats([...priorTrades,...closedTrades]);
   const openRealized=openBooks.reduce((sum,b)=>sum+(b.position?.realizedPnl??0),0);
   return {
@@ -91,4 +102,4 @@ function replayStatisticsDayLabel(day,session){
  if(session.mask?.hideDates)return require('./replayPracticeMask').virtualDay(Date.parse(day+'T12:00:00Z'),session.startTime,'America/New_York');
  return new Date(day+'T00:00:00Z').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'});
 }
-module.exports={replayTradingDay,realizedByDay,buildReplayStatistics,buildMarketReplayStatistics,replayStatisticsDayLabel};
+module.exports={replayTradingDay,executionTradingDay,executionInterval,realizedByDay,buildReplayStatistics,buildMarketReplayStatistics,replayStatisticsDayLabel};
