@@ -87,10 +87,12 @@ test('persistent workspace upgrades V2 books without rewriting old fills or the 
  const resumed=await loadPersistentMarketReplay(datasets,{...session,checkpoint:v2,trades:state.trades},request);
  const v3=createMarketExecutionCheckpoint(resumed.state,resumed.cursor);
  assert.equal(v3.version,3);
- assert.deepEqual(v3.books[0].position.fills,v2.books[0].position.fills);
- assert.equal(v3.books[1].pendingOrders[0].id,v2.books[1].pendingOrder.id);
- assert.equal(v3.books[1].pendingOrders[0].triggerPrice,v2.books[1].pendingOrder.triggerPrice);
- assert.equal(v3.books[1].pendingOrders[0].intent,'entry');
+ const oldNq=v2.books.find(b=>b.key==='MNQ::'),newNq=v3.books.find(b=>b.key==='MNQ::');
+ const oldGold=v2.books.find(b=>b.key==='MGC::'),newGold=v3.books.find(b=>b.key==='MGC::');
+ assert.deepEqual(newNq.position.fills,oldNq.position.fills);
+ assert.equal(newGold.pendingOrders[0].id,oldGold.pendingOrder.id);
+ assert.equal(newGold.pendingOrders[0].triggerPrice,oldGold.pendingOrder.triggerPrice);
+ assert.equal(newGold.pendingOrders[0].intent,'entry');
  assert.deepEqual(v3.cursor,v2.cursor);
  validateMarketExecution(v3,state.trades);
 });
