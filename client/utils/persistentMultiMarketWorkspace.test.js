@@ -126,3 +126,30 @@ test('empty navigation preserves the global sequence, exact marks and all source
  assert.throws(()=>validateMarketNavigation(open,[],reset,[],'seek'),/Cannot seek|sequence/);
  await assert.rejects(emptyNavigationState(loaded,traded,loaded.merged.firstClock,{...session,mode:'practice'},null,'restart'),/forward-only/);
 });
+
+test('flat unrestricted forward jumps preserve the full execution state and match sequential lifecycle processing',async()=>{
+ const {canSkipIdleFrames,advanceIdleToClock}=require('./persistentMultiMarketWorkspace');
+ const {submitMarketReplayOrder,closeMarketReplayPosition,marketBook}=require('./multiMarketReplay');
+ const {createMarketExecutionCheckpoint}=require('./multiMarketCheckpoint');
+ const {validateMarketExecutionTransition}=require('./multiMarketCheckpointTransition');
+ const {RULES}=require('./personalRisk');
+ const {request}=fixture(),loaded=await loadPersistentMarketReplay(datasets,session,request);
+ let s=submitMarketReplayOrder(loaded.state,'MNQ::',{type:'market',direction:'long',quantity:1}).state;
+ assert.equal(canSkipIdleFrames(s,session,null),false);
+ s=closeMarketReplayPosition(s,'MNQ::',marketBook(s,'MNQ::').position.id).state;
+ const profile={id:'custom',version:1,rules:Object.fromEntries(RULES.map(([id])=>[id,{mode:id==='dailyLoss'?'lock':'off',unit:'usd',value:100}]))};
+ assert.equal(canSkipIdleFrames(s,session,profile),false);
+ assert.equal(canSkipIdleFrames(s,session,null,true),false);
+ const order=submitMarketReplayOrder(s,'MGC::',{type:'limit',direction:'short',quantity:1,price:203}).state;
+ assert.equal(canSkipIdleFrames(order,session,null),false);
+ const prior=createMarketExecutionCheckpoint(s,loaded.cursor);
+ const practice={...session,mode:'practice'};
+ const result=await advanceIdleToClock(loaded,s,loaded.merged.endClock,practice,null,[]);
+ let sequential={state:s,cursor:loaded.cursor,risk:{events:[]}};
+ while(sequential.cursor.clock<loaded.merged.endClock)sequential=await advanceLifecycleFrame(loaded.merged,sequential.state,sequential.cursor,{session:practice,profile:null,events:sequential.risk.events});
+ assert.deepEqual(result.state,sequential.state);assert.deepEqual(result.cursor,sequential.cursor);
+ assert.deepEqual(result.risk,sequential.risk);assert.deepEqual(result.endedMarkets,sequential.endedMarkets);
+ assert.equal(validateMarketExecutionTransition(prior,s.trades,createMarketExecutionCheckpoint(result.state,result.cursor),result.state.trades),true);
+ await assert.rejects(advanceIdleToClock(loaded,result.state,loaded.merged.firstClock,practice,null,[]),/not allowed/);
+ await assert.rejects(advanceIdleToClock(loaded,s,loaded.merged.endClock,practice,profile,[]),/not allowed/);
+});

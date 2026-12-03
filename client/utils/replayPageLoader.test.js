@@ -111,3 +111,17 @@ test('masked replay pages keep actual source identity and times while reloading 
  assert.deepEqual(await loader.readPageAt(4),page);
  const visible=[];await loader.visitRevealed(3,times[4]/1000+10,10,items=>visible.push(...items));assert.deepEqual(visible,page.bars.slice(0,2));
 });
+
+test('timestamp search uses page descriptors and only loads the matching raw page',async()=>{
+ const {request,requests}=mock(),loader=await createReplayPageLoader(market,start,end,request,undefined,1);
+ assert.equal(await loader.firstMatchingIndex(t=>t>=times[3]/1000),3);
+ assert.equal(requests.length,1); // exact page boundary, no price read
+ assert.equal(await loader.firstMatchingIndex(t=>t>=times[4]/1000),4);
+ assert.equal(requests.length,2);
+ assert.equal(Date.parse(requests[1].get('start')),times[3]);
+ assert.equal(await loader.firstMatchingIndex(t=>t>=times[4]/1000,0,4),4);
+ assert.equal(await loader.firstMatchingIndex(t=>t>=times[0]/1000,2,5),2);
+ assert.equal(await loader.firstMatchingIndex(t=>t>times[5]/1000),6);
+ assert.equal(loader.candles.length,0);
+ assert.equal(loader.cacheSize,1);
+});
