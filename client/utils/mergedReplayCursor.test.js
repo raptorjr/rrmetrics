@@ -23,7 +23,7 @@ function fixture(instrument,step,offsets,hash,basePrice){
   return {ok:true,json:async()=>({replaySource:hash,bars:bars.slice(page.firstIndex,page.firstIndex+page.count)})};
  };
  const build=async()=>({key:instrument+'::',instrument,intervalSeconds:step,
-  loader:await createReplayPageLoader({instrument,sourceSymbol:'',baseTimeframe:step+'s'},iso(start),iso(start+120),request,undefined,1)});
+  loader:await createReplayPageLoader({instrument,sourceSymbol:'',baseTimeframe:step+'s'},iso(start),iso(start+Math.max(120,offsets.at(-1)+step)),request,undefined,1)});
  return {build,calls,control};
 }
 async function setup(){
