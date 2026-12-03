@@ -18,7 +18,7 @@ const {replayMarketSymbol}=require('../../utils/replayChartMarkets');
 const {replayChartBucket}=require('../../utils/replayChartStep');
 const {replayControlPresentation}=require('../../utils/replayControlPresentation');
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
-const {replaySpeedAtPercent,replaySpeedPercent,clearReplayChartViewport,resetReplayChartLayout}=require('../../utils/historicalReplay');
+const {replaySpeedAtPercent,replaySpeedPercent,restoreReplaySpeed,timeframeSeconds,clearReplayChartViewport,resetReplayChartLayout}=require('../../utils/historicalReplay');
 const {createReplayRateMeter,replayRateLabel}=require('../../utils/replayRateMeter');
 const {replayPerformance:perf}=require('../../utils/replayPerformance');
 const {advancePlaybackBatch,MAX_PLAYBACK_BATCH_FRAMES}=require('../../utils/replayPlaybackBatch');
@@ -91,7 +91,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
     selection:{strategy:session.selectedStrategy??null,policy:session.strategyPolicy??'fixed',answers:sameStrategy?saved?.strategyChecklist?.answers??[]:[]},
     unavailable:!!session.strategySelectionUnavailable,selectionDirty:!!session.strategyVersionChanged,
     overridePending:false,management:saved?.managementObservations??[],
-    ticket:{speed:saved?.speed??session.priorSetup?.speed??60,quantity:saved?.quantity??session.priorSetup?.quantity??1,quantityPresets:saved?.quantityPresets??session.priorSetup?.quantityPresets??[1,2,3,5,10],orderType:saved?.orderType??'market',orderPrice:saved?.orderPrice??''}});
+    ticket:{speed:restoreReplaySpeed(saved||session.priorSetup,timeframeSeconds(session.priorSetup?.timeframe||market.baseTimeframe)),quantity:saved?.quantity??session.priorSetup?.quantity??1,quantityPresets:saved?.quantityPresets??session.priorSetup?.quantityPresets??[1,2,3,5,10],orderType:saved?.orderType??'market',orderPrice:saved?.orderPrice??''}});
   }).catch(e=>{if(!controller.signal.aborted)setLoadError(e.message||'Unable to load historical replay.');});
   return()=>{mounted.current=false;controller.abort();playingRef.current=false;};
  },[session.id,loadRevision]);
