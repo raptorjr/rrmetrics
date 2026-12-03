@@ -87,8 +87,8 @@ export function deleteRiskProfile(db:Db,owner:string,id:string,raw:unknown){
     WHERE a.user_id=? AND r.profile_id=? AND x.sequence=(SELECT MAX(sequence) FROM replay_account_sessions WHERE account_id=a.id)`).all(owner,id) as {id:string;mode:string;checkpoint_json:string|null;starting_balance_cents:number;session_id:string}[];
   const active=assigned.some(a=>{
     const cp=a.checkpoint_json?JSON.parse(a.checkpoint_json):null;
-    if(cp?.version===2){
-      if(cp.books.some((b:Record<string,any>)=>b.position||b.pendingOrder))return true;
+    if(cp?.version===2||cp?.version===3){
+      if(cp.books.some((b:Record<string,any>)=>b.position||(cp.version===3?b.pendingOrders.length>0:!!b.pendingOrder)))return true;
       if(a.mode==='backtest'&&cp.cursor.clock===Math.min(...cp.cursor.sources.map((s:Record<string,any>)=>s.lastTime+s.intervalSeconds)))return false;
     }else{
       if(cp?.position||cp?.pendingOrder)return true;

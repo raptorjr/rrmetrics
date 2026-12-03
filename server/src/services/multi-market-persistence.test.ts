@@ -266,6 +266,7 @@ test('internal V2 SQLite save is atomic, owner/revision scoped, source verified 
   const rPayload=(revision:number,execution:any,events:any[])=>({revision,checkpoint:{...snapshot(),...createMarketExecutionCheckpoint(execution,rf.checkpoint),riskEvents:events},trades:execution.trades});
   const rSave=(raw:unknown)=>saveMultiMarketReplaySession(db,'owner',queueRisk.id,raw,dir);
   assert.deepEqual(await rSave(rPayload(0,qrs,[])),{revision:1});
+  assert.equal((deleteRiskProfile(db,'owner',profile.id,{version:1}) as any).status,409);
   rf=await qr.nextFrame(rf.checkpoint);qrs=advanceRiskManagedMarketFrame(qrs,rf.clock,rf.events,qctx).state;
   const lost=closeRiskManagedMarketPosition(qrs,'MGC::',marketBook(qrs,'MGC::').position.id,qctx);
   const invalid=clone(lost.state);marketBook(invalid,'MNQ::').pendingOrders=marketBook(qrs,'MNQ::').pendingOrders;
