@@ -21,6 +21,7 @@ const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const {replaySpeedAtPercent,replaySpeedPercent,clearReplayChartViewport,resetReplayChartLayout}=require('../../utils/historicalReplay');
 const {createReplayRateMeter,replayRateLabel}=require('../../utils/replayRateMeter');
 const {replayPerformance:perf}=require('../../utils/replayPerformance');
+const {advancePlaybackBatch,MAX_PLAYBACK_BATCH_FRAMES}=require('../../utils/replayPlaybackBatch');
 const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState,canSkipIdleFrames,advanceIdleToClock}=require('../../utils/persistentMultiMarketWorkspace');
 const {marketBook,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
 const {advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition,capitalExhausted}=require('../../utils/multiMarketLifecycle');
@@ -158,31 +159,37 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    if(await save(true)){await leaveFullscreen();onExit();}
   }finally{closing.current=false;if(mounted.current)setSavingExit(false);}
  };
- const step=async(m)=>{
-  if(!readyNow(m)||done(m)||m.selectionDirty||m.overridePending||noticeRef.current?.pause)return false;
-  const r=await advanceLifecycleFrame(m.loaded.merged,m.state,m.cursor,context(m,session));
-  if(!mounted.current)return false;
-  const timing=perf.begin();
-  const applied=apply(m,r);perf.end(timing,'applyAndPublish');if(!applied)setPlay(false);return applied;
- };
- // One clock, bounded look-ahead, no overlapping timer work. Compress
- // inactive gaps using the same preview convention; measure the charged cost.
+ // Gate only at the published chart clock. Intermediate execution frames
+ // remain local under the existing mutation lock until the batch finishes.
  const tickRef=useRef(null);
  tickRef.current=async budget=>{
   perf.count('tickAttempts');
   if(closing.current||lock.current||!playingRef.current){perf.count('lockOrPauseBlocked');return 0;}
-  const m=modelRef.current;
-  if(!readyNow(m)){perf.count(m&&chartReadyRef.current&&!writer.current.conflict?'chartBlocked':'notReady');return 0;}
-  if(done(m)||m.selectionDirty||m.overridePending||noticeRef.current?.pause){perf.count('policyOrEndBlocked');return 0;}
+  const initial=modelRef.current;
+  if(!readyNow(initial)){perf.count(initial&&chartReadyRef.current&&!writer.current.conflict?'chartBlocked':'notReady');return 0;}
+  if(done(initial)||initial.selectionDirty||initial.overridePending||noticeRef.current?.pause){perf.count('policyOrEndBlocked');return 0;}
   try{return await exclusive(async()=>{
-   const timing=perf.begin();
-   const f=await m.loaded.merged.nextFrame(m.cursor);
-   perf.end(timing,'budgetFrameLookup');
-   if(!f){setPlay(false);return 0;}
-   const cost=Math.min(60,f.clock-m.state.clock);
-   if(budget<cost||!playingRef.current){perf.count('budgetOrPauseBlocked');return 0;}
-   if(!await step(m))return 0;
-   perf.count('frames');perf.count('marketSeconds',cost);return cost;
+   const batch=await advancePlaybackBatch(initial,budget,session,{
+    notice:noticeRef.current,
+    canContinue:()=>mounted.current&&!closing.current&&playingRef.current&&modelRef.current===initial&&readyNow(initial),
+    onFrame:(before,after)=>{if(mounted.current)collect(before,after);},
+   });
+   if(!mounted.current||modelRef.current?.loaded!==initial.loaded)return 0;
+   if(batch.frames){
+    const timing=perf.begin();
+    const next=batch.model;
+    noticeRef.current=batch.notice;setNotice(batch.notice);
+    // Retain an intervening focus/ticket change; execution remains locked.
+    commit({...modelRef.current,state:next.state,cursor:next.cursor,risk:next.risk,endedMarkets:next.endedMarkets});
+    perf.end(timing,'applyAndPublish');
+    perf.count('publishedBatches');perf.count('frames',batch.frames);perf.count('marketSeconds',batch.cost);
+   }
+   if(batch.frames===MAX_PLAYBACK_BATCH_FRAMES)perf.count('batchLimitReached');
+   if(batch.timeLimited)perf.count('batchTimeLimitReached');
+   if(batch.waiting)perf.count('budgetOrPauseBlocked');
+   if(batch.error||batch.frames)setError(batch.error);
+   if(batch.fatal||batch.finished||batch.notice?.pause)setPlay(false);
+   return batch.cost;
   },false);}catch(e){setError(e.message);setPlay(false);return 0;}
  };
  useEffect(()=>{
@@ -198,9 +205,8 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    perf.count('loops');
    const now=performance.now(),speed=modelRef.current?.ticket.speed??60;
    carry=Math.min(1200,carry+Math.min(250,now-previous)*speed/1000);previous=now;
-   let advanced=0,frames=0;
-   for(let i=0;i<20&&alive&&playingRef.current;i++){const cost=await tickRef.current(carry);if(!cost)break;carry-=cost;advanced+=cost;frames++;}
-   if(frames===20)perf.count('batchLimitReached');
+   const advanced=await tickRef.current(carry);
+   carry-=advanced;
    if(alive&&playingRef.current){
     const currentSpeed=modelRef.current?.ticket.speed??60;
     if(document.hidden||currentSpeed!==speed)resetMeter();

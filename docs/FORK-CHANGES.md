@@ -1,3 +1,7 @@
+## Batched multi-market playback
+
+- Babylon baseline at 1200x (two 10-second sources, flat) observed 359x: 1,191 frames, 1,191 chart readiness blocks and 97.9% of recorded loop-plus-wait time in scheduler waits. Normal playback now checks chart readiness at the published clock, executes up to 20 chronological frames or an 8 ms work budget under one mutation lock, and publishes only the final valid cut. Risk, settlement and concentration evidence are handled per frame; pause, failure and completion stop advancement. Reuse the verified frame for budget and execution rather than reading it twice. Existing scheduler cadence, playback gap charging, save guards and manual navigation remain. Babylon rebenchmark pending.
+
 ## Opt-in replay performance baseline
 
 - Persistent multi-market workspace exposes a temporary browser-console capture (`rrReplayPerformance.start()`, `rrReplayPerformance.report()`, `rrReplayPerformance.stop()`). Reports active playback throughput, scheduler waits, chart readiness blocks, chart-history/overlay updates, historical page fetch/cache activity, duplicate frame lookup, terminal lookup, risk/execution, publishing and saves. No account IDs, prices, trade records, telemetry or persistence; no playback pacing or execution changes. Timings are elapsed, nested/overlapping stages, not exclusive CPU percentages. Baseline Babylon measurement pending.
