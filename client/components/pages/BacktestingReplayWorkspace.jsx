@@ -714,8 +714,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       if(adds&&!result.error)clearStrategyAnswers();
     } else {
       pendingOrderRef.current = order; setPendingOrder(order);
-      traceAction('legacy.orderEngineResult',{accepted:true,orderId,price:triggerPrice});
       if(restore){setOrderType(restore.type);setOrderPrice(restore.price);previousTicket.current=MARKET_DRAFT;}
+      traceAction('legacy.orderEngineResult',{accepted:true,orderId,price:triggerPrice});
       if(adds)clearStrategyAnswers();
       setMessage((direction === 'long' ? 'Buy' : 'Sell') + ' ' + type.replace('_', ' ') + ' order placed at ' + formatPrice(triggerPrice, spec.decimals) + '.');
       setError('');
