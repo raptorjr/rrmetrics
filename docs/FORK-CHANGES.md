@@ -1,3 +1,7 @@
+## Adaptive replay speed estimate
+
+- Backtesting and Practice now estimate one active market hour using completed normal-playback progress and elapsed browser time, with smoothing and an explicitly labelled theoretical target until measured. Changing speed can provisionally use the last observed throughput ceiling; pause retains the last measurement. No execution pacing or persistence changes.
+
 ## Replay price marker colour
 
 - TradeCanvas price-axis last-price marker and line now follow the forming OHLC candle's open, rather than the previous tick or previous candle close, consistently through host replay updates, timeframe changes and historical jumps. Existing custom marker colours remain available.
