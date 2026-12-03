@@ -516,6 +516,24 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     commitFill(result, reason, exitPrice);
   }, [spec, commitFill]);
 
+  // The legacy workspace has one execution source, so no delayed
+  // multi-market liquidation is needed. Preserve original fill accounting.
+  const equityAt=candle=>{
+    const active=positionRef.current;
+    return Math.round((session.startingBalance+closedTradesRef.current.reduce((sum,t)=>sum+t.pnl,0)+(active?.realizedPnl??0)+(active?calculateTradePnl(active,candle.close,spec.pointValue):0))*100);
+  };
+  const liquidateAt=candle=>{
+    if(!candle||equityAt(candle)>0)return false;
+    pendingOrderRef.current=null;setPendingOrder(null);setIsPlaying(false);
+    if(positionRef.current)closePosition(positionRef.current,candle.close,candle.time,'Account capital exhausted');
+    setMessage('Account capital exhausted. Save and exit to review your history.');
+    return true;
+  };
+  useEffect(()=>{
+    // Old saved open positions can already be insolvent. Settle at the
+    // restored mark without replaying or rewriting prior historical fills.
+    if(chartReady&&!historicalLoading&&currentCandle&&positionRef.current&&!exitRef.current&&!conflictRef.current&&!seekingRef.current)liquidateAt(currentCandle);
+  },[chartReady,historicalLoading,currentCandle?.time,position]);
   const advanceOne = useCallback(() => {
     if (exitRef.current || conflictRef.current || strategyPromptRef.current || riskNoticeRef.current?.pause || reviewOpeningRef.current || !chartReady || exhaustedNow()) {setIsPlaying(false);return;}
     setLockedMarket(true);
@@ -525,19 +543,24 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     if (!nextBar) { if(atPeriodEndNow())setIsPlaying(false);return; }
     currentIndexRef.current = nextIndex; setCurrentIndex(nextIndex);
     syncRisk(nextBar.time);
-    const result = advanceReplayOrders(positionRef.current, pendingOrderRef.current, nextBar, spec);
+    // Protective exits and reductions take precedence. Do not execute a
+    // new exposure order at a mark that has already exhausted capital.
+    const pending=pendingOrderRef.current;
+    const blockEntry=!!pending&&increasesExposure(positionRef.current,pending.direction)&&equityAt(nextBar)<=0;
+    const result = advanceReplayOrders(positionRef.current,blockEntry?null:pending,nextBar,spec);
     if (result) {
       pendingOrderRef.current = result.pendingOrder; setPendingOrder(result.pendingOrder);
       if (result.error) setError(result.error);
       else commitFill(result, result.reason, result.price);
     }
+    if(liquidateAt(nextBar))return;
     if (nextIndex >= totalBarsRef.current - 1) {
       setIsPlaying(false);
       pendingOrderRef.current=null;setPendingOrder(null);
       if(positionRef.current)closePosition(positionRef.current,nextBar.close,nextBar.time,'End of period');
       setMessage('Period complete. Save & exit to review the results.');
     }
-  }, [spec, commitFill, closePosition,chartReady,exhaustedNow,syncRisk]);
+  }, [spec, commitFill, closePosition,chartReady,exhaustedNow,syncRisk,session.startingBalance]);
 
   useEffect(() => { advanceOneRef.current = advanceOne; }, [advanceOne]);
 
@@ -667,6 +690,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     const candle = latestCandle();
     if (exitRef.current || conflictRef.current || seekingRef.current || strategyPromptRef.current || reviewOpeningRef.current || !chartReady || !candle || historicalLoading) { setError('Select an available historical market and period before placing a trade.'); return; }
     if(chartClockBlocked()){setError('Wait for the charts to synchronize before placing an order.');return;}
+    if(liquidateAt(candle))return;
     if (pendingOrderRef.current) {traceAction('legacy.orderRejected',{reason:'Existing pending order'});return;}
     const active = positionRef.current;
     const parsedQuantity = Number(options.quantity ?? quantity);

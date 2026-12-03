@@ -30,14 +30,14 @@ test('persistent jumps translate the saved frontier position rather than scrolli
 });
 
 test('transient market freshness warning is only shown at a paused actionable frame',()=>{
- assert.ok(source.includes('{!playing&&!busy&&!finished&&!fresh(state,active)&&!m.endedMarkets.includes(active?.key)&&<p'));
- assert.ok(source.includes('blocked:direction=>!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
- assert.ok(source.includes('closeDisabled:!ready||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
- assert.ok(source.includes('const canAct=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&fresh(m.state,marketBook(m.state,key))'));
+ assert.ok(source.includes('{!playing&&!busy&&!finished&&!failed&&!fresh(state,active)&&!m.endedMarkets.includes(active?.key)&&<p'));
+ assert.ok(source.includes('blocked:direction=>failed||!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
+ assert.ok(source.includes('closeDisabled:failed||!ready||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
+ assert.ok(source.includes('const canAct=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&!capitalFailed(m.state,session)&&fresh(m.state,marketBook(m.state,key))'));
  assert.ok(source.includes('Selected market has reached its final eligible candle.'));
  assert.ok(source.includes('if(!canAct(key,m))m=await prepareAction(key,m,attemptId)'));
  assert.ok(source.includes('if(needsFresh&&!canAct(key,m))m=await prepareAction(key,m,attemptId)'));
- assert.ok(source.includes('const canRequest=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&!m.endedMarkets.includes(key)'));
+ assert.ok(source.includes('const canRequest=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&!capitalFailed(m.state,session)&&!m.endedMarkets.includes(key)'));
 });
 
 test('manual pause and paused market changes request bounded forward alignment, not an implicit rewind',()=>{
@@ -53,8 +53,8 @@ test('manual pause and paused market changes request bounded forward alignment, 
 });
 
 test('order and risk/strategy appearance is independent of temporary locks but execution guards remain',()=>{
- assert.ok(source.includes('displayBlocked:direction=>!displayReady||!presentation.marketReady(fresh(state,active))'));
- assert.ok(source.includes('blocked:direction=>!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
+ assert.ok(source.includes('displayBlocked:direction=>failed||!displayReady||!presentation.marketReady(fresh(state,active))'));
+ assert.ok(source.includes('blocked:direction=>failed||!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
  assert.ok(source.includes('ready={ready&&!finished} displayReady={displayReady} canAssign={canChange} displayCanAssign={displayCanChange}'));
  assert.ok(source.includes('canChange={canChange} displayCanChange={displayCanChange} canEdit={canEdit} displayCanEdit={displayCanEdit}'));
  const shared=name=>fs.readFileSync(path.join(__dirname,'../components/shared/'+name+'.jsx'),'utf8');
@@ -73,7 +73,7 @@ test('order and risk/strategy appearance is independent of temporary locks but e
 test('replay position details use a fixed header tooltip and never insert a stale-mark footnote or asterisk',()=>{
  assert.ok(source.includes('stale:!fresh(state,b)'));
  assert.ok(source.includes('<OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel} compactMarkDetails/>'));
- assert.ok(source.includes('closeDisabled:!ready||!(fresh(state,b)||playing&&hasShortActionGap(state,b))'));
+ assert.ok(source.includes('closeDisabled:failed||!ready||!(fresh(state,b)||playing&&hasShortActionGap(state,b))'));
  const panel=fs.readFileSync(path.join(__dirname,'../components/shared/OpenTradingPositions.jsx'),'utf8');
  // Compact replay renders one stable header control, no conditionally
  // inserted explanation row, and truthful per-position hover details.

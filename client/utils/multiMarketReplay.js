@@ -39,7 +39,7 @@ function applyResult(state,book,result,revealedAt){
 // and finally new exposure. Ties use configured market and submission order,
 // not a guessed intrabar path. Newly filled entries do not receive a second
 // protective evaluation on the same OHLCV candle.
-function advanceQueuedFrame(state,clock,byKey,beforeExposure,ending){
+function advanceQueuedFrame(state,clock,byKey,beforeExposure,ending,allowAdditionalExposure){
  let next={...state,clock};
  const outcomes=[];
  const put=book=>{next=replaceBook(next,book);};
@@ -64,6 +64,7 @@ function advanceQueuedFrame(state,clock,byKey,beforeExposure,ending){
   for(const id of marketBook(next,key).pendingOrders.filter(o=>o.intent===intent).map(o=>o.id)){
    const book=marketBook(next,key),order=book.pendingOrders.find(o=>o.id===id);
    if(!order)continue;
+   if(intent==='entry'&&allowAdditionalExposure&&!allowAdditionalExposure(next)){cancel(book,[order],'Account capital exhausted: working order cancelled');continue;}
    const hit=evaluateEntryOrder(order,book.lastBar);
    if(hit)fill(book,order,hit.price,hit.reason);
   }
@@ -97,7 +98,7 @@ function advanceQueuedFrame(state,clock,byKey,beforeExposure,ending){
 // The caller owns merging/paging all registered streams and must prove that
 // the frame is complete. A missing candle is never synthesized or filled.
 // Raw candle.time stays the original source timestamp, not the reveal clock.
-function advanceMarketFrame(state,clock,events,beforeExposure=null,endingMarkets=[]){
+function advanceMarketFrame(state,clock,events,beforeExposure=null,endingMarkets=[],allowAdditionalExposure=null){
  if(!Number.isSafeInteger(clock)||clock<=0||(state.clock!==null&&clock<=state.clock)
     ||!Array.isArray(events)||!events.length)return {error:'Invalid or repeated replay clock.'};
  const byKey=new Map();
@@ -112,11 +113,15 @@ function advanceMarketFrame(state,clock,events,beforeExposure=null,endingMarkets
   }
   byKey.set(book.key,{...b});
  }
+ // After an irrevocable capital failure, only reveal actual source marks.
+ // The lifecycle liquidates each surviving book at its first eligible close;
+ // old protective levels no longer compete with the forced liquidation.
+ if(state.capitalFailureClock!=null)return {state:{...state,clock,books:state.books.map(b=>byKey.has(b.key)?{...b,lastBar:byKey.get(b.key)}:b)},outcomes:[]};
  const ending=new Set(endingMarkets);
  if([...ending].some(key=>!byKey.has(key))||ending.size&&!beforeExposure)return {error:'Invalid market settlement boundary.'};
  if(state.books.some(b=>Array.isArray(b.pendingOrders))){
   if(!state.books.every(b=>Array.isArray(b.pendingOrders)&&!Object.hasOwn(b,'pendingOrder')))return {error:'Mixed working-order book formats.'};
-  return advanceQueuedFrame(state,clock,byKey,beforeExposure,ending);
+  return advanceQueuedFrame(state,clock,byKey,beforeExposure,ending,allowAdditionalExposure);
  }
  // Stable configured order for ties, not chart focus or arrival order.
  let next={...state,clock};
@@ -172,7 +177,7 @@ function advanceMarketFrame(state,clock,events,beforeExposure=null,endingMarkets
   for(const original of state.books){
    const book=marketBook(next,original.key);
    if(!adds(book))continue;
-   if(!allow){
+   if(!allow||(allowAdditionalExposure&&!allowAdditionalExposure(next))){
     next=replaceBook(next,{...book,pendingOrder:null});
     outcomes.push({marketKey:book.key,reason:'Personal risk lockout: working exposure cancelled'});
    }else if(byKey.has(book.key)){
@@ -251,12 +256,12 @@ function moveMarketReplayOrder(state,key,orderId,newPrice){
 }
 // Gross USD account totals, not a margin model. Partial realized exits
 // belong to open books until the complete round trip enters closed history.
-function closeMarketReplayPosition(state,key,positionId){
+function closeMarketReplayPosition(state,key,positionId,reason='Manual close'){
  const book=currentBook(state,key);
  if(!book?.position||book.position.id!==positionId)return {error:'Position or current market mark unavailable.'};
  const position=book.position;
  const order={direction:position.direction==='long'?'short':'long',quantity:position.quantity};
- const result=applyReplayFill(position,order,book.lastBar.close,book.lastBar.time,specOf(book),'Manual close');
+ const result=applyReplayFill(position,order,book.lastBar.close,book.lastBar.time,specOf(book),reason);
  if(Array.isArray(book.pendingOrders)){
   if(result.error)return result;
   const trade=identifyTrade(book,result.trade,state.clock);

@@ -9,7 +9,7 @@ const fail=message=>{throw Error(message);};
 const sequenceOf=id=>Number(id.slice(7));
 const immutableSourceFields=['key','instrument','intervalSeconds','fingerprint','barCount','firstTime','lastTime'];
 const immutableOrderFields=['marketKey','instrument','direction','type','quantity','positionId','strategyEvidence'];
-const systemExit=f=>f.kind==='exit'&&typeof f.reason==='string'&&(['Manual close','End of period','Take profit','Stop loss','Stop loss (both levels touched; conservative stop-first assumption)'].includes(f.reason));
+const systemExit=f=>f.kind==='exit'&&typeof f.reason==='string'&&(['Manual close','End of period','Account capital exhausted','Take profit','Stop loss','Stop loss (both levels touched; conservative stop-first assumption)'].includes(f.reason));
 function validateNewQueuedFill(f,execution,prior,oldOrders){
  if(f.orderId==null){if(!systemExit(f)||f.strategyEvidence!=null||execution.fills.at(-1)!==f||execution.exitTime!==f.time||execution.reason!==f.reason)fail('New submitted fill requires its exact order ID.');return;}
  const previous=oldOrders.get(f.orderId);
@@ -32,6 +32,8 @@ function validateMarketExecutionTransition(prior,priorTrades,next,nextTrades){
  if(prior.version===3&&next.version!==3)fail('Working-order checkpoint cannot downgrade.');
  const queued=next.version===3;
  if(queued&&prior.version===2)prior=upgradeMarketExecutionCheckpoint(prior,priorTrades);
+ if(prior.capitalFailureClock!=null&&(next.capitalFailureClock!==prior.capitalFailureClock||next.orderSequence!==prior.orderSequence))fail('Account failure cannot be reversed.');
+ if(prior.capitalFailureClock==null&&next.capitalFailureClock!=null&&next.capitalFailureClock<prior.cursor.clock)fail('Account failure predates the saved boundary.');
  if(next.orderSequence<prior.orderSequence||next.cursor.clock<prior.cursor.clock)fail('Execution progress cannot rewind during autosave.');
  if(next.cursor.sources.length!==prior.cursor.sources.length)fail('Saved market sources changed.');
  for(const [i,s] of next.cursor.sources.entries()){
@@ -52,6 +54,7 @@ function validateMarketExecutionTransition(prior,priorTrades,next,nextTrades){
   const source=sources.get(execution.marketKey);
   for(const fill of execution.fills.slice(start)){
    if(fill.time<source.lastTimeRevealed||fill.time+source.intervalSeconds<prior.cursor.clock)fail('New execution fill predates the saved replay boundary.');
+   if(prior.capitalFailureClock!=null&&fill.kind==='entry')fail('Account failure prohibits new exposure.');
    if(queued)validateNewQueuedFill(fill,execution,prior,oldOrders);
   }
  };
@@ -97,6 +100,7 @@ const hasEvidence=(checkpoint,trades)=>trades.length>0||checkpoint.books.some(b=
 function validateMarketNavigation(prior,priorTrades,next,nextTrades,action){
  if(!prior||!['seek','restart'].includes(action))fail('Navigation requires an existing checkpoint.');
  validateMarketExecution(prior,priorTrades);validateMarketExecution(next,nextTrades);
+ if(prior.capitalFailureClock!=null||next.capitalFailureClock!=null)fail('A failed account cannot seek or restart.');
  if(prior.version===3&&next.version!==3)fail('Working-order checkpoint cannot downgrade.');
  if(prior.orderSequence!==next.orderSequence||prior.cursor.sources.length!==next.cursor.sources.length||
   next.cursor.sources.some((s,i)=>immutableSourceFields.some(key=>s[key]!==prior.cursor.sources[i][key])))fail('Saved market identity or order sequence changed.');

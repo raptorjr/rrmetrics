@@ -27,7 +27,7 @@ const {hasCurrentActionMark,hasShortActionGap,sameActionBook,prepareReplayAction
 const {advancePlaybackBatch,MAX_PLAYBACK_BATCH_FRAMES}=require('../../utils/replayPlaybackBatch');
 const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState,canSkipIdleFrames,advanceIdleToClock}=require('../../utils/persistentMultiMarketWorkspace');
 const {marketBook,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
-const {advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition,capitalExhausted}=require('../../utils/multiMarketLifecycle');
+const {advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition,capitalFailed,capitalExhausted}=require('../../utils/multiMarketLifecycle');
 const {syncMarketRisk}=require('../../utils/multiMarketRisk');
 const {workingOrders,validateQueuedOrderCapacity}=require('../../utils/replayOrderQueue');
 const {increasesExposure,overrideRisk,riskNotice}=require('../../utils/personalRisk');
@@ -99,7 +99,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    ...actionContext(m?.activeKey),books:m?.state.books.map(bookFacts),closedTrades:m?.state.trades.length});
  };
  const maySeek=m=>!!m&&!done(m)&&!m.selectionDirty&&!m.overridePending&&!m.unavailable&&!noticeRef.current?.pause&&canNavigateBacktest(session,m.state,m.risk.events,m.management);
- const mayRestart=m=>!!m&&session.mode==='backtest'&&!done(m)&&!m.unavailable&&!m.selectionDirty&&!m.overridePending;
+ const mayRestart=m=>!!m&&session.mode==='backtest'&&!capitalFailed(m.state,session)&&!done(m)&&!m.unavailable&&!m.selectionDirty&&!m.overridePending;
  useEffect(()=>{
   mounted.current=true;const controller=new AbortController();
   actionTrace.record('workspace.load',{mode:session.mode,checkpointVersion:saved?.version??null,revision:session.revision});
@@ -414,10 +414,10 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   if(target==null)return;
   try{await navigate('seek',target,{snap:true});}finally{setSeekDraft(null);}
  };
- const canAct=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&fresh(m.state,marketBook(m.state,key))&&!m.endedMarkets.includes(key);
+ const canAct=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&!capitalFailed(m.state,session)&&fresh(m.state,marketBook(m.state,key))&&!m.endedMarkets.includes(key);
  // The menu may be built from a briefly lagging displayed mark, but a
  // price-sensitive action must first acquire a verified current mark.
- const canRequest=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&!m.endedMarkets.includes(key)&&(fresh(m.state,marketBook(m.state,key))||(playingRef.current&&hasShortActionGap(m.state,marketBook(m.state,key))));
+ const canRequest=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&!capitalFailed(m.state,session)&&!m.endedMarkets.includes(key)&&(fresh(m.state,marketBook(m.state,key))||(playingRef.current&&hasShortActionGap(m.state,marketBook(m.state,key))));
  const prepareAction=async(key,initial,attemptId)=>{
   const request=alignmentRequest.current;
   const valid=()=>mounted.current&&!closing.current&&alignmentRequest.current===request&&!noticeRef.current?.pause&&modelRef.current?.loaded===initial?.loaded&&modelRef.current?.activeKey===initial?.activeKey;
@@ -479,7 +479,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   const attemptId=++actionSequence.current;
   traceAction(name+'.attempt',key,{attemptId,...details});
   const accepted=await command(async()=>{
-   let m=modelRef.current;if(!readyNow(m)||done(m)||(needsFresh&&!canRequest(key,m)))throw Error('Wait for a current completed candle for this market.');
+   let m=modelRef.current;if(!readyNow(m)||done(m)||capitalFailed(m.state,session)||(needsFresh&&!canRequest(key,m)))throw Error('Wait for a current completed candle for this market.');
    if(needsFresh&&!canAct(key,m))m=await prepareAction(key,m,attemptId);
    const result=action(m);
    traceAction(name+'.engineResult',key,{attemptId,...details,accepted:!result.error,error:result.error?briefError(result.error):undefined,resultBook:result.state?bookFacts(marketBook(result.state,key)):null});
@@ -562,9 +562,10 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const spec=INSTRUMENT_SPECS[active?.instrument]||INSTRUMENT_SPECS.MNQ,price=active?.lastBar?.close||0,position=active?.position;
  const ready=!!m&&chartReady&&!busy&&!writer.current.conflict,finished=!!m&&done(m),flat=!!m&&!unsafe(state);
  const presentation=replayControlPresentation({loaded:!!m,chartReady,conflict:writer.current.conflict,busy,navigating:navigating.current,playing});
+ const failed=!!state&&capitalFailed(state,session);
  const displayReady=presentation.ready&&!finished;
  const books=useMemo(()=>!loaded||!state?null:Object.fromEntries(loaded.markets.map(x=>{const b=marketBook(state,x.key);return [replayMarketSymbol(x),{...b,spec:INSTRUMENT_SPECS[b.instrument],currentPrice:b.lastBar?.close||0,closedTrades:state.trades.filter(t=>t.marketKey===x.key)}];})),[loaded,state]);
- const positions=state?state.books.filter(b=>b.position).map(b=>({...b.position,marketKey:b.key,label:loaded.markets.find(x=>x.key===b.key).label,unrealizedPnl:calculateTradePnl(b.position,b.lastBar.close,INSTRUMENT_SPECS[b.instrument].pointValue),stale:!fresh(state,b),closeDisabled:!ready||!(fresh(state,b)||playing&&hasShortActionGap(state,b))})):[];
+ const positions=state?state.books.filter(b=>b.position).map(b=>({...b.position,marketKey:b.key,label:loaded.markets.find(x=>x.key===b.key).label,unrealizedPnl:calculateTradePnl(b.position,b.lastBar.close,INSTRUMENT_SPECS[b.instrument].pointValue),stale:!fresh(state,b),closeDisabled:failed||!ready||!(fresh(state,b)||playing&&hasShortActionGap(state,b))})):[];
  const orders=state?state.books.flatMap(b=>workingOrders(b).map(o=>({...o,label:loaded.markets.find(x=>x.key===b.key).label,decimals:INSTRUMENT_SPECS[b.instrument].decimals,cancelDisabled:!ready}))):[];
  const totals=state?multiMarketTotals(state,session.startingBalance):null;
  const accountStart=session.accountStartingBalance??session.startingBalance;
@@ -576,9 +577,9 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   savePresets:()=>{const values=presetDraft.map(Number);if(values.some(n=>!Number.isInteger(n)||n<1||n>100)){setError('Presets must be whole numbers from 1 to 100.');return;}updateTicket({quantityPresets:values,quantity:values[0]});setEditingPresets(false);},
   openPosition:(direction,options={})=>submit(m.activeKey,{direction,type:options.type??ticket.orderType,quantity:Number(options.quantity??ticket.quantity),price:options.price??ticket.orderPrice},options),
   cancelPendingOrder:id=>cancel(m.activeKey,id),closeFromChart:id=>close(m.activeKey,id),moveToBreakeven:()=>breakeven(m.activeKey,position?.id),
-  blocked:direction=>!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),
-  displayBlocked:direction=>!displayReady||!presentation.marketReady(fresh(state,active))||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),
-  closeDisabled:!ready||!(fresh(state,active)||playing&&hasShortActionGap(state,active)),displayCloseDisabled:!displayReady||!presentation.marketReady(fresh(state,active))||m.endedMarkets.includes(active.key),compactPositions:true,marketLabel:market?.label}:null;
+  blocked:direction=>failed||!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),
+  displayBlocked:direction=>failed||!displayReady||!presentation.marketReady(fresh(state,active))||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),
+  closeDisabled:failed||!ready||!(fresh(state,active)||playing&&hasShortActionGap(state,active)),displayCloseDisabled:failed||!displayReady||!presentation.marketReady(fresh(state,active))||m.endedMarkets.includes(active.key),compactPositions:true,marketLabel:market?.label}:null;
  const canSeek=ready&&maySeek(m),canRestart=ready&&mayRestart(m);
  const canChange=ready&&!finished&&flat&&!m?.overridePending;
  const canEdit=ready&&!finished&&!m?.selectionDirty&&!m?.overridePending;
@@ -617,7 +618,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
       </div>
       {maySeek(m)?<input type="range" disabled={!canSeek} min={loaded.merged.firstClock} max={loaded.merged.endClock} step={1} value={seekDraft??state.clock} aria-label="Replay progress" aria-valuetext={practiceTimeLabel(seekDraft??state.clock,session)} className="w-full accent-accent" onChange={e=>{alignmentRequest.current++;setPlay(false);const value=Number(e.target.value);seekDraftRef.current=value;setSeekDraft(value);}} onPointerUp={finishSeek} onKeyUp={finishSeek} onBlur={finishSeek} onPointerCancel={()=>{seekDraftRef.current=null;setSeekDraft(null);}}/>:<div className="h-1.5 rounded-full bg-bg-input" role="progressbar" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-accent rounded-full" style={{width:progress+'%'}}/></div>}
       <div className="flex justify-between text-xs text-text-secondary"><span>{practiceTimeLabel(loaded.merged.firstClock,session)}</span><span>{practiceTimeLabel(loaded.merged.endClock,session)}</span></div>
-      <p className="text-xs text-text-secondary">{finished?(capitalExhausted(state,session)?'Account capital exhausted.':'Period complete. All markets settled.'):session.mode==='practice'?'Virtual practice is forward-only.':canSeek?'Seek to any frame before trading.':'Rewind and seeking are disabled after execution or risk evidence.'} {savedStatus&&' · '+savedStatus}</p>
+      <p className="text-xs text-text-secondary">{failed?(finished?'Account failed: capital exhausted. All positions closed and orders cancelled.':'Account failed: resume playback to liquidate remaining positions at their next completed candle.'):finished?'Period complete. All markets settled.':session.mode==='practice'?'Virtual practice is forward-only.':canSeek?'Seek to any frame before trading.':'Rewind and seeking are disabled after execution or risk evidence.'} {savedStatus&&' · '+savedStatus}</p>
       {(m.selectionDirty||m.overridePending)&&<p className="text-xs text-warning">Save the pending strategy or risk decision before continuing.</p>}
      </div>
      {goingTo&&<div role="status" className="absolute z-40 top-12 right-3 max-w-[90%] flex items-center gap-3 rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs text-text-secondary shadow-lg">Preparing scheduled jump… <button type="button" className="text-accent underline whitespace-nowrap" onClick={()=>{stopGoTo.current=true;}}>Stop Go to</button></div>}
@@ -627,7 +628,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
      <OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel} compactMarkDetails/>
      {/* An intermediate merged frame can belong to another market. This is
           normal during playback; only show the actionable hint when paused. */}
-     {!playing&&!busy&&!finished&&!fresh(state,active)&&!m.endedMarkets.includes(active?.key)&&<p className="text-xs text-warning px-2">No new candle for the selected market at this replay time. Advance to its next candle to trade.</p>}
+     {!playing&&!busy&&!finished&&!failed&&!fresh(state,active)&&!m.endedMarkets.includes(active?.key)&&<p className="text-xs text-warning px-2">No new candle for the selected market at this replay time. Advance to its next candle to trade.</p>}
      {m.endedMarkets.includes(active?.key)&&<p className="text-xs text-warning px-2">Selected market has reached its final eligible candle.</p>}
      <ReplayRiskPanel profile={m.profile} rows={m.risk.rows} pendingSave={m.overridePending} ready={ready&&!finished} displayReady={displayReady} canAssign={canChange} displayCanAssign={displayCanChange} onAssign={assignRisk} onOverride={override} onPause={()=>setPlay(false)}/>
      <ReplayStrategyPanel selection={m.selection} unavailable={m.unavailable} workingEntryCount={workingOrders(active).filter(o=>o.intent==='entry').length} position={position} managementObservations={m.management} onManagementAnswer={managementAnswer} canObserve={ready&&!finished&&!!position} displayCanObserve={displayReady&&!!position} canChange={canChange} displayCanChange={displayCanChange} canEdit={canEdit} displayCanEdit={displayCanEdit} armed={armed}

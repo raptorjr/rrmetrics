@@ -6,7 +6,7 @@ const {replayMarketSymbol,carryPracticeLayout}=require('./replayChartMarkets');
 const {createMergedReplayCursor}=require('./mergedReplayCursor');
 const {createMultiMarketReplay}=require('./multiMarketReplay');
 const {createMarketExecutionCheckpoint,restoreMarketExecution,upgradeMarketExecutionCheckpoint}=require('./multiMarketCheckpoint');
-const {advanceLifecycleFrame,capitalExhausted}=require('./multiMarketLifecycle');
+const {advanceLifecycleFrame,capitalExhausted,enforceCapital}=require('./multiMarketLifecycle');
 const {RULES}=require('./personalRisk');
 const {syncMarketRisk}=require('./multiMarketRisk');
 const {workingOrders}=require('./replayOrderQueue');
@@ -69,7 +69,8 @@ async function loadPersistentMarketReplay(datasets,session,request,signal){
  let state,cursor,risk,endedMarkets;
  if(saved){
   ({state,cursor}=await restoreMarketExecution(merged,upgradeMarketExecutionCheckpoint(saved,session.trades??[]),session.trades??[]));
-  ({state,risk}=syncMarketRisk(state,{profile:session.riskProfile,session,events:saved.riskEvents??[]}));
+  const context={profile:session.riskProfile,session,events:saved.riskEvents??[]};
+  ({state,risk}=enforceCapital(syncMarketRisk(state,context),context));
   endedMarkets=await merged.endedMarkets(cursor);
  }else{
   state=createMultiMarketReplay(sources,{multipleOrders:true});cursor=merged.initial();
@@ -116,9 +117,10 @@ function createCheckpointWriter(revision,request){
  };
 }
 function canNavigateBacktest(session,state,riskEvents,management){
- return session.mode==='backtest'&&!state.trades.length&&!state.books.some(b=>b.position||workingOrders(b).length)&&!riskEvents.length&&!management.length;
+ return session.mode==='backtest'&&state.capitalFailureClock==null&&!state.trades.length&&!state.books.some(b=>b.position||workingOrders(b).length)&&!riskEvents.length&&!management.length;
 }
 async function emptyNavigationState(loaded,state,target,session,profile,action){
+ if(state.capitalFailureClock!=null)throw Error('Account capital exhausted.');
  if(!['seek','restart'].includes(action)||session.mode!=='backtest')throw Error('Virtual practice is forward-only.');
  if(action==='seek'&&(state.trades.length||state.books.some(b=>b.position||workingOrders(b).length)))throw Error('Cannot seek after execution or while orders are working.');
  if(action==='restart'&&target!==loaded.merged.firstClock)throw Error('Restart requires the first common frame.');
