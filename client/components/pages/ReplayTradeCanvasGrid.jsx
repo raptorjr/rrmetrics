@@ -6,6 +6,7 @@ const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPalette
 const {restoreReplayGridViews,syncReplayJumpViews}=require('../../utils/replayChartViewport');
 const {liveChartUpdate,preserveLivePriceScale}=require('../../utils/liveChartUpdates');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
+const {customChartPlugins}=require('../../utils/sessionsIndicator');
 const {workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution}=require('../../utils/workspaceChartFeatures');
 const { SharedChartHistory } = require('@tradecanvas/chart');
 const {replayPerformance:perf}=require('../../utils/replayPerformance');
@@ -388,6 +389,7 @@ const ReplayTradeCanvasGrid = ({
       cells,
       // Apply replay restrictions to every future chart, not just cells[0].
       widget: {
+        plugins:customChartPlugins,
         symbol: executionSymbol, symbols: catalogueSymbols(markets), ...intervalOptions, theme: desiredChartTheme(), ui: 'modern', ...tradingOptions, resampleTimeframes: !liveRef.current.pagedMode,
         features: replayWidgetFeatures,
       },
