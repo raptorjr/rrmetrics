@@ -65,6 +65,8 @@ test('trade statistics separate wins, losses and breakeven trades', () => {
   assert.equal(stats.wins, 1);
   assert.equal(stats.losses, 1);
   assert.equal(stats.breakeven, 1);
+  assert.equal(stats.winRate,50);
+  assert.equal(calculateTradeStats([{pnl:0}]).winRate,0);
   assert.equal(stats.netPnl, 60);
   assert.equal(stats.profitFactor, 2.5);
 });
