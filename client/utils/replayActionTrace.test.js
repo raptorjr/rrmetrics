@@ -33,3 +33,27 @@ test('execution trace logs changed books and closed trades, not routine price ch
  const full={...book,pendingOrders:Array.from({length:100},(_,i)=>({id:'replay-'+i}))};
  assert.equal(bookFacts(full).orderCount,100);assert.equal(bookFacts(full).omittedOrders,84);
 });
+
+
+test('native trading snapshot captures visible line state and draft flags without arbitrary chart data',()=>{
+ const {nativeChartFacts,briefError}=require('./replayActionTrace');
+ const chart={
+  getOrders:()=>[{id:'replay-1',price:99,side:'buy',quantity:1,extra:{token:'secret'}}],
+  getPositions:()=>[{id:'replay-2',entryPrice:100,stopLoss:98,takeProfit:undefined}],
+  isTradingVisible:()=>true,isTradingLocked:()=>false,isOrderDraftActive:()=>true,isBracketActive:()=>false
+ };
+ const facts=nativeChartFacts(chart);
+ assert.equal(facts.orderDraft,true);assert.equal(facts.locked,false);assert.equal(facts.orders[0].price,99);
+ assert.equal(facts.positions[0].takeProfit,'[undefined]');assert.doesNotMatch(JSON.stringify(facts),/token|secret|extra/);
+ assert.deepEqual(nativeChartFacts({}),{unavailable:true});
+ assert.equal(briefError('Failed https://example.test?token=abc\nstack'),'Failed [url]');
+});
+test('recorder drops invalid and oversized records without throwing or retaining arbitrary mutable objects',()=>{
+ const trace=createReplayActionTrace({clock:()=>0,maxChars:200});
+ const circular={};circular.self=circular;
+ assert.doesNotThrow(()=>trace.record('bad',circular));
+ for(let i=0;i<10;i++)trace.record('attempt',{i,reason:'x'.repeat(50)});
+ const report=trace.report();
+ assert.ok(report.dropped>0);assert.ok(report.retained<=2);
+ assert.equal(report.events.at(-1).details.i,9);
+});
