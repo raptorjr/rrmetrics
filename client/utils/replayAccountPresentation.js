@@ -11,9 +11,12 @@ function groupReplaySessions(sessions,filter='all'){
     const latest=ordered[ordered.length-1];
     const startingBalance=latest.accountStartingBalance;
     const tradeCount=ordered.reduce((sum,s)=>sum+s.tradeCount,0);
-    const wins=ordered.reduce((sum,s)=>sum+Math.round(s.tradeCount*s.winRate/100),0);
+    // New summaries provide exact counts; older cached summaries used all
+    // completed trades as the denominator, so retain that fallback only.
+    const wins=ordered.reduce((sum,s)=>sum+(s.winningTradeCount??Math.round(s.tradeCount*s.winRate/100)),0);
+    const decisive=ordered.reduce((sum,s)=>sum+(s.decisiveTradeCount??s.tradeCount),0);
     return {id,name:latest.accountName,latest,startingBalance,balance:latest.balance,
-      realizedPnl:latest.balance-startingBalance,tradeCount,winRate:tradeCount?100*wins/tradeCount:0,
+      realizedPnl:latest.balance-startingBalance,tradeCount,winRate:decisive?100*wins/decisive:0,
       sessionCount:ordered.length,sessions:ordered.filter(s=>filter==='all'||s.status===filter)};
   }).filter(group=>group.sessions.length);
 }

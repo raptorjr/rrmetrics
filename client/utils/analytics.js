@@ -7,6 +7,18 @@ const getTradePL = (trade) => {
   return (trade.exitPrice - trade.enterPrice) * trade.quantity * getPointValue(trade.ticker);
 };
 
+// Match the existing shared analytics definition: breakeven is neither a
+// win nor a loss. It still counts as a completed trade for expectancy.
+const calculateWinRate = trades => {
+  let wins=0,decisive=0;
+  for(const trade of trades||[]){
+    if(isBreakevenTrade(trade))continue;
+    decisive++;
+    if(getTradePL(trade)>0)wins++;
+  }
+  return decisive?100*wins/decisive:0;
+};
+
 const calculateExpectancy = (stats) => (
   stats && stats.totalTrades > 0 ? stats.totalPL / stats.totalTrades : 0
 );
@@ -267,6 +279,6 @@ const applyEvalFilter = (trades, evalFilter) => {
 };
 
 module.exports = {
-  getTradePL, calculateAnalytics, groupTradesByDate, applyEvalFilter,
+  getTradePL, calculateAnalytics, calculateWinRate, groupTradesByDate, applyEvalFilter,
   calculateSharpeRatio, calculateSortinoRatio, calculateKellyCriterion, calculateExpectancy, calculateProfitFactor, calculateMaxDrawdown, runMonteCarloSimulation,
 };

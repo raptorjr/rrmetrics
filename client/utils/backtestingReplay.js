@@ -332,7 +332,7 @@ function calculateTradeStats(trades) {
     wins: wins.length,
     losses: losses.length,
     breakeven: safeTrades.length - wins.length - losses.length,
-    winRate: safeTrades.length ? (wins.length / safeTrades.length) * 100 : 0,
+    winRate: wins.length + losses.length ? (wins.length / (wins.length + losses.length)) * 100 : 0,
     grossProfit,
     grossLoss,
     netPnl,

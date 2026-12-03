@@ -10,6 +10,7 @@ const {priceMaskOffset,practiceMarkets}=require('../../../client/utils/replayPra
 const {replayMarketSymbol,layoutSymbols}=require('../../../client/utils/replayChartMarkets') as {replayMarketSymbol:(market:Json)=>string;layoutSymbols:(layout:Json,executionSymbol:string)=>string[]};
 const {restoreReplaySpeed}=require('../../../client/utils/historicalReplay') as {restoreReplaySpeed:(checkpoint:Json,intervalSeconds:number)=>number};
 const {evaluateMarketRisk}=require('../../../client/utils/personalRisk') as {evaluateMarketRisk:(profile:RiskProfile,session:{startingBalance:number},trades:Json[],books:Json[],time:number,events:Json[])=>{rows:{locked:boolean}[];events:Json[]}};
+const {calculateTradeStats}=require('../../../client/utils/backtestingReplay') as {calculateTradeStats:(trades:Json[])=>{total:number;wins:number;losses:number;winRate:number}};
 const {workingOrders,orderIntent}=require('../../../client/utils/replayOrderQueue') as {workingOrders:(book:Json)=>Json[];orderIntent:(position:Json|null,direction:string)=>string};
 const {validateMarketExecution}=require('../../../client/utils/multiMarketCheckpoint') as {validateMarketExecution:(checkpoint:unknown,trades:unknown)=>boolean};
 const {validateMarketExecutionTransition,validateMarketNavigation}=require('../../../client/utils/multiMarketCheckpointTransition') as {validateMarketExecutionTransition:(prior:unknown,priorTrades:unknown,next:unknown,nextTrades:unknown)=>boolean;validateMarketNavigation:(prior:unknown,priorTrades:unknown,next:unknown,nextTrades:unknown,action:string)=>boolean};
@@ -87,6 +88,7 @@ function commitSnapshot(db:Db,row:Row,checkpoint:Json,trades:Json[]){
 function view(db: Db, row: Row, full = false) {
   const checkpoint = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null;
   const trades = allTrades(db, row.id);
+  const outcomes=calculateTradeStats(trades);
   const execution=executionSummary(checkpoint);
   const realized = trades.reduce((sum,t) => sum + t.pnl, 0) + execution.positions.reduce((sum,p)=>sum+p.realizedPnl,0);
   const m=membership(db,row);
@@ -102,7 +104,7 @@ function view(db: Db, row: Row, full = false) {
     name: row.name, description: row.description, startTime: row.start_time, endTime: row.end_time,
     startingBalance: row.starting_balance_cents / 100, revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at,
     realizedPnl: realized, balance: row.starting_balance_cents / 100 + realized, tradeCount: trades.length,
-    winRate: trades.length ? 100 * trades.filter(t => t.pnl > 0).length / trades.length : 0,
+    winRate:outcomes.winRate,winningTradeCount:outcomes.wins,decisiveTradeCount:outcomes.wins+outcomes.losses,
     progress: execution.progress,
     status: sealed || finished ? 'completed' : 'in_progress',
     ...(full ? { checkpoint, trades } : {}) };
@@ -168,22 +170,24 @@ export function replayAnalytics(db: Db, owner: string) {
     const accounts=summaries.filter(s=>!s.sealed).map(latest=>{
       const members=membersByAccount.get(latest.accountId)??[];
       const trades=members.flatMap(s=>s.trades??[]);
+      const outcomes=calculateTradeStats(trades);
       return {...latest,id:latest.accountId,name:latest.accountName,periodName:latest.name,key:'replay::'+latest.accountId,provider:'replay',currencyCode:'USD',
         startingBalance:latest.accountStartingBalance,realizedPnl:latest.balance-latest.accountStartingBalance,
-        tradeCount:trades.length,winRate:trades.length?100*trades.filter(t=>t.pnl>0).length/trades.length:0};
+        tradeCount:trades.length,winRate:outcomes.winRate,winningTradeCount:outcomes.wins,decisiveTradeCount:outcomes.wins+outcomes.losses};
     });
     const classicIds=new Set(summaries.filter(s=>s.mode==='backtest').map(s=>s.id));
     const trades=rows.filter(row=>classicIds.has(row.id)).flatMap(row=>{
       const entry=evidence.get(row.id)!;
       const checkpoint=entry.checkpoint;
       const m=entry;
-      return (entry.trades??[]).map(t=>({
+      return (entry.trades??[]).map((t,index)=>({
         _id:'replay::'+row.id+'::'+t.id,domain:'backtesting',replaySessionId:row.id,replayTradeId:t.id,
         replayAccountId:m.accountId,account:m.accountName,ticker:[2,3].includes(checkpoint.version)?t.instrument:checkpoint.marketKey.split('::')[0],direction:t.direction,
         quantity:t.direction==='short'?-t.quantity:t.quantity,enterPrice:t.entryPrice,exitPrice:t.exitPrice,
         enterTime:new Date(t.entryTime*1000).toISOString(),exitTime:new Date(t.exitTime*1000).toISOString(),
         manualPL:t.pnl,grossPL:t.pnl,netPL:t.pnl,fees:0,currencyCode:'USD',
         rMultiple:t.rMultiple??null,fills:t.fills,
+        ...([2,3].includes(checkpoint.version)&&Number.isFinite(t.revealedAt)?{revealedAt:t.revealedAt,replayOrder:index}:{}),
       }));
     });
     const practicePeriods=summaries.filter(s=>s.mode==='practice').sort((a,b)=>a.accountId.localeCompare(b.accountId)||a.sequence-b.sequence).map(s=>{
