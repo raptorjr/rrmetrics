@@ -8,6 +8,7 @@ const {liveChartUpdate,preserveLivePriceScale}=require('../../utils/liveChartUpd
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const {workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution}=require('../../utils/workspaceChartFeatures');
 const { SharedChartHistory } = require('@tradecanvas/chart');
+const {replayPerformance:perf}=require('../../utils/replayPerformance');
 const { chartHistorySource } = require('../../utils/replayChartSource');
 const {defaultExecutionHistory,validExecutionCount,replayExecutionHistory}=require('../../utils/replayExecutionHistory');
 const {practiceTimeLabel,practiceBarTransform,replayChartTimeFormatter}=require('../../utils/replayPracticeMask');
@@ -162,7 +163,11 @@ const ReplayTradeCanvasGrid = ({
       widgetStateRef.current.set(widget,{...(widgetStateRef.current.get(widget)||{}),symbol:widget.getSymbol(),loading:false});
       return [{chart:widget.getChart(),source,timeframe:widget.getTimeframe(),zone:widget.getChart().getExchangeTimeZone()||null}];
     });
-    try{return history.sync(views,live.replayTime*1000,jumped);}catch(error){return Promise.reject(error);}
+    const timing=perf.begin();if(timing)perf.count('chartViews',views.length);
+    try{const work=history.sync(views,live.replayTime*1000,jumped);
+      if(!timing)return work;
+      return Promise.resolve(work).finally(()=>perf.end(timing,'chartHistorySync'));
+    }catch(error){perf.end(timing,'chartHistorySync');return Promise.reject(error);}
   };
   const syncData=(widget,force=false,jumped=false)=>{
     const symbol=widget.getSymbol(),series=seriesFor(symbol);
@@ -512,6 +517,7 @@ const ReplayTradeCanvasGrid = ({
   useEffect(() => {
     const grid = gridRef.current;
     if (!grid) return;
+    const timing=perf.begin();
     grid.getWidgets().forEach(widget => {
       const chart = widget.getChart();
       // Keep initialized chart trading handlers intact across Live/Paper
@@ -538,6 +544,7 @@ const ReplayTradeCanvasGrid = ({
       })));
       chart.setPositions(chartPosition ? [toReplayChartPosition(chartPosition, chartSpec)] : []);
     });
+    perf.end(timing,'chartTradingOverlays');
   }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol,paperMode,marketBooks]);
   // Reindex only when trade evidence, display settings or the chart identity changes.
   useEffect(()=>{
