@@ -68,3 +68,12 @@ test('order and risk/strategy appearance is independent of temporary locks but e
  assert.ok(strategy.includes('disabled={!canEdit} displayDisabled={!displayCanEdit}'));
  assert.ok(answer.includes('disabled={disabled}'));
 });
+
+
+test('open positions use the presentation-only stale mark warning while retaining execution guards',()=>{
+ assert.ok(source.includes('stale:showStalePositionMark(state,b,{playing,navigating:busy&&navigating.current})'));
+ assert.ok(source.includes('closeDisabled:!ready||!(fresh(state,b)||playing&&hasShortActionGap(state,b))'));
+ const panel=fs.readFileSync(path.join(__dirname,'../components/shared/OpenTradingPositions.jsx'),'utf8');
+ assert.ok(panel.includes('positions.some(p=>p.stale)'));
+ assert.ok(panel.includes("p.stale?'*':''"));
+});
