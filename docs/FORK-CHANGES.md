@@ -1,3 +1,7 @@
+## Shared execution for new single-market sessions
+
+- The V3 queue-aware persistent engine now accepts one to six sources. New unambiguous single-source backtests, single-root Practice and MNQ-only development Practice use the same execution, batching, chart, risk and persistence path as multi-market sessions. A sealed V1 Practice period may begin a new V3 month only if its old instrument matches the single frozen required root (MNQ for development); prior history is not modified. Existing V1 checkpoints, ambiguous-source single-market selections and older unfrozen/multi-root V1 Practice continuations retain compatibility routing pending a verified migration/selection path. No database schema change or automatic conversion of existing trades. Babylon verification pending.
+
 ## Batched multi-market playback
 
 - Babylon baseline at 1200x (two 10-second sources, flat) observed 359x: 1,191 frames, 1,191 chart readiness blocks and 97.9% of recorded loop-plus-wait time in scheduler waits. Normal playback now checks chart readiness at the published clock, executes up to 20 chronological frames or an 8 ms work budget under one mutation lock, and publishes only the final valid cut. Risk, settlement and concentration evidence are handled per frame; pause, failure and completion stop advancement. Reuse the verified frame for budget and execution rather than reading it twice. Existing scheduler cadence, playback gap charging, save guards and manual navigation remain. Babylon rebenchmark pending.
