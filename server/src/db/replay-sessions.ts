@@ -94,19 +94,20 @@ function view(db: Db, row: Row, full = false) {
   const m=membership(db,row);
   const sealed=m.sequence<m.sessionCount;
   const finished=execution.finished;
-  const depleted=!execution.positions.length && Math.round(row.starting_balance_cents+realized*100)<=0;
+  const failed=checkpoint?.capitalFailureClock!=null;
+  const depleted=!execution.positions.length && (failed||Math.round(row.starting_balance_cents+realized*100)<=0);
   return { id: row.id, accountId:m.accountId, accountName:m.accountName, accountStartingBalance:m.accountStartingBalanceCents/100,
     requiredMarkets:m.requiredMarketsJson?JSON.parse(m.requiredMarketsJson):null,
     mask:m.maskVersion===1?{version:1,hideDates:!!m.hideDates,shiftPrices:!!m.shiftPrices}:null,
-    mode:m.mode,developmentTest:m.mode==='practice'&&JSON.parse(m.monthPoolJson||'[]').length===3,sequence:m.sequence,sessionCount:m.sessionCount,sealed,accountStatus:depleted?'depleted':'active',
-    canContinue:m.mode==='practice' && !sealed && finished && Math.round(row.starting_balance_cents+realized*100)>0,
+    mode:m.mode,developmentTest:m.mode==='practice'&&JSON.parse(m.monthPoolJson||'[]').length===3,sequence:m.sequence,sessionCount:m.sessionCount,sealed,accountStatus:depleted?'depleted':failed?'liquidating':'active',
+    canContinue:m.mode==='practice' && !sealed && finished && !depleted && !failed && Math.round(row.starting_balance_cents+realized*100)>0,
     lastReplayTime:execution.time===null?null:new Date(execution.time*1000).toISOString(),
     name: row.name, description: row.description, startTime: row.start_time, endTime: row.end_time,
     startingBalance: row.starting_balance_cents / 100, revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at,
     realizedPnl: realized, balance: row.starting_balance_cents / 100 + realized, tradeCount: trades.length,
     winRate:outcomes.winRate,winningTradeCount:outcomes.wins,decisiveTradeCount:outcomes.wins+outcomes.losses,
     progress: execution.progress,
-    status: sealed || finished ? 'completed' : 'in_progress',
+    status: sealed || finished || depleted ? 'completed' : 'in_progress',
     ...(full ? { checkpoint, trades } : {}) };
 }
 export function listReplaySessions(db: Db, owner: string) {
@@ -499,7 +500,7 @@ function saveConcentrationEvidence(db:Db,row:Row,c:Json,prior:Json|null,trades:J
 
 // Versioned transaction for finite and fixed-pool multi-market accounts.
 // V3 is exercised internally until the queue-aware workspace and HTTP dispatch are ready.
-const v2Fields=new Set(['version','cursor','orderSequence','books','layout','speed','speedMode','quantity','quantityPresets','orderType','orderPrice','riskEvents','strategyChecklist','managementObservations','maskVersion']);
+const v2Fields=new Set(['version','cursor','orderSequence','capitalFailureClock','books','layout','speed','speedMode','quantity','quantityPresets','orderType','orderPrice','riskEvents','strategyChecklist','managementObservations','maskVersion']);
 function v2Workspace(c:Json){
  return Object.keys(c).every(k=>v2Fields.has(k))&&c.speedMode==='time'&&integer(c.speed)&&c.speed>=1&&c.speed<=1200&&qty(c.quantity)
   &&Array.isArray(c.quantityPresets)&&c.quantityPresets.length===5&&c.quantityPresets.every(qty)&&type(c.orderType)
@@ -666,7 +667,7 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
  const firstMembership=membership(db,first);
  const mask=firstMembership.maskVersion===1?{version:1,hideDates:!!firstMembership.hideDates,shiftPrices:!!firstMembership.shiftPrices}:null;
  const existingIds=new Set(allTrades(db,session).map(t=>t.id));
- const settlements=trades.filter(t=>!existingIds.has(t.id)&&t.reason==='End of period').map(t=>({marketKey:t.marketKey,time:t.exitTime,price:t.fills.at(-1).price}));
+ const settlements=trades.filter(t=>!existingIds.has(t.id)&&['End of period','Account capital exhausted'].includes(t.reason)).map(t=>({marketKey:t.marketKey,time:t.exitTime,price:t.fills.at(-1).price,...(t.reason==='Account capital exhausted'?{failureClock:c.capitalFailureClock}:{})}));
  let ended:Set<string>;
  try{
   ended=await verifyMarketSourceBoundaries(db,owner,start,end,c.cursor,normalizedDir,settlements,instrument=>priceMaskOffset({id:session,mask},instrument));
@@ -699,9 +700,9 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
   const finalClock=Math.min(...c.cursor.sources.map((s:Json)=>s.lastTime+s.intervalSeconds));
   if(c.cursor.clock===finalClock&&(next.positions.length||next.working))return {error:'Close positions and cancel orders at the end of the period.',status:400} as const;
   const realized=existing.reduce((sum,t)=>sum+t.pnl,0)+previous.positions.reduce((sum,p)=>sum+p.realizedPnl,0);
-  const depleted=!!prior&&!previous.positions.length&&Math.round(row.starting_balance_cents+realized*100)<=0;
+  const depleted=!!prior&&!previous.positions.length&&(prior.capitalFailureClock!=null||Math.round(row.starting_balance_cents+realized*100)<=0);
   if((previous.finished||depleted)&&(next.time!==previous.time||next.positions.length||next.working||trades.length!==existing.length||c.orderSequence!==prior.orderSequence))return {error:'Completed or depleted replay periods are read-only.',status:409} as const;
-  if(navigation!==undefined&&depleted)return {error:'Account capital exhausted. Review the saved session or create a new account.',status:409} as const;
+  if(navigation!==undefined&&(depleted||prior?.capitalFailureClock!=null))return {error:'Account capital exhausted. Review the saved session or create a new account.',status:409} as const;
   if(restart){
    const account=membership(db,row).accountId,currentRisk=readRiskAssignment(db,owner,account);
    db.prepare('DELETE FROM replay_risk_assignment_history WHERE session_id=?').run(session);
