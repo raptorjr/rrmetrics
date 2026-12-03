@@ -188,6 +188,27 @@ function createMergedReplayCursor(sources){
   if(lo>=d.barCount)return endClock;
   return Math.min(endClock,(await read(i,lo)).time+d.intervalSeconds);
  };
- return {initial,nextFrame,restore,endedMarkets,seek,nextScheduledClock,displayedStepClock,firstClock,endClock};
+ // Find a genuinely tradeable selected-market completion close to the
+ // requested clock. Never auto-jump over long gaps or onto the final
+ // eligible candle (where the lifecycle settles and forbids new orders).
+ // Return only a timestamp; future price data never leaves this lookup.
+ const nearbyTradeableClock=async(key,target,{forwardOnly=false}={})=>{
+  const i=descriptors.findIndex(d=>d.key===key);
+  if(i<0||!whole(target)||target<firstClock||target>endClock)fail('Invalid tradeable candle search.');
+  const d=descriptors[i],interval=d.intervalSeconds;
+  const at=await firstMatching(i,time=>time+interval>=target);
+  const candidates=forwardOnly?[at]:[at,at-1];
+  let best=null;
+  for(const index of candidates){
+   if(index<0||index>=d.barCount-1)continue;
+   const clock=(await read(i,index)).time+interval;
+   if(clock<firstClock||clock>=endClock||Math.abs(clock-target)>Math.min(interval,300)||forwardOnly&&clock<target)continue;
+   const following=await read(i,index+1);
+   if(following.time+interval>endClock)continue;
+   if(best===null||Math.abs(clock-target)<Math.abs(best-target))best=clock;
+  }
+  return best;
+ };
+ return {initial,nextFrame,restore,endedMarkets,seek,nextScheduledClock,displayedStepClock,nearbyTradeableClock,firstClock,endClock};
 }
 module.exports={createMergedReplayCursor};

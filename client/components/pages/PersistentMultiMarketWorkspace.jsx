@@ -47,7 +47,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const [model,setModel]=useState(null),modelRef=useRef(null);
  const [loadError,setLoadError]=useState(''),[loadRevision,setLoadRevision]=useState(0),[chartReady,setChartReady]=useState(false),chartReadyRef=useRef(false);
  const [jumpRevision,setJumpRevision]=useState(0),[chartGeneration,setChartGeneration]=useState(0),[seekDraft,setSeekDraft]=useState(null),seekDraftRef=useRef(null);
- const [goingTo,setGoingTo]=useState(false),stopGoTo=useRef(false),navigating=useRef(false);
+ const [goingTo,setGoingTo]=useState(false),stopGoTo=useRef(false),navigating=useRef(false),alignmentRequest=useRef(0);
  const [playing,setPlaying]=useState(false),playingRef=useRef(false),[busy,setBusy]=useState(false),lock=useRef(null),closing=useRef(false),mounted=useRef(false);
  const [error,setError]=useState(''),[saveError,setSaveError]=useState(''),[savedStatus,setSavedStatus]=useState(''),[notice,setNotice]=useState(null),noticeRef=useRef(null);
  const [review,setReview]=useState(null),[reviewRefresh,setReviewRefresh]=useState(0),[editingPresets,setEditingPresets]=useState(false),[presetDraft,setPresetDraft]=useState(['1','2','3','5','10']);
@@ -56,7 +56,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const url='/api/backtesting/replay-sessions/'+encodeURIComponent(session.id);
  const writer=useRef(null);
  if(!writer.current)writer.current=createCheckpointWriter(session.revision,payload=>authFetch(url+'/checkpoint',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}));
- const setPlay=value=>{playingRef.current=value;setPlaying(value);};
+ const setPlay=value=>{if(value)alignmentRequest.current++;playingRef.current=value;setPlaying(value);};
  const arm=value=>{armedRef.current=value;setArmed(value);};
  const commit=next=>{modelRef.current=next;if(mounted.current)setModel(next);};
  const patch=changes=>{if(modelRef.current)commit({...modelRef.current,...changes});};
@@ -178,7 +178,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    if(alive)timer=setTimeout(loop,25);
   };void loop();return()=>{alive=false;clearTimeout(timer);};
  },[playing]);
- const togglePlay=()=>{if(playingRef.current){setPlay(false);return;}const m=modelRef.current;if(!readyNow(m)||lock.current||done(m)||m.overridePending||m.selectionDirty||noticeRef.current?.pause)return;concentrationRef.current?.resume();setPlay(true);};
+ const togglePlay=()=>{if(playingRef.current){setPlay(false);void alignPausedMarket();return;}const m=modelRef.current;if(!readyNow(m)||lock.current||done(m)||m.overridePending||m.selectionDirty||noticeRef.current?.pause)return;concentrationRef.current?.resume();setPlay(true);};
  const selectedStepClock=(m,direction)=>{
   const view=activeViewRef.current?.(),market=m.loaded.markets.find(x=>x.key===view?.key);
   if(!market)throw Error('Select an execution chart first.');
@@ -190,6 +190,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   // In-flight submissions verify the exact captured model before committing.
   arm(false);previousTicket.current=MARKET_DRAFT;
   commit({...m,activeKey:key,ticket:{...m.ticket,orderType:'market',orderPrice:''},selection:{...m.selection,answers:[]}});
+  if(!playingRef.current&&chartReadyRef.current)void alignPausedMarket(key);
  };
  // Save the old cut before a revision-checked navigation; do not show
  // the new execution state until its checkpoint has been accepted.
@@ -218,10 +219,16 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   commit({...modelRef.current,...next,selection,ticket,management,loaded:restart?{...m.loaded,restoreLayout:layout,freshLayout:false}:m.loaded});
   return true;
  };
- const navigate=async(action,target)=>{
-  setPlay(false);
+ const navigate=async(action,target,{snap=false}={})=>{
+  alignmentRequest.current++;setPlay(false);
   if(lock.current)await lock.current.done;
-  return command(async()=>{navigating.current=true;try{return await navigateInside(action,target);}finally{navigating.current=false;}});
+  return command(async()=>{navigating.current=true;try{
+   const m=modelRef.current;
+   if(snap&&action==='seek'&&maySeek(m)&&target!==m.loaded.merged.endClock){
+    target=await m.loaded.merged.nearbyTradeableClock(m.activeKey,target)??target;
+   }
+   return await navigateInside(action,target);
+  }finally{navigating.current=false;}});
  };
  const jumpStart=async()=>{
   setPlay(false);
@@ -229,7 +236,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   if(await askConfirm({title:'Jump to beginning?',message:'All charts will return to the first common completed frame.',confirmLabel:'Jump to beginning'}))await navigate('seek',m.loaded.merged.firstClock);
  };
  const previous=async()=>{
-  setPlay(false);
+  alignmentRequest.current++;setPlay(false);
   if(lock.current)await lock.current.done;
   return command(async()=>{
    navigating.current=true;
@@ -275,8 +282,40 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   setNotice(noticeRef.current);setError(lastError);
   return !lastError;
  };
+ // Manual pauses and market changes may advance a few seconds to the
+ // selected source's next completed candle. Never rewind implicitly.
+ // Wait for any in-flight playback tick and the chart synchronization
+ // before taking the existing mutation lock. Risk pauses/errors are not
+ // routed here. New explicit navigation/play invalidates this request.
+ const alignPausedMarket=async(expectedKey)=>{
+  const request=++alignmentRequest.current;
+  const valid=()=>mounted.current&&!closing.current&&!playingRef.current&&alignmentRequest.current===request;
+  if(lock.current)await lock.current.done;
+  if(!valid())return;
+  // Let the final playback render / symbol change reach the chart host.
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  if(!valid())return;
+  if(lock.current)await lock.current.done;
+  if(!valid())return;
+  const initial=modelRef.current;
+  if(!initial||expectedKey&&initial.activeKey!==expectedKey||!chartReadyRef.current||writer.current.conflict||done(initial)||initial.selectionDirty||initial.overridePending||noticeRef.current?.pause||fresh(initial.state,marketBook(initial.state,initial.activeKey))||initial.endedMarkets.includes(initial.activeKey))return;
+  return command(async()=>{
+   navigating.current=true;
+   try{
+    await chartPendingRef.current?.('wait');
+    const m=modelRef.current;
+    if(!valid()||!readyNow(m)||m.activeKey!==initial.activeKey||done(m)||m.selectionDirty||m.overridePending||noticeRef.current?.pause||fresh(m.state,marketBook(m.state,m.activeKey))||m.endedMarkets.includes(m.activeKey))return false;
+    const target=await m.loaded.merged.nearbyTradeableClock(m.activeKey,m.state.clock,{forwardOnly:true});
+    if(!valid()||target===null||target<=m.state.clock)return false;
+    stopGoTo.current=false;
+    // Forward adjustment uses the exact normal execution path, including
+    // pending orders and risk notices, or the proven idle fast path.
+    return await advanceToClock(m,target,false);
+   }finally{navigating.current=false;}
+  });
+ };
  const next=async()=>{
-  setPlay(false);
+  alignmentRequest.current++;setPlay(false);
   if(lock.current)await lock.current.done;
   return command(async()=>{
    const m=modelRef.current;
@@ -288,7 +327,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   });
  };
  const goTo=async option=>{
-  setPlay(false);
+  alignmentRequest.current++;setPlay(false);
   if(lock.current)await lock.current.done;
   return command(async()=>{
    const m=modelRef.current;
@@ -306,7 +345,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const finishSeek=async()=>{
   const target=seekDraftRef.current;seekDraftRef.current=null;
   if(target==null)return;
-  try{await navigate('seek',target);}finally{setSeekDraft(null);}
+  try{await navigate('seek',target,{snap:true});}finally{setSeekDraft(null);}
  };
  const canAct=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&fresh(m.state,marketBook(m.state,key))&&!m.endedMarkets.includes(key);
  const addingBlocked=(m,direction,key)=>increasesExposure(marketBook(m.state,key)?.position,direction)&&(m.overridePending||m.selectionDirty||noticeRef.current?.pause||m.risk.rows.some(r=>r.locked)||m.unavailable||(m.selection.strategy?.definition.enforcement==='lock'&&!evaluateChecklist(m.selection.strategy.definition,m.selection.answers).eligible&&!armedRef.current));
@@ -464,7 +503,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
        </div><span className={"text-xs tabular-nums "+(seekDraft!=null?"text-accent":"")} aria-live="off">{practiceTimeLabel(seekDraft??state.clock,session)}</span></div>
        <div className="justify-self-end flex flex-col items-center gap-1 text-xs text-text-secondary"><div className="flex items-center gap-2"><label htmlFor="multi-replay-speed">Speed</label><input id="multi-replay-speed" type="range" min="0" max="100" step="any" value={replaySpeedPercent(ticket.speed)} onChange={e=>updateTicket({speed:replaySpeedAtPercent(Number(e.target.value))})} className="w-24 sm:w-36 accent-accent" aria-valuetext={ticket.speed+' times real time'}/><strong className="tabular-nums">{ticket.speed}×</strong></div><span className="text-[11px]">1 market hour ≈ {replayHourDuration(ticket.speed)}</span></div>
       </div>
-      {maySeek(m)?<input type="range" disabled={!canSeek} min={loaded.merged.firstClock} max={loaded.merged.endClock} step={1} value={seekDraft??state.clock} aria-label="Replay progress" aria-valuetext={practiceTimeLabel(seekDraft??state.clock,session)} className="w-full accent-accent" onChange={e=>{setPlay(false);const value=Number(e.target.value);seekDraftRef.current=value;setSeekDraft(value);}} onPointerUp={finishSeek} onKeyUp={finishSeek} onBlur={finishSeek} onPointerCancel={()=>{seekDraftRef.current=null;setSeekDraft(null);}}/>:<div className="h-1.5 rounded-full bg-bg-input" role="progressbar" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-accent rounded-full" style={{width:progress+'%'}}/></div>}
+      {maySeek(m)?<input type="range" disabled={!canSeek} min={loaded.merged.firstClock} max={loaded.merged.endClock} step={1} value={seekDraft??state.clock} aria-label="Replay progress" aria-valuetext={practiceTimeLabel(seekDraft??state.clock,session)} className="w-full accent-accent" onChange={e=>{alignmentRequest.current++;setPlay(false);const value=Number(e.target.value);seekDraftRef.current=value;setSeekDraft(value);}} onPointerUp={finishSeek} onKeyUp={finishSeek} onBlur={finishSeek} onPointerCancel={()=>{seekDraftRef.current=null;setSeekDraft(null);}}/>:<div className="h-1.5 rounded-full bg-bg-input" role="progressbar" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-accent rounded-full" style={{width:progress+'%'}}/></div>}
       <div className="flex justify-between text-xs text-text-secondary"><span>{practiceTimeLabel(loaded.merged.firstClock,session)}</span><span>{practiceTimeLabel(loaded.merged.endClock,session)}</span></div>
       <p className="text-xs text-text-secondary">{finished?(capitalExhausted(state,session)?'Account capital exhausted.':'Period complete. All markets settled.'):session.mode==='practice'?'Virtual practice is forward-only.':canSeek?'Seek to any frame before trading.':'Rewind and seeking are disabled after execution or risk evidence.'} {savedStatus&&' · '+savedStatus}</p>
       {(m.selectionDirty||m.overridePending)&&<p className="text-xs text-warning">Save the pending strategy or risk decision before continuing.</p>}
