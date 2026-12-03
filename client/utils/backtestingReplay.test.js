@@ -309,3 +309,11 @@ test('paper menu and ticket keep order guards and compact transient market statu
  assert.match(panel,/!stableMarketPending&&message/);
  assert.doesNotMatch(panel,/min-h-\[22px\]/);
 });
+
+test('chart order menu can omit quantities rejected by host reservation validation',()=>{
+ const {replayOrderMenu}=require('./backtestingReplay');
+ const menu=replayOrderMenu(99,100,[1,2,3,5,10],1,String,()=>{}, {allowDraft:d=>d.type==='market'||d.quantity<=2});
+ const limit=menu.find(x=>x.label.startsWith('Limit Buy'));
+ assert.deepEqual(limit.submenu.map(x=>x.label),['Limit Buy 1','Limit Buy 2']);
+ assert.equal(menu.find(x=>x.label==='Market Buy').submenu.length,5);
+});

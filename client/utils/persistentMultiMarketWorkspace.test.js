@@ -21,10 +21,11 @@ function fixture(){
 }
 const ticket={speed:83,quantity:1,quantityPresets:[1,2,3,5,10],orderType:'market',orderPrice:''};
 const selection={strategy:null,policy:'fixed',answers:[]};
-test('new eligible sessions choose V2 without converting V1 or guessing required practice contracts',()=>{
+test('new eligible sessions choose the multi-market workspace without converting V1 or guessing required practice contracts',()=>{
  assert.equal(usePersistentMultiMarket(datasets,session),true);
  assert.equal(usePersistentMultiMarket(datasets,{...session,checkpoint:{version:1}}),false);
  assert.equal(usePersistentMultiMarket([],{...session,checkpoint:{version:2}}),true);
+ assert.equal(usePersistentMultiMarket([],{...session,checkpoint:{version:3}}),true);
  assert.equal(usePersistentMultiMarket(datasets,{...session,mode:'practice',sequence:2,requiredMarkets:instruments}),false);
  assert.equal(usePersistentMultiMarket(datasets,{...session,mode:'practice',sequence:2,priorSetup:{executionVersion:2}}),true);
  assert.throws(()=>executionMarkets([...datasets,{...datasets[0],source_symbol:'alternate'}],{...session,mode:'practice',requiredMarkets:instruments}),/unambiguous/);
@@ -42,10 +43,13 @@ test('persistent host shares bounded masked loaders with chart series and restor
  assert.ok(requests.filter(r=>!r.index).every(r=>Date.parse(r.start)<=t+60000));
  let state=(await submitLifecycleOrder(loaded.merged,loaded.state,loaded.cursor,'MNQ::',{type:'market',direction:'long',quantity:1},{profile:null,session:practice,events:[]})).state;
  state=(await submitLifecycleOrder(loaded.merged,state,loaded.cursor,'MGC::',{type:'limit',direction:'short',quantity:1,price:state.books[1].lastBar.close+1},{profile:null,session:practice,events:[]})).state;
+ state=(await submitLifecycleOrder(loaded.merged,state,loaded.cursor,'MGC::',{type:'limit',direction:'short',quantity:1,price:state.books[1].lastBar.close+2},{profile:null,session:practice,events:[]})).state;
  const snapshot=workspaceSnapshot({state,cursor:loaded.cursor,session:practice,layout:{v:1,kind:'grid',cells:[{}]},ticket,riskEvents:[],selection,management:[]});
  assert.equal(snapshot.checkpoint.maskVersion,1);assert.equal(snapshot.checkpoint.speed,83);
  assert.equal(snapshot.checkpoint.books[0].position.instrument,'MNQ');
- assert.equal(snapshot.checkpoint.books[1].pendingOrder.instrument,'MGC');
+ assert.equal(snapshot.checkpoint.version,3);
+ assert.equal(snapshot.checkpoint.books[1].pendingOrders[0].instrument,'MGC');
+ assert.equal(snapshot.checkpoint.books[1].pendingOrders.length,2);
  const saved={...practice,checkpoint:snapshot.checkpoint,trades:snapshot.trades};
  const restored=await loadPersistentMarketReplay(datasets,saved,request);
  assert.deepEqual(restored.state,JSON.parse(JSON.stringify(state)));
@@ -67,4 +71,26 @@ test('revision writer deduplicates unchanged snapshots, serializes writes and st
  assert.deepEqual(await writer.save(payload,[{tradeId:'replay-1'}]),{revision:7});assert.equal(calls[1].revision,6);
  await assert.rejects(writer.save({...payload,trades:[{}]}),/Changed/);assert.equal(writer.conflict,true);
  await assert.rejects(writer.save(payload),/Reopen/);assert.equal(calls.length,3);assert.equal(writer.revision,7);
+});
+
+test('persistent workspace upgrades V2 books without rewriting old fills or the working order',async()=>{
+ const {createMultiMarketReplay,advanceMarketFrame,submitMarketReplayOrder}=require('./multiMarketReplay');
+ const {createMarketExecutionCheckpoint,validateMarketExecution}=require('./multiMarketCheckpoint');
+ const {request}=fixture();
+ const loaded=await loadPersistentMarketReplay(datasets,session,request);
+ const first=await loaded.merged.nextFrame(loaded.merged.initial());
+ let state=advanceMarketFrame(createMultiMarketReplay(loaded.sources),first.clock,first.events).state;
+ state=submitMarketReplayOrder(state,'MNQ::',{type:'market',direction:'long',quantity:1}).state;
+ state=submitMarketReplayOrder(state,'MGC::',{type:'limit',direction:'short',quantity:1,price:201}).state;
+ const v2=createMarketExecutionCheckpoint(state,first.checkpoint);
+ assert.equal(v2.version,2);
+ const resumed=await loadPersistentMarketReplay(datasets,{...session,checkpoint:v2,trades:state.trades},request);
+ const v3=createMarketExecutionCheckpoint(resumed.state,resumed.cursor);
+ assert.equal(v3.version,3);
+ assert.deepEqual(v3.books[0].position.fills,v2.books[0].position.fills);
+ assert.equal(v3.books[1].pendingOrders[0].id,v2.books[1].pendingOrder.id);
+ assert.equal(v3.books[1].pendingOrders[0].triggerPrice,v2.books[1].pendingOrder.triggerPrice);
+ assert.equal(v3.books[1].pendingOrders[0].intent,'entry');
+ assert.deepEqual(v3.cursor,v2.cursor);
+ validateMarketExecution(v3,state.trades);
 });

@@ -132,3 +132,12 @@ test('flat capital exhaustion prevents every queued entry from filling',async()=
  assert.equal(r.depleted,true);assert.equal(r.state.trades[0].pnl,-30);
  assert.ok(r.state.books.every(b=>!b.position&&!b.pendingOrders.length));
 });
+
+test('queue capacity helper distinguishes new reservations from immediate adjustments',()=>{
+ const {validateQueuedOrderCapacity}=require('./replayOrderQueue');
+ const book={position:{id:'replay-1',direction:'long',quantity:3},pendingOrders:[{id:'replay-2',direction:'short',quantity:2,intent:'reduce',positionId:'replay-1'}]};
+ assert.equal(validateQueuedOrderCapacity(book,'short','limit',1),'');
+ assert.match(validateQueuedOrderCapacity(book,'short','limit',2),/capacity/);
+ assert.equal(validateQueuedOrderCapacity(book,'short','market',2),'');
+ assert.equal(validateQueuedOrderCapacity({position:null,pendingOrder:null},'long','limit',1),'');
+});
