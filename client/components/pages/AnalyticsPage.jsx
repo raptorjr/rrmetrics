@@ -1,5 +1,5 @@
 const {filterVirtualTrades,previousVirtualTrades}=require('../../utils/virtualAnalytics');
-const {compareTradeExits}=require('../../utils/tradeChronology');
+const {compareTradeExits,tradeExitWeekday}=require('../../utils/tradeChronology');
 const React = require("react");
 
 const KELLY_DRAWDOWN_STORAGE_KEY = 'rrmetrics_kelly_drawdown';
@@ -264,8 +264,7 @@ const AnalyticsPage = ({ trades: allTrades, evalFilter, setEvalFilter,backtestin
     const dayGrossLossPL = [0, 0, 0, 0, 0, 0, 0];
 
     trades.forEach(t => {
-      const estDate = toEST(t.exitTime);
-      const day = new Date(estDate.year, estDate.month - 1, estDate.day).getDay();
+      const day = tradeExitWeekday(t);
       const pl = getTradePL(t);
       dayPL[day] += pl;
       dayCounts[day]++;
