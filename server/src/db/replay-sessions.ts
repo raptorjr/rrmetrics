@@ -10,7 +10,7 @@ const {priceMaskOffset}=require('../../../client/utils/replayPracticeMask') as {
 const {evaluateMarketRisk}=require('../../../client/utils/personalRisk') as {evaluateMarketRisk:(profile:RiskProfile,session:{startingBalance:number},trades:Json[],books:Json[],time:number,events:Json[])=>{rows:{locked:boolean}[];events:Json[]}};
 const {workingOrders}=require('../../../client/utils/replayOrderQueue') as {workingOrders:(book:Json)=>Json[]};
 const {validateMarketExecution}=require('../../../client/utils/multiMarketCheckpoint') as {validateMarketExecution:(checkpoint:unknown,trades:unknown)=>boolean};
-const {validateMarketExecutionTransition}=require('../../../client/utils/multiMarketCheckpointTransition') as {validateMarketExecutionTransition:(prior:unknown,priorTrades:unknown,next:unknown,nextTrades:unknown)=>boolean};
+const {validateMarketExecutionTransition,validateMarketNavigation}=require('../../../client/utils/multiMarketCheckpointTransition') as {validateMarketExecutionTransition:(prior:unknown,priorTrades:unknown,next:unknown,nextTrades:unknown)=>boolean;validateMarketNavigation:(prior:unknown,priorTrades:unknown,next:unknown,nextTrades:unknown,action:string)=>boolean};
 import { availablePracticeMonths, pickPracticeMonth, replayRangeCovered, PRACTICE_POOL_SIZE, practiceMarketChoices, replayCoverage, coverageIncludes, type PracticeMonth } from './replay-practice';
 
 type Json = Record<string, any>;
@@ -541,8 +541,9 @@ function validV2RiskSnapshot(db:Db,row:Row,accountId:string,c:Json,prior:Json|nu
 }
 export async function saveMultiMarketReplaySession(db:Db,owner:string,session:string,input:unknown,normalizedDir?:string){
  if(!record(input)||!integer(input.revision)||input.revision<0||!record(input.checkpoint)||!Array.isArray(input.trades)
-  ||Object.keys(input).some(k=>!['revision','checkpoint','trades','concentrationObservations'].includes(k))||JSON.stringify(input).length>MAX_CHECKPOINT)return {error:'Invalid or oversized multi-market checkpoint.',status:400} as const;
- const c=input.checkpoint,trades=input.trades as Json[];
+  ||Object.keys(input).some(k=>!['revision','checkpoint','trades','concentrationObservations','navigation'].includes(k))||JSON.stringify(input).length>MAX_CHECKPOINT)return {error:'Invalid or oversized multi-market checkpoint.',status:400} as const;
+ const c=input.checkpoint,trades=input.trades as Json[],navigation=input.navigation;
+ if(navigation!==undefined&&(!['seek','restart'].includes(String(navigation))||typeof navigation!=='string'||input.concentrationObservations!==undefined))return {error:'Invalid replay navigation request.',status:400} as const;
  try{
   validateMarketExecution(c,trades);
   if(!v2Workspace(c)||c.books.length<2)throw Error('Invalid multi-market workspace.');
@@ -557,6 +558,7 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
   const prior=row.checkpoint_json?JSON.parse(row.checkpoint_json):null;
   if(m.sequence!==m.sessionCount||(m.maskVersion??null)!==(c.maskVersion??null)||(prior&&![2,3].includes(prior.version)))return false;
   if(m.mode==='backtest')return true;
+  if(navigation!==undefined)return false;
   if(!prior&&m.sequence>1){
    const previous=accountRows(db,owner,m.accountId)[m.sequence-2];
    const version=previous?.checkpoint_json?JSON.parse(previous.checkpoint_json).version:null;
@@ -586,14 +588,16 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
   const prior=row.checkpoint_json?JSON.parse(row.checkpoint_json):null,existing=allTrades(db,session);
   try{
    assertMarketSourceIdentities(db,owner,start,end,c.cursor);
-   validateMarketExecutionTransition(prior,existing,c,trades);
+   if(navigation!==undefined)validateMarketNavigation(prior,existing,c,trades,navigation);
+   else validateMarketExecutionTransition(prior,existing,c,trades);
   }catch{return {error:'Saved source or execution history changed.',status:409} as const;}
-  if(!validV2RiskSnapshot(db,row,membership(db,row).accountId,c,prior,trades,existing))return {error:'Invalid or changed multi-market personal risk history.',status:400} as const;
-  if(!validStrategyCheckpoint(db,owner,c,prior,trades,existing,start/1000,false))return {error:'Invalid or changed multi-market strategy evidence.',status:400} as const;
-  if(!validManagementObservations(db,owner,c,prior,trades,existing,false))return {error:'Invalid or changed multi-market management observations.',status:400} as const;
+  const restart=navigation==='restart';
+  if(!validV2RiskSnapshot(db,row,membership(db,row).accountId,c,restart?null:prior,trades,restart?[]:existing))return {error:'Invalid or changed multi-market personal risk history.',status:400} as const;
+  if(!validStrategyCheckpoint(db,owner,c,prior,trades,existing,start/1000,restart))return {error:'Invalid or changed multi-market strategy evidence.',status:400} as const;
+  if(!validManagementObservations(db,owner,c,prior,trades,existing,restart))return {error:'Invalid or changed multi-market management observations.',status:400} as const;
   const next=executionSummary(c),previous=executionSummary(prior);
   if(c.books.some((b:Json)=>ended.has(b.key)&&(b.position||workingOrders(b).length)))return {error:'Settle each finished market at its last eligible candle.',status:400} as const;
-  if(prior){
+  if(prior&&navigation===undefined){
    const priorSources=new Map<string,Json>(prior.cursor.sources.map((s:Json)=>[s.key,s]));
    const alreadyEnded=new Set(c.cursor.sources.filter((s:Json)=>ended.has(s.key)&&priorSources.get(s.key)?.nextIndex===s.nextIndex).map((s:Json)=>s.key));
    if(trades.slice(existing.length).some(t=>alreadyEnded.has(t.marketKey)))return {error:'Finished market history is read-only.',status:409} as const;
@@ -605,8 +609,16 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
   const realized=existing.reduce((sum,t)=>sum+t.pnl,0)+previous.positions.reduce((sum,p)=>sum+p.realizedPnl,0);
   const depleted=!!prior&&!previous.positions.length&&Math.round(row.starting_balance_cents+realized*100)<=0;
   if((previous.finished||depleted)&&(next.time!==previous.time||next.positions.length||next.working||trades.length!==existing.length||c.orderSequence!==prior.orderSequence))return {error:'Completed or depleted replay periods are read-only.',status:409} as const;
+  if(navigation!==undefined&&depleted)return {error:'Account capital exhausted. Review the saved session or create a new account.',status:409} as const;
+  if(restart){
+   const account=membership(db,row).accountId,currentRisk=readRiskAssignment(db,owner,account);
+   db.prepare('DELETE FROM replay_risk_assignment_history WHERE session_id=?').run(session);
+   if(currentRisk.id!=='unrestricted')recordRiskAssignment(db,account,session,currentRisk,c.cursor.clock-1,0);
+   db.prepare('DELETE FROM replay_concentration_observations WHERE session_id=?').run(session);
+   db.prepare('DELETE FROM replay_session_trades WHERE session_id=?').run(session);
+  }
   commitSnapshot(db,row,c,trades);
-  const concentrationIgnored=saveConcentrationEvidence(db,row,c,prior,trades,existing,input.concentrationObservations);
+  const concentrationIgnored=restart?0:saveConcentrationEvidence(db,row,c,prior,trades,existing,input.concentrationObservations);
   return {revision:row.revision+1,...(concentrationIgnored?{concentrationIgnored}:{})};
  })();
 }

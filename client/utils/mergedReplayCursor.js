@@ -111,6 +111,25 @@ function createMergedReplayCursor(sources){
   }));
   return {checkpoint:{version:1,clock:cp.clock,sources:cp.sources.map(s=>({...s}))},marks};
  };
- return {initial,nextFrame,restore,endedMarkets,firstClock,endClock};
+ // Locate a cut using bounded indexed reads, never replay the skipped
+ // candles or retain their price prefix. Snap down to an actual common
+ // reveal frame; restore verifies both neighbours in every source.
+ const seek=async target=>{
+  if(!whole(target)||target<firstClock||target>endClock)fail('Replay seek is outside the common period.');
+  const cuts=await Promise.all(descriptors.map(async(d,i)=>{
+   let lo=0,hi=d.barCount;
+   while(lo<hi){
+    const mid=Math.floor((lo+hi)/2),bar=await read(i,mid);
+    if(bar.time+d.intervalSeconds<=target)lo=mid+1;else hi=mid;
+   }
+   if(lo<1)fail('Replay seek precedes market overlap.');
+   const bar=await read(i,lo-1);
+   return {...d,nextIndex:lo,lastTimeRevealed:bar.time};
+  }));
+  const clock=Math.max(...cuts.map(s=>s.lastTimeRevealed+s.intervalSeconds));
+  if(clock<firstClock)fail('Replay seek precedes market overlap.');
+  return restore({version:1,clock,sources:cuts});
+ };
+ return {initial,nextFrame,restore,endedMarkets,seek,firstClock,endClock};
 }
 module.exports={createMergedReplayCursor};

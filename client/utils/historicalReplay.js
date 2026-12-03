@@ -192,6 +192,9 @@ function replayChartIntervals(base, available = [], favorites = [], custom = [])
   const fallback = DEFAULT_REPLAY_CHART_FAVORITES.filter(tf=>menu.includes(tf));
   return { menu, initial: pins[0] || fallback[0] || menu[0] || '1m', defaults: DEFAULT_REPLAY_CHART_FAVORITES.filter(tf=>menu.includes(tf)) };
 }
+function clearReplayChartViewport(layout){
+ return {...layout,cells:layout.cells.map(cell=>{if(!cell.chart)return cell;const {hostReplayView,...chart}=cell.chart;return {...cell,chart};})};
+}
 function resetReplayChartLayout(layout) {
   return {...layout,rrDrawings:{},cells:layout.cells.map(cell=>{
     if (!cell.chart) return cell;
@@ -199,4 +202,4 @@ function resetReplayChartLayout(layout) {
     return {...cell,chart:{...chart,drawings:[]}};
   })};
 }
-module.exports = { continuationRanges, earliestContinuationRange, replaySessionRangeChoices, replayChartIntervals, resetReplayChartLayout, REPLAY_SPEEDS, MIN_REPLAY_SPEED, MAX_REPLAY_SPEED, replaySpeedAtPercent, replaySpeedPercent, replayHourDuration, restoreReplaySpeed, replayStepBudget, getSessionMarkets, TIMEFRAME_SECONDS, timeframeSeconds, compareTimeframes, getAvailableMarkets, isRangeWithinCoverage, aggregateCandles };
+module.exports = { continuationRanges, earliestContinuationRange, replaySessionRangeChoices, replayChartIntervals, clearReplayChartViewport, resetReplayChartLayout, REPLAY_SPEEDS, MIN_REPLAY_SPEED, MAX_REPLAY_SPEED, replaySpeedAtPercent, replaySpeedPercent, replayHourDuration, restoreReplaySpeed, replayStepBudget, getSessionMarkets, TIMEFRAME_SECONDS, timeframeSeconds, compareTimeframes, getAvailableMarkets, isRangeWithinCoverage, aggregateCandles };
