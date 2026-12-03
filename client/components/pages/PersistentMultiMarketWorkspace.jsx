@@ -42,7 +42,7 @@ const empty=[];
 function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onSwitchSession}){
  const askConfirm=useConfirm(),saved=session.checkpoint;
  const actionTraceRef=useRef(null);if(!actionTraceRef.current)actionTraceRef.current=createReplayActionTrace();
- const actionTrace=actionTraceRef.current;
+ const actionTrace=actionTraceRef.current,actionSequence=useRef(0);
  const workspaceRef=useRef(null),[fullscreen,setFullscreen]=useState(false),[savingExit,setSavingExit]=useState(false);
  useEffect(()=>{
   const update=()=>setFullscreen(document.fullscreenElement===workspaceRef.current);
@@ -128,7 +128,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   const token={done:new Promise(resolve=>{release=resolve;})};lock.current=token;if(visible)setBusy(true);
   try{return await fn();}finally{if(lock.current===token){lock.current=null;release();if(visible&&mounted.current)setBusy(false);}}
  };
- const command=async(fn)=>{try{if(closing.current)throw Error('Saving and exiting.');return await exclusive(fn);}catch(e){traceAction('workspace.commandRejected',modelRef.current?.activeKey,{error:briefError(e)});if(mounted.current)setError(e.message);return false;}};
+ const command=async(fn,diagnostic=null)=>{try{if(closing.current)throw Error('Saving and exiting.');return await exclusive(fn);}catch(e){traceAction('workspace.commandRejected',diagnostic?.key??modelRef.current?.activeKey,{attemptId:diagnostic?.attemptId,error:briefError(e)});if(mounted.current)setError(e.message);return false;}};
  const collect=(before,after)=>{
   try{traceExecutionChanges(actionTrace,before,after);}catch{}
   const prior=new Set([...before.trades,...before.books.flatMap(b=>b.position?[b.position]:[])].map(t=>t.id));
@@ -417,7 +417,8 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const addingBlocked=(m,direction,key)=>increasesExposure(marketBook(m.state,key)?.position,direction)&&(m.overridePending||m.selectionDirty||noticeRef.current?.pause||m.risk.rows.some(r=>r.locked)||m.unavailable||(m.selection.strategy?.definition.enforcement==='lock'&&!evaluateChecklist(m.selection.strategy.definition,m.selection.answers).eligible&&!armedRef.current));
  const submit=async(key,draft,options={})=>{
   const captured=modelRef.current;
-  traceAction('order.submitAttempt',key,{draft:orderDraftFacts(draft),fromChart:!!options.fromChart});
+  const attemptId=++actionSequence.current;
+  traceAction('order.submitAttempt',key,{attemptId,draft:orderDraftFacts(draft),fromChart:!!options.fromChart});
   const accepted=await command(async()=>{
    let m=modelRef.current;
    if(m!==captured||!canAct(key,m))throw Error('Wait for the current market candle and synchronized charts.');
@@ -430,32 +431,33 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
     if(!assessment.eligible&&mode!=='off'){
      arm(false);setPlay(false);
      acknowledged=await askConfirm({title:mode==='lock'?'Override strategy for this order?':'Strategy entry warning',message:'Your selected checklist requirements are not met. Continuing records the original answers and acknowledgement. Personal risk limits still apply.',confirmLabel:'Continue and submit'});
-     if(!acknowledged){traceAction('order.strategyDeclined',key);return false;}
+     if(!acknowledged){traceAction('order.strategyDeclined',key,{attemptId});return false;}
      if(modelRef.current!==m||!canAct(key,m))throw Error('Order context changed. Review the current setup and submit again.');
     }
    }
    concentrationRef.current?.resume();
    const evidence=adds?makeEvidence(selection.strategy,selection.answers,'replay-'+(m.state.sequence+1),b.lastBar.time,acknowledged):null;
    const result=await submitLifecycleOrder(m.loaded.merged,m.state,m.cursor,key,{...draft,...(evidence?{strategyEvidence:evidence}:{})},context(m,session));
-   traceAction('order.engineResult',key,{accepted:!result.error,error:result.error?briefError(result.error):undefined,resultBook:result.state?bookFacts(marketBook(result.state,key)):null});
+   traceAction('order.engineResult',key,{attemptId,accepted:!result.error,error:result.error?briefError(result.error):undefined,resultBook:result.state?bookFacts(marketBook(result.state,key)):null});
    if(modelRef.current!==m)throw Error('Order context changed. Review the current setup and submit again.');
    const restore=afterTicketSubmission({options,type:draft.type,previous:previousTicket.current});
    if(result.error)return apply(m,result);
    arm(false);
    return apply(m,result,{selection:adds?{...selection,answers:[]}:selection,ticket:restore?{...m.ticket,orderType:restore.type,orderPrice:restore.price}:m.ticket});
-  });
-  traceAction('order.submitResult',key,{accepted:!!accepted});
+  },{key,attemptId});
+  traceAction('order.submitResult',key,{attemptId,accepted:!!accepted});
   return accepted;
  };
  const mutate=async(key,name,details,action,needsFresh=true)=>{
-  traceAction(name+'.attempt',key,details);
+  const attemptId=++actionSequence.current;
+  traceAction(name+'.attempt',key,{attemptId,...details});
   const accepted=await command(async()=>{
    const m=modelRef.current;if(!readyNow(m)||done(m)||(needsFresh&&!canAct(key,m)))throw Error('Wait for a current completed candle for this market.');
    const result=action(m);
-   traceAction(name+'.engineResult',key,{...details,accepted:!result.error,error:result.error?briefError(result.error):undefined,resultBook:result.state?bookFacts(marketBook(result.state,key)):null});
+   traceAction(name+'.engineResult',key,{attemptId,...details,accepted:!result.error,error:result.error?briefError(result.error):undefined,resultBook:result.state?bookFacts(marketBook(result.state,key)):null});
    return apply(m,result);
-  });
-  traceAction(name+'.result',key,{...details,accepted:!!accepted});
+  },{key,attemptId});
+  traceAction(name+'.result',key,{attemptId,...details,accepted:!!accepted});
   return accepted;
  };
  const close=(key,id)=>mutate(key,'position.close',{positionId:id},m=>closeLifecyclePosition(m.state,key,id,context(m,session)));
