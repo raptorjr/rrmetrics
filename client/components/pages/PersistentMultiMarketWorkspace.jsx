@@ -18,7 +18,8 @@ const {replayMarketSymbol}=require('../../utils/replayChartMarkets');
 const {replayChartBucket}=require('../../utils/replayChartStep');
 const {replayControlPresentation}=require('../../utils/replayControlPresentation');
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
-const {replaySpeedAtPercent,replaySpeedPercent,replayHourDuration,clearReplayChartViewport,resetReplayChartLayout}=require('../../utils/historicalReplay');
+const {replaySpeedAtPercent,replaySpeedPercent,clearReplayChartViewport,resetReplayChartLayout}=require('../../utils/historicalReplay');
+const {createReplayRateMeter,replayRateLabel}=require('../../utils/replayRateMeter');
 const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState,canSkipIdleFrames,advanceIdleToClock}=require('../../utils/persistentMultiMarketWorkspace');
 const {marketBook,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
 const {advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition,capitalExhausted}=require('../../utils/multiMarketLifecycle');
@@ -50,6 +51,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const [jumpRevision,setJumpRevision]=useState(0),[chartGeneration,setChartGeneration]=useState(0),[seekDraft,setSeekDraft]=useState(null),seekDraftRef=useRef(null);
  const [goingTo,setGoingTo]=useState(false),stopGoTo=useRef(false),navigating=useRef(false),alignmentRequest=useRef(0);
  const [playing,setPlaying]=useState(false),playingRef=useRef(false),[busy,setBusy]=useState(false),lock=useRef(null),closing=useRef(false),mounted=useRef(false);
+ const [measuredRate,setMeasuredRate]=useState(null);
  const [error,setError]=useState(''),[saveError,setSaveError]=useState(''),[savedStatus,setSavedStatus]=useState(''),[notice,setNotice]=useState(null),noticeRef=useRef(null);
  const [review,setReview]=useState(null),[reviewRefresh,setReviewRefresh]=useState(0),[editingPresets,setEditingPresets]=useState(false),[presetDraft,setPresetDraft]=useState(['1','2','3','5','10']);
  const [armed,setArmed]=useState(false),armedRef=useRef(false),previousTicket=useRef(MARKET_DRAFT);
@@ -154,7 +156,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   const applied=apply(m,r);if(!applied)setPlay(false);return applied;
  };
  // One clock, bounded look-ahead, no overlapping timer work. Compress
- // inactive gaps using the same preview convention; speed is theoretical.
+ // inactive gaps using the same preview convention; measure the charged cost.
  const tickRef=useRef(null);
  tickRef.current=async budget=>{
   if(closing.current||lock.current||!playingRef.current)return 0;
@@ -171,13 +173,22 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  useEffect(()=>{
   if(!playing)return;
   let alive=true,previous=performance.now(),carry=0,timer;
+  const meter=createReplayRateMeter(previous,modelRef.current?.ticket.speed??60);
+  const resetMeter=()=>meter.reset(performance.now(),modelRef.current?.ticket.speed??60);
+  document.addEventListener('visibilitychange',resetMeter);
   const loop=async()=>{
    if(!alive||!playingRef.current)return;
    const now=performance.now(),speed=modelRef.current?.ticket.speed??60;
    carry=Math.min(1200,carry+Math.min(250,now-previous)*speed/1000);previous=now;
-   for(let i=0;i<20&&alive&&playingRef.current;i++){const cost=await tickRef.current(carry);if(!cost)break;carry-=cost;}
-   if(alive)timer=setTimeout(loop,25);
-  };void loop();return()=>{alive=false;clearTimeout(timer);};
+   let advanced=0;
+   for(let i=0;i<20&&alive&&playingRef.current;i++){const cost=await tickRef.current(carry);if(!cost)break;carry-=cost;advanced+=cost;}
+   if(alive&&playingRef.current){
+    const currentSpeed=modelRef.current?.ticket.speed??60;
+    if(document.hidden||currentSpeed!==speed)resetMeter();
+    else{const sample=meter.observe(performance.now(),speed,advanced);if(sample)setMeasuredRate(sample);}
+    timer=setTimeout(loop,25);
+   }
+  };void loop();return()=>{alive=false;clearTimeout(timer);document.removeEventListener('visibilitychange',resetMeter);};
  },[playing]);
  const togglePlay=()=>{if(playingRef.current){setPlay(false);void alignPausedMarket();return;}const m=modelRef.current;if(!readyNow(m)||lock.current||done(m)||m.overridePending||m.selectionDirty||noticeRef.current?.pause)return;concentrationRef.current?.resume();setPlay(true);};
  const selectedStepClock=(m,direction)=>{
@@ -506,7 +517,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
         <button type="button" className="w-10 h-10 rounded-lg border border-border disabled:opacity-30" disabled={!ready||finished||m.selectionDirty||m.overridePending||notice?.pause} onClick={next} title="Next candle on the active chart" aria-label="Next candle">▶|</button>
         <button type="button" className="w-10 h-10 rounded-lg border border-border disabled:opacity-30" disabled={!canRestart} onClick={restart} title="Restart session and reset its simulated trades" aria-label="Restart session">↺</button>
        </div><span className={"text-xs tabular-nums "+(seekDraft!=null?"text-accent":"")} aria-live="off">{practiceTimeLabel(seekDraft??state.clock,session)}</span></div>
-       <div className="justify-self-end flex flex-col items-center gap-1 text-xs text-text-secondary"><div className="flex items-center gap-2"><label htmlFor="multi-replay-speed">Speed</label><input id="multi-replay-speed" type="range" min="0" max="100" step="any" value={replaySpeedPercent(ticket.speed)} onChange={e=>updateTicket({speed:replaySpeedAtPercent(Number(e.target.value))})} className="w-24 sm:w-36 accent-accent" aria-valuetext={ticket.speed+' times real time'}/><strong className="tabular-nums">{ticket.speed}×</strong></div><span className="text-[11px]">1 market hour ≈ {replayHourDuration(ticket.speed)}</span></div>
+       <div className="justify-self-end flex flex-col items-center gap-1 text-xs text-text-secondary"><div className="flex items-center gap-2"><label htmlFor="multi-replay-speed">Speed</label><input id="multi-replay-speed" type="range" min="0" max="100" step="any" value={replaySpeedPercent(ticket.speed)} onChange={e=>updateTicket({speed:replaySpeedAtPercent(Number(e.target.value))})} className="w-24 sm:w-36 accent-accent" aria-valuetext={ticket.speed+' times real time'}/><strong className="tabular-nums">{ticket.speed}×</strong></div><span className="text-[11px] tabular-nums whitespace-nowrap" title={replayRateLabel(ticket.speed,measuredRate).title}>{replayRateLabel(ticket.speed,measuredRate).text}</span></div>
       </div>
       {maySeek(m)?<input type="range" disabled={!canSeek} min={loaded.merged.firstClock} max={loaded.merged.endClock} step={1} value={seekDraft??state.clock} aria-label="Replay progress" aria-valuetext={practiceTimeLabel(seekDraft??state.clock,session)} className="w-full accent-accent" onChange={e=>{alignmentRequest.current++;setPlay(false);const value=Number(e.target.value);seekDraftRef.current=value;setSeekDraft(value);}} onPointerUp={finishSeek} onKeyUp={finishSeek} onBlur={finishSeek} onPointerCancel={()=>{seekDraftRef.current=null;setSeekDraft(null);}}/>:<div className="h-1.5 rounded-full bg-bg-input" role="progressbar" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-accent rounded-full" style={{width:progress+'%'}}/></div>}
       <div className="flex justify-between text-xs text-text-secondary"><span>{practiceTimeLabel(loaded.merged.firstClock,session)}</span><span>{practiceTimeLabel(loaded.merged.endClock,session)}</span></div>
