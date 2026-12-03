@@ -326,7 +326,7 @@ function validRiskEvents(db:Db,row:Row,accountId:string,c:Json,prior:Json|null,r
  // Classic backtests may seek backward before any execution evidence exists.
  // Assignment history remains ordered by mutation, not by the pre-trade cursor.
  const assignedAt=assignment&&assignment.tradeCount>0?assignment.time:null;
- const previousTime=[2,3].includes(prior?.version)?prior.cursor.clock-1:old.length||previousTradeCount||prior?.position||prior?.pendingOrder?prior?.time:null;
+ const previousTime=prior&&[2,3].includes(prior.version)?prior.cursor.clock-1:old.length||previousTradeCount||prior?.position||prior?.pendingOrder?prior?.time:null;
  const time=[2,3].includes(c.version)?c.cursor.clock-1:c.time;
  const known=new Map<string,RiskProfile>(history.map(h=>[h.profile.id+':'+h.profile.version,h.profile]));
  const seen=new Set<string>();

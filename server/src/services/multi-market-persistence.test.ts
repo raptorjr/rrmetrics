@@ -12,7 +12,7 @@ import {writeOhlcvBarsToParquet} from './market-data-parquet';
 import {selectPagedReplayDatasets,pagedReplayFingerprint} from './replay-source-validation';
 const {createMergedReplayCursor}=require('../../../client/utils/mergedReplayCursor');
 const {createMultiMarketReplay,advanceMarketFrame,submitMarketReplayOrder,marketBook,closeMarketReplayPosition}=require('../../../client/utils/multiMarketReplay');
-const {createMarketExecutionCheckpoint,restoreMarketExecution}=require('../../../client/utils/multiMarketCheckpoint');
+const {createMarketExecutionCheckpoint,restoreMarketExecution,upgradeMarketExecutionCheckpoint}=require('../../../client/utils/multiMarketCheckpoint');
 const {syncMarketRisk,submitRiskManagedMarketOrder,advanceRiskManagedMarketFrame}=require('../../../client/utils/multiMarketRisk');
 const {overrideRisk}=require('../../../client/utils/personalRisk');
 const clone=(x:any)=>JSON.parse(JSON.stringify(x));
@@ -210,5 +210,67 @@ test('internal V2 SQLite save is atomic, owner/revision scoped, source verified 
   const completed=getReplaySession(db,'owner',settledDetail.id)!;
   assert.equal(completed.status,'completed');assert.equal(completed.progress,100);assert.equal(completed.balance,9968);
 
+
+  // V3 migration retains V2 strategy evidence and allows several committed
+  // flat-entry orders to fill the same position, without rewriting either.
+  const queueDetail=createReplaySession(db,'owner',{name:'Queued strategy V3',startingBalance:10000,startTime,endTime})!;
+  const qc=createMergedReplayCursor(sources);
+  let qf=await qc.nextFrame(qc.initial()),qs=advanceMarketFrame(createMultiMarketReplay(sources),qf.clock,qf.events).state;
+  const qe=(seq:number)=>({...chosen,orderId:'replay-'+seq,submittedAt:qf.clock-60,acknowledged:false});
+  qs=submitMarketReplayOrder(qs,'MNQ::',{type:'stop_market',direction:'long',quantity:1,price:101,strategyEvidence:qe(1)}).state;
+  const queuePayload=(revision:number,execution:any=qs,extra:any={})=>({revision,checkpoint:{...snapshot(),...createMarketExecutionCheckpoint(execution,qf.checkpoint),strategyChecklist:chosen,...extra},trades:execution.trades});
+  const queueSave=(raw:unknown)=>saveMultiMarketReplaySession(db,'owner',queueDetail.id,raw,dir);
+  assert.deepEqual(await queueSave(queuePayload(0)),{revision:1});
+  const v2=getReplaySession(db,'owner',queueDetail.id)!;
+  const upgraded=upgradeMarketExecutionCheckpoint(v2.checkpoint,v2.trades);
+  assert.deepEqual(await queueSave({revision:1,checkpoint:upgraded,trades:v2.trades}),{revision:2});
+  const v3=getReplaySession(db,'owner',queueDetail.id)!;
+  qs=(await restoreMarketExecution(qc,v3.checkpoint,v3.trades)).state;
+  qs=submitMarketReplayOrder(qs,'MNQ::',{type:'stop_market',direction:'long',quantity:2,price:101,strategyEvidence:qe(2)}).state;
+  const queued=queuePayload(2);
+  assert.deepEqual(await queueSave(queued),{revision:3});
+  assert.equal((await queueSave({...queued,revision:2}) as any).status,409);
+  assert.equal((assignReplayRisk(db,'owner',queueDetail.id,{revision:3,profile:{id:profile.id,version:1}}) as any).status,409);
+  assert.equal((await queueSave(queuePayload(3,qs,{strategyChecklist:null})) as any).status,400);
+  const loadedQueue=getReplaySession(db,'owner',queueDetail.id)!;
+  assert.equal(loadedQueue.checkpoint.books[0].pendingOrders.length,2);
+  qs=(await restoreMarketExecution(qc,loadedQueue.checkpoint,loadedQueue.trades)).state;
+  qf=await qc.nextFrame(qf.checkpoint);qs=advanceMarketFrame(qs,qf.clock,qf.events).state;
+  assert.equal(marketBook(qs,'MNQ::').position.quantity,3);
+  assert.deepEqual(marketBook(qs,'MNQ::').position.fills.map((f:any)=>f.strategyEvidence.orderId),['replay-1','replay-2']);
+  const tampered=clone(qs);marketBook(tampered,'MNQ::').position.fills[1].strategyEvidence.answers=[];
+  assert.ok('error' in await queueSave(queuePayload(3,tampered)));
+  assert.deepEqual(await queueSave(queuePayload(3)),{revision:4});
+  qs=submitMarketReplayOrder(qs,'MNQ::',{type:'limit',direction:'short',quantity:1,price:102}).state;
+  qs=submitMarketReplayOrder(qs,'MNQ::',{type:'limit',direction:'short',quantity:2,price:103}).state;
+  assert.deepEqual(await queueSave(queuePayload(4)),{revision:5});
+  qf=await qc.nextFrame(qf.checkpoint);qs=advanceMarketFrame(qs,qf.clock,qf.events).state;
+  assert.equal(marketBook(qs,'MNQ::').position.quantity,2);
+  assert.deepEqual(await queueSave(queuePayload(5)),{revision:6});
+  assert.equal(getReplaySession(db,'owner',queueDetail.id)!.balance,10002);
+  qf=await qc.nextFrame(qf.checkpoint);qs=advanceMarketFrame(qs,qf.clock,qf.events).state;
+  assert.deepEqual(await queueSave(queuePayload(6)),{revision:7});
+  const finalQueue=getReplaySession(db,'owner',queueDetail.id)!;
+  assert.equal(finalQueue.balance,10010);assert.equal(finalQueue.tradeCount,1);
+  assert.deepEqual(finalQueue.trades?.[0].fills.map((f:any)=>f.orderId),['replay-1','replay-2','replay-3','replay-4']);
+  assert.equal(replayAnalytics(db,'owner').trades.find(t=>t.replaySessionId===queueDetail.id)?.ticker,'MNQ');
+  assert.equal((await queueSave({...queuePayload(7),checkpoint:{...finalQueue.checkpoint,version:2,books:finalQueue.checkpoint.books.map((b:any)=>({key:b.key,position:b.position,pendingOrder:null}))}}) as any).status,409);
+
+  // A committed account-wide lockout prohibits every queued entry, not
+  // merely the first order; reductions and immutable fills remain readable.
+  const queueRisk=createReplaySession(db,'owner',{name:'Risk V3',startingBalance:10000,startTime,endTime,riskProfile:{id:profile.id,version:1}})!;
+  const qr=createMergedReplayCursor(sources),qctx={profile,session:queueRisk,events:[] as any[]};
+  let rf=await qr.nextFrame(qr.initial()),qrs=advanceMarketFrame(createMultiMarketReplay(sources,{multipleOrders:true}),rf.clock,rf.events).state;
+  qrs=submitRiskManagedMarketOrder(qrs,'MGC::',{type:'market',direction:'short',quantity:1},qctx).state;
+  for(const price of [99,98])qrs=submitRiskManagedMarketOrder(qrs,'MNQ::',{type:'limit',direction:'long',quantity:1,price},qctx).state;
+  const rPayload=(revision:number,execution:any,events:any[])=>({revision,checkpoint:{...snapshot(),...createMarketExecutionCheckpoint(execution,rf.checkpoint),riskEvents:events},trades:execution.trades});
+  const rSave=(raw:unknown)=>saveMultiMarketReplaySession(db,'owner',queueRisk.id,raw,dir);
+  assert.deepEqual(await rSave(rPayload(0,qrs,[])),{revision:1});
+  rf=await qr.nextFrame(rf.checkpoint);qrs=advanceRiskManagedMarketFrame(qrs,rf.clock,rf.events,qctx).state;
+  const lost=closeRiskManagedMarketPosition(qrs,'MGC::',marketBook(qrs,'MGC::').position.id,qctx);
+  const invalid=clone(lost.state);marketBook(invalid,'MNQ::').pendingOrders=marketBook(qrs,'MNQ::').pendingOrders;
+  assert.equal((await rSave(rPayload(1,invalid,lost.risk.events)) as any).status,400);
+  assert.deepEqual(await rSave(rPayload(1,lost.state,lost.risk.events)),{revision:2});
+  assert.deepEqual(getReplaySession(db,'owner',queueRisk.id)!.checkpoint.books[0].pendingOrders,[]);
  }finally{db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });

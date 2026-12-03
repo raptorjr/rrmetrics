@@ -15,7 +15,7 @@ export function validManagementObservations(db:Db,owner:string,c:Json,prior:Json
  const multi=[2,3].includes(c.version);
  const positions:Json[]=multi?c.books.flatMap((b:Json)=>b.position?[b.position]:[]):c.position?[c.position]:[];
  const currentTime=multi?c.cursor.clock-1:c.time;
- const previousTime=[2,3].includes(prior?.version)?prior.cursor.clock-1:prior?.time??-Infinity;
+ const previousTime=prior&&[2,3].includes(prior.version)?prior.cursor.clock-1:prior?.time??-Infinity;
  const sources=new Map<string,Json>(multi?c.cursor.sources.map((s:Json)=>[s.key,s]):[]);
  const previousIds=new Set(existing.map(t=>t.id)),byTrade=new Map([...trades,...positions].map(t=>[t.id,t]));
  const definitions=new Map<string,ReturnType<typeof getPublishedStrategy>>();
