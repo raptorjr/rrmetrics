@@ -82,6 +82,8 @@ function validateMarketExecution(checkpoint,trades){
 }
 function createMarketExecutionCheckpoint(state,cursor){
  if(!state||state.clock!==cursor?.clock||!Array.isArray(state.books)||state.books.length!==cursor.sources.length)fail('Execution clock differs from source cursor.');
+ // Never drop a working-order queue into the single-order V2 schema.
+ if(state.books.some(b=>Object.hasOwn(b,'pendingOrders')))fail('Multiple working orders require a compatible checkpoint version.');
  for(const [i,b] of state.books.entries()){
   const s=cursor.sources[i];
   if(b.key!==s.key||b.instrument!==s.instrument||b.intervalSeconds!==s.intervalSeconds||b.lastBar?.time!==s.lastTimeRevealed)fail('Execution mark differs from source cursor.');

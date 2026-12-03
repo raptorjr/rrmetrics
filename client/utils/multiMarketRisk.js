@@ -4,6 +4,7 @@
 const {evaluateMarketRisk,increasesExposure,RULES}=require('./personalRisk');
 const {replayTradingDay}=require('./replayDailyStats');
 const {advanceMarketFrame,submitMarketReplayOrder,marketBook,cancelMarketReplayOrder,closeMarketReplayPosition}=require('./multiMarketReplay');
+const {workingOrders}=require('./replayOrderQueue');
 const active=profile=>!!profile&&RULES.some(([id])=>profile.rules[id].mode!=='off');
 const locked=result=>result.rows.some(r=>r.locked);
 const riskTime=state=>state.clock-1;
@@ -13,8 +14,9 @@ function evaluate(state,context){
 function cancelExposure(state,risk){
  if(!locked(risk))return state;
  for(const book of state.books){
-  if(book.pendingOrder&&increasesExposure(book.position,book.pendingOrder.direction)){
-   state=cancelMarketReplayOrder(state,book.key,book.pendingOrder.id).state;
+  for(const order of workingOrders(book)){
+   if(Array.isArray(book.pendingOrders)?order.intent==='entry':increasesExposure(book.position,order.direction))
+    state=cancelMarketReplayOrder(state,book.key,order.id).state;
   }
  }
  return state;
