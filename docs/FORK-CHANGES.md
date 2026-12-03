@@ -1,3 +1,7 @@
+## Tradeable candle alignment
+
+- Manual pause and paused market selection advance to a nearby tradeable completion in the selected market, processing intervening executions normally. Before trading, slider seeking snaps to the nearest eligible completion. Automatic alignment is limited to one source candle interval and at most five minutes; long market gaps and terminal boundaries remain explicit. No backward adjustment after trades or automatic advance following a risk pause.
+
 ## Replay market availability hint
 
 - Suppress the transient no-new-candle hint during playback and navigation. Show it when paused on a genuinely non-current market frame; terminal-market notices and all stale-price execution guards remain unchanged.

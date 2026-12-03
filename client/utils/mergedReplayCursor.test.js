@@ -23,7 +23,7 @@ function fixture(instrument,step,offsets,hash,basePrice){
   return {ok:true,json:async()=>({replaySource:hash,bars:bars.slice(page.firstIndex,page.firstIndex+page.count)})};
  };
  const build=async()=>({key:instrument+'::',instrument,intervalSeconds:step,
-  loader:await createReplayPageLoader({instrument,sourceSymbol:'',baseTimeframe:step+'s'},iso(start),iso(start+120),request,undefined,1)});
+  loader:await createReplayPageLoader({instrument,sourceSymbol:'',baseTimeframe:step+'s'},iso(start),iso(start+Math.max(120,offsets.at(-1)+step)),request,undefined,1)});
  return {build,calls,control};
 }
 async function setup(){
@@ -155,4 +155,26 @@ test('Previous uses the selected market completion before a gap, not another mar
  assert.equal(await cursor.displayedStepClock(restored.checkpoint,'MGC::','next',bucket),start+120);
  const first=(await cursor.seek(start+30)).checkpoint;
  assert.equal(await cursor.displayedStepClock(first,'MGC::','previous',bucket),first.clock);
+});
+
+test('tradeable snapping aligns mixed intervals, preserves direction, and refuses terminal frames',async()=>{
+ const {cursor}=await setup();
+ assert.equal(await cursor.nearbyTradeableClock('MGC::',start+40,{forwardOnly:true}),start+60);
+ assert.equal(await cursor.nearbyTradeableClock('MGC::',start+40),start+30);
+ assert.equal(await cursor.nearbyTradeableClock('MGC::',start+45),start+60);
+ assert.equal(await cursor.nearbyTradeableClock('MGC::',start+60),start+60);
+ assert.equal(await cursor.nearbyTradeableClock('MGC::',start+80,{forwardOnly:true}),null);
+ assert.equal(await cursor.nearbyTradeableClock('MGC::',cursor.endClock,{forwardOnly:true}),null);
+ const cp=(await cursor.seek(await cursor.nearbyTradeableClock('MGC::',start+40,{forwardOnly:true}))).checkpoint;
+ assert.equal(cp.sources[1].lastTimeRevealed+cp.sources[1].intervalSeconds,cp.clock);
+ assert.ok(!(await cursor.endedMarkets(cp)).includes('MGC::'));
+});
+test('automatic snapping does not skip a trading gap, even if another market continues',async()=>{
+ const offsets=Array.from({length:42},(_,i)=>i*10);
+ const a=fixture('MNQ',10,offsets,'a'.repeat(64),100);
+ const b=fixture('MGC',30,[0,30,300,330,360,390],'b'.repeat(64),200);
+ const cursor=createMergedReplayCursor(await Promise.all([a.build(),b.build()]));
+ assert.equal(await cursor.nearbyTradeableClock('MGC::',start+100),null);
+ assert.equal(await cursor.nearbyTradeableClock('MGC::',start+100,{forwardOnly:true}),null);
+ assert.equal(await cursor.nearbyTradeableClock('MGC::',start+305,{forwardOnly:true}),start+330);
 });

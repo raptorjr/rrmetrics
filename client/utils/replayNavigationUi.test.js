@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../components/pages/PersistentMultiMarketWorkspace.jsx'),'utf8');
 test('scheduled jump and next candle commit one final clock, not a series of intermediate chart renders',()=>{
- const block=source.slice(source.indexOf('const advanceToClock='),source.indexOf('const next=async()=>'));
+ const block=source.slice(source.indexOf('const advanceToClock='),source.indexOf('const alignPausedMarket='));
  assert.ok(block.includes('await advanceLifecycleFrame('));
  assert.ok(block.includes('stopGoTo.current'));
  assert.ok(block.includes('!noticeRef.current?.pause'));
@@ -11,7 +11,7 @@ test('scheduled jump and next candle commit one final clock, not a series of int
  assert.ok(source.includes("await selectedStepClock(m,'previous')"));
  assert.ok(source.includes("await selectedStepClock(m,'next')"));
  assert.ok(source.includes('practiceTimeLabel(seekDraft??state.clock,session)'));
- assert.ok(source.includes("await navigate('seek',target);}finally{setSeekDraft(null);}"));
+ assert.ok(source.includes("await navigate('seek',target,{snap:true});}finally{setSeekDraft(null);}"));
 });
 
 test('Go to status cannot resize charts and Previous never requests scroll-to-end',()=>{
@@ -35,4 +35,16 @@ test('transient market freshness warning is only shown at a paused actionable fr
  assert.ok(source.includes('closeDisabled:!ready||!fresh(state,active)'));
  assert.ok(source.includes('const canAct=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&fresh(m.state,marketBook(m.state,key))'));
  assert.ok(source.includes('Selected market has reached its final eligible candle.'));
+});
+
+test('manual pause and paused market changes request bounded forward alignment, not an implicit rewind',()=>{
+ assert.ok(source.includes('setPlay(false);void alignPausedMarket();return;'));
+ assert.ok(source.includes('if(!playingRef.current&&chartReadyRef.current)void alignPausedMarket(key)'));
+ const align=source.slice(source.indexOf('const alignPausedMarket='),source.indexOf('const next=async()=>'));
+ assert.ok(align.includes('if(lock.current)await lock.current.done'));
+ assert.ok(align.includes('noticeRef.current?.pause'));
+ assert.ok(align.includes("nearbyTradeableClock(m.activeKey,m.state.clock,{forwardOnly:true})"));
+ assert.ok(align.includes('return await advanceToClock(m,target,false)'));
+ assert.ok(!align.includes('navigateInside('));
+ assert.ok(source.includes('target=await m.loaded.merged.nearbyTradeableClock(m.activeKey,target)??target'));
 });
