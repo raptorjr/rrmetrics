@@ -51,9 +51,9 @@ test('independent reduce-only take-profit orders realize partial exits and canno
  s=submit(s,a,'short',2,'limit',104);
  assert.ok(submitMarketReplayOrder(s,a,{direction:'short',type:'limit',quantity:1,price:106}).error);
  assert.deepEqual(book(s).pendingOrders.map(o=>[o.intent,o.positionId]),[['reduce','replay-1'],['reduce','replay-1']]);
- s=success(step(s,[event(a,t+60,103,101,103)]));
+ s=success(step(s,[event(a,t+60,103,101,103,101)]));
  assert.equal(book(s).position.quantity,2);assert.equal(book(s).position.realizedPnl,4);assert.deepEqual(ids(s),['replay-3']);
- s=success(step(s,[event(a,t+120,105,103,105)]));
+ s=success(step(s,[event(a,t+120,105,103,105,103)]));
  assert.equal(book(s).position,null);assert.equal(s.trades.length,1);assert.deepEqual(ids(s),[]);
  assert.deepEqual(s.trades[0].fills.map(f=>f.orderId),['replay-1','replay-2','replay-3']);
  assert.equal(s.trades[0].pnl,24);assert.equal(multiMarketTotals(s,10000).balance,10024);
