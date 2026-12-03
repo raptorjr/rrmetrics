@@ -59,7 +59,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const [goingTo,setGoingTo]=useState(false),stopGoTo=useRef(false),navigating=useRef(false),alignmentRequest=useRef(0);
  const [playing,setPlaying]=useState(false),playingRef=useRef(false),[busy,setBusy]=useState(false),lock=useRef(null),closing=useRef(false),mounted=useRef(false);
  const [measuredRate,setMeasuredRate]=useState(null);
- const [error,setError]=useState(''),[saveError,setSaveError]=useState(''),[savedStatus,setSavedStatus]=useState(''),[notice,setNotice]=useState(null),noticeRef=useRef(null);
+ const [error,setError]=useState(''),[saveError,setSaveError]=useState(''),[notice,setNotice]=useState(null),noticeRef=useRef(null);
  const [review,setReview]=useState(null),[reviewRefresh,setReviewRefresh]=useState(0),[editingPresets,setEditingPresets]=useState(false),[presetDraft,setPresetDraft]=useState(['1','2','3','5','10']);
  const [armed,setArmed]=useState(false),armedRef=useRef(false),previousTicket=useRef(MARKET_DRAFT);
  const captureRef=useRef(null),activeViewRef=useRef(null),chartPendingRef=useRef(null),concentrationRef=useRef(null),observations=useRef(new Map());
@@ -164,7 +164,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    const result=await writer.current.save(payload,samples.map(([,v])=>v));
    for(const [key,value] of samples)if(observations.current.get(key)===value)observations.current.delete(key);
    patch({overridePending:false,selectionDirty:false});
-   setSavedStatus(result.concentrationIgnored?'Saved · some optional concentration evidence ignored':'Saved');setSaveError('');return true;
+   setSaveError(result.concentrationIgnored?'Session saved, but some optional concentration evidence could not be saved.':'');return true;
   }catch(e){actionTrace.record('workspace.saveRejected',{clock:m.state.clock,revision:writer.current.revision,conflict:writer.current.conflict,error:briefError(e)});setSaveError(e.message);if(writer.current.conflict)setPlay(false);throw e;}
  };
  const save=async(explicit=false)=>{if(lock.current)return false;const timing=perf.begin();try{return await exclusive(()=>saveInside(explicit),explicit);}catch(e){if(explicit||writer.current.conflict)setSaveError(e.message);return false;}finally{perf.end(timing,'checkpointSave');}};
@@ -278,7 +278,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   const payload=workspaceSnapshot({state:next.state,cursor:next.cursor,session,layout,ticket,riskEvents:next.risk.events,selection,unavailable:m.unavailable,management});
   await writer.current.save({...payload,navigation:action});
   if(!mounted.current)return false;
-  arm(false);setSaveError('');setError('');setSavedStatus('Saved');
+  arm(false);setSaveError('');setError('');
   if(restart){
    observations.current.clear();noticeRef.current=null;setNotice(null);setReview(null);setReviewRefresh(n=>n+1);previousTicket.current=MARKET_DRAFT;
    setReady(false);setChartGeneration(n=>n+1);
@@ -618,7 +618,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
       </div>
       {maySeek(m)?<input type="range" disabled={!canSeek} min={loaded.merged.firstClock} max={loaded.merged.endClock} step={1} value={seekDraft??state.clock} aria-label="Replay progress" aria-valuetext={practiceTimeLabel(seekDraft??state.clock,session)} className="w-full accent-accent" onChange={e=>{alignmentRequest.current++;setPlay(false);const value=Number(e.target.value);seekDraftRef.current=value;setSeekDraft(value);}} onPointerUp={finishSeek} onKeyUp={finishSeek} onBlur={finishSeek} onPointerCancel={()=>{seekDraftRef.current=null;setSeekDraft(null);}}/>:<div className="h-1.5 rounded-full bg-bg-input" role="progressbar" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-accent rounded-full" style={{width:progress+'%'}}/></div>}
       <div className="flex justify-between text-xs text-text-secondary"><span>{practiceTimeLabel(loaded.merged.firstClock,session)}</span><span>{practiceTimeLabel(loaded.merged.endClock,session)}</span></div>
-      <p className="text-xs text-text-secondary">{failed?(finished?'Account failed: capital exhausted. All positions closed and orders cancelled.':'Account failed: resume playback to liquidate remaining positions at their next completed candle.'):finished?'Period complete. All markets settled.':session.mode==='practice'?'Virtual practice is forward-only.':canSeek?'Seek to any frame before trading.':'Rewind and seeking are disabled after execution or risk evidence.'} {savedStatus&&' · '+savedStatus}</p>
+      <p className="text-xs text-text-secondary">{failed?(finished?'Account failed: capital exhausted. All positions closed and orders cancelled.':'Account failed: resume playback to liquidate remaining positions at their next completed candle.'):finished?'Period complete. All markets settled.':session.mode==='practice'?'Virtual practice is forward-only.':canSeek?'Seek to any frame before trading.':'Rewind and seeking are disabled after execution or risk evidence.'}</p>
       {(m.selectionDirty||m.overridePending)&&<p className="text-xs text-warning">Save the pending strategy or risk decision before continuing.</p>}
      </div>
      {goingTo&&<div role="status" className="absolute z-40 top-12 right-3 max-w-[90%] flex items-center gap-3 rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs text-text-secondary shadow-lg">Preparing scheduled jump… <button type="button" className="text-accent underline whitespace-nowrap" onClick={()=>{stopGoTo.current=true;}}>Stop Go to</button></div>}
