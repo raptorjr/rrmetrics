@@ -17,12 +17,16 @@ function stopIfDepleted(result,session){
 }
 // Read and settle atomically: a failed look-ahead does not advance either
 // the cursor or the execution state. Existing preview still uses raw frames.
-async function advanceLifecycleFrame(merged,state,cursor,context){
+// Optional normal-playback budget is checked against the SAME verified frame
+// used for execution. Other callers retain the ordinary one-frame API.
+async function advanceLifecycleFrame(merged,state,cursor,context,playback=null){
  if(capitalExhausted(state,context.session))return {error:'Account capital exhausted.'};
  let timing=perf.begin();
  const frame=await merged.nextFrame(cursor);
  perf.end(timing,'executionFrameLookup');
  if(!frame)return {error:'Historical period completed.'};
+ const cost=playback?Math.min(60,frame.clock-state.clock):0;
+ if(playback&&(cost>playback.budget||!playback.canAdvance()))return {waiting:true};
  timing=perf.begin();
  const ended=await merged.endedMarkets(frame.checkpoint);
  perf.end(timing,'terminalMarketLookup');
@@ -32,7 +36,7 @@ async function advanceLifecycleFrame(merged,state,cursor,context){
  const result=advanceRiskManagedMarketFrame(state,frame.clock,frame.events,{...context,allowExposure:s=>!capitalExhausted(s,context.session)},ending);
  if(result.error){perf.end(timing,'riskAndExecution');return result;}
  const settled={...stopIfDepleted(result,context.session),cursor:frame.checkpoint,endedMarkets:ended,finished:frame.clock===merged.endClock};
- perf.end(timing,'riskAndExecution');return settled;
+ perf.end(timing,'riskAndExecution');return playback?{...settled,cost}:settled;
 }
 async function submitLifecycleOrder(merged,state,cursor,key,draft,context){
  if(capitalExhausted(state,context.session))return {error:'Account capital exhausted.'};
