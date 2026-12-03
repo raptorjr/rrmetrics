@@ -113,6 +113,10 @@ function advanceMarketFrame(state,clock,events,beforeExposure=null,endingMarkets
   }
   byKey.set(book.key,{...b});
  }
+ // After an irrevocable capital failure, only reveal actual source marks.
+ // The lifecycle liquidates each surviving book at its first eligible close;
+ // old protective levels no longer compete with the forced liquidation.
+ if(state.capitalFailureClock!=null)return {state:{...state,clock,books:state.books.map(b=>byKey.has(b.key)?{...b,lastBar:byKey.get(b.key)}:b)},outcomes:[]};
  const ending=new Set(endingMarkets);
  if([...ending].some(key=>!byKey.has(key))||ending.size&&!beforeExposure)return {error:'Invalid market settlement boundary.'};
  if(state.books.some(b=>Array.isArray(b.pendingOrders))){
