@@ -60,7 +60,7 @@ async function loadPersistentMarketReplay(datasets,session,request,signal){
  const markets=practiceMarkets(executionMarkets(datasets,session),session);
  // Other covered symbols remain chart-only in a single-book account.
  // Development accounts still expose MNQ only.
- const chartMarkets=markets.length===1&&!session.developmentTest?practiceMarkets(availableExecutionMarkets(datasets,session),session):markets;
+ const chartMarkets=markets.length===1?practiceMarkets(availableExecutionMarkets(datasets,session).filter(m=>!session.developmentTest||m.instrument==='MNQ'),session):markets;
  if(markets.length<1||markets.length>6)throw Error('Replay requires one to six unambiguous execution markets.');
  const loaders=await Promise.all(markets.map(m=>createReplayPageLoader(m,session.startTime,session.endTime,request,signal,2,practiceBarTransform(session,m.instrument))));
  const sources=markets.map((m,i)=>({key:m.key,instrument:m.instrument,intervalSeconds:timeframeSeconds(m.baseTimeframe),loader:loaders[i]}));
