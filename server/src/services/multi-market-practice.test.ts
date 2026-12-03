@@ -106,6 +106,37 @@ for(const [version,single,development] of [[2,false,false],[3,false,false],[3,tr
    assert.equal(getReplaySession(db,'owner',old.id)!.sealed,true);
    assert.equal(getReplaySession(db,'owner',newMonth.id)!.checkpoint.version,3);
   }
+  // Open the actual next V3 month, not just its metadata. New page
+  // identities and mask transforms must come from the new session.
+  if(version===3){
+   const ns=Date.parse(continued.startTime),ne=Date.parse(continued.endTime);
+   const nextSources=[...sourceBars].filter(([instrument])=>!single||instrument==='MNQ').map(([instrument,raw])=>{
+    const bars=raw.filter(c=>c.time*1000>=ns&&c.time*1000<=ne).map((bar:any)=>practiceBarTransform(continued,instrument)(bar));
+    return {key:instrument+'::',instrument,intervalSeconds:60,loader:{fingerprint:pagedReplayFingerprint(ns,ne,selectPagedReplayDatasets(db,'owner',instrument,'1m',null,ns,ne)),totalBars:bars.length,firstTime:bars[0].time,lastTime:bars.at(-1).time,readPageAt:async(i:number)=>({firstIndex:i,bars:[bars[i]]})}};
+   });
+   const {carryPracticeLayout}=require('../../../client/utils/replayChartMarkets');
+   const {practiceMarkets}=require('../../../client/utils/replayPracticeMask');
+   const {restoreMarketExecution}=require('../../../client/utils/multiMarketCheckpoint');
+   const nextMarkets=practiceMarkets(nextSources.map(s=>({key:s.key,instrument:s.instrument,sourceSymbol:'',baseTimeframe:'1m',availableTimeframes:['1m'],label:s.instrument})),continued);
+   const nextLayout=carryPracticeLayout(continued.priorSetup,nextMarkets,nextMarkets[0]);
+   assert.ok(nextLayout);assert.ok(nextLayout.cells.every((cell:any)=>!cell.chart?.drawings?.length));
+   assert.deepEqual(nextLayout.rrContextSources,{});
+   const nextMerged=createMergedReplayCursor(nextSources);
+   const nextContext={profile:continued.riskProfile,session:continued,events:[]};
+   const firstNext=await advanceLifecycleFrame(nextMerged,createMultiMarketReplay(nextSources,{multipleOrders:true}),nextMerged.initial(),nextContext);
+   assert.equal(firstNext.error,undefined);
+   assert.equal(firstNext.state.sequence,0);assert.deepEqual(firstNext.state.trades,[]);
+   assert.ok(firstNext.state.books.every((book:any)=>!book.position&&!book.pendingOrders.length));
+   assert.ok(firstNext.cursor.sources.every((source:any)=>source.nextIndex===1));
+   assert.ok(firstNext.cursor.sources.every((source:any)=>!r.cursor.sources.some((old:any)=>old.fingerprint===source.fingerprint)));
+   const nextCheckpoint={...payload(0).checkpoint,...createMarketExecutionCheckpoint(firstNext.state,firstNext.cursor),layout:nextLayout,riskEvents:[]};
+   const firstNewSave=await saveMultiMarketReplaySession(db,'owner',continued.id,{revision:0,checkpoint:nextCheckpoint,trades:[]},dir);
+   assert.deepEqual(firstNewSave,{revision:1});
+   const reopened=getReplaySession(db,'owner',continued.id)!;
+   assert.equal(reopened.balance,single?10004:10024);assert.equal(reopened.tradeCount,0);
+   assert.deepEqual((await restoreMarketExecution(nextMerged,reopened.checkpoint,reopened.trades)).state,JSON.parse(JSON.stringify(firstNext.state)));
+   assert.deepEqual(getReplaySession(db,'owner',session.id)!.trades,saved.trades);
+  }
   const analytics=replayAnalytics(db,'owner');
   assert.equal(analytics.practicePeriods?.find(p=>p.id===session.id)?.executionVersion,version);
   const periods=practicePeriodsForAccount(analytics.practicePeriods,session.accountId),summary=summarizePracticePeriods(periods);
