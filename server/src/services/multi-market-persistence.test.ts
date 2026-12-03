@@ -73,13 +73,13 @@ test('internal V2 SQLite save is atomic, owner/revision scoped, source verified 
   const failed=createReplaySession(db,'owner',{name:'Cash limit',startingBalance:10,startTime,endTime})!;
   const failureSources=sources.slice(1),failureMerged=createMergedReplayCursor(failureSources);
   const failureCtx={session:failed,profile:null,events:[]};
-  let loss=await lcSolo.advanceLifecycleFrame(failureMerged,createMultiMarketReplay(failureSources,{multipleOrders:true}),failureMerged.initial(),failureCtx);
-  let failedState=(await lcSolo.submitLifecycleOrder(failureMerged,loss.state,loss.cursor,'MGC::',{type:'market',direction:'short',quantity:1},failureCtx)).state;
-  const failurePayload=(revision:number)=>({revision,checkpoint:{...createMarketExecutionCheckpoint(failedState,loss.cursor),layout:{kind:'grid',v:1,cells:[{}]},speedMode:'time',speed:60,quantity:1,quantityPresets:[1,2,3,4,5],orderType:'market',orderPrice:''},trades:failedState.trades});
+  let capitalFrame=await lcSolo.advanceLifecycleFrame(failureMerged,createMultiMarketReplay(failureSources,{multipleOrders:true}),failureMerged.initial(),failureCtx);
+  let failedState=(await lcSolo.submitLifecycleOrder(failureMerged,capitalFrame.state,capitalFrame.cursor,'MGC::',{type:'market',direction:'short',quantity:1},failureCtx)).state;
+  const failurePayload=(revision:number)=>({revision,checkpoint:{...createMarketExecutionCheckpoint(failedState,capitalFrame.cursor),layout:{kind:'grid',v:1,cells:[{}]},speedMode:'time',speed:60,quantity:1,quantityPresets:[1,2,3,4,5],orderType:'market',orderPrice:''},trades:failedState.trades});
   const saveFailed=(raw:unknown)=>saveMultiMarketReplaySession(db,'owner',failed.id,raw,dir);
   assert.deepEqual(await saveFailed(failurePayload(0)),{revision:1});
-  loss=await lcSolo.advanceLifecycleFrame(failureMerged,failedState,loss.cursor,failureCtx);
-  failedState=loss.state;assert.equal(loss.depleted,true);
+  capitalFrame=await lcSolo.advanceLifecycleFrame(failureMerged,failedState,capitalFrame.cursor,failureCtx);
+  failedState=capitalFrame.state;assert.equal(capitalFrame.depleted,true);
   assert.equal(failedState.trades[0].reason,'Account capital exhausted');
   assert.equal(failedState.trades[0].pnl,-10);
   const falsePrice=clone(failurePayload(1));
@@ -89,7 +89,7 @@ test('internal V2 SQLite save is atomic, owner/revision scoped, source verified 
   const failedSaved=getReplaySession(db,'owner',failed.id)!;
   assert.equal(failedSaved.balance,0);assert.equal(failedSaved.status,'completed');
   assert.equal(failedSaved.accountStatus,'depleted');assert.equal(failedSaved.canContinue,false);
-  assert.equal(failedSaved.checkpoint.capitalFailureClock,loss.cursor.clock);
+  assert.equal(failedSaved.checkpoint.capitalFailureClock,capitalFrame.cursor.clock);
   const erased=clone(failurePayload(2));delete erased.checkpoint.capitalFailureClock;
   assert.ok('error' in await saveFailed(erased));
   assert.equal(getReplaySession(db,'owner',failed.id)!.revision,2);
