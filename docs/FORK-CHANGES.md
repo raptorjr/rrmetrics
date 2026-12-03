@@ -1,3 +1,7 @@
+## Sessions custom indicator
+
+- Sessions is listed under Custom Indicators in the native TradeCanvas picker and is registered before layout restore on every shared Virtual/Live chart. Inputs configure Asia, London, New York and three disabled-by-default custom slots, names, HH:MM start/end, IANA time zones, weekday inclusion, labels and opacity. Style uses native per-session background/boundary colors, visibility, line dashes and common width; the native Visibility tab filters intervals. Shading is genuinely under the candles on Canvas and WebGL, with clear foreground boundary lines and small top labels. No price values or autoscale contribution. Sessions use original revealed timestamps and independent DST zones, handle overnight windows and collapse historical gaps, with no price look-ahead. Intraday timed bars only; the fixed number of native input slots can be extended by adding another indicator instance. Invalid time/zone inputs leave that slot hidden. No broker or execution changes. Browser acceptance pending.
+
 ## Silent replay autosave
 
 - Successful automatic saves no longer append a status to playback/navigation guidance. Save failures, revision conflicts and optional concentration-evidence save warnings remain visible. Explicit Save & exit retains its in-progress label and existing save-before-exit safeguards. No changes to persistence, save cadence or the legacy workspace (already silent on success).
