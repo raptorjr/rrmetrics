@@ -31,7 +31,7 @@ function advanceRiskManagedMarketFrame(state,clock,events,context,endingMarkets=
  if(context.overridePending)return {error:'Save the personal risk override before advancing playback.'};
  if(!Number.isSafeInteger(clock)||!Array.isArray(events))return {error:'Invalid replay frame.'};
  let risk;
- const result=advanceMarketFrame(state,clock,events,next=>{risk=evaluate(next,context);return !locked(risk)&&(!context.allowExposure||context.allowExposure(next));},endingMarkets);
+ const result=advanceMarketFrame(state,clock,events,next=>{risk=evaluate(next,context);const capitalAllowed=!context.allowExposure||context.allowExposure(next);return !locked(risk)&&capitalAllowed;},endingMarkets,context.allowExposure??null);
  if(result.error)return result;
  return {...result,risk};
 }
