@@ -1,19 +1,35 @@
 // Lifecycle host for persistent multi-market replay. Only a verified
 // merged cursor may decide the last executable candle of each market.
-const {multiMarketTotals,marketBook,cancelMarketReplayOrder}=require('./multiMarketReplay');
-const {advanceRiskManagedMarketFrame,submitRiskManagedMarketOrder,closeRiskManagedMarketPosition}=require('./multiMarketRisk');
+const {multiMarketTotals,cancelMarketReplayOrder,closeMarketReplayPosition}=require('./multiMarketReplay');
+const {advanceRiskManagedMarketFrame,submitRiskManagedMarketOrder,closeRiskManagedMarketPosition,syncMarketRisk}=require('./multiMarketRisk');
 const {workingOrders}=require('./replayOrderQueue');
 const {replayPerformance:perf}=require('./replayPerformance');
-function capitalExhausted(state,session){
- return !state.books.some(b=>b.position)&&Math.round(multiMarketTotals(state,session.startingBalance).balance*100)<=0;
+const CAPITAL_EXIT='Account capital exhausted';
+function capitalFailed(state,session){
+ return state.capitalFailureClock!=null||multiMarketTotals(state,session.startingBalance).equity<=0;
 }
-function stopIfDepleted(result,session){
- if(!result.state)return result;
- const depleted=capitalExhausted(result.state,session);
- if(!depleted)return {...result,depleted:false};
+function capitalExhausted(state,session){
+ return !state.books.some(b=>b.position)&&capitalFailed(state,session);
+}
+// Account capital is independent of the optional personal risk profile.
+// A failure is irreversible, even if delayed liquidation improves equity.
+// Only a fresh verified mark can be an execution price.
+function enforceCapital(result,context,failureClock=null){
+ if(!result.state||result.error)return result;
  let state=result.state;
+ if(failureClock==null&&!capitalFailed(state,context.session))return {...result,depleted:false};
+ state={...state,capitalFailureClock:state.capitalFailureClock??failureClock??state.clock};
  for(const b of state.books)for(const order of workingOrders(b))state=cancelMarketReplayOrder(state,b.key,order.id).state;
- return {...result,state,depleted:true};
+ const outcomes=[...(result.outcomes??[])];
+ for(const book of state.books){
+  if(!book.position||book.lastBar.time+book.intervalSeconds!==state.clock)continue;
+  const closed=closeMarketReplayPosition(state,book.key,book.position.id,CAPITAL_EXIT);
+  if(closed.error)throw Error(closed.error);
+  state=closed.state;
+  outcomes.push({marketKey:book.key,reason:CAPITAL_EXIT,price:book.lastBar.close,trade:closed.trade});
+ }
+ const synced=syncMarketRisk(state,{...context,events:result.risk?.events??context.events});
+ return {...result,...synced,outcomes,depleted:!synced.state.books.some(b=>b.position)};
 }
 // Read and settle atomically: a failed look-ahead does not advance either
 // the cursor or the execution state. Existing preview still uses raw frames.
@@ -33,18 +49,29 @@ async function advanceLifecycleFrame(merged,state,cursor,context,playback=null){
  const ending=frame.events.map(e=>e.marketKey).filter(key=>ended.includes(key));
  if(state.books.some(b=>ended.includes(b.key)&&!ending.includes(b.key)&&(b.position||workingOrders(b).length)))return {error:'A finished market contains unsettled exposure.'};
  timing=perf.begin();
- const result=advanceRiskManagedMarketFrame(state,frame.clock,frame.events,{...context,allowExposure:s=>!capitalExhausted(s,context.session)},ending);
+ let failureClock=state.capitalFailureClock??(capitalFailed(state,context.session)?state.clock:null);
+ const allowExposure=s=>{
+  if(failureClock==null&&capitalFailed(s,context.session))failureClock=s.clock;
+  return failureClock==null;
+ };
+ // Existing failures must not execute a working order on the next candle.
+ if(failureClock!=null&&state.capitalFailureClock==null){
+  const normalized=enforceCapital({state},context,failureClock);
+  state=normalized.state;context={...context,events:normalized.risk.events};
+ }
+ const result=advanceRiskManagedMarketFrame(state,frame.clock,frame.events,{...context,allowExposure},ending);
  if(result.error){perf.end(timing,'riskAndExecution');return result;}
- const settled={...stopIfDepleted(result,context.session),cursor:frame.checkpoint,endedMarkets:ended,finished:frame.clock===merged.endClock};
+ const settled={...enforceCapital(result,context,failureClock),cursor:frame.checkpoint,endedMarkets:ended,finished:frame.clock===merged.endClock};
  perf.end(timing,'riskAndExecution');return playback?{...settled,cost}:settled;
 }
 async function submitLifecycleOrder(merged,state,cursor,key,draft,context){
- if(capitalExhausted(state,context.session))return {error:'Account capital exhausted.'};
+ if(capitalFailed(state,context.session))return {error:'Account capital exhausted.'};
  if(state.clock!==cursor.clock)return {error:'Execution cursor changed.'};
  if((await merged.endedMarkets(cursor)).includes(key))return {error:'This market has reached its final eligible candle.'};
- return stopIfDepleted(submitRiskManagedMarketOrder(state,key,draft,context),context.session);
+ return enforceCapital(submitRiskManagedMarketOrder(state,key,draft,context),context);
 }
 function closeLifecyclePosition(state,key,positionId,context){
- return stopIfDepleted(closeRiskManagedMarketPosition(state,key,positionId,context),context.session);
+ if(capitalFailed(state,context.session))return {error:'Account capital exhausted.'};
+ return enforceCapital(closeRiskManagedMarketPosition(state,key,positionId,context),context);
 }
-module.exports={capitalExhausted,advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition};
+module.exports={capitalFailed,capitalExhausted,enforceCapital,advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition};
