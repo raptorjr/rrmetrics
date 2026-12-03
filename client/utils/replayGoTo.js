@@ -75,4 +75,4 @@ async function saveGoTo(options,request){
   if(!res.ok){let data;try{data=await res.json();}catch{}throw Error(data?.error||'Could not save Go to settings.');}
   return (await res.json()).settings.options;
 }
-module.exports={defaultGoTo,nextGoToIndex,loadGoTo,saveGoTo,displayGoToTime,formatGoToTime};
+module.exports={defaultGoTo,nextGoToIndex,nextScheduledTime,loadGoTo,saveGoTo,displayGoToTime,formatGoToTime};

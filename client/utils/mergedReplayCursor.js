@@ -2,6 +2,7 @@
 // No price prefix or global array of frames is retained. The immutable
 // cursor is advanced by the host only after its execution frame succeeds.
 const {INSTRUMENT_SPECS}=require('./backtestingReplay');
+const {nextScheduledTime}=require('./replayGoTo');
 const fail=message=>{throw Error(message);};
 const whole=n=>Number.isSafeInteger(n)&&n>=0;
 const fingerprint=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
@@ -130,6 +131,31 @@ function createMergedReplayCursor(sources){
   if(clock<firstClock)fail('Replay seek precedes market overlap.');
   return restore({version:1,clock,sources:cuts});
  };
- return {initial,nextFrame,restore,endedMarkets,seek,firstClock,endClock};
+ // Find the next scheduled opening on the selected execution source.
+ // Search timestamps without exposing future prices to the workspace.
+ const nextScheduledClock=async(cp,key,option)=>{
+  validate(cp);
+  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(option?.time))fail('Invalid Go to schedule.');
+  const i=descriptors.findIndex(d=>d.key===key);
+  if(i<0)fail('Unknown execution market.');
+  const d=descriptors[i],s=cp.sources[i],last=Math.min(d.lastTime,endClock-d.intervalSeconds);
+  let reference=Math.max(s.lastTimeRevealed+1,cp.clock-d.intervalSeconds+1)*1000;
+  while(reference<=last*1000){
+   const target=nextScheduledTime(option,reference);
+   if(target===null||target>last*1000)return null;
+   let lo=s.nextIndex,hi=d.barCount;
+   while(lo<hi){
+    const mid=Math.floor((lo+hi)/2),bar=await read(i,mid);
+    if(bar.time*1000<target)lo=mid+1;else hi=mid;
+   }
+   if(lo>=d.barCount)return null;
+   const bar=await read(i,lo);
+   if(bar.time>last)return null;
+   if(bar.time*1000-target<=7200000)return bar.time+d.intervalSeconds;
+   reference=target+1000;
+  }
+  return null;
+ };
+ return {initial,nextFrame,restore,endedMarkets,seek,nextScheduledClock,firstClock,endClock};
 }
 module.exports={createMergedReplayCursor};

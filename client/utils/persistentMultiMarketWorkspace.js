@@ -102,6 +102,7 @@ function canNavigateBacktest(session,state,riskEvents,management){
 }
 async function emptyNavigationState(loaded,state,target,session,profile,action){
  if(!['seek','restart'].includes(action)||session.mode!=='backtest')throw Error('Virtual practice is forward-only.');
+ if(action==='seek'&&(state.trades.length||state.books.some(b=>b.position||workingOrders(b).length)))throw Error('Cannot seek after execution or while orders are working.');
  if(action==='restart'&&target!==loaded.merged.firstClock)throw Error('Restart requires the first common frame.');
  const {checkpoint:cursor,marks}=await loaded.merged.seek(target);
  const fresh=createMultiMarketReplay(loaded.sources,{multipleOrders:true});
