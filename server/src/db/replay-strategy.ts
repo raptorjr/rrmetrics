@@ -7,18 +7,19 @@ const object=(x:unknown):x is Json=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const same=(a:unknown,b:unknown)=>JSON.stringify(a??null)===JSON.stringify(b??null);
 const ref=(s:Json|null|undefined)=>s?{strategyId:s.strategyId,version:s.version}:null;
 const sameRef=(a:Json|null|undefined,b:Json|null|undefined)=>same(ref(a),ref(b));
+const {workingOrders}=require('../../../client/utils/replayOrderQueue') as {workingOrders:(book:Json)=>Json[]};
 const validOrderId=(x:unknown,sequence:number)=>typeof x==='string'&&/^replay-[1-9]\d*$/.test(x)&&Number.isSafeInteger(Number(x.slice(7)))&&Number(x.slice(7))<=sequence;
 
 // The browser simulates execution; these checks protect persisted evidence and
 // ownership, not a broker-side security boundary. Do not infer missing checks.
 export function validStrategyCheckpoint(db:Db,owner:string,c:Json,prior:Json|null,trades:Json[],existing:Json[],startTime:number,restart:boolean){
- const multi=c.version===2;
- const books=(cp:Json|null):Json[]=>!cp?[]:cp.version===2?cp.books:[{position:cp.position,pendingOrder:cp.pendingOrder}];
+ const multi=[2,3].includes(c.version),queued=c.version===3;
+ const books=(cp:Json|null):Json[]=>!cp?[]:[2,3].includes(cp.version)?cp.books:[{position:cp.position,pendingOrder:cp.pendingOrder}];
  const currentBooks=books(c),oldBooks=books(prior);
  const positions=currentBooks.flatMap(b=>b.position?[b.position]:[]);
  const previousPositions=oldBooks.flatMap(b=>b.position?[b.position]:[]);
- const oldPending=new Map<string,Json>(oldBooks.flatMap(b=>b.pendingOrder?[[b.pendingOrder.id,b.pendingOrder]]:[]));
- const pendingIds=new Set(currentBooks.flatMap(b=>b.pendingOrder?[b.pendingOrder.id]:[]));
+ const oldPending=new Map<string,Json>(oldBooks.flatMap(b=>workingOrders(b).map(o=>[o.id,o] as [string,Json])));
+ const pendingIds=new Set(currentBooks.flatMap(b=>workingOrders(b).map(o=>o.id)));
  const currentTime=multi?c.cursor.clock-1:c.time;
  const cache=new Map<string,ReturnType<typeof getPublishedStrategy>>();
  const resolve=(raw:unknown)=>{
@@ -39,8 +40,8 @@ export function validStrategyCheckpoint(db:Db,owner:string,c:Json,prior:Json|nul
  if((samePosition||samePending)&&selectionChanged)return false;
  // V2 selection changes are explicit flat-boundary saves, independent of
  // new executions. Answers may still change while any position is open.
- if(multi&&prior&&selectionChanged&&(oldBooks.some(b=>b.position||b.pendingOrder)||currentBooks.some(b=>b.position||b.pendingOrder)||c.orderSequence!==prior.orderSequence||trades.length!==existing.length))return false;
- if(multi&&prior&&prior.cursor.clock===Math.min(...prior.cursor.sources.map((s:Json)=>s.lastTime+s.intervalSeconds))&&!oldBooks.some(b=>b.position||b.pendingOrder)&&!same(prior.strategyChecklist,chosen))return false;
+ if(multi&&prior&&selectionChanged&&(oldBooks.some(b=>b.position||workingOrders(b).length)||currentBooks.some(b=>b.position||workingOrders(b).length)||c.orderSequence!==prior.orderSequence||trades.length!==existing.length))return false;
+ if(multi&&prior&&prior.cursor.clock===Math.min(...prior.cursor.sources.map((s:Json)=>s.lastTime+s.intervalSeconds))&&!oldBooks.some(b=>b.position||workingOrders(b).length)&&!same(prior.strategyChecklist,chosen))return false;
  const seen=new Map<string,Json>();
  const attribution=new Map<string,{marketKey:string;tradeId:string}>();
  const existingIds=new Set(existing.map(t=>t.id));
@@ -77,10 +78,8 @@ export function validStrategyCheckpoint(db:Db,owner:string,c:Json,prior:Json|nul
   const previousSelection=prior?.strategyChecklist??null;
   if(next.fills.slice(previous.fills.length).some((f:Json)=>f.kind==='entry'&&!sameRef(f.strategyEvidence,previousSelection)))return false;
  }
- for(const book of currentBooks){
-  const pending=book.pendingOrder;
-  if(!pending)continue;
-  const adds=!book.position||pending.direction===book.position.direction;
+ for(const book of currentBooks)for(const pending of workingOrders(book)){
+  const adds=queued?pending.intent==='entry':!book.position||pending.direction===book.position.direction;
   const time=multi?c.cursor.sources.find((s:Json)=>s.key===book.key)?.lastTimeRevealed:currentTime;
   if(pending.strategyEvidence!=null){
    if(!adds||!evidence(pending.strategyEvidence,time)||pending.strategyEvidence.orderId!==pending.id||!sameRef(pending.strategyEvidence,chosen))return false;
@@ -98,7 +97,7 @@ export function validStrategyCheckpoint(db:Db,owner:string,c:Json,prior:Json|nul
   if(byTrade.has(old.orderId)&&!recorded)return false;
   if(multi&&recorded){
    const target=attribution.get(old.orderId);
-   if(!target||target.marketKey!==pending.marketKey||target.tradeId!==(pending.positionId??pending.id))return false;
+   if(!target||target.marketKey!==pending.marketKey||((!queued||pending.positionId!=null)&&target.tradeId!==(pending.positionId??pending.id)))return false;
   }
  }
  return true;

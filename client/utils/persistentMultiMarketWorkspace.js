@@ -8,6 +8,7 @@ const {createMultiMarketReplay}=require('./multiMarketReplay');
 const {createMarketExecutionCheckpoint,restoreMarketExecution}=require('./multiMarketCheckpoint');
 const {advanceLifecycleFrame}=require('./multiMarketLifecycle');
 const {syncMarketRisk}=require('./multiMarketRisk');
+const {workingOrders}=require('./replayOrderQueue');
 
 function availableExecutionMarkets(datasets,session){
  return getSessionMarkets(datasets,Date.parse(session.startTime),Date.parse(session.endTime)).filter(m=>Object.hasOwn(INSTRUMENT_SPECS,m.instrument));
@@ -15,15 +16,15 @@ function availableExecutionMarkets(datasets,session){
 // Existing V1 execution is never silently converted. New practice accounts
 // use their frozen market set; new classic accounts may select multi-market.
 function usePersistentMultiMarket(datasets,session){
- if(session.checkpoint)return session.checkpoint.version===2;
- if(session.priorSetup?.executionVersion===2)return true;
+ if(session.checkpoint)return [2,3].includes(session.checkpoint.version);
+ if([2,3].includes(session.priorSetup?.executionVersion))return true;
  if(session.mode==='practice')return session.sequence===1&&!session.developmentTest&&(session.requiredMarkets?.length??0)>1;
  const all=availableExecutionMarkets(datasets,session);
  return all.filter(m=>all.filter(n=>n.instrument===m.instrument).length===1).length>=2;
 }
 function executionMarkets(datasets,session){
  const all=availableExecutionMarkets(datasets,session),saved=session.checkpoint;
- if(saved?.version===2){
+ if([2,3].includes(saved?.version)){
   return saved.cursor.sources.map(source=>{
    const market=all.find(m=>m.key===source.key&&m.instrument===source.instrument&&timeframeSeconds(m.baseTimeframe)===source.intervalSeconds);
    if(!market)throw Error('Original saved execution source is unavailable. Saved trades are preserved.');
@@ -62,7 +63,7 @@ async function loadPersistentMarketReplay(datasets,session,request,signal){
   }while(cursor.clock<merged.firstClock);
   if(endedMarkets.length===markets.length)throw Error('No usable overlapping trading period.');
  }
- if(state.books.some(b=>endedMarkets.includes(b.key)&&(b.position||b.pendingOrder)))throw Error('Saved market exposure was not settled.');
+ if(state.books.some(b=>endedMarkets.includes(b.key)&&(b.position||workingOrders(b).length)))throw Error('Saved market exposure was not settled.');
  return {markets,sources,series,merged,state,cursor,risk,endedMarkets,restoreLayout:saved?.layout??carryPracticeLayout(session.priorSetup,markets,markets[0]),freshLayout:!saved};
 }
 function workspaceSnapshot({state,cursor,session,layout,ticket,riskEvents,selection,unavailable,management}){

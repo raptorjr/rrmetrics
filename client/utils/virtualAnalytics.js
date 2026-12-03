@@ -32,7 +32,7 @@ function preparePracticePeriod(period){
  }
  for(const t of period.trades||[])addRealized(t);
  for(const position of period.positions??(period.position?[period.position]:[]))addRealized(position,true);
- const replayDay=period.lastReplayTime?(period.executionVersion===2?replayTradingDay(Date.parse(period.lastReplayTime)/1000-1):sourceDay(period.lastReplayTime)):null;
+ const replayDay=period.lastReplayTime?([2,3].includes(period.executionVersion)?replayTradingDay(Date.parse(period.lastReplayTime)/1000-1):sourceDay(period.lastReplayTime)):null;
  // Include actual exit days even if a final candle closed across the day boundary.
  const evidenceDays=[...byDay.keys(),...(replayDay?[replayDay]:[])].sort();
  const last=period.status==='completed'?[end,...evidenceDays].filter(Boolean).sort().at(-1):evidenceDays.at(-1),firstDay=[start,...byDay.keys(),...trades.map(t=>t.entryDay)].filter(Boolean).sort()[0];
