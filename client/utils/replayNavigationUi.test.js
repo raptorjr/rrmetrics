@@ -31,10 +31,13 @@ test('persistent jumps translate the saved frontier position rather than scrolli
 
 test('transient market freshness warning is only shown at a paused actionable frame',()=>{
  assert.ok(source.includes('{!playing&&!busy&&!finished&&!fresh(state,active)&&!m.endedMarkets.includes(active?.key)&&<p'));
- assert.ok(source.includes('blocked:direction=>!ready||finished||!fresh(state,active)'));
- assert.ok(source.includes('closeDisabled:!ready||!fresh(state,active)'));
+ assert.ok(source.includes('blocked:direction=>!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
+ assert.ok(source.includes('closeDisabled:!ready||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
  assert.ok(source.includes('const canAct=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&fresh(m.state,marketBook(m.state,key))'));
  assert.ok(source.includes('Selected market has reached its final eligible candle.'));
+ assert.ok(source.includes('if(!canAct(key,m))m=await prepareAction(key,m,attemptId)'));
+ assert.ok(source.includes('if(needsFresh&&!canAct(key,m))m=await prepareAction(key,m,attemptId)'));
+ assert.ok(source.includes('const canRequest=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&!m.endedMarkets.includes(key)'));
 });
 
 test('manual pause and paused market changes request bounded forward alignment, not an implicit rewind',()=>{
@@ -51,7 +54,7 @@ test('manual pause and paused market changes request bounded forward alignment, 
 
 test('order and risk/strategy appearance is independent of temporary locks but execution guards remain',()=>{
  assert.ok(source.includes('displayBlocked:direction=>!displayReady||!presentation.marketReady(fresh(state,active))'));
- assert.ok(source.includes('blocked:direction=>!ready||finished||!fresh(state,active)'));
+ assert.ok(source.includes('blocked:direction=>!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
  assert.ok(source.includes('ready={ready&&!finished} displayReady={displayReady} canAssign={canChange} displayCanAssign={displayCanChange}'));
  assert.ok(source.includes('canChange={canChange} displayCanChange={displayCanChange} canEdit={canEdit} displayCanEdit={displayCanEdit}'));
  const shared=name=>fs.readFileSync(path.join(__dirname,'../components/shared/'+name+'.jsx'),'utf8');

@@ -23,6 +23,7 @@ const {createReplayRateMeter,replayRateLabel}=require('../../utils/replayRateMet
 const {replayPerformance:perf}=require('../../utils/replayPerformance');
 const {createReplayActionTrace,bookFacts,orderDraftFacts,changeFacts,briefError,traceExecutionChanges}=require('../../utils/replayActionTrace');
 const ReplayDiagnosticsButton=require('../shared/ReplayDiagnosticsButton');
+const {hasCurrentActionMark,hasShortActionGap,sameActionBook,prepareReplayAction}=require('../../utils/replayActionAlignment');
 const {advancePlaybackBatch,MAX_PLAYBACK_BATCH_FRAMES}=require('../../utils/replayPlaybackBatch');
 const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState,canSkipIdleFrames,advanceIdleToClock}=require('../../utils/persistentMultiMarketWorkspace');
 const {marketBook,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
@@ -35,7 +36,7 @@ const {INSTRUMENT_SPECS,calculateTradePnl,replayOrderMenu,seedReplayOrderPrice,r
 const {MARKET_DRAFT,afterTicketSubmission}=require('../../utils/orderTicketDraft');
 const money=n=>(n<0?'-$':'$')+Math.abs(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const control='rounded-lg bg-bg-input border border-border px-3 py-1.5 text-sm disabled:opacity-40';
-const fresh=(state,b)=>!!b?.lastBar&&b.lastBar.time+b.intervalSeconds===state.clock;
+const fresh=hasCurrentActionMark;
 const unsafe=state=>state.books.some(b=>b.position||workingOrders(b).length);
 const context=(model,session)=>({profile:model.profile,session,events:model.risk.events,overridePending:model.overridePending});
 const empty=[];
@@ -414,6 +415,30 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   try{await navigate('seek',target,{snap:true});}finally{setSeekDraft(null);}
  };
  const canAct=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&fresh(m.state,marketBook(m.state,key))&&!m.endedMarkets.includes(key);
+ // The menu may be built from a briefly lagging displayed mark, but a
+ // price-sensitive action must first acquire a verified current mark.
+ const canRequest=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&!m.endedMarkets.includes(key)&&(fresh(m.state,marketBook(m.state,key))||(playingRef.current&&hasShortActionGap(m.state,marketBook(m.state,key))));
+ const prepareAction=async(key,initial,attemptId)=>{
+  const request=alignmentRequest.current;
+  const valid=()=>mounted.current&&!closing.current&&alignmentRequest.current===request&&!noticeRef.current?.pause&&modelRef.current?.loaded===initial?.loaded&&modelRef.current?.activeKey===initial?.activeKey;
+  if(!initial||!readyNow(initial)||done(initial)||initial.endedMarkets.includes(key))throw Error('Wait for a current completed candle and synchronized charts.');
+  return prepareReplayAction(initial,key,{
+   playing:playingRef.current,valid,readModel:()=>modelRef.current,canAct:m=>canAct(key,m),
+   onAlignment:details=>traceAction('workspace.actionAlignment',key,{attemptId,...details}),
+   advance:async(m,target)=>{
+    stopGoTo.current=false;navigating.current=true;
+    try{
+     const ok=await advanceToClock(m,target,false);
+     if(noticeRef.current?.pause||done(modelRef.current))setPlay(false);
+     return ok;
+    }finally{navigating.current=false;}
+   },
+   waitForCharts:async()=>{
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    if(valid())await chartPendingRef.current?.('wait');
+   },
+  });
+ };
  const addingBlocked=(m,direction,key)=>increasesExposure(marketBook(m.state,key)?.position,direction)&&(m.overridePending||m.selectionDirty||noticeRef.current?.pause||m.risk.rows.some(r=>r.locked)||m.unavailable||(m.selection.strategy?.definition.enforcement==='lock'&&!evaluateChecklist(m.selection.strategy.definition,m.selection.answers).eligible&&!armedRef.current));
  const submit=async(key,draft,options={})=>{
   const captured=modelRef.current;
@@ -421,9 +446,11 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   traceAction('order.submitAttempt',key,{attemptId,draft:orderDraftFacts(draft),fromChart:!!options.fromChart});
   const accepted=await command(async()=>{
    let m=modelRef.current;
-   if(m!==captured||!canAct(key,m))throw Error('Wait for the current market candle and synchronized charts.');
+   if(m!==captured||!canRequest(key,m))throw Error('Wait for the current market candle and synchronized charts.');
    if(m.selectionDirty||m.overridePending)throw Error('Save the current strategy or risk decision before placing orders.');
    if(addingBlocked(m,draft.direction,key))throw Error('New exposure is restricted by your current risk or strategy rules.');
+   if(!canAct(key,m))m=await prepareAction(key,m,attemptId);
+   if(m.selectionDirty||m.overridePending||addingBlocked(m,draft.direction,key))throw Error('New exposure or order submission is restricted by your current risk or strategy rules.');
    const b=marketBook(m.state,key),adds=increasesExposure(b.position,draft.direction),selection=m.selection;
    let acknowledged=false;
    if(adds&&selection.strategy){
@@ -452,7 +479,8 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   const attemptId=++actionSequence.current;
   traceAction(name+'.attempt',key,{attemptId,...details});
   const accepted=await command(async()=>{
-   const m=modelRef.current;if(!readyNow(m)||done(m)||(needsFresh&&!canAct(key,m)))throw Error('Wait for a current completed candle for this market.');
+   let m=modelRef.current;if(!readyNow(m)||done(m)||(needsFresh&&!canRequest(key,m)))throw Error('Wait for a current completed candle for this market.');
+   if(needsFresh&&!canAct(key,m))m=await prepareAction(key,m,attemptId);
    const result=action(m);
    traceAction(name+'.engineResult',key,{attemptId,...details,accepted:!result.error,error:result.error?briefError(result.error):undefined,resultBook:result.state?bookFacts(marketBook(result.state,key)):null});
    return apply(m,result);
@@ -466,7 +494,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const protect=(key,id,changes)=>mutate(key,'position.protect',{positionId:id,changes:changeFacts(changes)},m=>changeMarketProtection(m.state,key,id,changes));
  const breakeven=(key,id)=>{const m=modelRef.current,b=marketBook(m.state,key),sp=INSTRUMENT_SPECS[b?.instrument];if(b?.position?.id===id&&canMoveToBreakeven(b.position,b.lastBar.close,sp))void protect(key,id,{stopPrice:replayBreakevenPrice(b.position,sp)});};
  const menu=(ctx,key)=>{
-  const m=modelRef.current;if(lock.current||!canAct(key,m)||ctx.price==null){traceAction('workspace.menuRejected',key,{price:ctx.price});return [];}
+  const m=modelRef.current;if(lock.current||!canRequest(key,m)||ctx.price==null){traceAction('workspace.menuRejected',key,{price:ctx.price});return [];}
   const b=marketBook(m.state,key),p=b.position,orders=workingOrders(b),sp=INSTRUMENT_SPECS[b.instrument],current=b.lastBar.close,clicked=snapReplayPrice(ctx.price,sp),items=[];
   if(!Number.isFinite(clicked)||clicked<=0){traceAction('workspace.menuRejected',key,{price:ctx.price,reason:'Invalid snapped price'});return [];}
   traceAction('workspace.menuBuild',key,{price:ctx.price,snappedPrice:clicked});
@@ -480,7 +508,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   else if(orders.length)items.push({label:'Cancel working order',onSelect:()=>{},submenu:orders.map(o=>({label:(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' · '+(o.type==='limit'?'Limit':'Stop')+' @ '+Number(o.triggerPrice).toFixed(sp.decimals)+' · #'+o.id.slice(7),onSelect:()=>cancel(key,o.id)}))});
   if(!m.overridePending&&!m.selectionDirty)items.push(...replayOrderMenu(clicked,current,m.ticket.quantityPresets,m.ticket.quantity,v=>Number(v).toFixed(sp.decimals),draft=>{
    const latest=marketBook(modelRef.current.state,key);
-   if(latest?.position?.id!==p?.id||latest?.position?.quantity!==p?.quantity||workingOrders(latest)!==orders){traceAction('workspace.staleMenuRejected',key,{draft:orderDraftFacts(draft),previousPositionId:p?.id,previousQuantity:p?.quantity,previousOrders:orders.map(o=>o.id),sameOrderArray:workingOrders(latest)===orders});setError('Order context changed. Reopen the chart menu.');return;}
+   if(!sameActionBook(b,latest)){traceAction('workspace.staleMenuRejected',key,{draft:orderDraftFacts(draft),previousPositionId:p?.id,previousQuantity:p?.quantity,previousOrders:orders.map(o=>o.id),sameOrderArray:workingOrders(latest)===orders});setError('Order context changed. Reopen the chart menu.');return;}
    void submit(key,draft,{type:draft.type,fromChart:true});
   },{spec:sp,position:p,allowDraft:draft=>{const capacity=validateQueuedOrderCapacity(b,draft.direction,draft.type,draft.quantity),restricted=!capacity&&addingBlocked(m,draft.direction,key);if(capacity||restricted)actionTrace.record('workspace.menuDraftRejected',{key,clock:m.state.clock,draft:orderDraftFacts(draft),reason:capacity||'Risk or strategy restriction'});return !capacity&&!restricted;}}));
   return items;
@@ -536,7 +564,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const presentation=replayControlPresentation({loaded:!!m,chartReady,conflict:writer.current.conflict,busy,navigating:navigating.current,playing});
  const displayReady=presentation.ready&&!finished;
  const books=useMemo(()=>!loaded||!state?null:Object.fromEntries(loaded.markets.map(x=>{const b=marketBook(state,x.key);return [replayMarketSymbol(x),{...b,spec:INSTRUMENT_SPECS[b.instrument],currentPrice:b.lastBar?.close||0,closedTrades:state.trades.filter(t=>t.marketKey===x.key)}];})),[loaded,state]);
- const positions=state?state.books.filter(b=>b.position).map(b=>({...b.position,marketKey:b.key,label:loaded.markets.find(x=>x.key===b.key).label,unrealizedPnl:calculateTradePnl(b.position,b.lastBar.close,INSTRUMENT_SPECS[b.instrument].pointValue),stale:!fresh(state,b),closeDisabled:!ready||!fresh(state,b)})):[];
+ const positions=state?state.books.filter(b=>b.position).map(b=>({...b.position,marketKey:b.key,label:loaded.markets.find(x=>x.key===b.key).label,unrealizedPnl:calculateTradePnl(b.position,b.lastBar.close,INSTRUMENT_SPECS[b.instrument].pointValue),stale:!fresh(state,b),closeDisabled:!ready||!(fresh(state,b)||playing&&hasShortActionGap(state,b))})):[];
  const orders=state?state.books.flatMap(b=>workingOrders(b).map(o=>({...o,label:loaded.markets.find(x=>x.key===b.key).label,decimals:INSTRUMENT_SPECS[b.instrument].decimals,cancelDisabled:!ready}))):[];
  const totals=state?multiMarketTotals(state,session.startingBalance):null;
  const accountStart=session.accountStartingBalance??session.startingBalance;
@@ -548,9 +576,9 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   savePresets:()=>{const values=presetDraft.map(Number);if(values.some(n=>!Number.isInteger(n)||n<1||n>100)){setError('Presets must be whole numbers from 1 to 100.');return;}updateTicket({quantityPresets:values,quantity:values[0]});setEditingPresets(false);},
   openPosition:(direction,options={})=>submit(m.activeKey,{direction,type:options.type??ticket.orderType,quantity:Number(options.quantity??ticket.quantity),price:options.price??ticket.orderPrice},options),
   cancelPendingOrder:id=>cancel(m.activeKey,id),closeFromChart:id=>close(m.activeKey,id),moveToBreakeven:()=>breakeven(m.activeKey,position?.id),
-  blocked:direction=>!ready||finished||!fresh(state,active)||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),
+  blocked:direction=>!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),
   displayBlocked:direction=>!displayReady||!presentation.marketReady(fresh(state,active))||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),
-  closeDisabled:!ready||!fresh(state,active),displayCloseDisabled:!displayReady||!presentation.marketReady(fresh(state,active))||m.endedMarkets.includes(active.key),compactPositions:true,marketLabel:market?.label}:null;
+  closeDisabled:!ready||!(fresh(state,active)||playing&&hasShortActionGap(state,active)),displayCloseDisabled:!displayReady||!presentation.marketReady(fresh(state,active))||m.endedMarkets.includes(active.key),compactPositions:true,marketLabel:market?.label}:null;
  const canSeek=ready&&maySeek(m),canRestart=ready&&mayRestart(m);
  const canChange=ready&&!finished&&flat&&!m?.overridePending;
  const canEdit=ready&&!finished&&!m?.selectionDirty&&!m?.overridePending;
