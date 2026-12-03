@@ -110,3 +110,17 @@ V3 queue checkpoints preserve ordered working-order arrays and explicit order ID
 V3 is now supported by the internal atomic SQLite checkpoint transaction and its account summary, analytics, risk, strategy, management/review and practice carry-forward readers. Every working order participates in flat/order-free checks and lockout validation. Saved flat entries can fill into one net position while retaining the individual submission evidence; bound reductions and additions retain their original target. The legacy V1 path rejects continuation from V2/V3, and V3 cannot be replaced with V2. Public V3 save dispatch and UI activation are still gated until the shared order ticket, chart overlays and workspace support all queue operations. No migration of stored rows is needed.
 
 V3 queue execution is active in the normal persistent multi-market workspace. New eligible multi-market sessions start directly in V3; saved V2 sessions upgrade their representation on normal save, retaining exact data-source identity, positions, completed trades and working-order evidence. The shared ticket remains usable while orders are working; capacity validation is shared with the engine and chart menu. Every market's working orders render independently on every chart of that market and in the account-wide list, with exact ID-based move/cancel actions. Checklists collect a fresh assessment for each new exposure submission without altering previously queued assessments. The existing V1 workspace (including older single-market sessions and development-only practice accounts) retains its original single-order model until its compatible navigation and migration work is completed; do not silently replace V1. The isolated temporary preview remains unchanged. Browser acceptance required for the activated workflow.
+
+### Babylon acceptance — December 3, 2026
+
+User confirmed all seven manual acceptance tests passed on the deployed multi-market workspace (development `70041fc`):
+
+- Three limit orders at distinct prices on one market.
+- Move one order without affecting the others.
+- Cancel one individual order.
+- Fill multiple entries and verify average entry price.
+- Multiple partial take-profit orders.
+- Save & exit with several working orders and restore them on reopen.
+- Close the full position and verify remaining orders for that market are cancelled.
+
+This completes the tested multi-market pending-order workflow. Automated PR #130 checks: 402 passed, zero failed, one skipped. Single-market V1 compatibility remains an explicit limitation, and the above is not blanket acceptance of untested scenarios or all Virtual Trading features. Next priority: restore normal backtest Go to, rewind and restart with explicit history protection; preserve practice restrictions. Then verify remaining practice continuation and analytics acceptance before returning to Live Trading.
