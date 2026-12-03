@@ -32,7 +32,7 @@ function reviewDecisions(trade){
 // V2 review always resolves the trade's own immutable source, never the
 // active chart, account's first market, or a root-only fallback.
 function reviewCheckpoint(checkpoint,trade){
- if(checkpoint?.version!==2)return checkpoint;
+ if(![2,3].includes(checkpoint?.version))return checkpoint;
  const source=checkpoint.cursor?.sources?.find(s=>s.key===trade?.marketKey&&s.instrument===trade?.instrument);
  if(!source||source.nextIndex<1||!Number.isSafeInteger(source.intervalSeconds)||source.intervalSeconds<=0)throw Error('Original trade market source is unavailable.');
  return {marketKey:source.key,timeframe:source.intervalSeconds+'s',fingerprint:source.fingerprint,barCount:source.barCount,index:source.nextIndex-1,time:source.lastTimeRevealed,sourceMode:'paged-v1',multiMarket:true,source};

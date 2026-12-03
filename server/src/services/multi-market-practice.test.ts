@@ -13,7 +13,7 @@ const {advanceLifecycleFrame,submitLifecycleOrder}=require('../../../client/util
 const {createMarketExecutionCheckpoint}=require('../../../client/utils/multiMarketCheckpoint');
 const {practiceBarTransform}=require('../../../client/utils/replayPracticeMask');
 const {practicePeriodsForAccount,summarizePracticePeriods}=require('../../../client/utils/virtualAnalytics');
-test('masked V2 practice settles original prices, preserves frozen sources and carries cash into a distinct month',async()=>{
+for(const version of [2,3])test('masked V'+version+' practice settles original prices, preserves frozen sources and carries cash into a distinct month',async()=>{
  const db=new Database(':memory:');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rr-practice-v2-'));
  try{
@@ -43,9 +43,13 @@ test('masked V2 practice settles original prices, preserves frozen sources and c
    return {key:instrument+'::',instrument,intervalSeconds:60,loader:{fingerprint:pagedReplayFingerprint(a,b,datasets),totalBars:bars.length,firstTime:bars[0].time,lastTime:bars.at(-1).time,readPageAt:async(i:number)=>({firstIndex:i,bars:[bars[i]]})}};
   });
   const merged=createMergedReplayCursor(sources),ctx={profile:session.riskProfile,session,events:[] as any[]};
-  let r=await advanceLifecycleFrame(merged,createMultiMarketReplay(sources),merged.initial(),ctx);
+  let r=await advanceLifecycleFrame(merged,createMultiMarketReplay(sources,{multipleOrders:version===3}),merged.initial(),ctx);
   let state=(await submitLifecycleOrder(merged,r.state,r.cursor,'MNQ::',{type:'market',direction:'long',quantity:1},ctx)).state;
   state=(await submitLifecycleOrder(merged,state,r.cursor,'MGC::',{type:'market',direction:'long',quantity:1},ctx)).state;
+  if(version===3){
+   const mark=state.books.find((book:any)=>book.key==='MNQ::').lastBar.close;
+   for(const price of [mark+10,mark+20]){const order=await submitLifecycleOrder(merged,state,r.cursor,'MNQ::',{type:'limit',direction:'long',quantity:1,price:mark-10-(price-mark)},ctx);assert.equal(order.error,undefined);state=order.state;}
+  }
   const payload=(revision:number)=>({revision,checkpoint:{...createMarketExecutionCheckpoint(state,r.cursor),maskVersion:1,speedMode:'time',speed:83,quantity:1,quantityPresets:[1,2,3,5,10],orderType:'market',orderPrice:'',layout:{kind:'grid',v:1,layout:'1x2',rrMultiSymbol:true,rrContextSources:{MNQ:{marketKey:'MNQ::'},MGC:{marketKey:'MGC::'}},cells:[{symbol:'MNQ',timeframe:'1m',chart:{drawings:[{id:'old'}],indicators:[]}},{symbol:'MGC',timeframe:'1m'}]},riskEvents:r.risk.events},trades:state.trades});
   const save=(data:unknown)=>saveMultiMarketReplaySession(db,'owner',session.id,data,dir);
   const first=payload(0);
@@ -62,7 +66,7 @@ test('masked V2 practice settles original prices, preserves frozen sources and c
   assert.ok(continued);assert.notEqual(continued.startTime,session.startTime);assert.equal(continued.sequence,2);
   assert.equal(continued.startingBalance,10024);assert.equal(continued.balance,10024);
   assert.equal(continued.checkpoint,null);assert.deepEqual(continued.trades,[]);assert.deepEqual(continued.mask,mask);
-  assert.equal(continued.riskProfile.id,'guided');assert.equal(continued.priorSetup?.executionVersion,2);
+  assert.equal(continued.riskProfile.id,'guided');assert.equal(continued.priorSetup?.executionVersion,version);
   assert.equal(continued.priorSetup?.layout?.cells[0].marketKey,'MNQ::');
   assert.deepEqual(continued.priorSetup?.layout?.cells[0].chart?.drawings,[]);
   assert.equal(continued.priorSessions[0].trades.length,2);
@@ -71,6 +75,7 @@ test('masked V2 practice settles original prices, preserves frozen sources and c
   const legacy={version:1,maskVersion:1,marketKey:'MNQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index:0,barCount:3,time:Date.parse(continued.startTime)/1000,orderSequence:0,speedMode:'time',speed:60,quantity:1,quantityPresets:[1,2,3,5,10],orderType:'market',orderPrice:'',position:null,pendingOrder:null,layout:{v:1,kind:'grid',cells:[]}};
   assert.equal((saveReplaySession(db,'owner',continued.id,{revision:0,checkpoint:legacy,trades:[]}) as any).status,409);
   const analytics=replayAnalytics(db,'owner');
+  assert.equal(analytics.practicePeriods?.find(p=>p.id===session.id)?.executionVersion,version);
   const periods=practicePeriodsForAccount(analytics.practicePeriods,session.accountId),summary=summarizePracticePeriods(periods);
   assert.deepEqual(summary.trades.map((t:any)=>t.ticker),['MNQ','MGC']);assert.equal(summary.balance,10024);assert.equal(summary.realizedPnl,24);
  }finally{db.close();fs.rmSync(dir,{recursive:true,force:true});}
