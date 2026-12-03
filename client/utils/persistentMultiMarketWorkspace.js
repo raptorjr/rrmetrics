@@ -6,7 +6,7 @@ const {replayMarketSymbol,carryPracticeLayout}=require('./replayChartMarkets');
 const {createMergedReplayCursor}=require('./mergedReplayCursor');
 const {createMultiMarketReplay}=require('./multiMarketReplay');
 const {createMarketExecutionCheckpoint,restoreMarketExecution,upgradeMarketExecutionCheckpoint}=require('./multiMarketCheckpoint');
-const {advanceLifecycleFrame,capitalExhausted}=require('./multiMarketLifecycle');
+const {advanceLifecycleFrame,capitalExhausted,enforceCapital}=require('./multiMarketLifecycle');
 const {RULES}=require('./personalRisk');
 const {syncMarketRisk}=require('./multiMarketRisk');
 const {workingOrders}=require('./replayOrderQueue');
@@ -69,7 +69,8 @@ async function loadPersistentMarketReplay(datasets,session,request,signal){
  let state,cursor,risk,endedMarkets;
  if(saved){
   ({state,cursor}=await restoreMarketExecution(merged,upgradeMarketExecutionCheckpoint(saved,session.trades??[]),session.trades??[]));
-  ({state,risk}=syncMarketRisk(state,{profile:session.riskProfile,session,events:saved.riskEvents??[]}));
+  const context={profile:session.riskProfile,session,events:saved.riskEvents??[]};
+  ({state,risk}=enforceCapital(syncMarketRisk(state,context),context));
   endedMarkets=await merged.endedMarkets(cursor);
  }else{
   state=createMultiMarketReplay(sources,{multipleOrders:true});cursor=merged.initial();
