@@ -81,3 +81,13 @@ test('market-only sync survives capture and new practice months without linking 
  assert.equal(carried.sync.symbol,true);assert.equal(carried.sync.interval,false);assert.deepEqual(carried.cells.map(c=>c.timeframe),['1m','15m']);
  assert.equal(cleanReplayLayout({...raw,sync:{symbol:false}},'MNQ',[m]).sync.symbol,false);
 });
+
+
+test('menu trace observes rejected and accepted selections without changing the existing guard',()=>{
+ let allowed=true,count=0;const observed=[];
+ const items=guardMenuItems([{label:'Buy',submenu:[{label:'Limit Buy 1',onSelect:()=>count++}]}],()=>allowed,(item,accepted)=>observed.push([item.label,accepted]));
+ items[0].submenu[0].onSelect();allowed=false;items[0].submenu[0].onSelect();
+ assert.equal(count,1);assert.deepEqual(observed,[['Limit Buy 1',true],['Limit Buy 1',false]]);
+ const broken=guardMenuItems([{label:'Buy',onSelect:()=>count++}],()=>true,()=>{throw Error('diagnostics failed');});
+ broken[0].onSelect();assert.equal(count,2);
+});

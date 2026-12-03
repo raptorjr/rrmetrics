@@ -27,9 +27,12 @@ function toChartBars(candles,start,end) {
 function canTradeReplayChart(widget,executionSymbol,liveWidgets) {
   return Boolean(widget&&widget.getSymbol()===executionSymbol&&liveWidgets.includes(widget));
 }
-function guardMenuItems(items,allowed) {
-  return items.map(item=>({...item,onSelect:()=>{if(allowed())item.onSelect?.();},
-    ...(item.submenu?{submenu:guardMenuItems(item.submenu,allowed)}:{})}));
+function guardMenuItems(items,allowed,observe) {
+  return items.map(item=>({...item,onSelect:()=>{
+    const accepted=allowed();
+    try{observe?.(item,accepted);}catch{}
+    if(accepted)item.onSelect?.();
+  },...(item.submenu?{submenu:guardMenuItems(item.submenu,allowed,observe)}:{})}));
 }
 function layoutSymbols(layout,executionSymbol) {
   return [...new Set((layout?.cells||[]).map(cell=>layout.rrMultiSymbol?cell.symbol:executionSymbol))];

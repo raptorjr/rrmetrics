@@ -21,6 +21,8 @@ const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const {replaySpeedAtPercent,replaySpeedPercent,restoreReplaySpeed,timeframeSeconds,clearReplayChartViewport,resetReplayChartLayout}=require('../../utils/historicalReplay');
 const {createReplayRateMeter,replayRateLabel}=require('../../utils/replayRateMeter');
 const {replayPerformance:perf}=require('../../utils/replayPerformance');
+const {createReplayActionTrace,bookFacts,orderDraftFacts,changeFacts,briefError,traceExecutionChanges}=require('../../utils/replayActionTrace');
+const ReplayDiagnosticsButton=require('../shared/ReplayDiagnosticsButton');
 const {advancePlaybackBatch,MAX_PLAYBACK_BATCH_FRAMES}=require('../../utils/replayPlaybackBatch');
 const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState,canSkipIdleFrames,advanceIdleToClock}=require('../../utils/persistentMultiMarketWorkspace');
 const {marketBook,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
@@ -39,6 +41,8 @@ const context=(model,session)=>({profile:model.profile,session,events:model.risk
 const empty=[];
 function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onSwitchSession}){
  const askConfirm=useConfirm(),saved=session.checkpoint;
+ const actionTraceRef=useRef(null);if(!actionTraceRef.current)actionTraceRef.current=createReplayActionTrace();
+ const actionTrace=actionTraceRef.current,actionSequence=useRef(0);
  const workspaceRef=useRef(null),[fullscreen,setFullscreen]=useState(false),[savingExit,setSavingExit]=useState(false);
  useEffect(()=>{
   const update=()=>setFullscreen(document.fullscreenElement===workspaceRef.current);
@@ -69,18 +73,35 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   window.rrReplayPerformance=api;
   return()=>{if(window.rrReplayPerformance===api){perf.stop();delete window.rrReplayPerformance;}};
  },[]);
- const setPlay=value=>{if(value)alignmentRequest.current++;playingRef.current=value;setPlaying(value);};
+ const setPlay=value=>{if(playingRef.current!==value)actionTrace.record(value?'replay.play':'replay.pause',{clock:modelRef.current?.state.clock,speed:modelRef.current?.ticket.speed});if(value)alignmentRequest.current++;playingRef.current=value;setPlaying(value);};
  const arm=value=>{armedRef.current=value;setArmed(value);};
  const commit=next=>{modelRef.current=next;if(mounted.current)setModel(next);};
  const patch=changes=>{if(modelRef.current)commit({...modelRef.current,...changes});};
  const updateTicket=changes=>{const m=modelRef.current;if(m&&!lock.current)patch({ticket:{...m.ticket,...changes}});};
- const setReady=ready=>{chartReadyRef.current=ready;setChartReady(ready);};
+ const setReady=ready=>{if(chartReadyRef.current!==ready)actionTrace.record('workspace.chartReady',{ready,clock:modelRef.current?.state.clock});chartReadyRef.current=ready;setChartReady(ready);};
  const readyNow=(m=modelRef.current)=>!!m&&chartReadyRef.current&&!writer.current.conflict&&!chartPendingRef.current?.('clock',m.state.clock);
  const done=m=>m.state.clock===m.loaded.merged.endClock||capitalExhausted(m.state,session);
+ // Capture readiness at the actual attempt, including transient playback,
+ // history synchronization and mutation-lock conditions.
+ const actionContext=(key,m=modelRef.current)=>{
+  const state=m?.state,b=state?marketBook(state,key):null;
+  return {clock:state?.clock,activeKey:m?.activeKey,key,playing:playingRef.current,locked:!!lock.current,closing:closing.current,
+   chartReady:chartReadyRef.current,chartPending:state?!!chartPendingRef.current?.('clock',state.clock):null,
+   revision:writer.current.revision,conflict:writer.current.conflict,fresh:state?fresh(state,b):false,
+   ended:!!m?.endedMarkets.includes(key),selectionDirty:!!m?.selectionDirty,overridePending:!!m?.overridePending,
+   riskLocked:!!m?.risk.rows.some(row=>row.locked),noticePause:!!noticeRef.current?.pause,book:bookFacts(b)};
+ };
+ const traceAction=(event,key,details={})=>{try{actionTrace.record(event,{...actionContext(key),...details});}catch{}};
+ const getDebugReport=()=>{
+  const m=modelRef.current;
+  return actionTrace.report({mode:session.mode,checkpointVersion:session.checkpoint?.version??null,engine:'shared-V3',masked:!!session.mask?.hideDates,clock:m?.state.clock,speed:m?.ticket.speed,
+   ...actionContext(m?.activeKey),books:m?.state.books.map(bookFacts),closedTrades:m?.state.trades.length});
+ };
  const maySeek=m=>!!m&&!done(m)&&!m.selectionDirty&&!m.overridePending&&!m.unavailable&&!noticeRef.current?.pause&&canNavigateBacktest(session,m.state,m.risk.events,m.management);
  const mayRestart=m=>!!m&&session.mode==='backtest'&&!done(m)&&!m.unavailable&&!m.selectionDirty&&!m.overridePending;
  useEffect(()=>{
   mounted.current=true;const controller=new AbortController();
+  actionTrace.record('workspace.load',{mode:session.mode,checkpointVersion:saved?.version??null,revision:session.revision});
   setLoadError('');setReady(false);setPlay(false);
   loadPersistentMarketReplay(datasets,session,authFetch,controller.signal).then(result=>{
    if(controller.signal.aborted)return;
@@ -92,7 +113,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
     unavailable:!!session.strategySelectionUnavailable,selectionDirty:!!session.strategyVersionChanged,
     overridePending:false,management:saved?.managementObservations??[],
     ticket:{speed:restoreReplaySpeed(saved||session.priorSetup,timeframeSeconds(session.priorSetup?.timeframe||market.baseTimeframe)),quantity:saved?.quantity??session.priorSetup?.quantity??1,quantityPresets:saved?.quantityPresets??session.priorSetup?.quantityPresets??[1,2,3,5,10],orderType:saved?.orderType??'market',orderPrice:saved?.orderPrice??''}});
-  }).catch(e=>{if(!controller.signal.aborted)setLoadError(e.message||'Unable to load historical replay.');});
+  }).catch(e=>{if(!controller.signal.aborted){actionTrace.record('workspace.loadError',{error:briefError(e)});setLoadError(e.message||'Unable to load historical replay.');}});
   return()=>{mounted.current=false;controller.abort();playingRef.current=false;};
  },[session.id,loadRevision]);
  useEffect(()=>{
@@ -107,8 +128,9 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   const token={done:new Promise(resolve=>{release=resolve;})};lock.current=token;if(visible)setBusy(true);
   try{return await fn();}finally{if(lock.current===token){lock.current=null;release();if(visible&&mounted.current)setBusy(false);}}
  };
- const command=async(fn)=>{try{if(closing.current)throw Error('Saving and exiting.');return await exclusive(fn);}catch(e){if(mounted.current)setError(e.message);return false;}};
+ const command=async(fn,diagnostic=null)=>{try{if(closing.current)throw Error('Saving and exiting.');return await exclusive(fn);}catch(e){traceAction('workspace.commandRejected',diagnostic?.key??modelRef.current?.activeKey,{attemptId:diagnostic?.attemptId,error:briefError(e)});if(mounted.current)setError(e.message);return false;}};
  const collect=(before,after)=>{
+  try{traceExecutionChanges(actionTrace,before,after);}catch{}
   const prior=new Set([...before.trades,...before.books.flatMap(b=>b.position?[b.position]:[])].map(t=>t.id));
   const closed=new Set(before.trades.map(t=>t.id));
   const observe=(id,phase)=>{const sample=concentrationRef.current?.observe(id,phase);if(sample)observations.current.set(id+':'+phase,sample);};
@@ -125,8 +147,8 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    commit(next);
    if(nextNotice?.pause||done(next))setPlay(false);
   }
-  if(result.error){setError(result.error);return false;}
-  const problem=result.outcomes?.find(o=>o.error);setError(problem?.error??'');return true;
+  if(result.error){traceAction('workspace.executionRejected',m.activeKey,{error:briefError(result.error)});setError(result.error);return false;}
+  const problem=result.outcomes?.find(o=>o.error);if(problem)traceAction('workspace.executionRejected',problem.marketKey??m.activeKey,{error:briefError(problem.error)});setError(problem?.error??'');return true;
  };
  const saveInside=async(explicit=false)=>{
   if(!modelRef.current||!chartReadyRef.current)throw Error('Historical charts are not ready to save.');
@@ -142,7 +164,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    for(const [key,value] of samples)if(observations.current.get(key)===value)observations.current.delete(key);
    patch({overridePending:false,selectionDirty:false});
    setSavedStatus(result.concentrationIgnored?'Saved · some optional concentration evidence ignored':'Saved');setSaveError('');return true;
-  }catch(e){setSaveError(e.message);if(writer.current.conflict)setPlay(false);throw e;}
+  }catch(e){actionTrace.record('workspace.saveRejected',{clock:m.state.clock,revision:writer.current.revision,conflict:writer.current.conflict,error:briefError(e)});setSaveError(e.message);if(writer.current.conflict)setPlay(false);throw e;}
  };
  const save=async(explicit=false)=>{if(lock.current)return false;const timing=perf.begin();try{return await exclusive(()=>saveInside(explicit),explicit);}catch(e){if(explicit||writer.current.conflict)setSaveError(e.message);return false;}finally{perf.end(timing,'checkpointSave');}};
  const saveRef=useRef(save);saveRef.current=save;
@@ -187,6 +209,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    if(batch.frames===MAX_PLAYBACK_BATCH_FRAMES)perf.count('batchLimitReached');
    if(batch.timeLimited)perf.count('batchTimeLimitReached');
    if(batch.waiting)perf.count('budgetOrPauseBlocked');
+   if(batch.error)traceAction('replay.batchError',initial.activeKey,{error:briefError(batch.error)});
    if(batch.error||batch.frames)setError(batch.error);
    if(batch.fatal||batch.finished||batch.notice?.pause)setPlay(false);
    return batch.cost;
@@ -394,7 +417,9 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const addingBlocked=(m,direction,key)=>increasesExposure(marketBook(m.state,key)?.position,direction)&&(m.overridePending||m.selectionDirty||noticeRef.current?.pause||m.risk.rows.some(r=>r.locked)||m.unavailable||(m.selection.strategy?.definition.enforcement==='lock'&&!evaluateChecklist(m.selection.strategy.definition,m.selection.answers).eligible&&!armedRef.current));
  const submit=async(key,draft,options={})=>{
   const captured=modelRef.current;
-  return command(async()=>{
+  const attemptId=++actionSequence.current;
+  traceAction('order.submitAttempt',key,{attemptId,draft:orderDraftFacts(draft),fromChart:!!options.fromChart});
+  const accepted=await command(async()=>{
    let m=modelRef.current;
    if(m!==captured||!canAct(key,m))throw Error('Wait for the current market candle and synchronized charts.');
    if(m.selectionDirty||m.overridePending)throw Error('Save the current strategy or risk decision before placing orders.');
@@ -406,33 +431,45 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
     if(!assessment.eligible&&mode!=='off'){
      arm(false);setPlay(false);
      acknowledged=await askConfirm({title:mode==='lock'?'Override strategy for this order?':'Strategy entry warning',message:'Your selected checklist requirements are not met. Continuing records the original answers and acknowledgement. Personal risk limits still apply.',confirmLabel:'Continue and submit'});
-     if(!acknowledged)return false;
+     if(!acknowledged){traceAction('order.strategyDeclined',key,{attemptId});return false;}
      if(modelRef.current!==m||!canAct(key,m))throw Error('Order context changed. Review the current setup and submit again.');
     }
    }
    concentrationRef.current?.resume();
    const evidence=adds?makeEvidence(selection.strategy,selection.answers,'replay-'+(m.state.sequence+1),b.lastBar.time,acknowledged):null;
    const result=await submitLifecycleOrder(m.loaded.merged,m.state,m.cursor,key,{...draft,...(evidence?{strategyEvidence:evidence}:{})},context(m,session));
+   traceAction('order.engineResult',key,{attemptId,accepted:!result.error,error:result.error?briefError(result.error):undefined,resultBook:result.state?bookFacts(marketBook(result.state,key)):null});
    if(modelRef.current!==m)throw Error('Order context changed. Review the current setup and submit again.');
    const restore=afterTicketSubmission({options,type:draft.type,previous:previousTicket.current});
    if(result.error)return apply(m,result);
    arm(false);
    return apply(m,result,{selection:adds?{...selection,answers:[]}:selection,ticket:restore?{...m.ticket,orderType:restore.type,orderPrice:restore.price}:m.ticket});
-  });
+  },{key,attemptId});
+  traceAction('order.submitResult',key,{attemptId,accepted:!!accepted});
+  return accepted;
  };
- const mutate=(key,action,needsFresh=true)=>command(async()=>{
-  const m=modelRef.current;if(!readyNow(m)||done(m)||(needsFresh&&!canAct(key,m)))throw Error('Wait for a current completed candle for this market.');
-  return apply(m,action(m));
- });
- const close=(key,id)=>mutate(key,m=>closeLifecyclePosition(m.state,key,id,context(m,session)));
- const cancel=(key,id)=>mutate(key,m=>cancelMarketReplayOrder(m.state,key,id),false);
- const move=(key,id,price)=>mutate(key,m=>moveMarketReplayOrder(m.state,key,id,price));
- const protect=(key,id,changes)=>mutate(key,m=>changeMarketProtection(m.state,key,id,changes));
+ const mutate=async(key,name,details,action,needsFresh=true)=>{
+  const attemptId=++actionSequence.current;
+  traceAction(name+'.attempt',key,{attemptId,...details});
+  const accepted=await command(async()=>{
+   const m=modelRef.current;if(!readyNow(m)||done(m)||(needsFresh&&!canAct(key,m)))throw Error('Wait for a current completed candle for this market.');
+   const result=action(m);
+   traceAction(name+'.engineResult',key,{attemptId,...details,accepted:!result.error,error:result.error?briefError(result.error):undefined,resultBook:result.state?bookFacts(marketBook(result.state,key)):null});
+   return apply(m,result);
+  },{key,attemptId});
+  traceAction(name+'.result',key,{attemptId,...details,accepted:!!accepted});
+  return accepted;
+ };
+ const close=(key,id)=>mutate(key,'position.close',{positionId:id},m=>closeLifecyclePosition(m.state,key,id,context(m,session)));
+ const cancel=(key,id)=>mutate(key,'order.cancel',{orderId:id},m=>cancelMarketReplayOrder(m.state,key,id),false);
+ const move=(key,id,price)=>mutate(key,'order.move',{orderId:id,newPrice:price},m=>moveMarketReplayOrder(m.state,key,id,price));
+ const protect=(key,id,changes)=>mutate(key,'position.protect',{positionId:id,changes:changeFacts(changes)},m=>changeMarketProtection(m.state,key,id,changes));
  const breakeven=(key,id)=>{const m=modelRef.current,b=marketBook(m.state,key),sp=INSTRUMENT_SPECS[b?.instrument];if(b?.position?.id===id&&canMoveToBreakeven(b.position,b.lastBar.close,sp))void protect(key,id,{stopPrice:replayBreakevenPrice(b.position,sp)});};
  const menu=(ctx,key)=>{
-  const m=modelRef.current;if(lock.current||!canAct(key,m)||ctx.price==null)return [];
+  const m=modelRef.current;if(lock.current||!canAct(key,m)||ctx.price==null){traceAction('workspace.menuRejected',key,{price:ctx.price});return [];}
   const b=marketBook(m.state,key),p=b.position,orders=workingOrders(b),sp=INSTRUMENT_SPECS[b.instrument],current=b.lastBar.close,clicked=snapReplayPrice(ctx.price,sp),items=[];
-  if(!Number.isFinite(clicked)||clicked<=0)return [];
+  if(!Number.isFinite(clicked)||clicked<=0){traceAction('workspace.menuRejected',key,{price:ctx.price,reason:'Invalid snapped price'});return [];}
+  traceAction('workspace.menuBuild',key,{price:ctx.price,snappedPrice:clicked});
   if(p){
    items.push({label:'Close position',onSelect:()=>close(key,p.id)});
    if(canMoveToBreakeven(p,current,sp))items.push({label:'Move to breakeven',onSelect:()=>breakeven(key,p.id)});
@@ -443,9 +480,9 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   else if(orders.length)items.push({label:'Cancel working order',onSelect:()=>{},submenu:orders.map(o=>({label:(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' · '+(o.type==='limit'?'Limit':'Stop')+' @ '+Number(o.triggerPrice).toFixed(sp.decimals)+' · #'+o.id.slice(7),onSelect:()=>cancel(key,o.id)}))});
   if(!m.overridePending&&!m.selectionDirty)items.push(...replayOrderMenu(clicked,current,m.ticket.quantityPresets,m.ticket.quantity,v=>Number(v).toFixed(sp.decimals),draft=>{
    const latest=marketBook(modelRef.current.state,key);
-   if(latest?.position?.id!==p?.id||latest?.position?.quantity!==p?.quantity||workingOrders(latest)!==orders){setError('Order context changed. Reopen the chart menu.');return;}
+   if(latest?.position?.id!==p?.id||latest?.position?.quantity!==p?.quantity||workingOrders(latest)!==orders){traceAction('workspace.staleMenuRejected',key,{draft:orderDraftFacts(draft),previousPositionId:p?.id,previousQuantity:p?.quantity,previousOrders:orders.map(o=>o.id),sameOrderArray:workingOrders(latest)===orders});setError('Order context changed. Reopen the chart menu.');return;}
    void submit(key,draft,{type:draft.type,fromChart:true});
-  },{spec:sp,position:p,allowDraft:draft=>!validateQueuedOrderCapacity(b,draft.direction,draft.type,draft.quantity)&&!addingBlocked(m,draft.direction,key)}));
+  },{spec:sp,position:p,allowDraft:draft=>{const capacity=validateQueuedOrderCapacity(b,draft.direction,draft.type,draft.quantity),restricted=!capacity&&addingBlocked(m,draft.direction,key);if(capacity||restricted)actionTrace.record('workspace.menuDraftRejected',{key,clock:m.state.clock,draft:orderDraftFacts(draft),reason:capacity||'Risk or strategy restriction'});return !capacity&&!restricted;}}));
   return items;
  };
  const chooseStrategy=async(strategy,policy)=>{
@@ -523,14 +560,14 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   <header className="shrink-0 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-bg-surface px-3 py-2">
    <div className="min-w-0"><button type="button" disabled={savingExit||busy} onClick={exit} className="w-[7.5rem] max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40" title="Save &amp; exit">← {savingExit?'Saving…':'Save & exit'}</button></div>
    <ReplayAccountPanel session={session} sessions={sessions} disabled={!ready||savingExit||!onSwitchSession} onSwitchSession={switchTo} startingBalance={accountStart} balance={totals?.balance} equity={totals?.equity} realized={totals?totals.balance-accountStart:null} unrealized={totals?.unrealized}/>
-   <div className="flex min-w-0 justify-end items-center gap-2"><button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button></div>
+   <div className="flex min-w-0 justify-end items-center gap-2"><ReplayDiagnosticsButton getReport={getDebugReport}/><button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button></div>
   </header>
   {saveError&&<div role="alert" className="shrink-0 px-3 py-2 text-xs text-negative">{saveError}</div>}
   {loadError?<div role="alert" className="p-6 text-negative text-sm">{loadError} <button className="underline" onClick={()=>setLoadRevision(v=>v+1)}>Retry</button></div>:!loaded?<div role="status" className="p-6 text-text-secondary">Loading historical markets…</div>:<>
    <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_300px] gap-1 overflow-auto">
     <div className="relative flex flex-col min-h-[320px] lg:min-h-0 min-w-0 overflow-hidden bg-bg-surface">
      <div className="relative flex flex-1 min-w-0 min-h-0" inert={busy&&navigating.current?true:undefined}>
-      <ChartGrid key={chartGeneration} ticker={loaded.markets[0].instrument} executionMarket={loaded.markets[0]} markets={loaded.chartMarkets??loaded.markets} marketSeries={loaded.series} marketBooks={books} onMarketFocus={changeFocus} activeViewRef={activeViewRef}
+      <ChartGrid key={chartGeneration} ticker={loaded.markets[0].instrument} executionMarket={loaded.markets[0]} markets={loaded.chartMarkets??loaded.markets} marketSeries={loaded.series} marketBooks={books} onMarketFocus={changeFocus} activeViewRef={activeViewRef} actionTrace={actionTrace}
        fullHeight timeframe={loaded.markets[0].baseTimeframe} baseTimeframe={loaded.markets[0].baseTimeframe} availableTimeframes={loaded.markets[0].availableTimeframes}
        baseCandles={empty} pagedMode pagedSource={loaded.sources[0].loader} historicalStart={session.startTime} historicalEnd={session.endTime} practiceSession={session}
        replayTime={state.clock} onGoTo={goTo} jumpRevision={jumpRevision} spec={spec} currentPrice={price} captureRef={captureRef} pendingRef={chartPendingRef} restoreLayout={loaded.restoreLayout} freshLayout={loaded.freshLayout} onReady={setReady} onRestoreError={setError}
