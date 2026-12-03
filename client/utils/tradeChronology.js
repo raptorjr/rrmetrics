@@ -10,11 +10,32 @@ const tradeDayKey=(trade,field='exit')=>{
   const d=toEST(field==='entry'?trade.enterTime:trade.exitTime);
   return calendarKey(d.year,d.month-1,d.day);
 };
+// Replay fills retain their original candle-start timestamps. Their outcome
+// becomes known at the verified reveal clock, not the candle start. Use
+// one effective time per trade so pooled comparisons remain transitive.
+function exitOrderTime(t){
+  return (t.domain==='backtesting'||Number.isInteger(t.virtualSequence))&&Number.isFinite(t.revealedAt)
+    ?t.revealedAt*1000:Date.parse(t.exitTime);
+}
 function compareTradeExits(a,b){
   if(Number.isInteger(a.virtualSequence)&&Number.isInteger(b.virtualSequence)){
-    return a.virtualSequence-b.virtualSequence||(Number.isFinite(a.revealedAt)&&Number.isFinite(b.revealedAt)?a.revealedAt-b.revealedAt:Date.parse(a.exitTime)-Date.parse(b.exitTime))||(a.virtualOrder??0)-(b.virtualOrder??0);
+    return a.virtualSequence-b.virtualSequence||exitOrderTime(a)-exitOrderTime(b)||(a.virtualOrder??0)-(b.virtualOrder??0);
   }
-  return Date.parse(a.exitTime)-Date.parse(b.exitTime);
+  const time=exitOrderTime(a)-exitOrderTime(b);
+  if(time)return time;
+  if(a.domain==='backtesting'&&b.domain==='backtesting'){
+    return String(a.replaySessionId??'').localeCompare(String(b.replaySessionId??''))||(a.replayOrder??0)-(b.replayOrder??0);
+  }
+  return 0;
+}
+// Replay weekday charts match the date bins in their Calendar, including
+// the futures-day rollover in Practice. Imported trades keep their caller's
+// original time-zone convention; never parse a virtual year/month as a date.
+function tradeExitWeekday(trade,timeZone='America/New_York'){
+  const day=trade.virtualExitDayKey?trade.exitDay:trade.domain==='backtesting'?tradeDayKey(trade):null;
+  if(day&&/^\d{4}-\d{2}-\d{2}$/.test(day))return new Date(day+'T12:00:00Z').getUTCDay();
+  const weekday=new Intl.DateTimeFormat('en-US',{timeZone,weekday:'short'}).format(new Date(trade.exitTime));
+  return ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(weekday);
 }
 function formatVirtualKey(key,short=false){
   const [year,month,day]=String(key).split('-').map(Number);
@@ -36,4 +57,4 @@ function monthWeeks(days){
   });
   return weeks;
 }
-module.exports={calendarKey,virtualKey,tradeDayKey,compareTradeExits,formatVirtualKey,calendarMonthDays,monthWeeks};
+module.exports={calendarKey,virtualKey,tradeDayKey,compareTradeExits,tradeExitWeekday,formatVirtualKey,calendarMonthDays,monthWeeks};
