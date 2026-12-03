@@ -42,7 +42,9 @@ const formatMoney = value => (value < 0 ? '-$' : '$') + Math.abs(value).toLocale
 const formatPrice = (value, decimals = 2) => Number(value).toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 const { formatDateEST, formatTimeEST, getDisplayTimeZone, getDateFormat, getTimeFormat } = require('../../utils/dateUtils');
 const { nextGoToIndex } = require('../../utils/replayGoTo');
-const { getSessionMarkets, isRangeWithinCoverage, aggregateCandles, timeframeSeconds, replaySpeedAtPercent, replaySpeedPercent, replayHourDuration, restoreReplaySpeed, replayStepBudget, resetReplayChartLayout } = require('../../utils/historicalReplay');
+const { getSessionMarkets, isRangeWithinCoverage, aggregateCandles, timeframeSeconds, replaySpeedAtPercent, replaySpeedPercent, restoreReplaySpeed, replayStepBudget, resetReplayChartLayout } = require('../../utils/historicalReplay');
+
+const {createReplayRateMeter,replayRateLabel}=require('../../utils/replayRateMeter');
 
 const formatBarTime = value => {
   const date = new Date(value * 1000);
@@ -272,6 +274,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const [currentIndex, setCurrentIndex] = useState(80);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(60);
+  const [measuredRate,setMeasuredRate]=useState(null);
   const [quantity, setQuantity] = useState(1);
   const [quantityPresets, setQuantityPresets] = useState([1, 2, 3, 5, 10]);
   const [editingPresets, setEditingPresets] = useState(false);
@@ -536,16 +539,22 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   useEffect(() => {
     if (!isPlaying) return undefined;
     let last=performance.now(), carry=0;
+    const meter=createReplayRateMeter(last,speed);
+    const resetMeter=()=>meter.reset(performance.now(),speed);
+    document.addEventListener('visibilitychange',resetMeter);
+    const report=cost=>{if(document.hidden)resetMeter();else{const sample=meter.observe(performance.now(),speed,cost);if(sample)setMeasuredRate(sample);}};
     const interval = setInterval(() => {
       const now=performance.now();
-      if(seekingRef.current||chartClockBlocked()||!barAt(currentIndexRef.current+1)){last=now;carry=0;return;}
+      if(seekingRef.current||chartClockBlocked()||!barAt(currentIndexRef.current+1)){last=now;carry=0;report(0);return;}
       const step=replayStepBudget(now-last,carry,speed,timeframeSeconds(historicalTimeframe));last=now;carry=step.carry;
+      const before=currentIndexRef.current;
       for(let i=0;i<step.count && !!barAt(currentIndexRef.current+1);i++) {
         if(exitRef.current||conflictRef.current||seekingRef.current||strategyPromptRef.current||riskNoticeRef.current?.pause||reviewOpeningRef.current)break;
         advanceOneRef.current?.();
       }
+      report(Math.max(0,currentIndexRef.current-before)*timeframeSeconds(historicalTimeframe));
     },50);
-    return () => clearInterval(interval);
+    return () => {clearInterval(interval);document.removeEventListener('visibilitychange',resetMeter);};
   }, [isPlaying, speed, historicalTimeframe]);
 
   // Forward-only jump. Run the exact same execution path while a position or
@@ -1028,7 +1037,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
                 <input id="replay-speed" type="range" min="0" max="100" step="any" value={replaySpeedPercent(speed)} onChange={event=>setSpeed(replaySpeedAtPercent(Number(event.target.value)))} onKeyDown={event=>{if(['ArrowLeft','ArrowDown','ArrowRight','ArrowUp'].includes(event.key)){event.preventDefault();const direction=['ArrowLeft','ArrowDown'].includes(event.key)?-1:1;setSpeed(current=>Math.max(1,Math.min(1200,current+direction*Math.max(1,Math.round(current*.05)))));}}} className="w-24 sm:w-36 accent-accent" aria-valuetext={speed+' times real time'} title="1×–1200×; logarithmic scale"/>
                 <span className="text-text-primary font-semibold tabular-nums min-w-[48px] text-right">{speed}×</span>
               </div>
-              <span className="text-[11px] tabular-nums whitespace-nowrap text-center" title="Theoretical duration at the selected speed. Actual playback depends on data and processing performance.">1 market hour ≈ {replayHourDuration(speed)}</span>
+              <span className="text-[11px] tabular-nums whitespace-nowrap text-center" title={replayRateLabel(speed,measuredRate).title}>{replayRateLabel(speed,measuredRate).text}</span>
               </div>
             </div>
             <input
