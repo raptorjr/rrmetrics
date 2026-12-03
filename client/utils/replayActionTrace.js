@@ -38,7 +38,13 @@ function bookFacts(book){
  return {key:book.key,instrument:book.instrument,intervalSeconds:book.intervalSeconds,lastBarTime:book.lastBar?.time,currentPrice:book.lastBar?.close,position:positionFacts(book.position),orderCount:orders.length,orders:orders.slice(0,16).map(orderFacts),omittedOrders:Math.max(0,orders.length-16)};
 }
 function orderDraftFacts(draft){return pick(draft,['type','direction','quantity','price','stopPrice','targetPrice']);}
-function chartPayloadFacts(payload){return pick(payload,['orderId','positionId','newPrice','price','stopLoss','takeProfit','quantity','side','type']);}
+function chartPayloadFacts(payload){return pick(payload,['orderId','positionId','newPrice','price','entry','entryPrice','stopLoss','takeProfit','quantity','side','type']);}
+function nativeChartFacts(chart){
+ try{
+  const orders=chart.getOrders(),positions=chart.getPositions();
+  return {visible:chart.isTradingVisible(),locked:chart.isTradingLocked(),orderDraft:chart.isOrderDraftActive(),bracket:chart.isBracketActive(),orderCount:orders.length,orders:orders.slice(0,16).map(o=>pick(o,['id','side','type','price','quantity','draggable'])),positions:positions.slice(0,4).map(p=>pick(p,['id','side','quantity','entryPrice','stopLoss','takeProfit']))};
+ }catch{return {unavailable:true};}
+}
 function changeFacts(changes){return pick(changes,['stopPrice','targetPrice']);}
 function briefError(error){
  // Avoid accidental URL/query strings, credentials, stack traces or raw API
@@ -60,4 +66,4 @@ function traceExecutionChanges(trace,before,after){
   trace.record('execution.closed',{clock:after.clock,trade:pick(t,['id','marketKey','instrument','quantity','entryPrice','exitPrice','exitTime','revealedAt','pnl','reason'])});
  }
 }
-module.exports={createReplayActionTrace,bookFacts,orderDraftFacts,chartPayloadFacts,changeFacts,briefError,traceExecutionChanges};
+module.exports={createReplayActionTrace,bookFacts,orderDraftFacts,chartPayloadFacts,nativeChartFacts,changeFacts,briefError,traceExecutionChanges};
