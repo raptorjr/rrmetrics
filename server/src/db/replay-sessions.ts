@@ -197,7 +197,7 @@ export function replayAnalytics(db: Db, owner: string) {
       return {id:s.id,accountId:s.accountId,sequence:s.sequence,name:s.name,startTime:s.startTime,endTime:s.endTime,
         lastReplayTime:s.lastReplayTime,startingBalance:s.startingBalance,balance:s.balance,realizedPnl:s.realizedPnl,
         status:s.status,progress:s.progress,instrument:singleInstrument(cp??null),
-        position:cp?.position??null,...([2,3].includes(cp?.version)?{executionVersion:cp.version,positions:executionSummary(cp).positions}:{}),trades:entry.trades??[]};
+        position:cp?.position??null,...([2,3].includes(cp?.version)?{executionVersion:cp.version,executionIntervals:Object.fromEntries(cp.cursor.sources.map((source:Json)=>[source.key,source.intervalSeconds])),positions:executionSummary(cp).positions}:{}),trades:entry.trades??[]};
     });
     return {accounts,trades,...(practicePeriods.length?{practicePeriods}:{})};
   })();
@@ -513,7 +513,7 @@ function validV2RiskSnapshot(db:Db,row:Row,accountId:string,c:Json,prior:Json|nu
  if(!validRiskEvents(db,row,accountId,c,prior,false,trades.length,existing.length))return false;
  const events=(c.riskEvents??[]) as Json[],old=(prior?.riskEvents??[]) as Json[];
  const profile=readRiskAssignment(db,row.user_id,accountId),key=profile.id+':'+profile.version;
- const books=c.books.map((b:Json,i:number)=>({...b,instrument:c.cursor.sources[i].instrument})) as Json[];
+ const books=c.books.map((b:Json,i:number)=>({...b,instrument:c.cursor.sources[i].instrument,intervalSeconds:c.cursor.sources[i].intervalSeconds})) as Json[];
  const executions=[...trades,...books.flatMap(b=>b.position?[b.position]:[])];
  const oldOpen=new Map<string,Json>((prior?.books??[]).flatMap((b:Json)=>b.position?[[b.position.id,b.position]]:[]));
  const savedIds=new Set(existing.map(t=>t.id)),allIds=new Set(executions.map(t=>t.id));
@@ -580,7 +580,7 @@ export async function upgradeLegacyReplaySession(db:Db,owner:string,session:stri
   const fillTimes=[...existing,...(old.position?[old.position]:[])].flatMap(t=>t.fills.map((f:Json)=>f.time));
   const cursor=await verifiedLegacyPagedCursor(db,owner,start,end,old,fillTimes,normalizedDir);
   const source=cursor.sources[0];
-  if(source.instrument!==root||cursor.clock>=source.lastTime+source.intervalSeconds||riskTradingDay(old.time)!==riskTradingDay(cursor.clock-1))throw Error('Incompatible legacy execution boundary.');
+  if(source.instrument!==root||cursor.clock>=source.lastTime+source.intervalSeconds||riskTradingDay(old.time)!==riskTradingDay(cursor.clock-1)||fillTimes.some(time=>riskTradingDay(time)!==riskTradingDay(time+source.intervalSeconds-1)))throw Error('Incompatible legacy execution boundary.');
   const addFacts=(raw:Json,extra:Json)=>{
    if(Object.entries(extra).some(([key,value])=>Object.hasOwn(raw,key)&&raw[key]!==value))throw Error('Conflicting saved attribution.');
    return {...raw,...extra};
