@@ -14,14 +14,28 @@ const {workingOrders}=require('./replayOrderQueue');
 function availableExecutionMarkets(datasets,session){
  return getSessionMarkets(datasets,Date.parse(session.startTime),Date.parse(session.endTime)).filter(m=>Object.hasOwn(INSTRUMENT_SPECS,m.instrument));
 }
-// Existing V1 execution is never silently converted. New practice accounts
-// use their frozen market set; new classic accounts may select multi-market.
+// The same execution host supports one to six markets. Saved V1 periods
+// retain their exact execution format until a verified migration exists.
+// Practice development accounts have always been restricted to MNQ.
+function requiredPracticeRoots(session){
+ return session.developmentTest?['MNQ']:(session.requiredMarkets??[]);
+}
 function usePersistentMultiMarket(datasets,session){
  if(session.checkpoint)return [2,3].includes(session.checkpoint.version);
  if([2,3].includes(session.priorSetup?.executionVersion))return true;
- if(session.mode==='practice')return session.sequence===1&&!session.developmentTest&&(session.requiredMarkets?.length??0)>1;
  const all=availableExecutionMarkets(datasets,session);
- return all.filter(m=>all.filter(n=>n.instrument===m.instrument).length===1).length>=2;
+ if(session.mode==='practice'){
+  const required=requiredPracticeRoots(session);
+  if(!required.length)return false;
+  // A sealed V1 period may adopt V3 at the next month, without touching
+  // its evidence, only if the existing required set is the same one root.
+  if(session.sequence!==1&&(required.length!==1||session.priorSetup?.marketKey?.split('::')[0]!==required[0]))return false;
+  // Keep the existing multi-market ambiguity error. A single-root account
+  // with multiple possible contracts retains its legacy explicit picker.
+  return required.length>1||all.filter(m=>m.instrument===required[0]).length===1;
+ }
+ const unambiguous=all.filter(m=>all.filter(n=>n.instrument===m.instrument).length===1);
+ return unambiguous.length>=2||(all.length===1&&unambiguous.length===1);
 }
 function executionMarkets(datasets,session){
  const all=availableExecutionMarkets(datasets,session),saved=session.checkpoint;
@@ -34,7 +48,7 @@ function executionMarkets(datasets,session){
  }
  if(saved)throw Error('An existing single-market checkpoint cannot be converted.');
  if(session.mode==='practice'){
-  return (session.requiredMarkets??[]).map(root=>{
+  return requiredPracticeRoots(session).map(root=>{
    const matching=all.filter(m=>m.instrument===root);
    if(matching.length!==1)throw Error('Practice requires one unambiguous historical source for '+root+'.');
    return matching[0];
@@ -44,7 +58,7 @@ function executionMarkets(datasets,session){
 }
 async function loadPersistentMarketReplay(datasets,session,request,signal){
  const markets=practiceMarkets(executionMarkets(datasets,session),session);
- if(markets.length<2||markets.length>6)throw Error('Multi-market trading requires two to six unambiguous execution markets.');
+ if(markets.length<1||markets.length>6)throw Error('Replay requires one to six unambiguous execution markets.');
  const loaders=await Promise.all(markets.map(m=>createReplayPageLoader(m,session.startTime,session.endTime,request,signal,2,practiceBarTransform(session,m.instrument))));
  const sources=markets.map((m,i)=>({key:m.key,instrument:m.instrument,intervalSeconds:timeframeSeconds(m.baseTimeframe),loader:loaders[i]}));
  const merged=createMergedReplayCursor(sources),saved=session.checkpoint;
