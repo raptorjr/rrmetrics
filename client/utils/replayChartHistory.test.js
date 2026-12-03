@@ -54,3 +54,14 @@ test('adapter propagates the stop signal to a paged reader',async()=>{
  const next=await source.visit(0,(start+1250)*1000,()=>{accepted++;return false});
  assert.equal(next,1);assert.equal(accepted,1);
 });
+
+test('step buckets match chart aggregation for raw and higher timeframes across DST',()=>{
+ const {replayChartBucket}=require('./replayChartStep');
+ for(const timeframe of ['10s','1m','5m','1h','4h']){
+  const zone='America/New_York',bucket=replayChartBucket({timeframe,zone},'10s');
+  const actual=[...new Set(raw.map(b=>bucket(b.time)*1000))];
+  const expected=resampleBars(ms(raw),timeframe,{weekStartsOn:1,timeZone:zone,dates:false}).map(b=>b.time);
+  assert.deepEqual(actual,expected,timeframe);
+ }
+ assert.throws(()=>replayChartBucket({timeframe:'10s'},'1m'),/not available/);
+});

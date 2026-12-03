@@ -120,3 +120,22 @@ test('Go to uses the selected source and skips already revealed or unavailable o
  assert.equal(await cursor.nextScheduledClock((await cursor.seek(start+50)).checkpoint,'MNQ::',option),null);
  assert.equal(await cursor.nextScheduledClock(first,'MNQ::',{time:'23:00',timeZone:'UTC'}),null);
 });
+
+test('candle stepping follows the selected chart bucket rather than the finest merged frame',async()=>{
+ const {cursor}=await setup();
+ const bucket=t=>Math.floor((t-start)/30)*30+start;
+ const cp=(await cursor.seek(start+60)).checkpoint;
+ // The current MNQ display candle contains raw starts 30, 40, 50.
+ // Previous removes all three from that chart, and leaves MGC at its exact cut.
+ const previous=await cursor.displayedStepClock(cp,'MNQ::','previous',bucket);
+ const cut=(await cursor.seek(previous)).checkpoint;
+ assert.equal(cut.clock,start+30);
+ assert.deepEqual(cut.sources.map(s=>s.nextIndex),[3,1]);
+ assert.equal(await cursor.displayedStepClock(cut,'MNQ::','next',bucket),start+40);
+ // The next bucket begins after a gap: there is no raw start at 60.
+ assert.equal(await cursor.displayedStepClock(cp,'MNQ::','next',bucket),start+80);
+ // A different market at the same clock has a different reveal boundary.
+ assert.equal(await cursor.displayedStepClock(cp,'MGC::','next',bucket),start+90);
+ assert.equal(await cursor.displayedStepClock(cut,'MNQ::','previous',bucket),cursor.firstClock);
+ assert.equal(await cursor.displayedStepClock((await cursor.seek(start+80)).checkpoint,'MNQ::','next',bucket),cursor.endClock);
+});
