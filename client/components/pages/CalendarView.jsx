@@ -8,7 +8,7 @@ const { authFetch } = helper;
 const Icons = require("../shared/Icons");
 const ChangeIndicator = require("../shared/ChangeIndicator");
 const RuleChecklist = require("../shared/RuleChecklist");
-const { getTradePL, groupTradesByDate } = require("../../utils/analytics");
+const { getTradePL, groupTradesByDate, calculateWinRate } = require("../../utils/analytics");
 const { formatDuration, formatFullDateEST, formatTimeEST } = require("../../utils/dateUtils");
 const { isBreakevenTrade } = require("../../utils/tickValues");
 const formatCurrency = (value, currency = 'USD') => {
@@ -129,8 +129,7 @@ const DayDetailPanel = ({ dateKey, dayData, onClose, dailyNotes, onSaveNote, onD
   };
 
   const trades = dayData.trades;
-  const wins = trades.filter(t => getTradePL(t) > 0).length;
-  const winRate = trades.length > 0 ? ((wins / trades.length) * 100).toFixed(0) : 0;
+  const winRate = calculateWinRate(trades).toFixed(0);
   const avgDuration = trades.length > 0
     ? trades.reduce((sum, t) => sum + (new Date(t.exitTime) - new Date(t.enterTime)), 0) / trades.length
     : 0;
@@ -632,8 +631,7 @@ const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyN
               const pl = hasActivity ? data.totalPL : 0;
               const hasNote = dailyNotes && dailyNotes.some(n => n.date === slot.dateKey);
               const isFuture = virtual?!slot.elapsed:slot.dateKey > (() => { const now = new Date(); return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0'); })();
-              const dayWins = hasActivity ? data.trades.filter(t => getTradePL(t) > 0).length : 0;
-              const dayWinRate = hasActivity && data.tradeCount > 0 ? Math.round((dayWins / data.tradeCount) * 100) : null;
+              const dayWinRate = hasActivity && data.tradeCount > 0 ? Math.round(calculateWinRate(data.trades)) : null;
 
               const isToday = virtual?slot.dateKey===currentVirtualDay:slot.dateKey === (() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; })();
               let bgClass = 'bg-bg-input';
