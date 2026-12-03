@@ -222,6 +222,8 @@ test('host trading handlers initialize in read-only Live and stay available for 
  assert.equal(source.split('...tradingOptions,').length-1,2,'initial and future grid cells use the same initialization');
  assert.match(source,/workspaceAllowsExecution\(liveMode,liveRef\.current\.paperMode\)&&\(liveRef\.current\.marketBooks\?/);
  assert.match(source,/canTradeReplayChart\(widget,liveRef\.current\.executionSymbol/);
- assert.match(source,/if\(!isExecution\(widget\)\)\{chart\.setOrders\(\[\]\);chart\.setPositions\(\[\]\);return;\}/);
+ // Read-only widgets still clear both overlays and return. Optional
+ // diagnostics may inspect the cleared state before the early return.
+ assert.match(source,/if\(!isExecution\(widget\)\)\{\s*chart\.setOrders\(\[\]\);chart\.setPositions\(\[\]\);\s*(?:if\(actionTrace[^\n]*\}\s*)?return;\s*\}/);
  assert.doesNotMatch(source,/chart\.setFeatures\(\{trading:isExecution\(widget\)\}\)/);
 });
