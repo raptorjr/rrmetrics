@@ -1,21 +1,21 @@
-// Foundation for Virtual Trading multi-market execution. Deliberately not
-// connected to the workspace/checkpoint API yet: account-wide risk, strategy,
-// chronological source paging and persistence must be integrated before UI use.
+// Multi-market replay execution. The optional working-order queue is
+// deliberately gated until its checkpoint and workspace integration land.
 // Exact historical market keys, NOT chart indices or root symbols, own exposure.
 const {
  INSTRUMENT_SPECS,validateReplayOrderDraft,applyReplayFill,advanceReplayOrders,
  updateReplayLevels,validateReplayEntry,validateReplayLevels,snapReplayPrice,
- calculateTradePnl,
+ calculateTradePnl,evaluateEntryOrder,evaluateCandleExit,
 }=require('./backtestingReplay');
+const {MAX_WORKING_ORDERS,orderIntent,workingOrders,reconcileWorkingOrders,applyQueuedFill}=require('./replayOrderQueue');
 
-function createMultiMarketReplay(markets){
+function createMultiMarketReplay(markets,{multipleOrders=false}={}){
  if(!Array.isArray(markets)||!markets.length)throw Error('At least one execution market is required.');
  const keys=new Set();
  const books=markets.map(({key,instrument,intervalSeconds})=>{
   if(typeof key!=='string'||!key||keys.has(key)||!Object.hasOwn(INSTRUMENT_SPECS,instrument)
      ||!Number.isSafeInteger(intervalSeconds)||intervalSeconds<=0)throw Error('Invalid execution market identity or resolution.');
   keys.add(key);
-  return {key,instrument,intervalSeconds,position:null,pendingOrder:null,lastBar:null};
+  return {key,instrument,intervalSeconds,position:null,...(multipleOrders?{pendingOrders:[]}:{pendingOrder:null}),lastBar:null};
  });
  return {clock:null,sequence:0,books,trades:[]};
 }
@@ -34,6 +34,65 @@ function applyResult(state,book,result,revealedAt){
   pendingOrder:trade?null:result.pendingOrder===undefined?book.pendingOrder:result.pendingOrder});
  return {state:trade?{...next,trades:[...next.trades,trade]}:next,trade};
 }
+// Queue-mode frame uses the same validated bars, prices and fill accounting
+// as V2. Protective exits win; then all reductions, terminal settlement,
+// and finally new exposure. Ties use configured market and submission order,
+// not a guessed intrabar path. Newly filled entries do not receive a second
+// protective evaluation on the same OHLCV candle.
+function advanceQueuedFrame(state,clock,byKey,beforeExposure,ending){
+ let next={...state,clock};
+ const outcomes=[];
+ const put=book=>{next=replaceBook(next,book);};
+ const cancel=(book,orders,reason)=>{
+  if(!orders.length)return;
+  const ids=new Set(orders.map(o=>o.id));
+  put({...book,pendingOrders:book.pendingOrders.filter(o=>!ids.has(o.id))});
+  for(const order of orders)outcomes.push({marketKey:book.key,orderId:order.id,reason});
+ };
+ const fill=(book,order,price,reason)=>{
+  const result=applyQueuedFill(book.position,order,price,book.lastBar.time,specOf(book),reason);
+  if(result.error){cancel(book,order.id?[order]:[],'Invalid working order cancelled');outcomes.push({marketKey:book.key,orderId:order.id,error:result.error});return;}
+  const remaining=book.pendingOrders.filter(o=>o.id!==order.id);
+  const reconciled=result.trade?{kept:[],cancelled:remaining}:reconcileWorkingOrders(result.position,remaining);
+  const trade=result.trade?identifyTrade(book,result.trade,clock):null;
+  put({...book,position:result.position,pendingOrders:reconciled.kept});
+  if(trade)next={...next,trades:[...next.trades,trade]};
+  outcomes.push({marketKey:book.key,orderId:order.id,reason,price,trade});
+  for(const o of reconciled.cancelled)outcomes.push({marketKey:book.key,orderId:o.id,reason:'Position changed; working order cancelled'});
+ };
+ const process=(key,intent)=>{
+  for(const id of marketBook(next,key).pendingOrders.filter(o=>o.intent===intent).map(o=>o.id)){
+   const book=marketBook(next,key),order=book.pendingOrders.find(o=>o.id===id);
+   if(!order)continue;
+   const hit=evaluateEntryOrder(order,book.lastBar);
+   if(hit)fill(book,order,hit.price,hit.reason);
+  }
+ };
+ for(const original of state.books){
+  const bar=byKey.get(original.key);
+  if(bar)put({...original,lastBar:bar});
+ }
+ for(const original of state.books){
+  if(!byKey.has(original.key))continue;
+  const book=marketBook(next,original.key),p=book.position;
+  const exit=evaluateCandleExit(p,book.lastBar);
+  if(exit)fill(book,{direction:p.direction==='long'?'short':'long',quantity:p.quantity},exit.price,exit.reason);
+  else process(book.key,'reduce');
+ }
+ for(const key of ending){
+  const book=marketBook(next,key),p=book.position;
+  if(p)fill(book,{direction:p.direction==='long'?'short':'long',quantity:p.quantity},book.lastBar.close,'End of period');
+  else cancel(book,book.pendingOrders,'End of period: working order cancelled');
+ }
+ const allow=beforeExposure?beforeExposure(next):true;
+ for(const original of state.books){
+  const book=marketBook(next,original.key);
+  if(!allow)cancel(book,book.pendingOrders.filter(o=>o.intent==='entry'),'Personal risk lockout: working exposure cancelled');
+  else if(byKey.has(book.key)&&!ending.has(book.key))process(book.key,'entry');
+ }
+ return {state:next,outcomes};
+}
+
 // A frame contains every actual candle completed at this shared timestamp.
 // The caller owns merging/paging all registered streams and must prove that
 // the frame is complete. A missing candle is never synthesized or filled.
@@ -55,6 +114,10 @@ function advanceMarketFrame(state,clock,events,beforeExposure=null,endingMarkets
  }
  const ending=new Set(endingMarkets);
  if([...ending].some(key=>!byKey.has(key))||ending.size&&!beforeExposure)return {error:'Invalid market settlement boundary.'};
+ if(state.books.some(b=>Array.isArray(b.pendingOrders))){
+  if(!state.books.every(b=>Array.isArray(b.pendingOrders)&&!Object.hasOwn(b,'pendingOrder')))return {error:'Mixed working-order book formats.'};
+  return advanceQueuedFrame(state,clock,byKey,beforeExposure,ending);
+ }
  // Stable configured order for ties, not chart focus or arrival order.
  let next={...state,clock};
  const outcomes=[];
@@ -130,7 +193,8 @@ function currentBook(state,key){
 function submitMarketReplayOrder(state,key,draft){
  const book=currentBook(state,key);
  if(!book)return {error:'No current completed candle for this market.'};
- if(book.pendingOrder)return {error:'Cancel the working order for this market first.'};
+ const queued=Array.isArray(book.pendingOrders);
+ if(!queued&&book.pendingOrder)return {error:'Cancel the working order for this market first.'};
  if(!['long','short'].includes(draft?.direction)||!['market','limit','stop_market'].includes(draft?.type))return {error:'Invalid order type or direction.'};
  const {direction,type,quantity}=draft,spec=specOf(book),bar=book.lastBar;
  const {triggerPrice,error}=validateReplayOrderDraft(book.position,direction,quantity,type,draft.price,bar.close,spec);
@@ -140,6 +204,22 @@ function submitMarketReplayOrder(state,key,draft){
  const order={id:'replay-'+sequence,direction,type,quantity,triggerPrice,stopPrice:null,targetPrice:null,positionId:book.position?.id??null,
   marketKey:book.key,instrument:book.instrument,...(draft.strategyEvidence?{strategyEvidence:draft.strategyEvidence}:{})};
  const next={...state,sequence};
+ if(queued){
+  const queuedOrder={...order,intent:orderIntent(book.position,direction)};
+  if(type!=='market'){
+   if(book.pendingOrders.length>=MAX_WORKING_ORDERS)return {error:'Maximum working orders reached.'};
+   const orders=[...book.pendingOrders,queuedOrder];
+   if(reconcileWorkingOrders(book.position,orders).cancelled.length)return {error:'Working order quantities exceed available position capacity.'};
+   return {state:replaceBook(next,{...book,pendingOrders:orders}),order:queuedOrder};
+  }
+  const reason=!book.position?'Market entry':book.position.direction===direction?'Scale in':'Scale out';
+  const result=applyQueuedFill(book.position,queuedOrder,bar.close,bar.time,spec,reason);
+  if(result.error)return result;
+  const trade=result.trade?identifyTrade(book,result.trade,state.clock):null;
+  const reconciled=trade?{kept:[],cancelled:book.pendingOrders}:reconcileWorkingOrders(result.position,book.pendingOrders);
+  const updated=replaceBook(next,{...book,position:result.position,pendingOrders:reconciled.kept});
+  return {state:trade?{...updated,trades:[...updated.trades,trade]}:updated,trade,cancelledOrders:reconciled.cancelled.map(o=>o.id)};
+ }
  if(type!=='market')return {state:replaceBook(next,{...book,pendingOrder:order}),order};
  const reason=!book.position?'Market entry':book.position.direction===direction?'Scale in':'Scale out';
  const result=applyReplayFill(book.position,order,bar.close,bar.time,spec,reason);
@@ -153,16 +233,21 @@ function changeMarketProtection(state,key,positionId,changes){
 }
 function cancelMarketReplayOrder(state,key,orderId){
  const book=marketBook(state,key);
+ if(Array.isArray(book?.pendingOrders)){
+  if(!book.pendingOrders.some(o=>o.id===orderId))return {error:'Working order not found in this market.'};
+  return {state:replaceBook(state,{...book,pendingOrders:book.pendingOrders.filter(o=>o.id!==orderId)})};
+ }
  if(!book?.pendingOrder||book.pendingOrder.id!==orderId)return {error:'Working order not found in this market.'};
  return {state:replaceBook(state,{...book,pendingOrder:null})};
 }
 function moveMarketReplayOrder(state,key,orderId,newPrice){
- const book=currentBook(state,key),order=book?.pendingOrder;
+ const book=currentBook(state,key),order=workingOrders(book).find(o=>o.id===orderId);
  if(!order||order.id!==orderId)return {error:'Working order or current market mark unavailable.'};
  const spec=specOf(book),triggerPrice=snapReplayPrice(newPrice,spec);
  const error=validateReplayEntry(order.direction,order.type,triggerPrice,book.lastBar.close)
   ||validateReplayLevels(order.direction,triggerPrice,order.stopPrice,order.targetPrice);
- return error?{error}:{state:replaceBook(state,{...book,pendingOrder:{...order,triggerPrice}})};
+ if(error)return {error};
+ return {state:replaceBook(state,Array.isArray(book.pendingOrders)?{...book,pendingOrders:book.pendingOrders.map(o=>o.id===orderId?{...o,triggerPrice}:o)}:{...book,pendingOrder:{...order,triggerPrice}})};
 }
 // Gross USD account totals, not a margin model. Partial realized exits
 // belong to open books until the complete round trip enters closed history.
@@ -172,6 +257,11 @@ function closeMarketReplayPosition(state,key,positionId){
  const position=book.position;
  const order={direction:position.direction==='long'?'short':'long',quantity:position.quantity};
  const result=applyReplayFill(position,order,book.lastBar.close,book.lastBar.time,specOf(book),'Manual close');
+ if(Array.isArray(book.pendingOrders)){
+  if(result.error)return result;
+  const trade=identifyTrade(book,result.trade,state.clock);
+  return {state:{...replaceBook(state,{...book,position:null,pendingOrders:[]}),trades:[...state.trades,trade]},trade,cancelledOrders:book.pendingOrders.map(o=>o.id)};
+ }
  // Close and cancel the adjustment for this position atomically.
  return applyResult(state,book,{...result,pendingOrder:null},state.clock);
 }

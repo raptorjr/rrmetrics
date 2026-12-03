@@ -2,6 +2,7 @@
 // merged cursor may decide the last executable candle of each market.
 const {multiMarketTotals,marketBook,cancelMarketReplayOrder}=require('./multiMarketReplay');
 const {advanceRiskManagedMarketFrame,submitRiskManagedMarketOrder,closeRiskManagedMarketPosition}=require('./multiMarketRisk');
+const {workingOrders}=require('./replayOrderQueue');
 function capitalExhausted(state,session){
  return !state.books.some(b=>b.position)&&Math.round(multiMarketTotals(state,session.startingBalance).balance*100)<=0;
 }
@@ -10,7 +11,7 @@ function stopIfDepleted(result,session){
  const depleted=capitalExhausted(result.state,session);
  if(!depleted)return {...result,depleted:false};
  let state=result.state;
- for(const b of state.books)if(b.pendingOrder)state=cancelMarketReplayOrder(state,b.key,b.pendingOrder.id).state;
+ for(const b of state.books)for(const order of workingOrders(b))state=cancelMarketReplayOrder(state,b.key,order.id).state;
  return {...result,state,depleted:true};
 }
 // Read and settle atomically: a failed look-ahead does not advance either
@@ -21,7 +22,7 @@ async function advanceLifecycleFrame(merged,state,cursor,context){
  if(!frame)return {error:'Historical period completed.'};
  const ended=await merged.endedMarkets(frame.checkpoint);
  const ending=frame.events.map(e=>e.marketKey).filter(key=>ended.includes(key));
- if(state.books.some(b=>ended.includes(b.key)&&!ending.includes(b.key)&&(b.position||b.pendingOrder)))return {error:'A finished market contains unsettled exposure.'};
+ if(state.books.some(b=>ended.includes(b.key)&&!ending.includes(b.key)&&(b.position||workingOrders(b).length)))return {error:'A finished market contains unsettled exposure.'};
  const result=advanceRiskManagedMarketFrame(state,frame.clock,frame.events,{...context,allowExposure:s=>!capitalExhausted(s,context.session)},ending);
  if(result.error)return result;
  return {...stopIfDepleted(result,context.session),cursor:frame.checkpoint,endedMarkets:ended,finished:frame.clock===merged.endClock};
