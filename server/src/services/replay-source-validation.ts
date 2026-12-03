@@ -69,3 +69,27 @@ export async function verifyMarketSourceBoundaries(db:Db,owner:string,start:numb
  }
  return ended;
 }
+
+
+// V1 paged replay stores an absolute candle index and its START time.
+// Derive the new completed-bar cut from the server's original timestamp
+// index; never accept a replacement source or converted cursor from a client.
+export async function verifiedLegacyPagedCursor(db:Db,owner:string,start:number,end:number,legacy:{marketKey:string;timeframe:string;fingerprint:string;barCount:number;index:number;time:number},fillTimes:number[],dir=MARKET_DATA_NORMALIZED_DIR){
+ const coverage=replayCoverage(db,owner);
+ const market=coverage.find(m=>m.instrument+'::'+m.sourceSymbol===legacy.marketKey&&m.timeframe===legacy.timeframe&&m.ranges.some(r=>coversRange(r,start,end)));
+ if(!market||!Number.isSafeInteger(legacy.index)||legacy.index<0||legacy.index>=legacy.barCount)throw Error('Legacy historical source is unavailable.');
+ const source:Source={key:legacy.marketKey,instrument:market.instrument,intervalSeconds:market.seconds,fingerprint:legacy.fingerprint,barCount:legacy.barCount,firstTime:0,lastTime:0,nextIndex:legacy.index+1,lastTimeRevealed:legacy.time};
+ const datasets=sourceDatasets(db,owner,start,end,source,coverage);
+ const index=await replayTimestampCache.get(owner,source.fingerprint,start,end,datasets,dir);
+ const seconds=(i:number)=>Math.floor((index.at(i)??NaN)/1000);
+ if(!index.uniqueSeconds||index.length!==legacy.barCount||index.length<2||seconds(legacy.index)!==legacy.time)throw Error('Legacy replay cursor no longer matches the original index.');
+ source.firstTime=seconds(0);source.lastTime=seconds(index.length-1);
+ // Every original execution fill must refer to an actually revealed source
+ // candle. Binary search the bounded timestamp index, not a second OHLCV copy.
+ for(const time of new Set(fillTimes)){
+  let lo=0,hi=source.nextIndex;
+  while(lo<hi){const mid=(lo+hi)>>1;if(seconds(mid)<time)lo=mid+1;else hi=mid;}
+  if(lo>=source.nextIndex||seconds(lo)!==time)throw Error('Legacy fill does not belong to a revealed source candle.');
+ }
+ return {version:1,clock:legacy.time+source.intervalSeconds,sources:[source]};
+}
