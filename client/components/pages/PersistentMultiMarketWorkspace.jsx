@@ -448,8 +448,9 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    let m=modelRef.current;
    if(m!==captured||!canRequest(key,m))throw Error('Wait for the current market candle and synchronized charts.');
    if(m.selectionDirty||m.overridePending)throw Error('Save the current strategy or risk decision before placing orders.');
-   m=await prepareAction(key,m,attemptId);
    if(addingBlocked(m,draft.direction,key))throw Error('New exposure is restricted by your current risk or strategy rules.');
+   if(!canAct(key,m))m=await prepareAction(key,m,attemptId);
+   if(m.selectionDirty||m.overridePending||addingBlocked(m,draft.direction,key))throw Error('New exposure or order submission is restricted by your current risk or strategy rules.');
    const b=marketBook(m.state,key),adds=increasesExposure(b.position,draft.direction),selection=m.selection;
    let acknowledged=false;
    if(adds&&selection.strategy){
@@ -479,7 +480,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   traceAction(name+'.attempt',key,{attemptId,...details});
   const accepted=await command(async()=>{
    let m=modelRef.current;if(!readyNow(m)||done(m)||(needsFresh&&!canRequest(key,m)))throw Error('Wait for a current completed candle for this market.');
-   if(needsFresh)m=await prepareAction(key,m,attemptId);
+   if(needsFresh&&!canAct(key,m))m=await prepareAction(key,m,attemptId);
    const result=action(m);
    traceAction(name+'.engineResult',key,{attemptId,...details,accepted:!result.error,error:result.error?briefError(result.error):undefined,resultBook:result.state?bookFacts(marketBook(result.state,key)):null});
    return apply(m,result);
