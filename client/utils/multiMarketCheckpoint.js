@@ -56,6 +56,7 @@ function validateMarketExecution(checkpoint,trades){
  const execution=(t,s,open)=>{
   unique(t.id);reconcile(t,s,open,sequence,cursor.clock);
   if(failure!=null&&t.fills.some(f=>f.kind==='entry'&&f.time+s.intervalSeconds>failure))fail('New exposure after account failure.');
+  if(failure!=null&&t.fills.some(f=>f.time+s.intervalSeconds>failure&&(f.kind!=='exit'||f.reason!=='Account capital exhausted')))fail('Only forced liquidation is permitted after account failure.');
   if(t.reason==='Account capital exhausted'&&(failure==null||t.revealedAt<failure||t.fills.at(-1)?.reason!==t.reason))fail('Invalid capital liquidation evidence.');
   if(queued)for(const [i,f] of t.fills.entries()){
    const id=f.orderId??f.strategyEvidence?.orderId;
