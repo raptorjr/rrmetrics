@@ -84,3 +84,13 @@ test('replay position details use a fixed header tooltip and never insert a stal
  assert.ok(panel.includes("title={p.stale?'Last completed price; no current candle.'"));
  assert.ok(panel.includes('disabled={p.closeDisabled}'));
 });
+
+
+test('automatic replay saves are silent on success but retain failure and partial-save warnings',()=>{
+ assert.doesNotMatch(source,/savedStatus|setSavedStatus/);
+ assert.ok(source.includes("setSaveError(result.concentrationIgnored?'Session saved, but some optional concentration evidence could not be saved.':'')"));
+ assert.ok(source.includes('setSaveError(e.message);if(writer.current.conflict)setPlay(false);throw e;'));
+ assert.ok(source.includes('{saveError&&<div role="alert"'));
+ assert.ok(source.includes('if(await save(true)){await leaveFullscreen();onExit();}'));
+ assert.ok(source.includes("savingExit?'Saving…':'Save & exit'"));
+});
