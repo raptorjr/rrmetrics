@@ -543,6 +543,7 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
   ||Object.keys(input).some(k=>!['revision','checkpoint','trades','concentrationObservations'].includes(k))||JSON.stringify(input).length>MAX_CHECKPOINT)return {error:'Invalid or oversized multi-market checkpoint.',status:400} as const;
  const c=input.checkpoint,trades=input.trades as Json[];
  try{
+  if(c.version!==2)throw Error('Working-order checkpoint API is not enabled yet.');
   validateMarketExecution(c,trades);
   if(!v2Workspace(c)||c.books.length<2)throw Error('Invalid multi-market workspace.');
 
