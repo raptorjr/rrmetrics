@@ -1,6 +1,8 @@
 const {MARKET_DRAFT,afterTicketSubmission}=require('../../utils/orderTicketDraft');
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
+const ReplayDiagnosticsButton=require('../shared/ReplayDiagnosticsButton');
+const {createReplayActionTrace,bookFacts,orderDraftFacts,changeFacts,briefError}=require('../../utils/replayActionTrace');
 const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
 const ReplayRiskNotice=require('../shared/ReplayRiskNotice');
 const ReplayTradeReview=require('../shared/ReplayTradeReview');
@@ -223,6 +225,8 @@ const ReplayDateTimePicker = ({ value, onChange, min, max, dateFormat, timeForma
 
 const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, onExit}) => {
   const askConfirm=useConfirm();
+  const actionTraceRef=useRef(null);if(!actionTraceRef.current)actionTraceRef.current=createReplayActionTrace();
+  const actionTrace=actionTraceRef.current;
   const saved = session.checkpoint;
   const priorSetup = saved ? null : session.priorSetup;
   const workspaceRef = useRef(null), chartCaptureRef = useRef(null), fingerprintRef = useRef('');
@@ -287,7 +291,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const [closedTrades, setClosedTrades] = useState(session.trades || []);
   const closedTradesRef = useRef(session.trades || []);
   const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
+  const [error, setErrorState] = useState('');
+  const setError=value=>{if(value)traceAction('legacy.error',{error:briefError(value)});setErrorState(value);};
   const [importError, setImportError] = useState('');
   const [historicalDatasets, setHistoricalDatasets] = useState([]);
   const [selectedMarketKey, setSelectedMarketKey] = useState('');
@@ -634,6 +639,13 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     setSelectedMarketKey(market.key);setTicker(market.instrument);setHistoricalTimeframe(market.baseTimeframe);
   };
   const latestCandle = () => barAt(currentIndexRef.current);
+  const actionContext=()=>({clock:latestCandle()?.time,engine:'legacy-V1',playing:isPlaying,chartReady,historicalLoading,chartPending:chartClockBlocked(),seeking:seekingRef.current,closing:exitRef.current,conflict:conflictRef.current,revision:revisionRef.current,riskLocked:riskResultRef.current.rows.some(row=>row.locked),overridePending:riskOverridePending.current,
+    book:bookFacts({key:selectedMarketKey,instrument:ticker,intervalSeconds:timeframeSeconds(historicalTimeframe),position:positionRef.current,pendingOrder:pendingOrderRef.current,lastBar:latestCandle()})});
+  const traceAction=(event,details={})=>{try{actionTrace.record(event,{...actionContext(),...details});}catch{}};
+  const getDebugReport=()=>actionTrace.report({mode:session.mode,checkpointVersion:saved?.version??null,masked:!!session.mask?.hideDates,speed,closedTrades:closedTradesRef.current.length,...actionContext()});
+  useEffect(()=>{traceAction('legacy.executionChanged',{closedTrades:closedTradesRef.current.length});},[position,pendingOrder,closedTrades]);
+  useEffect(()=>{traceAction(isPlaying?'replay.play':'replay.pause',{speed});},[isPlaying]);
+  useEffect(()=>{if(saveError||importError||bufferError)traceAction('legacy.loadOrSaveError',{error:briefError(saveError||importError||bufferError)});},[saveError,importError,bufferError]);
   const changeOrderType = type => {
     if(type===orderType)return;
     previousTicket.current={type:orderType,price:orderPrice};
@@ -649,12 +661,13 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   };
 
   const openPosition = async (direction, options = {}) => {
+    traceAction('legacy.orderAttempt',{draft:orderDraftFacts({direction,type:options.type??orderType,quantity:Number(options.quantity??quantity),price:options.price??orderPrice}),fromChart:!!options.fromChart});
     if(exhaustedNow()){setError('Account capital exhausted. Create a new account to continue trading.');return;}
     if(atPeriodEndNow()){setError('This historical period has ended. Save & exit to review the results.');return;}
     const candle = latestCandle();
     if (exitRef.current || conflictRef.current || seekingRef.current || strategyPromptRef.current || reviewOpeningRef.current || !chartReady || !candle || historicalLoading) { setError('Select an available historical market and period before placing a trade.'); return; }
     if(chartClockBlocked()){setError('Wait for the charts to synchronize before placing an order.');return;}
-    if (pendingOrderRef.current) return;
+    if (pendingOrderRef.current) {traceAction('legacy.orderRejected',{reason:'Existing pending order'});return;}
     const active = positionRef.current;
     const parsedQuantity = Number(options.quantity ?? quantity);
     const type = options.type ?? orderType;
@@ -662,7 +675,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     if (orderError) { setError(orderError); return; }
     if(increasesExposure(active,direction)&&(riskOverridePending.current||syncRisk(candle.time).rows.some(r=>r.locked))){setError('Personal risk lockout: new or increased exposure is disabled.');return;}
     const adds=increasesExposure(active,direction);
-    if(adds&&riskNoticeRef.current?.pause)return;
+    if(adds&&riskNoticeRef.current?.pause){traceAction('legacy.orderRejected',{reason:'Risk acknowledgement pending'});return;}
     const selection=strategySelectionRef.current;
     let acknowledged=false;
     if(adds&&strategyUnavailableRef.current){setError('Saved strategy unavailable. Choose a strategy or No strategy before adding exposure.');return;}
@@ -679,11 +692,11 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           acknowledged=await askConfirm({title:mode==='lock'?'Override strategy for this order?':'Strategy entry warning',message:[selection.strategy.definition.name+' · v'+selection.strategy.version,'Your selected checklist requirements are not met.',...missing,optional,'Playback is paused. Continuing records your original answers and this acknowledgement. Personal risk limits still apply.'].filter(Boolean).join('\n'),confirmLabel:mode==='lock'?'Override and submit':'Continue and submit'});
         }catch(e){setError(e.message||'Could not acknowledge checklist.');return;}
         finally{strategyPromptRef.current=false;}
-        if(!acknowledged)return;
+        if(!acknowledged){traceAction('legacy.orderRejected',{reason:'Strategy acknowledgement declined'});return;}
         // A confirmation may outlive the order's original chart or execution state.
         if(exitRef.current||conflictRef.current||seekingRef.current||fingerprintRef.current!==source||latestCandle()?.time!==candle.time||positionRef.current!==active||pendingOrderRef.current||strategySelectionRef.current!==selection||atPeriodEndNow()||exhaustedNow()||chartClockBlocked()){setError('Order context changed. Review the current setup and submit again.');return;}
         if(riskOverridePending.current||syncRisk(candle.time).rows.some(r=>r.locked)){setError('Personal risk lockout: new or increased exposure is disabled.');return;}
-        if(riskNoticeRef.current?.pause)return;
+        if(riskNoticeRef.current?.pause){traceAction('legacy.orderRejected',{reason:'Risk acknowledgement pending'});return;}
       }
     }
     concentrationRef.current?.resume();
@@ -696,10 +709,12 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     if (type === 'market') {
       const reason = !active ? 'Market entry' : active.direction === direction ? 'Scale in' : 'Scale out';
       const result=applyReplayFill(active,order,candle.close,candle.time,spec,reason);
+      traceAction('legacy.orderEngineResult',{accepted:!result.error,error:result.error?briefError(result.error):undefined,orderId,price:candle.close});
       commitFill(result, reason, candle.close);
       if(adds&&!result.error)clearStrategyAnswers();
     } else {
       pendingOrderRef.current = order; setPendingOrder(order);
+      traceAction('legacy.orderEngineResult',{accepted:true,orderId,price:triggerPrice});
       if(restore){setOrderType(restore.type);setOrderPrice(restore.price);previousTicket.current=MARKET_DRAFT;}
       if(adds)clearStrategyAnswers();
       setMessage((direction === 'long' ? 'Buy' : 'Sell') + ' ' + type.replace('_', ' ') + ' order placed at ' + formatPrice(triggerPrice, spec.decimals) + '.');
@@ -708,12 +723,14 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   };
 
   const applyPositionLevels = (id, changes) => {
-    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) return;
+    traceAction('legacy.protectionAttempt',{positionId:id,changes:changeFacts(changes)});
+    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) {traceAction('legacy.protectionRejected',{reason:'Workspace not ready'});return;}
     const active = positionRef.current, candle = latestCandle();
-    if (!active || active.id !== id || !candle) return;
+    if (!active || active.id !== id || !candle) {traceAction('legacy.protectionRejected',{reason:'Position or candle unavailable'});return;}
     const result = updateReplayLevels(active, changes, candle.close, spec);
     if (result.error) { setError(result.error); return; }
     positionRef.current = result.position; setPosition(result.position);
+    traceAction('legacy.protectionResult',{accepted:true,positionId:id});
     setError(''); setMessage('Position levels updated.');
   };
 
@@ -724,33 +741,37 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   };
 
   const modifyPendingOrder = ({ orderId, newPrice }) => {
-    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) return;
+    traceAction('legacy.orderMoveAttempt',{orderId,newPrice});
+    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) {traceAction('legacy.orderMoveRejected',{reason:'Workspace not ready'});return;}
     const order = pendingOrderRef.current, candle = latestCandle();
-    if (!order || order.id !== orderId || !candle) return;
+    if (!order || order.id !== orderId || !candle) {traceAction('legacy.orderMoveRejected',{reason:'Order or candle unavailable'});return;}
     const price = snapReplayPrice(newPrice, spec);
     const error = validateReplayEntry(order.direction, order.type, price, candle.close)
       || validateReplayLevels(order.direction, price, order.stopPrice, order.targetPrice);
     if (error) { setError(error); return; }
     const updated = { ...order, triggerPrice: price };
     pendingOrderRef.current = updated; setPendingOrder(updated);
+    traceAction('legacy.orderMoveResult',{accepted:true,orderId,newPrice,price});
     setError(''); setMessage('Pending order moved.');
   };
 
   const cancelPendingOrder = (id) => {
-    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) return;
-    if (!pendingOrderRef.current || pendingOrderRef.current.id !== id) return;
+    traceAction('legacy.orderCancelAttempt',{orderId:id});
+    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) {traceAction('legacy.orderCancelRejected',{reason:'Workspace not ready'});return;}
+    if (!pendingOrderRef.current || pendingOrderRef.current.id !== id) {traceAction('legacy.orderCancelRejected',{reason:'Order not found'});return;}
     pendingOrderRef.current = null; setPendingOrder(null); setError(''); setMessage('Pending order cancelled.');
   };
 
   const closeFromChart = (id) => {
-    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) return;
+    traceAction('legacy.closeAttempt',{positionId:id});
+    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) {traceAction('legacy.closeRejected',{reason:'Workspace not ready'});return;}
     const active = positionRef.current, candle = latestCandle();
-    if (active?.id === id && candle) closePosition(active, candle.close, candle.time, 'Manual close');
+    if (active?.id === id && candle) closePosition(active, candle.close, candle.time, 'Manual close');else traceAction('legacy.closeRejected',{reason:'Position or candle unavailable'});
   };
 
   const chartMenuItems = (context) => {
     const candle = latestCandle();
-    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || historicalLoading || !candle || context.price == null || exhaustedNow() || chartClockBlocked()) return [];
+    if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || historicalLoading || !candle || context.price == null || exhaustedNow() || chartClockBlocked()) {traceAction('legacy.menuRejected',{price:context.price});return [];}
     const price = snapReplayPrice(context.price, spec);
     if (!Number.isFinite(price) || price <= 0) return [];
     const active = positionRef.current, pending = pendingOrderRef.current;
@@ -778,7 +799,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     const source = fingerprintRef.current, menuTime=candle.time;
     return replayOrderMenu(price, candle.close, quantityPresets, quantity,
       value => formatPrice(value, spec.decimals), order => {
-        if (fingerprintRef.current===source && latestCandle()?.time===menuTime) openPosition(order.direction, order);
+        if (fingerprintRef.current===source && latestCandle()?.time===menuTime) openPosition(order.direction, order);else traceAction('legacy.staleMenuRejected',{draft:orderDraftFacts(order),openedAt:menuTime});
       });
   };
 
@@ -961,6 +982,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         </div>
         <ReplayAccountPanel session={session} sessions={sessions} disabled={savingExit||conflictRef.current} onSwitchSession={saveExit} startingBalance={accountStart} balance={balance} equity={balance+unrealizedPnl} realized={accountRealized} unrealized={unrealizedPnl}/>
         <div className="flex min-w-0 justify-end items-center gap-2">
+          <ReplayDiagnosticsButton getReport={getDebugReport}/>
           <button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button>
         </div>
       </header>
@@ -987,6 +1009,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           <div className="relative flex flex-1 min-h-0 min-w-0">
           <ReplayTradeCanvasGrid
             key={(selectedMarketKey || 'loading')+'|'+chartGeneration}
+            actionTrace={actionTrace}
             ticker={ticker} executionMarket={selectedMarket} markets={availableMarkets} historicalStart={historicalStart} historicalEnd={historicalEnd} practiceSession={session}
             fullHeight={true} captureRef={chartCaptureRef} pendingRef={chartPendingRef} restoreLayout={restartLayout || saved?.layout || carriedLayout} freshLayout={!!(!restartLayout&&!saved&&carriedLayout)} onReady={setChartReady} onRestoreError={setImportError}
             timeframe={historicalTimeframe}
