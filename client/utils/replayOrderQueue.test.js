@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {createMultiMarketReplay,advanceMarketFrame,submitMarketReplayOrder,marketBook,cancelMarketReplayOrder,moveMarketReplayOrder,closeMarketReplayPosition,changeMarketProtection,multiMarketTotals}=require('./multiMarketReplay');
 const {advanceRiskManagedMarketFrame,syncMarketRisk,submitRiskManagedMarketOrder}=require('./multiMarketRisk');
 const {RULES}=require('./personalRisk');
-const {createMarketExecutionCheckpoint}=require('./multiMarketCheckpoint');
+const {createMarketExecutionCheckpoint,restoreMarketExecution}=require('./multiMarketCheckpoint');
 const {createMergedReplayCursor}=require('./mergedReplayCursor');
 const {advanceLifecycleFrame,submitLifecycleOrder}=require('./multiMarketLifecycle');
 const t=Date.parse('2026-11-02T22:40:00Z')/1000,a='MNQ::',b='MGC::';
@@ -104,14 +104,17 @@ function source(instrument,prices){
  const bars=prices.map((p,i)=>({time:t+i*60,open:p,high:p,low:p,close:p}));
  return {key:instrument+'::',instrument,intervalSeconds:60,loader:{fingerprint:(instrument==='MNQ'?'a':'b').repeat(64),totalBars:bars.length,firstTime:bars[0].time,lastTime:bars.at(-1).time,readPageAt:async i=>({firstIndex:i,bars:[bars[i]]})}};
 }
-test('terminal settlement cancels every remaining order and V2 snapshots fail closed rather than losing queued orders',async()=>{
+test('terminal settlement cancels every remaining order and V3 snapshots preserve all queued orders',async()=>{
  const sources=[source('MNQ',[100,101,102]),source('MGC',[200,201,202])];
  const merged=createMergedReplayCursor(sources),context={profile:null,events:[],session:{startingBalance:10000}};
  let r=await advanceLifecycleFrame(merged,createMultiMarketReplay(sources,{multipleOrders:true}),merged.initial(),context);
  let s=submit(r.state,a,'long',2);
  s=submit(s,a,'short',1,'limit',101);s=submit(s,a,'short',1,'limit',110);
  s=submit(s,a,'long',1,'limit',99);s=submit(s,b,'short',1,'limit',210);s=submit(s,b,'long',1,'limit',190);
- assert.throws(()=>createMarketExecutionCheckpoint(s,r.cursor),/compatible checkpoint version/);
+ const checkpoint=createMarketExecutionCheckpoint(s,r.cursor);
+ assert.equal(checkpoint.version,3);assert.equal(checkpoint.books[0].pendingOrders.length,3);assert.equal(checkpoint.books[1].pendingOrders.length,2);
+ const restored=await restoreMarketExecution(merged,checkpoint,s.trades);
+ assert.deepEqual(restored.state,JSON.parse(JSON.stringify(s)));s=restored.state;
  r=await advanceLifecycleFrame(merged,s,r.cursor,context);assert.equal(r.error,undefined);
  assert.equal(book(r.state).position.quantity,1);
  r=await advanceLifecycleFrame(merged,r.state,r.cursor,context);

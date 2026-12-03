@@ -2,6 +2,7 @@
 // It is deliberately separate from the v1 single-market checkpoint. The
 // paged cursor supplies authoritative marks on restore, never client prices.
 const {INSTRUMENT_SPECS,calculateTradePnl,validateReplayQuantity}=require('./backtestingReplay');
+const {MAX_WORKING_ORDERS,orderIntent,workingOrders,reconcileWorkingOrders}=require('./replayOrderQueue');
 const whole=n=>Number.isSafeInteger(n)&&n>=0;
 const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const price=x=>Number.isFinite(x)&&x>0;
@@ -40,12 +41,26 @@ function reconcile(t,source,open,sequence,clock){
  }
 }
 function validateMarketExecution(checkpoint,trades){
- if(!object(checkpoint)||checkpoint.version!==2||!object(checkpoint.cursor)||checkpoint.cursor.version!==1
+ if(!object(checkpoint)||![2,3].includes(checkpoint.version)||!object(checkpoint.cursor)||checkpoint.cursor.version!==1
   ||!whole(checkpoint.cursor.clock)||!whole(checkpoint.orderSequence)||!Array.isArray(checkpoint.cursor.sources)
   ||!checkpoint.cursor.sources.length||checkpoint.cursor.sources.length>6||!Array.isArray(checkpoint.books)
   ||checkpoint.books.length!==checkpoint.cursor.sources.length||!Array.isArray(trades)||trades.length>20000)fail('Invalid multi-market execution checkpoint.');
+ const queued=checkpoint.version===3;
  const {cursor,orderSequence:sequence}=checkpoint,ids=new Set(),sources=new Map(),roots=new Set();
  const unique=id=>{if(!idValid(id,sequence)||ids.has(id))fail('Duplicate or invalid execution ID.');ids.add(id);};
+ // A V3 fill may retain an unannotated legacy prefix. The transition
+ // validator requires identity on new submitted fills. Known IDs, including
+ // any legacy strategy order IDs, cannot be reused anywhere in the account.
+ const execution=(t,s,open)=>{
+  unique(t.id);reconcile(t,s,open,sequence,cursor.clock);
+  if(queued)for(const [i,f] of t.fills.entries()){
+   const id=f.orderId??f.strategyEvidence?.orderId;
+   if(f.orderId!=null&&f.strategyEvidence!=null&&f.orderId!==f.strategyEvidence.orderId)fail('Execution order evidence differs from its fill.');
+   if(id==null)continue;
+   if(!idValid(id,sequence)||(i===0&&id!==t.id))fail('Invalid fill order identity.');
+   if(i!==0)unique(id);
+  }
+ };
  for(const s of cursor.sources){
   if(!object(s)||typeof s.key!=='string'||!s.key||s.key.length>200||sources.has(s.key)||roots.has(s.instrument)||!Object.hasOwn(INSTRUMENT_SPECS,s.instrument)
    ||!whole(s.intervalSeconds)||!s.intervalSeconds||typeof s.fingerprint!=='string'||!/^[a-f0-9]{64}$/.test(s.fingerprint)
@@ -58,23 +73,30 @@ function validateMarketExecution(checkpoint,trades){
  ||cursor.clock>Math.min(...cursor.sources.map(s=>s.lastTime+s.intervalSeconds)))fail('Invalid checkpoint reveal clock.');
  checkpoint.books.forEach((b,i)=>{
   const s=cursor.sources[i];
-  if(!object(b)||b.key!==s.key||!Object.hasOwn(b,'position')||!Object.hasOwn(b,'pendingOrder')||Object.keys(b).some(k=>!['key','position','pendingOrder'].includes(k)))fail('Invalid market book.');
-  if(b.position!=null){
-   unique(b.position.id);reconcile(b.position,s,true,sequence,cursor.clock);
-  }
-  if(b.pendingOrder!=null){
-   const o=b.pendingOrder;
+  const field=queued?'pendingOrders':'pendingOrder';
+  if(!object(b)||b.key!==s.key||!Object.hasOwn(b,'position')||!Object.hasOwn(b,field)||Object.keys(b).some(k=>!['key','position',field].includes(k)))fail('Invalid market book.');
+  if(b.position!=null)execution(b.position,s,true);
+  if(queued&&(!Array.isArray(b.pendingOrders)||b.pendingOrders.length>MAX_WORKING_ORDERS))fail('Invalid working order queue.');
+  let previousOrder=0;
+  for(const o of workingOrders(b)){
    if(!object(o)||o.marketKey!==s.key||o.instrument!==s.instrument||!side(o.direction)||!qty(o.quantity)
     ||!['limit','stop_market'].includes(o.type)||!price(o.triggerPrice)||!level(o.stopPrice)||!level(o.targetPrice)
-    ||(o.positionId??null)!==(b.position?.id??null)||validateReplayQuantity(b.position,o.direction,o.quantity))fail('Invalid working order.');
+    ||validateReplayQuantity(b.position,o.direction,o.quantity))fail('Invalid working order.');
    unique(o.id);
+   if(queued){
+    const orderNumber=Number(o.id.slice(7));
+    if(orderNumber<=previousOrder||!['entry','reduce'].includes(o.intent)||!Object.hasOwn(o,'positionId')||
+     (o.positionId!==null&&o.positionId!==b.position?.id)||o.intent!==orderIntent(b.position,o.direction))fail('Invalid working order queue identity or intent.');
+    previousOrder=orderNumber;
+   }else if((o.positionId??null)!==(b.position?.id??null))fail('Invalid working order.');
   }
+  if(queued&&reconcileWorkingOrders(b.position,b.pendingOrders).cancelled.length)fail('Working orders exceed available position capacity.');
  });
  let lastReveal=-Infinity;
  for(const t of trades){
   const s=sources.get(t?.marketKey);
   if(!s)fail('Trade source is unavailable.');
-  unique(t.id);reconcile(t,s,false,sequence,cursor.clock);
+  execution(t,s,false);
   if(t.revealedAt<lastReveal)fail('Completed trade chronology changed.');
   lastReveal=t.revealedAt;
  }
@@ -82,13 +104,13 @@ function validateMarketExecution(checkpoint,trades){
 }
 function createMarketExecutionCheckpoint(state,cursor){
  if(!state||state.clock!==cursor?.clock||!Array.isArray(state.books)||state.books.length!==cursor.sources.length)fail('Execution clock differs from source cursor.');
- // Never drop a working-order queue into the single-order V2 schema.
- if(state.books.some(b=>Object.hasOwn(b,'pendingOrders')))fail('Multiple working orders require a compatible checkpoint version.');
+ const queued=state.books.some(b=>Object.hasOwn(b,'pendingOrders'));
+ if(queued&&!state.books.every(b=>Array.isArray(b.pendingOrders)&&!Object.hasOwn(b,'pendingOrder')))fail('Mixed working-order book formats.');
  for(const [i,b] of state.books.entries()){
   const s=cursor.sources[i];
   if(b.key!==s.key||b.instrument!==s.instrument||b.intervalSeconds!==s.intervalSeconds||b.lastBar?.time!==s.lastTimeRevealed)fail('Execution mark differs from source cursor.');
  }
- const cp={version:2,cursor,orderSequence:state.sequence,books:state.books.map(b=>({key:b.key,position:b.position,pendingOrder:b.pendingOrder}))};
+ const cp={version:queued?3:2,cursor,orderSequence:state.sequence,books:state.books.map(b=>({key:b.key,position:b.position,...(queued?{pendingOrders:b.pendingOrders}:{pendingOrder:b.pendingOrder})}))};
  validateMarketExecution(cp,state.trades);
  return JSON.parse(JSON.stringify(cp));
 }
@@ -97,6 +119,15 @@ async function restoreMarketExecution(merged,checkpoint,trades){
  const {checkpoint:cursor,marks}=await merged.restore(checkpoint.cursor);
  const copied=JSON.parse(JSON.stringify({checkpoint,trades}));
  return {cursor,state:{clock:cursor.clock,sequence:copied.checkpoint.orderSequence,trades:copied.trades,
-  books:cursor.sources.map((s,i)=>({key:s.key,instrument:s.instrument,intervalSeconds:s.intervalSeconds,lastBar:marks[i].bar,position:copied.checkpoint.books[i].position,pendingOrder:copied.checkpoint.books[i].pendingOrder}))}};
+  books:cursor.sources.map((s,i)=>({key:s.key,instrument:s.instrument,intervalSeconds:s.intervalSeconds,lastBar:marks[i].bar,position:copied.checkpoint.books[i].position,...(checkpoint.version===3?{pendingOrders:copied.checkpoint.books[i].pendingOrders}:{pendingOrder:copied.checkpoint.books[i].pendingOrder})}))}};
 }
-module.exports={createMarketExecutionCheckpoint,validateMarketExecution,restoreMarketExecution};
+// Upgrade only the representation, not the execution history or order IDs.
+ // Legacy fills remain byte-for-byte unchanged. Never convert V1 or downgrade.
+function upgradeMarketExecutionCheckpoint(checkpoint,trades){
+ validateMarketExecution(checkpoint,trades);
+ if(checkpoint.version===3)return JSON.parse(JSON.stringify(checkpoint));
+ const upgraded={...checkpoint,version:3,books:checkpoint.books.map(b=>({key:b.key,position:b.position,pendingOrders:b.pendingOrder?[{...b.pendingOrder,positionId:b.pendingOrder.positionId??null,intent:orderIntent(b.position,b.pendingOrder.direction)}]:[]}))};
+ validateMarketExecution(upgraded,trades);
+ return JSON.parse(JSON.stringify(upgraded));
+}
+module.exports={createMarketExecutionCheckpoint,validateMarketExecution,restoreMarketExecution,upgradeMarketExecutionCheckpoint};
