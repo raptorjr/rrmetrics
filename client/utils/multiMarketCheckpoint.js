@@ -77,6 +77,7 @@ function validateMarketExecution(checkpoint,trades){
   if(!object(b)||b.key!==s.key||!Object.hasOwn(b,'position')||!Object.hasOwn(b,field)||Object.keys(b).some(k=>!['key','position',field].includes(k)))fail('Invalid market book.');
   if(b.position!=null)execution(b.position,s,true);
   if(queued&&(!Array.isArray(b.pendingOrders)||b.pendingOrders.length>MAX_WORKING_ORDERS))fail('Invalid working order queue.');
+  if(!queued&&b.pendingOrder!=null&&!object(b.pendingOrder))fail('Invalid working order.');
   let previousOrder=0;
   for(const o of workingOrders(b)){
    if(!object(o)||o.marketKey!==s.key||o.instrument!==s.instrument||!side(o.direction)||!qty(o.quantity)

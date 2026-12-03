@@ -11,7 +11,7 @@ const immutableSourceFields=['key','instrument','intervalSeconds','fingerprint',
 const immutableOrderFields=['marketKey','instrument','direction','type','quantity','positionId','strategyEvidence'];
 const systemExit=f=>f.kind==='exit'&&typeof f.reason==='string'&&(['Manual close','End of period','Take profit','Stop loss','Stop loss (both levels touched; conservative stop-first assumption)'].includes(f.reason));
 function validateNewQueuedFill(f,execution,prior,oldOrders){
- if(f.orderId==null){if(!systemExit(f)||f.strategyEvidence!=null)fail('New submitted fill requires its exact order ID.');return;}
+ if(f.orderId==null){if(!systemExit(f)||f.strategyEvidence!=null||execution.fills.at(-1)!==f||execution.exitTime!==f.time||execution.reason!==f.reason)fail('New submitted fill requires its exact order ID.');return;}
  const previous=oldOrders.get(f.orderId);
  if(previous){
   const source=prior.cursor.sources.find(s=>s.key===previous.marketKey);

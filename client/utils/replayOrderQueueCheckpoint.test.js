@@ -98,3 +98,13 @@ test('committed reduce-only orders must fill their original position and quantit
  const forged=clone(closed.trades);forged[0].fills[1].orderId='replay-3';forged[0].fills[2].orderId='replay-2';
  assert.throws(()=>verify(prior,[],next,forged),/identity changed/);
 });
+
+test('only a whole-position terminal system exit may omit a new fill order ID',async()=>{
+ const {state,cursor}=await setup();
+ const s=submit(state,a,'long',3),prior=checkpoint(s,cursor);
+ const reduced=submit(s,a,'short',1),next=checkpoint(reduced,cursor);
+ const forged=clone(next);delete forged.books[0].position.fills[1].orderId;forged.books[0].position.fills[1].reason='Manual close';
+ assert.throws(()=>verify(prior,[],forged,[]),/requires its exact order ID/);
+ const closed=closeMarketReplayPosition(s,a,marketBook(s,a).position.id).state;
+ assert.equal(verify(prior,[],checkpoint(closed,cursor),closed.trades),true);
+});
