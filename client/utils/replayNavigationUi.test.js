@@ -48,3 +48,20 @@ test('manual pause and paused market changes request bounded forward alignment, 
  assert.ok(!align.includes('navigateInside('));
  assert.ok(source.includes('target=await m.loaded.merged.nearbyTradeableClock(m.activeKey,target)??target'));
 });
+
+test('order and risk/strategy appearance is independent of temporary locks but execution guards remain',()=>{
+ assert.ok(source.includes('displayBlocked:direction=>!displayReady||!presentation.marketReady(fresh(state,active))'));
+ assert.ok(source.includes('blocked:direction=>!ready||finished||!fresh(state,active)'));
+ assert.ok(source.includes('ready={ready&&!finished} displayReady={displayReady} canAssign={canChange} displayCanAssign={displayCanChange}'));
+ assert.ok(source.includes('canChange={canChange} displayCanChange={displayCanChange} canEdit={canEdit} displayCanEdit={displayCanEdit}'));
+ const shared=name=>fs.readFileSync(path.join(__dirname,'../components/shared/'+name+'.jsx'),'utf8');
+ const ticket=shared('TradingOrderPanel'),risk=shared('ReplayRiskPanel'),strategy=shared('ReplayStrategyPanel'),answer=shared('ReviewAnswer');
+ assert.ok(ticket.includes('const disabled = !!pendingOrder || !!draftError || blocked(direction)'));
+ assert.ok(ticket.includes('(displayBlocked??blocked)(direction)'));
+ assert.ok(ticket.includes('disabled={disabled}'));
+ assert.ok(risk.includes("!displayReady?'Waiting for replay'"));
+ assert.ok(risk.includes('disabled={!canAssign}'));
+ assert.ok(strategy.includes('disabled={!canChange}'));
+ assert.ok(strategy.includes('disabled={!canEdit} displayDisabled={!displayCanEdit}'));
+ assert.ok(answer.includes('disabled={disabled}'));
+});

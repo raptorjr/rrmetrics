@@ -1,3 +1,7 @@
+## Stable replay trading controls
+
+- Separate temporary playback/navigation availability from the displayed state of the order ticket, Personal risk and Strategy controls. The risk status no longer changes to Waiting for replay during routine navigation. Actual order and mutation guards, risk restrictions, invalid draft indications, and native disabled states remain enforced; paused market gaps still visibly restrict trading.
+
 ## Tradeable candle alignment
 
 - Manual pause and paused market selection advance to a nearby tradeable completion in the selected market, processing intervening executions normally. Before trading, slider seeking snaps to the nearest eligible completion. Automatic alignment is limited to one source candle interval and at most five minutes; long market gaps and terminal boundaries remain explicit. No backward adjustment after trades or automatic advance following a risk pause.
