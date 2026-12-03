@@ -20,6 +20,7 @@ const {replayControlPresentation}=require('../../utils/replayControlPresentation
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const {replaySpeedAtPercent,replaySpeedPercent,clearReplayChartViewport,resetReplayChartLayout}=require('../../utils/historicalReplay');
 const {createReplayRateMeter,replayRateLabel}=require('../../utils/replayRateMeter');
+const {replayPerformance:perf}=require('../../utils/replayPerformance');
 const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState,canSkipIdleFrames,advanceIdleToClock}=require('../../utils/persistentMultiMarketWorkspace');
 const {marketBook,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
 const {advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition,capitalExhausted}=require('../../utils/multiMarketLifecycle');
@@ -59,6 +60,14 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const url='/api/backtesting/replay-sessions/'+encodeURIComponent(session.id);
  const writer=useRef(null);
  if(!writer.current)writer.current=createCheckpointWriter(session.revision,payload=>authFetch(url+'/checkpoint',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}));
+ // Explicit diagnostic capture, scoped to this mounted workspace. Nothing runs unless started.
+ useEffect(()=>{
+  const api={start:()=>{const m=modelRef.current;if(!m)throw Error('Open a loaded replay workspace first.');
+   perf.start({requestedSpeed:m.ticket.speed,marketCount:m.state.books.length,sourceIntervalsSeconds:m.state.books.map(b=>b.intervalSeconds),openPositions:m.state.books.filter(b=>b.position).length,workingOrders:m.state.books.reduce((n,b)=>n+workingOrders(b).length,0),completedTrades:m.state.trades.length});
+   return 'Replay performance capture started';},report:perf.report,stop:perf.stop};
+  window.rrReplayPerformance=api;
+  return()=>{if(window.rrReplayPerformance===api){perf.stop();delete window.rrReplayPerformance;}};
+ },[]);
  const setPlay=value=>{if(value)alignmentRequest.current++;playingRef.current=value;setPlaying(value);};
  const arm=value=>{armedRef.current=value;setArmed(value);};
  const commit=next=>{modelRef.current=next;if(mounted.current)setModel(next);};
@@ -134,7 +143,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    setSavedStatus(result.concentrationIgnored?'Saved · some optional concentration evidence ignored':'Saved');setSaveError('');return true;
   }catch(e){setSaveError(e.message);if(writer.current.conflict)setPlay(false);throw e;}
  };
- const save=async(explicit=false)=>{if(lock.current)return false;try{return await exclusive(()=>saveInside(explicit),explicit);}catch(e){if(explicit||writer.current.conflict)setSaveError(e.message);return false;}};
+ const save=async(explicit=false)=>{if(lock.current)return false;const timing=perf.begin();try{return await exclusive(()=>saveInside(explicit),explicit);}catch(e){if(explicit||writer.current.conflict)setSaveError(e.message);return false;}finally{perf.end(timing,'checkpointSave');}};
  const saveRef=useRef(save);saveRef.current=save;
  useEffect(()=>{const timer=setInterval(()=>{if(!closing.current&&readyNow()&&!lock.current)void saveRef.current(false);},5000);return()=>clearInterval(timer);},[]);
  const exit=async()=>{
@@ -153,41 +162,52 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   if(!readyNow(m)||done(m)||m.selectionDirty||m.overridePending||noticeRef.current?.pause)return false;
   const r=await advanceLifecycleFrame(m.loaded.merged,m.state,m.cursor,context(m,session));
   if(!mounted.current)return false;
-  const applied=apply(m,r);if(!applied)setPlay(false);return applied;
+  const timing=perf.begin();
+  const applied=apply(m,r);perf.end(timing,'applyAndPublish');if(!applied)setPlay(false);return applied;
  };
  // One clock, bounded look-ahead, no overlapping timer work. Compress
  // inactive gaps using the same preview convention; measure the charged cost.
  const tickRef=useRef(null);
  tickRef.current=async budget=>{
-  if(closing.current||lock.current||!playingRef.current)return 0;
+  perf.count('tickAttempts');
+  if(closing.current||lock.current||!playingRef.current){perf.count('lockOrPauseBlocked');return 0;}
   const m=modelRef.current;
-  if(!readyNow(m)||done(m)||m.selectionDirty||m.overridePending||noticeRef.current?.pause)return 0;
+  if(!readyNow(m)){perf.count(m&&chartReadyRef.current&&!writer.current.conflict?'chartBlocked':'notReady');return 0;}
+  if(done(m)||m.selectionDirty||m.overridePending||noticeRef.current?.pause){perf.count('policyOrEndBlocked');return 0;}
   try{return await exclusive(async()=>{
+   const timing=perf.begin();
    const f=await m.loaded.merged.nextFrame(m.cursor);
+   perf.end(timing,'budgetFrameLookup');
    if(!f){setPlay(false);return 0;}
    const cost=Math.min(60,f.clock-m.state.clock);
-   if(budget<cost||!playingRef.current)return 0;
-   return await step(m)?cost:0;
+   if(budget<cost||!playingRef.current){perf.count('budgetOrPauseBlocked');return 0;}
+   if(!await step(m))return 0;
+   perf.count('frames');perf.count('marketSeconds',cost);return cost;
   },false);}catch(e){setError(e.message);setPlay(false);return 0;}
  };
  useEffect(()=>{
   if(!playing)return;
-  let alive=true,previous=performance.now(),carry=0,timer;
+  let alive=true,previous=performance.now(),carry=0,timer,waitTiming=null;
   const meter=createReplayRateMeter(previous,modelRef.current?.ticket.speed??60);
   const resetMeter=()=>meter.reset(performance.now(),modelRef.current?.ticket.speed??60);
   document.addEventListener('visibilitychange',resetMeter);
   const loop=async()=>{
    if(!alive||!playingRef.current)return;
+   perf.end(waitTiming,'schedulerWait');
+   const loopTiming=perf.begin();
+   perf.count('loops');
    const now=performance.now(),speed=modelRef.current?.ticket.speed??60;
    carry=Math.min(1200,carry+Math.min(250,now-previous)*speed/1000);previous=now;
-   let advanced=0;
-   for(let i=0;i<20&&alive&&playingRef.current;i++){const cost=await tickRef.current(carry);if(!cost)break;carry-=cost;advanced+=cost;}
+   let advanced=0,frames=0;
+   for(let i=0;i<20&&alive&&playingRef.current;i++){const cost=await tickRef.current(carry);if(!cost)break;carry-=cost;advanced+=cost;frames++;}
+   if(frames===20)perf.count('batchLimitReached');
    if(alive&&playingRef.current){
     const currentSpeed=modelRef.current?.ticket.speed??60;
     if(document.hidden||currentSpeed!==speed)resetMeter();
     else{const sample=meter.observe(performance.now(),speed,advanced);if(sample)setMeasuredRate(sample);}
+    perf.end(loopTiming,'loop');waitTiming=perf.begin();
     timer=setTimeout(loop,25);
-   }
+   }else perf.end(loopTiming,'loop');
   };void loop();return()=>{alive=false;clearTimeout(timer);document.removeEventListener('visibilitychange',resetMeter);};
  },[playing]);
  const togglePlay=()=>{if(playingRef.current){setPlay(false);void alignPausedMarket();return;}const m=modelRef.current;if(!readyNow(m)||lock.current||done(m)||m.overridePending||m.selectionDirty||noticeRef.current?.pause)return;concentrationRef.current?.resume();setPlay(true);};

@@ -1,3 +1,7 @@
+## Opt-in replay performance baseline
+
+- Persistent multi-market workspace exposes a temporary browser-console capture (`rrReplayPerformance.start()`, `rrReplayPerformance.report()`, `rrReplayPerformance.stop()`). Reports active playback throughput, scheduler waits, chart readiness blocks, chart-history/overlay updates, historical page fetch/cache activity, duplicate frame lookup, terminal lookup, risk/execution, publishing and saves. No account IDs, prices, trade records, telemetry or persistence; no playback pacing or execution changes. Timings are elapsed, nested/overlapping stages, not exclusive CPU percentages. Baseline Babylon measurement pending.
+
 ## Adaptive replay speed estimate
 
 - Backtesting and Practice now estimate one active market hour using completed normal-playback progress and elapsed browser time, with smoothing and an explicitly labelled theoretical target until measured. Changing speed can provisionally use the last observed throughput ceiling; pause retains the last measurement. No execution pacing or persistence changes.
