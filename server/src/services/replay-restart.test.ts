@@ -106,6 +106,17 @@ test('V3 multi-position checkpoint survives closing and reopening SQLite and res
   const completed=getReplaySession(db,'owner',session.id)!;
   assert.equal(completed.status,'completed');assert.equal(completed.balance,10168);assert.equal(completed.tradeCount,2);
   assert.deepEqual(completed.trades!.map(t=>[t.instrument,t.pnl,t.reason]).sort(),[['MGC',140,'Take profit'],['MNQ',28,'Take profit']]);
-  assert.deepEqual(replayAnalytics(db,'owner').trades.map(t=>[t.ticker,t.netPL]).sort(),[['MGC',140],['MNQ',28]]);
+  const projection=replayAnalytics(db,'owner');
+  assert.deepEqual(projection.trades.map(t=>[t.ticker,t.netPL]).sort(),[['MGC',140],['MNQ',28]]);
+  assert.deepEqual(projection.trades.map(t=>[t.replayTradeId,t.revealedAt,t.replayOrder]),completed.trades!.map((t,i)=>[t.id,t.revealedAt,i]));
+  const {calculateAnalytics,calculateWinRate,groupTradesByDate}=require('../../../client/utils/analytics');
+  const {filterInstruments}=require('../../../client/utils/instrumentFilter');
+  assert.equal(calculateAnalytics(projection.trades).totalPL,168);
+  assert.equal(calculateWinRate(projection.trades),100);
+  assert.equal(Object.values(groupTradesByDate(projection.trades)).reduce((n:number,d:any)=>n+d.totalPL,0),168);
+  assert.equal(calculateAnalytics(filterInstruments(projection.trades,['MNQ'])).totalPL,28);
+  assert.equal(calculateAnalytics(filterInstruments(projection.trades,['MGC'])).totalPL,140);
+  assert.equal(completed.winningTradeCount,2);assert.equal(completed.decisiveTradeCount,2);
+  assert.equal(projection.accounts[0].winningTradeCount,2);assert.equal(projection.accounts[0].decisiveTradeCount,2);
  }finally{if(db.open)db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
