@@ -38,7 +38,7 @@ export function assertMarketSourceIdentities(db:Db,owner:string,start:number,end
  for(const source of cursor.sources)sourceDatasets(db,owner,start,end,source,coverage);
 }
 // Verify the exact absolute cut using a shared timestamp-only index.
-export async function verifyMarketSourceBoundaries(db:Db,owner:string,start:number,end:number,cursor:MarketCursor,dir=MARKET_DATA_NORMALIZED_DIR,settlements:{marketKey:string;time:number;price:number}[]=[],offset:(instrument:string)=>number=()=>0){
+export async function verifyMarketSourceBoundaries(db:Db,owner:string,start:number,end:number,cursor:MarketCursor,dir=MARKET_DATA_NORMALIZED_DIR,settlements:{marketKey:string;time:number;price:number;failureClock?:number}[]=[],offset:(instrument:string)=>number=()=>0){
  const coverage=replayCoverage(db,owner),ended=new Set<string>();
  const finalClock=Math.min(...cursor.sources.map(s=>s.lastTime+s.intervalSeconds));
  for(const item of settlements)if(!cursor.sources.some(s=>s.key===item.marketKey))throw Error('Settlement market unavailable.');
@@ -52,9 +52,17 @@ export async function verifyMarketSourceBoundaries(db:Db,owner:string,start:numb
    (source.nextIndex<index.length&&seconds(source.nextIndex)+source.intervalSeconds<=cursor.clock))throw Error('Historical replay boundary does not match the saved cursor.');
   if(source.nextIndex===index.length||seconds(source.nextIndex)+source.intervalSeconds>finalClock)ended.add(source.key);
   for(const item of settlements.filter(s=>s.marketKey===source.key)){
-   if(!ended.has(source.key)||item.time!==source.lastTimeRevealed)throw Error('Settlement is not at the last eligible source candle.');
+   let at=source.nextIndex-1;
+   if(item.failureClock!==undefined){
+    // Find the first completed source bar at or after the failure cut,
+    // including the current mark of any market present at that cut.
+    let lo=0,hi=source.nextIndex;
+    while(lo<hi){const mid=Math.floor((lo+hi)/2);if(seconds(mid)+source.intervalSeconds<item.failureClock)lo=mid+1;else hi=mid;}
+    at=lo;
+    if(at>=source.nextIndex||seconds(at)!==item.time)throw Error('Liquidation must use the first eligible source candle.');
+   }else if(!ended.has(source.key)||item.time!==source.lastTimeRevealed)throw Error('Settlement is not at the last eligible source candle.');
    // Use the identical source precedence as the paged OHLCV query.
-   const stamp=index.at(source.nextIndex-1)!;
+   const stamp=index.at(at)!;
    let close:number|undefined;
    for(const d of orderedPagedDatasets(datasets)){
     if(Date.parse(d.start_time)>stamp||Date.parse(d.end_time)<stamp)continue;
