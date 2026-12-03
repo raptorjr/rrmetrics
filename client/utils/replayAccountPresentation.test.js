@@ -51,3 +51,13 @@ test('virtual practice accounts collapse by default without changing classic bac
  assert.equal(accountIsCollapsed(backtest,{}),false);
  assert.equal(accountIsCollapsed(backtest,{b:true}),true);
 });
+
+
+test('account win rate uses exact wins and decisive counts across periods including breakevens',()=>{
+ const base={accountId:'a',accountName:'A',accountStartingBalance:10000,balance:10000,status:'completed'};
+ const first={...base,id:'one',sequence:1,tradeCount:4,winningTradeCount:1,decisiveTradeCount:2,winRate:50};
+ const second={...base,id:'two',sequence:2,tradeCount:3,winningTradeCount:2,decisiveTradeCount:2,winRate:100};
+ const third={...base,id:'three',sequence:3,tradeCount:3,winningTradeCount:0,decisiveTradeCount:0,winRate:0};
+ const [group]=groupReplaySessions([third,first,second]);
+ assert.equal(group.tradeCount,10);assert.equal(group.winRate,75);
+});
