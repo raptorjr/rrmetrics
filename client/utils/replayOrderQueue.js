@@ -29,6 +29,15 @@ function reconcileWorkingOrders(position,orders){
  }
  return {kept,cancelled};
 }
+// Shared by the ticket, chart menu and authoritative submission engine.
+// Immediate market adjustments are allowed to invalidate reservations;
+// reconciliation after the fill then cancels any incompatible orders.
+function validateQueuedOrderCapacity(book,direction,type,quantity){
+ if(!Array.isArray(book?.pendingOrders)||type==='market')return '';
+ if(book.pendingOrders.length>=MAX_WORKING_ORDERS)return 'Maximum working orders reached.';
+ const candidate={direction,quantity,intent:orderIntent(book.position,direction),positionId:book.position?.id??null};
+ return reconcileWorkingOrders(book.position,[...book.pendingOrders,candidate]).cancelled.length?'Working order quantities exceed available position capacity.':'';
+}
 // Preserve exact order identity even for unassessed entries and reductions.
 // Legacy V1/V2 fills remain unchanged until the new checkpoint is enabled.
 function applyQueuedFill(position,order,price,time,spec,reason){
@@ -39,4 +48,4 @@ function applyQueuedFill(position,order,price,time,spec,reason){
  const annotate=execution=>({...execution,fills:execution.fills.map((f,i)=>i===execution.fills.length-1?{...f,orderId:order.id}:f)});
  return {...result,position:result.position?annotate(result.position):null,...(result.trade?{trade:annotate(result.trade)}:{})};
 }
-module.exports={MAX_WORKING_ORDERS,orderIntent,workingOrders,reconcileWorkingOrders,applyQueuedFill};
+module.exports={MAX_WORKING_ORDERS,orderIntent,workingOrders,reconcileWorkingOrders,validateQueuedOrderCapacity,applyQueuedFill};

@@ -1,3 +1,7 @@
+## Multiple pending orders in Virtual Trading
+
+- Persistent multi-market backtests and practice sessions support independent entry and reducing orders on each market, including several scale-in and partial-exit levels. All orders appear on the corresponding charts and in the working-order list. Each can be moved or cancelled by its own ID. Existing net-position, whole-position protection and risk rules remain; aggregate reservations prevent unintended reversal or oversized positions. Automatic saving preserves the entire queue; older V2 multi-market sessions upgrade without rewriting execution evidence. Legacy V1 single-market sessions retain their original execution path for now. Browser acceptance pending.
+
 ## Market synchronization toggle in shared chart toolbar
 
 - Replaces symbol information with a link toggle beside the market selector. Enable to align visible charts immediately with the active chart and synchronize subsequent market changes, preserving independent timeframes where supported. Disable to choose markets independently. The active Sync button retains the selected theme's accent highlight, even when the pointer leaves it. The sync setting is retained in saved layouts and practice continuation. Uses TradeCanvas's native symbol synchronization; no change to execution books, pending orders or existing trades.

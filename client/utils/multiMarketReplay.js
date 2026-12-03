@@ -6,7 +6,7 @@ const {
  updateReplayLevels,validateReplayEntry,validateReplayLevels,snapReplayPrice,
  calculateTradePnl,evaluateEntryOrder,evaluateCandleExit,
 }=require('./backtestingReplay');
-const {MAX_WORKING_ORDERS,orderIntent,workingOrders,reconcileWorkingOrders,applyQueuedFill}=require('./replayOrderQueue');
+const {orderIntent,workingOrders,reconcileWorkingOrders,validateQueuedOrderCapacity,applyQueuedFill}=require('./replayOrderQueue');
 
 function createMultiMarketReplay(markets,{multipleOrders=false}={}){
  if(!Array.isArray(markets)||!markets.length)throw Error('At least one execution market is required.');
@@ -207,9 +207,9 @@ function submitMarketReplayOrder(state,key,draft){
  if(queued){
   const queuedOrder={...order,intent:orderIntent(book.position,direction)};
   if(type!=='market'){
-   if(book.pendingOrders.length>=MAX_WORKING_ORDERS)return {error:'Maximum working orders reached.'};
+   const capacityError=validateQueuedOrderCapacity(book,direction,type,quantity);
+   if(capacityError)return {error:capacityError};
    const orders=[...book.pendingOrders,queuedOrder];
-   if(reconcileWorkingOrders(book.position,orders).cancelled.length)return {error:'Working order quantities exceed available position capacity.'};
    return {state:replaceBook(next,{...book,pendingOrders:orders}),order:queuedOrder};
   }
   const reason=!book.position?'Market entry':book.position.direction===direction?'Scale in':'Scale out';
