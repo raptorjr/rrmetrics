@@ -13,7 +13,12 @@ function OpenTradingPositions({positions,orders=[],onClose,onCancel}){
    <button type="button" disabled={p.closeDisabled} title={p.closeDisabled?'Wait for a current completed candle':'Close '+p.label+' position'} aria-label={'Close '+p.label+' position'} className="shrink-0 px-2 py-1 rounded border border-border hover:bg-bg-input disabled:opacity-40" onClick={()=>onClose(p.marketKey,p.id)}>×</button>
   </div>)}
   {positions.some(p=>p.stale)&&<p className="text-text-secondary">* Last completed price; no current candle.</p>}
-  {orders.length>0&&<><h3 className="text-sm font-semibold border-t border-border pt-2">Working orders</h3>{orders.map(o=><div key={o.id} className="flex items-center gap-2"><span className="shrink-0">{o.direction==='long'?'Buy':'Sell'} × {o.quantity}</span><span className="flex-1 min-w-0 truncate" title={o.label}>{o.label} · {o.type==='limit'?'Limit':'Stop'}</span><span className="tabular-nums">{o.triggerPrice}</span><button type="button" className="px-2 py-1 border border-border rounded" aria-label={'Cancel '+o.label+' order'} onClick={()=>onCancel(o.marketKey,o.id)}>×</button></div>)}</>}
+  {orders.length>0&&<><h3 className="text-sm font-semibold border-t border-border pt-2">Working orders <span className="text-xs text-text-secondary font-normal">{orders.length}</span></h3>{orders.map(o=>{
+   const price=Number.isFinite(o.decimals)?Number(o.triggerPrice).toFixed(o.decimals):o.triggerPrice;
+   const side=o.direction==='long'?'Buy':'Sell',kind=o.type==='limit'?'Limit':'Stop';
+   const description=side+' '+o.quantity+' '+o.label+' '+kind+' @ '+price+(o.intent==='reduce'?' · Reduce only':'');
+   return <div key={o.id} className="flex items-center gap-2" title={description}><span className={'shrink-0 '+(o.direction==='long'?'text-positive':'text-negative')}>{side} × {o.quantity}</span><span className="flex-1 min-w-0 truncate">{o.label} · {kind}{o.intent==='reduce'?' · Reduce':''}</span><span className="tabular-nums whitespace-nowrap">{price}</span><button type="button" disabled={o.cancelDisabled} className="px-2 py-1 border border-border rounded disabled:opacity-40" aria-label={'Cancel '+description+' #'+o.id} onClick={()=>onCancel(o.marketKey,o.id)}>×</button></div>;
+  })}</>}
  </section>;
 }
 module.exports=OpenTradingPositions;

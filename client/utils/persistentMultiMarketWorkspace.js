@@ -5,7 +5,7 @@ const {practiceMarkets,practiceBarTransform}=require('./replayPracticeMask');
 const {replayMarketSymbol,carryPracticeLayout}=require('./replayChartMarkets');
 const {createMergedReplayCursor}=require('./mergedReplayCursor');
 const {createMultiMarketReplay}=require('./multiMarketReplay');
-const {createMarketExecutionCheckpoint,restoreMarketExecution}=require('./multiMarketCheckpoint');
+const {createMarketExecutionCheckpoint,restoreMarketExecution,upgradeMarketExecutionCheckpoint}=require('./multiMarketCheckpoint');
 const {advanceLifecycleFrame}=require('./multiMarketLifecycle');
 const {syncMarketRisk}=require('./multiMarketRisk');
 const {workingOrders}=require('./replayOrderQueue');
@@ -50,11 +50,11 @@ async function loadPersistentMarketReplay(datasets,session,request,signal){
  const series=Object.fromEntries(markets.map((m,i)=>[replayMarketSymbol(m),{market:m,loader:loaders[i],baseTimeframe:m.baseTimeframe,fingerprint:loaders[i].fingerprint,sourceMode:'paged-v1'}]));
  let state,cursor,risk,endedMarkets;
  if(saved){
-  ({state,cursor}=await restoreMarketExecution(merged,saved,session.trades??[]));
+  ({state,cursor}=await restoreMarketExecution(merged,upgradeMarketExecutionCheckpoint(saved,session.trades??[]),session.trades??[]));
   ({state,risk}=syncMarketRisk(state,{profile:session.riskProfile,session,events:saved.riskEvents??[]}));
   endedMarkets=await merged.endedMarkets(cursor);
  }else{
-  state=createMultiMarketReplay(sources);cursor=merged.initial();
+  state=createMultiMarketReplay(sources,{multipleOrders:true});cursor=merged.initial();
   do{
    if(signal?.aborted)throw Error('Historical loading cancelled.');
    const result=await advanceLifecycleFrame(merged,state,cursor,{profile:session.riskProfile,session,events:risk?.events??[]});

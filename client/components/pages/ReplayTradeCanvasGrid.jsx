@@ -1,4 +1,5 @@
 const React = require('react');
+const {workingOrders}=require('../../utils/replayOrderQueue');
 const { useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 const {createPortal}=require('react-dom');
 const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPaletteMode}=require('../../utils/replayChartTheme');
@@ -505,7 +506,7 @@ const ReplayTradeCanvasGrid = ({
       if(!isExecution(widget)){chart.setOrders([]);chart.setPositions([]);return;}
       const marketBook=bookFor(widget);
       const chartPosition=marketBook?marketBook.position:position;
-      const chartOrder=marketBook?marketBook.pendingOrder:pendingOrder;
+      const chartOrders=marketBook?workingOrders(marketBook):pendingOrder?[pendingOrder]:[];
       const chartSpec=marketBook?marketBook.spec:spec;
       const chartPrice=marketBook?marketBook.currentPrice:currentPrice;
       chart.setTradingConfig({ pricePrecision: chartSpec.decimals, tagSide,
@@ -517,11 +518,11 @@ const ReplayTradeCanvasGrid = ({
         protectiveAmountLabel: ctx => formatTradingAmounts({ ...ctx, currentPrice: snapReplayPrice(ctx.currentPrice, chartSpec) }, chartSpec, labelUnits),
         orderDetailLabel: (order, price) => formatPendingDistance(order, snapReplayPrice(price, chartSpec), chartPrice, chartSpec, labelUnits),
       });
-      chart.setOrders(chartOrder && chartOrder.type!=='market' ? [{
-        id: chartOrder.id, side: chartOrder.direction === 'long' ? 'buy' : 'sell',
-        type: chartOrder.type === 'stop_market' ? 'stop' : 'limit', price: chartOrder.triggerPrice,
-        quantity: chartOrder.quantity, draggable: true,
-      }] : []);
+      chart.setOrders(chartOrders.filter(order=>order.type!=='market').map(order=>({
+        id: order.id, side: order.direction === 'long' ? 'buy' : 'sell',
+        type: order.type === 'stop_market' ? 'stop' : 'limit', price: order.triggerPrice,
+        quantity: order.quantity, draggable: true,
+      })));
       chart.setPositions(chartPosition ? [toReplayChartPosition(chartPosition, chartSpec)] : []);
     });
   }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol,paperMode,marketBooks]);

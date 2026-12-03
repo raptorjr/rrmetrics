@@ -15,7 +15,7 @@ async function request(path){
  if(!response.ok)throw Error(data.error||'Could not load strategies.');
  return data;
 }
-function ReplayStrategyPanel({versionChange,selection,unavailable,canChange,canEdit,pending,armed,onArm,onSelect,onAnswer,onClear,onPause,position,managementObservations=[],onManagementAnswer,canObserve}){
+function ReplayStrategyPanel({versionChange,selection,unavailable,canChange,canEdit,pending,armed,onArm,onSelect,onAnswer,onClear,onPause,position,managementObservations=[],onManagementAnswer,canObserve,workingEntryCount=0}){
  const {strategy,answers}=selection;
  const [policy,setPolicy]=useState('preferred'),[details,setDetails]=useState(null),[detailsLoading,setDetailsLoading]=useState(false),[versionNumber,setVersionNumber]=useState(null),[dismissedChange,setDismissedChange]=useState(false);
  const [expanded,setExpanded]=useState(true),[choosing,setChoosing]=useState(false),[choices,setChoices]=useState([]),[choice,setChoice]=useState('none'),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -67,6 +67,7 @@ function ReplayStrategyPanel({versionChange,selection,unavailable,canChange,canE
    {canManage&&<div role="group" aria-label="Strategy view" className="flex bg-bg-input rounded p-0.5 gap-0.5">{[['entry','Entry checklist'],['management','Trade management']].map(([id,label])=><button key={id} type="button" aria-pressed={view===id} className={'flex-1 min-w-0 h-8 rounded text-[10px] '+(view===id?'bg-bg-surface text-text-primary':'text-text-secondary')} onClick={()=>{setView(id);setExpanded(true);}}>{label}</button>)}</div>}
    {managementView?<><p className="text-xs text-text-secondary">Optional observations · no order restrictions</p>{expanded&&<>{!management.length&&<p className="text-xs text-text-secondary">No trade management conditions in this version.</p>}{management.map(c=>{const latest=managementObservations.filter(e=>e.tradeId===positionId&&e.conditionId===c.id).at(-1);return <ReviewAnswer key={c.id} condition={c} answer={latest?.answer} disabled={!canObserve} onChange={a=>onManagementAnswer(c.id,a)}/>;})}<p className="text-[10px] text-text-secondary">Changes are recorded at the current simulated time. You can complete or revise your assessment after closing.</p></>}</>:<>
    {pending?<p className="text-xs text-text-secondary">{pending.strategyEvidence?'Working order · original assessment preserved':'Working order · checklist paused'}</p>:<div role="status" className={'text-xs min-h-[2rem] flex items-center '+(evaluation.eligible?'text-positive':mode==='lock'&&!armed?'text-negative':'text-warning')}>{evaluation.eligible?'Entry requirements met':mode==='lock'&&!armed?'Entry / add restricted':mode==='warn'?'Entry warning if submitted':mode==='off'?'Recording only · requirements not met':'One override armed'}</div>}
+   {!!workingEntryCount&&!pending&&<p className="text-[10px] text-text-secondary">{workingEntryCount} working {workingEntryCount===1?'entry':'entries'} · original assessments preserved</p>}
    {expanded&&<>
     {['context','entry'].map(section=>{
      const items=evaluation.checks.filter(c=>c.section===section);

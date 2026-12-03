@@ -215,7 +215,7 @@ function replayOrderMenu(price, marketPrice, presets, quantity, format, submit, 
     if(below>0&&below<marketPrice)choices.push(['long','limit','Limit Buy',below],['short','stop_market','Stop Sell',below]);
   }
   return choices.flatMap(([direction, type, label, orderPrice]) => {
-    const allowed=quantities.filter(q=>!validateReplayQuantity(options.position,direction,q));
+    const allowed=quantities.filter(q=>!validateReplayQuantity(options.position,direction,q)&&(!options.allowDraft||options.allowDraft({direction,type,quantity:q,price:orderPrice})));
     if(!allowed.length)return [];
     return [{
       label: type === 'market' ? label : label + ' @ ' + format(orderPrice),
