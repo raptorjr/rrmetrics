@@ -37,6 +37,19 @@ function createMergedReplayCursor(sources){
    ||!whole(b.time+d.intervalSeconds))fail('Historical source returned an invalid candle.');
   return {...b};
  };
+ // Production loaders can search page timestamp descriptors first.
+ // Small test/legacy loaders retain the validated binary-search fallback.
+ const firstMatching=async(i,predicate,lo=0,hi=descriptors[i].barCount)=>{
+  const loader=sources[i].loader;
+  if(loader.fingerprint!==descriptors[i].fingerprint||loader.totalBars!==descriptors[i].barCount)fail('Historical source changed.');
+  if(typeof loader.firstMatchingIndex==='function'){
+   const at=await loader.firstMatchingIndex(predicate,lo,hi);
+   if(!whole(at)||at<lo||at>hi)fail('Invalid indexed historical search.');
+   return at;
+  }
+  while(lo<hi){const mid=Math.floor((lo+hi)/2);if(predicate((await read(i,mid)).time))hi=mid;else lo=mid+1;}
+  return lo;
+ };
  // Validate shape, source identities and basic cursor invariants at every
  // call; restore additionally checks the actual preceding and next bars.
  const validate=cp=>{
@@ -118,11 +131,7 @@ function createMergedReplayCursor(sources){
  const seek=async target=>{
   if(!whole(target)||target<firstClock||target>endClock)fail('Replay seek is outside the common period.');
   const cuts=await Promise.all(descriptors.map(async(d,i)=>{
-   let lo=0,hi=d.barCount;
-   while(lo<hi){
-    const mid=Math.floor((lo+hi)/2),bar=await read(i,mid);
-    if(bar.time+d.intervalSeconds<=target)lo=mid+1;else hi=mid;
-   }
+   const lo=await firstMatching(i,time=>time+d.intervalSeconds>target);
    if(lo<1)fail('Replay seek precedes market overlap.');
    const bar=await read(i,lo-1);
    return {...d,nextIndex:lo,lastTimeRevealed:bar.time};
@@ -143,11 +152,7 @@ function createMergedReplayCursor(sources){
   while(reference<=last*1000){
    const target=nextScheduledTime(option,reference);
    if(target===null||target>last*1000)return null;
-   let lo=s.nextIndex,hi=d.barCount;
-   while(lo<hi){
-    const mid=Math.floor((lo+hi)/2),bar=await read(i,mid);
-    if(bar.time*1000<target)lo=mid+1;else hi=mid;
-   }
+   const lo=await firstMatching(i,time=>time*1000>=target,s.nextIndex);
    if(lo>=d.barCount)return null;
    const bar=await read(i,lo);
    if(bar.time>last)return null;
@@ -168,20 +173,12 @@ function createMergedReplayCursor(sources){
   const current=bucket(s.lastTimeRevealed);
   if(!Number.isFinite(current))fail('Invalid chart candle boundary.');
   if(direction==='previous'){
-   let lo=0,hi=s.nextIndex;
-   while(lo<hi){
-    const mid=Math.floor((lo+hi)/2),bar=await read(i,mid);
-    if(bucket(bar.time)<current)lo=mid+1;else hi=mid;
-   }
+   const lo=await firstMatching(i,time=>bucket(time)>=current,0,s.nextIndex);
    if(lo===0)return firstClock;
    const first=await read(i,lo);
    return Math.max(firstClock,first.time+d.intervalSeconds-1);
   }
-  let lo=s.nextIndex,hi=d.barCount;
-  while(lo<hi){
-   const mid=Math.floor((lo+hi)/2),bar=await read(i,mid);
-   if(bucket(bar.time)<=current)lo=mid+1;else hi=mid;
-  }
+  const lo=await firstMatching(i,time=>bucket(time)>current,s.nextIndex);
   // No later displayed candle before the account boundary: process the
   // remaining execution frames and settle normally.
   if(lo>=d.barCount)return endClock;

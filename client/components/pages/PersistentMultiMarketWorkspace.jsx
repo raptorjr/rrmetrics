@@ -18,7 +18,7 @@ const {replayMarketSymbol}=require('../../utils/replayChartMarkets');
 const {replayChartBucket}=require('../../utils/replayChartStep');
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const {replaySpeedAtPercent,replaySpeedPercent,replayHourDuration,clearReplayChartViewport,resetReplayChartLayout}=require('../../utils/historicalReplay');
-const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState}=require('../../utils/persistentMultiMarketWorkspace');
+const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState,canSkipIdleFrames,advanceIdleToClock}=require('../../utils/persistentMultiMarketWorkspace');
 const {marketBook,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
 const {advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition,capitalExhausted}=require('../../utils/multiMarketLifecycle');
 const {syncMarketRisk}=require('../../utils/multiMarketRisk');
@@ -193,7 +193,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  };
  // Save the old cut before a revision-checked navigation; do not show
  // the new execution state until its checkpoint has been accepted.
- const navigateInside=async(action,target)=>{
+ const navigateInside=async(action,target,scroll=true)=>{
   let m=modelRef.current;
   if(!readyNow(m)||(action==='seek'?!maySeek(m):!mayRestart(m)))throw Error('Replay navigation is not available.');
   await saveInside(true);
@@ -203,7 +203,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   if(action==='seek'&&next.state.clock===m.state.clock)return true;
   const oldLayout=captureRef.current?.();
   if(!oldLayout)throw Error('Chart layout is not ready.');
-  const restart=action==='restart',layout=restart?resetReplayChartLayout(oldLayout):clearReplayChartViewport(oldLayout);
+  const restart=action==='restart',layout=restart?resetReplayChartLayout(oldLayout):scroll?clearReplayChartViewport(oldLayout):oldLayout;
   const selection=restart?{...m.selection,answers:[]}:m.selection;
   const ticket=restart?{...m.ticket,orderType:'market',orderPrice:''}:m.ticket;
   const management=restart?[]:m.management;
@@ -214,7 +214,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   if(restart){
    observations.current.clear();noticeRef.current=null;setNotice(null);setReview(null);setReviewRefresh(n=>n+1);previousTicket.current=MARKET_DRAFT;
    setReady(false);setChartGeneration(n=>n+1);
-  }else setJumpRevision(n=>n+1);
+  }else if(scroll)setJumpRevision(n=>n+1);
   commit({...modelRef.current,...next,selection,ticket,management,loaded:restart?{...m.loaded,restoreLayout:layout,freshLayout:false}:m.loaded});
   return true;
  };
@@ -237,7 +237,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
     const m=modelRef.current;
     if(!readyNow(m)||!maySeek(m)||m.state.clock<=m.loaded.merged.firstClock)return false;
     const target=await selectedStepClock(m,'previous');
-    return await navigateInside('seek',target);
+    return await navigateInside('seek',target,false);
    }finally{navigating.current=false;}
   });
  };
@@ -251,7 +251,14 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  // jumps or expose future prices to the current chart.
  const advanceToClock=async(m,target,jump)=>{
   let count=0,lastError='';
-  while(m.state.clock<target&&!done(m)&&!stopGoTo.current&&!closing.current&&mounted.current&&!noticeRef.current?.pause){
+  // No orders, positions or enabled risk rules means no intermediate
+  // execution can occur. Use the same verified indexed cut as the slider.
+  if(canSkipIdleFrames(m.state,session,m.profile,m.overridePending)){
+   try{
+    const r=await advanceIdleToClock(m.loaded,m.state,target,session,m.profile,m.risk.events,m.overridePending);
+    if(!stopGoTo.current&&!closing.current)m={...m,state:r.state,cursor:r.cursor,risk:r.risk,endedMarkets:r.endedMarkets};
+   }catch(e){lastError=e.message;}
+  }else while(m.state.clock<target&&!done(m)&&!stopGoTo.current&&!closing.current&&mounted.current&&!noticeRef.current?.pause){
    let r;
    try{r=await advanceLifecycleFrame(m.loaded.merged,m.state,m.cursor,context(m,session));}
    catch(e){lastError=e.message;break;}
@@ -435,7 +442,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   {saveError&&<div role="alert" className="shrink-0 px-3 py-2 text-xs text-negative">{saveError}</div>}
   {loadError?<div role="alert" className="p-6 text-negative text-sm">{loadError} <button className="underline" onClick={()=>setLoadRevision(v=>v+1)}>Retry</button></div>:!loaded?<div role="status" className="p-6 text-text-secondary">Loading historical markets…</div>:<>
    <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_300px] gap-1 overflow-auto">
-    <div className="flex flex-col min-h-[320px] lg:min-h-0 min-w-0 overflow-hidden bg-bg-surface">
+    <div className="relative flex flex-col min-h-[320px] lg:min-h-0 min-w-0 overflow-hidden bg-bg-surface">
      <div className="relative flex flex-1 min-w-0 min-h-0" inert={busy&&navigating.current?true:undefined}>
       <ChartGrid key={chartGeneration} ticker={loaded.markets[0].instrument} executionMarket={loaded.markets[0]} markets={loaded.markets} marketSeries={loaded.series} marketBooks={books} onMarketFocus={changeFocus} activeViewRef={activeViewRef}
        fullHeight timeframe={loaded.markets[0].baseTimeframe} baseTimeframe={loaded.markets[0].baseTimeframe} availableTimeframes={loaded.markets[0].availableTimeframes}
@@ -459,10 +466,10 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
       </div>
       {maySeek(m)?<input type="range" disabled={!canSeek} min={loaded.merged.firstClock} max={loaded.merged.endClock} step={1} value={seekDraft??state.clock} aria-label="Replay progress" aria-valuetext={practiceTimeLabel(seekDraft??state.clock,session)} className="w-full accent-accent" onChange={e=>{setPlay(false);const value=Number(e.target.value);seekDraftRef.current=value;setSeekDraft(value);}} onPointerUp={finishSeek} onKeyUp={finishSeek} onBlur={finishSeek} onPointerCancel={()=>{seekDraftRef.current=null;setSeekDraft(null);}}/>:<div className="h-1.5 rounded-full bg-bg-input" role="progressbar" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-accent rounded-full" style={{width:progress+'%'}}/></div>}
       <div className="flex justify-between text-xs text-text-secondary"><span>{practiceTimeLabel(loaded.merged.firstClock,session)}</span><span>{practiceTimeLabel(loaded.merged.endClock,session)}</span></div>
-      {goingTo&&<div role="status" className="flex items-center justify-between text-xs text-text-secondary">Preparing scheduled jump… <button type="button" className="text-accent underline" onClick={()=>{stopGoTo.current=true;}}>Stop Go to</button></div>}
       <p className="text-xs text-text-secondary">{finished?(capitalExhausted(state,session)?'Account capital exhausted.':'Period complete. All markets settled.'):session.mode==='practice'?'Virtual practice is forward-only.':canSeek?'Seek to any frame before trading.':'Rewind and seeking are disabled after execution or risk evidence.'} {savedStatus&&' · '+savedStatus}</p>
       {(m.selectionDirty||m.overridePending)&&<p className="text-xs text-warning">Save the pending strategy or risk decision before continuing.</p>}
      </div>
+     {goingTo&&<div role="status" className="absolute z-40 top-12 right-3 max-w-[90%] flex items-center gap-3 rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs text-text-secondary shadow-lg">Preparing scheduled jump… <button type="button" className="text-accent underline whitespace-nowrap" onClick={()=>{stopGoTo.current=true;}}>Stop Go to</button></div>}
     </div>
     <aside className="min-h-0 overflow-y-auto flex flex-col gap-2 p-1 bg-bg-page">
      <TradingOrderPanel {...ticketProps}/>
