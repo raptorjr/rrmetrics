@@ -1,6 +1,6 @@
 const {virtualKey,compareTradeExits}=require('./tradeChronology');
 const {calculateAnalytics,calculateProfitFactor,calculateExpectancy}=require('./analytics');
-const {replayTradingDay,realizedByDay}=require('./replayDailyStats');
+const {replayTradingDay,executionTradingDay,realizedByDay}=require('./replayDailyStats');
 const DAY=86400000;
 const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
 const yearOf=sequence=>Math.floor((sequence-1)/12)+1;
@@ -15,18 +15,19 @@ const compareVirtualTrades=compareTradeExits;
 function preparePracticePeriod(period){
  const start=sourceDay(period.startTime),end=sourceDay(period.endTime);
  const byDay=new Map();
+ const interval=t=>[2,3].includes(period.executionVersion)?period.executionIntervals?.[t.marketKey]:undefined;
  const get=key=>{if(!key)return null;if(!byDay.has(key))byDay.set(key,{closedTrades:0,closedPnl:0,realizedCents:0,unknown:false});return byDay.get(key);};
  const trades=(period.trades||[]).map((t,index)=>({
   _id:'replay::'+period.id+'::'+t.id,domain:'practice',replaySessionId:period.id,replayTradeId:t.id,replayAccountId:period.accountId,
   virtualSequence:period.sequence,virtualOrder:index,...(Number.isFinite(t.revealedAt)?{revealedAt:t.revealedAt}:{}),ticker:t.instrument??period.instrument,direction:t.direction,
   quantity:t.direction==='short'?-t.quantity:t.quantity,enterPrice:t.entryPrice,exitPrice:t.exitPrice,
   enterTime:new Date(t.entryTime*1000).toISOString(),exitTime:new Date(t.exitTime*1000).toISOString(),
-  entryDay:replayTradingDay(t.entryTime),exitDay:replayTradingDay(t.exitTime),
+  entryDay:executionTradingDay(t.entryTime,interval(t)),exitDay:executionTradingDay(t.exitTime,interval(t)),
   manualPL:t.pnl,grossPL:t.pnl,netPL:t.pnl,fees:0,currencyCode:'USD',rMultiple:t.rMultiple??null
  })).sort(compareVirtualTrades);
  for(const t of trades){const d=get(t.exitDay);if(d){d.closedTrades++;d.closedPnl+=t.manualPL;}}
  function addRealized(t,open=false){
-  const allocation=realizedByDay(t,t.instrument??period.instrument,open);
+  const allocation=realizedByDay(t,t.instrument??period.instrument,open,interval(t));
   for(const [key,value] of Object.entries(allocation.amounts)){const d=get(key);if(d)d.realizedCents+=value;}
   for(const key of allocation.unknown){const d=get(key);if(d)d.unknown=true;}
  }
