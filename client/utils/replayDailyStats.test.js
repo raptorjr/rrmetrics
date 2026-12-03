@@ -107,3 +107,25 @@ test('historical Month isolates the current trading month while Account retains 
  assert.equal(unknown.month('2026-11-01').realizedPnl,null);
  assert.equal(unknown.account.realizedPnl,999);
 });
+
+
+test('completed-source day allocation handles straddling partial exits without changing legacy attribution',()=>{
+ const {executionTradingDay,buildMarketReplayStatistics}=require('./replayDailyStats');
+ const boundary=after,interval=120,key='MGC::',spec=INSTRUMENT_SPECS.MGC;
+ assert.equal(executionTradingDay(boundary-interval,interval),'2026-11-02');
+ assert.equal(executionTradingDay(boundary-60,interval),'2026-11-03');
+ assert.equal(executionTradingDay(boundary-60),'2026-11-02');
+ const pos=applyReplayFill(null,{id:'replay-1',direction:'long',quantity:3},100,boundary-360,spec).position;
+ const old=applyReplayFill(pos,{direction:'short',quantity:1},102,boundary-240,spec).position;
+ const partial=applyReplayFill(old,{direction:'short',quantity:1},99,boundary-60,spec).position;
+ const open={...partial,marketKey:key,instrument:'MGC'};
+ const books=[{key,instrument:'MGC',intervalSeconds:interval,position:open}];
+ const stats=buildMarketReplayStatistics([],[],books,false);
+ assert.equal(stats.day('2026-11-02').realizedPnl,20);assert.equal(stats.day('2026-11-03').realizedPnl,-10);
+ assert.equal(stats.account.realizedPnl,10);
+ const trade={...applyReplayFill(open,{direction:'short',quantity:1},103,boundary+60,spec).trade,marketKey:key,instrument:'MGC'};
+ const closed=buildMarketReplayStatistics([],[trade],[{...books[0],position:null}],false);
+ assert.equal(closed.day('2026-11-02').realizedPnl,20);assert.equal(closed.day('2026-11-03').realizedPnl,20);
+ assert.equal(closed.day('2026-11-03').total,1);assert.equal(closed.account.realizedPnl,40);
+ assert.deepEqual(realizedByDay(trade,'MGC').amounts,{'2026-11-02':1000,'2026-11-03':3000});
+});

@@ -110,3 +110,17 @@ test('practice drawdown uses completed reveal order across different execution i
  assert.deepEqual(summary.trades.map(t=>t.replayTradeId),['fast','slow']);
  assert.deepEqual(summary.curve,[0,100,50]);assert.equal(summary.trades[1].exitTime,'2026-09-01T15:02:00.000Z');
 });
+
+
+test('Practice Calendar uses source completion day for straddling executions while preserving raw fill instants',()=>{
+ const start='2026-09-01T20:00:00Z',end='2026-09-01T21:59:00Z';
+ const t={...trade('cross',start,end,20),marketKey:'NQ::',instrument:'NQ',revealedAt:ts(end)+120};
+ const p=preparePracticePeriod(period(1,'2026-09',1000,[t],{executionVersion:3,executionIntervals:{'NQ::':120},lastReplayTime:'2026-09-01T22:01:00Z'}));
+ assert.equal(p.trades[0].exitTime,'2026-09-01T21:59:00.000Z');
+ assert.equal(p.trades[0].exitDay,'2026-09-02');
+ assert.equal(p.days[0].realizedPnl,0);assert.equal(p.days[1].realizedPnl,20);
+ assert.equal(p.days[0].closedTrades,0);assert.equal(p.days[1].closedTrades,1);
+ assert.equal(p.days[1].elapsed,true);
+ const legacy=preparePracticePeriod(period(1,'2026-09',1000,[t]));
+ assert.equal(legacy.days[0].closedTrades,1);assert.equal(legacy.days[0].realizedPnl,20);
+});

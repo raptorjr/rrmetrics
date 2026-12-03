@@ -1,11 +1,9 @@
 // Account-wide risk orchestration for the future multi-market workspace.
 // Risk is optional, uses the existing profile/evidence model, and does not
 // impose broker liquidation or new position-sizing rules.
-const {evaluateMarketRisk,increasesExposure,RULES}=require('./personalRisk');
-const {replayTradingDay}=require('./replayDailyStats');
+const {evaluateMarketRisk,increasesExposure}=require('./personalRisk');
 const {advanceMarketFrame,submitMarketReplayOrder,marketBook,cancelMarketReplayOrder,closeMarketReplayPosition}=require('./multiMarketReplay');
 const {workingOrders}=require('./replayOrderQueue');
-const active=profile=>!!profile&&RULES.some(([id])=>profile.rules[id].mode!=='off');
 const locked=result=>result.rows.some(r=>r.locked);
 const riskTime=state=>state.clock-1;
 function evaluate(state,context){
@@ -25,14 +23,13 @@ function syncMarketRisk(state,context){
  const risk=evaluate(state,context);
  return {state:cancelExposure(state,risk),risk};
 }
-// Candle starts remain the recorded fill times. The last instant of the
-// completed frame selects the trading day, including bars ending at 18:00
-// NY. Risk-enabled frames spanning that day boundary are rejected rather
-// than assigning a fill to a different day from its recorded timestamp.
+// Candle starts remain the recorded fill times. All shared-engine risk
+// and daily cash attribution use the last instant of the completed source
+// candle. A straddling OHLC bar has no known intrabar fill instant: do not
+// invent one or stop the engine. Same-frame reductions precede exposure.
 function advanceRiskManagedMarketFrame(state,clock,events,context,endingMarkets=[]){
  if(context.overridePending)return {error:'Save the personal risk override before advancing playback.'};
  if(!Number.isSafeInteger(clock)||!Array.isArray(events))return {error:'Invalid replay frame.'};
- if(active(context.profile)&&events.some(e=>replayTradingDay(e?.bar?.time)!==replayTradingDay(clock-1)))return {error:'A risk-enabled execution candle crosses the trading-day boundary.'};
  let risk;
  const result=advanceMarketFrame(state,clock,events,next=>{risk=evaluate(next,context);return !locked(risk)&&(!context.allowExposure||context.allowExposure(next));},endingMarkets);
  if(result.error)return result;
@@ -41,7 +38,6 @@ function advanceRiskManagedMarketFrame(state,clock,events,context,endingMarkets=
 function submitRiskManagedMarketOrder(state,key,draft,context){
  const book=marketBook(state,key);
  if(!book||book.lastBar?.time+book.intervalSeconds!==state.clock)return {error:'No current completed candle for this market.'};
- if(active(context.profile)&&replayTradingDay(book.lastBar.time)!==replayTradingDay(riskTime(state)))return {error:'A risk-enabled execution candle crosses the trading-day boundary.'};
  const before=syncMarketRisk(state,context);
  const adding=increasesExposure(book.position,draft?.direction);
  if(adding&&(locked(before.risk)||context.overridePending))return {...before,error:'Personal risk lockout: new or increased exposure is disabled.'};
@@ -55,7 +51,6 @@ function submitRiskManagedMarketOrder(state,key,draft,context){
 function closeRiskManagedMarketPosition(state,key,positionId,context){
  const book=marketBook(state,key);
  if(!book||book.lastBar?.time+book.intervalSeconds!==state.clock)return {error:'No current completed candle for this market.'};
- if(active(context.profile)&&replayTradingDay(book.lastBar.time)!==replayTradingDay(riskTime(state)))return {error:'A risk-enabled execution candle crosses the trading-day boundary.'};
  const before=syncMarketRisk(state,context);
  const closed=closeMarketReplayPosition(before.state,key,positionId);
  if(closed.error)return {...before,error:closed.error};

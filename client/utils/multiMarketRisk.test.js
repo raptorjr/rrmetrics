@@ -81,3 +81,55 @@ test('direct close by market and position ID immediately triggers lockout and ca
  assert.equal(marketBook(r.state,a).pendingOrder,null);
  assert.equal(marketBook(r.state,b).position,null);
 });
+
+
+test('straddling candle protective loss belongs to new reveal day and blocks same-frame exposure in both book formats',()=>{
+ const boundary=Date.parse('2026-11-02T23:00:00Z')/1000;
+ const mixed=[{key:a,instrument:'MNQ',intervalSeconds:60},{key:b,instrument:'MGC',intervalSeconds:120}];
+ for(const multipleOrders of [false,true]){
+  let s=advanceMarketFrame(createMultiMarketReplay(mixed,{multipleOrders}),boundary-60,[event(a,boundary-120,100),event(b,boundary-180,200)]).state;
+  s=order(s,a,'long',1,'limit',99);
+  s=order(s,b,'long');
+  s=changeMarketProtection(s,b,marketBook(s,b).position.id,{stopPrice:197}).state;
+  const r=advanceRiskManagedMarketFrame(s,boundary,[event(a,boundary-60,100)],context());
+  assert.equal(r.error,undefined);assert.equal(r.risk.day,'2026-11-02');assert.equal(r.risk.events.length,0);
+  const next=advanceRiskManagedMarketFrame(r.state,boundary+60,[event(a,boundary,98),event(b,boundary-60,196)],context(profile(),r.risk.events));
+  assert.equal(next.error,undefined);
+  assert.equal(next.risk.day,'2026-11-03');assert.equal(next.risk.rows[0].locked,true);
+  assert.equal(next.risk.events[0].time,boundary+59);assert.equal(next.risk.events[0].value,30);
+  assert.equal(next.state.trades[0].exitTime,boundary-60);
+  assert.equal(next.state.trades[0].revealedAt,boundary+60);
+  assert.equal(marketBook(next.state,a).position,null);
+  assert.equal(require('./replayOrderQueue').workingOrders(marketBook(next.state,a)).length,0);
+  assert.equal(syncMarketRisk(next.state,context(profile(),next.risk.events)).risk.events.length,1);
+ }
+});
+test('manual reductions on a straddling completed candle trigger the same new-day limit; closing remains available',()=>{
+ const boundary=Date.parse('2026-11-02T23:00:00Z')/1000;
+ const market={key:b,instrument:'MGC',intervalSeconds:120};
+ let s=advanceMarketFrame(createMultiMarketReplay([market],{multipleOrders:true}),boundary-60,[event(b,boundary-180,200)]).state;
+ s=order(s,b,'long',2);
+ const r=advanceRiskManagedMarketFrame(s,boundary+60,[event(b,boundary-60,196)],context());
+ assert.equal(r.error,undefined);assert.equal(r.risk.rows[0].locked,false);
+ const partial=submitRiskManagedMarketOrder(r.state,b,{type:'market',direction:'short',quantity:1},context());
+ assert.equal(partial.error,undefined);assert.equal(partial.risk.rows[0].locked,true);
+ assert.equal(partial.risk.rows[0].value,40);assert.equal(partial.risk.events[0].day,'2026-11-03');
+ const c=context(profile(),partial.risk.events);
+ assert.match(submitRiskManagedMarketOrder(partial.state,b,{type:'market',direction:'long',quantity:1},c).error,/lockout/);
+ const close=closeRiskManagedMarketPosition(partial.state,b,marketBook(partial.state,b).position.id,c);
+ assert.equal(close.error,undefined);assert.equal(close.trade.pnl,-80);assert.equal(close.risk.events.length,1);
+ assert.equal(close.risk.rows[0].value,80);
+});
+test('last candle ending exactly at rollover uses old day; next reveal resets old lock',()=>{
+ const boundary=Date.parse('2026-07-06T22:00:00Z')/1000;
+ const market={key:b,instrument:'MGC',intervalSeconds:120};
+ let s=advanceMarketFrame(createMultiMarketReplay([market],{multipleOrders:true}),boundary-120,[event(b,boundary-240,200)]).state;
+ s=order(s,b,'long');s=changeMarketProtection(s,b,marketBook(s,b).position.id,{stopPrice:197}).state;
+ const old=advanceRiskManagedMarketFrame(s,boundary,[event(b,boundary-120,196)],context());
+ assert.equal(old.risk.day,'2026-07-06');assert.equal(old.risk.rows[0].locked,true);
+ const next=advanceRiskManagedMarketFrame(old.state,boundary+120,[event(b,boundary,200)],context(profile(),old.risk.events));
+ assert.equal(next.error,undefined);assert.equal(next.risk.day,'2026-07-07');
+ assert.equal(next.risk.rows[0].value,0);assert.equal(next.risk.rows[0].locked,false);
+ assert.equal(next.risk.events.length,1);
+ assert.equal(submitRiskManagedMarketOrder(next.state,b,{type:'market',direction:'long',quantity:1},context(profile(),next.risk.events)).error,undefined);
+});
