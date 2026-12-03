@@ -3,7 +3,7 @@ const {workingOrders}=require('../../utils/replayOrderQueue');
 const { useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 const {createPortal}=require('react-dom');
 const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPaletteMode}=require('../../utils/replayChartTheme');
-const {restoreReplayGridViews}=require('../../utils/replayChartViewport');
+const {restoreReplayGridViews,syncReplayJumpViews}=require('../../utils/replayChartViewport');
 const {liveChartUpdate,preserveLivePriceScale}=require('../../utils/liveChartUpdates');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const {workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution}=require('../../utils/workspaceChartFeatures');
@@ -439,7 +439,15 @@ const ReplayTradeCanvasGrid = ({
   useLayoutEffect(()=>{
     const grid=gridRef.current;if(!grid)return;
     const jumped=appliedJumpRef.current!==jumpRevision;appliedJumpRef.current=jumpRevision;
-    if(liveRef.current.pagedMode){void syncShared(jumped).catch(reportHistoryError);return;}
+    if(liveRef.current.pagedMode){
+      if(jumped&&liveRef.current.marketSeries){
+        const clock=liveRef.current.replayTime,widgets=grid.getWidgets();
+        void syncReplayJumpViews(widgets,()=>syncShared(false),
+          ()=>gridRef.current===grid&&liveRef.current.replayTime===clock&&widgets.every((w,i)=>grid.getWidgets()[i]===w)&&grid.getWidgets().length===widgets.length,
+          widget=>historyStatus(widget,clock)==='ready').catch(reportHistoryError);
+      }else void syncShared(jumped).catch(reportHistoryError);
+      return;
+    }
     grid.getWidgets().forEach(widget=>{
       if(!widgetStateRef.current.get(widget)?.loading)void syncData(widget,false,jumped);
       const symbol=widget.getSymbol(),series=cacheRef.current.get(symbol);

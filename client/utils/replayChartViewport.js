@@ -22,4 +22,23 @@ async function restoreReplayGridViews(grid,layout,isCurrent,nextFrame=()=>new Pr
   });
   return true;
 }
-module.exports={restoreReplayGridViews};
+// For an explicit time jump, preserve each chart's zoom and horizontal
+// distance from its replay frontier. Absolute offsets refer to bar ordinals
+// in the OLD series and must be translated by the change in displayed bars.
+// Keep the original manual Y range; automatic Y fit remains automatic.
+async function syncReplayJumpViews(widgets,sync,isCurrent,isReady){
+ const snapshots=widgets.map(widget=>{
+  const chart=widget.getChart(),view=chart.captureHostReplayView();
+  return {widget,chart,view,count:chart.getData().length,symbol:widget.getSymbol(),timeframe:widget.getTimeframe()};
+ });
+ await sync();
+ if(!isCurrent())return false;
+ for(const {widget,chart,view,count,symbol,timeframe} of snapshots){
+  if(!view||!count||widget.getChart()!==chart||widget.getSymbol()!==symbol||widget.getTimeframe()!==timeframe||!isReady(widget))continue;
+  const next=chart.getData().length;
+  if(!next)continue;
+  chart.restoreHostReplayView({...view,offset:view.offset+(next-count)*(view.barWidth+view.barSpacing)});
+ }
+ return true;
+}
+module.exports={restoreReplayGridViews,syncReplayJumpViews};

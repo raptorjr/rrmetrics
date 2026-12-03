@@ -174,9 +174,13 @@ function createMergedReplayCursor(sources){
   if(!Number.isFinite(current))fail('Invalid chart candle boundary.');
   if(direction==='previous'){
    const lo=await firstMatching(i,time=>bucket(time)>=current,0,s.nextIndex);
-   if(lo===0)return firstClock;
-   const first=await read(i,lo);
-   return Math.max(firstClock,first.time+d.intervalSeconds-1);
+   if(lo===0)return cp.clock;
+   // Stop on the selected market's actual previous candle completion,
+   // not the last global frame before the current bucket. A different
+   // market can trade during a gap or have a finer execution interval.
+   const previous=await read(i,lo-1),target=previous.time+d.intervalSeconds;
+   // The earlier candle is outside the common replay overlap.
+   return target<firstClock?cp.clock:target;
   }
   const lo=await firstMatching(i,time=>bucket(time)>current,s.nextIndex);
   // No later displayed candle before the account boundary: process the
