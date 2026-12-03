@@ -159,10 +159,10 @@ test('replay host disables native live status, range presets and calendar action
   for(const key of ['statusBar.range','statusBar.goToDate','statusBar.clock','hotkeys.goToDate','menu.chart.goToDate','goToDate'])assert.equal(live[key],true,key);
   for(const key of ['statusBar.rangeTimeframe','statusBar.market','statusBar.connection','replay'])assert.equal(live[key],false,key);
   assert.equal(source.split("features: replayWidgetFeatures,").length-1,2);
-  // Saved single-market replay still exposes Go to; the bounded multi-market
-  // preview deliberately has no seek support. Live continues to omit it.
-  assert.ok(source.includes("const goToButton=!liveMode&&!marketSeries&&widget.addToolbarButton({id:'rr-replay-go-to'"));
-  assert.ok(source.includes('{!liveMode&&!marketSeries&&<ReplayGoTo'));
+  // Both persistent replay hosts expose Go to. The isolated multi-market
+  // preview supplies no handler, and Live continues to omit the control.
+  assert.ok(source.includes("const goToButton=!liveMode&&(!marketSeries||onGoTo)&&widget.addToolbarButton({id:'rr-replay-go-to'"));
+  assert.ok(source.includes('{!liveMode&&(!marketSeries||onGoTo)&&<ReplayGoTo'));
 });
 
 test('shared replay status bar remains hidden outside individual widget feature roots',()=>{
