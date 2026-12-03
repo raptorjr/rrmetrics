@@ -63,7 +63,7 @@ test('internal V2 SQLite save is atomic, owner/revision scoped, source verified 
   assert.deepEqual(await saveSolo(soloPayload(1)),{revision:2});
   const soloCompleted=getReplaySession(db,'owner',solo.id)!;
   assert.equal(soloCompleted.status,'completed');assert.equal(soloCompleted.tradeCount,1);
-  assert.equal(soloCompleted.trades[0].instrument,'MNQ');
+  assert.equal(soloCompleted.trades?.[0]?.instrument,'MNQ');
   // Keep the existing multi-market projection assertions isolated.
   db.prepare('DELETE FROM replay_sessions WHERE id=?').run(solo.id);
   db.prepare('DELETE FROM replay_accounts WHERE id=?').run(solo.accountId);
