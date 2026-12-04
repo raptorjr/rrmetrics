@@ -27,10 +27,39 @@ test('pending orders move and cancel by exact identity, never real accounts or c
  assert.ok(e.mutate(ACCOUNT,id,{kind:'place',draft}).ok);
  const o=e.view(ACCOUNT).orders.find(o=>o.contractId===id);
  assert.ok(e.mutate(ACCOUNT,id,{kind:'move',id:o.id,price:5998}).ok);
- assert.equal(e.view(ACCOUNT).orders.find(o=>o.id===o.id&&o.contractId===id).limitPrice,5998);
+ assert.equal(e.view(ACCOUNT).orders.find(v=>v.id===o.id&&v.contractId===id).limitPrice,5998);
  assert.ok(e.mutate(ACCOUNT,'RR-DEMO:MNQ',{kind:'cancel',id:o.id}).error);
  assert.ok(e.mutate(ACCOUNT,id,{kind:'cancel',id:o.id}).ok);
  assert.ok(e.mutate(7,id,{kind:'place',draft}).error);
  assert.ok(e.mutate(ACCOUNT,'CON.REAL',{kind:'place',draft}).error);
  e.setOnline(false);assert.ok(e.mutate(ACCOUNT,id,{kind:'place',draft}).error);
+});
+
+test('multiple partial targets and full TP reconcile quantity and cancel orphan orders',()=>{
+ let time=1000000;const e=createDemoProviderExecution(()=>time),id='RR-DEMO:ES',tick=price=>{time+=250;e.trade({contractId:id,price,ms:time,receivedAt:time,volume:1});};
+ const send=action=>assert.ok(e.mutate(ACCOUNT,id,action).ok,JSON.stringify(action));
+ tick(6000);send({kind:'place',draft:{direction:'long',type:'market',quantity:3}});tick(6000);
+ const p=e.view(ACCOUNT).positions.find(p=>p.contractId===id);
+ send({kind:'levels',id:p.id,changes:{stopPrice:5998,targetPrice:6004}});
+ send({kind:'place',draft:{direction:'short',type:'limit',quantity:1,price:6001}});
+ send({kind:'place',draft:{direction:'short',type:'limit',quantity:1,price:6002}});
+ const pending=e.view(ACCOUNT).orders.filter(o=>o.contractId===id&&!o.demoProtection);
+ assert.equal(pending.length,2);
+ send({kind:'move',id:pending[0].id,price:6000.5});
+ tick(6000.5);assert.equal(e.view(ACCOUNT).positions.find(p=>p.contractId===id).size,2);
+ tick(6002);assert.equal(e.view(ACCOUNT).positions.find(p=>p.contractId===id).size,1);
+ tick(6004);
+ const s=e.view(ACCOUNT);assert.equal(s.positions.some(p=>p.contractId===id),false);assert.equal(s.orders.some(o=>o.contractId===id),false);
+ assert.equal(s.trades.find(t=>t.marketKey===id).reason,'Take profit');
+ assert.equal(s.trades.find(t=>t.marketKey===id).fills.filter(f=>f.kind==='exit').length,3);
+ assert.equal(e.balance(),50000+(0.5+2+4)*50);
+});
+test('account stream outage does not stop provider fills; actual trade gap suspends and explicit resume re-arms',()=>{
+ let time=1000000;const e=createDemoProviderExecution(()=>time),id='RR-DEMO:ES',tick=(price,delta=250)=>{time+=delta;e.trade({contractId:id,price,ms:time,receivedAt:time,volume:1});};
+ tick(6000);assert.ok(e.mutate(ACCOUNT,id,{kind:'place',draft:{direction:'long',type:'limit',quantity:1,price:5999}}).ok);
+ e.setOnline(false);tick(5999);assert.equal(e.view(ACCOUNT).positions.find(p=>p.contractId===id).size,1);
+ e.setOnline(true);const p=e.view(ACCOUNT).positions.find(p=>p.contractId===id);
+ assert.ok(e.mutate(ACCOUNT,id,{kind:'levels',id:p.id,changes:{stopPrice:5998}}).ok);
+ tick(5997,16000);assert.ok(e.view(ACCOUNT).suspended[id]);assert.equal(e.view(ACCOUNT).positions.find(p=>p.contractId===id).size,1);
+ assert.ok(e.mutate(ACCOUNT,id,{kind:'resume'}).ok);tick(5997);assert.equal(e.view(ACCOUNT).positions.some(p=>p.contractId===id),false);
 });

@@ -55,3 +55,18 @@ test('demo fixture has visible price levels across MNQ and MGC and external chan
  const after=await reader.snapshot('RR-DEMO-PRACTICE');
  assert.equal(after.positions.length,0);assert.equal(after.orders.length,1);assert.equal(after.orders[0].side,'Buy');
 });
+
+test('Demo pending lines stay draggable on price-only updates, real provider remains locked',()=>{
+ const s={...state,accounts:[{id:'RR-DEMO-PRACTICE'}],selected:'RR-DEMO-PRACTICE',snapshot:{accountId:'RR-DEMO-PRACTICE',positions:[],orders:[o('CON.MGC',3,{type:1,limitPrice:110,intent:'reduce'})]}};
+ const book=project(s,{demo:true}).bySymbol.MGCZ6;
+ let orders=[],positions=[],writes=0,locked=true;
+ const chart={setFeatures(){},setTradingLocked:v=>locked=v,setTradingConfig(){},getOrders:()=>orders,getPositions:()=>positions,setOrders:v=>{orders=v;writes++;},setPositions:v=>{positions=v;writes++;}};
+ const series={status:'Connected',price:100,contract:{tickSize:.1,tickValue:1}};
+ applyReadOnlyAccountOverlay(chart,book,series,'right',[],()=> '');
+ assert.equal(locked,false);assert.equal(orders[0].draggable,true);
+ const previous=writes;applyReadOnlyAccountOverlay(chart,book,{...series,price:101},'right',[],()=> '');
+ assert.equal(writes,previous);
+ const real=project(s,{demo:false}).bySymbol.MGCZ6;
+ applyReadOnlyAccountOverlay(chart,real,series,'right',[],()=> '');
+ assert.equal(locked,true);assert.equal(orders[0].draggable,false);
+});

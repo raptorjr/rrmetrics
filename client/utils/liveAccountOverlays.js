@@ -27,7 +27,7 @@ function projectLiveAccountOverlays({active,paperActive,state,markets,demo=false
  if(!snapshot)return result;
  const byContract=new Map(markets.map(m=>[m.key,m.displaySymbol]));
  const fresh=state.sync==='current'&&state.stream==='connected';
- for(const m of markets)result.bySymbol[m.displaySymbol]={contractId:m.key,positions:[],orders:[],fresh,editable:demo&&account.id==='RR-DEMO-PRACTICE'&&fresh};
+ for(const m of markets)result.bySymbol[m.displaySymbol]={contractId:m.key,positions:[],orders:[],fresh,editable:demo&&account.id==='RR-DEMO-PRACTICE'&&fresh&&!snapshot.suspended?.[m.key]};
  for(const p of snapshot.positions){
   const symbol=byContract.get(p.contractId),book=result.bySymbol[symbol];
   if(!book||!positiveSize(p.size)||!finite(p.averagePrice)||!['Long','Short'].includes(p.side)){result.unplotted++;continue;}
@@ -36,8 +36,9 @@ function projectLiveAccountOverlays({active,paperActive,state,markets,demo=false
  for(const o of snapshot.orders){
   if(demo&&o.demoProtection)continue; // explicitly linked Demo SL/TP is rendered on the position.
   const symbol=byContract.get(o.contractId),book=result.bySymbol[symbol],order=nativeOrder(o,account.id);
+  if(demo&&o.type===2)continue;
   if(!book||!order){result.unplotted++;continue;}
-  book.orders.push({...order,draggable:book.editable});
+  book.orders.push({...order,draggable:book.editable,...(demo&&o.intent?{meta:{intent:o.intent}}:{})});
  }
  return result;
 }
@@ -56,9 +57,13 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
    const amount=formatAmount({...ctx,currentPrice:mark},spec,labelUnits);
    return side+(amount?' '+amount:'');
   },
-  orderDetailLabel:order=>!book?.fresh?'Last known':order.type==='stopLimit'&&finite(order.stopPrice)?'Stop '+order.stopPrice.toFixed(spec.decimals):'',
+  protectiveAmountLabel:ctx=>book?.fresh&&finite(mark)?formatAmount(ctx,spec,labelUnits):'',
+  orderDetailLabel:order=>!book?.fresh?'Last known':order.type==='stopLimit'&&finite(order.stopPrice)?'Stop '+order.stopPrice.toFixed(spec.decimals):order.meta?.intent==='reduce'?'Reduce':'',
  });
- chart.setOrders((book?.orders??[]).map(o=>({...o,draggable:editable&&o.draggable})));
- chart.setPositions((book?.positions??[]).map(p=>({...p,pointValue:finite(spec.pointValue)?spec.pointValue:1})));
+ // Do not replace native lines on every quote.
+ const orders=(book?.orders??[]).map(o=>({...o,draggable:editable&&o.draggable}));
+ const positions=(book?.positions??[]).map(p=>({...p,pointValue:finite(spec.pointValue)?spec.pointValue:1}));
+ if(JSON.stringify(chart.getOrders?.())!==JSON.stringify(orders))chart.setOrders(orders);
+ if(JSON.stringify(chart.getPositions?.())!==JSON.stringify(positions))chart.setPositions(positions);
 }
 module.exports={projectLiveAccountOverlays,nativeOrder,applyReadOnlyAccountOverlay,readOnlyButtons,executionButtons};

@@ -60,8 +60,12 @@ function createDemoAccountReader(now=Date.now){
  let changed=false,watcher=null,online=true;
  const notify=()=>{if(online&&watcher?.accountId===ACCOUNT)watcher.changed();};
  const engine=createDemoProviderExecution(now,notify);
+ const list=()=>accounts.map(a=>({...a,balance:a.id===ACCOUNT?engine.balance():a.balance}));
  return {
-  list:async()=>accounts.map(a=>({...a,balance:a.id===ACCOUNT?engine.balance():a.balance})),
+  // In-process authoritative snapshot; no REST throttle or transitional lock.
+  readCurrent:selected=>({accounts:list(),snapshot:accounts.some(a=>a.id===selected)?engine.view(selected):null}),
+  report:engine.report,
+  list:async()=>list(),
   snapshot:async accountId=>{
    if(!accounts.some(a=>a.id===accountId))throw Error('Unknown demo account.');
    return engine.view(accountId);
@@ -95,6 +99,7 @@ function createAccountSelection(onChange,{now=Date.now,minInterval=3000,pollInte
   timer.unref?.();
  }
  function invalidate(){
+  if(reader?.readCurrent){void refresh();return;}
   dirty=true;
   if(state.snapshot&&state.sync!=='updating')set({sync:'updating'});
   if(!timer&&!inFlight)schedule();
@@ -102,6 +107,12 @@ function createAccountSelection(onChange,{now=Date.now,minInterval=3000,pollInte
  }
  async function refresh(){
   if(!reader||inFlight)return;
+  if(reader.readCurrent){
+   cancelTimer();
+   const {accounts,snapshot}=reader.readCurrent(state.selected);
+   set({accounts,snapshot,selected:snapshot?state.selected:'',listAt:now(),loading:false,error:'',sync:snapshot?'current':'idle'});
+   return;
+  }
   cancelTimer();
   const g=generation,r=++request,source=reader,selected=state.selected;
   inFlight=true;dirty=false;lastStart=now();
@@ -150,11 +161,11 @@ function createAccountSelection(onChange,{now=Date.now,minInterval=3000,pollInte
  }
  return {clear,refresh,select,attach(source,group){clear();reader=source;set({group});return refresh();},
   simulate:()=>reader?.simulate?.(),toggleStream:()=>reader?.toggleStream?.(),
-  trade:tick=>reader?.trade?.(tick),
+  trade:tick=>reader?.trade?.(tick),report:()=>reader?.report?.(),
   mutate:(accountId,contractId,action)=>{
    if(!reader?.mutate||state.selected!==accountId||state.snapshot?.accountId!==accountId||state.stream!=='connected'||state.sync!=='current'||inFlight)return {error:'Account changed or is synchronizing. Retry.'};
    const result=reader.mutate(accountId,contractId,action);
-   if(result.ok)void refresh();
+   if(result.ok&&!reader.readCurrent)void refresh();
    return result;
   }};
 }
