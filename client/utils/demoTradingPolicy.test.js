@@ -50,3 +50,24 @@ test('strategy gate requires answers or armed explicit confirmation; accepted ev
  assert.deepEqual(view().positions[0].fills[0].strategyEvidence.answers,[{id:'a',answer:'yes'}]);
  assert.deepEqual(view().policy.selection.answers,[]);
 });
+
+test('a stale strategy confirmation cannot authorize a different assessment, and reset stays within Demo',()=>{
+ const {id,tick,send,policy,view,e}=fixture();
+ assert.ok(policy({kind:'chooseStrategy',strategy,policy:'fixed'}).ok);
+ assert.ok(policy({kind:'arm'}).ok);
+ const confirmation={revision:view().policy.revision,positionId:null,quantity:0,acknowledged:true};
+ assert.ok(policy({kind:'answer',id:'a',answer:'no'}).ok);
+ assert.ok(policy({kind:'arm'}).ok);
+ assert.match(send(id,{...draft('long'),confirmation}).error,/confirmation/);
+ assert.equal(view().orders.length,0);
+ assert.ok(policy({kind:'answer',id:'a',answer:'yes'}).ok);
+ assert.ok(send(id,draft('long')).ok);tick(id,6000);
+ assert.equal(view().positions.length,1);
+ assert.ok(e.mutate(123,null,{kind:'resetFlat'}).error);
+ assert.equal(view().positions.length,1);
+ assert.ok(send(null,{kind:'resetFlat'}).ok);
+ assert.equal(view().positions.length,0);assert.equal(view().orders.length,0);
+ assert.equal(view().trades.length,0);assert.equal(e.balance(),50000);
+ assert.equal(view().policy.selection.strategy.id,'s');assert.equal(view().policy.flat,true);
+ assert.deepEqual(view().policy.selection.answers,[]);
+});
