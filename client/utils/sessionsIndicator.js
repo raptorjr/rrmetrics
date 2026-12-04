@@ -1,19 +1,21 @@
 // RR Metrics custom indicator. Native TradeCanvas inputs, style, visibility
 // and layout persistence; no execution state and no price-derived values.
+const {getDisplayTimeZone}=require('./dateUtils');
 const DAY=86400000,MINUTE=60000,MAX_DAYS=3660;
 const SLOTS=[
- {key:'asia',title:'Asia',enabled:true,name:'Asia',start:'09:00',end:'15:00',zone:'Asia/Tokyo',color:'#648cdb'},
- {key:'london',title:'London',enabled:true,name:'London',start:'08:00',end:'16:30',zone:'Europe/London',color:'#c59b50'},
- {key:'newYork',title:'New York',enabled:true,name:'New York',start:'09:30',end:'16:00',zone:'America/New_York',color:'#22a58c'},
- {key:'custom1',title:'Custom 1',enabled:false,name:'Custom 1',start:'09:30',end:'10:00',zone:'America/New_York',color:'#a78bfa'},
- {key:'custom2',title:'Custom 2',enabled:false,name:'Custom 2',start:'08:00',end:'09:00',zone:'Europe/London',color:'#e38b62'},
- {key:'custom3',title:'Custom 3',enabled:false,name:'Custom 3',start:'18:00',end:'00:00',zone:'America/New_York',color:'#72b6c8'},
+ {key:'asia',title:'Asia',enabled:true,name:'Asia',start:'09:00',end:'15:00',color:'#648cdb'},
+ {key:'london',title:'London',enabled:true,name:'London',start:'08:00',end:'16:30',color:'#c59b50'},
+ {key:'newYork',title:'New York',enabled:true,name:'New York',start:'09:30',end:'16:00',color:'#22a58c'},
+ {key:'custom1',title:'Custom 1',enabled:false,name:'Custom 1',start:'09:30',end:'10:00',color:'#a78bfa'},
+ {key:'custom2',title:'Custom 2',enabled:false,name:'Custom 2',start:'08:00',end:'09:00',color:'#e38b62'},
+ {key:'custom3',title:'Custom 3',enabled:false,name:'Custom 3',start:'18:00',end:'00:00',color:'#72b6c8'},
 ];
 const defaults={opacity:10,showLabels:true,weekdaysOnly:true};
 const inputs={opacity:{kind:'number',label:'Background opacity (%)',min:0,max:50,step:1},showLabels:{kind:'boolean',label:'Show session labels'},weekdaysOnly:{kind:'boolean',label:'Weekdays only (session start date)'}};
 const plots=[],colors=[];
 for(const s of SLOTS){
- for(const [suffix,kind,label] of [['Enabled','boolean','enabled'],['Name','text','name'],['Start','text','start (HH:MM)'],['End','text','end (HH:MM)'],['Zone','text','time zone (IANA)']]){
+ for(const [suffix,kind,label] of [['Enabled','boolean','enabled'],['Name','text','name'],['Start','text','start (chart time, HH:MM)'],['End','text','end (chart time, HH:MM)']]){
+  if(suffix==='Name'&&!s.key.startsWith('custom'))continue;
   defaults[s.key+suffix]=s[suffix.toLowerCase()];
   inputs[s.key+suffix]={kind,label:s.title+' '+label};
  }
@@ -38,14 +40,13 @@ function minuteOf(text,end=false){
  const [h,m]=text.split(':').map(Number);
  return h===24&&m===0&&end?1440:h<24&&m<60?h*60+m:null;
 }
-function normalizedSessions(params={}){
+function normalizedSessions(params={},zone='UTC'){
  const p={...defaults,...params};
  return SLOTS.flatMap((s,i)=>{
   if(p[s.key+'Enabled']!==true)return [];
-  const name=String(p[s.key+'Name']||s.title).trim().slice(0,40)||s.title;
+  const name=s.key.startsWith('custom')?(String(p[s.key+'Name']||s.title).trim().slice(0,40)||s.title):s.title;
   const start=minuteOf(p[s.key+'Start']),end=minuteOf(p[s.key+'End'],true);
-  const zone=String(p[s.key+'Zone']||'').trim();
-  if(start==null||end==null||start===end||!formatter(zone))return [];
+  if(start==null||end==null||start===end)return [];
   return [{key:s.key,name,start,end,zone,colorIndex:i*2}];
  });
 }
@@ -67,9 +68,11 @@ function wallTime(day,minute,fmt,later){
 function sessionWindow(session,day){
  const key=[session.zone,session.start,session.end,day].join('|');
  if(windowCache.has(key))return windowCache.get(key);
- const fmt=formatter(session.zone);
- const start=wallTime(day,session.start,fmt,false);
- const end=wallTime(day+(session.end<session.start?DAY:0),session.end,fmt,true);
+ const offset=typeof session.zone==='number'?session.zone:null;
+ const fmt=offset==null?formatter(session.zone):null;
+ const resolve=(d,m,later)=>offset==null?wallTime(d,m,fmt,later):d+(m-offset)*MINUTE;
+ const start=resolve(day,session.start,false);
+ const end=resolve(day+(session.end<session.start?DAY:0),session.end,true);
  return boundedSet(windowCache,key,{start,end},8192);
 }
 function inferStep(data,from,to){
@@ -110,8 +113,11 @@ function sessionRegions(sessions,viewport,weekdaysOnly=true){
  };
  const out=[];
  for(const session of sessions){
-  const fmt=formatter(session.zone);
-  const begin=localParts(low,fmt).day-DAY,finish=localParts(high,fmt).day;
+  const offset=typeof session.zone==='number'?session.zone:null;
+  const fmt=offset==null?formatter(session.zone):null;
+  if(offset==null&&!fmt)continue;
+  const dayAt=t=>offset==null?localParts(t,fmt).day:Math.floor((t+offset*MINUTE)/DAY)*DAY;
+  const begin=dayAt(low)-DAY,finish=dayAt(high);
   // Don't generate years of offscreen calendar windows on extreme zoom.
   if((finish-begin)/DAY>MAX_DAYS)continue;
   for(let day=begin;day<=finish;day+=DAY){
@@ -127,17 +133,25 @@ function sessionRegions(sessions,viewport,weekdaysOnly=true){
  return out;
 }
 const cachedRegions=new WeakMap();
-function regions(output,viewport){
+function regions(output,viewport,context){
+ // RR's chart formatter falls back to the profile display preference when
+ // the chart's zone is unset. Explicit IANA and fixed offsets take priority.
+ const zone=context?.displayTimeZone??getDisplayTimeZone();
  const old=cachedRegions.get(output),data=viewport.data,r=viewport.chartRect;
- const key=[viewport.visibleRange.from,viewport.visibleRange.to,viewport.offset,viewport.barWidth,viewport.barSpacing,r.x,r.y,r.width,r.height,data?.length,data?.[0]?.time,data?.at(-1)?.time].join('|');
+ const key=[typeof zone,zone,viewport.visibleRange.from,viewport.visibleRange.to,viewport.offset,viewport.barWidth,viewport.barSpacing,r.x,r.y,r.width,r.height,data?.length,data?.[0]?.time,data?.at(-1)?.time].join('|');
  if(old?.key===key&&old.data===data)return old.regions;
- const next=sessionRegions(output.meta.sessions,viewport,output.meta.weekdaysOnly);
+ const next=sessionRegions(output.meta.sessions.map(s=>({...s,zone})),viewport,output.meta.weekdaysOnly);
  cachedRegions.set(output,{key,data,regions:next});return next;
 }
 const plotVisible=(style,key)=>style.plots?.[key]?.visible!==false;
 const plotColor=(style,index)=>style.colors?.[index]??colors[index];
+function sessionLegendLabel(params){
+ const p={...defaults,...params};
+ const names=SLOTS.filter(s=>p[s.key+'Enabled']===true).map(s=>s.key.startsWith('custom')?(String(p[s.key+'Name']||s.title).trim().slice(0,40)||s.title):s.title);
+ return 'Sessions · '+(names.length?names.join(', '):'None');
+}
 const sessionsIndicator={
- descriptor:{id:'rr-sessions',name:'Sessions',shortName:'Sessions',placement:'overlay',category:{id:'rr-custom',label:'Custom Indicators'},readsExchangeTimeZone:true,
+ descriptor:{id:'rr-sessions',name:'Sessions',shortName:'Sessions',placement:'overlay',category:{id:'rr-custom',label:'Custom Indicators'},readsExchangeTimeZone:true,legendLabel:sessionLegendLabel,
   defaultConfig:defaults,inputs,plots,defaultStyle:{colors,lineWidths:[1],opacity:1}},
  calculate(_data,config){
   const p={...defaults,...config.params},opacity=Number(p.opacity);
@@ -146,13 +160,13 @@ const sessionsIndicator={
  // The schedule is independent of every price and of newly arriving bars.
  // The geometry below reads only the currently revealed viewport series.
  update(_data,_config,previous){return previous;},
- backgroundRects(output,viewport,style){
+ backgroundRects(output,viewport,style,context){
   const {y,height}=viewport.chartRect;
   if(!output.meta.opacity)return [];
-  return regions(output,viewport).filter(r=>plotVisible(style,r.session.key+'Background')).map(r=>({x:r.x0,y,width:r.x1-r.x0,height,color:plotColor(style,r.session.colorIndex),alpha:output.meta.opacity}));
+  return regions(output,viewport,context).filter(r=>plotVisible(style,r.session.key+'Background')).map(r=>({x:r.x0,y,width:r.x1-r.x0,height,color:plotColor(style,r.session.colorIndex),alpha:output.meta.opacity}));
  },
- render(ctx,output,viewport,style){
-  const {y,height}=viewport.chartRect,all=regions(output,viewport);
+ render(ctx,output,viewport,style,context){
+  const {y,height}=viewport.chartRect,all=regions(output,viewport,context);
   if(!all.length)return;
   ctx.save();
   ctx.lineWidth=Math.max(1,Math.min(4,style.lineWidths?.[0]??1));
@@ -184,4 +198,4 @@ const sessionsIndicator={
  },
 };
 const customChartPlugins=[{kind:'indicator',plugin:sessionsIndicator}];
-module.exports={sessionsIndicator,customChartPlugins,normalizedSessions,sessionWindow,sessionRegions};
+module.exports={sessionsIndicator,customChartPlugins,normalizedSessions,sessionWindow,sessionRegions,sessionLegendLabel};

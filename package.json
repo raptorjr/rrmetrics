@@ -41,7 +41,7 @@
     "hyparquet": "1.33.1",
     "hyparquet-compressors": "1.1.3",
     "hyparquet-writer": "0.18.0",
-    "@tradecanvas/chart": "https://pkg.pr.new/raptorjr/tradecanvas/@tradecanvas/chart@001c0e1"
+    "@tradecanvas/chart": "https://pkg.pr.new/raptorjr/tradecanvas/@tradecanvas/chart@1f1426d"
   },
   "devDependencies": {
     "@babel/core": "^7.28.5",

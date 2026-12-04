@@ -16,7 +16,7 @@ function workspaceChartFeatures(liveMode=false,hideDates=false){
 // TradeCanvas initializes both TradingManager.config.enabled and pointer
 // handlers only in its constructor. Runtime setFeatures(true) is not enough.
 function hostTradingOptions(overlayContainer,timeFormatter,intervals){
- return {overlayContainer,trading:false,chartOptions:{timeFormatter,features:{trading:true,tradingContextMenu:false,defaultTimeframeFavorites:intervals.defaults,timeframes:intervals.menu}}};
+ return {overlayContainer,trading:false,chartOptions:{timeFormatter,features:{trading:true,tradingContextMenu:false,volume:false,defaultTimeframeFavorites:intervals.defaults,timeframes:intervals.menu}}};
 }
 function workspaceAllowsExecution(liveMode,paperMode){return !liveMode||!!paperMode;}
 module.exports={workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution};
