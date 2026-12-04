@@ -2,6 +2,9 @@ const React=require('react');
 const {useState}=React;
 const {formatDateTimeEST}=require('../../utils/dateUtils');
 const {mirrorView}=require('../../utils/liveMirrorView');
+const {emptyAdvisory,liveAdvisoryRisk}=require('../../utils/liveMirrorAdvisory');
+const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
+const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
 const format=(v,digits=8)=>Number.isFinite(v)?v.toLocaleString(undefined,{maximumFractionDigits:digits}):'—';
 const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currency:'—';
 const typeName=v=>({1:'Limit',2:'Market',3:'Stop limit',4:'Stop',5:'Trailing stop',6:'Join bid',7:'Join ask'}[v]??('Type '+v));
@@ -14,11 +17,14 @@ function AccountUnavailable({rows,kind}){
  const missing=rows.filter(r=>!r.available);
  return missing.length?<p className="text-xs text-negative">{kind} unavailable for {missing.map(r=>name(r.account)).join(', ')}.</p>:null;
 }
-function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy}){
+function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,advisories,onAdvisory}){
  const [historyLimit,setHistoryLimit]=useState(25);
  const view=mirrorView(snapshot,selected),{rows,positions,orders,trades,complete}=view;
  const account=selected?rows[0]?.account:null,hasAccounts=rows.length>0,all=!selected;
  const currency=account?.currencyCode??'USD';
+ const advisory=advisories?.[selected]??emptyAdvisory();
+ const risk=liveAdvisoryRisk(advisory.profile,account,rows[0]?.history,snapshot.accountReceivedAt,Math.max(30000,snapshot.nextPollMs*snapshot.accounts.length*2+15000));
+ const ready=!!account&&!!rows[0]?.available;
  return <div className="space-y-3">
   <section className={panel}>
    <div className="flex flex-wrap gap-2 items-center justify-between"><div className="flex gap-2 flex-wrap items-center"><label className="text-xs text-text-secondary" htmlFor="rr-live-view-account">Account</label><select id="rr-live-view-account" value={selected} onChange={e=>setSelected(e.target.value)} className="rounded border border-border bg-bg-input text-text-primary px-2 py-1 text-sm"><option value="">All monitored accounts</option><optgroup label={group}>{snapshot.accounts.filter(a=>a.monitored!==false).map(a=><option key={a.id} value={String(a.id)}>{name(a)}</option>)}</optgroup></select><span className="text-xs text-text-secondary">Read-only · no market feed</span></div><button type="button" className="rounded border border-border px-2 py-1 text-xs disabled:opacity-40" disabled={busy} onClick={refresh}>{busy?'Refreshing…':'Refresh'}</button></div>
@@ -44,6 +50,7 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy})
     {!!orders.length&&<div className="overflow-auto"><table className="w-full text-xs"><thead><tr>{all&&<th className={th}>Account</th>}<th className={th}>Contract</th><th className={th}>Side / type</th><th className={th}>Qty</th><th className={th}>Filled</th><th className={th}>Price</th><th className={th}>Order ID</th></tr></thead><tbody>{orders.map(o=><tr key={o.key} className="border-t border-border">{all&&<td className={td}>{name(o.account)}</td>}<td className={td}>{o.contractId}</td><td className={td}><span className={o.side==='Buy'?'text-positive':'text-negative'}>{o.side}</span> / {typeName(o.type)}</td><td className={td}>{o.size}</td><td className={td}>{format(o.fillVolume)}{o.filledPrice!=null?' @ '+format(o.filledPrice):''}</td><td className={td}>{priceText(o)}</td><td className={td}>{o.id}</td></tr>)}</tbody></table></div>}
    </section>
   </div>
+  {account?<div key={selected} className="grid gap-3 xl:grid-cols-2"><ReplayRiskPanel monitorOnly monitorReason={risk.reason} profile={advisory.profile} rows={risk.rows} ready={ready} canAssign={ready} onPause={()=>{}} onAssign={profile=>onAdvisory(selected,{kind:'profile',profile})}/><ReplayStrategyPanel monitorOnly selection={advisory.selection} canChange={ready} canEdit={ready} onPause={()=>{}} onSelect={strategy=>onAdvisory(selected,{kind:'strategy',strategy})} onAnswer={(id,answer)=>onAdvisory(selected,{kind:'answer',id,answer})} onClear={()=>onAdvisory(selected,{kind:'clear'})}/></div>:<section className={panel}><h3 className="font-semibold text-sm">Personal risk and strategy</h3><p className="text-xs text-text-secondary">Select one monitored account to use its advisory risk profile and manual strategy checklist.</p></section>}
   <section className={panel}>
    <div className="flex flex-wrap gap-2 justify-between items-center"><h3 className="font-semibold text-sm">Recent execution legs · rolling 24 hours</h3><span className="text-xs text-text-secondary">Actual provider reports · not journal entries</span></div>
    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-secondary">{rows.map(r=><span key={r.account.id}>{name(r.account)}: {r.history?.error?'Unavailable':r.history?.receivedAt?formatDateTimeEST(r.history.receivedAt)+(r.history.truncated?' · truncated':''):'Awaiting history'}</span>)}</div>
