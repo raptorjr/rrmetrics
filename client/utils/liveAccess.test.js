@@ -42,3 +42,11 @@ test('local mirror cooldown and provider throttling are distinguished; arbitrary
  await assert.rejects(req({code:'provider_rate_limited',endpoint:'secret',retryAfterMs:5}),e=>e.retryAfterMs===60000&&!e.message.includes('secret'));
  await assert.rejects(req({error:'secret'}),e=>e.code==='unknown'&&e.retryAfterMs===60000&&!e.message.includes('secret'));
 });
+
+test('trusted cookie request does not put the unlock key in JavaScript storage or headers',async()=>{
+ const result=await liveRequest('connections',null,{},undefined,async(url,options)=>{
+  assert.equal(url,'/api/live/connections');assert.equal(options.headers['X-RR-Live-Key'],undefined);
+  assert.equal(options.credentials,'same-origin');return {ok:true,json:async()=>({connections:[],selection:null})};
+ });
+ assert.deepEqual(result.connections,[]);
+});

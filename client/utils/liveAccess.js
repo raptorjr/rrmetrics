@@ -1,10 +1,10 @@
-// Same-origin, no persistent credential or bearer token storage.
+// Same-origin. Unlock exchanges the key for an HttpOnly trusted-device proof.
 const {secureOrigin}=require('./liveDiagnostics');
 async function liveRequest(action,key,body={},signal,fetcher=fetch){
- if(!['connections','session','mirror','mirror-settings','market-catalogue','market-bars'].includes(action))throw Error('Invalid Live access operation');
- if(!/^[a-f0-9]{64}$/.test(key||''))throw Error('Enter your RR Live access key');
+ if(!['connections','session','mirror','mirror-settings','market-catalogue','market-bars','selection','lock'].includes(action))throw Error('Invalid Live access operation');
+ if(key!=null&&!/^[a-f0-9]{64}$/.test(key||''))throw Error('Enter your RR Live access key');
  let response;
- try{response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-RR-Live-Key':key},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});}
+ try{response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-RR-Live-Key':key}:{})},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});}
  catch{throw Error('Could not reach Babylon for Live access');}
  if(!response.ok){
   if((action==='mirror'||action.startsWith('market-'))&&response.status===429){

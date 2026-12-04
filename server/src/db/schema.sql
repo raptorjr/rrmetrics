@@ -712,3 +712,14 @@ CREATE TABLE IF NOT EXISTS projectx_monitor_settings (
   broker_connection_id TEXT PRIMARY KEY REFERENCES broker_connections(id) ON DELETE CASCADE,
   account_ids_json TEXT NOT NULL
 );
+
+-- Live configuration is independent of journal synchronization and orders.
+CREATE TABLE IF NOT EXISTS live_provider_settings (
+ broker_connection_id TEXT PRIMARY KEY REFERENCES broker_connections(id) ON DELETE CASCADE,
+ enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS live_workspace_selection (
+ user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+ broker_connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
+ account_id INTEGER NOT NULL CHECK(account_id>0)
+);

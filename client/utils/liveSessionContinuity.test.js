@@ -13,8 +13,8 @@ test('Live has one stable host outside page switching and display preference loa
  assert.match(page,/<LiveAccountMirror visible=\{visible\} onActivity=\{noopActivity\}\/>/);
  assert.doesNotMatch(page,/<LiveChartWorkspace|<Diagnostics/);
  const mirror=read('../components/pages/LiveAccountMirror.jsx');
- assert.match(mirror,/if\(!visible\)return null/);
- assert.match(mirror,/session.current!==s\|\|s.running/);
+ assert.doesNotMatch(mirror,/if\(!visible\)return null/);
+ assert.ok(mirror.includes('sessions.current.get(s.id)!==s||s.running'));
  assert.match(workspace,/const paper=usePaperTrading\(\)/);
  assert.match(workspace,/if\(!visible\)return null/);
  assert.match(workspace,/captureRef=\{captureRef\} restoreLayout=\{saved\.current\}/);

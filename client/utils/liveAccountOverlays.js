@@ -26,7 +26,7 @@ function projectLiveAccountOverlays({active,paperActive,state,markets,demo=false
  const snapshot=state.snapshot?.accountId===account.id?state.snapshot:null;
  if(!snapshot)return result;
  const byContract=new Map(markets.map(m=>[m.key,m.displaySymbol]));
- const fresh=state.sync==='current'&&state.stream==='connected';
+ const fresh=state.sync==='current'&&(state.stream==='connected'||state.accountFresh===true);
  for(const m of markets)result.bySymbol[m.displaySymbol]={contractId:m.key,positions:[],orders:[],fresh,editable:demo&&account.id==='RR-DEMO-PRACTICE'&&fresh&&!snapshot.suspended?.[m.key]};
  for(const p of snapshot.positions){
   const symbol=byContract.get(p.contractId),book=result.bySymbol[symbol];

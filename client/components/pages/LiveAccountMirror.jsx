@@ -1,8 +1,10 @@
 const React=require('react');
-const {useState,useRef,useEffect,useCallback}=React;
+const {useState,useRef,useEffect,useCallback,useMemo}=React;
 const {liveRequest}=require('../../utils/liveAccess');
 const {secureOrigin}=require('../../utils/liveDiagnostics');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
+const {readMirrorEvents,readMarketEvents}=require('../../utils/liveMirrorEvents');
+const {accountGroups,resolveLiveSelection}=require('../../utils/liveProviderConnections');
 const LiveMirrorWorkspace=require('./LiveMirrorWorkspace');
 const {AppModal}=require('../shared/AppModal');
 const {mergeMirrorSnapshot}=require('../../utils/liveMirrorView');
@@ -11,74 +13,178 @@ const field='rounded-md border border-border bg-bg-input px-3 py-2 text-sm text-
 const button='rounded-md border border-border px-3 py-2 text-sm disabled:opacity-40';
 function LiveAccountMirror({visible,onActivity}){
  const secure=secureOrigin(window.location,window.isSecureContext);
- const access=useRef(''),input=useRef(null),session=useRef(null),unlockingRef=useRef(null);
- const [connections,setConnections]=useState(null),[connectionId,setConnectionId]=useState(''),[selected,setSelected]=useState(''),[active,setActive]=useState(false),[busy,setBusy]=useState(false),[unlocking,setUnlocking]=useState(false),[snapshot,setSnapshot]=useState(null),[error,setError]=useState(''),[status,setStatus]=useState('Stopped');
- const [advisories,setAdvisories]=useState({});
- const [showUnlock,setShowUnlock]=useState(false),[providerEditing,setProviderEditing]=useState(false);
- const [snapshotStale,setSnapshotStale]=useState(false),[retryAt,setRetryAt]=useState(null);
+ const input=useRef(null),sessions=useRef(new Map()),unlockingRef=useRef(null),menuRef=useRef(null),selectionQueue=useRef(Promise.resolve()),selectionRevision=useRef(0),accessGeneration=useRef(0);
+ const [connections,setConnections]=useState(null),[states,setStates]=useState({}),[modes,setModes]=useState({}),[remembered,setRemembered]=useState(null),[providerMessages,setProviderMessages]=useState({});
+ const [unlocking,setUnlocking]=useState(false),[restoring,setRestoring]=useState(secure),[showUnlock,setShowUnlock]=useState(false),[showConnections,setShowConnections]=useState(false),[error,setError]=useState('');
  const [monitorEditing,setMonitorEditing]=useState(false),[monitorDraft,setMonitorDraft]=useState(null),[savingMonitor,setSavingMonitor]=useState(false);
+ const groups=useMemo(()=>accountGroups(connections,states),[connections,states]);
+ const account=resolveLiveSelection(groups,remembered),connectionId=account?.connectionId??Object.keys(states)[0]??'',selected=account?String(account.id):'',selectedKey=account?.selectionKey??'';
+ const current=states[connectionId],snapshot=current?.snapshot??null,accounts=snapshot?.accounts??[];
+ const active=Object.keys(states).length>0;
  useEffect(()=>{onActivity(active);},[active,onActivity]);
- const stop=()=>{const s=session.current;session.current=null;if(s){clearTimeout(s.timer);s.controller.abort();}setActive(false);setBusy(false);setStatus('Stopped');setSnapshot(null);setSnapshotStale(false);setRetryAt(null);setSelected('');setAdvisories({});setMonitorEditing(false);};
- const lock=()=>{stop();unlockingRef.current?.abort();unlockingRef.current=null;access.current='';setConnections(null);setConnectionId('');setUnlocking(false);setShowUnlock(false);setProviderEditing(false);setError('');};
- useEffect(()=>()=>{const s=session.current;if(s){clearTimeout(s.timer);s.controller.abort();}session.current=null;unlockingRef.current?.abort();access.current='';},[]);
+ const patch=(s,change)=>{if(sessions.current.get(s.id)!==s)return;setStates(old=>sessions.current.get(s.id)===s?{...old,[s.id]:{...old[s.id],...(typeof change==='function'?change(old[s.id]):change)}}:old);};
+ function cancelSession(s){clearTimeout(s.timer);s.stream?.abort();s.controller.abort();}
+ const stopProvider=useCallback((id,message='')=>{
+  const s=sessions.current.get(id);if(s){sessions.current.delete(id);cancelSession(s);}
+  setStates(old=>{const next={...old};delete next[id];return next;});
+  setProviderMessages(old=>({...old,[id]:message}));
+ },[]);
+ const stopAll=()=>{for(const s of sessions.current.values())cancelSession(s);sessions.current.clear();setStates({});};
+ const forgetAccess=()=>{stopAll();selectionRevision.current++;accessGeneration.current++;setConnections(null);setShowConnections(false);setMonitorEditing(false);};
+ useEffect(()=>{
+  if(!secure){setRestoring(false);return;}
+  const controller=new AbortController();
+  liveRequest('connections',null,{},controller.signal).then(result=>{
+   if(controller.signal.aborted)return;
+   setConnections(result.connections);setRemembered(result.selection??null);
+  }).catch(e=>{if(!controller.signal.aborted&&e.status!==403)setError(e.message);}).finally(()=>{if(!controller.signal.aborted)setRestoring(false);});
+  return()=>controller.abort();
+ },[secure]);
+ useEffect(()=>()=>{for(const s of sessions.current.values())cancelSession(s);sessions.current.clear();unlockingRef.current?.abort();selectionRevision.current++;accessGeneration.current++;},[]);
  const unlock=async e=>{
   e.preventDefault();if(!secure||unlockingRef.current)return;
   const key=input.current?.value.trim()||'';if(input.current)input.current.value='';
   const c=new AbortController();unlockingRef.current=c;setUnlocking(true);setError('');
-  try{const r=await liveRequest('connections',key,{},c.signal);if(unlockingRef.current!==c)return;access.current=key;setConnections(r.connections);setConnectionId(r.connections[0]?.id||'');setShowUnlock(false);if(r.connections.length===1)start(r.connections[0].id);else if(r.connections.length>1)setProviderEditing(true);else setError('No configured Topstep provider.');}
-  catch(e){if(unlockingRef.current===c)setError(e.message);}
+  try{
+   const r=await liveRequest('connections',key,{},c.signal);
+   if(unlockingRef.current!==c)return;
+   accessGeneration.current++;setConnections(r.connections);setRemembered(r.selection??null);setShowUnlock(false);setShowConnections(true);
+  }catch(e){if(unlockingRef.current===c)setError(e.message);}
   finally{if(unlockingRef.current===c){unlockingRef.current=null;setUnlocking(false);}}
  };
+ const lock=async()=>{
+  stopAll();setError('');
+  try{await liveRequest('lock',null);forgetAccess();setRemembered(null);}
+  catch(e){if(e.status===403)forgetAccess();else setError('Could not lock this browser. '+e.message);}
+ };
+ const refreshConnections=async()=>{
+  const generation=accessGeneration.current;
+  try{
+   const r=await liveRequest('connections',null);
+   if(generation!==accessGeneration.current)return;
+   setConnections(r.connections);
+   for(const id of sessions.current.keys())if(!r.connections.some(c=>c.id===id))stopProvider(id,'Live availability disabled');
+  }catch(e){if(generation!==accessGeneration.current)return;if(e.status===403)forgetAccess();setError(e.message);}
+ };
+ useEffect(()=>{if(visible&&connections)void refreshConnections();else if(!visible){setShowConnections(false);setMonitorEditing(false);}},[visible]);
+ useEffect(()=>{
+  if(!showConnections)return;
+  const close=e=>{if(!menuRef.current?.contains(e.target))setShowConnections(false);};
+  const escape=e=>{if(e.key==='Escape')setShowConnections(false);};
+  document.addEventListener('pointerdown',close);document.addEventListener('keydown',escape);
+  return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',escape);};
+ },[showConnections]);
  function schedule(s,at){
-  if(session.current!==s)return;
+  if(sessions.current.get(s.id)!==s)return;
   clearTimeout(s.timer);s.next=at;s.timer=setTimeout(()=>void poll(s),Math.max(0,at-Date.now()));
  }
  function invalidate(s){
-  if(session.current!==s)return;
+  if(sessions.current.get(s.id)!==s)return;
   s.dirty=true;if(!s.running)schedule(s,Math.max(Date.now(),s.earliest));
  }
- const poll=async s=>{
-  if(session.current!==s||s.running)return;
-  clearTimeout(s.timer);s.running=true;s.dirty=false;setBusy(true);setStatus('Refreshing');
-  let delay=30_000;
+ function startUserStream(s,data){
+  if(s.mode!=='websocket'||sessions.current.get(s.id)!==s)return;
+  const ids=data.accounts.filter(a=>a.monitored!==false).map(a=>a.id).sort((a,b)=>a-b).join(',');
+  if(s.streamKey===ids)return;
+  s.stream?.abort();s.streamKey=ids;
+  const controller=new AbortController();s.stream=controller;
+  patch(s,{userStream:'Connecting User stream'});
+  const valid=()=>sessions.current.get(s.id)===s&&s.stream===controller&&!controller.signal.aborted;
+  const run=async(retry=false)=>{
+   try{
+    await readMirrorEvents(null,s.id,controller.signal,batch=>{
+     if(!valid())return;
+     if(batch.status==='revoked'||batch.revoked){stopProvider(s.id,'WebSocket access revoked — reconnect explicitly');setError('WebSocket access revoked — reconnect explicitly.');return;}
+     patch(s,{userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · REST reconciliation'});
+     if(batch.dirty)invalidate(s);
+    });
+    if(valid())patch(s,{userStream:'User stream disconnected · REST reconciliation'});
+   }catch(e){
+    if(!valid())return;
+    if(e.status===409&&!retry){setTimeout(()=>{if(valid())void run(true);},1500);return;}
+    if(e.status===403){forgetAccess();setError('Live access expired. Unlock again.');return;}
+    patch(s,{userStream:'User stream unavailable · REST reconciliation'});
+   }
+  };
+  void run();
+ }
+ async function poll(s){
+  if(sessions.current.get(s.id)!==s||s.running)return;
+  clearTimeout(s.timer);s.running=true;s.dirty=false;patch(s,{busy:true,status:'Refreshing'});
+  let delay=30000;
   try{
-   const data=await liveRequest('mirror',access.current,{connectionId:s.id},s.controller.signal);
-   if(session.current!==s)return;
-   setSnapshot(old=>mergeMirrorSnapshot(old,data));setSnapshotStale(false);setRetryAt(null);setAdvisories(old=>Object.fromEntries(Object.entries(old).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false))));setSelected(old=>data.accounts.some(a=>String(a.id)===old&&a.monitored!==false)?old:String(data.accounts.find(a=>a.monitored!==false)?.id??''));setError('');setStatus(data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Monitoring');
+   const data=await liveRequest('mirror',null,{connectionId:s.id},s.controller.signal);
+   if(sessions.current.get(s.id)!==s)return;
+   s.snapshot=mergeMirrorSnapshot(s.snapshot,data);
+   patch(s,old=>({snapshot:s.snapshot,stale:false,retryAt:null,error:'',status:data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Connected',advisories:Object.fromEntries(Object.entries(old.advisories??{}).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false)))}));
+   startUserStream(s,data);
    delay=data.nextPollMs+250;s.earliest=Date.now()+Math.max(3000,data.minPollMs??data.nextPollMs)+250;
   }catch(e){
-   if(session.current!==s)return;
-   setError(e.message);setSnapshotStale(true);setStatus('Unavailable');
-   if(e.status!==429)setSnapshot(null);
-   if([401,403,404].includes(e.status)){stop();setStatus('Stopped — read access unavailable');if(e.status===403){access.current='';setConnections(null);}return;}
-   if(e.status===429){delay=(e.retryAfterMs??60000)+500;setStatus(e.code==='mirror_busy'||e.code==='mirror_cooldown'?'Waiting for RR refresh':'Rate limited — automatic backoff');setRetryAt(Date.now()+delay);}else setRetryAt(null);
+   if(sessions.current.get(s.id)!==s)return;
+   if(e.status===403){forgetAccess();setError(e.message);return;}
+   if([401,404].includes(e.status)){stopProvider(s.id,e.message);setError(e.message);return;}
+   if(e.status===429)delay=(e.retryAfterMs??60000)+500;
+   patch(s,{error:e.message,stale:true,status:e.status===429?'Waiting for retry':'Unavailable',retryAt:e.status===429?Date.now()+delay:null});
    s.earliest=Date.now()+delay;
   }finally{
    s.running=false;
-   if(session.current===s){setBusy(false);schedule(s,s.dirty?Math.max(Date.now(),s.earliest):Date.now()+delay);}
+   if(sessions.current.get(s.id)===s){patch(s,{busy:false});schedule(s,s.dirty?Math.max(Date.now(),s.earliest):Date.now()+delay);}
   }
+ }
+ function start(id,mode='rest'){
+  if(sessions.current.has(id)||!secure||!connections?.some(c=>c.id===id)||!['rest','websocket'].includes(mode))return;
+  const s={id,mode,controller:new AbortController(),timer:null,running:false,next:0,earliest:0,dirty:false,snapshot:null,stream:null,streamKey:null};
+  sessions.current.set(id,s);
+  setStates(old=>({...old,[id]:{mode,snapshot:null,status:'Connecting',busy:true,stale:false,advisories:{},userStream:mode==='websocket'?'Waiting for account snapshot':null}}));
+  setProviderMessages(old=>({...old,[id]:''}));setError('');void poll(s);
+ }
+ function remember(next){
+  const value={connectionId:next.connectionId,accountId:next.id},revision=++selectionRevision.current;
+  setRemembered(value);
+  // Serialize writes so rapid account switching cannot persist an older choice.
+  selectionQueue.current=selectionQueue.current.catch(()=>{}).then(async()=>{
+   if(revision!==selectionRevision.current)return;
+   try{await liveRequest('selection',null,value);}
+   catch(e){if(revision===selectionRevision.current)setError('Could not remember account: '+e.message);}
+  });
+ }
+ useEffect(()=>{if(connections&&account&&!remembered)remember(account);},[connections,account?.selectionKey,remembered]);
+ const selectAccount=key=>{const next=groups.flatMap(g=>g.accounts).find(a=>a.selectionKey===key);if(next)remember(next);};
+ const requestMarket=useCallback((action,body,signal)=>liveRequest(action,null,{...body,connectionId},signal),[connectionId]);
+ const readMarketStream=useCallback((ids,signal,onBatch)=>readMarketEvents(null,connectionId,ids,signal,onBatch),[connectionId]);
+ const onStreamRevoked=useCallback(()=>{stopProvider(connectionId,'WebSocket access revoked — reconnect explicitly');setError('WebSocket access revoked — reconnect explicitly.');},[connectionId,stopProvider]);
+ const refresh=()=>{const s=sessions.current.get(connectionId);if(s)invalidate(s);};
+ const saveMonitor=async()=>{
+  const s=sessions.current.get(connectionId);if(!s||savingMonitor)return;setSavingMonitor(true);
+  try{await liveRequest('mirror-settings',null,{connectionId:s.id,accountIds:monitorDraft},s.controller.signal);if(sessions.current.get(s.id)===s){setMonitorEditing(false);invalidate(s);}}
+  catch(e){if(sessions.current.get(s.id)===s)setError(e.message);}
+  finally{setSavingMonitor(false);}
  };
- const start=(id=connectionId)=>{
-  if(session.current||!secure||!access.current||!id)return;
-  const s={id,controller:new AbortController(),timer:null,running:false,next:0,earliest:0,dirty:false};session.current=s;setActive(true);setError('');setSnapshot(null);setSnapshotStale(false);setRetryAt(null);setSelected('');setAdvisories({});void poll(s);
- };
- const requestMarket=useCallback((action,body,signal)=>liveRequest(action,access.current,{...body,connectionId},signal),[connectionId]);
- // Monitoring lives outside the visible tree and remains active on navigation.
- if(!visible)return null;
- const accounts=snapshot?.accounts??[];
- const refresh=()=>{const s=session.current;if(s&&!s.running)invalidate(s);};
- const saveMonitor=async()=>{const s=session.current;if(!s||savingMonitor)return;setSavingMonitor(true);try{await liveRequest('mirror-settings',access.current,{connectionId:s.id,accountIds:monitorDraft},s.controller.signal);if(session.current===s){setMonitorEditing(false);invalidate(s);}}catch(e){if(session.current===s)setError(e.message);}finally{setSavingMonitor(false);}};
- const headerButton='w-[7.5rem] max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40';
+ // The app hides the stable Live host on navigation. Keep both the selected
+ // chart source and provider sessions mounted until explicit disconnection.
+ const headerButton='w-[7.5rem] max-w-full whitespace-nowrap rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40';
  const selectedGroup=connections?.find(c=>c.id===connectionId)?.label??'TopstepX';
  const openSettings=()=>{setMonitorDraft(snapshot?.monitorIds??null);setMonitorEditing(true);};
  return <>
-  <LiveMirrorWorkspace chartEnabled={active&&!!connections} connectionId={connectionId} requestMarket={requestMarket} snapshot={snapshot} selected={selected} setSelected={setSelected} group={selectedGroup} refresh={refresh} busy={busy} stale={snapshotStale} locked={!connections} status={active?status:connections?'Not monitoring':'Locked'} advisories={advisories} onAdvisory={(id,action)=>setAdvisories(old=>({...old,[id]:updateAdvisory(old[id],action)}))}
-   left={connections?<button type="button" className={headerButton} onClick={lock}>Lock</button>:<button type="button" disabled={!secure} className={headerButton} onClick={()=>{setError('');setShowUnlock(true);}}>Unlock</button>}
-   right={<><button type="button" title="Monitoring settings" aria-label="Monitoring settings" className="shrink-0 rounded-lg bg-bg-input border border-border px-2 py-1.5 text-sm disabled:opacity-40" disabled={!snapshot||snapshotStale} onClick={openSettings}>⚙</button>{connections&&<button type="button" className="rounded-lg border border-border bg-bg-input px-2 py-1.5 text-xs" onClick={()=>{if(active)stop();else if(connections.length===1)start(connections[0].id);else setProviderEditing(true);}}>{active?'Stop':'Start'}</button>}</>}
-   notice={<>{!secure&&<p role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">Use trusted HTTPS to unlock Live access.</p>}{error&&<p role="status" className={'shrink-0 px-3 py-2 text-xs '+(retryAt?'text-warning':'text-negative')}>{error}{retryAt?' Next automatic retry: '+formatDateTimeEST(retryAt)+'.':''}</p>}{snapshot&&snapshotStale&&<p role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">Last known account data · risk evaluation paused.</p>}</>}/>
-  {showUnlock&&<AppModal title="Unlock Live" busy={unlocking} onCancel={()=>setShowUnlock(false)}><form className="space-y-3" autoComplete="off" onSubmit={unlock}><label className="block text-xs text-text-secondary">RR Live access key<input ref={input} type="password" autoComplete="off" disabled={!secure||unlocking} required autoFocus className={field+' w-full mt-1'}/></label><p className="text-xs text-text-secondary">Uses the existing journal session. No new Topstep login, market feed or order submission.</p>{error&&<p role="alert" className="text-xs text-negative">{error}</p>}<div className="flex justify-end gap-2"><button type="button" className={button} disabled={unlocking} onClick={()=>setShowUnlock(false)}>Cancel</button><button type="submit" className={button+' bg-accent text-accent-text'} disabled={!secure||unlocking}>{unlocking?'Unlocking…':'Unlock'}</button></div></form></AppModal>}
-  {providerEditing&&connections&&<AppModal title="Choose Topstep provider" onCancel={()=>setProviderEditing(false)}><div className="space-y-3"><select aria-label="Provider" className={field+' w-full'} value={connectionId} onChange={e=>setConnectionId(e.target.value)}>{connections.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select><div className="flex justify-end"><button type="button" className={button} disabled={!connectionId} onClick={()=>{setProviderEditing(false);start(connectionId);}}>Start monitoring</button></div></div></AppModal>}
-  {monitorEditing&&snapshot&&<AppModal title="Monitored accounts" busy={savingMonitor} onCancel={()=>setMonitorEditing(false)}><div className="space-y-3 text-sm"><p className="text-xs text-text-secondary">Independent of journal import selection. All monitored accounts continue refreshing when you switch the account bar.</p><label className="flex gap-2 items-center"><input type="checkbox" checked={monitorDraft===null} onChange={e=>setMonitorDraft(e.target.checked?null:accounts.map(a=>a.id))}/>Automatically monitor all visible active accounts</label>{monitorDraft!==null&&accounts.map(a=><label key={a.id} className="flex items-center gap-2"><input type="checkbox" checked={monitorDraft.includes(a.id)} onChange={e=>setMonitorDraft(old=>e.target.checked?[...old,a.id]:old.filter(id=>id!==a.id))}/>{a.displayName??a.name}</label>)}{error&&<p role="alert" className="text-xs text-negative">{error}</p>}<div className="flex justify-end gap-2"><button type="button" className={button} disabled={savingMonitor} onClick={()=>setMonitorEditing(false)}>Cancel</button><button type="button" className={button+' bg-accent text-accent-text'} disabled={savingMonitor||snapshotStale} onClick={saveMonitor}>{savingMonitor?'Saving…':'Save'}</button></div></div></AppModal>}
+  <LiveMirrorWorkspace key={connectionId||'disconnected'} chartEnabled={!!current} connectionId={connectionId} transport={current?.mode??'rest'} requestMarket={requestMarket} readMarketStream={readMarketStream} onStreamRevoked={onStreamRevoked} snapshot={snapshot} selected={selected} selectedKey={selectedKey} setSelected={selectAccount} accountGroups={groups} group={selectedGroup} refresh={refresh} busy={current?.busy} stale={current?.stale} locked={!connections} status={current?current.status+(current.userStream?' · '+current.userStream:''):connections?'No provider connected':'Locked'} advisories={current?.advisories??{}} onAdvisory={(id,action)=>setStates(old=>old[connectionId]?{...old,[connectionId]:{...old[connectionId],advisories:{...old[connectionId].advisories,[id]:updateAdvisory(old[connectionId].advisories[id],action)}}}:old)}
+   left={connections?<div ref={menuRef} className="relative">
+    <button type="button" className={headerButton} aria-expanded={showConnections} onClick={()=>{setShowConnections(v=>!v);if(!showConnections)void refreshConnections();}}>Connections{active?' · '+Object.keys(states).length:''}</button>
+    {showConnections&&<div className="absolute left-0 top-full mt-2 w-[min(360px,calc(100vw-32px))] z-50 border border-border bg-bg-surface rounded-lg shadow-xl p-3 space-y-3">
+     <div className="flex items-center justify-between"><strong className="text-sm">Provider connections</strong><button type="button" className="text-xs underline" onClick={()=>void lock()}>Lock browser</button></div>
+     {!connections.length&&<p className="text-xs text-text-secondary">No Live-enabled providers. Enable a configured connection in Settings → Providers.</p>}
+     {connections.map(c=>{const state=states[c.id],mode=state?.mode??modes[c.id]??'rest';return <div key={c.id} className="rounded-md border border-border p-2 space-y-2">
+      <div className="flex justify-between gap-2"><strong className="text-sm truncate">{c.label}</strong><span className={'text-xs '+(state&&!state.stale?'text-positive':'text-text-secondary')}>{state?.status??'Disconnected'}</span></div>
+      <div className="flex items-center gap-2"><select aria-label={'Transport for '+c.label} className={field+' flex-1'} disabled={!!state} value={mode} onChange={e=>setModes(old=>({...old,[c.id]:e.target.value}))}><option value="rest">REST</option><option value="websocket">WebSocket</option></select><button type="button" className={button} onClick={()=>state?stopProvider(c.id):start(c.id,mode)}>{state?'Disconnect':'Connect'}</button></div>
+      {mode==='websocket'&&!state&&<p className="text-xs text-warning">WebSocket testing may sign you out of TopstepX. No orders can be sent.</p>}
+      {state?.userStream&&<p className="text-xs text-text-secondary">{state.userStream}</p>}
+      {(state?.error||providerMessages[c.id])&&<p className="text-xs text-warning">{state?.error||providerMessages[c.id]}</p>}
+     </div>;})}
+    </div>}
+   </div>:<button type="button" disabled={!secure||restoring} className={headerButton} onClick={()=>{setError('');setShowUnlock(true);}}>{restoring?'Checking…':'Unlock'}</button>}
+   right={<button type="button" title="Monitoring settings" aria-label="Monitoring settings" className="shrink-0 rounded-lg bg-bg-input border border-border px-2 py-1.5 text-sm disabled:opacity-40" disabled={!snapshot||current?.stale} onClick={openSettings}>⚙</button>}
+   notice={<>{!secure&&<p role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">Use trusted HTTPS to unlock Live access.</p>}{(error||current?.error)&&<p role="status" className="shrink-0 px-3 py-2 text-xs text-warning">{error||current.error}{current?.retryAt?' Next automatic retry: '+formatDateTimeEST(current.retryAt)+'.':''}</p>}{snapshot&&current?.stale&&<p role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">Last known account data · risk evaluation paused.</p>}</>}/>
+  {showUnlock&&visible&&<AppModal title="Unlock Live" busy={unlocking} onCancel={()=>setShowUnlock(false)}><form className="space-y-3" autoComplete="off" onSubmit={unlock}><label className="block text-xs text-text-secondary">RR Live access key<input ref={input} type="password" autoComplete="off" disabled={!secure||unlocking} required autoFocus className={field+' w-full mt-1'}/></label><p className="text-xs text-text-secondary">Trust this browser so you can manage Live connections without entering the key each time. No provider connects until you choose Connect.</p>{error&&<p role="alert" className="text-xs text-negative">{error}</p>}<div className="flex justify-end gap-2"><button type="button" className={button} disabled={unlocking} onClick={()=>setShowUnlock(false)}>Cancel</button><button type="submit" className={button+' bg-accent text-accent-text'} disabled={!secure||unlocking}>{unlocking?'Unlocking…':'Unlock'}</button></div></form></AppModal>}
+  {monitorEditing&&visible&&snapshot&&<AppModal title="Monitored accounts" busy={savingMonitor} onCancel={()=>setMonitorEditing(false)}><div className="space-y-3 text-sm"><p className="text-xs text-text-secondary">Independent of journal import selection. All monitored accounts continue refreshing when you switch the account bar.</p><label className="flex gap-2 items-center"><input type="checkbox" checked={monitorDraft===null} onChange={e=>setMonitorDraft(e.target.checked?null:accounts.map(a=>a.id))}/>Automatically monitor all visible active accounts</label>{monitorDraft!==null&&accounts.map(a=><label key={a.id} className="flex items-center gap-2"><input type="checkbox" checked={monitorDraft.includes(a.id)} onChange={e=>setMonitorDraft(old=>e.target.checked?[...old,a.id]:old.filter(id=>id!==a.id))}/>{a.displayName??a.name}</label>)}{error&&<p role="alert" className="text-xs text-negative">{error}</p>}<div className="flex justify-end gap-2"><button type="button" className={button} disabled={savingMonitor} onClick={()=>setMonitorEditing(false)}>Cancel</button><button type="button" className={button+' bg-accent text-accent-text'} disabled={savingMonitor||current?.stale} onClick={saveMonitor}>{savingMonitor?'Saving…':'Save'}</button></div></div></AppModal>}
  </>;
 }
 module.exports=LiveAccountMirror;

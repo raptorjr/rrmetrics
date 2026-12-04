@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { validLiveOrigin, verifyLiveAccess, readLiveAccessDigest } from './live-access';
+import { validLiveOrigin, verifyLiveAccess, readLiveAccessDigest,issueTrustedLiveSession,verifyTrustedLiveSession,verifyLiveAuthorization,LIVE_TRUST_SECONDS } from './live-access';
 
 test('Live token access requires same-origin HTTPS or explicit loopback', () => {
   assert.equal(validLiveOrigin('http://localhost:8459','localhost:8459','same-origin'), true);
@@ -37,4 +37,17 @@ test('Live key file must exist, contain a digest and be private; rotation and di
     fs.rmSync(file);
     assert.equal(readLiveAccessDigest(file),null);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('trusted device proof is owner-bound, expires and is revoked by key rotation',()=>{
+ const key='a'.repeat(64),digest=createHash('sha256').update(key).digest('hex'),now=Date.now();
+ const proof=issueTrustedLiveSession(digest,'owner',now);
+ assert.equal(verifyTrustedLiveSession(proof,digest,'owner',now),true);
+ assert.equal(verifyTrustedLiveSession(proof,digest,'different',now),false);
+ assert.equal(verifyTrustedLiveSession(proof,'b'.repeat(64),'owner',now),false);
+ assert.equal(verifyTrustedLiveSession(proof,null,'owner',now),false);
+ assert.equal(verifyTrustedLiveSession(proof,digest,'owner',now+LIVE_TRUST_SECONDS*1000),false);
+ assert.equal(verifyTrustedLiveSession(proof.slice(0,-1)+'x',digest,'owner',now),false);
+ assert.equal(verifyLiveAuthorization('wrong',proof,digest,'owner'),false);
+ assert.equal(verifyLiveAuthorization(undefined,proof,digest,'owner'),true);
 });

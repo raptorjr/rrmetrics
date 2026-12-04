@@ -21,7 +21,7 @@ function mergeRestBars(previous,incoming,initial=false){
  const result=[...map.values()].sort((a,b)=>a.time-b.time).slice(-MAX_BARS);
  return result.length===previous.length&&result.every((b,i)=>b===previous[i])?previous:result;
 }
-function createRestChartSource({request,signal,onChange,onStatus,now=Date.now}){
+function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,polling=true}){
  let markets=[],series={},visible=[],cursor=0,timer=null,nextAt=0,stopped=false,queue=Promise.resolve(),primary=null;
  const pending=new Map();
  const alive=()=>!stopped&&!signal.aborted;
@@ -91,8 +91,8 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now}){
    primary=markets.find(m=>m.instrument==='MNQ'&&m.contract.activeContract)||markets.find(m=>m.contract.activeContract)||markets[0];
    visible=[primary.displaySymbol];publish();
    await load(primary.displaySymbol);
-   if(alive()){onStatus('REST candles · no tick stream');timer=setTimeout(tick,Math.max(500,nextAt-now()));}
-  }catch(e){if(alive()){onStatus(e.message);if(markets.length)timer=setTimeout(tick,Math.max(500,nextAt-now()));}}
+   if(alive()){onStatus(polling?'REST candles · no tick stream':'REST history ready');if(polling)timer=setTimeout(tick,Math.max(500,nextAt-now()));}
+  }catch(e){if(alive()){onStatus(e.message);if(polling&&markets.length)timer=setTimeout(tick,Math.max(500,nextAt-now()));}}
  }
  function stop(){stopped=true;clearTimeout(timer);}
  signal.addEventListener('abort',stop,{once:true});
