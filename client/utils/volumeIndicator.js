@@ -111,12 +111,17 @@ const volumeChartPlugins=[{kind:'indicator',plugin:volumeIndicator},{kind:'indic
 // setting disabled. This flag is also carried into the next Practice month.
 function migrateVolumeLayout(layout){
  return {...layout,cells:layout.cells.map(cell=>{
-  const chart=cell.chart,indicators=chart?.indicators??[];
   const legacy=cell.settings?.volumeVisible!==false;
-  if(!chart||Number(chart.version)<2)return cell;
-  if(!legacy||indicators.some(ind=>ind.id===VOLUME_ID||ind.id===PANE_ID))return {...cell,settings:{...cell.settings,volumeVisible:false}};
+  const settings={...cell.settings,volumeVisible:false};
+  // Legacy v1 never promised an indicator list. Upgrade only to v2,
+  // so its missing v3 style overrides are not interpreted as an explicit reset.
+  const chart=cell.chart??(legacy?null:{version:2,indicators:[],drawings:[]});
+  if(!chart)return {...cell,settings};
+  const indicators=Array.isArray(chart.indicators)?chart.indicators:[];
+  const version=Number(chart.version)>=2?chart.version:2;
+  if(!legacy||indicators.some(ind=>ind.id===VOLUME_ID||ind.id===PANE_ID))return {...cell,settings,chart:{...chart,version,indicators}};
   let id='rr-volume-migrated',n=1;while(indicators.some(ind=>ind.instanceId===id))id='rr-volume-migrated-'+n++;
-  return {...cell,settings:{...cell.settings,volumeVisible:false},chart:{...chart,indicators:[{id:VOLUME_ID,instanceId:id,params:{}},...indicators]}};
+  return {...cell,settings,chart:{...chart,version,indicators:[{id:VOLUME_ID,instanceId:id,params:{}},...indicators]}};
  })};
 }
 function markManagedVolumeLayout(layout){
