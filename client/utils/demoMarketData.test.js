@@ -54,3 +54,16 @@ test('Live workspace defaults to offline demo and provider authentication is exp
  assert.match(source,/if\(method!=='stored'\|\|!secure\|\|unlockRef\.current\|\|session\.current\)return/);
  assert.match(source,/value=\{method\} disabled=\{!!paper\.state\}/);
 });
+
+test('offline multi-market demo routes independent bars and ticks without provider connections',async()=>{
+ const controller=new AbortController(),updates={},ticks=[];let clock=time;
+ const session=startDemoSession({symbol:'MNQ',additionalSymbols:['MGC','ES'],signal:controller.signal,onStatus:()=>{},onData:d=>updates[d.symbol]=d,onTrade:(t,root)=>ticks.push([t.contractId,root]),now:()=>clock+=250,random:()=>.5,intervalMs:10});
+ try{
+  assert.deepEqual(Object.keys(updates),['MNQ','MGC','ES']);
+  assert.deepEqual(ticks,[['RR-DEMO:MNQ','MNQ'],['RR-DEMO:MGC','MGC'],['RR-DEMO:ES','ES']]);
+  assert.notEqual(updates.MNQ.bars,updates.MGC.bars);
+  assert.equal(updates.MGC.status,'Connected');
+  await new Promise(r=>setTimeout(r,35));assert.ok(ticks.length>=6);
+  controller.abort();const count=ticks.length;await new Promise(r=>setTimeout(r,30));assert.equal(ticks.length,count);
+ }finally{controller.abort();session.close();}
+});

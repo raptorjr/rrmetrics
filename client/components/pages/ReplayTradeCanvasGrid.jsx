@@ -271,6 +271,7 @@ const ReplayTradeCanvasGrid = ({
   };
   const loadMarket=async symbol=>{
     const supplied=liveRef.current.marketSeries?.[symbol];
+    if(liveMode){if(supplied?.market&&Array.isArray(supplied.candles))return supplied;throw Error('Live chart market is unavailable: '+symbol);}
     if(supplied?.market&&supplied.loader)return supplied;
     const cached=cacheRef.current.get(symbol);if(cached)return cached;
     if(requestsRef.current.has(symbol))return requestsRef.current.get(symbol);
@@ -337,7 +338,7 @@ const ReplayTradeCanvasGrid = ({
     const captured=markManagedVolumeLayout({...grid.captureLayout(),rrMultiSymbol:true});
     const raw=sharedIndicatorsRef.current?.rewrite(captured)??captured;
     const sources={};
-    for(const symbol of layoutSymbols(raw,liveRef.current.executionSymbol)){
+    for(const symbol of liveMode?[]:layoutSymbols(raw,liveRef.current.executionSymbol)){
       const supplied=liveRef.current.marketSeries?.[symbol];
       if(symbol===liveRef.current.executionSymbol&&!supplied?.loader)continue;
       const series=supplied?.loader?supplied:cacheRef.current.get(symbol);
@@ -557,7 +558,7 @@ const ReplayTradeCanvasGrid = ({
       });
       requestsRef.current.set(symbol,work);
     });
-  },[baseCandles,baseTimeframe,pagedSource,replayTime,jumpRevision,gridRevision]);
+  },[baseCandles,baseTimeframe,pagedSource,replayTime,jumpRevision,gridRevision,liveMode?marketSeries:null]);
 
   useEffect(()=>{
     const grid=gridRef.current;
@@ -571,7 +572,7 @@ const ReplayTradeCanvasGrid = ({
           await Promise.all(symbols.filter(s=>s!==executionSymbol||liveRef.current.marketSeries?.[s]?.loader).map(async symbol=>{
             const series=await loadMarket(symbol);
             const savedSource=restoreLayout.rrContextSources?.[symbol];
-            if(!freshLayout){
+            if(!liveMode&&!freshLayout){
               if(!savedSource)throw Error('Saved context source provenance is missing: '+symbol);
               verifyContextSource(series,savedSource);
             }
@@ -662,7 +663,7 @@ const ReplayTradeCanvasGrid = ({
     });
   },[chartExecutions,executionOptions,executionSymbol,gridRevision,paperMode,marketBooks,executionHistory]);
   useEffect(()=>{
-    if(!marketBooks)return;
+    if(!marketBooks&&!liveMode)return;
     const widgets=gridRef.current?.getWidgets()||[],widget=widgets[Math.min(activeChartRef.current,widgets.length-1)];
     if(widget)interactionRef.current.onMarketFocus?.(marketFor(widget.getSymbol())?.key);
   },[gridRevision,activeChart]);
@@ -739,6 +740,8 @@ const ReplayTradeCanvasGrid = ({
         const state=widgetStateRef.current.get(widget),cell=hostRef.current?.querySelectorAll('.tcw-grid-cell')[index];
         const series=cacheRef.current.get(widget.getSymbol());
         const history=historyStatus(widget);
+        const liveStatus=liveMode?seriesFor(widget.getSymbol())?.status:null;
+        if(liveMode&&liveStatus&&liveStatus!=='Connected'&&cell&&!state?.loading)return createPortal(<div role="status" className="absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs text-warning shadow-sm">{liveStatus}</div>,cell,'live-status-'+index);
         const behind=!pagedMode&&series?.loader&&series.loader.nextPageStart+timeframeSeconds(series.baseTimeframe)<=replayTime;
         const waiting=pagedMode&&history!=='ready';
         // Routine clock updates briefly put an otherwise populated chart behind.

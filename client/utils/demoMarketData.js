@@ -3,6 +3,7 @@
 // Explicit DEMO contract IDs can never match a provider contract.
 const {INSTRUMENT_SPECS,createDemoCandles,snapReplayPrice}=require('./backtestingReplay');
 const {createMinuteSeries}=require('./liveMarketData');
+const {subscriptionSymbols}=require('./liveMarketCatalogue');
 function createDemoMarket(symbol,initialTime,random=Math.random){
  if(!Object.hasOwn(INSTRUMENT_SPECS,symbol)||!Number.isFinite(initialTime))throw Error('Unsupported demo instrument.');
  const spec=INSTRUMENT_SPECS[symbol],cutoff=Math.floor(initialTime/60000)*60000;
@@ -27,15 +28,19 @@ function createDemoMarket(symbol,initialTime,random=Math.random){
  }
  return {step,snapshot};
 }
-function startDemoSession({symbol,signal,onStatus,onData,onTrade,now=Date.now,random=Math.random,intervalMs=250}){
+function startDemoSession({symbol,additionalSymbols=[],signal,onStatus,onData,onTrade,now=Date.now,random=Math.random,intervalMs=250}){
  if(signal?.aborted)throw Error('Cancelled');
- const demo=createDemoMarket(symbol,now(),random);
+ const start=now(),markets=subscriptionSymbols(symbol,additionalSymbols).map(root=>({root,demo:createDemoMarket(root,start,random)}));
  let timer=null,closed=false;
  const close=()=>{if(closed)return;closed=true;clearInterval(timer);signal?.removeEventListener('abort',close);};
  const tick=()=>{
   if(closed||signal?.aborted)return;
-  const t=demo.step(now());
-  if(t){onTrade?.(t);if(!closed)onData(demo.snapshot());}
+  const at=now();
+  for(const {root,demo} of markets){
+   if(closed||signal?.aborted)return;
+   const t=demo.step(at);
+   if(t){onTrade?.(t,root);if(!closed)onData({...demo.snapshot(),symbol:root,status:'Connected'});}
+  }
  };
  signal?.addEventListener('abort',close,{once:true});
  try{

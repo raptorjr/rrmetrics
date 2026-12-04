@@ -4,6 +4,7 @@ const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const {secureOrigin}=require('../../utils/liveDiagnostics');
 const {startMarketSession}=require('../../utils/liveMarketData');
 const {startDemoSession}=require('../../utils/demoMarketData');
+const {LIVE_SYMBOLS,subscriptionSymbols,liveMarketSpec,liveMarketCatalogue,liveChartSeries}=require('../../utils/liveMarketCatalogue');
 const {liveRequest}=require('../../utils/liveAccess');
 const usePaperTrading=require('../../utils/usePaperTrading');
 const {createAccountSelection,createDemoAccountReader}=require('../../utils/liveAccounts');
@@ -35,7 +36,10 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
  if(!accountSelection.current)accountSelection.current=createAccountSelection(setAccountState);
  const layoutCache=useRef(null);
  const secure=secureOrigin(window.location,window.isSecureContext);
- const [symbol,setSymbol]=useState('MNQ'),[live,setLive]=useState(false),[status,setStatus]=useState('Disconnected'),[active,setActive]=useState(false),[data,setData]=useState(null),[chartError,setChartError]=useState('');
+ const [symbol,setSymbol]=useState('MNQ'),[live,setLive]=useState(false),[status,setStatus]=useState('Disconnected'),[active,setActive]=useState(false),[snapshots,setSnapshots]=useState({}),[chartError,setChartError]=useState('');
+ const [additionalSymbols,setAdditionalSymbols]=useState(['MGC','ES']),[focusedKey,setFocusedKey]=useState(null);
+ const symbols=useMemo(()=>subscriptionSymbols(symbol,additionalSymbols),[symbol,additionalSymbols]);
+ const data=snapshots[symbol]??null;
  const user=useRef(null),key=useRef(null),session=useRef(null),accessInput=useRef(null),accessKey=useRef(''),unlockRef=useRef(null);
  const [method,setMethod]=useState('demo'),[connections,setConnections]=useState(null),[connectionId,setConnectionId]=useState(''),[unlocking,setUnlocking]=useState(false),[accessError,setAccessError]=useState('');
  const [generation,setGeneration]=useState(0);
@@ -59,15 +63,15 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
   e.preventDefault();if(session.current||(!demo&&!secure))return;
   if(method==='stored'&&(!accessKey.current||!connectionId))return;
   if(method==='manual'&&(!key.current?.value||!user.current?.value))return;
-  const controller=new AbortController();session.current=controller;accountSelection.current.clear();paper.disconnect();setActive(true);setData(null);setChartError('');setGeneration(v=>v+1);
+  const controller=new AbortController();session.current=controller;accountSelection.current.clear();paper.disconnect();setActive(true);setSnapshots({});setFocusedKey(null);setChartError('');setGeneration(v=>v+1);
   const username=method==='manual'?user.current.value.trim():'',apiKey=method==='manual'?key.current.value.trim():'';
   if(key.current)key.current.value='';
   const getSession=method==='stored'?signal=>liveRequest('session',accessKey.current,{connectionId},signal):undefined;
   try{
-   const callbacks={symbol,signal:controller.signal,onStatus:s=>{
+   const callbacks={symbol,additionalSymbols,signal:controller.signal,onStatus:s=>{
     if(session.current!==controller)return;paper.onStatus(s);setStatus(s);
     if(s.startsWith('Disconnected')){controller.abort();session.current=null;accountSelection.current.clear();setActive(false);}
-   },onData:d=>{if(session.current===controller)setData(d);},onTrade:t=>{if(session.current===controller)paper.onTrade(t);},onIntegrityIssue:()=>{if(session.current===controller)paper.onIntegrityIssue();}};
+   },onData:d=>{if(session.current===controller)setSnapshots(old=>({...old,[d.symbol]:d}));},onTrade:(t,root)=>{if(session.current===controller&&root===symbol)paper.onTrade(t);},onIntegrityIssue:root=>{if(session.current===controller&&root===symbol)paper.onIntegrityIssue();}};
    // The demo branch never enters provider auth, REST or WebSocket code.
    if(demo){startDemoSession(callbacks);void accountSelection.current.attach(createDemoAccountReader(),'Demo (offline)');}
    else await startMarketSession({...callbacks,username,apiKey,getSession,live,onAccountReader:reader=>{
@@ -75,16 +79,24 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
    }});
   }catch(e){if(session.current===controller){controller.abort();session.current=null;accountSelection.current.clear();paper.disconnect();setActive(false);setStatus('Connection failed — '+(e.message||'Unknown error'));}}
  };
- const market=useMemo(()=>data?{key:data.contract.id,instrument:data.contract.name,sourceSymbol:data.contract.name,displaySymbol:data.contract.name,label:data.contract.name,baseTimeframe:'1m',availableTimeframes:['1m','2m','3m','5m','10m','15m','30m','1h','2h','4h','1d']}:null,[data?.contract.id]);
- const markets=useMemo(()=>market?[market]:[],[market]);
- const spec=useMemo(()=>({decimals:Math.max(0,String(data?.contract.tickSize||0.25).split('.')[1]?.length||0),tickSize:data?.contract.tickSize||0.25,tickValue:data?.contract.tickValue||0}),[data?.contract.id]);
+ // The catalogue is fixed for this connection generation; every chart shares
+ // one market series by exact identity, even when several panes use it.
+ const catalogueIdentity=JSON.stringify(symbols.map(root=>snapshots[root]?.contract??null));
+ const markets=useMemo(()=>liveMarketCatalogue(symbols,snapshots),[catalogueIdentity]);
+ const market=markets.find(m=>m.instrument===symbol)??null;
+ const marketSeries=useMemo(()=>liveChartSeries(markets,snapshots,active),[markets,snapshots,active]);
+ const focused=markets.find(m=>m.key===focusedKey)??market;
+ const focusedData=focused?snapshots[focused.instrument]:null;
+ const spec=liveMarketSpec(data?.contract),focusedSpec=liveMarketSpec(focusedData?.contract);
  const price=data?.quote?.price??data?.bars?.at(-1)?.close;
- const contractSpec=useMemo(()=>({decimals:Math.max(0,String(data?.contract.tickSize).split('.')[1]?.length||0),tickSize:data?.contract.tickSize,pointValue:data?.contract.tickValue/data?.contract.tickSize}),[data?.contract.id]);
+ const focusedPrice=focusedData?.quote?.price??focusedData?.bars?.at(-1)?.close;
+ const contractSpec=spec;
  const paperHere=!!paper.state&&paper.state.contractId===data?.contract.id;
- const ready=!!data&&!!market;
+ const paperFocused=paperHere&&focused?.key===market?.key;
+ const ready=!!data&&!!market&&markets.length===symbols.length;
  const [copyStatus,setCopyStatus]=useState('');
  const copyFeedReport=async()=>{
-  const lines=['RR Live feed report v4','Source: '+(data.source==='demo'?'synthetic demo':'ProjectX'),'Status: '+status,'Price quotes: '+data.quoteCount,'Market trades: '+data.tradeCount,'Trade batches: '+data.tradeBatches,'Quote batches: '+data.quoteBatches,'Sparse quotes: '+data.sparseQuotes,'Rejected trades: '+data.invalidTrades,'Rejected quotes: '+data.invalidQuotes,'Trades outside retained stream window: '+data.beforeCutoff,'Rejected trade reasons: '+JSON.stringify(data.invalidTradeReasons),'Rejected quote reasons: '+JSON.stringify(data.invalidQuoteReasons),'Bars: '+data.bars.length,'Last candle: '+new Date(data.bars.at(-1).time*1000).toISOString(),'Paper timing (receipt minus source, ms): '+JSON.stringify(paper.timingReport()),'Paper suspension: '+(paper.state?.pausedReason||'none')];
+  const lines=['RR Live feed report v5 (initial market)','Source: '+(data.source==='demo'?'synthetic demo':'ProjectX'),'Status: '+status,'Price quotes: '+data.quoteCount,'Market trades: '+data.tradeCount,'Trade batches: '+data.tradeBatches,'Quote batches: '+data.quoteBatches,'Sparse quotes: '+data.sparseQuotes,'Rejected trades: '+data.invalidTrades,'Rejected quotes: '+data.invalidQuotes,'Trades outside retained stream window: '+data.beforeCutoff,'Rejected trade reasons: '+JSON.stringify(data.invalidTradeReasons),'Rejected quote reasons: '+JSON.stringify(data.invalidQuoteReasons),'Bars: '+data.bars.length,'Last candle: '+new Date(data.bars.at(-1).time*1000).toISOString(),'Paper timing (receipt minus source, ms): '+JSON.stringify(paper.timingReport()),'Paper suspension: '+(paper.state?.pausedReason||'none')];
   try{await navigator.clipboard.writeText(lines.join('\n'));setCopyStatus('Copied');}catch{setCopyStatus('Could not copy report.');}
  };
  const money=value=>Number.isFinite(value)?(value<0?'-':'')+String.fromCharCode(36)+Math.abs(value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
@@ -96,20 +108,21 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
   {demo&&<div className="shrink-0 rounded-lg border border-border bg-bg-surface px-3 py-2 flex items-center justify-between gap-2 text-xs"><strong className="text-warning">DEMO · Synthetic market data</strong><span className="text-text-secondary">No Topstep connection or real orders.</span></div>}
   <section className="shrink-0 rounded-xl border border-border bg-bg-surface p-3 space-y-3">
    {!active&&!demo&&!secure&&<p role="alert" className="text-sm text-text-secondary">Use HTTPS or the existing localhost SSH tunnel to connect. Credentials are disabled on insecure origins.</p>}
-   {!active&&<div className="flex flex-wrap gap-2 items-center"><label className="text-xs text-text-secondary">Connection source<select className={field+' mt-1'} value={method} disabled={!!paper.state} onChange={e=>{lock();setData(null);setStatus('Disconnected');setShowFeedDetails(false);setMethod(e.target.value);}}><option value="demo">Demo (offline)</option><option value="stored">Existing Topstep provider</option><option value="manual">Manual credentials</option></select></label>{connections&&method==='stored'&&<button type="button" className="px-3 py-2 rounded-lg border border-border text-sm self-end" onClick={lock}>Lock Live access</button>}</div>}
+   {!active&&<div className="flex flex-wrap gap-2 items-center"><label className="text-xs text-text-secondary">Connection source<select className={field+' mt-1'} value={method} disabled={!!paper.state} onChange={e=>{lock();setSnapshots({});setFocusedKey(null);setAdditionalSymbols(e.target.value==='demo'?['MGC','ES']:[]);setStatus('Disconnected');setShowFeedDetails(false);setMethod(e.target.value);}}><option value="demo">Demo (offline)</option><option value="stored">Existing Topstep provider</option><option value="manual">Manual credentials</option></select></label>{connections&&method==='stored'&&<button type="button" className="px-3 py-2 rounded-lg border border-border text-sm self-end" onClick={lock}>Lock Live access</button>}</div>}
    {!active&&method==='stored'&&!connections&&<form onSubmit={e=>{e.preventDefault();unlock();}} className="flex flex-wrap items-end gap-2" autoComplete="off"><label className="text-xs text-text-secondary flex-1 min-w-[180px]">RR Live access key<input ref={accessInput} type="password" autoComplete="off" spellCheck={false} required disabled={!secure||unlocking} className={field+' mt-1'}/></label><button type="submit" disabled={!secure||unlocking} className="px-4 py-2 rounded-lg bg-accent text-accent-text text-sm font-medium disabled:opacity-50">{unlocking?'Unlocking…':'Unlock'}</button><p className="w-full text-xs text-text-secondary">One-time server setup required. Run <code className="break-all">docker exec rrmetrics node server/scripts/live-access-key.cjs</code> in Unraid. Keep the generated key private. Your Topstep API key stays on Babylon.</p>{accessError&&<p role="alert" className="w-full text-sm text-negative">{accessError}</p>}</form>}
    <form onSubmit={connect} autoComplete="off" className={active?'hidden':'flex flex-wrap gap-2 items-end'}>
     {!active&&method==='stored'&&connections&&<label className="text-xs text-text-secondary flex-1 min-w-[150px]">Topstep provider<select className={field+' mt-1'} value={connectionId} onChange={e=>setConnectionId(e.target.value)}>{connections.length?connections.map(c=><option key={c.id} value={c.id}>{c.label}</option>):<option value="">No configured Topstep connection</option>}</select></label>}
     {!active&&method==='manual'&&<><label className="text-xs text-text-secondary flex-1 min-w-[130px]">Topstep username<input ref={user} required disabled={!secure} autoComplete="off" autoCapitalize="none" spellCheck={false} className={field+' mt-1'}/></label>
     <label className="text-xs text-text-secondary flex-1 min-w-[130px]">API key<input ref={key} type="password" required disabled={!secure} autoComplete="off" spellCheck={false} className={field+' mt-1'}/></label></>}
-    <label className="text-xs text-text-secondary">Instrument<select value={symbol} disabled={active||!!paper.state} onChange={e=>setSymbol(e.target.value)} className={field+' mt-1'}>{['MNQ','MGC','ES','NQ','GC','MES'].map(s=><option key={s}>{s}</option>)}</select></label>
+    <label className="text-xs text-text-secondary">Initial market<select value={symbol} disabled={active||!!paper.state} onChange={e=>setSymbol(e.target.value)} className={field+' mt-1'}>{LIVE_SYMBOLS.map(s=><option key={s}>{s}</option>)}</select></label>
+    <fieldset className="text-xs text-text-secondary" disabled={active||!!paper.state}><legend>Additional markets</legend><div className="flex flex-wrap gap-2 mt-1">{LIVE_SYMBOLS.filter(s=>s!==symbol).map(s=><label key={s} className="flex items-center gap-1"><input type="checkbox" checked={additionalSymbols.includes(s)} onChange={e=>setAdditionalSymbols(old=>e.target.checked?[...new Set([...old,s])]:old.filter(v=>v!==s))}/>{s}</label>)}</div></fieldset>
     {!demo&&<label className="text-xs text-text-secondary">Data entitlement<select value={live?'live':'sim'} disabled={active||!!paper.state} onChange={e=>setLive(e.target.value==='live')} className={field+' mt-1'}><option value="sim">Simulated</option><option value="live">Live</option></select></label>}
     {!active&&<button key="connect" type="submit" className="px-4 py-2 rounded-lg bg-accent text-accent-text text-sm font-medium disabled:opacity-50" disabled={(!demo&&!secure)||(method==='stored'&&(!connections||!connectionId))}>{demo?'Open demo':'Connect'}</button>}
    </form>
    <div className="flex flex-wrap items-center justify-between gap-2">
-    <div className="flex items-center flex-wrap gap-3"><strong className="text-sm text-text-primary">{demo?'Demo': 'TopstepX'}</strong><p role="status" className={'text-xs '+(status==='Connected'?'text-positive':'text-text-secondary')}>{status}</p><span className="text-xs text-text-secondary">{paper.state?(paperDemo?'DEMO PAPER':'PAPER TRADING'):'Chart only'}</span></div>
+    <div className="flex items-center flex-wrap gap-3"><strong className="text-sm text-text-primary">{demo?'Demo': 'TopstepX'}</strong><p role="status" className={'text-xs '+(status==='Connected'?'text-positive':'text-text-secondary')}>{status}</p><span className="text-xs text-text-secondary">{paper.state?(paperDemo?'DEMO PAPER':'PAPER TRADING'):'Chart only'}{ready?' · '+markets.length+' market'+(markets.length===1?'':'s'):''}</span></div>
     <div className="flex flex-wrap gap-2 items-center">
-     {ready&&!paper.state&&<button type="button" disabled={!active||status!=='Connected'} onClick={()=>paper.start(data.contract.id,contractSpec)} className="rounded-lg bg-accent text-accent-text px-3 py-1.5 text-xs font-semibold disabled:opacity-40">Start Paper Trading</button>}
+     {ready&&!paper.state&&<button type="button" disabled={!active||status!=='Connected'||focused?.key!==market?.key} onClick={()=>paper.start(data.contract.id,contractSpec)} className="rounded-lg bg-accent text-accent-text px-3 py-1.5 text-xs font-semibold disabled:opacity-40">Start temporary Paper ({symbol})</button>}
      {active&&<button key="disconnect" type="button" className="px-3 py-1.5 rounded-lg border border-border text-xs" onClick={disconnect}>Disconnect</button>}
      {ready&&<button type="button" onClick={()=>setExpandedWorkspace(v=>!v)} className="px-3 py-1.5 rounded-lg border border-border text-xs" aria-pressed={expandedWorkspace}>{expandedWorkspace?'Exit workspace view':'Workspace view'}</button>}
     </div>
@@ -120,7 +133,7 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
   {paper.state&&<div className="shrink-0 rounded-lg border border-border bg-bg-surface px-3 py-2 space-y-2 text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2">
      <div className="flex flex-wrap items-center gap-3">
-      <strong className="text-text-primary">{paperDemo?'Demo paper account':'Temporary paper account'}</strong><span className="text-text-secondary">Session only</span>
+      <strong className="text-text-primary">{paperDemo?'Demo paper account':'Temporary paper account'}</strong><span className="text-text-secondary">Session only · {symbol}</span>
       {[['Realized P/L',paper.realized],['Unrealized P/L',paper.state.position&&paper.available()?paper.unrealizedPnl:null]].map(([label,value])=><div key={label} className="whitespace-nowrap"><span className="text-text-secondary mr-1">{label}</span><strong className={value==null?'text-text-secondary':value<0?'text-negative':'text-positive'}>{money(value)}</strong></div>)}
       <div className="whitespace-nowrap"><span className="text-text-secondary mr-1">Trades</span><strong>{paper.stats.total}</strong></div>
      </div>
@@ -131,21 +144,21 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
    </div>}
   {ready&&<section data-replay-workspace className="rounded-xl border border-border bg-bg-surface flex flex-col min-w-0 overflow-hidden" style={expandedWorkspace?{minHeight:430,flex:'1 0 430px'}:{height:'max(460px, calc(100dvh - 230px))'}}>
    <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-border">
-    <div><div className="text-sm font-semibold text-text-primary">{market.label}</div><div className="text-xs text-text-secondary">1m source · {data.source==='demo'?'synthetic prices':'actual prices'} · {data.bars.length} bars</div></div>
-    <div className="text-right"><div className="font-mono text-lg text-text-primary">{Number.isFinite(price)?price.toFixed(spec.decimals):'—'}</div><div className="text-xs text-text-secondary">{data.source==='demo'?'Synthetic last price':'Last market price'}</div></div>
+    <div><div className="text-sm font-semibold text-text-primary">{focused.label}</div><div className="text-xs text-text-secondary">1m source · {focusedData.source==='demo'?'synthetic prices':'actual prices'} · {focusedData.bars.length} bars{active&&focusedData.status!=='Connected'?' · '+focusedData.status:''}</div></div>
+    <div className="text-right"><div className="font-mono text-lg text-text-primary">{Number.isFinite(focusedPrice)?focusedPrice.toFixed(focusedSpec.decimals):'—'}</div><div className="text-xs text-text-secondary">{data.source==='demo'?'Synthetic last price':'Last market price'}</div></div>
    </div>
    <div className="flex flex-1 min-h-0 min-w-0 overflow-auto flex-col lg:flex-row">
     <div className="relative flex flex-1 min-h-[320px] min-w-0">
-    <LiveChartSurface key={generation} generation={generation} layoutCache={layoutCache} contractId={data.contract.id} liveMode ticker={market.displaySymbol} executionMarket={market} markets={markets} fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={market.availableTimeframes} baseCandles={data.bars} replayTime={Math.floor(Date.now()/1000)} spec={paperHere?paper.state.spec:spec} currentPrice={paperHere?paper.currentPrice:price} onRestoreError={setChartError} paperMode={paperHere} position={paperHere?paper.state.position:null} pendingOrder={paperHere?paper.state.pendingOrder:null} closedTrades={paperHere?paper.state.trades:[]} chartMenuItems={paper.chartMenuItems} onOrderModify={paper.modifyPendingOrder} onOrderCancel={({orderId})=>paper.cancelPendingOrder(orderId)} onPositionModify={({positionId,stopLoss,takeProfit})=>paper.applyPositionLevels(positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={({positionId})=>paper.closeFromChart(positionId)}/>
+    <LiveChartSurface key={generation} generation={generation} layoutCache={layoutCache} contractId={data.contract.id} liveMode ticker={market.displaySymbol} executionMarket={market} markets={markets} marketSeries={marketSeries} onMarketFocus={setFocusedKey} fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={market.availableTimeframes} baseCandles={data.bars} replayTime={Math.floor(Date.now()/1000)} spec={paperHere?paper.state.spec:spec} currentPrice={paperHere?paper.currentPrice:price} onRestoreError={setChartError} paperMode={paperHere} position={paperHere?paper.state.position:null} pendingOrder={paperHere?paper.state.pendingOrder:null} closedTrades={paperHere?paper.state.trades:[]} chartMenuItems={paper.chartMenuItems} onOrderModify={paper.modifyPendingOrder} onOrderCancel={({orderId})=>paper.cancelPendingOrder(orderId)} onPositionModify={({positionId,stopLoss,takeProfit})=>paper.applyPositionLevels(positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={({positionId})=>paper.closeFromChart(positionId)}/>
     </div>
-    {paperHere&&<aside className="shrink-0 lg:w-[300px] overflow-y-auto p-2 border-l border-border"><TradingOrderPanel {...paper.ticket}/><div className="mt-2 rounded-lg border border-border p-3 text-xs space-y-2"><h3 className="font-semibold text-sm">Paper session statistics</h3><div className="flex justify-between"><span>Completed trades</span><strong>{paper.stats.total}</strong></div><div className="flex justify-between"><span>Win rate</span><strong>{paper.stats.winRate.toFixed(1)}%</strong></div><div className="flex justify-between"><span>Realized P/L</span><strong>{paper.realized.toFixed(2)} USD</strong></div></div></aside>}
+    {paperHere&&<aside className="shrink-0 lg:w-[300px] overflow-y-auto p-2 border-l border-border">{paperFocused?<TradingOrderPanel {...paper.ticket}/>:<div className="rounded-lg border border-border p-3 text-xs text-text-secondary">Temporary Paper is bound to {symbol}. Select its chart to manage the simulated orders. Other markets are chart-only.</div>}<div className="mt-2 rounded-lg border border-border p-3 text-xs space-y-2"><h3 className="font-semibold text-sm">Paper session statistics</h3><div className="flex justify-between"><span>Completed trades</span><strong>{paper.stats.total}</strong></div><div className="flex justify-between"><span>Win rate</span><strong>{paper.stats.winRate.toFixed(1)}%</strong></div><div className="flex justify-between"><span>Realized P/L</span><strong>{paper.realized.toFixed(2)} USD</strong></div></div></aside>}
    </div>
    <div className="shrink-0 px-3 py-2 border-t border-border text-xs text-text-secondary flex flex-wrap gap-x-3 gap-y-1">
     <span>{data.source==='demo'?'Synthetic feed · not market data':'First streamed minute may be partial.'}</span>
     {(data.invalidTrades>0||data.invalidQuotes>0)&&<span className="text-warning">Rejected: {data.invalidTrades} trades, {data.invalidQuotes} quotes.</span>}
-    {active&&status!=='Connected'&&<span className="text-warning">Chart may be stale — {status}.</span>}
+    {active&&markets.some(m=>snapshots[m.instrument]?.status!=='Connected')&&<span className="text-warning">Some market feeds may be stale.</span>}
     <button type="button" className="ml-auto underline" aria-expanded={showFeedDetails} onClick={()=>setShowFeedDetails(v=>!v)}>{showFeedDetails?'Hide feed details':'Feed details'}</button>
-    {showFeedDetails&&<div className="w-full flex items-center flex-wrap gap-3"><span>{data.quoteCount} quotes · {data.tradeCount} trades · {data.bars.length} bars</span><span>Simulation excludes fees, queue and liquidity.</span><button type="button" className="underline" onClick={copyFeedReport}>Copy feed report</button>{copyStatus&&<span role="status">{copyStatus}</span>}</div>}
+    {showFeedDetails&&<div className="w-full flex items-center flex-wrap gap-3">{markets.map(m=><span key={m.key}>{m.label}: {snapshots[m.instrument].quoteCount} quotes · {snapshots[m.instrument].tradeCount} trades · {snapshots[m.instrument].bars.length} bars</span>)}<span>Simulation excludes fees, queue and liquidity.</span><button type="button" className="underline" onClick={copyFeedReport}>Copy feed report</button>{copyStatus&&<span role="status">{copyStatus}</span>}</div>}
     {!active&&<span className="text-warning">Disconnected snapshot — not current.</span>}
     {chartError&&<span role="alert" className="text-negative">{chartError}</span>}
    </div>
