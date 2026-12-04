@@ -107,5 +107,7 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
     assert.equal((await (await laptop.request(liveUrl+'demo')).json() as any).layout.cells[0].symbol,'DEMO ES');
     assert.equal((await (await laptop.request(liveUrl+'provider')).json() as any).layout.cells[0].symbol,'ESZ6');
+    assert.equal((await saveLayout(desktop,'provider',{...layout,cells:[{...layout.cells[0],symbol:'6BZ6'}]})).status,200);
+    assert.equal((await (await laptop.request(liveUrl+'provider')).json() as any).layout.cells[0].symbol,'6BZ6');
   } finally { db.close(); }
 });

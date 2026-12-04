@@ -3,7 +3,7 @@
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
 const BASE='https://api.topstepx.com/api/';
-type Route='Account/search'|'Position/searchOpen'|'Order/searchOpen'|'Trade/search';
+type Route='Account/search'|'Position/searchOpen'|'Order/searchOpen'|'Trade/search'|'Contract/available'|'History/retrieveBars';
 type Row=Record<string,unknown>;
 export class MirrorError extends Error {
  constructor(public readonly status:401|429|502, message:string,public readonly endpoint?:Route,public readonly retryAfterMs?:number){super(message);}

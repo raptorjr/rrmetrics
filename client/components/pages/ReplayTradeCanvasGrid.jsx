@@ -43,7 +43,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
-  marketSeries=null, marketBooks=null, providerOverlays=null, demoProviderMode=false, demoExecutionHistory=null, onMarketFocus, activeViewRef, actionTrace=null,
+  marketSeries=null, marketBooks=null, providerOverlays=null, demoProviderMode=false, demoExecutionHistory=null, onMarketFocus, loadLiveSeries, onLiveSymbols, activeViewRef, actionTrace=null,
   fullHeight, captureRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -56,7 +56,7 @@ const ReplayTradeCanvasGrid = ({
   spec, currentPrice, chartMenuItems, onOrderModify, onOrderCancel, onPositionModify, onPositionClose,
 }) => {
   const interactionRef = useRef(null);
-  interactionRef.current = { chartMenuItems, onOrderModify, onOrderCancel, onPositionModify, onPositionClose, onMarketFocus, actionTrace };
+  interactionRef.current = { chartMenuItems, onOrderModify, onOrderCancel, onPositionModify, onPositionClose, onMarketFocus, loadLiveSeries, onLiveSymbols, actionTrace };
   const hostRef = useRef(null);
   const goToRef = useRef(null);
   const settingsRef = useRef(null);
@@ -272,7 +272,7 @@ const ReplayTradeCanvasGrid = ({
   };
   const loadMarket=async symbol=>{
     const supplied=liveRef.current.marketSeries?.[symbol];
-    if(liveMode){if(supplied?.market&&Array.isArray(supplied.candles))return supplied;throw Error('Live chart market is unavailable: '+symbol);}
+    if(liveMode){if(supplied?.market&&Array.isArray(supplied.candles))return supplied;if(interactionRef.current.loadLiveSeries){const loaded=await interactionRef.current.loadLiveSeries(symbol);if(loaded?.market&&Array.isArray(loaded.candles)){cacheRef.current.set(symbol,loaded);return loaded;}}throw Error('Live chart market is unavailable: '+symbol);}
     if(supplied?.market&&supplied.loader)return supplied;
     const cached=cacheRef.current.get(symbol);if(cached)return cached;
     if(requestsRef.current.has(symbol))return requestsRef.current.get(symbol);
@@ -531,6 +531,8 @@ const ReplayTradeCanvasGrid = ({
     };
   }, []);
 
+  useEffect(()=>{if(liveMode&&gridRef.current)interactionRef.current.onLiveSymbols?.(gridRef.current.getWidgets().map(w=>w.getSymbol()));},[gridRevision,liveMode]);
+  useEffect(()=>{if(liveMode&&loadLiveSeries)for(const symbol of cacheRef.current.keys())if(Object.hasOwn(marketSeries??{},symbol))cacheRef.current.delete(symbol);},[marketSeries,liveMode,loadLiveSeries]);
   const appliedJumpRef=useRef(jumpRevision);
   useLayoutEffect(()=>{
     const grid=gridRef.current;if(!grid)return;

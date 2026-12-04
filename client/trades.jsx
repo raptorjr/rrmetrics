@@ -490,7 +490,7 @@ const App = () => {
         accountBrokers={accountBrokers}
       />
       <main className="flex-1 min-w-0 min-h-screen transition-[margin] duration-200 max-lg:!ml-0" style={{ marginLeft: sidebarWidth, paddingRight: sidePanelOffset }}>
-        <div className="p-6 lg:p-8">
+        <div className={currentPage==='live'?'p-0':'p-6 lg:p-8'}>
           {syncNotification&&!dashboardSyncVisible && (
             <div role="status" style={toast?{bottom:112}:undefined} className={`fixed bottom-4 right-4 z-[95] pointer-events-none flex items-center gap-2 bg-bg-surface border rounded-lg px-4 py-3 text-sm shadow-xl max-w-[min(90vw,560px)] ${syncNotification.error?'border-negative/30 text-negative':'border-info/30 text-info'}`}>
               <Icons.RefreshCw className={`w-4 h-4 shrink-0 ${syncNotification.busy?'animate-spin':''}`} />

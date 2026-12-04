@@ -27,5 +27,7 @@ test('Live and Virtual use the same workspace geometry and shared ticket/account
  assert.match(ticket,/<fieldset disabled=\{readOnly\}/);
  assert.match(positions,/if\(!readOnly\)onClose/);
  assert.match(positions,/if\(!readOnly\)onCancel/);
- assert.doesNotMatch(live,/liveRequest\(|onClose=|onCancel=|ChartGrid/);
+ assert.doesNotMatch(live,/liveRequest\(|onClose=|onCancel=|onOrderModify=|onPositionModify=|paperMode|demoProviderMode/);
+ assert.match(live,/<ChartGrid [\s\S]*?liveMode[\s\S]*?markets=\{chartData.markets\}/);
+ assert.match(live,/onMarketFocus=\{setChartFocus\}/);
 });

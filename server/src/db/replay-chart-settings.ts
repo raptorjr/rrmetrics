@@ -75,7 +75,7 @@ export type LiveLayoutKind='demo'|'provider';
 export interface LiveWorkspaceLayout { v:1;kind:'grid';layout:string;active:number;sync:Record<string,boolean>;rrMultiSymbol:true;rrDrawings:Record<string,unknown>;rrContextSources:Record<string,never>;cells:Record<string,unknown>[] }
 export function validateLiveWorkspaceLayout(input:unknown,kind:LiveLayoutKind):LiveWorkspaceLayout|null{
  if(!object(input)||input.v!==1||input.kind!=='grid'||!['1x1','1x2','2x1','1x3','3x1','1+2','2+1','1/2','2/1','2x2','1x4','4x1','1+3','1/3'].includes(String(input.layout))||!Array.isArray(input.cells)||!input.cells.length||input.cells.length>12||!Number.isSafeInteger(input.active)||Number(input.active)<0||Number(input.active)>=input.cells.length)return null;
- const symbol=(s:unknown):s is string=>typeof s==='string'&&(kind==='demo'?/^DEMO (MNQ|MGC|ES|NQ|GC|MES)$/:/^(MNQ|MGC|ES|NQ|GC|MES)(?:[FGHJKMNQUVXZ][0-9]{1,4})?$/i).test(s);
+ const symbol=(s:unknown):s is string=>typeof s==='string'&&(kind==='demo'?/^DEMO (MNQ|MGC|ES|NQ|GC|MES)$/:/^[A-Z0-9][A-Z0-9._-]{0,79}(?: \[[A-Z0-9][A-Z0-9._-]{0,127}\])?$/i).test(s);
  // Bound nested content and reject executable/prototype/credential fields.
  const forbidden=new Set(['__proto__','constructor','prototype','orders','positions','alerts','token','apiKey','accountId','bars','candles','trades','executions','data','hostReplayView']);
  let nodes=0;
