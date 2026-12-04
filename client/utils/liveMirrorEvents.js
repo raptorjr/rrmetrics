@@ -1,4 +1,9 @@
-// Same-origin account-only event relay; the provider bearer never enters the browser.
+// Same-origin market/account relay; the provider bearer never enters the browser.
+function streamReason(value){
+ if(typeof value!=='string')return 'Provider stream ended';
+ const allowed=['Cancelled','Connection closed','Subscription unavailable','Subscription acknowledgement timed out','Subscription send failed','WebSocket could not be opened','WebSocket handshake timed out','SignalR handshake send failed','WebSocket network or origin failure','SignalR handshake rejected','User stream heartbeat timed out','WebSocket ping failed','Provider rejected subscription','Provider closed SignalR connection','Invalid SignalR message','Unexpected diagnostic failure (details withheld)','Provider stream ended','Market event buffer overflow or invalid trade payload','Invalid event relay.','Invalid event relay batch.','Event relay frame exceeds limit.'];
+ return allowed.includes(value)||/^WebSocket closed \(code \d{1,5}\)$/.test(value)||/^WebSocket stream unavailable \(HTTP \d{3}\)$/.test(value)?value:'Provider stream unavailable (details withheld)';
+}
 async function readLiveEvents(action,key,body,signal,onBatch,validate,fetcher=fetch){
  if(!['mirror-events','market-events'].includes(action)||key!=null&&!/^[a-f0-9]{64}$/.test(key||''))throw Error('Live access required.');
  const response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-RR-Live-Key':key}:{})},body:JSON.stringify({...body,transport:'websocket'}),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});
@@ -43,4 +48,4 @@ function mergeStreamTrades(previous,incoming,allowed,max=1000){
  const rows=[...map.values()],truncated=rows.length>max;
  return {rows:rows.slice(-max),truncated};
 }
-module.exports={readMirrorEvents,readMarketEvents,mergeStreamTrades};
+module.exports={readMirrorEvents,readMarketEvents,mergeStreamTrades,streamReason};

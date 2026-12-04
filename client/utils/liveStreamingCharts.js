@@ -2,6 +2,7 @@
 // candles. Do not mix the provider's overlapping forming REST bar with ticks.
 const {createRestChartSource}=require('./liveRestCharts');
 const {createMinuteSeries}=require('./liveMarketData');
+const {streamReason}=require('./liveMirrorEvents');
 const MINUTE=60000,MAX_BUFFER=50000;
 function latestStreamPrice(quote,trade,fallback){
  return quote&&(!trade||quote.ms>=trade.ms)?quote.price:trade?.price??fallback;
@@ -54,7 +55,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
  function accept(c,batch){
   if(!current(c))return;
   if(batch.revoked||batch.status==='revoked'){fail(c,'WebSocket access revoked');onRevoked?.();return;}
-  if(batch.overflow||batch.status==='disconnected'){fail(c,'WebSocket disconnected — reconnect charts');return;}
+  if(batch.overflow||batch.status==='disconnected'){fail(c,'WebSocket disconnected — '+streamReason(batch.reason));return;}
   if(batch.status==='connected')void initialize(c);
   for(const event of batch.events){
    const ch=c.byContract.get(event.contractId);if(!ch)continue;
@@ -81,12 +82,12 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   c.timer=setInterval(()=>update(c),250);
   try{
    await readEvents([...byContract.keys()],controller.signal,b=>accept(c,b));
-   if(current(c))fail(c,'WebSocket disconnected — reconnect charts');
+   if(current(c))fail(c,'WebSocket disconnected — event relay ended');
   }catch(error){
    if(!current(c))return;
    if(error.status===409&&!retry){halt();restartTimer=setTimeout(()=>void connect(true),1500);return;}
    if(error.status===403){fail(c,'WebSocket access revoked');onRevoked?.();return;}
-   fail(c,'WebSocket disconnected — reconnect charts');
+   fail(c,'WebSocket disconnected — '+streamReason(error.message));
   }
  }
  function schedule(){
@@ -106,6 +107,6 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   rest.setVisible(visible);schedule();
  }
  function load(symbol){return Promise.resolve(streamed[symbol]??history[symbol]??rest.load(symbol));}
- return {start,load,setVisible,stop};
+ return {start,load,setVisible,stop,reconnect:schedule};
 }
 module.exports={createStreamingChartSource,latestStreamPrice};

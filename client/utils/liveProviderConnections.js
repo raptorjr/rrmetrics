@@ -13,3 +13,17 @@ function resolveLiveSelection(groups,remembered){
  return accounts.find(a=>a.selectionKey===preferred)??accounts[0]??null;
 }
 module.exports={accountKey,accountGroups,resolveLiveSelection};
+
+function isStreamingMode(mode){return mode==='websocket'||mode==='websocket-market';}
+function providerStatus(state,selected){
+ if(!state)return 'Disconnected';
+ if(state.stale||!state.snapshot)return state.status;
+ if(state.mode==='rest')return state.status==='Some accounts unavailable'?'Degraded':'Connected';
+ const market=selected?state.marketStream:null;
+ const user=state.mode==='websocket'?state.userStream:null;
+ if([market,user].some(s=>s&&/disconnected|unavailable|revoked|rate limit|failed/i.test(s)))return 'Degraded';
+ if(state.status==='Some accounts unavailable')return 'Degraded';
+ if((selected&&!market?.startsWith('WebSocket market stream'))||(state.mode==='websocket'&&user!=='User WebSocket connected'))return 'Connecting streams';
+ return 'Connected';
+}
+module.exports={accountKey,accountGroups,resolveLiveSelection,isStreamingMode,providerStatus};

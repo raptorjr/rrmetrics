@@ -45,10 +45,10 @@ function parseFrames(text){
 function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
  return new Promise((resolve,reject)=>{
   if(!METHODS[hub]||signal?.aborted){reject(fault('Cancelled or invalid hub'));return;}
-  let socket,ready=false,closed=false,seq=0,timer,ping,lastFrame=Date.now();
+  let socket,ready=false,closed=false,seq=0,timer,ping,lastFrame=Date.now(),failure=null;
   const pending=new Map();
   function finish(reason){
-   if(closed)return;closed=true;clearTimeout(timer);clearInterval(ping);
+   if(closed)return;failure=safeError(reason);closed=true;clearTimeout(timer);clearInterval(ping);
    signal?.removeEventListener('abort',abort);
    for(const p of pending.values()){clearTimeout(p.timer);p.reject(reason);}
    pending.clear();
@@ -79,7 +79,7 @@ function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
       if(!frame||typeof frame!=='object'||Array.isArray(frame)||frame.error||Object.keys(frame).length!==0){finish(fault('SignalR handshake rejected'));return;}
       ready=true;clearTimeout(timer);
       ping=setInterval(()=>{if(hub==='user'&&Date.now()-lastFrame>45000){finish(fault('User stream heartbeat timed out'));return;}try{send({type:6});}catch{finish(fault('WebSocket ping failed'));}},15000);
-      resolve({invoke,close,isOpen:()=>!closed});continue;
+      resolve({invoke,close,isOpen:()=>!closed,failureReason:()=>failure});continue;
      }
      if(frame?.type===3){
       const p=pending.get(frame.invocationId);
@@ -165,4 +165,4 @@ async function runDiagnostics({username,apiKey,symbol='MNQ',live=false,secure,si
  }finally{userHub?.close();marketHub?.close();token=null;username='';apiKey='';}
  return rows;
 }
-module.exports={secureOrigin,reportText,parseFrames,post,openHub,runDiagnostics,STEPS};
+module.exports={secureOrigin,reportText,parseFrames,post,openHub,runDiagnostics,STEPS,safeError};

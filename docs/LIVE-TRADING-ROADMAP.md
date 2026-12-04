@@ -174,3 +174,5 @@ User requested removal of the outer frame/padding and real provider charts durin
 
 ### History and chart presentation
 Live reuses the Virtual closed-trade table, using the existing ProjectX reconstruction on the bounded rolling window. Unmatched, open, voided and truncated executions are not fabricated into closed trades; the raw reports remain visible. Exact provider contract IDs are retained internally with catalogue names for display. Shared history header collapses independently of its scrollable content. Session labels are bottom-aligned; both workspaces use the RR theme scope.
+
+WebSocket troubleshooting: separate charts-only and charts+account test modes isolate the User hub. Both use the existing journal token; no new login. Connection dropdown shows separate Market and User states, and a degraded badge on failures. Disconnect reasons are limited to sanitized protocol/relay errors; reconnect charts in place, without rebuilding the layout. Actual provider handshake failure remains to be verified on Babylon.

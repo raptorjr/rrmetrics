@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
 import {streamSSE} from 'hono/streaming';
+import {liveStreamFailure} from '../services/LiveStreamDiagnostics';
 import type { Env, AuthContext } from '../bindings';
 import * as brokerDb from '../db/broker-connections';
 import * as pxConnDb from '../db/projectx-connections';
@@ -110,7 +111,7 @@ live.post('/api/live/mirror-events',async c=>{
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createUserMirrorEvents(known.monitored);
   let hub:Awaited<ReturnType<typeof connectUserMirror>>|undefined;
-  const send=async(status:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain()})});};
+  const send=async(status:string,reason?:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(reason?{reason}:{})})});};
   stream.onAbort(()=>{controller.abort();hub?.close();});
   try{
    await send('connecting');
@@ -121,8 +122,8 @@ live.post('/api/live/mirror-events',async c=>{
     const batch=events.drain();
     if(batch.dirty||batch.revoked||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:batch.revoked?'revoked':'connected',...batch})});last=Date.now();}
    }
-   if(!controller.signal.aborted)await send(events.revoked()||!authorized()?'revoked':'disconnected');
-  }catch{if(!controller.signal.aborted)await send('disconnected').catch(()=>{});}
+   if(!controller.signal.aborted)await send(events.revoked()||!authorized()?'revoked':'disconnected',hub.failureReason?.()??'Provider stream ended');
+  }catch(error){if(!controller.signal.aborted)await send('disconnected',liveStreamFailure(error)).catch(()=>{});}
   finally{controller.abort();hub?.close();userStreamActive.delete(id);}
  });
 });
@@ -228,7 +229,7 @@ live.post('/api/live/market-events',async c=>{
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createMarketMirrorEvents(ids);
   let hub:Awaited<ReturnType<typeof connectMarketMirror>>|undefined;
-  const send=async(status:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain()})});};
+  const send=async(status:string,reason?:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(reason?{reason}:{})})});};
   stream.onAbort(()=>{controller.abort();hub?.close();});
   try{
    await send('connecting');
@@ -237,10 +238,10 @@ live.post('/api/live/market-events',async c=>{
    while(!controller.signal.aborted&&hub.isOpen()&&authorized()&&!events.failed()){
     await stream.sleep(200);if(controller.signal.aborted)break;
     const batch=events.drain();
-    if(batch.events.length||batch.overflow||batch.revoked||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:batch.revoked?'revoked':batch.overflow?'disconnected':'connected',...batch})});last=Date.now();}
+    if(batch.events.length||batch.overflow||batch.revoked||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:batch.revoked?'revoked':batch.overflow?'disconnected':'connected',...batch,...(batch.overflow?{reason:'Market event buffer overflow or invalid trade payload'}:{})})});last=Date.now();}
    }
-   if(!controller.signal.aborted)await send(events.revoked()||!authorized()?'revoked':'disconnected');
-  }catch{if(!controller.signal.aborted)await send('disconnected').catch(()=>{});}
+   if(!controller.signal.aborted)await send(events.revoked()||!authorized()?'revoked':'disconnected',hub.failureReason?.()??'Provider stream ended');
+  }catch(error){if(!controller.signal.aborted)await send('disconnected',liveStreamFailure(error)).catch(()=>{});}
   finally{controller.abort();hub?.close();marketStreamActive.delete(id);}
  });
 });

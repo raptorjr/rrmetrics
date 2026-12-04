@@ -3,8 +3,8 @@ const {useState,useRef,useEffect,useCallback,useMemo}=React;
 const {liveRequest}=require('../../utils/liveAccess');
 const {secureOrigin}=require('../../utils/liveDiagnostics');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
-const {readMirrorEvents,readMarketEvents}=require('../../utils/liveMirrorEvents');
-const {accountGroups,resolveLiveSelection}=require('../../utils/liveProviderConnections');
+const {readMirrorEvents,readMarketEvents,streamReason}=require('../../utils/liveMirrorEvents');
+const {accountGroups,resolveLiveSelection,isStreamingMode,providerStatus}=require('../../utils/liveProviderConnections');
 const LiveMirrorWorkspace=require('./LiveMirrorWorkspace');
 const {AppModal}=require('../shared/AppModal');
 const {mergeMirrorSnapshot}=require('../../utils/liveMirrorView');
@@ -95,7 +95,7 @@ function LiveAccountMirror({visible,onActivity}){
     await readMirrorEvents(null,s.id,controller.signal,batch=>{
      if(!valid())return;
      if(batch.status==='revoked'||batch.revoked){stopProvider(s.id,'WebSocket access revoked — reconnect explicitly');setError('WebSocket access revoked — reconnect explicitly.');return;}
-     patch(s,{userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · REST reconciliation'});
+     patch(s,{userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · '+streamReason(batch.reason)});
      if(batch.dirty)invalidate(s);
     });
     if(valid())patch(s,{userStream:'User stream disconnected · REST reconciliation'});
@@ -103,7 +103,7 @@ function LiveAccountMirror({visible,onActivity}){
     if(!valid())return;
     if(e.status===409&&!retry){setTimeout(()=>{if(valid())void run(true);},1500);return;}
     if(e.status===403){forgetAccess();setError('Live access expired. Unlock again.');return;}
-    patch(s,{userStream:'User stream unavailable · REST reconciliation'});
+    patch(s,{userStream:'User stream unavailable · '+streamReason(e.message)});
    }
   };
   void run();
@@ -132,10 +132,10 @@ function LiveAccountMirror({visible,onActivity}){
   }
  }
  function start(id,mode='rest'){
-  if(sessions.current.has(id)||!secure||!connections?.some(c=>c.id===id)||!['rest','websocket'].includes(mode))return;
+  if(sessions.current.has(id)||!secure||!connections?.some(c=>c.id===id)||!(mode==='rest'||isStreamingMode(mode)))return;
   const s={id,mode,controller:new AbortController(),timer:null,running:false,next:0,earliest:0,dirty:false,snapshot:null,stream:null,streamKey:null};
   sessions.current.set(id,s);
-  setStates(old=>({...old,[id]:{mode,snapshot:null,status:'Connecting',busy:true,stale:false,advisories:{},userStream:mode==='websocket'?'Waiting for account snapshot':null}}));
+  setStates(old=>({...old,[id]:{mode,snapshot:null,status:'Connecting',busy:true,stale:false,advisories:{},userStream:mode==='websocket'?'Waiting for account snapshot':null,marketStream:isStreamingMode(mode)?'Waiting for charts':null}}));
   setProviderMessages(old=>({...old,[id]:''}));setError('');void poll(s);
  }
  function remember(next){
@@ -151,6 +151,7 @@ function LiveAccountMirror({visible,onActivity}){
  useEffect(()=>{if(connections&&account&&!remembered)remember(account);},[connections,account?.selectionKey,remembered]);
  const selectAccount=key=>{const next=groups.flatMap(g=>g.accounts).find(a=>a.selectionKey===key);if(next)remember(next);};
  const requestMarket=useCallback((action,body,signal)=>liveRequest(action,null,{...body,connectionId},signal),[connectionId]);
+ const onChartStatus=useCallback(value=>setStates(old=>old[connectionId]&&old[connectionId].marketStream!==value?{...old,[connectionId]:{...old[connectionId],marketStream:value}}:old),[connectionId]);
  const readMarketStream=useCallback((ids,signal,onBatch)=>readMarketEvents(null,connectionId,ids,signal,onBatch),[connectionId]);
  const onStreamRevoked=useCallback(()=>{stopProvider(connectionId,'WebSocket access revoked — reconnect explicitly');setError('WebSocket access revoked — reconnect explicitly.');},[connectionId,stopProvider]);
  const refresh=()=>{const s=sessions.current.get(connectionId);if(s)invalidate(s);};
@@ -166,17 +167,17 @@ function LiveAccountMirror({visible,onActivity}){
  const selectedGroup=connections?.find(c=>c.id===connectionId)?.label??'TopstepX';
  const openSettings=()=>{setMonitorDraft(snapshot?.monitorIds??null);setMonitorEditing(true);};
  return <>
-  <LiveMirrorWorkspace key={connectionId||'disconnected'} chartEnabled={!!current} connectionId={connectionId} transport={current?.mode??'rest'} requestMarket={requestMarket} readMarketStream={readMarketStream} onStreamRevoked={onStreamRevoked} snapshot={snapshot} selected={selected} selectedKey={selectedKey} setSelected={selectAccount} accountGroups={groups} group={selectedGroup} refresh={refresh} busy={current?.busy} stale={current?.stale} locked={!connections} status={current?current.status+(current.userStream?' · '+current.userStream:''):connections?'No provider connected':'Locked'} advisories={current?.advisories??{}} onAdvisory={(id,action)=>setStates(old=>old[connectionId]?{...old,[connectionId]:{...old[connectionId],advisories:{...old[connectionId].advisories,[id]:updateAdvisory(old[connectionId].advisories[id],action)}}}:old)}
+  <LiveMirrorWorkspace key={connectionId||'disconnected'} chartEnabled={!!current} connectionId={connectionId} transport={current?.mode??'rest'} requestMarket={requestMarket} readMarketStream={readMarketStream} onChartStatus={onChartStatus} onStreamRevoked={onStreamRevoked} snapshot={snapshot} selected={selected} selectedKey={selectedKey} setSelected={selectAccount} accountGroups={groups} group={selectedGroup} refresh={refresh} busy={current?.busy} stale={current?.stale} locked={!connections} status={current?current.status+(current.userStream?' · '+current.userStream:''):connections?'No provider connected':'Locked'} advisories={current?.advisories??{}} onAdvisory={(id,action)=>setStates(old=>old[connectionId]?{...old,[connectionId]:{...old[connectionId],advisories:{...old[connectionId].advisories,[id]:updateAdvisory(old[connectionId].advisories[id],action)}}}:old)}
    left={connections?<div ref={menuRef} className="relative">
     <button type="button" className={headerButton} aria-expanded={showConnections} onClick={()=>{setShowConnections(v=>!v);if(!showConnections)void refreshConnections();}}>Connections{active?' · '+Object.keys(states).length:''}</button>
     {showConnections&&<div className="absolute left-0 top-full mt-2 w-[min(360px,calc(100vw-32px))] z-50 border border-border bg-bg-surface rounded-lg shadow-xl p-3 space-y-3">
      <div className="flex items-center justify-between"><strong className="text-sm">Provider connections</strong><button type="button" className="text-xs underline" onClick={()=>void lock()}>Lock browser</button></div>
      {!connections.length&&<p className="text-xs text-text-secondary">No Live-enabled providers. Enable a configured connection in Settings → Providers.</p>}
      {connections.map(c=>{const state=states[c.id],mode=state?.mode??modes[c.id]??'rest';return <div key={c.id} className="rounded-md border border-border p-2 space-y-2">
-      <div className="flex justify-between gap-2"><strong className="text-sm truncate">{c.label}</strong><span className={'text-xs '+(state&&!state.stale?'text-positive':'text-text-secondary')}>{state?.status??'Disconnected'}</span></div>
-      <div className="flex items-center gap-2"><select aria-label={'Transport for '+c.label} className={field+' flex-1'} disabled={!!state} value={mode} onChange={e=>setModes(old=>({...old,[c.id]:e.target.value}))}><option value="rest">REST</option><option value="websocket">WebSocket</option></select><button type="button" className={button} onClick={()=>state?stopProvider(c.id):start(c.id,mode)}>{state?'Disconnect':'Connect'}</button></div>
-      {mode==='websocket'&&!state&&<p className="text-xs text-warning">WebSocket testing may sign you out of TopstepX. No orders can be sent.</p>}
-      {state?.userStream&&<p className="text-xs text-text-secondary">{state.userStream}</p>}
+      <div className="flex justify-between gap-2"><strong className="text-sm truncate">{c.label}</strong><span className={'text-xs '+(providerStatus(state,c.id===connectionId)==='Connected'?'text-positive':state?'text-warning':'text-text-secondary')}>{providerStatus(state,c.id===connectionId)}</span></div>
+      <div className="flex items-center gap-2"><select aria-label={'Transport for '+c.label} className={field+' flex-1'} disabled={!!state} value={mode} onChange={e=>setModes(old=>({...old,[c.id]:e.target.value}))}><option value="rest">REST</option><option value="websocket-market">WebSocket · charts only</option><option value="websocket">WebSocket · charts + accounts</option></select><button type="button" className={button} onClick={()=>state?stopProvider(c.id):start(c.id,mode)}>{state?'Disconnect':'Connect'}</button></div>
+      {isStreamingMode(mode)&&!state&&<p className="text-xs text-warning">WebSocket testing may sign you out of TopstepX. No orders can be sent.</p>}
+      {state&&<p className="text-xs text-text-secondary">Accounts: {state.userStream??'REST monitoring'}</p>}{state&&isStreamingMode(mode)&&<p className="text-xs text-text-secondary">Market: {c.id===connectionId?state.marketStream??'Waiting for charts':'Not selected for charts'}</p>}
       {(state?.error||providerMessages[c.id])&&<p className="text-xs text-warning">{state?.error||providerMessages[c.id]}</p>}
      </div>;})}
     </div>}
