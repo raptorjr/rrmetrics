@@ -1,13 +1,13 @@
 // Same-origin, no persistent credential or bearer token storage.
 const {secureOrigin}=require('./liveDiagnostics');
 async function liveRequest(action,key,body={},signal,fetcher=fetch){
- if(!['connections','session','mirror','mirror-settings'].includes(action))throw Error('Invalid Live access operation');
+ if(!['connections','session','mirror','mirror-settings','market-catalogue','market-bars'].includes(action))throw Error('Invalid Live access operation');
  if(!/^[a-f0-9]{64}$/.test(key||''))throw Error('Enter your RR Live access key');
  let response;
  try{response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-RR-Live-Key':key},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});}
  catch{throw Error('Could not reach Babylon for Live access');}
  if(!response.ok){
-  if(action==='mirror'&&response.status===429){
+  if((action==='mirror'||action.startsWith('market-'))&&response.status===429){
    let data;try{data=await response.json();}catch{}
    const code=['mirror_busy','mirror_cooldown','provider_rate_limited'].includes(data?.code)?data.code:'unknown';
    const endpoint=['Account/search','Position/searchOpen','Order/searchOpen','Trade/search'].includes(data?.endpoint)?data.endpoint:null;
@@ -16,7 +16,7 @@ async function liveRequest(action,key,body={},signal,fetcher=fetch){
    const error=Error(message);error.status=429;error.code=code;error.retryAfterMs=code==='provider_rate_limited'||code==='unknown'?Math.max(60000,retryAfterMs):retryAfterMs;throw error;
   }
   const messages={403:'Live access denied — check the RR key and server setup',404:'Stored connection no longer exists',429:'Too many session requests — retry shortly',502:'Stored Topstep authentication failed'};
-  const message=action==='mirror'?({401:'Stored journal session expired or rejected. Mirror stopped without logging in.',429:'Mirror rate limited — retry later',502:'Could not read Topstep accounts'}[response.status]||messages[response.status]):messages[response.status];
+  const message=action.startsWith('market-')?({401:'Stored journal session expired or rejected.',400:'Provider contract is unavailable.',502:'Could not retrieve Topstep market data.'}[response.status]||messages[response.status]):action==='mirror'?({401:'Stored journal session expired or rejected. Mirror stopped without logging in.',429:'Mirror rate limited — retry later',502:'Could not read Topstep accounts'}[response.status]||messages[response.status]):messages[response.status];
   const error=Error(message||'Live access request failed (HTTP '+response.status+')');error.status=response.status;throw error;
  }
  let data;try{data=await response.json();}catch{throw Error('Invalid Live access response');}

@@ -6,6 +6,7 @@ import { decrypt } from '../utils/crypto';
 import { ProjectXAPI } from '../services/ProjectXAPI';
 import { MirrorError, readProjectXMirror, validMirrorTokenExpiry } from '../services/ProjectXAccountMirror';
 import { normalizeMonitorIds } from '../services/ProjectXUserMirror';
+import { readChartContracts,readChartBars,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess } from '../services/live-access';
 
@@ -104,6 +105,47 @@ live.post('/api/live/mirror',async c=>{
   }
   delay=30_000;return c.json({error:'Could not read the Topstep account snapshot.'},502);
  }finally{mirrorActive.delete(id);mirrorNext.set(id,{until:Date.now()+delay,source,endpoint});}
+});
+
+// Market history has a distinct documented rate limit. Serialize requests
+// per provider, cache discovery, and never authenticate or expose a bearer.
+const chartActive=new Set<string>(),chartNext=new Map<string,number>(),chartCatalogues=new Map<string,{at:number;contracts:ChartContract[]}>();
+for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/live/'+kind,async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId;
+ if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a Topstep connection.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx')return c.json({error:'Topstep connection not found.'},404);
+ const now=Date.now();
+ for(const [key,value] of chartCatalogues)if(now-value.at>15*60_000&&!chartActive.has(key))chartCatalogues.delete(key);
+ for(const [key,until] of chartNext)if(until<=now&&!chartActive.has(key))chartNext.delete(key);
+ const throttle=(ms:number,code:string)=>{c.header('Retry-After',String(Math.ceil(ms/1000)));return c.json({error:'Market data refresh waiting.',code,retryAfterMs:ms},429);};
+ const accountCooldown=mirrorNext.get(id);
+ if(accountCooldown?.source==='provider'&&accountCooldown.until>now)return throttle(accountCooldown.until-now,'provider_rate_limited');
+ const next=chartNext.get(id)??0;
+ if(chartActive.has(id))return throttle(1500,'mirror_busy');
+ if(next>now)return throttle(next-now,'mirror_cooldown');
+ chartActive.add(id);
+ let delay=2000;
+ try{
+  const px=await pxConnDb.findByBrokerConnectionId(db,id);
+  if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
+  const cached=chartCatalogues.get(id);
+  const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
+  const signal=AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(15000)]);
+  const result=kind==='market-catalogue'?{contracts:cached&&now-cached.at<5*60_000?cached.contracts:await readChartContracts(token,signal)}:null;
+  if(!verifyLiveAccess(c.req.header('X-RR-Live-Key'),readLiveAccessDigest()))return c.json({error:'Live access revoked.'},403);
+  if(result){if(!cached||now-cached.at>=5*60_000)chartCatalogues.set(id,{at:Date.now(),contracts:result.contracts});return c.json(result);}
+  if(typeof body.contractId!=='string'||typeof body.initial!=='boolean'||!cached?.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
+  const bars=await readChartBars(token,body.contractId,body.initial,signal);
+  if(!verifyLiveAccess(c.req.header('X-RR-Live-Key'),readLiveAccessDigest()))return c.json({error:'Live access revoked.'},403);
+  return c.json(bars);
+ }catch(e){
+  if(e instanceof MirrorError){
+   if(e.status===401)return c.json({error:'Stored journal session rejected.'},401);
+   if(e.status===429){delay=e.retryAfterMs??60000;return throttle(delay,'provider_rate_limited');}
+  }
+  delay=5000;return c.json({error:'Could not retrieve Topstep market data.'},502);
+ }finally{chartActive.delete(id);chartNext.set(id,Date.now()+delay);}
 });
 
 live.post('/api/live/session', async c => {
