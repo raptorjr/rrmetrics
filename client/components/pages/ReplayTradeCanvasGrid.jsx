@@ -6,7 +6,9 @@ const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPalette
 const {restoreReplayGridViews,syncReplayJumpViews}=require('../../utils/replayChartViewport');
 const {liveChartUpdate,preserveLivePriceScale}=require('../../utils/liveChartUpdates');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
-const {customChartPlugins}=require('../../utils/sessionsIndicator');
+const {customChartPlugins:sessionPlugins}=require('../../utils/sessionsIndicator');
+const {VOLUME_ID,volumeChartPlugins,migrateVolumeLayout,markManagedVolumeLayout}=require('../../utils/volumeIndicator');
+const customChartPlugins=[...sessionPlugins,...volumeChartPlugins];
 const {workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution}=require('../../utils/workspaceChartFeatures');
 const { SharedChartHistory } = require('@tradecanvas/chart');
 const {replayPerformance:perf}=require('../../utils/replayPerformance');
@@ -329,7 +331,7 @@ const ReplayTradeCanvasGrid = ({
     if(!restoredRef.current)return null;
     if(grid.getWidgets().some(widget=>widgetStateRef.current.get(widget)?.loading||historyStatus(widget)==='loading'))throw Error('Historical chart is still loading. Retry after loading finishes.');
     if(grid.getWidgets().some(widget=>historyStatus(widget)==='error'))throw Error('Historical chart data is unavailable. Retry before saving the layout.');
-    const raw={...grid.captureLayout(),rrMultiSymbol:true};
+    const raw=markManagedVolumeLayout({...grid.captureLayout(),rrMultiSymbol:true});
     const sources={};
     for(const symbol of layoutSymbols(raw,liveRef.current.executionSymbol)){
       const supplied=liveRef.current.marketSeries?.[symbol];
@@ -437,13 +439,9 @@ const ReplayTradeCanvasGrid = ({
         chart.setHostReplayViewport(true);
         chart.setTimeFormatter(replayChartTimeFormatter(practiceSession));
         chart.on('timeframeChange',()=>{traceWidget(widget,'chart.timeframeChange');if(liveRef.current.pagedMode){void syncShared().catch(reportHistoryError);setGridRevision(v=>v+1);}});
-        // Follow the actual candle body colours by default; explicit user volume colours win.
-        const matchVolumeColors=()=>{
-          const up=chart.getStyleValue('series.candlestick.upColor'),down=chart.getStyleValue('series.candlestick.downColor');
-          const existing=chart.getOverrides();
-          if(typeof up==='string'&&typeof down==='string'&&(existing['volume.upColor']!==up||existing['volume.downColor']!==down))chart.applyOverrides({'volume.upColor':up,'volume.downColor':down});
-        };
-        matchVolumeColors();chart.on('styleChange',matchVolumeColors);chart.on('themeChange',matchVolumeColors);
+        // New charts start with native Volume. Restoring a saved indicator
+        // list replaces this default, including an intentional removal.
+        chart.addIndicator(VOLUME_ID);
         addReplayTradingSettingsButton(widget, () => openSettingsRef.current());
         const goToButton=!liveMode&&(!marketSeries||onGoTo)&&widget.addToolbarButton({id:'rr-replay-go-to',label:'Go to',text:'Go to',side:'left',onClick:button=>{
           const anchor=button.getClientRects().length?button:button.closest('.tcw-toolbar')?.querySelector('.tcw-toolbar-more');
@@ -562,7 +560,7 @@ const ReplayTradeCanvasGrid = ({
             }
           }));
           if(gridRef.current!==grid)return;
-          const layout=cleanReplayLayout(restoreLayout,executionSymbol,markets,restoreLayout.rrDrawings||{},restoreLayout.cells.length,restoreLayout.rrContextSources||{});
+          const layout=migrateVolumeLayout(cleanReplayLayout(restoreLayout,executionSymbol,markets,restoreLayout.rrDrawings||{},restoreLayout.cells.length,restoreLayout.rrContextSources||{}));
           drawingBankRef.current=Object.assign(Object.create(null),layout.rrDrawings);
           await grid.restoreLayout(layout);
           restoredLayout=layout;
