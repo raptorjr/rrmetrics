@@ -50,7 +50,7 @@ test('demo stream starts without credentials and stops immediately on abort',asy
 test('Live workspace defaults to offline demo and provider authentication is explicitly gated',()=>{
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/LiveChartWorkspace.jsx'),'utf8');
  assert.match(source,/\[method,setMethod\]=useState\('demo'\)/);
- assert.match(source,/if\(demo\)startDemoSession\(callbacks\);\s*else await startMarketSession/);
+ assert.match(source,/if\(demo\)\{startDemoSession\(callbacks\);void accountSelection\.current\.attach\(createDemoAccountReader\(\),'Demo \(offline\)'\);\}\s*else await startMarketSession/);
  assert.match(source,/if\(method!=='stored'\|\|!secure\|\|unlockRef\.current\|\|session\.current\)return/);
  assert.match(source,/value=\{method\} disabled=\{!!paper\.state\}/);
 });

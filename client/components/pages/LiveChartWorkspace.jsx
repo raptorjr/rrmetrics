@@ -6,6 +6,8 @@ const {startMarketSession}=require('../../utils/liveMarketData');
 const {startDemoSession}=require('../../utils/demoMarketData');
 const {liveRequest}=require('../../utils/liveAccess');
 const usePaperTrading=require('../../utils/usePaperTrading');
+const {createAccountSelection,createDemoAccountReader}=require('../../utils/liveAccounts');
+const LiveAccountOverview=require('./LiveAccountOverview');
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const field='w-full min-w-0 px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm';
@@ -28,6 +30,9 @@ function LiveChartSurface({generation,layoutCache,contractId,...props}){
 }
 function LiveChartWorkspace({visible=true,onFeedActivity}){
  const paper=usePaperTrading();
+ const [accountState,setAccountState]=useState({accounts:[],selected:'',snapshot:null,loading:false,error:'',group:''});
+ const accountSelection=useRef(null);
+ if(!accountSelection.current)accountSelection.current=createAccountSelection(setAccountState);
  const layoutCache=useRef(null);
  const secure=secureOrigin(window.location,window.isSecureContext);
  const [symbol,setSymbol]=useState('MNQ'),[live,setLive]=useState(false),[status,setStatus]=useState('Disconnected'),[active,setActive]=useState(false),[data,setData]=useState(null),[chartError,setChartError]=useState('');
@@ -49,24 +54,26 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
   catch(e){if(unlockRef.current===controller)setAccessError(e.message);}
   finally{if(unlockRef.current===controller){unlockRef.current=null;setUnlocking(false);}}
  };
- const disconnect=e=>{e?.preventDefault();e?.stopPropagation();const current=session.current;session.current=null;current?.abort();paper.disconnect();setActive(false);setStatus('Disconnected');};
+ const disconnect=e=>{e?.preventDefault();e?.stopPropagation();const current=session.current;session.current=null;current?.abort();accountSelection.current.clear();paper.disconnect();setActive(false);setStatus('Disconnected');};
  const connect=async e=>{
   e.preventDefault();if(session.current||(!demo&&!secure))return;
   if(method==='stored'&&(!accessKey.current||!connectionId))return;
   if(method==='manual'&&(!key.current?.value||!user.current?.value))return;
-  const controller=new AbortController();session.current=controller;paper.disconnect();setActive(true);setData(null);setChartError('');setGeneration(v=>v+1);
+  const controller=new AbortController();session.current=controller;accountSelection.current.clear();paper.disconnect();setActive(true);setData(null);setChartError('');setGeneration(v=>v+1);
   const username=method==='manual'?user.current.value.trim():'',apiKey=method==='manual'?key.current.value.trim():'';
   if(key.current)key.current.value='';
   const getSession=method==='stored'?signal=>liveRequest('session',accessKey.current,{connectionId},signal):undefined;
   try{
    const callbacks={symbol,signal:controller.signal,onStatus:s=>{
     if(session.current!==controller)return;paper.onStatus(s);setStatus(s);
-    if(s.startsWith('Disconnected')){controller.abort();session.current=null;setActive(false);}
+    if(s.startsWith('Disconnected')){controller.abort();session.current=null;accountSelection.current.clear();setActive(false);}
    },onData:d=>{if(session.current===controller)setData(d);},onTrade:t=>{if(session.current===controller)paper.onTrade(t);},onIntegrityIssue:()=>{if(session.current===controller)paper.onIntegrityIssue();}};
    // The demo branch never enters provider auth, REST or WebSocket code.
-   if(demo)startDemoSession(callbacks);
-   else await startMarketSession({...callbacks,username,apiKey,getSession,live});
-  }catch(e){if(session.current===controller){controller.abort();session.current=null;paper.disconnect();setActive(false);setStatus('Connection failed — '+(e.message||'Unknown error'));}}
+   if(demo){startDemoSession(callbacks);void accountSelection.current.attach(createDemoAccountReader(),'Demo (offline)');}
+   else await startMarketSession({...callbacks,username,apiKey,getSession,live,onAccountReader:reader=>{
+    if(session.current===controller)void accountSelection.current.attach(reader,method==='stored'?(connections?.find(c=>c.id===connectionId)?.label||'TopstepX'):'TopstepX (manual)');
+   }});
+  }catch(e){if(session.current===controller){controller.abort();session.current=null;accountSelection.current.clear();paper.disconnect();setActive(false);setStatus('Connection failed — '+(e.message||'Unknown error'));}}
  };
  const market=useMemo(()=>data?{key:data.contract.id,instrument:data.contract.name,sourceSymbol:data.contract.name,displaySymbol:data.contract.name,label:data.contract.name,baseTimeframe:'1m',availableTimeframes:['1m','2m','3m','5m','10m','15m','30m','1h','2h','4h','1d']}:null,[data?.contract.id]);
  const markets=useMemo(()=>market?[market]:[],[market]);
@@ -109,6 +116,7 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
    </div>
    {!paper.state&&paper.error&&<p role="alert" className="text-xs text-negative">{paper.error}</p>}
   </section>
+  {active&&accountState.group&&<LiveAccountOverview state={accountState} select={accountSelection.current.select} refresh={accountSelection.current.refresh} demo={demo}/>}
   {paper.state&&<div className="shrink-0 rounded-lg border border-border bg-bg-surface px-3 py-2 space-y-2 text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2">
      <div className="flex flex-wrap items-center gap-3">

@@ -1,5 +1,6 @@
 // Read-only live market source; source timestamps define minute boundaries.
 const {post,openHub}=require('./liveDiagnostics');
+const {createAccountReader}=require('./liveAccounts');
 const {tradeEvent,quoteEvent,decodeMarketEvent}=require('./projectxMarketEvents');
 const MINUTE=60000,MAX_BARS=5000,MAX_BUFFER=50000;
 const finite=v=>typeof v==='number'&&Number.isFinite(v);
@@ -38,7 +39,7 @@ function createMinuteSeries(history,cutoff){
   snapshot(){return [...initial,...[...buckets.values()].sort((a,b)=>a.bar.time-b.bar.time).map(b=>b.bar)].slice(-MAX_BARS);}
  };
 }
-async function startMarketSession({username,apiKey,getSession,symbol,live,signal,onStatus,onData,onTrade,onIntegrityIssue,now=Date.now,fetcher=fetch,WebSocketImpl=WebSocket}){
+async function startMarketSession({username,apiKey,getSession,symbol,live,signal,onStatus,onData,onTrade,onIntegrityIssue,onAccountReader,now=Date.now,fetcher=fetch,WebSocketImpl=WebSocket}){
  let hub,token,timer,series,quote=null,lastReceived=0,lastTradeReceived=0,dirty=false,barsDirty=true,publishedBars=[],buffer=[],overflow=false,cutoff=0,tradeCount=0,quoteCount=0,beforeCutoff=0;
  const counts={sparseQuotes:0,invalidQuotes:0,invalidTrades:0,tradeBatches:0,quoteBatches:0};
  const invalidTradeReasons={shape:0,timestamp:0,price:0,volume:0},invalidQuoteReasons={shape:0,timestamp:0,price:0};
@@ -103,6 +104,11 @@ async function startMarketSession({username,apiKey,getSession,symbol,live,signal
    if(next!==statusBefore){statusBefore=next;onStatus(next);}
   };
   updateStatus();
+  // Reuse the current browser token; no second login or server order relay.
+  if(onAccountReader)onAccountReader(createAccountReader({now,read:(route,body)=>{
+   if(!token||signal?.aborted||!hub.isOpen()||now()>=expiresAt-60000)throw Error('Account connection unavailable.');
+   return post(route,body,token,signal,fetcher);
+  }}));
   timer=setInterval(()=>{
    if(signal?.aborted){stop();return;}
    if(now()>=expiresAt-60000){stop();onStatus('Disconnected — session expiring; reconnect');return;}
