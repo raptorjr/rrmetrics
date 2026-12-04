@@ -16,3 +16,12 @@ test('invalid keys and operations never hit the server; provider error bodies ar
  await assert.rejects(liveRequest('order','a'.repeat(64),{},undefined,noFetch),/Invalid Live/);
  await assert.rejects(liveRequest('session','a'.repeat(64),{},undefined,async()=>({ok:false,status:502,json:async()=>({error:'secret'})})),/Stored Topstep authentication failed/);
 });
+
+test('mirror uses stored-session read route without returning any token, and expiry is distinguishable',async()=>{
+ const key='a'.repeat(64),payload={accounts:[],snapshots:[],accountReceivedAt:123,nextPollMs:10000};
+ assert.deepEqual(await liveRequest('mirror',key,{connectionId:'test'},undefined,async(url,opts)=>{
+  assert.equal(url,'/api/live/mirror');assert.deepEqual(JSON.parse(opts.body),{connectionId:'test'});
+  return {ok:true,json:async()=>payload};
+ }),payload);
+ await assert.rejects(liveRequest('mirror',key,{connectionId:'test'},undefined,async()=>({ok:false,status:401})),e=>e.status===401&&/without logging in/.test(e.message));
+});
