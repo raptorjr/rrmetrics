@@ -45,7 +45,7 @@ function parseFrames(text){
 function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
  return new Promise((resolve,reject)=>{
   if(!METHODS[hub]||signal?.aborted){reject(fault('Cancelled or invalid hub'));return;}
-  let socket,ready=false,closed=false,seq=0,timer,ping;
+  let socket,ready=false,closed=false,seq=0,timer,ping,lastFrame=Date.now();
   const pending=new Map();
   function finish(reason){
    if(closed)return;closed=true;clearTimeout(timer);clearInterval(ping);
@@ -73,11 +73,12 @@ function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
   socket.onclose=e=>finish(fault('WebSocket closed (code '+(Number.isInteger(e.code)?e.code:0)+')'));
   socket.onmessage=e=>{
    try{
+    lastFrame=Date.now();
     for(const frame of parseFrames(e.data)){
      if(!ready){
       if(!frame||typeof frame!=='object'||Array.isArray(frame)||frame.error||Object.keys(frame).length!==0){finish(fault('SignalR handshake rejected'));return;}
       ready=true;clearTimeout(timer);
-      ping=setInterval(()=>{try{send({type:6});}catch{finish(fault('WebSocket ping failed'));}},15000);
+      ping=setInterval(()=>{if(hub==='user'&&Date.now()-lastFrame>45000){finish(fault('User stream heartbeat timed out'));return;}try{send({type:6});}catch{finish(fault('WebSocket ping failed'));}},15000);
       resolve({invoke,close,isOpen:()=>!closed});continue;
      }
      if(frame?.type===3){
