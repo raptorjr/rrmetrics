@@ -335,3 +335,17 @@ test('applies the configured currency to reconstructed account trades', () => {
   assert.equal(row.currency_code, 'EUR');
   db.close();
 });
+
+test('normalized stream executions and subsequent history use the same canonical import identity',()=>{
+ const db=createDb();
+ const reconcile=(input:ProjectXRawTrade[])=>reconcileProjectXHistory(db,'user-1','connection-1',input,new Map([[7,'Practice']]),{'CON.F.US.MGC.Z6':'MGC'},1,false,[7]);
+ try{
+  // Exercise the common UPSERT in both arrival orders; live persistence is deliberately not wired yet.
+  assert.equal(reconcile([legs[0]]).positions,0);
+  assert.equal(reconcile(legs).newTradesImported,1);
+  assert.equal(reconcile([legs[1]]).newTradesImported,0);
+  assert.equal(reconcile(legs).newTradesImported,0);
+  assert.equal((db.prepare('SELECT COUNT(*) AS count FROM projectx_trade_legs').get() as {count:number}).count,2);
+  assert.equal((db.prepare('SELECT COUNT(*) AS count FROM trades').get() as {count:number}).count,1);
+ }finally{db.close();}
+});

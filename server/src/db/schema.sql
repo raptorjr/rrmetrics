@@ -705,3 +705,10 @@ CREATE TABLE IF NOT EXISTS replay_trade_reviews (
  PRIMARY KEY(session_id,trade_id),
  FOREIGN KEY(session_id,trade_id) REFERENCES replay_session_trades(session_id,trade_id) ON DELETE CASCADE
 );
+
+
+-- Independent read-only Live monitoring preferences. Null / no row = all visible accounts.
+CREATE TABLE IF NOT EXISTS projectx_monitor_settings (
+  broker_connection_id TEXT PRIMARY KEY REFERENCES broker_connections(id) ON DELETE CASCADE,
+  account_ids_json TEXT NOT NULL
+);

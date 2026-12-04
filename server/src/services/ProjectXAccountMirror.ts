@@ -14,7 +14,7 @@ const invalid=()=>new MirrorError(502,'Invalid provider snapshot.');
 export function validMirrorTokenExpiry(expiry:unknown,now=Date.now()){
  return typeof expiry==='string'&&Number.isFinite(Date.parse(expiry))&&Date.parse(expiry)>now+60_000;
 }
-export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now){
+export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,monitorIds:number[]|null=null){
  if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
  const read=async(route:Route,body:Row,field:string):Promise<Row[]>=>{
   if(!['Account/search','Position/searchOpen','Order/searchOpen'].includes(route))throw invalid();
@@ -42,8 +42,9 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
   }
   return rows;
  };
+ const monitored=accounts.filter(a=>monitorIds===null||monitorIds.includes(a.id));
  const snapshots=[];
- for(const a of accounts){
+ for(const a of monitored){
   if(signal.aborted)throw new MirrorError(502,'Snapshot cancelled.');
   try{
    const [positionRows,orderRows]=await Promise.all([read('Position/searchOpen',{accountId:a.id},'positions'),read('Order/searchOpen',{accountId:a.id},'orders')]);
@@ -63,5 +64,5 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
    snapshots.push({accountId:a.id,positions:null,orders:null,receivedAt:null,error:'Account details unavailable.'});
   }
  }
- return {accounts,snapshots,accountReceivedAt,nextPollMs:Math.max(10_000,(2*accounts.length+1)*1000)};
+ return {accounts:accounts.map(a=>({...a,monitored:monitored.some(m=>m.id===a.id)})),snapshots,accountReceivedAt,monitorIds,nextPollMs:Math.max(10_000,(2*monitored.length+1)*1000),minPollMs:Math.max(3000,(2*monitored.length+1)*600)};
 }

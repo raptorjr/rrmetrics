@@ -10,7 +10,7 @@ function LiveAccountOverview({state,select,refresh,demo,simulate,toggleStream,un
    <label className="flex items-center gap-2 text-text-secondary">Account
     <select aria-label="Provider account" value={state.selected} onChange={e=>void select(e.target.value)} className="max-w-[260px] min-w-[160px] rounded-md border border-border bg-bg-input text-text-primary px-2 py-1">
      <option value="">Select account</option>
-     <optgroup label={state.group}>{state.accounts.map(a=><option key={a.id} value={String(a.id)}>{a.displayName??a.name}</option>)}</optgroup>
+     <optgroup label={state.group}>{state.accounts.filter(a=>a.monitored!==false).map(a=><option key={a.id} value={String(a.id)}>{a.displayName??a.name}</option>)}</optgroup>
     </select>
    </label>
    {account&&<><span className="text-text-secondary">Balance <strong className="ml-1 text-text-primary">{format(account.balance)} {account.currencyCode??'USD'}{state.sync==='stale'?' (last known)':state.sync==='updating'?' (updating)':''}</strong></span>

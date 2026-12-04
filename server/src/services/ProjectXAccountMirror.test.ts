@@ -42,3 +42,14 @@ test('expired tokens and rejected or rate-limited provider reads never fall back
   assert.equal(calls,1);
  }
 });
+
+test('monitor preference excludes account detail requests without changing visible discovery',async()=>{
+ const calls:number[]=[];
+ const result=await readProjectXMirror('fixture-token',new AbortController().signal,(async(url,options)=>{
+  const route=String(url).split('/api/')[1],body=JSON.parse(String(options?.body));
+  if(route==='Account/search')return reply('accounts',accounts);
+  calls.push(body.accountId);return reply(route==='Position/searchOpen'?'positions':'orders',[]);
+ }) as typeof fetch,()=>12345,[8]);
+ assert.deepEqual(calls,[8,8]);assert.deepEqual(result.accounts.map(a=>[a.id,a.monitored]),[[7,false],[8,true]]);
+ assert.deepEqual(result.snapshots.map(s=>s.accountId),[8]);assert.equal(result.minPollMs,3000);
+});

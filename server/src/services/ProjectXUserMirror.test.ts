@@ -1,0 +1,30 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {connectUserMirror,createUserMirrorEvents,normalizeMonitorIds} from './ProjectXUserMirror';
+test('one User hub subscribes to all monitored accounts, with no login or market calls',async()=>{
+ const calls:unknown[]=[];let opened=0,closed=false;
+ const hub=await connectUserMirror('fixture',[7,8],new AbortController().signal,()=>{},async(token)=>{
+  assert.equal(token,'fixture');opened++;
+  return {invoke:async(method,args)=>{calls.push([method,args]);},close:()=>{closed=true;},isOpen:()=>!closed};
+ });
+ assert.equal(opened,1);
+ assert.deepEqual(calls,[['SubscribeAccounts',undefined],['SubscribeOrders',[7]],['SubscribePositions',[7]],['SubscribeTrades',[7]],['SubscribeOrders',[8]],['SubscribePositions',[8]],['SubscribeTrades',[8]]]);
+ hub.close();assert.ok(closed);
+});
+test('failed subscription closes hub; stream corrections preserve account/trade identity and voids',async()=>{
+ let closed=false;
+ await assert.rejects(connectUserMirror('fixture',[7],new AbortController().signal,()=>{},async()=>({invoke:async()=>{throw Error('rejected');},close:()=>{closed=true;},isOpen:()=>true})));
+ assert.ok(closed);
+ const events=createUserMirrorEvents([7,8]);
+ const trade={id:1,accountId:7,contractId:'CON.MNQ',creationTimestamp:'2026-12-04T13:00:00Z',price:20000,profitAndLoss:null,fees:1,commissions:0,side:0,size:1,voided:false,orderId:10,fillId:null};
+ events.event('GatewayUserTrade',[trade]);events.event('GatewayUserTrade',[trade]);
+ events.event('GatewayUserTrade',[{...trade,price:20001,voided:true}]);
+ events.event('GatewayUserTrade',[{...trade,accountId:8}]);
+ events.event('GatewayUserTrade',[{...trade,accountId:9}]);
+ events.event('GatewayUserOrder',[]);
+ let batch=events.drain();assert.equal(batch.count,6);assert.equal(batch.rejectedTrades,1);assert.equal(batch.trades.length,2);
+ assert.equal(batch.trades[0].voided,true);assert.equal(batch.trades[0].price,20001);assert.equal(batch.dirty,true);
+ batch=events.drain();assert.equal(batch.dirty,false);assert.deepEqual(batch.trades,[]);
+ events.event('GatewayLogout',[]);assert.ok(events.revoked());
+ assert.equal(normalizeMonitorIds(null),null);assert.deepEqual(normalizeMonitorIds([]),[]);assert.equal(normalizeMonitorIds([7,7]),undefined);
+});
