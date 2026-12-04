@@ -3,7 +3,7 @@ import { readConcentrationSettings, saveConcentrationSettings, validateConcentra
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import * as backtestingDb from '../db/backtesting';
-import { readReplayChartSettings, saveReplayChartSettings, validateReplayChartSettings } from '../db/replay-chart-settings';
+import { readReplayChartSettings, saveReplayChartSettings, validateReplayChartSettings, sharedIndicatorId, validateSharedIndicatorPreference } from '../db/replay-chart-settings';
 import { readGoToSettings, saveGoToSettings, validateGoToSettings } from '../db/replay-go-to-settings';
 import { readAccountView, saveAccountView, validateAccountView, initializeAccountView } from '../db/account-view-settings';
 import * as replaySessions from '../db/replay-sessions';
@@ -59,6 +59,38 @@ backtesting.put('/api/backtesting/chart-settings', requiresLogin, async (c) => {
   } catch (err) {
     console.error('Replay chart settings save failed:', err);
     return c.json({ error: 'Could not save trading settings.' }, 500);
+  }
+});
+
+// Profile-scoped RR indicator preferences, independent of individual saved layouts.
+backtesting.get('/api/backtesting/indicator-preferences', requiresLogin, (c) => {
+  try {
+    return c.json({settings:readReplayChartSettings(c.get('db'),c.get('user').id)?.indicatorPreferences??{}});
+  } catch(err) {
+    console.error('Indicator preferences load failed:',err);
+    return c.json({error:'Could not load shared indicator settings.'},500);
+  }
+});
+backtesting.put('/api/backtesting/indicator-preferences/:id', requiresLogin, async (c) => {
+  const id=c.req.param('id');
+  let body:unknown;
+  try {body=await c.req.json();} catch {return c.json({error:'Invalid indicator preferences.'},400);}
+  if(!sharedIndicatorId(id)||!body||typeof body!=='object')return c.json({error:'Invalid indicator preferences.'},400);
+  const input=body as {settings?:unknown;initialize?:unknown};
+  const settings=validateSharedIndicatorPreference(input.settings);
+  if(!settings||(input.initialize!==undefined&&typeof input.initialize!=='boolean'))return c.json({error:'Invalid indicator preferences.'},400);
+  try {
+    const db=c.get('db'),userId=c.get('user').id;
+    // Synchronous read/merge/write per indicator; an old layout may initialize only a missing key.
+    const current=readReplayChartSettings(db,userId)??{version:1 as const,labelUnits:['currency' as const]};
+    const prior=current.indicatorPreferences??{};
+    if(input.initialize&&prior[id])return c.json({settings:prior[id]});
+    if(!prior[id]&&Object.keys(prior).length>=32)return c.json({error:'Too many shared indicators.'},400);
+    saveReplayChartSettings(db,userId,{...current,indicatorPreferences:{...prior,[id]:settings}});
+    return c.json({settings});
+  } catch(err) {
+    console.error('Indicator preferences save failed:',err);
+    return c.json({error:'Could not save shared indicator settings.'},500);
   }
 });
 
