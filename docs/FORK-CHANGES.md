@@ -827,3 +827,7 @@ Explicit action on normal Backtest sessions opens isolated temporary execution o
 ### Replay manual price scale
 
 Pin TradeCanvas preview `d0a3df71e32f9d4d09a7fcaa70d6a4770dc23923` (TradeCanvas PR #19, tested and merged). Host-owned same-market series replacements/timeframe resampling retain manual price-axis range and mode. Different market changes continue to clear and refit the chart. Browser confirmation remains needed.
+
+
+### Live provider connections and transport selection (2026-12-04)
+Trusted-browser unlock, a Connections dropdown, per-provider Live availability, grouped accounts with profile-backed last selection, independent provider sessions, and explicit REST or WebSocket transport. WebSocket mode adds provider market ticks and User change notifications to the shared workspace, while retaining REST history and authoritative account reconciliation. Order controls remain disabled. New additive SQLite tables store provider availability and last selection; browser trust is a signed HttpOnly cookie, not a stored access key. Actual provider/browser validation remains required.

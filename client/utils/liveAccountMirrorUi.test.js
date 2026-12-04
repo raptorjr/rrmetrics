@@ -2,20 +2,22 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const read=p=>fs.readFileSync(path.join(__dirname,p),'utf8');
-test('normal Live mounts only REST mirror, with no experimental or provider execution path',()=>{
- const page=read('../components/pages/LivePage.jsx'),mirror=read('../components/pages/LiveAccountMirror.jsx');
+test('normal Live has trusted access, independent provider connections and explicit read-only transports',()=>{
+ const page=read('../components/pages/LivePage.jsx'),mirror=read('../components/pages/LiveAccountMirror.jsx'),routes=read('../../server/src/routes/live.ts');
  assert.match(page,/return <LiveAccountMirror visible=\{visible\}/);
  assert.doesNotMatch(page,/<LiveChartWorkspace/);
- assert.match(mirror,/liveRequest\('mirror',access.current,\{connectionId:s.id\}/);
- assert.doesNotMatch(mirror,/liveRequest\('session'|startMarketSession|startDemoSession|new WebSocket|readMirrorEvents|startStream/);
- const routes=read('../../server/src/routes/live.ts');
- assert.match(routes,/live\.post\('\/api\/live\/mirror-events',c=>c\.json\(\{error:'User stream disabled:/);
- assert.doesNotMatch(routes,/connectUserMirror|streamSSE/);
- assert.match(mirror,/liveRequest\('mirror-settings'/);
- assert.match(mirror,/if\(\[401,403,404\]\.includes\(e.status\)\)\{stop\(\)/);
- assert.match(mirror,/onClick=\{lock\}>Lock/);
- assert.match(mirror,/AppModal title="Unlock Live"/);
- assert.match(mirror,/if\(r.connections.length===1\)start\(r.connections\[0\].id\)/);
+ assert.ok(mirror.includes("liveRequest('connections',null"));
+ assert.ok(mirror.includes("liveRequest('mirror',null,{connectionId:s.id}"));
+ assert.ok(mirror.includes("liveRequest('selection',null,value)"));
+ assert.ok(mirror.includes("if(s.mode!=='websocket'"));
+ assert.ok(mirror.includes("readMirrorEvents(null,s.id"));
+ assert.ok(mirror.includes("readMarketEvents(null,connectionId"));
+ assert.ok(mirror.includes("sessions=useRef(new Map())"));
+ assert.ok(mirror.includes("Connections{active"));
+ assert.ok(mirror.includes("AppModal title=\"Unlock Live\""));
+ assert.ok(routes.includes("body?.transport!=='websocket'"));
+ assert.ok(routes.includes("httpOnly:true"));
+ assert.doesNotMatch(mirror,/liveRequest\('session'|startDemoSession|startMarketSession|Order\/place|Order\/cancel/);
 });
 test('Live and Virtual use the same workspace geometry and shared ticket/account/position components',()=>{
  const virtual=read('../components/pages/PersistentMultiMarketWorkspace.jsx'),live=read('../components/pages/LiveMirrorWorkspace.jsx'),ticket=read('../components/shared/TradingOrderPanel.jsx'),positions=read('../components/shared/OpenTradingPositions.jsx');
