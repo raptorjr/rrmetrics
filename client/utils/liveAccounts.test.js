@@ -50,9 +50,10 @@ test('late responses cannot leak into a new account or disconnected session',asy
  const manager=createAccountSelection(s=>{state=s;});
  await manager.attach({list:async()=>[account(1),account(2)],snapshot:id=>id===1?new Promise(r=>{resolve=r;}):Promise.resolve({accountId:id,positions:[],orders:[]})},'Provider');
  const first=manager.select('1');
+ await Promise.resolve();assert.equal(typeof resolve,'function');
  await manager.select('2');resolve({accountId:1,positions:[pos(1)],orders:[]});await first;
  assert.equal(state.snapshot.accountId,2);
- const second=manager.select('1');manager.clear();resolve({accountId:1,positions:[],orders:[]});await second;
+ resolve=null;const second=manager.select('1');await Promise.resolve();assert.equal(typeof resolve,'function');manager.clear();resolve({accountId:1,positions:[],orders:[]});await second;
  assert.equal(state.snapshot,null);assert.equal(state.selected,'');
 });
 test('failed snapshot and removed account never display stale data',async()=>{

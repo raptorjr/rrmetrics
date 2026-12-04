@@ -51,14 +51,14 @@ test('live session accepts batched trades through websocket, rolls bars, and sto
  const {startMarketSession}=require('./liveMarketData');
  const {parseFrames}=require('./liveDiagnostics');
  const controller=new AbortController(),id='CON.TEST';
- let socket,updates=[],reader,authCount=0,requests=[];
+ let socket,userSocket,updates=[],reader,authCount=0,requests=[],userCalls=[],streamStatus,changes=0;
  const emit=(target,payload)=>socket.onmessage({data:JSON.stringify({type:1,target,arguments:[id,payload]})+'\x1e'});
  class FakeSocket{
-  constructor(){socket=this;this.readyState=1;queueMicrotask(()=>this.onopen());}
+  constructor(url){this.user=url.includes('/hubs/user?');if(this.user)userSocket=this;else socket=this;this.readyState=1;queueMicrotask(()=>this.onopen());}
   send(raw){
    const msg=parseFrames(raw)[0];
    if(msg.protocol)queueMicrotask(()=>this.onmessage({data:'{}\x1e'}));
-   else if(msg.type===1)queueMicrotask(()=>this.onmessage({data:JSON.stringify({type:3,invocationId:msg.invocationId})+'\x1e'}));
+   else if(msg.type===1){if(this.user)userCalls.push([msg.target,msg.arguments]);queueMicrotask(()=>this.onmessage({data:JSON.stringify({type:3,invocationId:msg.invocationId})+'\x1e'}));}
   }
   close(){this.readyState=3;}
  }
@@ -74,6 +74,11 @@ test('live session accepts batched trades through websocket, rolls bars, and sto
   assert.equal((await reader.list())[0].id,1);
   assert.deepEqual((await reader.snapshot(1)).positions,[]);
   assert.equal(authCount,1,'account snapshots reuse the market session token');
+  reader.watch(1,{status:s=>streamStatus=s,changed:()=>changes++});
+  for(let i=0;i<30&&streamStatus!=='connected';i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(streamStatus,'connected');assert.equal(authCount,1);
+  assert.deepEqual(userCalls,[['SubscribeAccounts',[]],['SubscribeOrders',[1]],['SubscribePositions',[1]],['SubscribeTrades',[1]]]);
+  const before=changes;userSocket.onmessage({data:JSON.stringify({type:1,target:'GatewayUserOrder',arguments:[{}]})+'\x1e'});assert.equal(changes,before+1);
   const first=updates.at(-1).bars;
   emit('GatewayQuote',{timestamp:iso(cutoff),lastPrice:12});
   await new Promise(r=>setTimeout(r,300));
@@ -92,6 +97,6 @@ test('live session accepts batched trades through websocket, rolls bars, and sto
   emit('GatewayTrade',{timestamp:iso(cutoff+60200),price:14,volume:1});
   await new Promise(r=>setTimeout(r,300));
   assert.equal(updates.length,count);
-  assert.equal(socket.readyState,3);
+  assert.equal(socket.readyState,3);assert.equal(userSocket.readyState,3);
  }finally{controller.abort();session.close();}
 });

@@ -97,7 +97,7 @@ function createAccountSelection(onChange,{now=Date.now,minInterval=3000,pollInte
  }
  function invalidate(){
   dirty=true;
-  if(state.snapshot)set({sync:'updating'});
+  if(state.snapshot&&state.sync!=='updating')set({sync:'updating'});
   if(!timer&&!inFlight)schedule();
   else if(timer&&!inFlight){cancelTimer();schedule();}
  }
