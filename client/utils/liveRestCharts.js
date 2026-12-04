@@ -1,0 +1,101 @@
+// Genuine provider candles. Lazy symbol loading, bounded cache and polling.
+const {LIVE_INTERVALS}=require('./liveMarketCatalogue');
+const MAX_BARS=5000;
+function providerChartMarkets(contracts){
+ if(!Array.isArray(contracts)||contracts.length>1000)throw Error('Invalid contract catalogue.');
+ const names=new Map(),ids=new Set();
+ for(const c of contracts){
+  if(!c||typeof c.id!=='string'||!c.id||ids.has(c.id)||typeof c.name!=='string'||!c.name||!Number.isFinite(c.tickSize)||c.tickSize<=0||!Number.isFinite(c.tickValue)||c.tickValue<=0)throw Error('Invalid provider contract.');
+  ids.add(c.id);names.set(c.name,(names.get(c.name)||0)+1);
+ }
+ return contracts.map(c=>({key:c.id,instrument:c.name.replace(/[FGHJKMNQUVXZ]\d{1,4}$/,''),sourceSymbol:c.name,displaySymbol:names.get(c.name)>1?c.name+' ['+c.id+']':c.name,label:c.description||c.name,baseTimeframe:'1m',availableTimeframes:LIVE_INTERVALS,contract:c}));
+}
+function mergeRestBars(previous,incoming,initial=false){
+ if(!Array.isArray(incoming)||incoming.length>MAX_BARS)throw Error('Invalid chart bars.');
+ const map=new Map((initial?[]:previous).map(b=>[b.time,b]));
+ for(const b of incoming){
+  if(!b||!Number.isSafeInteger(b.time)||b.time%60||![b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite)||b.volume<0||b.high<Math.max(b.open,b.close,b.low)||b.low>Math.min(b.open,b.close,b.high))throw Error('Invalid provider candle.');
+  const old=map.get(b.time);
+  map.set(b.time,old&&['open','high','low','close','volume'].every(k=>old[k]===b[k])?old:b);
+ }
+ const result=[...map.values()].sort((a,b)=>a.time-b.time).slice(-MAX_BARS);
+ return result.length===previous.length&&result.every((b,i)=>b===previous[i])?previous:result;
+}
+function createRestChartSource({request,signal,onChange,onStatus,now=Date.now}){
+ let markets=[],series={},visible=[],cursor=0,timer=null,nextAt=0,stopped=false,queue=Promise.resolve(),primary=null;
+ const pending=new Map();
+ const alive=()=>!stopped&&!signal.aborted;
+ const publish=()=>{if(alive())onChange({markets,series:{...series}});};
+ const wait=ms=>new Promise((resolve,reject)=>{
+  if(!alive()){reject(Error('Chart request cancelled.'));return;}
+  const done=()=>{signal.removeEventListener('abort',abort);resolve();};
+  const id=setTimeout(done,Math.max(0,ms));
+  const abort=()=>{clearTimeout(id);signal.removeEventListener('abort',abort);reject(Error('Chart request cancelled.'));};
+  signal.addEventListener('abort',abort,{once:true});
+ });
+ function serial(action,body){
+  const task=queue.catch(()=>{}).then(async()=>{
+   for(let retry=0;retry<3;retry++){
+    if(!alive())throw Error('Chart request cancelled.');
+    await wait(Math.max(0,nextAt-now()));
+    if(!alive())throw Error('Chart request cancelled.');
+    try{const value=await request(action,body,signal);nextAt=now()+2250;return value;}
+    catch(e){
+     nextAt=now()+(e.status===429?(e.retryAfterMs??60000)+500:5000);
+     if(e.status!==429||e.code==='provider_rate_limited'||e.code==='unknown'||retry===2)throw e;
+    }
+   }
+  });
+  queue=task;return task;
+ }
+ function load(symbol,refresh=false){
+  if(!alive())return Promise.reject(Error('Chart request cancelled.'));
+  if(pending.has(symbol))return pending.get(symbol);
+  if(series[symbol]&&!refresh)return Promise.resolve(series[symbol]);
+  const market=markets.find(m=>m.displaySymbol===symbol);
+  if(!market)return Promise.reject(Error('Provider market is unavailable.'));
+  const previous=series[symbol],initial=!previous||now()-previous.receivedAt>8*60000;
+  const task=serial('market-bars',{contractId:market.key,initial}).then(data=>{
+   if(!alive())throw Error('Chart request cancelled.');
+   if(data?.contractId!==market.key||!Number.isFinite(data.receivedAt))throw Error('Invalid market response.');
+   const candles=mergeRestBars(previous?.candles??[],data.bars,initial);
+   const item={market,contract:market.contract,baseTimeframe:'1m',candles,price:candles.at(-1)?.close,receivedAt:data.receivedAt,status:'REST candles'};
+   series={...series,[symbol]:item};
+   const keys=Object.keys(series).filter(s=>!visible.includes(s)&&s!==symbol&&s!==primary?.displaySymbol).sort((a,b)=>series[a].receivedAt-series[b].receivedAt);
+   while(Object.keys(series).length>24&&keys.length)delete series[keys.shift()];
+   publish();return item;
+  }).catch(e=>{
+   if(alive()){
+    if(previous){series={...series,[symbol]:{...previous,status:'Last known candles · '+e.message}};publish();}
+    onStatus(e.message);
+    if([401,403,404].includes(e.status))stop();
+   }
+   throw e;
+  }).finally(()=>pending.delete(symbol));
+  pending.set(symbol,task);return task;
+ }
+ function setVisible(symbols){visible=[...new Set(symbols)].filter(s=>markets.some(m=>m.displaySymbol===s));}
+ async function tick(){
+  if(!alive())return;
+  const symbol=visible.length?visible[cursor++%visible.length]:null;
+  if(symbol)try{await load(symbol,true);if(alive())onStatus('REST candles · no tick stream');}catch{}
+  if(alive())timer=setTimeout(tick,Math.max(500,nextAt-now()));
+ }
+ async function start(){
+  try{
+   onStatus('Loading Topstep markets…');
+   const result=await serial('market-catalogue',{});
+   if(!alive())return;
+   markets=providerChartMarkets(result.contracts);
+   if(!markets.length){onStatus('No contracts returned by Topstep.');publish();return;}
+   primary=markets.find(m=>m.instrument==='MNQ'&&m.contract.activeContract)||markets.find(m=>m.contract.activeContract)||markets[0];
+   visible=[primary.displaySymbol];publish();
+   await load(primary.displaySymbol);
+   if(alive()){onStatus('REST candles · no tick stream');timer=setTimeout(tick,Math.max(500,nextAt-now()));}
+  }catch(e){if(alive()){onStatus(e.message);if(markets.length)timer=setTimeout(tick,Math.max(500,nextAt-now()));}}
+ }
+ function stop(){stopped=true;clearTimeout(timer);}
+ signal.addEventListener('abort',stop,{once:true});
+ return {start,load,setVisible,stop};
+}
+module.exports={providerChartMarkets,mergeRestBars,createRestChartSource};

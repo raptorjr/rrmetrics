@@ -1,5 +1,5 @@
 const React=require('react');
-const {useState,useRef,useEffect}=React;
+const {useState,useRef,useEffect,useCallback}=React;
 const {liveRequest}=require('../../utils/liveAccess');
 const {secureOrigin}=require('../../utils/liveDiagnostics');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
@@ -62,6 +62,7 @@ function LiveAccountMirror({visible,onActivity}){
   if(session.current||!secure||!access.current||!id)return;
   const s={id,controller:new AbortController(),timer:null,running:false,next:0,earliest:0,dirty:false};session.current=s;setActive(true);setError('');setSnapshot(null);setSnapshotStale(false);setRetryAt(null);setSelected('');setAdvisories({});void poll(s);
  };
+ const requestMarket=useCallback((action,body,signal)=>liveRequest(action,access.current,{...body,connectionId},signal),[connectionId]);
  // Monitoring lives outside the visible tree and remains active on navigation.
  if(!visible)return null;
  const accounts=snapshot?.accounts??[];
@@ -71,7 +72,7 @@ function LiveAccountMirror({visible,onActivity}){
  const selectedGroup=connections?.find(c=>c.id===connectionId)?.label??'TopstepX';
  const openSettings=()=>{setMonitorDraft(snapshot?.monitorIds??null);setMonitorEditing(true);};
  return <>
-  <LiveMirrorWorkspace snapshot={snapshot} selected={selected} setSelected={setSelected} group={selectedGroup} refresh={refresh} busy={busy} stale={snapshotStale} locked={!connections} status={active?status:connections?'Not monitoring':'Locked'} advisories={advisories} onAdvisory={(id,action)=>setAdvisories(old=>({...old,[id]:updateAdvisory(old[id],action)}))}
+  <LiveMirrorWorkspace chartEnabled={active&&!!connections} connectionId={connectionId} requestMarket={requestMarket} snapshot={snapshot} selected={selected} setSelected={setSelected} group={selectedGroup} refresh={refresh} busy={busy} stale={snapshotStale} locked={!connections} status={active?status:connections?'Not monitoring':'Locked'} advisories={advisories} onAdvisory={(id,action)=>setAdvisories(old=>({...old,[id]:updateAdvisory(old[id],action)}))}
    left={connections?<button type="button" className={headerButton} onClick={lock}>Lock</button>:<button type="button" disabled={!secure} className={headerButton} onClick={()=>{setError('');setShowUnlock(true);}}>Unlock</button>}
    right={<><button type="button" title="Monitoring settings" aria-label="Monitoring settings" className="shrink-0 rounded-lg bg-bg-input border border-border px-2 py-1.5 text-sm disabled:opacity-40" disabled={!snapshot||snapshotStale} onClick={openSettings}>⚙</button>{connections&&<button type="button" className="rounded-lg border border-border bg-bg-input px-2 py-1.5 text-xs" onClick={()=>{if(active)stop();else if(connections.length===1)start(connections[0].id);else setProviderEditing(true);}}>{active?'Stop':'Start'}</button>}</>}
    notice={<>{!secure&&<p role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">Use trusted HTTPS to unlock Live access.</p>}{error&&<p role="status" className={'shrink-0 px-3 py-2 text-xs '+(retryAt?'text-warning':'text-negative')}>{error}{retryAt?' Next automatic retry: '+formatDateTimeEST(retryAt)+'.':''}</p>}{snapshot&&snapshotStale&&<p role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">Last known account data · risk evaluation paused.</p>}</>}/>

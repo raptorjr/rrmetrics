@@ -116,7 +116,7 @@ for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/li
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx')return c.json({error:'Topstep connection not found.'},404);
  const now=Date.now();
- for(const [key,value] of chartCatalogues)if(now-value.at>15*60_000&&!chartActive.has(key))chartCatalogues.delete(key);
+ for(const [key,value] of chartCatalogues)if(now-value.at>15*60_000&&!chartActive.has(key)&&(chartNext.get(key)??0)<now-60000)chartCatalogues.delete(key);
  for(const [key,until] of chartNext)if(until<=now&&!chartActive.has(key))chartNext.delete(key);
  const throttle=(ms:number,code:string)=>{c.header('Retry-After',String(Math.ceil(ms/1000)));return c.json({error:'Market data refresh waiting.',code,retryAfterMs:ms},429);};
  const accountCooldown=mirrorNext.get(id);
@@ -137,6 +137,7 @@ for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/li
   if(result){if(!cached||now-cached.at>=5*60_000)chartCatalogues.set(id,{at:Date.now(),contracts:result.contracts});return c.json(result);}
   if(typeof body.contractId!=='string'||typeof body.initial!=='boolean'||!cached?.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
   const bars=await readChartBars(token,body.contractId,body.initial,signal);
+  if(cached)cached.at=Date.now();
   if(!verifyLiveAccess(c.req.header('X-RR-Live-Key'),readLiveAccessDigest()))return c.json({error:'Live access revoked.'},403);
   return c.json(bars);
  }catch(e){
