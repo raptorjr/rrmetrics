@@ -1,0 +1,36 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {createDemoProviderExecution,ACCOUNT}=require('./demoProviderExecution');
+test('offline provider owns independent books and executes only fresh post-action ticks',()=>{
+ let time=1000000,changes=0;
+ const e=createDemoProviderExecution(()=>time,()=>changes++);
+ const id='RR-DEMO:ES',tick=price=>{time+=250;e.trade({contractId:id,price,ms:time,receivedAt:time,volume:1});};
+ tick(6000);
+ assert.ok(e.mutate(ACCOUNT,id,{kind:'place',draft:{direction:'long',type:'market',quantity:2}}).ok);
+ assert.equal(e.view(ACCOUNT).positions.some(p=>p.contractId===id),false);
+ tick(6000.25);
+ const p=e.view(ACCOUNT).positions.find(p=>p.contractId===id);assert.equal(p.size,2);
+ assert.ok(e.mutate(ACCOUNT,id,{kind:'levels',id:p.id,changes:{stopPrice:5998,targetPrice:6004}}).ok);
+ assert.equal(e.view(ACCOUNT).positions.find(p=>p.contractId===id).demoProtection.stopLoss,5998);
+ assert.ok(e.mutate(ACCOUNT,id,{kind:'place',draft:{direction:'short',type:'market',quantity:1}}).ok);
+ tick(6001);assert.equal(e.view(ACCOUNT).positions.find(p=>p.contractId===id).size,1);
+ assert.ok(e.mutate(ACCOUNT,id,{kind:'close',id:p.id}).ok);tick(6002);
+ assert.equal(e.view(ACCOUNT).positions.some(p=>p.contractId===id),false);
+ assert.ok(e.view(ACCOUNT).positions.some(p=>p.contractId==='RR-DEMO:MNQ'));
+ assert.ok(e.balance()>50000);assert.ok(changes>4);
+ assert.equal(e.view('RR-DEMO-OTHER').positions.length,0);
+});
+test('pending orders move and cancel by exact identity, never real accounts or contracts',()=>{
+ let time=1000000;const e=createDemoProviderExecution(()=>time),id='RR-DEMO:ES';
+ e.trade({contractId:id,price:6000,ms:time,receivedAt:time,volume:1});
+ const draft={direction:'long',type:'limit',quantity:1,price:5999};
+ assert.ok(e.mutate(ACCOUNT,id,{kind:'place',draft}).ok);
+ const o=e.view(ACCOUNT).orders.find(o=>o.contractId===id);
+ assert.ok(e.mutate(ACCOUNT,id,{kind:'move',id:o.id,price:5998}).ok);
+ assert.equal(e.view(ACCOUNT).orders.find(o=>o.id===o.id&&o.contractId===id).limitPrice,5998);
+ assert.ok(e.mutate(ACCOUNT,'RR-DEMO:MNQ',{kind:'cancel',id:o.id}).error);
+ assert.ok(e.mutate(ACCOUNT,id,{kind:'cancel',id:o.id}).ok);
+ assert.ok(e.mutate(7,id,{kind:'place',draft}).error);
+ assert.ok(e.mutate(ACCOUNT,'CON.REAL',{kind:'place',draft}).error);
+ e.setOnline(false);assert.ok(e.mutate(ACCOUNT,id,{kind:'place',draft}).error);
+});

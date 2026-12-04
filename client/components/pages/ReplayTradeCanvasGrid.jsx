@@ -43,7 +43,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
-  marketSeries=null, marketBooks=null, providerOverlays=null, onMarketFocus, activeViewRef, actionTrace=null,
+  marketSeries=null, marketBooks=null, providerOverlays=null, demoProviderMode=false, onMarketFocus, activeViewRef, actionTrace=null,
   fullHeight, captureRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -142,7 +142,7 @@ const ReplayTradeCanvasGrid = ({
   const drawingBankRef=useRef(Object.create(null));
   const liveRef=useRef(null);
   const executionSymbol=executionMarket?replayMarketSymbol(executionMarket):ticker;
-  liveRef.current={executionSymbol,markets,baseCandles,baseTimeframe,replayTime,historicalStart,historicalEnd,pagedSource,pagedMode,paperMode,marketSeries,marketBooks,providerOverlays};
+  liveRef.current={executionSymbol,markets,baseCandles,baseTimeframe,replayTime,historicalStart,historicalEnd,pagedSource,pagedMode,paperMode,marketSeries,marketBooks,providerOverlays,demoProviderMode};
   const readIntervals=key=>{try{const value=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(value)?value.filter(v=>typeof v==='string'):[];}catch{return [];}};
   const intervalOptions=market=>replayChartIntervals(market?.baseTimeframe||baseTimeframe||timeframe,
     market?.availableTimeframes||availableTimeframes,readIntervals('tcw:tf-favorites'),
@@ -158,7 +158,7 @@ const ReplayTradeCanvasGrid = ({
   const historyStatus=(widget,through=liveRef.current.replayTime)=>liveRef.current.pagedMode?historyRef.current?.status(widget.getChart(),through*1000)||'loading':'ready';
   const bookFor=widget=>liveRef.current.marketBooks?.[widget.getSymbol()];
   const isExecution=widget=>workspaceAllowsExecution(liveMode,liveRef.current.paperMode)&&(liveRef.current.marketBooks?!!bookFor(widget)&&!!gridRef.current?.getWidgets().includes(widget):canTradeReplayChart(widget,liveRef.current.executionSymbol,gridRef.current?.getWidgets()||[])) && !widgetStateRef.current.get(widget)?.loading;
-  const canInteract=widget=>isExecution(widget)&&historyStatus(widget)==='ready';
+  const canInteract=widget=>(isExecution(widget)||(liveMode&&liveRef.current.demoProviderMode&&liveRef.current.providerOverlays?.[widget.getSymbol()]?.editable&&seriesFor(widget.getSymbol())?.status==='Connected'&&!liveRef.current.providerOverlays[widget.getSymbol()].positions.some(p=>p.pausedReason)&&gridRef.current?.getWidgets().includes(widget)&&!widgetStateRef.current.get(widget)?.loading))&&historyStatus(widget)==='ready';
   const traceWidget=(widget,event,details={})=>{
     const trace=interactionRef.current.actionTrace;if(!trace)return;
     try{
@@ -657,7 +657,7 @@ const ReplayTradeCanvasGrid = ({
       }
     });
     perf.end(timing,'chartTradingOverlays');
-  }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol,paperMode,marketBooks,providerOverlays,liveMode?marketSeries:null]);
+  }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol,paperMode,marketBooks,providerOverlays,demoProviderMode,liveMode?marketSeries:null]);
   // Reindex only when trade evidence, display settings or the chart identity changes.
   useEffect(()=>{
     const grid=gridRef.current;if(!grid)return;

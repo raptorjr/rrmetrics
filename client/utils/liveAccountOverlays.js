@@ -17,7 +17,7 @@ function nativeOrder(o,accountId){
  if(!finite(price))return null;
  return {id:'provider:'+accountId+':order:'+o.id,side:o.side==='Buy'?'buy':'sell',type,price,...(stopPrice!==undefined?{stopPrice}:{}),quantity:o.size,draggable:false};
 }
-function projectLiveAccountOverlays({active,paperActive,state,markets}){
+function projectLiveAccountOverlays({active,paperActive,state,markets,demo=false}){
  const result={bySymbol:{},unplotted:0,selected:false};
  if(!active||paperActive||!state?.selected)return result;
  const account=state.accounts.find(a=>String(a.id)===state.selected);
@@ -27,16 +27,17 @@ function projectLiveAccountOverlays({active,paperActive,state,markets}){
  if(!snapshot)return result;
  const byContract=new Map(markets.map(m=>[m.key,m.displaySymbol]));
  const fresh=state.sync==='current'&&state.stream==='connected';
- for(const m of markets)result.bySymbol[m.displaySymbol]={contractId:m.key,positions:[],orders:[],fresh};
+ for(const m of markets)result.bySymbol[m.displaySymbol]={contractId:m.key,positions:[],orders:[],fresh,editable:demo&&account.id==='RR-DEMO-PRACTICE'&&fresh};
  for(const p of snapshot.positions){
   const symbol=byContract.get(p.contractId),book=result.bySymbol[symbol];
   if(!book||!positiveSize(p.size)||!finite(p.averagePrice)||!['Long','Short'].includes(p.side)){result.unplotted++;continue;}
-  book.positions.push({id:'provider:'+account.id+':position:'+p.id,side:p.side==='Long'?'buy':'sell',entryPrice:p.averagePrice,quantity:p.size});
+  book.positions.push({id:'provider:'+account.id+':position:'+p.id,side:p.side==='Long'?'buy':'sell',entryPrice:p.averagePrice,quantity:p.size,...(demo&&p.demoProtection?{stopLoss:p.demoProtection.stopLoss??undefined,takeProfit:p.demoProtection.takeProfit??undefined}:{}),...(demo&&p.pausedReason?{pausedReason:p.pausedReason}:{})});
  }
  for(const o of snapshot.orders){
+  if(demo&&o.demoProtection)continue; // explicitly linked Demo SL/TP is rendered on the position.
   const symbol=byContract.get(o.contractId),book=result.bySymbol[symbol],order=nativeOrder(o,account.id);
   if(!book||!order){result.unplotted++;continue;}
-  book.orders.push(order);
+  book.orders.push({...order,draggable:book.editable});
  }
  return result;
 }
@@ -44,10 +45,11 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  // No execution callback is wired here. The chart also has a host-side
  // execution guard independent of its own lock and button configuration.
  chart.setFeatures({trading:true});
- chart.setTradingLocked(true);
+ const editable=!!book?.editable&&series?.status==='Connected'&&!book.positions.some(p=>p.pausedReason);
+ chart.setTradingLocked(!editable);
  const spec=liveMarketSpec(series?.contract);
  const mark=series?.status==='Connected'?series.price:null;
- chart.setTradingConfig({lineButtons:readOnlyButtons,tagSide,pricePrecision:spec.decimals,
+ chart.setTradingConfig({lineButtons:editable?executionButtons:readOnlyButtons,tagSide,pricePrecision:spec.decimals,
   positionLabel:ctx=>{
    const side=ctx.side==='buy'?'Long':'Short';
    if(!book?.fresh||!finite(mark)||!finite(spec.pointValue))return side+' · last known';
@@ -56,7 +58,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
   },
   orderDetailLabel:order=>!book?.fresh?'Last known':order.type==='stopLimit'&&finite(order.stopPrice)?'Stop '+order.stopPrice.toFixed(spec.decimals):'',
  });
- chart.setOrders(book?.orders??[]);
+ chart.setOrders((book?.orders??[]).map(o=>({...o,draggable:editable&&o.draggable})));
  chart.setPositions((book?.positions??[]).map(p=>({...p,pointValue:finite(spec.pointValue)?spec.pointValue:1})));
 }
 module.exports={projectLiveAccountOverlays,nativeOrder,applyReadOnlyAccountOverlay,readOnlyButtons,executionButtons};
