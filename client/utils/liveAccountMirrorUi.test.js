@@ -2,27 +2,30 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const read=p=>fs.readFileSync(path.join(__dirname,p),'utf8');
-test('Live defaults to account-only monitor; selection never authenticates and monitor excludes experimental chart sessions',()=>{
+test('normal Live mounts only REST mirror, with no experimental or provider execution path',()=>{
  const page=read('../components/pages/LivePage.jsx'),mirror=read('../components/pages/LiveAccountMirror.jsx');
- assert.match(page,/useState\('mirror'\)/);
- assert.match(page,/mirrorActive&&id!=='mirror'/);
- assert.match(page,/feedActive&&id==='mirror'/);
+ assert.match(page,/return <LiveAccountMirror visible=\{visible\}/);
+ assert.doesNotMatch(page,/<LiveChartWorkspace/);
  assert.match(mirror,/liveRequest\('mirror',access.current,\{connectionId:s.id\}/);
- assert.doesNotMatch(mirror,/liveRequest\('session'|startMarketSession|startDemoSession|new WebSocket/);
- assert.doesNotMatch(mirror,/readMirrorEvents|startStream|Real-time User stream/);
+ assert.doesNotMatch(mirror,/liveRequest\('session'|startMarketSession|startDemoSession|new WebSocket|readMirrorEvents|startStream/);
  const routes=read('../../server/src/routes/live.ts');
  assert.match(routes,/live\.post\('\/api\/live\/mirror-events',c=>c\.json\(\{error:'User stream disabled:/);
  assert.doesNotMatch(routes,/connectUserMirror|streamSSE/);
  assert.match(mirror,/liveRequest\('mirror-settings'/);
  assert.match(mirror,/if\(\[401,403,404\]\.includes\(e.status\)\)\{stop\(\)/);
- assert.match(mirror,/onClick=\{\(\)=>setSelected\(String\(a.id\)\)\}/);
+ assert.match(mirror,/onClick=\{lock\}>Lock/);
+ assert.match(mirror,/AppModal title="Unlock Live"/);
+ assert.match(mirror,/if\(r.connections.length===1\)start\(r.connections\[0\].id\)/);
 });
-
-test('mirror displays a complete account view and history without separate login or writes',()=>{
- const mirror=read('../components/pages/LiveAccountMirror.jsx'),workspace=read('../components/pages/LiveMirrorWorkspace.jsx');
- assert.match(mirror,/mergeMirrorSnapshot\(old,data\)/);
- assert.match(mirror,/<LiveMirrorWorkspace snapshot=\{snapshot\}/);
- assert.match(workspace,/All monitored accounts/);
- assert.match(workspace,/rolling 24 hours/);
- assert.doesNotMatch(workspace,/onCancel|onClose|onPlace|liveRequest\(/);
+test('Live and Virtual use the same workspace geometry and shared ticket/account/position components',()=>{
+ const virtual=read('../components/pages/PersistentMultiMarketWorkspace.jsx'),live=read('../components/pages/LiveMirrorWorkspace.jsx'),ticket=read('../components/shared/TradingOrderPanel.jsx'),positions=read('../components/shared/OpenTradingPositions.jsx');
+ for(const code of [virtual,live])for(const tag of ['TradingWorkspaceHeader','TradingWorkspaceBody','TradingWorkspaceHistory','ReplayAccountPanel','TradingOrderPanel','OpenTradingPositions'])assert.ok(code.includes('<'+tag),tag);
+ assert.match(live,/<ReplayAccountPanel providerAccounts=\{accounts\}/);
+ assert.match(live,/<TradingOrderPanel readOnly/);
+ assert.match(live,/<OpenTradingPositions positions=\{positions\} orders=\{orders\} readOnly/);
+ assert.match(live,/mirrorMarketRows\(view,focused\?\.id\)/);
+ assert.match(ticket,/<fieldset disabled=\{readOnly\}/);
+ assert.match(positions,/if\(!readOnly\)onClose/);
+ assert.match(positions,/if\(!readOnly\)onCancel/);
+ assert.doesNotMatch(live,/liveRequest\(|onClose=|onCancel=|ChartGrid/);
 });

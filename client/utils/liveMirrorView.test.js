@@ -23,3 +23,14 @@ test('failed snapshot/history is not a flat or empty account; monitor changes di
  s=mergeMirrorSnapshot(s,{...current,accounts:[{...accounts[0],monitored:false},accounts[1]],history:history(8,100)});
  assert.equal(s.histories.length,1);assert.deepEqual(mirrorView(s).positions.map(p=>p.key),['8:1']);
 });
+
+test('market-scoped read-only panels never mix exact contracts or accounts',()=>{
+ const {mirrorMarkets,mirrorMarketRows}=require('./liveMirrorView');
+ const a='CON.F.US.MNQ.Z26',b='CON.F.US.MNQ.H27',c='CON.F.US.MGC.Z26';
+ const view={positions:[{key:'7:1',contractId:a,side:'Long',size:3,averagePrice:20000},{key:'7:2',contractId:b,side:'Short',size:1,averagePrice:20100}],orders:[{key:'7:3',contractId:a,side:'Sell',size:1,type:1,limitPrice:20005,fillVolume:0},{key:'7:4',contractId:a,side:'Sell',size:2,type:4,stopPrice:19990,fillVolume:1},{key:'7:5',contractId:c,side:'Buy',size:1,type:2}],trades:[]};
+ assert.equal(mirrorMarkets(view).length,3);
+ const rows=mirrorMarketRows(view,a);assert.equal(rows.positions.length,1);assert.equal(rows.positions[0].quantity,3);assert.equal(rows.positions[0].unrealizedPnl,null);assert.equal(rows.positions[0].closeDisabled,true);
+ assert.equal(rows.orders.length,2);assert.equal(rows.orders[1].typeLabel,'Stop');assert.equal(rows.orders[1].fillVolume,1);assert.ok(rows.orders.every(o=>o.cancelDisabled));
+ assert.equal(mirrorMarketRows(view,c).orders[0].priceLabel,'—');
+ assert.deepEqual(mirrorMarketRows(view,''),{positions:[],orders:[]});
+});
