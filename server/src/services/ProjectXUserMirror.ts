@@ -2,6 +2,7 @@
 // implementation as diagnostics; only user subscriptions are allowed here.
 import {createRequire} from 'node:module';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
+import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
 const require=createRequire(import.meta.url);
 type Hub={invoke:(method:string,args?:number[])=>Promise<void>;close:()=>void;isOpen:()=>boolean};
 export type OpenUserHub=(token:string,signal:AbortSignal,event:(target:string,args:unknown)=>void)=>Promise<Hub>;
@@ -15,12 +16,7 @@ export function normalizeMonitorIds(value:unknown):number[]|null|undefined{
  return [...value].sort((a,b)=>a-b);
 }
 export function normalizeStreamTrade(args:unknown,allowed:ReadonlySet<number>):ProjectXTradeLeg|null{
- // Official user hub payload is a single object in the invocation arguments.
- if(!Array.isArray(args)||args.length!==1||!object(args[0]))return null;
- const x=args[0];
- if(!id(x.id)||!id(x.accountId)||!allowed.has(x.accountId)||!id(x.orderId)||!id(x.size)||typeof x.contractId!=='string'||!x.contractId.trim()||x.contractId.length>128||typeof x.creationTimestamp!=='string'||!Number.isFinite(Date.parse(x.creationTimestamp))||!finite(x.price)||(x.side!==0&&x.side!==1)||typeof x.voided!=='boolean'||(x.fillId!=null&&!id(x.fillId)))return null;
- for(const k of ['profitAndLoss','fees','commissions'])if(x[k]!=null&&!finite(x[k]))return null;
- return {id:x.id,accountId:x.accountId,contractId:x.contractId,creationTimestamp:x.creationTimestamp,price:x.price,profitAndLoss:(x.profitAndLoss??null) as number|null,fees:(x.fees??null) as number|null,commissions:(x.commissions??null) as number|null,side:x.side,size:x.size,voided:x.voided,orderId:x.orderId,fillId:(x.fillId??null) as number|null};
+ return Array.isArray(args)&&args.length===1?normalizeProjectXTradeLeg(args[0],allowed):null;
 }
 export function createUserMirrorEvents(accountIds:number[]){
  const allowed=new Set(accountIds),trades=new Map<string,ProjectXTradeLeg>();

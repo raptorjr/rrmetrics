@@ -1,7 +1,9 @@
 // Read-only REST mirror. No login, session validation/renewal, market data,
 // order mutations or journal writes. Provider snapshots are not execution history.
+import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
+import type {ProjectXTradeLeg} from './ProjectXReconstruction';
 const BASE='https://api.topstepx.com/api/';
-type Route='Account/search'|'Position/searchOpen'|'Order/searchOpen';
+type Route='Account/search'|'Position/searchOpen'|'Order/searchOpen'|'Trade/search';
 type Row=Record<string,unknown>;
 export class MirrorError extends Error {
  constructor(public readonly status:401|429|502, message:string){super(message);}
@@ -16,11 +18,11 @@ export function validMirrorTokenExpiry(expiry:unknown,now=Date.now()){
 }
 // At most 75 REST requests/minute per mirror provider in steady state,
 // leaving headroom below the documented 200/min limit for the journal importer.
-export function mirrorPollInterval(monitoredCount:number){return Math.max(4000,(2*monitoredCount+1)*800);}
-export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,monitorIds:number[]|null=null){
+export function mirrorPollInterval(monitoredCount:number,history=false){return Math.max(4000,(2*monitoredCount+1+(history&&monitoredCount>0?1:0))*800);}
+export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,monitorIds:number[]|null=null,historyAfter?:number|null){
  if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
  const read=async(route:Route,body:Row,field:string):Promise<Row[]>=>{
-  if(!['Account/search','Position/searchOpen','Order/searchOpen'].includes(route))throw invalid();
+  if(!['Account/search','Position/searchOpen','Order/searchOpen','Trade/search'].includes(route))throw invalid();
   const response=await fetcher(BASE+route,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(10_000)]),redirect:'error'});
   if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.');
   if(response.status===429)throw new MirrorError(429,'Provider rate limit reached.');
@@ -67,5 +69,30 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
    snapshots.push({accountId:a.id,positions:null,orders:null,receivedAt:null,error:'Account details unavailable.'});
   }
  }
- return {accounts:accounts.map(a=>({...a,monitored:monitored.some(m=>m.id===a.id)})),snapshots,accountReceivedAt,monitorIds,nextPollMs:mirrorPollInterval(monitored.length),minPollMs:mirrorPollInterval(monitored.length)};
+ // Fetch one monitored account's rolling history per poll, in stable ID order.
+ // A complete response replaces that account's previous window, preserving voids
+ // and corrections without inserting anything into the canonical journal.
+ let history:{accountId:number;startAt:number;endAt:number;receivedAt:number|null;trades:ProjectXTradeLeg[]|null;error:string|null;truncated:boolean}|null=null;
+ if(historyAfter!==undefined&&monitored.length){
+  const ids=monitored.map(a=>a.id).sort((a,b)=>a-b);
+  const accountId=ids.find(id=>historyAfter===null||id>historyAfter)??ids[0];
+  const endAt=now(),startAt=endAt-86400000;
+  try{
+   const rows=await read('Trade/search',{accountId,startTimestamp:new Date(startAt).toISOString(),endTimestamp:new Date(endAt).toISOString()},'trades');
+   const allowed=new Set([accountId]),seen=new Set<number>(),trades:ProjectXTradeLeg[]=[];
+   for(const row of rows){
+    const t=normalizeProjectXTradeLeg(row,allowed);
+    if(!t||seen.has(t.id)||Date.parse(t.creationTimestamp)<startAt||Date.parse(t.creationTimestamp)>endAt)throw invalid();
+    seen.add(t.id);trades.push(t);
+   }
+   trades.sort((a,b)=>Date.parse(b.creationTimestamp)-Date.parse(a.creationTimestamp)||b.id-a.id);
+   history={accountId,startAt,endAt,receivedAt:now(),trades:trades.slice(0,2000),error:null,truncated:trades.length>2000};
+  }catch(e){
+   if(e instanceof MirrorError&&(e.status===401||e.status===429))throw e;
+   if(signal.aborted)throw new MirrorError(502,'Snapshot cancelled.');
+   history={accountId,startAt,endAt,receivedAt:null,trades:null,error:'Execution history unavailable.',truncated:false};
+  }
+ }
+ const interval=mirrorPollInterval(monitored.length,historyAfter!==undefined);
+ return {accounts:accounts.map(a=>({...a,monitored:monitored.some(m=>m.id===a.id)})),snapshots,accountReceivedAt,monitorIds,history,nextPollMs:interval,minPollMs:interval};
 }

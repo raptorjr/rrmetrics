@@ -62,3 +62,37 @@ test('adaptive mirror polling stays within 75 requests per minute for every supp
  }
  assert.equal(mirrorPollInterval(3),5600);
 });
+
+test('rolling history reads one monitored account per cycle with exact identity and bounded budget',async()=>{
+ const now=Date.parse('2026-12-04T20:00:00Z'),calls:string[]=[];
+ const fetcher=(async(url,options)=>{
+  const route=String(url).split('/api/')[1],body=JSON.parse(String(options?.body));
+  calls.push(route+':'+(body.accountId??'all'));
+  if(route==='Account/search')return reply('accounts',accounts);
+  if(route==='Trade/search'){
+   assert.equal(Date.parse(body.startTimestamp),now-86400000);
+   assert.equal(Date.parse(body.endTimestamp),now);
+   const leg={id:1,accountId:body.accountId,contractId:'CON.MNQ',creationTimestamp:new Date(now-1000).toISOString(),price:20000,profitAndLoss:null,fees:1,commissions:0,side:0,size:1,voided:false,orderId:10,fillId:null};
+   return reply('trades',[leg,{...leg,id:2,profitAndLoss:15,voided:true}]);
+  }
+  return reply(route==='Position/searchOpen'?'positions':'orders',[]);
+ }) as typeof fetch;
+ const read=(after:number|null)=>readProjectXMirror('fixture-token',new AbortController().signal,fetcher,()=>now,null,after);
+ const first=await read(null);
+ assert.equal(first.history?.accountId,7);assert.equal(first.history?.trades?.length,2);assert.equal(first.history?.trades?.[0].voided,true);
+ assert.equal(first.nextPollMs,4800);assert.equal(calls.filter(s=>s.startsWith('Trade/search')).length,1);
+ assert.equal((await read(7)).history?.accountId,8);
+ assert.equal((await read(8)).history?.accountId,7);
+ for(let n=0;n<=50;n++)assert.ok((2*n+1+(n?1:0))*60000/mirrorPollInterval(n,true)<=75);
+});
+test('failed or cross-account history never becomes empty or corrupts valid current positions',async()=>{
+ const now=Date.parse('2026-12-04T20:00:00Z');
+ const result=await readProjectXMirror('fixture-token',new AbortController().signal,(async(url)=>{
+  const route=String(url).split('/api/')[1];
+  if(route==='Account/search')return reply('accounts',accounts);
+  if(route==='Trade/search')return reply('trades',[{id:1,accountId:8}]);
+  return reply(route==='Position/searchOpen'?'positions':'orders',[]);
+ }) as typeof fetch,()=>now,[7],null);
+ assert.deepEqual(result.snapshots[0].positions,[]);
+ assert.equal(result.history?.accountId,7);assert.equal(result.history?.trades,null);assert.ok(result.history?.error);
+});
