@@ -1,6 +1,7 @@
 const React=require('react');
 const {useState,useRef,useEffect,useMemo,useLayoutEffect}=React;
 const {authFetch}=require('../../helper');
+const {useConfirm}=require('../shared/AppModal');
 const {compatibleLiveLayout,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout}=require('../../utils/liveWorkspaceLayout');
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const {secureOrigin}=require('../../utils/liveDiagnostics');
@@ -40,7 +41,8 @@ function LiveChartSurface({generation,layoutCache,contractId,layoutCapture,initi
  return <ChartGrid {...props} captureRef={captureRef} restoreLayout={saved.current}/>;
 }
 function LiveChartWorkspace({visible=true,onFeedActivity}){
- const paper=usePaperTrading();
+ const paper=usePaperTrading(),askConfirm=useConfirm();
+ const demoFeed=useRef(null),[manualDemo,setManualDemo]=useState(false);
  const actionTraceRef=useRef(null);if(!actionTraceRef.current)actionTraceRef.current=createReplayActionTrace();
  const [accountState,setAccountState]=useState({accounts:[],selected:'',snapshot:null,loading:false,error:'',group:''});
  const accountSelection=useRef(null);
@@ -75,7 +77,7 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
   e.preventDefault();if(session.current||(!demo&&!secure))return;
   if(method==='stored'&&(!accessKey.current||!connectionId))return;
   if(method==='manual'&&(!key.current?.value||!user.current?.value))return;
-  const controller=new AbortController();session.current=controller;accountSelection.current.clear();paper.disconnect();setActive(true);setSnapshots({});setFocusedKey(null);setChartError('');setGeneration(v=>v+1);actionTraceRef.current=createReplayActionTrace();setInitialLayout(null);setLayoutError('');
+  const controller=new AbortController();session.current=controller;accountSelection.current.clear();paper.disconnect();setActive(true);setSnapshots({});setFocusedKey(null);setChartError('');setGeneration(v=>v+1);demoFeed.current=null;setManualDemo(false);actionTraceRef.current=createReplayActionTrace();setInitialLayout(null);setLayoutError('');
   const username=method==='manual'?user.current.value.trim():'',apiKey=method==='manual'?key.current.value.trim():'';
   if(key.current)key.current.value='';
   const getSession=method==='stored'?signal=>liveRequest('session',accessKey.current,{connectionId},signal):undefined;
@@ -86,7 +88,7 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
     if(s.startsWith('Disconnected')){controller.abort();session.current=null;accountSelection.current.clear();setActive(false);}
    },onData:d=>{if(session.current===controller)setSnapshots(old=>({...old,[d.symbol]:d}));},onTrade:(t,root)=>{if(session.current!==controller)return;if(demo)accountSelection.current.trade(t);if(root===symbol)paper.onTrade(t);},onIntegrityIssue:root=>{if(session.current===controller&&root===symbol)paper.onIntegrityIssue();}};
    // The demo branch never enters provider auth, REST or WebSocket code.
-   if(demo){await accountSelection.current.attach(createDemoAccountReader(Date.now,symbols),'Demo (offline)');if(session.current!==controller)return;startDemoSession(callbacks);}
+   if(demo){await accountSelection.current.attach(createDemoAccountReader(Date.now,symbols),'Demo (offline)');if(session.current!==controller)return;demoFeed.current=startDemoSession(callbacks);}
    else await startMarketSession({...callbacks,username,apiKey,getSession,live,onAccountReader:reader=>{
     if(session.current===controller)void accountSelection.current.attach(reader,method==='stored'?(connections?.find(c=>c.id===connectionId)?.label||'TopstepX'):'TopstepX (manual)');
    }});
@@ -111,13 +113,14 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
  const providerTicket=useDemoProviderTicket({enabled:demoProviderMode,state:accountState,focused,marketSeries,markets,selection:accountSelection.current,trace:demo?actionTraceRef.current:null,generation});
  const demoHistory=useMemo(()=>demoProviderMode&&accountState.snapshot?Object.fromEntries(markets.map(m=>[m.displaySymbol,{trades:(accountState.snapshot.trades??[]).filter(t=>t.marketKey===m.key),position:accountState.snapshot.positions.find(p=>p.contractId===m.key)??null}])):null,[demoProviderMode,accountState.snapshot,markets]);
  const demoPolicy=providerTicket.policy,policyReady=demoProviderMode&&accountState.stream==='connected'&&accountState.sync==='current',policyFlat=policyReady&&!!demoPolicy?.flat;
+ const resetDemo=async()=>{const owner=session.current;if(!demoProviderMode||!owner)return;if(!await askConfirm({title:'Reset offline Demo account?',message:'Clear synthetic positions, orders, history and daily rule evidence; restore the 50,000 USD sample balance. No real account or saved strategy is affected.',danger:true,confirmLabel:'Reset Demo'}))return;if(session.current!==owner)return;const result=accountSelection.current.mutate('RR-DEMO-PRACTICE',null,{kind:'resetFlat'});if(result.error)setChartError(result.error);};
  const demoUnrealized=providerTicket.positions.every(p=>Number.isFinite(p.unrealizedPnl))?providerTicket.positions.reduce((sum,p)=>sum+p.unrealizedPnl,0):null;
  const debugReport=()=>({mode:'offline-demo',chart:actionTraceRef.current.report(),provider:accountSelection.current.report()});
  const ready=!!data&&!!market&&markets.length===symbols.length;
  const saveLayout=async()=>{
   if(layoutSaving.current)return;
   layoutSaving.current=true;setLayoutBusy(true);setLayoutError('');
-  try{const layout=layoutCapture.current?.();if(!layout)throw Error('Chart layout is still loading.');await saveLiveWorkspaceLayout(authFetch,demo?'demo':'provider',layout);}
+  try{const layout=layoutCapture.current?.();if(!layout)throw Error('Chart layout is still loading.');const saved=await saveLiveWorkspaceLayout(authFetch,demo?'demo':'provider',layout);setInitialLayout(saved);}
   catch(e){setLayoutError(e.message||'Could not save Live layout.');}
   finally{layoutSaving.current=false;setLayoutBusy(false);}
  };
@@ -160,6 +163,7 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
    {!paper.state&&paper.error&&<p role="alert" className="text-xs text-negative">{paper.error}</p>}
   </section>
   {active&&accountState.group&&<LiveAccountOverview state={accountState} select={accountSelection.current.select} refresh={accountSelection.current.refresh} demo={demo} simulate={accountSelection.current.simulate} toggleStream={accountSelection.current.toggleStream} unrealized={demoProviderMode?demoUnrealized:null}/>}
+  {demoProviderMode&&<details className="rounded-lg border border-border px-3 py-2 text-xs"><summary className="cursor-pointer text-text-secondary">Demo test controls</summary><div className="flex flex-wrap gap-2 items-center pt-2"><button type="button" className="rounded border border-border px-2 py-1" disabled={!policyReady} onClick={resetDemo}>Reset to empty account</button><button type="button" className="rounded border border-border px-2 py-1" aria-pressed={manualDemo} onClick={()=>{const value=!manualDemo;demoFeed.current?.setManual(value);setManualDemo(value);}}>{manualDemo?'Resume random prices':'Hold prices'}</button>{manualDemo&&focused&&<><span>{focused.label}</span>{[-20,-4,-1,1,4,20].map(ticks=><button type="button" key={ticks} className="rounded border border-border px-2 py-1" onClick={()=>demoFeed.current?.move(focused.instrument,ticks)}>{ticks>0?'+':''}{ticks} ticks</button>)}</>}</div><p className="text-text-secondary mt-1">Holding prices keeps synthetic transactions flowing; steps apply on the next transaction. No provider traffic.</p></details>}
   {active&&accountState.selected&&<div className="px-3 text-xs text-text-secondary">{paper.state?'Provider chart overlays hidden during temporary Paper simulation.':demoProviderMode?'Demo account execution · synthetic only.':'Account chart lines are read-only.'}{providerProjection.unplotted>0?' · '+providerProjection.unplotted+' position/order entries have no matching chart market or supported price line; see account details.':''}</div>}
   {paper.state&&<div className="shrink-0 rounded-lg border border-border bg-bg-surface px-3 py-2 space-y-2 text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2">

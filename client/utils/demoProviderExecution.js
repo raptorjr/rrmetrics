@@ -88,6 +88,7 @@ function createDemoProviderExecution(now=Date.now,onChanged=()=>{},symbols=['MNQ
  function mutate(accountId,contractId,action){
   const fail=error=>{trace.record('demo.rejected',{contract:rootOf(contractId),kind:action?.kind,error});return {error};};
   if(accountId!==ACCOUNT||!online)return fail('Demo Practice account is not connected.');
+  if(action.kind==='resetFlat'){books.clear();seedBalance=50000;policy.reset();trace.record('demo.resetFlat',{});onChanged();return {ok:true};}
   if(action.kind==='policy'){const result=policy.action(action.action);if(result.ok){trace.record('demo.policy',{kind:action.action.kind});onChanged();}return result;}
   if(!symbols.includes(rootOf(contractId)))return fail('Market is not subscribed.');
   if(policy.sync())onChanged();
