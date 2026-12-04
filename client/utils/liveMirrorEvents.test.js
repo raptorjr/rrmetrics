@@ -5,7 +5,7 @@ test('relay decodes split SSE frames with same origin and no provider token',asy
  const batch={status:'connected',dirty:true,trades:[]};
  const raw='data: '+JSON.stringify(batch)+'\n\n',encoder=new TextEncoder(),seen=[];
  await readMirrorEvents('a'.repeat(64),'fixture',new AbortController().signal,b=>seen.push(b),async(url,options)=>{
-  assert.equal(url,'/api/live/mirror-events');assert.equal(options.headers['X-RR-Live-Key'],'a'.repeat(64));assert.deepEqual(JSON.parse(options.body),{connectionId:'fixture'});
+  assert.equal(url,'/api/live/mirror-events');assert.equal(options.headers['X-RR-Live-Key'],'a'.repeat(64));assert.deepEqual(JSON.parse(options.body),{connectionId:'fixture',transport:'websocket'});
   return new Response(new ReadableStream({start(c){c.enqueue(encoder.encode(raw.slice(0,12)));c.enqueue(encoder.encode(raw.slice(12)));c.close();}}),{headers:{'Content-Type':'text/event-stream'}});
  });
  assert.deepEqual(seen,[batch]);
