@@ -51,7 +51,7 @@ test('live session accepts batched trades through websocket, rolls bars, and sto
  const {startMarketSession}=require('./liveMarketData');
  const {parseFrames}=require('./liveDiagnostics');
  const controller=new AbortController(),id='CON.TEST';
- let socket,updates=[];
+ let socket,updates=[],reader,authCount=0,requests=[];
  const emit=(target,payload)=>socket.onmessage({data:JSON.stringify({type:1,target,arguments:[id,payload]})+'\x1e'});
  class FakeSocket{
   constructor(){socket=this;this.readyState=1;queueMicrotask(()=>this.onopen());}
@@ -62,12 +62,18 @@ test('live session accepts batched trades through websocket, rolls bars, and sto
   }
   close(){this.readyState=3;}
  }
- const fetcher=async url=>{
-  const data=url.endsWith('Contract/search')?{contracts:[{id,name:'MNQZ6',activeContract:true,tickSize:.25,tickValue:.5}]}:{bars:[{t:iso(cutoff-60000),o:10,h:12,l:9,c:11,v:4}]};
+ const fetcher=async (url,options)=>{
+  requests.push(url);
+  assert.equal(options.headers.Authorization,'Bearer test-token');
+  const data=url.endsWith('Account/search')?{accounts:[{id:1,name:'Practice sample',isVisible:true,canTrade:true,balance:50000}]}:url.endsWith('Position/searchOpen')?{positions:[]}:url.endsWith('Order/searchOpen')?{orders:[]}:url.endsWith('Contract/search')?{contracts:[{id,name:'MNQZ6',activeContract:true,tickSize:.25,tickValue:.5}]}:{bars:[{t:iso(cutoff-60000),o:10,h:12,l:9,c:11,v:4}]};
   return {ok:true,json:async()=>({success:true,errorCode:0,...data})};
  };
- const session=await startMarketSession({getSession:async()=>({token:'test-token',expiresAt:cutoff+86400000}),symbol:'MNQ',live:false,signal:controller.signal,onStatus:()=>{},onData:d=>updates.push(d),now:()=>cutoff+2000,fetcher,WebSocketImpl:FakeSocket});
+ const session=await startMarketSession({getSession:async()=>{authCount++;return {token:'test-token',expiresAt:cutoff+86400000};},onAccountReader:r=>{reader=r;},symbol:'MNQ',live:false,signal:controller.signal,onStatus:()=>{},onData:d=>updates.push(d),now:()=>cutoff+2000,fetcher,WebSocketImpl:FakeSocket});
  try{
+  assert.ok(reader);assert.equal(authCount,1);
+  assert.equal((await reader.list())[0].id,1);
+  assert.deepEqual((await reader.snapshot(1)).positions,[]);
+  assert.equal(authCount,1,'account snapshots reuse the market session token');
   const first=updates.at(-1).bars;
   emit('GatewayQuote',{timestamp:iso(cutoff),lastPrice:12});
   await new Promise(r=>setTimeout(r,300));
@@ -79,6 +85,9 @@ test('live session accepts batched trades through websocket, rolls bars, and sto
   assert.equal(updates.at(-1).bars.at(-1).close,13);
   assert.equal(updates.at(-1).bars.at(-1).volume,3);
   controller.abort();
+  const requestCount=requests.length;
+  await assert.rejects(reader.list(),/Account connection unavailable/);
+  assert.equal(requests.length,requestCount,'no account requests after disconnect');
   const count=updates.length;
   emit('GatewayTrade',{timestamp:iso(cutoff+60200),price:14,volume:1});
   await new Promise(r=>setTimeout(r,300));
