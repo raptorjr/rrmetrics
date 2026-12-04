@@ -15,3 +15,5 @@ test('partial bar refresh replaces rather than adds volume, preserves earlier hi
  assert.equal(mergeRestBars(rows,[{...update}]),rows);
  assert.throws(()=>mergeRestBars(rows,[{...update,time:121}]),/Invalid provider candle/);
 });
+
+test('provider tick precision supports small FX ticks',()=>{const {liveMarketSpec}=require('./liveMarketCatalogue');assert.equal(liveMarketSpec({tickSize:0.0000005,tickValue:6.25}).decimals,7);assert.equal(liveMarketSpec({tickSize:.25,tickValue:5}).decimals,2);});

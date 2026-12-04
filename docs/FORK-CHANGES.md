@@ -1,3 +1,7 @@
+## Full-width Live charts from Topstep REST
+
+- Remove outer Live frame and page padding. Populate shared TradeCanvas picker from provider Contract/available, lazy-load exact-contract candles and periodically replace forming bars via REST. Multi-pane layout, drawings and indicators reuse Virtual controls; saved provider layouts accept actual provider symbols. Existing journal token stays server-side; no new login, WebSockets or order operations.
+
 ## Live workspace aligned with Virtual Trading
 
 - Replace the standalone REST mirror dashboard with the shared Virtual workspace header, account selector, 300px trading sidebar and collapsible history. Top-left Unlock, direct account selection, exact-contract market selector and disabled shared order/position controls; no market feed or broker mutations. Normal Live no longer mounts experimental charts/Demo/diagnostics.

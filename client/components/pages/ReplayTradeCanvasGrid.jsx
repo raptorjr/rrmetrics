@@ -532,6 +532,7 @@ const ReplayTradeCanvasGrid = ({
   }, []);
 
   useEffect(()=>{if(liveMode&&gridRef.current)interactionRef.current.onLiveSymbols?.(gridRef.current.getWidgets().map(w=>w.getSymbol()));},[gridRevision,liveMode]);
+  useEffect(()=>{if(liveMode&&loadLiveSeries)for(const symbol of cacheRef.current.keys())if(Object.hasOwn(marketSeries??{},symbol))cacheRef.current.delete(symbol);},[marketSeries,liveMode,loadLiveSeries]);
   const appliedJumpRef=useRef(jumpRevision);
   useLayoutEffect(()=>{
     const grid=gridRef.current;if(!grid)return;

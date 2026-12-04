@@ -16,7 +16,8 @@ function resolveLiveContract(rows,symbol){
  return {id:c.id,name:c.name,tickSize:c.tickSize,tickValue:c.tickValue};
 }
 function liveMarketSpec(contract){
- return {decimals:Math.max(0,String(contract?.tickSize??.25).split('.')[1]?.length||0),tickSize:contract?.tickSize??.25,tickValue:contract?.tickValue??0,pointValue:contract?.tickValue/contract?.tickSize};
+ const tickSize=contract?.tickSize??.25,raw=String(tickSize).toLowerCase(),[mantissa,exponent='0']=raw.split('e');
+ return {decimals:Math.max(0,(mantissa.split('.')[1]?.length||0)-Number(exponent)),tickSize,tickValue:contract?.tickValue??0,pointValue:contract?.tickValue/contract?.tickSize};
 }
 function liveMarketCatalogue(symbols,snapshots){
  return symbols.flatMap(symbol=>{
