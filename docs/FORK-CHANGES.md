@@ -1,3 +1,7 @@
+## Live workspace parity and Demo responsiveness
+
+- Immediate authoritative Demo snapshots on acknowledgments and fills, unchanged line objects retained on price-only updates, multiple working orders per instrument, reduce-only reservations, SL/TP and partial fill reconciliation, account-wide open positions/orders, equity, execution history and debug log. Actual providers remain read-only; no schema or order API changes.
+
 ## Offline Demo provider order management
 
 - Demo Practice supports market/limit/stop, pending drag/cancel, explicit linked SL/TP, scale/reduce/close using shared order ticket and chart intents, independent per-contract synthetic books and provider-owned snapshots. Actual providers and other sample accounts remain read-only. No order API or database migration.

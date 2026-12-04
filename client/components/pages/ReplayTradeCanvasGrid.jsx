@@ -43,7 +43,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
-  marketSeries=null, marketBooks=null, providerOverlays=null, demoProviderMode=false, onMarketFocus, activeViewRef, actionTrace=null,
+  marketSeries=null, marketBooks=null, providerOverlays=null, demoProviderMode=false, demoExecutionHistory=null, onMarketFocus, activeViewRef, actionTrace=null,
   fullHeight, captureRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -662,13 +662,13 @@ const ReplayTradeCanvasGrid = ({
   useEffect(()=>{
     const grid=gridRef.current;if(!grid)return;
     grid.getWidgets().forEach(widget=>{
-      const chart=widget.getChart(),book=bookFor(widget),trades=isExecution(widget)?(book?replayExecutionHistory(book.closedTrades,book.position,executionHistory):chartExecutions):null;
+      const chart=widget.getChart(),book=bookFor(widget),demoHistory=liveMode&&demoProviderMode?demoExecutionHistory?.[widget.getSymbol()]:null,trades=demoHistory?replayExecutionHistory(demoHistory.trades,demoHistory.position,executionHistory):isExecution(widget)?(book?replayExecutionHistory(book.closedTrades,book.position,executionHistory):chartExecutions):null;
       const previous=appliedExecutionsRef.current.get(chart);
       if(previous?.trades===trades&&previous?.options===executionOptions)return;
       chart.setExecutionHistory(trades??[],executionOptions);
       appliedExecutionsRef.current.set(chart,{trades,options:executionOptions});
     });
-  },[chartExecutions,executionOptions,executionSymbol,gridRevision,paperMode,marketBooks,executionHistory]);
+  },[chartExecutions,executionOptions,executionSymbol,gridRevision,paperMode,marketBooks,executionHistory,demoProviderMode,demoExecutionHistory]);
   useEffect(()=>{
     if(!marketBooks&&!liveMode)return;
     const widgets=gridRef.current?.getWidgets()||[],widget=widgets[Math.min(activeChartRef.current,widgets.length-1)];

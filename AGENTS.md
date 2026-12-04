@@ -36,7 +36,7 @@ Do not deploy to the user's running Unraid installation unless the user explicit
 
 ## Product and UI principles
 
-- The four-change batching rule is temporarily suspended at the user's request (2026-12-02) during Live/Paper Trading acceptance. Implement requested fixes/refinements directly in coherent tested changes until the user reinstates batching. Preserve existing pending journal items; do not make users request each routine step. Larger features and urgent correctness/data-safety fixes remain immediate.
+- Live/Paper acceptance cadence updated at the user's request (2026-12-04): deliver larger coherent Virtual Trading parity batches with automated acceptance coverage, not repeated small deployments. The four-change batching rule remains temporarily suspended during this work. Implement requested fixes/refinements directly in coherent tested changes until the user reinstates batching. Preserve existing pending journal items; do not make users request each routine step. Larger features and urgent correctness/data-safety fixes remain immediate.
 - Keep explanatory information compact throughout the app: put a small clickable ? beside the relevant label using the shared InfoTooltip; put optional detail in its popup. Keep actionable warnings, errors and essential instructions visible.
 - Automatic when possible, configurable when useful, and ask only when necessary. Use known data and sensible defaults; ask the user only when a meaningful trade-off or unknown preference remains.
 

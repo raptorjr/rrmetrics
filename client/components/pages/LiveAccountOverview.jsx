@@ -2,7 +2,7 @@ const React=require('react');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
 const typeName=type=>({1:'Limit',2:'Market',3:'Stop limit',4:'Stop',5:'Trailing stop',6:'Join bid',7:'Join ask'}[type]??('Type '+type));
 const format=value=>Number.isFinite(value)?value.toLocaleString(undefined,{maximumFractionDigits:8}):'—';
-function LiveAccountOverview({state,select,refresh,demo,simulate,toggleStream}){
+function LiveAccountOverview({state,select,refresh,demo,simulate,toggleStream,unrealized}){
  const account=state.accounts.find(a=>String(a.id)===state.selected);
  const snapshot=state.snapshot?.accountId===account?.id?state.snapshot:null;
  return <section className="shrink-0 rounded-lg border border-border bg-bg-surface px-3 py-2 space-y-2 text-xs">
@@ -14,6 +14,7 @@ function LiveAccountOverview({state,select,refresh,demo,simulate,toggleStream}){
     </select>
    </label>
    {account&&<><span className="text-text-secondary">Balance <strong className="ml-1 text-text-primary">{format(account.balance)} USD{state.sync==='stale'?' (last known)':state.sync==='updating'?' (updating)':''}</strong></span>
+    {demo&&Number.isFinite(unrealized)&&<><span className="text-text-secondary">Equity <strong className="text-text-primary">{format(account.balance+unrealized)} USD</strong></span><span className="text-text-secondary">Unrealized <strong className={unrealized<0?'text-negative':'text-positive'}>{format(unrealized)} USD</strong></span></>}
     {!demo&&<span className="text-text-secondary">Provider trading flag: {account.canTrade?'Enabled':'Disabled'} · type unverified</span>}
     {snapshot&&<span className="text-text-secondary">{snapshot.positions.length} open positions · {snapshot.orders.length} working orders{state.sync!=='current'?' (updating)':''}</span>}</>}
    <span className="text-text-secondary">{demo?'Offline sample data':'Read-only'} · {state.selected?(state.stream==='connected'?'Stream connected':state.stream==='reconnecting'?'Stream reconnecting · periodic snapshots':state.stream==='connecting'?'Connecting account stream':'Snapshot only'):'Select an account'}</span>
@@ -31,7 +32,7 @@ function LiveAccountOverview({state,select,refresh,demo,simulate,toggleStream}){
     </div>
    </div>
   </details>}
-  {demo&&<div className="flex flex-wrap gap-3 text-text-secondary items-center"><span>Sample accounts are independent of temporary paper trading.</span><button type="button" className="underline" onClick={simulate}>Simulate external account change</button><button type="button" className="underline" onClick={toggleStream}>{state.stream==='reconnecting'?'Restore demo stream':'Interrupt demo stream'}</button></div>}
+  {demo&&<div className="flex flex-wrap gap-3 text-text-secondary items-center"><span>Offline development controls · external change resets the sample account.</span><button type="button" className="underline" onClick={simulate}>Simulate external account change</button><button type="button" className="underline" onClick={toggleStream}>{state.stream==='reconnecting'?'Restore demo stream':'Interrupt demo stream'}</button></div>}
  </section>;
 }
 module.exports=LiveAccountOverview;

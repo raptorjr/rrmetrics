@@ -103,3 +103,22 @@ test('account stream coalesces bursts, rechecks a change arriving during reconci
   manager.clear();assert.equal(watch,null);assert.equal(state.snapshot,null);
  }finally{manager.clear();}
 });
+
+test('Demo acknowledgments and later fills update the authoritative account immediately without transient lock',async()=>{
+ let time=1000000,state,changes=[];
+ const manager=createAccountSelection(s=>{state=s;changes.push(s.sync);},{now:()=>time,minInterval:3000});
+ const tick=price=>{time+=250;manager.trade({contractId:'RR-DEMO:ES',price,ms:time,receivedAt:time,volume:1});};
+ try{
+  await manager.attach(createDemoAccountReader(()=>time),'Offline');await manager.select('RR-DEMO-PRACTICE');
+  tick(6000);changes=[];
+  assert.ok(manager.mutate('RR-DEMO-PRACTICE','RR-DEMO:ES',{kind:'place',draft:{direction:'long',type:'market',quantity:2}}).ok);
+  assert.equal(state.snapshot.orders.find(o=>o.contractId==='RR-DEMO:ES').type,2);assert.equal(state.sync,'current');
+  tick(6000.25);assert.equal(state.snapshot.positions.find(p=>p.contractId==='RR-DEMO:ES').size,2);assert.equal(state.sync,'current');
+  const p=state.snapshot.positions.find(p=>p.contractId==='RR-DEMO:ES');
+  assert.ok(manager.mutate('RR-DEMO-PRACTICE','RR-DEMO:ES',{kind:'levels',id:p.id,changes:{targetPrice:6002}}).ok);
+  tick(6002);assert.equal(state.snapshot.positions.some(p=>p.contractId==='RR-DEMO:ES'),false);
+  assert.equal(state.snapshot.trades.at(-1).reason,'Take profit');
+  assert.ok(changes.every(s=>s==='current'));
+  assert.ok(manager.mutate(123,'CON.REAL',{kind:'place',draft:{}}).error);
+ }finally{manager.clear();}
+});
