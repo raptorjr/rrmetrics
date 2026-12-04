@@ -1,3 +1,7 @@
+## REST-only Live account workspace and execution history
+
+- All monitored positions and orders or selected account in a dedicated read-only workspace. Partial fill details and exact provider IDs; unavailable states shown. Rotating rolling 24-hour execution-leg history using existing token, same bounded request budget, correction/void display and no journal writes.
+
 ## Topstep mirror REST-only safety correction
 
 - Disable User hub after a live test logged out TopstepX. Remove the mirror stream toggle and reject cached client requests server-side. Preserve independent monitor preferences and use adaptive REST polling with rate-limit headroom. No importer changes.
