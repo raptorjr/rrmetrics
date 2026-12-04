@@ -100,3 +100,65 @@ test('live session accepts batched trades through websocket, rolls bars, and sto
   assert.equal(socket.readyState,3);assert.equal(userSocket.readyState,3);
  }finally{controller.abort();session.close();}
 });
+
+test('multiple live contracts share one login and market socket, with isolated history, trades and stale state',async()=>{
+ const {startMarketSession}=require('./liveMarketData');
+ const {parseFrames}=require('./liveDiagnostics');
+ const controller=new AbortController(),sockets=[],calls=[],snapshots={},trades=[],requests=[];
+ let logins=0,clock=cutoff+1000,reader;
+ class Socket{
+  constructor(){sockets.push(this);this.readyState=1;queueMicrotask(()=>this.onopen());}
+  send(raw){const m=parseFrames(raw)[0];if(m.protocol)queueMicrotask(()=>this.onmessage({data:'{}\x1e'}));else if(m.type===1){calls.push([m.target,m.arguments]);queueMicrotask(()=>this.onmessage({data:JSON.stringify({type:3,invocationId:m.invocationId})+'\x1e'}));}}
+  close(){this.readyState=3;}
+  emit(target,id,payload){this.onmessage({data:JSON.stringify({type:1,target,arguments:[id,payload]})+'\x1e'});}
+ }
+ const fetcher=async(url,options)=>{
+  const body=JSON.parse(options.body);requests.push([url,body]);
+  assert.equal(options.headers.Authorization,'Bearer test-token');
+  let data;
+  if(url.endsWith('Contract/search')){
+   const root=body.searchText;
+   data={contracts:[{id:'CON.'+root,name:root+'Z6',activeContract:true,tickSize:root==='MNQ'?.25:.1,tickValue:root==='MNQ'?.5:1}]};
+  }else if(url.endsWith('History/retrieveBars')){
+   const n=body.contractId==='CON.MNQ'?20000:2700;
+   data={bars:[{t:iso(cutoff-60000),o:n,h:n,l:n,c:n,v:4}]};
+  }else if(url.endsWith('Account/search'))data={accounts:[]};
+  else assert.fail('Unexpected endpoint '+url);
+  return {ok:true,json:async()=>({success:true,errorCode:0,...data})};
+ };
+ const session=await startMarketSession({getSession:async()=>{logins++;return {token:'test-token',expiresAt:cutoff+86400000};},symbol:'MNQ',additionalSymbols:['MGC','MNQ','MGC'],live:false,signal:controller.signal,onStatus:()=>{},onData:d=>snapshots[d.symbol]=d,onTrade:(t,root)=>trades.push([t,root]),onAccountReader:r=>reader=r,now:()=>clock,fetcher,WebSocketImpl:Socket});
+ const wait=()=>new Promise(r=>setTimeout(r,300));
+ try{
+  assert.equal(logins,1);assert.equal(sockets.length,1);assert.ok(reader);
+  assert.deepEqual(calls,[['SubscribeContractQuotes',['CON.MNQ']],['SubscribeContractTrades',['CON.MNQ']],['SubscribeContractQuotes',['CON.MGC']],['SubscribeContractTrades',['CON.MGC']]]);
+  assert.equal(snapshots.MNQ.bars.at(-1).close,20000);assert.equal(snapshots.MGC.bars.at(-1).close,2700);
+  sockets[0].emit('GatewayTrade','CON.MNQ',{timestamp:iso(clock),price:20001,volume:2});
+  sockets[0].emit('GatewayTrade','CON.MGC',{timestamp:iso(clock),price:2701,volume:3});
+  sockets[0].emit('GatewayTrade','CON.UNKNOWN',{timestamp:iso(clock),price:1,volume:99});
+  await wait();
+  assert.equal(trades.length,2);assert.deepEqual(trades.map(([t,root])=>[t.contractId,root]),[['CON.MNQ','MNQ'],['CON.MGC','MGC']]);
+  assert.equal(snapshots.MNQ.bars.at(-1).close,20001);assert.equal(snapshots.MGC.bars.at(-1).close,2701);
+  assert.equal(snapshots.MNQ.bars.at(-1).volume,2);assert.equal(snapshots.MGC.bars.at(-1).volume,3);
+  const gcBars=snapshots.MGC.bars;clock+=16000;
+  sockets[0].emit('GatewayTrade','CON.MNQ',{timestamp:iso(clock),price:20002,volume:1});await wait();
+  assert.equal(snapshots.MNQ.status,'Connected');assert.notEqual(snapshots.MGC.status,'Connected');assert.equal(snapshots.MGC.bars,gcBars);
+  assert.equal(requests.filter(([u])=>u.endsWith('History/retrieveBars')).length,2);
+  controller.abort();assert.equal(sockets[0].readyState,3);
+  const before=trades.length;sockets[0].emit('GatewayTrade','CON.MGC',{timestamp:iso(clock),price:2702,volume:1});assert.equal(trades.length,before);
+ }finally{controller.abort();session.close();}
+});
+test('contract discovery rejects ambiguous or mismatched roots, and chart series uses exact identities',()=>{
+ const {resolveLiveContract,subscriptionSymbols,liveMarketCatalogue,liveChartSeries}=require('./liveMarketCatalogue');
+ const contract={id:'CON.ES',name:'ESZ6',activeContract:true,tickSize:.25,tickValue:12.5};
+ assert.equal(resolveLiveContract([{...contract,name:'MESZ6'},contract],'ES').id,'CON.ES');
+ assert.throws(()=>resolveLiveContract([{...contract,name:'MESZ6'}],'ES'));
+ assert.throws(()=>resolveLiveContract([contract,{...contract,id:'CON.ES2'}],'ES'));
+ assert.throws(()=>resolveLiveContract([{...contract,tickSize:0}],'ES'));
+ assert.deepEqual(subscriptionSymbols('ES',['ES','MNQ','MNQ']),['ES','MNQ']);
+ assert.throws(()=>subscriptionSymbols('ES',['UNKNOWN']));
+ const snapshots={ES:{contract,bars:[{close:1}],status:'Connected'},MNQ:{contract:{...contract,id:'CON.MNQ',name:'MNQZ6'},bars:[{close:2}],status:'Connected'}};
+ const markets=liveMarketCatalogue(['ES','MNQ'],snapshots),series=liveChartSeries(markets,snapshots,true);
+ assert.equal(series.ESZ6.candles,snapshots.ES.bars);assert.equal(series.MNQZ6.candles,snapshots.MNQ.bars);
+ assert.equal(liveChartSeries(markets,snapshots,false).MNQZ6.status,'Disconnected');
+ assert.equal(liveChartSeries(markets,{...snapshots,MNQ:{...snapshots.MNQ,contract}},true).MNQZ6,undefined);
+});

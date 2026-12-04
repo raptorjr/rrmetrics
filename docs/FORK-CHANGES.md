@@ -1,3 +1,7 @@
+## Multi-market Live chart foundation
+
+- Connect one browser session and Market hub to multiple explicitly chosen futures markets, with exact contract routing, independent histories/quotes/candles and freshness. Reuse shared chart grid for symbol selection and active chart readout; live layouts restore without historical provenance. Offline Demo defaults to three markets. Account reader remains shared; temporary Paper remains scoped to its initial market and cannot be routed to other charts. No broker execution or schema changes.
+
 ## Live account synchronization
 
 - User hub notifications trigger bounded read-only reconciliation of selected account balance, positions and working orders, with periodic snapshots and independent reconnect. Offline sample accounts can simulate external changes and interrupted stream. Timestamps follow RR display preferences; stale or updating account state is identified. No broker execution or database migration. Browser/provider verification pending.
