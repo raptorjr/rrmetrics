@@ -7,6 +7,14 @@ async function liveRequest(action,key,body={},signal,fetcher=fetch){
  try{response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-RR-Live-Key':key},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});}
  catch{throw Error('Could not reach Babylon for Live access');}
  if(!response.ok){
+  if(action==='mirror'&&response.status===429){
+   let data;try{data=await response.json();}catch{}
+   const code=['mirror_busy','mirror_cooldown','provider_rate_limited'].includes(data?.code)?data.code:'unknown';
+   const endpoint=['Account/search','Position/searchOpen','Order/searchOpen','Trade/search'].includes(data?.endpoint)?data.endpoint:null;
+   const retryAfterMs=Number.isFinite(data?.retryAfterMs)&&data.retryAfterMs>0&&data.retryAfterMs<=86400000?Math.max(1000,data.retryAfterMs):60000;
+   const message=code==='mirror_busy'?'Another RR refresh is in progress.':code==='mirror_cooldown'?'Waiting for the next permitted RR refresh.':code==='provider_rate_limited'?'Topstep API rate limit reached'+(endpoint?' ('+endpoint+')':'')+'.':'Mirror rate limited by an unidentified source.';
+   const error=Error(message);error.status=429;error.code=code;error.retryAfterMs=code==='provider_rate_limited'||code==='unknown'?Math.max(60000,retryAfterMs):retryAfterMs;throw error;
+  }
   const messages={403:'Live access denied — check the RR key and server setup',404:'Stored connection no longer exists',429:'Too many session requests — retry shortly',502:'Stored Topstep authentication failed'};
   const message=action==='mirror'?({401:'Stored journal session expired or rejected. Mirror stopped without logging in.',429:'Mirror rate limited — retry later',502:'Could not read Topstep accounts'}[response.status]||messages[response.status]):messages[response.status];
   const error=Error(message||'Live access request failed (HTTP '+response.status+')');error.status=response.status;throw error;

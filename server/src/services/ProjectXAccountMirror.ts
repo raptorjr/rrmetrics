@@ -6,7 +6,7 @@ const BASE='https://api.topstepx.com/api/';
 type Route='Account/search'|'Position/searchOpen'|'Order/searchOpen'|'Trade/search';
 type Row=Record<string,unknown>;
 export class MirrorError extends Error {
- constructor(public readonly status:401|429|502, message:string){super(message);}
+ constructor(public readonly status:401|429|502, message:string,public readonly endpoint?:Route,public readonly retryAfterMs?:number){super(message);}
 }
 const object=(v:unknown):v is Row=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const id=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0;
@@ -16,16 +16,22 @@ const invalid=()=>new MirrorError(502,'Invalid provider snapshot.');
 export function validMirrorTokenExpiry(expiry:unknown,now=Date.now()){
  return typeof expiry==='string'&&Number.isFinite(Date.parse(expiry))&&Date.parse(expiry)>now+60_000;
 }
-// At most 75 REST requests/minute per mirror provider in steady state,
-// leaving headroom below the documented 200/min limit for the journal importer.
-export function mirrorPollInterval(monitoredCount:number,history=false){return Math.max(4000,(2*monitoredCount+1+(history&&monitoredCount>0?1:0))*800);}
+// At most 40 REST requests/minute per mirror provider in steady state.
+// This is not a shared budget guarantee: the journal and other API clients
+// can also make requests. Honor provider backoff independently.
+export function mirrorPollInterval(monitoredCount:number,history=false){return Math.max(10000,(2*monitoredCount+1+(history&&monitoredCount>0?1:0))*1500);}
+export function providerRetryDelay(header:string|null,now=Date.now()){
+ const raw=header?.trim()??'';
+ const ms=/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-now:0;
+ return Math.max(60_000,Math.min(86_400_000,Number.isFinite(ms)?Math.ceil(ms):0));
+}
 export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,monitorIds:number[]|null=null,historyAfter?:number|null){
  if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
  const read=async(route:Route,body:Row,field:string):Promise<Row[]>=>{
   if(!['Account/search','Position/searchOpen','Order/searchOpen','Trade/search'].includes(route))throw invalid();
   const response=await fetcher(BASE+route,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(10_000)]),redirect:'error'});
   if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.');
-  if(response.status===429)throw new MirrorError(429,'Provider rate limit reached.');
+  if(response.status===429)throw new MirrorError(429,'Provider rate limit reached.',route,providerRetryDelay(response.headers.get('Retry-After'),now()));
   if(!response.ok)throw new MirrorError(502,'Provider snapshot unavailable.');
   const result:unknown=await response.json();
   if(!object(result)||result.success!==true||result.errorCode!==0||!Array.isArray(result[field])||!(result[field] as unknown[]).every(object))throw invalid();

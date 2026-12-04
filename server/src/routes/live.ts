@@ -41,7 +41,7 @@ live.post('/api/live/connections', async c => {
 
 // Share the existing journal token inside Babylon only. Explicitly refuse
 // expiry/rejection rather than calling Auth/loginKey or Auth/validate.
-const mirrorActive=new Set<string>(),mirrorNext=new Map<string,number>();
+const mirrorActive=new Set<string>(),mirrorNext=new Map<string,{until:number;source:'local'|'provider';endpoint?:string}>();
 const mirrorAccounts=new Map<string,{owner:string;ids:number[];monitored:number[];at:number;historyAfter:number|null}>();
 function monitorIds(db:Db,id:string):number[]|null{
  const row=db.prepare('SELECT account_ids_json FROM projectx_monitor_settings WHERE broker_connection_id=?').get(id) as {account_ids_json:string}|undefined;
@@ -73,11 +73,17 @@ live.post('/api/live/mirror',async c=>{
  const connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx')return c.json({error:'Topstep connection not found.'},404);
  const now=Date.now();
- for(const [key,until] of mirrorNext)if(until<=now&&!mirrorActive.has(key))mirrorNext.delete(key);
+ for(const [key,entry] of mirrorNext)if(entry.until<=now&&!mirrorActive.has(key))mirrorNext.delete(key);
  for(const [key,value] of mirrorAccounts)if(now-value.at>120_000)mirrorAccounts.delete(key);
- if(mirrorActive.has(id)||(mirrorNext.get(id)??0)>now)return c.json({error:'Mirror refresh already running or rate limited.'},429);
+ const limited=(code:'mirror_busy'|'mirror_cooldown'|'provider_rate_limited',retryAfterMs:number,endpoint?:string)=>{
+  c.header('Retry-After',String(Math.ceil(retryAfterMs/1000)));
+  return c.json({error:code==='provider_rate_limited'?'Topstep rate limit reached.':'Mirror refresh waiting.',code,retryAfterMs,...(endpoint?{endpoint}:{})},429);
+ };
+ const cooldown=mirrorNext.get(id);
+ if(mirrorActive.has(id))return limited('mirror_busy',2000);
+ if(cooldown&&cooldown.until>now)return limited(cooldown.source==='provider'?'provider_rate_limited':'mirror_cooldown',cooldown.until-now,cooldown.endpoint);
  mirrorActive.add(id);
- let delay=10_000;
+ let delay=10_000,source:'local'|'provider'='local',endpoint:string|undefined;
  try{
   const px=await pxConnDb.findByBrokerConnectionId(db,id);
   if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
@@ -93,11 +99,11 @@ live.post('/api/live/mirror',async c=>{
   return c.json({...result,accounts});
  }catch(e){
   if(e instanceof MirrorError){
-   if(e.status===429){delay=60_000;return c.json({error:'Provider rate limit reached.'},429);}
+   if(e.status===429){delay=e.retryAfterMs??60_000;source='provider';endpoint=e.endpoint;return limited('provider_rate_limited',delay,endpoint);}
    if(e.status===401)return c.json({error:'Stored journal session rejected.'},401);
   }
   delay=30_000;return c.json({error:'Could not read the Topstep account snapshot.'},502);
- }finally{mirrorActive.delete(id);mirrorNext.set(id,Date.now()+delay);}
+ }finally{mirrorActive.delete(id);mirrorNext.set(id,{until:Date.now()+delay,source,endpoint});}
 });
 
 live.post('/api/live/session', async c => {
