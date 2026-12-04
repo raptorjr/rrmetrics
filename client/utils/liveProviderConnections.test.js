@@ -12,3 +12,14 @@ test('accounts are grouped by connection, including colliding provider IDs',()=>
  assert.equal(resolveLiveSelection(groups,{connectionId:'two',accountId:7}).connectionId,'two');
  assert.equal(resolveLiveSelection([],null),null);
 });
+
+test('REST snapshot cannot make failed WebSocket streams look connected',()=>{
+ const {providerStatus}=require('./liveProviderConnections');
+ const state={snapshot:{},mode:'websocket',status:'Connected',userStream:'User WebSocket connected',marketStream:'WebSocket disconnected — handshake rejected'};
+ assert.equal(providerStatus(state,true),'Degraded');
+ assert.equal(providerStatus({...state,marketStream:'WebSocket market stream · REST history'},true),'Connected');
+ assert.equal(providerStatus({...state,mode:'websocket-market',marketStream:'Connecting WebSocket market stream'},true),'Connecting streams');
+ assert.equal(providerStatus({...state,mode:'rest'},true),'Connected');
+});
+
+test('stale snapshots are visibly degraded even when a refresh is in progress',()=>{const {providerStatus}=require('./liveProviderConnections');assert.equal(providerStatus({snapshot:{},mode:'rest',status:'Refreshing',stale:true},true),'Degraded');});

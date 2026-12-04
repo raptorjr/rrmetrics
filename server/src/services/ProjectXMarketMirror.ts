@@ -3,7 +3,7 @@ import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
 type Tick={ms:number;price:number;volume:number};
 type Quote={ms:number;price:number};
-type Hub={invoke:(method:string,args?:string[])=>Promise<void>;close:()=>void;isOpen:()=>boolean};
+type Hub={invoke:(method:string,args?:string[])=>Promise<void>;close:()=>void;isOpen:()=>boolean;failureReason?:()=>string|null};
 type OpenMarketHub=(token:string,signal:AbortSignal,event:(target:string,args:unknown)=>void)=>Promise<Hub>;
 const openDefault:OpenMarketHub=(token,signal,event)=>require('../../../client/utils/liveDiagnostics.js').openHub('market',token,signal,event,WebSocket);
 const decode=require('../../../client/utils/projectxMarketEvents.js').decodeMarketEvent as (target:string,args:unknown,id:string)=>{trades:Tick[];quotes:Quote[];invalidTrades:number};

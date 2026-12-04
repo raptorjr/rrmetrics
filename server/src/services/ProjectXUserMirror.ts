@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
 const require=createRequire(import.meta.url);
-type Hub={invoke:(method:string,args?:number[])=>Promise<void>;close:()=>void;isOpen:()=>boolean};
+type Hub={invoke:(method:string,args?:number[])=>Promise<void>;close:()=>void;isOpen:()=>boolean;failureReason?:()=>string|null};
 export type OpenUserHub=(token:string,signal:AbortSignal,event:(target:string,args:unknown)=>void)=>Promise<Hub>;
 const openDefault:OpenUserHub=(token,signal,event)=>require('../../../client/utils/liveDiagnostics.js').openHub('user',token,signal,event,WebSocket);
 const id=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0;

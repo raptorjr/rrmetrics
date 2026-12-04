@@ -376,7 +376,7 @@ const ReplayTradeCanvasGrid = ({
     // TradingManager and pointer handlers must be enabled at construction,
     // even if Live is initially read-only. Only RR's active session may
     // populate overlays or handle intents; the native widget broker is off.
-    const tradingOptions = hostTradingOptions(hostRef.current.closest('[data-replay-workspace]') || undefined,replayChartTimeFormatter(practiceSession),intervals);
+    const tradingOptions = hostTradingOptions(hostRef.current.closest('[data-replay-workspace], [data-live-workspace]') || undefined,replayChartTimeFormatter(practiceSession),intervals);
     const intervalOptions={timeframes:intervals.menu, timeframe:intervals.initial};
     // Replay owns the clock and navigation. Native range shortcuts can also
     // change chart intervals, and the live-feed indicators use wall time.
@@ -685,10 +685,10 @@ const ReplayTradeCanvasGrid = ({
         [data-replay-workspace] .tcw-statusbar .tcw-range-bar,
         [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"] { display: none !important; }
         `:''}
-        [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.market"],
-        [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.connection"] { display: none !important; }
-        [data-replay-workspace] [data-hide-navigation="true"] .tcw-nav { display: none !important; }
-        [data-replay-workspace] .tcw-root[data-tcw-theme="dark"] {
+        :is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.market"],
+        :is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.connection"] { display: none !important; }
+        :is([data-replay-workspace], [data-live-workspace]) [data-hide-navigation="true"] .tcw-nav { display: none !important; }
+        :is([data-replay-workspace], [data-live-workspace]) .tcw-root[data-tcw-theme="dark"] {
           --tcw-bg: rgb(var(--rr-dark-bg-surface));
           --tcw-bg-surface: rgb(var(--rr-dark-bg-page));
           --tcw-bg-elevated: rgb(var(--rr-dark-bg-input));
@@ -707,7 +707,7 @@ const ReplayTradeCanvasGrid = ({
           --tcw-accent-line: rgb(var(--rr-dark-accent) / .55);
           --tcw-hover-bg: rgb(var(--rr-dark-text-primary) / .08);
         }
-        [data-replay-workspace] .tcw-root[data-tcw-theme="light"] {
+        :is([data-replay-workspace], [data-live-workspace]) .tcw-root[data-tcw-theme="light"] {
           --tcw-bg: rgb(var(--rr-light-bg-surface));
           --tcw-bg-surface: rgb(var(--rr-light-bg-page));
           --tcw-bg-elevated: rgb(var(--rr-light-bg-input));
@@ -728,11 +728,11 @@ const ReplayTradeCanvasGrid = ({
         }
         /* Match RR's selected controls, not the library's transient hover state.
            TradeCanvas supplies the grid's authoritative aria-pressed value. */
-        [data-replay-workspace] .tcw-toolbar [data-role="symbolSync"][aria-pressed="true"] {
+        :is([data-replay-workspace], [data-live-workspace]) .tcw-toolbar [data-role="symbolSync"][aria-pressed="true"] {
           background: var(--tcw-accent-fill);
           color: var(--tcw-accent-ink);
         }
-        [data-replay-workspace] .tcw-toolbar [data-role="symbolSync"][aria-pressed="true"]:hover {
+        :is([data-replay-workspace], [data-live-workspace]) .tcw-toolbar [data-role="symbolSync"][aria-pressed="true"]:hover {
           background: var(--tcw-accent-fill);
           color: var(--tcw-accent-ink);
         }
@@ -740,7 +740,7 @@ const ReplayTradeCanvasGrid = ({
           from { visibility: hidden; }
           to { visibility: visible; }
         }
-        [data-replay-workspace] .rr-replay-sync-pending {
+        :is([data-replay-workspace], [data-live-workspace]) .rr-replay-sync-pending {
           animation: rr-replay-sync-reveal 750ms step-end both;
         }
       `}</style>

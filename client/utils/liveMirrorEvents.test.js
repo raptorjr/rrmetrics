@@ -16,3 +16,10 @@ test('recent execution legs update in place by account and trade ID, preserving 
  assert.equal(result.rows.length,2);assert.equal(result.rows[0].voided,true);
  assert.equal(mergeStreamTrades(result.rows,[],new Set([8])).rows.length,1);
 });
+
+test('stream failure text is allowlisted and never renders raw provider messages',()=>{
+ const {streamReason}=require('./liveMirrorEvents');
+ assert.equal(streamReason('WebSocket closed (code 1008)'),'WebSocket closed (code 1008)');
+ assert.equal(streamReason('WebSocket stream unavailable (HTTP 409)'),'WebSocket stream unavailable (HTTP 409)');
+ assert.equal(streamReason('https://secret?access_token=secret'),'Provider stream unavailable (details withheld)');
+});

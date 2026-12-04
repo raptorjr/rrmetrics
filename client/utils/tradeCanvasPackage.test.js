@@ -173,9 +173,9 @@ test('shared replay status bar remains hidden outside individual widget feature 
   assert.ok(replayRule.includes('[data-replay-workspace] .tcw-toolbar [data-role="fullscreen"]'));
   assert.ok(replayRule.includes('[data-replay-workspace] .tcw-statusbar .tcw-range-bar'));
   assert.ok(replayRule.includes('[data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"]'));
-  const commonRule=source.match(/\[data-replay-workspace\] \.tcw-statusbar \[data-tcw-part~="statusBar.market"\],[\s\S]*?\{ display: none !important; \}/)?.[0];
+  const commonRule=source.match(/:is\(\[data-replay-workspace\], \[data-live-workspace\]\) \.tcw-statusbar \[data-tcw-part~="statusBar.market"\],[\s\S]*?\{ display: none !important; \}/)?.[0];
   assert.ok(commonRule);
-  assert.ok(commonRule.includes('[data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.connection"]'));
+  assert.ok(commonRule.includes(':is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.connection"]'));
   assert.ok(!replayRule.includes('statusBar.scale'));
   assert.ok(!commonRule.includes('statusBar.scale'));
 });

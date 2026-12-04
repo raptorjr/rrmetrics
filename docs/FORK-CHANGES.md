@@ -831,3 +831,11 @@ Pin TradeCanvas preview `d0a3df71e32f9d4d09a7fcaa70d6a4770dc23923` (TradeCanvas 
 
 ### Live provider connections and transport selection (2026-12-04)
 Trusted-browser unlock, a Connections dropdown, per-provider Live availability, grouped accounts with profile-backed last selection, independent provider sessions, and explicit REST or WebSocket transport. WebSocket mode adds provider market ticks and User change notifications to the shared workspace, while retaining REST history and authoritative account reconciliation. Order controls remain disabled. New additive SQLite tables store provider availability and last selection; browser trust is a signed HttpOnly cookie, not a stored access key. Actual provider/browser validation remains required.
+
+
+### Live workspace parity — history and presentation
+Shared chart theme scope includes Live; session labels move to the bottom of the plot. Shared history header stays visible while expanded, and Live uses the existing round-trip reconstruction and Virtual execution table. Raw open, voided and unreconciled fills remain separately inspectable. No journal records are written.
+
+WebSocket status and diagnostics: independent market-only test mode, distinct account/market health, sanitized failure reasons and chart reconnect without layout reset.
+
+Live chart layouts autosave when changed after a successful load/restore, with an explicit save and best-effort flush before switching providers or disconnecting. No overwrite of saved incompatible layouts by automatic saves.
