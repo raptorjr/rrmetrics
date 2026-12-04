@@ -1,3 +1,7 @@
+## Combined Live Demo workspace acceptance milestone
+
+- Reuse Virtual personal-risk and strategy panels with account-wide Demo risk checks, exposure cancellation, explicit overrides and synthetic fill checklist evidence; retain exits. Add deterministic synthetic price controls and confirmed reset to flat. Separate profile-persisted visual layouts for Demo and provider with explicit save and exact-contract restore. All actual provider orders remain disabled; no schema migration.
+
 ## Live workspace parity and Demo responsiveness
 
 - Immediate authoritative Demo snapshots on acknowledgments and fills, unchanged line objects retained on price-only updates, multiple working orders per instrument, reduce-only reservations, SL/TP and partial fill reconciliation, account-wide open positions/orders, equity, execution history and debug log. Actual providers remain read-only; no schema or order API changes.
