@@ -21,3 +21,5 @@ test('REST snapshot cannot make failed WebSocket streams look connected',()=>{
  assert.equal(providerStatus({...state,mode:'websocket-market',marketStream:'Connecting WebSocket market stream'},true),'Connecting streams');
  assert.equal(providerStatus({...state,mode:'rest'},true),'Connected');
 });
+
+test('stale snapshots are visibly degraded even when a refresh is in progress',()=>{const {providerStatus}=require('./liveProviderConnections');assert.equal(providerStatus({snapshot:{},mode:'rest',status:'Refreshing',stale:true},true),'Degraded');});

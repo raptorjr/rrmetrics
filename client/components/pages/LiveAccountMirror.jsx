@@ -92,14 +92,16 @@ function LiveAccountMirror({visible,onActivity}){
   patch(s,{userStream:'Connecting User stream'});
   const valid=()=>sessions.current.get(s.id)===s&&s.stream===controller&&!controller.signal.aborted;
   const run=async(retry=false)=>{
+   let terminal=false;
    try{
     await readMirrorEvents(null,s.id,controller.signal,batch=>{
      if(!valid())return;
      if(batch.status==='revoked'||batch.revoked){stopProvider(s.id,'WebSocket access revoked — reconnect explicitly');setError('WebSocket access revoked — reconnect explicitly.');return;}
+     if(batch.status==='disconnected')terminal=true;
      patch(s,{userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · '+streamReason(batch.reason)});
      if(batch.dirty)invalidate(s);
     });
-    if(valid())patch(s,{userStream:'User stream disconnected · REST reconciliation'});
+    if(valid()&&!terminal)patch(s,{userStream:'User stream disconnected · event relay ended'});
    }catch(e){
     if(!valid())return;
     if(e.status===409&&!retry){setTimeout(()=>{if(valid())void run(true);},1500);return;}

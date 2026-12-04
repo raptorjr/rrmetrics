@@ -17,7 +17,7 @@ module.exports={accountKey,accountGroups,resolveLiveSelection};
 function isStreamingMode(mode){return mode==='websocket'||mode==='websocket-market';}
 function providerStatus(state,selected){
  if(!state)return 'Disconnected';
- if(state.stale||!state.snapshot)return state.status;
+ if(state.stale||!state.snapshot)return state.stale?'Degraded':state.status;
  if(state.mode==='rest')return state.status==='Some accounts unavailable'?'Degraded':'Connected';
  const market=selected?state.marketStream:null;
  const user=state.mode==='websocket'?state.userStream:null;
