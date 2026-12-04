@@ -56,9 +56,20 @@ function drawOverlayAverage(ctx,output,vp,style){
   if(started)ctx.stroke();
  }finally{ctx.restore();}
 }
+// The legend reads one revealed candle and at most the configured trailing
+// period. It does not create a second per-candle history array.
+function volumeLegendPoint(data,index,params){
+ const bar=data[index];if(!bar)return null;
+ const opt=options(params),point={value:volume(bar),up:bar.close>=bar.open?1:0};
+ if(opt.showAverage&&index+1>=opt.period){
+  let sum=0;for(let i=index-opt.period+1;i<=index;i++)sum+=volume(data[i]);
+  point.average=sum/opt.period;
+ }
+ return point;
+}
 const volumeIndicator={
  descriptor:{id:VOLUME_ID,name:'Volume',shortName:'Volume',placement:'overlay',category:'volume',
-  independentScale:true,readsExchangeTimeZone:false,legendLabel:label,
+  independentScale:true,readsExchangeTimeZone:false,legendLabel:label,legendPoint:volumeLegendPoint,legendValueFormat:'volume',
   defaultConfig:{...commonDefaults,height:DEFAULT_HEIGHT},inputs:{...commonInputs,height:{kind:'number',label:'Height (% of chart)',min:5,max:50,step:.5}},
   plots,defaultStyle},
  // The original volume renderer reads the chart's OHLCV bars directly.
@@ -74,7 +85,7 @@ const volumeIndicator={
 };
 class VolumePaneIndicator extends IndicatorBase {
  descriptor={id:PANE_ID,name:'Volume (separate pane)',shortName:'Volume',placement:'panel',category:'volume',
-  readsExchangeTimeZone:false,legendLabel:label,defaultConfig:commonDefaults,inputs:commonInputs,plots,scale:{min:0,zero:true},defaultStyle};
+  readsExchangeTimeZone:false,legendLabel:label,legendValueFormat:'volume',defaultConfig:commonDefaults,inputs:commonInputs,plots,scale:{min:0,zero:true},defaultStyle};
  calculate(data,config){
   const out={values:new IndicatorValueMap(),series:[],meta:options(config.params)};
   this.fill(data,out,0);return out;

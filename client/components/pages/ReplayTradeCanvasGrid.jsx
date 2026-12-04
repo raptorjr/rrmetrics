@@ -9,6 +9,7 @@ const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const {customChartPlugins:sessionPlugins}=require('../../utils/sessionsIndicator');
 const {VOLUME_ID,volumeChartPlugins,migrateVolumeLayout,markManagedVolumeLayout}=require('../../utils/volumeIndicator');
 const customChartPlugins=[...sessionPlugins,...volumeChartPlugins];
+const {createSharedIndicatorPreferences}=require('../../utils/sharedIndicatorPreferences');
 const {workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution}=require('../../utils/workspaceChartFeatures');
 const { SharedChartHistory } = require('@tradecanvas/chart');
 const {replayPerformance:perf}=require('../../utils/replayPerformance');
@@ -111,6 +112,8 @@ const ReplayTradeCanvasGrid = ({
     }
   };
   const gridRef = useRef(null);
+  const sharedIndicatorsRef=useRef(null);
+  const [sharedIndicatorError,setSharedIndicatorError]=useState('');
   const appliedExecutionsRef=useRef(new WeakMap());
   const traceOverlayRef=useRef(new WeakMap()),traceWidgetIds=useRef(new WeakMap()),nextTraceWidgetId=useRef(0);
   const openId=position?.id,openFills=position?.fills;
@@ -331,7 +334,8 @@ const ReplayTradeCanvasGrid = ({
     if(!restoredRef.current)return null;
     if(grid.getWidgets().some(widget=>widgetStateRef.current.get(widget)?.loading||historyStatus(widget)==='loading'))throw Error('Historical chart is still loading. Retry after loading finishes.');
     if(grid.getWidgets().some(widget=>historyStatus(widget)==='error'))throw Error('Historical chart data is unavailable. Retry before saving the layout.');
-    const raw=markManagedVolumeLayout({...grid.captureLayout(),rrMultiSymbol:true});
+    const captured=markManagedVolumeLayout({...grid.captureLayout(),rrMultiSymbol:true});
+    const raw=sharedIndicatorsRef.current?.rewrite(captured)??captured;
     const sources={};
     for(const symbol of layoutSymbols(raw,liveRef.current.executionSymbol)){
       const supplied=liveRef.current.marketSeries?.[symbol];
@@ -355,6 +359,8 @@ const ReplayTradeCanvasGrid = ({
   useEffect(() => {
     if (!hostRef.current) return undefined;
     contextAbortRef.current=new AbortController();
+    const sharedIndicators=createSharedIndicatorPreferences({request:authFetch,getCharts:()=>gridRef.current?.getWidgets().map(w=>w.getChart())??[],onError:setSharedIndicatorError});
+    sharedIndicatorsRef.current=sharedIndicators;
     const history=new SharedChartHistory(()=>{
       if(!mountedRef.current||historyRef.current!==history)return;
       const error=gridRef.current?.getWidgets().map(w=>history.error(w.getChart())).find(Boolean);
@@ -411,6 +417,7 @@ const ReplayTradeCanvasGrid = ({
       },
       onChartUnpark: widget=>{
         widget.setTheme(desiredChartTheme());
+        sharedIndicators.apply(widget.getChart());
         const symbol=widget.getSymbol();
         const peers=gridRef.current?.getWidgets().filter(w=>w!==widget&&w.getSymbol()===symbol)||[];
         if(!peers.length&&Object.hasOwn(drawingBankRef.current,symbol))widget.getChart().setDrawings(JSON.parse(JSON.stringify(drawingBankRef.current[symbol])));
@@ -438,6 +445,14 @@ const ReplayTradeCanvasGrid = ({
         const chart = widget.getChart();
         chart.setHostReplayViewport(true);
         chart.setTimeFormatter(replayChartTimeFormatter(practiceSession));
+        chart.setLegend({showVolume:false});
+        chart.on('indicatorAdd',()=>sharedIndicators.schedule(chart));
+        chart.on('historyChange',()=>sharedIndicators.schedule(chart));
+        chart.on('indicatorChange',event=>{
+          const {instanceId,change}=event.payload;
+          if(change==='settingsCommitted')sharedIndicators.commit(chart,instanceId);
+          else if(change==='settingsCancelled')sharedIndicators.schedule(chart);
+        });
         chart.on('timeframeChange',()=>{traceWidget(widget,'chart.timeframeChange');if(liveRef.current.pagedMode){void syncShared().catch(reportHistoryError);setGridRevision(v=>v+1);}});
         // New charts start with native Volume. Restoring a saved indicator
         // list replaces this default, including an intentional removal.
@@ -495,6 +510,7 @@ const ReplayTradeCanvasGrid = ({
       if(mode==='clock')return liveRef.current.pagedMode&&grid.getWidgets().some(w=>widgetStateRef.current.get(w)?.loading||historyStatus(w,through)!=='ready');
       if(mode!=='wait')return pending();
       return (async()=>{
+        if(!await sharedIndicators.flush())throw Error('Shared indicator settings could not be saved. Retry before leaving.');
         const work=grid.getWidgets().map(w=>contextWorkRef.current.get(w)).filter(Boolean);
         await Promise.allSettled(work);
         if(liveRef.current.pagedMode)await syncShared();
@@ -503,6 +519,7 @@ const ReplayTradeCanvasGrid = ({
     };
     return () => {
       themeObserver.disconnect();appObserver.disconnect();
+      sharedIndicators.dispose();sharedIndicatorsRef.current=null;
       if(captureRef)captureRef.current=null;
       if(activeViewRef)activeViewRef.current=null;
       if(pendingRef)pendingRef.current=null;
@@ -572,6 +589,8 @@ const ReplayTradeCanvasGrid = ({
           if(gridRef.current!==grid)return;
           if(grid.getWidgets().some(widget=>historyStatus(widget)!=='ready'))throw Error('Unable to load the saved chart history.');
         }
+        await sharedIndicatorsRef.current?.initialize(restoreLayout);
+        if(gridRef.current!==grid)return;
         applyTheme();
         if(restoredLayout){
           // Finish resizing and theming before exposing the restored workspace.
@@ -729,6 +748,7 @@ const ReplayTradeCanvasGrid = ({
         return (state?.loading||behind||waiting)&&cell?createPortal(<div className={catchingUp?'rr-replay-sync-pending absolute top-2 right-2 z-20 pointer-events-none':'absolute inset-0 z-20 pointer-events-none flex items-center justify-center bg-bg-page/75'}><div role="status" className="rounded-lg bg-bg-surface border border-border px-4 py-3 text-center text-sm text-text-primary shadow-lg">{!catchingUp&&<div className="mx-auto mb-2 h-6 w-6 rounded-full border-2 border-accent border-t-transparent animate-spin"/>}{series?.failed||history==='error'?'Historical chart data unavailable. Retry below.':catchingUp?'Synchronizing…':<>Loading {marketFor(widget.getSymbol())?.label||widget.getSymbol()} historical data…</>}</div></div>,cell,'loading-'+index):null;
       })}
       {contextError&&<div className="absolute bottom-3 left-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{contextError}<button className="ml-2 underline" onClick={()=>{for(const series of cacheRef.current.values())series.failed=false;historyRef.current?.retry();setContextError('');setGridRevision(v=>v+1);void syncShared().catch(reportHistoryError);}}>Retry / dismiss</button></div>}
+      {sharedIndicatorError&&<div className="absolute top-3 right-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{sharedIndicatorError}<button className="ml-2 underline" onClick={()=>void sharedIndicatorsRef.current?.retry()}>Retry</button></div>}
       {!liveMode&&(!marketSeries||onGoTo)&&<ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>}
       <ReplayTradingSettings dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} showNavigation={showNavigation} onNavigationChange={setShowNavigation} spec={spec}
         executionHistory={executionHistory} onExecutionHistoryChange={setExecutionHistory} chartTheme={chartTheme} onChartThemeChange={chooseTheme} memory={memoryDraft} onMemoryChange={setMemoryDraft} pagedMode={pagedMode} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />

@@ -77,5 +77,23 @@ test('replay chart preferences persist per profile, validate requests and surviv
     for(const bad of [{rawPages:0,retainedResolution:'1m'},{rawPages:100,retainedResolution:'auto'},{rawPages:3,retainedResolution:'bad'},null]){
       assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],memory:bad})).status,400);
     }
+    const indicatorUrl='/api/backtesting/indicator-preferences';
+    const indicatorPut=(a:typeof desktop,id:string,settings:unknown,initialize=false)=>a.request(indicatorUrl+'/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings,initialize})});
+    const first={params:{opacity:20,asiaEnabled:true},style:{colors:['#123456'],plots:{asiaBackground:{visible:true}}},intervals:{hours:[1,4],weeks:false}};
+    const next={...first,params:{opacity:35,asiaEnabled:false}};
+    assert.deepEqual(await (await desktop.request(indicatorUrl)).json(),{settings:{}});
+    assert.equal((await indicatorPut(desktop,'rr-sessions',first,true)).status,200);
+    assert.deepEqual(await (await indicatorPut(laptop,'rr-sessions',next,true)).json(),{settings:first});
+    assert.deepEqual(await (await laptop.request(indicatorUrl)).json(),{settings:{'rr-sessions':first}});
+    assert.deepEqual(await (await other.request(indicatorUrl)).json(),{settings:{}});
+    assert.equal((await indicatorPut(laptop,'rr-sessions',next)).status,200);
+    const volume={params:{height:20},style:{opacity:1},intervals:null};
+    assert.equal((await indicatorPut(desktop,'rr-volume',volume)).status,200);
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
+    assert.deepEqual(await (await laptop.request(indicatorUrl)).json(),{settings:{'rr-sessions':next,'rr-volume':volume}});
+    for(const bad of [{...first,intervals:{hours:[4,1]}},{...first,style:{opacity:2}},{...first,params:{period:{x:1}}},{...first,style:{plots:{value:{visible:'yes'}}}}]){
+      assert.equal((await indicatorPut(desktop,'rr-sessions',bad)).status,400);
+    }
+    assert.equal((await indicatorPut(desktop,'ema',first)).status,400);
   } finally { db.close(); }
 });

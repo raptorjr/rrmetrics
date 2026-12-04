@@ -8,6 +8,11 @@ test('default Volume uses native optimized band without duplicate historical arr
  const config={params:{}},out=volumeIndicator.calculate(data,config);
  assert.deepEqual(volumeChartPlugins.map(x=>x.plugin.descriptor.id),[VOLUME_ID,PANE_ID]);
  assert.equal(volumeIndicator.descriptor.independentScale,true);
+ assert.equal(volumeIndicator.descriptor.legendValueFormat,'volume');
+ assert.deepEqual(volumeIndicator.descriptor.legendPoint(data,2,{showAverage:true,period:3}),{value:5,up:1,average:3});
+ assert.deepEqual(volumeIndicator.descriptor.legendPoint(data,1,{showAverage:true,period:3}),{value:3,up:0});
+ assert.deepEqual(volumeIndicator.descriptor.legendPoint(data,4,{}),{value:9,up:1});
+ assert.equal(volumeIndicator.descriptor.legendPoint([],0,{}),null);
  assert.equal(out.values.size,0);assert.equal(out.series,undefined);
  assert.equal(volumeIndicator.update(data,config,out,4),out);
  assert.deepEqual(volumeIndicator.volumeBand(config,style),{heightRatio:.115,up:theme.candleUp,down:theme.candleDown,opacity:1,drawBars:true});
