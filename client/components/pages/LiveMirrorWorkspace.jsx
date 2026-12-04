@@ -11,7 +11,7 @@ const {isStreamingMode}=require('../../utils/liveProviderConnections');
 const {projectLiveAccountOverlays}=require('../../utils/liveAccountOverlays');
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const {authFetch}=require('../../helper');
-const {compatibleLiveLayout,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout}=require('../../utils/liveWorkspaceLayout');
+const {compatibleLiveLayout,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver}=require('../../utils/liveWorkspaceLayout');
 const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory}=require('../shared/TradingWorkspaceLayout');
 const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
@@ -26,24 +26,43 @@ const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimum
 const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3';
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
-function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey}){
+function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef}){
  const [historyLimit,setHistoryLimit]=useState(25),[marketByAccount,setMarketByAccount]=useState({});
  const [chartData,setChartData]=useState({markets:[],series:{}}),[chartStatus,setChartStatus]=useState('Charts disconnected'),[chartFocus,setChartFocus]=useState(null),[chartRevision,setChartRevision]=useState(0);
- const sourceRef=useRef(null),captureRef=useRef(null),saveRef=useRef(null);
- const [layout,setLayout]=useState(undefined),[layoutSaving,setLayoutSaving]=useState(false),[layoutError,setLayoutError]=useState('');
+ const sourceRef=useRef(null),captureRef=useRef(null),saveRef=useRef(null),saverRef=useRef(null),mountedRef=useRef(true);
+ if(!saverRef.current)saverRef.current=createLiveLayoutSaver(value=>saveLiveWorkspaceLayout(authFetch,'provider',value));
+ const [layout,setLayout]=useState(undefined),[layoutSaving,setLayoutSaving]=useState(false),[layoutError,setLayoutError]=useState(''),[layoutLoaded,setLayoutLoaded]=useState(false),[gridReady,setGridReady]=useState(false);
  useEffect(()=>{
-  setLayout(undefined);setLayoutError('');if(!chartEnabled)return;
-  const controller=new AbortController();loadLiveWorkspaceLayout(authFetch,'provider',controller.signal).then(value=>{if(!controller.signal.aborted)setLayout(value);}).catch(e=>{if(!controller.signal.aborted){setLayout(null);setLayoutError(e.message||'Could not load layout.');}});
+  setLayout(undefined);setLayoutLoaded(false);setGridReady(false);setLayoutError('');if(!chartEnabled)return;
+  const controller=new AbortController();loadLiveWorkspaceLayout(authFetch,'provider',controller.signal).then(value=>{if(!controller.signal.aborted){saverRef.current.seed(value);setLayout(value);setLayoutLoaded(true);}}).catch(e=>{if(!controller.signal.aborted){setLayout(null);setLayoutError(e.message||'Could not load layout.');}});
   return()=>controller.abort();
  },[chartEnabled,connectionId,chartRevision]);
- useEffect(()=>()=>{saveRef.current?.abort();saveRef.current=null;},[]);
- const saveLayout=async()=>{
-  if(saveRef.current)return;const value=captureRef.current?.();if(!value){setLayoutError('Chart layout is not ready.');return;}
-  const controller=new AbortController();saveRef.current=controller;setLayoutSaving(true);setLayoutError('');
-  try{await saveLiveWorkspaceLayout(authFetch,'provider',value);}
-  catch(e){if(!controller.signal.aborted)setLayoutError(e.message||'Could not save layout.');}
-  finally{if(saveRef.current===controller){saveRef.current=null;setLayoutSaving(false);}}
+ useEffect(()=>{mountedRef.current=true;return()=>{mountedRef.current=false;};},[]);
+ const saveLayout=async(manual=false)=>{
+  if(saveRef.current){if(!manual)return;await saveRef.current;}
+  if(!layoutLoaded||!gridReady||!captureRef.current)return;
+  // Do not silently replace an older saved layout when its contracts are unavailable.
+  if(!manual&&layout&&!compatibleLiveLayout(layout,chartData.markets))return;
+  let value;try{value=captureRef.current();}catch(e){if(manual)setLayoutError(e.message||'Chart layout is not ready.');return;}
+  if(!value)return;
+  if(manual)setLayoutSaving(true);
+  const task=saverRef.current.save(value).then(()=>{if(mountedRef.current)setLayoutError('');}).catch(e=>{if(mountedRef.current)setLayoutError(e.message||'Could not save layout.');});
+  saveRef.current=task;
+  try{await task;}finally{if(saveRef.current===task)saveRef.current=null;if(manual&&mountedRef.current)setLayoutSaving(false);}
  };
+ useEffect(()=>{
+  if(!layoutLoaded||!gridReady||!chartEnabled)return;
+  const timer=setInterval(()=>void saveLayout(),4000);
+  const onHide=()=>{if(document.visibilityState==='hidden')void saveLayout();};
+  document.addEventListener('visibilitychange',onHide);
+  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',onHide);};
+ },[layoutLoaded,gridReady,chartEnabled,layout,chartData.markets]);
+ useEffect(()=>{
+  if(!flushLayoutRef)return;
+  const flush=()=>saveLayout(true);
+  flushLayoutRef.current=flush;
+  return()=>{if(flushLayoutRef.current===flush)flushLayoutRef.current=null;};
+ });
  useEffect(()=>{
   setChartData({markets:[],series:{}});setChartFocus(null);
   if(!chartEnabled){setChartStatus('Charts disconnected');return;}
@@ -80,7 +99,7 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
    {chartReady?<div className="relative flex flex-1 min-w-0 min-h-0">
     <ChartGrid key={connectionId+':'+chartRevision} liveMode ticker={primary.displaySymbol} executionMarket={primary} markets={chartData.markets} marketSeries={chartData.series} providerOverlays={overlays.bySymbol}
      captureRef={captureRef} restoreLayout={compatibleLiveLayout(layout,chartData.markets)} loadLiveSeries={symbol=>sourceRef.current?.load(symbol)} onLiveSymbols={symbols=>sourceRef.current?.setVisible(symbols)} onMarketFocus={setChartFocus}
-     fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={primary.availableTimeframes} baseCandles={chartData.series[primary.displaySymbol].candles} replayTime={Math.floor(Date.now()/1000)} spec={liveMarketSpec(primary.contract)} currentPrice={currentSeries?.price} onRestoreError={setChartStatus}/>
+     fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={primary.availableTimeframes} baseCandles={chartData.series[primary.displaySymbol].candles} replayTime={Math.floor(Date.now()/1000)} spec={liveMarketSpec(primary.contract)} currentPrice={currentSeries?.price} onReady={setGridReady} onRestoreError={message=>{setGridReady(false);setLayoutError(message);}}/>
    </div>:<>
     <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
      <select aria-label="Selected market" disabled={locked||!account||!markets.length} value={focused?.id??''} onChange={e=>setMarketByAccount(old=>({...old,[selectedKey]:e.target.value}))} className="bg-bg-input border border-border rounded px-2 py-1 text-sm">{!markets.length&&<option value="">Select market</option>}{markets.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select>
@@ -88,7 +107,7 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
     </div>
     <div className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center p-6 text-center"><div className="space-y-2"><p className="text-sm font-semibold text-text-secondary">{locked?'Unlock Live':chartStatus}</p>{!locked&&chartEnabled&&<button type="button" className="text-xs underline" onClick={()=>setChartRevision(n=>n+1)}>Retry charts</button>}</div></div>
    </>}
-   <div className="shrink-0 border-t border-border px-3 py-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-text-secondary"><span role="status">{status}</span>{chartEnabled&&<span>{chartStatus}</span>}{currentSeries&&<span>Bars received {formatDateTimeEST(currentSeries.receivedAt)}{currentSeries.candles.length?' · last bar '+formatDateTimeEST(currentSeries.candles.at(-1).time*1000):''}</span>}{chartReady&&isStreamingMode(transport)&&chartStatus.startsWith('WebSocket disconnected')&&<button type="button" className="underline" onClick={()=>sourceRef.current?.reconnect?.()}>Reconnect charts</button>}{chartReady&&<button type="button" className="underline disabled:opacity-40" disabled={layoutSaving} onClick={saveLayout}>{layoutSaving?'Saving…':'Save layout'}</button>}{layoutError&&<span role="alert" className="text-warning">{layoutError}</span>}{chartReady&&layout&&!compatibleLiveLayout(layout,chartData.markets)&&<span className="text-warning">Saved layout contains unavailable contracts.</span>}{snapshot&&<span>{stale?'Last known':'Received'} {formatDateTimeEST(snapshot.accountReceivedAt)} · ~{Math.round(snapshot.nextPollMs/1000)} s + request time</span>}{!locked&&<button type="button" className="ml-auto underline disabled:opacity-40" disabled={busy} onClick={refresh}>Refresh</button>}</div>
+   <div className="shrink-0 border-t border-border px-3 py-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-text-secondary"><span role="status">{status}</span>{chartEnabled&&<span>{chartStatus}</span>}{currentSeries&&<span>Bars received {formatDateTimeEST(currentSeries.receivedAt)}{currentSeries.candles.length?' · last bar '+formatDateTimeEST(currentSeries.candles.at(-1).time*1000):''}</span>}{chartReady&&isStreamingMode(transport)&&chartStatus.startsWith('WebSocket disconnected')&&<button type="button" className="underline" onClick={()=>sourceRef.current?.reconnect?.()}>Reconnect charts</button>}{chartReady&&<button type="button" className="underline disabled:opacity-40" disabled={layoutSaving||!layoutLoaded||!gridReady} onClick={()=>void saveLayout(true)}>{layoutSaving?'Saving…':'Save layout'}</button>}{layoutError&&<span role="alert" className="text-warning">{layoutError}{!layoutLoaded&&<button type="button" className="ml-2 underline" onClick={()=>setChartRevision(n=>n+1)}>Retry layout</button>}</span>}{chartReady&&layout&&!compatibleLiveLayout(layout,chartData.markets)&&<span className="text-warning">Saved layout contains unavailable contracts.</span>}{snapshot&&<span>{stale?'Last known':'Received'} {formatDateTimeEST(snapshot.accountReceivedAt)} · ~{Math.round(snapshot.nextPollMs/1000)} s + request time</span>}{!locked&&<button type="button" className="ml-auto underline disabled:opacity-40" disabled={busy} onClick={refresh}>Refresh</button>}</div>
   </>} sidebar={<>
    <TradingOrderPanel readOnly marketLabel={account?focused?.label:undefined} orderType="market" orderPrice="" spec={spec} quantity={1} quantityPresets={[1,2,3,5,10]} presetDraft={[]} editingPresets={false} currentPrice={currentSeries?.price??0} historicalLoading compactPositions position={position} blocked={()=>true} closeDisabled changeOrderType={noop} setOrderPrice={noop} setError={noop} resetOrderPrice={noop} adjustQuantity={noop} setQuantity={noop} setPresetDraft={noop} setEditingPresets={noop} savePresets={noop} openPosition={noop} closeFromChart={noop} moveToBreakeven={noop}/>
    <OpenTradingPositions positions={positions} orders={orders} readOnly available={!!account&&!!rows[0]?.available&&!!focused} staleSnapshot={stale} compactMarkDetails liveMarks/>

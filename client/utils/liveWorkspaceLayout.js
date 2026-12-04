@@ -17,4 +17,20 @@ async function saveLiveWorkspaceLayout(request,kind,layout){
  if(!r.ok)throw Error(d.error||'Could not save Live layout.');
  return d.layout;
 }
-module.exports={compatibleLiveLayout,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout};
+// Only write changed visual state; never treat an unsuccessful write as saved.
+function createLiveLayoutSaver(write){
+ let last=null,pending=null;
+ return {
+  seed(value){last=value?JSON.stringify(value):null;},
+  async save(value){
+   if(!value)return false;
+   const fingerprint=JSON.stringify(value);
+   if(pending){await pending;return this.save(value);}
+   if(fingerprint===last)return true;
+   const task=Promise.resolve().then(()=>write(value)).then(()=>{last=fingerprint;return true;});
+   pending=task;
+   try{return await task;}finally{if(pending===task)pending=null;}
+  }
+ };
+}
+module.exports={compatibleLiveLayout,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver};

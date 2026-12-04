@@ -13,7 +13,7 @@ const field='rounded-md border border-border bg-bg-input px-3 py-2 text-sm text-
 const button='rounded-md border border-border px-3 py-2 text-sm disabled:opacity-40';
 function LiveAccountMirror({visible,onActivity}){
  const secure=secureOrigin(window.location,window.isSecureContext);
- const input=useRef(null),sessions=useRef(new Map()),unlockingRef=useRef(null),menuRef=useRef(null),selectionQueue=useRef(Promise.resolve()),selectionRevision=useRef(0),accessGeneration=useRef(0);
+ const input=useRef(null),sessions=useRef(new Map()),unlockingRef=useRef(null),menuRef=useRef(null),selectionQueue=useRef(Promise.resolve()),selectionRevision=useRef(0),accessGeneration=useRef(0),flushLayoutRef=useRef(null);
  const [connections,setConnections]=useState(null),[states,setStates]=useState({}),[modes,setModes]=useState({}),[remembered,setRemembered]=useState(null),[providerMessages,setProviderMessages]=useState({});
  const [unlocking,setUnlocking]=useState(false),[restoring,setRestoring]=useState(secure),[showUnlock,setShowUnlock]=useState(false),[showConnections,setShowConnections]=useState(false),[error,setError]=useState('');
  const [monitorEditing,setMonitorEditing]=useState(false),[monitorDraft,setMonitorDraft]=useState(null),[savingMonitor,setSavingMonitor]=useState(false);
@@ -53,6 +53,7 @@ function LiveAccountMirror({visible,onActivity}){
   finally{if(unlockingRef.current===c){unlockingRef.current=null;setUnlocking(false);}}
  };
  const lock=async()=>{
+  await flushLayoutRef.current?.();
   stopAll();setError('');
   try{await liveRequest('lock',null);forgetAccess();setRemembered(null);}
   catch(e){if(e.status===403)forgetAccess();else setError('Could not lock this browser. '+e.message);}
@@ -149,7 +150,7 @@ function LiveAccountMirror({visible,onActivity}){
   });
  }
  useEffect(()=>{if(connections&&account&&!remembered)remember(account);},[connections,account?.selectionKey,remembered]);
- const selectAccount=key=>{const next=groups.flatMap(g=>g.accounts).find(a=>a.selectionKey===key);if(next)remember(next);};
+ const selectAccount=async key=>{const next=groups.flatMap(g=>g.accounts).find(a=>a.selectionKey===key);if(next){if(next.connectionId!==connectionId)await flushLayoutRef.current?.();remember(next);}};
  const requestMarket=useCallback((action,body,signal)=>liveRequest(action,null,{...body,connectionId},signal),[connectionId]);
  const onChartStatus=useCallback(value=>setStates(old=>old[connectionId]&&old[connectionId].marketStream!==value?{...old,[connectionId]:{...old[connectionId],marketStream:value}}:old),[connectionId]);
  const readMarketStream=useCallback((ids,signal,onBatch)=>readMarketEvents(null,connectionId,ids,signal,onBatch),[connectionId]);
@@ -167,7 +168,7 @@ function LiveAccountMirror({visible,onActivity}){
  const selectedGroup=connections?.find(c=>c.id===connectionId)?.label??'TopstepX';
  const openSettings=()=>{setMonitorDraft(snapshot?.monitorIds??null);setMonitorEditing(true);};
  return <>
-  <LiveMirrorWorkspace key={connectionId||'disconnected'} chartEnabled={!!current} connectionId={connectionId} transport={current?.mode??'rest'} requestMarket={requestMarket} readMarketStream={readMarketStream} onChartStatus={onChartStatus} onStreamRevoked={onStreamRevoked} snapshot={snapshot} selected={selected} selectedKey={selectedKey} setSelected={selectAccount} accountGroups={groups} group={selectedGroup} refresh={refresh} busy={current?.busy} stale={current?.stale} locked={!connections} status={current?current.status+(current.userStream?' · '+current.userStream:''):connections?'No provider connected':'Locked'} advisories={current?.advisories??{}} onAdvisory={(id,action)=>setStates(old=>old[connectionId]?{...old,[connectionId]:{...old[connectionId],advisories:{...old[connectionId].advisories,[id]:updateAdvisory(old[connectionId].advisories[id],action)}}}:old)}
+  <LiveMirrorWorkspace key={connectionId||'disconnected'} chartEnabled={!!current} connectionId={connectionId} transport={current?.mode??'rest'} requestMarket={requestMarket} readMarketStream={readMarketStream} onChartStatus={onChartStatus} onStreamRevoked={onStreamRevoked} snapshot={snapshot} selected={selected} selectedKey={selectedKey} flushLayoutRef={flushLayoutRef} setSelected={selectAccount} accountGroups={groups} group={selectedGroup} refresh={refresh} busy={current?.busy} stale={current?.stale} locked={!connections} status={current?current.status+(current.userStream?' · '+current.userStream:''):connections?'No provider connected':'Locked'} advisories={current?.advisories??{}} onAdvisory={(id,action)=>setStates(old=>old[connectionId]?{...old,[connectionId]:{...old[connectionId],advisories:{...old[connectionId].advisories,[id]:updateAdvisory(old[connectionId].advisories[id],action)}}}:old)}
    left={connections?<div ref={menuRef} className="relative">
     <button type="button" className={headerButton} aria-expanded={showConnections} onClick={()=>{setShowConnections(v=>!v);if(!showConnections)void refreshConnections();}}>Connections{active?' · '+Object.keys(states).length:''}</button>
     {showConnections&&<div className="absolute left-0 top-full mt-2 w-[min(360px,calc(100vw-32px))] z-50 border border-border bg-bg-surface rounded-lg shadow-xl p-3 space-y-3">
@@ -175,7 +176,7 @@ function LiveAccountMirror({visible,onActivity}){
      {!connections.length&&<p className="text-xs text-text-secondary">No Live-enabled providers. Enable a configured connection in Settings → Providers.</p>}
      {connections.map(c=>{const state=states[c.id],mode=state?.mode??modes[c.id]??'rest';return <div key={c.id} className="rounded-md border border-border p-2 space-y-2">
       <div className="flex justify-between gap-2"><strong className="text-sm truncate">{c.label}</strong><span className={'text-xs '+(providerStatus(state,c.id===connectionId)==='Connected'?'text-positive':state?'text-warning':'text-text-secondary')}>{providerStatus(state,c.id===connectionId)}</span></div>
-      <div className="flex items-center gap-2"><select aria-label={'Transport for '+c.label} className={field+' flex-1'} disabled={!!state} value={mode} onChange={e=>setModes(old=>({...old,[c.id]:e.target.value}))}><option value="rest">REST</option><option value="websocket-market">WebSocket · charts only</option><option value="websocket">WebSocket · charts + accounts</option></select><button type="button" className={button} onClick={()=>state?stopProvider(c.id):start(c.id,mode)}>{state?'Disconnect':'Connect'}</button></div>
+      <div className="flex items-center gap-2"><select aria-label={'Transport for '+c.label} className={field+' flex-1'} disabled={!!state} value={mode} onChange={e=>setModes(old=>({...old,[c.id]:e.target.value}))}><option value="rest">REST</option><option value="websocket-market">WebSocket · charts only</option><option value="websocket">WebSocket · charts + accounts</option></select><button type="button" className={button} onClick={async()=>{if(state){if(c.id===connectionId)await flushLayoutRef.current?.();stopProvider(c.id);}else start(c.id,mode);}}>{state?'Disconnect':'Connect'}</button></div>
       {isStreamingMode(mode)&&!state&&<p className="text-xs text-warning">WebSocket testing may sign you out of TopstepX. No orders can be sent.</p>}
       {state&&<p className="text-xs text-text-secondary">Accounts: {state.userStream??'REST monitoring'}</p>}{state&&isStreamingMode(mode)&&<p className="text-xs text-text-secondary">Market: {c.id===connectionId?state.marketStream??'Waiting for charts':'Not selected for charts'}</p>}
       {(state?.error||providerMessages[c.id])&&<p className="text-xs text-warning">{state?.error||providerMessages[c.id]}</p>}

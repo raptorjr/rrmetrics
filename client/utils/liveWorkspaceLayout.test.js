@@ -11,3 +11,13 @@ test('Live layout restores only exact subscribed symbols and uses a separate pro
  assert.equal(calls[1][0],'/api/backtesting/live-layout/provider');
  assert.equal(calls[1][1].method,'PUT');
 });
+
+test('layout autosave skips unchanged state, retries failure, and serializes writes',async()=>{
+ const {createLiveLayoutSaver}=require('./liveWorkspaceLayout');
+ const calls=[];let fail=true;const saver=createLiveLayoutSaver(async value=>{calls.push(value);if(fail)throw Error('offline');});
+ const a={cells:[{symbol:'MNQZ6'}]},b={cells:[{symbol:'MGCG7'}]};
+ saver.seed(a);assert.equal(await saver.save(a),true);assert.equal(calls.length,0);
+ await assert.rejects(saver.save(b),/offline/);fail=false;
+ await Promise.all([saver.save(b),saver.save(b)]);assert.equal(calls.length,2);
+ assert.equal(await saver.save(b),true);assert.equal(calls.length,2);
+});

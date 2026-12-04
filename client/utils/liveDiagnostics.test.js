@@ -40,7 +40,7 @@ test('native diagnostic hub performs handshake and only allowed subscription inv
 
 test('closed hub exposes only sanitized failure, not provider error payload',async()=>{
  let socket;
- class FakeSocket{constructor(){socket=this;this.readyState=1;queueMicrotask(()=>this.onopen());}send(raw){if(parseFrames(raw)[0].protocol)queueMicrotask(()=>this.onmessage({data:'{}\\x1e'.replace('\\x1e','\x1e')}));}close(){this.readyState=3;}}
+ class FakeSocket{constructor(){socket=this;this.readyState=1;queueMicrotask(()=>this.onopen());}send(raw){if(parseFrames(raw)[0].protocol)queueMicrotask(()=>this.onmessage({data:'{}\x1e'}));}close(){this.readyState=3;}}
  const hub=await openHub('market','secret',new AbortController().signal,()=>{},FakeSocket);
  socket.onmessage({data:JSON.stringify({type:7,error:'secret'})+'\x1e'});
  assert.equal(hub.isOpen(),false);assert.equal(hub.failureReason(),'Provider closed SignalR connection');

@@ -837,3 +837,5 @@ Trusted-browser unlock, a Connections dropdown, per-provider Live availability, 
 Shared chart theme scope includes Live; session labels move to the bottom of the plot. Shared history header stays visible while expanded, and Live uses the existing round-trip reconstruction and Virtual execution table. Raw open, voided and unreconciled fills remain separately inspectable. No journal records are written.
 
 WebSocket status and diagnostics: independent market-only test mode, distinct account/market health, sanitized failure reasons and chart reconnect without layout reset.
+
+Live chart layouts autosave when changed after a successful load/restore, with an explicit save and best-effort flush before switching providers or disconnecting. No overwrite of saved incompatible layouts by automatic saves.
