@@ -1,7 +1,7 @@
 const React=require('react');
 const {useState,useEffect}=React;
 const {formatDateTimeEST}=require('../../utils/dateUtils');
-const {mirrorView,mirrorMarkets,mirrorMarketRows}=require('../../utils/liveMirrorView');
+const {mirrorView,mirrorMarketOptions,selectMirrorMarket,mirrorMarketRows}=require('../../utils/liveMirrorView');
 const {emptyAdvisory,liveAdvisoryRisk}=require('../../utils/liveMirrorAdvisory');
 const {INSTRUMENT_SPECS}=require('../../utils/backtestingReplay');
 const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory}=require('../shared/TradingWorkspaceLayout');
@@ -10,6 +10,7 @@ const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
 const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
+const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
 const format=(v,digits=8)=>Number.isFinite(v)?v.toLocaleString(undefined,{maximumFractionDigits:digits}):'—';
 const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currency:'—';
 const name=a=>a.displayName??a.name;
@@ -17,13 +18,15 @@ const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3'
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
 function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice}){
- const [historyLimit,setHistoryLimit]=useState(25),[market,setMarket]=useState('');
+ const [historyLimit,setHistoryLimit]=useState(25),[marketByAccount,setMarketByAccount]=useState({});
  const view=selected?mirrorView(snapshot,selected):{rows:[],positions:[],orders:[],trades:[],complete:false};
  const {rows,trades}=view,account=rows[0]?.account,hasAccounts=!!account,all=false;
- const markets=mirrorMarkets(view);
- const focused=markets.find(m=>m.id===market)??markets[0]??null;
- // Exact delivery identity; never combine two contracts sharing a root.
- useEffect(()=>{setMarket('');setHistoryLimit(25);},[selected]);
+ const markets=mirrorMarketOptions(view);
+ const focused=selectMirrorMarket(view,marketByAccount[selected]);
+ // Retain exact delivery focus even when the last working order disappears.
+ useEffect(()=>{setHistoryLimit(25);},[selected]);
+ useEffect(()=>{if(locked)setMarketByAccount({});},[locked]);
+ useEffect(()=>{if(account&&focused&&marketByAccount[selected]!==focused.id)setMarketByAccount(old=>({...old,[selected]:focused.id}));},[selected,account?.id,focused?.id,marketByAccount]);
  const {positions,orders}=mirrorMarketRows(view,focused?.id);
  const advisory=advisories?.[selected]??emptyAdvisory();
  const risk=liveAdvisoryRisk(advisory.profile,account,stale?null:rows[0]?.history,snapshot?.accountReceivedAt,Math.max(30000,(snapshot?.nextPollMs??10000)*(snapshot?.accounts?.length??1)*2+15000));
@@ -36,8 +39,8 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
   {notice}
   <TradingWorkspaceBody chart={<>
    <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-    <select aria-label="Selected market" disabled={!markets.length} value={focused?.id??''} onChange={e=>setMarket(e.target.value)} className="bg-bg-input border border-border rounded px-2 py-1 text-sm">{!markets.length&&<option value="">Select market</option>}{markets.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select>
-    <span className="text-xs text-text-secondary">{focused?.id??'No observed contracts'}</span>
+    <select aria-label="Selected market" disabled={locked||!account||!markets.length} value={focused?.id??''} onChange={e=>setMarketByAccount(old=>({...old,[selected]:e.target.value}))} className="bg-bg-input border border-border rounded px-2 py-1 text-sm">{!markets.length&&<option value="">Select market</option>}{markets.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select>
+    <span className="text-xs text-text-secondary">{focused?.placeholder?'Delivery not yet observed':focused?.id??'No observed contracts'}</span>
     <span className="ml-auto text-sm font-mono">—</span>
    </div>
    <div className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center p-6 text-center">
@@ -45,11 +48,11 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
    </div>
    <div className="shrink-0 border-t border-border px-3 py-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-text-secondary"><span role="status">{status}</span>{snapshot&&<span>{stale?'Last known':'Received'} {formatDateTimeEST(snapshot.accountReceivedAt)} · ~{Math.round(snapshot.nextPollMs/1000)} s + request time</span>}{!locked&&<button type="button" className="ml-auto underline disabled:opacity-40" disabled={busy} onClick={refresh}>Refresh</button>}</div>
   </>} sidebar={<>
-   <TradingOrderPanel readOnly marketLabel={focused?.label} orderType="market" orderPrice="" spec={spec} quantity={1} quantityPresets={[1,2,3,5,10]} presetDraft={[]} editingPresets={false} currentPrice={0} historicalLoading compactPositions position={position} blocked={()=>true} closeDisabled changeOrderType={noop} setOrderPrice={noop} setError={noop} resetOrderPrice={noop} adjustQuantity={noop} setQuantity={noop} setPresetDraft={noop} setEditingPresets={noop} savePresets={noop} openPosition={noop} closeFromChart={noop} moveToBreakeven={noop}/>
+   <TradingOrderPanel readOnly marketLabel={account?focused?.label:undefined} orderType="market" orderPrice="" spec={spec} quantity={1} quantityPresets={[1,2,3,5,10]} presetDraft={[]} editingPresets={false} currentPrice={0} historicalLoading compactPositions position={position} blocked={()=>true} closeDisabled changeOrderType={noop} setOrderPrice={noop} setError={noop} resetOrderPrice={noop} adjustQuantity={noop} setQuantity={noop} setPresetDraft={noop} setEditingPresets={noop} savePresets={noop} openPosition={noop} closeFromChart={noop} moveToBreakeven={noop}/>
    <OpenTradingPositions positions={positions} orders={orders} readOnly available={!!account&&!!rows[0]?.available&&!!focused} staleSnapshot={stale} compactMarkDetails liveMarks/>
    <ReplayRiskPanel key={'risk:'+selected} monitorOnly monitorReason={risk.reason} profile={advisory.profile} rows={risk.rows} ready={ready} canAssign={ready} onPause={noop} onAssign={profile=>onAdvisory(selected,{kind:'profile',profile})}/>
    <ReplayStrategyPanel key={'strategy:'+selected} monitorOnly selection={advisory.selection} canChange={ready} canEdit={ready} onPause={noop} onSelect={strategy=>onAdvisory(selected,{kind:'strategy',strategy})} onAnswer={(id,answer)=>onAdvisory(selected,{kind:'answer',id,answer})} onClear={()=>onAdvisory(selected,{kind:'clear'})}/>
-   <div className="mt-auto shrink-0 bg-bg-surface border border-border rounded-lg p-3 space-y-2"><h3 className="text-sm font-semibold">Live statistics</h3><div className="grid grid-cols-2 gap-2">{[['Closed trades',null],['Win rate',null],['Realized P/L',risk.net==null?null:money(risk.net,account?.currencyCode??'USD')],['Profit factor',null],['Average win',null],['Average loss',null]].map(([label,value])=><div key={label}><div className="text-[10px] uppercase tracking-wider text-text-secondary">{label}</div><div className="text-lg font-semibold">{value??'—'}</div></div>)}</div><p className="text-[10px] text-text-secondary">Current trading-day reported P/L only; round-trip statistics unavailable.</p></div>
+   <ReplayStatisticsPanel key={'stats:'+selected} monitorOnly liveRealized={risk.net} replayTime={(snapshot?.accountReceivedAt??0)/1000}/>
   </>}/>
   <TradingWorkspaceHistory title={'Trade history · '+trades.length+' execution legs'}><div className="p-3 space-y-2">
    <div className="flex flex-wrap gap-2 justify-between items-center"><h3 className="font-semibold text-sm">Recent execution legs · rolling 24 hours</h3><span className="text-xs text-text-secondary">Actual provider reports · not journal entries</span></div>

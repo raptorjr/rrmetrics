@@ -8,7 +8,7 @@ function ReplayAccountPanel({session,sessions=[],disabled,onSwitchSession,starti
               <option value={session.id}>{session.accountName} · {session.name}</option>{sessions.filter(s=>s.id!==session.id).map(s=><option key={s.id} value={s.id}>{s.accountName} · {s.name}</option>)}
             </select>}
             <div aria-hidden="true" className="self-stretch w-px bg-border"/>
-            {[['Starting',startingBalance],['Balance',balance],['Equity',equity],['Realized P/L',realized],['Unrealized P/L',unrealized]].map(([label,value])=><div key={label}><span className="text-text-secondary mr-2">{label}</span><strong className={label.includes('P/L')?(value<0?'text-negative':'text-positive'):'text-text-primary'}>{Number.isFinite(value)?(currencyCode==='USD'?formatMoney(value):value.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currencyCode):'—'}</strong></div>)}
+            {[['Starting',startingBalance],['Balance',balance],['Equity',equity],['Realized P/L',realized],['Unrealized P/L',unrealized]].map(([label,value])=><div key={label}><span className="text-text-secondary mr-2">{label}</span><strong className={label.includes('P/L')?(value==null?'text-text-secondary':value<0?'text-negative':'text-positive'):'text-text-primary'}>{Number.isFinite(value)?(currencyCode==='USD'?formatMoney(value):value.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currencyCode):'—'}</strong></div>)}
           </div>
         </div>);
 }

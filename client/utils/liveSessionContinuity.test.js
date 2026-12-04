@@ -10,8 +10,11 @@ test('Live has one stable host outside page switching and display preference loa
  assert.match(app,/case 'live':\s*return null/);
  assert.match(app,/\{liveVisited&&<div hidden=\{currentPage!=='live'\|\|displayPreferences\.loading\}><LivePage/);
  assert.doesNotMatch(app,/liveLeaveGuard/);
- assert.match(page,/<LiveChartWorkspace visible=\{visible&&tab==='chart'\} onFeedActivity=\{setFeedActive\}\/>/);
- assert.match(page,/visible&&tab==='diagnostics'&&\(feedActive\?/);
+ assert.match(page,/<LiveAccountMirror visible=\{visible\} onActivity=\{noopActivity\}\/>/);
+ assert.doesNotMatch(page,/<LiveChartWorkspace|<Diagnostics/);
+ const mirror=read('../components/pages/LiveAccountMirror.jsx');
+ assert.match(mirror,/if\(!visible\)return null/);
+ assert.match(mirror,/session.current!==s\|\|s.running/);
  assert.match(workspace,/const paper=usePaperTrading\(\)/);
  assert.match(workspace,/if\(!visible\)return null/);
  assert.match(workspace,/captureRef=\{captureRef\} restoreLayout=\{saved\.current\}/);

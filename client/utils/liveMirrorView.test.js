@@ -34,3 +34,22 @@ test('market-scoped read-only panels never mix exact contracts or accounts',()=>
  assert.equal(mirrorMarketRows(view,c).orders[0].priceLabel,'—');
  assert.deepEqual(mirrorMarketRows(view,''),{positions:[],orders:[]});
 });
+
+test('flat account can choose familiar instruments; observations retain exact market when orders disappear',()=>{
+ const {mirrorMarketOptions,selectMirrorMarket,mirrorMarketRows}=require('./liveMirrorView');
+ const id='CON.F.US.MNQ.Z26',other='CON.F.US.MNQ.H27',flat={accounts,snapshots:[{accountId:7,positions:[],orders:[]},{accountId:8,positions:[],orders:[]}]};
+ let s=mergeMirrorSnapshot(null,flat),v=mirrorView(s,'7');
+ assert.equal(selectMirrorMarket(v,'').id,'root:MNQ');
+ assert.equal(mirrorMarketOptions(v).length,6);
+ s=mergeMirrorSnapshot(s,{...flat,snapshots:[{accountId:7,positions:[],orders:[{id:1,contractId:id,side:'Buy',size:1,type:1}]},flat.snapshots[1]]});
+ v=mirrorView(s,'7');
+ assert.equal(selectMirrorMarket(v,'root:MNQ').id,id);
+ s=mergeMirrorSnapshot(s,flat);v=mirrorView(s,'7');
+ assert.equal(selectMirrorMarket(v,id).id,id);
+ assert.equal(mirrorMarketRows(v,id).orders.length,0);
+ assert.equal(selectMirrorMarket(mirrorView(s,'8'),'').id,'root:MNQ');
+ s=mergeMirrorSnapshot(s,{...flat,snapshots:[{accountId:7,positions:[{id:2,contractId:other,side:'Long',size:1,averagePrice:100}],orders:[]},flat.snapshots[1]]});
+ v=mirrorView(s,'7');assert.equal(selectMirrorMarket(v,id).id,id);
+ assert.equal(mirrorMarketRows(v,id).positions.length,0);
+ assert.equal(mirrorMarketRows(v,other).positions.length,1);
+});

@@ -59,7 +59,7 @@ test('order and risk/strategy appearance is independent of temporary locks but e
  assert.ok(source.includes('canChange={canChange} displayCanChange={displayCanChange} canEdit={canEdit} displayCanEdit={displayCanEdit}'));
  const shared=name=>fs.readFileSync(path.join(__dirname,'../components/shared/'+name+'.jsx'),'utf8');
  const ticket=shared('TradingOrderPanel'),risk=shared('ReplayRiskPanel'),strategy=shared('ReplayStrategyPanel'),answer=shared('ReviewAnswer');
- assert.ok(ticket.includes('const disabled = !!pendingOrder || !!draftError || blocked(direction)'));
+ assert.ok(ticket.includes('const disabled = readOnly || !!pendingOrder || !!draftError || blocked(direction)'));
  assert.ok(ticket.includes('(displayBlocked??blocked)(direction)'));
  assert.ok(ticket.includes('disabled={disabled}'));
  assert.ok(risk.includes("!displayReady?(liveMode?'Waiting for account':'Waiting for replay')"));
@@ -79,12 +79,12 @@ test('replay position details use a fixed header tooltip and never insert a stal
  // Compact replay renders one stable header control, no conditionally
  // inserted explanation row, and truthful per-position hover details.
  assert.ok(panel.includes('compactMarkDetails=false'));
- assert.ok(panel.includes('{compactMarkDetails&&<InfoTooltip label="About open-position prices"'));
+ assert.ok(panel.includes('{compactMarkDetails&&!readOnly&&<InfoTooltip label="About open-position prices"'));
  assert.ok(panel.includes("{!compactMarkDetails&&p.stale?'*':''}"));
  assert.ok(panel.includes('{!compactMarkDetails&&positions.some(p=>p.stale)&&<p'));
  assert.ok(panel.includes("title={p.stale?(liveMarks?'No fresh market transaction.':'Last completed price; no current candle.')"));
  assert.ok(panel.includes("liveMarks=false"));
- assert.ok(panel.includes('disabled={p.closeDisabled}'));
+ assert.ok(panel.includes('disabled={readOnly||p.closeDisabled}'));
 });
 
 
