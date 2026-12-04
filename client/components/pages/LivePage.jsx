@@ -59,10 +59,9 @@ function Diagnostics(){
   {!!report&&<section className="rounded-xl border border-border bg-bg-surface p-4 space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold text-text-primary">Shareable diagnostic report</h2><button className={button} type="button" onClick={copy}>Copy report</button></div><p className="text-xs text-text-secondary">Contains only test statuses, timings and sanitized summaries. No API keys, tokens, account names, identifiers, balances or raw messages.</p><textarea ref={reportRef} readOnly value={report} rows={13} className={field+' font-mono resize-y'} aria-label="Diagnostic report"/>{copyStatus&&<p role="status" className="text-xs text-text-secondary">{copyStatus}</p>}</section>}
  </div>;
 }
-const LiveChartWorkspace=require('./LiveChartWorkspace');
 const LiveAccountMirror=require('./LiveAccountMirror');
 function LivePage({visible=true}){
- const [tab,setTab]=useState('mirror'),[feedActive,setFeedActive]=useState(false),[mirrorActive,setMirrorActive]=useState(false);
- return <div className="space-y-3 min-w-0"><header className="flex flex-wrap items-center justify-between gap-2 pl-12 lg:pl-0"><h1 className="text-2xl font-bold text-text-primary">Live</h1><div className="flex gap-1" role="group" aria-label="Live workspace">{[['mirror','Account mirror'],['chart','Experimental charts'],['diagnostics','Diagnostics']].map(([id,label])=><button type="button" key={id} disabled={(mirrorActive&&id!=='mirror')||(feedActive&&id==='mirror')} onClick={()=>setTab(id)} aria-pressed={tab===id} className={'px-3 py-2 rounded-lg border border-border text-sm '+(tab===id?'bg-accent text-accent-text':'bg-bg-surface text-text-secondary')}>{label}</button>)}</div></header><LiveAccountMirror visible={visible&&tab==='mirror'} onActivity={setMirrorActive}/><LiveChartWorkspace visible={visible&&tab==='chart'} onFeedActivity={setFeedActive}/>{visible&&tab==='diagnostics'&&(feedActive?<section className="rounded-xl border border-border bg-bg-surface p-4 text-sm text-text-secondary">The Live feed is still connected. To avoid a second provider login, disconnect the feed from Workspace before running diagnostics. <button type="button" className="text-accent underline" onClick={()=>setTab('chart')}>Return to workspace</button></section>:<Diagnostics/>)}</div>;
+ return <LiveAccountMirror visible={visible} onActivity={noopActivity}/>;
 }
+const noopActivity=()=>{};
 module.exports=LivePage;

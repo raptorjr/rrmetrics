@@ -8,7 +8,8 @@ test('both persistent replay workspaces use the original grouped account selecto
  assert.ok(panel.indexOf('<select')<panel.indexOf("['Starting',startingBalance]"));
  assert.match(panel,/sessions.filter\(s=>s.id!==session.id\)/);
  for(const workspace of [legacy,multi])assert.match(workspace,/<ReplayAccountPanel session=\{session\}/);
- const header=multi.slice(multi.indexOf('<header'),multi.indexOf('</header>'));
+ const header=multi.slice(multi.indexOf('<TradingWorkspaceHeader'),multi.indexOf('{saveError&&'));
+ assert.match(read('shared/TradingWorkspaceLayout.jsx'),/<header className=/);
  assert.doesNotMatch(header,/>Save<\/button>/);
  assert.match(header,/onClick=\{exit\}/);
  assert.match(header,/totals.balance-accountStart/);

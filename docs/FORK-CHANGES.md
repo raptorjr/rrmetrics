@@ -1,3 +1,7 @@
+## Live workspace aligned with Virtual Trading
+
+- Replace the standalone REST mirror dashboard with the shared Virtual workspace header, account selector, 300px trading sidebar and collapsible history. Top-left Unlock, direct account selection, exact-contract market selector and disabled shared order/position controls; no market feed or broker mutations. Normal Live no longer mounts experimental charts/Demo/diagnostics.
+
 ## REST mirror rate-limit handling
 
 - Distinguish RR's cooldown from a Topstep HTTP 429; honor provider Retry-After, automatically recover, mark retained data stale and suspend risk evaluation. Conservative adaptive polling budget, no new provider session.

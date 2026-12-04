@@ -7,6 +7,7 @@ const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
 const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
+const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory}=require('../shared/TradingWorkspaceLayout');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const ReplayTradeReview=require('../shared/ReplayTradeReview');
@@ -586,15 +587,10 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const displayCanChange=displayReady&&flat&&!m?.overridePending,displayCanEdit=displayReady&&!m?.selectionDirty&&!m?.overridePending;
  const managementAnswer=(conditionId,answer)=>{const now=modelRef.current,b=marketBook(now.state,now.activeKey);if(lock.current||!readyNow(now)||done(now)||!b?.position||!now.selection.strategy?.definition.conditions.some(c=>c.id===conditionId&&c.section==='management'))return;const old=now.management.filter(e=>e.tradeId===b.position.id&&e.conditionId===conditionId).at(-1);if((old?.answer??'unknown')===answer||now.management.length>=20000)return;patch({management:[...now.management,{tradeId:b.position.id,conditionId,answer,time:now.state.clock-1}]});};
  return createPortal(<div ref={workspaceRef} data-replay-workspace="true" className="fixed inset-0 z-[9999] bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
-  <header className="shrink-0 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-bg-surface px-3 py-2">
-   <div className="min-w-0"><button type="button" disabled={savingExit||busy} onClick={exit} className="w-[7.5rem] max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40" title="Save &amp; exit">← {savingExit?'Saving…':'Save & exit'}</button></div>
-   <ReplayAccountPanel session={session} sessions={sessions} disabled={!ready||savingExit||!onSwitchSession} onSwitchSession={switchTo} startingBalance={accountStart} balance={totals?.balance} equity={totals?.equity} realized={totals?totals.balance-accountStart:null} unrealized={totals?.unrealized}/>
-   <div className="flex min-w-0 justify-end items-center gap-2"><ReplayDiagnosticsButton getReport={getDebugReport}/><button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button></div>
-  </header>
+  <TradingWorkspaceHeader left={<button type="button" disabled={savingExit||busy} onClick={exit} className="w-[7.5rem] max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40" title="Save &amp; exit">← {savingExit?'Saving…':'Save & exit'}</button>} account={<ReplayAccountPanel session={session} sessions={sessions} disabled={!ready||savingExit||!onSwitchSession} onSwitchSession={switchTo} startingBalance={accountStart} balance={totals?.balance} equity={totals?.equity} realized={totals?totals.balance-accountStart:null} unrealized={totals?.unrealized}/>} right={<><ReplayDiagnosticsButton getReport={getDebugReport}/><button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button></>}/>
   {saveError&&<div role="alert" className="shrink-0 px-3 py-2 text-xs text-negative">{saveError}</div>}
   {loadError?<div role="alert" className="p-6 text-negative text-sm">{loadError} <button className="underline" onClick={()=>setLoadRevision(v=>v+1)}>Retry</button></div>:!loaded?<div role="status" className="p-6 text-text-secondary">Loading historical markets…</div>:<>
-   <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_300px] gap-1 overflow-auto">
-    <div className="relative flex flex-col min-h-[320px] lg:min-h-0 min-w-0 overflow-hidden bg-bg-surface">
+   <TradingWorkspaceBody chart={<>
      <div className="relative flex flex-1 min-w-0 min-h-0" inert={busy&&navigating.current?true:undefined}>
       <ChartGrid key={chartGeneration} ticker={loaded.markets[0].instrument} executionMarket={loaded.markets[0]} markets={loaded.chartMarkets??loaded.markets} marketSeries={loaded.series} marketBooks={books} onMarketFocus={changeFocus} activeViewRef={activeViewRef} actionTrace={actionTrace}
        fullHeight timeframe={loaded.markets[0].baseTimeframe} baseTimeframe={loaded.markets[0].baseTimeframe} availableTimeframes={loaded.markets[0].availableTimeframes}
@@ -622,8 +618,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
       {(m.selectionDirty||m.overridePending)&&<p className="text-xs text-warning">Save the pending strategy or risk decision before continuing.</p>}
      </div>
      {goingTo&&<div role="status" className="absolute z-40 top-12 right-3 max-w-[90%] flex items-center gap-3 rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs text-text-secondary shadow-lg">Preparing scheduled jump… <button type="button" className="text-accent underline whitespace-nowrap" onClick={()=>{stopGoTo.current=true;}}>Stop Go to</button></div>}
-    </div>
-    <aside className="min-h-0 overflow-y-auto flex flex-col gap-2 p-1 bg-bg-page">
+    </>} sidebar={<>
      <TradingOrderPanel {...ticketProps}/>
      <OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel} compactMarkDetails/>
      {/* An intermediate merged frame can belong to another market. This is
@@ -634,9 +629,8 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
      <ReplayStrategyPanel selection={m.selection} unavailable={m.unavailable} workingEntryCount={workingOrders(active).filter(o=>o.intent==='entry').length} position={position} managementObservations={m.management} onManagementAnswer={managementAnswer} canObserve={ready&&!finished&&!!position} displayCanObserve={displayReady&&!!position} canChange={canChange} displayCanChange={displayCanChange} canEdit={canEdit} displayCanEdit={displayCanEdit} armed={armed}
       onArm={()=>{if(!lock.current)arm(!armedRef.current);}} onSelect={chooseStrategy} onAnswer={(id,answer)=>{if(!lock.current&&canEdit)patch({selection:{...modelRef.current.selection,answers:setAnswer(modelRef.current.selection.answers,id,answer)}});}} onClear={()=>{if(!lock.current&&canEdit)patch({selection:{...modelRef.current.selection,answers:[]}});}} onPause={()=>setPlay(false)}/>
      <ReplayStatisticsPanel session={session} closedTrades={state.trades} openBooks={state.books} replayTime={state.clock-1} unrealizedPnl={totals.unrealized}/>
-    </aside>
-   </div>
-   <details className="shrink-0 max-h-[34vh] overflow-auto border-t border-border bg-bg-surface"><summary className="cursor-pointer px-3 py-2 text-sm">Trade history · {state.trades.length} closed</summary><ReplayTradeHistory trades={state.trades} session={session} showMarket onReview={reviewTrade} reviewDisabled={!ready||!flat} reviewRefresh={reviewRefresh}/></details>
+    </>}/>
+   <TradingWorkspaceHistory title={'Trade history · '+state.trades.length+' closed'}><ReplayTradeHistory trades={state.trades} session={session} showMarket onReview={reviewTrade} reviewDisabled={!ready||!flat} reviewRefresh={reviewRefresh}/></TradingWorkspaceHistory>
   </>}
   <ReplayRiskNotice notice={notice} onAcknowledge={()=>{noticeRef.current=null;setNotice(null);}} modalReady={!busy&&!review}/>
   {review&&<ReplayTradeReview trade={review} session={session} queue={state.trades} onClose={()=>{setReview(null);setReviewRefresh(n=>n+1);}}/>}
