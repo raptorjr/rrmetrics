@@ -5,15 +5,17 @@ const {secureOrigin}=require('../../utils/liveDiagnostics');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
 const LiveMirrorWorkspace=require('./LiveMirrorWorkspace');
 const {mergeMirrorSnapshot}=require('../../utils/liveMirrorView');
+const {updateAdvisory}=require('../../utils/liveMirrorAdvisory');
 const field='rounded-md border border-border bg-bg-input px-3 py-2 text-sm text-text-primary min-w-0';
 const button='rounded-md border border-border px-3 py-2 text-sm disabled:opacity-40';
 function LiveAccountMirror({visible,onActivity}){
  const secure=secureOrigin(window.location,window.isSecureContext);
  const access=useRef(''),input=useRef(null),session=useRef(null),unlockingRef=useRef(null);
  const [connections,setConnections]=useState(null),[connectionId,setConnectionId]=useState(''),[selected,setSelected]=useState(''),[active,setActive]=useState(false),[busy,setBusy]=useState(false),[unlocking,setUnlocking]=useState(false),[snapshot,setSnapshot]=useState(null),[error,setError]=useState(''),[status,setStatus]=useState('Stopped');
+ const [advisories,setAdvisories]=useState({});
  const [monitorEditing,setMonitorEditing]=useState(false),[monitorDraft,setMonitorDraft]=useState(null),[savingMonitor,setSavingMonitor]=useState(false);
  useEffect(()=>{onActivity(active);},[active,onActivity]);
- const stop=()=>{const s=session.current;session.current=null;if(s){clearTimeout(s.timer);s.controller.abort();}setActive(false);setBusy(false);setStatus('Stopped');setSnapshot(null);setSelected('');setMonitorEditing(false);};
+ const stop=()=>{const s=session.current;session.current=null;if(s){clearTimeout(s.timer);s.controller.abort();}setActive(false);setBusy(false);setStatus('Stopped');setSnapshot(null);setSelected('');setAdvisories({});setMonitorEditing(false);};
  const lock=()=>{stop();unlockingRef.current?.abort();unlockingRef.current=null;access.current='';setConnections(null);setConnectionId('');setUnlocking(false);setError('');};
  useEffect(()=>()=>{const s=session.current;if(s){clearTimeout(s.timer);s.controller.abort();}session.current=null;unlockingRef.current?.abort();access.current='';},[]);
  const unlock=async e=>{
@@ -39,7 +41,7 @@ function LiveAccountMirror({visible,onActivity}){
   try{
    const data=await liveRequest('mirror',access.current,{connectionId:s.id},s.controller.signal);
    if(session.current!==s)return;
-   setSnapshot(old=>mergeMirrorSnapshot(old,data));setSelected(old=>data.accounts.some(a=>String(a.id)===old&&a.monitored!==false)?old:'');setError('');setStatus(data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Monitoring');
+   setSnapshot(old=>mergeMirrorSnapshot(old,data));setAdvisories(old=>Object.fromEntries(Object.entries(old).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false))));setSelected(old=>data.accounts.some(a=>String(a.id)===old&&a.monitored!==false)?old:'');setError('');setStatus(data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Monitoring');
    delay=data.nextPollMs+250;s.earliest=Date.now()+Math.max(3000,data.minPollMs??data.nextPollMs)+250;
   }catch(e){
    if(session.current!==s)return;
@@ -54,7 +56,7 @@ function LiveAccountMirror({visible,onActivity}){
  };
  const start=()=>{
   if(session.current||!secure||!access.current||!connectionId)return;
-  const s={id:connectionId,controller:new AbortController(),timer:null,running:false,next:0,earliest:0,dirty:false};session.current=s;setActive(true);setError('');setSnapshot(null);setSelected('');void poll(s);
+  const s={id:connectionId,controller:new AbortController(),timer:null,running:false,next:0,earliest:0,dirty:false};session.current=s;setActive(true);setError('');setSnapshot(null);setSelected('');setAdvisories({});void poll(s);
  };
  // Monitoring lives outside the visible tree and remains active on navigation.
  if(!visible)return null;
@@ -77,7 +79,7 @@ function LiveAccountMirror({visible,onActivity}){
    {!accounts.length?<p className="text-sm text-text-secondary">No visible active accounts returned by the provider.</p>:<div className="overflow-auto"><table className="text-sm text-left whitespace-nowrap w-full"><thead className="text-xs text-text-secondary"><tr><th className="py-2">Account</th><th>Balance</th><th>Positions</th><th>Working orders</th><th>Snapshot</th></tr></thead><tbody>{accounts.map(a=>{const s=snapshot.snapshots.find(s=>s.accountId===a.id);return <tr key={a.id} className={'border-t border-border '+(selected===String(a.id)?'bg-bg-input':'')}><td className="py-2 pr-3"><button className="text-accent underline text-left disabled:opacity-50" disabled={a.monitored===false} onClick={()=>setSelected(String(a.id))}>{a.displayName??a.name}</button><div className="text-xs text-text-secondary">{a.name!==(a.displayName??a.name)?a.name+' · ':''}{a.journalSelected?'Journal import enabled':'Not selected for journal import'}</div></td><td className="pr-3">{money(a.balance,a.currencyCode)}</td><td>{s?.positions?.length??'—'}</td><td>{s?.orders?.length??'—'}</td><td className="text-xs">{a.monitored===false?'Not monitored':s?.error?'Unavailable':s?.receivedAt?formatDateTimeEST(s.receivedAt):'—'}</td></tr>;})}</tbody></table></div>}
    <p className="text-xs text-text-secondary">Select an account to focus the workspace; monitoring of other accounts continues.</p>
   </section>}
-  {snapshot&&<LiveMirrorWorkspace snapshot={snapshot} selected={selected} setSelected={setSelected} group={connections?.find(c=>c.id===connectionId)?.label??'Topstep'} refresh={refresh} busy={busy}/>}
+  {snapshot&&<LiveMirrorWorkspace snapshot={snapshot} selected={selected} setSelected={setSelected} group={connections?.find(c=>c.id===connectionId)?.label??'Topstep'} refresh={refresh} busy={busy} advisories={advisories} onAdvisory={(id,action)=>setAdvisories(old=>({...old,[id]:updateAdvisory(old[id],action)}))}/>}
  </div>;
 }
 module.exports=LiveAccountMirror;

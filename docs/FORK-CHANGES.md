@@ -1,3 +1,7 @@
+## Live advisory personal risk and strategy
+
+- Reuse the Virtual Trading risk profile and strategy checklist panels in explicit monitor-only mode for each selected real account. Absolute USD daily P/L preview requires complete current-day provider execution evidence; unknown metrics remain unevaluated. Manual strategy drafts are temporary and never attached to external fills. No additional provider calls or order mutations.
+
 ## REST-only Live account workspace and execution history
 
 - All monitored positions and orders or selected account in a dedicated read-only workspace. Partial fill details and exact provider IDs; unavailable states shown. Rotating rolling 24-hour execution-leg history using existing token, same bounded request budget, correction/void display and no journal writes.
