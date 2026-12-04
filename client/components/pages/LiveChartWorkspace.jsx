@@ -5,6 +5,7 @@ const {secureOrigin}=require('../../utils/liveDiagnostics');
 const {startMarketSession}=require('../../utils/liveMarketData');
 const {startDemoSession}=require('../../utils/demoMarketData');
 const {LIVE_SYMBOLS,subscriptionSymbols,liveMarketSpec,liveMarketCatalogue,liveChartSeries}=require('../../utils/liveMarketCatalogue');
+const {projectLiveAccountOverlays}=require('../../utils/liveAccountOverlays');
 const {liveRequest}=require('../../utils/liveAccess');
 const usePaperTrading=require('../../utils/usePaperTrading');
 const {createAccountSelection,createDemoAccountReader}=require('../../utils/liveAccounts');
@@ -85,6 +86,7 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
  const markets=useMemo(()=>liveMarketCatalogue(symbols,snapshots),[catalogueIdentity]);
  const market=markets.find(m=>m.instrument===symbol)??null;
  const marketSeries=useMemo(()=>liveChartSeries(markets,snapshots,active),[markets,snapshots,active]);
+ const providerProjection=useMemo(()=>projectLiveAccountOverlays({active,paperActive:!!paper.state,state:accountState,markets}),[active,!!paper.state,accountState,markets]);
  const focused=markets.find(m=>m.key===focusedKey)??market;
  const focusedData=focused?snapshots[focused.instrument]:null;
  const spec=liveMarketSpec(data?.contract),focusedSpec=liveMarketSpec(focusedData?.contract);
@@ -130,6 +132,7 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
    {!paper.state&&paper.error&&<p role="alert" className="text-xs text-negative">{paper.error}</p>}
   </section>
   {active&&accountState.group&&<LiveAccountOverview state={accountState} select={accountSelection.current.select} refresh={accountSelection.current.refresh} demo={demo} simulate={accountSelection.current.simulate} toggleStream={accountSelection.current.toggleStream}/>}
+  {active&&accountState.selected&&<div className="px-3 text-xs text-text-secondary">{paper.state?'Provider chart overlays hidden during temporary Paper simulation.':'Account chart lines are read-only.'}{providerProjection.unplotted>0?' · '+providerProjection.unplotted+' position/order entries have no matching chart market or supported price line; see account details.':''}</div>}
   {paper.state&&<div className="shrink-0 rounded-lg border border-border bg-bg-surface px-3 py-2 space-y-2 text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2">
      <div className="flex flex-wrap items-center gap-3">
@@ -149,7 +152,7 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
    </div>
    <div className="flex flex-1 min-h-0 min-w-0 overflow-auto flex-col lg:flex-row">
     <div className="relative flex flex-1 min-h-[320px] min-w-0">
-    <LiveChartSurface key={generation} generation={generation} layoutCache={layoutCache} contractId={data.contract.id} liveMode ticker={market.displaySymbol} executionMarket={market} markets={markets} marketSeries={marketSeries} onMarketFocus={setFocusedKey} fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={market.availableTimeframes} baseCandles={data.bars} replayTime={Math.floor(Date.now()/1000)} spec={paperHere?paper.state.spec:spec} currentPrice={paperHere?paper.currentPrice:price} onRestoreError={setChartError} paperMode={paperHere} position={paperHere?paper.state.position:null} pendingOrder={paperHere?paper.state.pendingOrder:null} closedTrades={paperHere?paper.state.trades:[]} chartMenuItems={paper.chartMenuItems} onOrderModify={paper.modifyPendingOrder} onOrderCancel={({orderId})=>paper.cancelPendingOrder(orderId)} onPositionModify={({positionId,stopLoss,takeProfit})=>paper.applyPositionLevels(positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={({positionId})=>paper.closeFromChart(positionId)}/>
+    <LiveChartSurface key={generation} generation={generation} layoutCache={layoutCache} contractId={data.contract.id} liveMode ticker={market.displaySymbol} executionMarket={market} markets={markets} marketSeries={marketSeries} providerOverlays={providerProjection.bySymbol} onMarketFocus={setFocusedKey} fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={market.availableTimeframes} baseCandles={data.bars} replayTime={Math.floor(Date.now()/1000)} spec={paperHere?paper.state.spec:spec} currentPrice={paperHere?paper.currentPrice:price} onRestoreError={setChartError} paperMode={paperHere} position={paperHere?paper.state.position:null} pendingOrder={paperHere?paper.state.pendingOrder:null} closedTrades={paperHere?paper.state.trades:[]} chartMenuItems={paper.chartMenuItems} onOrderModify={paper.modifyPendingOrder} onOrderCancel={({orderId})=>paper.cancelPendingOrder(orderId)} onPositionModify={({positionId,stopLoss,takeProfit})=>paper.applyPositionLevels(positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={({positionId})=>paper.closeFromChart(positionId)}/>
     </div>
     {paperHere&&<aside className="shrink-0 lg:w-[300px] overflow-y-auto p-2 border-l border-border">{paperFocused?<TradingOrderPanel {...paper.ticket}/>:<div className="rounded-lg border border-border p-3 text-xs text-text-secondary">Temporary Paper is bound to {symbol}. Select its chart to manage the simulated orders. Other markets are chart-only.</div>}<div className="mt-2 rounded-lg border border-border p-3 text-xs space-y-2"><h3 className="font-semibold text-sm">Paper session statistics</h3><div className="flex justify-between"><span>Completed trades</span><strong>{paper.stats.total}</strong></div><div className="flex justify-between"><span>Win rate</span><strong>{paper.stats.winRate.toFixed(1)}%</strong></div><div className="flex justify-between"><span>Realized P/L</span><strong>{paper.realized.toFixed(2)} USD</strong></div></div></aside>}
    </div>
