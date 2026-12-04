@@ -5,27 +5,30 @@ const {INSTRUMENT_SPECS,createDemoCandles,snapReplayPrice,applyReplayFill,valida
 const {orderIntent,reconcileWorkingOrders,validateQueuedOrderCapacity,applyQueuedFill}=require('./replayOrderQueue');
 const {freshTrade,FRESH_MS}=require('./paperExecution');
 const {createReplayActionTrace,orderDraftFacts,changeFacts}=require('./replayActionTrace');
+const {createDemoTradingPolicy}=require('./demoTradingPolicy');
 const ACCOUNT='RR-DEMO-PRACTICE';
 const rootOf=id=>typeof id==='string'&&id.startsWith('RR-DEMO:')?id.slice(8):'';
 const own=(o,k)=>Object.hasOwn(o,k);
-function createDemoProviderExecution(now=Date.now,onChanged=()=>{}){
+function createDemoProviderExecution(now=Date.now,onChanged=()=>{},symbols=['MNQ','MGC','ES']){
  const books=new Map(),ticks=new Map(),trace=createReplayActionTrace({clock:now});
  let sequence=0,online=true,seedBalance=50000;
  const specFor=id=>{const root=rootOf(id);if(!own(INSTRUMENT_SPECS,root))throw Error('Unknown Demo contract.');return INSTRUMENT_SPECS[root];};
  const get=id=>books.get(id)??{contractId:id,spec:specFor(id),position:null,pendingOrders:[],trades:[],pausedReason:'',protectiveAfter:0,protectiveReceivedAfter:0};
  const near=(id,n)=>{const spec=specFor(id);return snapReplayPrice(createDemoCandles(rootOf(id),1440).at(-1).close+n*spec.tickSize,spec);};
  const set=(id,book)=>books.set(id,book);
+ const policy=createDemoTradingPolicy({now,books:()=>[...books.values()],startingBalance:()=>seedBalance,cancelEntries:()=>{let changed=false;for(const [id,b] of books){const kept=b.pendingOrders.filter(o=>o.intent!=='entry');if(kept.length!==b.pendingOrders.length){set(id,{...b,pendingOrders:kept});changed=true;trace.record('demo.riskCancelledEntries',{contract:rootOf(id),count:b.pendingOrders.length-kept.length});}}return changed;}});
  const after=(t,source,received)=>t.ms>=source&&t.receivedAt>received;
  const stamp=(order,t,at)=>({...order,afterMs:t?.ms??at,afterReceivedAt:at});
  function seed(changed=false){
   books.clear();seedBalance=changed?50125:50000;
   const mnq='RR-DEMO:MNQ',mgc='RR-DEMO:MGC',entry=near(mnq,-8),at=now();
-  if(!changed){
+  if(!changed&&symbols.includes('MNQ')){
    const b=get(mnq),p=applyReplayFill(null,{id:'demo-p-'+(++sequence),direction:'long',quantity:2,stopPrice:near(mnq,-32),targetPrice:null},entry,Math.floor(at/1000),b.spec,'Demo sample').position;
    set(mnq,{...b,position:p,protectiveAfter:ticks.get(mnq)?.ms??at,protectiveReceivedAfter:at});
   }
-  const b=get(mgc);
-  set(mgc,{...b,pendingOrders:[stamp({id:'demo-o-'+(++sequence),direction:changed?'long':'short',type:'limit',quantity:1,triggerPrice:near(mgc,changed?-20:20),positionId:null,intent:'entry',stopPrice:null,targetPrice:null},ticks.get(mgc),at)]});
+  if(symbols.includes('MGC')){const b=get(mgc);
+  set(mgc,{...b,pendingOrders:[stamp({id:'demo-o-'+(++sequence),direction:changed?'long':'short',type:'limit',quantity:1,triggerPrice:near(mgc,changed?-20:20),positionId:null,intent:'entry',stopPrice:null,targetPrice:null},ticks.get(mgc),at)]});}
+  policy.reset();
   trace.record('demo.seed',{changed});
  }
  seed();
@@ -41,7 +44,7 @@ function createDemoProviderExecution(now=Date.now,onChanged=()=>{}){
    for(const o of b.pendingOrders)orders.push({id:o.id,contractId,side:o.direction==='long'?'Buy':'Sell',size:o.quantity,type:o.type==='market'?2:o.type==='limit'?1:4,status:1,limitPrice:o.type==='limit'?o.triggerPrice:null,stopPrice:o.type==='stop_market'?o.triggerPrice:null,trailPrice:null,intent:o.intent,positionId:o.positionId});
    trades.push(...b.trades);
   }
-  return {accountId,positions,orders,trades:trades.slice().sort((a,b)=>a.exitTime-b.exitTime),suspended,receivedAt:now()};
+  return {accountId,positions,orders,trades:trades.slice().sort((a,b)=>a.exitTime-b.exitTime),suspended,...(accountId===ACCOUNT?{policy:policy.view()}:{}),receivedAt:now()};
  }
  const balance=()=>seedBalance+[...books.values()].reduce((sum,b)=>sum+b.trades.reduce((v,t)=>v+t.pnl,0)+(b.position?.realizedPnl??0),0);
  function fill(b,order,t,reason){
@@ -59,7 +62,8 @@ function createDemoProviderExecution(now=Date.now,onChanged=()=>{}){
   const id=t.contractId,previous=ticks.get(id),at=now();
   if(!freshTrade(t,at)||previous&&t.ms<previous.ms)return;
   ticks.set(id,t);
-  const original=books.get(id);if(!original)return;
+  const riskChanged=policy.sync();
+  const original=books.get(id);if(!original){if(riskChanged)onChanged();return;}
   let b=original;
   if(previous&&(at-previous.receivedAt>=FRESH_MS||at<previous.receivedAt)&&(b.position||b.pendingOrders.length)&&!b.pausedReason){
    b={...b,pausedReason:'No fresh market transactions during the interruption.'};
@@ -69,20 +73,25 @@ function createDemoProviderExecution(now=Date.now,onChanged=()=>{}){
    const p=b.position;
    if(p&&after(t,b.protectiveAfter,b.protectiveReceivedAfter)){
     const long=p.direction==='long',stop=p.stopPrice!=null&&(long?t.price<=p.stopPrice:t.price>=p.stopPrice),target=p.targetPrice!=null&&(long?t.price>=p.targetPrice:t.price<=p.targetPrice);
-    if(stop||target)b=fill(b,{direction:long?'short':'long',quantity:p.quantity},t,stop?'Stop loss':'Take profit');
+    if(stop||target){b=fill(b,{direction:long?'short':'long',quantity:p.quantity},t,stop?'Stop loss':'Take profit');set(id,b);policy.sync(true);b=books.get(id);}
    }
    for(const intent of ['reduce','entry'])for(const orderId of b.pendingOrders.filter(o=>o.intent===intent).map(o=>o.id)){
     const o=b.pendingOrders.find(o=>o.id===orderId);
     if(!o||!after(t,o.afterMs,o.afterReceivedAt))continue;
     const hit=o.type==='market'?{reason:!b.position?'Market entry':o.intent==='reduce'?'Scale out':'Scale in'}:evaluateEntryOrder(o,{open:t.price,high:t.price,low:t.price,close:t.price});
-    if(hit)b=fill(b,o,t,hit.reason);
+    if(hit){b=fill(b,o,t,hit.reason);set(id,b);policy.sync(true);b=books.get(id);}
    }
   }
-  if(b!==original){set(id,b);onChanged();}
+  if(b!==original)set(id,b);
+  if(b!==original||riskChanged)onChanged();
  }
  function mutate(accountId,contractId,action){
   const fail=error=>{trace.record('demo.rejected',{contract:rootOf(contractId),kind:action?.kind,error});return {error};};
   if(accountId!==ACCOUNT||!online)return fail('Demo Practice account is not connected.');
+  if(action.kind==='resetFlat'){books.clear();seedBalance=50000;policy.reset();trace.record('demo.resetFlat',{});onChanged();return {ok:true};}
+  if(action.kind==='policy'){const result=policy.action(action.action);if(result.ok){trace.record('demo.policy',{kind:action.action.kind});onChanged();}return result;}
+  if(!symbols.includes(rootOf(contractId)))return fail('Market is not subscribed.');
+  if(policy.sync())onChanged();
   let b;try{b=get(contractId);}catch(e){return fail(e.message);}
   const tick=ticks.get(contractId),at=now(),p=b.position,o=b.pendingOrders.find(o=>o.id===action.id);
   if(action.kind==='cancel'){
@@ -102,7 +111,10 @@ function createDemoProviderExecution(now=Date.now,onChanged=()=>{}){
     const {triggerPrice,error}=validateReplayOrderDraft(p,draft.direction,draft.quantity,draft.type,draft.price,tick.price,b.spec);
     if(error)return fail(error);
     const capacity=validateQueuedOrderCapacity(b,draft.direction,draft.type,draft.quantity);if(capacity)return fail(capacity);
-    const order=stamp({id:'demo-o-'+(++sequence),direction:draft.direction,type:draft.type,quantity:draft.quantity,triggerPrice,positionId:p?.id??null,intent:orderIntent(p,draft.direction),stopPrice:null,targetPrice:null},tick,at);
+    const orderId='demo-o-'+(sequence+1),prepared=policy.prepare(p,draft,orderId,action.confirmation);if(prepared.error)return fail(prepared.error);
+    sequence++;
+    const order=stamp({id:orderId,direction:draft.direction,type:draft.type,quantity:draft.quantity,triggerPrice,positionId:p?.id??null,intent:orderIntent(p,draft.direction),stopPrice:null,targetPrice:null,...(prepared.evidence?{strategyEvidence:prepared.evidence}:{})},tick,at);
+    policy.accepted(prepared);
     b={...b,pendingOrders:order.type==='market'?[order,...b.pendingOrders]:[...b.pendingOrders,order]};
     break;
    }

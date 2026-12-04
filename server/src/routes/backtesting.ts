@@ -3,7 +3,7 @@ import { readConcentrationSettings, saveConcentrationSettings, validateConcentra
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import * as backtestingDb from '../db/backtesting';
-import { readReplayChartSettings, saveReplayChartSettings, validateReplayChartSettings, sharedIndicatorId, validateSharedIndicatorPreference } from '../db/replay-chart-settings';
+import { readReplayChartSettings, saveReplayChartSettings, validateReplayChartSettings, sharedIndicatorId, validateSharedIndicatorPreference, validateLiveWorkspaceLayout } from '../db/replay-chart-settings';
 import { readGoToSettings, saveGoToSettings, validateGoToSettings } from '../db/replay-go-to-settings';
 import { readAccountView, saveAccountView, validateAccountView, initializeAccountView } from '../db/account-view-settings';
 import * as replaySessions from '../db/replay-sessions';
@@ -60,6 +60,23 @@ backtesting.put('/api/backtesting/chart-settings', requiresLogin, async (c) => {
     console.error('Replay chart settings save failed:', err);
     return c.json({ error: 'Could not save trading settings.' }, 500);
   }
+});
+
+// Visual layouts are isolated from Virtual and from provider execution state.
+backtesting.get('/api/backtesting/live-layout/:kind', requiresLogin, (c)=>{
+ const kind=c.req.param('kind');if(kind!=='demo'&&kind!=='provider')return c.json({error:'Invalid Live layout kind.'},400);
+ try{return c.json({layout:readReplayChartSettings(c.get('db'),c.get('user').id)?.liveLayouts?.[kind]??null});}
+ catch{return c.json({error:'Could not load Live layout.'},500);}
+});
+backtesting.put('/api/backtesting/live-layout/:kind',requiresLogin,async(c)=>{
+ const kind=c.req.param('kind');if(kind!=='demo'&&kind!=='provider')return c.json({error:'Invalid Live layout kind.'},400);
+ let body:unknown;try{body=await c.req.json();}catch{return c.json({error:'Invalid Live layout.'},400);}
+ const layout=validateLiveWorkspaceLayout(body,kind);if(!layout)return c.json({error:'Invalid or oversized Live layout.'},400);
+ try{
+  const db=c.get('db'),owner=c.get('user').id,current=readReplayChartSettings(db,owner)??{version:1 as const,labelUnits:['currency' as const]};
+  saveReplayChartSettings(db,owner,{...current,liveLayouts:{...current.liveLayouts,[kind]:layout}});
+  return c.json({layout});
+ }catch{return c.json({error:'Could not save Live layout.'},500);}
 });
 
 // Profile-scoped RR indicator preferences, independent of individual saved layouts.

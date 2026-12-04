@@ -50,7 +50,7 @@ test('demo stream starts without credentials and stops immediately on abort',asy
 test('Live workspace defaults to offline demo and provider authentication is explicitly gated',()=>{
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/LiveChartWorkspace.jsx'),'utf8');
  assert.match(source,/\[method,setMethod\]=useState\('demo'\)/);
- assert.match(source,/if\(demo\)\{startDemoSession\(callbacks\);void accountSelection\.current\.attach\(createDemoAccountReader\(\),'Demo \(offline\)'\);\}\s*else await startMarketSession/);
+ assert.match(source,/if\(demo\)\{await accountSelection\.current\.attach\(createDemoAccountReader\(Date\.now,symbols\),'Demo \(offline\)'\);if\(session\.current!==controller\)return;demoFeed\.current=startDemoSession\(callbacks\);\}\s*else await startMarketSession/);
  assert.match(source,/if\(method!=='stored'\|\|!secure\|\|unlockRef\.current\|\|session\.current\)return/);
  assert.match(source,/value=\{method\} disabled=\{!!paper\.state\}/);
 });
@@ -65,5 +65,18 @@ test('offline multi-market demo routes independent bars and ticks without provid
   assert.equal(updates.MGC.status,'Connected');
   await new Promise(r=>setTimeout(r,35));assert.ok(ticks.length>=6);
   controller.abort();const count=ticks.length;await new Promise(r=>setTimeout(r,30));assert.equal(ticks.length,count);
+ }finally{controller.abort();session.close();}
+});
+
+test('manual Demo feed holds all prices and applies requested steps on the next real synthetic tick only',async()=>{
+ const controller=new AbortController(),updates={},ticks=[];let clock=time;
+ const session=startDemoSession({symbol:'ES',additionalSymbols:['MGC'],signal:controller.signal,onStatus:()=>{},onData:d=>updates[d.symbol]=d,onTrade:(t,root)=>ticks.push([root,t]),now:()=>clock+=250,random:()=>.9,intervalMs:10});
+ try{
+  session.setManual(true);const es=updates.ES.quote.price,gold=updates.MGC.quote.price,count=ticks.length;
+  assert.ok(session.move('ES',4));assert.equal(session.move('NQ',4),false);
+  assert.equal(updates.ES.quote.price,es);
+  await new Promise(r=>setTimeout(r,45));
+  assert.equal(updates.ES.quote.price,es+1);assert.equal(updates.MGC.quote.price,gold);
+  assert.ok(ticks.length>count);
  }finally{controller.abort();session.close();}
 });

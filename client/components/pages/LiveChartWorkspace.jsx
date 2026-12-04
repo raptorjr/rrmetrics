@@ -1,5 +1,8 @@
 const React=require('react');
 const {useState,useRef,useEffect,useMemo,useLayoutEffect}=React;
+const {authFetch}=require('../../helper');
+const {useConfirm}=require('../shared/AppModal');
+const {compatibleLiveLayout,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout}=require('../../utils/liveWorkspaceLayout');
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const {secureOrigin}=require('../../utils/liveDiagnostics');
 const {startMarketSession}=require('../../utils/liveMarketData');
@@ -13,6 +16,8 @@ const {createAccountSelection,createDemoAccountReader}=require('../../utils/live
 const LiveAccountOverview=require('./LiveAccountOverview');
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
+const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
+const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
 const ReplayDiagnosticsButton=require('../shared/ReplayDiagnosticsButton');
 const {createReplayActionTrace}=require('../../utils/replayActionTrace');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
@@ -20,9 +25,10 @@ const field='w-full min-w-0 px-3 py-2 rounded-lg border border-border bg-bg-inpu
 // Only the visual chart is detached during navigation. Its capture API
 // excludes working orders/positions; the still-running simulator remains
 // authoritative and supplies the current overlays on return.
-function LiveChartSurface({generation,layoutCache,contractId,...props}){
+function LiveChartSurface({generation,layoutCache,contractId,layoutCapture,initialLayout,...props}){
  const captureRef=useRef(null);
- const saved=useRef(layoutCache.current?.generation===generation&&layoutCache.current?.contractId===contractId?layoutCache.current.layout:null);
+ const saved=useRef(layoutCache.current?.generation===generation&&layoutCache.current?.contractId===contractId?layoutCache.current.layout:compatibleLiveLayout(initialLayout,props.markets));
+ useLayoutEffect(()=>{layoutCapture.current=()=>captureRef.current?.();return()=>{layoutCapture.current=null;};},[layoutCapture]);
  useLayoutEffect(()=>()=>{
   try{
    const layout=captureRef.current?.();
@@ -35,12 +41,14 @@ function LiveChartSurface({generation,layoutCache,contractId,...props}){
  return <ChartGrid {...props} captureRef={captureRef} restoreLayout={saved.current}/>;
 }
 function LiveChartWorkspace({visible=true,onFeedActivity}){
- const paper=usePaperTrading();
+ const paper=usePaperTrading(),askConfirm=useConfirm();
+ const demoFeed=useRef(null),[manualDemo,setManualDemo]=useState(false);
  const actionTraceRef=useRef(null);if(!actionTraceRef.current)actionTraceRef.current=createReplayActionTrace();
  const [accountState,setAccountState]=useState({accounts:[],selected:'',snapshot:null,loading:false,error:'',group:''});
  const accountSelection=useRef(null);
  if(!accountSelection.current)accountSelection.current=createAccountSelection(setAccountState);
- const layoutCache=useRef(null);
+ const layoutCache=useRef(null),layoutCapture=useRef(null),layoutSaving=useRef(false);
+ const [initialLayout,setInitialLayout]=useState(null),[layoutError,setLayoutError]=useState(''),[layoutBusy,setLayoutBusy]=useState(false);
  const secure=secureOrigin(window.location,window.isSecureContext);
  const [symbol,setSymbol]=useState('MNQ'),[live,setLive]=useState(false),[status,setStatus]=useState('Disconnected'),[active,setActive]=useState(false),[snapshots,setSnapshots]=useState({}),[chartError,setChartError]=useState('');
  const [additionalSymbols,setAdditionalSymbols]=useState(['MGC','ES']),[focusedKey,setFocusedKey]=useState(null);
@@ -69,17 +77,18 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
   e.preventDefault();if(session.current||(!demo&&!secure))return;
   if(method==='stored'&&(!accessKey.current||!connectionId))return;
   if(method==='manual'&&(!key.current?.value||!user.current?.value))return;
-  const controller=new AbortController();session.current=controller;accountSelection.current.clear();paper.disconnect();setActive(true);setSnapshots({});setFocusedKey(null);setChartError('');setGeneration(v=>v+1);actionTraceRef.current=createReplayActionTrace();
+  const controller=new AbortController();session.current=controller;accountSelection.current.clear();paper.disconnect();setActive(true);setSnapshots({});setFocusedKey(null);setChartError('');setGeneration(v=>v+1);demoFeed.current=null;setManualDemo(false);actionTraceRef.current=createReplayActionTrace();setInitialLayout(null);setLayoutError('');
   const username=method==='manual'?user.current.value.trim():'',apiKey=method==='manual'?key.current.value.trim():'';
   if(key.current)key.current.value='';
   const getSession=method==='stored'?signal=>liveRequest('session',accessKey.current,{connectionId},signal):undefined;
   try{
+   try{const saved=await loadLiveWorkspaceLayout(authFetch,demo?'demo':'provider',controller.signal);if(session.current!==controller)return;setInitialLayout(saved);}catch(e){if(session.current!==controller)return;setLayoutError(e.message||'Could not load Live layout.');}
    const callbacks={symbol,additionalSymbols,signal:controller.signal,onStatus:s=>{
     if(session.current!==controller)return;paper.onStatus(s);setStatus(s);
     if(s.startsWith('Disconnected')){controller.abort();session.current=null;accountSelection.current.clear();setActive(false);}
    },onData:d=>{if(session.current===controller)setSnapshots(old=>({...old,[d.symbol]:d}));},onTrade:(t,root)=>{if(session.current!==controller)return;if(demo)accountSelection.current.trade(t);if(root===symbol)paper.onTrade(t);},onIntegrityIssue:root=>{if(session.current===controller&&root===symbol)paper.onIntegrityIssue();}};
    // The demo branch never enters provider auth, REST or WebSocket code.
-   if(demo){startDemoSession(callbacks);void accountSelection.current.attach(createDemoAccountReader(),'Demo (offline)');}
+   if(demo){await accountSelection.current.attach(createDemoAccountReader(Date.now,symbols),'Demo (offline)');if(session.current!==controller)return;demoFeed.current=startDemoSession(callbacks);}
    else await startMarketSession({...callbacks,username,apiKey,getSession,live,onAccountReader:reader=>{
     if(session.current===controller)void accountSelection.current.attach(reader,method==='stored'?(connections?.find(c=>c.id===connectionId)?.label||'TopstepX'):'TopstepX (manual)');
    }});
@@ -101,11 +110,20 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
  const paperHere=!!paper.state&&paper.state.contractId===data?.contract.id;
  const paperFocused=paperHere&&focused?.key===market?.key;
  const demoProviderMode=demo&&active&&!paper.state&&accountState.selected==='RR-DEMO-PRACTICE';
- const providerTicket=useDemoProviderTicket({enabled:demoProviderMode,state:accountState,focused,marketSeries,markets,selection:accountSelection.current,trace:demo?actionTraceRef.current:null});
+ const providerTicket=useDemoProviderTicket({enabled:demoProviderMode,state:accountState,focused,marketSeries,markets,selection:accountSelection.current,trace:demo?actionTraceRef.current:null,generation});
  const demoHistory=useMemo(()=>demoProviderMode&&accountState.snapshot?Object.fromEntries(markets.map(m=>[m.displaySymbol,{trades:(accountState.snapshot.trades??[]).filter(t=>t.marketKey===m.key),position:accountState.snapshot.positions.find(p=>p.contractId===m.key)??null}])):null,[demoProviderMode,accountState.snapshot,markets]);
+ const demoPolicy=providerTicket.policy,policyReady=demoProviderMode&&accountState.stream==='connected'&&accountState.sync==='current',policyFlat=policyReady&&!!demoPolicy?.flat;
+ const resetDemo=async()=>{const owner=session.current;if(!demoProviderMode||!owner)return;if(!await askConfirm({title:'Reset offline Demo account?',message:'Clear synthetic positions, orders, history and daily rule evidence; restore the 50,000 USD sample balance. No real account or saved strategy is affected.',danger:true,confirmLabel:'Reset Demo'}))return;if(session.current!==owner)return;const result=accountSelection.current.mutate('RR-DEMO-PRACTICE',null,{kind:'resetFlat'});if(result.error)setChartError(result.error);};
  const demoUnrealized=providerTicket.positions.every(p=>Number.isFinite(p.unrealizedPnl))?providerTicket.positions.reduce((sum,p)=>sum+p.unrealizedPnl,0):null;
  const debugReport=()=>({mode:'offline-demo',chart:actionTraceRef.current.report(),provider:accountSelection.current.report()});
  const ready=!!data&&!!market&&markets.length===symbols.length;
+ const saveLayout=async()=>{
+  if(layoutSaving.current)return;
+  layoutSaving.current=true;setLayoutBusy(true);setLayoutError('');
+  try{const layout=layoutCapture.current?.();if(!layout)throw Error('Chart layout is still loading.');const saved=await saveLiveWorkspaceLayout(authFetch,demo?'demo':'provider',layout);setInitialLayout(saved);}
+  catch(e){setLayoutError(e.message||'Could not save Live layout.');}
+  finally{layoutSaving.current=false;setLayoutBusy(false);}
+ };
  const [copyStatus,setCopyStatus]=useState('');
  const copyFeedReport=async()=>{
   const lines=['RR Live feed report v5 (initial market)','Source: '+(data.source==='demo'?'synthetic demo':'ProjectX'),'Status: '+status,'Price quotes: '+data.quoteCount,'Market trades: '+data.tradeCount,'Trade batches: '+data.tradeBatches,'Quote batches: '+data.quoteBatches,'Sparse quotes: '+data.sparseQuotes,'Rejected trades: '+data.invalidTrades,'Rejected quotes: '+data.invalidQuotes,'Trades outside retained stream window: '+data.beforeCutoff,'Rejected trade reasons: '+JSON.stringify(data.invalidTradeReasons),'Rejected quote reasons: '+JSON.stringify(data.invalidQuoteReasons),'Bars: '+data.bars.length,'Last candle: '+new Date(data.bars.at(-1).time*1000).toISOString(),'Paper timing (receipt minus source, ms): '+JSON.stringify(paper.timingReport()),'Paper suspension: '+(paper.state?.pausedReason||'none')];
@@ -136,12 +154,16 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
     <div className="flex flex-wrap gap-2 items-center">
      {ready&&!paper.state&&!demoProviderMode&&!demo&&<button type="button" disabled={!active||status!=='Connected'||focused?.key!==market?.key} onClick={()=>paper.start(data.contract.id,contractSpec)} className="rounded-lg bg-accent text-accent-text px-3 py-1.5 text-xs font-semibold disabled:opacity-40">Start temporary Paper ({symbol})</button>}
      {active&&<button key="disconnect" type="button" className="px-3 py-1.5 rounded-lg border border-border text-xs" onClick={disconnect}>Disconnect</button>}
+     {ready&&<button type="button" disabled={layoutBusy} className="px-3 py-1.5 rounded-lg border border-border text-xs disabled:opacity-40" onClick={saveLayout}>{layoutBusy?'Saving layout…':'Save layout'}</button>}
      {ready&&<button type="button" onClick={()=>setExpandedWorkspace(v=>!v)} className="px-3 py-1.5 rounded-lg border border-border text-xs" aria-pressed={expandedWorkspace}>{expandedWorkspace?'Exit workspace view':'Workspace view'}</button>}
     </div>
    </div>
+   {layoutError&&<p role="alert" className="text-xs text-negative">{layoutError}</p>}
+   {ready&&initialLayout&&!compatibleLiveLayout(initialLayout,markets)&&<p className="text-xs text-warning">Saved layout contains markets not subscribed in this connection. The saved layout is retained until you explicitly save another.</p>}
    {!paper.state&&paper.error&&<p role="alert" className="text-xs text-negative">{paper.error}</p>}
   </section>
   {active&&accountState.group&&<LiveAccountOverview state={accountState} select={accountSelection.current.select} refresh={accountSelection.current.refresh} demo={demo} simulate={accountSelection.current.simulate} toggleStream={accountSelection.current.toggleStream} unrealized={demoProviderMode?demoUnrealized:null}/>}
+  {demoProviderMode&&<details className="rounded-lg border border-border px-3 py-2 text-xs"><summary className="cursor-pointer text-text-secondary">Demo test controls</summary><div className="flex flex-wrap gap-2 items-center pt-2"><button type="button" className="rounded border border-border px-2 py-1" disabled={!policyReady} onClick={resetDemo}>Reset to empty account</button><button type="button" className="rounded border border-border px-2 py-1" aria-pressed={manualDemo} onClick={()=>{const value=!manualDemo;demoFeed.current?.setManual(value);setManualDemo(value);}}>{manualDemo?'Resume random prices':'Hold prices'}</button>{manualDemo&&focused&&<><span>{focused.label}</span>{[-20,-4,-1,1,4,20].map(ticks=><button type="button" key={ticks} className="rounded border border-border px-2 py-1" onClick={()=>demoFeed.current?.move(focused.instrument,ticks)}>{ticks>0?'+':''}{ticks} ticks</button>)}</>}</div><p className="text-text-secondary mt-1">Holding prices keeps synthetic transactions flowing; steps apply on the next transaction. No provider traffic.</p></details>}
   {active&&accountState.selected&&<div className="px-3 text-xs text-text-secondary">{paper.state?'Provider chart overlays hidden during temporary Paper simulation.':demoProviderMode?'Demo account execution · synthetic only.':'Account chart lines are read-only.'}{providerProjection.unplotted>0?' · '+providerProjection.unplotted+' position/order entries have no matching chart market or supported price line; see account details.':''}</div>}
   {paper.state&&<div className="shrink-0 rounded-lg border border-border bg-bg-surface px-3 py-2 space-y-2 text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -162,9 +184,10 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
    </div>
    <div className="flex flex-1 min-h-0 min-w-0 overflow-auto flex-col lg:flex-row">
     <div className="relative flex flex-1 min-h-[320px] min-w-0">
-    <LiveChartSurface key={generation} generation={generation} layoutCache={layoutCache} contractId={data.contract.id} liveMode ticker={market.displaySymbol} executionMarket={market} markets={markets} marketSeries={marketSeries} providerOverlays={providerProjection.bySymbol} demoProviderMode={demoProviderMode} onMarketFocus={setFocusedKey} demoExecutionHistory={demoHistory} actionTrace={demo?actionTraceRef.current:null} fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={market.availableTimeframes} baseCandles={data.bars} replayTime={Math.floor(Date.now()/1000)} spec={paperHere?paper.state.spec:spec} currentPrice={paperHere?paper.currentPrice:price} onRestoreError={setChartError} paperMode={paperHere} position={paperHere?paper.state.position:null} pendingOrder={paperHere?paper.state.pendingOrder:null} closedTrades={paperHere?paper.state.trades:[]} chartMenuItems={demoProviderMode?providerTicket.chartMenuItems:paper.chartMenuItems} onOrderModify={demoProviderMode?providerTicket.modifyOrder:paper.modifyPendingOrder} onOrderCancel={demoProviderMode?providerTicket.cancelOrder:({orderId})=>paper.cancelPendingOrder(orderId)} onPositionModify={demoProviderMode?providerTicket.modifyPosition:({positionId,stopLoss,takeProfit})=>paper.applyPositionLevels(positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={demoProviderMode?providerTicket.closePosition:({positionId})=>paper.closeFromChart(positionId)}/>
+    <LiveChartSurface key={generation} generation={generation} layoutCache={layoutCache} layoutCapture={layoutCapture} initialLayout={initialLayout} contractId={data.contract.id} liveMode ticker={market.displaySymbol} executionMarket={market} markets={markets} marketSeries={marketSeries} providerOverlays={providerProjection.bySymbol} demoProviderMode={demoProviderMode} onMarketFocus={setFocusedKey} demoExecutionHistory={demoHistory} actionTrace={demo?actionTraceRef.current:null} fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={market.availableTimeframes} baseCandles={data.bars} replayTime={Math.floor(Date.now()/1000)} spec={paperHere?paper.state.spec:spec} currentPrice={paperHere?paper.currentPrice:price} onRestoreError={setChartError} paperMode={paperHere} position={paperHere?paper.state.position:null} pendingOrder={paperHere?paper.state.pendingOrder:null} closedTrades={paperHere?paper.state.trades:[]} chartMenuItems={demoProviderMode?providerTicket.chartMenuItems:paper.chartMenuItems} onOrderModify={demoProviderMode?providerTicket.modifyOrder:paper.modifyPendingOrder} onOrderCancel={demoProviderMode?providerTicket.cancelOrder:({orderId})=>paper.cancelPendingOrder(orderId)} onPositionModify={demoProviderMode?providerTicket.modifyPosition:({positionId,stopLoss,takeProfit})=>paper.applyPositionLevels(positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={demoProviderMode?providerTicket.closePosition:({positionId})=>paper.closeFromChart(positionId)}/>
     </div>
-    {demoProviderMode&&focused&&<aside className="shrink-0 lg:w-[300px] overflow-y-auto p-2 border-l border-border"><div className="space-y-2"><TradingOrderPanel key={focused.key} {...providerTicket.ticket}/><OpenTradingPositions positions={providerTicket.positions} orders={providerTicket.orders} onClose={providerTicket.close} onCancel={providerTicket.cancel} liveMarks/><ReplayDiagnosticsButton getReport={debugReport}/></div></aside>}
+    {demoProviderMode&&focused&&<aside className="shrink-0 lg:w-[300px] overflow-y-auto p-2 border-l border-border"><div className="space-y-2"><TradingOrderPanel key={focused.key} {...providerTicket.ticket}/><OpenTradingPositions positions={providerTicket.positions} orders={providerTicket.orders} onClose={providerTicket.close} onCancel={providerTicket.cancel} liveMarks/>{demoPolicy&&<><ReplayRiskPanel liveMode profile={demoPolicy.profile} rows={demoPolicy.risk.rows} pendingSave={false} ready={policyReady} canAssign={policyFlat} onAssign={profile=>providerTicket.policyAction({kind:'assignRisk',profile})} onOverride={reason=>providerTicket.policyAction({kind:'overrideRisk',reason})} onPause={()=>{}}/>
+ <ReplayStrategyPanel liveMode selection={demoPolicy.selection} unavailable={false} workingEntryCount={providerTicket.orders.filter(o=>o.marketKey===focused.key&&o.intent==='entry').length} position={providerTicket.ticket.position} managementObservations={demoPolicy.management} canObserve={policyReady&&!!providerTicket.ticket.position} canChange={policyFlat} canEdit={policyReady} armed={demoPolicy.armed} onArm={()=>providerTicket.safePolicyAction({kind:'arm'})} onSelect={(strategy,policy)=>providerTicket.policyAction({kind:'chooseStrategy',strategy,policy})} onAnswer={(id,answer)=>providerTicket.safePolicyAction({kind:'answer',id,answer})} onClear={()=>providerTicket.safePolicyAction({kind:'clearAnswers'})} onManagementAnswer={(id,answer)=>providerTicket.safePolicyAction({kind:'observe',contractId:focused.key,positionId:providerTicket.ticket.position?.id,id,answer})} onPause={()=>{}}/></>}<ReplayDiagnosticsButton getReport={debugReport}/></div></aside>}
     {paperHere&&<aside className="shrink-0 lg:w-[300px] overflow-y-auto p-2 border-l border-border">{paperFocused?<TradingOrderPanel {...paper.ticket}/>:<div className="rounded-lg border border-border p-3 text-xs text-text-secondary">Temporary Paper is bound to {symbol}. Select its chart to manage the simulated orders. Other markets are chart-only.</div>}<div className="mt-2 rounded-lg border border-border p-3 text-xs space-y-2"><h3 className="font-semibold text-sm">Paper session statistics</h3><div className="flex justify-between"><span>Completed trades</span><strong>{paper.stats.total}</strong></div><div className="flex justify-between"><span>Win rate</span><strong>{paper.stats.winRate.toFixed(1)}%</strong></div><div className="flex justify-between"><span>Realized P/L</span><strong>{paper.realized.toFixed(2)} USD</strong></div></div></aside>}
    </div>
    <div className="shrink-0 px-3 py-2 border-t border-border text-xs text-text-secondary flex flex-wrap gap-x-3 gap-y-1">

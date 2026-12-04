@@ -1,0 +1,73 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {createDemoProviderExecution,ACCOUNT}=require('./demoProviderExecution');
+const {RULES}=require('./personalRisk');
+function fixture(){
+ let time=Date.parse('2026-12-04T15:00:00Z');
+ const e=createDemoProviderExecution(()=>time,()=>{},['ES','NQ']),id='RR-DEMO:ES',other='RR-DEMO:NQ';
+ const tick=(key,price,delta=250)=>{time+=delta;e.trade({contractId:key,price,ms:time,receivedAt:time,volume:1});};
+ const send=(key,action)=>e.mutate(ACCOUNT,key,action),policy=action=>send(null,{kind:'policy',action}),view=()=>e.view(ACCOUNT);
+ tick(id,6000);tick(other,20000);
+ return {e,id,other,tick,send,policy,view};
+}
+const draft=(direction,quantity=1,type='market',price)=>({kind:'place',draft:{direction,quantity,type,price}});
+const profile={id:'risk',version:1,rules:Object.fromEntries(RULES.map(([id])=>[id,id==='dailyLoss'?{mode:'lock',value:25,unit:'usd'}:{mode:'off',value:1,unit:'count'}]))};
+test('realized partial loss locks account-wide exposure and cancels working entries; remaining exits still work',()=>{
+ const {id,other,tick,send,policy,view}=fixture();
+ assert.ok(policy({kind:'assignRisk',profile}).ok);
+ assert.ok(send(id,draft('long',2)).ok);tick(id,6000);
+ assert.ok(send(other,draft('long',1,'limit',19999)).ok);
+ assert.ok(send(id,draft('short')).ok);tick(id,5999);
+ assert.equal(view().positions.find(p=>p.contractId===id).size,1);
+ assert.equal(view().policy.risk.rows[0].value,50);assert.equal(view().policy.risk.rows[0].locked,true);
+ assert.equal(view().orders.some(o=>o.contractId===other),false);
+ assert.match(send(other,draft('long')).error,/lockout/);
+ assert.ok(send(id,draft('short')).ok);tick(id,5998);
+ assert.equal(view().positions.length,0);
+ assert.ok(policy({kind:'overrideRisk',reason:'fixture'}).ok);
+ assert.equal(view().policy.risk.rows[0].locked,false);
+ tick(other,20000);assert.ok(send(other,draft('long')).ok);
+});
+const strategy={id:'s',version:1,definition:{enforcement:'lock',minimumOptionalPercent:0,conditions:[{id:'a',section:'entry',kind:'mandatory'},{id:'m',section:'management',kind:'optional'}]}};
+test('strategy gate requires answers or armed explicit confirmation; accepted evidence remains on fills',()=>{
+ const {id,tick,send,policy,view}=fixture();
+ assert.ok(policy({kind:'chooseStrategy',strategy,policy:'fixed'}).ok);
+ assert.match(send(id,draft('long')).error,/checklist/);
+ assert.ok(policy({kind:'arm'}).ok);
+ assert.match(send(id,draft('long')).error,/confirmation/);
+ const revision=view().policy.revision;
+ assert.ok(send(id,{...draft('long'),confirmation:{revision,positionId:null,quantity:0,acknowledged:true}}).ok);
+ tick(id,6000);
+ const p=view().positions[0];assert.equal(p.fills[0].strategyEvidence.acknowledged,true);
+ assert.equal(view().policy.armed,false);
+ assert.ok(policy({kind:'observe',contractId:id,positionId:p.id,id:'m',answer:'yes'}).ok);
+ assert.equal(view().policy.management[0].answer,'yes');
+ assert.match(send(id,draft('long')).error,/checklist/);
+ assert.ok(send(id,draft('short')).ok);tick(id,6001);
+ assert.equal(view().positions.length,0);
+ assert.ok(policy({kind:'answer',id:'a',answer:'yes'}).ok);
+ assert.ok(send(id,draft('long')).ok);tick(id,6001);
+ assert.deepEqual(view().positions[0].fills[0].strategyEvidence.answers,[{id:'a',answer:'yes'}]);
+ assert.deepEqual(view().policy.selection.answers,[]);
+});
+
+test('a stale strategy confirmation cannot authorize a different assessment, and reset stays within Demo',()=>{
+ const {id,tick,send,policy,view,e}=fixture();
+ assert.ok(policy({kind:'chooseStrategy',strategy,policy:'fixed'}).ok);
+ assert.ok(policy({kind:'arm'}).ok);
+ const confirmation={revision:view().policy.revision,positionId:null,quantity:0,acknowledged:true};
+ assert.ok(policy({kind:'answer',id:'a',answer:'no'}).ok);
+ assert.ok(policy({kind:'arm'}).ok);
+ assert.match(send(id,{...draft('long'),confirmation}).error,/confirmation/);
+ assert.equal(view().orders.length,0);
+ assert.ok(policy({kind:'answer',id:'a',answer:'yes'}).ok);
+ assert.ok(send(id,draft('long')).ok);tick(id,6000);
+ assert.equal(view().positions.length,1);
+ assert.ok(e.mutate(123,null,{kind:'resetFlat'}).error);
+ assert.equal(view().positions.length,1);
+ assert.ok(send(null,{kind:'resetFlat'}).ok);
+ assert.equal(view().positions.length,0);assert.equal(view().orders.length,0);
+ assert.equal(view().trades.length,0);assert.equal(e.balance(),50000);
+ assert.equal(view().policy.selection.strategy.id,'s');assert.equal(view().policy.flat,true);
+ assert.deepEqual(view().policy.selection.answers,[]);
+});

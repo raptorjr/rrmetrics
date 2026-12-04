@@ -62,7 +62,8 @@ test('order and risk/strategy appearance is independent of temporary locks but e
  assert.ok(ticket.includes('const disabled = !!pendingOrder || !!draftError || blocked(direction)'));
  assert.ok(ticket.includes('(displayBlocked??blocked)(direction)'));
  assert.ok(ticket.includes('disabled={disabled}'));
- assert.ok(risk.includes("!displayReady?'Waiting for replay'"));
+ assert.ok(risk.includes("!displayReady?(liveMode?'Waiting for account':'Waiting for replay')"));
+ assert.ok(risk.includes('liveMode=false'));
  assert.ok(risk.includes('disabled={!canAssign}'));
  assert.ok(strategy.includes('disabled={!canChange}'));
  assert.ok(strategy.includes('disabled={!canEdit} displayDisabled={!displayCanEdit}'));

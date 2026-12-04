@@ -69,6 +69,37 @@ function validateSharedIndicatorPreferences(input: unknown): SharedIndicatorPref
   return settings;
 }
 
+// Separate visual-only layout per connection class. Never persist provider
+// account IDs, credentials, orders, positions, price histories or execution state.
+export type LiveLayoutKind='demo'|'provider';
+export interface LiveWorkspaceLayout { v:1;kind:'grid';layout:string;active:number;sync:Record<string,boolean>;rrMultiSymbol:true;rrDrawings:Record<string,unknown>;rrContextSources:Record<string,never>;cells:Record<string,unknown>[] }
+export function validateLiveWorkspaceLayout(input:unknown,kind:LiveLayoutKind):LiveWorkspaceLayout|null{
+ if(!object(input)||input.v!==1||input.kind!=='grid'||!['1x1','1x2','2x1','1x3','3x1','1+2','2+1','1/2','2/1','2x2','1x4','4x1','1+3','1/3'].includes(String(input.layout))||!Array.isArray(input.cells)||!input.cells.length||input.cells.length>12||!Number.isSafeInteger(input.active)||Number(input.active)<0||Number(input.active)>=input.cells.length)return null;
+ const symbol=(s:unknown):s is string=>typeof s==='string'&&(kind==='demo'?/^DEMO (MNQ|MGC|ES|NQ|GC|MES)$/:/^(MNQ|MGC|ES|NQ|GC|MES)(?:[FGHJKMNQUVXZ][0-9]{1,4})?$/i).test(s);
+ // Bound nested content and reject executable/prototype/credential fields.
+ const forbidden=new Set(['__proto__','constructor','prototype','orders','positions','alerts','token','apiKey','accountId','bars','candles','trades','executions','data','hostReplayView']);
+ let nodes=0;
+ function clean(v:unknown,depth=0):unknown{
+  if(++nodes>40000||depth>20)throw Error('Layout too large.');
+  if(v===null||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return v;
+  if(typeof v==='string'&&v.length<=20000)return v;
+  if(Array.isArray(v))return v.map(x=>clean(x,depth+1));
+  if(!object(v))throw Error('Invalid layout value.');
+  return Object.fromEntries(Object.entries(v).filter(([k])=>!forbidden.has(k)).map(([k,x])=>[k,clean(x,depth+1)]));
+ }
+ try{
+  const cells=input.cells.map(c=>{
+   if(!object(c)||c.v!==1||!symbol(c.symbol)||typeof c.timeframe!=='string'||!/^[1-9][0-9]{0,3}[mhdwM]$/.test(c.timeframe))throw Error('Invalid chart cell.');
+   const chart=object(c.chart)?clean(c.chart) as Record<string,unknown>:null;
+   if(chart){chart.symbol=c.symbol;chart.timeframe=c.timeframe;chart.orders=[];chart.positions=[];chart.alerts=[];}
+   return {v:1,symbol:c.symbol,timeframe:c.timeframe,scaleMode:typeof c.scaleMode==='string'?c.scaleMode:'normal',invertScale:c.invertScale===true,settings:object(c.settings)?clean(c.settings):{},chart};
+  });
+  const sync:Record<string,boolean>=object(input.sync)?Object.fromEntries(Object.entries(input.sync).filter(([k,v])=>['symbol','interval','drawings','crosshair','time','replay','dateRange'].includes(k)&&typeof v==='boolean')) as Record<string,boolean>:{};
+  const rrDrawings=object(input.rrDrawings)?Object.fromEntries(Object.entries(input.rrDrawings).filter(([k,v])=>symbol(k)&&Array.isArray(v)).map(([k,v])=>[k,clean(v)])):{};
+  const result={v:1 as const,kind:'grid' as const,layout:String(input.layout),active:Number(input.active),sync:{...sync,symbol:sync.symbol===true,interval:false,drawings:true,replay:false},rrMultiSymbol:true as const,rrDrawings,rrContextSources:{},cells};
+  return JSON.stringify(result).length<=500000?result:null;
+ }catch{return null;}
+}
 export interface ReplayChartSettings {
   version: 1;
   labelUnits: Unit[];
@@ -77,11 +108,12 @@ export interface ReplayChartSettings {
   showNavigation?: boolean;
   executionHistory?: ReplayExecutionHistorySettings;
   indicatorPreferences?: SharedIndicatorPreferences;
+  liveLayouts?: Partial<Record<LiveLayoutKind,LiveWorkspaceLayout>>;
 }
 
 export function validateReplayChartSettings(input: unknown): ReplayChartSettings | null {
   if (!input || typeof input !== 'object') return null;
-  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown; executionHistory?: unknown; indicatorPreferences?: unknown };
+  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown; executionHistory?: unknown; indicatorPreferences?: unknown; liveLayouts?: unknown };
   if (value.version !== 1 || !Array.isArray(value.labelUnits) ||
       value.labelUnits.length < 1 || value.labelUnits.length > UNITS.length ||
       !value.labelUnits.every(unit => UNITS.includes(unit)) ||
@@ -112,6 +144,11 @@ export function validateReplayChartSettings(input: unknown): ReplayChartSettings
     if(!preferences)return null;
     result.indicatorPreferences=preferences;
   }
+  if(value.liveLayouts!==undefined){
+    if(!object(value.liveLayouts)||Object.keys(value.liveLayouts).some(k=>k!=='demo'&&k!=='provider'))return null;
+    result.liveLayouts={};
+    for(const kind of ['demo','provider'] as const){if(value.liveLayouts[kind]!==undefined){const layout=validateLiveWorkspaceLayout(value.liveLayouts[kind],kind);if(!layout)return null;result.liveLayouts[kind]=layout;}}
+  }
   return result;
 }
 
@@ -127,13 +164,14 @@ export function saveReplayChartSettings(db: Db, userId: string, settings: Replay
   const validated = validateReplayChartSettings(settings);
   if (!validated) throw new Error('Invalid replay chart settings.');
   // Older clients must not erase newer preferences they do not send.
-  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.executionHistory===undefined||validated.indicatorPreferences===undefined){
+  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.executionHistory===undefined||validated.indicatorPreferences===undefined||validated.liveLayouts===undefined){
     const prior=readReplayChartSettings(db,userId);
     if(!validated.memory&&prior?.memory)validated.memory=prior.memory;
     if(validated.tagSide===undefined&&prior?.tagSide!==undefined)validated.tagSide=prior.tagSide;
     if(validated.showNavigation===undefined&&prior?.showNavigation!==undefined)validated.showNavigation=prior.showNavigation;
     if(validated.executionHistory===undefined&&prior?.executionHistory)validated.executionHistory=prior.executionHistory;
     if(validated.indicatorPreferences===undefined&&prior?.indicatorPreferences)validated.indicatorPreferences=prior.indicatorPreferences;
+    if(validated.liveLayouts===undefined&&prior?.liveLayouts)validated.liveLayouts=prior.liveLayouts;
   }
   db.prepare(`INSERT INTO replay_chart_settings (user_id, settings_json, updated_at)
     VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET

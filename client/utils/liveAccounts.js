@@ -54,12 +54,12 @@ function createAccountReader({read,watch,now=Date.now}){
  };
 }
 // Offline Demo owns the same account snapshots and emits invalidations.
-function createDemoAccountReader(now=Date.now){
+function createDemoAccountReader(now=Date.now,symbols){
  const {createDemoProviderExecution,ACCOUNT}=require('./demoProviderExecution');
  const accounts=[{id:ACCOUNT,name:'Demo Practice',balance:50000,canTrade:null},{id:'RR-DEMO-OTHER',name:'Demo sample account',balance:25000,canTrade:null}];
  let changed=false,watcher=null,online=true;
  const notify=()=>{if(online&&watcher?.accountId===ACCOUNT)watcher.changed();};
- const engine=createDemoProviderExecution(now,notify);
+ const engine=createDemoProviderExecution(now,notify,symbols);
  const list=()=>accounts.map(a=>({...a,balance:a.id===ACCOUNT?engine.balance():a.balance}));
  return {
   // In-process authoritative snapshot; no REST throttle or transitional lock.
