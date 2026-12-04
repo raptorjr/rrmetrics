@@ -246,6 +246,8 @@ live.post('/api/live/market-events',async c=>{
 });
 
 live.post('/api/live/session', async c => {
+  // Trusted browser cookies authorize read-only workspace access, not bearer issuance.
+  if (!verifyLiveAccess(c.req.header('X-RR-Live-Key'),readLiveAccessDigest())) return c.json({ error: 'Explicit Live access key required for diagnostic session.' }, 403);
   const body = await c.req.json().catch(() => null);
   const id = body?.connectionId;
   if (typeof id !== 'string' || !id || id.length > 128) return c.json({ error: 'Select a Topstep connection.' }, 400);
@@ -267,7 +269,7 @@ live.post('/api/live/session', async c => {
     if (typeof token !== 'string' || !token) return c.json({ error: 'Topstep authentication returned no token.' }, 502);
     // Re-check the admin key after asynchronous authentication in case it
     // was rotated/disabled while this request was running.
-    if (!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id)) return c.json({ error: 'Live access has been revoked.' }, 403);
+    if (!verifyLiveAccess(c.req.header('X-RR-Live-Key'),readLiveAccessDigest())||!liveProviderEnabled(db,id)) return c.json({ error: 'Live access has been revoked.' }, 403);
     return c.json({ token, expiresAt: now + 24 * 60 * 60 * 1000 });
   } catch { return c.json({ error: 'Could not authenticate the stored Topstep connection.' }, 502); }
   finally { issuing = false; }

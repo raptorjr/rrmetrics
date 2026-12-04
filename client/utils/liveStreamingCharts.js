@@ -3,6 +3,9 @@
 const {createRestChartSource}=require('./liveRestCharts');
 const {createMinuteSeries}=require('./liveMarketData');
 const MINUTE=60000,MAX_BUFFER=50000;
+function latestStreamPrice(quote,trade,fallback){
+ return quote&&(!trade||quote.ms>=trade.ms)?quote.price:trade?.price??fallback;
+}
 function createStreamingChartSource({request,readEvents,signal,onChange,onStatus,onRevoked,now=Date.now}){
  let markets=[],history={},streamed={},visible=[],started=false,stopped=false,cycle=null,restartTimer=null;
  const alive=()=>!stopped&&!signal.aborted;
@@ -20,10 +23,10 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   for(const [symbol,channel] of c.channels){
    if(!channel.series)continue;
    const prior=streamed[symbol],fresh=channel.receivedAt>0&&at-channel.receivedAt<15000;
-   const status=!fresh?'WebSocket · waiting for market data':channel.cutoff+MINUTE>at?'WebSocket · first candle partial':'Connected';
+   const status=!fresh?'WebSocket · waiting for market data':!(channel.lastTrade?.ms>=channel.cutoff+MINUTE)?'WebSocket · first candle partial':'Connected';
    if(!channel.dirty&&prior?.status===status)continue;
    const bars=channel.barsDirty?channel.series.snapshot():prior?.candles??channel.series.snapshot();
-   const price=channel.quote?.price??bars.at(-1)?.close;
+   const price=latestStreamPrice(channel.quote,channel.lastTrade,bars.at(-1)?.close);
    streamed={...streamed,[symbol]:{...history[symbol],candles:bars,price,status,receivedAt:channel.receivedAt||history[symbol]?.receivedAt}};
    channel.dirty=false;channel.barsDirty=false;changed=true;
   }
@@ -58,6 +61,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
    ch.receivedAt=now();ch.dirty=true;
    if(event.quote&&(!ch.quote||event.quote.ms>=ch.quote.ms))ch.quote=event.quote;
    for(const t of event.trades){
+    if(!ch.lastTrade||t.ms>=ch.lastTrade.ms)ch.lastTrade=t;
     if(ch.series){if(ch.series.add(t))ch.barsDirty=true;}
     else if(ch.buffer.length<MAX_BUFFER)ch.buffer.push(t);
     else{fail(c,'WebSocket disconnected — stream buffer overflow');return;}
@@ -71,7 +75,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   const symbols=visible.filter(symbol=>markets.some(m=>m.displaySymbol===symbol)).slice(0,12);
   if(!symbols.length)return;
   const controller=new AbortController(),channels=new Map(),byContract=new Map();
-  for(const symbol of symbols){const m=markets.find(m=>m.displaySymbol===symbol),ch={series:null,cutoff:0,buffer:[],quote:null,receivedAt:0,dirty:true,barsDirty:true};channels.set(symbol,ch);byContract.set(m.key,ch);}
+  for(const symbol of symbols){const m=markets.find(m=>m.displaySymbol===symbol),ch={series:null,cutoff:0,buffer:[],quote:null,lastTrade:null,receivedAt:0,dirty:true,barsDirty:true};channels.set(symbol,ch);byContract.set(m.key,ch);}
   const c={controller,channels,byContract,initializing:false,timer:null};cycle=c;
   mark('Connecting WebSocket market stream');
   c.timer=setInterval(()=>update(c),250);
@@ -104,4 +108,4 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
  function load(symbol){return Promise.resolve(streamed[symbol]??history[symbol]??rest.load(symbol));}
  return {start,load,setVisible,stop};
 }
-module.exports={createStreamingChartSource};
+module.exports={createStreamingChartSource,latestStreamPrice};
