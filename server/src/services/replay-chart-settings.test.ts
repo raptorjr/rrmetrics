@@ -95,5 +95,17 @@ test('replay chart preferences persist per profile, validate requests and surviv
       assert.equal((await indicatorPut(desktop,'rr-sessions',bad)).status,400);
     }
     assert.equal((await indicatorPut(desktop,'ema',first)).status,400);
+    const liveUrl='/api/backtesting/live-layout/';
+    const layout={v:1,kind:'grid',layout:'1x1',active:0,sync:{drawings:true},cells:[{v:1,symbol:'DEMO ES',timeframe:'1m',chart:{symbol:'DEMO ES',orders:[{id:'secret'}],positions:[{id:1}],alerts:[1],drawings:[{id:'line'}],indicators:[]}}]};
+    const saveLayout=(a:typeof desktop,kind:string,body:unknown)=>a.request(liveUrl+kind,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    assert.equal((await saveLayout(desktop,'demo',layout)).status,200);
+    const result=await (await laptop.request(liveUrl+'demo')).json() as any;
+    assert.equal(result.layout.cells[0].symbol,'DEMO ES');assert.deepEqual(result.layout.cells[0].chart.orders,[]);assert.deepEqual(result.layout.cells[0].chart.drawings,[{id:'line'}]);
+    assert.deepEqual(await (await other.request(liveUrl+'demo')).json(),{layout:null});
+    assert.equal((await saveLayout(desktop,'provider',layout)).status,400);
+    assert.equal((await saveLayout(desktop,'provider',{...layout,cells:[{...layout.cells[0],symbol:'ESZ6'}]})).status,200);
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
+    assert.equal((await (await laptop.request(liveUrl+'demo')).json() as any).layout.cells[0].symbol,'DEMO ES');
+    assert.equal((await (await laptop.request(liveUrl+'provider')).json() as any).layout.cells[0].symbol,'ESZ6');
   } finally { db.close(); }
 });
