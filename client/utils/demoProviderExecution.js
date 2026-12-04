@@ -38,7 +38,7 @@ function createDemoProviderExecution(now=Date.now,onChanged=()=>{}){
     positions.push({id:p.id,contractId,side:p.direction==='long'?'Long':'Short',size:p.quantity,averagePrice:p.entryPrice,realizedPnl:p.realizedPnl??0,fills:p.fills.map(f=>({...f})),demoProtection:{stopLoss:p.stopPrice??null,takeProfit:p.targetPrice??null},pausedReason:b.pausedReason});
     for(const [field,type,suffix] of [['stopPrice',4,'stop'],['targetPrice',1,'target']])if(p[field]!=null)orders.push({id:p.id+':'+suffix,contractId,side:p.direction==='long'?'Sell':'Buy',size:p.quantity,type,status:1,limitPrice:type===1?p[field]:null,stopPrice:type===4?p[field]:null,trailPrice:null,demoProtection:true});
    }
-   for(const o of b.pendingOrders)orders.push({id:o.id,contractId,side:o.direction==='long'?'Buy':'Sell',size:o.quantity,type:o.type==='market'?2:o.type==='limit'?1:4,status:1,limitPrice:o.type===1?o.triggerPrice:null,stopPrice:o.type===4?o.triggerPrice:null,trailPrice:null,intent:o.intent,positionId:o.positionId});
+   for(const o of b.pendingOrders)orders.push({id:o.id,contractId,side:o.direction==='long'?'Buy':'Sell',size:o.quantity,type:o.type==='market'?2:o.type==='limit'?1:4,status:1,limitPrice:o.type==='limit'?o.triggerPrice:null,stopPrice:o.type==='stop_market'?o.triggerPrice:null,trailPrice:null,intent:o.intent,positionId:o.positionId});
    trades.push(...b.trades);
   }
   return {accountId,positions,orders,trades:trades.slice().sort((a,b)=>a.exitTime-b.exitTime),suspended,receivedAt:now()};

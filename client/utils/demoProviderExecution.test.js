@@ -63,3 +63,18 @@ test('account stream outage does not stop provider fills; actual trade gap suspe
  tick(5997,16000);assert.ok(e.view(ACCOUNT).suspended[id]);assert.equal(e.view(ACCOUNT).positions.find(p=>p.contractId===id).size,1);
  assert.ok(e.mutate(ACCOUNT,id,{kind:'resume'}).ok);tick(5997);assert.equal(e.view(ACCOUNT).positions.some(p=>p.contractId===id),false);
 });
+
+test('provider snapshots expose the exact native limit and stop prices before and after moves',()=>{
+ let time=1000000;const e=createDemoProviderExecution(()=>time),id='RR-DEMO:ES';
+ e.trade({contractId:id,price:6000,ms:time,receivedAt:time,volume:1});
+ assert.ok(e.mutate(ACCOUNT,id,{kind:'place',draft:{type:'limit',direction:'long',quantity:1,price:5999}}).ok);
+ assert.ok(e.mutate(ACCOUNT,id,{kind:'place',draft:{type:'stop_market',direction:'long',quantity:1,price:6001}}).ok);
+ let orders=e.view(ACCOUNT).orders.filter(o=>o.contractId===id);
+ assert.deepEqual(orders.map(o=>[o.type,o.limitPrice,o.stopPrice]),[[1,5999,null],[4,null,6001]]);
+ assert.ok(e.mutate(ACCOUNT,id,{kind:'move',id:orders[1].id,price:6002}).ok);
+ orders=e.view(ACCOUNT).orders.filter(o=>o.contractId===id);
+ assert.deepEqual(orders.map(o=>[o.type,o.limitPrice,o.stopPrice]),[[1,5999,null],[4,null,6002]]);
+ const {projectLiveAccountOverlays}=require('./liveAccountOverlays');
+ const book=projectLiveAccountOverlays({active:true,paperActive:false,demo:true,markets:[{key:id,displaySymbol:'DEMO ES'}],state:{accounts:[{id:ACCOUNT}],selected:ACCOUNT,sync:'current',stream:'connected',snapshot:e.view(ACCOUNT)}}).bySymbol['DEMO ES'];
+ assert.deepEqual(book.orders.map(o=>[o.type,o.price,o.draggable]),[['limit',5999,true],['stop',6002,true]]);
+});
