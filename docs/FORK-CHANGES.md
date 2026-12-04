@@ -1,3 +1,7 @@
+## Topstep mirror REST-only safety correction
+
+- Disable User hub after a live test logged out TopstepX. Remove the mirror stream toggle and reject cached client requests server-side. Preserve independent monitor preferences and use adaptive REST polling with rate-limit headroom. No importer changes.
+
 ## Topstep account mirror User stream
 
 - One read-only stored-token User hub per monitored provider, same-origin event relay, event-triggered bounded REST reconciliation, fallback polling and independent saved monitor account preferences. Session-local execution events deduplicate by account/trade identity; journal importer unchanged. Additive preference table only. Market and order APIs remain disabled in mirror.

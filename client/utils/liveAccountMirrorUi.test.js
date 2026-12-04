@@ -9,7 +9,10 @@ test('Live defaults to account-only monitor; selection never authenticates and m
  assert.match(page,/feedActive&&id==='mirror'/);
  assert.match(mirror,/liveRequest\('mirror',access.current,\{connectionId:s.id\}/);
  assert.doesNotMatch(mirror,/liveRequest\('session'|startMarketSession|startDemoSession|new WebSocket/);
- assert.match(mirror,/readMirrorEvents\(access.current,s.id,controller.signal/);
+ assert.doesNotMatch(mirror,/readMirrorEvents|startStream|Real-time User stream/);
+ const routes=read('../../server/src/routes/live.ts');
+ assert.match(routes,/live\.post\('\/api\/live\/mirror-events',c=>c\.json\(\{error:'User stream disabled:/);
+ assert.doesNotMatch(routes,/connectUserMirror|streamSSE/);
  assert.match(mirror,/liveRequest\('mirror-settings'/);
  assert.match(mirror,/if\(\[401,403,404\]\.includes\(e.status\)\)\{stop\(\)/);
  assert.match(mirror,/onClick=\{\(\)=>setSelected\(String\(a.id\)\)\}/);

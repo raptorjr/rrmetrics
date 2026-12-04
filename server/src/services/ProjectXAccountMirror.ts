@@ -14,6 +14,9 @@ const invalid=()=>new MirrorError(502,'Invalid provider snapshot.');
 export function validMirrorTokenExpiry(expiry:unknown,now=Date.now()){
  return typeof expiry==='string'&&Number.isFinite(Date.parse(expiry))&&Date.parse(expiry)>now+60_000;
 }
+// At most 75 REST requests/minute per mirror provider in steady state,
+// leaving headroom below the documented 200/min limit for the journal importer.
+export function mirrorPollInterval(monitoredCount:number){return Math.max(4000,(2*monitoredCount+1)*800);}
 export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,monitorIds:number[]|null=null){
  if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
  const read=async(route:Route,body:Row,field:string):Promise<Row[]>=>{
@@ -64,5 +67,5 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
    snapshots.push({accountId:a.id,positions:null,orders:null,receivedAt:null,error:'Account details unavailable.'});
   }
  }
- return {accounts:accounts.map(a=>({...a,monitored:monitored.some(m=>m.id===a.id)})),snapshots,accountReceivedAt,monitorIds,nextPollMs:Math.max(10_000,(2*monitored.length+1)*1000),minPollMs:Math.max(3000,(2*monitored.length+1)*600)};
+ return {accounts:accounts.map(a=>({...a,monitored:monitored.some(m=>m.id===a.id)})),snapshots,accountReceivedAt,monitorIds,nextPollMs:mirrorPollInterval(monitored.length),minPollMs:mirrorPollInterval(monitored.length)};
 }
