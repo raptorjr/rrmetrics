@@ -3,7 +3,8 @@ const {useState,useRef,useEffect}=React;
 const {liveRequest}=require('../../utils/liveAccess');
 const {secureOrigin}=require('../../utils/liveDiagnostics');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
-const LiveAccountOverview=require('./LiveAccountOverview');
+const LiveMirrorWorkspace=require('./LiveMirrorWorkspace');
+const {mergeMirrorSnapshot}=require('../../utils/liveMirrorView');
 const field='rounded-md border border-border bg-bg-input px-3 py-2 text-sm text-text-primary min-w-0';
 const button='rounded-md border border-border px-3 py-2 text-sm disabled:opacity-40';
 function LiveAccountMirror({visible,onActivity}){
@@ -38,7 +39,7 @@ function LiveAccountMirror({visible,onActivity}){
   try{
    const data=await liveRequest('mirror',access.current,{connectionId:s.id},s.controller.signal);
    if(session.current!==s)return;
-   setSnapshot(data);setSelected(old=>data.accounts.some(a=>String(a.id)===old&&a.monitored!==false)?old:'');setError('');setStatus(data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Monitoring');
+   setSnapshot(old=>mergeMirrorSnapshot(old,data));setSelected(old=>data.accounts.some(a=>String(a.id)===old&&a.monitored!==false)?old:'');setError('');setStatus(data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Monitoring');
    delay=data.nextPollMs+250;s.earliest=Date.now()+Math.max(3000,data.minPollMs??data.nextPollMs)+250;
   }catch(e){
    if(session.current!==s)return;
@@ -57,8 +58,7 @@ function LiveAccountMirror({visible,onActivity}){
  };
  // Monitoring lives outside the visible tree and remains active on navigation.
  if(!visible)return null;
- const accounts=snapshot?.accounts??[],selectedAccount=accounts.find(a=>String(a.id)===selected),detail=snapshot?.snapshots.find(s=>s.accountId===selectedAccount?.id);
- const detailState={accounts,selected,group:connections?.find(c=>c.id===connectionId)?.label??'Topstep',snapshot:detail&&!detail.error?detail:null,sync:detail&&!detail.error?'current':'stale',stream:'idle',loading:busy,error:detail?.error??'',listAt:snapshot?.accountReceivedAt};
+ const accounts=snapshot?.accounts??[];
  const money=(n,currency)=>Number.isFinite(n)?n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currency:'—';
  const refresh=()=>{const s=session.current;if(s&&!s.running)invalidate(s);};
  const saveMonitor=async()=>{const s=session.current;if(!s||savingMonitor)return;setSavingMonitor(true);try{await liveRequest('mirror-settings',access.current,{connectionId:s.id,accountIds:monitorDraft},s.controller.signal);if(session.current===s){setMonitorEditing(false);invalidate(s);}}catch(e){if(session.current===s)setError(e.message);}finally{setSavingMonitor(false);}};
@@ -75,10 +75,9 @@ function LiveAccountMirror({visible,onActivity}){
    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-sm">Accounts ({accounts.filter(a=>a.monitored!==false).length} monitored / {accounts.length} available)</h3><span className="text-xs text-text-secondary">Balances only · live equity / unrealized P/L unavailable</span></div>
    {!!accounts.length&&<div className="space-y-2"><button className={button} disabled={savingMonitor} onClick={()=>{setMonitorDraft(snapshot.monitorIds??null);setMonitorEditing(v=>!v);}}>Configure monitored accounts</button>{monitorEditing&&<div className="rounded border border-border p-3 space-y-2 text-sm"><label className="flex gap-2 items-center"><input type="checkbox" checked={monitorDraft===null} onChange={e=>setMonitorDraft(e.target.checked?null:accounts.map(a=>a.id))}/>Automatically monitor all visible active accounts</label>{monitorDraft!==null&&accounts.map(a=><label key={a.id} className="flex items-center gap-2"><input type="checkbox" checked={monitorDraft.includes(a.id)} onChange={e=>setMonitorDraft(old=>e.target.checked?[...old,a.id]:old.filter(id=>id!==a.id))}/>{a.displayName??a.name}</label>)}<button className={button} disabled={savingMonitor} onClick={saveMonitor}>{savingMonitor?'Saving…':'Save monitor settings'}</button></div>}</div>}
    {!accounts.length?<p className="text-sm text-text-secondary">No visible active accounts returned by the provider.</p>:<div className="overflow-auto"><table className="text-sm text-left whitespace-nowrap w-full"><thead className="text-xs text-text-secondary"><tr><th className="py-2">Account</th><th>Balance</th><th>Positions</th><th>Working orders</th><th>Snapshot</th></tr></thead><tbody>{accounts.map(a=>{const s=snapshot.snapshots.find(s=>s.accountId===a.id);return <tr key={a.id} className={'border-t border-border '+(selected===String(a.id)?'bg-bg-input':'')}><td className="py-2 pr-3"><button className="text-accent underline text-left disabled:opacity-50" disabled={a.monitored===false} onClick={()=>setSelected(String(a.id))}>{a.displayName??a.name}</button><div className="text-xs text-text-secondary">{a.name!==(a.displayName??a.name)?a.name+' · ':''}{a.journalSelected?'Journal import enabled':'Not selected for journal import'}</div></td><td className="pr-3">{money(a.balance,a.currencyCode)}</td><td>{s?.positions?.length??'—'}</td><td>{s?.orders?.length??'—'}</td><td className="text-xs">{a.monitored===false?'Not monitored':s?.error?'Unavailable':s?.receivedAt?formatDateTimeEST(s.receivedAt):'—'}</td></tr>;})}</tbody></table></div>}
-   {selectedAccount&&<LiveAccountOverview state={detailState} select={setSelected} refresh={refresh} mirror demo={false}/>}
-   {!selectedAccount&&!!accounts.length&&<p className="text-xs text-text-secondary">Select an account for its positions and working orders. All monitored accounts continue refreshing.</p>}
+   <p className="text-xs text-text-secondary">Select an account to focus the workspace; monitoring of other accounts continues.</p>
   </section>}
-
+  {snapshot&&<LiveMirrorWorkspace snapshot={snapshot} selected={selected} setSelected={setSelected} group={connections?.find(c=>c.id===connectionId)?.label??'Topstep'} refresh={refresh} busy={busy}/>}
  </div>;
 }
 module.exports=LiveAccountMirror;

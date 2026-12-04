@@ -17,3 +17,12 @@ test('Live defaults to account-only monitor; selection never authenticates and m
  assert.match(mirror,/if\(\[401,403,404\]\.includes\(e.status\)\)\{stop\(\)/);
  assert.match(mirror,/onClick=\{\(\)=>setSelected\(String\(a.id\)\)\}/);
 });
+
+test('mirror displays a complete account view and history without separate login or writes',()=>{
+ const mirror=read('../components/pages/LiveAccountMirror.jsx'),workspace=read('../components/pages/LiveMirrorWorkspace.jsx');
+ assert.match(mirror,/mergeMirrorSnapshot\(old,data\)/);
+ assert.match(mirror,/<LiveMirrorWorkspace snapshot=\{snapshot\}/);
+ assert.match(workspace,/All monitored accounts/);
+ assert.match(workspace,/rolling 24 hours/);
+ assert.doesNotMatch(workspace,/onCancel|onClose|onPlace|liveRequest\(/);
+});

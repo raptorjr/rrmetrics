@@ -42,7 +42,7 @@ live.post('/api/live/connections', async c => {
 // Share the existing journal token inside Babylon only. Explicitly refuse
 // expiry/rejection rather than calling Auth/loginKey or Auth/validate.
 const mirrorActive=new Set<string>(),mirrorNext=new Map<string,number>();
-const mirrorAccounts=new Map<string,{owner:string;ids:number[];monitored:number[];at:number}>();
+const mirrorAccounts=new Map<string,{owner:string;ids:number[];monitored:number[];at:number;historyAfter:number|null}>();
 function monitorIds(db:Db,id:string):number[]|null{
  const row=db.prepare('SELECT account_ids_json FROM projectx_monitor_settings WHERE broker_connection_id=?').get(id) as {account_ids_json:string}|undefined;
  if(!row)return null;
@@ -82,9 +82,9 @@ live.post('/api/live/mirror',async c=>{
   const px=await pxConnDb.findByBrokerConnectionId(db,id);
   if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
   const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
-  const result=await readProjectXMirror(token,AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(60_000)]),fetch,Date.now,monitorIds(db,id));
+  const result=await readProjectXMirror(token,AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(60_000)]),fetch,Date.now,monitorIds(db,id),mirrorAccounts.get(id)?.historyAfter??null);
   delay=result.minPollMs;
-  mirrorAccounts.set(id,{owner:user.id,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),at:Date.now()});
+  mirrorAccounts.set(id,{owner:user.id,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),at:Date.now(),historyAfter:result.history?.accountId??null});
   if(!verifyLiveAccess(c.req.header('X-RR-Live-Key'),readLiveAccessDigest()))return c.json({error:'Live access has been revoked.'},403);
   const accounts=result.accounts.map(a=>{
    const setting=px.account_settings?.[String(a.id)];
