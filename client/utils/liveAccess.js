@@ -14,7 +14,7 @@ async function liveRequest(action,key,body={},signal,fetcher=fetch){
  let data;try{data=await response.json();}catch{throw Error('Invalid Live access response');}
  if(action==='connections'&&!Array.isArray(data?.connections))throw Error('Invalid connection list');
  if(action==='session'&&(typeof data?.token!=='string'||!data.token||!Number.isFinite(data.expiresAt)))throw Error('Invalid session response');
- if(action==='mirror'&&(!Array.isArray(data?.accounts)||!Array.isArray(data?.snapshots)||!Number.isFinite(data.accountReceivedAt)||!Number.isFinite(data.nextPollMs)||data.nextPollMs<10000))throw Error('Invalid mirror response');
+ if(action==='mirror'&&(!Array.isArray(data?.accounts)||!Array.isArray(data?.snapshots)||!Number.isFinite(data.accountReceivedAt)||!Number.isFinite(data.nextPollMs)||data.nextPollMs<4000))throw Error('Invalid mirror response');
  return data;
 }
 module.exports={liveRequest};

@@ -25,3 +25,11 @@ test('mirror uses stored-session read route without returning any token, and exp
  }),payload);
  await assert.rejects(liveRequest('mirror',key,{connectionId:'test'},undefined,async()=>({ok:false,status:401})),e=>e.status===401&&/without logging in/.test(e.message));
 });
+
+test('mirror accepts new bounded REST polling interval but rejects too-fast intervals',async()=>{
+ const key='a'.repeat(64),payload={accounts:[],snapshots:[],accountReceivedAt:123,nextPollMs:4000};
+ const send=async()=>({ok:true,json:async()=>payload});
+ assert.equal((await liveRequest('mirror',key,{connectionId:'test'},undefined,send)).nextPollMs,4000);
+ payload.nextPollMs=3999;
+ await assert.rejects(liveRequest('mirror',key,{connectionId:'test'},undefined,send),/Invalid mirror response/);
+});

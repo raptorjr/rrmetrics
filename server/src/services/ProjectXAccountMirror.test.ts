@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readProjectXMirror,validMirrorTokenExpiry,MirrorError} from './ProjectXAccountMirror';
+import {readProjectXMirror,validMirrorTokenExpiry,MirrorError,mirrorPollInterval} from './ProjectXAccountMirror';
 const accounts=[{id:7,name:'Practice',balance:50100,canTrade:true,isVisible:true},{id:8,name:'Combine',balance:50000,canTrade:true,isVisible:true},{id:9,name:'Hidden',balance:0,canTrade:false,isVisible:false}];
 const reply=(field:string,rows:unknown[])=>new Response(JSON.stringify({success:true,errorCode:0,[field]:rows}));
 const run=(fn:typeof fetch)=>readProjectXMirror('fixture-token',new AbortController().signal,fn,()=>12345);
@@ -52,4 +52,13 @@ test('monitor preference excludes account detail requests without changing visib
  }) as typeof fetch,()=>12345,[8]);
  assert.deepEqual(calls,[8,8]);assert.deepEqual(result.accounts.map(a=>[a.id,a.monitored]),[[7,false],[8,true]]);
  assert.deepEqual(result.snapshots.map(s=>s.accountId),[8]);assert.equal(result.minPollMs,4000);
+});
+
+test('adaptive mirror polling stays within 75 requests per minute for every supported account count',()=>{
+ for(let accounts=0;accounts<=50;accounts++){
+  const interval=mirrorPollInterval(accounts);
+  assert.ok(interval>=4000);
+  assert.ok((2*accounts+1)*60000/interval<=75);
+ }
+ assert.equal(mirrorPollInterval(3),5600);
 });
