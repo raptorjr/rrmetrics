@@ -4,6 +4,7 @@ import * as brokerDb from '../db/broker-connections';
 import * as pxConnDb from '../db/projectx-connections';
 import { decrypt } from '../utils/crypto';
 import { ProjectXAPI } from '../services/ProjectXAPI';
+import { MirrorError, readProjectXMirror, validMirrorTokenExpiry } from '../services/ProjectXAccountMirror';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess } from '../services/live-access';
 
 const live = new Hono<{ Bindings: Env; Variables: AuthContext }>();
@@ -34,6 +35,41 @@ live.post('/api/live/connections', async c => {
     }
     return c.json({ connections: result });
   } catch { return c.json({ error: 'Could not list configured Topstep connections.' }, 500); }
+});
+
+// Share the existing journal token inside Babylon only. Explicitly refuse
+// expiry/rejection rather than calling Auth/loginKey or Auth/validate.
+const mirrorActive=new Set<string>(),mirrorNext=new Map<string,number>();
+live.post('/api/live/mirror',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId;
+ if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a Topstep connection.'},400);
+ const db=c.get('db'),user=c.get('user');
+ const connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx')return c.json({error:'Topstep connection not found.'},404);
+ const now=Date.now();
+ for(const [key,until] of mirrorNext)if(until<=now&&!mirrorActive.has(key))mirrorNext.delete(key);
+ if(mirrorActive.has(id)||(mirrorNext.get(id)??0)>now)return c.json({error:'Mirror refresh already running or rate limited.'},429);
+ mirrorActive.add(id);
+ let delay=10_000;
+ try{
+  const px=await pxConnDb.findByBrokerConnectionId(db,id);
+  if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
+  const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
+  const result=await readProjectXMirror(token,AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(60_000)]));
+  delay=result.nextPollMs;
+  if(!verifyLiveAccess(c.req.header('X-RR-Live-Key'),readLiveAccessDigest()))return c.json({error:'Live access has been revoked.'},403);
+  const accounts=result.accounts.map(a=>{
+   const setting=px.account_settings?.[String(a.id)];
+   return {...a,displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
+  });
+  return c.json({...result,accounts});
+ }catch(e){
+  if(e instanceof MirrorError){
+   if(e.status===429){delay=60_000;return c.json({error:'Provider rate limit reached.'},429);}
+   if(e.status===401)return c.json({error:'Stored journal session rejected.'},401);
+  }
+  delay=30_000;return c.json({error:'Could not read the Topstep account snapshot.'},502);
+ }finally{mirrorActive.delete(id);mirrorNext.set(id,Date.now()+delay);}
 });
 
 live.post('/api/live/session', async c => {

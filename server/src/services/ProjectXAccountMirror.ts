@@ -1,0 +1,67 @@
+// Read-only REST mirror. No login, session validation/renewal, market data,
+// order mutations or journal writes. Provider snapshots are not execution history.
+const BASE='https://api.topstepx.com/api/';
+type Route='Account/search'|'Position/searchOpen'|'Order/searchOpen';
+type Row=Record<string,unknown>;
+export class MirrorError extends Error {
+ constructor(public readonly status:401|429|502, message:string){super(message);}
+}
+const object=(v:unknown):v is Row=>!!v&&typeof v==='object'&&!Array.isArray(v);
+const id=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0;
+const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
+const text=(v:unknown,max=200):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
+const invalid=()=>new MirrorError(502,'Invalid provider snapshot.');
+export function validMirrorTokenExpiry(expiry:unknown,now=Date.now()){
+ return typeof expiry==='string'&&Number.isFinite(Date.parse(expiry))&&Date.parse(expiry)>now+60_000;
+}
+export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now){
+ if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
+ const read=async(route:Route,body:Row,field:string):Promise<Row[]>=>{
+  if(!['Account/search','Position/searchOpen','Order/searchOpen'].includes(route))throw invalid();
+  const response=await fetcher(BASE+route,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(10_000)]),redirect:'error'});
+  if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.');
+  if(response.status===429)throw new MirrorError(429,'Provider rate limit reached.');
+  if(!response.ok)throw new MirrorError(502,'Provider snapshot unavailable.');
+  const result:unknown=await response.json();
+  if(!object(result)||result.success!==true||result.errorCode!==0||!Array.isArray(result[field])||!(result[field] as unknown[]).every(object))throw invalid();
+  return result[field] as Row[];
+ };
+ const seen=new Set<number>();
+ const accounts=(await read('Account/search',{onlyActiveAccounts:true},'accounts')).flatMap(a=>{
+  if(!id(a.id)||seen.has(a.id)||!text(a.name)||!finite(a.balance)||typeof a.canTrade!=='boolean'||typeof a.isVisible!=='boolean')throw invalid();
+  seen.add(a.id);return a.isVisible?[{id:a.id,name:a.name,balance:a.balance,canTrade:a.canTrade}]:[];
+ });
+ // Bound fanout; never silently present a truncated account list as complete.
+ if(accounts.length>50)throw new MirrorError(502,'Account count exceeds the mirror safety limit.');
+ const accountReceivedAt=now();
+ const scoped=(rows:Row[],accountId:number)=>{
+  const seen=new Set<number>();
+  for(const r of rows){
+   if(r.accountId!==accountId||!id(r.id)||seen.has(r.id)||!id(r.size)||!text(r.contractId,128))throw invalid();
+   seen.add(r.id);
+  }
+  return rows;
+ };
+ const snapshots=[];
+ for(const a of accounts){
+  if(signal.aborted)throw new MirrorError(502,'Snapshot cancelled.');
+  try{
+   const [positionRows,orderRows]=await Promise.all([read('Position/searchOpen',{accountId:a.id},'positions'),read('Order/searchOpen',{accountId:a.id},'orders')]);
+   const positions=scoped(positionRows,a.id).map(p=>{
+    if(![1,2].includes(Number(p.type))||typeof p.type!=='number'||!finite(p.averagePrice))throw invalid();
+    return {id:p.id,contractId:p.contractId,side:p.type===1?'Long':'Short',size:p.size,averagePrice:p.averagePrice};
+   });
+   const orders=scoped(orderRows,a.id).map(o=>{
+    if(!Number.isSafeInteger(o.type)||![0,1].includes(Number(o.side))||typeof o.side!=='number'||!Number.isSafeInteger(o.status))throw invalid();
+    for(const k of ['limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'])if(o[k]!=null&&!finite(o[k]))throw invalid();
+    return {id:o.id,contractId:o.contractId,side:o.side===0?'Buy':'Sell',size:o.size,type:o.type,status:o.status,limitPrice:o.limitPrice??null,stopPrice:o.stopPrice??null,trailPrice:o.trailPrice??null,filledPrice:o.filledPrice??null,fillVolume:o.fillVolume??null};
+   });
+   snapshots.push({accountId:a.id,positions,orders,receivedAt:now(),error:null});
+  }catch(e){
+   if(e instanceof MirrorError&&(e.status===401||e.status===429))throw e;
+   if(signal.aborted)throw new MirrorError(502,'Snapshot cancelled.');
+   snapshots.push({accountId:a.id,positions:null,orders:null,receivedAt:null,error:'Account details unavailable.'});
+  }
+ }
+ return {accounts,snapshots,accountReceivedAt,nextPollMs:Math.max(10_000,(2*accounts.length+1)*1000)};
+}

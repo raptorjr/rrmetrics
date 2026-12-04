@@ -1,3 +1,7 @@
+## TopstepX account-only mirror
+
+- Default Live workspace now reads actual visible active Topstep accounts, balances, positions and working orders using the journal's existing token inside Babylon. No new login, market feed, order operations or journal writes. Independent account selection and bounded snapshots; expired/rejected sessions stop. Experimental chart/Demo workspace retained separately. Actual coexistence pending user verification.
+
 ## Combined Live Demo workspace acceptance milestone
 
 - Reuse Virtual personal-risk and strategy panels with account-wide Demo risk checks, exposure cancellation, explicit overrides and synthetic fill checklist evidence; retain exits. Add deterministic synthetic price controls and confirmed reset to flat. Separate profile-persisted visual layouts for Demo and provider with explicit save and exact-contract restore. All actual provider orders remain disabled; no schema migration.
