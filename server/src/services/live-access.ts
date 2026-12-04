@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { DATA_DIR } from '../config';
 
 export const liveAccessPath = path.join(DATA_DIR, 'live-access.sha256');
@@ -29,4 +29,22 @@ export function readLiveAccessDigest(filename = liveAccessPath): string | null {
 export function verifyLiveAccess(key: unknown, digest: string | null): boolean {
   if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key) || !digest || !/^[a-f0-9]{64}$/.test(digest)) return false;
   return timingSafeEqual(createHash('sha256').update(key).digest(), Buffer.from(digest, 'hex'));
+}
+
+// A trusted browser receives only a signed, owner-bound HttpOnly proof.
+// Rotation/disable of the administrator key invalidates every such proof.
+export const LIVE_TRUST_SECONDS=365*24*60*60;
+const liveSignature=(digest:string,owner:string,body:string)=>createHmac('sha256',Buffer.from(digest,'hex')).update(JSON.stringify([owner,body])).digest('hex');
+export function issueTrustedLiveSession(digest:string,owner:string,now=Date.now()){
+ const body=(Math.floor(now/1000)+LIVE_TRUST_SECONDS)+'.'+randomBytes(24).toString('hex');
+ return body+'.'+liveSignature(digest,owner,body);
+}
+export function verifyTrustedLiveSession(value:unknown,digest:string|null,owner:string,now=Date.now()){
+ if(typeof value!=='string'||!digest||!/^\d{1,12}\.[a-f0-9]{48}\.[a-f0-9]{64}$/.test(value)||!(/^[a-f0-9]{64}$/.test(digest)))return false;
+ const [expiry,nonce,signature]=value.split('.');
+ if(Number(expiry)<=Math.floor(now/1000)||Number(expiry)>Math.floor(now/1000)+LIVE_TRUST_SECONDS)return false;
+ return timingSafeEqual(Buffer.from(signature,'hex'),Buffer.from(liveSignature(digest,owner,expiry+'.'+nonce),'hex'));
+}
+export function verifyLiveAuthorization(key:unknown,session:unknown,digest:string|null,owner:string){
+ return key!==undefined&&key!==null&&key!==''?verifyLiveAccess(key,digest):verifyTrustedLiveSession(session,digest,owner);
 }

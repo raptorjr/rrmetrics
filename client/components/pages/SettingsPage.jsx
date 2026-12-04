@@ -1132,6 +1132,18 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                                 </div>
 
                                 {conn.lastSyncTime && <p className="text-xs text-text-muted">Last sync: {relativeTime(conn.lastSyncTime)}</p>}
+                                <label className="flex items-start gap-2 text-xs text-text-primary">
+                                  <input type="checkbox" checked={conn.liveEnabled!==false} disabled={!conn.configured}
+                                    onChange={async e=>{
+                                      const enabled=e.target.checked;
+                                      try{
+                                        const response=await authFetch('/api/projectx/live-settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId:conn.connectionId,enabled})});
+                                        if(!response.ok)throw Error('Could not update Live availability.');
+                                        await fetchPxStatus();
+                                      }catch(error){setMessage({type:'error',text:error.message});}
+                                    }} className="mt-0.5 w-4 h-4 rounded border-border text-accent focus:ring-accent"/>
+                                  <span><strong>Allow in Live Trading</strong><span className="block text-[11px] text-text-muted mt-0.5">Show this connection in the Live workspace. Does not enable order execution or alter journal synchronization.</span></span>
+                                </label>
                                 <div className="rounded-lg bg-bg-surface/70 border border-border px-3 py-2.5 space-y-2">
                                   <label className="flex items-start gap-2 text-xs text-text-primary">
                                     <input type="checkbox" checked={!!conn.fullSyncEnabled}

@@ -9,6 +9,7 @@ import { findFullyFilledVoidedOrderOverrides, mergeVoidedOrderOverrides, reconst
 import { clearProjectXImport, reconcileProjectXHistory } from '../services/ProjectXSync';
 import { requiresLogin } from '../middleware/auth';
 import { getDb } from '../db/connection';
+import {liveProviderEnabled,setLiveProviderEnabled} from '../db/live-preferences';
 
 type HonoEnv = {
   Bindings: Env;
@@ -141,6 +142,7 @@ projectx.get(
           selectedAccounts: pxConn?.selected_accounts || [],
           accountSettings: pxConn?.account_settings || {},
           lastFullSyncTime: pxConn?.last_full_sync_time || null,
+          liveEnabled: liveProviderEnabled(serviceClient,bc.id),
           fullSyncEnabled: !!(pxConn as any)?.full_sync_enabled,
           setupCompleted: !!(pxConn as any)?.setup_completed,
           copytradeConfig: pxConn?.copytrade_config || null,
@@ -275,6 +277,14 @@ projectx.post(
   },
 );
 
+projectx.post('/api/projectx/live-settings', requiresLogin, async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId,enabled=body?.enabled;
+ if(typeof id!=='string'||!id||id.length>128||typeof enabled!=='boolean')return c.json({error:'Invalid Live preference.'},400);
+ const db=getDb(),connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==c.get('user').id||connection.broker!=='projectx')return c.json({error:'Topstep connection not found.'},404);
+ setLiveProviderEnabled(db,id,enabled);
+ return c.json({enabled});
+});
 projectx.post('/api/projectx/full-sync-settings', requiresLogin, async (c) => {
   const user = c.get('user'); const body = await c.req.json();
   const { connectionId, enabled } = body as { connectionId?: string; enabled?: boolean };
