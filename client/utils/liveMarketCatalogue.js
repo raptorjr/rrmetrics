@@ -27,7 +27,7 @@ function liveMarketCatalogue(symbols,snapshots){
 function liveChartSeries(markets,snapshots,active){
  return Object.fromEntries(markets.flatMap(m=>{
   const s=snapshots[m.instrument];
-  return s?.contract.id===m.key?[[m.displaySymbol,{market:m,candles:s.bars,baseTimeframe:'1m',status:active?s.status:'Disconnected'}]]:[];
+  return s?.contract.id===m.key?[[m.displaySymbol,{market:m,candles:s.bars,baseTimeframe:'1m',contract:s.contract,price:s.quote?.price??s.bars.at(-1)?.close,status:active?s.status:'Disconnected'}]]:[];
  }));
 }
 module.exports={LIVE_SYMBOLS,subscriptionSymbols,resolveLiveContract,liveMarketSpec,liveMarketCatalogue,liveChartSeries};

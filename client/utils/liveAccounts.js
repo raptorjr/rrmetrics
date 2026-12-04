@@ -55,14 +55,20 @@ function createAccountReader({read,watch,now=Date.now}){
 }
 // Explicit offline fixtures, never broker state or the local simulator's book.
 function createDemoAccountReader(now=Date.now){
+ const {createDemoCandles,snapReplayPrice,INSTRUMENT_SPECS}=require('./backtestingReplay');
+ const near=(root,ticks)=>{const spec=INSTRUMENT_SPECS[root];return snapReplayPrice(createDemoCandles(root,1440).at(-1).close+ticks*spec.tickSize,spec);};
+ const entry=near('MNQ',-8),stop=near('MNQ',-32),goldLimit=near('MGC',20),goldBuy=near('MGC',-20);
  const accounts=[{id:'RR-DEMO-PRACTICE',name:'Demo Practice',balance:50000,canTrade:null},{id:'RR-DEMO-OTHER',name:'Demo sample account',balance:25000,canTrade:null}];
  let changed=false,watcher=null,online=true;
  return {
   list:async()=>accounts.map(a=>({...a})),
   snapshot:async accountId=>{
    if(!accounts.some(a=>a.id===accountId))throw Error('Unknown demo account.');
-   return {accountId,receivedAt:now(),positions:accountId===accounts[0].id&&!changed?[{id:'demo-position',contractId:'RR-DEMO:MNQ',side:'Long',size:2,averagePrice:20000}]:[],
-    orders:accountId===accounts[0].id?[{id:'demo-order',contractId:'RR-DEMO:MNQ',side:changed?'Buy':'Sell',size:changed?1:2,type:changed?1:4,status:1,limitPrice:changed?19980:null,stopPrice:changed?null:19990,trailPrice:null}]:[]};
+   return {accountId,receivedAt:now(),positions:accountId===accounts[0].id&&!changed?[{id:'demo-position',contractId:'RR-DEMO:MNQ',side:'Long',size:2,averagePrice:entry}]:[],
+    orders:accountId===accounts[0].id?[
+     ...(!changed?[{id:'demo-stop',contractId:'RR-DEMO:MNQ',side:'Sell',size:2,type:4,status:1,limitPrice:null,stopPrice:stop,trailPrice:null}]:[]),
+     {id:'demo-gold',contractId:'RR-DEMO:MGC',side:changed?'Buy':'Sell',size:1,type:1,status:1,limitPrice:changed?goldBuy:goldLimit,stopPrice:null,trailPrice:null}
+    ]:[]};
   },
   watch(accountId,callbacks){
    const current={accountId,...callbacks};watcher=current;callbacks.status(online?'connected':'reconnecting');

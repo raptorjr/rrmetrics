@@ -1,0 +1,62 @@
+// Read-only chart projection of the selected account's reconciled snapshot.
+const {liveMarketSpec}=require('./liveMarketCatalogue');
+const finite=Number.isFinite;
+const positiveSize=n=>Number.isSafeInteger(n)&&n>0;
+const readOnlyButtons=Object.freeze({reverse:false,trailStop:false,addStops:false,cancel:false,close:false,removeStops:false});
+const executionButtons=Object.freeze({...readOnlyButtons,addStops:true,cancel:true,close:true,removeStops:true});
+function nativeOrder(o,accountId){
+ if(!positiveSize(o.size)||!['Buy','Sell'].includes(o.side))return null;
+ let type,price,stopPrice;
+ // Do not guess bracket associations, trailing stop levels or prices for
+ // unpriced market/join orders. Those remain visible in the account table.
+ if(o.type===1){type='limit';price=o.limitPrice;}
+ else if(o.type===4){type='stop';price=o.stopPrice;}
+ else if(o.type===3&&finite(o.limitPrice)&&finite(o.stopPrice)){
+  type='stopLimit';price=o.limitPrice;stopPrice=o.stopPrice;
+ }else return null;
+ if(!finite(price))return null;
+ return {id:'provider:'+accountId+':order:'+o.id,side:o.side==='Buy'?'buy':'sell',type,price,...(stopPrice!==undefined?{stopPrice}:{}),quantity:o.size,draggable:false};
+}
+function projectLiveAccountOverlays({active,paperActive,state,markets}){
+ const result={bySymbol:{},unplotted:0,selected:false};
+ if(!active||paperActive||!state?.selected)return result;
+ const account=state.accounts.find(a=>String(a.id)===state.selected);
+ if(!account)return result;
+ result.selected=true;
+ const snapshot=state.snapshot?.accountId===account.id?state.snapshot:null;
+ if(!snapshot)return result;
+ const byContract=new Map(markets.map(m=>[m.key,m.displaySymbol]));
+ const fresh=state.sync==='current'&&state.stream==='connected';
+ for(const m of markets)result.bySymbol[m.displaySymbol]={contractId:m.key,positions:[],orders:[],fresh};
+ for(const p of snapshot.positions){
+  const symbol=byContract.get(p.contractId),book=result.bySymbol[symbol];
+  if(!book||!positiveSize(p.size)||!finite(p.averagePrice)||!['Long','Short'].includes(p.side)){result.unplotted++;continue;}
+  book.positions.push({id:'provider:'+account.id+':position:'+p.id,side:p.side==='Long'?'buy':'sell',entryPrice:p.averagePrice,quantity:p.size});
+ }
+ for(const o of snapshot.orders){
+  const symbol=byContract.get(o.contractId),book=result.bySymbol[symbol],order=nativeOrder(o,account.id);
+  if(!book||!order){result.unplotted++;continue;}
+  book.orders.push(order);
+ }
+ return result;
+}
+function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,formatAmount){
+ // No execution callback is wired here. The chart also has a host-side
+ // execution guard independent of its own lock and button configuration.
+ chart.setFeatures({trading:true});
+ chart.setTradingLocked(true);
+ const spec=liveMarketSpec(series?.contract);
+ const mark=series?.status==='Connected'?series.price:null;
+ chart.setTradingConfig({lineButtons:readOnlyButtons,tagSide,pricePrecision:spec.decimals,
+  positionLabel:ctx=>{
+   const side=ctx.side==='buy'?'Long':'Short';
+   if(!book?.fresh||!finite(mark)||!finite(spec.pointValue))return side+' · last known';
+   const amount=formatAmount({...ctx,currentPrice:mark},spec,labelUnits);
+   return side+(amount?' '+amount:'');
+  },
+  orderDetailLabel:order=>!book?.fresh?'Last known':order.type==='stopLimit'&&finite(order.stopPrice)?'Stop '+order.stopPrice.toFixed(spec.decimals):'',
+ });
+ chart.setOrders(book?.orders??[]);
+ chart.setPositions((book?.positions??[]).map(p=>({...p,pointValue:finite(spec.pointValue)?spec.pointValue:1})));
+}
+module.exports={projectLiveAccountOverlays,nativeOrder,applyReadOnlyAccountOverlay,readOnlyButtons,executionButtons};
