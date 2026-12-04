@@ -1,3 +1,7 @@
+## REST mirror rate-limit handling
+
+- Distinguish RR's cooldown from a Topstep HTTP 429; honor provider Retry-After, automatically recover, mark retained data stale and suspend risk evaluation. Conservative adaptive polling budget, no new provider session.
+
 ## Live advisory personal risk and strategy
 
 - Reuse the Virtual Trading risk profile and strategy checklist panels in explicit monitor-only mode for each selected real account. Absolute USD daily P/L preview requires complete current-day provider execution evidence; unknown metrics remain unevaluated. Manual strategy drafts are temporary and never attached to external fills. No additional provider calls or order mutations.

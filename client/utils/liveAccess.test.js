@@ -33,3 +33,12 @@ test('mirror accepts new bounded REST polling interval but rejects too-fast inte
  payload.nextPollMs=3999;
  await assert.rejects(liveRequest('mirror',key,{connectionId:'test'},undefined,send),/Invalid mirror response/);
 });
+
+test('local mirror cooldown and provider throttling are distinguished; arbitrary errors are not displayed',async()=>{
+ const req=body=>liveRequest('mirror','a'.repeat(64),{},undefined,async()=>new Response(JSON.stringify(body),{status:429}));
+ await assert.rejects(req({code:'mirror_busy',retryAfterMs:2000,error:'secret'}),e=>e.code==='mirror_busy'&&e.retryAfterMs===2000&&!e.message.includes('secret'));
+ await assert.rejects(req({code:'mirror_cooldown',retryAfterMs:4500}),e=>e.code==='mirror_cooldown'&&e.retryAfterMs===4500);
+ await assert.rejects(req({code:'provider_rate_limited',endpoint:'Trade/search',retryAfterMs:120000}),e=>e.retryAfterMs===120000&&e.message.includes('Trade/search'));
+ await assert.rejects(req({code:'provider_rate_limited',endpoint:'secret',retryAfterMs:5}),e=>e.retryAfterMs===60000&&!e.message.includes('secret'));
+ await assert.rejects(req({error:'secret'}),e=>e.code==='unknown'&&e.retryAfterMs===60000&&!e.message.includes('secret'));
+});

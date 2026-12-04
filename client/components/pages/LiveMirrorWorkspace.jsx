@@ -17,17 +17,17 @@ function AccountUnavailable({rows,kind}){
  const missing=rows.filter(r=>!r.available);
  return missing.length?<p className="text-xs text-negative">{kind} unavailable for {missing.map(r=>name(r.account)).join(', ')}.</p>:null;
 }
-function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,advisories,onAdvisory}){
+function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory}){
  const [historyLimit,setHistoryLimit]=useState(25);
  const view=mirrorView(snapshot,selected),{rows,positions,orders,trades,complete}=view;
  const account=selected?rows[0]?.account:null,hasAccounts=rows.length>0,all=!selected;
  const currency=account?.currencyCode??'USD';
  const advisory=advisories?.[selected]??emptyAdvisory();
- const risk=liveAdvisoryRisk(advisory.profile,account,rows[0]?.history,snapshot.accountReceivedAt,Math.max(30000,snapshot.nextPollMs*snapshot.accounts.length*2+15000));
- const ready=!!account&&!!rows[0]?.available;
+ const risk=liveAdvisoryRisk(advisory.profile,account,stale?null:rows[0]?.history,snapshot.accountReceivedAt,Math.max(30000,snapshot.nextPollMs*snapshot.accounts.length*2+15000));
+ const ready=!stale&&!!account&&!!rows[0]?.available;
  return <div className="space-y-3">
   <section className={panel}>
-   <div className="flex flex-wrap gap-2 items-center justify-between"><div className="flex gap-2 flex-wrap items-center"><label className="text-xs text-text-secondary" htmlFor="rr-live-view-account">Account</label><select id="rr-live-view-account" value={selected} onChange={e=>setSelected(e.target.value)} className="rounded border border-border bg-bg-input text-text-primary px-2 py-1 text-sm"><option value="">All monitored accounts</option><optgroup label={group}>{snapshot.accounts.filter(a=>a.monitored!==false).map(a=><option key={a.id} value={String(a.id)}>{name(a)}</option>)}</optgroup></select><span className="text-xs text-text-secondary">Read-only · no market feed</span></div><button type="button" className="rounded border border-border px-2 py-1 text-xs disabled:opacity-40" disabled={busy} onClick={refresh}>{busy?'Refreshing…':'Refresh'}</button></div>
+   <div className="flex flex-wrap gap-2 items-center justify-between"><div className="flex gap-2 flex-wrap items-center"><label className="text-xs text-text-secondary" htmlFor="rr-live-view-account">Account</label><select id="rr-live-view-account" value={selected} onChange={e=>setSelected(e.target.value)} className="rounded border border-border bg-bg-input text-text-primary px-2 py-1 text-sm"><option value="">All monitored accounts</option><optgroup label={group}>{snapshot.accounts.filter(a=>a.monitored!==false).map(a=><option key={a.id} value={String(a.id)}>{name(a)}</option>)}</optgroup></select><span className="text-xs text-text-secondary">{stale?'Last known · not current':'Read-only · no market feed'}</span></div><button type="button" className="rounded border border-border px-2 py-1 text-xs disabled:opacity-40" disabled={busy} onClick={refresh}>{busy?'Refreshing…':'Refresh'}</button></div>
    <div className="grid gap-2 grid-cols-2 md:grid-cols-4">
     <div className="rounded border border-border bg-bg-input p-2"><p className="text-xs text-text-secondary">{all?'Monitored accounts':'Balance'}</p><p className="font-semibold tabular-nums">{all?rows.length:money(account?.balance,currency)}</p></div>
     <div className="rounded border border-border bg-bg-input p-2"><p className="text-xs text-text-secondary">Open positions</p><p className="font-semibold tabular-nums">{!hasAccounts?'—':complete?positions.length:positions.length+' + unavailable'}</p></div>

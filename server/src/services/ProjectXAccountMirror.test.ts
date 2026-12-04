@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readProjectXMirror,validMirrorTokenExpiry,MirrorError,mirrorPollInterval} from './ProjectXAccountMirror';
+import {readProjectXMirror,validMirrorTokenExpiry,MirrorError,mirrorPollInterval,providerRetryDelay} from './ProjectXAccountMirror';
 const accounts=[{id:7,name:'Practice',balance:50100,canTrade:true,isVisible:true},{id:8,name:'Combine',balance:50000,canTrade:true,isVisible:true},{id:9,name:'Hidden',balance:0,canTrade:false,isVisible:false}];
 const reply=(field:string,rows:unknown[])=>new Response(JSON.stringify({success:true,errorCode:0,[field]:rows}));
 const run=(fn:typeof fetch)=>readProjectXMirror('fixture-token',new AbortController().signal,fn,()=>12345);
@@ -19,7 +19,7 @@ test('mirror reads every visible active account using only three fixed REST read
  assert.equal(result.accounts.length,2);assert.equal(result.snapshots[1].accountId,8);
  assert.equal(result.snapshots[0].orders?.[0].limitPrice,2700);
  assert.equal(result.snapshots[0].positions?.[0].side,'Long');
- assert.equal(result.nextPollMs,4000);
+ assert.equal(result.nextPollMs,10000);
  assert.ok(!JSON.stringify(result).includes('fixture-token'));
 });
 test('bad account-scoped response is unavailable, not empty; other accounts remain readable',async()=>{
@@ -51,16 +51,16 @@ test('monitor preference excludes account detail requests without changing visib
   calls.push(body.accountId);return reply(route==='Position/searchOpen'?'positions':'orders',[]);
  }) as typeof fetch,()=>12345,[8]);
  assert.deepEqual(calls,[8,8]);assert.deepEqual(result.accounts.map(a=>[a.id,a.monitored]),[[7,false],[8,true]]);
- assert.deepEqual(result.snapshots.map(s=>s.accountId),[8]);assert.equal(result.minPollMs,4000);
+ assert.deepEqual(result.snapshots.map(s=>s.accountId),[8]);assert.equal(result.minPollMs,10000);
 });
 
-test('adaptive mirror polling stays within 75 requests per minute for every supported account count',()=>{
+test('adaptive mirror polling stays within 40 requests per minute for every supported account count',()=>{
  for(let accounts=0;accounts<=50;accounts++){
   const interval=mirrorPollInterval(accounts);
-  assert.ok(interval>=4000);
-  assert.ok((2*accounts+1)*60000/interval<=75);
+  assert.ok(interval>=10000);
+  assert.ok((2*accounts+1)*60000/interval<=40);
  }
- assert.equal(mirrorPollInterval(3),5600);
+ assert.equal(mirrorPollInterval(3),10500);
 });
 
 test('rolling history reads one monitored account per cycle with exact identity and bounded budget',async()=>{
@@ -80,10 +80,10 @@ test('rolling history reads one monitored account per cycle with exact identity 
  const read=(after:number|null)=>readProjectXMirror('fixture-token',new AbortController().signal,fetcher,()=>now,null,after);
  const first=await read(null);
  assert.equal(first.history?.accountId,7);assert.equal(first.history?.trades?.length,2);assert.equal(first.history?.trades?.[0].voided,true);
- assert.equal(first.nextPollMs,4800);assert.equal(calls.filter(s=>s.startsWith('Trade/search')).length,1);
+ assert.equal(first.nextPollMs,10000);assert.equal(calls.filter(s=>s.startsWith('Trade/search')).length,1);
  assert.equal((await read(7)).history?.accountId,8);
  assert.equal((await read(8)).history?.accountId,7);
- for(let n=0;n<=50;n++)assert.ok((2*n+1+(n?1:0))*60000/mirrorPollInterval(n,true)<=75);
+ for(let n=0;n<=50;n++)assert.ok((2*n+1+(n?1:0))*60000/mirrorPollInterval(n,true)<=40);
 });
 test('failed or cross-account history never becomes empty or corrupts valid current positions',async()=>{
  const now=Date.parse('2026-12-04T20:00:00Z');
@@ -95,4 +95,14 @@ test('failed or cross-account history never becomes empty or corrupts valid curr
  }) as typeof fetch,()=>now,[7],null);
  assert.deepEqual(result.snapshots[0].positions,[]);
  assert.equal(result.history?.accountId,7);assert.equal(result.history?.trades,null);assert.ok(result.history?.error);
+});
+
+test('provider retry guidance is honored and names only the permitted endpoint',async()=>{
+ const now=Date.parse('2026-12-04T20:00:00Z');
+ assert.equal(providerRetryDelay(null,now),60000);
+ assert.equal(providerRetryDelay('5',now),60000);
+ assert.equal(providerRetryDelay('120',now),120000);
+ assert.equal(providerRetryDelay(new Date(now+90000).toUTCString(),now),90000);
+ assert.equal(providerRetryDelay('invalid',now),60000);
+ await assert.rejects(readProjectXMirror('fixture-token',new AbortController().signal,(async()=>new Response('',{status:429,headers:{'Retry-After':'120'}})) as typeof fetch,()=>now),e=>e instanceof MirrorError&&e.status===429&&e.endpoint==='Account/search'&&e.retryAfterMs===120000);
 });
