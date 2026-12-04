@@ -1,3 +1,7 @@
+## Live provider account selection (read-only)
+
+- Explicit Live connection now provides visible active account selection grouped by the connected provider, balance, and read-only open-position/working-order details. Uses the same session token and only read endpoints; selection and Refresh fetch snapshots, not a synchronized execution book. No automatic selection or Practice classification. Offline Demo includes separate sample accounts for UI development; existing temporary simulation and Virtual Trading remain independent. Disconnect clears account state and late responses cannot populate another account. No database or execution changes. Browser acceptance pending.
+
 ## Shared RR indicator preferences and Volume legend
 
 - Sessions and both Volume placements use profile-owned Inputs, Style and timeframe Visibility settings. Existing layout settings initialize a missing profile entry once (first saved instance in layout order); thereafter profile preferences take priority. Changes commit on confirmed settings-dialog edits, not previews; all currently open matching charts update, and added, restored and unparked charts inherit preferences. Presence, manual hide/show, order and pane geometry remain local. Overlay and separate-pane Volume share common inputs; overlay height is retained independently. The authenticated API updates one indicator at a time in existing chart-preference storage; failed writes are visible and retryable. Native layout undo cannot replace authoritative shared preferences. No schema migration.

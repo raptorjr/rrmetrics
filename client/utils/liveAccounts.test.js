@@ -1,0 +1,73 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {normalizeAccounts,normalizePositions,normalizeOrders,createAccountReader,createDemoAccountReader,createAccountSelection}=require('./liveAccounts');
+const account=(id,extra={})=>({id,name:'Account '+id,balance:50000,canTrade:true,isVisible:true,...extra});
+const pos=(accountId,extra={})=>({id:41,accountId,contractId:'CON.TEST',type:1,size:2,averagePrice:100,...extra});
+const order=(accountId,extra={})=>({id:51,accountId,contractId:'CON.TEST',type:4,status:1,side:1,size:2,stopPrice:90,limitPrice:null,...extra});
+test('account identity and visible accounts, no inferred practice permission or raw fields',()=>{
+ assert.deepEqual(normalizeAccounts([account(1,{name:'Practice',token:'secret'}),account(2,{isVisible:false}),account(3,{canTrade:false})]),[
+ {id:1,name:'Practice',balance:50000,canTrade:true},{id:3,name:'Account 3',balance:50000,canTrade:false}]);
+ assert.throws(()=>normalizeAccounts([account(1),account(1)]));
+ assert.throws(()=>normalizeAccounts([account(1,{balance:'50000'})]));
+ assert.throws(()=>normalizeAccounts(null));
+});
+test('open state validates account ownership and refuses malformed data instead of reporting flat',()=>{
+ assert.deepEqual(normalizePositions([pos(1)],1),[{id:41,contractId:'CON.TEST',side:'Long',size:2,averagePrice:100}]);
+ assert.deepEqual(normalizeOrders([order(1)],1),[{id:51,contractId:'CON.TEST',side:'Sell',size:2,type:4,status:1,stopPrice:90,limitPrice:null,trailPrice:null}]);
+ assert.throws(()=>normalizePositions([pos(2)],1));
+ assert.throws(()=>normalizeOrders([order(2)],1));
+ assert.throws(()=>normalizePositions([pos(1,{type:0})],1));
+ assert.throws(()=>normalizeOrders([order(1,{stopPrice:'90'})],1));
+ assert.throws(()=>normalizeOrders(undefined,1));
+});
+test('reader sends only read queries for selected visible account',async()=>{
+ const requests=[];
+ const reader=createAccountReader({now:()=>123,read:async(route,body)=>{
+  requests.push([route,body]);
+  if(route==='Account/search')return {accounts:[account(1),account(2,{isVisible:false})]};
+  if(route==='Position/searchOpen')return {positions:[pos(1)]};
+  return {orders:[order(1)]};
+ }});
+ await assert.rejects(reader.snapshot(1));
+ await reader.list();
+ await assert.rejects(reader.snapshot(2));
+ const snapshot=await reader.snapshot(1);
+ assert.equal(snapshot.receivedAt,123);assert.equal(snapshot.positions.length,1);assert.equal(snapshot.orders.length,1);
+ assert.deepEqual(requests,[['Account/search',{onlyActiveAccounts:true}],['Position/searchOpen',{accountId:1}],['Order/searchOpen',{accountId:1}]]);
+});
+test('demo account selection stays local; explicit selection and refresh, no auto account',async()=>{
+ let state;
+ const manager=createAccountSelection(s=>{state=s;});
+ await manager.attach(createDemoAccountReader(()=>42),'Offline');
+ assert.equal(state.selected,'');assert.equal(state.snapshot,null);assert.equal(state.accounts.length,2);
+ await manager.select('RR-DEMO-PRACTICE');assert.equal(state.snapshot.positions.length,1);
+ await manager.select('RR-DEMO-OTHER');assert.equal(state.snapshot.positions.length,0);
+ await manager.refresh();assert.equal(state.snapshot.accountId,'RR-DEMO-OTHER');
+ manager.clear();assert.equal(state.snapshot,null);assert.equal(state.accounts.length,0);
+});
+test('late responses cannot leak into a new account or disconnected session',async()=>{
+ let state,resolve;
+ const manager=createAccountSelection(s=>{state=s;});
+ await manager.attach({list:async()=>[account(1),account(2)],snapshot:id=>id===1?new Promise(r=>{resolve=r;}):Promise.resolve({accountId:id,positions:[],orders:[]})},'Provider');
+ const first=manager.select('1');
+ await manager.select('2');resolve({accountId:1,positions:[pos(1)],orders:[]});await first;
+ assert.equal(state.snapshot.accountId,2);
+ const second=manager.select('1');manager.clear();resolve({accountId:1,positions:[],orders:[]});await second;
+ assert.equal(state.snapshot,null);assert.equal(state.selected,'');
+});
+test('failed snapshot and removed account never display stale data',async()=>{
+ let state,fail=false,rows=[account(1)];
+ const manager=createAccountSelection(s=>{state=s;});
+ await manager.attach({list:async()=>rows,snapshot:async id=>{if(fail)throw Error('network');return {accountId:id,positions:[],orders:[]};}},'Provider');
+ await manager.select('1');assert.ok(state.snapshot);
+ fail=true;await manager.refresh();assert.equal(state.snapshot,null);assert.ok(state.error);
+ rows=[];await manager.refresh();assert.equal(state.selected,'');assert.equal(state.snapshot,null);
+});
+test('account read endpoints are allowlisted but all order mutations remain denied',async()=>{
+ const {post}=require('./liveDiagnostics');
+ let calls=0;
+ const fetcher=async()=>{calls++;return {ok:true,json:async()=>({success:true,errorCode:0})};};
+ for(const route of ['Position/searchOpen','Order/searchOpen'])await post(route,{accountId:1},'test',undefined,fetcher);
+ for(const route of ['Order/place','Order/cancel','Order/modify','Position/closeContract'])await assert.rejects(post(route,{},'test',undefined,fetcher),/not permitted/);
+ assert.equal(calls,2);
+});
