@@ -8,15 +8,15 @@ test('Live grid uses supplied live series, not historical replay, and keeps pape
  assert.match(grid,/for\(const symbol of liveMode\?\[\]:layoutSymbols/);
  assert.match(grid,/if\(!liveMode&&!freshLayout\)/);
  assert.match(grid,/gridRevision,liveMode\?marketSeries:null\]/);
- assert.match(workspace,/marketSeries=\{marketSeries\} providerOverlays=\{providerProjection\.bySymbol\} onMarketFocus=\{setFocusedKey\}/);
- assert.match(workspace,/onTrade:\(t,root\)=>\{if\(session\.current===controller&&root===symbol\)paper\.onTrade\(t\)/);
+ assert.match(workspace,/marketSeries=\{marketSeries\} providerOverlays=\{providerProjection\.bySymbol\} demoProviderMode=\{demoProviderMode\} onMarketFocus=\{setFocusedKey\}/);
+ assert.match(workspace,/onTrade:\(t,root\)=>\{if\(session\.current!==controller\)return;if\(demo\)accountSelection\.current\.trade\(t\);if\(root===symbol\)paper\.onTrade\(t\)/);
  assert.match(workspace,/paperFocused\?<TradingOrderPanel/);
  assert.match(workspace,/focused\?\.key!==market\?\.key/);
 });
 
 test('provider overlays never expand host execution permission',()=>{
  const grid=read('../components/pages/ReplayTradeCanvasGrid.jsx');
- assert.match(grid,/const canInteract=widget=>isExecution\(widget\)/);
+ assert.match(grid,/const canInteract=widget=>\(isExecution\(widget\)\|\|\(liveMode&&liveRef\.current\.demoProviderMode/);
  assert.match(grid,/if\(liveMode&&!paperMode\)\{[\s\S]*?applyReadOnlyAccountOverlay[\s\S]*?return;/);
  assert.match(grid,/if\(allowed\)interactionRef\.current\[/);
  assert.match(grid,/if\(liveMode\)\{chart\.setFeatures\(\{trading:true\}\);chart\.setTradingLocked\(false\);\}/);

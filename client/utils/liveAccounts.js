@@ -53,34 +53,27 @@ function createAccountReader({read,watch,now=Date.now}){
   }
  };
 }
-// Explicit offline fixtures, never broker state or the local simulator's book.
+// Offline Demo owns the same account snapshots and emits invalidations.
 function createDemoAccountReader(now=Date.now){
- const {createDemoCandles,snapReplayPrice,INSTRUMENT_SPECS}=require('./backtestingReplay');
- const near=(root,ticks)=>{const spec=INSTRUMENT_SPECS[root];return snapReplayPrice(createDemoCandles(root,1440).at(-1).close+ticks*spec.tickSize,spec);};
- const entry=near('MNQ',-8),stop=near('MNQ',-32),goldLimit=near('MGC',20),goldBuy=near('MGC',-20);
- const accounts=[{id:'RR-DEMO-PRACTICE',name:'Demo Practice',balance:50000,canTrade:null},{id:'RR-DEMO-OTHER',name:'Demo sample account',balance:25000,canTrade:null}];
+ const {createDemoProviderExecution,ACCOUNT}=require('./demoProviderExecution');
+ const accounts=[{id:ACCOUNT,name:'Demo Practice',balance:50000,canTrade:null},{id:'RR-DEMO-OTHER',name:'Demo sample account',balance:25000,canTrade:null}];
  let changed=false,watcher=null,online=true;
+ const notify=()=>{if(online&&watcher?.accountId===ACCOUNT)watcher.changed();};
+ const engine=createDemoProviderExecution(now,notify);
  return {
-  list:async()=>accounts.map(a=>({...a})),
+  list:async()=>accounts.map(a=>({...a,balance:a.id===ACCOUNT?engine.balance():a.balance})),
   snapshot:async accountId=>{
    if(!accounts.some(a=>a.id===accountId))throw Error('Unknown demo account.');
-   return {accountId,receivedAt:now(),positions:accountId===accounts[0].id&&!changed?[{id:'demo-position',contractId:'RR-DEMO:MNQ',side:'Long',size:2,averagePrice:entry}]:[],
-    orders:accountId===accounts[0].id?[
-     ...(!changed?[{id:'demo-stop',contractId:'RR-DEMO:MNQ',side:'Sell',size:2,type:4,status:1,limitPrice:null,stopPrice:stop,trailPrice:null}]:[]),
-     {id:'demo-gold',contractId:'RR-DEMO:MGC',side:changed?'Buy':'Sell',size:1,type:1,status:1,limitPrice:changed?goldBuy:goldLimit,stopPrice:null,trailPrice:null}
-    ]:[]};
+   return engine.view(accountId);
   },
   watch(accountId,callbacks){
    const current={accountId,...callbacks};watcher=current;callbacks.status(online?'connected':'reconnecting');
    return ()=>{if(watcher===current)watcher=null;};
   },
-  simulate(){
-   changed=!changed;accounts[0].balance=changed?50125:50000;
-   if(online&&watcher?.accountId===accounts[0].id)watcher.changed();
-  },
-  toggleStream(){
-   online=!online;watcher?.status(online?'connected':'reconnecting');
-  }
+  simulate(){changed=!changed;engine.seed(changed);notify();},
+  toggleStream(){online=!online;engine.setOnline(online);watcher?.status(online?'connected':'reconnecting');},
+  trade:engine.trade,
+  mutate:engine.mutate
  };
 }
 // Each selection owns a subscription, a bounded reconciliation scheduler and
@@ -156,6 +149,13 @@ function createAccountSelection(onChange,{now=Date.now,minInterval=3000,pollInte
   await refresh();
  }
  return {clear,refresh,select,attach(source,group){clear();reader=source;set({group});return refresh();},
-  simulate:()=>reader?.simulate?.(),toggleStream:()=>reader?.toggleStream?.()};
+  simulate:()=>reader?.simulate?.(),toggleStream:()=>reader?.toggleStream?.(),
+  trade:tick=>reader?.trade?.(tick),
+  mutate:(accountId,contractId,action)=>{
+   if(!reader?.mutate||state.selected!==accountId||state.snapshot?.accountId!==accountId||state.stream!=='connected'||state.sync!=='current'||inFlight)return {error:'Account changed or is synchronizing. Retry.'};
+   const result=reader.mutate(accountId,contractId,action);
+   if(result.ok)void refresh();
+   return result;
+  }};
 }
 module.exports={normalizeAccounts,normalizePositions,normalizeOrders,createAccountReader,createDemoAccountReader,createAccountSelection};

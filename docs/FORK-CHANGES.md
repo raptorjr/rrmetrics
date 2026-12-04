@@ -1,3 +1,7 @@
+## Offline Demo provider order management
+
+- Demo Practice supports market/limit/stop, pending drag/cancel, explicit linked SL/TP, scale/reduce/close using shared order ticket and chart intents, independent per-contract synthetic books and provider-owned snapshots. Actual providers and other sample accounts remain read-only. No order API or database migration.
+
 ## Live read-only account chart overlays
 
 - Exact-contract account position and working-order lines use the shared grid; lock drags, hide management buttons, retain provider ownership, and clear on selection change/disconnect or failed snapshots. Unsupported price types remain in account details. Demo uses near-market MNQ position/stop and MGC order and external changes. Temporary Paper remains independent and hides provider overlays. No execution or database migration.
