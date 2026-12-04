@@ -21,3 +21,11 @@ test('provider overlays never expand host execution permission',()=>{
  assert.match(grid,/if\(allowed\)interactionRef\.current\[/);
  assert.match(grid,/if\(liveMode\)\{chart\.setFeatures\(\{trading:true\}\);chart\.setTradingLocked\(false\);\}/);
 });
+
+test('Demo uses the shared account-wide panels and per-contract fill history',()=>{
+ const workspace=read('../components/pages/LiveChartWorkspace.jsx'),grid=read('../components/pages/ReplayTradeCanvasGrid.jsx');
+ assert.match(workspace,/<OpenTradingPositions positions=\{providerTicket.positions\} orders=\{providerTicket.orders\}/);
+ assert.match(workspace,/demoExecutionHistory=\{demoHistory\}/);
+ assert.match(workspace,/actionTrace=\{demo\?actionTraceRef.current:null\}/);
+ assert.match(grid,/demoHistory\?replayExecutionHistory\(demoHistory.trades,demoHistory.position,executionHistory\)/);
+});
