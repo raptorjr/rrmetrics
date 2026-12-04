@@ -1,6 +1,7 @@
 // Read-only REST mirror. No login, session validation/renewal, market data,
 // order mutations or journal writes. Provider snapshots are not execution history.
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
+import {projectLiveHistory} from './ProjectXLiveHistory';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
 const BASE='https://api.topstepx.com/api/';
 type Route='Account/search'|'Position/searchOpen'|'Order/searchOpen'|'Trade/search'|'Contract/available'|'History/retrieveBars';
@@ -78,7 +79,7 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
  // Fetch one monitored account's rolling history per poll, in stable ID order.
  // A complete response replaces that account's previous window, preserving voids
  // and corrections without inserting anything into the canonical journal.
- let history:{accountId:number;startAt:number;endAt:number;receivedAt:number|null;trades:ProjectXTradeLeg[]|null;error:string|null;truncated:boolean}|null=null;
+ let history:{accountId:number;startAt:number;endAt:number;receivedAt:number|null;trades:ProjectXTradeLeg[]|null;error:string|null;truncated:boolean;grouped?:ReturnType<typeof projectLiveHistory>}|null=null;
  if(historyAfter!==undefined&&monitored.length){
   const ids=monitored.map(a=>a.id).sort((a,b)=>a-b);
   const accountId=ids.find(id=>historyAfter===null||id>historyAfter)??ids[0];
@@ -92,7 +93,7 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
     seen.add(t.id);trades.push(t);
    }
    trades.sort((a,b)=>Date.parse(b.creationTimestamp)-Date.parse(a.creationTimestamp)||b.id-a.id);
-   history={accountId,startAt,endAt,receivedAt:now(),trades:trades.slice(0,2000),error:null,truncated:trades.length>2000};
+   history={accountId,startAt,endAt,receivedAt:now(),trades:trades.slice(0,2000),error:null,truncated:trades.length>2000,grouped:projectLiveHistory(trades.slice(0,2000),trades.length>2000)};
   }catch(e){
    if(e instanceof MirrorError&&(e.status===401||e.status===429))throw e;
    if(signal.aborted)throw new MirrorError(502,'Snapshot cancelled.');

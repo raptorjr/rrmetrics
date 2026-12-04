@@ -18,9 +18,10 @@ const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
 const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
 const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
+const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
+const {liveHistoryRows,friendlyContract}=require('../../utils/liveTradeHistory');
 const format=(v,digits=8)=>Number.isFinite(v)?v.toLocaleString(undefined,{maximumFractionDigits:digits}):'—';
 const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currency:'—';
-const name=a=>a.displayName??a.name;
 const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3';
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
@@ -50,7 +51,8 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
   return()=>{controller.abort();source.stop();if(sourceRef.current===source)sourceRef.current=null;};
  },[chartEnabled,connectionId,requestMarket,chartRevision,transport,readMarketStream,onStreamRevoked]);
  const view=selected?mirrorView(snapshot,selected):{rows:[],positions:[],orders:[],trades:[],complete:false};
- const {rows,trades}=view,account=rows[0]?.account,hasAccounts=!!account,all=false;
+ const {rows}=view,account=rows[0]?.account,hasAccounts=!!account;
+ const {trades,ungrouped,incomplete}=useMemo(()=>liveHistoryRows(rows[0]?.history,chartData.markets),[rows[0]?.history,chartData.markets]);
  const markets=mirrorMarketOptions(view);
  const primary=chartData.markets.find(m=>m.instrument==='MNQ'&&m.contract.activeContract)||chartData.markets.find(m=>m.contract.activeContract)||chartData.markets[0];
  const chartReady=chartEnabled&&layout!==undefined&&!!primary&&!!chartData.series[primary.displaySymbol];
@@ -92,12 +94,14 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
    <ReplayStrategyPanel key={'strategy:'+selectedKey} monitorOnly selection={advisory.selection} canChange={ready} canEdit={ready} onPause={noop} onSelect={strategy=>onAdvisory(selected,{kind:'strategy',strategy})} onAnswer={(id,answer)=>onAdvisory(selected,{kind:'answer',id,answer})} onClear={()=>onAdvisory(selected,{kind:'clear'})}/>
    <ReplayStatisticsPanel key={'stats:'+selectedKey} monitorOnly liveRealized={risk.net} replayTime={(snapshot?.accountReceivedAt??0)/1000}/>
   </>}/>
-  <TradingWorkspaceHistory title={'Trade history · '+trades.length+' execution legs'}><div className="p-3 space-y-2">
-   <div className="flex flex-wrap gap-2 justify-between items-center"><h3 className="font-semibold text-sm">Recent execution legs · rolling 24 hours</h3><span className="text-xs text-text-secondary">Actual provider reports · not journal entries</span></div>
-   <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-secondary">{rows.map(r=><span key={r.account.id}>{name(r.account)}: {r.history?.error?'Unavailable':r.history?.receivedAt?formatDateTimeEST(r.history.receivedAt)+(r.history.truncated?' · truncated':''):'Awaiting history'}</span>)}</div>
-   <p className="text-xs text-text-secondary">One account's history is refreshed per snapshot cycle. Partial fills and corrections retain their provider IDs. Voided legs are shown for inspection but do not imply a valid execution. A blank gross P/L denotes an opening leg or unavailable value; these legs are not reconstructed trades.</p>
-   {!trades.length?<p className="text-xs text-text-secondary">{hasAccounts&&rows.every(r=>r.history&&!r.history.error&&!r.history.truncated)?'No execution legs returned for these windows.':'No execution history available yet.'}</p>:<div className="overflow-auto"><table className="w-full text-xs"><thead><tr>{all&&<th className={th}>Account</th>}<th className={th}>Time</th><th className={th}>Contract</th><th className={th}>Side</th><th className={th}>Qty</th><th className={th}>Price</th><th className={th}>Gross P/L</th><th className={th}>Fees</th><th className={th}>Commission</th><th className={th}>Order / trade ID</th><th className={th}>Status</th></tr></thead><tbody>{trades.slice(0,historyLimit).map(t=><tr key={t.key} className={'border-t border-border '+(t.voided?'opacity-60':'')}>{all&&<td className={td}>{name(t.account)}</td>}<td className={td}>{formatDateTimeEST(t.creationTimestamp)}</td><td className={td}>{t.contractId}</td><td className={td}>{t.side===0?'Buy':'Sell'}</td><td className={td}>{t.size}</td><td className={td}>{format(t.price)}</td><td className={td}>{money(t.profitAndLoss,t.account.currencyCode??'USD')}</td><td className={td}>{money(t.fees,t.account.currencyCode??'USD')}</td><td className={td}>{money(t.commissions,t.account.currencyCode??'USD')}</td><td className={td} title={t.fillId!=null?'Fill ID '+t.fillId:undefined}>{t.orderId} / {t.id}</td><td className={td}>{t.voided?'Voided':'Reported'}</td></tr>)}</tbody></table></div>}
-   {trades.length>historyLimit&&<button type="button" className="text-xs underline" onClick={()=>setHistoryLimit(n=>n+25)}>Show more ({Math.min(trades.length,historyLimit)} of {trades.length})</button>}
+  <TradingWorkspaceHistory title={'Trade history · '+trades.length+' closed'+(ungrouped.length?' · '+ungrouped.length+' other executions':'')}><div className="p-3 space-y-2">
+   <div className="flex flex-wrap gap-2 justify-between items-center"><span className="text-xs text-text-secondary">Rolling 24 hours · {rows[0]?.history?.error?'History unavailable':rows[0]?.history?.receivedAt?'Received '+formatDateTimeEST(rows[0].history.receivedAt):'Awaiting history'}</span></div>
+   {incomplete&&<p role="status" className="text-xs text-warning">Some executions cannot be reconstructed safely in this history window.</p>}
+   <ReplayTradeHistory key={selectedKey} trades={trades} session={{id:selectedKey}} showMarket reviewEnabled={false} providerMode currencyCode={account?.currencyCode??'USD'}/>
+   {!!ungrouped.length&&<details className="border border-border rounded-md p-2"><summary className="cursor-pointer text-xs">Other executions · {ungrouped.length} (open, voided or unmatched)</summary>
+    <div className="overflow-auto"><table className="w-full text-xs"><thead><tr>{['Time','Contract','Side','Qty','Price','Gross P/L','Fees','Commission','Order / trade ID','Status'].map(label=><th key={label} className={th}>{label}</th>)}</tr></thead><tbody>{ungrouped.slice(0,historyLimit).map(t=><tr key={t.id} className={'border-t border-border '+(t.voided?'opacity-60':'')}><td className={td}>{formatDateTimeEST(t.creationTimestamp)}</td><td className={td} title={t.contractId}>{friendlyContract(t.contractId,chartData.markets)}</td><td className={td}>{t.side===0?'Buy':'Sell'}</td><td className={td}>{t.size}</td><td className={td}>{format(t.price)}</td><td className={td}>{money(t.profitAndLoss,account?.currencyCode??'USD')}</td><td className={td}>{money(t.fees,account?.currencyCode??'USD')}</td><td className={td}>{money(t.commissions,account?.currencyCode??'USD')}</td><td className={td}>{t.orderId} / {t.id}</td><td className={td}>{t.voided?'Voided':'Ungrouped'}</td></tr>)}</tbody></table></div>
+    {ungrouped.length>historyLimit&&<button type="button" className="text-xs underline" onClick={()=>setHistoryLimit(n=>n+25)}>Show more</button>}
+   </details>}
   </div></TradingWorkspaceHistory>
  </section>;
 }

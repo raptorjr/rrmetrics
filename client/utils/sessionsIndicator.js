@@ -182,7 +182,7 @@ const sessionsIndicator={
    ctx.stroke();
   }
   if(output.meta.showLabels){
-   ctx.globalAlpha=1;ctx.font='11px sans-serif';ctx.textAlign='center';ctx.textBaseline='top';
+   ctx.globalAlpha=1;ctx.font='11px sans-serif';ctx.textAlign='center';ctx.textBaseline='bottom';
    const occupied=[-Infinity,-Infinity,-Infinity];
    for(const r of [...all].sort((a,b)=>a.x0-b.x0||a.x1-b.x1)){
     if(!plotVisible(style,r.session.key+'Background')&&!plotVisible(style,r.session.key+'Boundary'))continue;
@@ -191,7 +191,7 @@ const sessionsIndicator={
     const row=occupied.findIndex(end=>end<=lo);
     if(row<0||12+row*14+12>height)continue;
     occupied[row]=hi;ctx.fillStyle=plotColor(style,r.session.colorIndex+1);
-    ctx.fillText(r.session.name,x,y+12+row*14);
+    ctx.fillText(r.session.name,x,y+height-12-row*14);
    }
   }
   ctx.restore();
