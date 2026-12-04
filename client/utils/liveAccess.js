@@ -1,7 +1,7 @@
 // Same-origin, no persistent credential or bearer token storage.
 const {secureOrigin}=require('./liveDiagnostics');
 async function liveRequest(action,key,body={},signal,fetcher=fetch){
- if(!['connections','session','mirror'].includes(action))throw Error('Invalid Live access operation');
+ if(!['connections','session','mirror','mirror-settings'].includes(action))throw Error('Invalid Live access operation');
  if(!/^[a-f0-9]{64}$/.test(key||''))throw Error('Enter your RR Live access key');
  let response;
  try{response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-RR-Live-Key':key},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});}

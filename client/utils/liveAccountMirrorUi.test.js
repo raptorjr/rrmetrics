@@ -9,6 +9,8 @@ test('Live defaults to account-only monitor; selection never authenticates and m
  assert.match(page,/feedActive&&id==='mirror'/);
  assert.match(mirror,/liveRequest\('mirror',access.current,\{connectionId:s.id\}/);
  assert.doesNotMatch(mirror,/liveRequest\('session'|startMarketSession|startDemoSession|new WebSocket/);
+ assert.match(mirror,/readMirrorEvents\(access.current,s.id,controller.signal/);
+ assert.match(mirror,/liveRequest\('mirror-settings'/);
  assert.match(mirror,/if\(\[401,403,404\]\.includes\(e.status\)\)\{stop\(\)/);
  assert.match(mirror,/onClick=\{\(\)=>setSelected\(String\(a.id\)\)\}/);
 });

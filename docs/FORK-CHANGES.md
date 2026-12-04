@@ -1,3 +1,7 @@
+## Topstep account mirror User stream
+
+- One read-only stored-token User hub per monitored provider, same-origin event relay, event-triggered bounded REST reconciliation, fallback polling and independent saved monitor account preferences. Session-local execution events deduplicate by account/trade identity; journal importer unchanged. Additive preference table only. Market and order APIs remain disabled in mirror.
+
 ## TopstepX account-only mirror
 
 - Default Live workspace now reads actual visible active Topstep accounts, balances, positions and working orders using the journal's existing token inside Babylon. No new login, market feed, order operations or journal writes. Independent account selection and bounded snapshots; expired/rejected sessions stop. Experimental chart/Demo workspace retained separately. Actual coexistence pending user verification.
