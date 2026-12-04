@@ -50,9 +50,10 @@ test('late responses cannot leak into a new account or disconnected session',asy
  const manager=createAccountSelection(s=>{state=s;});
  await manager.attach({list:async()=>[account(1),account(2)],snapshot:id=>id===1?new Promise(r=>{resolve=r;}):Promise.resolve({accountId:id,positions:[],orders:[]})},'Provider');
  const first=manager.select('1');
+ await Promise.resolve();assert.equal(typeof resolve,'function');
  await manager.select('2');resolve({accountId:1,positions:[pos(1)],orders:[]});await first;
  assert.equal(state.snapshot.accountId,2);
- const second=manager.select('1');manager.clear();resolve({accountId:1,positions:[],orders:[]});await second;
+ resolve=null;const second=manager.select('1');await Promise.resolve();assert.equal(typeof resolve,'function');manager.clear();resolve({accountId:1,positions:[],orders:[]});await second;
  assert.equal(state.snapshot,null);assert.equal(state.selected,'');
 });
 test('failed snapshot and removed account never display stale data',async()=>{
@@ -70,4 +71,35 @@ test('account read endpoints are allowlisted but all order mutations remain deni
  for(const route of ['Position/searchOpen','Order/searchOpen'])await post(route,{accountId:1},'test',undefined,fetcher);
  for(const route of ['Order/place','Order/cancel','Order/modify','Position/closeContract'])await assert.rejects(post(route,{},'test',undefined,fetcher),/not permitted/);
  assert.equal(calls,2);
+});
+
+test('event invalidation reconciles external changes, reconnect refreshes, demo stays isolated',async()=>{
+ const reader=createDemoAccountReader();let state;
+ const manager=createAccountSelection(s=>{state=s;},{minInterval:1,pollInterval:10000});
+ const until=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,5));}assert.fail('expected update not received');};
+ try{
+  await manager.attach(reader,'Offline');await manager.select('RR-DEMO-PRACTICE');
+  assert.equal(state.stream,'connected');assert.equal(state.snapshot.positions.length,1);
+  manager.simulate();await until(()=>state.snapshot?.positions.length===0&&state.sync==='current');
+  assert.equal(state.accounts[0].balance,50125);
+  manager.toggleStream();assert.equal(state.stream,'reconnecting');
+  manager.simulate();manager.toggleStream();
+  await until(()=>state.snapshot?.positions.length===1&&state.sync==='current');
+  assert.equal(state.accounts[0].balance,50000);
+  await manager.select('RR-DEMO-OTHER');assert.equal(state.snapshot.positions.length,0);
+ }finally{manager.clear();}
+});
+test('account stream coalesces bursts, rechecks a change arriving during reconciliation, stops on clear',async()=>{
+ let state,watch,reads=0,resolve,hold=false;
+ const reader={list:async()=>[account(1)],snapshot:async id=>{reads++;if(hold)await new Promise(r=>{resolve=r;});return {accountId:id,positions:[],orders:[]};},
+ watch(id,callbacks){watch=callbacks;callbacks.status('connected');return ()=>{watch=null;};}};
+ const manager=createAccountSelection(s=>{state=s;},{minInterval:1,pollInterval:10000});
+ const until=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,5));}assert.fail('expected update not received');};
+ try{
+  await manager.attach(reader,'Provider');await manager.select('1');
+  hold=true;for(let i=0;i<20;i++)watch.changed();
+  await until(()=>!!resolve);assert.equal(reads,2);
+  watch.changed();hold=false;resolve();await until(()=>reads===3&&state.sync==='current');
+  manager.clear();assert.equal(watch,null);assert.equal(state.snapshot,null);
+ }finally{manager.clear();}
 });

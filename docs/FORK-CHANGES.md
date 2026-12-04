@@ -1,3 +1,7 @@
+## Live account synchronization
+
+- User hub notifications trigger bounded read-only reconciliation of selected account balance, positions and working orders, with periodic snapshots and independent reconnect. Offline sample accounts can simulate external changes and interrupted stream. Timestamps follow RR display preferences; stale or updating account state is identified. No broker execution or database migration. Browser/provider verification pending.
+
 ## Live provider account selection (read-only)
 
 - Explicit Live connection now provides visible active account selection grouped by the connected provider, balance, and read-only open-position/working-order details. Uses the same session token and only read endpoints; selection and Refresh fetch snapshots, not a synchronized execution book. No automatic selection or Practice classification. Offline Demo includes separate sample accounts for UI development; existing temporary simulation and Virtual Trading remain independent. Disconnect clears account state and late responses cannot populate another account. No database or execution changes. Browser acceptance pending.

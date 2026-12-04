@@ -1,6 +1,7 @@
 // Read-only live market source; source timestamps define minute boundaries.
 const {post,openHub}=require('./liveDiagnostics');
 const {createAccountReader}=require('./liveAccounts');
+const {watchAccount}=require('./liveAccountStream');
 const {tradeEvent,quoteEvent,decodeMarketEvent}=require('./projectxMarketEvents');
 const MINUTE=60000,MAX_BARS=5000,MAX_BUFFER=50000;
 const finite=v=>typeof v==='number'&&Number.isFinite(v);
@@ -40,10 +41,10 @@ function createMinuteSeries(history,cutoff){
  };
 }
 async function startMarketSession({username,apiKey,getSession,symbol,live,signal,onStatus,onData,onTrade,onIntegrityIssue,onAccountReader,now=Date.now,fetcher=fetch,WebSocketImpl=WebSocket}){
- let hub,token,timer,series,quote=null,lastReceived=0,lastTradeReceived=0,dirty=false,barsDirty=true,publishedBars=[],buffer=[],overflow=false,cutoff=0,tradeCount=0,quoteCount=0,beforeCutoff=0;
+ let hub,token,timer,series,accountStop,quote=null,lastReceived=0,lastTradeReceived=0,dirty=false,barsDirty=true,publishedBars=[],buffer=[],overflow=false,cutoff=0,tradeCount=0,quoteCount=0,beforeCutoff=0;
  const counts={sparseQuotes:0,invalidQuotes:0,invalidTrades:0,tradeBatches:0,quoteBatches:0};
  const invalidTradeReasons={shape:0,timestamp:0,price:0,volume:0},invalidQuoteReasons={shape:0,timestamp:0,price:0};
- const stop=()=>{clearInterval(timer);hub?.close();token=null;buffer=[];signal?.removeEventListener('abort',stop);};
+ const stop=()=>{clearInterval(timer);accountStop?.();accountStop=null;hub?.close();token=null;buffer=[];signal?.removeEventListener('abort',stop);};
  signal?.addEventListener('abort',stop,{once:true});
  try{
   onStatus('Authenticating');
@@ -105,7 +106,14 @@ async function startMarketSession({username,apiKey,getSession,symbol,live,signal
   };
   updateStatus();
   // Reuse the current browser token; no second login or server order relay.
-  if(onAccountReader)onAccountReader(createAccountReader({now,read:(route,body)=>{
+  if(onAccountReader)onAccountReader(createAccountReader({now,watch:(accountId,callbacks)=>{
+   accountStop?.();
+   const close=watchAccount({accountId,signal,...callbacks,open:(childSignal,onEvent)=>{
+    if(!token||signal?.aborted||!hub.isOpen()||now()>=expiresAt-60000)throw Error('Account connection unavailable.');
+    return openHub('user',token,childSignal,onEvent,WebSocketImpl);
+   }});
+   accountStop=close;return ()=>{close();if(accountStop===close)accountStop=null;};
+  },read:(route,body)=>{
    if(!token||signal?.aborted||!hub.isOpen()||now()>=expiresAt-60000)throw Error('Account connection unavailable.');
    return post(route,body,token,signal,fetcher);
   }}));

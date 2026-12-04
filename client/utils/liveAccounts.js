@@ -36,9 +36,10 @@ function normalizeOrders(rows,accountId){
   return {id:o.id,contractId:o.contractId,side:o.side===0?'Buy':'Sell',size:o.size,type:o.type,status:o.status,limitPrice:o.limitPrice??null,stopPrice:o.stopPrice??null,trailPrice:o.trailPrice??null};
  });
 }
-function createAccountReader({read,now=Date.now}){
+function createAccountReader({read,watch,now=Date.now}){
  let accounts=new Map(),sequence=0;
  return {
+  ...(watch?{watch:(accountId,callbacks)=>{if(!accounts.has(accountId))throw Error('Select an available account first.');return watch(accountId,callbacks);}}:{}),
   async list(){
    const request=++sequence,body=await read('Account/search',{onlyActiveAccounts:true});
    const list=normalizeAccounts(body.accounts);
@@ -55,50 +56,100 @@ function createAccountReader({read,now=Date.now}){
 // Explicit offline fixtures, never broker state or the local simulator's book.
 function createDemoAccountReader(now=Date.now){
  const accounts=[{id:'RR-DEMO-PRACTICE',name:'Demo Practice',balance:50000,canTrade:null},{id:'RR-DEMO-OTHER',name:'Demo sample account',balance:25000,canTrade:null}];
+ let changed=false,watcher=null,online=true;
  return {
   list:async()=>accounts.map(a=>({...a})),
   snapshot:async accountId=>{
    if(!accounts.some(a=>a.id===accountId))throw Error('Unknown demo account.');
-   return {accountId,receivedAt:now(),positions:accountId===accounts[0].id?[{id:'demo-position',contractId:'RR-DEMO:MNQ',side:'Long',size:2,averagePrice:20000}]:[],
-    orders:accountId===accounts[0].id?[{id:'demo-order',contractId:'RR-DEMO:MNQ',side:'Sell',size:2,type:4,status:1,limitPrice:null,stopPrice:19990,trailPrice:null}]:[]};
+   return {accountId,receivedAt:now(),positions:accountId===accounts[0].id&&!changed?[{id:'demo-position',contractId:'RR-DEMO:MNQ',side:'Long',size:2,averagePrice:20000}]:[],
+    orders:accountId===accounts[0].id?[{id:'demo-order',contractId:'RR-DEMO:MNQ',side:changed?'Buy':'Sell',size:changed?1:2,type:changed?1:4,status:1,limitPrice:changed?19980:null,stopPrice:changed?null:19990,trailPrice:null}]:[]};
+  },
+  watch(accountId,callbacks){
+   const current={accountId,...callbacks};watcher=current;callbacks.status(online?'connected':'reconnecting');
+   return ()=>{if(watcher===current)watcher=null;};
+  },
+  simulate(){
+   changed=!changed;accounts[0].balance=changed?50125:50000;
+   if(online&&watcher?.accountId===accounts[0].id)watcher.changed();
+  },
+  toggleStream(){
+   online=!online;watcher?.status(online?'connected':'reconnecting');
   }
  };
 }
-// UI state transitions are generation-scoped; switching selection or
-// disconnecting invalidates an outstanding response before it can appear.
-function createAccountSelection(onChange){
- let generation=0,request=0,reader=null;
- let state={accounts:[],selected:'',snapshot:null,loading:false,error:'',group:''};
+// Each selection owns a subscription, a bounded reconciliation scheduler and
+// a generation. Events invalidate snapshots rather than merging unverified
+// order/position deltas. REST remains the authoritative source.
+function createAccountSelection(onChange,{now=Date.now,minInterval=3000,pollInterval=20000,retryInterval=20000}={}){
+ let generation=0,request=0,reader=null,stopWatch=null,timer=null,inFlight=false,dirty=false,lastStart=-Infinity,nextAllowed=-Infinity;
+ let state={accounts:[],selected:'',snapshot:null,loading:false,error:'',group:'',stream:'idle',sync:'idle',listAt:null};
  const set=patch=>{state={...state,...patch};onChange(state);};
- const clear=()=>{generation++;request++;reader=null;set({accounts:[],selected:'',snapshot:null,loading:false,error:'',group:''});};
+ const cancelTimer=()=>{clearTimeout(timer);timer=null;};
+ const stop=()=>{cancelTimer();stopWatch?.();stopWatch=null;inFlight=false;dirty=false;lastStart=-Infinity;nextAllowed=-Infinity;};
+ const clear=()=>{generation++;request++;stop();reader=null;set({accounts:[],selected:'',snapshot:null,loading:false,error:'',group:'',stream:'idle',sync:'idle',listAt:null});};
+ function schedule(delay=0){
+  if(!reader?.watch||!state.selected||inFlight)return;
+  cancelTimer();
+  const g=generation,r=request;
+  const wait=Math.max(delay,0,lastStart+minInterval-now(),nextAllowed-now());
+  timer=setTimeout(()=>{timer=null;if(g===generation&&r===request)void refresh();},wait);
+  timer.unref?.();
+ }
+ function invalidate(){
+  dirty=true;
+  if(state.snapshot&&state.sync!=='updating')set({sync:'updating'});
+  if(!timer&&!inFlight)schedule();
+  else if(timer&&!inFlight){cancelTimer();schedule();}
+ }
  async function refresh(){
-  if(!reader)return;
+  if(!reader||inFlight)return;
+  cancelTimer();
   const g=generation,r=++request,source=reader,selected=state.selected;
-  set({loading:true,error:'',snapshot:null});
+  inFlight=true;dirty=false;lastStart=now();
+  set({loading:true,error:'',sync:'updating'});
+  let failed=false;
   try{
    const accounts=await source.list();
    if(g!==generation||r!==request)return;
    const account=accounts.find(a=>String(a.id)===selected);
-   set({accounts,selected:account?selected:'',snapshot:null});
    if(account){
     const snapshot=await source.snapshot(account.id);
-    if(g===generation&&r===request)set({snapshot});
+    if(g===generation&&r===request)set({accounts,listAt:now(),snapshot,sync:dirty?'updating':'current'});
+   }else{
+    stopWatch?.();stopWatch=null;
+    set({accounts,listAt:now(),selected:'',snapshot:null,stream:'idle',sync:'idle'});
    }
-  }catch{if(g===generation&&r===request)set({error:'Could not read account state. Refresh to retry.',snapshot:null});}
-  finally{if(g===generation&&r===request)set({loading:false});}
+  }catch{
+   failed=true;
+   if(g===generation&&r===request)set({error:'Could not read account state. Retrying if connected.',snapshot:null,sync:'stale'});
+  }finally{
+   if(g===generation&&r===request){
+    inFlight=false;
+    if(failed)nextAllowed=now()+retryInterval;
+    set({loading:false});
+    schedule(failed?retryInterval:dirty?0:pollInterval);
+   }
+  }
  }
  async function select(value){
   if(!reader)return;
   const account=state.accounts.find(a=>String(a.id)===value);
-  const g=generation,r=++request,source=reader;
-  set({selected:account?value:'',snapshot:null,loading:!!account,error:''});
+  const g=++generation;request++;stop();
+  set({selected:account?value:'',snapshot:null,loading:!!account,error:'',stream:account&&reader.watch?'connecting':'idle',sync:account?'updating':'idle'});
   if(!account)return;
-  try{
-   const snapshot=await source.snapshot(account.id);
-   if(g===generation&&r===request)set({snapshot});
-  }catch{if(g===generation&&r===request)set({error:'Could not read account state. Refresh to retry.'});}
-  finally{if(g===generation&&r===request)set({loading:false});}
+  if(reader.watch){
+   try{
+    stopWatch=reader.watch(account.id,{changed:()=>{if(g===generation)invalidate();},status:stream=>{
+     if(g!==generation)return;
+     const previous=state.stream;set({stream});
+     if(stream==='connected'&&previous!=='connected')invalidate();
+     else if(stream==='reconnecting'&&state.snapshot)set({sync:'updating'});
+    }});
+   }catch{set({stream:'reconnecting'});}
+  }
+  await refresh();
  }
- return {clear,refresh,select,attach(source,group){clear();reader=source;set({group});return refresh();}};
+ return {clear,refresh,select,attach(source,group){clear();reader=source;set({group});return refresh();},
+  simulate:()=>reader?.simulate?.(),toggleStream:()=>reader?.toggleStream?.()};
 }
 module.exports={normalizeAccounts,normalizePositions,normalizeOrders,createAccountReader,createDemoAccountReader,createAccountSelection};

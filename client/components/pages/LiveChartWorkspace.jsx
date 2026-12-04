@@ -44,7 +44,7 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
  const demo=method==='demo';
  useEffect(()=>{onFeedActivity?.(active);},[active,onFeedActivity]);
  useEffect(()=>{if(!visible)setExpandedWorkspace(false);},[visible]);
- useEffect(()=>()=>{session.current?.abort();session.current=null;unlockRef.current?.abort();unlockRef.current=null;accessKey.current='';},[]);
+ useEffect(()=>()=>{session.current?.abort();session.current=null;unlockRef.current?.abort();unlockRef.current=null;accessKey.current='';accountSelection.current.clear();},[]);
  const lock=()=>{unlockRef.current?.abort();unlockRef.current=null;accessKey.current='';setConnections(null);setConnectionId('');setUnlocking(false);setAccessError('');};
  const unlock=async()=>{
   if(method!=='stored'||!secure||unlockRef.current||session.current)return;
@@ -116,7 +116,7 @@ function LiveChartWorkspace({visible=true,onFeedActivity}){
    </div>
    {!paper.state&&paper.error&&<p role="alert" className="text-xs text-negative">{paper.error}</p>}
   </section>
-  {active&&accountState.group&&<LiveAccountOverview state={accountState} select={accountSelection.current.select} refresh={accountSelection.current.refresh} demo={demo}/>}
+  {active&&accountState.group&&<LiveAccountOverview state={accountState} select={accountSelection.current.select} refresh={accountSelection.current.refresh} demo={demo} simulate={accountSelection.current.simulate} toggleStream={accountSelection.current.toggleStream}/>}
   {paper.state&&<div className="shrink-0 rounded-lg border border-border bg-bg-surface px-3 py-2 space-y-2 text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2">
      <div className="flex flex-wrap items-center gap-3">
