@@ -38,7 +38,7 @@ export function validChartHistoryPage(value:unknown,now=Date.now()):value is Cha
 // A wide calendar window tolerates weekends/holidays. No invented bars.
 export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now){
  if(!text(contractId,128)||!validChartHistoryPage(page,now()))throw invalid();
- const seconds=HISTORY_INTERVALS[page.timeframe],step=seconds*1000,limit=1000,endAt=page.before-1;
+ const seconds=HISTORY_INTERVALS[page.timeframe],step=seconds*1000,limit=1000,endAt=page.before;
  const startAt=Math.max(0,page.before-Math.max(10*86400000,step*limit*2));
  const unit=seconds>=3600?3:2,unitNumber=seconds/(unit===3?3600:60);
  const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(endAt).toISOString(),unit,unitNumber,limit,includePartialBar:false},'bars',signal,fetcher);
@@ -46,8 +46,10 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
  const map=new Map<number,{time:number;open:number;high:number;low:number;close:number;volume:number}>();
  for(const r of rows){
   const t=typeof r.t==='string'?Date.parse(r.t):NaN;
-  if(!finite(t)||t%step||t<Math.floor(startAt/step)*step||t>=page.before||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
-  map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
+  if(!finite(t)||t%step||t<Math.floor(startAt/step)*step||t>page.before||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
+  // Request through the boundary so the preceding candle is complete;
+  // discard any inclusive-boundary candle without moving the page cursor.
+  if(t<page.before)map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
  }
  return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt:now(),bars:[...map.values()].sort((a,b)=>a.time-b.time)};
 }
