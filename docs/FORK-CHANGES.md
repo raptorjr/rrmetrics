@@ -847,3 +847,5 @@ Live streaming: reconcile the initial partial candle against its exact completed
 Live streaming seeds the initial candle from the fresh partial REST bar, retaining its open and extrema. Incoming trades update price and extrema; overlapping volumes are not summed and remain provisional until completed-candle reconciliation. Each contract uses its own REST request minute, including queued requests crossing minute boundaries.
 
 Live chart startup hides the temporary default grid until saved layout restoration completes. A loading state and retry keep restore failures actionable; the grid remains mounted for correct size measurements.
+
+Live uses the native TradeCanvas connection and market status indicators with host-fed state. Routine chart diagnostics and account refresh move into Connections → Diagnostics; autosave replaces the visible Save layout action. Exceptional layout/connection errors retain actionable recovery. Virtual and demo chart chrome remains unchanged.

@@ -36,7 +36,20 @@ test('Live and Virtual use the same workspace geometry and shared ticket/account
 
 test('disconnected Live chart has no fallback market selector or delivery label and fills available space',()=>{
  const live=read('../components/pages/LiveMirrorWorkspace.jsx');
- const fallback=live.slice(live.indexOf('</div>:<>'),live.indexOf('<div className="shrink-0 border-t border-border px-3 py-2'));
+ const fallback=live.slice(live.indexOf('</div>:<>'),live.indexOf('{chartReady&&gridReady&&'));
  assert.match(fallback,/\{chartEnabled&&<div[^>]*>[\s\S]*?<select aria-label="Selected market"[\s\S]*?Delivery not yet observed[\s\S]*?<\/div>\}/);
  assert.match(fallback,/<div className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center/);
+});
+
+test('provider live UI uses native chart status, with technical controls moved to connection diagnostics',()=>{
+ const live=read('../components/pages/LiveMirrorWorkspace.jsx'),mirror=read('../components/pages/LiveAccountMirror.jsx');
+ assert.match(live,/liveMode hostStatus hostStatusAt/);
+ assert.doesNotMatch(live,/>Save layout<|Bars received \{/);
+ assert.match(mirror,/<summary[^>]*>Diagnostics<\/summary>/);
+ assert.match(mirror,/>Refresh accounts<\/button>/);
+ assert.match(live,/>Replace saved layout<\/button>/);
+ const {workspaceChartFeatures}=require('./workspaceChartFeatures');
+ assert.equal(workspaceChartFeatures(false,false,true)['statusBar.connection'],false);
+ assert.equal(workspaceChartFeatures(true,false,true)['statusBar.connection'],true);
+ assert.equal(workspaceChartFeatures(true,false,true)['statusBar.market'],true);
 });
