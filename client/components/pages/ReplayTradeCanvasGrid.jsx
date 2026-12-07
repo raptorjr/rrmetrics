@@ -5,7 +5,7 @@ const {createPortal}=require('react-dom');
 const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPaletteMode}=require('../../utils/replayChartTheme');
 const {restoreReplayGridViews,syncReplayJumpViews}=require('../../utils/replayChartViewport');
 const {liveChartUpdate,preserveLivePriceScale}=require('../../utils/liveChartUpdates');
-const {liveChartStatus,liveCandleNotice}=require('../../utils/liveChartStatus');
+const {liveChartStatus,liveCandleNotice,liveCountdownTimeframe}=require('../../utils/liveChartStatus');
 const {captureDrawingDiagnostics}=require('../../utils/liveDrawingDiagnostics');
 const {createLiveNativeHistory,STEPS:LIVE_NATIVE_STEPS}=require('../../utils/liveNativeHistory');
 const {applyReadOnlyAccountOverlay,executionButtons}=require('../../utils/liveAccountOverlays');
@@ -557,7 +557,7 @@ const ReplayTradeCanvasGrid = ({
   useEffect(()=>{if(liveMode&&loadLiveSeries)for(const symbol of cacheRef.current.keys())if(Object.hasOwn(marketSeries??{},symbol))cacheRef.current.delete(symbol);},[marketSeries,liveMode,loadLiveSeries]);
   useEffect(()=>{
     if(!liveMode||!hostStatus)return;
-    for(const widget of gridRef.current?.getWidgets()??[]){const symbol=widget.getSymbol();widget.setHostStatus(liveChartStatus(seriesFor(symbol),marketFor(symbol),hostStatusAt||Date.now()));}
+    for(const widget of gridRef.current?.getWidgets()??[]){const symbol=widget.getSymbol(),status=liveChartStatus(seriesFor(symbol),marketFor(symbol),hostStatusAt||Date.now());widget.setHostStatus(status);widget.getChart().setHostBarCountdown(liveCountdownTimeframe(status,widget.getTimeframe()));}
   },[liveMode,hostStatus,hostStatusAt,marketSeries,gridRevision]);
   const appliedJumpRef=useRef(jumpRevision);
   useLayoutEffect(()=>{

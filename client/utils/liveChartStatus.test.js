@@ -22,3 +22,13 @@ test('calendar market state remains separate from data connection and candle int
  assert.equal(liveCandleNotice(s.status),'Initial candle volume provisional');
  assert.equal(liveCandleNotice('Connected'),null);
 });
+
+test('host countdown only runs on live, supported clock-bound intraday bars',()=>{
+ const {liveCountdownTimeframe}=require('./liveChartStatus');
+ const live={connection:{message:'Live'},market:{state:'open'}};
+ assert.equal(liveCountdownTimeframe(live,'1h'),'1h');
+ assert.equal(liveCountdownTimeframe(live,'1d'),null);
+ assert.equal(liveCountdownTimeframe({...live,market:{state:'closed'}},'1m'),null);
+ assert.equal(liveCountdownTimeframe({...live,connection:{message:'Waiting for data'}},'1m'),null);
+ assert.equal(liveCountdownTimeframe({...live,connection:{message:'Updating'}},'5m'),null);
+});
