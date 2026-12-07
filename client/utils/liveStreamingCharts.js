@@ -134,8 +134,8 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   if(next.join('\x00')===visible.join('\x00'))return;
   visible=next;rest.setVisible(next);schedule();
  }
- async function start(){
-  await rest.start();if(!alive())return;
+ async function start(initialLayout=null){
+  await rest.start(initialLayout);if(!alive())return;
   started=true;
   if(!visible.length){const primary=Object.keys(history)[0];if(primary)visible=[primary];}
   rest.setVisible(visible);schedule();

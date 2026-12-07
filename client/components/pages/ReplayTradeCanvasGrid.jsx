@@ -168,6 +168,13 @@ const ReplayTradeCanvasGrid = ({
     if(!nativeHistoryEnabled||widgetStateRef.current.get(widget)?.loading)return;
     const symbol=widget.getSymbol(),tf=widget.getTimeframe(),series=seriesFor(symbol);
     if(!supportsLiveHistory(tf)||!series?.candles?.length)return;
+    // A daily chart cannot use minute aggregation as a fallback. Let its
+    // first native page take precedence over intraday initial/older pages.
+    const visibleInitial=(dailyOnly=false)=>(gridRef.current?.getWidgets()??[]).some(w=>{
+      const s=w.getSymbol(),t=w.getTimeframe();
+      return (!dailyOnly||t==='1d')&&supportsLiveHistory(t)&&!widgetStateRef.current.get(w)?.loading&&!!seriesFor(s)?.candles?.length&&nativeHistoryRef.current.status(s,t).initialPending;
+    });
+    if(older&&visibleInitial()||tf!=='1d'&&visibleInitial(true))return;
     void nativeHistoryRef.current.page(symbol,tf,series.candles,older);
   };
   const historyStatus=(widget,through=liveRef.current.replayTime)=>liveRef.current.pagedMode?historyRef.current?.status(widget.getChart(),through*1000)||'loading':'ready';
@@ -583,7 +590,8 @@ const ReplayTradeCanvasGrid = ({
   // of the scroll/zoom prefetch event or arrival of the next live tick.
   useEffect(()=>{
     if(!nativeHistoryEnabled||!restoredRef.current)return;
-    for(const widget of gridRef.current?.getWidgets()??[])nativePage(widget);
+    const widgets=gridRef.current?.getWidgets()??[];
+    for(const widget of [...widgets].sort((a,b)=>Number(b.getTimeframe()==='1d')-Number(a.getTimeframe()==='1d')))nativePage(widget);
   },[nativeHistoryEnabled,gridRevision,marketSeries,hostStatusAt]);
   useEffect(()=>{if(liveMode&&gridRef.current)interactionRef.current.onLiveSymbols?.(gridRef.current.getWidgets().map(w=>w.getSymbol()));},[gridRevision,liveMode]);
   useEffect(()=>{if(liveMode&&loadLiveSeries)for(const symbol of cacheRef.current.keys())if(Object.hasOwn(marketSeries??{},symbol))cacheRef.current.delete(symbol);},[marketSeries,liveMode,loadLiveSeries]);

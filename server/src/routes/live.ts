@@ -218,7 +218,7 @@ for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/li
  if(chartActive.has(id))return throttle(1500,'mirror_busy');
  if(next>now)return throttle(next-now,'mirror_cooldown');
  chartActive.add(id);
- let delay=2000;
+ let delay=1000;
  try{
   const px=await pxConnDb.findByBrokerConnectionId(db,id);
   if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
@@ -228,7 +228,7 @@ for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/li
   const readAt=performance.now(),catalogueCached=!!cached&&now-cached.at<5*60_000;
   const result=kind==='market-catalogue'?{contracts:catalogueCached&&cached?cached.contracts:await readChartContracts(token,signal,fetch,captureProvider)}:null;
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
-  if(result){if(!cached||now-cached.at>=5*60_000)chartCatalogues.set(id,{at:Date.now(),contracts:result.contracts});return c.json({...result,timing:timing(catalogueCached?'cache':'provider',readAt)});}
+  if(result){if(!cached||now-cached.at>=5*60_000)chartCatalogues.set(id,{at:Date.now(),contracts:result.contracts});if(catalogueCached)delay=0;return c.json({...result,timing:timing(catalogueCached?'cache':'provider',readAt)});}
   if(typeof body.contractId!=='string'||typeof body.initial!=='boolean'||!cached?.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
   if(body.completedMinute!==undefined&&(!Number.isSafeInteger(body.completedMinute)||body.initial||body.completedMinute%60000!==0||body.completedMinute<Date.now()-86400000||body.completedMinute+60000>Date.now()))return c.json({error:'Invalid completed candle request.'},400);
   if(body.history!==undefined&&(body.initial||body.completedMinute!==undefined||!validChartHistoryPage(body.history)))return c.json({error:'Invalid historical page request.'},400);

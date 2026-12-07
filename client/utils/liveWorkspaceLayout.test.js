@@ -29,3 +29,14 @@ test('provider chart grid remains mounted and measurable, but invisible and iner
  assert.match(source,/onReady=\{setGridReady\}/);
  assert.match(source,/\{!gridReady&&<div[\s\S]*?Retry chart layout[\s\S]*?Restoring chart layout/);
 });
+
+
+test('startup prefers an exact saved symbol, skips unused MNQ and falls back for unavailable layouts',()=>{
+ const {selectLiveStartupMarket}=require('./liveWorkspaceLayout');
+ const mnq={displaySymbol:'MNQZ6',instrument:'MNQ',contract:{activeContract:true}};
+ const mgc={displaySymbol:'MGCG7',instrument:'MGC',contract:{activeContract:true}};
+ assert.equal(selectLiveStartupMarket([mnq,mgc],{cells:[{symbol:'MGCG7'},{symbol:'MGCG7'}]}),mgc);
+ assert.equal(selectLiveStartupMarket([mnq,mgc],{cells:[{symbol:'MGCG7'},{symbol:'MGCM7'}]}),mnq);
+ assert.equal(selectLiveStartupMarket([mnq,mgc],null),mnq);
+ assert.equal(selectLiveStartupMarket([],null),undefined);
+});

@@ -1,7 +1,8 @@
 // Genuine provider candles. Lazy symbol loading, bounded cache and polling.
 const {LIVE_INTERVALS}=require('./liveMarketCatalogue');
 const {chartRequestDetails,safeChartServerTiming}=require('./liveChartLoadDiagnostics');
-const MAX_BARS=5000;
+const {selectLiveStartupMarket}=require('./liveWorkspaceLayout');
+const MAX_BARS=5000,REQUEST_COOLDOWN_MS=1250;
 function providerChartMarkets(contracts){
  if(!Array.isArray(contracts)||contracts.length>1000)throw Error('Invalid contract catalogue.');
  const names=new Map(),ids=new Set();
@@ -46,7 +47,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
     if(diagnostics)waitMs+=diagnostics.elapsed()-waiting;
     if(!alive())throw Error('Chart request cancelled.');
     const sent=diagnostics?.elapsed();attempts++;
-    try{const value=await request(action,body,signal);if(diagnostics){requestMs+=diagnostics.elapsed()-sent;serverTiming=safeChartServerTiming(value?.timing);count=value?.bars?.length??value?.contracts?.length??null;}nextAt=now()+2250;return value;}
+    try{const value=await request(action,body,signal);if(diagnostics){requestMs+=diagnostics.elapsed()-sent;serverTiming=safeChartServerTiming(value?.timing);count=value?.bars?.length??value?.contracts?.length??null;}nextAt=now()+(action==='market-catalogue'&&value?.timing?.source==='cache'?0:REQUEST_COOLDOWN_MS);return value;}
     catch(e){
      if(diagnostics)requestMs+=diagnostics.elapsed()-sent;
      if(e.status===429)rateLimits++;
@@ -111,14 +112,16 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
   if(symbol)try{await load(symbol,true);if(alive())onStatus('REST candles · no tick stream');}catch{}
   if(alive())timer=setTimeout(tick,Math.max(500,nextAt-now()));
  }
- async function start(){
+ async function start(initialLayout=null){
   try{
    onStatus('Loading Topstep markets…');
    const result=await serial('market-catalogue',{});
    if(!alive())return;
    markets=providerChartMarkets(result.contracts);
    if(!markets.length){onStatus('No contracts returned by Topstep.');publish();return;}
-   primary=markets.find(m=>m.instrument==='MNQ'&&m.contract.activeContract)||markets.find(m=>m.contract.activeContract)||markets[0];
+   const savedLayout=await initialLayout;
+   if(!alive())return;
+   primary=selectLiveStartupMarket(markets,savedLayout);
    visible=[primary.displaySymbol];publish();
    await load(primary.displaySymbol);
    if(alive()){onStatus(polling?'REST candles · no tick stream':'REST history ready');if(polling)timer=setTimeout(tick,Math.max(500,nextAt-now()));}
@@ -128,4 +131,4 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
  signal.addEventListener('abort',stop,{once:true});
  return {start,load,setVisible,stop,readCompletedMinute,readHistoricalPage};
 }
-module.exports={providerChartMarkets,mergeRestBars,createRestChartSource};
+module.exports={providerChartMarkets,mergeRestBars,createRestChartSource,REQUEST_COOLDOWN_MS};

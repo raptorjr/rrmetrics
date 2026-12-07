@@ -17,3 +17,19 @@ test('partial bar refresh replaces rather than adds volume, preserves earlier hi
 });
 
 test('provider tick precision supports small FX ticks',()=>{const {liveMarketSpec}=require('./liveMarketCatalogue');assert.equal(liveMarketSpec({tickSize:0.0000005,tickValue:6.25}).decimals,7);assert.equal(liveMarketSpec({tickSize:.25,tickValue:5}).decimals,2);});
+
+
+test('startup awaits the saved layout and only seeds its selected market; cached catalogue adds no cooldown',async()=>{
+ const {createRestChartSource,REQUEST_COOLDOWN_MS}=require('./liveRestCharts');
+ assert.equal(REQUEST_COOLDOWN_MS,1250);
+ const controller=new AbortController(),calls=[];
+ const contracts=[{id:'mnq',name:'MNQZ6',description:'MNQ',tickSize:.25,tickValue:.5,activeContract:true},{id:'mgc',name:'MGCG7',description:'MGC',tickSize:.1,tickValue:1,activeContract:true}];
+ let resolveLayout;
+ const saved=new Promise(resolve=>resolveLayout=resolve);
+ const source=createRestChartSource({request:async(action,body)=>{calls.push({action,body});if(action==='market-catalogue')return {contracts,timing:{source:'cache'}};return {contractId:body.contractId,receivedAt:Date.now(),bars:[{time:60,open:100,high:101,low:99,close:100,volume:3}]};},signal:controller.signal,onChange:()=>{},onStatus:()=>{},polling:false});
+ const started=source.start(saved);
+ resolveLayout({cells:[{symbol:'MGCG7'},{symbol:'MGCG7'}]});
+ await started;
+ assert.deepEqual(calls.map(c=>[c.action,c.body.contractId]),[['market-catalogue',undefined],['market-bars','mgc']]);
+ controller.abort();
+});
