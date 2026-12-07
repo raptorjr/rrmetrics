@@ -8,7 +8,7 @@ const STEPS=Object.freeze({'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':90
 const MAX_BARS=20000,MAX_SERIES=24,MAX_PENDING=2,DAILY_REFRESH=60000;
 const supportsLiveHistory=tf=>tf==='1d'||Object.hasOwn(STEPS,tf);
 const sameBar=(a,b)=>a&&b&&['time','open','high','low','close','volume'].every(k=>a[k]===b[k]);
-function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>null){
+function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>null,diagnostics=null){
  const entries=new Map();
  function entry(symbol,tf){
   const key=JSON.stringify([symbol,tf]);let e=entries.get(key);
@@ -65,6 +65,7 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
   if([...entries.values()].filter(v=>v.pending).length>=MAX_PENDING)return Promise.resolve(false);
   const before=mode==='older'?e.prefix[0].time:Math.floor(at/60000)*60;
   if(before<=0)return Promise.resolve(false);
+  const finish=diagnostics?.start('native history load',{symbol,timeframe:'1d',mode});
   const task=Promise.resolve().then(()=>readPage(symbol,'1d',before,mode)).then(result=>{
    if(!result||!Array.isArray(result.bars)||result.bars.length>1000||result.bars.some(b=>!Number.isSafeInteger(b.time)||b.time%60||b.time>before||mode==='older'&&b.time===before))throw Error('Invalid daily history page.');
    const merged=new Map(e.prefix.map(b=>[b.time,b]));
@@ -74,8 +75,9 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
    e.attempted=true;e.error=null;
    if(mode==='older')e.exhausted=result.bars.length===0;
    else{e.dailyRefreshAt=now()+DAILY_REFRESH;if(result.bars.length)e.dailyReceivedAt=Number.isFinite(result.receivedAt)?result.receivedAt:now();if(mode==='initial'&&!result.bars.length)e.error='No daily candles returned.';}
+   finish?.({outcome:'ok',count:result.bars.length,totalBars:e.prefix.length});
    return result.bars.length>0;
-  }).catch(error=>{e.error=error.message||'Could not load daily history.';e.retryAt=now()+30000;return false;}).finally(()=>{e.pending=null;e.pendingKind=null;changed();});
+  }).catch(error=>{finish?.({outcome:'failed'});e.error=error.message||'Could not load daily history.';e.retryAt=now()+30000;return false;}).finally(()=>{e.pending=null;e.pendingKind=null;changed();});
   e.pending=task;e.pendingKind=mode;changed();return task;
  }
  function page(symbol,tf,minutes,older=false){
@@ -88,14 +90,16 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
   const boundary=Math.min(Math.ceil(minutes[0].time/step)*step,Math.floor(now()/1000/step)*step);
   const before=older&&(tf==='1m'||e.attempted)?Math.min(boundary,compose(symbol,tf,minutes)[0]?.time??boundary):boundary;
   if(before<=0)return Promise.resolve(false);
+  const finish=diagnostics?.start('native history load',{symbol,timeframe:tf,mode:older?'older':'initial'});
   const task=Promise.resolve().then(()=>readPage(symbol,tf,before)).then(result=>{
    if(!result||!Array.isArray(result.bars)||result.bars.length>1000||result.bars.some(b=>!Number.isSafeInteger(b.time)||b.time%step||b.time>=before))throw Error('Invalid native history page.');
    const merged=new Map(e.prefix.map(b=>[b.time,b]));
    for(const b of result.bars)merged.set(b.time,b);
    e.prefix=[...merged.values()].sort((a,b)=>a.time-b.time).slice(-MAX_BARS);
    e.attempted=true;e.exhausted=result.bars.length===0;e.error=null;e.version++;
+   finish?.({outcome:'ok',count:result.bars.length,totalBars:e.prefix.length});
    return result.bars.length>0;
-  }).catch(error=>{e.error=error.message||'Could not load older candles.';e.retryAt=now()+30000;return false;}).finally(()=>{e.pending=null;changed();});
+  }).catch(error=>{finish?.({outcome:'failed'});e.error=error.message||'Could not load older candles.';e.retryAt=now()+30000;return false;}).finally(()=>{e.pending=null;changed();});
   e.pending=task;changed();return task;
  }
  return {compose,page,dailyNative:symbol=>entry(symbol,'1d').prefix,status:(symbol,tf)=>{const e=entry(symbol,tf);return {pending:!!e.pending&&!['refresh','holiday'].includes(e.pendingKind),holidayRepair:tf==='1d'&&holidayCandidate(scenarioFor(symbol),e.prefix)===e.holiday?.native?e.holiday?.state??null:null,initialPending:tf!=='1m'&&!e.attempted&&!e.error,error:e.error,exhausted:e.exhausted,receivedAt:e.dailyReceivedAt};}};

@@ -3,23 +3,27 @@
 import {MirrorError,providerRetryDelay} from './ProjectXAccountMirror';
 type Route='Contract/available'|'History/retrieveBars';
 type Row=Record<string,unknown>;
+type ProviderTiming=(ms:number)=>void;
+const elapsed=(at:number)=>Math.max(0,Math.round(performance.now()-at));
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const object=(v:unknown):v is Row=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown,max:number):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
 const invalid=()=>new MirrorError(502,'Invalid market data response.');
-async function read(token:string,route:Route,body:Row,field:string,signal:AbortSignal,fetcher:typeof fetch){
+async function read(token:string,route:Route,body:Row,field:string,signal:AbortSignal,fetcher:typeof fetch,onProviderTiming?:ProviderTiming){
  if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
+ const started=performance.now();
  const response=await fetcher('https://api.topstepx.com/api/'+route,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(12000)]),redirect:'error'});
  if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.');
  if(response.status===429)throw new MirrorError(429,'Provider rate limit reached.',route,providerRetryDelay(response.headers.get('Retry-After')));
  if(!response.ok)throw invalid();
  const data:unknown=await response.json();
+ onProviderTiming?.(elapsed(started));
  if(!object(data)||data.success!==true||data.errorCode!==0||!Array.isArray(data[field])||!(data[field] as unknown[]).every(object))throw invalid();
  return data[field] as Row[];
 }
 export type ChartContract={id:string;name:string;description:string;tickSize:number;tickValue:number;activeContract:boolean;symbolId:string|null};
-export async function readChartContracts(token:string,signal:AbortSignal,fetcher:typeof fetch=fetch){
- const rows=await read(token,'Contract/available',{live:false},'contracts',signal,fetcher);
+export async function readChartContracts(token:string,signal:AbortSignal,fetcher:typeof fetch=fetch,onProviderTiming?:ProviderTiming){
+ const rows=await read(token,'Contract/available',{live:false},'contracts',signal,fetcher,onProviderTiming);
  if(rows.length>1000)throw invalid();
  const seen=new Set<string>(),contracts:ChartContract[]=[];
  for(const r of rows){
@@ -38,11 +42,11 @@ export function validChartHistoryPage(value:unknown,now=Date.now()):value is Cha
 }
 // An exclusive, aligned history cursor; provider requests use native minutes/hours.
 // A wide calendar window tolerates weekends/holidays. No invented bars.
-export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now){
+export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:ProviderTiming){
  if(!text(contractId,128)||!validChartHistoryPage(page,now()))throw invalid();
  if(page.timeframe==='1d'){
   const partial=page.dailyMode!=='older',day=86400000,limit=1000,startAt=Math.max(0,page.before-(page.dailyMode==='refresh'?7:400)*day);
-  const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(page.before).toISOString(),unit:4,unitNumber:1,limit,includePartialBar:partial},'bars',signal,fetcher);
+  const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(page.before).toISOString(),unit:4,unitNumber:1,limit,includePartialBar:partial},'bars',signal,fetcher,onProviderTiming);
   if(rows.length>limit)throw invalid();
   const map=new Map<number,{time:number;open:number;high:number;low:number;close:number;volume:number}>();
   for(const r of rows){
@@ -60,7 +64,7 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
  const sourceSeconds=Math.min(seconds,3600),sourceStep=sourceSeconds*1000;
  const startAt=Math.max(0,page.before-Math.max(10*86400000,sourceStep*limit*2));
  const unit=sourceSeconds>=3600?3:2,unitNumber=sourceSeconds/(unit===3?3600:60);
- const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(endAt).toISOString(),unit,unitNumber,limit,includePartialBar:false},'bars',signal,fetcher);
+ const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(endAt).toISOString(),unit,unitNumber,limit,includePartialBar:false},'bars',signal,fetcher,onProviderTiming);
  if(rows.length>limit)throw invalid();
  const map=new Map<number,{time:number;open:number;high:number;low:number;close:number;volume:number}>();
  for(const r of rows){
@@ -83,12 +87,12 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
  }
  return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt:now(),bars:[...buckets.values()]};
 }
-export async function readChartBars(token:string,contractId:string,initial:boolean,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,completedMinute?:number){
+export async function readChartBars(token:string,contractId:string,initial:boolean,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,completedMinute?:number,onProviderTiming?:ProviderTiming){
  if(!text(contractId,128)||typeof initial!=='boolean')throw invalid();
  const at=now();
  if(completedMinute!==undefined&&(!Number.isSafeInteger(completedMinute)||completedMinute%60000!==0||completedMinute<at-86400000||completedMinute+60000>at))throw invalid();
  const endAt=completedMinute===undefined?at:completedMinute+60000,startAt=completedMinute??(endAt-(initial?7*86400000:10*60000)),limit=completedMinute===undefined?(initial?5000:12):2;
- const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(endAt).toISOString(),unit:2,unitNumber:1,limit,includePartialBar:completedMinute===undefined},'bars',signal,fetcher);
+ const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(endAt).toISOString(),unit:2,unitNumber:1,limit,includePartialBar:completedMinute===undefined},'bars',signal,fetcher,onProviderTiming);
  if(rows.length>limit)throw invalid();
  const map=new Map<number,{time:number;open:number;high:number;low:number;close:number;volume:number}>();
  for(const r of rows){

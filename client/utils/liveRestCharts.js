@@ -1,5 +1,6 @@
 // Genuine provider candles. Lazy symbol loading, bounded cache and polling.
 const {LIVE_INTERVALS}=require('./liveMarketCatalogue');
+const {chartRequestDetails,safeChartServerTiming}=require('./liveChartLoadDiagnostics');
 const MAX_BARS=5000;
 function providerChartMarkets(contracts){
  if(!Array.isArray(contracts)||contracts.length>1000)throw Error('Invalid contract catalogue.');
@@ -21,7 +22,7 @@ function mergeRestBars(previous,incoming,initial=false){
  const result=[...map.values()].sort((a,b)=>a.time-b.time).slice(-MAX_BARS);
  return result.length===previous.length&&result.every((b,i)=>b===previous[i])?previous:result;
 }
-function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,polling=true}){
+function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,polling=true,diagnostics=null}){
  let markets=[],series={},visible=[],cursor=0,timer=null,nextAt=0,stopped=false,queue=Promise.resolve(),primary=null;
  const pending=new Map();
  const alive=()=>!stopped&&!signal.aborted;
@@ -34,19 +35,28 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
   signal.addEventListener('abort',abort,{once:true});
  });
  function serial(action,body){
+  const finish=diagnostics?.start('REST queued request',chartRequestDetails(action,body)),enqueued=diagnostics?.elapsed();
+  let queueMs=null,waitMs=0,requestMs=0,attempts=0,rateLimits=0,serverTiming=null,count=null;
   const task=queue.catch(()=>{}).then(async()=>{
+   if(diagnostics)queueMs=diagnostics.elapsed()-enqueued;
    for(let retry=0;retry<3;retry++){
     if(!alive())throw Error('Chart request cancelled.');
+    const waiting=diagnostics?.elapsed();
     await wait(Math.max(0,nextAt-now()));
+    if(diagnostics)waitMs+=diagnostics.elapsed()-waiting;
     if(!alive())throw Error('Chart request cancelled.');
-    try{const value=await request(action,body,signal);nextAt=now()+2250;return value;}
+    const sent=diagnostics?.elapsed();attempts++;
+    try{const value=await request(action,body,signal);if(diagnostics){requestMs+=diagnostics.elapsed()-sent;serverTiming=safeChartServerTiming(value?.timing);count=value?.bars?.length??value?.contracts?.length??null;}nextAt=now()+2250;return value;}
     catch(e){
+     if(diagnostics)requestMs+=diagnostics.elapsed()-sent;
+     if(e.status===429)rateLimits++;
      nextAt=now()+(e.status===429?(e.retryAfterMs??60000)+500:5000);
      if(e.status!==429||e.code==='provider_rate_limited'||e.code==='unknown'||retry===2)throw e;
     }
    }
   });
-  queue=task;return task;
+  const measured=task.then(value=>{finish?.({outcome:'ok',queueMs,waitMs,requestMs,attempts,rateLimits,serverTiming,count});return value;},error=>{finish?.({outcome:alive()?'failed':'cancelled',queueMs,waitMs,requestMs,attempts,rateLimits,httpStatus:Number.isInteger(error?.status)?error.status:null});throw error;});
+  queue=measured;return measured;
  }
  function load(symbol,refresh=false){
   if(!alive())return Promise.reject(Error('Chart request cancelled.'));
@@ -58,7 +68,9 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
   const task=serial('market-bars',{contractId:market.key,initial}).then(data=>{
    if(!alive())throw Error('Chart request cancelled.');
    if(data?.contractId!==market.key||!Number.isFinite(data.receivedAt))throw Error('Invalid market response.');
+   const mergedAt=diagnostics?.elapsed();
    const candles=mergeRestBars(previous?.candles??[],data.bars,initial);
+   if(diagnostics)diagnostics.mark('minute merge',{contract:market.key,timeframe:'1m',count:candles.length,durationMs:diagnostics.elapsed()-mergedAt});
    const requestedEndAt=data.requestedEndAt;
    const partialBar=Number.isFinite(requestedEndAt)?data.bars.find(b=>b.time*1000===Math.floor(requestedEndAt/60000)*60000)??null:null;
    const item={market,contract:market.contract,baseTimeframe:'1m',candles,price:candles.at(-1)?.close,receivedAt:data.receivedAt,requestedEndAt,partialBar,status:'REST candles'};
@@ -88,7 +100,9 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
   if(!market)throw Error('Provider market is unavailable.');
   const data=await serial('market-bars',{contractId:market.key,initial:false,history:{timeframe,before:before*1000,...(dailyMode?{dailyMode}:{})}});
   if(!alive()||data?.contractId!==market.key||data.timeframe!==timeframe||data.before!==before*1000||!Number.isFinite(data.receivedAt)||!Array.isArray(data.bars)||data.bars.length>1000||data.bars.some(b=>b.time>before||(!dailyMode||dailyMode==='older')&&b.time===before))throw Error('Invalid history page.');
-  return {bars:mergeRestBars([],data.bars),searchedFrom:data.searchedFrom/1000,receivedAt:data.receivedAt};
+  const mergedAt=diagnostics?.elapsed(),bars=mergeRestBars([],data.bars);
+  if(diagnostics)diagnostics.mark('history page validation and merge',{contract:market.key,timeframe,...(dailyMode?{dailyMode}:{}),count:bars.length,durationMs:diagnostics.elapsed()-mergedAt});
+  return {bars,searchedFrom:data.searchedFrom/1000,receivedAt:data.receivedAt};
  }
  function setVisible(symbols){visible=[...new Set(symbols)].filter(s=>markets.some(m=>m.displaySymbol===s));}
  async function tick(){
