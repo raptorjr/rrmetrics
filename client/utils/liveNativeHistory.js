@@ -3,7 +3,7 @@
 // custom session alignment are deliberately not inferred from minute bars.
 const {aggregateCandles}=require('./historicalReplay');
 const STEPS=Object.freeze({'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400});
-const MAX_BARS=20000,MAX_SERIES=24;
+const MAX_BARS=20000,MAX_SERIES=24,MAX_PENDING=2;
 const sameBar=(a,b)=>a&&b&&['time','open','high','low','close','volume'].every(k=>a[k]===b[k]);
 function createLiveNativeHistory(readPage,changed,now=Date.now){
  const entries=new Map();
@@ -20,6 +20,15 @@ function createLiveNativeHistory(readPage,changed,now=Date.now){
   const e=entry(symbol,tf);
   if(e.minute===minutes&&e.composedVersion===e.version)return e.bars;
   const boundary=Math.ceil(minutes[0].time/step)*step;
+  // The bounded minute stream eventually drops older candles. Keep the
+  // completed buckets already seen, without freezing its old forming bar.
+  if(e.minute?.length&&minutes[0].time>e.minute[0].time){
+   const oldStart=Math.ceil(e.minute[0].time/step)*step,oldLast=e.minute.at(-1).time;
+   const retained=new Map(e.prefix.map(b=>[b.time,b]));
+   for(const b of e.bars)if(b.time>=oldStart&&b.time<boundary&&b.time+step<=oldLast&&!retained.has(b.time))retained.set(b.time,b);
+   e.prefix=[...retained.values()].sort((a,b)=>a.time-b.time).slice(-MAX_BARS);
+   e.version++;
+  }
   const recent=tf==='1m'?minutes:aggregateCandles(minutes,tf);
   // Retain the initial approximate first bucket only when native history
   // has not supplied it. Never add overlapping REST and streamed volumes.
@@ -35,9 +44,11 @@ function createLiveNativeHistory(readPage,changed,now=Date.now){
   const step=STEPS[tf];if(!step||!minutes?.length)return Promise.resolve(false);
   const e=entry(symbol,tf);if(e.pending)return e.pending;
   if(e.exhausted||now()<e.retryAt||(!older&&(tf==='1m'||e.attempted)))return Promise.resolve(false);
+  if([...entries.values()].filter(v=>v.pending).length>=MAX_PENDING)return Promise.resolve(false);
   if(older&&compose(symbol,tf,minutes).length>=MAX_BARS)return Promise.resolve(false);
-  const boundary=Math.ceil(minutes[0].time/step)*step;
-  const before=older?Math.min(boundary,compose(symbol,tf,minutes)[0]?.time??boundary):boundary;
+  const boundary=Math.min(Math.ceil(minutes[0].time/step)*step,Math.floor(now()/1000/step)*step);
+  const before=older&&(tf==='1m'||e.attempted)?Math.min(boundary,compose(symbol,tf,minutes)[0]?.time??boundary):boundary;
+  if(before<=0)return Promise.resolve(false);
   const task=Promise.resolve().then(()=>readPage(symbol,tf,before)).then(result=>{
    if(!result||!Array.isArray(result.bars)||result.bars.length>1000||result.bars.some(b=>!Number.isSafeInteger(b.time)||b.time%step||b.time>=before))throw Error('Invalid native history page.');
    const merged=new Map(e.prefix.map(b=>[b.time,b]));

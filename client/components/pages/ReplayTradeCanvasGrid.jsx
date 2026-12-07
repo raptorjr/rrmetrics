@@ -776,7 +776,8 @@ const ReplayTradeCanvasGrid = ({
         const series=cacheRef.current.get(widget.getSymbol());
         const history=historyStatus(widget);
         const rawLiveStatus=liveMode?seriesFor(widget.getSymbol())?.status:null;
-        const liveStatus=hostStatus?liveCandleNotice(rawLiveStatus):rawLiveStatus;
+        const historyNotice=nativeHistoryEnabled&&LIVE_NATIVE_STEPS[widget.getTimeframe()]?nativeHistoryRef.current.status(widget.getSymbol(),widget.getTimeframe()):null;
+        const liveStatus=(hostStatus?liveCandleNotice(rawLiveStatus):rawLiveStatus)||(historyNotice?.error?'Older history unavailable':historyNotice?.pending?'Loading older candles…':null);
         if(liveMode&&liveStatus&&liveStatus!=='Connected'&&cell&&!state?.loading)return createPortal(<div role="status" className="absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs text-warning shadow-sm">{liveStatus}</div>,cell,'live-status-'+index);
         const behind=!pagedMode&&series?.loader&&series.loader.nextPageStart+timeframeSeconds(series.baseTimeframe)<=replayTime;
         const waiting=pagedMode&&history!=='ready';
