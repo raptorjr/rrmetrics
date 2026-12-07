@@ -1,0 +1,29 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {createOrderProjection}=require('./liveOrderProjection');
+const contractId='CON.F.US.MNQ.H27';
+const order=(price=100,updatedAt=1000)=>({id:1,contractId,side:'Buy',size:1,type:1,status:1,limitPrice:price,stopPrice:null,trailPrice:null,filledPrice:null,fillVolume:0,updatedAt});
+const event=(price=100,updatedAt=1000,status=1,accountId=7)=>({id:1,contractId,accountId,status,updatedAt,order:status===1?order(price,updatedAt):null});
+const snapshot=(orders=[],other=[])=>({accounts:[{id:7},{id:8}],snapshots:[{accountId:7,positions:[],orders},{accountId:8,positions:[],orders:other}],knownMarkets:{}});
+test('create modify cancel immediately, account isolated and delayed in-flight REST cannot undo newer events',()=>{
+ const p=createOrderProjection(),base=snapshot([],[order(200)]),barrier=p.barrier();
+ p.apply(base,[event()]);assert.equal(p.project(base).snapshots[0].orders[0].limitPrice,100);
+ p.apply(base,[event(101,2000)]);assert.equal(p.project(base).snapshots[0].orders[0].limitPrice,101);
+ p.apply(base,[event(101,3000,3)]);assert.equal(p.project(base).snapshots[0].orders.length,0);
+ const old=snapshot([order(100)],[order(200)]);p.reconcile(old,barrier);
+ assert.equal(p.project(old).snapshots[0].orders.length,0);assert.equal(p.project(old).snapshots[1].orders[0].limitPrice,200);
+ p.apply(old,[event(101,2000)]);assert.equal(p.project(old).snapshots[0].orders.length,0);
+ p.reconcile(base,p.barrier());assert.equal(p.stats().pending,0);
+});
+test('post-event matching REST clears overlay; conflicts require two later polls, reset falls back to canonical snapshot',()=>{
+ const p=createOrderProjection(),base=snapshot();p.apply(base,[event()]);
+ p.reconcile(base,p.barrier());assert.equal(p.project(base).snapshots[0].orders.length,1);
+ p.reconcile(base,p.barrier());assert.equal(p.project(base).snapshots[0].orders.length,0);assert.equal(p.stats().conflicts,1);
+ p.apply(base,[event(101,2000)]);const matching=snapshot([order(101,2000)]);p.reconcile(matching,p.barrier());assert.equal(p.stats().pending,0);
+ p.apply(matching,[event(102,3000)]);p.reset();assert.equal(p.project(matching),matching);
+});
+test('malformed or cross-account updates do not create rows; stale REST row is not resurrected by old event',()=>{
+ const p=createOrderProjection(),base=snapshot([order(200,3000)]);
+ p.apply(base,[event(100,1000),event(100,4000,1,9),{...event(100,4000),order:{}}]);
+ assert.equal(p.project(base),base);assert.equal(p.stats().rejected,3);
+});

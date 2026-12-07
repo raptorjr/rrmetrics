@@ -879,3 +879,5 @@ Live: date-selectable daily session comparison for the active daily chart, inclu
 Session indicator labels move below the measured OHLCV and indicator legend stack, retaining overlap and minimum-width checks; palette changes are implemented in the shared TradeCanvas fork. Pinned TradeCanvas preview 5633f48 (PR #30; CI, tests and publication passed). Browser visual verification remains pending.
 
 User Hub diagnostics under Connections report per-type cumulative events, last event/relay/REST receipt times and a sanitized copy report. No change to polling cadence or provider order operations.
+
+Read-only pending orders update directly from validated User Hub events; REST remains canonical with race-safe reconciliation and fallback. Diagnostics report applied, pending, rejected and conflicting projections. Positions and account balances remain REST-only.

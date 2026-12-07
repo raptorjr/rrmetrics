@@ -27,7 +27,7 @@ test('stream failure text is allowlisted and never renders raw provider messages
 test('User hub diagnostics distinguish heartbeat receipts from new events and expose only allowlisted metadata',()=>{
  const batch={count:2,lastEventAt:1000,rejectedTrades:0,diagnostics:{counts:{account:0,order:2,position:0,trade:0,secret:99},lastEventKind:'order',unrecognizedCount:1,subscribedAccountCount:2,secret:'private'}};
  const first=userStreamDiagnostics(null,batch,1100);
- assert.deepEqual(first,{count:2,counts:{account:0,order:2,position:0,trade:0},lastEventKind:'order',lastEventAt:1000,lastEventReceivedAt:1100,lastRelayAt:1100,unrecognizedCount:1,subscribedAccountCount:2,rejectedTrades:0});
+ assert.deepEqual(first,{count:2,counts:{account:0,order:2,position:0,trade:0},lastEventKind:'order',lastEventAt:1000,lastEventReceivedAt:1100,lastRelayAt:1100,unrecognizedCount:1,subscribedAccountCount:2,rejectedTrades:0,rejectedOrders:null});
  const heartbeat=userStreamDiagnostics(first,batch,1200);assert.equal(heartbeat.lastRelayAt,1200);assert.equal(heartbeat.lastEventReceivedAt,1100);
  assert.equal(userStreamDiagnostics(heartbeat,{...batch,count:3},1300),heartbeat);
  assert.equal(userStreamDiagnostics(heartbeat,{...batch,diagnostics:{...batch.diagnostics,lastEventKind:'secret'}},1300),heartbeat);

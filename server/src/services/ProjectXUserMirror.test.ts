@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {connectUserMirror,createUserMirrorEvents,normalizeMonitorIds} from './ProjectXUserMirror';
+import {connectUserMirror,createUserMirrorEvents,normalizeMonitorIds,normalizeStreamOrder} from './ProjectXUserMirror';
 test('one User hub subscribes to all monitored accounts, with no login or market calls',async()=>{
  const calls:unknown[]=[];let opened=0,closed=false;
  const hub=await connectUserMirror('fixture',[7,8],new AbortController().signal,()=>{},async(token)=>{
@@ -42,4 +42,13 @@ test('User hub diagnostic counts are cumulative, typed, and never expose raw unk
  const heartbeat=events.drain();assert.equal(heartbeat.dirty,false);assert.deepEqual(heartbeat.diagnostics,batch.diagnostics);
  assert.equal(heartbeat.lastEventAt,batch.lastEventAt);
  assert.equal(first.diagnostics.counts.order,0);
+});
+
+test('validates documented order updates and terminal events, scoped to monitored accounts',()=>{
+ const allowed=new Set([7]),o={id:1,accountId:7,contractId:'CON.F.US.MNQ.H27',updateTimestamp:'2026-12-07T20:00:00Z',type:1,side:0,size:1,status:1,limitPrice:20000,stopPrice:null,fillVolume:0};
+ const event=normalizeStreamOrder([o],allowed);assert.equal(event?.order?.limitPrice,20000);assert.equal(event?.order?.side,'Buy');
+ assert.equal(normalizeStreamOrder([{...o,status:3}],allowed)?.order,null);
+ assert.equal(normalizeStreamOrder([{...o,accountId:8}],allowed),null);assert.equal(normalizeStreamOrder([{...o,limitPrice:null}],allowed),null);assert.equal(normalizeStreamOrder([{...o,status:0}],allowed),null);
+ const events=createUserMirrorEvents([7]);events.event('GatewayUserOrder',[o]);events.event('GatewayUserOrder',[{...o,status:3}]);events.event('GatewayUserOrder',[{...o,accountId:8}]);
+ const batch=events.drain();assert.equal(batch.orders.length,2);assert.equal(batch.rejectedOrders,1);assert.equal(batch.orders[1].order,null);assert.deepEqual(events.drain().orders,[]);
 });
