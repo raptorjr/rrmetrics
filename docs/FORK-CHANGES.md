@@ -895,3 +895,5 @@ Live statistics Month and Account now read the selected physical provider accoun
 Live statistics keep the period/source label on one line, move imported-history freshness and caveats into its tooltip, and reserve the optional closed-trade P/L row across all scopes when required. Removes the scope-dependent footer height; preserves visible partial/unavailable history labels and the existing data sources.
 
 Provider Live loading/disconnected chart area no longer renders the obsolete fallback market selector and delivery label. TradeCanvas remains the market selector when ready; internal read-only sidebar focus fallback and provider requests are unchanged.
+
+Live Trade history now reads selected-account canonical database history with Today (default), Month and Account scopes, server-side 25-trade pagination, expanded raw executions and separate paginated other executions. Reuses journal statistics reconstruction, retains rolling provider history only for risk and current Today statistics. No additional provider requests or history writes.

@@ -8,7 +8,7 @@ import * as pxConnDb from '../db/projectx-connections';
 import { decrypt } from '../utils/crypto';
 import { ProjectXAPI } from '../services/ProjectXAPI';
 import { MirrorError, readProjectXMirror, validMirrorTokenExpiry } from '../services/ProjectXAccountMirror';
-import {readProjectXJournalStatistics} from '../services/ProjectXJournalStatistics';
+import {readProjectXJournalStatistics,readProjectXJournalHistory} from '../services/ProjectXJournalStatistics';
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents } from '../services/ProjectXUserMirror';
 import {connectMarketMirror,createMarketMirrorEvents} from '../services/ProjectXMarketMirror';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
@@ -85,6 +85,19 @@ live.post('/api/live/journal-statistics',async c=>{
   const stats=readProjectXJournalStatistics(db,user.id,id,accountId,px.reinstated_order_keys??[]);
   return c.json({...stats,connectionId:id,journalSelected:!!px.selected_accounts?.includes(accountId),autoSyncEnabled:!!px.auto_sync_enabled});
  }catch{return c.json({error:'Imported statistics unavailable.'},500);}
+});
+live.post('/api/live/journal-history',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId,accountId=body?.accountId,scope=body?.scope,page=body?.page,otherPage=body?.otherPage;
+ if(typeof id!=='string'||!id||id.length>128||!Number.isSafeInteger(accountId)||accountId<=0||(scope!=='today'&&scope!=='month'&&scope!=='account')||!Number.isSafeInteger(page)||page<0||page>100000||!Number.isSafeInteger(otherPage)||otherPage<0||otherPage>100000)return c.json({error:'Invalid Live history selection.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
+ const known=mirrorAccounts.get(id);
+ if(!known||known.owner!==user.id||Date.now()-known.at>120000||!known.monitored.includes(accountId))return c.json({error:'Account not available in Live.'},409);
+ try{
+  const px=await pxConnDb.findByBrokerConnectionId(db,id);
+  if(!px)return c.json({error:'Journal connection unavailable.'},404);
+  return c.json({...readProjectXJournalHistory(db,user.id,id,accountId,scope,page,otherPage,px.reinstated_order_keys??[]),connectionId:id});
+ }catch{return c.json({error:'Imported trade history unavailable.'},500);}
 });
 function monitorIds(db:Db,id:string):number[]|null{
  const row=db.prepare('SELECT account_ids_json FROM projectx_monitor_settings WHERE broker_connection_id=?').get(id) as {account_ids_json:string}|undefined;

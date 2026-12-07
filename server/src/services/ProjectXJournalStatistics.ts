@@ -2,7 +2,7 @@
 // importer. No provider traffic, writes, name matching or copy multipliers.
 import {createRequire} from 'node:module';
 import type {Db} from '../db/connection';
-import {reconstructProjectXPositions,type ProjectXTradeLeg} from './ProjectXReconstruction';
+import {reconstructProjectXPositions,type ProjectXTradeLeg,type ReconstructedPosition} from './ProjectXReconstruction';
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
 const require=createRequire(import.meta.url);
 const {calculateTradeStats}=require('../../../client/utils/backtestingReplay.js') as {calculateTradeStats:(rows:{pnl:number}[])=>{total:number;wins:number;losses:number;breakeven:number;winRate:number;grossProfit:number;grossLoss:number;netPnl:number;profitFactor:number|null}};
@@ -10,9 +10,9 @@ const {replayTradingDay}=require('../../../client/utils/replayDailyStats.js') as
 const MAX_LEGS=100000;
 type Row={trade_id:number;raw_json:string;updated_at:string};
 type Scope=ReturnType<typeof calculateTradeStats>&{realizedPnl:number};
-export function readProjectXJournalStatistics(db:Db,userId:string,connectionId:string,accountId:number,overrides:readonly string[]=[],now=Date.now()){
+function readJournalAccount(db:Db,userId:string,connectionId:string,accountId:number,overrides:readonly string[],now:number){
  const day=replayTradingDay(now/1000);
- const empty={accountId,day,scopes:null as {today:Scope;month:Scope;account:Scope}|null,lastImportedAt:null as number|null,missingCosts:false};
+ const empty={accountId,day,lastImportedAt:null as number|null,missingCosts:false,legs:null as ProjectXTradeLeg[]|null,active:[] as ProjectXTradeLeg[],positions:[] as ReconstructedPosition[]};
  const rows=db.prepare(`SELECT l.trade_id,l.raw_json,l.updated_at FROM projectx_trade_legs l
  JOIN broker_connections b ON b.id=l.broker_connection_id
  WHERE b.owner=? AND b.broker='projectx' AND l.broker_connection_id=? AND l.account_id=?
@@ -33,15 +33,42 @@ export function readProjectXJournalStatistics(db:Db,userId:string,connectionId:s
  const reconstructed=reconstructProjectXPositions(legs,evidence);
  const active=legs.filter(leg=>!leg.voided||evidence.has(leg.accountId+':'+leg.orderId));
  const missingCosts=active.some(l=>l.fees===null||l.commissions===null);
+ return {...empty,legs,active,positions:reconstructed.positions,lastImportedAt:lastImportedAt||null,missingCosts,status:reconstructed.warnings.length?'incomplete' as const:'available' as const};
+}
+export function readProjectXJournalStatistics(db:Db,userId:string,connectionId:string,accountId:number,overrides:readonly string[]=[],now=Date.now()){
+ const {legs,active,positions:completed,...meta}=readJournalAccount(db,userId,connectionId,accountId,overrides,now);
+ const day=meta.day;
+ if(!legs||!day)return {...meta,scopes:null};
  // The canonical importer treats absent costs as zero; disclose that
  // assumption rather than silently inventing fees. Cash P/L is assigned
  // to execution days, round trips to their final exit day.
  const scope=(includes:(date:string)=>boolean):Scope=>{
-  const positions=reconstructed.positions.filter(p=>includes(replayTradingDay(Date.parse(p.exitTime)/1000)??''));
+  const positions=completed.filter(p=>includes(replayTradingDay(Date.parse(p.exitTime)/1000)??''));
   const cents=active.filter(l=>includes(replayTradingDay(Date.parse(l.creationTimestamp)/1000)??'')).reduce((sum,l)=>sum+Math.round(((l.profitAndLoss??0)-(l.fees??0)-(l.commissions??0))*100),0);
   return {...calculateTradeStats(positions.map(p=>({pnl:p.netPL}))),realizedPnl:cents/100};
  };
- return {...empty,lastImportedAt:lastImportedAt||null,missingCosts,
-  status:reconstructed.warnings.length?'incomplete' as const:'available' as const,
-  scopes:{today:scope(d=>d===day),month:scope(d=>d.startsWith(day.slice(0,7)+'-')),account:scope(()=>true)}};
+ return {...meta,scopes:{today:scope(d=>d===day),month:scope(d=>d.startsWith(day.slice(0,7)+'-')),account:scope(()=>true)}};
+}
+
+// Reconstruct across the entire saved account before filtering; an entry
+// before the selected period must still accompany its closing trade.
+export type JournalHistoryScope='today'|'month'|'account';
+const HISTORY_PAGE_SIZE=25;
+export function readProjectXJournalHistory(db:Db,userId:string,connectionId:string,accountId:number,scope:JournalHistoryScope,page:number,otherPage:number,overrides:readonly string[]=[],now=Date.now()){
+ const {legs,active,positions,...meta}=readJournalAccount(db,userId,connectionId,accountId,overrides,now);
+ const empty={...meta,scope,page:0,otherPage:0,total:null as number|null,otherTotal:null as number|null,trades:[] as ProjectXTradeLeg[],grouped:{positions:[] as ReconstructedPosition[],incomplete:meta.status==='incomplete'},otherExecutions:[] as ProjectXTradeLeg[]};
+ if(!legs||!meta.day)return empty;
+ const day=meta.day;
+ const includes=(timestamp:string)=>{
+  const date=replayTradingDay(Date.parse(timestamp)/1000);
+  return scope==='account'||date!==null&&(scope==='today'?date===day:date.slice(0,7)===day.slice(0,7));
+ };
+ const used=new Set(positions.flatMap(p=>p.tradeIds));
+ const closed=positions.filter(p=>includes(p.exitTime)).sort((a,b)=>Date.parse(b.exitTime)-Date.parse(a.exitTime)||b.positionKey.localeCompare(a.positionKey));
+ const other=legs.filter(l=>!used.has(l.id)&&includes(l.creationTimestamp)).sort((a,b)=>Date.parse(b.creationTimestamp)-Date.parse(a.creationTimestamp)||b.id-a.id);
+ const clamp=(n:number,total:number)=>Math.min(Math.max(0,n),Math.max(0,Math.ceil(total/HISTORY_PAGE_SIZE)-1));
+ const actualPage=clamp(page,closed.length),actualOther=clamp(otherPage,other.length);
+ const selected=closed.slice(actualPage*HISTORY_PAGE_SIZE,(actualPage+1)*HISTORY_PAGE_SIZE);
+ const ids=new Set(selected.flatMap(p=>p.tradeIds));
+ return {...empty,page:actualPage,otherPage:actualOther,total:closed.length,otherTotal:other.length,trades:legs.filter(l=>ids.has(l.id)),grouped:{positions:selected,incomplete:meta.status==='incomplete'},otherExecutions:other.slice(actualOther*HISTORY_PAGE_SIZE,(actualOther+1)*HISTORY_PAGE_SIZE)};
 }
