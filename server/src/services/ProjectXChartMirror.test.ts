@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readChartContracts,readChartBars} from './ProjectXChartMirror';
+import {readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage} from './ProjectXChartMirror';
 import {MirrorError} from './ProjectXAccountMirror';
 const signal=new AbortController().signal;
 const response=(field:string,rows:unknown[])=>new Response(JSON.stringify({success:true,errorCode:0,[field]:rows}));
@@ -37,4 +37,18 @@ test('completed-candle reconciliation uses exact minute, excludes forming and ov
  }) as typeof fetch,()=>now,start);
  assert.equal(result.bars.length,1);assert.equal(result.bars[0].volume,30);
  await assert.rejects(readChartBars('fixture',contract.id,false,signal,fetch,()=>now,start+60000),MirrorError);
+});
+
+test('native hourly pages use an exclusive aligned cursor and no partial candle',async()=>{
+ const before=Date.parse('2026-12-07T16:00:00Z'),page={timeframe:'1h',before};
+ const result=await readChartHistoryPage('fixture',contract.id,page,signal,(async(url,opts)=>{
+  const body=JSON.parse(String(opts?.body));
+  assert.equal(body.unit,3);assert.equal(body.unitNumber,1);assert.equal(body.limit,1000);assert.equal(body.includePartialBar,false);
+  assert.equal(Date.parse(body.endTime),before-1);
+  return response('bars',[{t:new Date(before-3600000).toISOString(),o:100,h:103,l:99,c:102,v:500}]);
+ }) as typeof fetch,()=>before+1000);
+ assert.equal(result.bars[0].time,(before-3600000)/1000);assert.equal(result.bars[0].volume,500);
+ assert.equal(validChartHistoryPage({timeframe:'1d',before},before),false);
+ assert.equal(validChartHistoryPage({timeframe:'1h',before:before+60000},before+100000),false);
+ await assert.rejects(readChartHistoryPage('fixture',contract.id,page,signal,(async()=>response('bars',[{t:new Date(before-60000).toISOString(),o:100,h:103,l:99,c:102,v:500}])) as typeof fetch,()=>before+1000),MirrorError);
 });

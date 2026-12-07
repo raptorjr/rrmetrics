@@ -853,3 +853,5 @@ Live uses the native TradeCanvas connection and market status indicators with ho
 Provider Live diagnostics can copy the actual per-chart drawing IDs and anchor coordinates, with symbol, timeframe, magnet mode and drawing sync flag, without normalizing through saved layout capture. Use to diagnose reported mismatched horizontal ray prices.
 
 TradeCanvas preview 38c77f5 provides magnet-aware price crosshair and axis labels before drawing placement; normal pointer and freehand placement stay unchanged.
+
+Provider Live loads native completed intraday history by timeframe and requests older pages near the left edge, with bounded shared cache. Recent candles still come from existing minute snapshots; overlapping initial buckets are replaced rather than summed. Daily/custom intervals retain old resampling pending alignment verification.

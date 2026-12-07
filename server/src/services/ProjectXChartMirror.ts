@@ -28,6 +28,29 @@ export async function readChartContracts(token:string,signal:AbortSignal,fetcher
  }
  return contracts.sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
 }
+const HISTORY_INTERVALS:Record<string,number>={'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400};
+export type ChartHistoryPage={timeframe:string;before:number};
+export function validChartHistoryPage(value:unknown,now=Date.now()):value is ChartHistoryPage{
+ if(!object(value)||typeof value.timeframe!=='string'||!Object.hasOwn(HISTORY_INTERVALS,value.timeframe)||!finite(value.before)||!Number.isSafeInteger(value.before))return false;
+ const seconds=HISTORY_INTERVALS[value.timeframe];return value.before% (seconds*1000)===0&&value.before>0&&value.before<=now;
+}
+// An exclusive, aligned history cursor; provider requests use native minutes/hours.
+// A wide calendar window tolerates weekends/holidays. No invented bars.
+export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now){
+ if(!text(contractId,128)||!validChartHistoryPage(page,now()))throw invalid();
+ const seconds=HISTORY_INTERVALS[page.timeframe],step=seconds*1000,limit=1000,endAt=page.before-1;
+ const startAt=Math.max(0,page.before-Math.max(10*86400000,step*limit*2));
+ const unit=seconds>=3600?3:2,unitNumber=seconds/(unit===3?3600:60);
+ const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(endAt).toISOString(),unit,unitNumber,limit,includePartialBar:false},'bars',signal,fetcher);
+ if(rows.length>limit)throw invalid();
+ const map=new Map<number,{time:number;open:number;high:number;low:number;close:number;volume:number}>();
+ for(const r of rows){
+  const t=typeof r.t==='string'?Date.parse(r.t):NaN;
+  if(!finite(t)||t%step||t<Math.floor(startAt/step)*step||t>=page.before||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
+  map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
+ }
+ return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt:now(),bars:[...map.values()].sort((a,b)=>a.time-b.time)};
+}
 export async function readChartBars(token:string,contractId:string,initial:boolean,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,completedMinute?:number){
  if(!text(contractId,128)||typeof initial!=='boolean')throw invalid();
  const at=now();
