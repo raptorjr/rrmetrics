@@ -1,0 +1,31 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {captureDailyCandleDiagnostics}=require('./liveDailyCandleDiagnostics');
+const t=Date.parse('2026-12-03T23:00:00Z');
+const bar=(time,close=12)=>({time,open:10,high:14,low:9,close,volume:5,privateData:'not copied'});
+const widget=(tf,data)=>({getTimeframe:()=>tf,getSymbol:()=>'MGCZ26',getChart:()=>({getData:()=>data,getEffectiveTimeZone:()=> 'Europe/Oslo',getChartType:()=> 'candlestick'})});
+test('daily diagnostics compare exact provider timestamps and chart OHLCV without rewriting session labels',()=>{
+ const provider=[bar(t/1000),bar(t/1000+86400),bar(t/1000+2*86400)];
+ const data=[bar(t),bar(t+86400000,13),bar(t+3*86400000)];
+ const grid={getWidgets:()=>[widget('1m',[]),widget('1d',data)]};
+ const report=captureDailyCandleDiagnostics(grid,()=>({contractId:'CON.F.US.MGC.Z26',bars:provider,status:{receivedAt:t}}),()=>t);
+ assert.equal(report.charts.length,1);
+ const c=report.charts[0];
+ assert.equal(c.index,1);assert.equal(c.contractId,'CON.F.US.MGC.Z26');assert.equal(c.chartTimeZone,'Europe/Oslo');
+ assert.equal(c.provider[0].utc,'2026-12-03T23:00:00.000Z');
+ assert.match(c.provider[0].chicago,/17:00/);
+ assert.deepEqual(c.matches.map(m=>m.result),['exact OHLCV match','different OHLCV','timestamp missing from chart sample']);
+ assert.deepEqual(c.matches[1].differentFields,['close']);assert.equal(c.chartOnlyTimestamps.length,1);
+ assert.equal(JSON.stringify(report).includes('privateData'),false);
+});
+test('capture is bounded to recent bars and distinguishes unavailable provider data',()=>{
+ const bars=Array.from({length:30},(_,i)=>bar(t/1000+i*86400));
+ const data=bars.map(b=>({...b,time:b.time*1000}));
+ const grid={getWidgets:()=>[widget('1d',data)]};
+ let c=captureDailyCandleDiagnostics(grid,()=>({bars,status:{pending:true}}),()=>t).charts[0];
+ assert.equal(c.providerCount,30);assert.equal(c.chartCount,30);assert.equal(c.provider.length,12);assert.equal(c.chartData.length,12);
+ assert.ok(c.matches.every(m=>m.result==='exact OHLCV match'));assert.equal(c.providerPending,true);
+ c=captureDailyCandleDiagnostics(grid,()=>({bars:[],status:{error:'untrusted message'}}),()=>t).charts[0];
+ assert.equal(c.providerCount,0);assert.equal(c.providerError,true);assert.equal(c.matches.length,0);assert.equal(c.chartOnlyTimestamps.length,12);
+ assert.equal(JSON.stringify(c).includes('untrusted message'),false);
+});
