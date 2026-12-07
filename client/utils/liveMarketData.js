@@ -27,6 +27,7 @@ function createMinuteSeries(history,cutoff){
    if(k<latest-(MAX_BARS-1)*MINUTE)return false;
    latest=Math.max(latest,k);
    let b=buckets.get(k);
+   if(b?.sealed)return false;
    if(!b)b={bar:{time:k/1000,open:t.price,high:t.price,low:t.price,close:t.price,volume:t.volume},first:t.ms,last:t.ms};
    else{
     const bar={...b.bar,high:Math.max(b.bar.high,t.price),low:Math.min(b.bar.low,t.price),volume:b.bar.volume+t.volume};
@@ -37,6 +38,11 @@ function createMinuteSeries(history,cutoff){
    buckets.set(k,b);
    for(const k of buckets.keys())if(k<latest-(MAX_BARS-1)*MINUTE)buckets.delete(k);
    return true;
+  },
+  reconcile(bar){
+   const k=bar?.time*1000;
+   if(!Number.isSafeInteger(k)||k%MINUTE||k<cutoff||k<latest-(MAX_BARS-1)*MINUTE||![bar.open,bar.high,bar.low,bar.close,bar.volume].every(finite)||bar.volume<0||bar.high<Math.max(bar.open,bar.close,bar.low)||bar.low>Math.min(bar.open,bar.close,bar.high))return false;
+   buckets.set(k,{bar:{...bar},sealed:true});latest=Math.max(latest,k);return true;
   },
   snapshot(){return [...initial,...[...buckets.values()].sort((a,b)=>a.bar.time-b.bar.time).map(b=>b.bar)].slice(-MAX_BARS);}
  };

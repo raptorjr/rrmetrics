@@ -25,3 +25,16 @@ test('partial minute bars retain provider timestamp, order and volume; no synthe
  await assert.rejects(readChartBars('fixture',contract.id,true,signal,(async()=>response('bars',[{...bar(0),h:90}])) as typeof fetch,()=>now),MirrorError);
  await assert.rejects(readChartContracts('fixture',signal,(async()=>new Response('',{status:429,headers:{'Retry-After':'120'}})) as typeof fetch),e=>e instanceof MirrorError&&e.status===429&&e.retryAfterMs===120000);
 });
+
+test('completed-candle reconciliation uses exact minute, excludes forming and overlapping candles',async()=>{
+ const start=Date.parse('2026-12-07T15:00:00Z'),now=start+65000;
+ const bar=(t:number)=>({t:new Date(t).toISOString(),o:100,h:102,l:99,c:101,v:30});
+ const result=await readChartBars('fixture',contract.id,false,signal,(async(url,opts)=>{
+  const body=JSON.parse(String(opts?.body));
+  assert.equal(body.startTime,new Date(start).toISOString());assert.equal(body.endTime,new Date(start+60000).toISOString());
+  assert.equal(body.includePartialBar,false);assert.equal(body.limit,2);
+  return response('bars',[bar(start),bar(start+60000)]);
+ }) as typeof fetch,()=>now,start);
+ assert.equal(result.bars.length,1);assert.equal(result.bars[0].volume,30);
+ await assert.rejects(readChartBars('fixture',contract.id,false,signal,fetch,()=>now,start+60000),MirrorError);
+});

@@ -23,3 +23,5 @@ test('REST snapshot cannot make failed WebSocket streams look connected',()=>{
 });
 
 test('stale snapshots are visibly degraded even when a refresh is in progress',()=>{const {providerStatus}=require('./liveProviderConnections');assert.equal(providerStatus({snapshot:{},mode:'rest',status:'Refreshing',stale:true},true),'Degraded');});
+
+test('scheduled market closure is not a degraded provider connection',()=>{const {providerStatus}=require('./liveProviderConnections');assert.equal(providerStatus({snapshot:{},mode:'websocket-market',status:'Connected',marketStream:'Market closed · waiting for scheduled reopening'},true),'Market closed');});
