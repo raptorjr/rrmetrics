@@ -875,3 +875,5 @@ Live: evidence-only Thanksgiving 2026 hourly session comparison for MGCG27, usin
 Live: automatically split the verified MGCG27 Thanksgiving 2026 combined daily candle for chart display only when actual hourly history fully reconciles, retaining native bars and explicit diagnostic provenance. Other contracts/dates remain unchanged.
 
 Live: date-selectable daily session comparison for the active daily chart, including nearby native and chart OHLCV and DST-aware hourly session hypotheses. Evidence only; no additional automatic provider requests or candle changes.
+
+Session indicator labels move below the measured OHLCV and indicator legend stack, retaining overlap and minimum-width checks; palette changes are implemented in the shared TradeCanvas fork. Requires the matching TradeCanvas preview before deployment.
