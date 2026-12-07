@@ -118,7 +118,7 @@ test('Live statistics and history share one period and keep prior same-account c
  assert.match(workspace,/historyCurrent&&historyKnown\?/);
  assert.match(workspace,/historyRetained\?'Loading '/);
  assert.match(workspace,/inert=\{historyRetained\|\|historyError\}/);
- assert.match(workspace,/key=\{selectedKey\+':'+history.scope\+':'+history.page\}/);
+ assert.ok(workspace.includes("key={selectedKey+':'+history.scope+':'+history.page}"));
  assert.match(workspace,/setHistoryFailure\(historyKey\)/);
  assert.match(panel,/const statsScope=period\?\?localScope/);
  assert.match(panel,/const setStatsScope=onPeriodChange\?\?setLocalScope/);
