@@ -54,7 +54,7 @@ test('closed-market gap produces no fictitious shaded session and weekends are c
  assert.deepEqual(sessionRegions([s],v),[]);
  assert.equal(sessionRegions([s],v,false).length,1);
 });
-test('background rectangles, clear vertical lines and bottom labels use native style controls without price data',()=>{
+test('background rectangles, clear vertical lines and measured top labels use native style controls without price data',()=>{
  const origin=ts('2026-01-05T09:00:00Z'),v=vp(Array.from({length:5},(_,i)=>origin+i*hour));
  const out=sessionsIndicator.calculate([],{params:{asiaEnabled:false,londonEnabled:false,newYorkEnabled:false,custom1Enabled:true,custom1Start:'09:30',custom1End:'12:00',opacity:12}});
  assert.equal(out.values.size,0);
@@ -63,11 +63,17 @@ test('background rectangles, clear vertical lines and bottom labels use native s
  assert.deepEqual(r,{x:18,y:15,width:50,height:200,color:style.colors[6],alpha:.12});
  const calls=[];
  const ctx=new Proxy({measureText:()=>({width:20})},{get:(target,key)=>target[key]??((...args)=>calls.push([key,...args])),set:(target,key,value)=>{target[key]=value;return true;}});
- sessionsIndicator.render(ctx,out,v,style,{displayTimeZone:'UTC'});
+ sessionsIndicator.render(ctx,out,v,style,{displayTimeZone:'UTC',legendBottom:65});
  assert.ok(calls.some(c=>c[0]==='setLineDash'&&c[1].join(',')==='6,4'));
  assert.ok(calls.some(c=>c[0]==='moveTo'&&c[1]===18&&c[2]===15));
  assert.ok(calls.some(c=>c[0]==='lineTo'&&c[2]===215));
- assert.ok(calls.some(c=>c[0]==='fillText'&&c[1]==='Custom 1'&&c[3]===203));
+ assert.ok(calls.some(c=>c[0]==='fillText'&&c[1]==='Custom 1'&&c[3]===71));
+ calls.length=0;
+ sessionsIndicator.render(ctx,out,v,style,{displayTimeZone:'UTC',legendBottom:95});
+ assert.ok(calls.some(c=>c[0]==='fillText'&&c[3]===101));
+ calls.length=0;
+ sessionsIndicator.render(ctx,out,v,style,{displayTimeZone:'UTC',legendBottom:210});
+ assert.ok(!calls.some(c=>c[0]==='fillText'));
  assert.deepEqual(sessionsIndicator.backgroundRects(out,v,{...style,plots:{custom1Background:{visible:false}}},{displayTimeZone:'UTC'}),[]);
  assert.equal(sessionsIndicator.update([],{},out),out);
  const grid=fs.readFileSync(path.join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');

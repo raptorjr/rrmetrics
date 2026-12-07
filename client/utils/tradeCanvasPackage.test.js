@@ -232,3 +232,9 @@ test('pinned TradeCanvas supports host-driven native countdown',()=>{
  const {Chart}=require('@tradecanvas/chart');
  assert.equal(typeof Chart.prototype.setHostBarCountdown,'function');
 });
+
+
+test('pinned TradeCanvas exposes measured legend clearance to overlay indicators',()=>{
+ const {IndicatorEngine}=require('@tradecanvas/core');
+ assert.equal(typeof IndicatorEngine.prototype.setLegendBottomReader,'function');
+});

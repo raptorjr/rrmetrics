@@ -182,16 +182,17 @@ const sessionsIndicator={
    ctx.stroke();
   }
   if(output.meta.showLabels){
-   ctx.globalAlpha=1;ctx.font='11px sans-serif';ctx.textAlign='center';ctx.textBaseline='bottom';
+   ctx.globalAlpha=1;ctx.font='11px sans-serif';ctx.textAlign='center';ctx.textBaseline='top';
+   const labelTop=Math.max(y,Number.isFinite(context?.legendBottom)?context.legendBottom:y)+6;
    const occupied=[-Infinity,-Infinity,-Infinity];
    for(const r of [...all].sort((a,b)=>a.x0-b.x0||a.x1-b.x1)){
     if(!plotVisible(style,r.session.key+'Background')&&!plotVisible(style,r.session.key+'Boundary'))continue;
     const w=ctx.measureText(r.session.name).width+8;if(r.x1-r.x0<w)continue;
     const x=(r.x0+r.x1)/2,lo=x-w/2,hi=x+w/2;
     const row=occupied.findIndex(end=>end<=lo);
-    if(row<0||12+row*14+12>height)continue;
+    if(row<0||labelTop+row*14+12>y+height)continue;
     occupied[row]=hi;ctx.fillStyle=plotColor(style,r.session.colorIndex+1);
-    ctx.fillText(r.session.name,x,y+height-12-row*14);
+    ctx.fillText(r.session.name,x,labelTop+row*14);
    }
   }
   ctx.restore();
