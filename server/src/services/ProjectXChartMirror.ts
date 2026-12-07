@@ -39,19 +39,33 @@ export function validChartHistoryPage(value:unknown,now=Date.now()):value is Cha
 export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now){
  if(!text(contractId,128)||!validChartHistoryPage(page,now()))throw invalid();
  const seconds=HISTORY_INTERVALS[page.timeframe],step=seconds*1000,limit=1000,endAt=page.before;
- const startAt=Math.max(0,page.before-Math.max(10*86400000,step*limit*2));
- const unit=seconds>=3600?3:2,unitNumber=seconds/(unit===3?3600:60);
+ // Use the verified hourly source for multi-hour intervals. This avoids
+ // assuming a provider-specific multi-hour anchor or supported multiplier.
+ const sourceSeconds=Math.min(seconds,3600),sourceStep=sourceSeconds*1000;
+ const startAt=Math.max(0,page.before-Math.max(10*86400000,sourceStep*limit*2));
+ const unit=sourceSeconds>=3600?3:2,unitNumber=sourceSeconds/(unit===3?3600:60);
  const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(endAt).toISOString(),unit,unitNumber,limit,includePartialBar:false},'bars',signal,fetcher);
  if(rows.length>limit)throw invalid();
  const map=new Map<number,{time:number;open:number;high:number;low:number;close:number;volume:number}>();
  for(const r of rows){
   const t=typeof r.t==='string'?Date.parse(r.t):NaN;
-  if(!finite(t)||t%step||t<Math.floor(startAt/step)*step||t>page.before||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
+  if(!finite(t)||t%sourceStep||t<Math.floor(startAt/sourceStep)*sourceStep||t>page.before||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
   // Request through the boundary so the preceding candle is complete;
   // discard any inclusive-boundary candle without moving the page cursor.
   if(t<page.before)map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
  }
- return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt:now(),bars:[...map.values()].sort((a,b)=>a.time-b.time)};
+ const source=[...map.values()].sort((a,b)=>a.time-b.time);
+ const buckets=new Map<number,typeof source[number]>();
+ // A limit-truncated oldest bucket cannot be certified complete. Leave it
+ // for the next exclusive page rather than publish understated OHLCV.
+ const oldest=source[0]?.time,skipOldest=sourceSeconds<seconds&&rows.length===limit&&oldest!==undefined&&oldest%seconds!==0?Math.floor(oldest/seconds)*seconds:null;
+ for(const b of source){
+  const time=Math.floor(b.time/seconds)*seconds;if(time===skipOldest)continue;
+  const prior=buckets.get(time);
+  if(!prior)buckets.set(time,{...b,time});
+  else{prior.high=Math.max(prior.high,b.high);prior.low=Math.min(prior.low,b.low);prior.close=b.close;prior.volume+=b.volume;}
+ }
+ return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt:now(),bars:[...buckets.values()]};
 }
 export async function readChartBars(token:string,contractId:string,initial:boolean,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,completedMinute?:number){
  if(!text(contractId,128)||typeof initial!=='boolean')throw invalid();

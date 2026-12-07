@@ -859,3 +859,5 @@ Provider Live loads native completed intraday history by timeframe and requests 
 Live account toolbar shows verified Today P/L and flat-account equity/unrealized. Live statistics show current trading-day closed round-trip metrics when all realized legs are reconciled; unavailable values remain blank, including longer periods and open-position equity pending provider verification.
 
 Native TradeCanvas bar countdown works with host-fed live intraday charts, respects the user's chart setting, and pauses while data is stale or the market is closed. Preview pin 0299086.
+
+Live: construct 2h/4h historical candles from genuine hourly bars aligned with the live minute tail, explicitly initiate initial history for displayed intervals, and clarify loading versus request failure.

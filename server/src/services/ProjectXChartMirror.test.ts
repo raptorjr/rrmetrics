@@ -52,3 +52,23 @@ test('native hourly pages use an exclusive aligned cursor and no partial candle'
  assert.equal(validChartHistoryPage({timeframe:'1h',before:before+60000},before+100000),false);
  await assert.rejects(readChartHistoryPage('fixture',contract.id,page,signal,(async()=>response('bars',[{t:new Date(before-60000).toISOString(),o:100,h:103,l:99,c:102,v:500}])) as typeof fetch,()=>before+1000),MirrorError);
 });
+
+test('four-hour history uses the same verified one-hour request and aggregates OHLCV at live-tail UTC boundaries',async()=>{
+ const before=Date.parse('2026-12-07T16:00:00Z'),hour=3600000;
+ const row=(offset:number,o:number,h:number,l:number,c:number,v:number)=>({t:new Date(before+offset*hour).toISOString(),o,h,l,c,v});
+ const fetcher=(async(_url,opts)=>{
+  const body=JSON.parse(String(opts?.body));assert.equal(body.unit,3);assert.equal(body.unitNumber,1);
+  assert.equal(before-Date.parse(body.startTime),2000*hour);
+  return response('bars',[row(0,104,105,103,104,9),row(-1,103,106,102,104,7),row(-3,102,104,99,103,5),row(-4,100,103,98,102,3),row(-5,99,101,98,100,2)]);
+ }) as typeof fetch;
+ const result=await readChartHistoryPage('fixture',contract.id,{timeframe:'4h',before},signal,fetcher,()=>before+1);
+ assert.deepEqual(result.bars,[{time:(before-8*hour)/1000,open:99,high:101,low:98,close:100,volume:2},{time:(before-4*hour)/1000,open:100,high:106,low:98,close:104,volume:15}]);
+});
+test('limit-truncated first multi-hour bucket is deferred to the next page',async()=>{
+ const before=Date.parse('2026-12-07T16:00:00Z'),hour=3600000;
+ const rows=Array.from({length:1000},(_,i)=>({t:new Date(before-i*hour).toISOString(),o:100,h:101,l:99,c:100,v:1}));
+ const result=await readChartHistoryPage('fixture',contract.id,{timeframe:'4h',before},signal,(async()=>response('bars',rows)) as typeof fetch,()=>before+1);
+ assert.equal(result.bars[0].time,(before-996*hour)/1000);
+ assert.equal(result.bars[0].volume,4);
+ assert.equal(result.bars.at(-1)?.volume,4);
+});

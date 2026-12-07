@@ -553,6 +553,12 @@ const ReplayTradeCanvasGrid = ({
     };
   }, []);
 
+  // Initial history is demand-driven by displayed intervals, independently
+  // of the scroll/zoom prefetch event or arrival of the next live tick.
+  useEffect(()=>{
+    if(!nativeHistoryEnabled||!restoredRef.current)return;
+    for(const widget of gridRef.current?.getWidgets()??[])nativePage(widget);
+  },[nativeHistoryEnabled,gridRevision,marketSeries]);
   useEffect(()=>{if(liveMode&&gridRef.current)interactionRef.current.onLiveSymbols?.(gridRef.current.getWidgets().map(w=>w.getSymbol()));},[gridRevision,liveMode]);
   useEffect(()=>{if(liveMode&&loadLiveSeries)for(const symbol of cacheRef.current.keys())if(Object.hasOwn(marketSeries??{},symbol))cacheRef.current.delete(symbol);},[marketSeries,liveMode,loadLiveSeries]);
   useEffect(()=>{
@@ -777,7 +783,7 @@ const ReplayTradeCanvasGrid = ({
         const history=historyStatus(widget);
         const rawLiveStatus=liveMode?seriesFor(widget.getSymbol())?.status:null;
         const historyNotice=nativeHistoryEnabled&&LIVE_NATIVE_STEPS[widget.getTimeframe()]?nativeHistoryRef.current.status(widget.getSymbol(),widget.getTimeframe()):null;
-        const liveStatus=(hostStatus?liveCandleNotice(rawLiveStatus):rawLiveStatus)||(historyNotice?.error?'Older history unavailable':historyNotice?.pending?'Loading older candles…':null);
+        const liveStatus=(hostStatus?liveCandleNotice(rawLiveStatus):rawLiveStatus)||(historyNotice?.error?'History request failed':historyNotice?.initialPending?'Loading historical candles…':historyNotice?.pending?'Loading older candles…':null);
         if(liveMode&&liveStatus&&liveStatus!=='Connected'&&cell&&!state?.loading)return createPortal(<div role="status" className="absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs text-warning shadow-sm">{liveStatus}</div>,cell,'live-status-'+index);
         const behind=!pagedMode&&series?.loader&&series.loader.nextPageStart+timeframeSeconds(series.baseTimeframe)<=replayTime;
         const waiting=pagedMode&&history!=='ready';
