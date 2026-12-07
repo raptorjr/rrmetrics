@@ -1,7 +1,8 @@
 // Version 1 practice presentation. Original source times/identities are never
 // rewritten: day numbering is a label, not a synthetic trading calendar.
 const {getInstrumentSpec}=require('./backtestingReplay');
-const {formatDateEST,formatTimeEST,formatDisplayDate,getDisplayTimeZone,getTimeFormat}=require('./dateUtils');
+const {formatDateEST,formatTimeEST,getDisplayTimeZone,getTimeFormat}=require('./dateUtils');
+const {timeframeSeconds}=require('./historicalReplay');
 const DAY=86400000;
 const dateFormatters=new Map(),clockFormatters=new Map();
 function civilDay(ms,zone){
@@ -27,7 +28,18 @@ function practiceTimeLabel(seconds,session){
   const zone=getDisplayTimeZone();
   return virtualDay(date.getTime(),session.startTime,zone)+' · '+virtualTime(date.getTime(),zone,getTimeFormat());
 }
-function practiceChartTimeFormatter(session){
+function chartDateLabel(ms,zone){
+  const key='chart-date|'+zone;
+  let f=dateFormatters.get(key);
+  if(!f){f=new Intl.DateTimeFormat('en-GB',{timeZone:zone,weekday:'short',day:'2-digit',month:'short',year:'2-digit'});dateFormatters.set(key,f);}
+  const p=Object.fromEntries(f.formatToParts(ms).map(part=>[part.type,part.value]));
+  return p.weekday+' '+p.day+' '+p.month+" '"+p.year;
+}
+function chartClockDetail(timeframe){
+  const seconds=timeframeSeconds(typeof timeframe==='function'?timeframe():timeframe);
+  return {dateOnly:seconds>=86400,seconds:seconds<60};
+}
+function practiceChartTimeFormatter(session,timeframe){
   if(!session?.mask?.hideDates)return null;
   return (ms,context)=>{
     const setting=context?.timeZone;
@@ -35,14 +47,17 @@ function practiceChartTimeFormatter(session){
     const zone=typeof setting==='number'?'UTC':setting||getDisplayTimeZone();
     const origin=new Date(Date.parse(session.startTime)+offset).toISOString();
     const day=virtualDay(ms+offset,origin,zone);
-    if(context?.kind==='crosshair'||context?.kind==='tooltip')return day+' · '+virtualTime(ms+offset,zone,getTimeFormat());
+    if(context?.kind==='crosshair'||context?.kind==='tooltip'){
+      const detail=chartClockDetail(timeframe);
+      return detail.dateOnly?day:day+' · '+virtualTime(ms+offset,zone,getTimeFormat(),detail.seconds);
+    }
     return context?.kind==='time'?virtualTime(ms+offset,zone,getTimeFormat(),false):day;
   };
 }
-// The unmasked chart uses the same minute-only axis convention. Preserve
-// date boundary labels and precise crosshair/tooltip times.
-function replayChartTimeFormatter(session){
-  const blind=practiceChartTimeFormatter(session);
+// Shared chart labels use compact weekday dates, with a clock appropriate
+// to the displayed interval, not the underlying source resolution.
+function replayChartTimeFormatter(session,timeframe){
+  const blind=practiceChartTimeFormatter(session,timeframe);
   if(blind)return blind;
   return (ms,context)=>{
     const setting=context?.timeZone,offset=typeof setting==='number'?setting*60000:0;
@@ -53,7 +68,9 @@ function replayChartTimeFormatter(session){
       const opts=kind==='year'?{year:'numeric'}:kind==='month'?{month:'short'}:{day:'numeric'};
       return new Intl.DateTimeFormat(undefined,{timeZone:zone,...opts}).format(date);
     }
-    return formatDisplayDate(date,zone)+' · '+virtualTime(date,zone,getTimeFormat());
+    const detail=chartClockDetail(timeframe);
+    const label=chartDateLabel(date,zone);
+    return detail.dateOnly?label:label+' · '+virtualTime(date,zone,getTimeFormat(),detail.seconds);
   };
 }
 // A stable positive, tick-aligned translation per contract family and session.

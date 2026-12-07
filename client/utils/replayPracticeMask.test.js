@@ -57,3 +57,20 @@ test('replay timeline displays minutes while crosshair preserves seconds in both
   assert.match(f(at,{kind:'time',timeZone:330}),/12:00/);
  }
 });
+
+test('crosshair uses weekday dates and displayed timeframe precision, including per-chart changes',()=>{
+ const at=Date.parse('2026-07-22T12:34:56Z'),ctx={kind:'crosshair',timeZone:'Europe/Oslo'};
+ let tf='1d';
+ const f=replayChartTimeFormatter(null,()=>tf);
+ assert.equal(f(at,ctx),"Wed 22 Jul '26");
+ tf='4h';assert.match(f(at,ctx),/^Wed 22 Jul '26 · /);assert.doesNotMatch(f(at,ctx),/:56/);
+ tf='1m';assert.doesNotMatch(f(at,ctx),/:56/);
+ tf='30s';assert.match(f(at,ctx),/:34:56/);
+ const blind=replayChartTimeFormatter(session,()=>tf);
+ const b=Date.parse('2026-11-01T06:30:24Z');
+ tf='1d';assert.match(blind(b,{...ctx,timeZone:'America/New_York'}),/^Day 02 · Sun$/);
+ tf='5m';assert.doesNotMatch(blind(b,ctx),/:24|2026|Nov/);
+ tf='30s';assert.match(blind(b,ctx),/:30:24/);
+ assert.equal(f(at,{...ctx,kind:'day'}),'22');
+ assert.equal(replayChartTimeFormatter(null,'1d')(Date.parse('2026-07-21T23:30:00Z'),ctx),"Wed 22 Jul '26");
+});

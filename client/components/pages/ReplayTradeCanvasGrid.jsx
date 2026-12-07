@@ -461,7 +461,7 @@ const ReplayTradeCanvasGrid = ({
         widget.setTheme(desiredChartTheme());
         const chart = widget.getChart();
         chart.setHostReplayViewport(true);
-        chart.setTimeFormatter(replayChartTimeFormatter(practiceSession));
+        chart.setTimeFormatter(replayChartTimeFormatter(practiceSession,()=>widget.getTimeframe()));
         chart.setLegend({showVolume:false});
         chart.on('indicatorAdd',()=>sharedIndicators.schedule(chart));
         chart.on('historyChange',()=>sharedIndicators.schedule(chart));
@@ -651,7 +651,7 @@ const ReplayTradeCanvasGrid = ({
       // transitions. Clearing host state is independent of feature setup.
       if(liveMode&&!paperMode){
         const symbol=widget.getSymbol(),book=providerOverlays?.[symbol];
-        applyReadOnlyAccountOverlay(chart,widgetStateRef.current.get(widget)?.loading?null:book,seriesFor(symbol),tagSide,labelUnits,formatTradingAmounts);
+        applyReadOnlyAccountOverlay(chart,widgetStateRef.current.get(widget)?.loading?null:book,seriesFor(symbol),tagSide,labelUnits,formatTradingAmounts,getAppliedTheme().palettes[desiredTheme()]);
         return;
       }
       if(!isExecution(widget)){
