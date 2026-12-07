@@ -16,8 +16,8 @@ test('calendar market state remains separate from data connection and candle int
  const cutoff=Date.parse('2026-12-07T21:10:00Z'),close=Date.parse('2026-12-07T22:00:00Z');
  const s={status:'WebSocket · initial volume provisional',receivedAt:cutoff};
  assert.equal(liveChartStatus(s,market,cutoff).connection.message,'Live');
- assert.equal(liveChartStatus(s,market,cutoff).market.text,'Topstep trading closed · market open');
- assert.equal(liveChartStatus(s,market,close).connection.message,'Market closed');
+ assert.equal(liveChartStatus(s,market,cutoff).market.text,'Topstep trading closed · market open · trading resumes in 1h 50m');
+ assert.equal(liveChartStatus({...s,status:'Market closed · waiting for scheduled reopening'},market,close).connection.message,'Paused');
  assert.equal(liveChartStatus(s,market,close).market.state,'closed');
  assert.equal(liveCandleNotice(s.status),'Initial candle volume provisional');
  assert.equal(liveCandleNotice('Connected'),null);
@@ -37,4 +37,23 @@ test('provider daily snapshot is not labeled as a streaming candle',()=>{
  const daily={status:'Daily candles',receivedAt:now};
  assert.equal(liveChartStatus(daily,market,now+61000).connection.message,'Updating');
  assert.equal(liveChartStatus(daily,market,now+121000).connection.message,'Stale data');
+});
+
+test('native market labels count down independently of connection and retain compact status on narrow charts',()=>{
+ const open=Date.parse('2026-12-07T20:00:00Z'),cutoff=Date.parse('2026-12-07T21:10:00Z'),close=Date.parse('2026-12-07T22:00:00Z'),reopen=Date.parse('2026-12-07T23:00:00Z');
+ const live={status:'Connected',receivedAt:open};
+ assert.deepEqual(liveChartStatus(live,market,open).market,{state:'open',text:'Market open · closes in 2h · Topstep cutoff in 1h 10m',short:'Open'});
+ const flatten=liveChartStatus(live,market,cutoff-120000);
+ assert.equal(flatten.market.short,'Flattening');assert.match(flatten.market.text,/cutoff in 2m/);
+ const closed=liveChartStatus({status:'Market closed · waiting for scheduled reopening'},market,close);
+ assert.deepEqual(closed.market,{state:'closed',text:'Market closed · scheduled open in 1h',short:'Closed'});
+ assert.equal(closed.connection.message,'Paused');
+ assert.equal(liveChartStatus({status:'Market closed · waiting for scheduled reopening'},market,reopen).connection.message,'Waiting for data');
+ assert.match(liveChartStatus(live,market,reopen-1).market.text,/open in 1m$/);
+ const lost=liveChartStatus({status:'WebSocket disconnected — relay ended'},market,close);
+ assert.equal(lost.connection.message,'Disconnected');assert.equal(lost.market.state,'closed');
+ assert.equal(liveChartStatus({status:'REST candles',receivedAt:close},market,close).connection.message,'Updating');
+ assert.equal(liveChartStatus({status:'Connected',receivedAt:close},market,close).connection.message,'Live');
+ assert.equal(liveChartStatus({status:'Last known candles · request failed'},market,open).connection.state,'error');
+ assert.equal(liveChartStatus({status:'Last known candles'},market,open).connection.message,'Stale data');
 });
