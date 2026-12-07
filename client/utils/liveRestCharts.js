@@ -59,7 +59,9 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
    if(!alive())throw Error('Chart request cancelled.');
    if(data?.contractId!==market.key||!Number.isFinite(data.receivedAt))throw Error('Invalid market response.');
    const candles=mergeRestBars(previous?.candles??[],data.bars,initial);
-   const item={market,contract:market.contract,baseTimeframe:'1m',candles,price:candles.at(-1)?.close,receivedAt:data.receivedAt,status:'REST candles'};
+   const requestedEndAt=data.requestedEndAt;
+   const partialBar=Number.isFinite(requestedEndAt)?data.bars.find(b=>b.time*1000===Math.floor(requestedEndAt/60000)*60000)??null:null;
+   const item={market,contract:market.contract,baseTimeframe:'1m',candles,price:candles.at(-1)?.close,receivedAt:data.receivedAt,requestedEndAt,partialBar,status:'REST candles'};
    series={...series,[symbol]:item};
    const keys=Object.keys(series).filter(s=>!visible.includes(s)&&s!==symbol&&s!==primary?.displaySymbol).sort((a,b)=>series[a].receivedAt-series[b].receivedAt);
    while(Object.keys(series).length>24&&keys.length)delete series[keys.shift()];

@@ -17,9 +17,15 @@ function normalizeHistory(rows,cutoff){
  }
  return [...map.values()].sort((a,b)=>a.time-b.time).slice(-MAX_BARS);
 }
-function createMinuteSeries(history,cutoff){
+function createMinuteSeries(history,cutoff,seed=null,requestedEndAt=cutoff){
  const initial=history.slice(-MAX_BARS),buckets=new Map();
  let latest=-Infinity;
+ // REST has no last-included-trade ID. Never add overlapping volumes.
+ // The seed retains the actual open; its provisional volume is the larger
+ // of the REST total and the independently observed stream total.
+ if(seed&&seed.time*1000===cutoff){
+  buckets.set(cutoff,{bar:{...seed},first:cutoff,last:requestedEndAt,seeded:true,seedVolume:seed.volume,streamVolume:0});latest=cutoff;
+ }
  return {
   add(t){
    if(!t||t.ms<cutoff)return false;
@@ -30,9 +36,10 @@ function createMinuteSeries(history,cutoff){
    if(b?.sealed)return false;
    if(!b)b={bar:{time:k/1000,open:t.price,high:t.price,low:t.price,close:t.price,volume:t.volume},first:t.ms,last:t.ms};
    else{
-    const bar={...b.bar,high:Math.max(b.bar.high,t.price),low:Math.min(b.bar.low,t.price),volume:b.bar.volume+t.volume};
-    b={...b,bar};
-    if(t.ms<b.first){b.first=t.ms;bar.open=t.price;}
+    const streamVolume=b.seeded?b.streamVolume+t.volume:0;
+    const bar={...b.bar,high:Math.max(b.bar.high,t.price),low:Math.min(b.bar.low,t.price),volume:b.seeded?Math.max(b.seedVolume,streamVolume):b.bar.volume+t.volume};
+    b={...b,bar,...(b.seeded?{streamVolume}:{})};
+    if(!b.seeded&&t.ms<b.first){b.first=t.ms;bar.open=t.price;}
     if(t.ms>=b.last){b.last=t.ms;bar.close=t.price;}
    }
    buckets.set(k,b);
