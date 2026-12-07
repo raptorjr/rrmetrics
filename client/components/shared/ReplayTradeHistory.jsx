@@ -10,7 +10,7 @@ const money=n=>(n<0?'-$':'$')+Math.abs(n).toLocaleString(undefined,{minimumFract
 const price=n=>n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:6});
 const PAGE_SIZE=25;
 const control='rounded border border-border px-2 py-1 text-text-primary disabled:opacity-40';
-function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,reviewRefresh,reviewEnabled=true,showMarket=false,providerMode=false,currencyCode='USD'}) {
+function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,reviewRefresh,reviewEnabled=true,showMarket=false,providerMode=false,currencyCode='USD',providerPage=null}) {
   const time=n=>providerMode?formatDateTimeEST(n*1000):practiceTimeLabel(n,session);
   const amount=n=>providerMode&&currencyCode!=='USD'?n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currencyCode:money(n);
   const rows=useMemo(()=>replayHistoryRows(trades),[trades]);
@@ -25,7 +25,9 @@ function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,review
   const reviewById=new Map((reviews??[]).map(r=>[r.tradeId,r]));
   const filtered=onlyPending&&reviews?rows.filter(t=>!reviewById.get(t.id)?.completed):rows;
   const reviewed=reviews?rows.filter(t=>reviewById.get(t.id)?.completed).length:null;
-  const pages=Math.max(1,Math.ceil(filtered.length/PAGE_SIZE)),current=Math.min(page,pages-1);
+  const total=providerPage?providerPage.total:filtered.length,pages=Math.max(1,Math.ceil(total/PAGE_SIZE)),current=providerPage?providerPage.page:Math.min(page,pages-1);
+  const pageRows=providerPage?filtered:filtered.slice(current*PAGE_SIZE,(current+1)*PAGE_SIZE);
+  const changePage=next=>{if(providerPage)providerPage.onPage(next);else setPage(next);setExpanded(null);};
   if(!rows.length)return <p className="py-3 text-sm text-text-secondary">{providerMode?'No completed trades in this history window.':'No completed simulated trades yet.'}</p>;
   return <div className="space-y-2">
     {reviewEnabled&&<div className="flex items-center justify-between flex-wrap gap-2 text-xs text-text-secondary"><span>{reviewed===null?'Review status unavailable':reviewed+' / '+rows.length+' reviewed'}</span><label className="flex items-center gap-1"><input type="checkbox" disabled={!reviews} checked={onlyPending} onChange={e=>{setOnlyPending(e.target.checked);setPage(0);setExpanded(null);}}/>Pending reviews only</label></div>}
@@ -33,7 +35,7 @@ function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,review
     <p className="text-xs text-text-secondary">Completed round trips · newest first · {getDisplayTimeZone()} · {providerMode?'Net P/L after reported fees and commissions.':'P/L before fees and slippage.'} Expand a trade to inspect every execution.</p>
     <div className="overflow-x-auto"><table className="w-full min-w-[870px] text-xs text-left tabular-nums">
       <thead><tr className="border-b border-border text-text-secondary">{['',...(showMarket?['Market']:[]),'Side','Entry time','Exit time','Avg entry','Avg exit','Total qty',...(providerMode?['Gross P/L','Fees','Commission','Net P/L']:['P/L','R','Exit reason']),...(reviewEnabled?['Review']:[])].map((label,i)=><th key={i} scope="col" className="p-2">{label}</th>)}</tr></thead>
-      <tbody>{filtered.slice(current*PAGE_SIZE,(current+1)*PAGE_SIZE).map(trade=><React.Fragment key={trade.id}>
+      <tbody>{pageRows.map(trade=><React.Fragment key={trade.id}>
         <tr className="border-b border-border text-text-primary">
           <td className="p-2"><button type="button" className={control} aria-expanded={expanded===trade.id} aria-label={(expanded===trade.id?'Hide':'Show')+' executions for '+trade.id} onClick={()=>setExpanded(old=>old===trade.id?null:trade.id)}>{expanded===trade.id?'▾':'▸'} {trade.fills.length}</button></td>
           {showMarket&&<td className="p-2" title={trade.marketKey}>{trade.instrument||'—'}</td>}
@@ -53,7 +55,7 @@ function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,review
     </table></div>
     {!filtered.length&&<p className="text-xs text-text-secondary">No pending reviews.</p>}
     {reviewEnabled&&review&&<ReplayTradeReview trade={review} session={session} queue={filtered} onClose={()=>setReview(null)}/>}
-    {pages>1&&<div className="flex items-center justify-end gap-2 text-xs text-text-secondary"><span>{current*PAGE_SIZE+1}–{Math.min((current+1)*PAGE_SIZE,filtered.length)} of {filtered.length}</span><button type="button" className={control} disabled={current===0} onClick={()=>{setPage(current-1);setExpanded(null);}}>Previous</button><button type="button" className={control} disabled={current===pages-1} onClick={()=>{setPage(current+1);setExpanded(null);}}>Next</button></div>}
+    {pages>1&&<div className="flex items-center justify-end gap-2 text-xs text-text-secondary"><span>{current*PAGE_SIZE+1}–{Math.min((current+1)*PAGE_SIZE,total)} of {total}</span><button type="button" className={control} disabled={current===0} onClick={()=>changePage(current-1)}>Previous</button><button type="button" className={control} disabled={current===pages-1} onClick={()=>changePage(current+1)}>Next</button></div>}
   </div>;
 }
 module.exports=ReplayTradeHistory;

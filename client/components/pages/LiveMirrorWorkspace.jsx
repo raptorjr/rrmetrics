@@ -29,8 +29,12 @@ const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimum
 const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3';
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
-function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails}){
- const [historyLimit,setHistoryLimit]=useState(25),[marketByAccount,setMarketByAccount]=useState({});
+function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,visible,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails}){
+ const [marketByAccount,setMarketByAccount]=useState({});
+ const [historySelection,setHistorySelection]=useState(null),[historyResult,setHistoryResult]=useState(null);
+ const historyChoice=historySelection?.key===selectedKey?historySelection:{key:selectedKey,scope:'today',page:0,otherPage:0};
+ const {scope:historyScope,page:historyPage,otherPage:historyOtherPage}=historyChoice;
+ const chooseHistory=change=>setHistorySelection({...historyChoice,...change});
  const [chartData,setChartData]=useState({markets:[],series:{}}),[chartStatus,setChartStatus]=useState('Charts disconnected'),[chartFocus,setChartFocus]=useState(null),[chartRevision,setChartRevision]=useState(0);
  const sourceRef=useRef(null),captureRef=useRef(null),drawingDiagnosticsRef=useRef(null),dailyCandleDiagnosticsRef=useRef(null),holidayDiagnosticsRef=useRef(null),dailySessionDiagnosticsRef=useRef(null),saveRef=useRef(null),saverRef=useRef(null),mountedRef=useRef(true);
  if(!saverRef.current)saverRef.current=createLiveLayoutSaver(value=>saveLiveWorkspaceLayout(authFetch,'provider',value));
@@ -76,13 +80,12 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  useEffect(()=>{onChartStatus?.(chartStatus);},[chartStatus,onChartStatus]);
  const view=selected?mirrorView(snapshot,selected):{rows:[],positions:[],orders:[],trades:[],complete:false};
  const {rows}=view,account=rows[0]?.account,hasAccounts=!!account;
- const {trades,ungrouped,incomplete}=useMemo(()=>liveHistoryRows(rows[0]?.history,chartData.markets),[rows[0]?.history,chartData.markets]);
+ const {trades:liveTrades}=useMemo(()=>liveHistoryRows(rows[0]?.history,chartData.markets),[rows[0]?.history,chartData.markets]);
  const primary=chartData.markets.find(m=>m.instrument==='MNQ'&&m.contract.activeContract)||chartData.markets.find(m=>m.contract.activeContract)||chartData.markets[0];
  const chartReady=chartEnabled&&layout!==undefined&&!!primary&&!!chartData.series[primary.displaySymbol];
  const activeMarket=chartData.markets.find(m=>m.key===chartFocus)??primary;
  const focused=chartReady&&activeMarket?{id:activeMarket.key,label:activeMarket.displaySymbol,root:activeMarket.instrument}:selectMirrorMarket(view,marketByAccount[selectedKey]);
  // Retain exact delivery focus even when the last working order disappears.
- useEffect(()=>{setHistoryLimit(25);},[selected]);
  useEffect(()=>{if(locked)setMarketByAccount({});},[locked]);
  useEffect(()=>{if(account&&focused&&marketByAccount[selectedKey]!==focused.id)setMarketByAccount(old=>({...old,[selectedKey]:focused.id}));},[selectedKey,account?.id,focused?.id,marketByAccount]);
  const {positions,orders}=mirrorMarketRows(view,focused?.id);
@@ -90,10 +93,34 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const risk=liveAdvisoryRisk(advisory.profile,account,stale?null:rows[0]?.history,snapshot?.accountReceivedAt,Math.max(30000,(snapshot?.nextPollMs??10000)*(snapshot?.accounts?.length??1)*2+15000));
  const ready=!stale&&!!account&&!!rows[0]?.available;
  const accountSummary=liveAccountSummary(account,view,ready,risk);
- const todayStats=liveTodayStatistics(risk,rows[0]?.history,trades);
+ const todayStats=liveTodayStatistics(risk,rows[0]?.history,liveTrades);
  const spec=chartReady&&activeMarket?liveMarketSpec(activeMarket.contract):INSTRUMENT_SPECS[focused?.root]??INSTRUMENT_SPECS.MNQ;
  const currentSeries=activeMarket?chartData.series[activeMarket.displaySymbol]:null;
  const [sessionClock,setSessionClock]=useState(Date.now);
+ const historyDay=replayTradingDay(sessionClock/1000);
+ const historyKey=JSON.stringify([selectedKey,historyScope,historyPage,historyOtherPage,historyDay]);
+ const history=chartEnabled&&historyResult?.key===historyKey?historyResult.data:null;
+ const historyError=chartEnabled&&historyResult?.key===historyKey&&historyResult.error;
+ useEffect(()=>{
+  if(!visible||!chartEnabled||!selectedKey||!requestJournalHistory)return;
+  const controller=new AbortController();let timer;
+  const load=async()=>{
+   try{
+    const data=await requestJournalHistory({accountId:Number(selected),scope:historyScope,page:historyPage,otherPage:historyOtherPage},controller.signal);
+    if(!controller.signal.aborted)setHistoryResult({key:historyKey,data});
+   }catch{if(!controller.signal.aborted)setHistoryResult({key:historyKey,data:null,error:true});}
+   finally{if(!controller.signal.aborted)timer=setTimeout(load,30000);}
+  };
+  void load();
+  return()=>{controller.abort();clearTimeout(timer);};
+ },[visible,chartEnabled,selectedKey,selected,historyScope,historyPage,historyOtherPage,historyKey,requestJournalHistory]);
+ useEffect(()=>{if(!chartEnabled)setHistoryResult(null);},[chartEnabled]);
+ const journalRows=useMemo(()=>liveHistoryRows(history,chartData.markets),[history,chartData.markets]);
+ const trades=journalRows.trades,ungrouped=history?.otherExecutions??[];
+ const historyKnown=Number.isSafeInteger(history?.total);
+ const historyLabel=historyError?'Imported history unavailable':!selectedKey?'Select an account':history?.status==='unimported'?'No imported history yet':history?.status==='incomplete'?'Partial imported history':historyKnown?'Imported history':'Loading imported history…';
+ const historyTitle='Trade history'+(historyKnown?' · '+history.total+' closed'+(history.otherTotal?' · '+history.otherTotal+' other executions':''):'');
+
  useEffect(()=>{if(!chartEnabled)return;setSessionClock(Date.now());const timer=setInterval(()=>setSessionClock(Date.now()),1000);return()=>clearInterval(timer);},[chartEnabled]);
  useEffect(()=>{onChartDetails?.(chartEnabled?{bars:currentSeries?.receivedAt?formatDateTimeEST(currentSeries.receivedAt):null,last:currentSeries?.candles.length?formatDateTimeEST(currentSeries.candles.at(-1).time*1000):null}:null);},[chartEnabled,currentSeries?.receivedAt,currentSeries?.candles.at(-1)?.time,onChartDetails]);
  useEffect(()=>{if(!chartActionsRef)return;const actions={reconnect:()=>sourceRef.current?.reconnect?.(),drawingDetails:()=>drawingDiagnosticsRef.current?.(),dailyCandleDetails:()=>dailyCandleDiagnosticsRef.current?.(),holidayDetails:()=>holidayDiagnosticsRef.current?.(),dailySessionDetails:date=>dailySessionDiagnosticsRef.current?.(date),refresh};chartActionsRef.current=actions;return()=>{if(chartActionsRef.current===actions)chartActionsRef.current=null;};},[chartActionsRef,refresh]);
@@ -126,13 +153,16 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
    <ReplayStrategyPanel key={'strategy:'+selectedKey} monitorOnly selection={advisory.selection} canChange={ready} canEdit={ready} onPause={noop} onSelect={strategy=>onAdvisory(selected,{kind:'strategy',strategy})} onAnswer={(id,answer)=>onAdvisory(selected,{kind:'answer',id,answer})} onClear={()=>onAdvisory(selected,{kind:'clear'})}/>
    <ReplayStatisticsPanel key={'stats:'+selectedKey} monitorOnly liveRealized={risk.day===replayTradingDay(sessionClock/1000)?risk.net:null} liveTodayStats={risk.day===replayTradingDay(sessionClock/1000)?todayStats:null} liveJournalStats={journalStatistics} liveJournalStatus={journalStatisticsStatus} replayTime={sessionClock/1000}/>
   </>}/>
-  <TradingWorkspaceHistory title={'Trade history · '+trades.length+' closed'+(ungrouped.length?' · '+ungrouped.length+' other executions':'')}><div className="p-3 space-y-2">
-   <div className="flex flex-wrap gap-2 justify-between items-center"><span className="text-xs text-text-secondary">Rolling 24 hours · {rows[0]?.history?.error?'History unavailable':rows[0]?.history?.receivedAt?'Received '+formatDateTimeEST(rows[0].history.receivedAt):'Awaiting history'}</span></div>
-   {incomplete&&<p role="status" className="text-xs text-warning">Some executions cannot be reconstructed safely in this history window.</p>}
-   <ReplayTradeHistory key={selectedKey} trades={trades} session={{id:selectedKey}} showMarket reviewEnabled={false} providerMode currencyCode={account?.currencyCode??'USD'}/>
-   {!!ungrouped.length&&<details className="border border-border rounded-md p-2"><summary className="cursor-pointer text-xs">Other executions · {ungrouped.length} (open, voided or unmatched)</summary>
-    <div className="overflow-auto"><table className="w-full text-xs"><thead><tr>{['Time','Contract','Side','Qty','Price','Gross P/L','Fees','Commission','Order / trade ID','Status'].map(label=><th key={label} className={th}>{label}</th>)}</tr></thead><tbody>{ungrouped.slice(0,historyLimit).map(t=><tr key={t.id} className={'border-t border-border '+(t.voided?'opacity-60':'')}><td className={td}>{formatDateTimeEST(t.creationTimestamp)}</td><td className={td} title={t.contractId}>{friendlyContract(t.contractId,chartData.markets)}</td><td className={td}>{t.side===0?'Buy':'Sell'}</td><td className={td}>{t.size}</td><td className={td}>{format(t.price)}</td><td className={td}>{money(t.profitAndLoss,account?.currencyCode??'USD')}</td><td className={td}>{money(t.fees,account?.currencyCode??'USD')}</td><td className={td}>{money(t.commissions,account?.currencyCode??'USD')}</td><td className={td}>{t.orderId} / {t.id}</td><td className={td}>{t.voided?'Voided':'Ungrouped'}</td></tr>)}</tbody></table></div>
-    {ungrouped.length>historyLimit&&<button type="button" className="text-xs underline" onClick={()=>setHistoryLimit(n=>n+25)}>Show more</button>}
+  <TradingWorkspaceHistory title={historyTitle}><div className="p-3 space-y-2">
+   <div className="flex flex-wrap gap-2 justify-between items-center">
+    <div role="group" aria-label="Trade history period" className="flex rounded-lg bg-bg-input p-0.5 gap-0.5">{['today','month','account'].map(scope=><button key={scope} type="button" aria-pressed={historyScope===scope} onClick={()=>chooseHistory({scope,page:0,otherPage:0})} className={'rounded-md px-3 py-1.5 text-xs font-medium '+(historyScope===scope?'bg-accent text-accent-text':'text-text-secondary hover:text-text-primary')}>{scope[0].toUpperCase()+scope.slice(1)}</button>)}</div>
+    <span className="text-xs text-text-secondary" title="Stored executions only; new trades appear after import. Trading day rolls at 18:00 New York time.">{historyLabel}{history?.lastImportedAt?' · '+formatDateTimeEST(history.lastImportedAt):''}</span>
+   </div>
+   {history?.status==='incomplete'&&<p role="status" className="text-xs text-warning">Some imported executions cannot be reconstructed safely.</p>}
+   {historyKnown?<ReplayTradeHistory key={selectedKey+':'+historyScope+':'+history.page} trades={trades} session={{id:selectedKey}} showMarket reviewEnabled={false} providerMode currencyCode={account?.currencyCode??'USD'} providerPage={{page:history.page,total:history.total,onPage:page=>chooseHistory({page})}}/>:<p className="py-3 text-sm text-text-secondary">{historyLabel}</p>}
+   {!!ungrouped.length&&<details className="border border-border rounded-md p-2"><summary className="cursor-pointer text-xs">Other executions · {history.otherTotal} (open, voided or unmatched)</summary>
+    <div className="overflow-auto"><table className="w-full text-xs"><thead><tr>{['Time','Contract','Side','Qty','Price','Gross P/L','Fees','Commission','Order / trade ID','Status'].map(label=><th key={label} className={th}>{label}</th>)}</tr></thead><tbody>{ungrouped.map(t=><tr key={t.id} className={'border-t border-border '+(t.voided?'opacity-60':'')}><td className={td}>{formatDateTimeEST(t.creationTimestamp)}</td><td className={td} title={t.contractId}>{friendlyContract(t.contractId,chartData.markets)}</td><td className={td}>{t.side===0?'Buy':'Sell'}</td><td className={td}>{t.size}</td><td className={td}>{format(t.price)}</td><td className={td}>{money(t.profitAndLoss,account?.currencyCode??'USD')}</td><td className={td}>{money(t.fees,account?.currencyCode??'USD')}</td><td className={td}>{money(t.commissions,account?.currencyCode??'USD')}</td><td className={td}>{t.orderId} / {t.id}</td><td className={td}>{t.voided?'Voided':'Ungrouped'}</td></tr>)}</tbody></table></div>
+    {history.otherTotal>25&&<div className="flex items-center justify-end gap-2 text-xs text-text-secondary"><span>{history.otherPage*25+1}–{Math.min((history.otherPage+1)*25,history.otherTotal)} of {history.otherTotal}</span><button type="button" disabled={history.otherPage===0} className="rounded border border-border px-2 py-1 disabled:opacity-40" onClick={()=>chooseHistory({otherPage:history.otherPage-1})}>Previous</button><button type="button" disabled={(history.otherPage+1)*25>=history.otherTotal} className="rounded border border-border px-2 py-1 disabled:opacity-40" onClick={()=>chooseHistory({otherPage:history.otherPage+1})}>Next</button></div>}
    </details>}
   </div></TradingWorkspaceHistory>
  </section>;

@@ -82,3 +82,19 @@ test('Live journal statistics refresh is selected-account scoped and does not wr
  const route=routes.slice(routes.indexOf("live.post('/api/live/journal-statistics'"),routes.indexOf('function monitorIds'));
  assert.match(route,/connection.owner!==user.id/);assert.match(route,/known.monitored.includes\(accountId\)/);assert.match(route,/readProjectXJournalStatistics\(db,user.id,id,accountId/);assert.doesNotMatch(route,/decrypt|fetch\(|authenticate|\.run\(/);
 });
+
+test('Live trade history queries only selected account local journal, filters periods, paginates and retains Live risk evidence',()=>{
+ const mirror=read('../components/pages/LiveAccountMirror.jsx'),workspace=read('../components/pages/LiveMirrorWorkspace.jsx'),table=read('../components/shared/ReplayTradeHistory.jsx'),routes=read('../../server/src/routes/live.ts');
+ assert.match(mirror,/liveRequest\('journal-history',null,\{\.\.\.body,connectionId\},signal\)/);
+ assert.match(workspace,/scope:'today',page:0,otherPage:0/);
+ assert.match(workspace,/requestJournalHistory\(\{accountId:Number\(selected\),scope:historyScope,page:historyPage,otherPage:historyOtherPage\},controller.signal\)/);
+ assert.match(workspace,/historyResult\?\.key===historyKey/);
+ assert.match(workspace,/liveTodayStatistics\(risk,rows\[0\]\?\.history,liveTrades\)/);
+ assert.match(workspace,/liveHistoryRows\(history,chartData.markets\)/);
+ assert.match(workspace,/providerPage=\{\{page:history.page,total:history.total/);
+ assert.doesNotMatch(workspace,/Rolling 24 hours/);
+ assert.match(table,/const pageRows=providerPage\?filtered:filtered.slice/);
+ assert.match(table,/providerPage.onPage\(next\)/);
+ const route=routes.slice(routes.indexOf("live.post('/api/live/journal-history'"),routes.indexOf('function monitorIds'));
+ assert.match(route,/connection.owner!==user.id/);assert.match(route,/known.monitored.includes\(accountId\)/);assert.match(route,/readProjectXJournalHistory\(db,user.id,id,accountId,scope,page,otherPage/);assert.doesNotMatch(route,/decrypt|fetch\(|authenticate|\.run\(/);
+});

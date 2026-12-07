@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import {readProjectXJournalStatistics} from './ProjectXJournalStatistics';
+import {readProjectXJournalStatistics,readProjectXJournalHistory} from './ProjectXJournalStatistics';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
 const now=Date.parse('2026-12-07T16:00:00Z');
 function fixture(){
@@ -41,5 +41,28 @@ test('reuses persisted void corroboration, labels partial reconstruction, distin
  put('a',{id:3,accountId:7,contractId:'CON.F.US.MNQ.Z6',creationTimestamp:'2026-12-07T12:00:00Z',price:100,profitAndLoss:5,fees:null,commissions:null,side:1,size:1,voided:false,orderId:3,fillId:null});
  const partial=readProjectXJournalStatistics(db,'u','a',7,['7:1','7:2'],now);assert.equal(partial.status,'incomplete');assert.equal(partial.missingCosts,true);assert.equal(partial.scopes?.account.total,1);
  assert.equal(readProjectXJournalStatistics(db,'u','a',9,[],now).scopes,null);
+ db.close();
+});
+
+test('journal history uses the same reconstructed account data, filters by exit trading day, includes earlier entries and paginates',()=>{
+ const {db,trade,put}=fixture();
+ trade('a',7,1,'2026-11-30T22:30:00Z','2026-11-30T23:30:00Z',20);
+ for(let i=0;i<30;i++)trade('a',7,10+i*2,'2026-12-07T10:00:00Z','2026-12-07T11:00:00Z',10);
+ // Sequential round trips need distinct execution times; reassign order
+ // chronology so the fixture represents 30 closed positions.
+ const rows=db.prepare("SELECT raw_json FROM projectx_trade_legs WHERE broker_connection_id='a' AND account_id=7 AND trade_id>=10").all() as {raw_json:string}[];
+ for(const row of rows){const leg=JSON.parse(row.raw_json) as ProjectXTradeLeg;put('a',{...leg,creationTimestamp:new Date(Date.parse('2026-12-07T10:00:00Z')+(leg.id-10)*60000).toISOString()});}
+ trade('a',8,1,'2026-12-07T10:00:00Z','2026-12-07T11:00:00Z',999);
+ trade('b',7,1,'2026-12-07T10:00:00Z','2026-12-07T11:00:00Z',999);
+ put('a',{id:99,accountId:7,contractId:'CON.F.US.MGC.Z6',creationTimestamp:'2026-12-07T15:00:00Z',price:100,profitAndLoss:null,fees:1,commissions:0,side:0,size:1,voided:false,orderId:99,fillId:null});
+ const today=readProjectXJournalHistory(db,'u','a',7,'today',0,0,[],now);
+ assert.equal(today.total,30);assert.equal(today.grouped.positions.length,25);assert.equal(today.trades.length,50);assert.equal(today.otherTotal,1);assert.equal(today.otherExecutions[0].id,99);
+ const next=readProjectXJournalHistory(db,'u','a',7,'today',1,0,[],now);
+ assert.equal(next.grouped.positions.length,5);assert.equal(next.trades.length,10);assert.ok(next.grouped.positions.every(p=>!today.grouped.positions.some(t=>t.positionKey===p.positionKey)));
+ const month=readProjectXJournalHistory(db,'u','a',7,'month',99,0,[],now);
+ assert.equal(month.total,31);assert.equal(month.page,1);assert.ok(month.trades.some(t=>t.id===1));assert.equal(month.total,readProjectXJournalStatistics(db,'u','a',7,[],now).scopes?.month.total);
+ assert.equal(readProjectXJournalHistory(db,'u','b',7,'account',0,0,[],now).total,1);
+ assert.equal(readProjectXJournalHistory(db,'v','a',7,'account',0,0,[],now).total,null);
+ assert.equal(readProjectXJournalHistory(db,'u','a',999,'account',0,0,[],now).status,'unimported');
  db.close();
 });
