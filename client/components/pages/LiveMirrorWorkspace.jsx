@@ -13,7 +13,7 @@ const {isStreamingMode}=require('../../utils/liveProviderConnections');
 const {projectLiveAccountOverlays}=require('../../utils/liveAccountOverlays');
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const {authFetch}=require('../../helper');
-const {compatibleLiveLayout,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver}=require('../../utils/liveWorkspaceLayout');
+const {compatibleLiveLayout,selectLiveStartupMarket,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver}=require('../../utils/liveWorkspaceLayout');
 const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory}=require('../shared/TradingWorkspaceLayout');
 const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
@@ -39,12 +39,12 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const choosePeriod=scope=>{if(scope!==historyScope)chooseHistory({scope,page:0,otherPage:0});};
  const [chartData,setChartData]=useState({markets:[],series:{}}),[chartStatus,setChartStatus]=useState('Charts disconnected'),[chartFocus,setChartFocus]=useState(null),[chartRevision,setChartRevision]=useState(0);
  const chartLoadDiagnostics=useMemo(()=>createChartLoadDiagnostics(),[chartEnabled,connectionId,chartRevision,transport]);
- const sourceRef=useRef(null),captureRef=useRef(null),drawingDiagnosticsRef=useRef(null),dailyCandleDiagnosticsRef=useRef(null),holidayDiagnosticsRef=useRef(null),dailySessionDiagnosticsRef=useRef(null),saveRef=useRef(null),saverRef=useRef(null),mountedRef=useRef(true);
+ const layoutRequestRef=useRef(Promise.resolve(null)),sourceRef=useRef(null),captureRef=useRef(null),drawingDiagnosticsRef=useRef(null),dailyCandleDiagnosticsRef=useRef(null),holidayDiagnosticsRef=useRef(null),dailySessionDiagnosticsRef=useRef(null),saveRef=useRef(null),saverRef=useRef(null),mountedRef=useRef(true);
  if(!saverRef.current)saverRef.current=createLiveLayoutSaver(value=>saveLiveWorkspaceLayout(authFetch,'provider',value));
  const [layout,setLayout]=useState(undefined),[layoutSaving,setLayoutSaving]=useState(false),[layoutError,setLayoutError]=useState(''),[layoutLoaded,setLayoutLoaded]=useState(false),[gridReady,setGridReady]=useState(false);
  useEffect(()=>{
-  setLayout(undefined);setLayoutLoaded(false);setGridReady(false);setLayoutError('');if(!chartEnabled)return;
-  const controller=new AbortController(),finish=chartLoadDiagnostics.start('saved layout read');loadLiveWorkspaceLayout(authFetch,'provider',controller.signal).then(value=>{if(!controller.signal.aborted){finish({outcome:'ok',saved:!!value,cellCount:value?.cells?.length??0});saverRef.current.seed(value);setLayout(value);setLayoutLoaded(true);}}).catch(e=>{if(!controller.signal.aborted){finish({outcome:'failed'});setLayout(null);setLayoutError(e.message||'Could not load layout.');}});
+  setLayout(undefined);setLayoutLoaded(false);setGridReady(false);setLayoutError('');layoutRequestRef.current=Promise.resolve(null);if(!chartEnabled)return;
+  const controller=new AbortController(),finish=chartLoadDiagnostics.start('saved layout read');layoutRequestRef.current=loadLiveWorkspaceLayout(authFetch,'provider',controller.signal).then(value=>{if(!controller.signal.aborted){finish({outcome:'ok',saved:!!value,cellCount:value?.cells?.length??0});saverRef.current.seed(value);setLayout(value);setLayoutLoaded(true);return value;}return null;}).catch(e=>{if(!controller.signal.aborted){finish({outcome:'failed'});setLayout(null);setLayoutError(e.message||'Could not load layout.');}return null;});
   return()=>{controller.abort();finish({outcome:'cancelled'});};
  },[chartEnabled,connectionId,chartRevision,chartLoadDiagnostics]);
  useEffect(()=>{mountedRef.current=true;return()=>{mountedRef.current=false;};},[]);
@@ -78,14 +78,14 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
   if(!chartEnabled){setChartStatus('Charts disconnected');return;}
   const controller=new AbortController(),create=isStreamingMode(transport)?createStreamingChartSource:createRestChartSource,source=create({request:requestMarket,signal:controller.signal,onChange:setChartData,onStatus:setChartStatus,readEvents:readMarketStream,onRevoked:onStreamRevoked,diagnostics:chartLoadDiagnostics});
   chartLoadDiagnostics.mark('chart source start',{transport});
-  sourceRef.current=source;void source.start();
+  sourceRef.current=source;void source.start(layoutRequestRef.current);
   return()=>{controller.abort();source.stop();if(sourceRef.current===source)sourceRef.current=null;};
  },[chartEnabled,connectionId,requestMarket,chartRevision,transport,readMarketStream,onStreamRevoked,chartLoadDiagnostics]);
  useEffect(()=>{onChartStatus?.(chartStatus);},[chartStatus,onChartStatus]);
  const view=selected?mirrorView(snapshot,selected):{rows:[],positions:[],orders:[],trades:[],complete:false};
  const {rows}=view,account=rows[0]?.account,hasAccounts=!!account;
  const {trades:liveTrades}=useMemo(()=>liveHistoryRows(rows[0]?.history,chartData.markets),[rows[0]?.history,chartData.markets]);
- const primary=chartData.markets.find(m=>m.instrument==='MNQ'&&m.contract.activeContract)||chartData.markets.find(m=>m.contract.activeContract)||chartData.markets[0];
+ const primary=selectLiveStartupMarket(chartData.markets,layout);
  const chartReady=chartEnabled&&layout!==undefined&&!!primary&&!!chartData.series[primary.displaySymbol];
  useEffect(()=>{if(chartReady)chartLoadDiagnostics.mark('base candles and layout available',{symbol:primary.displaySymbol,count:chartData.series[primary.displaySymbol].candles.length});},[chartReady,chartLoadDiagnostics]);
  useEffect(()=>{if(gridReady&&chartReady)chartLoadDiagnostics.mark('grid ready');},[gridReady,chartReady,chartLoadDiagnostics]);

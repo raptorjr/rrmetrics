@@ -7,6 +7,13 @@ function compatibleLiveLayout(layout,markets){
  if(layout.cells.some(c=>!allowed.has(c.symbol)))return null;
  return layout;
 }
+// Restore exact saved symbols only. Never silently choose a different
+// delivery for a saved layout whose contract is no longer available.
+function selectLiveStartupMarket(markets,layout){
+ const saved=compatibleLiveLayout(layout,markets);
+ const first=saved?.cells[0]?.symbol;
+ return markets.find(m=>m.displaySymbol===first)||markets.find(m=>m.instrument==='MNQ'&&m.contract.activeContract)||markets.find(m=>m.contract.activeContract)||markets[0];
+}
 async function loadLiveWorkspaceLayout(request,kind,signal){
  const r=await request('/api/backtesting/live-layout/'+kind,{signal}),d=await r.json();
  if(!r.ok)throw Error(d.error||'Could not load Live layout.');
@@ -33,4 +40,4 @@ function createLiveLayoutSaver(write){
   }
  };
 }
-module.exports={compatibleLiveLayout,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver};
+module.exports={compatibleLiveLayout,selectLiveStartupMarket,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver};
