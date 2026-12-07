@@ -67,7 +67,7 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
    const orders=scoped(orderRows,a.id).map(o=>{
     if(!Number.isSafeInteger(o.type)||![0,1].includes(Number(o.side))||typeof o.side!=='number'||!Number.isSafeInteger(o.status))throw invalid();
     for(const k of ['limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'])if(o[k]!=null&&!finite(o[k]))throw invalid();
-    return {id:o.id,contractId:o.contractId,side:o.side===0?'Buy':'Sell',size:o.size,type:o.type,status:o.status,limitPrice:o.limitPrice??null,stopPrice:o.stopPrice??null,trailPrice:o.trailPrice??null,filledPrice:o.filledPrice??null,fillVolume:o.fillVolume??null};
+    return {id:o.id,contractId:o.contractId,side:o.side===0?'Buy':'Sell',size:o.size,type:o.type,status:o.status,limitPrice:o.limitPrice??null,stopPrice:o.stopPrice??null,trailPrice:o.trailPrice??null,filledPrice:o.filledPrice??null,fillVolume:o.fillVolume??null,updatedAt:typeof o.updateTimestamp==='string'&&Number.isFinite(Date.parse(o.updateTimestamp))?Date.parse(o.updateTimestamp):null};
    });
    snapshots.push({accountId:a.id,positions,orders,receivedAt:now(),error:null});
   }catch(e){

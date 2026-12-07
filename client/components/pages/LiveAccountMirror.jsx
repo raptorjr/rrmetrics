@@ -8,6 +8,7 @@ const {accountGroups,resolveLiveSelection,isStreamingMode,providerStatus}=requir
 const LiveMirrorWorkspace=require('./LiveMirrorWorkspace');
 const {AppModal}=require('../shared/AppModal');
 const {mergeMirrorSnapshot}=require('../../utils/liveMirrorView');
+const {createOrderProjection}=require('../../utils/liveOrderProjection');
 const {updateAdvisory}=require('../../utils/liveMirrorAdvisory');
 const field='rounded-md border border-border bg-bg-input px-3 py-2 text-sm text-text-primary min-w-0';
 const button='rounded-md border border-border px-3 py-2 text-sm disabled:opacity-40';
@@ -93,7 +94,8 @@ function LiveAccountMirror({visible,onActivity}){
   if(s.mode!=='websocket'||sessions.current.get(s.id)!==s)return;
   const ids=data.accounts.filter(a=>a.monitored!==false).map(a=>a.id).sort((a,b)=>a-b).join(',');
   if(s.streamKey===ids)return;
-  s.stream?.abort();s.streamKey=ids;
+  s.stream?.abort();s.streamKey=ids;s.orderProjection.reset();
+  patch(s,{snapshot:s.snapshot,orderProjection:s.orderProjection.stats()});
   const controller=new AbortController();s.stream=controller;
   patch(s,{userStream:'Connecting User stream',userDiagnostics:null});
   setUserCopyStatus('');
@@ -107,14 +109,18 @@ function LiveAccountMirror({visible,onActivity}){
      if(batch.status==='disconnected')terminal=true;
      const receivedAt=Date.now();
       patch(s,old=>({userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · '+streamReason(batch.reason),userDiagnostics:userStreamDiagnostics(old.userDiagnostics,batch,receivedAt)}));
+     if(batch.status==='connected'&&Array.isArray(batch.orders)&&!batch.orderOverflow){
+      if(!s.orderProjection.apply(s.snapshot,batch.orders))s.orderProjection.reset();
+     }else if(batch.status==='disconnected'||batch.orderOverflow)s.orderProjection.reset();
+     patch(s,{snapshot:s.orderProjection.project(s.snapshot),orderProjection:s.orderProjection.stats()});
      if(batch.dirty)invalidate(s);
     });
-    if(valid()&&!terminal)patch(s,{userStream:'User stream disconnected · event relay ended'});
+    if(valid()&&!terminal){s.orderProjection.reset();patch(s,{userStream:'User stream disconnected · event relay ended',snapshot:s.snapshot,orderProjection:s.orderProjection.stats()});}
    }catch(e){
     if(!valid())return;
     if(e.status===409&&!retry){setTimeout(()=>{if(valid())void run(true);},1500);return;}
     if(e.status===403){forgetAccess();setError('Live access expired. Unlock again.');return;}
-    patch(s,{userStream:'User stream unavailable · '+streamReason(e.message)});
+    s.orderProjection.reset();patch(s,{userStream:'User stream unavailable · '+streamReason(e.message),snapshot:s.snapshot,orderProjection:s.orderProjection.stats()});
    }
   };
   void run();
@@ -123,11 +129,13 @@ function LiveAccountMirror({visible,onActivity}){
   if(sessions.current.get(s.id)!==s||s.running)return;
   clearTimeout(s.timer);s.running=true;s.dirty=false;patch(s,{busy:true,status:'Refreshing',lastRestStartedAt:Date.now()});
   let delay=30000;
+  const orderBarrier=s.orderProjection.barrier();
   try{
    const data=await liveRequest('mirror',null,{connectionId:s.id},s.controller.signal);
    if(sessions.current.get(s.id)!==s)return;
    s.snapshot=mergeMirrorSnapshot(s.snapshot,data);
-   patch(s,old=>({snapshot:s.snapshot,lastRestCompletedAt:Date.now(),stale:false,retryAt:null,error:'',status:data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Connected',advisories:Object.fromEntries(Object.entries(old.advisories??{}).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false)))}));
+   s.orderProjection.reconcile(s.snapshot,orderBarrier);
+   patch(s,old=>({snapshot:s.orderProjection.project(s.snapshot),orderProjection:s.orderProjection.stats(),lastRestCompletedAt:Date.now(),stale:false,retryAt:null,error:'',status:data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Connected',advisories:Object.fromEntries(Object.entries(old.advisories??{}).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false)))}));
    startUserStream(s,data);
    delay=data.nextPollMs+250;s.earliest=Date.now()+Math.max(3000,data.minPollMs??data.nextPollMs)+250;
   }catch(e){
@@ -144,7 +152,7 @@ function LiveAccountMirror({visible,onActivity}){
  }
  function start(id,mode='rest'){
   if(sessions.current.has(id)||!secure||!connections?.some(c=>c.id===id)||!(mode==='rest'||isStreamingMode(mode)))return;
-  const s={id,mode,controller:new AbortController(),timer:null,running:false,next:0,earliest:0,dirty:false,snapshot:null,stream:null,streamKey:null};
+  const s={id,mode,controller:new AbortController(),timer:null,running:false,next:0,earliest:0,dirty:false,snapshot:null,stream:null,streamKey:null,orderProjection:createOrderProjection()};
   sessions.current.set(id,s);
   setStates(old=>({...old,[id]:{mode,snapshot:null,status:'Connecting',busy:true,stale:false,advisories:{},userStream:mode==='websocket'?'Waiting for account snapshot':null,marketStream:isStreamingMode(mode)?'Waiting for charts':null}}));
   setProviderMessages(old=>({...old,[id]:''}));setError('');void poll(s);
@@ -169,7 +177,7 @@ function LiveAccountMirror({visible,onActivity}){
  const copyUserDiagnostics=async()=>{
   try{
    if(current?.mode!=='websocket'||!current.userDiagnostics)throw Error('User stream diagnostics unavailable');
-   const report={version:1,transport:current.mode,userStream:current.userStream,events:current.userDiagnostics,rest:{minimumPollMs:current.snapshot?.minPollMs??null,lastStartedAt:current.lastRestStartedAt??null,lastCompletedAt:current.lastRestCompletedAt??null,accountReceivedAt:current.snapshot?.accountReceivedAt??null,stale:!!current.stale}};
+   const report={version:1,transport:current.mode,userStream:current.userStream,events:current.userDiagnostics,orderProjection:current.orderProjection??null,rest:{minimumPollMs:current.snapshot?.minPollMs??null,lastStartedAt:current.lastRestStartedAt??null,lastCompletedAt:current.lastRestCompletedAt??null,accountReceivedAt:current.snapshot?.accountReceivedAt??null,stale:!!current.stale}};
    await navigator.clipboard.writeText(JSON.stringify(report,null,2));setUserCopyStatus('User Hub diagnostics copied.');
   }catch{setUserCopyStatus('Could not copy User Hub diagnostics.');}
  };
@@ -216,7 +224,7 @@ function LiveAccountMirror({visible,onActivity}){
       <div className="flex items-center gap-2"><select aria-label={'Transport for '+c.label} className={field+' flex-1'} disabled={!!state} value={mode} onChange={e=>setModes(old=>({...old,[c.id]:e.target.value}))}><option value="rest">REST</option><option value="websocket-market">WebSocket · charts only</option><option value="websocket">WebSocket · charts + accounts</option></select><button type="button" className={button} onClick={async()=>{if(state){if(c.id===connectionId)await flushLayoutRef.current?.();stopProvider(c.id);}else start(c.id,mode);}}>{state?'Disconnect':'Connect'}</button></div>
       {isStreamingMode(mode)&&!state&&<p className="text-xs text-warning">WebSocket testing may sign you out of TopstepX. No orders can be sent.</p>}
       {state&&<p className="text-xs text-text-secondary">Accounts: {state.userStream??'REST monitoring'}</p>}{state&&isStreamingMode(mode)&&<p className="text-xs text-text-secondary">Market: {c.id===connectionId?state.marketStream??'Waiting for charts':'Not selected for charts'}</p>}
-      {state&&c.id===connectionId&&<details className="text-xs text-text-secondary"><summary className="cursor-pointer">Diagnostics</summary><div className="mt-2 space-y-1"><p>Accounts received: {state.snapshot?.accountReceivedAt?formatDateTimeEST(state.snapshot.accountReceivedAt):'Waiting'}</p><p>Polling: ~{Math.round((state.snapshot?.nextPollMs??0)/1000)} s + request time</p>{state.mode==='websocket'&&<div className="border-t border-border pt-2 mt-2 space-y-1"><p className="font-medium text-text-primary">User Hub events</p>{state.userDiagnostics?<><p>Total: {state.userDiagnostics.count} · Accounts monitored: {state.userDiagnostics.subscribedAccountCount}</p><div className="grid grid-cols-2 gap-x-3"><span>Accounts: {state.userDiagnostics.counts.account}</span><span>Orders: {state.userDiagnostics.counts.order}</span><span>Positions: {state.userDiagnostics.counts.position}</span><span>Trades: {state.userDiagnostics.counts.trade}</span></div><p>Last event: {state.userDiagnostics.lastEventKind??'None'}{state.userDiagnostics.lastEventAt?' · '+formatDateTimeEST(state.userDiagnostics.lastEventAt):''}</p><p>Event received: {state.userDiagnostics.lastEventReceivedAt?formatDateTimeEST(state.userDiagnostics.lastEventReceivedAt):'Waiting'}</p><p>Last relay: {formatDateTimeEST(state.userDiagnostics.lastRelayAt)}</p><p>REST completed: {state.lastRestCompletedAt?formatDateTimeEST(state.lastRestCompletedAt):'Waiting'}</p>{(state.userDiagnostics.unrecognizedCount>0||state.userDiagnostics.rejectedTrades>0)&&<p className="text-warning">Unrecognized events: {state.userDiagnostics.unrecognizedCount} · Rejected trade events: {state.userDiagnostics.rejectedTrades}</p>}<button type="button" className="underline" onClick={copyUserDiagnostics}>Copy User Hub diagnostics</button>{userCopyStatus&&<p role="status">{userCopyStatus}</p>}</>:<p>Waiting for User Hub diagnostics…</p>}</div>}<p>Bars received: {chartDetails?.bars??'Waiting'}</p><p>Last bar: {chartDetails?.last??'Waiting'}</p><div className="flex flex-wrap gap-3"><button type="button" className="underline" disabled={state.busy} onClick={refresh}>Refresh accounts</button>{isStreamingMode(mode)&&<button type="button" className="underline" onClick={()=>chartActionsRef.current?.reconnect()}>Reconnect charts</button>}<button type="button" className="underline" onClick={copyDrawingDetails}>Copy drawing details</button><button type="button" className="underline" onClick={copyDailyCandleDetails}>Copy daily candle details</button><button type="button" className="underline disabled:opacity-40" disabled={holidayBusy} onClick={runHolidayDiagnostics}>Check Thanksgiving candles</button>{holidayReport&&<button type="button" className="underline" onClick={copyHolidayDetails}>Copy holiday comparison</button>}</div>{holidayStatus&&<p role="status">{holidayStatus}</p>}{drawingCopyStatus&&<p role="status">{drawingCopyStatus}</p>}{dailyCopyStatus&&<p role="status">{dailyCopyStatus}</p>}<div className="border-t border-border pt-2 mt-2 space-y-1"><label className="block" htmlFor="live-session-diagnostic-date">Compare daily session (selected daily chart)</label><div className="flex flex-wrap items-center gap-2"><input id="live-session-diagnostic-date" type="date" className={field} value={sessionDate} disabled={sessionBusy} onChange={e=>{setSessionDate(e.target.value);setSessionReport(null);setSessionStatus('');}}/><button type="button" className="underline disabled:opacity-40" disabled={sessionBusy||holidayBusy||!sessionDate} onClick={runSessionDiagnostics}>Check daily session</button>{sessionReport&&<button type="button" className="underline" onClick={copySessionDetails}>Copy session comparison</button>}</div>{sessionStatus&&<p role="status">{sessionStatus}</p>}</div></div></details>}
+      {state&&c.id===connectionId&&<details className="text-xs text-text-secondary"><summary className="cursor-pointer">Diagnostics</summary><div className="mt-2 space-y-1"><p>Accounts received: {state.snapshot?.accountReceivedAt?formatDateTimeEST(state.snapshot.accountReceivedAt):'Waiting'}</p><p>Polling: ~{Math.round((state.snapshot?.nextPollMs??0)/1000)} s + request time</p>{state.mode==='websocket'&&<div className="border-t border-border pt-2 mt-2 space-y-1"><p className="font-medium text-text-primary">User Hub events</p>{state.userDiagnostics?<><p>Total: {state.userDiagnostics.count} · Accounts monitored: {state.userDiagnostics.subscribedAccountCount}</p><div className="grid grid-cols-2 gap-x-3"><span>Accounts: {state.userDiagnostics.counts.account}</span><span>Orders: {state.userDiagnostics.counts.order}</span><span>Positions: {state.userDiagnostics.counts.position}</span><span>Trades: {state.userDiagnostics.counts.trade}</span></div><p>Last event: {state.userDiagnostics.lastEventKind??'None'}{state.userDiagnostics.lastEventAt?' · '+formatDateTimeEST(state.userDiagnostics.lastEventAt):''}</p><p>Event received: {state.userDiagnostics.lastEventReceivedAt?formatDateTimeEST(state.userDiagnostics.lastEventReceivedAt):'Waiting'}</p><p>Last relay: {formatDateTimeEST(state.userDiagnostics.lastRelayAt)}</p><p>Order updates applied: {state.orderProjection?.applied??0} · Awaiting REST: {state.orderProjection?.pending??0}</p><p>Rejected order payloads: {state.userDiagnostics.rejectedOrders??'Unknown'} · Projection conflicts: {state.orderProjection?.conflicts??0}</p><p>REST completed: {state.lastRestCompletedAt?formatDateTimeEST(state.lastRestCompletedAt):'Waiting'}</p>{(state.userDiagnostics.unrecognizedCount>0||state.userDiagnostics.rejectedTrades>0)&&<p className="text-warning">Unrecognized events: {state.userDiagnostics.unrecognizedCount} · Rejected trade events: {state.userDiagnostics.rejectedTrades}</p>}<button type="button" className="underline" onClick={copyUserDiagnostics}>Copy User Hub diagnostics</button>{userCopyStatus&&<p role="status">{userCopyStatus}</p>}</>:<p>Waiting for User Hub diagnostics…</p>}</div>}<p>Bars received: {chartDetails?.bars??'Waiting'}</p><p>Last bar: {chartDetails?.last??'Waiting'}</p><div className="flex flex-wrap gap-3"><button type="button" className="underline" disabled={state.busy} onClick={refresh}>Refresh accounts</button>{isStreamingMode(mode)&&<button type="button" className="underline" onClick={()=>chartActionsRef.current?.reconnect()}>Reconnect charts</button>}<button type="button" className="underline" onClick={copyDrawingDetails}>Copy drawing details</button><button type="button" className="underline" onClick={copyDailyCandleDetails}>Copy daily candle details</button><button type="button" className="underline disabled:opacity-40" disabled={holidayBusy} onClick={runHolidayDiagnostics}>Check Thanksgiving candles</button>{holidayReport&&<button type="button" className="underline" onClick={copyHolidayDetails}>Copy holiday comparison</button>}</div>{holidayStatus&&<p role="status">{holidayStatus}</p>}{drawingCopyStatus&&<p role="status">{drawingCopyStatus}</p>}{dailyCopyStatus&&<p role="status">{dailyCopyStatus}</p>}<div className="border-t border-border pt-2 mt-2 space-y-1"><label className="block" htmlFor="live-session-diagnostic-date">Compare daily session (selected daily chart)</label><div className="flex flex-wrap items-center gap-2"><input id="live-session-diagnostic-date" type="date" className={field} value={sessionDate} disabled={sessionBusy} onChange={e=>{setSessionDate(e.target.value);setSessionReport(null);setSessionStatus('');}}/><button type="button" className="underline disabled:opacity-40" disabled={sessionBusy||holidayBusy||!sessionDate} onClick={runSessionDiagnostics}>Check daily session</button>{sessionReport&&<button type="button" className="underline" onClick={copySessionDetails}>Copy session comparison</button>}</div>{sessionStatus&&<p role="status">{sessionStatus}</p>}</div></div></details>}
       {(state?.error||providerMessages[c.id])&&<p className="text-xs text-warning">{state?.error||providerMessages[c.id]}</p>}
      </div>;})}
     </div>}
