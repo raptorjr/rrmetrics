@@ -98,3 +98,12 @@ test('Live trade history queries only selected account local journal, filters pe
  const route=routes.slice(routes.indexOf("live.post('/api/live/journal-history'"),routes.indexOf('function monitorIds'));
  assert.match(route,/connection.owner!==user.id/);assert.match(route,/known.monitored.includes\(accountId\)/);assert.match(route,/readProjectXJournalHistory\(db,user.id,id,accountId,scope,page,otherPage/);assert.doesNotMatch(route,/decrypt|fetch\(|authenticate|\.run\(/);
 });
+
+test('Live history groups Month and Account only, with full-width date separators and unchanged trade pagination',()=>{
+ const workspace=read('../components/pages/LiveMirrorWorkspace.jsx'),table=read('../components/shared/ReplayTradeHistory.jsx');
+ assert.match(workspace,/groupByTradingDate=\{historyScope!=='today'\}/);
+ assert.match(table,/groupByTradingDate=false/);
+ assert.match(table,/groupByTradingDate&&providerMode\?historyDateMarkers\(pageRows\):\[\]/);
+ assert.match(table,/dateMarkers\[index\]&&<tr><td colSpan=\{columnCount\}/);
+ assert.match(table,/historyDateLabel\(dateMarkers\[index\]\)/);
+});
