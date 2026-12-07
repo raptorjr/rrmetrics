@@ -23,3 +23,15 @@ test('missing session, changed volume and malformed duplicates cannot certify re
  assert.throws(()=>analyzeHolidaySessions(s,native,[...hourly,hourly[0]]));
  assert.throws(()=>analyzeHolidaySessions(s,native,[{...hourly[0],time:b.start+60}]));
 });
+
+const {verifiedHolidayScenario,holidayCandidate,verifiedHolidaySplit}=require('./liveHolidaySessions');
+const actual=require('./liveHolidaySessions.fixture');
+test('actual 42 provider hours reproduce both TopstepX candles and total native volume',()=>{
+ assert.deepEqual(verifiedHolidaySplit(s,actual.native,actual.hourly),actual.split);
+ assert.equal(verifiedHolidayScenario('CON.F.US.MGC.Z26'),null);
+ assert.equal(holidayCandidate(s,[actual.native]),null);
+ assert.equal(holidayCandidate(s,[actual.preceding,...actual.split]),null);
+ assert.equal(holidayCandidate(s,[actual.preceding,actual.native]),actual.native);
+ assert.equal(verifiedHolidaySplit(s,actual.native,actual.hourly.slice(1)),null);
+ assert.equal(verifiedHolidaySplit(s,{...actual.native,volume:476300},actual.hourly),null);
+});

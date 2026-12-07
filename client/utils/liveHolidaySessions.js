@@ -1,4 +1,4 @@
-// Explicit evidence-only experiment. These UTC boundaries represent the
+// Verified holiday scenario and evidence analyzer. These UTC boundaries represent the
 // 17:00 Chicago reopen on these specific November dates, NOT a general
 // holiday calendar or a fixed UTC offset for other months/markets.
 const seconds=iso=>Date.parse(iso)/1000;
@@ -33,4 +33,26 @@ function analyzeHolidaySessions(scenario,native,hourly,receivedAt){
  const bothPresent=sessions.every(s=>s.hours>0);
  return {version:1,contractId:scenario.contractId,nativeTimeUtc:iso(native.time),native:pick(native),receivedAt:Number.isFinite(receivedAt)?receivedAt:null,sessions,combined,bothPresent,priceMatch:bothPresent&&prices.every(k=>!differentFields.includes(k)),volumeMatch:bothPresent&&!differentFields.includes('volume'),differentFields,note:'Candidate session candles from hourly history only. Equality does not prove each split matches TopstepX; missing or differently aligned source bars may invalidate reconstruction. No chart data was changed.'};
 }
-module.exports={THANKSGIVING_2026,analyzeHolidaySessions};
+// Registry of verified exact-delivery exceptions. Do not infer a generic
+// holiday calendar or apply one market's observed schedule to another.
+function verifiedHolidayScenario(contractId){
+ return contractId===THANKSGIVING_2026.contractId?THANKSGIVING_2026:null;
+}
+function holidayCandidate(scenario,bars){
+ if(!scenario)return null;
+ const missing=seconds(scenario.sessions[0].date+'T00:00:00Z');
+ if(bars.some(b=>b.time===missing))return null;
+ // Require the preceding native trading day as well: a truncated page is
+ // not evidence of a missing candle.
+ const index=bars.findIndex(b=>b.time===scenario.nativeTime);
+ return index>0&&bars[index-1].time===missing-86400?bars[index]:null;
+}
+function verifiedHolidaySplit(scenario,native,hourly){
+ const report=analyzeHolidaySessions(scenario,native,hourly);
+ if(!report.priceMatch||!report.volumeMatch)return null;
+ // This exact contract's two observed sessions had 21 consecutive hourly
+ // bars each, beginning at the session reopen. No silent gap filling.
+ if(report.sessions.some((s,i)=>s.hours!==21||s.hourly.some((b,j)=>b.time!==scenario.sessions[i].start+j*3600)))return null;
+ return report.sessions.map(s=>({time:seconds(s.date+'T00:00:00Z'),...s.candle}));
+}
+module.exports={THANKSGIVING_2026,analyzeHolidaySessions,verifiedHolidayScenario,holidayCandidate,verifiedHolidaySplit};
