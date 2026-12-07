@@ -4,7 +4,8 @@ const fs=require('node:fs'),path=require('node:path');
 const read=p=>fs.readFileSync(path.join(__dirname,'../components/',p),'utf8');
 test('both replay versions share the same Today, Month and Account controls and metric cards',()=>{
  const panel=read('shared/ReplayStatisticsPanel.jsx'),legacy=read('pages/BacktestingReplayWorkspace.jsx'),multi=read('pages/PersistentMultiMarketWorkspace.jsx');
- assert.ok(panel.includes("const [statsScope,setStatsScope]=useState('today')"));
+ assert.ok(panel.includes("const [localScope,setLocalScope]=useState('today')"));
+ assert.ok(panel.includes('const statsScope=period??localScope'));
  assert.ok(panel.includes("['today','month','account']"));
  assert.ok(panel.includes('month:practice?scopedStats.session:scopedStats.month(tradingDay)'));
  assert.ok(!panel.includes('{practice&&<div'));

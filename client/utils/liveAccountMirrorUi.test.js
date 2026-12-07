@@ -88,7 +88,7 @@ test('Live trade history queries only selected account local journal, filters pe
  assert.match(mirror,/liveRequest\('journal-history',null,\{\.\.\.body,connectionId\},signal\)/);
  assert.match(workspace,/scope:'today',page:0,otherPage:0/);
  assert.match(workspace,/requestJournalHistory\(\{accountId:Number\(selected\),scope:historyScope,page:historyPage,otherPage:historyOtherPage\},controller.signal\)/);
- assert.match(workspace,/historyResult\?\.key===historyKey/);
+ assert.match(workspace,/historyResult\.key===historyKey/);
  assert.match(workspace,/liveTodayStatistics\(risk,rows\[0\]\?\.history,liveTrades\)/);
  assert.match(workspace,/liveHistoryRows\(history,chartData.markets\)/);
  assert.match(workspace,/providerPage=\{\{page:history.page,total:history.total/);
@@ -101,9 +101,25 @@ test('Live trade history queries only selected account local journal, filters pe
 
 test('Live history groups Month and Account only, with full-width date separators and unchanged trade pagination',()=>{
  const workspace=read('../components/pages/LiveMirrorWorkspace.jsx'),table=read('../components/shared/ReplayTradeHistory.jsx');
- assert.match(workspace,/groupByTradingDate=\{historyScope!=='today'\}/);
+ assert.match(workspace,/groupByTradingDate=\{history\.scope!=='today'\}/);
  assert.match(table,/groupByTradingDate=false/);
  assert.match(table,/groupByTradingDate&&providerMode\?historyDateMarkers\(pageRows\):\[\]/);
  assert.match(table,/dateMarkers\[index\]&&<tr><td colSpan=\{columnCount\}/);
  assert.match(table,/historyDateLabel\(dateMarkers\[index\]\)/);
+});
+
+
+test('Live statistics and history share one period and keep prior same-account content during loading',()=>{
+ const workspace=read('../components/pages/LiveMirrorWorkspace.jsx'),panel=read('../components/shared/ReplayStatisticsPanel.jsx');
+ assert.match(workspace,/monitorOnly period=\{historyScope\} onPeriodChange=\{choosePeriod\}/);
+ assert.match(workspace,/chooseHistory\(\{scope,page:0,otherPage:0\}\)/);
+ assert.doesNotMatch(workspace,/aria-label="Trade history period"/);
+ assert.match(workspace,/historyResult\?\.accountKey===selectedKey\?historyResult.data:null/);
+ assert.match(workspace,/historyCurrent&&historyKnown\?/);
+ assert.match(workspace,/historyRetained\?'Loading '/);
+ assert.match(workspace,/inert=\{historyRetained\|\|historyError\}/);
+ assert.match(workspace,/key=\{selectedKey\+':'+history.scope\+':'+history.page\}/);
+ assert.match(workspace,/setHistoryFailure\(historyKey\)/);
+ assert.match(panel,/const statsScope=period\?\?localScope/);
+ assert.match(panel,/const setStatsScope=onPeriodChange\?\?setLocalScope/);
 });
