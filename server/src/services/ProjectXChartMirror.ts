@@ -28,10 +28,12 @@ export async function readChartContracts(token:string,signal:AbortSignal,fetcher
  }
  return contracts.sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
 }
-export async function readChartBars(token:string,contractId:string,initial:boolean,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now){
+export async function readChartBars(token:string,contractId:string,initial:boolean,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,completedMinute?:number){
  if(!text(contractId,128)||typeof initial!=='boolean')throw invalid();
- const endAt=now(),startAt=endAt-(initial?7*86400000:10*60000),limit=initial?5000:12;
- const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(endAt).toISOString(),unit:2,unitNumber:1,limit,includePartialBar:true},'bars',signal,fetcher);
+ const at=now();
+ if(completedMinute!==undefined&&(!Number.isSafeInteger(completedMinute)||completedMinute%60000!==0||completedMinute<at-86400000||completedMinute+60000>at))throw invalid();
+ const endAt=completedMinute===undefined?at:completedMinute+60000,startAt=completedMinute??(endAt-(initial?7*86400000:10*60000)),limit=completedMinute===undefined?(initial?5000:12):2;
+ const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(endAt).toISOString(),unit:2,unitNumber:1,limit,includePartialBar:completedMinute===undefined},'bars',signal,fetcher);
  if(rows.length>limit)throw invalid();
  const map=new Map<number,{time:number;open:number;high:number;low:number;close:number;volume:number}>();
  for(const r of rows){
@@ -39,5 +41,5 @@ export async function readChartBars(token:string,contractId:string,initial:boole
   if(!finite(t)||t%60000!==0||t>endAt||t<Math.floor(startAt/60000)*60000||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
   map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
  }
- return {contractId,receivedAt:now(),bars:[...map.values()].sort((a,b)=>a.time-b.time)};
+ return {contractId,receivedAt:now(),bars:[...map.values()].filter(b=>completedMinute===undefined||b.time*1000===completedMinute).sort((a,b)=>a.time-b.time)};
 }
