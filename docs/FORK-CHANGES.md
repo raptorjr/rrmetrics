@@ -869,3 +869,5 @@ Shared chart crosshair/tooltip uses compact weekday dates and timeframe-aware cl
 Same-symbol drawing style synchronization and native return-to-latest navigation via TradeCanvas preview d9fb22f. Live timeframe changes at the latest bar stay at the latest; historical browsing keeps its existing anchor when data is available.
 
 Live daily candle comparison: explicit copy-only diagnostic of the most recent native daily history and chart input, with exact contract, time zone, timestamps and OHLCV differences. No changes to chart data or provider requests.
+
+Live: evidence-only Thanksgiving 2026 hourly session comparison for MGCG27, using one explicitly requested existing historical page. Records confirmed native-vs-TopstepX holiday discrepancy and compares candidate reconstructed OHLCV without modifying chart or account data.
