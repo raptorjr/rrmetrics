@@ -28,3 +28,18 @@ test('failed subscription closes hub; stream corrections preserve account/trade 
  events.event('GatewayLogout',[]);assert.ok(events.revoked());
  assert.equal(normalizeMonitorIds(null),null);assert.deepEqual(normalizeMonitorIds([]),[]);assert.equal(normalizeMonitorIds([7,7]),undefined);
 });
+
+test('User hub diagnostic counts are cumulative, typed, and never expose raw unknown names or payloads',()=>{
+ const events=createUserMirrorEvents([7,8]);
+ const first=events.drain();assert.deepEqual(first.diagnostics,{counts:{account:0,order:0,position:0,trade:0},lastEventKind:null,unrecognizedCount:0,subscribedAccountCount:2});
+ events.event('GatewayUserAccount',[{secret:'private'}]);
+ events.event('GatewayUserOrder',[{}]);events.event('GatewayUserOrder',[{}]);
+ events.event('GatewayUserPosition',[{}]);events.event('GatewayUserTrade',[{}]);
+ events.event('unknown-secret-target',[{secret:'private'}]);events.event('__proto__',[]);
+ const batch=events.drain();assert.equal(batch.count,5);assert.equal(batch.rejectedTrades,1);assert.ok(batch.lastEventAt);
+ assert.deepEqual(batch.diagnostics,{counts:{account:1,order:2,position:1,trade:1},lastEventKind:'trade',unrecognizedCount:2,subscribedAccountCount:2});
+ assert.equal(batch.dirty,true);assert.ok(!JSON.stringify(batch).includes('secret'));
+ const heartbeat=events.drain();assert.equal(heartbeat.dirty,false);assert.deepEqual(heartbeat.diagnostics,batch.diagnostics);
+ assert.equal(heartbeat.lastEventAt,batch.lastEventAt);
+ assert.equal(first.diagnostics.counts.order,0);
+});
