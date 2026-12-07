@@ -885,3 +885,5 @@ Read-only pending orders update directly from validated User Hub events; REST re
 User Hub diagnostics now include bounded, sanitized reasons and field-type evidence for rejected order payloads. Existing validation and REST fallback are unchanged.
 
 Provider Live native chart status now shows regular-hours market opening/closing and independent Topstep cutoff countdowns, with compact labels on narrow charts and distinct scheduled pause, polling, live and genuine disconnected states. No provider calls or trading changes; special schedules remain unverified.
+
+Fixed shared chart status-bar CSS hiding both host-managed market and connection indicators in provider Live; replay/demo visibility remains unchanged.
