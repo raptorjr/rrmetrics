@@ -7,6 +7,7 @@ const {restoreReplayGridViews,syncReplayJumpViews}=require('../../utils/replayCh
 const {liveChartUpdate,replaceLiveChartSeries}=require('../../utils/liveChartUpdates');
 const {liveChartStatus,liveCandleNotice,liveCountdownTimeframe}=require('../../utils/liveChartStatus');
 const {captureDrawingDiagnostics}=require('../../utils/liveDrawingDiagnostics');
+const {captureDailyCandleDiagnostics}=require('../../utils/liveDailyCandleDiagnostics');
 const {createLiveNativeHistory,supportsLiveHistory}=require('../../utils/liveNativeHistory');
 const {applyReadOnlyAccountOverlay,executionButtons}=require('../../utils/liveAccountOverlays');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
@@ -47,7 +48,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
   marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, demoExecutionHistory=null, onMarketFocus, loadLiveSeries, loadLiveHistory, onLiveSymbols, activeViewRef, actionTrace=null,
-  fullHeight, captureRef, drawingDiagnosticsRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
+  fullHeight, captureRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
   baseCandles, pagedSource, pagedMode=false,
@@ -524,6 +525,7 @@ const ReplayTradeCanvasGrid = ({
     appObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-appearance-colors']});
     if(captureRef)captureRef.current=()=>captureLayout(grid);
     if(drawingDiagnosticsRef)drawingDiagnosticsRef.current=()=>captureDrawingDiagnostics(grid);
+    if(dailyCandleDiagnosticsRef&&nativeHistoryEnabled)dailyCandleDiagnosticsRef.current=()=>captureDailyCandleDiagnostics(grid,symbol=>({contractId:marketFor(symbol)?.key??null,bars:nativeHistoryRef.current.compose(symbol,'1d'),status:nativeHistoryRef.current.status(symbol,'1d')}));
     if(activeViewRef)activeViewRef.current=()=>{
       const widgets=grid.getWidgets(),widget=widgets[Math.min(activeChartRef.current,widgets.length-1)];
       return widget?{key:marketFor(widget.getSymbol())?.key,timeframe:widget.getTimeframe(),zone:widget.getChart().getExchangeTimeZone()||null}:null;
@@ -545,6 +547,7 @@ const ReplayTradeCanvasGrid = ({
       sharedIndicators.dispose();sharedIndicatorsRef.current=null;
       if(captureRef)captureRef.current=null;
       if(drawingDiagnosticsRef)drawingDiagnosticsRef.current=null;
+      if(dailyCandleDiagnosticsRef)dailyCandleDiagnosticsRef.current=null;
       if(activeViewRef)activeViewRef.current=null;
       if(pendingRef)pendingRef.current=null;
       history.dispose();historyRef.current=null;contextAbortRef.current?.abort();contextAbortRef.current=null;
