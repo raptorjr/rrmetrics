@@ -14,4 +14,14 @@ function liveAccountSummary(account,view,ready,risk){
  const flat=ready&&view?.complete===true&&Array.isArray(view.positions)&&view.positions.length===0;
  return {balance:account?.balance,realized:Number.isFinite(risk?.net)?risk.net:null,equity:flat&&Number.isFinite(account?.balance)?account.balance:null,unrealized:flat?0:null};
 }
-module.exports={liveTodayStatistics,liveAccountSummary};
+// Prefer a verified live-day view. Older scopes are imported snapshots
+// until the canonical importer receives new legs; never add the two totals.
+function liveStatisticsViews(day,liveToday,liveRealized,journal){
+ const stored=journal?.scopes??null;
+ const importedToday=journal?.day===day?stored?.today:null;
+ const current=Number.isFinite(liveRealized);
+ const today=liveToday?{...liveToday,realizedPnl:current?liveRealized:liveToday.realizedPnl}:importedToday?{...importedToday,realizedPnl:current?liveRealized:importedToday.realizedPnl}:current?{realizedPnl:liveRealized}:null;
+ return {today,month:journal?.day?.slice(0,7)===day?.slice(0,7)?stored?.month??null:null,account:stored?.account??null,
+  todaySource:liveToday?'live':importedToday?(current?'mixed':'imported'):current?'realized-only':null};
+}
+module.exports={liveTodayStatistics,liveAccountSummary,liveStatisticsViews};

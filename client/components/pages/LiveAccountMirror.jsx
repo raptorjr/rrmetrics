@@ -28,6 +28,24 @@ function LiveAccountMirror({visible,onActivity}){
  const account=resolveLiveSelection(groups,remembered),connectionId=account?.connectionId??Object.keys(states)[0]??'',selected=account?String(account.id):'',selectedKey=account?.selectionKey??'';
  const current=states[connectionId],snapshot=current?.snapshot??null,accounts=snapshot?.accounts??[];
  const active=Object.keys(states).length>0;
+ const currentSession=sessions.current.get(connectionId);
+ const [journalState,setJournalState]=useState(null);
+ const journal=journalState?.key===selectedKey&&journalState?.session===currentSession?journalState:null;
+ useEffect(()=>{
+  if(!visible||!selectedKey||!currentSession)return;
+  const controller=new AbortController();let timer;
+  const valid=()=>!controller.signal.aborted&&sessions.current.get(connectionId)===currentSession;
+  setJournalState({key:selectedKey,session:currentSession,data:null,status:'loading'});
+  const load=async()=>{
+   try{
+    const data=await liveRequest('journal-statistics',null,{connectionId,accountId:Number(selected)},controller.signal);
+    if(valid())setJournalState({key:selectedKey,session:currentSession,data,status:'ready'});
+   }catch{if(valid())setJournalState({key:selectedKey,session:currentSession,data:null,status:'error'});}
+   finally{if(valid())timer=setTimeout(load,30000);}
+  };
+  void load();
+  return()=>{controller.abort();clearTimeout(timer);};
+ },[visible,connectionId,selected,selectedKey,currentSession]);
  useEffect(()=>{onActivity(active);},[active,onActivity]);
  const patch=(s,change)=>{if(sessions.current.get(s.id)!==s)return;setStates(old=>sessions.current.get(s.id)===s?{...old,[s.id]:{...old[s.id],...(typeof change==='function'?change(old[s.id]):change)}}:old);};
  function cancelSession(s){clearTimeout(s.timer);s.stream?.abort();s.controller.abort();}
@@ -213,7 +231,7 @@ function LiveAccountMirror({visible,onActivity}){
  const selectedGroup=connections?.find(c=>c.id===connectionId)?.label??'TopstepX';
  const openSettings=()=>{setMonitorDraft(snapshot?.monitorIds??null);setMonitorEditing(true);};
  return <>
-  <LiveMirrorWorkspace key={connectionId||'disconnected'} chartEnabled={!!current} connectionId={connectionId} transport={current?.mode??'rest'} requestMarket={requestMarket} readMarketStream={readMarketStream} onChartStatus={onChartStatus} onStreamRevoked={onStreamRevoked} snapshot={snapshot} selected={selected} selectedKey={selectedKey} flushLayoutRef={flushLayoutRef} chartActionsRef={chartActionsRef} onChartDetails={onChartDetails} setSelected={selectAccount} accountGroups={groups} group={selectedGroup} refresh={refresh} busy={current?.busy} stale={current?.stale} locked={!connections} status={current?current.status+(current.userStream?' · '+current.userStream:''):connections?'No provider connected':'Locked'} advisories={current?.advisories??{}} onAdvisory={(id,action)=>setStates(old=>old[connectionId]?{...old,[connectionId]:{...old[connectionId],advisories:{...old[connectionId].advisories,[id]:updateAdvisory(old[connectionId].advisories[id],action)}}}:old)}
+  <LiveMirrorWorkspace key={connectionId||'disconnected'} chartEnabled={!!current} connectionId={connectionId} transport={current?.mode??'rest'} requestMarket={requestMarket} readMarketStream={readMarketStream} onChartStatus={onChartStatus} onStreamRevoked={onStreamRevoked} snapshot={snapshot} journalStatistics={journal?.data??null} journalStatisticsStatus={journal?.status??'loading'} selected={selected} selectedKey={selectedKey} flushLayoutRef={flushLayoutRef} chartActionsRef={chartActionsRef} onChartDetails={onChartDetails} setSelected={selectAccount} accountGroups={groups} group={selectedGroup} refresh={refresh} busy={current?.busy} stale={current?.stale} locked={!connections} status={current?current.status+(current.userStream?' · '+current.userStream:''):connections?'No provider connected':'Locked'} advisories={current?.advisories??{}} onAdvisory={(id,action)=>setStates(old=>old[connectionId]?{...old,[connectionId]:{...old[connectionId],advisories:{...old[connectionId].advisories,[id]:updateAdvisory(old[connectionId].advisories[id],action)}}}:old)}
    left={connections?<div ref={menuRef} className="relative">
     <button type="button" className={headerButton} aria-expanded={showConnections} onClick={()=>{setShowConnections(v=>!v);if(!showConnections)void refreshConnections();}}>Connections{active?' · '+Object.keys(states).length:''}</button>
     {showConnections&&<div className="absolute left-0 top-full mt-2 w-[min(360px,calc(100vw-32px))] z-50 border border-border bg-bg-surface rounded-lg shadow-xl p-3 space-y-3">
