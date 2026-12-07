@@ -22,6 +22,7 @@ const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
 const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const {liveHistoryRows,friendlyContract}=require('../../utils/liveTradeHistory');
+const {liveTodayStatistics,liveAccountSummary}=require('../../utils/liveAccountStatistics');
 const format=(v,digits=8)=>Number.isFinite(v)?v.toLocaleString(undefined,{maximumFractionDigits:digits}):'—';
 const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currency:'—';
 const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3';
@@ -88,6 +89,8 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
  const advisory=advisories?.[selected]??emptyAdvisory();
  const risk=liveAdvisoryRisk(advisory.profile,account,stale?null:rows[0]?.history,snapshot?.accountReceivedAt,Math.max(30000,(snapshot?.nextPollMs??10000)*(snapshot?.accounts?.length??1)*2+15000));
  const ready=!stale&&!!account&&!!rows[0]?.available;
+ const accountSummary=liveAccountSummary(account,view,ready,risk);
+ const todayStats=liveTodayStatistics(risk,rows[0]?.history,trades);
  const spec=chartReady&&activeMarket?liveMarketSpec(activeMarket.contract):INSTRUMENT_SPECS[focused?.root]??INSTRUMENT_SPECS.MNQ;
  const currentSeries=activeMarket?chartData.series[activeMarket.displaySymbol]:null;
  const [sessionClock,setSessionClock]=useState(Date.now);
@@ -98,7 +101,7 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
  const position=positions.length===1?positions[0]:null;
  const accounts=(snapshot?.accounts??[]).filter(a=>a.monitored!==false);
  return <section data-live-workspace="true" className="flex flex-col overflow-hidden min-w-0 bg-bg-page text-text-primary" style={{height:'100dvh'}}>
-  <TradingWorkspaceHeader left={left} account={<ReplayAccountPanel providerAccounts={accounts} providerGroup={group} providerGroups={accountGroups} selectedAccount={selectedKey??''} onSelectAccount={setSelected} disabled={locked||!accountGroups?.length} balance={account?.balance} currencyCode={account?.currencyCode??'USD'}/>} right={right}/>
+  <TradingWorkspaceHeader left={left} account={<ReplayAccountPanel providerAccounts={accounts} providerGroup={group} providerGroups={accountGroups} selectedAccount={selectedKey??''} onSelectAccount={setSelected} disabled={locked||!accountGroups?.length} {...accountSummary} realizedLabel="Today P/L" currencyCode={account?.currencyCode??'USD'}/>} right={right}/>
   {notice}
   <TradingWorkspaceBody chart={<>
    {chartReady?<div className="relative flex flex-1 min-w-0 min-h-0" aria-busy={!gridReady}>
@@ -125,7 +128,7 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
    <OpenTradingPositions positions={positions} orders={orders} readOnly available={!!account&&!!rows[0]?.available&&!!focused} staleSnapshot={stale} compactMarkDetails liveMarks/>
    <ReplayRiskPanel key={'risk:'+selectedKey} monitorOnly monitorReason={risk.reason} profile={advisory.profile} rows={risk.rows} ready={ready} canAssign={ready} onPause={noop} onAssign={profile=>onAdvisory(selected,{kind:'profile',profile})}/>
    <ReplayStrategyPanel key={'strategy:'+selectedKey} monitorOnly selection={advisory.selection} canChange={ready} canEdit={ready} onPause={noop} onSelect={strategy=>onAdvisory(selected,{kind:'strategy',strategy})} onAnswer={(id,answer)=>onAdvisory(selected,{kind:'answer',id,answer})} onClear={()=>onAdvisory(selected,{kind:'clear'})}/>
-   <ReplayStatisticsPanel key={'stats:'+selectedKey} monitorOnly liveRealized={risk.net} replayTime={(snapshot?.accountReceivedAt??0)/1000}/>
+   <ReplayStatisticsPanel key={'stats:'+selectedKey} monitorOnly liveRealized={risk.net} liveTodayStats={todayStats} replayTime={(snapshot?.accountReceivedAt??0)/1000}/>
   </>}/>
   <TradingWorkspaceHistory title={'Trade history · '+trades.length+' closed'+(ungrouped.length?' · '+ungrouped.length+' other executions':'')}><div className="p-3 space-y-2">
    <div className="flex flex-wrap gap-2 justify-between items-center"><span className="text-xs text-text-secondary">Rolling 24 hours · {rows[0]?.history?.error?'History unavailable':rows[0]?.history?.receivedAt?'Received '+formatDateTimeEST(rows[0].history.receivedAt):'Awaiting history'}</span></div>
