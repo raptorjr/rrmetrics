@@ -19,8 +19,9 @@ test('profile date/time formatting applies without browser storage; chart honors
   const time=Date.parse('2026-12-02T18:30:24Z');
   assert.equal(getDateFormat(),'ymd-dash');assert.equal(getTimeFormat(),'24h');assert.equal(getDisplayTimeZone(),'Europe/Stockholm');
   assert.equal(formatDateEST(time),'2026-12-02');assert.equal(formatTimeEST(time),'19:30');
-  const f=replayChartTimeFormatter(null);
-  assert.match(f(time,{kind:'crosshair'}),/^2026-12-02 · 19:30:24$/);
+  const f=replayChartTimeFormatter(null,'5m');
+  // The chart's compact weekday date is deliberately independent of table date format.
+  assert.equal(f(time,{kind:'crosshair'}),"Wed 02 Dec '26 · 19:30");
   assert.equal(f(time,{kind:'time',timeZone:'America/New_York'}),'13:30');
  }finally{setActiveDisplayPreferences(null);}
 });

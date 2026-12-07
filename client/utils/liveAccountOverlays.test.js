@@ -70,3 +70,20 @@ test('Demo pending lines stay draggable on price-only updates, real provider rem
  applyReadOnlyAccountOverlay(chart,real,series,'right',[],()=> '');
  assert.equal(locked,true);assert.equal(orders[0].draggable,false);
 });
+
+test('provider position line uses the same theme profit, loss and break-even colors as replay without allowing execution',()=>{
+ const capture={},chart={setFeatures(){},setTradingLocked:v=>capture.locked=v,setTradingConfig:v=>capture.config=v,setOrders(){},setPositions(){}};
+ const colors={positive:'#123456',negative:'#654321',info:'#abcdef'};
+ const book=project().bySymbol.MNQZ6;
+ const series={status:'Connected',price:101,contract:{tickSize:.25,tickValue:.5}};
+ const apply=(b,s)=>{applyReadOnlyAccountOverlay(chart,b,s,'right',[],()=>'',colors);assert.equal(capture.locked,true);return capture.config.positionColors.entry;};
+ assert.equal(apply(book,series),colors.positive);
+ assert.equal(apply(book,{...series,price:99}),colors.negative);
+ assert.equal(apply(book,{...series,price:100}),colors.info);
+ const short={...book,positions:[{...book.positions[0],side:'sell'}]};
+ assert.equal(apply(short,series),colors.negative);
+ assert.equal(apply(short,{...series,price:99}),colors.positive);
+ assert.equal(apply({...book,fresh:false},series),colors.info);
+ assert.equal(apply(book,{...series,status:'WebSocket · waiting for market data'}),colors.info);
+ assert.equal(apply({...book,positions:[...book.positions,...book.positions]},series),colors.info);
+});

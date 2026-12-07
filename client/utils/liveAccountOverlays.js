@@ -1,5 +1,6 @@
 // Read-only chart projection of the selected account's reconciled snapshot.
 const {liveMarketSpec}=require('./liveMarketCatalogue');
+const {replayPositionColors}=require('./backtestingReplay');
 const finite=Number.isFinite;
 const positiveSize=n=>Number.isSafeInteger(n)&&n>0;
 const readOnlyButtons=Object.freeze({reverse:false,trailStop:false,addStops:false,cancel:false,close:false,removeStops:false});
@@ -42,7 +43,7 @@ function projectLiveAccountOverlays({active,paperActive,state,markets,demo=false
  }
  return result;
 }
-function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,formatAmount){
+function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,formatAmount,colors){
  // No execution callback is wired here. The chart also has a host-side
  // execution guard independent of its own lock and button configuration.
  chart.setFeatures({trading:true});
@@ -50,7 +51,12 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  chart.setTradingLocked(!editable);
  const spec=liveMarketSpec(series?.contract);
  const mark=series?.status==='Connected'?series.price:null;
+ // ProjectX reports a net position per contract. If multiple positions ever
+ // appear, do not apply one position's P/L color to all of them.
+ const position=book?.fresh&&book.positions.length===1&&finite(mark)&&finite(spec.pointValue)?book.positions[0]:null;
+ const colorPosition=position?{direction:position.side==='sell'?'short':'long',entryPrice:position.entryPrice,quantity:position.quantity}:null;
  chart.setTradingConfig({lineButtons:editable?executionButtons:readOnlyButtons,tagSide,pricePrecision:spec.decimals,
+  positionColors:replayPositionColors(colorPosition,mark,spec,colors),
   positionLabel:ctx=>{
    const side=ctx.side==='buy'?'Long':'Short';
    if(!book?.fresh||!finite(mark)||!finite(spec.pointValue))return side+' · last known';
