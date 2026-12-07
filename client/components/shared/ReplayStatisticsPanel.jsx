@@ -8,9 +8,11 @@ const formatMoney=value=>(value<0?'-$':'$')+Math.abs(value).toLocaleString(undef
 // Identical Today, Month and Account controls for both account modes.
 const EMPTY=[];
 const UNKNOWN={total:null,winRate:null,realizedPnl:null,profitFactor:null,grossProfit:null,grossLoss:null,wins:null,losses:null,breakeven:null,netPnl:null};
-function ReplayStatisticsPanel({session={},closedTrades=EMPTY,openBooks=EMPTY,replayTime,unrealizedPnl,legacyInstrument=null,monitorOnly=false,liveRealized=null,liveTodayStats=null,liveJournalStats=null,liveJournalStatus='loading'}){
+function ReplayStatisticsPanel({session={},closedTrades=EMPTY,openBooks=EMPTY,replayTime,unrealizedPnl,legacyInstrument=null,monitorOnly=false,liveRealized=null,liveTodayStats=null,liveJournalStats=null,liveJournalStatus='loading',period,onPeriodChange}){
  const practice=session.mode==='practice';
- const [statsScope,setStatsScope]=useState('today');
+ const [localScope,setLocalScope]=useState('today');
+ const statsScope=period??localScope;
+ const setStatsScope=onPeriodChange??setLocalScope;
  const scopedStats=useMemo(()=>monitorOnly?null:buildMarketReplayStatistics(session.priorSessions||[],closedTrades,openBooks,false,legacyInstrument),[session.priorSessions,closedTrades,openBooks,legacyInstrument,monitorOnly]);
  const tradingDay=replayTradingDay(replayTime);
  const liveViews=monitorOnly?liveStatisticsViews(tradingDay,liveTodayStats,liveRealized,liveJournalStats):null;
