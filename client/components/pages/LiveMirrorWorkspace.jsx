@@ -1,7 +1,7 @@
 const React=require('react');
 const {useState,useEffect,useRef,useMemo}=React;
 const {formatDateTimeEST}=require('../../utils/dateUtils');
-const {mirrorView,mirrorMarketOptions,selectMirrorMarket,mirrorMarketRows}=require('../../utils/liveMirrorView');
+const {mirrorView,selectMirrorMarket,mirrorMarketRows}=require('../../utils/liveMirrorView');
 const {emptyAdvisory,liveAdvisoryRisk}=require('../../utils/liveMirrorAdvisory');
 const {INSTRUMENT_SPECS}=require('../../utils/backtestingReplay');
 const {createRestChartSource}=require('../../utils/liveRestCharts');
@@ -77,7 +77,6 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const view=selected?mirrorView(snapshot,selected):{rows:[],positions:[],orders:[],trades:[],complete:false};
  const {rows}=view,account=rows[0]?.account,hasAccounts=!!account;
  const {trades,ungrouped,incomplete}=useMemo(()=>liveHistoryRows(rows[0]?.history,chartData.markets),[rows[0]?.history,chartData.markets]);
- const markets=mirrorMarketOptions(view);
  const primary=chartData.markets.find(m=>m.instrument==='MNQ'&&m.contract.activeContract)||chartData.markets.find(m=>m.contract.activeContract)||chartData.markets[0];
  const chartReady=chartEnabled&&layout!==undefined&&!!primary&&!!chartData.series[primary.displaySymbol];
  const activeMarket=chartData.markets.find(m=>m.key===chartFocus)??primary;
@@ -113,10 +112,6 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
     </div>
     {!gridReady&&<div className="absolute inset-0 z-40 flex items-center justify-center bg-bg-page p-6 text-center"><div role="status" className="space-y-2 text-sm text-text-secondary">{layoutError?<><p>{layoutError}</p><button type="button" className="underline" onClick={()=>setChartRevision(n=>n+1)}>Retry chart layout</button></>:<><div className="mx-auto h-6 w-6 animate-spin rounded-full border-2 border-accent border-t-transparent"/><p>{layout?"Restoring chart layout…":"Loading charts…"}</p></>}</div></div>}
    </div>:<>
-    {chartEnabled&&<div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-     <select aria-label="Selected market" disabled={locked||!account||!markets.length} value={focused?.id??''} onChange={e=>setMarketByAccount(old=>({...old,[selectedKey]:e.target.value}))} className="bg-bg-input border border-border rounded px-2 py-1 text-sm">{!markets.length&&<option value="">Select market</option>}{markets.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select>
-     <span className="text-xs text-text-secondary">{focused?.placeholder?'Delivery not yet observed':focused?.id??'No observed contracts'}</span>
-    </div>}
     <div className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center p-6 text-center"><div className="space-y-2"><p className="text-sm font-semibold text-text-secondary">{locked?'Unlock Live':chartStatus}</p>{!locked&&chartEnabled&&<button type="button" className="text-xs underline" onClick={()=>setChartRevision(n=>n+1)}>Retry charts</button>}</div></div>
    </>}
    {chartReady&&gridReady&&(layoutError||(layout&&!compatibleLiveLayout(layout,chartData.markets))||/disconnected|unavailable|revoked|failed/i.test(chartStatus))&&<div role="status" className="shrink-0 border-t border-border px-3 py-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-warning">
