@@ -29,15 +29,31 @@ export async function readChartContracts(token:string,signal:AbortSignal,fetcher
  return contracts.sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
 }
 const HISTORY_INTERVALS:Record<string,number>={'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400};
-export type ChartHistoryPage={timeframe:string;before:number};
+export type ChartHistoryPage={timeframe:string;before:number;dailyMode?:'initial'|'refresh'|'older'};
 export function validChartHistoryPage(value:unknown,now=Date.now()):value is ChartHistoryPage{
- if(!object(value)||typeof value.timeframe!=='string'||!Object.hasOwn(HISTORY_INTERVALS,value.timeframe)||!finite(value.before)||!Number.isSafeInteger(value.before))return false;
- const seconds=HISTORY_INTERVALS[value.timeframe];return value.before% (seconds*1000)===0&&value.before>0&&value.before<=now;
+ if(!object(value)||typeof value.timeframe!=='string'||!finite(value.before)||!Number.isSafeInteger(value.before)||value.before<=0||value.before>now)return false;
+ if(value.timeframe==='1d')return ['initial','refresh','older'].includes(String(value.dailyMode))&&value.before%60000===0;
+ if(value.dailyMode!==undefined||!Object.hasOwn(HISTORY_INTERVALS,value.timeframe))return false;
+ const seconds=HISTORY_INTERVALS[value.timeframe];return value.before%(seconds*1000)===0;
 }
 // An exclusive, aligned history cursor; provider requests use native minutes/hours.
 // A wide calendar window tolerates weekends/holidays. No invented bars.
 export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now){
  if(!text(contractId,128)||!validChartHistoryPage(page,now()))throw invalid();
+ if(page.timeframe==='1d'){
+  const partial=page.dailyMode!=='older',day=86400000,limit=1000,startAt=Math.max(0,page.before-(page.dailyMode==='refresh'?7:400)*day);
+  const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(page.before).toISOString(),unit:4,unitNumber:1,limit,includePartialBar:partial},'bars',signal,fetcher);
+  if(rows.length>limit)throw invalid();
+  const map=new Map<number,{time:number;open:number;high:number;low:number;close:number;volume:number}>();
+  for(const r of rows){
+   const t=typeof r.t==='string'?Date.parse(r.t):NaN;
+   // Daily timestamps are provider-owned: do not force UTC midnight or
+   // assume that the exchange trading session is a fixed 24-hour bucket.
+   if(!finite(t)||t%60000||t<Math.max(0,startAt-day)||t>page.before||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
+   if(partial||t<page.before)map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
+  }
+  return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt:now(),bars:[...map.values()].sort((a,b)=>a.time-b.time)};
+ }
  const seconds=HISTORY_INTERVALS[page.timeframe],step=seconds*1000,limit=1000,endAt=page.before;
  // Use the verified hourly source for multi-hour intervals. This avoids
  // assuming a provider-specific multi-hour anchor or supported multiplier.

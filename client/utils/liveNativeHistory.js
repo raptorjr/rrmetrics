@@ -1,21 +1,24 @@
 // Completed native history and minute-derived live tail never overlap.
 // Intraday UTC alignment is validated at the provider boundary. Daily and
 // custom session alignment are deliberately not inferred from minute bars.
+// Daily uses provider-native snapshots, including the forming candle.
 const {aggregateCandles}=require('./historicalReplay');
 const STEPS=Object.freeze({'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400});
-const MAX_BARS=20000,MAX_SERIES=24,MAX_PENDING=2;
+const MAX_BARS=20000,MAX_SERIES=24,MAX_PENDING=2,DAILY_REFRESH=60000;
+const supportsLiveHistory=tf=>tf==='1d'||Object.hasOwn(STEPS,tf);
 const sameBar=(a,b)=>a&&b&&['time','open','high','low','close','volume'].every(k=>a[k]===b[k]);
 function createLiveNativeHistory(readPage,changed,now=Date.now){
  const entries=new Map();
  function entry(symbol,tf){
   const key=JSON.stringify([symbol,tf]);let e=entries.get(key);
   if(e){entries.delete(key);entries.set(key,e);return e;}
-  e={prefix:[],minute:null,version:0,composedVersion:-1,bars:[],pending:null,attempted:false,exhausted:false,error:null,retryAt:0};
+  e={prefix:[],minute:null,version:0,composedVersion:-1,bars:[],pending:null,attempted:false,exhausted:false,error:null,retryAt:0,dailyReceivedAt:null,dailyRefreshAt:0,pendingKind:null};
   entries.set(key,e);
   while(entries.size>MAX_SERIES){const old=[...entries].find(([k,v])=>k!==key&&!v.pending);if(!old)break;entries.delete(old[0]);}
   return e;
  }
  function compose(symbol,tf,minutes){
+  if(tf==='1d')return entry(symbol,tf).prefix;
   const step=STEPS[tf];if(!step||!minutes?.length)return null;
   const e=entry(symbol,tf);
   if(e.minute===minutes&&e.composedVersion===e.version)return e.bars;
@@ -40,7 +43,28 @@ function createLiveNativeHistory(readPage,changed,now=Date.now){
   e.minute=minutes;e.composedVersion=e.version;
   return e.bars;
  }
+ function dailyPage(symbol,older){
+  const e=entry(symbol,'1d');if(e.pending)return e.pending;
+  const at=now(),mode=!e.attempted?'initial':older?'older':'refresh';
+  if(at<e.retryAt||mode==='older'&&(e.exhausted||!e.prefix.length||e.prefix.length>=MAX_BARS)||mode==='refresh'&&at<e.dailyRefreshAt)return Promise.resolve(false);
+  if([...entries.values()].filter(v=>v.pending).length>=MAX_PENDING)return Promise.resolve(false);
+  const before=mode==='older'?e.prefix[0].time:Math.floor(at/60000)*60;
+  if(before<=0)return Promise.resolve(false);
+  const task=Promise.resolve().then(()=>readPage(symbol,'1d',before,mode)).then(result=>{
+   if(!result||!Array.isArray(result.bars)||result.bars.length>1000||result.bars.some(b=>!Number.isSafeInteger(b.time)||b.time%60||b.time>before||mode==='older'&&b.time===before))throw Error('Invalid daily history page.');
+   const merged=new Map(e.prefix.map(b=>[b.time,b]));
+   for(const b of result.bars){const old=merged.get(b.time);merged.set(b.time,sameBar(old,b)?old:b);}
+   const next=[...merged.values()].sort((a,b)=>a.time-b.time).slice(-MAX_BARS);
+   if(next.length!==e.prefix.length||next.some((b,i)=>b!==e.prefix[i]))e.prefix=next;
+   e.attempted=true;e.error=null;
+   if(mode==='older')e.exhausted=result.bars.length===0;
+   else{e.dailyRefreshAt=now()+DAILY_REFRESH;if(result.bars.length)e.dailyReceivedAt=Number.isFinite(result.receivedAt)?result.receivedAt:now();if(mode==='initial'&&!result.bars.length)e.error='No daily candles returned.';}
+   return result.bars.length>0;
+  }).catch(error=>{e.error=error.message||'Could not load daily history.';e.retryAt=now()+30000;return false;}).finally(()=>{e.pending=null;e.pendingKind=null;changed();});
+  e.pending=task;e.pendingKind=mode;changed();return task;
+ }
  function page(symbol,tf,minutes,older=false){
+  if(tf==='1d')return dailyPage(symbol,older);
   const step=STEPS[tf];if(!step||!minutes?.length)return Promise.resolve(false);
   const e=entry(symbol,tf);if(e.pending)return e.pending;
   if(e.exhausted||now()<e.retryAt||(!older&&(tf==='1m'||e.attempted)))return Promise.resolve(false);
@@ -59,6 +83,6 @@ function createLiveNativeHistory(readPage,changed,now=Date.now){
   }).catch(error=>{e.error=error.message||'Could not load older candles.';e.retryAt=now()+30000;return false;}).finally(()=>{e.pending=null;changed();});
   e.pending=task;changed();return task;
  }
- return {compose,page,status:(symbol,tf)=>{const e=entry(symbol,tf);return {pending:!!e.pending,initialPending:tf!=='1m'&&!e.attempted&&!e.error,error:e.error,exhausted:e.exhausted};}};
+ return {compose,page,status:(symbol,tf)=>{const e=entry(symbol,tf);return {pending:!!e.pending&&e.pendingKind!=='refresh',initialPending:tf!=='1m'&&!e.attempted&&!e.error,error:e.error,exhausted:e.exhausted,receivedAt:e.dailyReceivedAt};}};
 }
-module.exports={createLiveNativeHistory,STEPS,MAX_BARS};
+module.exports={createLiveNativeHistory,STEPS,MAX_BARS,supportsLiveHistory};

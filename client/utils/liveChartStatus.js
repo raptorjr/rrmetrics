@@ -8,6 +8,7 @@ function liveChartStatus(series,market,at=Date.now()){
  if(/revoked|unavailable|failed|disconnected/i.test(status))return state('error','Disconnected');
  if(schedule?.marketOpen===false)return state('disconnected','Market closed');
  if(/connecting/i.test(status))return state('connecting','Connecting');
+ if(status==='Daily candles')return at-(series.receivedAt??0)<120000?state('connected','Updating',true):state('error','Stale data');
  if(status==='REST candles')return at-(series.receivedAt??0)<60000?state('connected','Updating',true):state('error','Stale data');
  if(/waiting|last known/i.test(status))return state('connecting','Waiting for data');
  if(status==='Connected'||/initial volume provisional|first candle partial|initial candle unverified/i.test(status)){

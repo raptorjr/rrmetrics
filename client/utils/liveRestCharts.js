@@ -83,12 +83,12 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
   if(data?.contractId!==market.key||!Number.isFinite(data.receivedAt)||!Array.isArray(data.bars)||data.bars.length>1||data.bars.some(b=>b.time*1000!==at))throw Error('Invalid completed minute response.');
   return mergeRestBars([],data.bars)[0]??null;
  }
- async function readHistoricalPage(symbol,timeframe,before){
+ async function readHistoricalPage(symbol,timeframe,before,dailyMode){
   const market=markets.find(m=>m.displaySymbol===symbol);
   if(!market)throw Error('Provider market is unavailable.');
-  const data=await serial('market-bars',{contractId:market.key,initial:false,history:{timeframe,before:before*1000}});
-  if(!alive()||data?.contractId!==market.key||data.timeframe!==timeframe||data.before!==before*1000||!Number.isFinite(data.receivedAt)||!Array.isArray(data.bars)||data.bars.length>1000||data.bars.some(b=>b.time>=before))throw Error('Invalid history page.');
-  return {bars:mergeRestBars([],data.bars),searchedFrom:data.searchedFrom/1000};
+  const data=await serial('market-bars',{contractId:market.key,initial:false,history:{timeframe,before:before*1000,...(dailyMode?{dailyMode}:{})}});
+  if(!alive()||data?.contractId!==market.key||data.timeframe!==timeframe||data.before!==before*1000||!Number.isFinite(data.receivedAt)||!Array.isArray(data.bars)||data.bars.length>1000||data.bars.some(b=>b.time>before||(!dailyMode||dailyMode==='older')&&b.time===before))throw Error('Invalid history page.');
+  return {bars:mergeRestBars([],data.bars),searchedFrom:data.searchedFrom/1000,receivedAt:data.receivedAt};
  }
  function setVisible(symbols){visible=[...new Set(symbols)].filter(s=>markets.some(m=>m.displaySymbol===s));}
  async function tick(){

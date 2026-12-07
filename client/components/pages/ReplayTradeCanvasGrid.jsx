@@ -7,7 +7,7 @@ const {restoreReplayGridViews,syncReplayJumpViews}=require('../../utils/replayCh
 const {liveChartUpdate,preserveLivePriceScale}=require('../../utils/liveChartUpdates');
 const {liveChartStatus,liveCandleNotice,liveCountdownTimeframe}=require('../../utils/liveChartStatus');
 const {captureDrawingDiagnostics}=require('../../utils/liveDrawingDiagnostics');
-const {createLiveNativeHistory,STEPS:LIVE_NATIVE_STEPS}=require('../../utils/liveNativeHistory');
+const {createLiveNativeHistory,supportsLiveHistory}=require('../../utils/liveNativeHistory');
 const {applyReadOnlyAccountOverlay,executionButtons}=require('../../utils/liveAccountOverlays');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const {customChartPlugins:sessionPlugins}=require('../../utils/sessionsIndicator');
@@ -164,7 +164,7 @@ const ReplayTradeCanvasGrid = ({
   const nativePage=(widget,older=false)=>{
     if(!nativeHistoryEnabled||widgetStateRef.current.get(widget)?.loading)return;
     const symbol=widget.getSymbol(),tf=widget.getTimeframe(),series=seriesFor(symbol);
-    if(!LIVE_NATIVE_STEPS[tf]||!series?.candles?.length)return;
+    if(!supportsLiveHistory(tf)||!series?.candles?.length)return;
     void nativeHistoryRef.current.page(symbol,tf,series.candles,older);
   };
   const historyStatus=(widget,through=liveRef.current.replayTime)=>liveRef.current.pagedMode?historyRef.current?.status(widget.getChart(),through*1000)||'loading':'ready';
@@ -558,12 +558,12 @@ const ReplayTradeCanvasGrid = ({
   useEffect(()=>{
     if(!nativeHistoryEnabled||!restoredRef.current)return;
     for(const widget of gridRef.current?.getWidgets()??[])nativePage(widget);
-  },[nativeHistoryEnabled,gridRevision,marketSeries]);
+  },[nativeHistoryEnabled,gridRevision,marketSeries,hostStatusAt]);
   useEffect(()=>{if(liveMode&&gridRef.current)interactionRef.current.onLiveSymbols?.(gridRef.current.getWidgets().map(w=>w.getSymbol()));},[gridRevision,liveMode]);
   useEffect(()=>{if(liveMode&&loadLiveSeries)for(const symbol of cacheRef.current.keys())if(Object.hasOwn(marketSeries??{},symbol))cacheRef.current.delete(symbol);},[marketSeries,liveMode,loadLiveSeries]);
   useEffect(()=>{
     if(!liveMode||!hostStatus)return;
-    for(const widget of gridRef.current?.getWidgets()??[]){const symbol=widget.getSymbol(),status=liveChartStatus(seriesFor(symbol),marketFor(symbol),hostStatusAt||Date.now());widget.setHostStatus(status);widget.getChart().setHostBarCountdown(liveCountdownTimeframe(status,widget.getTimeframe()));}
+    for(const widget of gridRef.current?.getWidgets()??[]){const symbol=widget.getSymbol(),tf=widget.getTimeframe(),daily=tf==='1d'&&nativeHistoryEnabled?nativeHistoryRef.current.status(symbol,tf):null,series=daily?{status:daily.receivedAt?'Daily candles':'Connecting',receivedAt:daily.receivedAt}:seriesFor(symbol),status=liveChartStatus(series,marketFor(symbol),hostStatusAt||Date.now());widget.setHostStatus(status);widget.getChart().setHostBarCountdown(liveCountdownTimeframe(status,widget.getTimeframe()));}
   },[liveMode,hostStatus,hostStatusAt,marketSeries,gridRevision]);
   const appliedJumpRef=useRef(jumpRevision);
   useLayoutEffect(()=>{
@@ -781,8 +781,8 @@ const ReplayTradeCanvasGrid = ({
         const state=widgetStateRef.current.get(widget),cell=hostRef.current?.querySelectorAll('.tcw-grid-cell')[index];
         const series=cacheRef.current.get(widget.getSymbol());
         const history=historyStatus(widget);
-        const rawLiveStatus=liveMode?seriesFor(widget.getSymbol())?.status:null;
-        const historyNotice=nativeHistoryEnabled&&LIVE_NATIVE_STEPS[widget.getTimeframe()]?nativeHistoryRef.current.status(widget.getSymbol(),widget.getTimeframe()):null;
+        const rawLiveStatus=liveMode&&!(nativeHistoryEnabled&&widget.getTimeframe()==='1d')?seriesFor(widget.getSymbol())?.status:null;
+        const historyNotice=nativeHistoryEnabled&&supportsLiveHistory(widget.getTimeframe())?nativeHistoryRef.current.status(widget.getSymbol(),widget.getTimeframe()):null;
         const liveStatus=(hostStatus?liveCandleNotice(rawLiveStatus):rawLiveStatus)||(historyNotice?.error?'History request failed':historyNotice?.initialPending?'Loading historical candles…':historyNotice?.pending?'Loading older candles…':null);
         if(liveMode&&liveStatus&&liveStatus!=='Connected'&&cell&&!state?.loading)return createPortal(<div role="status" className="absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs text-warning shadow-sm">{liveStatus}</div>,cell,'live-status-'+index);
         const behind=!pagedMode&&series?.loader&&series.loader.nextPageStart+timeframeSeconds(series.baseTimeframe)<=replayTime;

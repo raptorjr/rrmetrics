@@ -25,9 +25,9 @@ test('older minute pages are exclusive, deduplicated and stop at an empty provid
  assert.deepEqual(calls,[600,480]);
  assert.equal(cache.status('MNQ','1m').exhausted,true);
 });
-test('unsupported daily alignment stays on existing resampler; failures do not replace the tail',async()=>{
+test('unsupported custom alignment and intraday failures do not replace the tail',async()=>{
  const minutes=[bar(3600,100)],cache=createLiveNativeHistory(async()=>{throw Error('offline');},()=>{},()=>Date.parse('2026-12-07T16:00:00Z'));
- assert.equal(cache.compose('MNQ','1d',minutes),null);
+ assert.equal(cache.compose('MNQ','1w',minutes),null);
  await cache.page('MNQ','1h',minutes);assert.equal(cache.status('MNQ','1h').error,'offline');
  assert.equal(cache.compose('MNQ','1h',minutes)[0].close,100);
 });
@@ -51,4 +51,20 @@ test('initial higher-timeframe load is observable immediately and shared across 
  await Promise.resolve();assert.equal(calls,1);finish({bars:[bar(3600,100)]});await a;
  assert.equal(cache.status('MGC','1h').initialPending,false);assert.equal(cache.status('MGC','1h').pending,false);
  assert.equal(changes,2);
+});
+
+test('daily candles use provider-native snapshots, refresh and page independently of minute data',async()=>{
+ let at=Date.parse('2026-12-07T17:00:00Z');
+ const time=Date.parse('2026-12-06T23:00:00Z')/1000,old=time-86400,calls=[];
+ const c=createLiveNativeHistory(async(s,tf,before,mode)=>{calls.push({tf,before,mode});return {bars:mode==='initial'?[bar(time,100,50)]:mode==='refresh'?[bar(time,102,60)]:before===time?[bar(old,90,200)]:[],receivedAt:at};},()=>{},()=>at);
+ assert.deepEqual(c.compose('MGC','1d',[bar(time+60,999)]),[]);
+ await Promise.all([c.page('MGC','1d',[]),c.page('MGC','1d',[])]);
+ assert.equal(calls.length,1);assert.equal(calls[0].mode,'initial');
+ assert.deepEqual(c.compose('MGC','1d',[]),[bar(time,100,50)]);
+ await c.page('MGC','1d',[],true);assert.equal(calls[1].before,time);
+ await c.page('MGC','1d',[],true);assert.equal(c.status('MGC','1d').exhausted,true);
+ at+=60000;await c.page('MGC','1d',[]);
+ assert.equal(calls.at(-1).mode,'refresh');assert.equal(c.status('MGC','1d').receivedAt,at);
+ assert.deepEqual(c.compose('MGC','1d',[bar(time+120,999)]),[bar(old,90,200),bar(time,102,60)]);
+ await c.page('MGC','1d',[]);assert.equal(calls.length,4);
 });

@@ -32,3 +32,9 @@ test('host countdown only runs on live, supported clock-bound intraday bars',()=
  assert.equal(liveCountdownTimeframe({...live,connection:{message:'Waiting for data'}},'1m'),null);
  assert.equal(liveCountdownTimeframe({...live,connection:{message:'Updating'}},'5m'),null);
 });
+
+test('provider daily snapshot is not labeled as a streaming candle',()=>{
+ const daily={status:'Daily candles',receivedAt:now};
+ assert.equal(liveChartStatus(daily,market,now+61000).connection.message,'Updating');
+ assert.equal(liveChartStatus(daily,market,now+121000).connection.message,'Stale data');
+});

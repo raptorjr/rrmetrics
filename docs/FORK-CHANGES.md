@@ -861,3 +861,5 @@ Live account toolbar shows verified Today P/L and flat-account equity/unrealized
 Native TradeCanvas bar countdown works with host-fed live intraday charts, respects the user's chart setting, and pauses while data is stale or the market is closed. Preview pin 0299086.
 
 Live: construct 2h/4h historical candles from genuine hourly bars aligned with the live minute tail, explicitly initiate initial history for displayed intervals, and clarify loading versus request failure.
+
+Live: native daily candles with approximately one year of initial history, older paging and periodic seven-day refresh. Provider timestamps and OHLCV retained; daily is explicitly polled rather than combining incompatible minute/session buckets.

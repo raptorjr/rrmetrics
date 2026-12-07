@@ -72,3 +72,20 @@ test('limit-truncated first multi-hour bucket is deferred to the next page',asyn
  assert.equal(result.bars[0].volume,4);
  assert.equal(result.bars.at(-1)?.volume,4);
 });
+
+test('daily pages preserve provider timestamps, initially request 400 days and refresh only seven',async()=>{
+ const before=Date.parse('2026-12-07T17:00:00Z'),day=86400000;
+ const time=Date.parse('2026-12-06T23:00:00Z');
+ const row={t:new Date(time).toISOString(),o:100,h:110,l:95,c:108,v:500};
+ for(const mode of ['initial','refresh','older'] as const){
+  const end=mode==='older'?time:before;
+  const result=await readChartHistoryPage('fixture',contract.id,{timeframe:'1d',before:end,dailyMode:mode},signal,(async(_url,opts)=>{
+   const body=JSON.parse(String(opts?.body));assert.equal(body.unit,4);assert.equal(body.unitNumber,1);
+   assert.equal(body.includePartialBar,mode!=='older');assert.equal(end-Date.parse(body.startTime),(mode==='refresh'?7:400)*day);
+   return response('bars',[row]);
+  }) as typeof fetch,()=>before);
+  assert.deepEqual(result.bars,mode==='older'?[]:[{time:time/1000,open:100,high:110,low:95,close:108,volume:500}]);
+ }
+ assert.equal(validChartHistoryPage({timeframe:'1d',before},before),false);
+ assert.equal(validChartHistoryPage({timeframe:'1h',before,dailyMode:'initial'},before),false);
+});
