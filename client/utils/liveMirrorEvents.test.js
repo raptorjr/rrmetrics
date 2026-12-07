@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {readMirrorEvents,mergeStreamTrades}=require('./liveMirrorEvents');
+const {readMirrorEvents,mergeStreamTrades,userStreamDiagnostics}=require('./liveMirrorEvents');
 test('relay decodes split SSE frames with same origin and no provider token',async()=>{
  const batch={status:'connected',dirty:true,trades:[]};
  const raw='data: '+JSON.stringify(batch)+'\n\n',encoder=new TextEncoder(),seen=[];
@@ -22,4 +22,17 @@ test('stream failure text is allowlisted and never renders raw provider messages
  assert.equal(streamReason('WebSocket closed (code 1008)'),'WebSocket closed (code 1008)');
  assert.equal(streamReason('WebSocket stream unavailable (HTTP 409)'),'WebSocket stream unavailable (HTTP 409)');
  assert.equal(streamReason('https://secret?access_token=secret'),'Provider stream unavailable (details withheld)');
+});
+
+test('User hub diagnostics distinguish heartbeat receipts from new events and expose only allowlisted metadata',()=>{
+ const batch={count:2,lastEventAt:1000,rejectedTrades:0,diagnostics:{counts:{account:0,order:2,position:0,trade:0,secret:99},lastEventKind:'order',unrecognizedCount:1,subscribedAccountCount:2,secret:'private'}};
+ const first=userStreamDiagnostics(null,batch,1100);
+ assert.deepEqual(first,{count:2,counts:{account:0,order:2,position:0,trade:0},lastEventKind:'order',lastEventAt:1000,lastEventReceivedAt:1100,lastRelayAt:1100,unrecognizedCount:1,subscribedAccountCount:2,rejectedTrades:0});
+ const heartbeat=userStreamDiagnostics(first,batch,1200);assert.equal(heartbeat.lastRelayAt,1200);assert.equal(heartbeat.lastEventReceivedAt,1100);
+ assert.equal(userStreamDiagnostics(heartbeat,{...batch,count:3},1300),heartbeat);
+ assert.equal(userStreamDiagnostics(heartbeat,{...batch,diagnostics:{...batch.diagnostics,lastEventKind:'secret'}},1300),heartbeat);
+ assert.equal(userStreamDiagnostics(null,{status:'connected',dirty:false,trades:[]},1200),null);
+ const empty={count:0,lastEventAt:null,rejectedTrades:0,diagnostics:{counts:{account:0,order:0,position:0,trade:0},lastEventKind:null,unrecognizedCount:0,subscribedAccountCount:2}};
+ assert.equal(userStreamDiagnostics(null,empty,1400).lastEventReceivedAt,null);
+ assert.equal(userStreamDiagnostics(heartbeat,empty,1400),heartbeat);
 });

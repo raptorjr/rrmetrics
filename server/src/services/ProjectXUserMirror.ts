@@ -18,13 +18,18 @@ export function normalizeMonitorIds(value:unknown):number[]|null|undefined{
 export function normalizeStreamTrade(args:unknown,allowed:ReadonlySet<number>):ProjectXTradeLeg|null{
  return Array.isArray(args)&&args.length===1?normalizeProjectXTradeLeg(args[0],allowed):null;
 }
+const USER_EVENT_TYPES={GatewayUserAccount:'account',GatewayUserOrder:'order',GatewayUserPosition:'position',GatewayUserTrade:'trade'} as const;
+type UserEventKind=typeof USER_EVENT_TYPES[keyof typeof USER_EVENT_TYPES];
 export function createUserMirrorEvents(accountIds:number[]){
  const allowed=new Set(accountIds),trades=new Map<string,ProjectXTradeLeg>();
- let count=0,lastEventAt:number|null=null,dirty=false,revoked=false,rejectedTrades=0,truncated=false;
+ let count=0,lastEventAt:number|null=null,lastEventKind:UserEventKind|null=null,dirty=false,revoked=false,rejectedTrades=0,truncated=false;
+ const counts={account:0,order:0,position:0,trade:0};
+ let unrecognizedCount=0;
  function event(target:string,args:unknown){
   if(target==='GatewayLogout'){revoked=true;return;}
-  if(!['GatewayUserAccount','GatewayUserOrder','GatewayUserPosition','GatewayUserTrade'].includes(target))return;
-  count++;lastEventAt=Date.now();dirty=true;
+  if(!Object.prototype.hasOwnProperty.call(USER_EVENT_TYPES,target)){unrecognizedCount++;return;}
+  const kind=USER_EVENT_TYPES[target as keyof typeof USER_EVENT_TYPES];
+  count++;counts[kind]++;lastEventAt=Date.now();lastEventKind=kind;dirty=true;
   if(target==='GatewayUserTrade'){
    const trade=normalizeStreamTrade(args,allowed);
    if(!trade){rejectedTrades++;return;}
@@ -35,7 +40,7 @@ export function createUserMirrorEvents(accountIds:number[]){
   }
  }
  function drain(){
-  const result={count,lastEventAt,dirty,revoked,rejectedTrades,truncated,trades:[...trades.values()]};
+  const result={count,lastEventAt,dirty,revoked,rejectedTrades,truncated,trades:[...trades.values()],diagnostics:{counts:{...counts},lastEventKind,unrecognizedCount,subscribedAccountCount:allowed.size}};
   dirty=false;trades.clear();return result;
  }
  return {event,drain,revoked:()=>revoked};

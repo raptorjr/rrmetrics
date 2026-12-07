@@ -48,4 +48,15 @@ function mergeStreamTrades(previous,incoming,allowed,max=1000){
  const rows=[...map.values()],truncated=rows.length>max;
  return {rows:rows.slice(-max),truncated};
 }
-module.exports={readMirrorEvents,readMarketEvents,mergeStreamTrades,streamReason};
+// Observation only: separate browser and server clocks.
+const eventKinds=['account','order','position','trade'];
+const nonnegative=v=>Number.isSafeInteger(v)&&v>=0;
+const positiveTime=v=>Number.isSafeInteger(v)&&v>0;
+function userStreamDiagnostics(previous,batch,receivedAt=Date.now()){
+ const d=batch?.diagnostics;
+ if(!d||!eventKinds.every(k=>nonnegative(d.counts?.[k]))||!nonnegative(batch.count)||eventKinds.reduce((sum,k)=>sum+d.counts[k],0)!==batch.count||!nonnegative(d.unrecognizedCount)||!nonnegative(d.subscribedAccountCount)||!nonnegative(batch.rejectedTrades)||batch.rejectedTrades>d.counts.trade)return previous??null;
+ if(batch.count===0?(d.lastEventKind!==null||batch.lastEventAt!==null):(!eventKinds.includes(d.lastEventKind)||!d.counts[d.lastEventKind]||!positiveTime(batch.lastEventAt)))return previous??null;
+ if(previous&&(batch.count<previous.count||eventKinds.some(k=>d.counts[k]<previous.counts[k])))return previous;
+ return {count:batch.count,counts:Object.fromEntries(eventKinds.map(k=>[k,d.counts[k]])),lastEventKind:d.lastEventKind,lastEventAt:batch.lastEventAt,lastEventReceivedAt:batch.count>(previous?.count??0)?receivedAt:previous?.lastEventReceivedAt??null,lastRelayAt:receivedAt,unrecognizedCount:d.unrecognizedCount,subscribedAccountCount:d.subscribedAccountCount,rejectedTrades:batch.rejectedTrades};
+}
+module.exports={readMirrorEvents,readMarketEvents,mergeStreamTrades,streamReason,userStreamDiagnostics};
