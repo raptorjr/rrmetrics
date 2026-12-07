@@ -883,3 +883,5 @@ User Hub diagnostics under Connections report per-type cumulative events, last e
 Read-only pending orders update directly from validated User Hub events; REST remains canonical with race-safe reconciliation and fallback. Diagnostics report applied, pending, rejected and conflicting projections. Positions and account balances remain REST-only.
 
 User Hub diagnostics now include bounded, sanitized reasons and field-type evidence for rejected order payloads. Existing validation and REST fallback are unchanged.
+
+Provider Live native chart status now shows regular-hours market opening/closing and independent Topstep cutoff countdowns, with compact labels on narrow charts and distinct scheduled pause, polling, live and genuine disconnected states. No provider calls or trading changes; special schedules remain unverified.
