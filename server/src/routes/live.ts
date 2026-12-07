@@ -12,6 +12,7 @@ import {readProjectXJournalStatistics,readProjectXJournalHistory} from '../servi
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents } from '../services/ProjectXUserMirror';
 import {connectMarketMirror,createMarketMirrorEvents} from '../services/ProjectXMarketMirror';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
+import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
 import { readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,verifyLiveAuthorization,issueTrustedLiveSession,LIVE_TRUST_SECONDS } from '../services/live-access';
@@ -200,6 +201,7 @@ live.post('/api/live/mirror',async c=>{
 // Market history has a distinct documented rate limit. Serialize requests
 // per provider, cache discovery, and never authenticate or expose a bearer.
 const chartActive=new Set<string>(),chartNext=new Map<string,number>(),chartCatalogues=new Map<string,{at:number;contracts:ChartContract[]}>();
+const chartHistoryBudget=createLiveChartRequestBudget();
 for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/live/'+kind,async c=>{
  const started=performance.now();let providerMs=0;
  const captureProvider=(ms:number)=>{providerMs=ms;};
@@ -218,7 +220,7 @@ for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/li
  if(chartActive.has(id))return throttle(1500,'mirror_busy');
  if(next>now)return throttle(next-now,'mirror_cooldown');
  chartActive.add(id);
- let delay=1000;
+ let delay=0;
  try{
   const px=await pxConnDb.findByBrokerConnectionId(db,id);
   if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
@@ -232,6 +234,8 @@ for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/li
   if(typeof body.contractId!=='string'||typeof body.initial!=='boolean'||!cached?.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
   if(body.completedMinute!==undefined&&(!Number.isSafeInteger(body.completedMinute)||body.initial||body.completedMinute%60000!==0||body.completedMinute<Date.now()-86400000||body.completedMinute+60000>Date.now()))return c.json({error:'Invalid completed candle request.'},400);
   if(body.history!==undefined&&(body.initial||body.completedMinute!==undefined||!validChartHistoryPage(body.history)))return c.json({error:'Invalid historical page request.'},400);
+  const admission=chartHistoryBudget.reserve();
+  if(!admission.allowed)return throttle(admission.retryAfterMs,admission.providerBackoff?'provider_rate_limited':'chart_budget');
   const barsReadAt=performance.now();
   const bars=body.history!==undefined?await readChartHistoryPage(token,body.contractId,body.history,signal,fetch,Date.now,captureProvider):await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute,captureProvider);
   if(cached)cached.at=Date.now();
@@ -240,7 +244,7 @@ for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/li
  }catch(e){
   if(e instanceof MirrorError){
    if(e.status===401)return c.json({error:'Stored journal session rejected.'},401);
-   if(e.status===429){delay=e.retryAfterMs??60000;return throttle(delay,'provider_rate_limited');}
+   if(e.status===429){delay=Math.max(60000,e.retryAfterMs??60000);if(kind==='market-bars')chartHistoryBudget.backoff(delay);return throttle(delay,'provider_rate_limited');}
   }
   delay=5000;return c.json({error:'Could not retrieve Topstep market data.'},502);
  }finally{chartActive.delete(id);chartNext.set(id,Date.now()+delay);}

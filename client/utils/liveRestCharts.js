@@ -2,7 +2,8 @@
 const {LIVE_INTERVALS}=require('./liveMarketCatalogue');
 const {chartRequestDetails,safeChartServerTiming}=require('./liveChartLoadDiagnostics');
 const {selectLiveStartupMarket}=require('./liveWorkspaceLayout');
-const MAX_BARS=5000,REQUEST_COOLDOWN_MS=1250;
+// Background REST polling still has a cadence; startup/history uses server admission.
+const MAX_BARS=5000,REST_POLL_MS=2250;
 function providerChartMarkets(contracts){
  if(!Array.isArray(contracts)||contracts.length>1000)throw Error('Invalid contract catalogue.');
  const names=new Map(),ids=new Set();
@@ -37,7 +38,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
  });
  function serial(action,body){
   const finish=diagnostics?.start('REST queued request',chartRequestDetails(action,body)),enqueued=diagnostics?.elapsed();
-  let queueMs=null,waitMs=0,requestMs=0,attempts=0,rateLimits=0,serverTiming=null,count=null;
+  let queueMs=null,waitMs=0,requestMs=0,attempts=0,rateLimits=0,providerRateLimits=0,localThrottles=0,serverTiming=null,count=null;
   const task=queue.catch(()=>{}).then(async()=>{
    if(diagnostics)queueMs=diagnostics.elapsed()-enqueued;
    for(let retry=0;retry<3;retry++){
@@ -47,16 +48,16 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
     if(diagnostics)waitMs+=diagnostics.elapsed()-waiting;
     if(!alive())throw Error('Chart request cancelled.');
     const sent=diagnostics?.elapsed();attempts++;
-    try{const value=await request(action,body,signal);if(diagnostics){requestMs+=diagnostics.elapsed()-sent;serverTiming=safeChartServerTiming(value?.timing);count=value?.bars?.length??value?.contracts?.length??null;}nextAt=now()+(action==='market-catalogue'&&value?.timing?.source==='cache'?0:REQUEST_COOLDOWN_MS);return value;}
+    try{const value=await request(action,body,signal);if(diagnostics){requestMs+=diagnostics.elapsed()-sent;serverTiming=safeChartServerTiming(value?.timing);count=value?.bars?.length??value?.contracts?.length??null;}nextAt=now();return value;}
     catch(e){
      if(diagnostics)requestMs+=diagnostics.elapsed()-sent;
-     if(e.status===429)rateLimits++;
+     if(e.status===429){rateLimits++;if(e.code==='provider_rate_limited'||e.code==='unknown')providerRateLimits++;else localThrottles++;}
      nextAt=now()+(e.status===429?(e.retryAfterMs??60000)+500:5000);
      if(e.status!==429||e.code==='provider_rate_limited'||e.code==='unknown'||retry===2)throw e;
     }
    }
   });
-  const measured=task.then(value=>{finish?.({outcome:'ok',queueMs,waitMs,requestMs,attempts,rateLimits,serverTiming,count});return value;},error=>{finish?.({outcome:alive()?'failed':'cancelled',queueMs,waitMs,requestMs,attempts,rateLimits,httpStatus:Number.isInteger(error?.status)?error.status:null});throw error;});
+  const measured=task.then(value=>{finish?.({outcome:'ok',queueMs,waitMs,requestMs,attempts,rateLimits,providerRateLimits,localThrottles,serverTiming,count});return value;},error=>{finish?.({outcome:alive()?'failed':'cancelled',queueMs,waitMs,requestMs,attempts,rateLimits,providerRateLimits,localThrottles,httpStatus:Number.isInteger(error?.status)?error.status:null});throw error;});
   queue=measured;return measured;
  }
  function load(symbol,refresh=false){
@@ -110,7 +111,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
   if(!alive())return;
   const symbol=visible.length?visible[cursor++%visible.length]:null;
   if(symbol)try{await load(symbol,true);if(alive())onStatus('REST candles · no tick stream');}catch{}
-  if(alive())timer=setTimeout(tick,Math.max(500,nextAt-now()));
+  if(alive())timer=setTimeout(tick,Math.max(REST_POLL_MS,nextAt-now()));
  }
  async function start(initialLayout=null){
   try{
@@ -124,11 +125,11 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
    primary=selectLiveStartupMarket(markets,savedLayout);
    visible=[primary.displaySymbol];publish();
    await load(primary.displaySymbol);
-   if(alive()){onStatus(polling?'REST candles · no tick stream':'REST history ready');if(polling)timer=setTimeout(tick,Math.max(500,nextAt-now()));}
-  }catch(e){if(alive()){onStatus(e.message);if(polling&&markets.length)timer=setTimeout(tick,Math.max(500,nextAt-now()));}}
+   if(alive()){onStatus(polling?'REST candles · no tick stream':'REST history ready');if(polling)timer=setTimeout(tick,Math.max(REST_POLL_MS,nextAt-now()));}
+  }catch(e){if(alive()){onStatus(e.message);if(polling&&markets.length)timer=setTimeout(tick,Math.max(REST_POLL_MS,nextAt-now()));}}
  }
  function stop(){stopped=true;clearTimeout(timer);}
  signal.addEventListener('abort',stop,{once:true});
  return {start,load,setVisible,stop,readCompletedMinute,readHistoricalPage};
 }
-module.exports={providerChartMarkets,mergeRestBars,createRestChartSource,REQUEST_COOLDOWN_MS};
+module.exports={providerChartMarkets,mergeRestBars,createRestChartSource,REST_POLL_MS};

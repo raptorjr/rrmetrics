@@ -20,8 +20,8 @@ test('provider tick precision supports small FX ticks',()=>{const {liveMarketSpe
 
 
 test('startup awaits the saved layout and only seeds its selected market; cached catalogue adds no cooldown',async()=>{
- const {createRestChartSource,REQUEST_COOLDOWN_MS}=require('./liveRestCharts');
- assert.equal(REQUEST_COOLDOWN_MS,1250);
+ const {createRestChartSource,REST_POLL_MS}=require('./liveRestCharts');
+ assert.equal(REST_POLL_MS,2250);
  const controller=new AbortController(),calls=[];
  const contracts=[{id:'mnq',name:'MNQZ6',description:'MNQ',tickSize:.25,tickValue:.5,activeContract:true},{id:'mgc',name:'MGCG7',description:'MGC',tickSize:.1,tickValue:1,activeContract:true}];
  let resolveLayout;
@@ -32,4 +32,21 @@ test('startup awaits the saved layout and only seeds its selected market; cached
  await started;
  assert.deepEqual(calls.map(c=>[c.action,c.body.contractId]),[['market-catalogue',undefined],['market-bars','mgc']]);
  controller.abort();
+});
+
+
+test('successful startup history requests do not introduce an artificial cooldown',async()=>{
+ const {createRestChartSource}=require('./liveRestCharts');
+ const {createChartLoadDiagnostics}=require('./liveChartLoadDiagnostics');
+ const controller=new AbortController(),diagnostics=createChartLoadDiagnostics();
+ const contract={id:'mgc',name:'MGCG7',description:'MGC',tickSize:.1,tickValue:1,activeContract:true};
+ const bars=[{time:60,open:100,high:101,low:99,close:100,volume:3}];
+ const source=createRestChartSource({signal:controller.signal,diagnostics,polling:false,onChange:()=>{},onStatus:()=>{},request:async(action,body)=>action==='market-catalogue'?{contracts:[contract],timing:{source:'provider'}}:{contractId:'mgc',receivedAt:Date.now(),bars,...(body.history?{timeframe:body.history.timeframe,before:body.history.before,searchedFrom:0}:{})}});
+ await source.start();
+ await source.readHistoricalPage('MGCG7','1d',120,'initial');
+ controller.abort();
+ const requests=diagnostics.snapshot().events.filter(e=>e.kind==='REST queued request');
+ assert.equal(requests.length,3);
+ // No fixed sleep: tests use the fake server; actual timer scheduling can vary.
+ assert.ok(requests.every(e=>e.attempts===1&&e.rateLimits===0));
 });
