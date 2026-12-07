@@ -881,3 +881,5 @@ Session indicator labels move below the measured OHLCV and indicator legend stac
 User Hub diagnostics under Connections report per-type cumulative events, last event/relay/REST receipt times and a sanitized copy report. No change to polling cadence or provider order operations.
 
 Read-only pending orders update directly from validated User Hub events; REST remains canonical with race-safe reconciliation and fallback. Diagnostics report applied, pending, rejected and conflicting projections. Positions and account balances remain REST-only.
+
+User Hub diagnostics now include bounded, sanitized reasons and field-type evidence for rejected order payloads. Existing validation and REST fallback are unchanged.

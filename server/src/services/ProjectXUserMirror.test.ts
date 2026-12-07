@@ -52,3 +52,12 @@ test('validates documented order updates and terminal events, scoped to monitore
  const events=createUserMirrorEvents([7]);events.event('GatewayUserOrder',[o]);events.event('GatewayUserOrder',[{...o,status:3}]);events.event('GatewayUserOrder',[{...o,accountId:8}]);
  const batch=events.drain();assert.equal(batch.orders.length,2);assert.equal(batch.rejectedOrders,1);assert.equal(batch.orders[1].order,null);assert.deepEqual(events.drain().orders,[]);
 });
+
+test('order rejection evidence records only known field types and bounded samples, never values or arbitrary names',()=>{
+ const events=createUserMirrorEvents([7]);
+ for(let i=0;i<5;i++)events.event('GatewayUserOrder',[{id:'private-id',accountId:999,contractId:'private-contract',updateTimestamp:null,privateKey:'private-value',data:{id:1,secret:'private-secret'}}]);
+ const batch=events.drain();assert.equal(batch.rejectedOrders,5);assert.equal(batch.orderRejectionSamples.length,3);
+ const sample=batch.orderRejectionSamples[0];assert.ok(sample.reasons.includes('id'));assert.ok(sample.reasons.includes('accountScope'));assert.ok(sample.reasons.includes('updateTimestamp'));assert.equal(sample.argumentCount,1);assert.equal(sample.arguments[0].kind,'object');assert.equal(sample.nested.data.kind,'object');assert.ok(!JSON.stringify(sample).includes('private'));assert.ok(!JSON.stringify(sample).includes('999'));
+ assert.deepEqual(events.drain().orderRejectionSamples,batch.orderRejectionSamples);
+ events.event('GatewayUserOrder',[7,{id:1}]);assert.deepEqual(events.drain().orderRejectionSamples.at(-1)?.reasons,['argumentShape']);
+});

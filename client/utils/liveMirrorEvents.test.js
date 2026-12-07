@@ -27,7 +27,7 @@ test('stream failure text is allowlisted and never renders raw provider messages
 test('User hub diagnostics distinguish heartbeat receipts from new events and expose only allowlisted metadata',()=>{
  const batch={count:2,lastEventAt:1000,rejectedTrades:0,diagnostics:{counts:{account:0,order:2,position:0,trade:0,secret:99},lastEventKind:'order',unrecognizedCount:1,subscribedAccountCount:2,secret:'private'}};
  const first=userStreamDiagnostics(null,batch,1100);
- assert.deepEqual(first,{count:2,counts:{account:0,order:2,position:0,trade:0},lastEventKind:'order',lastEventAt:1000,lastEventReceivedAt:1100,lastRelayAt:1100,unrecognizedCount:1,subscribedAccountCount:2,rejectedTrades:0,rejectedOrders:null});
+ assert.deepEqual(first,{count:2,counts:{account:0,order:2,position:0,trade:0},lastEventKind:'order',lastEventAt:1000,lastEventReceivedAt:1100,lastRelayAt:1100,unrecognizedCount:1,subscribedAccountCount:2,rejectedTrades:0,rejectedOrders:null,orderRejectionSamples:null});
  const heartbeat=userStreamDiagnostics(first,batch,1200);assert.equal(heartbeat.lastRelayAt,1200);assert.equal(heartbeat.lastEventReceivedAt,1100);
  assert.equal(userStreamDiagnostics(heartbeat,{...batch,count:3},1300),heartbeat);
  assert.equal(userStreamDiagnostics(heartbeat,{...batch,diagnostics:{...batch.diagnostics,lastEventKind:'secret'}},1300),heartbeat);
@@ -35,4 +35,9 @@ test('User hub diagnostics distinguish heartbeat receipts from new events and ex
  const empty={count:0,lastEventAt:null,rejectedTrades:0,diagnostics:{counts:{account:0,order:0,position:0,trade:0},lastEventKind:null,unrecognizedCount:0,subscribedAccountCount:2}};
  assert.equal(userStreamDiagnostics(null,empty,1400).lastEventReceivedAt,null);
  assert.equal(userStreamDiagnostics(heartbeat,empty,1400),heartbeat);
+});
+
+test('diagnostic rejection shapes allow only fixed names and type labels',()=>{
+ const batch={count:1,lastEventAt:1000,rejectedTrades:0,rejectedOrders:1,diagnostics:{counts:{account:0,order:1,position:0,trade:0},lastEventKind:'order',unrecognizedCount:0,subscribedAccountCount:2},orderRejectionSamples:[{reasons:['updateTimestamp','private'],argumentKind:'array',argumentCount:1,arguments:[{kind:'object',fields:{updateTimestamp:'missing',id:'private',secret:'private'},wrappers:{data:'object'},unknownFieldCount:1}],nested:{secret:{kind:'object'},data:{kind:'object',fields:{id:'number'}}}}]};
+ const report=userStreamDiagnostics(null,batch,1100);assert.deepEqual(report.orderRejectionSamples[0].reasons,['updateTimestamp']);assert.equal(report.orderRejectionSamples[0].arguments[0].fields.id,'other');assert.equal(report.orderRejectionSamples[0].nested.data.fields.id,'number');assert.ok(!JSON.stringify(report).includes('private'));assert.ok(!JSON.stringify(report).includes('secret'));
 });
