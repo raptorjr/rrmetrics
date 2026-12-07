@@ -53,3 +53,9 @@ test('provider live UI uses native chart status, with technical controls moved t
  assert.equal(workspaceChartFeatures(true,false,true)['statusBar.connection'],true);
  assert.equal(workspaceChartFeatures(true,false,true)['statusBar.market'],true);
 });
+
+test('drawing diagnostics are available in Connections without normalizing the captured layout',()=>{
+ const live=read('../components/pages/LiveMirrorWorkspace.jsx'),mirror=read('../components/pages/LiveAccountMirror.jsx');
+ assert.match(live,/drawingDiagnosticsRef=\{drawingDiagnosticsRef\}/);
+ assert.match(mirror,/>Copy drawing details<\/button>/);
+});

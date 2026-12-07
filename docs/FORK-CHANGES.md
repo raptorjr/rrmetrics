@@ -849,3 +849,7 @@ Live streaming seeds the initial candle from the fresh partial REST bar, retaini
 Live chart startup hides the temporary default grid until saved layout restoration completes. A loading state and retry keep restore failures actionable; the grid remains mounted for correct size measurements.
 
 Live uses the native TradeCanvas connection and market status indicators with host-fed state. Routine chart diagnostics and account refresh move into Connections → Diagnostics; autosave replaces the visible Save layout action. Exceptional layout/connection errors retain actionable recovery. Virtual and demo chart chrome remains unchanged.
+
+Provider Live diagnostics can copy the actual per-chart drawing IDs and anchor coordinates, with symbol, timeframe, magnet mode and drawing sync flag, without normalizing through saved layout capture. Use to diagnose reported mismatched horizontal ray prices.
+
+TradeCanvas preview 38c77f5 provides magnet-aware price crosshair and axis labels before drawing placement; normal pointer and freehand placement stay unchanged.

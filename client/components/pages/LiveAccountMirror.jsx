@@ -14,7 +14,7 @@ const button='rounded-md border border-border px-3 py-2 text-sm disabled:opacity
 function LiveAccountMirror({visible,onActivity}){
  const secure=secureOrigin(window.location,window.isSecureContext);
  const input=useRef(null),sessions=useRef(new Map()),unlockingRef=useRef(null),menuRef=useRef(null),selectionQueue=useRef(Promise.resolve()),selectionRevision=useRef(0),accessGeneration=useRef(0),flushLayoutRef=useRef(null),chartActionsRef=useRef(null);
- const [chartDetails,setChartDetails]=useState(null);
+ const [chartDetails,setChartDetails]=useState(null),[drawingCopyStatus,setDrawingCopyStatus]=useState('');
  const onChartDetails=useCallback(value=>setChartDetails(old=>old?.bars===value?.bars&&old?.last===value?.last?old:value),[]);
  const [connections,setConnections]=useState(null),[states,setStates]=useState({}),[modes,setModes]=useState({}),[remembered,setRemembered]=useState(null),[providerMessages,setProviderMessages]=useState({});
  const [unlocking,setUnlocking]=useState(false),[restoring,setRestoring]=useState(secure),[showUnlock,setShowUnlock]=useState(false),[showConnections,setShowConnections]=useState(false),[error,setError]=useState('');
@@ -160,6 +160,9 @@ function LiveAccountMirror({visible,onActivity}){
  const readMarketStream=useCallback((ids,signal,onBatch)=>readMarketEvents(null,connectionId,ids,signal,onBatch),[connectionId]);
  const onStreamRevoked=useCallback(()=>{stopProvider(connectionId,'WebSocket access revoked — reconnect explicitly');setError('WebSocket access revoked — reconnect explicitly.');},[connectionId,stopProvider]);
  const refresh=()=>{const s=sessions.current.get(connectionId);if(s)invalidate(s);};
+ const copyDrawingDetails=async()=>{
+  try{const details=chartActionsRef.current?.drawingDetails();if(!details)throw Error('Charts not ready');await navigator.clipboard.writeText(JSON.stringify(details,null,2));setDrawingCopyStatus('Drawing details copied.');}catch{setDrawingCopyStatus('Could not copy drawing details.');}
+ };
  const saveMonitor=async()=>{
   const s=sessions.current.get(connectionId);if(!s||savingMonitor)return;setSavingMonitor(true);
   try{await liveRequest('mirror-settings',null,{connectionId:s.id,accountIds:monitorDraft},s.controller.signal);if(sessions.current.get(s.id)===s){setMonitorEditing(false);invalidate(s);}}
@@ -183,7 +186,7 @@ function LiveAccountMirror({visible,onActivity}){
       <div className="flex items-center gap-2"><select aria-label={'Transport for '+c.label} className={field+' flex-1'} disabled={!!state} value={mode} onChange={e=>setModes(old=>({...old,[c.id]:e.target.value}))}><option value="rest">REST</option><option value="websocket-market">WebSocket · charts only</option><option value="websocket">WebSocket · charts + accounts</option></select><button type="button" className={button} onClick={async()=>{if(state){if(c.id===connectionId)await flushLayoutRef.current?.();stopProvider(c.id);}else start(c.id,mode);}}>{state?'Disconnect':'Connect'}</button></div>
       {isStreamingMode(mode)&&!state&&<p className="text-xs text-warning">WebSocket testing may sign you out of TopstepX. No orders can be sent.</p>}
       {state&&<p className="text-xs text-text-secondary">Accounts: {state.userStream??'REST monitoring'}</p>}{state&&isStreamingMode(mode)&&<p className="text-xs text-text-secondary">Market: {c.id===connectionId?state.marketStream??'Waiting for charts':'Not selected for charts'}</p>}
-      {state&&c.id===connectionId&&<details className="text-xs text-text-secondary"><summary className="cursor-pointer">Diagnostics</summary><div className="mt-2 space-y-1"><p>Accounts received: {state.snapshot?.accountReceivedAt?formatDateTimeEST(state.snapshot.accountReceivedAt):'Waiting'}</p><p>Polling: ~{Math.round((state.snapshot?.nextPollMs??0)/1000)} s + request time</p><p>Bars received: {chartDetails?.bars??'Waiting'}</p><p>Last bar: {chartDetails?.last??'Waiting'}</p><div className="flex flex-wrap gap-3"><button type="button" className="underline" disabled={state.busy} onClick={refresh}>Refresh accounts</button>{isStreamingMode(mode)&&<button type="button" className="underline" onClick={()=>chartActionsRef.current?.reconnect()}>Reconnect charts</button>}</div></div></details>}
+      {state&&c.id===connectionId&&<details className="text-xs text-text-secondary"><summary className="cursor-pointer">Diagnostics</summary><div className="mt-2 space-y-1"><p>Accounts received: {state.snapshot?.accountReceivedAt?formatDateTimeEST(state.snapshot.accountReceivedAt):'Waiting'}</p><p>Polling: ~{Math.round((state.snapshot?.nextPollMs??0)/1000)} s + request time</p><p>Bars received: {chartDetails?.bars??'Waiting'}</p><p>Last bar: {chartDetails?.last??'Waiting'}</p><div className="flex flex-wrap gap-3"><button type="button" className="underline" disabled={state.busy} onClick={refresh}>Refresh accounts</button>{isStreamingMode(mode)&&<button type="button" className="underline" onClick={()=>chartActionsRef.current?.reconnect()}>Reconnect charts</button>}<button type="button" className="underline" onClick={copyDrawingDetails}>Copy drawing details</button></div>{drawingCopyStatus&&<p role="status">{drawingCopyStatus}</p>}</div></details>}
       {(state?.error||providerMessages[c.id])&&<p className="text-xs text-warning">{state?.error||providerMessages[c.id]}</p>}
      </div>;})}
     </div>}
