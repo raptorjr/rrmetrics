@@ -873,3 +873,5 @@ Live daily candle comparison: explicit copy-only diagnostic of the most recent n
 Live: evidence-only Thanksgiving 2026 hourly session comparison for MGCG27, using one explicitly requested existing historical page. Records confirmed native-vs-TopstepX holiday discrepancy and compares candidate reconstructed OHLCV without modifying chart or account data.
 
 Live: automatically split the verified MGCG27 Thanksgiving 2026 combined daily candle for chart display only when actual hourly history fully reconciles, retaining native bars and explicit diagnostic provenance. Other contracts/dates remain unchanged.
+
+Live: date-selectable daily session comparison for the active daily chart, including nearby native and chart OHLCV and DST-aware hourly session hypotheses. Evidence only; no additional automatic provider requests or candle changes.

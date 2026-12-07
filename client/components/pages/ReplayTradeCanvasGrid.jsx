@@ -8,6 +8,7 @@ const {liveChartUpdate,replaceLiveChartSeries}=require('../../utils/liveChartUpd
 const {liveChartStatus,liveCandleNotice,liveCountdownTimeframe}=require('../../utils/liveChartStatus');
 const {captureDrawingDiagnostics}=require('../../utils/liveDrawingDiagnostics');
 const {captureDailyCandleDiagnostics}=require('../../utils/liveDailyCandleDiagnostics');
+const {dailySessionWindow,compareDailySessions}=require('../../utils/liveDailySessionComparison');
 const {THANKSGIVING_2026,analyzeHolidaySessions,verifiedHolidayScenario}=require('../../utils/liveHolidaySessions');
 const {createLiveNativeHistory,supportsLiveHistory}=require('../../utils/liveNativeHistory');
 const {applyReadOnlyAccountOverlay,executionButtons}=require('../../utils/liveAccountOverlays');
@@ -49,7 +50,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
   marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, demoExecutionHistory=null, onMarketFocus, loadLiveSeries, loadLiveHistory, onLiveSymbols, activeViewRef, actionTrace=null,
-  fullHeight, captureRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
+  fullHeight, captureRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
   baseCandles, pagedSource, pagedMode=false,
@@ -536,6 +537,16 @@ const ReplayTradeCanvasGrid = ({
       const result=await interactionRef.current.loadLiveHistory(symbol,'1h',scenario.before);
       return analyzeHolidaySessions(scenario,native,result?.bars,result?.receivedAt);
     };
+    if(dailySessionDiagnosticsRef&&nativeHistoryEnabled)dailySessionDiagnosticsRef.current=async date=>{
+      const window=dailySessionWindow(date);
+      const widget=grid.getWidgets()[grid.getActiveIndex()];
+      if(!widget||widget.getTimeframe()!=='1d')throw Error('Select a daily chart first.');
+      const symbol=widget.getSymbol(),contractId=marketFor(symbol)?.key;
+      if(!contractId)throw Error('Select a daily chart first.');
+      const native=nativeHistoryRef.current.dailyNative(symbol),chart=widget.getChart(),shown=chart.getData();
+      const result=await interactionRef.current.loadLiveHistory(symbol,'1h',window.before);
+      return compareDailySessions({date,contractId,symbol,native,chart:shown,chartTimeZone:chart.getEffectiveTimeZone?.()??null,hourly:result?.bars,receivedAt:result?.receivedAt});
+    };
     if(activeViewRef)activeViewRef.current=()=>{
       const widgets=grid.getWidgets(),widget=widgets[Math.min(activeChartRef.current,widgets.length-1)];
       return widget?{key:marketFor(widget.getSymbol())?.key,timeframe:widget.getTimeframe(),zone:widget.getChart().getExchangeTimeZone()||null}:null;
@@ -559,6 +570,7 @@ const ReplayTradeCanvasGrid = ({
       if(drawingDiagnosticsRef)drawingDiagnosticsRef.current=null;
       if(dailyCandleDiagnosticsRef)dailyCandleDiagnosticsRef.current=null;
       if(holidayDiagnosticsRef)holidayDiagnosticsRef.current=null;
+      if(dailySessionDiagnosticsRef)dailySessionDiagnosticsRef.current=null;
       if(activeViewRef)activeViewRef.current=null;
       if(pendingRef)pendingRef.current=null;
       history.dispose();historyRef.current=null;contextAbortRef.current?.abort();contextAbortRef.current=null;
