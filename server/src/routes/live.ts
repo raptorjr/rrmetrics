@@ -201,6 +201,9 @@ live.post('/api/live/mirror',async c=>{
 // per provider, cache discovery, and never authenticate or expose a bearer.
 const chartActive=new Set<string>(),chartNext=new Map<string,number>(),chartCatalogues=new Map<string,{at:number;contracts:ChartContract[]}>();
 for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/live/'+kind,async c=>{
+ const started=performance.now();let providerMs=0;
+ const captureProvider=(ms:number)=>{providerMs=ms;};
+ const timing=(source:'provider'|'cache',readAt:number)=>({source,serverMs:Math.max(0,Math.round(performance.now()-started)),providerMs,normalizeMs:Math.max(0,Math.round(performance.now()-readAt-providerMs))});
  const body=await c.req.json().catch(()=>null),id=body?.connectionId;
  if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a Topstep connection.'},400);
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
@@ -222,16 +225,18 @@ for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/li
   const cached=chartCatalogues.get(id);
   const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
   const signal=AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(15000)]);
-  const result=kind==='market-catalogue'?{contracts:cached&&now-cached.at<5*60_000?cached.contracts:await readChartContracts(token,signal)}:null;
+  const readAt=performance.now(),catalogueCached=!!cached&&now-cached.at<5*60_000;
+  const result=kind==='market-catalogue'?{contracts:catalogueCached&&cached?cached.contracts:await readChartContracts(token,signal,fetch,captureProvider)}:null;
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
-  if(result){if(!cached||now-cached.at>=5*60_000)chartCatalogues.set(id,{at:Date.now(),contracts:result.contracts});return c.json(result);}
+  if(result){if(!cached||now-cached.at>=5*60_000)chartCatalogues.set(id,{at:Date.now(),contracts:result.contracts});return c.json({...result,timing:timing(catalogueCached?'cache':'provider',readAt)});}
   if(typeof body.contractId!=='string'||typeof body.initial!=='boolean'||!cached?.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
   if(body.completedMinute!==undefined&&(!Number.isSafeInteger(body.completedMinute)||body.initial||body.completedMinute%60000!==0||body.completedMinute<Date.now()-86400000||body.completedMinute+60000>Date.now()))return c.json({error:'Invalid completed candle request.'},400);
   if(body.history!==undefined&&(body.initial||body.completedMinute!==undefined||!validChartHistoryPage(body.history)))return c.json({error:'Invalid historical page request.'},400);
-  const bars=body.history!==undefined?await readChartHistoryPage(token,body.contractId,body.history,signal):await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute);
+  const barsReadAt=performance.now();
+  const bars=body.history!==undefined?await readChartHistoryPage(token,body.contractId,body.history,signal,fetch,Date.now,captureProvider):await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute,captureProvider);
   if(cached)cached.at=Date.now();
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
-  return c.json(bars);
+  return c.json({...bars,timing:timing('provider',barsReadAt)});
  }catch(e){
   if(e instanceof MirrorError){
    if(e.status===401)return c.json({error:'Stored journal session rejected.'},401);

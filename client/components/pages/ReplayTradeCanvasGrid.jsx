@@ -50,7 +50,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
   marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, demoExecutionHistory=null, onMarketFocus, loadLiveSeries, loadLiveHistory, onLiveSymbols, activeViewRef, actionTrace=null,
-  fullHeight, captureRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
+  fullHeight, captureRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, chartLoadDiagnostics, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
   baseCandles, pagedSource, pagedMode=false,
@@ -162,7 +162,7 @@ const ReplayTradeCanvasGrid = ({
       : cacheRef.current.get(symbol);
   };
   const nativeHistoryRef=useRef(null);
-  if(!nativeHistoryRef.current)nativeHistoryRef.current=createLiveNativeHistory((...args)=>interactionRef.current.loadLiveHistory(...args),()=>{if(mountedRef.current)setGridRevision(v=>v+1);},Date.now,symbol=>verifiedHolidayScenario(marketFor(symbol)?.key));
+  if(!nativeHistoryRef.current)nativeHistoryRef.current=createLiveNativeHistory((...args)=>interactionRef.current.loadLiveHistory(...args),()=>{if(mountedRef.current)setGridRevision(v=>v+1);},Date.now,symbol=>verifiedHolidayScenario(marketFor(symbol)?.key),chartLoadDiagnostics);
   const nativeHistoryEnabled=liveMode&&hostStatus&&!!loadLiveHistory;
   const nativePage=(widget,older=false)=>{
     if(!nativeHistoryEnabled||widgetStateRef.current.get(widget)?.loading)return;
@@ -626,22 +626,25 @@ const ReplayTradeCanvasGrid = ({
     if(!grid||!executionMarket||(!baseCandles.length&&!pagedSource)||!baseTimeframe||!replayTime||restoreStartedRef.current)return;
     restoreStartedRef.current=true;
     const restore=async()=>{
+      const finish=chartLoadDiagnostics?.start('grid restore',{saved:!!restoreLayout,cellCount:restoreLayout?.cells?.length??1});let outcome='cancelled';
       try{
         let restoredLayout=null;
         if(restoreLayout){
           const symbols=layoutSymbols(restoreLayout,executionSymbol);
-          await Promise.all(symbols.filter(s=>s!==executionSymbol||liveRef.current.marketSeries?.[s]?.loader).map(async symbol=>{
+          const preloaded=chartLoadDiagnostics?.start('saved symbol preload',{symbolCount:symbols.length});
+          try{await Promise.all(symbols.filter(s=>s!==executionSymbol||liveRef.current.marketSeries?.[s]?.loader).map(async symbol=>{
             const series=await loadMarket(symbol);
             const savedSource=restoreLayout.rrContextSources?.[symbol];
             if(!liveMode&&!freshLayout){
               if(!savedSource)throw Error('Saved context source provenance is missing: '+symbol);
               verifyContextSource(series,savedSource);
             }
-          }));
+          }));}finally{preloaded?.();}
           if(gridRef.current!==grid)return;
           const layout=migrateVolumeLayout(cleanReplayLayout(restoreLayout,executionSymbol,markets,restoreLayout.rrDrawings||{},restoreLayout.cells.length,restoreLayout.rrContextSources||{}));
           drawingBankRef.current=Object.assign(Object.create(null),layout.rrDrawings);
-          await grid.restoreLayout(layout);
+          const restored=chartLoadDiagnostics?.start('TradeCanvas restore layout');
+          try{await grid.restoreLayout(layout);}finally{restored?.();}
           restoredLayout=layout;
         }
         if(gridRef.current!==grid)return;
@@ -651,19 +654,21 @@ const ReplayTradeCanvasGrid = ({
           if(gridRef.current!==grid)return;
           if(grid.getWidgets().some(widget=>historyStatus(widget)!=='ready'))throw Error('Unable to load the saved chart history.');
         }
-        await sharedIndicatorsRef.current?.initialize(restoreLayout);
+        const indicators=chartLoadDiagnostics?.start('shared indicators initialize');
+        try{await sharedIndicatorsRef.current?.initialize(restoreLayout);}finally{indicators?.();}
         if(gridRef.current!==grid)return;
         applyTheme();
         if(restoredLayout){
           // Finish resizing and theming before exposing the restored workspace.
           // The first cell was created at full width and can be resized later
           // than the other cells. Restore the original independent views last.
-          const applied=await restoreReplayGridViews(grid,restoredLayout,()=>gridRef.current===grid);
+          const viewport=chartLoadDiagnostics?.start('restore chart viewports');
+          const applied=await restoreReplayGridViews(grid,restoredLayout,()=>gridRef.current===grid).finally(()=>viewport?.());
           if(gridRef.current!==grid)return;
           if(!applied)throw Error('Chart arrangement changed while restoring the saved viewport.');
         }
-        restoredRef.current=true;setGridRevision(v=>v+1);onReady?.(true);
-      }catch(e){if(gridRef.current===grid)onRestoreError?.('Could not restore saved chart layout: '+e.message);}
+        outcome='ok';restoredRef.current=true;setGridRevision(v=>v+1);onReady?.(true);
+      }catch(e){outcome='failed';if(gridRef.current===grid)onRestoreError?.('Could not restore saved chart layout: '+e.message);}finally{finish?.({outcome});}
     };
     void restore();
   },[executionMarket,baseCandles,baseTimeframe,pagedSource,replayTime,restoreLayout]);
