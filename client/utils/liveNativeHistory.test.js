@@ -68,3 +68,33 @@ test('daily candles use provider-native snapshots, refresh and page independentl
  assert.deepEqual(c.compose('MGC','1d',[bar(time+120,999)]),[bar(old,90,200),bar(time,102,60)]);
  await c.page('MGC','1d',[]);assert.equal(calls.length,4);
 });
+
+const {THANKSGIVING_2026,verifiedHolidayScenario}=require('./liveHolidaySessions');
+const actual=require('./liveHolidaySessions.fixture');
+test('verified holiday correction is cached display-only; raw data and refresh remain authoritative',async()=>{
+ let at=Date.parse('2026-12-07T18:00:00Z'),rows=[actual.preceding,actual.native],calls=[];
+ const c=createLiveNativeHistory(async(s,tf,before,mode)=>{calls.push({tf,before,mode});return {bars:tf==='1h'?actual.hourly:rows,receivedAt:at};},()=>{},()=>at,s=>verifiedHolidayScenario(s));
+ const symbol=THANKSGIVING_2026.contractId;
+ await c.page(symbol,'1d',[]);assert.deepEqual(c.compose(symbol,'1d'),rows);
+ await Promise.all([c.page(symbol,'1d',[]),c.page(symbol,'1d',[])]);
+ assert.deepEqual(calls.map(x=>x.tf),['1d','1h']);
+ assert.deepEqual(c.dailyNative(symbol),rows);
+ const corrected=c.compose(symbol,'1d');
+ assert.deepEqual(corrected,[actual.preceding,...actual.split]);
+ assert.equal(c.compose(symbol,'1d'),corrected);
+ assert.equal(c.status(symbol,'1d').holidayRepair,'applied');
+ at+=60000;await c.page(symbol,'1d',[]);
+ assert.deepEqual(c.compose(symbol,'1d'),corrected);assert.equal(calls.length,3);
+ rows=[actual.preceding,...actual.split];at+=60000;await c.page(symbol,'1d',[]);
+ assert.deepEqual(c.compose(symbol,'1d'),rows);
+ assert.equal(c.status(symbol,'1d').holidayRepair,null);
+ assert.deepEqual(c.dailyNative(symbol),rows);
+});
+test('unreconciled or unavailable holiday history preserves native candles without repeated requests',async()=>{
+ const symbol=THANKSGIVING_2026.contractId,rows=[actual.preceding,actual.native],calls=[];
+ const c=createLiveNativeHistory(async(s,tf)=>{calls.push(tf);return {bars:tf==='1h'?actual.hourly.slice(1):rows};},()=>{},()=>Date.parse('2026-12-07T18:00:00Z'),verifiedHolidayScenario);
+ await c.page(symbol,'1d',[]);await c.page(symbol,'1d',[]);await c.page(symbol,'1d',[]);
+ assert.deepEqual(calls,['1d','1h']);assert.deepEqual(c.compose(symbol,'1d'),rows);assert.equal(c.status(symbol,'1d').holidayRepair,'unverified');
+ await c.page('other','1d',[]);await c.page('other','1d',[]);
+ assert.deepEqual(calls,['1d','1h','1d']);
+});

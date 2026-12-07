@@ -8,7 +8,7 @@ const {liveChartUpdate,replaceLiveChartSeries}=require('../../utils/liveChartUpd
 const {liveChartStatus,liveCandleNotice,liveCountdownTimeframe}=require('../../utils/liveChartStatus');
 const {captureDrawingDiagnostics}=require('../../utils/liveDrawingDiagnostics');
 const {captureDailyCandleDiagnostics}=require('../../utils/liveDailyCandleDiagnostics');
-const {THANKSGIVING_2026,analyzeHolidaySessions}=require('../../utils/liveHolidaySessions');
+const {THANKSGIVING_2026,analyzeHolidaySessions,verifiedHolidayScenario}=require('../../utils/liveHolidaySessions');
 const {createLiveNativeHistory,supportsLiveHistory}=require('../../utils/liveNativeHistory');
 const {applyReadOnlyAccountOverlay,executionButtons}=require('../../utils/liveAccountOverlays');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
@@ -161,7 +161,7 @@ const ReplayTradeCanvasGrid = ({
       : cacheRef.current.get(symbol);
   };
   const nativeHistoryRef=useRef(null);
-  if(!nativeHistoryRef.current)nativeHistoryRef.current=createLiveNativeHistory((...args)=>interactionRef.current.loadLiveHistory(...args),()=>{if(mountedRef.current)setGridRevision(v=>v+1);});
+  if(!nativeHistoryRef.current)nativeHistoryRef.current=createLiveNativeHistory((...args)=>interactionRef.current.loadLiveHistory(...args),()=>{if(mountedRef.current)setGridRevision(v=>v+1);},Date.now,symbol=>verifiedHolidayScenario(marketFor(symbol)?.key));
   const nativeHistoryEnabled=liveMode&&hostStatus&&!!loadLiveHistory;
   const nativePage=(widget,older=false)=>{
     if(!nativeHistoryEnabled||widgetStateRef.current.get(widget)?.loading)return;
@@ -526,12 +526,12 @@ const ReplayTradeCanvasGrid = ({
     appObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-appearance-colors']});
     if(captureRef)captureRef.current=()=>captureLayout(grid);
     if(drawingDiagnosticsRef)drawingDiagnosticsRef.current=()=>captureDrawingDiagnostics(grid);
-    if(dailyCandleDiagnosticsRef&&nativeHistoryEnabled)dailyCandleDiagnosticsRef.current=()=>captureDailyCandleDiagnostics(grid,symbol=>({contractId:marketFor(symbol)?.key??null,bars:nativeHistoryRef.current.compose(symbol,'1d'),status:nativeHistoryRef.current.status(symbol,'1d')}));
+    if(dailyCandleDiagnosticsRef&&nativeHistoryEnabled)dailyCandleDiagnosticsRef.current=()=>captureDailyCandleDiagnostics(grid,symbol=>({contractId:marketFor(symbol)?.key??null,bars:nativeHistoryRef.current.dailyNative(symbol),expectedBars:nativeHistoryRef.current.compose(symbol,'1d'),status:nativeHistoryRef.current.status(symbol,'1d')}));
     if(holidayDiagnosticsRef&&nativeHistoryEnabled)holidayDiagnosticsRef.current=async()=>{
       const scenario=THANKSGIVING_2026;
       const widget=grid.getWidgets().find(w=>w.getTimeframe()==='1d'&&marketFor(w.getSymbol())?.key===scenario.contractId);
       if(!widget)throw Error('Open the MGCG27 daily chart first.');
-      const symbol=widget.getSymbol(),native=nativeHistoryRef.current.compose(symbol,'1d').find(b=>b.time===scenario.nativeTime);
+      const symbol=widget.getSymbol(),native=nativeHistoryRef.current.dailyNative(symbol).find(b=>b.time===scenario.nativeTime);
       if(!native)throw Error('Load November 27 daily history first.');
       const result=await interactionRef.current.loadLiveHistory(symbol,'1h',scenario.before);
       return analyzeHolidaySessions(scenario,native,result?.bars,result?.receivedAt);
