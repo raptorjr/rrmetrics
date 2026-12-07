@@ -173,3 +173,20 @@ test('authoritative completed candle replaces partial volume and ignores late ov
  assert.deepEqual(series.snapshot(),[complete,{time:(cutoff+60000)/1000,open:103,high:103,low:103,close:103,volume:2}]);
  assert.equal(series.reconcile({...complete,volume:-1}),false);
 });
+
+test('REST seed retains opening price and extrema, does not sum overlapping volume, and reconciles exactly',()=>{
+ const seed={time:cutoff/1000,open:100,high:105,low:98,close:103,volume:20};
+ const s=createMinuteSeries([],cutoff,seed,cutoff+30000);
+ s.add({ms:cutoff+10000,price:97,volume:6});
+ assert.deepEqual(s.snapshot()[0],{...seed,low:97});
+ s.add({ms:cutoff+35000,price:106,volume:7});
+ assert.deepEqual(s.snapshot()[0],{...seed,high:106,low:97,close:106});
+ s.add({ms:cutoff+40000,price:104,volume:10});
+ assert.equal(s.snapshot()[0].volume,23);
+ s.add({ms:cutoff+60000,price:102,volume:2});
+ const completed={...seed,high:106,low:97,close:104,volume:38};
+ assert.equal(s.reconcile(completed),true);
+ assert.equal(s.add({ms:cutoff+45000,price:101,volume:1}),false);
+ assert.deepEqual(s.snapshot(),[completed,{time:cutoff/1000+60,open:102,high:102,low:102,close:102,volume:2}]);
+ assert.equal(seed.volume,20);
+});

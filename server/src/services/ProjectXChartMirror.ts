@@ -41,5 +41,5 @@ export async function readChartBars(token:string,contractId:string,initial:boole
   if(!finite(t)||t%60000!==0||t>endAt||t<Math.floor(startAt/60000)*60000||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
   map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
  }
- return {contractId,receivedAt:now(),bars:[...map.values()].filter(b=>completedMinute===undefined||b.time*1000===completedMinute).sort((a,b)=>a.time-b.time)};
+ return {contractId,requestedEndAt:endAt,receivedAt:now(),bars:[...map.values()].filter(b=>completedMinute===undefined||b.time*1000===completedMinute).sort((a,b)=>a.time-b.time)};
 }

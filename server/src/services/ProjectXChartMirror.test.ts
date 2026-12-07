@@ -21,7 +21,7 @@ test('partial minute bars retain provider timestamp, order and volume; no synthe
   const body=JSON.parse(String(opts?.body));assert.equal(body.contractId,contract.id);assert.equal(body.live,false);assert.equal(body.includePartialBar,true);assert.equal(body.unit,2);assert.equal(body.limit,12);
   return response('bars',[bar(0),bar(-60000)]);
  }) as typeof fetch,()=>now);
- assert.equal(result.bars.length,2);assert.equal(result.bars[1].time,Math.floor(now/60000)*60);assert.equal(result.bars[1].volume,10);
+ assert.equal(result.requestedEndAt,now);assert.equal(result.bars.length,2);assert.equal(result.bars[1].time,Math.floor(now/60000)*60);assert.equal(result.bars[1].volume,10);
  await assert.rejects(readChartBars('fixture',contract.id,true,signal,(async()=>response('bars',[{...bar(0),h:90}])) as typeof fetch,()=>now),MirrorError);
  await assert.rejects(readChartContracts('fixture',signal,(async()=>new Response('',{status:429,headers:{'Retry-After':'120'}})) as typeof fetch),e=>e instanceof MirrorError&&e.status===429&&e.retryAfterMs===120000);
 });

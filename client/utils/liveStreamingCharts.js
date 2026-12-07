@@ -1,5 +1,5 @@
-// REST supplies completed history; provider trade ticks alone build streaming
-// candles. Do not mix the provider's overlapping forming REST bar with ticks.
+// REST supplies completed history and a provisional forming candle. The
+// initial seed and overlapping ticks never have their volumes summed.
 const {createRestChartSource}=require('./liveRestCharts');
 const {createMinuteSeries}=require('./liveMarketData');
 const {streamReason}=require('./liveMirrorEvents');
@@ -7,6 +7,16 @@ const {regularSession,allScheduledClosed}=require('./liveTradingCalendar');
 const MINUTE=60000,MAX_BUFFER=50000;
 function latestStreamPrice(quote,trade,fallback){
  return quote&&(!trade||quote.ms>=trade.ms)?quote.price:trade?.price??fallback;
+}
+function initializeStreamSeries(item,buffer,fallbackCutoff){
+ const requestedEndAt=Number.isFinite(item.requestedEndAt)?item.requestedEndAt:fallbackCutoff;
+ const cutoff=Math.floor(requestedEndAt/MINUTE)*MINUTE;
+ const completed=item.candles.filter(b=>b.time*1000<cutoff);
+ if(!completed.length)throw Error('No completed history');
+ const seed=item.partialBar?.time*1000===cutoff?item.partialBar:null;
+ const series=createMinuteSeries(completed,cutoff,seed,requestedEndAt);
+ for(const t of buffer)series.add(t);
+ return {series,cutoff,seeded:!!seed};
 }
 function createStreamingChartSource({request,readEvents,signal,onChange,onStatus,onRevoked,now=Date.now}){
  let markets=[],history={},streamed={},visible=[],started=false,stopped=false,cycle=null,restartTimer=null,closureTimer=null;
@@ -48,7 +58,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
    const prior=streamed[symbol],fresh=channel.receivedAt>0&&at-channel.receivedAt<15000;
    if(!channel.corrected&&at>=channel.cutoff+MINUTE+5000)void reconcile(c,symbol,channel);
    const schedule=regularSession(history[symbol]?.market?.instrument,at);
-   const status=!fresh&&schedule?.marketOpen===false?schedule.label:!fresh?'WebSocket · waiting for market data':!channel.corrected?(channel.attempts>=3&&!channel.correcting?'WebSocket · initial candle unverified':'WebSocket · first candle partial'):'Connected';
+   const status=!fresh&&schedule?.marketOpen===false?schedule.label:!fresh?'WebSocket · waiting for market data':!channel.corrected?(channel.attempts>=3&&!channel.correcting?'WebSocket · initial candle unverified':(channel.seeded?'WebSocket · initial volume provisional':'WebSocket · first candle partial')):'Connected';
    if(!channel.dirty&&prior?.status===status)continue;
    const bars=channel.barsDirty?channel.series.snapshot():prior?.candles??channel.series.snapshot();
    const price=latestStreamPrice(channel.quote,channel.lastTrade,bars.at(-1)?.close);
@@ -62,13 +72,10 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   try{
    const cutoff=Math.floor(now()/MINUTE)*MINUTE;
    await Promise.all([...c.channels].map(async([symbol,ch])=>{
-    ch.cutoff=cutoff;ch.retryAt=cutoff+MINUTE+5000;
     const item=await rest.load(symbol,true);
     if(!current(c))return;
-    const completed=item.candles.filter(b=>b.time*1000<cutoff);
-    if(!completed.length)throw Error('No completed history for '+symbol);
-    ch.series=createMinuteSeries(completed,cutoff);
-    for(const t of ch.buffer)ch.series.add(t);
+    const initialized=initializeStreamSeries(item,ch.buffer,cutoff);
+    ch.cutoff=initialized.cutoff;ch.retryAt=ch.cutoff+MINUTE+5000;ch.series=initialized.series;ch.seeded=initialized.seeded;
     ch.buffer=[];ch.dirty=true;ch.barsDirty=true;
    }));
    if(!current(c))return;
@@ -136,4 +143,4 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
  function load(symbol){return Promise.resolve(streamed[symbol]??history[symbol]??rest.load(symbol));}
  return {start,load,setVisible,stop,reconnect:schedule};
 }
-module.exports={createStreamingChartSource,latestStreamPrice};
+module.exports={createStreamingChartSource,latestStreamPrice,initializeStreamSeries};
