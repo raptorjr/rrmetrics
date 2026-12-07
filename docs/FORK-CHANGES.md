@@ -893,3 +893,5 @@ Shared Live/Virtual Trade history disclosure now places a right/down chevron imm
 Live statistics Month and Account now read the selected physical provider account's imported journal executions by exact connection/account ID; Today retains live evidence with imported fallback. Shared reconstruction, local 30-second refresh, no duplicate addition or provider calls. Imported/partial/unavailable history explicitly identified; automatic account enrollment and stream persistence remain subsequent work.
 
 Live statistics keep the period/source label on one line, move imported-history freshness and caveats into its tooltip, and reserve the optional closed-trade P/L row across all scopes when required. Removes the scope-dependent footer height; preserves visible partial/unavailable history labels and the existing data sources.
+
+Provider Live loading/disconnected chart area no longer renders the obsolete fallback market selector and delivery label. TradeCanvas remains the market selector when ready; internal read-only sidebar focus fallback and provider requests are unchanged.

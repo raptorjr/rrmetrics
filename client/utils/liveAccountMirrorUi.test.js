@@ -34,10 +34,13 @@ test('Live and Virtual use the same workspace geometry and shared ticket/account
  assert.match(live,/onMarketFocus=\{setChartFocus\}/);
 });
 
-test('disconnected Live chart has no fallback market selector or delivery label and fills available space',()=>{
+test('loading or disconnected Live chart has no fallback market selector or delivery label and fills available space',()=>{
  const live=read('../components/pages/LiveMirrorWorkspace.jsx');
  const fallback=live.slice(live.indexOf('</div>:<>'),live.indexOf('{chartReady&&gridReady&&'));
- assert.match(fallback,/\{chartEnabled&&<div[^>]*>[\s\S]*?<select aria-label="Selected market"[\s\S]*?Delivery not yet observed[\s\S]*?<\/div>\}/);
+ assert.doesNotMatch(fallback,/Selected market|Delivery not yet observed|No observed contracts|<select/);
+ assert.doesNotMatch(live,/Delivery not yet observed/);
+ assert.match(fallback,/\{locked\?'Unlock Live':chartStatus\}/);
+ assert.match(fallback,/Retry charts/);
  assert.match(fallback,/<div className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center/);
 });
 
