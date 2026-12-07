@@ -21,3 +21,11 @@ test('layout autosave skips unchanged state, retries failure, and serializes wri
  await Promise.all([saver.save(b),saver.save(b)]);assert.equal(calls.length,2);
  assert.equal(await saver.save(b),true);assert.equal(calls.length,2);
 });
+
+test('provider chart grid remains mounted and measurable, but invisible and inert until layout restore completes',()=>{
+ const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/LiveMirrorWorkspace.jsx'),'utf8');
+ assert.match(source,/\{chartReady\?<div[^>]*aria-busy=\{!gridReady\}/);
+ assert.match(source,/<div inert=\{!gridReady\}[^>]*opacity-0 pointer-events-none[^>]*>\s*<ChartGrid/);
+ assert.match(source,/onReady=\{setGridReady\}/);
+ assert.match(source,/\{!gridReady&&<div[\s\S]*?Retry chart layout[\s\S]*?Restoring chart layout/);
+});

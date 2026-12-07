@@ -185,3 +185,5 @@ Native timeframe history, paging, provider holiday exceptions, automatic recover
 
 ### Forming REST candle seed
 Live Market-only streaming now retains the fresh forming REST candle, uses each contract's actual REST request end timestamp to select the current minute, and continues price/extrema updates from streamed trades. The initial volume is explicitly provisional: the greater of the REST total or observed stream total, never the sum of potentially overlapping trades. Buffered older trades cannot overwrite the REST open or a close with a timestamp earlier than the request boundary. Existing exact completed-minute reconciliation replaces the entire provisional candle. No extra login, User hub, or history requests. Provider live validation remains pending. Native interval history/paging remains separate.
+
+Live startup: keep the grid mounted and measurable but invisible and inert until the shared layout restore reports ready (all saved symbols, theme, and viewport). Display a compact loading state and actionable retry if restore fails; do not flash the temporary 1×1 grid. No provider changes.

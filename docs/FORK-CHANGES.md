@@ -845,3 +845,5 @@ Disconnected Live workspace hides the fallback market/delivery toolbar, leaving 
 Live streaming: reconcile the initial partial candle against its exact completed REST candle, rejecting overlapping late trades. Regular supported CME/COMEX schedules separate Topstep trading cutoff and exchange closure; known scheduled market closure waits for reopening using existing authorization. Holiday/contract-specific overrides are not implemented. No authentication or execution changes.
 
 Live streaming seeds the initial candle from the fresh partial REST bar, retaining its open and extrema. Incoming trades update price and extrema; overlapping volumes are not summed and remain provisional until completed-candle reconciliation. Each contract uses its own REST request minute, including queued requests crossing minute boundaries.
+
+Live chart startup hides the temporary default grid until saved layout restoration completes. A loading state and retry keep restore failures actionable; the grid remains mounted for correct size measurements.
