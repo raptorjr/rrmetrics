@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {liveChartUpdate,preserveLivePriceScale}=require('./liveChartUpdates');
+const {liveChartUpdate,preserveLivePriceScale,replaceLiveChartSeries}=require('./liveChartUpdates');
 const bar=(time,close)=>({time,close});
 test('forming live candle uses incremental update; rollover appends and updates old tail',()=>{
  const a=bar(60,1),b=bar(120,2),b2=bar(120,3),c=bar(180,4);
@@ -33,4 +33,15 @@ test('installed widget supports same-time incremental update and host price view
  assert.equal(typeof ChartWidget.prototype.appendDataBar,'function');
  assert.equal(typeof Chart.prototype.captureHostReplayView,'function');
  assert.equal(typeof Chart.prototype.restoreHostReplayView,'function');
+});
+
+test('interval replacement follows latest only when the old same-market latest bar was visible',()=>{
+ let offscreen=false,data=[bar(60,1)],jumps=0;
+ const chart={getData:()=>data,isLatestBarOffscreen:()=>offscreen,captureHostReplayView:()=>null,scrollToEnd:()=>jumps++};
+ const replace=()=>{data=[bar(120,2)];};
+ replaceLiveChartSeries(chart,replace,true,true);assert.equal(jumps,1);
+ offscreen=true;replaceLiveChartSeries(chart,replace,true,true);assert.equal(jumps,1);
+ offscreen=false;replaceLiveChartSeries(chart,replace,true,false);assert.equal(jumps,1);
+ replaceLiveChartSeries(chart,replace,false,true);assert.equal(jumps,1);
+ replaceLiveChartSeries(chart,()=>{data=[];},true,true);assert.equal(jumps,1);
 });

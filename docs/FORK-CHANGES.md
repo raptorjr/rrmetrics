@@ -865,3 +865,5 @@ Live: construct 2h/4h historical candles from genuine hourly bars aligned with t
 Live: native daily candles with approximately one year of initial history, older paging and periodic seven-day refresh. Provider timestamps and OHLCV retained; daily is explicitly polled rather than combining incompatible minute/session buckets.
 
 Shared chart crosshair/tooltip uses compact weekday dates and timeframe-aware clock precision. Live read-only position entry lines and tags follow the same profit/loss/breakeven theme colors as Virtual Trading when account and market data are fresh; otherwise neutral. Daily candle differences remain under investigation.
+
+Same-symbol drawing style synchronization and native return-to-latest navigation via TradeCanvas preview d9fb22f. Live timeframe changes at the latest bar stay at the latest; historical browsing keeps its existing anchor when data is available.
