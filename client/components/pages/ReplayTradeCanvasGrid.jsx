@@ -5,6 +5,7 @@ const {createPortal}=require('react-dom');
 const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPaletteMode}=require('../../utils/replayChartTheme');
 const {restoreReplayGridViews,syncReplayJumpViews}=require('../../utils/replayChartViewport');
 const {liveChartUpdate,preserveLivePriceScale}=require('../../utils/liveChartUpdates');
+const {liveChartStatus,liveCandleNotice}=require('../../utils/liveChartStatus');
 const {applyReadOnlyAccountOverlay,executionButtons}=require('../../utils/liveAccountOverlays');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const {customChartPlugins:sessionPlugins}=require('../../utils/sessionsIndicator');
@@ -43,7 +44,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
-  marketSeries=null, marketBooks=null, providerOverlays=null, demoProviderMode=false, demoExecutionHistory=null, onMarketFocus, loadLiveSeries, onLiveSymbols, activeViewRef, actionTrace=null,
+  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, demoExecutionHistory=null, onMarketFocus, loadLiveSeries, onLiveSymbols, activeViewRef, actionTrace=null,
   fullHeight, captureRef, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -381,7 +382,7 @@ const ReplayTradeCanvasGrid = ({
     // Replay owns the clock and navigation. Native range shortcuts can also
     // change chart intervals, and the live-feed indicators use wall time.
     // Keep the useful price scale switches and chart settings (time zone).
-    const replayWidgetFeatures=workspaceChartFeatures(liveMode,!!practiceSession?.mask?.hideDates);
+    const replayWidgetFeatures=workspaceChartFeatures(liveMode,!!practiceSession?.mask?.hideDates,hostStatus);
     const cells = [{
       symbol: executionSymbol, symbols: catalogueSymbols(markets),
       ...intervalOptions,
@@ -533,6 +534,10 @@ const ReplayTradeCanvasGrid = ({
 
   useEffect(()=>{if(liveMode&&gridRef.current)interactionRef.current.onLiveSymbols?.(gridRef.current.getWidgets().map(w=>w.getSymbol()));},[gridRevision,liveMode]);
   useEffect(()=>{if(liveMode&&loadLiveSeries)for(const symbol of cacheRef.current.keys())if(Object.hasOwn(marketSeries??{},symbol))cacheRef.current.delete(symbol);},[marketSeries,liveMode,loadLiveSeries]);
+  useEffect(()=>{
+    if(!liveMode||!hostStatus)return;
+    for(const widget of gridRef.current?.getWidgets()??[]){const symbol=widget.getSymbol();widget.setHostStatus(liveChartStatus(seriesFor(symbol),marketFor(symbol),hostStatusAt||Date.now()));}
+  },[liveMode,hostStatus,hostStatusAt,marketSeries,gridRevision]);
   const appliedJumpRef=useRef(jumpRevision);
   useLayoutEffect(()=>{
     const grid=gridRef.current;if(!grid)return;
@@ -749,7 +754,8 @@ const ReplayTradeCanvasGrid = ({
         const state=widgetStateRef.current.get(widget),cell=hostRef.current?.querySelectorAll('.tcw-grid-cell')[index];
         const series=cacheRef.current.get(widget.getSymbol());
         const history=historyStatus(widget);
-        const liveStatus=liveMode?seriesFor(widget.getSymbol())?.status:null;
+        const rawLiveStatus=liveMode?seriesFor(widget.getSymbol())?.status:null;
+        const liveStatus=hostStatus?liveCandleNotice(rawLiveStatus):rawLiveStatus;
         if(liveMode&&liveStatus&&liveStatus!=='Connected'&&cell&&!state?.loading)return createPortal(<div role="status" className="absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs text-warning shadow-sm">{liveStatus}</div>,cell,'live-status-'+index);
         const behind=!pagedMode&&series?.loader&&series.loader.nextPageStart+timeframeSeconds(series.baseTimeframe)<=replayTime;
         const waiting=pagedMode&&history!=='ready';

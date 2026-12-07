@@ -8,7 +8,7 @@ const {createRestChartSource}=require('../../utils/liveRestCharts');
 const {createStreamingChartSource}=require('../../utils/liveStreamingCharts');
 const {liveMarketSpec}=require('../../utils/liveMarketCatalogue');
 const {isStreamingMode}=require('../../utils/liveProviderConnections');
-const {regularSession}=require('../../utils/liveTradingCalendar');
+
 const {projectLiveAccountOverlays}=require('../../utils/liveAccountOverlays');
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const {authFetch}=require('../../helper');
@@ -27,7 +27,7 @@ const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimum
 const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3';
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
-function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef}){
+function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails}){
  const [historyLimit,setHistoryLimit]=useState(25),[marketByAccount,setMarketByAccount]=useState({});
  const [chartData,setChartData]=useState({markets:[],series:{}}),[chartStatus,setChartStatus]=useState('Charts disconnected'),[chartFocus,setChartFocus]=useState(null),[chartRevision,setChartRevision]=useState(0);
  const sourceRef=useRef(null),captureRef=useRef(null),saveRef=useRef(null),saverRef=useRef(null),mountedRef=useRef(true);
@@ -92,7 +92,8 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
  const currentSeries=activeMarket?chartData.series[activeMarket.displaySymbol]:null;
  const [sessionClock,setSessionClock]=useState(Date.now);
  useEffect(()=>{if(!chartEnabled)return;setSessionClock(Date.now());const timer=setInterval(()=>setSessionClock(Date.now()),1000);return()=>clearInterval(timer);},[chartEnabled]);
- const scheduled=chartEnabled&&activeMarket?regularSession(activeMarket.instrument,sessionClock):null;
+ useEffect(()=>{onChartDetails?.(chartEnabled?{bars:currentSeries?.receivedAt?formatDateTimeEST(currentSeries.receivedAt):null,last:currentSeries?.candles.length?formatDateTimeEST(currentSeries.candles.at(-1).time*1000):null}:null);},[chartEnabled,currentSeries?.receivedAt,currentSeries?.candles.at(-1)?.time,onChartDetails]);
+ useEffect(()=>{if(!chartActionsRef)return;const actions={reconnect:()=>sourceRef.current?.reconnect?.(),refresh};chartActionsRef.current=actions;return()=>{if(chartActionsRef.current===actions)chartActionsRef.current=null;};},[chartActionsRef,refresh]);
  const overlays=useMemo(()=>projectLiveAccountOverlays({active:!!account&&!stale,state:{selected,accounts:snapshot?.accounts??[],snapshot:rows[0]?.available?rows[0].current:null,sync:'current',stream:'idle',accountFresh:!stale},markets:chartData.markets}),[account,stale,selected,snapshot,chartData.markets]);
  const position=positions.length===1?positions[0]:null;
  const accounts=(snapshot?.accounts??[]).filter(a=>a.monitored!==false);
@@ -102,7 +103,7 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
   <TradingWorkspaceBody chart={<>
    {chartReady?<div className="relative flex flex-1 min-w-0 min-h-0" aria-busy={!gridReady}>
     <div inert={!gridReady} className={"relative flex flex-1 min-w-0 min-h-0"+(!gridReady?" opacity-0 pointer-events-none":"")}>
-    <ChartGrid key={connectionId+':'+chartRevision} liveMode ticker={primary.displaySymbol} executionMarket={primary} markets={chartData.markets} marketSeries={chartData.series} providerOverlays={overlays.bySymbol}
+    <ChartGrid key={connectionId+':'+chartRevision} liveMode hostStatus hostStatusAt={sessionClock} ticker={primary.displaySymbol} executionMarket={primary} markets={chartData.markets} marketSeries={chartData.series} providerOverlays={overlays.bySymbol}
      captureRef={captureRef} restoreLayout={compatibleLiveLayout(layout,chartData.markets)} loadLiveSeries={symbol=>sourceRef.current?.load(symbol)} onLiveSymbols={symbols=>sourceRef.current?.setVisible(symbols)} onMarketFocus={setChartFocus}
      fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={primary.availableTimeframes} baseCandles={chartData.series[primary.displaySymbol].candles} replayTime={Math.floor(Date.now()/1000)} spec={liveMarketSpec(primary.contract)} currentPrice={currentSeries?.price} onReady={setGridReady} onRestoreError={message=>{setGridReady(false);setLayoutError(message);}}/>
     </div>
@@ -114,7 +115,11 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
     </div>}
     <div className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center p-6 text-center"><div className="space-y-2"><p className="text-sm font-semibold text-text-secondary">{locked?'Unlock Live':chartStatus}</p>{!locked&&chartEnabled&&<button type="button" className="text-xs underline" onClick={()=>setChartRevision(n=>n+1)}>Retry charts</button>}</div></div>
    </>}
-   <div className="shrink-0 border-t border-border px-3 py-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-text-secondary"><span role="status">{status}</span>{chartEnabled&&<span>{chartStatus}</span>}{scheduled?.label&&<span title="Regular Chicago schedule; holiday and contract-specific exceptions not yet included">{scheduled.label}</span>}{currentSeries&&<span>Bars received {formatDateTimeEST(currentSeries.receivedAt)}{currentSeries.candles.length?' · last bar '+formatDateTimeEST(currentSeries.candles.at(-1).time*1000):''}</span>}{chartReady&&isStreamingMode(transport)&&chartStatus.startsWith('WebSocket disconnected')&&<button type="button" className="underline" onClick={()=>sourceRef.current?.reconnect?.()}>Reconnect charts</button>}{chartReady&&<button type="button" className="underline disabled:opacity-40" disabled={layoutSaving||!layoutLoaded||!gridReady} onClick={()=>void saveLayout(true,true)}>{layoutSaving?'Saving…':'Save layout'}</button>}{layoutError&&<span role="alert" className="text-warning">{layoutError}{!layoutLoaded&&<button type="button" className="ml-2 underline" onClick={()=>setChartRevision(n=>n+1)}>Retry layout</button>}</span>}{chartReady&&layout&&!compatibleLiveLayout(layout,chartData.markets)&&<span className="text-warning">Saved layout contains unavailable contracts.</span>}{snapshot&&<span>{stale?'Last known':'Received'} {formatDateTimeEST(snapshot.accountReceivedAt)} · ~{Math.round(snapshot.nextPollMs/1000)} s + request time</span>}{!locked&&<button type="button" className="ml-auto underline disabled:opacity-40" disabled={busy} onClick={refresh}>Refresh</button>}</div>
+   {chartReady&&gridReady&&(layoutError||(layout&&!compatibleLiveLayout(layout,chartData.markets))||/disconnected|unavailable|revoked|failed/i.test(chartStatus))&&<div role="status" className="shrink-0 border-t border-border px-3 py-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-warning">
+    {/disconnected|unavailable|revoked|failed/i.test(chartStatus)&&<><span>Market data unavailable</span>{isStreamingMode(transport)&&<button type="button" className="underline" onClick={()=>sourceRef.current?.reconnect?.()}>Reconnect charts</button>}</>}
+    {layoutError&&<><span>{layoutError}</span><button type="button" className="underline" disabled={layoutSaving} onClick={()=>layoutLoaded?void saveLayout(true):setChartRevision(n=>n+1)}>Retry layout</button></>}
+    {layout&&!compatibleLiveLayout(layout,chartData.markets)&&<><span>Saved layout contains unavailable contracts.</span><button type="button" className="underline" disabled={layoutSaving||!layoutLoaded} onClick={()=>void saveLayout(true,true)}>Replace saved layout</button></>}
+   </div>}
   </>} sidebar={<>
    <TradingOrderPanel readOnly marketLabel={account?focused?.label:undefined} orderType="market" orderPrice="" spec={spec} quantity={1} quantityPresets={[1,2,3,5,10]} presetDraft={[]} editingPresets={false} currentPrice={currentSeries?.price??0} historicalLoading compactPositions position={position} blocked={()=>true} closeDisabled changeOrderType={noop} setOrderPrice={noop} setError={noop} resetOrderPrice={noop} adjustQuantity={noop} setQuantity={noop} setPresetDraft={noop} setEditingPresets={noop} savePresets={noop} openPosition={noop} closeFromChart={noop} moveToBreakeven={noop}/>
    <OpenTradingPositions positions={positions} orders={orders} readOnly available={!!account&&!!rows[0]?.available&&!!focused} staleSnapshot={stale} compactMarkDetails liveMarks/>
