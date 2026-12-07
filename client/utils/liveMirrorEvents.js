@@ -52,11 +52,33 @@ function mergeStreamTrades(previous,incoming,allowed,max=1000){
 const eventKinds=['account','order','position','trade'];
 const nonnegative=v=>Number.isSafeInteger(v)&&v>=0;
 const positiveTime=v=>Number.isSafeInteger(v)&&v>0;
+const orderReasons=['argumentShape','id','accountId','accountScope','contractId','updateTimestamp','status','size','type','side','limitPrice','stopPrice','trailPrice','filledPrice','fillVolume','fillVolumeRange','requiredPrice'];
+const orderFields=['id','accountId','contractId','symbolId','creationTimestamp','updateTimestamp','status','type','side','size','limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'];
+const orderWrappers=['data','order','payload','result'];
+const fieldKinds=['missing','null','array','object','number','string','boolean','other'];
+function sanitizeOrderShape(s){
+ if(!s||!fieldKinds.includes(s.kind))return null;
+ const out={kind:s.kind};
+ if(s.kind==='object'){
+  out.fields=Object.fromEntries(orderFields.map(k=>[k,fieldKinds.includes(s.fields?.[k])?s.fields[k]:'other']));
+  out.wrappers=Object.fromEntries(orderWrappers.map(k=>[k,fieldKinds.includes(s.wrappers?.[k])?s.wrappers[k]:'other']));
+  out.unknownFieldCount=nonnegative(s.unknownFieldCount)?s.unknownFieldCount:null;
+ }
+ return out;
+}
+function sanitizeOrderRejections(samples){
+ if(!Array.isArray(samples))return null;
+ return samples.slice(-3).filter(s=>s&&fieldKinds.includes(s.argumentKind)&&Array.isArray(s.reasons)&&Array.isArray(s.arguments)).map(s=>({
+  reasons:orderReasons.filter(r=>s.reasons.includes(r)),argumentKind:s.argumentKind,argumentCount:nonnegative(s.argumentCount)?s.argumentCount:null,
+  arguments:s.arguments.slice(0,4).map(sanitizeOrderShape).filter(Boolean),
+  nested:Object.fromEntries(orderWrappers.map(k=>[k,sanitizeOrderShape(s.nested?.[k])]).filter(([,v])=>v))
+ }));
+}
 function userStreamDiagnostics(previous,batch,receivedAt=Date.now()){
  const d=batch?.diagnostics;
  if(!d||!eventKinds.every(k=>nonnegative(d.counts?.[k]))||!nonnegative(batch.count)||eventKinds.reduce((sum,k)=>sum+d.counts[k],0)!==batch.count||!nonnegative(d.unrecognizedCount)||!nonnegative(d.subscribedAccountCount)||!nonnegative(batch.rejectedTrades)||batch.rejectedTrades>d.counts.trade)return previous??null;
  if(batch.count===0?(d.lastEventKind!==null||batch.lastEventAt!==null):(!eventKinds.includes(d.lastEventKind)||!d.counts[d.lastEventKind]||!positiveTime(batch.lastEventAt)))return previous??null;
  if(previous&&(batch.count<previous.count||eventKinds.some(k=>d.counts[k]<previous.counts[k])))return previous;
- return {count:batch.count,counts:Object.fromEntries(eventKinds.map(k=>[k,d.counts[k]])),lastEventKind:d.lastEventKind,lastEventAt:batch.lastEventAt,lastEventReceivedAt:batch.count>(previous?.count??0)?receivedAt:previous?.lastEventReceivedAt??null,lastRelayAt:receivedAt,unrecognizedCount:d.unrecognizedCount,subscribedAccountCount:d.subscribedAccountCount,rejectedTrades:batch.rejectedTrades,rejectedOrders:nonnegative(batch.rejectedOrders)?batch.rejectedOrders:null};
+ return {count:batch.count,counts:Object.fromEntries(eventKinds.map(k=>[k,d.counts[k]])),lastEventKind:d.lastEventKind,lastEventAt:batch.lastEventAt,lastEventReceivedAt:batch.count>(previous?.count??0)?receivedAt:previous?.lastEventReceivedAt??null,lastRelayAt:receivedAt,unrecognizedCount:d.unrecognizedCount,subscribedAccountCount:d.subscribedAccountCount,rejectedTrades:batch.rejectedTrades,rejectedOrders:nonnegative(batch.rejectedOrders)?batch.rejectedOrders:null,orderRejectionSamples:sanitizeOrderRejections(batch.orderRejectionSamples)};
 }
 module.exports={readMirrorEvents,readMarketEvents,mergeStreamTrades,streamReason,userStreamDiagnostics};

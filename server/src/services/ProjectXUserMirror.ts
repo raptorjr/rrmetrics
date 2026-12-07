@@ -20,6 +20,36 @@ export function normalizeStreamTrade(args:unknown,allowed:ReadonlySet<number>):P
 }
 // Documented GatewayUserOrder payload and OrderStatus enum:
 // https://gateway.docs.projectx.com/docs/realtime/
+// Fixed vocabulary only: do not relay arbitrary property names or values.
+const ORDER_FIELDS=['id','accountId','contractId','symbolId','creationTimestamp','updateTimestamp','status','type','side','size','limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'] as const;
+const ORDER_WRAPPERS=['data','order','payload','result'] as const;
+const fieldKind=(v:unknown)=>v===undefined?'missing':v===null?'null':Array.isArray(v)?'array':typeof v==='object'?'object':typeof v==='number'?'number':typeof v==='string'?'string':typeof v==='boolean'?'boolean':'other';
+function inspectOrderRejection(args:unknown,allowed:ReadonlySet<number>){
+ const shape=(v:unknown)=>{
+  if(!object(v))return {kind:fieldKind(v)};
+  return {kind:'object',fields:Object.fromEntries(ORDER_FIELDS.map(k=>[k,fieldKind(v[k])])),wrappers:Object.fromEntries(ORDER_WRAPPERS.map(k=>[k,fieldKind(v[k])])),unknownFieldCount:Object.keys(v).filter(k=>!(ORDER_FIELDS as readonly string[]).includes(k)&&!(ORDER_WRAPPERS as readonly string[]).includes(k)).length};
+ };
+ const row=Array.isArray(args)&&args.length===1&&object(args[0])?args[0]:null;
+ const reasons:string[]=[];
+ if(!row)reasons.push('argumentShape');
+ else{
+  if(!id(row.id))reasons.push('id');
+  if(!id(row.accountId))reasons.push('accountId');
+  else if(!allowed.has(row.accountId))reasons.push('accountScope');
+  if(typeof row.contractId!=='string'||!row.contractId.trim()||row.contractId.length>128)reasons.push('contractId');
+  if(typeof row.updateTimestamp!=='string'||!Number.isFinite(Date.parse(row.updateTimestamp)))reasons.push('updateTimestamp');
+  if(![1,2,3,4,5,6].includes(row.status as number))reasons.push('status');
+  if(![2,3,4,5].includes(row.status as number)){
+   if(!id(row.size))reasons.push('size');
+   if(typeof row.type!=='number'||!Number.isInteger(row.type)||row.type<1||row.type>7)reasons.push('type');
+   if(typeof row.side!=='number'||![0,1].includes(row.side))reasons.push('side');
+   for(const k of ['limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'])if(row[k]!=null&&!finite(row[k]))reasons.push(k);
+   if(row.fillVolume!=null&&(!Number.isSafeInteger(row.fillVolume)||Number(row.fillVolume)<0||id(row.size)&&Number(row.fillVolume)>row.size))reasons.push('fillVolumeRange');
+   if((row.type===1||row.type===3)&&!finite(row.limitPrice)||(row.type===3||row.type===4)&&!finite(row.stopPrice)||row.type===5&&!finite(row.trailPrice))reasons.push('requiredPrice');
+  }
+ }
+ return {reasons,argumentKind:fieldKind(args),argumentCount:Array.isArray(args)?args.length:null,arguments:Array.isArray(args)?args.slice(0,4).map(shape):[shape(args)],nested:row?Object.fromEntries(ORDER_WRAPPERS.filter(k=>object(row[k])).map(k=>[k,shape(row[k])])):{}};
+}
 export function normalizeStreamOrder(args:unknown,allowed:ReadonlySet<number>){
  if(!Array.isArray(args)||args.length!==1||!object(args[0]))return null;
  const o=args[0];
@@ -42,6 +72,7 @@ export function createUserMirrorEvents(accountIds:number[]){
  const counts={account:0,order:0,position:0,trade:0};
  let unrecognizedCount=0,rejectedOrders=0,orderOverflow=false;
  const orders:NonNullable<ReturnType<typeof normalizeStreamOrder>>[]=[];
+ const orderRejectionSamples:ReturnType<typeof inspectOrderRejection>[]=[];
  function event(target:string,args:unknown){
   if(target==='GatewayLogout'){revoked=true;return;}
   if(!Object.prototype.hasOwnProperty.call(USER_EVENT_TYPES,target)){unrecognizedCount++;return;}
@@ -49,7 +80,7 @@ export function createUserMirrorEvents(accountIds:number[]){
   count++;counts[kind]++;lastEventAt=Date.now();lastEventKind=kind;dirty=true;
   if(target==='GatewayUserOrder'){
    const order=normalizeStreamOrder(args,allowed);
-   if(!order){rejectedOrders++;return;}
+   if(!order){rejectedOrders++;orderRejectionSamples.push(inspectOrderRejection(args,allowed));if(orderRejectionSamples.length>3)orderRejectionSamples.shift();return;}
    if(orders.length>=1000){orderOverflow=true;return;}
    orders.push(order);
   }
@@ -63,7 +94,7 @@ export function createUserMirrorEvents(accountIds:number[]){
   }
  }
  function drain(){
-  const result={count,lastEventAt,dirty,revoked,rejectedTrades,truncated,trades:[...trades.values()],orders:[...orders],orderOverflow,rejectedOrders,diagnostics:{counts:{...counts},lastEventKind,unrecognizedCount,subscribedAccountCount:allowed.size}};
+  const result={count,lastEventAt,dirty,revoked,rejectedTrades,truncated,trades:[...trades.values()],orders:[...orders],orderOverflow,rejectedOrders,orderRejectionSamples:[...orderRejectionSamples],diagnostics:{counts:{...counts},lastEventKind,unrecognizedCount,subscribedAccountCount:allowed.size}};
   dirty=false;trades.clear();orders.length=0;orderOverflow=false;return result;
  }
  return {event,drain,revoked:()=>revoked};
