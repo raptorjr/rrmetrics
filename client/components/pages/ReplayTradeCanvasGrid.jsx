@@ -743,8 +743,10 @@ const ReplayTradeCanvasGrid = ({
         [data-replay-workspace] .tcw-statusbar .tcw-range-bar,
         [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"] { display: none !important; }
         `:''}
+        ${!(liveMode&&hostStatus)?`
         :is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.market"],
         :is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.connection"] { display: none !important; }
+        `:''}
         :is([data-replay-workspace], [data-live-workspace]) [data-hide-navigation="true"] .tcw-nav { display: none !important; }
         :is([data-replay-workspace], [data-live-workspace]) .tcw-root[data-tcw-theme="dark"] {
           --tcw-bg: rgb(var(--rr-dark-bg-surface));
