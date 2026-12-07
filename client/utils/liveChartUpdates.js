@@ -19,4 +19,11 @@ function preserveLivePriceScale(chart,replace,preserve){
  const after=chart.captureHostReplayView();
  if(after)chart.restoreHostReplayView({...after,autoScale:false,priceRange:before.priceRange});
 }
-module.exports={liveChartUpdate,preserveLivePriceScale};
+// A timeframe change at the latest bar follows the new interval's latest
+// candle. History browsing keeps the library's existing time anchor.
+function replaceLiveChartSeries(chart,replace,preserve,intervalChanged){
+ const follow=preserve&&intervalChanged&&chart.getData().length>0&&!chart.isLatestBarOffscreen();
+ preserveLivePriceScale(chart,replace,preserve);
+ if(follow&&chart.getData().length)chart.scrollToEnd();
+}
+module.exports={liveChartUpdate,preserveLivePriceScale,replaceLiveChartSeries};

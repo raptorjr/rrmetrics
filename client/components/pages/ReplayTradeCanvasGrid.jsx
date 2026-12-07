@@ -4,7 +4,7 @@ const { useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 const {createPortal}=require('react-dom');
 const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPaletteMode}=require('../../utils/replayChartTheme');
 const {restoreReplayGridViews,syncReplayJumpViews}=require('../../utils/replayChartViewport');
-const {liveChartUpdate,preserveLivePriceScale}=require('../../utils/liveChartUpdates');
+const {liveChartUpdate,replaceLiveChartSeries}=require('../../utils/liveChartUpdates');
 const {liveChartStatus,liveCandleNotice,liveCountdownTimeframe}=require('../../utils/liveChartStatus');
 const {captureDrawingDiagnostics}=require('../../utils/liveDrawingDiagnostics');
 const {createLiveNativeHistory,supportsLiveHistory}=require('../../utils/liveNativeHistory');
@@ -268,7 +268,7 @@ const ReplayTradeCanvasGrid = ({
         for(const bar of toChartBars(next,update.start,next.length))widget.appendDataBar(bar);
       }else{
         const preserve=previous.length>0&&state.symbol===symbol;
-        preserveLivePriceScale(widget.getChart(),()=>loadReplayData(widget,toChartBars(next,0,next.length),base,preserve),preserve);
+        replaceLiveChartSeries(widget.getChart(),()=>loadReplayData(widget,toChartBars(next,0,next.length),base,preserve),preserve,state.base!==base);
       }
       widgetStateRef.current.set(widget,{...state,symbol,candles:next,base,count:next.length});return;
     }
