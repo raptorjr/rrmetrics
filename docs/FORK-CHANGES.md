@@ -887,3 +887,5 @@ User Hub diagnostics now include bounded, sanitized reasons and field-type evide
 Provider Live native chart status now shows regular-hours market opening/closing and independent Topstep cutoff countdowns, with compact labels on narrow charts and distinct scheduled pause, polling, live and genuine disconnected states. No provider calls or trading changes; special schedules remain unverified.
 
 Fixed shared chart status-bar CSS hiding both host-managed market and connection indicators in provider Live; replay/demo visibility remains unchanged.
+
+Shared Live/Virtual Trade history disclosure now places a right/down chevron immediately before the label and removes the redundant Expand/Collapse text. The full-width header remains a keyboard-accessible toggle.

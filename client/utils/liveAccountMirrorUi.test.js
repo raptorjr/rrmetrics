@@ -59,3 +59,13 @@ test('drawing diagnostics are available in Connections without normalizing the c
  assert.match(live,/drawingDiagnosticsRef=\{drawingDiagnosticsRef\}/);
  assert.match(mirror,/>Copy drawing details<\/button>/);
 });
+
+test('shared trading history header uses a leading stateful chevron and a single full-width disclosure button',()=>{
+ const layout=read('../components/shared/TradingWorkspaceLayout.jsx');
+ const history=layout.slice(layout.indexOf('function TradingWorkspaceHistory'),layout.indexOf('module.exports'));
+ const button=history.match(/<button[^>]*>[\s\S]*?<\/button>/)?.[0];
+ assert.ok(button);assert.match(button,/w-full/);assert.match(button,/aria-expanded=\{open\}/);assert.match(button,/aria-controls=\{id\}/);assert.match(button,/onClick=\{\(\)=>setOpen\(v=>!v\)\}/);
+ assert.match(button,/<svg aria-hidden="true"[\s\S]*?open\?" rotate-90":""[\s\S]*?<\/svg><span>\{title\}<\/span>/);
+ assert.doesNotMatch(button,/justify-between|Expand|Collapse/);
+ assert.match(history,/<div id=\{id\} hidden=\{!open\}/);
+});

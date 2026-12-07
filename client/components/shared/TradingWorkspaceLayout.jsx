@@ -10,7 +10,7 @@ function TradingWorkspaceHistory({title,children}){
  const [open,setOpen]=React.useState(false);
  const id=React.useId();
  return <section className="shrink-0 flex flex-col max-h-[34vh] min-h-0 border-t border-border bg-bg-surface">
-  <button type="button" className="shrink-0 flex items-center justify-between gap-2 px-3 py-2 text-sm text-left" aria-expanded={open} aria-controls={id} onClick={()=>setOpen(v=>!v)}><span>{title}</span><span aria-hidden="true">{open?'▾':'▸'}</span><span className="text-xs text-text-secondary ml-1">{open?'Collapse':'Expand'}</span></button>
+  <button type="button" className="shrink-0 flex items-center gap-2 px-3 py-2 text-sm text-left w-full" aria-expanded={open} aria-controls={id} onClick={()=>setOpen(v=>!v)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={"w-4 h-4 shrink-0 text-text-secondary"+(open?" rotate-90":"")}><path d="m9 18 6-6-6-6"/></svg><span>{title}</span></button>
   <div id={id} hidden={!open} className="min-h-0 overflow-auto">{children}</div>
  </section>;
 }
