@@ -140,7 +140,7 @@ test('replay host disables native chart fullscreen in initial and future grid ce
   const source=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
   const {workspaceChartFeatures}=require('./workspaceChartFeatures');
   assert.equal(source.split("features: replayWidgetFeatures,").length-1,2);
-  assert.match(source,/workspaceChartFeatures\(liveMode,!!practiceSession\?\.mask\?\.hideDates\)/);
+  assert.match(source,/workspaceChartFeatures\(liveMode,!!practiceSession\?\.mask\?\.hideDates,hostStatus\)/);
   assert.equal(workspaceChartFeatures(false).fullscreen,false);
   assert.equal(workspaceChartFeatures(false)['toolbar.fullscreen'],false);
   assert.equal(workspaceChartFeatures(true).fullscreen,true);
