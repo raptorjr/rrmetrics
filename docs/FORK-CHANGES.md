@@ -897,3 +897,5 @@ Live statistics keep the period/source label on one line, move imported-history 
 Provider Live loading/disconnected chart area no longer renders the obsolete fallback market selector and delivery label. TradeCanvas remains the market selector when ready; internal read-only sidebar focus fallback and provider requests are unchanged.
 
 Live Trade history now reads selected-account canonical database history with Today (default), Month and Account scopes, server-side 25-trade pagination, expanded raw executions and separate paginated other executions. Reuses journal statistics reconstruction, retains rolling provider history only for risk and current Today statistics. No additional provider requests or history writes.
+
+Live Trade history Month and Account display centered, chart-inspired date markers at each change of exit trading date (18:00 New York rollover). Each page starts with its date marker; Today, Virtual history, trade counts, fills and pagination remain unchanged. Visual acceptance pending.

@@ -4,13 +4,13 @@ const ReplayStrategyEvidence=require('./ReplayStrategyEvidence');
 const React=require('react');
 const {useState,useMemo,useEffect}=React;
 const {formatDateEST,formatTimeEST,formatDateTimeEST,getDisplayTimeZone}=require('../../utils/dateUtils');
-const {replayHistoryRows,replayFillSide}=require('../../utils/replayTradeHistory');
+const {replayHistoryRows,replayFillSide,historyDateMarkers,historyDateLabel}=require('../../utils/replayTradeHistory');
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const money=n=>(n<0?'-$':'$')+Math.abs(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const price=n=>n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:6});
 const PAGE_SIZE=25;
 const control='rounded border border-border px-2 py-1 text-text-primary disabled:opacity-40';
-function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,reviewRefresh,reviewEnabled=true,showMarket=false,providerMode=false,currencyCode='USD',providerPage=null}) {
+function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,reviewRefresh,reviewEnabled=true,showMarket=false,providerMode=false,currencyCode='USD',providerPage=null,groupByTradingDate=false}) {
   const time=n=>providerMode?formatDateTimeEST(n*1000):practiceTimeLabel(n,session);
   const amount=n=>providerMode&&currencyCode!=='USD'?n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currencyCode:money(n);
   const rows=useMemo(()=>replayHistoryRows(trades),[trades]);
@@ -27,6 +27,8 @@ function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,review
   const reviewed=reviews?rows.filter(t=>reviewById.get(t.id)?.completed).length:null;
   const total=providerPage?providerPage.total:filtered.length,pages=Math.max(1,Math.ceil(total/PAGE_SIZE)),current=providerPage?providerPage.page:Math.min(page,pages-1);
   const pageRows=providerPage?filtered:filtered.slice(current*PAGE_SIZE,(current+1)*PAGE_SIZE);
+  const dateMarkers=groupByTradingDate&&providerMode?historyDateMarkers(pageRows):[];
+  const columnCount=(reviewEnabled?1:0)+(showMarket?1:0)+(providerMode?11:10);
   const changePage=next=>{if(providerPage)providerPage.onPage(next);else setPage(next);setExpanded(null);};
   if(!rows.length)return <p className="py-3 text-sm text-text-secondary">{providerMode?'No completed trades in this history window.':'No completed simulated trades yet.'}</p>;
   return <div className="space-y-2">
@@ -35,7 +37,8 @@ function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,review
     <p className="text-xs text-text-secondary">Completed round trips · newest first · {getDisplayTimeZone()} · {providerMode?'Net P/L after reported fees and commissions.':'P/L before fees and slippage.'} Expand a trade to inspect every execution.</p>
     <div className="overflow-x-auto"><table className="w-full min-w-[870px] text-xs text-left tabular-nums">
       <thead><tr className="border-b border-border text-text-secondary">{['',...(showMarket?['Market']:[]),'Side','Entry time','Exit time','Avg entry','Avg exit','Total qty',...(providerMode?['Gross P/L','Fees','Commission','Net P/L']:['P/L','R','Exit reason']),...(reviewEnabled?['Review']:[])].map((label,i)=><th key={i} scope="col" className="p-2">{label}</th>)}</tr></thead>
-      <tbody>{pageRows.map(trade=><React.Fragment key={trade.id}>
+      <tbody>{pageRows.map((trade,index)=><React.Fragment key={trade.id}>
+        {dateMarkers[index]&&<tr><td colSpan={columnCount} className="px-2 py-2"><div className="flex items-center gap-2"><span aria-hidden="true" className="flex-1 border-t border-border"/><span className="shrink-0 rounded-sm bg-text-secondary text-bg-page px-2 py-0.5 text-[11px] font-medium whitespace-nowrap" title="Trading date · 18:00 New York rollover">{historyDateLabel(dateMarkers[index])}</span><span aria-hidden="true" className="flex-1 border-t border-border"/></div></td></tr>}
         <tr className="border-b border-border text-text-primary">
           <td className="p-2"><button type="button" className={control} aria-expanded={expanded===trade.id} aria-label={(expanded===trade.id?'Hide':'Show')+' executions for '+trade.id} onClick={()=>setExpanded(old=>old===trade.id?null:trade.id)}>{expanded===trade.id?'▾':'▸'} {trade.fills.length}</button></td>
           {showMarket&&<td className="p-2" title={trade.marketKey}>{trade.instrument||'—'}</td>}
@@ -46,7 +49,7 @@ function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,review
           <td className={'p-2 font-semibold '+(trade.pnl>0?'text-positive':trade.pnl<0?'text-negative':'text-text-primary')}>{amount(trade.pnl)}</td>
           {!providerMode&&<><td className="p-2">{trade.rMultiple==null?'—':trade.rMultiple.toFixed(2)}</td><td className="p-2">{trade.reason||'—'}</td></>}{reviewEnabled&&<td className="p-2"><button type="button" className={control+' whitespace-nowrap'} disabled={reviewDisabled} onClick={()=>onReview?onReview(trade):setReview(trade)}>{reviewById.get(trade.id)?.completed?'Reviewed':reviewById.has(trade.id)?'Draft':'Review'}</button></td>}
         </tr>
-        {expanded===trade.id&&<tr><td colSpan={(reviewEnabled?1:0)+(showMarket?1:0)+(providerMode?11:10)} className="p-3 bg-bg-input"><p className="font-semibold text-text-primary mb-2">Executions · recorded fill order</p>
+        {expanded===trade.id&&<tr><td colSpan={columnCount} className="p-3 bg-bg-input"><p className="font-semibold text-text-primary mb-2">Executions · recorded fill order</p>
           <table className="w-full text-xs text-left"><thead><tr className="text-text-secondary">{['#','Time','Type','Side','Quantity','Price',...(providerMode?['Gross P/L','Fees','Commission','Order / trade ID']:['Reason'])].map(label=><th scope="col" key={label} className="p-1">{label}</th>)}</tr></thead>
           <tbody>{trade.fills.map((fill,i)=><tr key={i} className="border-t border-border text-text-primary"><td className="p-1">{i+1}</td><td className="p-1">{time(fill.time)}</td><td className="p-1">{fill.kind==='entry'?'Entry':'Exit'}</td><td className="p-1">{replayFillSide(fill)}</td><td className="p-1">{fill.quantity}</td><td className="p-1">{price(fill.price)}</td>{providerMode?<><td className="p-1">{fill.raw.profitAndLoss==null?'—':amount(fill.raw.profitAndLoss)}</td><td className="p-1">{fill.raw.fees==null?'—':amount(fill.raw.fees)}</td><td className="p-1">{fill.raw.commissions==null?'—':amount(fill.raw.commissions)}</td><td className="p-1" title={fill.raw.fillId==null?undefined:'Fill ID '+fill.raw.fillId}>{fill.raw.orderId} / {fill.raw.id}</td></>:<td className="p-1">{fill.reason||'—'}</td>}</tr>)}</tbody></table>
           {!providerMode&&<ReplayStrategyEvidence fills={trade.fills} session={session}/>}
