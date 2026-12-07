@@ -891,3 +891,5 @@ Fixed shared chart status-bar CSS hiding both host-managed market and connection
 Shared Live/Virtual Trade history disclosure now places a right/down chevron immediately before the label and removes the redundant Expand/Collapse text. The full-width header remains a keyboard-accessible toggle.
 
 Live statistics Month and Account now read the selected physical provider account's imported journal executions by exact connection/account ID; Today retains live evidence with imported fallback. Shared reconstruction, local 30-second refresh, no duplicate addition or provider calls. Imported/partial/unavailable history explicitly identified; automatic account enrollment and stream persistence remain subsequent work.
+
+Live statistics keep the period/source label on one line, move imported-history freshness and caveats into its tooltip, and reserve the optional closed-trade P/L row across all scopes when required. Removes the scope-dependent footer height; preserves visible partial/unavailable history labels and the existing data sources.

@@ -15,3 +15,18 @@ test('both replay versions share the same Today, Month and Account controls and 
  assert.ok(legacy.includes('<ReplayStatisticsPanel session={session}'));
  assert.ok(multi.includes('<ReplayStatisticsPanel session={session} closedTrades={state.trades} openBooks={state.books} replayTime={state.clock-1}'));
 });
+
+test('Live statistics source details stay in the label tooltip and scope switches reserve the same optional metric row',()=>{
+ const panel=read('shared/ReplayStatisticsPanel.jsx');
+ assert.ok(panel.includes('const liveSourceTooltip=[liveLabel,'));
+ assert.ok(panel.includes('Stored executions only; new trades appear after import.'));
+ assert.ok(panel.includes("title={monitorOnly?liveSourceTooltip:"));
+ assert.ok(panel.includes("(monitorOnly?' truncate':'')"));
+ assert.ok(!panel.includes('{monitorOnly&&imported&&<p'));
+ assert.ok(panel.includes('const reserveLiveClosedPnl=monitorOnly&&views.some(liveNeedsClosedPnl);'));
+ assert.ok(panel.includes('(reserveClosedPnl||reserveLiveClosedPnl)'));
+ assert.ok(panel.includes("aria-hidden={!showClosedPnl}"));
+ assert.ok(panel.includes("(showClosedPnl?'':'invisible')"));
+ assert.ok(panel.includes('Partial imported history'));
+ assert.ok(panel.includes('costs incomplete'));
+});
