@@ -11,7 +11,7 @@ import { MirrorError, readProjectXMirror, validMirrorTokenExpiry } from '../serv
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents } from '../services/ProjectXUserMirror';
 import {connectMarketMirror,createMarketMirrorEvents} from '../services/ProjectXMarketMirror';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
-import { readChartContracts,readChartBars,type ChartContract } from '../services/ProjectXChartMirror';
+import { readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,verifyLiveAuthorization,issueTrustedLiveSession,LIVE_TRUST_SECONDS } from '../services/live-access';
 
@@ -198,7 +198,8 @@ for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/li
   if(result){if(!cached||now-cached.at>=5*60_000)chartCatalogues.set(id,{at:Date.now(),contracts:result.contracts});return c.json(result);}
   if(typeof body.contractId!=='string'||typeof body.initial!=='boolean'||!cached?.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
   if(body.completedMinute!==undefined&&(!Number.isSafeInteger(body.completedMinute)||body.initial||body.completedMinute%60000!==0||body.completedMinute<Date.now()-86400000||body.completedMinute+60000>Date.now()))return c.json({error:'Invalid completed candle request.'},400);
-  const bars=await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute);
+  if(body.history!==undefined&&(body.initial||body.completedMinute!==undefined||!validChartHistoryPage(body.history)))return c.json({error:'Invalid historical page request.'},400);
+  const bars=body.history!==undefined?await readChartHistoryPage(token,body.contractId,body.history,signal):await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute);
   if(cached)cached.at=Date.now();
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
   return c.json(bars);

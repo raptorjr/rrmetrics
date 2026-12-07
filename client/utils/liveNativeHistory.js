@@ -1,0 +1,64 @@
+// Completed native history and minute-derived live tail never overlap.
+// Intraday UTC alignment is validated at the provider boundary. Daily and
+// custom session alignment are deliberately not inferred from minute bars.
+const {aggregateCandles}=require('./historicalReplay');
+const STEPS=Object.freeze({'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400});
+const MAX_BARS=20000,MAX_SERIES=24,MAX_PENDING=2;
+const sameBar=(a,b)=>a&&b&&['time','open','high','low','close','volume'].every(k=>a[k]===b[k]);
+function createLiveNativeHistory(readPage,changed,now=Date.now){
+ const entries=new Map();
+ function entry(symbol,tf){
+  const key=JSON.stringify([symbol,tf]);let e=entries.get(key);
+  if(e){entries.delete(key);entries.set(key,e);return e;}
+  e={prefix:[],minute:null,version:0,composedVersion:-1,bars:[],pending:null,attempted:false,exhausted:false,error:null,retryAt:0};
+  entries.set(key,e);
+  while(entries.size>MAX_SERIES){const old=[...entries].find(([k,v])=>k!==key&&!v.pending);if(!old)break;entries.delete(old[0]);}
+  return e;
+ }
+ function compose(symbol,tf,minutes){
+  const step=STEPS[tf];if(!step||!minutes?.length)return null;
+  const e=entry(symbol,tf);
+  if(e.minute===minutes&&e.composedVersion===e.version)return e.bars;
+  const boundary=Math.ceil(minutes[0].time/step)*step;
+  // The bounded minute stream eventually drops older candles. Keep the
+  // completed buckets already seen, without freezing its old forming bar.
+  if(e.minute?.length&&minutes[0].time>e.minute[0].time){
+   const oldStart=Math.ceil(e.minute[0].time/step)*step,oldLast=e.minute.at(-1).time;
+   const retained=new Map(e.prefix.map(b=>[b.time,b]));
+   for(const b of e.bars)if(b.time>=oldStart&&b.time<boundary&&b.time+step<=oldLast&&!retained.has(b.time))retained.set(b.time,b);
+   e.prefix=[...retained.values()].sort((a,b)=>a.time-b.time).slice(-MAX_BARS);
+   e.version++;
+  }
+  const recent=tf==='1m'?minutes:aggregateCandles(minutes,tf);
+  // Retain the initial approximate first bucket only when native history
+  // has not supplied it. Never add overlapping REST and streamed volumes.
+  const prefix=e.prefix.filter(b=>b.time<boundary);
+  const tail=prefix.length&&prefix.at(-1).time===recent[0]?.time?recent.slice(1):recent;
+  const next=[...prefix,...tail].slice(-MAX_BARS);
+  const old=new Map(e.bars.map(b=>[b.time,b]));
+  e.bars=next.map(b=>sameBar(old.get(b.time),b)?old.get(b.time):b);
+  e.minute=minutes;e.composedVersion=e.version;
+  return e.bars;
+ }
+ function page(symbol,tf,minutes,older=false){
+  const step=STEPS[tf];if(!step||!minutes?.length)return Promise.resolve(false);
+  const e=entry(symbol,tf);if(e.pending)return e.pending;
+  if(e.exhausted||now()<e.retryAt||(!older&&(tf==='1m'||e.attempted)))return Promise.resolve(false);
+  if([...entries.values()].filter(v=>v.pending).length>=MAX_PENDING)return Promise.resolve(false);
+  if(older&&compose(symbol,tf,minutes).length>=MAX_BARS)return Promise.resolve(false);
+  const boundary=Math.min(Math.ceil(minutes[0].time/step)*step,Math.floor(now()/1000/step)*step);
+  const before=older&&(tf==='1m'||e.attempted)?Math.min(boundary,compose(symbol,tf,minutes)[0]?.time??boundary):boundary;
+  if(before<=0)return Promise.resolve(false);
+  const task=Promise.resolve().then(()=>readPage(symbol,tf,before)).then(result=>{
+   if(!result||!Array.isArray(result.bars)||result.bars.length>1000||result.bars.some(b=>!Number.isSafeInteger(b.time)||b.time%step||b.time>=before))throw Error('Invalid native history page.');
+   const merged=new Map(e.prefix.map(b=>[b.time,b]));
+   for(const b of result.bars)merged.set(b.time,b);
+   e.prefix=[...merged.values()].sort((a,b)=>a.time-b.time).slice(-MAX_BARS);
+   e.attempted=true;e.exhausted=result.bars.length===0;e.error=null;e.version++;
+   return result.bars.length>0;
+  }).catch(error=>{e.error=error.message||'Could not load older candles.';e.retryAt=now()+30000;return false;}).finally(()=>{e.pending=null;changed();});
+  e.pending=task;return task;
+ }
+ return {compose,page,status:(symbol,tf)=>{const e=entry(symbol,tf);return {pending:!!e.pending,error:e.error,exhausted:e.exhausted};}};
+}
+module.exports={createLiveNativeHistory,STEPS,MAX_BARS};

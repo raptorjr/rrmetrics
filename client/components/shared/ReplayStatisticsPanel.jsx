@@ -6,16 +6,17 @@ const formatMoney=value=>(value<0?'-$':'$')+Math.abs(value).toLocaleString(undef
 // Identical Today, Month and Account controls for both account modes.
 const EMPTY=[];
 const UNKNOWN={total:null,winRate:null,realizedPnl:null,profitFactor:null,grossProfit:null,grossLoss:null,wins:null,losses:null,breakeven:null,netPnl:null};
-function ReplayStatisticsPanel({session={},closedTrades=EMPTY,openBooks=EMPTY,replayTime,unrealizedPnl,legacyInstrument=null,monitorOnly=false,liveRealized=null}){
+function ReplayStatisticsPanel({session={},closedTrades=EMPTY,openBooks=EMPTY,replayTime,unrealizedPnl,legacyInstrument=null,monitorOnly=false,liveRealized=null,liveTodayStats=null}){
  const practice=session.mode==='practice';
  const [statsScope,setStatsScope]=useState('today');
  const scopedStats=useMemo(()=>monitorOnly?null:buildMarketReplayStatistics(session.priorSessions||[],closedTrades,openBooks,false,legacyInstrument),[session.priorSessions,closedTrades,openBooks,legacyInstrument,monitorOnly]);
  const tradingDay=replayTradingDay(replayTime);
- const statisticsViews=monitorOnly?{today:{...UNKNOWN,realizedPnl:liveRealized},month:UNKNOWN,account:UNKNOWN}:{today:scopedStats.day(tradingDay),month:practice?scopedStats.session:scopedStats.month(tradingDay),account:scopedStats.account};
+ const statisticsViews=monitorOnly?{today:{...UNKNOWN,...liveTodayStats,realizedPnl:liveRealized},month:UNKNOWN,account:UNKNOWN}:{today:scopedStats.day(tradingDay),month:practice?scopedStats.session:scopedStats.month(tradingDay),account:scopedStats.account};
  const displayStats=statisticsViews[statsScope];
  const views=Object.values(statisticsViews);
  const needsClosedPnl=view=>view.realizedPnl==null||Math.abs(view.realizedPnl-view.netPnl)>=.005;
  const reserveClosedPnl=!monitorOnly&&views.some(needsClosedPnl),reserveWarning=!monitorOnly&&views.some(view=>view.realizedPnl==null),reserveEmpty=!monitorOnly&&views.some(view=>!view.total);
+ const showLiveClosedPnl=monitorOnly&&statsScope==='today'&&!!liveTodayStats&&needsClosedPnl(displayStats);
  const dayLabel=replayStatisticsDayLabel(tradingDay,session);
  const hasPosition=openBooks.some(b=>b.position);
  const statsProfitFactor=displayStats.profitFactor==null?(displayStats.grossProfit>0?'∞':'—'):displayStats.profitFactor.toFixed(2);
@@ -34,10 +35,10 @@ function ReplayStatisticsPanel({session={},closedTrades=EMPTY,openBooks=EMPTY,re
               <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Average loss</div><div className="text-sm font-semibold text-negative">{displayStats.losses?formatMoney(-displayStats.grossLoss/displayStats.losses):'—'}</div></div>
             </div>
             <div className="border-t border-border pt-2 flex justify-between text-xs"><span className="text-text-secondary">Wins / losses / BE</span><span className="text-text-primary">{displayStats.wins??'—'} / {displayStats.losses??'—'} / {displayStats.breakeven??'—'}</span></div>
-            {reserveClosedPnl&&<div aria-hidden={!needsClosedPnl(displayStats)} className={'flex justify-between text-xs gap-2 '+(needsClosedPnl(displayStats)?'':'invisible')}><span className="text-text-secondary" title="Entire P/L of trades completed in this period; realized exits may have occurred on other days.">Closed trade P/L</span><strong className={displayStats.netPnl>=0?'text-positive':'text-negative'}>{formatMoney(displayStats.netPnl)}</strong></div>}
+            {(reserveClosedPnl||showLiveClosedPnl)&&<div aria-hidden={!needsClosedPnl(displayStats)} className={'flex justify-between text-xs gap-2 '+(needsClosedPnl(displayStats)?'':'invisible')}><span className="text-text-secondary" title="Entire P/L of trades completed in this period; realized exits may have occurred on other days.">Closed trade P/L</span><strong className={displayStats.netPnl>=0?'text-positive':'text-negative'}>{formatMoney(displayStats.netPnl)}</strong></div>}
             {reserveWarning&&<p aria-hidden={displayStats.realizedPnl!=null} className={'text-xs text-text-secondary '+(displayStats.realizedPnl==null?'':'invisible')}>Daily realized P/L unavailable: saved fills could not be reconciled across trading days.</p>}
             {hasPosition&&<div className="flex justify-between text-xs gap-2"><span className="text-text-secondary">Unrealized P/L (open positions)</span><strong className={unrealizedPnl>=0?'text-positive':'text-negative'}>{formatMoney(unrealizedPnl)}</strong></div>}
-            {monitorOnly&&<p className="text-[10px] text-text-secondary">Only current-day net P/L from complete provider execution reports is evaluated. Round-trip statistics and longer periods are unavailable.</p>}
+            {monitorOnly&&<p className="text-[10px] text-text-secondary">{liveTodayStats&&statsScope==='today'?'Closed trades use reconciled net round trips. Realized P/L includes reported execution costs.':statsScope==='today'?'Complete round-trip history unavailable.':'Complete history for this period unavailable.'}</p>}
             {reserveEmpty&&<p aria-hidden={!!displayStats.total} className={'text-xs text-text-secondary '+(displayStats.total?'invisible':'')}>No completed trades in this period.</p>}
           </div>);
 }

@@ -21,4 +21,9 @@ function liveCandleNotice(status){
  if(/first candle partial/i.test(status??''))return 'Initial candle incomplete';
  return null;
 }
-module.exports={liveChartStatus,liveCandleNotice};
+// Only known clock-bound intraday bars use the native host countdown.
+const {STEPS}=require('./liveNativeHistory');
+function liveCountdownTimeframe(status,tf){
+ return Object.hasOwn(STEPS,tf)&&status?.market?.state!=='closed'&&status?.connection?.message==='Live'?tf:null;
+}
+module.exports={liveChartStatus,liveCandleNotice,liveCountdownTimeframe};

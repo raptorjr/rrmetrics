@@ -227,3 +227,8 @@ test('host trading handlers initialize in read-only Live and stay available for 
  assert.match(source,/if\(!isExecution\(widget\)\)\{\s*chart\.setOrders\(\[\]\);chart\.setPositions\(\[\]\);\s*(?:if\(actionTrace[^\n]*\}\s*)?return;\s*\}/);
  assert.doesNotMatch(source,/chart\.setFeatures\(\{trading:isExecution\(widget\)\}\)/);
 });
+
+test('pinned TradeCanvas supports host-driven native countdown',()=>{
+ const {Chart}=require('@tradecanvas/chart');
+ assert.equal(typeof Chart.prototype.setHostBarCountdown,'function');
+});
