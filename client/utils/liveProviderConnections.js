@@ -23,6 +23,7 @@ function providerStatus(state,selected){
  const user=state.mode==='websocket'?state.userStream:null;
  if([market,user].some(s=>s&&/disconnected|unavailable|revoked|rate limit|failed/i.test(s)))return 'Degraded';
  if(state.status==='Some accounts unavailable')return 'Degraded';
+ if(selected&&market?.startsWith('Market closed'))return 'Market closed';
  if((selected&&!market?.startsWith('WebSocket market stream'))||(state.mode==='websocket'&&user!=='User WebSocket connected'))return 'Connecting streams';
  return 'Connected';
 }

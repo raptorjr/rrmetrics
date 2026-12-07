@@ -74,6 +74,13 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
   }).finally(()=>pending.delete(symbol));
   pending.set(symbol,task);return task;
  }
+ async function readCompletedMinute(symbol,at){
+  const market=markets.find(m=>m.displaySymbol===symbol);
+  if(!market||!Number.isSafeInteger(at)||at%60000||at+60000>now())throw Error('Invalid completed minute.');
+  const data=await serial('market-bars',{contractId:market.key,initial:false,completedMinute:at});
+  if(data?.contractId!==market.key||!Number.isFinite(data.receivedAt)||!Array.isArray(data.bars)||data.bars.length>1||data.bars.some(b=>b.time*1000!==at))throw Error('Invalid completed minute response.');
+  return mergeRestBars([],data.bars)[0]??null;
+ }
  function setVisible(symbols){visible=[...new Set(symbols)].filter(s=>markets.some(m=>m.displaySymbol===s));}
  async function tick(){
   if(!alive())return;
@@ -96,6 +103,6 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
  }
  function stop(){stopped=true;clearTimeout(timer);}
  signal.addEventListener('abort',stop,{once:true});
- return {start,load,setVisible,stop};
+ return {start,load,setVisible,stop,readCompletedMinute};
 }
 module.exports={providerChartMarkets,mergeRestBars,createRestChartSource};

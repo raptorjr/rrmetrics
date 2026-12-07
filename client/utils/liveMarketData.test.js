@@ -162,3 +162,14 @@ test('contract discovery rejects ambiguous or mismatched roots, and chart series
  assert.equal(liveChartSeries(markets,snapshots,false).MNQZ6.status,'Disconnected');
  assert.equal(liveChartSeries(markets,{...snapshots,MNQ:{...snapshots.MNQ,contract}},true).MNQZ6,undefined);
 });
+
+test('authoritative completed candle replaces partial volume and ignores late overlapping ticks',()=>{
+ const series=createMinuteSeries([],cutoff);
+ series.add({ms:cutoff+40000,price:102,volume:5});
+ series.add({ms:cutoff+61000,price:103,volume:2});
+ const complete={time:cutoff/1000,open:100,high:104,low:98,close:102,volume:50};
+ assert.equal(series.reconcile(complete),true);
+ assert.equal(series.add({ms:cutoff+55000,price:101,volume:9}),false);
+ assert.deepEqual(series.snapshot(),[complete,{time:(cutoff+60000)/1000,open:103,high:103,low:103,close:103,volume:2}]);
+ assert.equal(series.reconcile({...complete,volume:-1}),false);
+});
