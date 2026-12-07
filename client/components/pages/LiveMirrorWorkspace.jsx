@@ -100,10 +100,13 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
   <TradingWorkspaceHeader left={left} account={<ReplayAccountPanel providerAccounts={accounts} providerGroup={group} providerGroups={accountGroups} selectedAccount={selectedKey??''} onSelectAccount={setSelected} disabled={locked||!accountGroups?.length} balance={account?.balance} currencyCode={account?.currencyCode??'USD'}/>} right={right}/>
   {notice}
   <TradingWorkspaceBody chart={<>
-   {chartReady?<div className="relative flex flex-1 min-w-0 min-h-0">
+   {chartReady?<div className="relative flex flex-1 min-w-0 min-h-0" aria-busy={!gridReady}>
+    <div inert={!gridReady} className={"relative flex flex-1 min-w-0 min-h-0"+(!gridReady?" opacity-0 pointer-events-none":"")}>
     <ChartGrid key={connectionId+':'+chartRevision} liveMode ticker={primary.displaySymbol} executionMarket={primary} markets={chartData.markets} marketSeries={chartData.series} providerOverlays={overlays.bySymbol}
      captureRef={captureRef} restoreLayout={compatibleLiveLayout(layout,chartData.markets)} loadLiveSeries={symbol=>sourceRef.current?.load(symbol)} onLiveSymbols={symbols=>sourceRef.current?.setVisible(symbols)} onMarketFocus={setChartFocus}
      fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={primary.availableTimeframes} baseCandles={chartData.series[primary.displaySymbol].candles} replayTime={Math.floor(Date.now()/1000)} spec={liveMarketSpec(primary.contract)} currentPrice={currentSeries?.price} onReady={setGridReady} onRestoreError={message=>{setGridReady(false);setLayoutError(message);}}/>
+    </div>
+    {!gridReady&&<div className="absolute inset-0 z-40 flex items-center justify-center bg-bg-page p-6 text-center"><div role="status" className="space-y-2 text-sm text-text-secondary">{layoutError?<><p>{layoutError}</p><button type="button" className="underline" onClick={()=>setChartRevision(n=>n+1)}>Retry chart layout</button></>:<><div className="mx-auto h-6 w-6 animate-spin rounded-full border-2 border-accent border-t-transparent"/><p>{layout?"Restoring chart layout…":"Loading charts…"}</p></>}</div></div>}
    </div>:<>
     {chartEnabled&&<div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
      <select aria-label="Selected market" disabled={locked||!account||!markets.length} value={focused?.id??''} onChange={e=>setMarketByAccount(old=>({...old,[selectedKey]:e.target.value}))} className="bg-bg-input border border-border rounded px-2 py-1 text-sm">{!markets.length&&<option value="">Select market</option>}{markets.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select>
