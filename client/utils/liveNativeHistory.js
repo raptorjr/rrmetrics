@@ -57,8 +57,8 @@ function createLiveNativeHistory(readPage,changed,now=Date.now){
    e.attempted=true;e.exhausted=result.bars.length===0;e.error=null;e.version++;
    return result.bars.length>0;
   }).catch(error=>{e.error=error.message||'Could not load older candles.';e.retryAt=now()+30000;return false;}).finally(()=>{e.pending=null;changed();});
-  e.pending=task;return task;
+  e.pending=task;changed();return task;
  }
- return {compose,page,status:(symbol,tf)=>{const e=entry(symbol,tf);return {pending:!!e.pending,error:e.error,exhausted:e.exhausted};}};
+ return {compose,page,status:(symbol,tf)=>{const e=entry(symbol,tf);return {pending:!!e.pending,initialPending:tf!=='1m'&&!e.attempted&&!e.error,error:e.error,exhausted:e.exhausted};}};
 }
 module.exports={createLiveNativeHistory,STEPS,MAX_BARS};

@@ -8,7 +8,7 @@ test('native hourly history replaces overlapping initial partial bucket and pres
  const cache=createLiveNativeHistory(async(symbol,tf,before)=>{calls++;assert.equal(symbol,'MGC');assert.equal(tf,'1h');assert.equal(before,7200);return {bars:[bar(0,90,100),bar(3600,100,300)]};},()=>changes++);
  assert.equal(cache.compose('MGC','1h',minutes)[0].volume,30);
  await Promise.all([cache.page('MGC','1h',minutes),cache.page('MGC','1h',minutes)]);
- assert.equal(calls,1);assert.equal(changes,1);
+ assert.equal(calls,1);assert.equal(changes,2);
  const result=cache.compose('MGC','1h',minutes);
  assert.deepEqual(result,[bar(0,90,100),bar(3600,100,300),{time:7200,open:103,high:104,low:103,close:104,volume:9}]);
  assert.equal(cache.compose('MGC','1h',minutes),result);
@@ -39,4 +39,16 @@ test('minute window rollover retains completed candles without retaining an old 
  assert.deepEqual(next.map(b=>[b.time,b.close]),[[60,1],[120,2],[180,4],[240,5]]);
  const later=cache.compose('MNQ','1m',[bar(600,6),bar(660,7)]);
  assert.deepEqual(later.map(b=>[b.time,b.close]),[[60,1],[120,2],[180,4],[600,6],[660,7]]);
+});
+
+test('initial higher-timeframe load is observable immediately and shared across duplicate charts',async()=>{
+ const minutes=[bar(3660,101),bar(7200,102)];
+ let finish,calls=0,changes=0;
+ const cache=createLiveNativeHistory(()=>{calls++;return new Promise(resolve=>{finish=resolve;});},()=>changes++);
+ assert.equal(cache.status('MGC','1h').initialPending,true);
+ const a=cache.page('MGC','1h',minutes),b=cache.page('MGC','1h',minutes);
+ assert.equal(a,b);assert.equal(cache.status('MGC','1h').pending,true);assert.equal(changes,1);
+ await Promise.resolve();assert.equal(calls,1);finish({bars:[bar(3600,100)]});await a;
+ assert.equal(cache.status('MGC','1h').initialPending,false);assert.equal(cache.status('MGC','1h').pending,false);
+ assert.equal(changes,2);
 });
