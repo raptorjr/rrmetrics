@@ -1,0 +1,45 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {readProjectXJournalStatistics} from './ProjectXJournalStatistics';
+import type {ProjectXTradeLeg} from './ProjectXReconstruction';
+const now=Date.parse('2026-12-07T16:00:00Z');
+function fixture(){
+ const db=new Database(':memory:');
+ db.exec(`CREATE TABLE broker_connections(id TEXT PRIMARY KEY,owner TEXT,broker TEXT);
+ INSERT INTO broker_connections VALUES('a','u','projectx'),('b','u','projectx'),('other','v','projectx');
+ CREATE TABLE projectx_trade_legs(broker_connection_id TEXT,account_id INTEGER,trade_id INTEGER,creation_timestamp TEXT,raw_json TEXT,updated_at TEXT,PRIMARY KEY(broker_connection_id,account_id,trade_id));`);
+ const put=(connection:string,leg:ProjectXTradeLeg)=>db.prepare('INSERT OR REPLACE INTO projectx_trade_legs VALUES(?,?,?,?,?,?)').run(connection,leg.accountId,leg.id,leg.creationTimestamp,JSON.stringify(leg),new Date(now).toISOString());
+ const trade=(connection:string,accountId:number,id:number,entry:string,exit:string,pnl:number,voided=false)=>{
+  const base={accountId,contractId:'CON.F.US.MGC.Z6',price:4000,fees:1,commissions:0,size:1,voided,fillId:null};
+  put(connection,{...base,id,orderId:id,creationTimestamp:entry,side:0,profitAndLoss:null});
+  put(connection,{...base,id:id+1,orderId:id+1,creationTimestamp:exit,side:1,profitAndLoss:pnl});
+ };
+ return {db,put,trade};
+}
+test('uses exact account and connection, trading-date month and actual execution cash P/L; never writes',()=>{
+ const {db,trade}=fixture();
+ trade('a',7,1,'2026-11-30T22:30:00Z','2026-11-30T23:30:00Z',20);
+ trade('a',7,3,'2026-12-07T10:00:00Z','2026-12-07T11:00:00Z',-8);
+ trade('a',7,5,'2026-11-15T10:00:00Z','2026-11-15T11:00:00Z',10);
+ trade('a',8,1,'2026-12-07T10:00:00Z','2026-12-07T11:00:00Z',1000);
+ trade('b',7,1,'2026-12-07T10:00:00Z','2026-12-07T11:00:00Z',1000);
+ trade('other',7,1,'2026-12-07T10:00:00Z','2026-12-07T11:00:00Z',1000);
+ const before=db.prepare('SELECT * FROM projectx_trade_legs ORDER BY broker_connection_id,account_id,trade_id').all();
+ const r=readProjectXJournalStatistics(db,'u','a',7,[],now);
+ assert.equal(r.status,'available');assert.equal(r.day,'2026-12-07');assert.equal(r.scopes?.today.total,1);assert.equal(r.scopes?.today.realizedPnl,-10);
+ assert.equal(r.scopes?.month.total,2);assert.equal(r.scopes?.month.netPnl,8);assert.equal(r.scopes?.month.realizedPnl,9);assert.equal(r.scopes?.account.total,3);assert.equal(r.scopes?.account.netPnl,16);assert.equal(r.scopes?.account.realizedPnl,16);
+ assert.equal(readProjectXJournalStatistics(db,'u','a',99,[],now).status,'unimported');assert.equal(readProjectXJournalStatistics(db,'u','other',7,[],now).scopes,null);
+ assert.deepEqual(db.prepare('SELECT * FROM projectx_trade_legs ORDER BY broker_connection_id,account_id,trade_id').all(),before);
+ db.close();
+});
+test('reuses persisted void corroboration, labels partial reconstruction, distinguishes empty from imported zero',()=>{
+ const {db,trade,put}=fixture();
+ trade('a',7,1,'2026-12-07T10:00:00Z','2026-12-07T11:00:00Z',20,true);
+ assert.equal(readProjectXJournalStatistics(db,'u','a',7,[],now).scopes?.account.total,0);
+ assert.equal(readProjectXJournalStatistics(db,'u','a',7,['7:1','7:2'],now).scopes?.account.netPnl,18);
+ put('a',{id:3,accountId:7,contractId:'CON.F.US.MNQ.Z6',creationTimestamp:'2026-12-07T12:00:00Z',price:100,profitAndLoss:5,fees:null,commissions:null,side:1,size:1,voided:false,orderId:3,fillId:null});
+ const partial=readProjectXJournalStatistics(db,'u','a',7,['7:1','7:2'],now);assert.equal(partial.status,'incomplete');assert.equal(partial.missingCosts,true);assert.equal(partial.scopes?.account.total,1);
+ assert.equal(readProjectXJournalStatistics(db,'u','a',9,[],now).scopes,null);
+ db.close();
+});

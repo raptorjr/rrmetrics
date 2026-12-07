@@ -889,3 +889,5 @@ Provider Live native chart status now shows regular-hours market opening/closing
 Fixed shared chart status-bar CSS hiding both host-managed market and connection indicators in provider Live; replay/demo visibility remains unchanged.
 
 Shared Live/Virtual Trade history disclosure now places a right/down chevron immediately before the label and removes the redundant Expand/Collapse text. The full-width header remains a keyboard-accessible toggle.
+
+Live statistics Month and Account now read the selected physical provider account's imported journal executions by exact connection/account ID; Today retains live evidence with imported fallback. Shared reconstruction, local 30-second refresh, no duplicate addition or provider calls. Imported/partial/unavailable history explicitly identified; automatic account enrollment and stream persistence remain subsequent work.

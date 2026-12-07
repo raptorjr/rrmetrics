@@ -23,12 +23,13 @@ const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const {liveHistoryRows,friendlyContract}=require('../../utils/liveTradeHistory');
 const {liveTodayStatistics,liveAccountSummary}=require('../../utils/liveAccountStatistics');
+const {replayTradingDay}=require('../../utils/replayDailyStats');
 const format=(v,digits=8)=>Number.isFinite(v)?v.toLocaleString(undefined,{maximumFractionDigits:digits}):'—';
 const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currency:'—';
 const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3';
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
-function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails}){
+function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails}){
  const [historyLimit,setHistoryLimit]=useState(25),[marketByAccount,setMarketByAccount]=useState({});
  const [chartData,setChartData]=useState({markets:[],series:{}}),[chartStatus,setChartStatus]=useState('Charts disconnected'),[chartFocus,setChartFocus]=useState(null),[chartRevision,setChartRevision]=useState(0);
  const sourceRef=useRef(null),captureRef=useRef(null),drawingDiagnosticsRef=useRef(null),dailyCandleDiagnosticsRef=useRef(null),holidayDiagnosticsRef=useRef(null),dailySessionDiagnosticsRef=useRef(null),saveRef=useRef(null),saverRef=useRef(null),mountedRef=useRef(true);
@@ -128,7 +129,7 @@ function LiveMirrorWorkspace({snapshot,selected,setSelected,group,refresh,busy,s
    <OpenTradingPositions positions={positions} orders={orders} readOnly available={!!account&&!!rows[0]?.available&&!!focused} staleSnapshot={stale} compactMarkDetails liveMarks/>
    <ReplayRiskPanel key={'risk:'+selectedKey} monitorOnly monitorReason={risk.reason} profile={advisory.profile} rows={risk.rows} ready={ready} canAssign={ready} onPause={noop} onAssign={profile=>onAdvisory(selected,{kind:'profile',profile})}/>
    <ReplayStrategyPanel key={'strategy:'+selectedKey} monitorOnly selection={advisory.selection} canChange={ready} canEdit={ready} onPause={noop} onSelect={strategy=>onAdvisory(selected,{kind:'strategy',strategy})} onAnswer={(id,answer)=>onAdvisory(selected,{kind:'answer',id,answer})} onClear={()=>onAdvisory(selected,{kind:'clear'})}/>
-   <ReplayStatisticsPanel key={'stats:'+selectedKey} monitorOnly liveRealized={risk.net} liveTodayStats={todayStats} replayTime={(snapshot?.accountReceivedAt??0)/1000}/>
+   <ReplayStatisticsPanel key={'stats:'+selectedKey} monitorOnly liveRealized={risk.day===replayTradingDay(sessionClock/1000)?risk.net:null} liveTodayStats={risk.day===replayTradingDay(sessionClock/1000)?todayStats:null} liveJournalStats={journalStatistics} liveJournalStatus={journalStatisticsStatus} replayTime={sessionClock/1000}/>
   </>}/>
   <TradingWorkspaceHistory title={'Trade history · '+trades.length+' closed'+(ungrouped.length?' · '+ungrouped.length+' other executions':'')}><div className="p-3 space-y-2">
    <div className="flex flex-wrap gap-2 justify-between items-center"><span className="text-xs text-text-secondary">Rolling 24 hours · {rows[0]?.history?.error?'History unavailable':rows[0]?.history?.receivedAt?'Received '+formatDateTimeEST(rows[0].history.receivedAt):'Awaiting history'}</span></div>

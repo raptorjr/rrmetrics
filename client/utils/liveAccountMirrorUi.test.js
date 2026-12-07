@@ -69,3 +69,13 @@ test('shared trading history header uses a leading stateful chevron and a single
  assert.doesNotMatch(button,/justify-between|Expand|Collapse/);
  assert.match(history,/<div id=\{id\} hidden=\{!open\}/);
 });
+
+test('Live journal statistics refresh is selected-account scoped and does not write provider history',()=>{
+ const mirror=read('../components/pages/LiveAccountMirror.jsx'),workspace=read('../components/pages/LiveMirrorWorkspace.jsx'),routes=read('../../server/src/routes/live.ts');
+ assert.match(mirror,/liveRequest\('journal-statistics',null,\{connectionId,accountId:Number\(selected\)\},controller.signal\)/);
+ assert.match(mirror,/journalState\?\.key===selectedKey&&journalState\?\.session===currentSession/);
+ assert.match(mirror,/sessions.current.get\(connectionId\)===currentSession/);
+ assert.match(workspace,/liveJournalStats=\{journalStatistics\}/);
+ const route=routes.slice(routes.indexOf("live.post('/api/live/journal-statistics'"),routes.indexOf('function monitorIds'));
+ assert.match(route,/connection.owner!==user.id/);assert.match(route,/known.monitored.includes\(accountId\)/);assert.match(route,/readProjectXJournalStatistics\(db,user.id,id,accountId/);assert.doesNotMatch(route,/decrypt|fetch\(|authenticate|\.run\(/);
+});

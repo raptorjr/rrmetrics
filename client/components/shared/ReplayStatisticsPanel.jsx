@@ -1,22 +1,28 @@
 const React=require('react');
 const {useMemo,useState}=React;
 const {buildMarketReplayStatistics,replayTradingDay,replayStatisticsDayLabel}=require('../../utils/replayDailyStats');
+const {liveStatisticsViews}=require('../../utils/liveAccountStatistics');
+const {formatDateTimeEST}=require('../../utils/dateUtils');
 const formatMoney=value=>(value<0?'-$':'$')+Math.abs(value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 // One presentation and metric definition for both replay execution versions.
 // Identical Today, Month and Account controls for both account modes.
 const EMPTY=[];
 const UNKNOWN={total:null,winRate:null,realizedPnl:null,profitFactor:null,grossProfit:null,grossLoss:null,wins:null,losses:null,breakeven:null,netPnl:null};
-function ReplayStatisticsPanel({session={},closedTrades=EMPTY,openBooks=EMPTY,replayTime,unrealizedPnl,legacyInstrument=null,monitorOnly=false,liveRealized=null,liveTodayStats=null}){
+function ReplayStatisticsPanel({session={},closedTrades=EMPTY,openBooks=EMPTY,replayTime,unrealizedPnl,legacyInstrument=null,monitorOnly=false,liveRealized=null,liveTodayStats=null,liveJournalStats=null,liveJournalStatus='loading'}){
  const practice=session.mode==='practice';
  const [statsScope,setStatsScope]=useState('today');
  const scopedStats=useMemo(()=>monitorOnly?null:buildMarketReplayStatistics(session.priorSessions||[],closedTrades,openBooks,false,legacyInstrument),[session.priorSessions,closedTrades,openBooks,legacyInstrument,monitorOnly]);
  const tradingDay=replayTradingDay(replayTime);
- const statisticsViews=monitorOnly?{today:{...UNKNOWN,...liveTodayStats,realizedPnl:liveRealized},month:UNKNOWN,account:UNKNOWN}:{today:scopedStats.day(tradingDay),month:practice?scopedStats.session:scopedStats.month(tradingDay),account:scopedStats.account};
+ const liveViews=monitorOnly?liveStatisticsViews(tradingDay,liveTodayStats,liveRealized,liveJournalStats):null;
+ const statisticsViews=monitorOnly?{today:{...UNKNOWN,...liveViews.today},month:{...UNKNOWN,...liveViews.month},account:{...UNKNOWN,...liveViews.account}}:{today:scopedStats.day(tradingDay),month:practice?scopedStats.session:scopedStats.month(tradingDay),account:scopedStats.account};
  const displayStats=statisticsViews[statsScope];
  const views=Object.values(statisticsViews);
  const needsClosedPnl=view=>view.realizedPnl==null||Math.abs(view.realizedPnl-view.netPnl)>=.005;
  const reserveClosedPnl=!monitorOnly&&views.some(needsClosedPnl),reserveWarning=!monitorOnly&&views.some(view=>view.realizedPnl==null),reserveEmpty=!monitorOnly&&views.some(view=>!view.total);
- const showLiveClosedPnl=monitorOnly&&statsScope==='today'&&!!liveTodayStats&&needsClosedPnl(displayStats);
+ const showLiveClosedPnl=monitorOnly&&Number.isFinite(displayStats.netPnl)&&needsClosedPnl(displayStats);
+ const imported=monitorOnly&&(statsScope!=='today'||['mixed','imported'].includes(liveViews.todaySource));
+ const journalLabel=liveJournalStatus==='error'?'Imported history unavailable':liveJournalStats?.status==='unimported'?'No imported history yet':liveJournalStats?.status==='incomplete'?'Partial imported history':liveJournalStats?.scopes?'Imported history':'Loading imported history…';
+ const liveLabel=statsScope==='today'?(liveViews?.todaySource==='live'?'Live trading day · 18:00 ET rollover':liveViews?.todaySource==='mixed'?journalLabel+' · live realized P/L':liveViews?.todaySource==='realized-only'?'Live realized P/L · closed trades unavailable':journalLabel+' · trading day'):journalLabel+(statsScope==='month'?' · current month':' · account');
  const dayLabel=replayStatisticsDayLabel(tradingDay,session);
  const hasPosition=openBooks.some(b=>b.position);
  const statsProfitFactor=displayStats.profitFactor==null?(displayStats.grossProfit>0?'∞':'—'):displayStats.profitFactor.toFixed(2);
@@ -25,7 +31,7 @@ function ReplayStatisticsPanel({session={},closedTrades=EMPTY,openBooks=EMPTY,re
             <div className="flex rounded-lg bg-bg-input p-0.5 gap-0.5" role="group" aria-label="Statistics period">
               {['today','month','account'].map(scope=><button key={scope} type="button" aria-pressed={statsScope===scope} onClick={()=>setStatsScope(scope)} className={'flex-1 rounded-md px-2 py-1.5 text-xs font-medium '+(statsScope===scope?'bg-accent text-accent-text':'text-text-secondary hover:text-text-primary')}>{scope[0].toUpperCase()+scope.slice(1)}</button>)}
             </div>
-            <p className="text-[10px] text-text-secondary" title={statsScope==='today'?'Trading day within this replay period; day rolls at 18:00 New York time.':undefined}>{monitorOnly?(statsScope==='today'?'Reported trading-day P/L · 18:00 ET rollover':'Complete history unavailable'):statsScope==='today'?dayLabel+' · 18:00 ET rollover':statsScope==='month'?'Current month':'All sessions through current replay'}</p>
+            <p className="text-[10px] text-text-secondary" title={statsScope==='today'?'Trading day within this replay period; day rolls at 18:00 New York time.':undefined}>{monitorOnly?liveLabel:statsScope==='today'?dayLabel+' · 18:00 ET rollover':statsScope==='month'?'Current month':'All sessions through current replay'}</p>
             <div className="grid grid-cols-2 gap-2">
               <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Closed trades</div><div className="text-xl font-semibold text-text-primary">{displayStats.total??'—'}</div></div>
               <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Win rate</div><div className="text-xl font-semibold text-text-primary">{displayStats.winRate==null?'—':displayStats.winRate.toFixed(1)+'%'}</div></div>
@@ -38,7 +44,7 @@ function ReplayStatisticsPanel({session={},closedTrades=EMPTY,openBooks=EMPTY,re
             {(reserveClosedPnl||showLiveClosedPnl)&&<div aria-hidden={!needsClosedPnl(displayStats)} className={'flex justify-between text-xs gap-2 '+(needsClosedPnl(displayStats)?'':'invisible')}><span className="text-text-secondary" title="Entire P/L of trades completed in this period; realized exits may have occurred on other days.">Closed trade P/L</span><strong className={displayStats.netPnl>=0?'text-positive':'text-negative'}>{formatMoney(displayStats.netPnl)}</strong></div>}
             {reserveWarning&&<p aria-hidden={displayStats.realizedPnl!=null} className={'text-xs text-text-secondary '+(displayStats.realizedPnl==null?'':'invisible')}>Daily realized P/L unavailable: saved fills could not be reconciled across trading days.</p>}
             {hasPosition&&<div className="flex justify-between text-xs gap-2"><span className="text-text-secondary">Unrealized P/L (open positions)</span><strong className={unrealizedPnl>=0?'text-positive':'text-negative'}>{formatMoney(unrealizedPnl)}</strong></div>}
-            {monitorOnly&&<p className="text-[10px] text-text-secondary">{liveTodayStats&&statsScope==='today'?'Closed trades use reconciled net round trips. Realized P/L includes reported execution costs.':statsScope==='today'?'Complete round-trip history unavailable.':'Complete history for this period unavailable.'}</p>}
+            {monitorOnly&&imported&&<p className="text-[10px] text-text-secondary" title={liveJournalStats?.lastImportedAt?'Last imported execution update: '+formatDateTimeEST(liveJournalStats.lastImportedAt):undefined}>{liveJournalStats?.scopes?'Stored executions only; new trades appear after import.':liveJournalStats?.status==='unimported'?'History must be imported before totals are known.':liveJournalStatus==='error'?'Could not read journal statistics.':''}{liveJournalStats?.status==='incomplete'?' Some history could not be reconciled.':''}{liveJournalStats?.missingCosts?' Missing reported costs treated as zero by the importer.':''}</p>}
             {reserveEmpty&&<p aria-hidden={!!displayStats.total} className={'text-xs text-text-secondary '+(displayStats.total?'invisible':'')}>No completed trades in this period.</p>}
           </div>);
 }

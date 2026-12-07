@@ -1,7 +1,7 @@
 // Same-origin. Unlock exchanges the key for an HttpOnly trusted-device proof.
 const {secureOrigin}=require('./liveDiagnostics');
 async function liveRequest(action,key,body={},signal,fetcher=fetch){
- if(!['connections','session','mirror','mirror-settings','market-catalogue','market-bars','selection','lock'].includes(action))throw Error('Invalid Live access operation');
+ if(!['connections','session','mirror','mirror-settings','market-catalogue','market-bars','selection','journal-statistics','lock'].includes(action))throw Error('Invalid Live access operation');
  if(key!=null&&!/^[a-f0-9]{64}$/.test(key||''))throw Error('Enter your RR Live access key');
  let response;
  try{response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-RR-Live-Key':key}:{})},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});}
@@ -23,6 +23,7 @@ async function liveRequest(action,key,body={},signal,fetcher=fetch){
  if(action==='connections'&&!Array.isArray(data?.connections))throw Error('Invalid connection list');
  if(action==='session'&&(typeof data?.token!=='string'||!data.token||!Number.isFinite(data.expiresAt)))throw Error('Invalid session response');
  if(action==='mirror'&&(!Array.isArray(data?.accounts)||!Array.isArray(data?.snapshots)||!Number.isFinite(data.accountReceivedAt)||!Number.isFinite(data.nextPollMs)||data.nextPollMs<4000))throw Error('Invalid mirror response');
+ if(action==='journal-statistics'&&(data?.connectionId!==body.connectionId||data?.accountId!==body.accountId||!['available','incomplete','unimported'].includes(data?.status)))throw Error('Invalid journal statistics response');
  return data;
 }
 module.exports={liveRequest};
