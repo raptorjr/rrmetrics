@@ -931,3 +931,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Document observed intraday retention and add MGC November native intraday rollover sample comparison, without activating minute chart maps.
 
 - Enable scoped continuous MGC 1m/5m/15m/30m chart history across the independently checked November 24 rollover on the existing registered G27 map; exact live prices and unsupported intervals unchanged.
+
+- Introduce a local, independent ProjectX candle archive and authenticated bounded minute backfill for selected chart deliveries only. No adjusted bars, catalogue scraping or automatic data deletion.

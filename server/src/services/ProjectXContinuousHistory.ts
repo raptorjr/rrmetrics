@@ -1,4 +1,4 @@
-import {readChartHistoryPage,type ChartHistoryPage} from './ProjectXChartMirror';
+import {readChartHistoryPage,type ChartHistoryPage,type NativeArchiveCapture} from './ProjectXChartMirror';
 import type {ContinuousLiveMap} from '../db/projectx-market-registry';
 import {MirrorError} from './ProjectXAccountMirror';
 const invalid=()=>new MirrorError(502,'Invalid continuous history response.');
@@ -46,13 +46,13 @@ export function continuousHistoryPlan(map:ContinuousLiveMap,page:ChartHistoryPag
  if(daily&&page.dailyMode==='refresh'&&index!==starts.length-1)throw invalid();
  return {segment:map.segments[index],start:Math.max(floor,starts[index]),previous:index>0&&starts[index]>floor,older:index<starts.length-1};
 }
-export async function readContinuousHistoryPage(token:string,map:ContinuousLiveMap,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:(ms:number)=>void,scope?:NativeIntradayScope){
+export async function readContinuousHistoryPage(token:string,map:ContinuousLiveMap,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:(ms:number)=>void,scope?:NativeIntradayScope,captureNative?:NativeArchiveCapture){
  const {scale,units}=tickUnits(map.tickSize);
  const plan=continuousHistoryPlan(map,page,scope);
  const base={contractId:map.contractId,timeframe:page.timeframe,before:page.before,continuousVersion:map.version};
  if(!plan)return {...base,searchedFrom:page.before,receivedAt:now(),bars:[],nextBefore:null,sourceContractId:null};
  const actualPage=plan.older&&page.timeframe==='1d'?{...page,dailyMode:'older' as const}:page;
- const result=await readChartHistoryPage(token,plan.segment.contractId,actualPage,signal,fetcher,now,onProviderTiming,plan.start);
+ const result=await readChartHistoryPage(token,plan.segment.contractId,actualPage,signal,fetcher,now,onProviderTiming,plan.start,captureNative);
  const fields=['open','high','low','close'] as const;
  const bars=result.bars.map(b=>{
   // No rounding of off-tick prices or unverified daily date keys.

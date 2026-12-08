@@ -148,3 +148,10 @@ test('independent native evidence is advertised only for the approved MGC cutove
  assert.equal(verifiedNativeIntradayScope({...map,segments:map.segments.map((s,i)=>i===1?{...s,adjustmentTicks:288}:s)}),undefined);
  assert.equal(verifiedNativeIntradayScope({...map,segments:map.segments.map((s,i)=>i===2?{...s,firstHourUtc:'2026-11-25T00:00:00.000Z'}:s)}),undefined);
 });
+
+test('continuous history archive capture uses exact delivery prices before adjustment',async()=>{
+ const before=ms('2026-11-24T23:00Z'),seen:any[]=[];
+ const result=await readContinuousHistoryPage('fixture',map,{timeframe:'5m',before},signal,(async()=>response([bar('2026-11-24T21:55Z',100.1)])) as typeof fetch,now,undefined,scope,b=>seen.push(b));
+ assert.equal(seen.length,1);assert.equal(seen[0].contractId,z);assert.equal(seen[0].bars[0].open,100.1);assert.equal(result.bars[0].open,129);
+ assert.equal(Object.hasOwn(seen[0].bars[0],'adjustmentTicks'),false);
+});

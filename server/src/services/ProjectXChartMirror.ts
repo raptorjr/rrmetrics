@@ -3,7 +3,9 @@
 import {MirrorError,providerRetryDelay} from './ProjectXAccountMirror';
 type Route='Contract/available'|'History/retrieveBars';
 type Row=Record<string,unknown>;
+import type {NativeArchiveBatch} from '../db/projectx-candle-archive';
 type ProviderTiming=(ms:number)=>void;
+export type NativeArchiveCapture=(batch:NativeArchiveBatch)=>void;
 const elapsed=(at:number)=>Math.max(0,Math.round(performance.now()-at));
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const object=(v:unknown):v is Row=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -42,7 +44,7 @@ export function validChartHistoryPage(value:unknown,now=Date.now()):value is Cha
 }
 // An exclusive, aligned history cursor; provider requests use native minutes/hours.
 // A wide calendar window tolerates weekends/holidays. No invented bars.
-export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:ProviderTiming,minimumStart?:number){
+export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:ProviderTiming,minimumStart?:number,captureNative?:NativeArchiveCapture){
  if(!text(contractId,128)||!validChartHistoryPage(page,now())||minimumStart!==undefined&&(!Number.isSafeInteger(minimumStart)||minimumStart<0||minimumStart>=page.before))throw invalid();
  if(page.timeframe==='1d'){
   const partial=page.dailyMode!=='older',day=86400000,limit=1000,startAt=Math.max(minimumStart??0,page.before-(page.dailyMode==='refresh'?7:400)*day);
@@ -56,7 +58,10 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
    if(!finite(t)||t%60000||t<Math.max(0,startAt-day)||t>page.before||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
    if((minimumStart===undefined||t>=minimumStart)&&(partial||t<page.before))map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
   }
-  return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt:now(),sourceLimitReached:rows.length===limit,bars:[...map.values()].sort((a,b)=>a.time-b.time)};
+  const bars=[...map.values()].sort((a,b)=>a.time-b.time),receivedAt=now();
+  // Daily partial snapshots have provider-owned session labels; never archive them as completed.
+  if(!partial)captureNative?.({contractId,timeframe:'1d',requestedFrom:startAt,requestedUntil:page.before,receivedAt,sourceLimitReached:rows.length===limit,bars});
+  return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt,sourceLimitReached:rows.length===limit,bars};
  }
  const seconds=HISTORY_INTERVALS[page.timeframe],step=seconds*1000,limit=1000,endAt=page.before;
  // Use the verified hourly source for multi-hour intervals. This avoids
@@ -75,6 +80,8 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
   if(t<page.before)map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
  }
  const source=[...map.values()].sort((a,b)=>a.time-b.time);
+ const receivedAt=now();
+ captureNative?.({contractId,timeframe:sourceSeconds===3600?'1h':page.timeframe,requestedFrom:startAt,requestedUntil:endAt,receivedAt,sourceLimitReached:rows.length===limit,bars:source});
  const buckets=new Map<number,typeof source[number]>();
  // A limit-truncated oldest bucket cannot be certified complete. Leave it
  // for the next exclusive page rather than publish understated OHLCV.
@@ -85,9 +92,9 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
   if(!prior)buckets.set(time,{...b,time});
   else{prior.high=Math.max(prior.high,b.high);prior.low=Math.min(prior.low,b.low);prior.close=b.close;prior.volume+=b.volume;}
  }
- return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt:now(),sourceLimitReached:rows.length===limit,bars:[...buckets.values()]};
+ return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt,sourceLimitReached:rows.length===limit,bars:[...buckets.values()]};
 }
-export async function readChartBars(token:string,contractId:string,initial:boolean,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,completedMinute?:number,onProviderTiming?:ProviderTiming){
+export async function readChartBars(token:string,contractId:string,initial:boolean,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,completedMinute?:number,onProviderTiming?:ProviderTiming,captureNative?:NativeArchiveCapture){
  if(!text(contractId,128)||typeof initial!=='boolean')throw invalid();
  const at=now();
  if(completedMinute!==undefined&&(!Number.isSafeInteger(completedMinute)||completedMinute%60000!==0||completedMinute<at-86400000||completedMinute+60000>at))throw invalid();
@@ -100,5 +107,7 @@ export async function readChartBars(token:string,contractId:string,initial:boole
   if(!finite(t)||t%60000!==0||t>endAt||t<Math.floor(startAt/60000)*60000||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
   map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
  }
- return {contractId,requestedEndAt:endAt,receivedAt:now(),bars:[...map.values()].filter(b=>completedMinute===undefined||b.time*1000===completedMinute).sort((a,b)=>a.time-b.time)};
+ const bars=[...map.values()].filter(b=>completedMinute===undefined||b.time*1000===completedMinute).sort((a,b)=>a.time-b.time),receivedAt=now();
+ captureNative?.({contractId,timeframe:'1m',requestedFrom:startAt,requestedUntil:endAt,receivedAt,sourceLimitReached:rows.length===limit,bars:bars.filter(b=>b.time*1000+60000<=endAt)});
+ return {contractId,requestedEndAt:endAt,receivedAt,bars};
 }

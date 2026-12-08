@@ -1,0 +1,123 @@
+// User-owned local market history. No credentials, account data or adjusted
+// candles; intentionally independent of broker connection deletion.
+import Database from 'better-sqlite3';
+import path from 'node:path';
+import {DATA_DIR,ensureDataDirs} from '../config';
+import type {Db} from './connection';
+import {projectXMarketKey} from './projectx-market-registry';
+export type ArchiveCandle={time:number;open:number;high:number;low:number;close:number;volume:number};
+export type NativeArchiveBatch={contractId:string;timeframe:string;requestedFrom:number;requestedUntil:number;receivedAt:number;sourceLimitReached:boolean;bars:readonly ArchiveCandle[]};
+const MINUTE=60000,DAY=86400000,WINDOW=12*3600000,MAX_LOOKBACK=90*DAY,EMPTY_STOP=7*DAY;
+const STEPS:Record<string,number>={'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':900,'30m':1800,'1h':3600,'1d':0};
+const safeTime=(t:number)=>Number.isSafeInteger(t)&&t>=0;
+const aligned=(t:number)=>safeTime(t)&&t%MINUTE===0;
+const floorMinute=(t:number)=>Math.floor(t/MINUTE)*MINUTE;
+const finite=(v:number)=>typeof v==='number'&&Number.isFinite(v);
+const scopeValid=(owner:string,connection:string)=>typeof owner==='string'&&owner.length>0&&owner.length<=128&&typeof connection==='string'&&connection.length>0&&connection.length<=128;
+export function initializeProjectXArchive(db:Db){
+ db.exec(`
+ CREATE TABLE IF NOT EXISTS selected_deliveries (
+   owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, contract_id TEXT NOT NULL, market_key TEXT NOT NULL,
+   name TEXT NOT NULL, tick_size REAL NOT NULL CHECK(tick_size>0), first_selected_ms INTEGER NOT NULL,
+   last_selected_ms INTEGER NOT NULL, backfill_before_ms INTEGER NOT NULL, backfill_floor_ms INTEGER NOT NULL,
+   backfill_empty_ms INTEGER NOT NULL DEFAULT 0, backfill_done INTEGER NOT NULL DEFAULT 0 CHECK(backfill_done IN (0,1)),
+   forward_until_ms INTEGER NOT NULL, PRIMARY KEY(owner_id,connection_id,contract_id)
+ );
+ CREATE TABLE IF NOT EXISTS native_candles (
+   owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, contract_id TEXT NOT NULL, timeframe TEXT NOT NULL,
+   time INTEGER NOT NULL, open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
+   volume REAL NOT NULL CHECK(volume>=0), observed_ms INTEGER NOT NULL,
+   PRIMARY KEY(owner_id,connection_id,contract_id,timeframe,time)
+ ) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS collection_windows (
+   owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, contract_id TEXT NOT NULL,
+   start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, observed_ms INTEGER NOT NULL,
+   row_count INTEGER NOT NULL CHECK(row_count>=0),
+   PRIMARY KEY(owner_id,connection_id,contract_id,start_ms,end_ms)
+ ) WITHOUT ROWID;
+ `);
+}
+let instance:Db|null=null;
+export function getProjectXArchive(){
+ if(instance)return instance;
+ ensureDataDirs();
+ const db=new Database(path.join(DATA_DIR,'projectx-history.sqlite'));
+ try{db.pragma('journal_mode = WAL');db.pragma('busy_timeout = 1000');initializeProjectXArchive(db);instance=db;return db;}
+ catch(error){db.close();throw error;}
+}
+type Selected={contract_id:string;market_key:string;backfill_before_ms:number;backfill_floor_ms:number;backfill_empty_ms:number;backfill_done:number;forward_until_ms:number};
+function selected(db:Db,owner:string,connection:string,id:string){
+ return db.prepare('SELECT * FROM selected_deliveries WHERE owner_id=? AND connection_id=? AND contract_id=?').get(owner,connection,id) as Selected|undefined;
+}
+// Called only after an authenticated, successful chart request for an
+// actual selected delivery. Merely listing the catalogue never enrolls it.
+export function selectArchiveDelivery(db:Db,owner:string,connection:string,contract:{id:string;name:string;tickSize:number},now=Date.now()){
+ const root=projectXMarketKey(contract.id);
+ if(!scopeValid(owner,connection)||!root||typeof contract.name!=='string'||!contract.name.length||contract.name.length>80||!finite(contract.tickSize)||contract.tickSize<=0||!safeTime(now))return false;
+ const at=floorMinute(now);
+ db.prepare(`INSERT INTO selected_deliveries(owner_id,connection_id,contract_id,market_key,name,tick_size,first_selected_ms,last_selected_ms,backfill_before_ms,backfill_floor_ms,forward_until_ms)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,connection_id,contract_id) DO UPDATE SET name=excluded.name,tick_size=excluded.tick_size,last_selected_ms=excluded.last_selected_ms
+ WHERE excluded.last_selected_ms>=last_selected_ms+60000 OR name<>excluded.name OR tick_size<>excluded.tick_size`)
+ .run(owner,connection,contract.id,root,contract.name,contract.tickSize,now,now,at,Math.max(0,at-MAX_LOOKBACK),at);
+ return true;
+}
+function validateBatch(batch:NativeArchiveBatch){
+ const step=STEPS[batch.timeframe];
+ if(!projectXMarketKey(batch.contractId)||!Object.hasOwn(STEPS,batch.timeframe)||!safeTime(batch.requestedFrom)||!safeTime(batch.requestedUntil)||batch.requestedUntil<=batch.requestedFrom||!safeTime(batch.receivedAt)||batch.receivedAt<batch.requestedUntil||typeof batch.sourceLimitReached!=='boolean'||!Array.isArray(batch.bars)||batch.bars.length>5000)throw Error('Invalid native archive batch.');
+ const seen=new Set<number>();
+ for(const b of batch.bars){
+  if(!b||Object.hasOwn(b,'adjustmentTicks')||Object.hasOwn(b,'sourceContractId')||!Number.isSafeInteger(b.time)||b.time<0||b.time%(step||60)||seen.has(b.time)||b.time*1000<Math.max(0,batch.requestedFrom-(step?step*1000:DAY))||b.time*1000+(step||0)*1000>batch.requestedUntil||!step&&b.time*1000>=batch.requestedUntil||![b.open,b.high,b.low,b.close,b.volume].every(finite)||b.volume<0||b.high<Math.max(b.open,b.close,b.low)||b.low>Math.min(b.open,b.close,b.high))throw Error('Invalid native archive candle.');
+  seen.add(b.time);
+ }
+}
+export function recordArchiveBatch(db:Db,owner:string,connection:string,selectedId:string,batch:NativeArchiveBatch){
+ const row=selected(db,owner,connection,selectedId);
+ if(!row||projectXMarketKey(batch.contractId)!==row.market_key)throw Error('Archive market not selected.');
+ validateBatch(batch);
+ const write=db.prepare(`INSERT INTO native_candles(owner_id,connection_id,contract_id,timeframe,time,open,high,low,close,volume,observed_ms)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,connection_id,contract_id,timeframe,time) DO UPDATE SET open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,volume=excluded.volume,observed_ms=excluded.observed_ms
+ WHERE excluded.observed_ms>=observed_ms AND (open<>excluded.open OR high<>excluded.high OR low<>excluded.low OR close<>excluded.close OR volume<>excluded.volume)`);
+ return db.transaction(()=>{
+  let changed=0;
+  for(const b of batch.bars)changed+=write.run(owner,connection,batch.contractId,batch.timeframe,b.time,b.open,b.high,b.low,b.close,b.volume,batch.receivedAt).changes;
+  return {observed:batch.bars.length,changed};
+ })();
+}
+export type ArchiveWindow={direction:'backfill'|'forward';start:number;end:number;cursor:number};
+export function planArchiveWindow(db:Db,owner:string,connection:string,id:string,now=Date.now()):ArchiveWindow|null{
+ const row=selected(db,owner,connection,id);
+ if(!row||!safeTime(now))return null;
+ const at=floorMinute(now);
+ // Prioritize catch-up after absence, then walk backwards through bounded
+ // windows. The 90-day bound is a search budget, not a retention promise.
+ if(row.forward_until_ms<=at-30*MINUTE||row.backfill_done&&row.forward_until_ms<=at-5*MINUTE){
+  const start=Math.max(row.forward_until_ms,at-MAX_LOOKBACK),end=Math.min(at,start+WINDOW);
+  return start<end?{direction:'forward',start,end,cursor:row.forward_until_ms}:null;
+ }
+ if(row.backfill_done||row.backfill_before_ms<=row.backfill_floor_ms)return null;
+ const end=row.backfill_before_ms,start=Math.max(row.backfill_floor_ms,end-WINDOW);
+ return {direction:'backfill',start,end,cursor:end};
+}
+export function commitArchiveWindow(db:Db,owner:string,connection:string,id:string,window:ArchiveWindow,batch:NativeArchiveBatch){
+ if(batch.contractId!==id||batch.timeframe!=='1m'||batch.requestedFrom!==window.start||batch.requestedUntil!==window.end||!aligned(window.start)||!aligned(window.end)||window.end<=window.start||window.end-window.start>WINDOW||batch.sourceLimitReached||batch.bars.some(b=>b.time*1000<window.start||b.time*1000>=window.end))throw Error('Incomplete or invalid collection window.');
+ return db.transaction(()=>{
+  const row=selected(db,owner,connection,id);
+  if(!row||window.direction==='backfill'&&(row.backfill_done||row.backfill_before_ms!==window.cursor||window.end!==window.cursor||window.start<row.backfill_floor_ms)||window.direction==='forward'&&(row.forward_until_ms!==window.cursor||window.start<window.cursor)||!['backfill','forward'].includes(window.direction))throw Error('Stale archive cursor.');
+  const result=recordArchiveBatch(db,owner,connection,id,batch);
+  db.prepare(`INSERT INTO collection_windows VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner_id,connection_id,contract_id,start_ms,end_ms) DO UPDATE SET observed_ms=excluded.observed_ms,row_count=excluded.row_count`).run(owner,connection,id,window.start,window.end,batch.receivedAt,batch.bars.length);
+  if(window.direction==='backfill'){
+   const empty=batch.bars.length?0:row.backfill_empty_ms+window.end-window.start;
+   db.prepare('UPDATE selected_deliveries SET backfill_before_ms=?,backfill_empty_ms=?,backfill_done=? WHERE owner_id=? AND connection_id=? AND contract_id=?').run(window.start,empty,empty>=EMPTY_STOP||window.start<=row.backfill_floor_ms?1:0,owner,connection,id);
+  }else db.prepare('UPDATE selected_deliveries SET forward_until_ms=? WHERE owner_id=? AND connection_id=? AND contract_id=?').run(window.end,owner,connection,id);
+  return result;
+ })();
+}
+export function archiveProgress(db:Db,owner:string,connection:string,id:string){
+ const r=selected(db,owner,connection,id);
+ return r?{contractId:id,backfillBefore:r.backfill_before_ms,backfillDone:!!r.backfill_done,forwardUntil:r.forward_until_ms}:null;
+}
+// Observed rows only. Counts and min/max must never imply gap-free coverage.
+export function readArchivedCandles(db:Db,owner:string,connection:string,id:string,timeframe:string,before:number,limit=1000){
+ if(!scopeValid(owner,connection)||!projectXMarketKey(id)||!Object.hasOwn(STEPS,timeframe)||!safeTime(before)||!Number.isSafeInteger(limit)||limit<1||limit>5000)throw Error('Invalid archive read.');
+ return (db.prepare('SELECT time,open,high,low,close,volume FROM native_candles WHERE owner_id=? AND connection_id=? AND contract_id=? AND timeframe=? AND time<? ORDER BY time DESC LIMIT ?').all(owner,connection,id,timeframe,before,limit) as ArchiveCandle[]).reverse();
+}

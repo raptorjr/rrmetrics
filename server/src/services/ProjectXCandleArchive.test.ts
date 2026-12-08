@@ -1,0 +1,54 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {initializeProjectXArchive,selectArchiveDelivery,recordArchiveBatch,readArchivedCandles,planArchiveWindow,commitArchiveWindow,archiveProgress,type NativeArchiveBatch} from '../db/projectx-candle-archive';
+const g='CON.F.US.MGC.G27',z='CON.F.US.MGC.Z26',mnq='CON.F.US.MNQ.Z26',at=Date.parse('2026-12-08T12:00:00Z'),minute=60000;
+const candle=(time:number,close=100)=>({time:time/1000,open:100,high:101,low:99,close,volume:12});
+const batch=(contractId:string,start=at-2*minute,end=at,bars=[candle(start)]):NativeArchiveBatch=>({contractId,timeframe:'1m',requestedFrom:start,requestedUntil:end,receivedAt:at+minute,sourceLimitReached:false,bars});
+const fixture=()=>{const db=new Database(':memory:');initializeProjectXArchive(db);initializeProjectXArchive(db);return db;};
+const select=(db:ReturnType<typeof fixture>,id=g)=>selectArchiveDelivery(db,'owner','connection',{id,name:id,tickSize:.1},at);
+test('only selected exact futures markets are collected; original candles deduplicate and owner scopes remain isolated',()=>{
+ const db=fixture();try{
+  assert.throws(()=>recordArchiveBatch(db,'owner','connection',g,batch(g)));
+  assert.equal(select(db),true);
+  assert.throws(()=>recordArchiveBatch(db,'owner','connection',g,batch(mnq)));
+  assert.throws(()=>recordArchiveBatch(db,'other','connection',g,batch(g)));
+  assert.equal(recordArchiveBatch(db,'owner','connection',g,batch(g)).changed,1);
+  assert.equal(recordArchiveBatch(db,'owner','connection',g,batch(g)).changed,0);
+  assert.equal(recordArchiveBatch(db,'owner','connection',g,batch(z)).changed,1);
+  const corrected=batch(g,at-2*minute,at,[candle(at-2*minute,100.5)]);
+  assert.equal(recordArchiveBatch(db,'owner','connection',g,corrected).changed,1);
+  assert.equal(readArchivedCandles(db,'owner','connection',g,'1m',at/1000)[0].close,100.5);
+  assert.equal(readArchivedCandles(db,'owner','connection',z,'1m',at/1000)[0].close,100);
+  assert.deepEqual(readArchivedCandles(db,'other','connection',g,'1m',at/1000),[]);
+  assert.deepEqual(readArchivedCandles(db,'owner','new-connection',g,'1m',at/1000),[]);
+  assert.throws(()=>recordArchiveBatch(db,'owner','connection',g,{...batch(g),bars:[{...candle(at-2*minute),adjustmentTicks:289} as any]}));
+  assert.throws(()=>recordArchiveBatch(db,'owner','connection',g,batch(g,at-minute,at,[candle(at)])));
+  assert.equal(readArchivedCandles(db,'owner','connection',g,'1m',at/1000).length,1);
+ }finally{db.close();}
+});
+test('backfill is bounded, resumable and records empty windows without fabricating data; failures never advance',()=>{
+ const db=fixture();try{
+  assert.equal(planArchiveWindow(db,'owner','connection',g,at),null);
+  select(db);
+  const first=planArchiveWindow(db,'owner','connection',g,at)!;
+  assert.equal(first.direction,'backfill');assert.equal(first.end-first.start,12*3600000);
+  const b=batch(g,first.start,first.end,[candle(first.start)]);
+  assert.throws(()=>commitArchiveWindow(db,'owner','connection',g,first,{...b,sourceLimitReached:true}));
+  assert.deepEqual(planArchiveWindow(db,'owner','connection',g,at),first);
+  commitArchiveWindow(db,'owner','connection',g,first,b);
+  assert.throws(()=>commitArchiveWindow(db,'owner','connection',g,first,b));
+  for(let i=0;i<14;i++){
+   const window=planArchiveWindow(db,'owner','connection',g,at)!;
+   commitArchiveWindow(db,'owner','connection',g,window,batch(g,window.start,window.end,[]));
+  }
+  assert.equal(archiveProgress(db,'owner','connection',g)?.backfillDone,true);
+  assert.equal(planArchiveWindow(db,'owner','connection',g,at),null);
+  assert.equal(readArchivedCandles(db,'owner','connection',g,'1m',at/1000).length,1);
+  assert.equal((db.prepare('SELECT count(*) AS n FROM collection_windows WHERE row_count=0').get() as {n:number}).n,14);
+  const forward=planArchiveWindow(db,'owner','connection',g,at+10*minute)!;
+  assert.equal(forward.direction,'forward');assert.equal(forward.start,at);assert.equal(forward.end,at+10*minute);
+  commitArchiveWindow(db,'owner','connection',g,forward,{...batch(g,forward.start,forward.end,[]),receivedAt:forward.end+minute});
+  assert.equal(archiveProgress(db,'owner','connection',g)?.forwardUntil,forward.end);
+ }finally{db.close();}
+});

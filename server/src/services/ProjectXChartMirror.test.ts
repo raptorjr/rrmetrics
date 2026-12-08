@@ -89,3 +89,14 @@ test('daily pages preserve provider timestamps, initially request 400 days and r
  assert.equal(validChartHistoryPage({timeframe:'1d',before},before),false);
  assert.equal(validChartHistoryPage({timeframe:'1h',before,dailyMode:'initial'},before),false);
 });
+
+test('archive captures only completed native minutes and original hourly source, never derived four-hour bars or partial daily snapshots',async()=>{
+ const at=Date.parse('2026-12-08T12:00:10Z'),boundary=Math.floor(at/60000)*60000,seen:any[]=[];
+ const row=(t:number)=>({t:new Date(t).toISOString(),o:100,h:101,l:99,c:100,v:12});
+ await readChartBars('fixture',contract.id,false,signal,(async()=>response('bars',[row(boundary),row(boundary-60000)])) as typeof fetch,()=>at,undefined,undefined,b=>seen.push(b));
+ assert.equal(seen[0].timeframe,'1m');assert.deepEqual(seen[0].bars.map((b:any)=>b.time),[(boundary-60000)/1000]);
+ await readChartHistoryPage('fixture',contract.id,{timeframe:'4h',before:boundary},signal,(async()=>response('bars',[row(boundary-3600000),row(boundary-7200000)])) as typeof fetch,()=>at,undefined,undefined,b=>seen.push(b));
+ assert.equal(seen[1].timeframe,'1h');assert.equal(seen[1].bars.length,2);
+ await readChartHistoryPage('fixture',contract.id,{timeframe:'1d',before:boundary,dailyMode:'initial'},signal,(async()=>response('bars',[])) as typeof fetch,()=>at,undefined,undefined,b=>seen.push(b));
+ assert.equal(seen.length,2);
+});
