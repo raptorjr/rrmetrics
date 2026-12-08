@@ -11,6 +11,7 @@ const {captureDailyCandleDiagnostics}=require('../../utils/liveDailyCandleDiagno
 const {dailySessionWindow,compareDailySessions}=require('../../utils/liveDailySessionComparison');
 const {THANKSGIVING_2026,analyzeHolidaySessions,verifiedHolidayScenario}=require('../../utils/liveHolidaySessions');
 const {createLiveNativeHistory,supportsLiveHistory}=require('../../utils/liveNativeHistory');
+const {createRepresentativeDailyReader}=require('../../utils/liveRepresentativeHistory');
 const {applyReadOnlyAccountOverlay,executionButtons}=require('../../utils/liveAccountOverlays');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const {customChartPlugins:sessionPlugins}=require('../../utils/sessionsIndicator');
@@ -49,7 +50,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
-  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, demoExecutionHistory=null, onMarketFocus, loadLiveSeries, loadLiveHistory, onLiveSymbols, activeViewRef, actionTrace=null,
+  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, demoExecutionHistory=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
   fullHeight, captureRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, chartLoadDiagnostics, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -62,7 +63,7 @@ const ReplayTradeCanvasGrid = ({
   spec, currentPrice, chartMenuItems, onOrderModify, onOrderCancel, onPositionModify, onPositionClose,
 }) => {
   const interactionRef = useRef(null);
-  interactionRef.current = { chartMenuItems, onOrderModify, onOrderCancel, onPositionModify, onPositionClose, onMarketFocus, loadLiveSeries, loadLiveHistory, onLiveSymbols, actionTrace };
+  interactionRef.current = { chartMenuItems, onOrderModify, onOrderCancel, onPositionModify, onPositionClose, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, actionTrace };
   const hostRef = useRef(null);
   const goToRef = useRef(null);
   const settingsRef = useRef(null);
@@ -164,6 +165,21 @@ const ReplayTradeCanvasGrid = ({
   const nativeHistoryRef=useRef(null);
   if(!nativeHistoryRef.current)nativeHistoryRef.current=createLiveNativeHistory((...args)=>interactionRef.current.loadLiveHistory(...args),()=>{if(mountedRef.current)setGridRevision(v=>v+1);},Date.now,symbol=>verifiedHolidayScenario(marketFor(symbol)?.key),chartLoadDiagnostics);
   const nativeHistoryEnabled=liveMode&&hostStatus&&!!loadLiveHistory;
+  const representativeRef=useRef(null);
+  const historyFor=tf=>tf==='1d'&&representativeRef.current?representativeRef.current:nativeHistoryRef.current;
+  const setRepresentative=enabled=>{
+    if(!enabled){representativeRef.current=null;setGridRevision(v=>v+1);return;}
+    const read=createRepresentativeDailyReader(
+      symbol=>interactionRef.current.loadRepresentativeArchive(symbol),
+      (...args)=>interactionRef.current.loadLiveHistory(...args),
+      ()=>mountedRef.current&&representativeRef.current===history
+    );
+    const history=createLiveNativeHistory(read,()=>{
+      if(mountedRef.current&&representativeRef.current===history)setGridRevision(v=>v+1);
+    });
+    representativeRef.current=history;
+    setGridRevision(v=>v+1);
+  };
   const nativePage=(widget,older=false)=>{
     if(!nativeHistoryEnabled||widgetStateRef.current.get(widget)?.loading)return;
     const symbol=widget.getSymbol(),tf=widget.getTimeframe(),series=seriesFor(symbol);
@@ -172,10 +188,10 @@ const ReplayTradeCanvasGrid = ({
     // first native page take precedence over intraday initial/older pages.
     const visibleInitial=(dailyOnly=false)=>(gridRef.current?.getWidgets()??[]).some(w=>{
       const s=w.getSymbol(),t=w.getTimeframe();
-      return (!dailyOnly||t==='1d')&&supportsLiveHistory(t)&&!widgetStateRef.current.get(w)?.loading&&!!seriesFor(s)?.candles?.length&&nativeHistoryRef.current.status(s,t).initialPending;
+      return (!dailyOnly||t==='1d')&&supportsLiveHistory(t)&&!widgetStateRef.current.get(w)?.loading&&!!seriesFor(s)?.candles?.length&&historyFor(t).status(s,t).initialPending;
     });
     if(older&&visibleInitial()||tf!=='1d'&&visibleInitial(true))return;
-    void nativeHistoryRef.current.page(symbol,tf,series.candles,older);
+    void historyFor(tf).page(symbol,tf,series.candles,older);
   };
   const historyStatus=(widget,through=liveRef.current.replayTime)=>liveRef.current.pagedMode?historyRef.current?.status(widget.getChart(),through*1000)||'loading':'ready';
   const bookFor=widget=>liveRef.current.marketBooks?.[widget.getSymbol()];
@@ -265,12 +281,12 @@ const ReplayTradeCanvasGrid = ({
     if(liveRef.current.pagedMode)return syncShared(jumped);
     const state=widgetStateRef.current.get(widget)||{};
     if(liveMode){
-      const tf=widget.getTimeframe(),native=nativeHistoryEnabled?nativeHistoryRef.current.compose(symbol,tf,series.candles):null;
+      const tf=widget.getTimeframe(),history=nativeHistoryEnabled?historyFor(tf):null,native=history?.compose(symbol,tf,series.candles)??null;
       const next=native??series.candles,base=native?tf:series.baseTimeframe;
       if(native&&restoredRef.current)nativePage(widget);
-      if(!force&&state.candles===next&&state.symbol===symbol&&state.base===base)return;
+      if(!force&&state.candles===next&&state.symbol===symbol&&state.base===base&&state.history===history)return;
       const previous=state.candles||[];
-      const sameSeries=state.symbol===symbol&&state.base===base;
+      const sameSeries=state.symbol===symbol&&state.base===base&&state.history===history;
       const update=liveChartUpdate(previous,next,sameSeries,force);
       if(update.kind==='tail'){
         // appendDataBar also REPLACES the last bar at the same timestamp
@@ -278,9 +294,9 @@ const ReplayTradeCanvasGrid = ({
         for(const bar of toChartBars(next,update.start,next.length))widget.appendDataBar(bar);
       }else{
         const preserve=previous.length>0&&state.symbol===symbol;
-        replaceLiveChartSeries(widget.getChart(),()=>loadReplayData(widget,toChartBars(next,0,next.length),base,preserve),preserve,state.base!==base);
+        replaceLiveChartSeries(widget.getChart(),()=>loadReplayData(widget,toChartBars(next,0,next.length),base,preserve),preserve,state.base!==base||state.history!==history);
       }
-      widgetStateRef.current.set(widget,{...state,symbol,candles:next,base,count:next.length});return;
+      widgetStateRef.current.set(widget,{...state,symbol,candles:next,base,history,count:next.length});return;
     }
     const count=revealedCount(series.candles,series.baseTimeframe,liveRef.current.replayTime);
     // Paged replay appends immutable candle objects to the existing prefix.
@@ -597,7 +613,7 @@ const ReplayTradeCanvasGrid = ({
   useEffect(()=>{if(liveMode&&loadLiveSeries)for(const symbol of cacheRef.current.keys())if(Object.hasOwn(marketSeries??{},symbol))cacheRef.current.delete(symbol);},[marketSeries,liveMode,loadLiveSeries]);
   useEffect(()=>{
     if(!liveMode||!hostStatus)return;
-    for(const widget of gridRef.current?.getWidgets()??[]){const symbol=widget.getSymbol(),tf=widget.getTimeframe(),daily=tf==='1d'&&nativeHistoryEnabled?nativeHistoryRef.current.status(symbol,tf):null,series=daily?{status:daily.receivedAt?'Daily candles':'Connecting',receivedAt:daily.receivedAt}:seriesFor(symbol),status=liveChartStatus(series,marketFor(symbol),hostStatusAt||Date.now());widget.setHostStatus(status);widget.getChart().setHostBarCountdown(liveCountdownTimeframe(status,widget.getTimeframe()));}
+    for(const widget of gridRef.current?.getWidgets()??[]){const symbol=widget.getSymbol(),tf=widget.getTimeframe(),daily=tf==='1d'&&nativeHistoryEnabled?historyFor(tf).status(symbol,tf):null,series=daily?{status:daily.receivedAt?'Daily candles':'Connecting',receivedAt:daily.receivedAt}:seriesFor(symbol),status=liveChartStatus(series,marketFor(symbol),hostStatusAt||Date.now());widget.setHostStatus(status);widget.getChart().setHostBarCountdown(liveCountdownTimeframe(status,widget.getTimeframe()));}
   },[liveMode,hostStatus,hostStatusAt,marketSeries,gridRevision]);
   const appliedJumpRef=useRef(jumpRevision);
   useLayoutEffect(()=>{
@@ -817,14 +833,25 @@ const ReplayTradeCanvasGrid = ({
           animation: rr-replay-sync-reveal 750ms step-end both;
         }
       `}</style>
+      {loadRepresentativeArchive&&<label className="shrink-0 flex items-center gap-2 px-3 py-1 text-xs text-text-secondary">
+        <input type="checkbox" checked={!!representativeRef.current} onChange={event=>setRepresentative(event.target.checked)}/>
+        Representative daily history (1D only, adjusted archive; live prices unadjusted)
+      </label>}
       <div className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
       {gridRef.current?.getWidgets().map((widget,index)=>{
         const state=widgetStateRef.current.get(widget),cell=hostRef.current?.querySelectorAll('.tcw-grid-cell')[index];
         const series=cacheRef.current.get(widget.getSymbol());
         const history=historyStatus(widget);
         const rawLiveStatus=liveMode&&!(nativeHistoryEnabled&&widget.getTimeframe()==='1d')?seriesFor(widget.getSymbol())?.status:null;
-        const historyNotice=nativeHistoryEnabled&&supportsLiveHistory(widget.getTimeframe())?nativeHistoryRef.current.status(widget.getSymbol(),widget.getTimeframe()):null;
+        const historyNotice=nativeHistoryEnabled&&supportsLiveHistory(widget.getTimeframe())?historyFor(widget.getTimeframe()).status(widget.getSymbol(),widget.getTimeframe()):null;
+        const representative=widget.getTimeframe()==='1d'&&!!representativeRef.current;
         const liveStatus=(hostStatus?liveCandleNotice(rawLiveStatus):rawLiveStatus)||(historyNotice?.error?'History request failed':historyNotice?.initialPending?'Loading historical candles…':historyNotice?.pending?'Loading older candles…':null);
+        if(representative&&cell&&!state?.loading)return createPortal(
+          <div role="status" className="absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs text-warning">
+            Representative daily history{historyNotice?.error?' · History unavailable':liveStatus?' · '+liveStatus:''}
+            {historyNotice?.missingDays>0?' · '+historyNotice.missingDays+' missing weekday labels':''}
+            {historyNotice?.exhausted?' · Archive limit reached':''}
+          </div>,cell,'live-status-'+index);
         if(liveMode&&liveStatus&&liveStatus!=='Connected'&&cell&&!state?.loading)return createPortal(<div role="status" className="absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs text-warning shadow-sm">{liveStatus}</div>,cell,'live-status-'+index);
         const behind=!pagedMode&&series?.loader&&series.loader.nextPageStart+timeframeSeconds(series.baseTimeframe)<=replayTime;
         const waiting=pagedMode&&history!=='ready';

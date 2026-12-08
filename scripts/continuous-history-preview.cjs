@@ -51,6 +51,7 @@ async function verifyPreview() {
       if (['/preview.css', '/previewBundle.js'].includes(url.pathname)) {
         return route.fulfill({ path: path.join(output, url.pathname.slice(1)) });
       }
+      if (url.pathname.startsWith('/api/') && url.pathname !== '/api/live/market-continuous-preview') return route.fulfill({json:{}});
       assert.equal(url.pathname, '/api/live/market-continuous-preview');
       assert.deepEqual(route.request().postDataJSON(), { connectionId: 1, contractId: 'CON.F.US.MGC.G27' });
       return route.fulfill({ json: {
@@ -100,6 +101,17 @@ async function verifyPreview() {
     await open();
     await expectCandles(700);
     if (process.env.PREVIEW_SCREENSHOT) await dialog.screenshot({ path: process.env.PREVIEW_SCREENSHOT });
+    assert.deepEqual(errors, []);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: 'Open Live fixture' }).click();
+    const toggle = page.getByRole('checkbox',{name:/Representative daily history/});
+    const liveStatus = page.getByRole('status').filter({hasText:/Representative daily history/});
+    assert.equal(await toggle.isChecked(),false);
+    await toggle.check();
+    await page.getByRole('status').filter({hasText:/1 missing weekday labels/}).waitFor({timeout:10000});
+    await page.waitForFunction(()=>[...document.querySelectorAll('[data-live-workspace] canvas')].some(canvas=>canvas.width>300&&canvas.height>100));
+    await toggle.uncheck();
+    await liveStatus.waitFor({state:'detached'});
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

@@ -1,3 +1,9 @@
+## Live representative daily history
+
+Live’s connected charts offer an unchecked **Representative daily history** control. It applies to 1D panes in the current chart workspace. The chart loads the completed, local active-delivery candidate and scrolls back through that archive in pages. The selected delivery supplies the unadjusted daily tail from the archive cutoff. Missing weekday labels may include holidays. The archive has a finite search window, and unavailable candidates show a chart notice. Reopening or reconnecting starts with the default chart history.
+
+The Connections preview remains a separate read-only workflow. Hourly and minute integration require their own evidence. First inventory stored exact-delivery intervals by market, delivery and session, then verify observed overlap and rollover timestamps against the native hourly archive. Check holiday and DST sessions, partial intervals and gaps before making hourly stitching eligible. For minute data, verify exact minute coverage independently on both sides of each rollover, with missing intervals visible and no upsampling. Keep the verified existing scopes until each new scope has separate validation and authorization.
+
 ## Read-only representative continuous-history preview
 
 - The preview chart fills its modal panel. A separate sizing wrapper keeps the canvas visible when TradeCanvas sets its host position and when the modal resizes.

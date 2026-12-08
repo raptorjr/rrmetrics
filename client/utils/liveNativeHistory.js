@@ -75,6 +75,7 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
    e.attempted=true;e.error=null;
    if(mode==='older')e.exhausted=result.bars.length===0;
    else{e.dailyRefreshAt=now()+DAILY_REFRESH;if(result.bars.length)e.dailyReceivedAt=Number.isFinite(result.receivedAt)?result.receivedAt:now();if(mode==='initial'&&!result.bars.length)e.error='No daily candles returned.';}
+   e.missingDays=result.missingDays;
    finish?.({outcome:'ok',count:result.bars.length,totalBars:e.prefix.length});
    return result.bars.length>0;
   }).catch(error=>{finish?.({outcome:'failed'});e.error=error.message||'Could not load daily history.';e.retryAt=now()+30000;return false;}).finally(()=>{e.pending=null;e.pendingKind=null;changed();});
@@ -102,6 +103,6 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
   }).catch(error=>{finish?.({outcome:'failed'});e.error=error.message||'Could not load older candles.';e.retryAt=now()+30000;return false;}).finally(()=>{e.pending=null;changed();});
   e.pending=task;changed();return task;
  }
- return {compose,page,dailyNative:symbol=>entry(symbol,'1d').prefix,status:(symbol,tf)=>{const e=entry(symbol,tf);return {pending:!!e.pending&&!['refresh','holiday'].includes(e.pendingKind),holidayRepair:tf==='1d'&&holidayCandidate(scenarioFor(symbol),e.prefix)===e.holiday?.native?e.holiday?.state??null:null,initialPending:tf!=='1m'&&!e.attempted&&!e.error,error:e.error,exhausted:e.exhausted,receivedAt:e.dailyReceivedAt};}};
+ return {compose,page,dailyNative:symbol=>entry(symbol,'1d').prefix,status:(symbol,tf)=>{const e=entry(symbol,tf);return {pending:!!e.pending&&!['refresh','holiday'].includes(e.pendingKind),holidayRepair:tf==='1d'&&holidayCandidate(scenarioFor(symbol),e.prefix)===e.holiday?.native?e.holiday?.state??null:null,initialPending:tf!=='1m'&&!e.attempted&&!e.error,error:e.error,exhausted:e.exhausted,receivedAt:e.dailyReceivedAt,missingDays:e.missingDays};}};
 }
 module.exports={createLiveNativeHistory,STEPS,MAX_BARS,supportsLiveHistory};

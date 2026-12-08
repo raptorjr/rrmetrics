@@ -111,11 +111,11 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
   if(data?.contractId!==market.key||!Number.isFinite(data.receivedAt)||!Array.isArray(data.bars)||data.bars.length>1||data.bars.some(b=>b.time*1000!==at))throw Error('Invalid completed minute response.');
   return mergeRestBars([],data.bars)[0]??null;
  }
- async function readHistoricalPage(symbol,timeframe,before,dailyMode){
+ async function readHistoricalPage(symbol,timeframe,before,dailyMode,{exact=false}={}){
   const market=markets.find(m=>m.displaySymbol===symbol);
   if(!market)throw Error('Provider market is unavailable.');
   const capability=market.continuousHistory;
-  const version=['1d','1h'].includes(timeframe)||capability?.nativeIntraday?.timeframes.includes(timeframe)?capability?.version:undefined;
+  const version=!exact&&(['1d','1h'].includes(timeframe)||capability?.nativeIntraday?.timeframes.includes(timeframe))?capability?.version:undefined;
   let cursor=before,mode=dailyMode,bars=[],searchedFrom=null,receivedAt=null;
   // Follow at most two known rollover continuations. Every request is
   // serialized and separately admitted by the server budget. Refresh and
@@ -132,6 +132,14 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
    cursor=data.nextBefore/1000;if(timeframe==='1d')mode='older';
   }
   return {bars,searchedFrom,receivedAt};
+ }
+ function readRepresentativeArchive(symbol){
+  const market=markets.find(m=>m.displaySymbol===symbol);
+  if(!market||market.contract.activeContract!==true)throw Error('Representative daily history requires the active delivery.');
+  return serial('market-continuous-preview',{contractId:market.key}).then(result=>{
+   if(!alive()||result?.anchor!==market.key)throw Error('Invalid representative history response.');
+   return result;
+  });
  }
  function setVisible(symbols){visible=[...new Set(symbols)].filter(s=>markets.some(m=>m.displaySymbol===s));}
  async function tick(){
@@ -158,6 +166,6 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
  }
  function stop(){stopped=true;clearTimeout(timer);archive.stop();}
  signal.addEventListener('abort',stop,{once:true});
- return {start,load,setVisible,stop,readCompletedMinute,readHistoricalPage};
+ return {start,load,setVisible,stop,readCompletedMinute,readHistoricalPage,readRepresentativeArchive};
 }
 module.exports={providerChartMarkets,mergeRestBars,createRestChartSource,REST_POLL_MS};

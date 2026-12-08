@@ -141,6 +141,6 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   rest.setVisible(visible);schedule();
  }
  function load(symbol){return Promise.resolve(streamed[symbol]??history[symbol]??rest.load(symbol));}
- return {start,load,setVisible,stop,reconnect:schedule,readHistoricalPage:rest.readHistoricalPage};
+ return {start,load,setVisible,stop,reconnect:schedule,readHistoricalPage:rest.readHistoricalPage,readRepresentativeArchive:rest.readRepresentativeArchive};
 }
 module.exports={createStreamingChartSource,latestStreamPrice,initializeStreamSeries};
