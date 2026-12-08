@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage} from './ProjectXChartMirror';
+import {readArchiveIntradayBatch,readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage} from './ProjectXChartMirror';
 import {MirrorError} from './ProjectXAccountMirror';
 const signal=new AbortController().signal;
 const response=(field:string,rows:unknown[])=>new Response(JSON.stringify({success:true,errorCode:0,[field]:rows}));
@@ -110,4 +110,25 @@ test('archive-backed history captures only real provider rows and merges same-re
  const daily=await readChartHistoryPage('fixture',contract.id,{timeframe:'1d',before,dailyMode:'refresh'},signal,(async()=>response('bars',[])) as typeof fetch,()=>before+1000,undefined,undefined,undefined,async()=>{throw Error('must not read');});
  assert.equal(daily.archiveReadStatus,undefined);
  await assert.rejects(readChartHistoryPage('fixture',contract.id,{timeframe:'1m',before},signal,(async()=>new Response('',{status:401})) as typeof fetch,()=>before+1000,undefined,undefined,undefined,async()=>[saved]),MirrorError);
+});
+
+test('archive reads three days of native minutes in one request and ignores the inclusive end',async()=>{
+ const start=Date.parse('2026-11-24T00:00:00Z'),minute=60_000,slots=4320,end=start+slots*minute;
+ const result=await readArchiveIntradayBatch('fixture',contract.id,'1m',start,end,new AbortController().signal,async(_url,opts)=>{
+  const body=JSON.parse(String(opts?.body));
+  assert.deepEqual(body,{contractId:contract.id,live:false,startTime:new Date(start).toISOString(),endTime:new Date(end).toISOString(),unit:2,unitNumber:1,limit:4322,includePartialBar:false});
+  const bars=Array.from({length:slots+1},(_,i)=>({t:new Date(end-i*minute).toISOString(),o:100,h:102,l:99,c:101,v:12}));
+  return Response.json({success:true,errorCode:0,bars});
+ },()=>end);
+ assert.equal(result.sourceLimitReached,false);
+ assert.equal(result.bars.length,slots);
+ assert.deepEqual(result.bars[0],{time:start/1000,open:100,high:102,low:99,close:101,volume:12});
+ assert.equal(result.bars.at(-1)?.time,(end-minute)/1000);
+});
+test('archive rejects ambiguous duplicate or out-of-window native rows',async()=>{
+ const start=Date.parse('2026-11-24T00:00:00Z'),hour=3_600_000,end=start+12*hour;
+ const bar=(time:number)=>({t:new Date(time).toISOString(),o:100,h:102,l:99,c:101,v:12});
+ for(const bars of [[bar(start),bar(start)],[bar(start-hour)],[bar(end+hour)]]){
+  await assert.rejects(readArchiveIntradayBatch('fixture',contract.id,'1h',start,end,new AbortController().signal,async()=>Response.json({success:true,errorCode:0,bars}),()=>end));
+ }
 });

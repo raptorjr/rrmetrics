@@ -6,6 +6,7 @@ import {archiveCollectionEnabled,selectArchiveDelivery,type ArchiveTarget} from 
 import {projectXMarketKey} from '../db/projectx-market-registry';
 import type {ChartContract} from './ProjectXChartMirror';
 import type {ArchivePermit} from './ProjectXArchiveCollector';
+import {ARCHIVE_POLL_INTERVAL_MS} from './ProjectXArchivePolicy';
 import {MirrorError} from './ProjectXAccountMirror';
 const HOUR=3600000,GRACE=7*24*HOUR;
 export const DISCOVERY_INTERVAL=6*HOUR;
@@ -59,7 +60,7 @@ export async function discoverSelectedArchiveRoots(db:Db,acquire:(target:Archive
   let permit:ArchivePermit|null=null;
   try{
    permit=await acquire(target);
-   if(!permit||!await permit.authorized()||!archiveCollectionEnabled(db,target.ownerId,target.connectionId)){mark(db,target,now()+60000);continue;}
+   if(!permit||!await permit.authorized()||!archiveCollectionEnabled(db,target.ownerId,target.connectionId)){mark(db,target,now()+(permit?60000:ARCHIVE_POLL_INTERVAL_MS));continue;}
    const signal=AbortSignal.timeout(15000),observedAt=now();
    const contracts=await read(permit.token,signal);
    if(!await permit.authorized()||signal.aborted||!archiveCollectionEnabled(db,target.ownerId,target.connectionId)){mark(db,target,now()+60000);return true;}

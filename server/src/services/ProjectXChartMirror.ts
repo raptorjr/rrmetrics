@@ -1,6 +1,7 @@
 // Read-only chart data, using the existing journal token. No authentication,
 // websocket, order API, or synthetic data is used.
 import {MirrorError,providerRetryDelay} from './ProjectXAccountMirror';
+import {ARCHIVE_MAX_BATCH_BARS} from './ProjectXArchivePolicy';
 type Route='Contract/available'|'History/retrieveBars';
 type Row=Record<string,unknown>;
 import type {NativeArchiveBatch} from '../db/projectx-candle-archive';
@@ -60,6 +61,34 @@ export function validChartHistoryPage(value:unknown,now=Date.now()):value is Cha
  if(value.dailyMode!==undefined||!Object.hasOwn(HISTORY_INTERVALS,value.timeframe))return false;
  const seconds=HISTORY_INTERVALS[value.timeframe];return value.before%(seconds*1000)===0;
 }
+async function readNativeIntraday(token:string,contractId:string,startAt:number,endAt:number,sourceSeconds:number,limit:number,signal:AbortSignal,fetcher:typeof fetch,onProviderTiming?:ProviderTiming,strict=false){
+ const sourceStep=sourceSeconds*1000;
+ const unit=sourceSeconds>=3600?3:2,unitNumber=sourceSeconds/(unit===3?3600:60);
+ const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(endAt).toISOString(),unit,unitNumber,limit,includePartialBar:false},'bars',signal,fetcher,onProviderTiming);
+ if(rows.length>limit)throw invalid();
+ const map=new Map<number,{time:number;open:number;high:number;low:number;close:number;volume:number}>();
+ for(const r of rows){
+  const t=typeof r.t==='string'?Date.parse(r.t):NaN;
+  if(!finite(t)||t%sourceStep||t<Math.floor(startAt/sourceStep)*sourceStep||t>endAt||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
+  // Request through the boundary so the preceding candle is complete;
+  // discard any inclusive-boundary candle without moving the page cursor.
+  if(strict&&map.has(t))throw invalid();
+  if(strict||t<endAt)map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
+ }
+ const bars=[...map.values()].filter(b=>b.time*1000<endAt).sort((a,b)=>a.time-b.time);
+ return {bars,sourceLimitReached:rows.length===limit};
+}
+
+// The collector owns an aligned half-open window. Budget for the inclusive
+// end candle and one spare slot so a full valid window never hits the limit.
+export async function readArchiveIntradayBatch(token:string,contractId:string,timeframe:'1m'|'1h',start:number,end:number,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now):Promise<NativeArchiveBatch>{
+ const seconds=timeframe==='1h'?3600:60,step=seconds*1000;
+ const slots=(end-start)/step;
+ if(!text(contractId,128)||!Number.isSafeInteger(start)||start<0||start%step||!validChartHistoryPage({timeframe,before:end},now())||slots<1||slots>ARCHIVE_MAX_BATCH_BARS)throw invalid();
+ const {bars,sourceLimitReached}=await readNativeIntraday(token,contractId,start,end,seconds,slots+2,signal,fetcher,undefined,true);
+ return {contractId,timeframe,requestedFrom:start,requestedUntil:end,receivedAt:now(),sourceLimitReached,bars};
+}
+
 // An exclusive, aligned history cursor; provider requests use native minutes/hours.
 // A wide calendar window tolerates weekends/holidays. No invented bars.
 export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:ProviderTiming,minimumStart?:number,captureNative?:NativeArchiveCapture,readArchive?:NativeArchiveRead){
@@ -87,32 +116,21 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
  // assuming a provider-specific multi-hour anchor or supported multiplier.
  const sourceSeconds=Math.min(seconds,3600),sourceStep=sourceSeconds*1000;
  const startAt=Math.max(minimumStart??0,page.before-Math.max(10*86400000,sourceStep*limit*2));
- const unit=sourceSeconds>=3600?3:2,unitNumber=sourceSeconds/(unit===3?3600:60);
- const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(endAt).toISOString(),unit,unitNumber,limit,includePartialBar:false},'bars',signal,fetcher,onProviderTiming);
- if(rows.length>limit)throw invalid();
- const map=new Map<number,{time:number;open:number;high:number;low:number;close:number;volume:number}>();
- for(const r of rows){
-  const t=typeof r.t==='string'?Date.parse(r.t):NaN;
-  if(!finite(t)||t%sourceStep||t<Math.floor(startAt/sourceStep)*sourceStep||t>page.before||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
-  // Request through the boundary so the preceding candle is complete;
-  // discard any inclusive-boundary candle without moving the page cursor.
-  if(t<page.before)map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
- }
- const source=[...map.values()].sort((a,b)=>a.time-b.time);
+ const {bars:source,sourceLimitReached}=await readNativeIntraday(token,contractId,startAt,endAt,sourceSeconds,limit,signal,fetcher,onProviderTiming);
  const receivedAt=now();
- captureNative?.({contractId,timeframe:sourceSeconds===3600?'1h':page.timeframe,requestedFrom:startAt,requestedUntil:endAt,receivedAt,sourceLimitReached:rows.length===limit,bars:source});
+ captureNative?.({contractId,timeframe:sourceSeconds===3600?'1h':page.timeframe,requestedFrom:startAt,requestedUntil:endAt,receivedAt,sourceLimitReached,bars:source});
  const buckets=new Map<number,typeof source[number]>();
  // A limit-truncated oldest bucket cannot be certified complete. Leave it
  // for the next exclusive page rather than publish understated OHLCV.
- const oldest=source[0]?.time,skipOldest=sourceSeconds<seconds&&rows.length===limit&&oldest!==undefined&&oldest%seconds!==0?Math.floor(oldest/seconds)*seconds:null;
+ const oldest=source[0]?.time,skipOldest=sourceSeconds<seconds&&sourceLimitReached&&oldest!==undefined&&oldest%seconds!==0?Math.floor(oldest/seconds)*seconds:null;
  for(const b of source){
   const time=Math.floor(b.time/seconds)*seconds;if(time===skipOldest)continue;
   const prior=buckets.get(time);
   if(!prior)buckets.set(time,{...b,time});
   else{prior.high=Math.max(prior.high,b.high);prior.low=Math.min(prior.low,b.low);prior.close=b.close;prior.volume+=b.volume;}
  }
- const merged=await mergeArchivedNativePage([...buckets.values()],contractId,page.timeframe,page.before,startAt,minimumStart??0,rows.length===limit,readArchive);
- return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt,sourceLimitReached:rows.length===limit,...merged};
+ const merged=await mergeArchivedNativePage([...buckets.values()],contractId,page.timeframe,page.before,startAt,minimumStart??0,sourceLimitReached,readArchive);
+ return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt,sourceLimitReached,...merged};
 }
 export async function readChartBars(token:string,contractId:string,initial:boolean,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,completedMinute?:number,onProviderTiming?:ProviderTiming,captureNative?:NativeArchiveCapture){
  if(!text(contractId,128)||typeof initial!=='boolean')throw invalid();

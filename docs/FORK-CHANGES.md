@@ -1,3 +1,8 @@
+## Faster ProjectX history collection
+
+- Run background collection one step at a time, with a two-second delay after each poll. Alternate research and selected-delivery collection when both can run. Background requests share the Live history limiter and leave 10 rolling slots and one burst slot for foreground charts. Provider throttling still pauses both.
+- Search up to three days of native minutes or 90 days of native hours per background request. Request only enough rows for the exact window and its inclusive end, with one spare slot. Existing cursors, retry deadlines, bounded search ranges and the seven-day successful-empty cutoff carry forward. Foreground chart pages keep their existing sizes.
+
 ## Representative intraday archive paging
 
 - Continue paging within the same delivery when a bounded archive result has more history to check, even when the provider search reached the roll. This prevents archived candles from being skipped before the chart moves to the prior delivery.

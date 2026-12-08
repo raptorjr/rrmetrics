@@ -4,6 +4,7 @@ import type {Db} from '../db/connection';
 import {archiveCollectionEnabled,recordArchiveBatch,type ArchiveCandle,type ArchiveTarget,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 import {projectXMarketKey} from '../db/projectx-market-registry';
 import type {ArchivePermit} from './ProjectXArchiveCollector';
+import {ARCHIVE_POLL_INTERVAL_MS} from './ProjectXArchivePolicy';
 import {MirrorError} from './ProjectXAccountMirror';
 const DAY=86400000,WAIT=4*DAY;
 type Sample=Pick<ArchiveCandle,'time'|'close'|'volume'>;
@@ -58,7 +59,7 @@ export async function collectArchiveRollEvidence(db:Db,acquire:(target:ArchiveTa
   let permit:ArchivePermit|null=null;
   try{
    permit=await acquire({ownerId:j.ownerId,connectionId:j.connectionId,contractId:id});
-   if(!permit||!await permit.authorized()||!archiveCollectionEnabled(db,j.ownerId,j.connectionId)){save(db,j,stage,now()+60000,j.oldSample,null);continue;}
+   if(!permit||!await permit.authorized()||!archiveCollectionEnabled(db,j.ownerId,j.connectionId)){save(db,j,stage,now()+(permit?60000:ARCHIVE_POLL_INTERVAL_MS),j.oldSample,null);continue;}
    const signal=AbortSignal.timeout(15000),batch=await read(permit.token,id,start,end,signal);
    if(!await permit.authorized()||signal.aborted||!archiveCollectionEnabled(db,j.ownerId,j.connectionId)){save(db,j,stage,now()+60000,j.oldSample,null);return true;}
    if(batch.contractId!==id||batch.timeframe!=='1d'||batch.requestedFrom!==start||batch.requestedUntil!==end||batch.sourceLimitReached||batch.bars.length>45||batch.bars.some(b=>b.time*1000<start||b.time*1000>=end))throw Error('Invalid daily roll evidence response.');

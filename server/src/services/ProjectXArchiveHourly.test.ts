@@ -36,7 +36,7 @@ test('one bounded hourly request per poll persists native candles, empty attempt
   let now=at,authorized=true,calls:string[]=[],backoffs:number[]=[],releases=0;
   const acquire=async():Promise<ArchivePermit>=>({token:'fixture',authorized:async()=>authorized,release:()=>{releases++;},backoff:ms=>backoffs.push(ms),rejectToken:()=>{}});
   const read=async(_token:string,id:string,from:number,to:number)=>{
-   calls.push(id);assert.ok(to-from<=14*day);
+   calls.push(id);assert.equal(to-from,id===old?56*day:14*day);
    return {contractId:id,timeframe:'1h',requestedFrom:from,requestedUntil:to,receivedAt:now,sourceLimitReached:false,bars:[{time:from/1000,open:100,high:101,low:99,close:100,volume:12}]};
   };
   setArchiveCollectionEnabled(db,'owner','connection',false);
@@ -88,7 +88,7 @@ test('recent earlier candidate minute jobs are scoped, backwards, resumable and 
   let now=at,requests=0,backoffs:number[]=[];
   const permit=async():Promise<ArchivePermit>=>({token:'fixture',authorized:async()=>true,release:()=>{},backoff:ms=>backoffs.push(ms),rejectToken:()=>{}});
   const read=async(_token:string,id:string,from:number,to:number)=>{
-   requests++;assert.equal(id,old);assert.equal(to-from,12*3600000);
+   requests++;assert.equal(id,old);assert.equal(to-from,(requests===4?1:3)*day);
    return {contractId:id,timeframe:'1m',requestedFrom:from,requestedUntil:to,receivedAt:now,sourceLimitReached:false,bars:requests===1?[{time:from/1000,open:100,high:101,low:99,close:100,volume:1}]:[]};
   };
   setArchiveCollectionEnabled(db,'owner','connection',false);
@@ -99,11 +99,11 @@ test('recent earlier candidate minute jobs are scoped, backwards, resumable and 
   assert.equal(dueArchiveCandidateMinuteJobs(db,now)[0].cursor,job.cursor);
   assert.equal(await collectArchiveCandidateMinutes(db,permit,read,()=>now),true);
   assert.equal(readArchivedCandles(db,'owner','connection',old,'1m',now/1000).length,1);
-  now+=120000;initializeProjectXArchive(db);
-  for(let i=0;i<14;i++){assert.equal(await collectArchiveCandidateMinutes(db,permit,read,()=>now),true);now+=120000;}
-  assert.equal(requests,15);assert.equal(dueArchiveCandidateMinuteJobs(db,now).length,0);
+  now+=2000;initializeProjectXArchive(db);
+  for(let i=0;i<3;i++){assert.equal(await collectArchiveCandidateMinutes(db,permit,read,()=>now),true);now+=2000;}
+  assert.equal(requests,4);assert.equal(dueArchiveCandidateMinuteJobs(db,now).length,0);
   const progress=readArchiveProgressSummary(db,'owner','connection',now).markets[0].previousMinutes;
-  assert.equal(progress.stage,'complete');assert.equal(progress.searchedMs,15*12*3600000);
+  assert.equal(progress.stage,'complete');assert.equal(progress.searchedMs,10*day);
   assert.ok(progress.searchedMs<progress.searchBudgetMs);
  }finally{db.close();}
 });

@@ -5,7 +5,8 @@ import {projectXMarketKey} from '../db/projectx-market-registry';
 import {archiveCollectionEnabled,recordArchiveBatch,type ArchiveTarget,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 import type {ArchivePermit} from './ProjectXArchiveCollector';
 import {MirrorError} from './ProjectXAccountMirror';
-const DAY=86400000,HOUR=3600000,WINDOW=14*DAY;
+import {ARCHIVE_HOURLY_WINDOW_MS as WINDOW,ARCHIVE_MINUTE_WINDOW_MS as MINUTE_WINDOW,ARCHIVE_POLL_INTERVAL_MS} from './ProjectXArchivePolicy';
+const DAY=86400000,HOUR=3600000;
 type ReportRow={owner_id:string;connection_id:string;market_key:string;contract_id:string;start_ms:number;end_ms:number;report:string};
 type Job={ownerId:string;connectionId:string;anchorId:string;contractId:string;start:number;end:number;cursor:number;next:number};
 const date=(s:unknown)=>{
@@ -84,14 +85,14 @@ export async function collectArchiveHourlyHistory(db:Db,acquire:(target:ArchiveT
   let permit:ArchivePermit|null=null;
   try{
    permit=await acquire({ownerId:j.ownerId,connectionId:j.connectionId,contractId:j.anchorId});
-   if(!permit||!await permit.authorized()||!archiveCollectionEnabled(db,j.ownerId,j.connectionId)){schedule(db,j,now()+60000);continue;}
+   if(!permit||!await permit.authorized()||!archiveCollectionEnabled(db,j.ownerId,j.connectionId)){schedule(db,j,now()+(permit?60000:ARCHIVE_POLL_INTERVAL_MS));continue;}
    const signal=AbortSignal.timeout(15000),batch=await read(permit.token,j.contractId,j.cursor,end,signal);
    if(!await permit.authorized()||signal.aborted||!archiveCollectionEnabled(db,j.ownerId,j.connectionId)){schedule(db,j,now()+60000);return true;}
    if(batch.contractId!==j.contractId||batch.timeframe!=='1h'||batch.requestedFrom!==j.cursor||batch.requestedUntil!==end||batch.sourceLimitReached||batch.bars.length>(end-j.cursor)/HOUR||batch.bars.some(b=>b.time*1000<j.cursor||b.time*1000>=end))throw Error('Invalid hourly archive window.');
    db.transaction(()=>{
     recordArchiveBatch(db,j.ownerId,j.connectionId,j.anchorId,batch);
     const changed=db.prepare(`UPDATE archive_hourly_jobs SET cursor_ms=?,next_ms=?,attempts=attempts+1,empty_attempts=empty_attempts+?,observed_rows=observed_rows+?
-    WHERE owner_id=? AND connection_id=? AND anchor_id=? AND contract_id=? AND start_ms=? AND end_ms=? AND cursor_ms=?`).run(end,now()+120000,batch.bars.length?0:1,batch.bars.length,j.ownerId,j.connectionId,j.anchorId,j.contractId,j.start,j.end,j.cursor);
+    WHERE owner_id=? AND connection_id=? AND anchor_id=? AND contract_id=? AND start_ms=? AND end_ms=? AND cursor_ms=?`).run(end,now(),batch.bars.length?0:1,batch.bars.length,j.ownerId,j.connectionId,j.anchorId,j.contractId,j.start,j.end,j.cursor);
     if(changed.changes!==1)throw Error('Stale hourly archive cursor.');
    })();
    return true;
@@ -109,7 +110,7 @@ export async function collectArchiveHourlyHistory(db:Db,acquire:(target:ArchiveT
 // Recently expired, previously undiscovered candidate deliveries may still
 // expose fine-resolution data. Reuse the ordinary minute retention search
 // bounds; never enroll those deliveries or change the followed active root.
-const MINUTE_WINDOW=12*HOUR,MINUTE_LOOKBACK=90*DAY,MINUTE_EMPTY_STOP=7*DAY;
+const MINUTE_LOOKBACK=90*DAY,MINUTE_EMPTY_STOP=7*DAY;
 type MinuteJob=Job&{emptyMs:number};
 export function prepareArchiveCandidateMinuteJobs(db:Db,at=Date.now()){
  const reports=db.prepare(`SELECT j.owner_id,j.connection_id,j.market_key,j.contract_id,j.start_ms,j.end_ms,j.report
@@ -155,11 +156,11 @@ export async function collectArchiveCandidateMinutes(db:Db,acquire:(target:Archi
  const retry=(j:MinuteJob,next:number)=>db.prepare(`UPDATE archive_candidate_minute_jobs SET next_ms=? WHERE owner_id=? AND connection_id=? AND anchor_id=? AND contract_id=? AND start_ms=? AND end_ms=? AND cursor_ms=?`).run(next,j.ownerId,j.connectionId,j.anchorId,j.contractId,j.start,j.end,j.cursor);
  for(const j of dueArchiveCandidateMinuteJobs(db,now())){
   if(!projectXMarketKey(j.anchorId)||projectXMarketKey(j.anchorId)!==projectXMarketKey(j.contractId)||j.contractId===j.anchorId||j.cursor>j.end||j.cursor%60000||j.start%60000||j.end-j.start>MINUTE_LOOKBACK||j.end>now()){retry(j,now()+DAY);continue;}
-  const start=Math.max(j.start,j.cursor-MINUTE_WINDOW);
+  const start=Math.max(j.start,j.cursor-Math.min(MINUTE_WINDOW,MINUTE_EMPTY_STOP-j.emptyMs));
   let permit:ArchivePermit|null=null;
   try{
    permit=await acquire({ownerId:j.ownerId,connectionId:j.connectionId,contractId:j.anchorId});
-   if(!permit||!await permit.authorized()||!archiveCollectionEnabled(db,j.ownerId,j.connectionId)){retry(j,now()+60000);continue;}
+   if(!permit||!await permit.authorized()||!archiveCollectionEnabled(db,j.ownerId,j.connectionId)){retry(j,now()+(permit?60000:ARCHIVE_POLL_INTERVAL_MS));continue;}
    const signal=AbortSignal.timeout(15000),batch=await read(permit.token,j.contractId,start,j.cursor,signal);
    if(!await permit.authorized()||signal.aborted||!archiveCollectionEnabled(db,j.ownerId,j.connectionId)){retry(j,now()+60000);return true;}
    if(batch.contractId!==j.contractId||batch.timeframe!=='1m'||batch.requestedFrom!==start||batch.requestedUntil!==j.cursor||batch.sourceLimitReached||batch.bars.length>(j.cursor-start)/60000||batch.bars.some(b=>b.time*1000<start||b.time*1000>=j.cursor))throw Error('Invalid candidate minute window.');
@@ -168,7 +169,7 @@ export async function collectArchiveCandidateMinutes(db:Db,acquire:(target:Archi
     if(!db.prepare('SELECT 1 FROM archive_root_follow WHERE owner_id=? AND connection_id=? AND contract_id=?').get(j.ownerId,j.connectionId,j.anchorId))throw Error('Candidate anchor changed.');
     recordArchiveBatch(db,j.ownerId,j.connectionId,j.anchorId,batch);
     const changed=db.prepare(`UPDATE archive_candidate_minute_jobs SET cursor_ms=?,next_ms=?,empty_ms=?,done=?,attempts=attempts+1,empty_attempts=empty_attempts+?,observed_rows=observed_rows+?
-      WHERE owner_id=? AND connection_id=? AND anchor_id=? AND contract_id=? AND start_ms=? AND end_ms=? AND cursor_ms=?`).run(start,now()+120000,emptyMs,done?1:0,batch.bars.length?0:1,batch.bars.length,j.ownerId,j.connectionId,j.anchorId,j.contractId,j.start,j.end,j.cursor);
+      WHERE owner_id=? AND connection_id=? AND anchor_id=? AND contract_id=? AND start_ms=? AND end_ms=? AND cursor_ms=?`).run(start,now(),emptyMs,done?1:0,batch.bars.length?0:1,batch.bars.length,j.ownerId,j.connectionId,j.anchorId,j.contractId,j.start,j.end,j.cursor);
     if(changed.changes!==1)throw Error('Stale candidate minute cursor.');
    })();
    return true;

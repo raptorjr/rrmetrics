@@ -8,7 +8,8 @@ import type {Db} from './connection';
 import {projectXMarketKey,compareDailyCandidateToReference} from './projectx-market-registry';
 export type ArchiveCandle={time:number;open:number;high:number;low:number;close:number;volume:number};
 export type NativeArchiveBatch={contractId:string;timeframe:string;requestedFrom:number;requestedUntil:number;receivedAt:number;sourceLimitReached:boolean;bars:readonly ArchiveCandle[]};
-const MINUTE=60000,DAY=86400000,WINDOW=12*3600000,MAX_LOOKBACK=90*DAY,EMPTY_STOP=7*DAY;
+import {ARCHIVE_MAX_BATCH_BARS,ARCHIVE_MINUTE_WINDOW_MS as WINDOW} from '../services/ProjectXArchivePolicy';
+const MINUTE=60000,DAY=86400000,MAX_LOOKBACK=90*DAY,EMPTY_STOP=7*DAY;
 const STEPS:Record<string,number>={'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':900,'30m':1800,'1h':3600,'1d':0};
 const safeTime=(t:number)=>Number.isSafeInteger(t)&&t>=0;
 const aligned=(t:number)=>safeTime(t)&&t%MINUTE===0;
@@ -253,7 +254,7 @@ export function selectArchiveDelivery(db:Db,owner:string,connection:string,contr
 }
 function validateBatch(batch:NativeArchiveBatch){
  const step=STEPS[batch.timeframe];
- if(!projectXMarketKey(batch.contractId)||!Object.hasOwn(STEPS,batch.timeframe)||!safeTime(batch.requestedFrom)||!safeTime(batch.requestedUntil)||batch.requestedUntil<=batch.requestedFrom||!safeTime(batch.receivedAt)||batch.receivedAt<batch.requestedUntil||typeof batch.sourceLimitReached!=='boolean'||!Array.isArray(batch.bars)||batch.bars.length>5000)throw Error('Invalid native archive batch.');
+ if(!projectXMarketKey(batch.contractId)||!Object.hasOwn(STEPS,batch.timeframe)||!safeTime(batch.requestedFrom)||!safeTime(batch.requestedUntil)||batch.requestedUntil<=batch.requestedFrom||!safeTime(batch.receivedAt)||batch.receivedAt<batch.requestedUntil||typeof batch.sourceLimitReached!=='boolean'||!Array.isArray(batch.bars)||batch.bars.length>ARCHIVE_MAX_BATCH_BARS)throw Error('Invalid native archive batch.');
  const seen=new Set<number>();
  for(const b of batch.bars){
   if(!b||Object.hasOwn(b,'adjustmentTicks')||Object.hasOwn(b,'sourceContractId')||!Number.isSafeInteger(b.time)||b.time<0||b.time%(step||60)||seen.has(b.time)||b.time*1000<Math.max(0,batch.requestedFrom-(step?step*1000:DAY))||b.time*1000+(step||0)*1000>batch.requestedUntil||!step&&b.time*1000>=batch.requestedUntil||![b.open,b.high,b.low,b.close,b.volume].every(finite)||b.volume<0||b.high<Math.max(b.open,b.close,b.low)||b.low>Math.min(b.open,b.close,b.high))throw Error('Invalid native archive candle.');
@@ -286,7 +287,8 @@ export function planArchiveWindow(db:Db,owner:string,connection:string,id:string
   return start<end?{direction:'forward',start,end,cursor:row.forward_until_ms}:null;
  }
  if(row.backfill_done||row.backfill_before_ms<=row.backfill_floor_ms)return null;
- const end=row.backfill_before_ms,start=Math.max(row.backfill_floor_ms,end-WINDOW);
+ const end=row.backfill_before_ms;
+ const start=Math.max(row.backfill_floor_ms,end-Math.min(WINDOW,EMPTY_STOP-row.backfill_empty_ms));
  return {direction:'backfill',start,end,cursor:end};
 }
 export function commitArchiveWindow(db:Db,owner:string,connection:string,id:string,window:ArchiveWindow,batch:NativeArchiveBatch){

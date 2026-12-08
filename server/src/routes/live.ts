@@ -16,7 +16,7 @@ import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
 import {projectXMarketKey,observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,inspectMnqRegistry,registerSampleVerifiedMnqMap,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
 import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe,validIntradayHistoricalProbe,readIntradayHistoricalProbe} from '../services/ProjectXHistoricalProbe';
 import {readContinuousHistoryPage,continuousHistoryPlan,verifiedNativeIntradayScope} from '../services/ProjectXContinuousHistory';
-import { readChartContracts,readExactChartContract,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
+import { readChartContracts,readExactChartContract,readArchiveIntradayBatch,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
 import {getProjectXArchive,existingProjectXArchive,selectArchiveDelivery,recordArchiveBatch,archiveCollectionEnabled,setArchiveCollectionEnabled,archiveCollectionStatus,readArchiveProgressSummary,type ArchiveTarget,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 import {createPersistentArchiveCollector,type ArchivePermit} from '../services/ProjectXArchiveCollector';
@@ -219,24 +219,26 @@ const chartHistoryBudget=createLiveChartRequestBudget();
 const archiveRejectedTokens=new Map<string,string>();
 // No new login: only a still-authorized stored journal token for an
 // enrolled market, with the same Live history gate.
-let persistentArchiveRunning=false,initialHistoryNextAt=0;
+let persistentArchiveRunning=false,archivePreferResearch=true;
 export async function pollPersistentProjectXArchive(db:Db,env:Env){
  if(persistentArchiveRunning||!readLiveAccessDigest())return;
  const archive=existingProjectXArchive();if(!archive)return;
  persistentArchiveRunning=true;
+ let admitted=false;
  try{
   const acquire=async(target:ArchiveTarget):Promise<ArchivePermit|null>=>{
     const {ownerId,connectionId:id}=target,at=Date.now(),digest=readLiveAccessDigest();
     const free=()=>!chartActive.has(id)&&(chartNext.get(id)??0)<=Date.now()&&!(mirrorNext.get(id)?.source==='provider'&&mirrorNext.get(id)!.until>Date.now());
-    if(!digest||!free()||!archiveCollectionEnabled(archive,ownerId,id))return null;
+    if(admitted||!digest||!free()||!archiveCollectionEnabled(archive,ownerId,id))return null;
     const connection=await brokerDb.findById(db,id),px=await pxConnDb.findByBrokerConnectionId(db,id);
     if(!connection||connection.owner!==ownerId||connection.broker!=='projectx'||!liveProviderEnabled(db,id)||!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at,at))return null;
     const fingerprint=createHash('sha256').update(px.access_token).digest('hex');
     if(archiveRejectedTokens.get(id)===fingerprint)return null;
     const token=await decrypt(px.access_token,env.ENCRYPTION_KEY);
     if(!free()||!archiveCollectionEnabled(archive,ownerId,id)||readLiveAccessDigest()!==digest)return null;
-    const admission=chartHistoryBudget.reserve();
+    const admission=chartHistoryBudget.reserve(true);
     if(!admission.allowed)return null;
+    admitted=true;
     chartActive.add(id);
     return {token,authorized:async()=>{
       const current=await brokerDb.findById(db,id),stored=await pxConnDb.findByBrokerConnectionId(db,id);
@@ -253,35 +255,29 @@ export async function pollPersistentProjectXArchive(db:Db,env:Env){
     await readChartHistoryPage(token,contractId,{timeframe:'1d',before:end,dailyMode:'older'},signal,fetch,Date.now,undefined,start,b=>native.push(b));
     if(native.length!==1)throw Error('Invalid roll evidence response.');return native[0];
   }))return;
-  // Initial discovery is deliberately lower priority than ongoing minute
-  // collection. At most one research request per two minutes globally.
-  if(Date.now()>=initialHistoryNextAt){
-   initialHistoryNextAt=Date.now()+120000;
-   if(await collectInitialArchiveHistory(archive,acquire,readExactChartContract,async(token,contractId,start,end,signal)=>{
-    const native:NativeArchiveBatch[]=[];
-    await readChartHistoryPage(token,contractId,{timeframe:'1d',before:end,dailyMode:'older'},signal,fetch,Date.now,undefined,start,b=>native.push(b));
-    if(native.length!==1)throw Error('Invalid initial daily response.');return native[0];
-   }))return;
-   if(await collectArchiveHourlyHistory(archive,acquire,async(token,contractId,start,end,signal)=>{
-    const native:NativeArchiveBatch[]=[];
-    await readChartHistoryPage(token,contractId,{timeframe:'1h',before:end},signal,fetch,Date.now,undefined,start,b=>native.push(b));
-    if(native.length!==1)throw Error('Invalid hourly archive response.');return native[0];
-   }))return;
-   if(await collectArchiveCandidateMinutes(archive,acquire,async(token,contractId,start,end,signal)=>{
-    const native:NativeArchiveBatch[]=[];
-    await readChartHistoryPage(token,contractId,{timeframe:'1m',before:end},signal,fetch,Date.now,undefined,start,b=>native.push(b));
-    if(native.length!==1)throw Error('Invalid candidate minute archive response.');return native[0];
-   }))return;
-  }
   const collector=createPersistentArchiveCollector({acquire,
-   read:async(token,target,window,signal)=>{
-    const native:NativeArchiveBatch[]=[];
-    await readChartHistoryPage(token,target.contractId,{timeframe:'1m',before:window.end},signal,fetch,Date.now,undefined,window.start,b=>native.push(b));
-    if(native.length!==1)throw Error('Invalid archive response.');
-    return native[0];
-   }
+   read:(token,target,window,signal)=>readArchiveIntradayBatch(token,target.contractId,'1m',window.start,window.end,signal)
   });
-  await collector.step(archive);
+  const preferResearch=archivePreferResearch;
+  if(!preferResearch){
+   await collector.step(archive);
+   if(admitted){archivePreferResearch=true;return;}
+  }
+  // Alternate ordinary collection with research when both queues have
+  // work, so a long research backfill cannot starve selected deliveries.
+  if(await collectInitialArchiveHistory(archive,acquire,readExactChartContract,async(token,contractId,start,end,signal)=>{
+   const native:NativeArchiveBatch[]=[];
+   await readChartHistoryPage(token,contractId,{timeframe:'1d',before:end,dailyMode:'older'},signal,fetch,Date.now,undefined,start,b=>native.push(b));
+   if(native.length!==1)throw Error('Invalid initial daily response.');return native[0];
+  })||await collectArchiveHourlyHistory(archive,acquire,(token,contractId,start,end,signal)=>
+   readArchiveIntradayBatch(token,contractId,'1h',start,end,signal)
+  )||await collectArchiveCandidateMinutes(archive,acquire,(token,contractId,start,end,signal)=>
+   readArchiveIntradayBatch(token,contractId,'1m',start,end,signal)
+  )){
+   archivePreferResearch=false;
+   return;
+  }
+  if(preferResearch)await collector.step(archive);
  }finally{persistentArchiveRunning=false;}
 }
 // Browser status polling and an explicit advanced pause control are local
@@ -397,7 +393,11 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
  const accountCooldown=mirrorNext.get(id);
  if(accountCooldown?.source==='provider'&&accountCooldown.until>now)return throttle(accountCooldown.until-now,'provider_rate_limited');
  const next=chartNext.get(id)??0;
- if(chartActive.has(id))return throttle(1500,'mirror_busy');
+ if(chartActive.has(id)){
+  // Leave a foreground retry a clear turn after the current request.
+  chartHistoryBudget.deferBackground(5_000);
+  return throttle(1500,'mirror_busy');
+ }
  if(next>now)return throttle(next-now,'mirror_cooldown');
  chartActive.add(id);
  let delay=0;

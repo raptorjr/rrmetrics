@@ -20,7 +20,7 @@ test('persistent collection requires enrollment, rotates due selected exact deli
   await f.collector.step(f.db);assert.equal(f.calls.length,0);
   f.select(g);f.select(n);
   await f.collector.step(f.db);assert.equal(f.calls.length,1);
-  f.advance(20000);await f.collector.step(f.db);assert.equal(f.calls.length,2);
+  f.advance(2000);await f.collector.step(f.db);assert.equal(f.calls.length,2);
   assert.deepEqual(new Set(f.calls.map(x=>x.contractId)),new Set([g,n]));
   assert.equal(readArchivedCandles(f.db,'owner','connection',g,'1m',at/1000).length,1);
   assert.equal(readArchivedCandles(f.db,'owner','connection',n,'1m',at/1000).length,1);

@@ -32,20 +32,21 @@ test('backfill is bounded, resumable and records empty windows without fabricati
   assert.equal(planArchiveWindow(db,'owner','connection',g,at),null);
   select(db);
   const first=planArchiveWindow(db,'owner','connection',g,at)!;
-  assert.equal(first.direction,'backfill');assert.equal(first.end-first.start,12*3600000);
-  const b=batch(g,first.start,first.end,[candle(first.start)]);
+  assert.equal(first.direction,'backfill');assert.equal(first.end-first.start,3*86400000);
+  const b=batch(g,first.start,first.end,Array.from({length:4320},(_,i)=>candle(first.start+i*minute)));
   assert.throws(()=>commitArchiveWindow(db,'owner','connection',g,first,{...b,sourceLimitReached:true}));
   assert.deepEqual(planArchiveWindow(db,'owner','connection',g,at),first);
   commitArchiveWindow(db,'owner','connection',g,first,b);
   assert.throws(()=>commitArchiveWindow(db,'owner','connection',g,first,b));
-  for(let i=0;i<14;i++){
+  for(const days of [3,3,1]){
    const window=planArchiveWindow(db,'owner','connection',g,at)!;
+   assert.equal(window.end-window.start,days*86400000);
    commitArchiveWindow(db,'owner','connection',g,window,batch(g,window.start,window.end,[]));
   }
   assert.equal(archiveProgress(db,'owner','connection',g)?.backfillDone,true);
   assert.equal(planArchiveWindow(db,'owner','connection',g,at),null);
-  assert.equal(readArchivedCandles(db,'owner','connection',g,'1m',at/1000).length,1);
-  assert.equal((db.prepare('SELECT count(*) AS n FROM collection_windows WHERE row_count=0').get() as {n:number}).n,14);
+  assert.equal((db.prepare('SELECT count(*) AS n FROM native_candles').get() as {n:number}).n,4320);
+  assert.equal((db.prepare('SELECT count(*) AS n FROM collection_windows WHERE row_count=0').get() as {n:number}).n,3);
   const forward=planArchiveWindow(db,'owner','connection',g,at+10*minute)!;
   assert.equal(forward.direction,'forward');assert.equal(forward.start,at);assert.equal(forward.end,at+10*minute);
   commitArchiveWindow(db,'owner','connection',g,forward,{...batch(g,forward.start,forward.end,[]),receivedAt:forward.end+minute});
@@ -94,7 +95,7 @@ test('lightweight collection progress includes queued roots and current active d
   assert.equal(progress.marketCount,2);assert.equal(progress.markets.length,2);
   const gold=progress.markets.find(m=>m.marketKey==='CON.F.US.MGC')!;
   assert.equal(gold.contractId,g);assert.equal(gold.discovery.checked,9);assert.equal(gold.discovery.stage,'daily');
-  assert.equal(gold.minute.searchedMs,43200000);assert.equal(gold.hourly.searchedMs,43200000);assert.equal(gold.hourly.stage,'searching');
+  assert.equal(gold.minute.searchedMs,3*86400000);assert.equal(gold.hourly.searchedMs,43200000);assert.equal(gold.hourly.stage,'searching');
   assert.equal(progress.markets.find(m=>m.contractId===mnq)?.discovery.stage,'queued');
   assert.deepEqual(readArchiveProgressSummary(db,'other','connection',at).markets,[]);
   assert.deepEqual(readArchiveProgressSummary(db,'owner','other',at).markets,[]);

@@ -5,6 +5,7 @@ import {projectXMarketKey} from '../db/projectx-market-registry';
 import {archiveCollectionEnabled,recordArchiveBatch,type ArchiveTarget,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 import type {ChartContract} from './ProjectXChartMirror';
 import type {ArchivePermit} from './ProjectXArchiveCollector';
+import {ARCHIVE_POLL_INTERVAL_MS} from './ProjectXArchivePolicy';
 import {MirrorError} from './ProjectXAccountMirror';
 const DAY=86400000,MONTHS='FGHJKMNQUVXZ',LOOKBACK=12;
 type Sample={time:number;close:number;volume:number};
@@ -104,7 +105,7 @@ export async function collectInitialArchiveHistory(db:Db,acquire:(target:Archive
   try{
    permit=await acquire({ownerId:j.ownerId,connectionId:j.connectionId,contractId:j.contractId});
    if(!permit||!await permit.authorized()||!archiveCollectionEnabled(db,j.ownerId,j.connectionId)){
-    update(db,j,j.stage,j.index,now()+60000,j.anchorMeta,j.candidateMeta,results);continue;
+    update(db,j,j.stage,j.index,now()+(permit?60000:ARCHIVE_POLL_INTERVAL_MS),j.anchorMeta,j.candidateMeta,results);continue;
    }
    const signal=AbortSignal.timeout(15000);
    if(j.stage==='metadata'){

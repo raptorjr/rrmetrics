@@ -24,3 +24,31 @@ test('provider backoff applies to every subsequent request and cannot be shorten
  assert.deepEqual(budget.reserve(),{allowed:false,retryAfterMs:89000,providerBackoff:true});
  at=90000;assert.equal(budget.reserve().allowed,true);
 });
+
+test('background uses the same window and leaves capacity for foreground reads',()=>{
+ let at=0;
+ const budget=createLiveChartRequestBudget(()=>at);
+ for(let second=0;second<6;second++){
+  at=second*1000;
+  for(let i=0;i<4;i++)assert.equal(budget.reserve(true).allowed,true);
+  assert.equal(budget.reserve(true).allowed,false);
+  assert.equal(budget.reserve().allowed,true);
+ }
+ at=6000;
+ assert.equal(budget.reserve(true).retryAfterMs,24000);
+ assert.equal(budget.reserve().allowed,true);
+ at=30000;
+ assert.equal(budget.reserve(true).allowed,true);
+});
+test('foreground contention defers background only; provider backoff blocks both',()=>{
+ let at=0;
+ const budget=createLiveChartRequestBudget(()=>at);
+ budget.deferBackground(5000);
+ assert.equal(budget.reserve(true).retryAfterMs,5000);
+ assert.equal(budget.reserve().allowed,true);
+ at=5000;
+ assert.equal(budget.reserve(true).allowed,true);
+ budget.backoff(90000);
+ assert.equal(budget.reserve(true).retryAfterMs,90000);
+ assert.equal(budget.reserve().retryAfterMs,90000);
+});

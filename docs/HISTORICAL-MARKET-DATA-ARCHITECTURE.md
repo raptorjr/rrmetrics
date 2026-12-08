@@ -1,5 +1,13 @@
 # Historical Market Data Architecture
 
+## Current background collection cadence
+
+The server runs one collection step at a time and schedules the next poll two seconds after the step finishes. Metadata refresh and observed-roll evidence retain their eligibility schedules. Research and ordinary selected-delivery collection take turns when both have work. Successful jobs can run again on the next available poll. Existing persisted retry deadlines remain in effect after upgrade. Provider throttling and authorization checks still apply.
+
+Background requests share the process-wide 40-per-30-second and five-per-second limiter with foreground charts. Background admission leaves ten rolling-window slots and one burst slot available for foreground requests. A foreground request that encounters a busy chart connection also defers background admission so its retry can take the next available turn. A provider HTTP 429 applies shared backoff as before.
+
+Background minute windows hold up to 4,320 native bars over three calendar days. Background hourly windows hold up to 2,160 native bars over 90 calendar days. Each exact half-open UTC window reserves space for the provider's inclusive end candle and one spare slot. Duplicate, invalid or limit-truncated responses cannot move the cursor. The seven-day consecutive successful-empty cutoff, existing history envelopes, exact delivery identities and atomic writes still apply. Foreground chart pages retain their existing request sizes.
+
 ## Purpose
 
 Provide a durable, provider-independent historical market-data service for Chart Replay, backtesting and future strategy research. RR Metrics stores and indexes data supplied by the user; it does not bundle or redistribute market data.
