@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe} from './ProjectXHistoricalProbe';
+import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe,validIntradayHistoricalProbe,readIntradayHistoricalProbe} from './ProjectXHistoricalProbe';
 import {MirrorError} from './ProjectXAccountMirror';
 const contractId='CON.F.US.MGC.Q26',signal=new AbortController().signal;
 const json=(data:unknown)=>new Response(JSON.stringify(data));
@@ -114,5 +114,20 @@ test('March coverage follow-up is bounded to the same two deliveries, daily and 
    return json({success:true,errorCode:0,bars:[]});
   }) as typeof fetch);
   assert.equal(result.status,'empty-history');
+ }
+});
+
+test('intraday coverage windows are allowlisted by exact delivery, date and resolution',async()=>{
+ const id='CON.F.US.MGC.Z26';
+ assert.equal(validIntradayHistoricalProbe({contractId:id,step:'intraday-2026-11-24-5m'}),true);
+ assert.equal(validIntradayHistoricalProbe({contractId:'CON.F.US.MGC.G27',step:'intraday-2026-11-24-5m'}),false);
+ assert.equal(validIntradayHistoricalProbe({contractId:id,step:'intraday-2026-11-23-5m'}),false);
+ for(const [tf,unit,unitNumber] of [['1m',2,1],['5m',2,5],['1h',3,1]] as const){
+  const r=await readIntradayHistoricalProbe('fixture',{contractId:id,step:'intraday-2026-11-24-'+tf},signal,(async(_url,opts)=>{
+   const b=JSON.parse(String(opts?.body));
+   assert.equal(b.unit,unit);assert.equal(b.unitNumber,unitNumber);assert.equal(b.startTime,'2026-11-24T14:00:00.000Z');assert.equal(b.endTime,'2026-11-24T16:00:00.000Z');assert.equal(b.includePartialBar,false);
+   return json({success:true,errorCode:0,bars:[{t:'2026-11-24T14:00:00Z',o:100,h:101,l:99,c:100,v:2},{t:'2026-11-24T16:00:00Z',o:100,h:101,l:99,c:100,v:2}]});
+  }) as typeof fetch);
+  assert.equal(r.status,'returned');assert.equal(r.count,1);
  }
 });

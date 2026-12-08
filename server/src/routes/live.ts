@@ -14,7 +14,7 @@ import {connectMarketMirror,createMarketMirrorEvents} from '../services/ProjectX
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
 import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
 import {observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,inspectMnqRegistry,registerSampleVerifiedMnqMap,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
-import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe} from '../services/ProjectXHistoricalProbe';
+import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe,validIntradayHistoricalProbe,readIntradayHistoricalProbe} from '../services/ProjectXHistoricalProbe';
 import {readContinuousHistoryPage,continuousHistoryPlan} from '../services/ProjectXContinuousHistory';
 import { readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
@@ -241,12 +241,12 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
   const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
   const signal=AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(15000)]);
   if(kind==='market-history-probe'){
-   if(!validMgcHistoricalProbe(body.probe)&&!validMnqHistoricalProbe(body.probe))return c.json({error:'Invalid fixed historical diagnostic step.'},400);
+   if(!validMgcHistoricalProbe(body.probe)&&!validMnqHistoricalProbe(body.probe)&&!validIntradayHistoricalProbe(body.probe))return c.json({error:'Invalid fixed historical diagnostic step.'},400);
    if(body.probe.step!=='contract'){
     const admission=chartHistoryBudget.reserve();
     if(!admission.allowed)return throttle(admission.retryAfterMs,admission.providerBackoff?'provider_rate_limited':'chart_budget');
    }else delay=1000;
-   const report=validMgcHistoricalProbe(body.probe)?await readMgcHistoricalProbe(token,body.probe,signal):await readMnqHistoricalProbe(token,body.probe,signal);
+   const report=validMgcHistoricalProbe(body.probe)?await readMgcHistoricalProbe(token,body.probe,signal):validMnqHistoricalProbe(body.probe)?await readMnqHistoricalProbe(token,body.probe,signal):await readIntradayHistoricalProbe(token,body.probe,signal);
    if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
    if(body.probe.step==='contract'&&report.status==='available'&&typeof report.name==='string'&&typeof report.activeContract==='boolean'){
     try{const saved=observeProjectXContracts(db,user.id,id,[{id:body.probe.contractId,name:report.name,activeContract:report.activeContract,tickSize:typeof report.tickSize==='number'?report.tickSize:null,tickValue:typeof report.tickValue==='number'?report.tickValue:null,symbolId:typeof report.symbolId==='string'?report.symbolId:null}],'exact-lookup',now);report.registryStatus=saved.recorded?'recorded':'not-updated';}catch{report.registryStatus='unavailable';}

@@ -923,3 +923,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Extract reusable daily rollover candidate analysis and add an explicitly invoked MNQ March holdout diagnostic; ambiguous and missing evidence cannot generate candidate offsets. No automatic map activation.
 
 - Add explicit registration and chart catalogue support for the independently sample-supported MNQ June–December map, alongside MGC. March coverage fallback remains diagnostic-only; unsupported intervals and anchors remain exact-contract.
+
+- Add bounded intraday retention/aggregation experiment for MGC and MNQ; no chart behavior changes.

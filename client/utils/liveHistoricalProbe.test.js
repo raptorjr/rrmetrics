@@ -172,3 +172,24 @@ test('MNQ setup registers only the three supported deliveries, not the March or 
  assert.deepEqual(calls.slice(0,3).map(x=>x[1].probe.contractId),['CON.F.US.MNQ.M26','CON.F.US.MNQ.U26','CON.F.US.MNQ.Z26']);
  assert.deepEqual(calls.at(-1),['market-registry',{action:'register-mnq'}]);
 });
+
+test('intraday experiment is bounded and strips raw arrays even if the provider has no minute history',async()=>{
+ const {runIntradayCoverageProbe}=require('./liveHistoricalProbe'),calls=[];
+ const r=await runIntradayCoverageProbe(async(action,{probe})=>{calls.push(probe);return {...probe,status:'empty-history',bars:[]};},new AbortController().signal);
+ assert.equal(calls.length,15);assert.equal(r.analysis.windows.length,5);
+ assert.ok(r.results.every(x=>!Object.hasOwn(x,'bars')));
+ assert.equal(r.analysis.windows[0].native[0].missingCount,120);
+ assert.equal(r.analysis.windows[0].comparisons[0].hours[0].status,'insufficient-coverage');
+});
+test('complete native minute/5m aggregates match hourly or explicitly report differences; missing slots do not become zero bars',()=>{
+ const {summarizeIntraday}=require('./liveIntradayCoverage');
+ const contractId='CON.F.US.MNQ.Z26',date='2026-12-07',start=Date.parse(date+'T14:00:00Z');
+ const plan=['1m','5m','1h'].map(tf=>({contractId,step:'intraday-'+date+'-'+tf}));
+ const results=plan.map((p,i)=>{const minutes=[1,5,60][i];return {...p,status:'returned',bars:Array.from({length:120/minutes},(_,j)=>({time:new Date(start+j*minutes*60000).toISOString(),open:100,high:101,low:99,close:100,volume:minutes}))};});
+ assert.equal(summarizeIntraday(plan,results).windows[0].comparisons[0].hours[0].status,'exact');
+ results[1].bars[0].volume+=1;
+ assert.equal(summarizeIntraday(plan,results).windows[0].comparisons[1].hours[0].differences.volume,1);
+ results[0].bars.shift();
+ const r=summarizeIntraday(plan,results).windows[0];
+ assert.equal(r.native[0].complete,false);assert.equal(r.comparisons[0].hours[0].status,'insufficient-coverage');assert.equal(r.comparisons[0].hours[1].status,'exact');
+});

@@ -206,4 +206,10 @@ async function runMnqContinuousProbe(request,signal,onProgress=()=>{},sleep=wait
  return {...report,results:report.results.map(({bars,...meta})=>meta),analysis:buildMnqContinuousPrototype(report.results,analyzeMnqRollCandidates(report.results))};
 }
 
-module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe,runMgcRegistrySetup,runMnqRollProbe,analyzeMnqRollCandidates,runMnqContinuousProbe,runMnqHoldoutProbe,runMnqHoldoutCoverage,runMnqRegistrySetup};
+const intradayPlan=[{"contractId":"CON.F.US.MGC.Z26","step":"intraday-2026-11-24-1m"},{"contractId":"CON.F.US.MGC.Z26","step":"intraday-2026-11-24-5m"},{"contractId":"CON.F.US.MGC.Z26","step":"intraday-2026-11-24-1h"},{"contractId":"CON.F.US.MGC.G27","step":"intraday-2026-11-25-1m"},{"contractId":"CON.F.US.MGC.G27","step":"intraday-2026-11-25-5m"},{"contractId":"CON.F.US.MGC.G27","step":"intraday-2026-11-25-1h"},{"contractId":"CON.F.US.MNQ.U26","step":"intraday-2026-09-14-1m"},{"contractId":"CON.F.US.MNQ.U26","step":"intraday-2026-09-14-5m"},{"contractId":"CON.F.US.MNQ.U26","step":"intraday-2026-09-14-1h"},{"contractId":"CON.F.US.MNQ.Z26","step":"intraday-2026-09-15-1m"},{"contractId":"CON.F.US.MNQ.Z26","step":"intraday-2026-09-15-5m"},{"contractId":"CON.F.US.MNQ.Z26","step":"intraday-2026-09-15-1h"},{"contractId":"CON.F.US.MNQ.Z26","step":"intraday-2026-12-07-1m"},{"contractId":"CON.F.US.MNQ.Z26","step":"intraday-2026-12-07-5m"},{"contractId":"CON.F.US.MNQ.Z26","step":"intraday-2026-12-07-1h"}];
+async function runIntradayCoverageProbe(request,signal,onProgress=()=>{},sleep=wait){
+ const {summarizeIntraday}=require('./liveIntradayCoverage');
+ const report=await runProbe(intradayPlan,{experiment:'MGC and MNQ native intraday coverage'},request,signal,onProgress,sleep);
+ return {...report,results:report.results.map(({bars,...meta})=>meta),analysis:summarizeIntraday(intradayPlan,report.results)};
+}
+module.exports={runIntradayCoverageProbe,runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe,runMgcRegistrySetup,runMnqRollProbe,analyzeMnqRollCandidates,runMnqContinuousProbe,runMnqHoldoutProbe,runMnqHoldoutCoverage,runMnqRegistrySetup};
