@@ -35,6 +35,23 @@ export async function readChartContracts(token:string,signal:AbortSignal,fetcher
  }
  return contracts.sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
 }
+// Bounded exact metadata lookup; a rejected lookup is not proof that
+// a delivery never existed. No login or broad search.
+export async function readExactChartContract(token:string,contractId:string,signal:AbortSignal,fetcher:typeof fetch=fetch):Promise<import('./ProjectXInitialHistory').ExactLookup>{
+ if(!token||!text(contractId,128))throw invalid();
+ const response=await fetcher('https://api.topstepx.com/api/Contract/searchById',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify({contractId}),signal:AbortSignal.any([signal,AbortSignal.timeout(12000)]),redirect:'error'});
+ if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.');
+ if(response.status===429)throw new MirrorError(429,'Provider rate limit reached.',undefined,providerRetryDelay(response.headers.get('Retry-After')));
+ if(response.status===404)return {status:'not-found'};
+ if(!response.ok)throw invalid();
+ const data:unknown=await response.json();
+ if(!object(data)||typeof data.success!=='boolean'||!Number.isSafeInteger(data.errorCode))throw invalid();
+ if(data.success!==true||data.errorCode!==0)return {status:'provider-rejected'};
+ if(data.contract==null)return {status:'empty'};
+ const r=data.contract;
+ if(!object(r)||r.id!==contractId||!text(r.name,80)||!finite(r.tickSize)||r.tickSize<=0||!finite(r.tickValue)||r.tickValue<=0||typeof r.activeContract!=='boolean')throw invalid();
+ return {status:'available',contract:{id:contractId,name:r.name,description:text(r.description,300)?r.description:r.name,tickSize:r.tickSize,tickValue:r.tickValue,activeContract:r.activeContract,symbolId:text(r.symbolId,128)?r.symbolId:null}};
+}
 const HISTORY_INTERVALS:Record<string,number>={'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400};
 export type ChartHistoryPage={timeframe:string;before:number;dailyMode?:'initial'|'refresh'|'older'};
 export function validChartHistoryPage(value:unknown,now=Date.now()):value is ChartHistoryPage{

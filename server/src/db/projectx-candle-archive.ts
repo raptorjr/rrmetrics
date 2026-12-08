@@ -32,6 +32,13 @@ export function initializeProjectXArchive(db:Db){
    owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, market_key TEXT NOT NULL, observed_ms INTEGER NOT NULL,
    contract_id TEXT NOT NULL, previous_contract_id TEXT, PRIMARY KEY(owner_id,connection_id,market_key,observed_ms)
  );
+ CREATE TABLE IF NOT EXISTS archive_initial_history (
+ owner_id TEXT NOT NULL,connection_id TEXT NOT NULL,market_key TEXT NOT NULL,contract_id TEXT NOT NULL,tick_size REAL NOT NULL,
+ observed_at INTEGER NOT NULL,start_ms INTEGER NOT NULL,end_ms INTEGER NOT NULL,ordinal INTEGER NOT NULL,
+ stage TEXT NOT NULL CHECK(stage IN ('metadata','daily','complete')),next_ms INTEGER NOT NULL,
+ anchor_meta TEXT,candidate_meta TEXT,results TEXT NOT NULL,report TEXT,
+ PRIMARY KEY(owner_id,connection_id,market_key,contract_id)
+ );
  CREATE TABLE IF NOT EXISTS archive_roll_evidence (
   owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, market_key TEXT NOT NULL, observed_ms INTEGER NOT NULL,
   stage TEXT NOT NULL CHECK(stage IN ('old','new','complete')), next_ms INTEGER NOT NULL, old_sample TEXT, report TEXT,

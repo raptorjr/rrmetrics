@@ -16,12 +16,13 @@ import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
 import {observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,inspectMnqRegistry,registerSampleVerifiedMnqMap,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
 import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe,validIntradayHistoricalProbe,readIntradayHistoricalProbe} from '../services/ProjectXHistoricalProbe';
 import {readContinuousHistoryPage,continuousHistoryPlan,verifiedNativeIntradayScope} from '../services/ProjectXContinuousHistory';
-import { readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
+import { readChartContracts,readExactChartContract,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
 import {getProjectXArchive,existingProjectXArchive,selectArchiveDelivery,recordArchiveBatch,archiveCollectionEnabled,setArchiveCollectionEnabled,archiveCollectionStatus,type ArchiveTarget,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 import {createPersistentArchiveCollector,type ArchivePermit} from '../services/ProjectXArchiveCollector';
 import {discoverSelectedArchiveRoots,followSelectedArchiveRoots} from '../services/ProjectXArchiveDiscovery';
 import {collectArchiveRollEvidence} from '../services/ProjectXArchiveRollEvidence';
+import {collectInitialArchiveHistory} from '../services/ProjectXInitialHistory';
 import {createHash} from 'node:crypto';
 import {readHybridArchivedCandles,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
@@ -215,7 +216,7 @@ const chartHistoryBudget=createLiveChartRequestBudget();
 const archiveRejectedTokens=new Map<string,string>();
 // No new login: only a still-authorized stored journal token for an
 // enrolled market, with the same Live history gate.
-let persistentArchiveRunning=false;
+let persistentArchiveRunning=false,initialHistoryNextAt=0;
 export async function pollPersistentProjectXArchive(db:Db,env:Env){
  if(persistentArchiveRunning||!readLiveAccessDigest())return;
  const archive=existingProjectXArchive();if(!archive)return;
@@ -249,6 +250,16 @@ export async function pollPersistentProjectXArchive(db:Db,env:Env){
     await readChartHistoryPage(token,contractId,{timeframe:'1d',before:end,dailyMode:'older'},signal,fetch,Date.now,undefined,start,b=>native.push(b));
     if(native.length!==1)throw Error('Invalid roll evidence response.');return native[0];
   }))return;
+  // Initial discovery is deliberately lower priority than ongoing minute
+  // collection. At most one research request per two minutes globally.
+  if(Date.now()>=initialHistoryNextAt){
+   initialHistoryNextAt=Date.now()+120000;
+   if(await collectInitialArchiveHistory(archive,acquire,readExactChartContract,async(token,contractId,start,end,signal)=>{
+    const native:NativeArchiveBatch[]=[];
+    await readChartHistoryPage(token,contractId,{timeframe:'1d',before:end,dailyMode:'older'},signal,fetch,Date.now,undefined,start,b=>native.push(b));
+    if(native.length!==1)throw Error('Invalid initial daily response.');return native[0];
+   }))return;
+  }
   const collector=createPersistentArchiveCollector({acquire,
    read:async(token,target,window,signal)=>{
     const native:NativeArchiveBatch[]=[];

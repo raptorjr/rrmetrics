@@ -947,3 +947,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Follow provider-designated active deliveries of previously selected market roots using bounded metadata-only refreshes, preserving old data and collecting a seven-day overlap. No enrollment or candle downloads for unselected roots; chart adjustments remain evidence-gated.
 
 - Automatically collect bounded daily crossover evidence for observed changes of enrolled active deliveries; store raw daily candles and candidate date/gap without activating an unverified map.
+
+- Add low-priority bounded initial discovery of historical deliveries for selected roots and an evidence-only daily continuous candidate builder that skips non-dominant contracts.
