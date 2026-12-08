@@ -42,10 +42,10 @@ export function validChartHistoryPage(value:unknown,now=Date.now()):value is Cha
 }
 // An exclusive, aligned history cursor; provider requests use native minutes/hours.
 // A wide calendar window tolerates weekends/holidays. No invented bars.
-export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:ProviderTiming){
- if(!text(contractId,128)||!validChartHistoryPage(page,now()))throw invalid();
+export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:ProviderTiming,minimumStart?:number){
+ if(!text(contractId,128)||!validChartHistoryPage(page,now())||minimumStart!==undefined&&(!Number.isSafeInteger(minimumStart)||minimumStart<0||minimumStart>=page.before))throw invalid();
  if(page.timeframe==='1d'){
-  const partial=page.dailyMode!=='older',day=86400000,limit=1000,startAt=Math.max(0,page.before-(page.dailyMode==='refresh'?7:400)*day);
+  const partial=page.dailyMode!=='older',day=86400000,limit=1000,startAt=Math.max(minimumStart??0,page.before-(page.dailyMode==='refresh'?7:400)*day);
   const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(page.before).toISOString(),unit:4,unitNumber:1,limit,includePartialBar:partial},'bars',signal,fetcher,onProviderTiming);
   if(rows.length>limit)throw invalid();
   const map=new Map<number,{time:number;open:number;high:number;low:number;close:number;volume:number}>();
@@ -54,7 +54,7 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
    // Daily timestamps are provider-owned: do not force UTC midnight or
    // assume that the exchange trading session is a fixed 24-hour bucket.
    if(!finite(t)||t%60000||t<Math.max(0,startAt-day)||t>page.before||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
-   if(partial||t<page.before)map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
+   if((minimumStart===undefined||t>=minimumStart)&&(partial||t<page.before))map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
   }
   return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt:now(),bars:[...map.values()].sort((a,b)=>a.time-b.time)};
  }
@@ -62,7 +62,7 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
  // Use the verified hourly source for multi-hour intervals. This avoids
  // assuming a provider-specific multi-hour anchor or supported multiplier.
  const sourceSeconds=Math.min(seconds,3600),sourceStep=sourceSeconds*1000;
- const startAt=Math.max(0,page.before-Math.max(10*86400000,sourceStep*limit*2));
+ const startAt=Math.max(minimumStart??0,page.before-Math.max(10*86400000,sourceStep*limit*2));
  const unit=sourceSeconds>=3600?3:2,unitNumber=sourceSeconds/(unit===3?3600:60);
  const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(endAt).toISOString(),unit,unitNumber,limit,includePartialBar:false},'bars',signal,fetcher,onProviderTiming);
  if(rows.length>limit)throw invalid();

@@ -50,3 +50,29 @@ test('successful startup history requests do not introduce an artificial cooldow
  // No fixed sleep: tests use the fake server; actual timer scheduling can vary.
  assert.ok(requests.every(e=>e.attempts===1&&e.rateLimits===0));
 });
+
+
+test('continuous daily pages follow fixed roll continuations while minute seed and other intervals stay exact',async()=>{
+ const {createRestChartSource}=require('./liveRestCharts');
+ const controller=new AbortController(),calls=[],g='CON.F.US.MGC.G27',z='CON.F.US.MGC.Z26',q='CON.F.US.MGC.Q26';
+ const contract={id:g,name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true};
+ const date=s=>Date.parse(s+'T00:00:00Z'),before=date('2026-12-08')/1000,boundaries=[date('2026-11-25'),date('2026-07-29'),date('2026-06-01')];
+ let pages=0;
+ const source=createRestChartSource({signal:controller.signal,polling:false,onChange:()=>{},onStatus:()=>{},request:async(action,body)=>{
+  calls.push({action,body});
+  if(action==='market-catalogue')return {contracts:[contract],continuousHistory:{contractId:g,version:1,firstTradingDate:'2026-06-01',endTradingDateExclusive:'2026-12-01'}};
+  if(!body.history)return {contractId:g,receivedAt:Date.now(),bars:[]};
+  const p=body.history;
+  if(p.timeframe!=='1d')return {contractId:g,timeframe:p.timeframe,before:p.before,searchedFrom:0,receivedAt:Date.now(),bars:[]};
+  const i=pages++,id=[g,z,q][i],start=boundaries[i];
+  return {contractId:g,timeframe:'1d',before:p.before,searchedFrom:start,receivedAt:Date.now(),continuousVersion:1,sourceContractId:id,nextBefore:i<2?start:null,bars:[{time:start/1000,open:100,high:101,low:99,close:100,volume:12,sourceContractId:id,adjustmentTicks:[0,289,883][i]}]};
+ }});
+ await source.start();
+ const result=await source.readHistoricalPage('MGCG7','1d',before,'initial');
+ assert.deepEqual(result.bars.map(b=>b.sourceContractId),[q,z,g]);
+ assert.deepEqual(calls.filter(c=>c.body.history).map(c=>[c.body.history.dailyMode,c.body.history.continuousVersion]),[['initial',1],['older',1],['older',1]]);
+ await source.readHistoricalPage('MGCG7','5m',before);
+ assert.equal(calls.at(-1).body.history.continuousVersion,undefined);
+ assert.equal(calls[1].body.history,undefined);
+ controller.abort();
+});
