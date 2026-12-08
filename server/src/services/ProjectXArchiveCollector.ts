@@ -29,12 +29,12 @@ export function createPersistentArchiveCollector({acquire,read,now=Date.now}:Dep
     try{
      permit=await acquire(target);
      if(!permit){markArchiveAttempt(db,target,'waiting',now()+60000);continue;}
-     if(!archiveCollectionEnabled(db,ownerId,connectionId)||!await permit.authorized()){
+     if(!await permit.authorized()||!archiveCollectionEnabled(db,ownerId,connectionId)){
       markArchiveAttempt(db,target,'waiting',now()+60000);continue;
      }
      const signal=AbortSignal.timeout(15000);
      const batch=await read(permit.token,target,window,signal);
-     if(signal.aborted||!archiveCollectionEnabled(db,ownerId,connectionId)||!await permit.authorized()){
+     if(!await permit.authorized()||signal.aborted||!archiveCollectionEnabled(db,ownerId,connectionId)){
       markArchiveAttempt(db,target,'waiting',now()+60000);return;
      }
      const result=commitArchiveWindow(db,ownerId,connectionId,contractId,window,batch);

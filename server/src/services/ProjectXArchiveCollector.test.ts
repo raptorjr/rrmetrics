@@ -17,7 +17,7 @@ function fixture(){
 }
 test('persistent collection requires enrollment, rotates due selected exact deliveries, and survives new collector instance',async()=>{
  const f=fixture();try{
-  await f.collector.step(f.db);assert.deepEqual(f.calls,[]);
+  await f.collector.step(f.db);assert.equal(f.calls.length,0);
   f.select(g);f.select(n);
   await f.collector.step(f.db);assert.equal(f.calls.length,1);
   f.advance(20000);await f.collector.step(f.db);assert.equal(f.calls.length,2);
