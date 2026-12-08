@@ -115,14 +115,45 @@ export function markArchiveAttempt(db:Db,target:ArchiveTarget,status:string,next
  if(!scopeValid(target.ownerId,target.connectionId)||!projectXMarketKey(target.contractId)||!safeTime(next)||!['waiting','idle','backfill','forward','rate-limited','session-unavailable','unavailable'].includes(status)||!selected(db,target.ownerId,target.connectionId,target.contractId))throw Error('Invalid archive attempt.');
  db.prepare('INSERT INTO archive_collection_attempts VALUES(?,?,?,?,?) ON CONFLICT(owner_id,connection_id,contract_id) DO UPDATE SET status=excluded.status,next_ms=excluded.next_ms').run(target.ownerId,target.connectionId,target.contractId,status,next);
 }
-export function archiveCollectionStatus(db:Db,owner:string,connection:string,id?:string){
+// Explicit diagnostics only; avoid scanning candle rows during normal
+// per-contract status polling. Hot overlays can duplicate cold timestamps,
+// so report physical counts separately, never a misleading unique total.
+export function readArchiveCoverage(db:Db,owner:string,connection:string){
+ if(!scopeValid(owner,connection))throw Error('Invalid archive scope.');
+ return db.transaction(()=>{
+  const series=db.prepare(`WITH hot AS (
+   SELECT contract_id,timeframe,count(*) AS hotRows,min(time) AS firstHotSecond,max(time) AS lastHotSecond,max(observed_ms) AS lastHotObservationMs
+   FROM native_candles WHERE owner_id=? AND connection_id=? GROUP BY contract_id,timeframe
+  ), cold AS (
+   SELECT contract_id,timeframe,sum(row_count) AS coldRows,count(*) AS partitions,min(month_start) AS firstColdMonthSecond,max(month_end) AS lastColdMonthEndSecond
+   FROM parquet_partitions WHERE owner_id=? AND connection_id=? GROUP BY contract_id,timeframe
+  ), keys AS (
+   SELECT contract_id,timeframe FROM hot UNION SELECT contract_id,timeframe FROM cold
+  )
+  SELECT keys.contract_id AS contractId,keys.timeframe,coalesce(hotRows,0) AS hotRows,firstHotSecond,lastHotSecond,lastHotObservationMs,
+   coalesce(coldRows,0) AS coldRows,coalesce(partitions,0) AS partitions,firstColdMonthSecond,lastColdMonthEndSecond
+  FROM keys LEFT JOIN hot USING(contract_id,timeframe) LEFT JOIN cold USING(contract_id,timeframe)
+  ORDER BY keys.contract_id,keys.timeframe LIMIT 201`).all(owner,connection,owner,connection);
+  const windows=db.prepare(`SELECT contract_id AS contractId,count(*) AS attempts,
+   sum(CASE WHEN row_count=0 THEN 1 ELSE 0 END) AS emptyAttempts,
+   min(start_ms) AS firstAttemptStartMs,max(end_ms) AS lastAttemptEndMs,max(observed_ms) AS lastAttemptObservationMs
+   FROM collection_windows WHERE owner_id=? AND connection_id=? GROUP BY contract_id ORDER BY contract_id LIMIT 101`).all(owner,connection);
+  const rollEvidence=(db.prepare(`SELECT market_key,observed_ms,report FROM archive_roll_evidence
+   WHERE owner_id=? AND connection_id=? AND stage='complete' ORDER BY observed_ms DESC LIMIT 51`).all(owner,connection) as {market_key:string;observed_ms:number;report:string|null}[])
+   .map(r=>({marketKey:r.market_key,observedAt:r.observed_ms,report:r.report?JSON.parse(r.report):null}));
+  return {series:series.slice(0,200),windows:windows.slice(0,100),rollEvidence:rollEvidence.slice(0,50),
+   truncated:series.length>200||windows.length>100||rollEvidence.length>50,
+   interpretation:'Physical SQLite and manifest row counts may overlap. Cold ranges are calendar partition bounds, not actual candle bounds. Collection windows are attempts, not proof of complete coverage. Cold files are not reverified by this report.'};
+ })();
+}
+export function archiveCollectionStatus(db:Db,owner:string,connection:string,id?:string,includeCoverage=false){
  const enabled=archiveCollectionEnabled(db,owner,connection);
  const count=db.prepare('SELECT count(*) AS count FROM selected_deliveries WHERE owner_id=? AND connection_id=?').get(owner,connection) as {count:number};
  const progress=id?archiveProgress(db,owner,connection,id):null;
  const attempt=id?db.prepare('SELECT status,next_ms FROM archive_collection_attempts WHERE owner_id=? AND connection_id=? AND contract_id=?').get(owner,connection,id) as {status:string;next_ms:number}|undefined:undefined;
  const initialHistory=id?undefined:(db.prepare(`SELECT market_key,contract_id,stage,ordinal,next_ms,report
   FROM archive_initial_history WHERE owner_id=? AND connection_id=? ORDER BY observed_at DESC,market_key LIMIT 50`).all(owner,connection) as {market_key:string;contract_id:string;stage:string;ordinal:number;next_ms:number;report:string|null}[]).map(r=>({marketKey:r.market_key,contractId:r.contract_id,stage:r.stage,checked:r.ordinal,nextAttempt:r.next_ms,report:r.report?JSON.parse(r.report):null}));
- return {collectionEnabled:enabled,enrolled:count.count,...(initialHistory?{initialHistory}:{}),...(id?{contractId:id,status:progress?'idle':'not-selected',...progress,collectionStatus:enabled?(attempt?.status??'waiting'):'paused',nextAttempt:enabled?attempt?.next_ms??null:null}:{})};
+ return {collectionEnabled:enabled,enrolled:count.count,...(includeCoverage&&!id?{coverage:readArchiveCoverage(db,owner,connection)}:{}),...(initialHistory?{initialHistory}:{}),...(id?{contractId:id,status:progress?'idle':'not-selected',...progress,collectionStatus:enabled?(attempt?.status??'waiting'):'paused',nextAttempt:enabled?attempt?.next_ms??null:null}:{})};
 }
 type Selected={contract_id:string;market_key:string;backfill_before_ms:number;backfill_floor_ms:number;backfill_empty_ms:number;backfill_done:number;forward_until_ms:number};
 function selected(db:Db,owner:string,connection:string,id:string){
@@ -155,7 +186,7 @@ export function recordArchiveBatch(db:Db,owner:string,connection:string,selected
  validateBatch(batch);
  const write=db.prepare(`INSERT INTO native_candles(owner_id,connection_id,contract_id,timeframe,time,open,high,low,close,volume,observed_ms)
  VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,connection_id,contract_id,timeframe,time) DO UPDATE SET open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,volume=excluded.volume,observed_ms=excluded.observed_ms
- WHERE excluded.observed_ms>=observed_ms AND (open<>excluded.open OR high<>excluded.high OR low<>excluded.low OR close<>excluded.close OR volume<>excluded.volume)`);
+ WHERE excluded.observed_ms>observed_ms OR excluded.observed_ms=observed_ms AND (open<>excluded.open OR high<>excluded.high OR low<>excluded.low OR close<>excluded.close OR volume<>excluded.volume)`);
  return db.transaction(()=>{
   let changed=0;
   for(const b of batch.bars)changed+=write.run(owner,connection,batch.contractId,batch.timeframe,b.time,b.open,b.high,b.low,b.close,b.volume,batch.receivedAt).changes;

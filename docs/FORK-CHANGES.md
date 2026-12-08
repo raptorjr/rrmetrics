@@ -949,3 +949,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Automatically collect bounded daily crossover evidence for observed changes of enrolled active deliveries; store raw daily candles and candidate date/gap without activating an unverified map.
 
 - Add low-priority bounded initial discovery of historical deliveries for selected roots and an evidence-only daily continuous candidate builder that skips non-dominant contracts.
+
+- Preserve latest native-candle observation time even for unchanged prices; add local archive coverage and completed candidate evidence to the existing historical discovery diagnostics export, without adding chart clutter or provider calls.

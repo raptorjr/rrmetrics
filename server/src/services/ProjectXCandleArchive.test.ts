@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import {initializeProjectXArchive,selectArchiveDelivery,recordArchiveBatch,readArchivedCandles,planArchiveWindow,commitArchiveWindow,archiveProgress,type NativeArchiveBatch} from '../db/projectx-candle-archive';
+import {initializeProjectXArchive,selectArchiveDelivery,recordArchiveBatch,readArchivedCandles,planArchiveWindow,commitArchiveWindow,archiveProgress,readArchiveCoverage,archiveCollectionStatus,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 const g='CON.F.US.MGC.G27',z='CON.F.US.MGC.Z26',mnq='CON.F.US.MNQ.Z26',at=Date.parse('2026-12-08T12:00:00Z'),minute=60000;
 const candle=(time:number,close=100)=>({time:time/1000,open:100,high:101,low:99,close,volume:12});
 const batch=(contractId:string,start=at-2*minute,end=at,bars=[candle(start)]):NativeArchiveBatch=>({contractId,timeframe:'1m',requestedFrom:start,requestedUntil:end,receivedAt:at+minute,sourceLimitReached:false,bars});
@@ -50,5 +50,33 @@ test('backfill is bounded, resumable and records empty windows without fabricati
   assert.equal(forward.direction,'forward');assert.equal(forward.start,at);assert.equal(forward.end,at+10*minute);
   commitArchiveWindow(db,'owner','connection',g,forward,{...batch(g,forward.start,forward.end,[]),receivedAt:forward.end+minute});
   assert.equal(archiveProgress(db,'owner','connection',g)?.forwardUntil,forward.end);
+ }finally{db.close();}
+});
+
+test('identical later observations advance freshness and reject an older conflicting response',()=>{
+ const db=fixture();try{
+  select(db);const original=batch(g);
+  recordArchiveBatch(db,'owner','connection',g,original);
+  assert.equal(recordArchiveBatch(db,'owner','connection',g,{...original,receivedAt:original.receivedAt+2*minute}).changed,1);
+  assert.equal(recordArchiveBatch(db,'owner','connection',g,{...original,receivedAt:original.receivedAt+minute,bars:[candle(at-2*minute,100.8)]}).changed,0);
+  assert.equal(readArchivedCandles(db,'owner','connection',g,'1m',at/1000)[0].close,100);
+  assert.equal((db.prepare('SELECT observed_ms FROM native_candles').get() as {observed_ms:number}).observed_ms,original.receivedAt+2*minute);
+ }finally{db.close();}
+});
+test('coverage is explicitly requested, scoped and distinguishes observed rows from empty collection attempts',()=>{
+ const db=fixture();try{
+  select(db);
+  const first=planArchiveWindow(db,'owner','connection',g,at)!;
+  commitArchiveWindow(db,'owner','connection',g,first,batch(g,first.start,first.end,[candle(first.start)]));
+  const second=planArchiveWindow(db,'owner','connection',g,at)!;
+  commitArchiveWindow(db,'owner','connection',g,second,batch(g,second.start,second.end,[]));
+  const report=readArchiveCoverage(db,'owner','connection');
+  assert.deepEqual(report.series,[{contractId:g,timeframe:'1m',hotRows:1,firstHotSecond:first.start/1000,lastHotSecond:first.start/1000,lastHotObservationMs:at+minute,coldRows:0,partitions:0,firstColdMonthSecond:null,lastColdMonthEndSecond:null}]);
+  assert.deepEqual(report.windows,[{contractId:g,attempts:2,emptyAttempts:1,firstAttemptStartMs:second.start,lastAttemptEndMs:first.end,lastAttemptObservationMs:at+minute}]);
+  assert.deepEqual(readArchiveCoverage(db,'other','connection').series,[]);
+  assert.deepEqual(readArchiveCoverage(db,'owner','other').windows,[]);
+  assert.equal(archiveCollectionStatus(db,'owner','connection').coverage,undefined);
+  assert.equal(archiveCollectionStatus(db,'owner','connection',g,true).coverage,undefined);
+  assert.deepEqual(archiveCollectionStatus(db,'owner','connection',undefined,true).coverage,report);
  }finally{db.close();}
 });

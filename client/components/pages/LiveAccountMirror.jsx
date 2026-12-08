@@ -41,10 +41,10 @@ function LiveAccountMirror({visible,onActivity}){
  const copyInitialHistory=async()=>{
   if(!currentSession||archiveSaving)return;const session=currentSession;setArchiveSaving(true);
   try{
-   const data=await liveRequest('market-archive-step',null,{connectionId},session.controller.signal);
+   const data=await liveRequest('market-archive-step',null,{connectionId,coverage:true},session.controller.signal);
    if(sessions.current.get(connectionId)!==session)return;
    setArchiveControl({session,...data});
-   await navigator.clipboard.writeText(JSON.stringify({initialHistory:data.initialHistory??[]},null,2));
+   await navigator.clipboard.writeText(JSON.stringify({initialHistory:data.initialHistory??[],coverage:data.coverage??null},null,2));
    if(sessions.current.get(connectionId)===session)setArchiveControl({session,...data,message:'Historical discovery report copied.'});
   }catch{if(sessions.current.get(connectionId)===session)setArchiveControl(old=>({...old,session,error:'Could not copy historical discovery report.'}));}
   finally{setArchiveSaving(false);}

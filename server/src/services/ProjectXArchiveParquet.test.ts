@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {initializeProjectXArchive,selectArchiveDelivery,recordArchiveBatch,readArchivedCandles,type ArchiveCandle} from '../db/projectx-candle-archive';
+import {initializeProjectXArchive,selectArchiveDelivery,recordArchiveBatch,readArchivedCandles,readArchiveCoverage,type ArchiveCandle} from '../db/projectx-candle-archive';
 import {compactNextProjectXPartition,readHybridArchivedCandles} from './ProjectXArchiveParquet';
 const g='CON.F.US.MGC.G27',at=Date.parse('2026-12-08T12:00:00Z'),observed=at-2*86400000;
 const t=Date.parse('2026-10-23T14:00:00Z'),recent=Date.parse('2026-11-28T14:00:00Z');
@@ -51,4 +51,14 @@ test('supports negative native futures prices without changing the existing impo
  const b={time:t/1000,open:-5,high:1,low:-8,close:-2,volume:0};
  save(db,[b]);await compactNextProjectXPartition(db,dir,at);
  assert.deepEqual(await readHybridArchivedCandles(db,dir,'owner','connection',g,'1m',at/1000),[b]);
+}));
+
+test('coverage reports hot and cold physical counts separately, including overlapping corrections',()=>fixture(async(db,dir)=>{
+ save(db,[bar(t),bar(t+60000),bar(recent)]);
+ await compactNextProjectXPartition(db,dir,at);
+ save(db,[bar(t,100.8)],at);
+ const report=readArchiveCoverage(db,'owner','connection');
+ assert.deepEqual(report.series,[{contractId:g,timeframe:'1m',hotRows:2,firstHotSecond:t/1000,lastHotSecond:recent/1000,lastHotObservationMs:at,coldRows:2,partitions:1,firstColdMonthSecond:Date.parse('2026-10-01T00:00Z')/1000,lastColdMonthEndSecond:Date.parse('2026-11-01T00:00Z')/1000}]);
+ assert.equal((await readHybridArchivedCandles(db,dir,'owner','connection',g,'1m',at/1000)).length,3);
+ assert.match(report.interpretation,/may overlap/);
 }));
