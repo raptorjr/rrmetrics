@@ -44,5 +44,12 @@ jobs:
       - name: Test continuous history preview in Chromium
         run: |
           npm install --prefix "$RUNNER_TEMP/rr-preview" --no-audit --no-fund playwright@1.52.0
-          "$RUNNER_TEMP/rr-preview/node_modules/.bin/playwright" install --with-deps chromium
+          CHROMIUM_PATH="$(command -v google-chrome)" \
+          PREVIEW_SCREENSHOT="$RUNNER_TEMP/mgc-preview.png" \
           NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/continuous-history-preview.cjs
+
+      - name: Upload the mock MGC preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: mgc-preview
+          path: ${{ runner.temp }}/mgc-preview.png
