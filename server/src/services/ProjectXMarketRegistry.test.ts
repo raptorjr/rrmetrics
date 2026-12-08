@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import {projectXMarketKey,observeProjectXContracts,readProjectXContracts,appendProjectXRollMap,readProjectXRollMap} from '../db/projectx-market-registry';
+import {projectXMarketKey,observeProjectXContracts,readProjectXContracts,appendProjectXRollMap,readProjectXRollMap,inspectMgcRegistry,registerSampleVerifiedMgcMap} from '../db/projectx-market-registry';
 const market='CON.F.US.MGC',a=market+'.Q26',b=market+'.Z26';
 const fixture=()=>{
  const db=new Database(':memory:');db.pragma('foreign_keys=ON');
@@ -42,5 +42,30 @@ test('versioned roll map preserves immutable evidence, rejects missing or incomp
   db.prepare('DELETE FROM broker_connections WHERE id=?').run('one');
   assert.equal((db.prepare('SELECT count(*) AS n FROM projectx_roll_map_versions').get() as {n:number}).n,0);
   assert.equal((db.prepare('SELECT count(*) AS n FROM projectx_roll_map_segments').get() as {n:number}).n,0);
+ }finally{db.close();}
+});
+
+
+test('fixed MGC evidence requires observed compatible contracts, is bounded and idempotent, and stays owner scoped',()=>{
+ const db=fixture();
+ try{
+  const g=market+'.G27',v=market+'.V26';
+  observeProjectXContracts(db,'a','one',[obs(a,false),obs(b,false),obs(v,false)],'exact-lookup',100);
+  assert.equal(registerSampleVerifiedMgcMap(db,'a','one',200).status,'missing-compatible-contracts');
+  observeProjectXContracts(db,'a','one',[obs(g,true,.25)],'catalogue',200);
+  assert.equal(registerSampleVerifiedMgcMap(db,'a','one',300).status,'missing-compatible-contracts');
+  observeProjectXContracts(db,'a','one',[obs(g,true)],'exact-lookup',400);
+  const result=registerSampleVerifiedMgcMap(db,'a','one',500);
+  assert.equal(result.status,'recorded');assert.equal(result.evidence?.version,1);
+  assert.equal(result.evidence?.end_trading_date_exclusive,'2026-12-01');
+  assert.equal(result.evidence?.end_hour_utc_exclusive,'2026-11-30T23:00:00.000Z');
+  assert.deepEqual(result.map?.segments.map(s=>(s as {adjustment_ticks:number}).adjustment_ticks),[883,289,0]);
+  assert.equal(result.counts.total,4);assert.equal(result.chartActivation,false);assert.equal(result.candleArchiveEnabled,false);
+  assert.equal(registerSampleVerifiedMgcMap(db,'a','one',600).status,'already-recorded');
+  assert.equal(inspectMgcRegistry(db,'a','one').evidence?.version,1);
+  assert.equal(inspectMgcRegistry(db,'b','two').map,null);
+  assert.throws(()=>registerSampleVerifiedMgcMap(db,'b','one'));
+  db.prepare('DELETE FROM broker_connections WHERE id=?').run('one');
+  assert.equal((db.prepare('SELECT count(*) AS n FROM projectx_roll_map_evidence').get() as {n:number}).n,0);
  }finally{db.close();}
 });

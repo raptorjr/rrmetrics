@@ -13,7 +13,7 @@ import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents } from '..
 import {connectMarketMirror,createMarketMirrorEvents} from '../services/ProjectXMarketMirror';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
 import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
-import {observeProjectXContracts} from '../db/projectx-market-registry';
+import {observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap} from '../db/projectx-market-registry';
 import {validMgcHistoricalProbe,readMgcHistoricalProbe} from '../services/ProjectXHistoricalProbe';
 import { readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
@@ -204,6 +204,16 @@ live.post('/api/live/mirror',async c=>{
 // per provider, cache discovery, and never authenticate or expose a bearer.
 const chartActive=new Set<string>(),chartNext=new Map<string,number>(),chartCatalogues=new Map<string,{at:number;contracts:ChartContract[]}>();
 const chartHistoryBudget=createLiveChartRequestBudget();
+// Local metadata only. No provider session, history fetch, or chart activation.
+live.post('/api/live/market-registry',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId,action=body?.action;
+ if(typeof id!=='string'||!id||id.length>128||!['inspect','register-mgc'].includes(action))return c.json({error:'Invalid market registry request.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
+ if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
+ try{return c.json(action==='register-mgc'?registerSampleVerifiedMgcMap(db,user.id,id):{status:'inspected',...inspectMgcRegistry(db,user.id,id)});}
+ catch{return c.json({error:'Market registry unavailable.'},500);}
+});
 for(const kind of ['market-catalogue','market-bars','market-history-probe'] as const)live.post('/api/live/'+kind,async c=>{
  const started=performance.now();let providerMs=0;
  const captureProvider=(ms:number)=>{providerMs=ms;};
@@ -238,7 +248,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
    const report=await readMgcHistoricalProbe(token,body.probe,signal);
    if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
    if(body.probe.step==='contract'&&report.status==='available'&&typeof report.name==='string'&&typeof report.activeContract==='boolean'){
-    try{observeProjectXContracts(db,user.id,id,[{id:body.probe.contractId,name:report.name,activeContract:report.activeContract,tickSize:typeof report.tickSize==='number'?report.tickSize:null,tickValue:typeof report.tickValue==='number'?report.tickValue:null,symbolId:typeof report.symbolId==='string'?report.symbolId:null}],'exact-lookup',now);report.registryStatus='recorded';}catch{report.registryStatus='unavailable';}
+    try{const saved=observeProjectXContracts(db,user.id,id,[{id:body.probe.contractId,name:report.name,activeContract:report.activeContract,tickSize:typeof report.tickSize==='number'?report.tickSize:null,tickValue:typeof report.tickValue==='number'?report.tickValue:null,symbolId:typeof report.symbolId==='string'?report.symbolId:null}],'exact-lookup',now);report.registryStatus=saved.recorded?'recorded':'not-updated';}catch{report.registryStatus='unavailable';}
    }
    return c.json(report);
   }

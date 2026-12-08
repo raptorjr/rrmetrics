@@ -90,4 +90,17 @@ async function runMgcContinuousProbe(request,signal,onProgress=()=>{},sleep=wait
  const {dailySeries,hourlySeries,...summary}=analysis;
  return {...report,results:report.results.map(({bars,...meta})=>meta),analysis:{...summary,dailyCount:dailySeries.length,hourlyCount:hourlySeries.length}};
 }
-module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe};
+async function runMgcRegistrySetup(request,signal,onProgress=()=>{},sleep=wait){
+ const plan=contracts.map(contractId=>({contractId,step:'contract'}));
+ const report=await runProbe(plan,{experiment:'MGC contract registry setup'},request,signal,onProgress,sleep);
+ if(signal.aborted)return report;
+ // A partial or failed lookup must never be presented as a successful setup.
+ // Read local records even if provider throttled; never auto-retry the provider.
+ const complete=!report.stopped&&report.results.length===plan.length&&report.results.every(r=>r.status==='available'&&r.registryStatus==='recorded');
+ onProgress(report.results.length,plan.length,'MGC',complete?'record map':'inspect stored records');
+ try{
+  const registry=await request('market-registry',{action:complete?'register-mgc':'inspect'},signal);
+  return {...report,registry};
+ }catch{ return {...report,stopped:report.stopped??'registry-unavailable'}; }
+}
+module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe,runMgcRegistrySetup};

@@ -51,3 +51,22 @@ test('continuous prototype runs ten fixed steps and exports a compact report wit
  const report=await runMgcContinuousProbe(async(action,body)=>{calls.push(body.probe);return {...body.probe,status:'empty-history',bars:[]};},new AbortController().signal);
  assert.equal(report.totalSteps,10);assert.equal(calls.length,10);assert.equal(report.analysis.status,'partial');assert.ok(report.results.every(r=>!Object.hasOwn(r,'bars')));
 });
+
+
+test('registry setup performs four metadata lookups and one local idempotent registration, no candles',async()=>{
+ const {runMgcRegistrySetup}=require('./liveHistoricalProbe');
+ const calls=[];
+ const report=await runMgcRegistrySetup(async(action,body)=>{calls.push([action,body]);return action==='market-registry'?{status:'recorded'}:{...body.probe,status:'available',registryStatus:'recorded'};},new AbortController().signal);
+ assert.equal(report.registry.status,'recorded');assert.equal(calls.length,5);
+ assert.ok(calls.slice(0,4).every(([action,body])=>action==='market-history-probe'&&body.probe.step==='contract'));
+ assert.deepEqual(calls.at(-1),['market-registry',{action:'register-mgc'}]);
+});
+test('a failed metadata lookup only inspects the local registry',async()=>{
+ const {runMgcRegistrySetup}=require('./liveHistoricalProbe');
+ const actions=[];
+ const report=await runMgcRegistrySetup(async(action,body)=>{
+  if(action==='market-registry'){actions.push(body.action);return {status:'inspected'};}
+  return {...body.probe,status:'available',registryStatus:'unavailable'};
+ },new AbortController().signal);
+ assert.deepEqual(actions,['inspect']);assert.equal(report.registry.status,'inspected');
+});
