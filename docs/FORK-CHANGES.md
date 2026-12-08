@@ -943,3 +943,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Reconstruct larger intraday chart candles from complete archived minute/hourly input with native/provider precedence, bounded source reads and no invented missing slots.
 
 - Persist selected-delivery minute collection on Babylon independent of browser lifetime, reusing stored journal token and shared history admission. Add advanced pause/resume and local status; no catalogue scraping or additional logins.
+
+- Follow provider-designated active deliveries of previously selected market roots using bounded metadata-only refreshes, preserving old data and collecting a seven-day overlap. No enrollment or candle downloads for unselected roots; chart adjustments remain evidence-gated.

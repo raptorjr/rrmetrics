@@ -24,6 +24,22 @@ export function initializeProjectXArchive(db:Db){
    backfill_empty_ms INTEGER NOT NULL DEFAULT 0, backfill_done INTEGER NOT NULL DEFAULT 0 CHECK(backfill_done IN (0,1)),
    forward_until_ms INTEGER NOT NULL, PRIMARY KEY(owner_id,connection_id,contract_id)
  );
+ CREATE TABLE IF NOT EXISTS archive_root_follow (
+   owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, market_key TEXT NOT NULL, contract_id TEXT NOT NULL,
+   observed_ms INTEGER NOT NULL, PRIMARY KEY(owner_id,connection_id,market_key)
+ );
+ CREATE TABLE IF NOT EXISTS archive_root_observations (
+   owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, market_key TEXT NOT NULL, observed_ms INTEGER NOT NULL,
+   contract_id TEXT NOT NULL, previous_contract_id TEXT, PRIMARY KEY(owner_id,connection_id,market_key,observed_ms)
+ );
+ CREATE TABLE IF NOT EXISTS archive_delivery_ceiling (
+   owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, contract_id TEXT NOT NULL,
+   forward_ceiling_ms INTEGER NOT NULL, PRIMARY KEY(owner_id,connection_id,contract_id)
+ );
+ CREATE TABLE IF NOT EXISTS archive_discovery_schedule (
+   owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, next_ms INTEGER NOT NULL,
+   PRIMARY KEY(owner_id,connection_id)
+ );
  CREATE TABLE IF NOT EXISTS archive_collection_settings (
    owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
    PRIMARY KEY(owner_id,connection_id)
@@ -71,7 +87,7 @@ export function setArchiveCollectionEnabled(db:Db,owner:string,connection:string
  if(!scopeValid(owner,connection)||typeof enabled!=='boolean')throw Error('Invalid archive setting.');
  db.transaction(()=>{
   db.prepare('INSERT INTO archive_collection_settings VALUES(?,?,?) ON CONFLICT(owner_id,connection_id) DO UPDATE SET enabled=excluded.enabled').run(owner,connection,enabled?1:0);
-  if(enabled)db.prepare('DELETE FROM archive_collection_attempts WHERE owner_id=? AND connection_id=?').run(owner,connection);
+  if(enabled){db.prepare('DELETE FROM archive_collection_attempts WHERE owner_id=? AND connection_id=?').run(owner,connection);db.prepare('DELETE FROM archive_discovery_schedule WHERE owner_id=? AND connection_id=?').run(owner,connection);}
  })();
 }
 export function listDueArchiveDeliveries(db:Db,now:number,limit=100){
@@ -79,7 +95,8 @@ export function listDueArchiveDeliveries(db:Db,now:number,limit=100){
  return db.prepare(`SELECT s.owner_id AS ownerId,s.connection_id AS connectionId,s.contract_id AS contractId
  FROM selected_deliveries s LEFT JOIN archive_collection_attempts a USING(owner_id,connection_id,contract_id)
  LEFT JOIN archive_collection_settings p USING(owner_id,connection_id)
- WHERE coalesce(p.enabled,1)=1 AND coalesce(a.next_ms,0)<=?
+ LEFT JOIN archive_delivery_ceiling r USING(owner_id,connection_id,contract_id)
+ WHERE coalesce(p.enabled,1)=1 AND coalesce(a.next_ms,0)<=? AND (r.forward_ceiling_ms IS NULL OR s.backfill_done=0 OR s.forward_until_ms<r.forward_ceiling_ms)
  ORDER BY coalesce(a.next_ms,0),s.first_selected_ms,s.owner_id,s.connection_id,s.contract_id LIMIT ?`).all(now,limit) as ArchiveTarget[];
 }
 export function markArchiveAttempt(db:Db,target:ArchiveTarget,status:string,next:number){
@@ -135,10 +152,11 @@ export type ArchiveWindow={direction:'backfill'|'forward';start:number;end:numbe
 export function planArchiveWindow(db:Db,owner:string,connection:string,id:string,now=Date.now()):ArchiveWindow|null{
  const row=selected(db,owner,connection,id);
  if(!row||!safeTime(now))return null;
- const at=floorMinute(now);
+ const ceiling=(db.prepare('SELECT forward_ceiling_ms FROM archive_delivery_ceiling WHERE owner_id=? AND connection_id=? AND contract_id=?').get(owner,connection,id) as {forward_ceiling_ms:number}|undefined)?.forward_ceiling_ms;
+ const at=Math.min(floorMinute(now),ceiling??Infinity);
  // Prioritize catch-up after absence, then walk backwards through bounded
  // windows. The 90-day bound is a search budget, not a retention promise.
- if(row.forward_until_ms<=at-30*MINUTE||row.backfill_done&&row.forward_until_ms<=at-5*MINUTE){
+ if(row.forward_until_ms<=at-30*MINUTE||row.backfill_done&&row.forward_until_ms<=at-5*MINUTE||ceiling!==undefined&&at===ceiling&&row.forward_until_ms<at){
   const start=Math.max(row.forward_until_ms,at-MAX_LOOKBACK),end=Math.min(at,start+WINDOW);
   return start<end?{direction:'forward',start,end,cursor:row.forward_until_ms}:null;
  }
@@ -150,6 +168,8 @@ export function commitArchiveWindow(db:Db,owner:string,connection:string,id:stri
  if(batch.contractId!==id||batch.timeframe!=='1m'||batch.requestedFrom!==window.start||batch.requestedUntil!==window.end||!aligned(window.start)||!aligned(window.end)||window.end<=window.start||window.end-window.start>WINDOW||batch.sourceLimitReached||batch.bars.some(b=>b.time*1000<window.start||b.time*1000>=window.end))throw Error('Incomplete or invalid collection window.');
  return db.transaction(()=>{
   const row=selected(db,owner,connection,id);
+  const ceiling=(db.prepare('SELECT forward_ceiling_ms FROM archive_delivery_ceiling WHERE owner_id=? AND connection_id=? AND contract_id=?').get(owner,connection,id) as {forward_ceiling_ms:number}|undefined)?.forward_ceiling_ms;
+  if(window.direction==='forward'&&ceiling!==undefined&&window.end>ceiling)throw Error('Archive delivery collection ceiling changed.');
   if(!row||window.direction==='backfill'&&(row.backfill_done||row.backfill_before_ms!==window.cursor||window.end!==window.cursor||window.start<row.backfill_floor_ms)||window.direction==='forward'&&(row.forward_until_ms!==window.cursor||window.start<window.cursor)||!['backfill','forward'].includes(window.direction))throw Error('Stale archive cursor.');
   const result=recordArchiveBatch(db,owner,connection,id,batch);
   db.prepare(`INSERT INTO collection_windows VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner_id,connection_id,contract_id,start_ms,end_ms) DO UPDATE SET observed_ms=excluded.observed_ms,row_count=excluded.row_count`).run(owner,connection,id,window.start,window.end,batch.receivedAt,batch.bars.length);

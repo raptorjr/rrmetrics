@@ -18,8 +18,9 @@ import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,r
 import {readContinuousHistoryPage,continuousHistoryPlan,verifiedNativeIntradayScope} from '../services/ProjectXContinuousHistory';
 import { readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
-import {getProjectXArchive,existingProjectXArchive,selectArchiveDelivery,recordArchiveBatch,archiveCollectionEnabled,setArchiveCollectionEnabled,archiveCollectionStatus,type NativeArchiveBatch} from '../db/projectx-candle-archive';
+import {getProjectXArchive,existingProjectXArchive,selectArchiveDelivery,recordArchiveBatch,archiveCollectionEnabled,setArchiveCollectionEnabled,archiveCollectionStatus,type ArchiveTarget,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 import {createPersistentArchiveCollector,type ArchivePermit} from '../services/ProjectXArchiveCollector';
+import {discoverSelectedArchiveRoots,followSelectedArchiveRoots} from '../services/ProjectXArchiveDiscovery';
 import {createHash} from 'node:crypto';
 import {readHybridArchivedCandles,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
@@ -211,16 +212,15 @@ live.post('/api/live/mirror',async c=>{
 const chartActive=new Set<string>(),chartNext=new Map<string,number>(),chartCatalogues=new Map<string,{at:number;contracts:ChartContract[]}>();
 const chartHistoryBudget=createLiveChartRequestBudget();
 const archiveRejectedTokens=new Map<string,string>();
-// No new login or catalogue lookup: only a still-authorized stored journal
-// token for an already enrolled delivery, with the same Live history gate.
+// No new login: only a still-authorized stored journal token for an
+// enrolled market, with the same Live history gate.
 let persistentArchiveRunning=false;
 export async function pollPersistentProjectXArchive(db:Db,env:Env){
  if(persistentArchiveRunning||!readLiveAccessDigest())return;
  const archive=existingProjectXArchive();if(!archive)return;
  persistentArchiveRunning=true;
  try{
-  const collector=createPersistentArchiveCollector({
-   acquire:async(target):Promise<ArchivePermit|null>=>{
+  const acquire=async(target:ArchiveTarget):Promise<ArchivePermit|null>=>{
     const {ownerId,connectionId:id}=target,at=Date.now(),digest=readLiveAccessDigest();
     const free=()=>!chartActive.has(id)&&(chartNext.get(id)??0)<=Date.now()&&!(mirrorNext.get(id)?.source==='provider'&&mirrorNext.get(id)!.until>Date.now());
     if(!digest||!free()||!archiveCollectionEnabled(archive,ownerId,id))return null;
@@ -239,7 +239,11 @@ export async function pollPersistentProjectXArchive(db:Db,env:Env){
      },release:()=>{chartActive.delete(id);},
      backoff:ms=>{chartHistoryBudget.backoff(ms);chartNext.set(id,Date.now()+ms);},
      rejectToken:()=>{archiveRejectedTokens.set(id,fingerprint);}};
-   },
+   };
+  // A metadata refresh consumes this poll's single provider step. Only
+  // enrolled roots can be followed; unrelated catalogue entries are ignored.
+  if(await discoverSelectedArchiveRoots(archive,acquire,(token,signal)=>readChartContracts(token,signal)))return;
+  const collector=createPersistentArchiveCollector({acquire,
    read:async(token,target,window,signal)=>{
     const native:NativeArchiveBatch[]=[];
     await readChartHistoryPage(token,target.contractId,{timeframe:'1m',before:window.end},signal,fetch,Date.now,undefined,window.start,b=>native.push(b));
@@ -323,6 +327,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
    if(!catalogueCached){
     chartCatalogues.set(id,{at:Date.now(),contracts:result.contracts});
     try{observeProjectXContracts(db,user.id,id,result.contracts,'catalogue',now);registryStatus='recorded';}catch{registryStatus='unavailable';}
+    try{const archive=existingProjectXArchive();if(archive)followSelectedArchiveRoots(archive,user.id,id,result.contracts,now);}catch{/* chart catalogue remains usable */}
    }else delay=0;
    const continuousHistories=[];
    for(const contract of result.contracts){
