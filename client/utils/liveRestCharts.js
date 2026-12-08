@@ -4,14 +4,14 @@ const {chartRequestDetails,safeChartServerTiming}=require('./liveChartLoadDiagno
 const {selectLiveStartupMarket}=require('./liveWorkspaceLayout');
 // Background REST polling still has a cadence; startup/history uses server admission.
 const MAX_BARS=5000,REST_POLL_MS=2250;
-function providerChartMarkets(contracts){
+function providerChartMarkets(contracts,continuousHistory=null){
  if(!Array.isArray(contracts)||contracts.length>1000)throw Error('Invalid contract catalogue.');
  const names=new Map(),ids=new Set();
  for(const c of contracts){
   if(!c||typeof c.id!=='string'||!c.id||ids.has(c.id)||typeof c.name!=='string'||!c.name||!Number.isFinite(c.tickSize)||c.tickSize<=0||!Number.isFinite(c.tickValue)||c.tickValue<=0)throw Error('Invalid provider contract.');
   ids.add(c.id);names.set(c.name,(names.get(c.name)||0)+1);
  }
- return contracts.map(c=>({key:c.id,instrument:c.name.replace(/[FGHJKMNQUVXZ]\d{1,4}$/,''),sourceSymbol:c.name,displaySymbol:names.get(c.name)>1?c.name+' ['+c.id+']':c.name,label:c.description||c.name,baseTimeframe:'1m',availableTimeframes:LIVE_INTERVALS,contract:c}));
+ return contracts.map(c=>({key:c.id,instrument:c.name.replace(/[FGHJKMNQUVXZ]\d{1,4}$/,''),sourceSymbol:c.name,displaySymbol:names.get(c.name)>1?c.name+' ['+c.id+']':c.name,label:c.description||c.name,baseTimeframe:'1m',availableTimeframes:LIVE_INTERVALS,contract:c,...(continuousHistory?.contractId===c.id&&c.activeContract===true&&Number.isSafeInteger(continuousHistory.version)&&continuousHistory.version>0?{continuousHistory:{version:continuousHistory.version,firstTradingDate:continuousHistory.firstTradingDate,endTradingDateExclusive:continuousHistory.endTradingDateExclusive}}:{})}));
 }
 function mergeRestBars(previous,incoming,initial=false){
  if(!Array.isArray(incoming)||incoming.length>MAX_BARS)throw Error('Invalid chart bars.');
@@ -100,11 +100,23 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
  async function readHistoricalPage(symbol,timeframe,before,dailyMode){
   const market=markets.find(m=>m.displaySymbol===symbol);
   if(!market)throw Error('Provider market is unavailable.');
-  const data=await serial('market-bars',{contractId:market.key,initial:false,history:{timeframe,before:before*1000,...(dailyMode?{dailyMode}:{})}});
-  if(!alive()||data?.contractId!==market.key||data.timeframe!==timeframe||data.before!==before*1000||!Number.isFinite(data.receivedAt)||!Array.isArray(data.bars)||data.bars.length>1000||data.bars.some(b=>b.time>before||(!dailyMode||dailyMode==='older')&&b.time===before))throw Error('Invalid history page.');
-  const mergedAt=diagnostics?.elapsed(),bars=mergeRestBars([],data.bars);
-  if(diagnostics)diagnostics.mark('history page validation and merge',{contract:market.key,timeframe,...(dailyMode?{dailyMode}:{}),count:bars.length,durationMs:diagnostics.elapsed()-mergedAt});
-  return {bars,searchedFrom:data.searchedFrom/1000,receivedAt:data.receivedAt};
+  const version=['1d','1h'].includes(timeframe)?market.continuousHistory?.version:undefined;
+  let cursor=before,mode=dailyMode,bars=[],searchedFrom=null,receivedAt=null;
+  // Follow at most two known rollover continuations. Every request is
+  // serialized and separately admitted by the server budget. Refresh and
+  // other timeframes retain the existing single-page path.
+  for(let page=0;page<3;page++){
+   const data=await serial('market-bars',{contractId:market.key,initial:false,history:{timeframe,before:cursor*1000,...(mode?{dailyMode:mode}:{}),...(version?{continuousVersion:version}:{})}});
+   if(!alive()||data?.contractId!==market.key||data.timeframe!==timeframe||data.before!==cursor*1000||!Number.isFinite(data.receivedAt)||!Array.isArray(data.bars)||data.bars.length>1000||data.bars.some(b=>b.time>cursor||(!mode||mode==='older')&&b.time===cursor)||version&&data.continuousVersion!==version)throw Error('Invalid history page.');
+   if(version&&data.bars.some(b=>b.sourceContractId!==data.sourceContractId||!Number.isSafeInteger(b.adjustmentTicks)))throw Error('Invalid continuous candle provenance.');
+   const mergedAt=diagnostics?.elapsed(),validated=mergeRestBars([],data.bars);
+   if(diagnostics)diagnostics.mark('history page validation and merge',{contract:market.key,timeframe,...(mode?{dailyMode:mode}:{}),count:validated.length,durationMs:diagnostics.elapsed()-mergedAt});
+   bars=mergeRestBars(bars,validated).slice(-1000);searchedFrom=data.searchedFrom/1000;receivedAt??=data.receivedAt;
+   if(!version||mode==='refresh'||bars.length>=1000||data.nextBefore==null)break;
+   if(!Number.isSafeInteger(data.nextBefore)||data.nextBefore%60000||data.nextBefore>=cursor*1000||data.nextBefore<=0||data.nextBefore!==data.searchedFrom||validated.some(b=>b.time*1000<data.nextBefore))throw Error('Invalid continuous history continuation.');
+   cursor=data.nextBefore/1000;if(timeframe==='1d')mode='older';
+  }
+  return {bars,searchedFrom,receivedAt};
  }
  function setVisible(symbols){visible=[...new Set(symbols)].filter(s=>markets.some(m=>m.displaySymbol===s));}
  async function tick(){
@@ -118,7 +130,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
    onStatus('Loading Topstep markets…');
    const result=await serial('market-catalogue',{});
    if(!alive())return;
-   markets=providerChartMarkets(result.contracts);
+   markets=providerChartMarkets(result.contracts,result.continuousHistory);
    if(!markets.length){onStatus('No contracts returned by Topstep.');publish();return;}
    const savedLayout=await initialLayout;
    if(!alive())return;

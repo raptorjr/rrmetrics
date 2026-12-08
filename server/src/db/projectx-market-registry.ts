@@ -120,3 +120,23 @@ export function registerSampleVerifiedMgcMap(db:Db,owner:string,connectionId:str
   return {status:'recorded' as const,...inspectMgcRegistry(db,owner,connectionId)};
  })();
 }
+
+
+export type MgcLiveMap={version:number;contractId:string;tickSize:number;firstTradingDate:string;endTradingDateExclusive:string;endHourUtcExclusive:string;segments:Segment[]};
+export function readMgcLiveMap(db:Db,owner:string,connectionId:string,active:{id:string;activeContract:boolean;tickSize:number}|undefined):MgcLiveMap|null{
+ if(!active||active.id!==MGC_MARKET+'.G27'||!active.activeContract||active.tickSize!==.1)return null;
+ if(!owns(db,owner,connectionId))throw Error('Unknown market registry scope.');
+ const evidence=mgcEvidence(db,connectionId);
+ if(!evidence||evidence.end_trading_date_exclusive!==MGC_END_DATE||evidence.end_hour_utc_exclusive!==MGC_END_HOUR)return null;
+ const stored=readProjectXRollMap(db,owner,connectionId,MGC_MARKET,evidence.version);
+ const meta=stored?.meta as {evidence:string;tick_size:number;method:string}|undefined;
+ if(!meta||meta.evidence!=='sample-verified'||meta.tick_size!==active.tickSize||meta.method!=='prior-session-close-additive')return null;
+ const rows=stored!.segments as {contract_id:string;first_trading_date:string;first_hour_utc:string;adjustment_ticks:number}[];
+ const segments=rows.map(r=>({contractId:r.contract_id,firstTradingDate:r.first_trading_date,firstHourUtc:r.first_hour_utc,adjustmentTicks:r.adjustment_ticks}));
+ // This release supports only the independently observed map; don't
+ // accidentally use an unrelated future version or changed source anchor.
+ if(JSON.stringify(segments)!==JSON.stringify(MGC_MAP.segments))return null;
+ const known=db.prepare('SELECT tick_size FROM projectx_market_contracts WHERE broker_connection_id=? AND market_key=? AND contract_id=?');
+ if(segments.some(s=>(known.get(connectionId,MGC_MARKET,s.contractId) as {tick_size:number}|undefined)?.tick_size!==active.tickSize))return null;
+ return {version:evidence.version,contractId:active.id,tickSize:active.tickSize,firstTradingDate:segments[0].firstTradingDate,endTradingDateExclusive:evidence.end_trading_date_exclusive,endHourUtcExclusive:evidence.end_hour_utc_exclusive,segments};
+}

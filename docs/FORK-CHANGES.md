@@ -911,3 +911,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - December 8, 2026: Add owner/connection-scoped ProjectX exact-delivery metadata registry and versioned roll-map storage foundation. Fresh existing catalogue/exact-lookup observations retain disappeared contracts and dated active status. Additive SQLite schema, no historical candle persistence, automatic roll selection, chart behavior or execution changes.
 
 - December 8, 2026: Add explicit MGC registry setup diagnostic, bounded sample-verified map evidence and idempotent local registration after exact metadata lookup. Reports stored records and map versions; no chart activation or candle archiving.
+
+- December 8, 2026: First MGC continuous Live daily/hourly integration from registered versioned map; exact active G27 quotes and minute tail preserved. On-demand bounded pages with source provenance and existing rate admission; no historical candle storage or other market/timeframe changes.

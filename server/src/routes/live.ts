@@ -13,8 +13,9 @@ import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents } from '..
 import {connectMarketMirror,createMarketMirrorEvents} from '../services/ProjectXMarketMirror';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
 import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
-import {observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap} from '../db/projectx-market-registry';
+import {observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,readMgcLiveMap} from '../db/projectx-market-registry';
 import {validMgcHistoricalProbe,readMgcHistoricalProbe} from '../services/ProjectXHistoricalProbe';
+import {readContinuousHistoryPage,continuousHistoryPlan} from '../services/ProjectXContinuousHistory';
 import { readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,verifyLiveAuthorization,issueTrustedLiveSession,LIVE_TRUST_SECONDS } from '../services/live-access';
@@ -261,15 +262,27 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
     chartCatalogues.set(id,{at:Date.now(),contracts:result.contracts});
     try{observeProjectXContracts(db,user.id,id,result.contracts,'catalogue',now);registryStatus='recorded';}catch{registryStatus='unavailable';}
    }else delay=0;
-   return c.json({...result,registryStatus,timing:timing(catalogueCached?'cache':'provider',readAt)});
+   let continuousHistory=null;
+   try{const map=readMgcLiveMap(db,user.id,id,result.contracts.find(c=>c.id==='CON.F.US.MGC.G27'));if(map)continuousHistory={contractId:map.contractId,version:map.version,firstTradingDate:map.firstTradingDate,endTradingDateExclusive:map.endTradingDateExclusive};}catch{/* registry unavailable: exact-contract source remains available */}
+   return c.json({...result,continuousHistory,registryStatus,timing:timing(catalogueCached?'cache':'provider',readAt)});
   }
   if(typeof body.contractId!=='string'||typeof body.initial!=='boolean'||!cached?.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
   if(body.completedMinute!==undefined&&(!Number.isSafeInteger(body.completedMinute)||body.initial||body.completedMinute%60000!==0||body.completedMinute<Date.now()-86400000||body.completedMinute+60000>Date.now()))return c.json({error:'Invalid completed candle request.'},400);
   if(body.history!==undefined&&(body.initial||body.completedMinute!==undefined||!validChartHistoryPage(body.history)))return c.json({error:'Invalid historical page request.'},400);
-  const admission=chartHistoryBudget.reserve();
-  if(!admission.allowed)return throttle(admission.retryAfterMs,admission.providerBackoff?'provider_rate_limited':'chart_budget');
+  const version=body.history?.continuousVersion;
+  let continuousMap=null;
+  if(version!==undefined){
+   if(!Number.isSafeInteger(version)||version<1||!['1d','1h'].includes(body.history.timeframe))return c.json({error:'Invalid continuous history version.'},400);
+   continuousMap=readMgcLiveMap(db,user.id,id,cached?.contracts.find(c=>c.id===body.contractId));
+   if(!continuousMap||continuousMap.version!==version)return c.json({error:'Continuous history map unavailable; reconnect charts.'},409);
+  }
+  // A local empty boundary consumes no provider allowance.
+  if(!continuousMap||continuousHistoryPlan(continuousMap,body.history)){
+   const admission=chartHistoryBudget.reserve();
+   if(!admission.allowed)return throttle(admission.retryAfterMs,admission.providerBackoff?'provider_rate_limited':'chart_budget');
+  }
   const barsReadAt=performance.now();
-  const bars=body.history!==undefined?await readChartHistoryPage(token,body.contractId,body.history,signal,fetch,Date.now,captureProvider):await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute,captureProvider);
+  const bars=continuousMap?await readContinuousHistoryPage(token,continuousMap,body.history,signal,fetch,Date.now,captureProvider):body.history!==undefined?await readChartHistoryPage(token,body.contractId,body.history,signal,fetch,Date.now,captureProvider):await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute,captureProvider);
   if(cached)cached.at=Date.now();
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
   return c.json({...bars,timing:timing('provider',barsReadAt)});

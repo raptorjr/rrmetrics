@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import {projectXMarketKey,observeProjectXContracts,readProjectXContracts,appendProjectXRollMap,readProjectXRollMap,inspectMgcRegistry,registerSampleVerifiedMgcMap} from '../db/projectx-market-registry';
+import {projectXMarketKey,observeProjectXContracts,readProjectXContracts,appendProjectXRollMap,readProjectXRollMap,inspectMgcRegistry,registerSampleVerifiedMgcMap,readMgcLiveMap} from '../db/projectx-market-registry';
 const market='CON.F.US.MGC',a=market+'.Q26',b=market+'.Z26';
 const fixture=()=>{
  const db=new Database(':memory:');db.pragma('foreign_keys=ON');
@@ -67,5 +67,22 @@ test('fixed MGC evidence requires observed compatible contracts, is bounded and 
   assert.throws(()=>registerSampleVerifiedMgcMap(db,'b','one'));
   db.prepare('DELETE FROM broker_connections WHERE id=?').run('one');
   assert.equal((db.prepare('SELECT count(*) AS n FROM projectx_roll_map_evidence').get() as {n:number}).n,0);
+ }finally{db.close();}
+});
+
+
+test('continuous map is exposed only for the independently verified version and matching active zero-offset delivery',()=>{
+ const db=fixture();
+ try{
+  const g=market+'.G27';
+  observeProjectXContracts(db,'a','one',[obs(a,false),obs(b,false),obs(g,true)],'exact-lookup',100);
+  assert.equal(readMgcLiveMap(db,'a','one',obs(g,true)),null);
+  registerSampleVerifiedMgcMap(db,'a','one',200);
+  assert.equal(readMgcLiveMap(db,'a','one',obs(g,true))?.version,1);
+  assert.equal(readMgcLiveMap(db,'a','one',obs(g,false)),null);
+  assert.equal(readMgcLiveMap(db,'a','one',obs(market+'.J27',true)),null);
+  assert.equal(readMgcLiveMap(db,'a','one',obs(g,true,.25)),null);
+  assert.equal(readMgcLiveMap(db,'b','two',obs(g,true)),null);
+  assert.throws(()=>readMgcLiveMap(db,'b','one',obs(g,true)));
  }finally{db.close();}
 });
