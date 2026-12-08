@@ -24,7 +24,7 @@ import {discoverSelectedArchiveRoots,followSelectedArchiveRoots} from '../servic
 import {collectArchiveRollEvidence} from '../services/ProjectXArchiveRollEvidence';
 import {collectInitialArchiveHistory} from '../services/ProjectXInitialHistory';
 import {createHash} from 'node:crypto';
-import {readHybridArchivedCandles,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
+import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,verifyLiveAuthorization,issueTrustedLiveSession,LIVE_TRUST_SECONDS } from '../services/live-access';
 
@@ -286,6 +286,21 @@ live.post('/api/live/market-archive-step',async c=>{
   if(body.enabled!==undefined)setArchiveCollectionEnabled(archive,user.id,id,body.enabled);
   return c.json(archiveCollectionStatus(archive,user.id,id,contractId,body.coverage===true));
  }catch{return c.json({error:'Local history archive unavailable.'},502);}
+});
+
+// Local historical reads intentionally do not require the broker connection
+// to exist or its token to be valid. Keep the existing Live trust gate and
+// implicit local owner's scope; never accept a caller-supplied owner/path.
+live.post('/api/live/market-archive-range',async c=>{
+ const body=await c.req.json().catch(()=>null),user=c.get('user');
+ if(!validArchiveRangeQuery(body))return c.json({error:'Invalid archive range.'},400);
+ try{
+  const archive=existingProjectXArchive();
+  if(!archive)return c.json({error:'No local history archive.'},404);
+  const result=await readHybridArchiveRange(archive,PROJECTX_PARQUET_DIR,user.id,body);
+  if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
+  return c.json(result);
+ }catch{return c.json({error:'Local archive range unavailable.'},502);}
 });
 
 // Explicit local verified-map registration; no provider session or history fetch.

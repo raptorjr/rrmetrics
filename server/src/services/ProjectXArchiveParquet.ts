@@ -116,13 +116,52 @@ export async function readHybridArchivedCandles(db:Db,root:string,owner:string,c
  }
  return rows.slice(-limit).map(({observed_ms,...bar})=>bar);
 }
+// Forward native archive pages are independent of provider availability.
+// Limit calendar span as well as rows; each request touches at most three
+// monthly partitions. The cursor is exclusive of previously emitted rows.
+export const ARCHIVE_RANGE_MAX_SECONDS=31*86400;
+export const ARCHIVE_RANGE_MAX_ROWS=5000;
+export function validArchiveRangeQuery(value:unknown):value is {connectionId:string;contractId:string;timeframe:string;start:number;end:number;after?:number;limit:number}{
+ if(!value||typeof value!=='object'||Array.isArray(value))return false;
+ const v=value as Record<string,unknown>;
+ return typeof v.connectionId==='string'&&v.connectionId.length>0&&v.connectionId.length<=128&&!!projectXMarketKey(v.contractId)&&typeof v.timeframe==='string'&&TF.has(v.timeframe)
+ &&typeof v.start==='number'&&Number.isSafeInteger(v.start)&&v.start>=0&&typeof v.end==='number'&&Number.isSafeInteger(v.end)&&v.end>v.start&&v.end-v.start<=ARCHIVE_RANGE_MAX_SECONDS&&v.end<=253402300799
+ &&typeof v.limit==='number'&&Number.isSafeInteger(v.limit)&&v.limit>=1&&v.limit<=ARCHIVE_RANGE_MAX_ROWS
+ &&(v.after===undefined||typeof v.after==='number'&&Number.isSafeInteger(v.after)&&v.after>=v.start&&v.after<v.end);
+}
+export async function readHybridArchiveRange(db:Db,root:string,owner:string,query:unknown){
+ if(!validArchiveRangeQuery(query))throw Error('Invalid native archive range.');
+ const {connectionId,contractId,timeframe,start,end,after,limit}=query;
+ const scope={owner_id:owner,connection_id:connectionId,contract_id:contractId,timeframe};
+ if(!scopeValid(scope))throw Error('Invalid archive scope.');
+ const args=scopeArgs(scope),from=after===undefined?start:after+1;
+ const snapshot=db.transaction(()=>({
+  hot:db.prepare('SELECT '+columns+' FROM native_candles WHERE '+where+' AND time>=? AND time<? ORDER BY time LIMIT ?').all(...args,from,end,limit+1) as Row[],
+  cold:db.prepare('SELECT * FROM parquet_partitions WHERE '+where+' AND month_start<? AND month_end>? ORDER BY month_start').all(...args,end,from) as Manifest[],
+ }))();
+ // A 31-day range can intersect three months in February. Never trust
+ // an unbounded/corrupt manifest to expand the work.
+ if(snapshot.cold.length>3)throw Error('Invalid archive partition range.');
+ if(snapshot.hot.some(r=>!validRow(r,from,end)))throw Error('Invalid archive hot row.');
+ let rows=snapshot.hot;
+ for(const p of snapshot.cold){
+  if(rows.length>limit&&rows[limit].time<p.month_start)break;
+  const cold=(await readPartition(root,p)).filter(r=>r.time>=from&&r.time<end);
+  rows=mergeRows(cold,rows).slice(0,limit+1);
+ }
+ const hasMore=rows.length>limit;
+ const bars=rows.slice(0,limit).map(({observed_ms,...bar})=>bar);
+ const fingerprint=createHash('sha256').update(JSON.stringify({connectionId,contractId,timeframe,start,end,after:after??null,bars})).digest('hex');
+ return {contractId,timeframe,start,end,bars,nextAfter:hasMore?bars[bars.length-1].time:null,fingerprint,
+  source:'local-native-archive' as const,completeCoverage:false};
+}
 let running=false;
 export async function runProjectXArchiveCompaction(){
  if(running)return;
- // Do not create an archive on an installation which has never selected
- // a market. No provider credentials or network calls are needed.
- try{await fs.access(path.join(DATA_DIR,'projectx-history.sqlite'));}catch{return;}
  running=true;
- try{await compactNextProjectXPartition(getProjectXArchive(),PROJECTX_PARQUET_DIR);}
- finally{running=false;}
+ try{
+  // Do not create an archive until a market has been selected.
+  try{await fs.access(path.join(DATA_DIR,'projectx-history.sqlite'));}catch{return;}
+  await compactNextProjectXPartition(getProjectXArchive(),PROJECTX_PARQUET_DIR);
+ }finally{running=false;}
 }
