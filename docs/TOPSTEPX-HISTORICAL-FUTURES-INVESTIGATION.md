@@ -4,7 +4,7 @@ Investigation snapshot 2026-12-07. RR Metrics source baseline `a6ce998`. Shared 
 
 ## Conclusion
 
-RR Metrics can offer a single market selector and build representative, session-aligned hourly and daily history if ProjectX returns the required expired deliveries at those resolutions. A third-party Gateway client reports this works for MNQ. TopstepX candle-for-candle parity is unverified. The browser capture now establishes that TopstepX requests market-root history from its own chart service. The June MGC delivery, actual historical roll schedule, and adjustment policy remain unobserved. Expired sub-hour data is the main constraint on a Gateway-only solution. Keep exact delivery as the live identity and use market-root continuity for historical display.
+RR Metrics can offer a single market selector and build representative, session-aligned hourly and daily history if ProjectX returns the required expired deliveries at those resolutions. A third-party Gateway client reports this works for MNQ. The independent December 8 sample matches 8/8 daily and 9/10 hourly OHLC rows. Full-history parity remains unverified. The browser capture now establishes that TopstepX requests market-root history from its own chart service. The MGC sample supports the Q26 → Z26 → G27 reconstruction, with TopstepX’s general roll and adjustment policy still unknown. Expired sub-hour data is the main constraint on a Gateway-only solution. Keep exact delivery as the live identity and use market-root continuity for historical display.
 
 ## Numerical evidence
 
@@ -81,4 +81,46 @@ Follow-up: Connections → Diagnostics → Check MGC rollover adjustment perform
 
 Three overlap requests succeeded. The predeclared previous-session close hypothesis yields Q26→Z26 July 28: 4088.0−4028.6=59.4; Z26→G27 November 24: 3583.8−3554.9=28.9. Total 88.3 exactly reproduces all four June 15 TopstepX OHLC values from raw Q26. Crossover-session close yields 89.9, crossover-session open 79.5. Of 42 exploratory close pairs, a second pair (July 27 and November 19) also totals 88.3; the independently chosen volume crossover hypothesis is compelling but not conclusive. Do not treat this calibration as independent validation.
 
-New read-only prototype button runs ten fixed history requests: three native daily series June–November and seven bounded hourly sample/roll windows. Re-derive offsets from the actual synchronized previous-session closes, retain raw OHLCV and exact delivery provenance, assign fixed candidate roll boundaries July 29 and November 25 by native daily date and preceding 17:00 Chicago hour boundary. Reconstruct in integer ticks; never infer missing anchors or interpolate missing bars. Export compact daily and hourly samples from all three segments including cutovers, with explicit missing rows and raw vs adjusted values. Native daily Thanksgiving grouping is intentionally not repaired here; compare November 27 with that limitation. No persistence, order, chart behavior or private endpoint changes. Compare independent daily dates (June 16, July 28–29, August 10–11, November 24–25 and 30) and selected hourly timestamps with the same ETH TopstepX chart. Runtime results and general rollover rule remain unverified.
+New read-only prototype button runs ten fixed history requests: three native daily series June–November and seven bounded hourly sample/roll windows. Re-derive offsets from the actual synchronized previous-session closes, retain raw OHLCV and exact delivery provenance, assign fixed candidate roll boundaries July 29 and November 25 by native daily date and preceding 17:00 Chicago hour boundary. Reconstruct in integer ticks; never infer missing anchors or interpolate missing bars. Export compact daily and hourly samples from all three segments including cutovers, with explicit missing rows and raw vs adjusted values. Native daily Thanksgiving grouping is intentionally not repaired here; compare November 27 with that limitation. No persistence, order, chart behavior or private endpoint changes. Compare independent daily dates (June 16, July 28–29, August 10–11, November 24–25 and 30) and selected hourly timestamps with the same ETH TopstepX chart. The runtime sample and independent chart comparison are recorded below. The general rollover rule remains unverified.
+
+## December 8 independent TopstepX MGC chart comparison
+
+Compared the user-exported prototype from PR #207 (`586662f`) against the existing authenticated TopstepX chart (build 2.4.47.2, displayed `MGCG27`, ETH). Used the normal daily and hourly controls, Go to, and the crosshair. Read OHLC and the Volume legend with the crosshair date or time label visible. The earlier browser request evidence above identifies `/MGC` for daily and 30-minute history. This comparison added chart observations and did not inspect hourly request payloads or delivery metadata. Restored the original three-chart layout and intervals (1h/5m/1m). ETH and the display timezone were kept throughout.
+
+The export contained 127 daily candles and 274 sampled hourly candles. It applied +88.3 to Q26, +28.9 to Z26 and 0 to G27, using prior-session close gaps of 59.4 and 28.9. June 15 daily was the calibration and is excluded below. Each row shows TopstepX OHLC and displayed volume alongside the prototype's full volume count. A matching OHLC row means all four fields agree at the 0.1 price tick. Volume is the chart's abbreviated display and cannot establish exact equality.
+
+### Daily ETH trading dates (2026)
+
+| Trading date | TopstepX OHLC | OHLC vs prototype | TopstepX volume | Prototype volume |
+| --- | --- | --- | ---: | ---: |
+| 2026-06-16 | 4419.6 / 4464.8 / 4415.0 / 4441.6 | Match | 232.46K | 232460 |
+| 2026-07-28 | 4168.8 / 4174.3 / 4099.4 / 4116.9 | Match | 191.06K | 191057 |
+| 2026-07-29 | 4110.9 / 4205.5 / 4082.7 / 4155.4 | Match | 244.73K | 244731 |
+| 2026-08-10 | 4428.9 / 4482.8 / 4402.6 / 4477.6 | Match | 239.44K | 239439 |
+| 2026-08-11 | 4479.4 / 4524.0 / 4444.7 / 4457.0 | Match | 286.21K | 286313 |
+| 2026-11-24 | 3665.3 / 3705.9 / 3574.1 / 3583.8 | Match | 353.02K | 353017 |
+| 2026-11-25 | 3586.0 / 3619.2 / 3453.6 / 3617.7 | Match | 392.02K | 392021 |
+| 2026-11-30 | 3684.0 / 3731.7 / 3634.3 / 3652.8 | Match | 334.47K | 334474 |
+
+Daily labels identify trading sessions. The prototype's native daily timestamps at 00:00 UTC are date keys for this comparison. August 11 volume (286.21K versus 286313, which rounds to 286.31K) differs beyond display precision. The other seven daily volumes agree at the displayed precision.
+
+### Hourly ETH bar starts (2026)
+
+| UTC start | TopstepX crosshair label | TopstepX OHLC | OHLC vs prototype | TopstepX volume | Prototype volume |
+| --- | --- | --- | --- | ---: | ---: |
+| 2026-06-15 14:00 | Jun 15 16:00 | 4464.9 / 4480.0 / 4463.4 / 4466.9 | Match | 20.86K | 20863 |
+| 2026-07-28 20:00 | Jul 28 22:00 | 4114.2 / 4119.0 / 4110.3 / 4116.9 | Match | 3.34K | 3338 |
+| 2026-07-28 22:00 | Jul 29 00:00 | 4110.9 / 4122.6 / 4101.6 / 4106.2 | Match | 4.8K | 4796 |
+| 2026-07-29 14:00 | Jul 29 16:00 | 4094.1 / 4097.4 / 4082.7 / 4092.4 | Match | 17.91K | 17915 |
+| 2026-08-10 14:00 | Aug 10 16:00 | 4405.3 / 4440.1 / 4404.9 / 4434.0 | Match | 21.42K | 21421 |
+| 2026-11-24 21:00 | Nov 24 22:00 | 3580.2 / 3584.4 / 3576.9 / 3583.8 | Match | 3.62K | 3615 |
+| 2026-11-24 23:00 | Nov 25 00:00 | 3586.0 / 3596.1 / 3575.0 / 3577.9 | Match | 10.41K | 10406 |
+| 2026-11-25 15:00 | Nov 25 16:00 | 3498.6 / 3500.3 / 3453.6 / 3472.6 | Match | 33.42K | 33418 |
+| 2026-11-27 15:00 | Nov 27 16:00 | 3663.9 / 3665.4 / 3642.7 / 3654.1 | Open −0.1 (prototype 3664.0) | 17.67K | 17667 |
+| 2026-11-30 15:00 | Nov 30 16:00 | 3679.7 / 3687.0 / 3658.8 / 3666.8 | Match | 23.93K | 23931 |
+
+The toolbar read UTC+1 on December 8. Crosshair labels aligned with UTC+2 for June through August and UTC+1 in November. The adjacent observed close and reopen bars align with the Chicago ETH maintenance break (16:00–17:00). July 28 at 20:00 and 22:00 UTC maps to 15:00 and 17:00 CDT. November 24 at 21:00 and 23:00 UTC maps to 15:00 and 17:00 CST. The reopen bars belong to the next trading dates, July 29 and November 25.
+
+Nine hourly candles match all OHLC fields. On November 27 at 15:00 UTC the open differs by one tick and the other three fields match. Nine hourly volumes agree at display precision. July 29 at 14:00 UTC shows 17.91K versus 17915, exactly at the display rounding boundary. The chart abbreviation leaves that comparison ambiguous. All 18 requested bars were observed. Exact TopstepX volume counts and the cause of the price and volume differences remain unknown.
+
+The samples support the fixed additive adjustments and both candidate cutovers, including the hours immediately before and after the reopening at each roll. They leave the general roll-selection and adjustment rules, older minute coverage and full-series parity unresolved. The prototype still leaves the native Thanksgiving daily aggregation as described above.
