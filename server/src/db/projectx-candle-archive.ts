@@ -176,11 +176,17 @@ export function selectArchiveDelivery(db:Db,owner:string,connection:string,contr
  const root=projectXMarketKey(contract.id);
  if(!scopeValid(owner,connection)||!root||typeof contract.name!=='string'||!contract.name.length||contract.name.length>80||!finite(contract.tickSize)||contract.tickSize<=0||!safeTime(now))return false;
  const at=floorMinute(now);
+ return db.transaction(()=>{
+ const alreadySelected=db.prepare('SELECT 1 FROM selected_deliveries WHERE owner_id=? AND connection_id=? AND market_key=? LIMIT 1').get(owner,connection,root);
  db.prepare(`INSERT INTO selected_deliveries(owner_id,connection_id,contract_id,market_key,name,tick_size,first_selected_ms,last_selected_ms,backfill_before_ms,backfill_floor_ms,forward_until_ms)
  VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,connection_id,contract_id) DO UPDATE SET name=excluded.name,tick_size=excluded.tick_size,last_selected_ms=excluded.last_selected_ms
  WHERE excluded.last_selected_ms>=last_selected_ms+60000 OR name<>excluded.name OR tick_size<>excluded.tick_size`)
  .run(owner,connection,contract.id,root,contract.name,contract.tickSize,now,now,at,Math.max(0,at-MAX_LOOKBACK),at);
+ // A newly enrolled root must not wait for the previous catalogue's
+ // six-hour refresh. Repeated chart requests never reset the schedule.
+ if(!alreadySelected)db.prepare('DELETE FROM archive_discovery_schedule WHERE owner_id=? AND connection_id=?').run(owner,connection);
  return true;
+ })();
 }
 function validateBatch(batch:NativeArchiveBatch){
  const step=STEPS[batch.timeframe];

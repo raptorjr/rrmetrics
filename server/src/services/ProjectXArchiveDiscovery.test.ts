@@ -61,3 +61,24 @@ test('discovery performs at most one metadata request per poll and uses persiste
   assert.equal(releases,2);
  }finally{db.close();}
 });
+
+test('newly selected market root wakes discovery without repeatedly resetting its schedule',async()=>{
+ const db=fixture();try{
+  let time=at,calls=0;
+  const acquire=async():Promise<ArchivePermit>=>({token:'fixture',authorized:async()=>true,release:()=>{},backoff:()=>{},rejectToken:()=>{}});
+  const read=async()=>{calls++;return [contract(next),contract(other),contract('CON.F.US.MES.Z26')];};
+  selectArchiveDelivery(db,'owner','connection',contract(next),time);
+  assert.equal(await discoverSelectedArchiveRoots(db,acquire,read,()=>time),true);
+  assert.equal(calls,1);
+  time+=60000;
+  selectArchiveDelivery(db,'owner','connection',contract(next),time);
+  assert.equal(listDueArchiveDiscovery(db,time).length,0);
+  selectArchiveDelivery(db,'owner','connection',contract(other),time);
+  selectArchiveDelivery(db,'owner','connection',contract('CON.F.US.MES.Z26'),time);
+  assert.equal(listDueArchiveDiscovery(db,time).length,1);
+  assert.equal(await discoverSelectedArchiveRoots(db,acquire,read,()=>time),true);
+  assert.equal(calls,2);
+  assert.equal((db.prepare('SELECT count(*) AS n FROM archive_root_follow').get() as {n:number}).n,3);
+  assert.equal(listDueArchiveDiscovery(db,time+60000).length,0);
+ }finally{db.close();}
+});
