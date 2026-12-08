@@ -40,3 +40,9 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Test continuous history preview in Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rr-preview" --no-audit --no-fund playwright@1.52.0
+          "$RUNNER_TEMP/rr-preview/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/continuous-history-preview.cjs

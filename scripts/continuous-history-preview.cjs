@@ -1,0 +1,113 @@
+// Run from the repository root with Playwright and Chromium installed.
+const assert = require('node:assert/strict');
+const { mkdtemp, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const webpack = require('webpack');
+const { chromium } = require('playwright');
+const { getAppliedTheme } = require('../shared/appThemes');
+
+async function verifyPreview() {
+  const output = await mkdtemp(path.join(tmpdir(), 'rr-preview-'));
+  let browser;
+  try {
+    const config = require('../webpack.config');
+    await new Promise((resolve, reject) => {
+      webpack({
+        ...config,
+        entry: { preview: './scripts/continuous-history-preview.fixture.jsx' },
+        output: { ...config.output, path: output },
+        optimization: { minimize: false },
+      }, (error, stats) => {
+        if (error || stats.hasErrors()) reject(error || new Error(stats.toString('errors-only')));
+        else resolve();
+      });
+    });
+
+    browser = await chromium.launch(process.env.CHROMIUM_PATH
+      ? { executablePath: process.env.CHROMIUM_PATH }
+      : {});
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    const bars = [];
+    for (let day = 0; bars.length < 252; day++) {
+      if (day % 7 >= 5) continue;
+      const open = 3100 + day * 1.8 + 55 * Math.sin(day / 10);
+      const close = open + (day % 2 ? 14 : -13);
+      bars.push({ time: Date.UTC(2025, 11, 8 + day) / 1000, open, close,
+        high: Math.max(open, close) + 8, low: Math.min(open, close) - 6, volume: 1200 + day * 25 });
+    }
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== 'http://preview.test') return route.abort();
+      if (url.pathname === '/') return route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/preview.css"><div id="root"></div><script src="/previewBundle.js"></script>',
+      });
+      if (['/preview.css', '/previewBundle.js'].includes(url.pathname)) {
+        return route.fulfill({ path: path.join(output, url.pathname.slice(1)) });
+      }
+      assert.equal(url.pathname, '/api/live/market-continuous-preview');
+      assert.deepEqual(route.request().postDataJSON(), { connectionId: 1, contractId: 'CON.F.US.MGC.G27' });
+      return route.fulfill({ json: {
+        anchor: 'CON.F.US.MGC.G27', marketKey: 'F.US.MGC', tickSize: 0.1,
+        policy: 'dominant-delivery-prior-native-close-daily-preview-v1',
+        chartApproved: false, intradayBoundariesVerified: false, reason: 'search-boundary',
+        from: '2025-12-08', bars, missingWeekdays: [],
+        segments: ['G26', 'J26', 'M26', 'Q26', 'Z26', 'G27'].map((delivery, i) => ({
+          contractId: `CON.F.US.MGC.${delivery}`, adjustmentTicks: 150 * (5 - i),
+          firstTradingDate: new Date(bars[i * 42].time * 1000).toISOString().slice(0, 10),
+        })),
+        counts: { hourly: 248, native: 2, holiday: 2 },
+      } });
+    });
+
+    const palette = getAppliedTheme().palettes.dark;
+    const colors = [palette.positive, palette.negative].map(color => Number.parseInt(color.slice(1), 16));
+    const dialog = page.getByRole('dialog', { name: 'MGC · Continuous history preview' });
+    const open = () => page.getByRole('button', { name: 'Open MGC preview' }).click();
+    async function expectCandles(width, previousWidth) {
+      await page.waitForFunction(({ colors, width, previousWidth }) => {
+        const canvas = document.querySelector('dialog canvas');
+        if (!canvas || canvas.width < width || canvas.width === previousWidth || canvas.height < 200) return false;
+        const ctx = canvas.getContext('2d');
+        const pixels = ctx.getImageData(0, 0, canvas.width - 100, canvas.height - 30).data;
+        const counts = [0, 0];
+        for (let i = 0; i < pixels.length; i += 4) {
+          const color = (pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2];
+          if (pixels[i + 3] === 255 && color === colors[0]) counts[0]++;
+          if (pixels[i + 3] === 255 && color === colors[1]) counts[1]++;
+        }
+        return counts.every(count => count > 50);
+      }, { colors, width, previousWidth }, { timeout: 10000 });
+      const size = await dialog.locator('canvas').first().evaluate(canvas => [canvas.width, canvas.height]);
+      console.log(`MGC candle colors rendered at ${size.join(' × ')}`);
+      assert.equal(await dialog.getByRole('alert').count(), 0);
+      return size;
+    }
+    await page.goto('http://preview.test/');
+    await open();
+    await dialog.getByText(/252 daily candles · 6 deliveries/).waitFor();
+    const [initialWidth] = await expectCandles(1200);
+    await page.setViewportSize({ width: 840, height: 650 });
+    await expectCandles(700, initialWidth);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    assert.equal(await dialog.count(), 0);
+    await open();
+    await expectCandles(700);
+    if (process.env.PREVIEW_SCREENSHOT) await dialog.screenshot({ path: process.env.PREVIEW_SCREENSHOT });
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    await rm(output, { recursive: true, force: true });
+  }
+}
+
+verifyPreview().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

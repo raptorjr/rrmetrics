@@ -20,7 +20,15 @@ function PreviewChart({data}){
   }catch{setError('Could not render the preview chart.');}
   return()=>chart?.destroy();
  },[data]);
- return <div className="flex-1 min-h-0 relative rounded-md border border-border overflow-hidden"><div ref={host} className="absolute inset-0"/>{error&&<p role="alert" className="absolute inset-0 bg-bg-surface p-4 text-sm text-negative">{error}</p>}</div>;
+ return (
+  <div className="flex-1 min-h-0 relative rounded-md border border-border overflow-hidden">
+   {/* TradeCanvas sets its host to position: relative. Keep sizing on the wrapper. */}
+   <div className="absolute inset-0">
+    <div ref={host} className="w-full h-full"/>
+   </div>
+   {error&&<p role="alert" className="absolute inset-0 bg-bg-surface p-4 text-sm text-negative">{error}</p>}
+  </div>
+ );
 }
 function ContinuousHistoryPreview({connectionId,market,onClose}){
  const [result,setResult]=useState(null),[error,setError]=useState(''),[revision,reload]=useState(0);
