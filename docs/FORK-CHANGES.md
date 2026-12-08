@@ -153,7 +153,631 @@
 
 ## Replay candle boundaries and jump viewport
 
-- Previous candle targets the selected market's actual prior completion, not an unrelated market's intermediate clock. Go to and slider jumps retain each chart's zoom, manual price scale and relative candle position rather than scrolling to the default …20418 tokens truncated… with explicit chart time-zone overrides retained. Live restores native fullscreen, range navigation, date navigation and clock while keeping RR execution/replay, unsupported range-driven intervals and native feed status disabled. Virtual restrictions unchanged. Native market/connection status not enabled because RR owns the stream and does not provide authoritative market session metadata yet.
+- Previous candle targets the selected market's actual prior completion, not an unrelated market's intermediate clock. Go to and slider jumps retain each chart's zoom, manual price scale and relative candle position rather than scrolling to the default end. Genuine market data gaps remain protected against stale-price fills.
+
+## Replay navigation performance and chart stability
+
+- Go to status overlays the chart without changing its size. Schedule and candle step searches use page indexes, and unrestricted flat accounts can fast-seek forward without processing empty execution frames. Open orders, positions and enabled risk rules still use normal frame processing. Previous candle retains the chart viewport; TradeCanvas keeps verified candles instead of clearing/rebuilding the historical prefix. Browser acceptance pending.
+
+## Playback navigation refinements
+
+- Go to jumps visually in one update while still executing all intervening orders and risk checks. The progress slider previews the historical date/time during dragging. Previous and Next candle follow the active chart's actual timeframe and market data gaps, using the same candle buckets as the chart.
+
+## Multi-market backtest navigation
+
+- Restore beginning, previous candle, seekable progress, and explicit restart in unfinished multi-market backtests. Seeking is restricted to sessions without trades, exposure or risk/management evidence; restart requires confirmation and preserves source identities, order sequence, strategy and risk assignment while clearing attempt history and chart drawings. Go to reuses existing schedules: empty backtests seek directly; other sessions advance through all execution frames and respect risk pauses. Practice remains forward-only; completed/depleted sessions remain read-only. Browser acceptance pending.
+
+## Multiple pending orders in Virtual Trading
+
+- Persistent multi-market backtests and practice sessions support independent entry and reducing orders on each market, including several scale-in and partial-exit levels. All orders appear on the corresponding charts and in the working-order list. Each can be moved or cancelled by its own ID. Existing net-position, whole-position protection and risk rules remain; aggregate reservations prevent unintended reversal or oversized positions. Automatic saving preserves the entire queue; older V2 multi-market sessions upgrade without rewriting execution evidence. Legacy V1 single-market sessions retain their original execution path for now. Browser acceptance pending.
+
+## Market synchronization toggle in shared chart toolbar
+
+- Replaces symbol information with a link toggle beside the market selector. Enable to align visible charts immediately with the active chart and synchronize subsequent market changes, preserving independent timeframes where supported. Disable to choose markets independently. The active Sync button retains the selected theme's accent highlight, even when the pointer leaves it. The sync setting is retained in saved layouts and practice continuation. Uses TradeCanvas's native symbol synchronization; no change to execution books, pending orders or existing trades.
+
+## Shared in-workspace replay statistics
+
+- Both replay versions share the compact statistics card. Both account modes expose Today, Month and Account in the same card; only the heading differs. Month uses the current historical trading month for finite backtests and the current virtual period for practice. Multi-market metrics combine all books and realized partial exits, not just the selected chart. Existing historical day rollover and date masking are preserved.
+
+## Persistent multi-market Virtual Trading (initial acceptance)
+
+- New eligible historical sessions trade independent books on one shared replay clock, with the shared chart grid, order ticket, continuous speed control and account-level risk/strategy evidence. Existing saved single-market sessions retain V1; the isolated preview remains temporary. Saved multi-market sessions restore paused with their original data provenance. Forward-only playback in this initial version. Browser acceptance pending. Both replay versions share the original centered account panel, embedded session selector, fullscreen control and Save & exit workflow; no separate Save button. Multi-market account starting balance and cumulative realized P/L include earlier practice months.
+
+## Journal action cleanup and sync notices
+
+- Hide manual trade creation from Dashboard, Trades and the trading Calendar, retaining the existing form/API and editing workflow. The separate legacy manual backtesting journal remains available.
+- The existing Dashboard refresh button expands left over the header for import/sync progress and results, with its refresh icon anchored. Results collapse automatically and only active progress spins. Manual requests stay guarded across navigation. On pages without the Dashboard button, keep the non-obstructive lower-right status. No importer, schedule, account or schema changes.
+
+## Personal risk management v1
+
+- The dedicated Risk Management sidebar page and shared /api/risk-profiles endpoint offer immutable Unrestricted, Guided practice and Structured practice templates, custom duplication/editing, immutable versions and archival deletion. New/existing accounts default to unrestricted; explicitly select or change a pinned profile version while flat and without working orders. Practice months inherit the current assignment; snapshots preserve historical settings.
+- Six optional realized daily loss/profit and completed-round-trip count rules; choose Disabled, Warning or Enforced independently. Realized cash includes partial exits, percent limits use opening daily cash, daily reset follows 18:00 New York historical time. Lockouts prevent new or increased exposure while allowing protection, reductions, closing and playback. Explicit personal overrides are recorded and saved before new exposure resumes.
+- Append-only risk trigger/override observations and assignment snapshots remain separate from trade P/L. Existing accounts/data unchanged; additive schema, no TradeCanvas changes. No equity liquidation, prop rule enforcement or live trading; see [PERSONAL-RISK-MANAGEMENT.md](PERSONAL-RISK-MANAGEMENT.md). Browser acceptance remains required.
+
+## Review and strategy refinements
+
+- Strategy catalogue publication dates and timestamps use the shared app date, time and time-zone preferences; practice timestamps remain masked.
+- Calendar day trade cards open the existing review workspace for simulated trades using the saved session and original trade IDs, showing Review, Continue review or Reviewed and refreshing status on return. The day remains selected; queue navigation covers that day's trades in the same session.
+- Management slider updates automatically, coalescing intermediate positions while retaining the same TradeCanvas chart and analysis tools. Rewind hides any stale future bars, and the current decision stays in view at the existing zoom. Go to time removed; one-bar navigation retained.
+- Review-only hover chart navigation disabled; other chart contexts are unchanged. No migration or TradeCanvas dependency change.
+
+## Chart-based trade review
+
+- Large responsive TradeCanvas review workspace with Entry/Scale-in, Management time navigation, Reduction/Exit and Full trade views, independent assessment/notes and optional P/L reveal only in full view. Uses existing read-only white execution overlay. Native chart analysis tools operate on independently reconstructed, mask-consistent and reveal-bounded data. Source fingerprint, count and checkpoint timestamp verified; unavailable or changed history leaves the review form usable. Decision-local annotations, no trading state or layout writes.
+- Previous/Next trade across the caller's list, including pending-only history, with discard confirmation and Mark reviewed & next. Original trade evidence and review persistence unchanged. No schema or dependency changes. See [STRATEGY-DEVELOPMENT.md](STRATEGY-DEVELOPMENT.md).
+
+## Strategy version and visual refinement batch
+
+- Published strategies retain parent version lineage and now have an explicit preferred version, independent of newest publication. The version tree supports branching from any published version, with existing selected versions remaining pinned by default. The existing Change dialog offers preferred, latest and specific versions, dynamic change notes, parent version and full definition preview. Automatic policies resolve only on opening a flat, uncompleted session without working orders, including the next virtual month. A change clears draft answers and displays the old and new version; original execution evidence remains immutable. Archived strategies retain their saved selection rather than auto-upgrading. Additive preference table, no trade migration.
+- Date-range and month controls share a 34px height; empty endpoints say Start date and End date.
+- Provider filters use existing provider identities, All / Prop Firms / Market Data / Brokers. TradeZella remains under All; coming-soon brokers retain their status. No unimplemented market-data capabilities are advertised. Remove aggregate connection counters, preserve connection limits and provider-specific status/configuration.
+- TradeCanvas #17 (pinned 7885cb9) draws white execution arrows, quantities and solid connectors with thin dark contrast outlines; direction and filled/outlined entry/exit semantics are unchanged.
+
+## Chart execution history
+
+- Native TradeCanvas read-only execution overlay (TradeCanvas #16, pinned b078885) uses time-indexed history and price-anchored fills on the containing candle, optional related-execution lines and quantity labels, hover detail with masked time support. Does not use native paper execution or change recorded trades.
+- Replay chart Settings offers Last trade, Last N trades (default 5), All trades and show/hide, lines and quantities. The count is complete current-period round trips plus any open position. Only execution-instrument panes show the markers; earlier virtual months are excluded. Profile-scoped backward-compatible preferences; no schema migration. Trade Review chart remains a subsequent integration.
+
+## Trade synchronization display refresh
+
+- Fix stale automatic-sync refresh closure; reload shared trades on every observed changed sync completion (including zero imports), manual sync and return to a visible browser tab. Ignore superseded fetch responses. No changes to the importer, reconciliation or scheduled interval.
+
+## Trade management and review foundation
+
+- Switch the Strategy panel automatically to Trade management on an actual opening fill (including pending orders), allow switching back to Entry checklist for scale-ins, and return to entry after closing. Optional timestamped management observations are append-only checkpoint evidence, never entry restrictions.
+- Voluntary Review now / Review later notice; open the saved trade's review while flat, or use trade history including sealed periods. Review entry and scale-in answers separately from original evidence, assess management and exit conditions, add notes and save drafts or mark reviewed. Session history shows review status and pending-only filtering.
+- Independent owner-scoped revision-checked review storage with additive schema; original trades and checkpoint revisions are unchanged by review. Historical chart/true blind review, calendar access and adherence analytics remain future stages. See [STRATEGY-DEVELOPMENT.md](STRATEGY-DEVELOPMENT.md).
+
+## Workspace refinements
+
+- Floating collapsed sidebar previews have an inset theme-aware frame without changing their geometry.
+- Checklist response buttons have constant height, equal widths and border geometry regardless of answer; status and enforced override controls reserve space to avoid reflow.
+- Newly reached personal risk warnings and lockouts produce grouped notifications. Pause and acknowledge by default; custom profile versions can opt out of pausing (non-modal alert). Fast replay and forward jumps stop at the triggering execution bar; acknowledgement does not unlock or restart playback.
+- Three protected educational strategy examples are read-only and separate from published strategies. Copy to an independent draft; no verified performance claims.
+
+## Strategy checklist in Virtual Trading
+
+- Published strategy versions are optionally selected in the replay workspace, with persistent three-state context/entry answers, optional threshold, record-only/warning/enforced assistance and explicit one-order override. No strategy by default; flat/no working order to change version; practice continuation inherits version, clears answers.
+- Entry and scale-in orders snapshot exact version and answers at submission; pending fills retain original evidence, answers clear after order placement. Existing reductions/protective exits and personal risk gates remain independent. Original assessments are available in expanded trade history, with submission/fill time and unknowns preserved. Canceled orders do not create trade evidence.
+- Owner/version-validated, immutable saved entry evidence and selected checklist in existing replay JSON; no new DB tables, no real-trade or TradeCanvas changes. Post-trade review and strategy analytics deferred. See [STRATEGY-DEVELOPMENT.md](STRATEGY-DEVELOPMENT.md).
+
+## Strategy catalogue and versioning v1
+
+- Strategy is now a shared account-neutral page with Strategies, General rules and Analytics tabs. Create named drafts with descriptions, notes, ordered market context/entry/management/exit conditions, required/optional/prohibited classifications and future optional-confirmation/assistance preferences. Publish immutable numbered versions, inspect history and branch a new draft from any published version. Archive/restore preserves drafts and publications.
+- General rules retain existing check data. Archive instead of destructive rule deletion; assessed labels cannot be rewritten. Shared retrospective checklists distinguish unanswered, followed and not followed; legacy Analytics shows supported recorded adherence counts, including archived rules, rather than crashing on unprovided metrics.
+- Additive SQLite tables, owner-scoped revision-checked /api/strategies mutations. No order/checklist integration yet; no TradeCanvas, real trade or replay checkpoint changes. See [STRATEGY-DEVELOPMENT.md](STRATEGY-DEVELOPMENT.md).
+
+## Navigation and provider settings refinements
+
+- Desktop sidebar has a direct collapse/expand button, 64px icon-only mode with floating expanded navigation buttons on hover or keyboard focus (no content reflow) and accessible names, and restores the last expanded width. Existing drag resize and mobile drawer are retained; width preference is local to the device/browser because screen sizes differ. The collapsed account picker remains available.
+- Selecting an enabled provider scrolls to the shared configuration section after rendering, respecting reduced-motion preferences. Closing a provider or refreshing/saving its data does not trigger a scroll.
+- Hide the standalone Trade Syncer sidebar entry and general Import trades from CSV Settings card. Keep their implementation, the existing direct syncer route, APIs, provider-specific imports and stored data. No database or TradeCanvas changes.
+
+## Optional concentration and break management
+
+- Replay includes a real-time concentration timer in the playback controls, independent of simulated time and account. Defaults: 45 minutes active, 10-minute rest, 20-minute rest after three completed intervals, 2-minute idle detection, 5 active-minute snooze. All are configurable, including disabling the feature. Preferences are saved per profile in SQLite; the current timer stays within the browser tab across account switches and reloads. No monitoring outside the replay workspace.
+- Visible, focused playback counts; paused analysis counts until inactivity detection. Hidden/unfocused, loading and suspended-device time is excluded. Qualifying rest resets concentration; brief interruptions retain accumulated time; next local day resets. Inactivity is a heuristic, not evidence of physical rest. Reminders are inline, and manually starting a break pauses playback only when there are no open positions or pending orders. End a break at any time; playback is not automatically resumed.
+- Capture optional real-time concentration samples on new initial entry and final exit. Store only timing and cycle count, session/trade ID and phase; no input contents or positions from mouse tracking. Persist with the normal validated checkpoint, without modifying trade JSON. Missing/invalid samples are not substituted. Restart clears that replay's samples; deletion cascades. Existing history is not retroactively populated, and disabling stops new sampling on the active client. Fatigue analytics are deferred until sufficient data is available. Additive tables only; no TradeCanvas changes.
+
+## Shared Dashboard and Calendar for virtual accounts
+
+- Reuse the normal Dashboard and Analytics pages, tile catalogues, saved layouts and the four Calendar views (Daily, Monthly, Yearly and Heatmap). The account adapter only selects a single virtual account or separate classic backtests; no special virtual tile UI. Old virtual layout settings are not deleted, but the normal shared layouts are now used.
+- Virtual day keys and source-period weekday slots preserve sequence when historical months repeat or arrive out of order. Completed-trade P/L, drawdown, streaks, daily bars, Trading Trend and Trading Score use that chronology; original prices and timestamps remain untouched. Account cash includes realized partial exits and is shown separately. Sharpe/Sortino remain visible but unavailable until virtual daily account returns are supported. Monte Carlo and Kelly remain hypothetical closed-trade-based estimates, not actual simulated firm-rule outcomes.
+- Virtual filters offer all time, year and month without inventing Gregorian dates. The heatmap uses separate virtual-month week columns, and the calendar is read-only for replay data. No database or TradeCanvas changes.
+
+## Virtual Dashboard and Analytics (superseded initial presentation)
+
+- Practice accounts now have an editable server-persisted Dashboard and Analytics layout, using shared valid performance tiles, account starting/saved balance, realized P/L, relative-day calendar, month/year results and balance/closed-trade P/L curves. Select virtual years or months; multiple selected practice accounts are inspected individually, never pooled on a fictional shared clock. Classic backtests remain separate. Account-list Statistics opens the practice dashboard directly.
+- Read-only analytics returns practice period evidence separately from classic trade projection, preserving recorded P/L, month sequence, original durations and fills. Daily realized amounts use existing reconciled partial-exit allocation, with unknown splits marked unavailable. Calendar day numbers follow the 18:00 New York futures day and source period, not invented Gregorian dates. Closed-trade drawdown excludes unrealized equity and open partial exits; no unsupported annualized risk or prop simulations are exposed in this release.
+- Theme deletion sits at the right of custom theme cards; built-ins cannot be deleted. Replay chart time axes show hour/minute only while crosshair retains precise seconds, for both masked and unmasked sessions. No database or TradeCanvas dependency changes.
+
+## Paired light/dark appearance and chart palettes
+
+- Replace provisional palettes with the approved Nordic Slate, Graphite Copper and Midnight Blue values, plus RR Classic dark/light from the upstream stylesheet. Theme identity and appearance mode are independent server-backed preferences. Every built-in/custom theme contains both modes; edit either palette and preview live while retaining the other.
+- Version 2 reads version 1 collections without losing any saved custom colors. An existing single-mode custom theme receives RR Classic for its previously undefined opposite mode. Old provisional preset IDs map to the nearest approved theme (Ember → Graphite Copper, Daylight → Nordic Slate light, RR Light → RR Classic light).
+- The supplied muted color also supplies the existing subtle-text role; primary accent supplies info where not explicitly specified. RR Classic's previously undefined secondary accent uses its original information color. Non-classic themes share approved positive/negative/warning colors. Chart canvas and replay chrome use the selected palette and semantic position colors through the pinned TradeCanvas Theme API and scoped CSS; the existing optional chart-specific light/dark override uses the corresponding mode of that same theme. Explicit chart style overrides can still take precedence. No library pin or DB schema changes.
+
+## Named appearance themes
+
+- Settings → Preferences → Appearance offers immutable built-ins RR Classic (original dark palette), RR Light (original light palette), and provisional Midnight Blue, Graphite, Ember and Daylight palettes. Existing custom profile colors become a named My previous theme when different from the original palette; the legacy columns are not removed or overwritten.
+- Users may duplicate, create, edit, rename, select and delete named custom palettes. Edit thirteen semantic colors, select the underlying light/dark mode, see an immediate app preview and swatch, and save or cancel. Accent foreground is chosen by relative contrast; low text/profit/loss contrast is reported in the editor. Built-ins cannot be overwritten.
+- The profile-scoped appearance collection is validated and persisted in an additive SQLite table, with a browser cache for startup only. The same gallery is used in onboarding. Existing app CSS variables remain the source of UI colors; `data-theme` remains light/dark for compatibility. TradeCanvas retains independent chart styling and follows the selected light/dark mode when configured to follow the app. No trading data changes or chart-library changes.
+- Semantic colors should be used for future app components instead of hard-coded foreground/background colors, except for intentionally independent brand assets or chart-specific styles. Exact historical alternative palette values were unavailable; provisional palettes can be revised after user feedback.
+
+## Virtual account selector catalogue fix
+
+- Include both practice and classic backtest accounts in Virtual account discovery, including empty and partially completed months. Stable keys and server-persisted selections are unchanged.
+- Show practice account totals and progress on Dashboard/Analytics rather than empty or misleading historical-date charts. Mixed selections show separate practice summaries and classic backtest charts; do not merge randomized dates into the historical calendar. Full virtual calendar and shared tile analytics remain a planned milestone.
+
+## Compact virtual trading UI batch
+
+- Practice accounts start collapsed; account Play remains directly accessible. The account selector displays Virtual rather than Backtesting, preserving its internal mode key and saved account selection.
+- Chart settings use Left/Right selection buttons, a live visual label preview, and a server-backed Show chart navigation controls preference (on by default). Cancel restores saved label and navigation preferences; Reset defaults restores the right side and visible navigation.
+- Shared information buttons open on click, dismiss on outside click or Escape, and render in the containing native dialog/fullscreen layer. Optional details in virtual trading and replay settings move behind these buttons; warnings/errors remain visible. Apply the same guideline throughout the app as interfaces are developed or refined.
+- First-visit Virtual Trading welcome uses the approved introduction and remains available through the page heading question mark. Versioned, owner-scoped dismissal is persisted independently in an additive feature_introductions table; other preferences cannot reset it.
+- Four small refinements form a batch for implementation/testing; larger features or urgent correctness fixes may proceed immediately.
+
+## Virtual practice account Play action
+
+- Start or resume trading directly from the account row without expanding its months. If the latest month is complete and the server permits continuation, Play creates the next month using the existing revision-checked API, then opens it. No separate Next month button or confirmation dialog. The account row shows the current month and progress, or a completed/ready message between months. Completed sessions remain available for read-only review; depleted accounts cannot continue. Ordinary backtests retain their existing controls.
+
+## Trading label placement
+
+- Replay chart Settings → Order and position labels → Label position offers Right (existing default) or Left. Preview changes immediately; Save & close persists the setting per profile across devices. Cancel restores the saved setting. Positions, protective lines and pending orders share the chosen edge; price-axis badges, hit areas and execution semantics are unchanged. The existing settings JSON accepts the optional `tagSide` field; older clients preserve it.
+
+## Shared replay status bar visibility correction
+
+- TradeCanvas's shared grid status bar is moved outside its individual widget root, so native per-widget feature CSS does not apply there even though the flags disable the corresponding behavior. Apply replay-workspace-scoped visibility rules to hide the entire range group, live market and connection status, and wall clock in both shared and individual bars, including active-chart changes. Keep native feature flags and the price scale controls. No library dependency changes; generic moved-bar feature scoping remains a potential library improvement.
+
+## Simplified replay controls
+
+- Show the current simulation clock (last revealed candle close) centered below playback controls. Remove candle count and percentage labels; retain the session progress slider, start/end date labels, and meaningful data-loading feedback. End label uses the final candle's close time, consistent with the simulation clock.
+- Disable native TradeCanvas range presets, range-driven timeframe changes, calendar/go-to actions, wall clock, live market status and feed connection indicators in both replay modes and all grid cells. Retain RR Metrics Go to, chart navigation, timeframes, chart time zone settings and price-scale controls.
+
+## Replay status visual stability
+
+- Autosave runs silently in both replay modes; remove the routine Saved/Saving header status and reclaim its width. Keep the Save & exit button's busy state and visible save errors until a successful save. The save interval, checkpoint protocol and unload protection are unchanged.
+- Delay the compact synchronization notice by 750 ms for a chart with a valid snapshot; routine replay-clock updates remain unobtrusive. Initial chart loads and errors remain immediately visible, and all synchronization/trading guards are unchanged.
+
+## Virtual month setup continuity
+
+New practice months automatically reuse the previous month's portable chart arrangement, compatible timeframe and indicator configuration, preferred execution instrument, quantity presets and playback speed. Rebind exact contract or instrument root to current data; unavailable context markets fall back to the execution instrument. Old drawings, positions, orders, alerts, source fingerprints and viewport coordinates are not carried forward. Explicitly anchored/date-dependent indicator configurations are omitted. A normal same-month resume still uses the saved checkpoint and validates its original source. Browser acceptance remains required.
+
+## Automatic virtual-account market selection
+
+New normal practice accounts automatically include all supported imported markets when at least twelve common eligible calendar months exist. Otherwise the creation dialog offers maximal compatible market combinations and their common month counts. The server recomputes coverage, persists the chosen market roots and a fixed twelve-month pool, and checks every required market against every pooled period before continuing. Additional markets with full selected-period coverage may be used as context. Existing accounts and the three-month MNQ development pool retain their original behavior. Coverage remains metadata-based, not proof of internal gap-free data. Refreshing the pool at a future year boundary is deferred; new imports never silently reroll an existing pool.
+
+## Practice masking and header sizing
+
+- Account selector uses the available header width instead of a fixed 220px cap; the account group can scroll on narrow screens.
+- Practice masking v1: new virtual practice accounts offer independent immutable date/contract-code hiding and tick-aligned price translation, both initially selected in the creation UI. Existing accounts and normal backtests remain unchanged. Server stores the account policy in replay_practice_mask and requires the checkpoint maskVersion. Actual historical timestamps, source identities and fingerprints remain authoritative. Day labels preserve local weekdays and time of day (including DST); virtual month/year labels follow the account sequence. Positive deterministic session/family price offsets preserve tick alignment, absolute movement, stop/target distances and dollar P/L; percentage-based indicators and price ratios may differ. All pages, charts, fills, orders and saved prices use the same translated coordinates. Original imported files remain unchanged. This is a blind-practice aid, not security: source data remains accessible to the owner via APIs/database, and historical patterns may be recognizable. Native chart features that directly expose dates (date picker, data window, alerts, symbol information, drawing coordinate settings, export/share and marks) are disabled when date masking is enabled; ordinary chart drawings remain available. Do not change the v1 mapping for existing accounts; introduce a new version for incompatible changes.
+
+## Shared history in TradeCanvas
+
+- Paged replay delegates multi-chart history to the TradeCanvas fork: source pages are read once across active resolutions, identical timeframe/zone peers share immutable candle objects, and incremental append batches reduce render/indicator work. Rewind clears stale chart prices immediately. Saved layouts load their complete active view set before chart history reconstruction.
+- Replay waits for chart synchronization before continuing normal playback or allowing manual trade actions; source errors surface a retry action. Memory settings still control raw-page count and optional inactive-resolution retention.
+- Active chart histories and indicator outputs are not bounded yet; exact custom indicator support takes priority over trimming input. Tick execution remains separate future work. Existing checkpoint schema and source data are unchanged.
+
+## Bounded replay execution and independent chart history
+
+- Paged sessions now address execution bars by absolute session index, keep the current and prefetched pages, and discard completed execution pages independently of chart history. Resume and explicit seek address the required page directly. Forward Go to still evaluates every underlying bar while a position or working order exists.
+- Each active chart keeps its own exact-resolution revealed history. The host streams original bars into calendar-aware aggregates using TradeCanvas's bucket function, including the partially revealed current aggregate. Changing timeframe rebuilds from source or uses a valid cached aggregate; no future prices are exposed and no indicator warm-up is silently shortened. Legacy content-hash sessions keep their original loading behavior.
+- Advanced replay Settings: automatic three-page raw cache per market (1/3/6/12 selectable) and optional minimum resolution for retaining up to two inactive chart histories (automatic retains only active charts). Settings are profile-scoped, backward compatible, and do not alter execution resolution. Active fine-resolution charts still retain their own entire revealed history; direct chart rebuild/scroll is not yet a fully bounded indicator-state solution.
+- No database migration or TradeCanvas dependency change. Tick replay itself is not implemented; future tick pages must preserve nanosecond timestamps and equal-time source sequence rather than using candle deduplication.
+
+## Shared historical coverage and progressive replay
+
+- Compatible base-resolution datasets now form shared client/server coverage envelopes across adjacent candle intervals and ordinary CME equity/metal daily and weekend closures. Source symbols and base resolutions remain separate. This is metadata coverage, not proof of internal completeness; special holiday calendars are not yet modeled.
+- Backtests may span multiple files. The temporary MNQ development practice pool permits a trailing partial month (up to seven days, at least 75% calendar-span coverage, with the existing three-day leading tolerance). Normal practice still requires twelve months, with only recognized regular-closure clipping at month boundaries. Persisted practice ranges remain stable if additional data is imported.
+- New execution and context replay loads use a timestamp-only index, immutable-source fingerprint, and bounded 20,000-bar pages. Playback prefetches near its buffer boundary, waits without advancing if the next page is unavailable, and completes only at the full indexed final bar. The checkpoint stores the real total count and source mode; legacy content-hash checkpoints retain their existing loader. Explicit seeking and resume load the required prefix; future prices are not revealed to charts. Context charts indicate loading if behind the common clock.
+- The index still scans the timestamp column at startup, and previously loaded candle pages are retained in memory for chart history and backward seeking. Persistent indexing, bounded history eviction, pre-session indicator warm-up and tick-level loading remain future work. No database migration or TradeCanvas dependency change.
+
+## Replay statistics layout polish
+
+- Reserve optional statistics rows across Today, Session and Account so switching scopes does not shrink the panel when a message or additional P/L detail is absent. Center the market-hour duration beneath the entire speed control group. No calculation or execution changes.
+
+## Replay statistics by trading day, session and account
+
+- Backtest statistics now switch between Today (default), Session and Account. Today follows the replayed candle's historical trading date, rolling at 18:00 America/New_York, independent of display time zone and DST. This is a standard futures convention, not a provider-specific holiday calendar.
+- Account and Today include preceding sealed sessions with their original instruments; current unsaved executions update immediately. Closed-trade counts, win rate, profit factor and averages use whole round trips assigned to the final exit day. Realized P/L follows exit fills, including partial exits, and remains distinct from closed-trade P/L when they differ. Cross-day splits must reconcile to stored totals; unavailable allocations are labelled, not invented. No fees or margin model added.
+- Prior history is read-only and owner-scoped; no database migration, execution engine or chart changes. Configurable daily objectives remain the next separate batch.
+
+## Replay speed duration hint
+
+- Show a live estimate of real time for one active market hour beneath the playback speed slider. The estimate is theoretical (3600 seconds divided by the speed multiplier), not a measured rendering benchmark.
+- Babylon acceptance confirmed the preceding per-cell viewport restoration fix. The previously reported intermittent symbol substitution remains unconfirmed; daily statistics and objectives are next.
+
+## Replay viewport restoration follow-up
+
+- Reapply saved independent replay viewports after the grid arrangement, active toolbar, theme and deferred cell resizing settle. Resize each visible chart before restoring; match its saved cell index, symbol and interval, not just the symbol.
+- Babylon chart-usability acceptance passed nine of eleven checks. Viewport restoration requires further browser testing; intermittent symbol substitution on resume is reported but not reproducible yet and is not claimed fixed.
+
+## Replay chart usability
+
+- Secondary charts display a per-cell historical-data loading overlay. Autosave defers while a context series is loading; explicit Save & exit waits for the pending request before capturing the complete layout. Source failures are still reported and provenance validation is unchanged.
+- Replace discrete replay speeds with a logarithmic 1×–1200× slider; exact integer time-based speeds are checkpointed, and older candle-based checkpoints retain the existing conversion.
+- Chart theme follows the application's theme by default. Explicit native chart toggles or the chart settings selector persist an override in the current browser; Follow application clears it. Apply after saved-layout restoration and to newly added/unparked charts. No TradeCanvas dependency upgrade.
+- Babylon confirmed the preceding account hierarchy refinement. Next batches: current trading-day statistics and optional objectives, then automatic capital-loss liquidation.
+
+## Virtual account hierarchy refinement
+
+- Indent the resume/review control together with the session name, rather than indenting only the label; retain aligned statistics columns.
+- Rename the Backtesting view selector to Virtual accounts. Babylon acceptance of the preceding account-management batch passed eight of nine checks; the remaining visual hierarchy check is addressed here and awaits verification.
+
+## Virtual account management follow-up
+
+- Account-first header and create button; indented session names and matching primary continuation buttons.
+- Whole virtual accounts can be deleted atomically, including exhausted accounts. Only the latest standard practice session can be individually deleted; for multi-session accounts this restores the predecessor's saved state and increments its revision. Deleting the sole session also deletes its account. Earlier sessions stay protected. Account deletion validates all member revisions and never removes imported market data or real trades.
+- Shared confirmations use the defined negative color token and explicit viewport centering; session actions use the same modal. Chart theme preference integration remains a separate follow-up, together with pending chart loading/playback work.
+
+## Replay usability — account grouping and dialogs
+
+- Replay sessions are grouped by virtual account in expandable rows with account totals; session filters preserve full account totals. Create the next session directly from its account; default names use Session N and can be edited.
+- Replay date/time options respect start/end boundaries including hours, minutes and AM/PM.
+- Shared app-themed confirmation dialogs replace browser confirmations; Historical Futures deletion displays its existing impact details in a modal. Native browser file selection and beforeunload remain.
+- Babylon acceptance on the preceding account/import milestone passed all 24 user checklist items. Next separate batches: context-chart loading and autosave feedback, playback speed slider, daily statistics and objectives, then equity-based forced liquidation.
+
+## Replay continuation and historical import polish
+
+- Selecting historical CSV/Parquet files immediately stages and inspects each file sequentially; explicit import confirmation remains. Progress identifies the current filename, failures do not stop subsequent files, and staged/ready status is blue while imported status is green.
+- Continuing an account automatically selects the earliest later selectable minute within imported coverage, restricts earlier ranges, and explains exhausted coverage. New accounts show the latest available coverage as guidance, not a guarantee of contiguous data.
+- Flat standard virtual accounts with zero/negative remaining capital stop playback and cannot trade, restart or continue; saved history stays reviewable. No margin, forced liquidation, prop-firm rules or payouts are implied.
+
+## Persistent virtual accounts
+
+- Introduced an independent virtual account identity with multiple chronological replay sessions. Legacy accounts migrate one-to-one without losing account selections, trades or saved checkpoints. New sessions can continue a flat saved account, inherit its balance and seal the prior session. Dashboard and Analytics aggregate by virtual account; session history remains separate. Multi-session deletion, prop-firm constraints, payout simulation and equity history are not implemented yet.
+
+## Public release preparation
+
+- Documented the provider verification and improved CSV import roadmap, including TopstepX file import without an API subscription, independent reconciliation tests, verification status and shared watched-folder infrastructure. Planning only; no broker or import behaviour changed.
+
+- Added the Unraid Community Applications public-release roadmap and a durable TradeCanvas-first chart policy. Removed unused Lightweight Charts, KLineCharts and orphaned Fancy Canvas dependencies after a source and lockfile audit. Kept historical change records and existing statistical visualizations.
+
+## Replay workspace refinements
+
+- Saved replay sessions now offer a read-only Trade history action, using the existing owner-scoped session endpoint independently of historical market-data availability. The same paginated table is shared with the replay workspace; expand a completed trade to inspect recorded fills, scaling and partial exits. The saved account balance includes realized partial exits on open positions, while history lists completed round trips only. No broker/manual trade mutations or schema changes.
+
+- Shared Dashboard and Analytics now accept isolated replay accounts through a read-only projection; Trading/Backtesting selector, SQLite-backed independent selections, Statistics navigation, and read-only backtesting calendar. No simulated trades inserted into the real journal.
+
+- Replay session row actions: Rename and confirmed Delete, using owner/revision-checked APIs and cascading only the selected replay account's trades. Documented future Statistics navigation and user-confirmed multi-symbol acceptance.
+
+- Create-session historical range shortcuts and eligible market names; viewport-bounded calendar popup outside the dialog scroll container, minute-precision date/time selection with inward-rounded coverage.
+
+- Independent chart symbols and contract-specific historical context, per-symbol timeframe menus and drawings, and exact-origin execution guards. Restore context source fingerprints without mixing contracts or exposing future bars.
+
+- Extracted the trade editor clock field into a shared time picker; Go to uses the same field and dropdown with minute precision, while trade editing keeps seconds.
+
+- Positioned Go to before candle type and aligned its display and time controls with user timezone and 12/24-hour preferences, preserving existing timezone-anchored schedules until edited.
+
+- Added configurable New York-time Go to destinations in the shared chart toolbar, SQLite-backed profile preferences, forward-only execution-safe jumps and immediate clearing of the restored status once ready.
+
+- Grouped and centered replay session selector/account metrics with stable header columns during autosave; disabled individual chart fullscreen. Leading play action in the replay list, replay-first tabs, accurate manual-journal description and one centered Start Session action.
+
+- Replay polish: session selector with save-before-switch, centered account values, quieter save status, one replay progress readout, visible BE styling, restart clears drawings, chart display starts at a compatible favourite, source intervals in menu, and candle-matched default volume colours.
+
+- Brighter labels, centered playback controls, simulated-time speed, explicit loading state, bottom-aligned statistics, and revision-checked Restart retaining layout and indicators. Same-symbol drawings synchronize, new charts keep the correct instrument, chart viewports are captured/restored independently and native dialogs follow the workspace fullscreen. Existing broker trades untouched.
+
+## 2026-11-25 — Persistent replay sessions (first version)
+
+- Added isolated virtual replay accounts with create/list/resume, SQLite checkpoint revisions and append-only completed trade records. Historical source fingerprint prevents silent substitution. Full-window workspace, compact balance/equity header, Save & exit and workspace fullscreen; collapse trade history and statistics. One execution instrument per session; multi-symbol and shared analytics are deferred. Browser restoration verification required.
+
+## 2026-11-25
+
+### Interactive chart replay trading
+
+- Restored the visible Settings label alongside the gear, made Cancel pending order a filled button, and colour the open-position entry line/tag/axis badge by unrealized P/L (green/red/blue at zero) on every chart. SL/TP and pending-order colours remain independent.
+
+- Removed the redundant contract counter. Limit/stop entry shows current market price and an explicit reset-to-market button; Buy/Sell availability follows the latest revealed price without changing the entered draft. Final submission uses the same validator.
+
+- Compact order panel: type and seeded limit/stop price first, quantity controls then always-available buy/sell while no order is working, chart-only SL/TP, smaller Close position and BE to its right. Gear and Settings label in the chart toolbar. Weighted-average adds, partial exits and complete round-trip accounting with one working adjustment, no implicit reversal, and protection-first ambiguous candle handling.
+
+- Keep the Trading settings button visible in the active native toolbar by excluding it from TradeCanvas automatic overflow folding. Retains the existing shared layout selector and settings persistence.
+
+- Added a dedicated Trading settings dialog on the active chart toolbar. Currency, points, ticks and percentage can be combined; preferences are shared across charts and devices, saved in the SQLite database with explicit save confirmation. Pending orders show market distance, not P/L. No simulation or statistics changes.
+
+- Corrected SL/TP dollar labels to use the same futures point value and contract quantity as simulated execution, including drag previews. No execution or statistics changes.
+
+- New SL/TP drags start directly at the position entry rather than jumping to a preset distance. Clicking without dragging does not create a protective order.
+
+- Added native TradeCanvas position and pending-order lines, draggable entry, SL and TP levels, chart cancel/close actions and synchronized order state on every replay chart.
+- Added right-click market, limit and stop-market order entry with quantity submenus, contextual position management and a BE button in the existing panel.
+- Validate changed prices against the last revealed execution candle and snap them to instrument ticks. Preserve original risk for R-multiple after BE or profitable stop changes.
+- Keep the host replay engine authoritative, the layout picker and viewport behavior unchanged, and TradeCanvas dependencies pinned to exact fork commits. No live trading or database changes.
+
+## 2026-11-24
+
+
+### Manual chart replay — first frontend milestone
+
+- Added a Chart Replay view alongside the existing Backtesting Session Journal; existing session and trade logging workflows remain available.
+- Added TradingView Lightweight Charts candlestick charting, synthetic demonstration candles, and CSV OHLCV upload for local replay experiments.
+- Added candle-by-candle playback, pause, speed controls, pre-trade seeking, simulated long/short entries, contract quantity, stop-loss and take-profit levels, manual close, and automatic bar-based exits.
+- Added temporary closed-trade history and basic win-rate, net P/L, and profit-factor statistics.
+- Replay uploads and simulated trades are held in browser memory only; no market data or replay trades are persisted yet. No provider-supplied data is committed to the repository.
+- Documented execution assumptions and limitations, including conservative stop-first handling when both stop and target are touched in one candle, and the current absence of fees, slippage, partial fills, and tick-sequenced execution.
+- Added the initial replay design and roadmap in `docs/BACKTESTING-REPLAY.md`.
+
+### Independent responsive dashboard layouts
+
+- Added separate saved tile sizes and positions for each dashboard at the 8-, 4-, and 2-column breakpoints. Moving or resizing tiles at one width no longer changes the arrangement saved for another width.
+- Tile visibility and order remain shared across breakpoints, so hiding, showing, adding, or reordering a tile is consistent on all screen sizes.
+- Existing dashboards retain their saved layout as the 8-column desktop layout. Initial 4- and 2-column arrangements are generated from that layout and persisted when the collection is saved; subsequent edits are breakpoint-specific.
+- Added automated layout tests for collision-free placement, legacy dashboard migration, and independent saved positions.
+- Corrected initial server loading so a delayed response selects the breakpoint that is active when loading completes, even if the browser width changed during the request.
+- Kept minimum-area resize corrections aligned to whole breakpoint columns, preventing fractional logical widths at narrow sizes.
+- Fixed the dashboard's breakpoint ref initialization order so the component no longer reads the breakpoint state before it is initialized.
+
+# Fork changes
+
+## 2026-11-24
+
+### Server-side dashboard persistence
+
+- Added a SQLite-backed dashboard settings API, scoped to the local user and each page's storage key so Dashboard and Analytics layouts remain separate.
+- Existing browser dashboard collections and legacy templates are migrated on first server load when no server collection exists. The browser copy remains as a fallback.
+- Server data is authoritative after migration. Dashboard editing waits for a successful load, and failed saves display a warning while retaining the local backup.
+- The collection API validates dashboard structure, names, count, and payload size. Existing installations receive the new table through the normal idempotent schema initialization.
+- Remote access is intended through the user's private Tailscale network; Tailscale is network access control, not application-level authentication.
+
+
+### Dashboard selector and management
+
+- Replaced the single Edit dashboard control with a named dashboard selector and popup list.
+- Added per-dashboard actions for renaming, editing tiles, and deleting dashboards, with confirmation before deletion and protection against deleting the final dashboard.
+- Added dashboard creation from a starter layout, a blank layout, or a copy of the current dashboard.
+- Each dashboard now stores its own tile layout. Existing single-dashboard layouts are retained, and legacy saved layout templates are migrated into separate dashboards on first load.
+
+
+### Trading Trend — conservative overall assessment
+
+- Added an overall Financial Performance assessment with five possible states: Improving, Stable, Declining, Mixed, and Insufficient data.
+- Grouped Expectancy and Profit Factor into one profitability dimension so correlated metrics do not count as separate votes. Average win and average loss provide supporting evidence.
+- Replaced fixed dollar neutral ranges with instrument-aware thresholds. Reference ranges are expectancy ±15 ticks, profit factor ±0.36, average win ±21 ticks, and average loss ±19 ticks; monetary thresholds are scaled using the selected instrument's tick size and point value. The reference tick ranges were initially calibrated against available MGC history and remain provisional, not statistically validated for every instrument or asset class.
+- Withhold the overall assessment when an instrument lacks a supported tick-size/point-value specification, as well as when comparison windows contain multiple instruments.
+- Improving/Declining requires profitability and at least one supporting metric to agree, without meaningful opposing deterioration/improvement. Stable requires all dimensions to be neutral; conflicting or insufficiently corroborated movements are Mixed.
+- Suppressed the overall classification for comparison windows containing multiple instruments because per-unit P/L is not cross-instrument normalization. Metric comparisons remain visible.
+- Added scenario tests for improving, declining, stable, mixed, conflicting metrics, missing data, and the latest observed pattern.
+
+This file records changes maintained in the `raptorjr/rrmetrics` fork. It is not the upstream project's changelog.
+
+The fork keeps `main` aligned with upstream and develops additional work on `development`. To use the fork-specific features, clone that branch:
+
+```bash
+git clone --branch development https://github.com/raptorjr/rrmetrics.git
+cd rrmetrics
+```
+
+## 2026-11-23
+
+### Trading Trend tile — remove redundant instrument label
+
+- Removed the ticker label from the tile footer. Instrument selection belongs in the shared filtering experience rather than being displayed as passive metadata.
+- Added a follow-up backlog item to support ticker/instrument filtering in the shared Dashboard and Analytics filters; the current filter only supports dates.
+
+### Trading Trend — fixed comparison windows and capped daily weighting
+
+- Replaced adaptive trade-count windows with two consecutive fixed windows of eight active trading days: the eight most recent active days and the eight immediately preceding active days.
+- Require at least 30 trades in each eight-day period before displaying metric comparisons.
+- Replaced equal daily weighting with capped daily weighting. Each day is weighted by its trade count, capped at five, so low-volume days contribute less while high-volume days cannot dominate.
+- Apply the weighting consistently to daily expectancy, profit factor, average win, and average loss. Actual trade counts remain visible.
+
+### Trading Trend tile — simplified visual prototype
+
+- Simplified the tile to an at-a-glance overall trend and comparison sample, followed by compact metric summaries showing recent value, change, and previous value.
+- Moved the methodology explanation into the existing InfoTooltip beside the tile title; removed the in-tile methodology link and expandable section.
+- Retained the shared view selector and reserved Trading Quality as a disabled future view.
+- The tile now calculates live metric values from the selected trades. It estimates target sample size from the latest four active days, builds two comparison samples from complete active days (minimum four days and 20 trades per period), and calculates daily-weighted per-unit expectancy, profit factor, average win, and average loss. The metric grid adapts to the tile's available width. Directional change values are primary and green/red; current and previous metric values are secondary. Changes crossing zero or reaching 100% or more are shown as absolute deltas rather than exaggerated percentages when the previous value is close to zero. Direct position-quantity scaling is removed, but cross-instrument normalization is not solved; mixed-instrument samples are flagged. Overall Improving/Stable/Declining classification is intentionally withheld until normalization and neutral thresholds are validated.
+
+### Trading Trend tile — adaptive sampling and daily weighting
+
+- Rejected a fixed 20-trade comparison sample as the sole sizing method. Estimate typical trading frequency from the average number of trades across the latest 3–4 active trading days, excluding zero-trade days from that frequency calculation.
+- Use the estimated average to derive an adaptive trade sample; the 3–4 days are a frequency-calibration window, not a fixed trend-measurement window.
+- Prevent a high-volume scalping day from dominating the result: calculate normalized performance at the active-day level and give active days equal influence in the period comparison, rather than allowing days with more trades to receive more weight simply due to volume.
+- A minimum trade sample is required before assigning a trend status. The minimum, target-equivalent duration, exact comparison-window construction, and treatment of days with very few trades remain open design details.
+
+### Trading Trend tile — normalized performance direction
+
+- Confirmed that the initial Financial Performance view will use normalized performance as its trend basis, rather than raw monetary P/L or a separate raw-financial-results view.
+- The purpose is to compare trading performance without contract size alone making a larger-position period appear better. The calendar and existing financial views already provide context about actual monetary results over recent days and weeks.
+- Normalization must be based on reliable execution-level data and account for partial exits, changing position sizes, and instrument-specific tick/point values where applicable. Simple division by contract count must not be assumed to be sufficient.
+- Per-contract normalization does not by itself make different instruments directly comparable. A common risk-based measure such as R-multiples should be evaluated before cross-instrument comparisons are finalized.
+- Exact calculation rules, sample sufficiency, thresholds, and aggregation remain to be designed. No Trading Trend implementation is included in this documentation change.
+
+
+- Corrected the metric grid to use the tile's available width rather than viewport breakpoints. It now auto-fits as many metric cards as the tile can accommodate (minimum card width 220px), so a narrow tile on a large desktop no longer forces four cramped columns. Cards expand into available height without an internal vertical scrollbar.
+### Trading Trend tile — initial scope clarified
+
+- Defined the tile structure to accommodate two separate views: **Financial Performance** and **Trading Quality**.
+- The initial release will implement Financial Performance only, using existing reliable trade data. Its proposed comparison is 20 recent closed trades versus the preceding 20, pending validation of methodology and sample sufficiency.
+- Trading Quality is reserved as a future view in the same tile. It is not to be inferred from Topstep P/L or execution imports; meaningful assessment requires additional structured data and product workflows such as trade plans, strategy/setup definitions, and reviews.
+- The two perspectives must remain distinct. Financial trend calculations, thresholds, and aggregation rules still require design before implementation.
+- The tile must use the same view-selector control pattern already used by other RR Metrics tiles, rather than introducing a new navigation style.
+- Recorded the earlier visual concept as the starting point: a clear overall trend status, visible comparison window, individual metric direction indicators, and a restrained period-comparison visual. Exact layout and styling remain open to refinement.
+
+
+### RR Trading Score tooltip formatting
+
+- Fixed the RR Trading Score information tooltip so the intended paragraph break renders as a real line break instead of displaying the literal `\n\n` characters.
+
+### Account selector all-or-none toggle
+
+- Changed the **All Accounts** row in the account selector to act as a toggle.
+- When all accounts are selected, clicking **All Accounts** deselects every account.
+- When any subset or no accounts are selected, clicking **All Accounts** selects every account.
+- The existing **No Accounts** state is used when all accounts are deselected, preserving the distinction between no filter (all accounts) and an explicit empty selection.
+- The selector remains open after clicking **All Accounts**, matching individual account and broker-group selection.
+- The **Clear filter** action continues to close the selector.
+
+## 2026-11-19
+
+### Topstep historical account integrity
+
+- Retained raw executions and saved account settings for accounts that are deselected or no longer appear in the current broker account list.
+- Scoped voided-order reconciliation refreshes to accounts whose Orders history was successfully queried, preserving previously corroborated overrides for deselected accounts and accounts with failed Orders queries.
+- Added tests for retaining, refreshing, and clearing per-account override evidence.
+
+## 2026-11-18
+
+### Topstep execution reconstruction
+
+- Added deterministic reconstruction of positions from ProjectX execution legs, separated by account and contract.
+- Combined multiple entries and partial exits into a single position with quantity-weighted entry and exit prices.
+- Split reversals into a closed position and a new position in the opposite direction.
+- Aggregated gross P&L, fees, and commissions across execution legs and calculated net P&L after costs.
+- Used fill IDs when available and order IDs as the fallback execution grouping key; later versions of the same trade ID replace earlier versions during rebuild.
+- Added sequence validation and warning-based quarantine. When an instrument's history becomes inconsistent, later positions and uncertain open balances are not published as if they were reliable.
+- Added automated reconstruction tests covering partial exits, multiple fills, reversals, cost aggregation, voided records, and unsafe sequences.
+
+### Topstep import reconciliation
+
+- Added an Orders API cross-check for historical executions.
+- Added a narrow reconciliation rule for the case where all trade legs for an order are marked voided but the broker order history confirms a filled order and an exact matching fill quantity.
+- Kept other voided execution legs quarantined; the change does not globally accept voided records.
+- Kept sync resilient when the optional order-history cross-check is unavailable.
+- Restored and retained detailed per-connection sync diagnostics and the imported-data clear control.
+
+### Topstep incremental sync
+
+- Changed normal manual and scheduled syncs to fetch only the rolling last 24 hours of trades and orders.
+- Kept the initial import as a full-history fetch, then automatically performs a full-history reconciliation every seven days.
+- Added an explicit **Full reconciliation** action for users who want to run a full-history pass before the weekly schedule.
+- Incremental broker responses are upserted into retained local raw execution history; position reconstruction continues to use the complete locally stored history.
+- Persisted broker-verified voided-order overrides so incremental rebuilds do not accidentally drop older executions previously corroborated by the Orders API.
+- Added a visible last-full-reconciliation timestamp and reset it when imported data is explicitly cleared or the selected account / copy-trading lead selection changes.
+
+### Topstep automatic sync
+
+- Added server-side automatic syncing for each Topstep connection.
+- Automatic sync is opt-in and disabled by default; existing connections are not silently enabled.
+- Added selectable intervals: 1, 5, 10, 15, or 30 minutes (default 5 minutes).
+- Added last-attempt, next-run, and last-error status to the connection settings.
+- Persisted the latest automatic sync result so diagnostics remain available after a page refresh.
+- Reuses the existing ProjectX sync importer and reconciliation path rather than introducing a second import implementation.
+- Added a per-connection in-process lock to avoid overlapping manual and scheduled sync requests.
+- Added additive SQLite migrations so existing installations gain the new settings without replacing their database.
+
+### Topstep account management
+
+- Replaced the connection-wide Eval classification control with per-account classification: Evaluation, Express Funded (XFA), Live Funded, and Other / Practice.
+- Added an optional friendly display name for each account while retaining the original Topstep account ID and broker name for matching.
+- Account selection and classification are managed inline in the Topstep integration panel.
+- Added additive SQLite storage for per-account settings. Saving account settings does not immediately rewrite existing imported rows; the next sync rebuilds the imported projection using the saved account names and Eval classification.
+- Evaluation is reflected in RR Metrics' existing `is_eval` trade flag. XFA and Live Funded are retained as distinct account types in connection settings but currently map to non-Eval in the existing trade model.
+
+### Customizable Dashboard and Analytics metric tiles
+
+- Added a shared metric-tile customization component used by Dashboard and Analytics.
+- Users can show or hide supported metric tiles, drag them into a preferred order, and reset each page to its original layout.
+- Dashboard and Analytics preferences are stored independently in browser local storage.
+- Existing default tile sets are preserved for users who have not customized either page.
+- Tile customization changes presentation only; metric calculations, trade data, filters, and charts remain unchanged.
+
+### Display preferences
+
+- Added a global 12-hour / 24-hour time format preference in Settings → Preferences. The selected format is saved in browser local storage.
+- Added a display time zone preference with Automatic browser detection and manual IANA time zone selection. The preference is saved in browser local storage.
+- Shared trade date/time display formatting uses the selected time zone and format. Trading-session calculations and market-day grouping remain anchored to America/New_York; only displayed timestamps are converted.
+
+### Calendar yearly view
+
+- Added a Yearly view alongside Daily, Heatmap, and Monthly in the calendar.
+- Added monthly P&L, Win rate, and Trades metric modes, with color intensity to compare months and years.
+- Added year totals and clickable month cells that open the selected month in Daily view.
+- Monthly and yearly statistics use the calendar's existing trade-date grouping. Win rate excludes breakeven trades and is calculated from decisive trades.
+- The Yearly view's GitHub Actions CI run passed; interactive verification in the Babylon self-hosted installation is still pending.
+
+### Consistent metric tiles and explanations
+
+- Standardized shared metric-card styling across Dashboard, Analytics, and Trades, using Dashboard as the visual reference.
+- Extracted the Dashboard Avg Win / Loss visualization into a shared component and reused it in Analytics and Trades so the ratio, comparison bar, amounts, spacing, and help text match.
+- Added a consistent, keyboard- and touch-accessible question-mark tooltip to metric cards. Explanatory copy is shown in the tooltip rather than taking up permanent tile space.
+- Added concise definitions for Profit Factor, Expectancy, Drawdown, Breakeven Rate, Sharpe / Sortino, Kelly risk, and other metrics where a definition helps interpretation.
+
+### Trades tracking views and overview tiles
+
+- Added Day, Week, and All tracking views to the Trades page, with All remaining the default view to preserve the existing trade-table workflow.
+- Day and Week group trades by the New York trading-session date. Group summaries show net P&L, trade count, win rate, and profit factor, and can be expanded or collapsed to review the underlying trades.
+- Added customizable overview tiles to the All view, reusing the shared Dashboard / Analytics tile customization component. The default tiles show net P&L, profit factor, win rate, and average win/loss; additional trade metrics can be enabled and reordered.
+- Existing filters, sorting, table columns, trade editing, bulk actions, and CSV export remain available across the views.
+- Aggregate monetary metrics are withheld when multiple currencies are present rather than combining unlike currencies. Individual trade monetary values use their recorded currency code.
+
+### Account and trade currency foundation
+
+- Added an ISO currency code to each trade record, with an additive SQLite migration that assigns existing trades USD to preserve the current RR Metrics assumption.
+- Added a per-account P&L currency selector to Topstep account settings (USD, EUR, GBP, CAD, AUD, CHF, JPY). Existing Topstep accounts default to USD and retain their saved classification and display name.
+- Imported Topstep positions now inherit the selected account currency, and subsequent reconciliations update the trade currency alongside P&L and fee fields.
+- The Yearly calendar formats P&L using the currency code instead of assuming a dollar sign. If a month or year contains more than one currency, its P&L cell displays “Mixed currencies” instead of presenting an invalid combined amount.
+- This is the currency metadata and display foundation. Currency conversion into a single reporting currency is a separate follow-up; mixed-currency totals are deliberately not converted or combined for display.
+
+### TradeZella CSV import and matching
+
+- Added a dedicated TradeZella CSV importer with account selection, persistent source-account mapping, friendly names, currency and Evaluation settings.
+- Matching first uses the explicitly mapped RR account, then checks other RR accounts for possible cross-account duplicates. A possible match outside the selected account is held for review, including trades already linked to another TradeZella source account, so umbrella exports such as Practice do not silently duplicate Topstep history.
+- Source fingerprints are retained so repeat imports do not create duplicates.
+- Supports aggregated matching in both directions only when the matching RR position or group is unique. If multiple individual trades, aggregate candidates, or partial-position groups satisfy the rules, affected rows are held for review rather than linked arbitrarily.
+- Supports one TradeZella row matching multiple RR trades only when entry/exit boundaries, signed net quantity, gross/net P&L, fees and commissions reconcile uniquely.
+- Reversal episodes whose signed net direction conflicts with the TradeZella side remain in review; matching absolute quantities alone is not sufficient evidence.
+- Uncertain matches are held and not imported as new trades. The detailed per-trade review table used during importer validation has been removed from the user interface; the preview and import summary expose counts only.
+
+## Deployment notes
+
+- Fork-specific changes are developed on `development`; upstream's `main` branch is not the deployment target for these additions.
+- Run the development-branch CI before deploying.
+- The Topstep automatic-sync feature is opt-in and remains off until explicitly enabled in Settings.
+- Read [Topstep sync](TOPSTEP-SYNC.md) for importer behaviour, reconciliation, account settings, scheduling, diagnostics, and Unraid deployment.
+- Read [Calendar and display preferences](CALENDAR-AND-PREFERENCES.md) for the calendar views, tile customization, and time display settings.
+
+## Documentation maintenance
+
+Update this changelog whenever a user-visible feature, importer/reconciliation behaviour, data migration, or operational requirement changes. Keep detailed usage and troubleshooting instructions in the relevant document under `docs/`.
+
+
+### Responsive dashboard breakpoint observer fix
+
+- Fixed the grid-width observer so it attaches after the dashboard finishes loading and the grid element is mounted. This allows wide desktop screens to select the 8-column layout instead of remaining at the initial 2-column state.
+- Added a regression test to ensure the observer effect is tied to `dashboardReady`.
+
+
+### Responsive dashboard correction
+
+- Switch the measured dashboard grid to four columns below 1600px (two below 640px), preserving independent saved breakpoint layouts. Compact win-rate and average win/loss tiles adapt to their own available widths, and trading-score radar labels are larger. The daily calendar can scroll horizontally in narrow tiles instead of squeezing cells; compact calendar currency values at or above 1000 use two decimals. Browser verification on the laptop remains required.
+
+
+### Virtual Trading — finite backtesting and ongoing practice
+
+- Renamed the replay navigation to Virtual Trading and separated finite, date-selected Backtesting from ongoing virtual practice. Account mode is immutable and stored server-side. Existing replay test accounts are categorized as backtests, without automatic deletion or continuation. Real trades, manual journal and market data remain separate.
+- Virtual practice uses a fixed twelve-month source pool and a server-selected month without replacement per virtual year. Selected dates persist; continuation requires a completed flat predecessor, matching revision, positive capital and available original pool coverage. Completed periods are read-only. Practice months cannot be restarted, rewound or individually removed from a multi-month account. Ending a period cancels orders and closes remaining positions at the last bar close.
+- Show virtual Year/Month names, carry balances, display period and account totals, and keep current-day practice results separate from previous virtual years. Shared Dashboard/Analytics for randomized practice are deferred until virtual chronology is implemented. Actual historical dates and prices remain visible. Browser acceptance and real dataset coverage validation are pending.
+
+
+### Simplified Virtual Trading page and temporary development testing
+
+One page header, two creation actions and one combined list replace nested mode tabs. Manual journal implementation and records remain intact but hidden. Standalone backtests are flat rows; practice accounts expand into months. Insufficient data opens a themed information dialog. Explicit development test accounts use three MNQ months, allowing up to three days of missing boundary coverage for testing only, and repeat the fixed pool without replacement while retaining twelve virtual months per year. Normal accounts still require twelve full covered months. Actual imported coverage and browser behavior need verification on Babylon. Remove the development option before public release.
+
+
+### Date/time picker layering
+
+The replay date/time picker is hosted inside its owning native modal and opened as a manual top-layer popover, retaining viewport-aware placement and internal scrolling. Escape dismisses the picker before the creation dialog. Verify this behavior on a small laptop viewport in the browser; geometry unit tests alone do not verify native top-layer behavior.
+
+
+### Shared instrument filtering and review update indicator
+
+- Dashboard, Analytics and Trades share the server-backed multi-instrument selection within real or replay mode. Recognized futures delivery contracts are grouped by root without modifying trade records or merging micro and standard contracts. All/none are distinct; unavailable selected instruments stay visible and can be cleared. Current/previous period statistics and Calendar completed trades use the selected instruments. Account balances remain account-wide and filtered virtual Calendar details omit the account-wide realized-cash figure. Existing account settings default to all instruments without a schema migration. The existing Trades ticker text search remains available for more specific searches.
+- Management review displays the transient update status inside the chart as an absolute-positioned, non-interactive overlay, preserving chart height during scrubbing. No changes to chart reconstruction or reveal rules.
+
+
+### Shared floating filter bar v1
+
+- Dashboard, Analytics and Trades use a compact sticky summary and click-to-expand shared filter panel. Expanding does not change content height; changes apply live and Done, Escape or an outside click collapse the panel. Date range, month and instruments share the same group. The panel scrolls on short screens and nested calendars expand inline instead of overflowing the overlay.
+- Trades uses the shared period picker and date range calculation, preserving its direction/outcome, tags and all-trades ticker text search. Presentation controls (view mode, columns and dashboard layout) remain outside. Reset clears restrictions, including evaluation exclusion where visible. Date periods remain page-local and instrument choices retain their existing server persistence. No schema or trade data changes.
+
+
+### Floating filter bar refinements
+
+- Individual Date range, Month, Instrument, Evaluation, Direction, Outcome, Tags and Ticker search buttons expand one subsection at a time inside the panel. The active count leads the collapsed summary.
+- Common periods and evaluation selections now persist in authenticated account-view preferences across page navigation and sessions; traditional replay calendar periods and virtual year/month periods are separate from real trading. Trades-specific restrictions and view mode persist independently; existing account and instrument selections are preserved. Legacy evaluation selection is migrated from browser storage. Existing settings remain readable without a schema migration.
+- Automatic trade sync status moved from top centre to the lower right, beneath the filter overlay; it does not intercept pointer events.
+
+
+### Live workspace: browser connectivity diagnostics
+
+- New Live sidebar entry under Tools. Test ProjectX directly from the current browser: empty REST probe, manual API-key authentication, active accounts and contract discovery, native JSON SignalR handshakes and read-only subscriptions, quote/trade event reception. Copy sanitized results for troubleshooting. No orders or persistent credential changes.
+- Credentialed tests require HTTPS or localhost. The existing journal provider key is not exposed via a new server route (local RR has no application authentication). CSP permits only the additional fixed Topstep REST and secure WebSocket hosts. No database changes.
+
+
+### Live chart foundation
+
+Desktop direct browser diagnostics verified by user (10/10). Live chart and Diagnostics tabs. Shared TradeCanvas grid uses actual prices/dates and one-minute trade aggregation with completed REST bars for initial context, event counts and connection status. No order execution, market-data persistence, automatic reconnect or multi-symbol live subscription yet. First streamed minute explicitly partial; no quote-volume mixing or fabricated missing candles. Credential security unchanged.
+
+
+### Live provider reuse
+
+Opt-in administrator-generated RR Live access key unlocks stored Topstep providers for read-only chart sessions. Dedicated protected token route uses the existing encrypted credentials to issue a separate ephemeral ProjectX token, never exports the permanent key or journal token. No database or deployment configuration changes. Manual credentials remain available; expiry prompts reconnect. See LIVE-TRADING-ROADMAP.md for setup, security limits and rotation/disable.
+
+
+### Shared date/time preferences and Live chart controls
+
+Date format, 12/24-hour time format and time zone now have an independent profile-scoped SQLite record. Existing explicit browser preferences initialize it once; an empty browser does not create defaults or overwrite existing settings. Startup loads the server values and mirrors them for legacy local readers. Field changes save independently; failures are visible. Charts use the configured date format and time-format helper, with explicit chart time-zone overrides retained. Live restores native fullscreen, range navigation, date navigation and clock while keeping RR execution/replay, unsupported range-driven intervals and native feed status disabled. Virtual restrictions unchanged. Native market/connection status not enabled because RR owns the stream and does not provide authoritative market session metadata yet.
 
 
 ### Live feed corrections
