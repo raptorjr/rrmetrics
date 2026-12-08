@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readContinuousHistoryPage,continuousHistoryPlan} from './ProjectXContinuousHistory';
-import type {MgcLiveMap} from '../db/projectx-market-registry';
+import type {MgcLiveMap,ContinuousLiveMap} from '../db/projectx-market-registry';
 const q='CON.F.US.MGC.Q26',z='CON.F.US.MGC.Z26',g='CON.F.US.MGC.G27';
 const map:MgcLiveMap={contractId:g,version:1,tickSize:.1,firstTradingDate:'2026-06-01',endTradingDateExclusive:'2026-12-01',endHourUtcExclusive:'2026-11-30T23:00:00.000Z',segments:[
  {contractId:q,firstTradingDate:'2026-06-01',firstHourUtc:'2026-05-31T22:00:00.000Z',adjustmentTicks:883},
@@ -44,4 +44,55 @@ test('hourly rollover uses exact cutoff and never rounds off-tick provider bars'
  const r=await readContinuousHistoryPage('fixture',map,page,signal,fetcher,now);
  assert.equal(r.bars.length,1);assert.equal(r.bars[0].open,188.3);assert.equal(r.bars[0].sourceContractId,q);
  await assert.rejects(readContinuousHistoryPage('fixture',map,page,signal,(async()=>response([bar('2026-07-28T20:00Z',100.01)])) as typeof fetch,now));
+});
+
+ // Synthetic prices only. The explicit MNQ map represents sample-supported
+ // boundaries, not a production registration or an automatic roll policy.
+const m26='CON.F.US.MNQ.M26',u26='CON.F.US.MNQ.U26',z26='CON.F.US.MNQ.Z26';
+const mnq:ContinuousLiveMap={contractId:z26,version:2,tickSize:.25,firstTradingDate:'2026-06-01',endTradingDateExclusive:'2026-12-08',endHourUtcExclusive:'2026-12-07T23:00:00.000Z',segments:[
+ {contractId:m26,firstTradingDate:'2026-06-01',firstHourUtc:'2026-05-31T22:00:00.000Z',adjustmentTicks:2350},
+ {contractId:u26,firstTradingDate:'2026-06-15',firstHourUtc:'2026-06-14T22:00:00.000Z',adjustmentTicks:1177},
+ {contractId:z26,firstTradingDate:'2026-09-15',firstHourUtc:'2026-09-14T22:00:00.000Z',adjustmentTicks:0}
+]};
+test('second-root MNQ daily resolver applies quarter-point tick offsets and exclusive delivery boundaries',async()=>{
+ const cases=[
+  {before:'2026-06-15T00:00Z',day:'2026-06-12T00:00Z',source:m26,offset:587.5,ticks:2350,next:null},
+  {before:'2026-09-15T00:00Z',day:'2026-09-14T00:00Z',source:u26,offset:294.25,ticks:1177,next:ms('2026-06-15T00:00Z')},
+  {before:'2026-12-08T00:00Z',day:'2026-12-07T00:00Z',source:z26,offset:0,ticks:0,next:ms('2026-09-15T00:00Z')}
+ ];
+ for(const c of cases){
+  const r=await readContinuousHistoryPage('fixture',mnq,{timeframe:'1d',before:ms(c.before),dailyMode:'older'},signal,(async(_url,opts)=>{
+   const body=JSON.parse(String(opts?.body));assert.equal(body.contractId,c.source);assert.equal(body.includePartialBar,false);
+   return response([bar(c.before,100.25),bar(c.day,100.25)]);
+  }) as typeof fetch,now);
+  assert.equal(r.continuousVersion,2);assert.equal(r.contractId,z26);assert.equal(r.sourceContractId,c.source);assert.equal(r.nextBefore,c.next);
+  assert.deepEqual(r.bars,[{time:ms(c.day)/1000,open:100.25+c.offset,high:101.25+c.offset,low:99.25+c.offset,close:100.25+c.offset,volume:12,sourceContractId:c.source,adjustmentTicks:c.ticks}]);
+ }
+});
+test('MNQ hourly resolver selects old delivery just before and new after each cutover',async()=>{
+ const cutovers=[
+  {before:'2026-06-14T22:00Z',old:m26,next:u26,previous:'2026-06-12T20:00Z',adjustment:587.5},
+  {before:'2026-09-14T22:00Z',old:u26,next:z26,previous:'2026-09-14T20:00Z',adjustment:294.25}
+ ];
+ for(const c of cutovers){
+  const before=ms(c.before);
+  assert.equal(continuousHistoryPlan(mnq,{timeframe:'1h',before})?.segment.contractId,c.old);
+  assert.equal(continuousHistoryPlan(mnq,{timeframe:'1h',before:before+3600000})?.segment.contractId,c.next);
+  const r=await readContinuousHistoryPage('fixture',mnq,{timeframe:'1h',before},signal,(async(_url,opts)=>{
+   assert.equal(JSON.parse(String(opts?.body)).contractId,c.old);
+   return response([bar(c.previous,100.25),bar(c.before,100.25)]);
+  }) as typeof fetch,now);
+  assert.equal(r.bars.length,1);assert.equal(r.bars[0].open,100.25+c.adjustment);
+ }
+});
+test('MNQ rejects off-tick input and does not request earlier than the evidence map',async()=>{
+ const page={timeframe:'1h',before:ms('2026-06-14T22:00Z')};
+ await assert.rejects(readContinuousHistoryPage('fixture',mnq,page,signal,(async()=>response([bar('2026-06-12T20:00Z',100.1)])) as typeof fetch,now));
+ const empty=await readContinuousHistoryPage('fixture',mnq,{...page,before:ms('2026-05-31T22:00Z')},signal,(async()=>{throw Error('must not fetch');}) as typeof fetch,now);
+ assert.equal(empty.bars.length,0);assert.equal(empty.nextBefore,null);
+});
+test('resolver applies a negative integer-tick adjustment using the map tick size',async()=>{
+ const negative={...mnq,segments:mnq.segments.map((s,i)=>i===0?{...s,adjustmentTicks:-3}:s)};
+ const r=await readContinuousHistoryPage('fixture',negative,{timeframe:'1d',before:ms('2026-06-15T00:00Z'),dailyMode:'older'},signal,(async()=>response([bar('2026-06-12T00:00Z',100.25)])) as typeof fetch,now);
+ assert.equal(r.bars[0].open,99.5);assert.equal(r.bars[0].volume,12);
 });

@@ -917,3 +917,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Live diagnostics: add a bounded, explicitly invoked MNQ quarterly delivery overlap check. Report candidate volume crossovers and previous-session close gaps without activating a rollover map or saving candle history. Runtime evidence pending.
 
 - Live diagnostics: add a bounded MNQ daily/hourly continuous history comparison prototype using observed quarterly volume crossovers; preserve raw-price provenance and require independent chart comparison before activation.
+
+- Generalize continuous-history resolver tick arithmetic and add explicit offline MNQ regression fixtures. Live activation remains MGC-only; no new data persistence or automatic rollover policy.

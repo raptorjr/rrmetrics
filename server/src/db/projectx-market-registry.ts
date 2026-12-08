@@ -122,7 +122,9 @@ export function registerSampleVerifiedMgcMap(db:Db,owner:string,connectionId:str
 }
 
 
-export type MgcLiveMap={version:number;contractId:string;tickSize:number;firstTradingDate:string;endTradingDateExclusive:string;endHourUtcExclusive:string;segments:Segment[]};
+export type ContinuousLiveMap={version:number;contractId:string;tickSize:number;firstTradingDate:string;endTradingDateExclusive:string;endHourUtcExclusive:string;segments:Segment[]};
+// Live activation remains restricted to the existing sample-verified MGC map.
+export type MgcLiveMap=ContinuousLiveMap;
 export function readMgcLiveMap(db:Db,owner:string,connectionId:string,active:{id:string;activeContract:boolean;tickSize:number}|undefined):MgcLiveMap|null{
  if(!active||active.id!==MGC_MARKET+'.G27'||!active.activeContract||active.tickSize!==.1)return null;
  if(!owns(db,owner,connectionId))throw Error('Unknown market registry scope.');

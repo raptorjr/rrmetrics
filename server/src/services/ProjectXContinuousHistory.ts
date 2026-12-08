@@ -1,8 +1,18 @@
 import {readChartHistoryPage,type ChartHistoryPage} from './ProjectXChartMirror';
-import type {MgcLiveMap} from '../db/projectx-market-registry';
+import type {ContinuousLiveMap} from '../db/projectx-market-registry';
 import {MirrorError} from './ProjectXAccountMirror';
 const invalid=()=>new MirrorError(502,'Invalid continuous history response.');
-export function continuousHistoryPlan(map:MgcLiveMap,page:ChartHistoryPage){
+// Use integer decimal units to avoid floating point artifacts (e.g. 0.1
+// multiplication) and keep the map's actual tick size rather than assuming MGC.
+function tickUnits(tickSize:number){
+ if(!Number.isFinite(tickSize)||tickSize<=0)throw invalid();
+ for(let scale=1;scale<=1e9;scale*=10){
+  const units=Math.round(tickSize*scale);
+  if(Number.isSafeInteger(units)&&units>0&&units/scale===tickSize)return {scale,units};
+ }
+ throw invalid();
+}
+export function continuousHistoryPlan(map:ContinuousLiveMap,page:ChartHistoryPage){
  if(page.timeframe!=='1d'&&page.timeframe!=='1h')throw invalid();
  const daily=page.timeframe==='1d';
  const starts=map.segments.map(s=>Date.parse(daily?s.firstTradingDate+'T00:00:00.000Z':s.firstHourUtc));
@@ -14,7 +24,8 @@ export function continuousHistoryPlan(map:MgcLiveMap,page:ChartHistoryPage){
  if(daily&&page.dailyMode==='refresh'&&index!==starts.length-1)throw invalid();
  return {segment:map.segments[index],start:starts[index],previous:index>0,older:index<starts.length-1};
 }
-export async function readContinuousHistoryPage(token:string,map:MgcLiveMap,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:(ms:number)=>void){
+export async function readContinuousHistoryPage(token:string,map:ContinuousLiveMap,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:(ms:number)=>void){
+ const {scale,units}=tickUnits(map.tickSize);
  const plan=continuousHistoryPlan(map,page);
  const base={contractId:map.contractId,timeframe:page.timeframe,before:page.before,continuousVersion:map.version};
  if(!plan)return {...base,searchedFrom:page.before,receivedAt:now(),bars:[],nextBefore:null,sourceContractId:null};
@@ -27,8 +38,10 @@ export async function readContinuousHistoryPage(token:string,map:MgcLiveMap,page
   const prices=Object.fromEntries(fields.map(k=>{
    const value=b[k]/map.tickSize,ticks=Math.round(value);
    if(!Number.isSafeInteger(ticks)||Math.abs(value-ticks)>1e-6||!Number.isSafeInteger(ticks+plan.segment.adjustmentTicks))throw invalid();
-   // MGC .1 tick arithmetic; current exact contract prices stay untouched.
-   return [k,plan.segment.adjustmentTicks?(ticks+plan.segment.adjustmentTicks)/10:b[k]];
+   const adjustedUnits=(ticks+plan.segment.adjustmentTicks)*units;
+   if(!Number.isSafeInteger(adjustedUnits))throw invalid();
+   // Preserve current exact prices; older segments use their map's tick size.
+   return [k,plan.segment.adjustmentTicks?adjustedUnits/scale:b[k]];
   })) as Pick<typeof b,typeof fields[number]>;
   return {...b,...prices,sourceContractId:plan.segment.contractId,adjustmentTicks:plan.segment.adjustmentTicks};
  });
