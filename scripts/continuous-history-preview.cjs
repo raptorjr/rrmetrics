@@ -124,7 +124,7 @@ async function verifyPreview() {
     assert.deepEqual(errors, []);
     await dialog.getByRole('button', { name: 'Close' }).click();
     await page.getByRole('button', { name: 'Open Live fixture' }).click();
-    const toggle = page.getByRole('checkbox',{name:/Representative daily history/});
+    const toggle = page.getByRole('checkbox',{name:/Representative continuous history/});
     const liveStatus = page.getByRole('status').filter({hasText:/Representative daily history/});
     assert.equal(await toggle.isChecked(),false);
     await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount===1);
@@ -147,6 +147,7 @@ async function verifyPreview() {
     };
     await selectTimeframe('1h');
     await liveStatus.waitFor({state:'detached'});
+    await page.getByRole('status').filter({hasText:/Representative continuous history/}).waitFor();
     await page.waitForFunction(()=>!window.liveFixtureChart?.());
     await selectTimeframe('1d');
     await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount>=81);

@@ -980,3 +980,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Show automatically refreshed, per-market history collection progress separately from technical connection diagnostics; distinguish discovery, minute/hourly searches and ongoing collection.
 
 - Extend the isolated representative historical preview to 1H, 2H and 4H from actual archived hourly observations, revalidating paired rollover evidence and identifying partial or mixed-delivery UTC buckets; normal Live history remains unchanged.
+
+- Extend opt-in representative Live history to every supported chart interval with a generic observed rollover map, pinned per-series provenance, exact-delivery fallback and bounded native/provider pages; keep current prices and execution unchanged.

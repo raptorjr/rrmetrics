@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {createRepresentativeDailyReader}=require('./liveRepresentativeHistory');
+const {createRepresentativeDailyReader,createRepresentativeHistoryReader}=require('./liveRepresentativeHistory');
 const {createLiveNativeHistory}=require('./liveNativeHistory');
 const day=86400, start=Date.UTC(2026,0,1)/1000, cutoff=start+190*day;
 const bar=(time,close)=>({time,open:close,high:close,low:close,close,volume:1});
@@ -70,4 +70,30 @@ test('representative current native daily tail consumes live trade candles while
  const unavailable=createLiveNativeHistory(createRepresentativeDailyReader(()=>archive,()=>Promise.reject(Error('offline'))),()=>{},()=>now);
  await unavailable.page('MGC','1d');
  assert.equal(unavailable.compose('MGC','1d',minutes,live),unavailable.dailyNative('MGC'));
+});
+
+test('generic reader pins each intraday resolution and keeps exact fallback separate',async()=>{
+ const calls=[],v='a'.repeat(64);
+ const reader=createRepresentativeHistoryReader(()=>null,async(symbol,tf,before,mode,options)=>{
+  calls.push({symbol,tf,options});
+  return tf==='1d'?{bars:[]}:{bars:[],representativeVersion:tf==='1h'?v:'exact',representativeStatus:tf==='1h'?'representative':'exact-only',nextBefore:null};
+ });
+ await reader('MGC','1h',cutoff);await reader('MGC','1h',cutoff-day);
+ await reader('MGC','5m',cutoff);await reader('MGC','5m',cutoff-day);
+ assert.deepEqual(calls.map(c=>c.options),[{representative:true},{representative:true,representativeVersion:v},{representative:true},{representative:true,representativeVersion:'exact'}]);
+ assert.equal((await reader('MGC','1d',cutoff,'initial')).representativeStatus,'exact-only');
+ assert.equal((await reader('MGC','1d',cutoff,'older')).representativeStatus,'exact-only');
+ assert.deepEqual(calls.slice(-2).map(c=>c.options),[{exact:true},{exact:true}]);
+});
+test('empty representative intraday searches retain the continuation cursor without claiming exhaustion',async()=>{
+ const before=cutoff,minutes=[bar(before,3800)],calls=[];
+ const history=createLiveNativeHistory(async(_symbol,_tf,cursor)=>{
+  calls.push(cursor);
+  return calls.length===1?{bars:[],nextBefore:cursor-3600,representativeStatus:'representative'}:{bars:[bar(cursor-3600,3700)],nextBefore:null,representativeStatus:'representative'};
+ },()=>{},()=>before*1000);
+ await history.page('MGC','1h',minutes);
+ assert.equal(history.status('MGC','1h').exhausted,false);
+ await history.page('MGC','1h',minutes,true);
+ assert.deepEqual(calls,[before,before-3600]);
+ assert.equal(history.compose('MGC','1h',minutes).at(0).close,3700);
 });

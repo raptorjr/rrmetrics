@@ -111,27 +111,32 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
   if(data?.contractId!==market.key||!Number.isFinite(data.receivedAt)||!Array.isArray(data.bars)||data.bars.length>1||data.bars.some(b=>b.time*1000!==at))throw Error('Invalid completed minute response.');
   return mergeRestBars([],data.bars)[0]??null;
  }
- async function readHistoricalPage(symbol,timeframe,before,dailyMode,{exact=false}={}){
+ async function readHistoricalPage(symbol,timeframe,before,dailyMode,{exact=false,representative=false,representativeVersion}={}){
   const market=markets.find(m=>m.displaySymbol===symbol);
   if(!market)throw Error('Provider market is unavailable.');
   const capability=market.continuousHistory;
-  const version=!exact&&(['1d','1h'].includes(timeframe)||capability?.nativeIntraday?.timeframes.includes(timeframe))?capability?.version:undefined;
-  let cursor=before,mode=dailyMode,bars=[],searchedFrom=null,receivedAt=null;
+  const version=!exact&&!representative&&(['1d','1h'].includes(timeframe)||capability?.nativeIntraday?.timeframes.includes(timeframe))?capability?.version:undefined;
+  let cursor=before,mode=dailyMode,bars=[],searchedFrom=null,receivedAt=null,representativeStatus=null,nextBefore=null;
   // Follow at most two known rollover continuations. Every request is
   // serialized and separately admitted by the server budget. Refresh and
   // unadvertised timeframes retain the existing exact-contract path.
   for(let page=0;page<3;page++){
-   const data=await serial('market-bars',{contractId:market.key,initial:false,history:{timeframe,before:cursor*1000,...(mode?{dailyMode:mode}:{}),...(version?{continuousVersion:version}:{})}});
+   const data=await serial('market-bars',{contractId:market.key,initial:false,history:{timeframe,before:cursor*1000,...(mode?{dailyMode:mode}:{}),...(version?{continuousVersion:version}:{}),...(representative?{representative:true,...(representativeVersion?{representativeVersion}:{})}:{})}});
    if(!alive()||data?.contractId!==market.key||data.timeframe!==timeframe||data.before!==cursor*1000||!Number.isFinite(data.receivedAt)||!Array.isArray(data.bars)||data.bars.length>1000||data.bars.some(b=>b.time>cursor||(!mode||mode==='older')&&b.time===cursor)||version&&data.continuousVersion!==version)throw Error('Invalid history page.');
-   if(version&&data.bars.some(b=>b.sourceContractId!==data.sourceContractId||!Number.isSafeInteger(b.adjustmentTicks)))throw Error('Invalid continuous candle provenance.');
+   if(representative){
+    if(typeof data.representativeVersion!=='string'||!/^(exact|[a-f0-9]{64})$/.test(data.representativeVersion)||representativeVersion&&representativeVersion!==data.representativeVersion||!['representative','exact-only'].includes(data.representativeStatus)||((data.representativeVersion==='exact')!==(data.representativeStatus==='exact-only')))throw Error('Invalid representative history response.');
+    representativeVersion=data.representativeVersion;representativeStatus=data.representativeStatus;
+   }
+   if((version||representativeStatus==='representative')&&data.bars.some(b=>b.sourceContractId!==data.sourceContractId||!Number.isSafeInteger(b.adjustmentTicks)))throw Error('Invalid continuous candle provenance.');
    const mergedAt=diagnostics?.elapsed(),validated=mergeRestBars([],data.bars);
    if(diagnostics)diagnostics.mark('history page validation and merge',{contract:market.key,timeframe,...(mode?{dailyMode:mode}:{}),count:validated.length,durationMs:diagnostics.elapsed()-mergedAt});
    bars=mergeRestBars(bars,validated).slice(-1000);searchedFrom=data.searchedFrom/1000;receivedAt??=data.receivedAt;
-   if(!version||mode==='refresh'||bars.length>=1000||data.nextBefore==null)break;
-   if(!Number.isSafeInteger(data.nextBefore)||data.nextBefore%60000||capability?.nativeIntraday?.timeframes.includes(timeframe)&&data.nextBefore<Date.parse(capability.nativeIntraday.firstHourUtc)||data.nextBefore>=cursor*1000||data.nextBefore<=0||data.nextBefore!==data.searchedFrom||validated.some(b=>b.time*1000<data.nextBefore))throw Error('Invalid continuous history continuation.');
+   nextBefore=representativeStatus==='representative'?data.nextBefore??null:null;
+   if((!version&&representativeStatus!=='representative')||mode==='refresh'||bars.length>=1000||data.nextBefore==null)break;
+   if(!Number.isSafeInteger(data.nextBefore)||data.nextBefore%60000||(!representative&&capability?.nativeIntraday?.timeframes.includes(timeframe)&&data.nextBefore<Date.parse(capability.nativeIntraday.firstHourUtc))||data.nextBefore>=cursor*1000||data.nextBefore<=0||(!representative&&data.nextBefore!==data.searchedFrom)||validated.some(b=>b.time*1000<data.nextBefore))throw Error('Invalid continuous history continuation.');
    cursor=data.nextBefore/1000;if(timeframe==='1d')mode='older';
   }
-  return {bars,searchedFrom,receivedAt};
+  return {bars,searchedFrom,receivedAt,...(representative?{representativeVersion,representativeStatus,nextBefore:nextBefore===null?null:nextBefore/1000}:{})};
  }
  function readRepresentativeArchive(symbol){
   const market=markets.find(m=>m.displaySymbol===symbol);

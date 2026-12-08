@@ -25,7 +25,7 @@ import {collectArchiveRollEvidence} from '../services/ProjectXArchiveRollEvidenc
 import {collectInitialArchiveHistory} from '../services/ProjectXInitialHistory';
 import {collectArchiveHourlyHistory} from '../services/ProjectXArchiveHourly';
 import {readArchiveDailyValidation} from '../services/ProjectXArchiveDailyValidation';
-import {readRepresentativeDailyPreview,readRepresentativeHourlyPreview,readRepresentativeIntradayCoverage} from '../services/ProjectXRepresentativeHistory';
+import {readRepresentativeDailyPreview,readRepresentativeHourlyPreview,readRepresentativeIntradayCoverage,readRepresentativeIntradayMap,readRepresentativeIntradayPage,type RepresentativeIntradayMap} from '../services/ProjectXRepresentativeHistory';
 import {createHash} from 'node:crypto';
 import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
@@ -321,6 +321,16 @@ live.post('/api/live/market-archive-range',async c=>{
 // Explicit local-only preview. Never pass this result into market-bars or
 // register a live map. Limit concurrent expensive cold-archive reads.
 const representativePreviewActive=new Set<string>();
+const representativeMaps=new Map<string,{at:number;map:RepresentativeIntradayMap|null}>();
+async function currentRepresentativeMap(owner:string,connectionId:string,anchor:string){
+ const key=JSON.stringify([owner,connectionId,anchor]),cached=representativeMaps.get(key);
+ if(cached&&Date.now()-cached.at<60000)return cached.map;
+ const archive=existingProjectXArchive();
+ const map=archive?await readRepresentativeIntradayMap(archive,PROJECTX_PARQUET_DIR,owner,connectionId,anchor):null;
+ representativeMaps.delete(key);representativeMaps.set(key,{at:Date.now(),map});
+ while(representativeMaps.size>32)representativeMaps.delete(representativeMaps.keys().next().value!);
+ return map;
+}
 live.post('/api/live/market-continuous-preview',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,anchor=body?.contractId,user=c.get('user');
  const timeframe=body?.timeframe??'1d';
@@ -427,7 +437,14 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
   if(typeof body.contractId!=='string'||typeof body.initial!=='boolean'||!cached?.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
   if(body.completedMinute!==undefined&&(!Number.isSafeInteger(body.completedMinute)||body.initial||body.completedMinute%60000!==0||body.completedMinute<Date.now()-86400000||body.completedMinute+60000>Date.now()))return c.json({error:'Invalid completed candle request.'},400);
   if(body.history!==undefined&&(body.initial||body.completedMinute!==undefined||!validChartHistoryPage(body.history)))return c.json({error:'Invalid historical page request.'},400);
-  const version=body.history?.continuousVersion;
+  const version=body.history?.continuousVersion,representative=body.history?.representative,representativeVersion=body.history?.representativeVersion;
+  if(representative!==undefined&&representative!==true||representativeVersion!==undefined&&(!representative||typeof representativeVersion!=='string'||!/^(exact|[a-f0-9]{64})$/.test(representativeVersion))||representative&&(version!==undefined||body.history.timeframe==='1d'))return c.json({error:'Invalid representative history selection.'},400);
+  let representativeMap:RepresentativeIntradayMap|null=null;
+  if(representative&&representativeVersion!=='exact'&&cached?.contracts.find(c=>c.id===body.contractId)?.activeContract===true){
+   try{representativeMap=await currentRepresentativeMap(user.id,id,body.contractId);}catch{/* No valid local candidate; exact history stays available. */}
+  }
+  const representativeKey=representativeMap?.version??'exact';
+  if(representativeVersion!==undefined&&representativeVersion!==representativeKey)return c.json({error:'Representative history changed; toggle history mode to reload.'},409);
   let continuousMap=null;
   if(version!==undefined){
    if(!Number.isSafeInteger(version)||version<1)return c.json({error:'Invalid continuous history version.'},400);
@@ -445,7 +462,17 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
   const captureNative=(batch:NativeArchiveBatch)=>native.push(batch);
   const readNativeArchive:NativeArchiveRead=(contract,timeframe,before,limit)=>readHybridArchivedCandles(getProjectXArchive(),PROJECTX_PARQUET_DIR,user.id,id,contract,timeframe,before,limit);
   const readArchive:NativeArchiveRead=(...args)=>readArchiveWithAggregation(readNativeArchive,...args);
-  const bars=continuousMap?await readContinuousHistoryPage(token,continuousMap,body.history,signal,fetch,Date.now,captureProvider,nativeScope,captureNative,readArchive):body.history!==undefined?await readChartHistoryPage(token,body.contractId,body.history,signal,fetch,Date.now,captureProvider,undefined,captureNative,readArchive):await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute,captureProvider,captureNative);
+  const bars=representativeMap?await readRepresentativeIntradayPage(representativeMap,body.history,async(contract,page,start)=>{
+   try{return await readChartHistoryPage(token,contract,page,signal,fetch,Date.now,captureProvider,start,captureNative,readArchive);}
+   catch(error){
+    // A rejected historical delivery may still have valid local data.
+    // Never conceal authorization or rate-limit failures.
+    if(!(error instanceof MirrorError)||error.status!==502)throw error;
+    const local=(await readArchive(contract,page.timeframe,page.before/1000,1000)).filter(b=>b.time*1000>=start);
+    if(!local.length)throw error;
+    return {bars:local,searchedFrom:Math.max(start,local[0].time*1000),receivedAt:Date.now(),archiveRows:local.length,archiveReadStatus:'used',sourceLimitReached:local.length===1000};
+   }
+  }):continuousMap?await readContinuousHistoryPage(token,continuousMap,body.history,signal,fetch,Date.now,captureProvider,nativeScope,captureNative,readArchive):body.history!==undefined?await readChartHistoryPage(token,body.contractId,body.history,signal,fetch,Date.now,captureProvider,undefined,captureNative,readArchive):await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute,captureProvider,captureNative);
   if(cached)cached.at=Date.now();
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
   // Storage failure must never prevent the selected chart from loading.
@@ -458,7 +485,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
     archiveStatus='saved';
    }
   }catch{archiveStatus='unavailable';}
-  return c.json({...bars,archiveStatus,timing:timing('provider',barsReadAt)});
+  return c.json({...bars,...(representative&&!representativeMap?{representativeVersion:'exact',representativeStatus:'exact-only',nextBefore:null}:{}),archiveStatus,timing:timing('provider',barsReadAt)});
  }catch(e){
   if(e instanceof MirrorError){
    if(e.status===401)return c.json({error:'Stored journal session rejected.'},401);

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildRepresentativeDailyPreview,buildRepresentativeHourlyPreview,buildRepresentativeIntradayCoverage,readRepresentativeIntradayCoverage} from './ProjectXRepresentativeHistory';
+import {buildRepresentativeDailyPreview,buildRepresentativeHourlyPreview,buildRepresentativeIntradayMap,readRepresentativeIntradayPage,buildRepresentativeIntradayCoverage,readRepresentativeIntradayCoverage} from './ProjectXRepresentativeHistory';
 import Database from 'better-sqlite3';
 import {initializeProjectXArchive,selectArchiveDelivery} from '../db/projectx-candle-archive';
 import {readRepresentativeDailyPreview} from './ProjectXRepresentativeHistory';
@@ -121,4 +121,37 @@ test('winter UTC four-hour rollover bucket never mixes deliveries',async()=>{
  assert.equal(preview.counts.mixedBuckets,1);assert.equal(preview.counts.omittedHours,3);
  assert.equal(preview.bars.length,1);assert.equal(preview.bars[0].close,105);
  assert.equal(preview.bars[0].sourceContractId,b);
+});
+
+test('representative intraday map and pages cover every native interval without mixing deliveries',async()=>{
+ const friday=session(t('2026-09-10T22:00Z'),23,100),monday=session(t('2026-09-13T22:00Z'),23,107);
+ const last=friday.at(-1)!.time,first=monday[0].time;
+ const all=new Map([[old,[...friday,bar(first,105)]],[anchor,[bar(last,102),...monday]]]);
+ const rh=async(id:string,from:number,to:number)=>(all.get(id)??[]).filter(b=>b.time>=from&&b.time<to);
+ const map=await buildRepresentativeIntradayMap(report,readDaily,rh);
+ assert.ok(map);assert.equal(map.segments[1].start,first);
+ for(const [tf,size] of Object.entries({'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400})){
+  const before=Math.ceil((first+DAY)/size)*size*1000;
+  const calls:{id:string;before:number;start:number}[]=[];
+  const read=async(id:string,page:{before:number},start:number)=>{
+   calls.push({id,before:page.before,start});
+   return {bars:[bar(start/1000,id===anchor?107:100)],searchedFrom:start,receivedAt:before};
+  };
+  const current=await readRepresentativeIntradayPage(map,{timeframe:tf,before},read,()=>before);
+  assert.equal(current.bars[0].adjustmentTicks,0);assert.equal(current.bars[0].sourceContractId,anchor);
+  assert.ok(current.nextBefore!==null);
+  const older=await readRepresentativeIntradayPage(map,{timeframe:tf,before:current.nextBefore!},read,()=>before);
+  assert.equal(older.bars[0].sourceContractId,old);assert.equal(older.bars[0].close,102);
+  assert.ok(calls[0].start>=first*1000);assert.ok(calls[1].before<=first*1000);
+ }
+ assert.equal(await buildRepresentativeIntradayMap(report,readDaily,async()=>[]),null);
+});
+test('non-hardcoded market can use an observed break rather than assuming Chicago hours',async()=>{
+ const a='CON.F.US.CL.U26',b='CON.F.US.CL.Z26';
+ const candidate={...report,anchor:b,tickSize:.25,segments:report.segments.map((s,i)=>({...s,contractId:i?b:a})),transitions:[{...report.transitions[0],from:a,to:b}],checked:[{id:a,status:'daily',count:2},{id:b,status:'daily',count:3}]};
+ const rd=async(id:string,before:number)=>readDaily(id===a?old:anchor,before);
+ const close=t('2026-09-11T15:00Z'),open=t('2026-09-14T08:00Z');
+ const hours=new Map([[a,[bar(close,100),bar(open,105)]],[b,[bar(close,102),bar(open,107)]]]);
+ const map=await buildRepresentativeIntradayMap(candidate,rd,async(id,from,to)=>(hours.get(id)??[]).filter(x=>x.time>=from&&x.time<to));
+ assert.ok(map);assert.equal(map.segments[1].start,open);assert.equal(map.segments[1].boundarySource,'observed-break');
 });

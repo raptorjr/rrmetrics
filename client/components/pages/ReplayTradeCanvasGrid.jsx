@@ -11,7 +11,7 @@ const {captureDailyCandleDiagnostics}=require('../../utils/liveDailyCandleDiagno
 const {dailySessionWindow,compareDailySessions}=require('../../utils/liveDailySessionComparison');
 const {THANKSGIVING_2026,analyzeHolidaySessions,verifiedHolidayScenario}=require('../../utils/liveHolidaySessions');
 const {createLiveNativeHistory,supportsLiveHistory}=require('../../utils/liveNativeHistory');
-const {createRepresentativeDailyReader}=require('../../utils/liveRepresentativeHistory');
+const {createRepresentativeHistoryReader}=require('../../utils/liveRepresentativeHistory');
 const {applyReadOnlyAccountOverlay,executionButtons}=require('../../utils/liveAccountOverlays');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const {customChartPlugins:sessionPlugins}=require('../../utils/sessionsIndicator');
@@ -166,10 +166,10 @@ const ReplayTradeCanvasGrid = ({
   if(!nativeHistoryRef.current)nativeHistoryRef.current=createLiveNativeHistory((...args)=>interactionRef.current.loadLiveHistory(...args),()=>{if(mountedRef.current)setGridRevision(v=>v+1);},Date.now,symbol=>verifiedHolidayScenario(marketFor(symbol)?.key),chartLoadDiagnostics);
   const nativeHistoryEnabled=liveMode&&hostStatus&&!!loadLiveHistory;
   const representativeRef=useRef(null);
-  const historyFor=tf=>tf==='1d'&&representativeRef.current?representativeRef.current:nativeHistoryRef.current;
+  const historyFor=tf=>representativeRef.current&&supportsLiveHistory(tf)?representativeRef.current:nativeHistoryRef.current;
   const setRepresentative=enabled=>{
     if(!enabled){representativeRef.current=null;setGridRevision(v=>v+1);return;}
-    const read=createRepresentativeDailyReader(
+    const read=createRepresentativeHistoryReader(
       symbol=>interactionRef.current.loadRepresentativeArchive(symbol),
       (...args)=>interactionRef.current.loadLiveHistory(...args),
       ()=>mountedRef.current&&representativeRef.current===history
@@ -567,7 +567,7 @@ const ReplayTradeCanvasGrid = ({
       return analyzeHolidaySessions(scenario,native,result?.bars,result?.receivedAt);
     };
     if(dailySessionDiagnosticsRef&&nativeHistoryEnabled)dailySessionDiagnosticsRef.current=async date=>{
-      if(representativeRef.current)throw Error('Switch off representative daily history to compare the native daily session.');
+      if(representativeRef.current)throw Error('Switch off representative continuous history to compare the native daily session.');
       const window=dailySessionWindow(date);
       const widget=grid.getWidgets()[grid.getActiveIndex()];
       if(!widget||widget.getTimeframe()!=='1d')throw Error('Select a daily chart first.');
@@ -842,7 +842,7 @@ const ReplayTradeCanvasGrid = ({
       `}</style>
       {loadRepresentativeArchive&&<label className="shrink-0 flex items-center gap-2 px-3 py-1 text-xs text-text-secondary">
         <input type="checkbox" checked={!!representativeRef.current} onChange={event=>setRepresentative(event.target.checked)}/>
-        Representative daily history (1D only, adjusted archive; live prices unadjusted)
+        Representative continuous history (all supported intervals; live prices unadjusted)
       </label>}
       <div className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
       {gridRef.current?.getWidgets().map((widget,index)=>{
@@ -851,14 +851,14 @@ const ReplayTradeCanvasGrid = ({
         const history=historyStatus(widget);
         const rawLiveStatus=liveMode&&!(nativeHistoryEnabled&&widget.getTimeframe()==='1d')?seriesFor(widget.getSymbol())?.status:null;
         const historyNotice=nativeHistoryEnabled&&supportsLiveHistory(widget.getTimeframe())?historyFor(widget.getTimeframe()).status(widget.getSymbol(),widget.getTimeframe()):null;
-        const representative=widget.getTimeframe()==='1d'&&!!representativeRef.current;
+        const representative=!!representativeRef.current&&supportsLiveHistory(widget.getTimeframe());
         const liveStatus=(hostStatus?liveCandleNotice(rawLiveStatus):rawLiveStatus)||(historyNotice?.error?'History request failed':historyNotice?.initialPending?'Loading historical candles…':historyNotice?.pending?'Loading older candles…':null);
         if(representative&&cell&&!state?.loading)return createPortal(
           <div role="status" className="absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs text-warning">
-            Representative daily history{historyNotice?.error?' · History unavailable':liveStatus?' · '+liveStatus:''}
+            {widget.getTimeframe()==='1d'?'Representative daily history':'Representative continuous history'}{historyNotice?.representativeStatus==='exact-only'?' · Exact delivery (no valid candidate)':historyNotice?.error?' · History unavailable':liveStatus?' · '+liveStatus:!historyNotice?.representativeStatus?' · Current delivery until history loads':''}
             {historyNotice?.tailUnavailable?' · Native daily refresh unavailable':''}
             {historyNotice?.missingDays>0?' · '+historyNotice.missingDays+' missing weekday labels':''}
-            {historyNotice?.exhausted?' · Archive limit reached':''}
+            {historyNotice?.exhausted?' · Available history limit reached':''}
           </div>,cell,'live-status-'+index);
         if(liveMode&&liveStatus&&liveStatus!=='Connected'&&cell&&!state?.loading)return createPortal(<div role="status" className="absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs text-warning shadow-sm">{liveStatus}</div>,cell,'live-status-'+index);
         const behind=!pagedMode&&series?.loader&&series.loader.nextPageStart+timeframeSeconds(series.baseTimeframe)<=replayTime;

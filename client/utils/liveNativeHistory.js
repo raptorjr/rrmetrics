@@ -113,7 +113,7 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
    e.attempted=true;e.error=null;
    if(mode==='older')e.exhausted=result.bars.length===0;
    else{e.dailyRefreshAt=now()+DAILY_REFRESH;if(result.tailUnavailable!==undefined)e.tailUnavailable=result.tailUnavailable;if(result.bars.length&&!result.tailUnavailable){e.dailyReceivedAt=Number.isFinite(result.receivedAt)?result.receivedAt:now();e.dailyTailTime=result.bars.at(-1).time;}if(mode==='initial'&&!result.bars.length)e.error='No daily candles returned.';}
-   e.missingDays=result.missingDays;
+   e.missingDays=result.missingDays;e.representativeStatus=result.representativeStatus;
    finish?.({outcome:'ok',count:result.bars.length,totalBars:e.prefix.length});
    return result.bars.length>0;
   }).catch(error=>{finish?.({outcome:'failed'});e.error=error.message||'Could not load daily history.';e.retryAt=now()+30000;return false;}).finally(()=>{e.pending=null;e.pendingKind=null;changed();});
@@ -127,7 +127,7 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
   if([...entries.values()].filter(v=>v.pending).length>=MAX_PENDING)return Promise.resolve(false);
   if(older&&compose(symbol,tf,minutes).length>=MAX_BARS)return Promise.resolve(false);
   const boundary=Math.min(Math.ceil(minutes[0].time/step)*step,Math.floor(now()/1000/step)*step);
-  const before=older&&(tf==='1m'||e.attempted)?Math.min(boundary,compose(symbol,tf,minutes)[0]?.time??boundary):boundary;
+  const before=older&&(tf==='1m'||e.attempted)?Math.min(boundary,compose(symbol,tf,minutes)[0]?.time??boundary,e.representativeNextBefore??Infinity):boundary;
   if(before<=0)return Promise.resolve(false);
   const finish=diagnostics?.start('native history load',{symbol,timeframe:tf,mode:older?'older':'initial'});
   const task=Promise.resolve().then(()=>readPage(symbol,tf,before)).then(result=>{
@@ -135,12 +135,12 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
    const merged=new Map(e.prefix.map(b=>[b.time,b]));
    for(const b of result.bars)merged.set(b.time,b);
    e.prefix=[...merged.values()].sort((a,b)=>a.time-b.time).slice(-MAX_BARS);
-   e.attempted=true;e.exhausted=result.bars.length===0;e.error=null;e.version++;
+   e.attempted=true;e.representativeStatus=result.representativeStatus;e.representativeNextBefore=Number.isSafeInteger(result.nextBefore)&&result.nextBefore>0&&result.nextBefore<before?result.nextBefore:null;e.exhausted=result.bars.length===0&&e.representativeNextBefore===null;e.error=null;e.version++;
    finish?.({outcome:'ok',count:result.bars.length,totalBars:e.prefix.length});
    return result.bars.length>0;
   }).catch(error=>{finish?.({outcome:'failed'});e.error=error.message||'Could not load older candles.';e.retryAt=now()+30000;return false;}).finally(()=>{e.pending=null;changed();});
   e.pending=task;changed();return task;
  }
- return {compose,page,dailyNative:symbol=>entry(symbol,'1d').prefix,status:(symbol,tf)=>{const e=entry(symbol,tf);return {pending:!!e.pending&&!['refresh','holiday'].includes(e.pendingKind),holidayRepair:tf==='1d'&&holidayCandidate(scenarioFor(symbol),e.prefix)===e.holiday?.native?e.holiday?.state??null:null,initialPending:tf!=='1m'&&!e.attempted&&!e.error,error:e.error,exhausted:e.exhausted,receivedAt:e.dailyReceivedAt,tailTime:e.dailyTailTime,missingDays:e.missingDays,tailUnavailable:e.tailUnavailable};}};
+ return {compose,page,dailyNative:symbol=>entry(symbol,'1d').prefix,status:(symbol,tf)=>{const e=entry(symbol,tf);return {pending:!!e.pending&&!['refresh','holiday'].includes(e.pendingKind),holidayRepair:tf==='1d'&&holidayCandidate(scenarioFor(symbol),e.prefix)===e.holiday?.native?e.holiday?.state??null:null,initialPending:tf!=='1m'&&!e.attempted&&!e.error,error:e.error,exhausted:e.exhausted,receivedAt:e.dailyReceivedAt,tailTime:e.dailyTailTime,missingDays:e.missingDays,tailUnavailable:e.tailUnavailable,representativeStatus:e.representativeStatus};}};
 }
 module.exports={createLiveNativeHistory,STEPS,MAX_BARS,supportsLiveHistory};

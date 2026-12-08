@@ -34,4 +34,25 @@ function createRepresentativeDailyReader(readArchive,readExact,isCurrent=()=>tru
   return {bars:[...initial,...tail].slice(-1000),receivedAt:native?.receivedAt,missingDays,tailUnavailable:!tail.length};
  };
 }
-module.exports={createRepresentativeDailyReader};
+// Daily retains its pinned archive; intraday pins the candidate fingerprint
+// per resolution. Exact fallback never silently becomes a stitched series.
+function createRepresentativeHistoryReader(readArchive,readExact,isCurrent=()=>true){
+ const daily=createRepresentativeDailyReader(readArchive,readExact,isCurrent),pins=new Map();
+ return async(symbol,timeframe,before,mode)=>{
+  const key=JSON.stringify([symbol,timeframe]),prior=pins.get(key);
+  if(timeframe==='1d'){
+   if(prior!=='exact'){
+    try{const result=await daily(symbol,timeframe,before,mode);pins.set(key,'representative');return {...result,representativeStatus:'representative'};}
+    catch(error){if(!isCurrent()||prior==='representative')throw error;pins.set(key,'exact');}
+   }
+   const result=await readExact(symbol,timeframe,before,mode,{exact:true});
+   if(!isCurrent())throw Error('Representative history selection changed.');
+   return {...result,representativeStatus:'exact-only'};
+  }
+  const result=await readExact(symbol,timeframe,before,mode,{representative:true,...(prior?{representativeVersion:prior}:{})});
+  if(!isCurrent())throw Error('Representative history selection changed.');
+  if(typeof result?.representativeVersion!=='string'||prior&&prior!==result.representativeVersion)throw Error('Representative history changed; reload.');
+  pins.set(key,result.representativeVersion);return result;
+ };
+}
+module.exports={createRepresentativeDailyReader,createRepresentativeHistoryReader};

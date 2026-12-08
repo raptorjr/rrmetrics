@@ -6,6 +6,8 @@ import {projectXMarketKey} from '../db/projectx-market-registry';
 import {historicalDeliveryHypotheses} from './ProjectXInitialHistory';
 import {createContinuousPriceAdjuster} from './ProjectXContinuousHistory';
 import {readHybridArchivedCandles,readHybridArchiveRange} from './ProjectXArchiveParquet';
+import {createHash} from 'node:crypto';
+import type {ChartHistoryPage} from './ProjectXChartMirror';
 const DAY=86400,HOUR=3600;
 const policy='dominant-delivery-prior-native-close-daily-preview-v1';
 const fmt=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hourCycle:'h23',hour:'2-digit'});
@@ -161,6 +163,74 @@ export async function buildRepresentativeHourlyPreview(value:unknown,readDaily:R
   counts:{observedHours,partialBuckets,mixedBuckets,omittedHours},
   chartApproved:false,intradayBoundariesVerified:false,topstepXEquivalent:false,completeCoverage:false};
 }
+// Separate from the independently sample-verified maps. Candidate cutovers
+// use local observed evidence rather than a market-name allowlist.
+const intradaySteps:Record<string,number>={'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400};
+type IntradaySegment=Segment&{start:number;boundarySource:'regular-chicago'|'observed-break'|'initial-date'};
+export type RepresentativeIntradayMap={anchor:string;tickSize:number;segments:IntradaySegment[];version:string};
+export async function buildRepresentativeIntradayMap(value:unknown,readDaily:ReadDaily,readHourly:ReadHourly):Promise<RepresentativeIntradayMap|null>{
+ const nativeDays=new Map<string,ArchiveCandle[]>();
+ const daily=await buildRepresentativeDailyPreview(value,async(id,before)=>{
+  const rows=await readDaily(id,before);nativeDays.set(id,rows);return rows;
+ },async()=>[]);
+ if(daily.segments.length<2)return null;
+ const starts:{start:number;boundarySource:IntradaySegment['boundarySource']}[]=[];
+ for(const roll of daily.transitions){
+  const prev=date(roll.previousDate),cross=date(roll.crossoverDate);
+  const closing=sessionStart(prev)+22*HOUR,opening=sessionStart(cross);
+  const aDay=nativeDays.get(roll.from)?.find(b=>b.time===prev),bDay=nativeDays.get(roll.to)?.find(b=>b.time===prev);
+  if(!aDay||!bDay)return null;
+  const from=prev-DAY,to=cross+DAY;
+  const a=index(await readHourly(roll.from,from,to),from,to,HOUR,(to-from)/HOUR);
+  const b=index(await readHourly(roll.to,from,to),from,to,HOUR,(to-from)/HOUR);
+  const adjust=createContinuousPriceAdjuster(daily.tickSize,roll.gapTicks);
+  const matches=(t:number)=>!!a.get(t)&&!!b.get(t)&&adjust(a.get(t)!.close)===b.get(t)!.close;
+  // Common session hypothesis: check both closing and opening observations.
+  if(matches(closing)&&a.has(opening)&&b.has(opening)){
+   starts.push({start:opening,boundarySource:'regular-chicago'});continue;
+  }
+  // Other schedules: exact paired native daily closing prices followed by
+  // a common opening after an observed break in the crossover envelope.
+  const closes=[...a.keys()].filter(t=>t>=prev&&t<prev+DAY&&b.has(t)&&a.get(t)!.close===aDay.close&&b.get(t)!.close===bDay.close);
+  const last=closes.at(-1);
+  if(last===undefined)return null;
+  const openings=[...a.keys()].filter(t=>t>=Math.max(last+2*HOUR,cross-DAY)&&t<cross+DAY&&b.has(t)&&!a.has(t-HOUR)&&!b.has(t-HOUR));
+  const first=openings[0];
+  if(first===undefined)return null;
+  starts.push({start:first,boundarySource:'observed-break'});
+ }
+ const regular=starts.every(x=>x.boundarySource==='regular-chicago'),firstDate=date(daily.segments[0].firstTradingDate);
+ const segments:IntradaySegment[]=daily.segments.map((s,i)=>({...s,...(i===0?{start:regular?sessionStart(firstDate):firstDate,boundarySource:regular?'regular-chicago' as const:'initial-date' as const}:starts[i-1])}));
+ if(segments.some((s,i)=>i>0&&s.start<=segments[i-1].start))return null;
+ const version=createHash('sha256').update(JSON.stringify({policy:'representative-intraday-v1',anchor:daily.anchor,tickSize:daily.tickSize,segments})).digest('hex');
+ return {anchor:daily.anchor,tickSize:daily.tickSize,segments,version};
+}
+type NativePageResult={bars:ArchiveCandle[];searchedFrom:number;receivedAt:number;sourceLimitReached?:boolean;archiveRows?:number;archiveReadStatus?:string};
+type ReadNativePage=(id:string,page:ChartHistoryPage,minimumStart:number)=>Promise<NativePageResult>;
+// Select one exact delivery per request. UTC buckets crossing a candidate
+// cutover are conservatively omitted, never mixed.
+export async function readRepresentativeIntradayPage(map:RepresentativeIntradayMap,page:ChartHistoryPage,read:ReadNativePage,now=Date.now){
+ const step=intradaySteps[page.timeframe]*1000;
+ if(!step||!Number.isSafeInteger(page.before)||page.before%step||page.before>now())throw Error('Invalid representative page.');
+ const base={contractId:map.anchor,timeframe:page.timeframe,before:page.before,representativeVersion:map.version,representativeStatus:'representative' as const};
+ for(let i=map.segments.length-1;i>=0;i--){
+  const segment=map.segments[i],start=Math.ceil(segment.start*1000/step)*step;
+  const end=Math.min(page.before,i===map.segments.length-1?page.before:Math.floor(map.segments[i+1].start*1000/step)*step);
+  if(start>=end)continue;
+  const result=await read(segment.contractId,{timeframe:page.timeframe,before:end},start);
+  const rows=[...index(result.bars,start/1000,end/1000,step/1000,1000).values()];
+  const adjust=createContinuousPriceAdjuster(map.tickSize,segment.adjustmentTicks);
+  const bars=rows.map(b=>({...b,open:adjust(b.open),high:adjust(b.high),low:adjust(b.low),close:adjust(b.close),sourceContractId:segment.contractId,adjustmentTicks:segment.adjustmentTicks}));
+  const floor=Math.max(start,Math.ceil(result.searchedFrom/step)*step),boundary=Math.floor(segment.start*1000/step)*step;
+  let nextBefore:number|null=null;
+  if(!result.sourceLimitReached&&bars.length<1000){
+   if(floor===start&&i>0)nextBefore=boundary;
+   else if(!bars.length&&floor<end&&floor>start)nextBefore=floor;
+  }
+  return {...result,...base,bars,sourceContractId:segment.contractId,nextBefore,searchedFrom:result.searchedFrom};
+ }
+ return {...base,bars:[],sourceContractId:null,nextBefore:null,searchedFrom:page.before,receivedAt:now(),sourceLimitReached:false};
+}
 type ReadMinutes=(id:string,start:number,end:number)=>Promise<ArchiveCandle[]>;
 const iso=(t:number)=>new Date(t*1000).toISOString();
 function windowCoverage(rows:ArchiveCandle[],start:number,end:number,step:number){
@@ -280,6 +350,12 @@ export async function readRepresentativeHourlyPreview(db:Db,dir:string,owner:str
  if(!r)return null;
  const {readDaily,readHourly}=representativeReaders(db,dir,owner,connectionId);
  return buildRepresentativeHourlyPreview(r,readDaily,readHourly,timeframe);
+}
+export async function readRepresentativeIntradayMap(db:Db,dir:string,owner:string,connectionId:string,anchor:string){
+ const candidate=readRepresentativeCandidate(db,owner,connectionId,anchor);
+ if(!candidate)return null;
+ const {readDaily,readHourly}=representativeReaders(db,dir,owner,connectionId);
+ return buildRepresentativeIntradayMap(candidate,readDaily,readHourly);
 }
 export async function readRepresentativeIntradayCoverage(db:Db,dir:string,owner:string,connectionId:string){
  const jobs=db.prepare(`SELECT j.contract_id AS anchor FROM archive_initial_history j

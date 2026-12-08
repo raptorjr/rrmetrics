@@ -22,7 +22,7 @@ function LiveFixture(){
       marketSeries={series} baseCandles={[current]} baseTimeframe="1m" timeframe="1d"
       availableTimeframes={market.availableTimeframes} replayTime={cutoff+3600}
       spec={{tickSize:0.1,pointValue:10}} currentPrice={current.close}
-      loadLiveHistory={(_symbol,_tf,_before,mode)=>Promise.resolve({bars:_tf!=='1d'||mode==='older'?[]:[current],receivedAt:Date.now()})}
+      loadLiveHistory={(_symbol,_tf,_before,mode,options)=>Promise.resolve(options?.representative?{bars:[{...candle(_before-3600,3700),sourceContractId:contractId,adjustmentTicks:0}],receivedAt:Date.now(),representativeVersion:'a'.repeat(64),representativeStatus:'representative',nextBefore:null}:{bars:_tf!=='1d'||mode==='older'?[]:[current],receivedAt:Date.now()})}
       loadRepresentativeArchive={()=>new Promise(resolve=>{window.releaseLiveArchive=()=>resolve({endExclusive:'2025-11-02',bars:archived,missingWeekdays:['2025-10-31']});})}/>
   </section>;
 }
