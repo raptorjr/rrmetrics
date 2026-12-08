@@ -13,7 +13,7 @@ import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents } from '..
 import {connectMarketMirror,createMarketMirrorEvents} from '../services/ProjectXMarketMirror';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
 import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
-import {observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,inspectMnqRegistry,registerSampleVerifiedMnqMap,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
+import {projectXMarketKey,observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,inspectMnqRegistry,registerSampleVerifiedMnqMap,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
 import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe,validIntradayHistoricalProbe,readIntradayHistoricalProbe} from '../services/ProjectXHistoricalProbe';
 import {readContinuousHistoryPage,continuousHistoryPlan,verifiedNativeIntradayScope} from '../services/ProjectXContinuousHistory';
 import { readChartContracts,readExactChartContract,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
@@ -25,6 +25,7 @@ import {collectArchiveRollEvidence} from '../services/ProjectXArchiveRollEvidenc
 import {collectInitialArchiveHistory} from '../services/ProjectXInitialHistory';
 import {collectArchiveHourlyHistory} from '../services/ProjectXArchiveHourly';
 import {readArchiveDailyValidation} from '../services/ProjectXArchiveDailyValidation';
+import {readRepresentativeDailyPreview} from '../services/ProjectXRepresentativeHistory';
 import {createHash} from 'node:crypto';
 import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
@@ -315,6 +316,26 @@ live.post('/api/live/market-archive-range',async c=>{
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
   return c.json(result);
  }catch{return c.json({error:'Local archive range unavailable.'},502);}
+});
+
+// Explicit local-only preview. Never pass this result into market-bars or
+// register a live map. Limit concurrent expensive cold-archive reads.
+const representativePreviewActive=new Set<string>();
+live.post('/api/live/market-continuous-preview',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId,anchor=body?.contractId,user=c.get('user');
+ if(typeof id!=='string'||!id||id.length>128||!projectXMarketKey(anchor))return c.json({error:'Invalid preview selection.'},400);
+ const key=JSON.stringify([user.id,id]);
+ if(representativePreviewActive.has(key))return c.json({error:'A preview is already loading.'},409);
+ representativePreviewActive.add(key);
+ try{
+  const archive=existingProjectXArchive();
+  if(!archive)return c.json({error:'No local history archive.'},404);
+  const result=await readRepresentativeDailyPreview(archive,PROJECTX_PARQUET_DIR,user.id,id,anchor);
+  if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
+  if(!result)return c.json({error:'No completed local candidate.'},404);
+  return c.json(result);
+ }catch{return c.json({error:'Local continuous preview unavailable.'},502);}
+ finally{representativePreviewActive.delete(key);}
 });
 
 // Explicit local verified-map registration; no provider session or history fetch.

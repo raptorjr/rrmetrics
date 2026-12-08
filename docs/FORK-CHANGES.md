@@ -1,3 +1,7 @@
+## Read-only representative continuous-history preview
+
+- Connections → History collection offers daily preview for completed market candidates. Uses local native candles and recorded rollover offsets, complete observed hourly sessions where supported, and validated holiday splits. Explicitly not TopstepX-equivalent; no automatic activation, order prices, live chart changes or new intraday stitching.
+
 ## Full-width Live charts from Topstep REST
 
 - Remove outer Live frame and page padding. Populate shared TradeCanvas picker from provider Contract/available, lazy-load exact-contract candles and periodically replace forming bars via REST. Multi-pane layout, drawings and indicators reuse Virtual controls; saved provider layouts accept actual provider symbols. Existing journal token stays server-side; no new login, WebSockets or order operations.
