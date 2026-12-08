@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {regularSession,regularSessionTiming,allScheduledClosed}=require('./liveTradingCalendar');
+const {regularSession,regularSessionTiming,regularDailySession,allScheduledClosed}=require('./liveTradingCalendar');
 const at=s=>Date.parse(s);
 test('Chicago weekly schedule distinguishes Topstep cutoff from market close, handles DST and weekend',()=>{
  assert.equal(regularSession('MNQ',at('2026-12-07T21:07:00Z')).label,null);
@@ -39,4 +39,13 @@ test('weekend reopening follows the offset on Sunday, including both Chicago DST
  assert.equal(sunday.exchangeNextAt,at('2026-11-02T22:00:00Z'));
  const summer=regularSessionTiming('GC',at('2026-07-06T20:10:00Z'));
  assert.equal(summer.exchangeNextAt,at('2026-07-06T21:00:00Z'));assert.equal(summer.tradingNextAt,at('2026-07-06T22:00:00Z'));
+});
+test('daily session labels resolve Chicago reopen and DST without assigning closed hours to the next candle',()=>{
+ const seconds=s=>at(s)/1000;
+ assert.deepEqual(regularDailySession('MGC',at('2026-12-08T20:00:00Z')),{label:seconds('2026-12-08T00:00:00Z'),start:seconds('2026-12-07T23:00:00Z'),end:seconds('2026-12-08T22:00:00Z')});
+ assert.equal(regularDailySession('MGC',at('2026-12-08T22:00:00Z')),null);
+ assert.equal(regularDailySession('MGC',at('2026-12-08T23:01:00Z')).label,seconds('2026-12-09T00:00:00Z'));
+ assert.equal(regularDailySession('MGC',at('2026-12-05T12:00:00Z')),null);
+ assert.deepEqual(regularDailySession('MNQ',at('2026-03-08T22:30:00Z')),{label:seconds('2026-03-09T00:00:00Z'),start:seconds('2026-03-08T22:00:00Z'),end:seconds('2026-03-09T21:00:00Z')});
+ assert.equal(regularDailySession('unknown',at('2026-12-08T20:00:00Z')),null);
 });

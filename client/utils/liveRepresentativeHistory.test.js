@@ -55,3 +55,19 @@ test('archive-only history does not report a fresh native candle',async()=>{
  assert.equal(history.status('MGC','1d').tailUnavailable,true);
  assert.equal(history.status('MGC','1d').receivedAt,null);
 });
+
+test('representative current native daily tail consumes live trade candles while archive stays unchanged',async()=>{
+ const now=Date.parse('2026-12-08T20:00:30Z'),time=Date.parse('2026-12-08T00:00:00Z')/1000,minute=Math.floor(now/60000)*60;
+ const native={...bar(time,3800),volume:123},minutes=[bar(minute,3801)];
+ const read=createRepresentativeDailyReader(()=>archive,()=>({bars:[native],receivedAt:now}));
+ const history=createLiveNativeHistory(read,()=>{},()=>now);
+ await history.page('MGC','1d');
+ const baseline=history.dailyNative('MGC');
+ const live={market:{instrument:'MGC',key:'current',contract:{id:'current',activeContract:true}},baseTimeframe:'1m',receivedAt:now,status:'Connected'};
+ const result=history.compose('MGC','1d',minutes,live);
+ assert.equal(result.at(-1).close,3801);assert.equal(result.at(-1).open,3800);assert.equal(result.at(-1).volume,123);
+ assert.equal(result[0],baseline[0]);assert.equal(history.dailyNative('MGC').at(-1),native);
+ const unavailable=createLiveNativeHistory(createRepresentativeDailyReader(()=>archive,()=>Promise.reject(Error('offline'))),()=>{},()=>now);
+ await unavailable.page('MGC','1d');
+ assert.equal(unavailable.compose('MGC','1d',minutes,live),unavailable.dailyNative('MGC'));
+});

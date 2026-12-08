@@ -281,7 +281,7 @@ const ReplayTradeCanvasGrid = ({
     if(liveRef.current.pagedMode)return syncShared(jumped);
     const state=widgetStateRef.current.get(widget)||{};
     if(liveMode){
-      const tf=widget.getTimeframe(),history=nativeHistoryEnabled?historyFor(tf):null,native=history?.compose(symbol,tf,series.candles)??null;
+      const tf=widget.getTimeframe(),history=nativeHistoryEnabled?historyFor(tf):null,native=history?.compose(symbol,tf,series.candles,series)??null;
       const next=native??series.candles,base=native?tf:series.baseTimeframe;
       if(native&&restoredRef.current)nativePage(widget);
       if(!force&&state.candles===next&&state.symbol===symbol&&state.base===base&&state.history===history)return;
@@ -553,7 +553,7 @@ const ReplayTradeCanvasGrid = ({
     if(dailyCandleDiagnosticsRef&&nativeHistoryEnabled)dailyCandleDiagnosticsRef.current=()=>{
       const history=historyFor('1d');
       const report=captureDailyCandleDiagnostics(grid,symbol=>({contractId:marketFor(symbol)?.key??null,
-        bars:history.dailyNative(symbol),expectedBars:history.compose(symbol,'1d'),status:history.status(symbol,'1d')}));
+        bars:history.dailyNative(symbol),expectedBars:history.compose(symbol,'1d',seriesFor(symbol)?.candles,seriesFor(symbol)),status:history.status(symbol,'1d')}));
       if(history===nativeHistoryRef.current)return report;
       return {...report,source:'Representative daily display. Older archive rows may be adjusted. The native tail may include a forming candle.'};
     };

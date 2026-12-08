@@ -40,7 +40,16 @@ function regularSessionTiming(root,at=Date.now()){
  const tradingNextAt=schedule.tradingOpen?time(nextDay,910):reopen();
  return {...schedule,exchangeNextAt,tradingNextAt};
 }
+// Match a native forming daily label to the observed regular Chicago
+// session; never manufacture a candle or infer an early-close calendar.
+function regularDailySession(root,at=Date.now()){
+ if(!supported.has(root)||!Number.isFinite(at)||!Number.isFinite(new Date(at).getTime()))return null;
+ const p=partsAt(at);
+ if(!scheduleAt(p).marketOpen)return null;
+ const today=wallDay(p),label=today+(wallMinute(p)>=1020?DAY:0);
+ return {label:label/1000,start:instantAt(label-DAY+1020*MINUTE)/1000,end:instantAt(label+960*MINUTE)/1000};
+}
 function allScheduledClosed(markets,at){
  return markets.length>0&&markets.every(m=>regularSession(m.instrument,at)?.marketOpen===false);
 }
-module.exports={regularSession,regularSessionTiming,allScheduledClosed};
+module.exports={regularSession,regularSessionTiming,regularDailySession,allScheduledClosed};

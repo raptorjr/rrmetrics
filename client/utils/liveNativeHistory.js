@@ -1,13 +1,37 @@
 // Completed native history and minute-derived live tail never overlap.
 // Intraday UTC alignment is validated at the provider boundary. Daily and
 // custom session alignment are deliberately not inferred from minute bars.
-// Daily uses provider-native snapshots, including the forming candle.
+// Daily uses provider-native snapshots, with a display-only projection of
+// the current confirmed native session from exact-contract minute candles.
 const {aggregateCandles}=require('./historicalReplay');
 const {holidayCandidate,verifiedHolidaySplit}=require('./liveHolidaySessions');
+const {regularDailySession}=require('./liveTradingCalendar');
 const STEPS=Object.freeze({'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400});
 const MAX_BARS=20000,MAX_SERIES=24,MAX_PENDING=2,DAILY_REFRESH=60000;
 const supportsLiveHistory=tf=>tf==='1d'||Object.hasOwn(STEPS,tf);
 const sameBar=(a,b)=>a&&b&&['time','open','high','low','close','volume'].every(k=>a[k]===b[k]);
+// Only update a provider-confirmed current daily candle. The minute feed
+// is exact-contract OHLC, not quotes, and its volume overlaps the native
+// snapshot. Keep native open/volume and never write this projection back.
+function projectDailyTail(native,minutes,live,nativeAt,at){
+ const market=live?.market,id=market?.key,contract=live?.contract??market?.contract;
+ if(!native||!Array.isArray(minutes)||!minutes.length||live?.baseTimeframe!=='1m'||!id||contract?.id!==id||contract.activeContract!==true||
+  !/^(Connected|REST candles|WebSocket · (initial volume provisional|first candle partial|initial candle unverified))$/.test(live.status??'')||
+  !Number.isFinite(nativeAt)||!Number.isFinite(live.receivedAt)||live.receivedAt<nativeAt||at-live.receivedAt>60000||live.receivedAt>at+60000||
+  (native.sourceContractId!==undefined&&native.sourceContractId!==id)||(native.adjustmentTicks!==undefined&&native.adjustmentTicks!==0))return null;
+ const session=regularDailySession(market.instrument,at),last=minutes.at(-1);
+ if(!session||(native.time!==session.label&&native.time!==session.start)||nativeAt<session.start*1000||
+  !Number.isSafeInteger(last?.time)||last.time<session.start||last.time>=session.end||last.time*1000>at||at-last.time*1000>=120000)return null;
+ let high=native.high,low=native.low;
+ for(let i=minutes.length-1;i>=0;i--){
+  const b=minutes[i];
+  if(b.time<session.start)break;
+  if(b.time>=session.end||!Number.isFinite(b.high)||!Number.isFinite(b.low))return null;
+  high=Math.max(high,b.high);low=Math.min(low,b.low);
+ }
+ if(!Number.isFinite(last.close)||last.close<low||last.close>high)return null;
+ return {...native,high,low,close:last.close};
+}
 function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>null,diagnostics=null){
  const entries=new Map();
  function entry(symbol,tf){
@@ -18,13 +42,27 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
   while(entries.size>MAX_SERIES){const old=[...entries].find(([k,v])=>k!==key&&!v.pending);if(!old)break;entries.delete(old[0]);}
   return e;
  }
- function compose(symbol,tf,minutes){
+ function compose(symbol,tf,minutes,live){
   if(tf==='1d'){
    const e=entry(symbol,tf),scenario=scenarioFor(symbol),candidate=holidayCandidate(scenario,e.prefix);
-   if(!candidate||e.holiday?.native!==candidate||!e.holiday.split)return e.prefix;
-   if(e.projection?.prefix===e.prefix&&e.projection.holiday===e.holiday)return e.projection.bars;
-   const bars=e.prefix.flatMap(b=>b===candidate?e.holiday.split:[b]).slice(-MAX_BARS);
-   e.projection={prefix:e.prefix,holiday:e.holiday,bars};return bars;
+   let base=e.prefix;
+   if(candidate&&e.holiday?.native===candidate&&e.holiday.split){
+    if(e.projection?.prefix!==e.prefix||e.projection.holiday!==e.holiday){
+     const bars=e.prefix.flatMap(b=>b===candidate?e.holiday.split:[b]).slice(-MAX_BARS);
+     e.projection={prefix:e.prefix,holiday:e.holiday,bars};
+    }
+    base=e.projection.bars;
+   }
+   const native=base.at(-1);
+   if(!live||!native||native.time!==e.dailyTailTime)return base;
+   const prior=e.liveDaily,projected=projectDailyTail(native,minutes,live,e.dailyReceivedAt,now());
+   // If the stream stops, retain the last displayed observation until a
+   // fresh native snapshot arrives; never extend it into another session.
+   const bar=projected??(prior?.native===native&&prior.receivedAt===e.dailyReceivedAt?prior.bar:null);
+   if(!bar||sameBar(native,bar))return base;
+   if(prior?.base===base&&sameBar(prior.bar,bar)&&prior.receivedAt===e.dailyReceivedAt)return prior.bars;
+   const bars=[...base.slice(0,-1),bar];
+   e.liveDaily={base,native,bar,bars,receivedAt:e.dailyReceivedAt};return bars;
   }
   const step=STEPS[tf];if(!step||!minutes?.length)return null;
   const e=entry(symbol,tf);
@@ -74,7 +112,7 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
    if(next.length!==e.prefix.length||next.some((b,i)=>b!==e.prefix[i]))e.prefix=next;
    e.attempted=true;e.error=null;
    if(mode==='older')e.exhausted=result.bars.length===0;
-   else{e.dailyRefreshAt=now()+DAILY_REFRESH;if(result.tailUnavailable!==undefined)e.tailUnavailable=result.tailUnavailable;if(result.bars.length&&!result.tailUnavailable)e.dailyReceivedAt=Number.isFinite(result.receivedAt)?result.receivedAt:now();if(mode==='initial'&&!result.bars.length)e.error='No daily candles returned.';}
+   else{e.dailyRefreshAt=now()+DAILY_REFRESH;if(result.tailUnavailable!==undefined)e.tailUnavailable=result.tailUnavailable;if(result.bars.length&&!result.tailUnavailable){e.dailyReceivedAt=Number.isFinite(result.receivedAt)?result.receivedAt:now();e.dailyTailTime=result.bars.at(-1).time;}if(mode==='initial'&&!result.bars.length)e.error='No daily candles returned.';}
    e.missingDays=result.missingDays;
    finish?.({outcome:'ok',count:result.bars.length,totalBars:e.prefix.length});
    return result.bars.length>0;

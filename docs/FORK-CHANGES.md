@@ -1,3 +1,7 @@
+## Live daily candle refresh
+
+- The normal and opt-in representative 1D display now projects the confirmed current native candle from fresh exact-contract minute OHLC in a recognized Chicago session. Native daily snapshots still refresh once per minute; native open and volume remain authoritative, and completed/adjusted history, execution prices and archive rows are untouched. No synthetic daily bars or additional provider requests.
+
 ## Live representative daily history
 
 Live’s connected charts offer an unchecked **Representative daily history** control. It applies to 1D panes in the current chart workspace. The chart loads the completed, local active-delivery candidate and scrolls back through that archive in pages. The selected delivery supplies the unadjusted daily tail from the archive cutoff. Missing weekday labels may include holidays. The archive has a finite search window, and unavailable candidates show a chart notice. Reopening or reconnecting starts with the default chart history.

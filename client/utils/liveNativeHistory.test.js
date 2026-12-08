@@ -98,3 +98,45 @@ test('unreconciled or unavailable holiday history preserves native candles witho
  await c.page('other','1d',[]);await c.page('other','1d',[]);
  assert.deepEqual(calls,['1d','1h','1d']);
 });
+
+test('confirmed daily candle follows exact-contract traded minutes without mutating native or historical prices and volume',async()=>{
+ let at=Date.parse('2026-12-08T20:00:30Z'),snapshotAt=at-1000;
+ const day=Date.parse('2026-12-08T00:00:00Z')/1000,minute=Math.floor(at/60000)*60;
+ const old={...bar(day-86400,90,20),sourceContractId:'old',adjustmentTicks:12};
+ let native={time:day,open:100,high:103,low:98,close:101,volume:1000,sourceContractId:'current',adjustmentTicks:0};
+ const cache=createLiveNativeHistory(async(s,tf,before,mode)=>({bars:mode==='initial'?[old,native]:[native],receivedAt:snapshotAt}),()=>{},()=>at);
+ const live=(candles,extra={})=>({market:{instrument:'MGC',key:'current',contract:{id:'current',activeContract:true}},baseTimeframe:'1m',candles,receivedAt:at,status:'Connected',...extra});
+ await cache.page('MGC','1d');
+ const minutes=[bar(minute-60,97,20),bar(minute,105,50)],series=live(minutes);
+ const projected=cache.compose('MGC','1d',minutes,series);
+ assert.equal(projected[0],old);
+ assert.deepEqual(projected[1],{...native,high:105,low:97,close:105});
+ assert.equal(cache.dailyNative('MGC')[1],native);
+ assert.equal(cache.compose('MGC','1d',minutes,series),projected);
+ at+=1000;
+ const updated=[minutes[0],{...minutes[1],close:104}];
+ const next=cache.compose('MGC','1d',updated,live(updated));
+ assert.equal(next[1].close,104);assert.equal(next[1].high,105);assert.equal(next[1].volume,1000);assert.equal(next[0],old);
+ // Disconnected series retains the last observed price, without accepting stale updates.
+ assert.equal(cache.compose('MGC','1d',updated,live(updated,{status:'Disconnected'})),next);
+ at+=60000;snapshotAt=at;native={...native,close:106,high:106,volume:1200};
+ await cache.page('MGC','1d');
+ assert.deepEqual(cache.compose('MGC','1d',updated,live(updated,{receivedAt:at-1000}))[1],native);
+ const newer=[bar(Math.floor(at/60000)*60,107,1)];
+ assert.equal(cache.compose('MGC','1d',newer,live(newer,{status:'REST candles'})).at(-1).close,107);
+});
+test('daily minute projection refuses an old delivery, stale series, missing native session and session reopen',async()=>{
+ let at=Date.parse('2026-12-08T21:00:00Z');
+ const day=Date.parse('2026-12-08T00:00:00Z')/1000;
+ const native={...bar(day,100,50),sourceContractId:'current',adjustmentTicks:0};
+ const cache=createLiveNativeHistory(async()=>({bars:[native],receivedAt:at}),()=>{},()=>at);
+ await cache.page('MGC','1d');
+ const live=(extra={})=>({market:{instrument:'MGC',key:'current',contract:{id:'current',activeContract:true}},baseTimeframe:'1m',receivedAt:at,status:'Connected',...extra});
+ const minute=()=>[bar(Math.floor(at/60000)*60,105)];
+ assert.equal(cache.compose('MGC','1d',minute(),live({contract:{id:'other',activeContract:true}}))[0],native);
+ assert.equal(cache.compose('MGC','1d',minute(),live({receivedAt:at-60001}))[0],native);
+ assert.equal(cache.compose('MGC','1d',[bar(day-60,105)],live())[0],native);
+ at=Date.parse('2026-12-08T23:01:00Z');
+ assert.equal(cache.compose('MGC','1d',minute(),live())[0],native);
+ assert.equal(cache.compose('MGC','1d',minute(),live({market:{instrument:'other',key:'current',contract:{id:'current',activeContract:true}}}))[0],native);
+});
