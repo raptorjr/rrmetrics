@@ -25,7 +25,7 @@ import {collectArchiveRollEvidence} from '../services/ProjectXArchiveRollEvidenc
 import {collectInitialArchiveHistory} from '../services/ProjectXInitialHistory';
 import {collectArchiveHourlyHistory} from '../services/ProjectXArchiveHourly';
 import {readArchiveDailyValidation} from '../services/ProjectXArchiveDailyValidation';
-import {readRepresentativeDailyPreview,readRepresentativeIntradayCoverage} from '../services/ProjectXRepresentativeHistory';
+import {readRepresentativeDailyPreview,readRepresentativeHourlyPreview,readRepresentativeIntradayCoverage} from '../services/ProjectXRepresentativeHistory';
 import {createHash} from 'node:crypto';
 import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
@@ -323,14 +323,15 @@ live.post('/api/live/market-archive-range',async c=>{
 const representativePreviewActive=new Set<string>();
 live.post('/api/live/market-continuous-preview',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,anchor=body?.contractId,user=c.get('user');
- if(typeof id!=='string'||!id||id.length>128||!projectXMarketKey(anchor))return c.json({error:'Invalid preview selection.'},400);
+ const timeframe=body?.timeframe??'1d';
+ if(typeof id!=='string'||!id||id.length>128||!projectXMarketKey(anchor)||!['1d','1h','2h','4h'].includes(timeframe))return c.json({error:'Invalid preview selection.'},400);
  const key=JSON.stringify([user.id,id]);
  if(representativePreviewActive.has(key))return c.json({error:'A preview is already loading.'},409);
  representativePreviewActive.add(key);
  try{
   const archive=existingProjectXArchive();
   if(!archive)return c.json({error:'No local history archive.'},404);
-  const result=await readRepresentativeDailyPreview(archive,PROJECTX_PARQUET_DIR,user.id,id,anchor);
+  const result=timeframe==='1d'?await readRepresentativeDailyPreview(archive,PROJECTX_PARQUET_DIR,user.id,id,anchor):await readRepresentativeHourlyPreview(archive,PROJECTX_PARQUET_DIR,user.id,id,anchor,timeframe);
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
   if(!result)return c.json({error:'No completed local candidate.'},404);
   return c.json(result);

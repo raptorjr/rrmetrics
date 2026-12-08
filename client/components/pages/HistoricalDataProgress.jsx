@@ -17,7 +17,7 @@ function HistoricalDataProgress({progress,error,busy,onToggle,onPreview}){
  <Progress label="Contract discovery" value={m.discovery.stage==='complete'?100:m.discovery.stage==='queued'?null:Math.round(100*m.discovery.checked/m.discovery.total)} description={archiveDiscoveryLabel(m.discovery,progress.collectionEnabled)}/>
  <Progress label="Minute history" value={m.minute.done?null:archiveSearchPercent(m.minute)} description={m.minute.done?'Search finished':Math.floor(m.minute.searchedMs/86400000)+' days searched'}/>
  <Progress label="Hourly history" value={m.hourly.stage==='searching'?archiveSearchPercent(m.hourly):null} description={m.hourly.stage==='complete'?'Search finished':m.hourly.stage==='not-available'?'No search planned':m.hourly.stage==='searching'?archiveSearchPercent(m.hourly)+'% searched':m.discovery.stage==='complete'?'Queued':'After discovery'}/>
- {m.discovery.stage==='complete'&&m.discovery.candidateSegments>0&&<button type="button" className="underline text-text-primary" onClick={()=>onPreview(m)}>Preview daily continuous history</button>}
+ {m.discovery.stage==='complete'&&m.discovery.candidateSegments>0&&<button type="button" className="underline text-text-primary" onClick={()=>onPreview(m)}>Preview continuous history</button>}
  <div className="border-t border-border pt-1.5 space-y-0.5"><p className="text-text-primary">{archiveCollectionLabel(m,progress.collectionEnabled)}</p>{m.collection.forwardUntil>0&&<p>Collected through (attempted): {archiveDate(m.collection.forwardUntil)}</p>}</div>
  </div>)}
  {progress.truncated&&<p>Showing the first 100 selected markets.</p>}

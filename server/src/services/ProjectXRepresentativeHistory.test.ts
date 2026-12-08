@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildRepresentativeDailyPreview,buildRepresentativeIntradayCoverage,readRepresentativeIntradayCoverage} from './ProjectXRepresentativeHistory';
+import {buildRepresentativeDailyPreview,buildRepresentativeHourlyPreview,buildRepresentativeIntradayCoverage,readRepresentativeIntradayCoverage} from './ProjectXRepresentativeHistory';
 import Database from 'better-sqlite3';
 import {initializeProjectXArchive,selectArchiveDelivery} from '../db/projectx-candle-archive';
 import {readRepresentativeDailyPreview} from './ProjectXRepresentativeHistory';
@@ -83,4 +83,42 @@ test('intraday inventory does not interpret absent minute or hourly records as a
   initializeProjectXArchive(db);selectArchiveDelivery(db,'owner','connection',{id:anchor,name:anchor,tickSize:.25},Date.now());
   assert.deepEqual((await readRepresentativeIntradayCoverage(db,'unused','other','connection')).reports,[]);
  }finally{db.close();}
+});
+
+test('hourly preview uses actual observations across candidate cutovers, preserves partial sessions and does not invent hours',async()=>{
+ const friday=session(t('2026-09-10T22:00Z'),23,100),monday=session(t('2026-09-13T22:00Z'),23,107);
+ const last=friday.at(-1)!.time,first=monday[0].time;
+ const tuesday=session(t('2026-09-14T22:00Z'),23,108).filter((_,i)=>i!==8);
+ const all=new Map([[old,[...friday,bar(first,105)]],[anchor,[bar(last,102),...monday,...tuesday]]]);
+ const readHours=async(id:string,from:number,to:number)=>(all.get(id)??[]).filter(b=>b.time>=from&&b.time<to);
+ const hourly=await buildRepresentativeHourlyPreview(report,readDaily,readHours,'1h');
+ assert.equal(hourly.bars.length,68);
+ assert.equal(hourly.bars.find(b=>b.time===last)?.close,102);
+ assert.equal(hourly.bars.find(b=>b.time===first)?.sourceContractId,anchor);
+ assert.equal(hourly.bars.some(b=>b.time===t('2026-09-15T06:00Z')),false);
+ assert.equal(hourly.bars.every(b=>b.observedHours===1),true);
+ assert.equal(hourly.chartApproved,false);assert.equal(hourly.intradayBoundariesVerified,false);
+ for(const tf of ['2h','4h'] as const){
+  const grouped=await buildRepresentativeHourlyPreview(report,readDaily,readHours,tf);
+  const size=tf==='2h'?2:4;
+  assert.equal(grouped.bars.every(b=>b.time%(size*HOUR)===0),true);
+  assert.equal(grouped.bars.reduce((n,b)=>n+b.observedHours,0),68);
+  assert.equal(grouped.bars.reduce((n,b)=>n+b.volume,0),68);
+  assert.ok(grouped.counts.partialBuckets>0);
+ }
+ await assert.rejects(buildRepresentativeHourlyPreview(report,readDaily,async(id,from,to)=>(await readHours(id,from,to)).filter(b=>!(id===anchor&&b.time===last)),'1h'),/Missing paired hourly/);
+ await assert.rejects(buildRepresentativeHourlyPreview(report,readDaily,async(id,from,to)=>(await readHours(id,from,to)).map(b=>id===anchor&&b.time===last?bar(last,103):b),'1h'),/Hourly rollover close differs/);
+});
+test('winter UTC four-hour rollover bucket never mixes deliveries',async()=>{
+ const prev=t('2026-01-27T00:00Z'),crossDate=t('2026-01-28T00:00Z'),closing=t('2026-01-27T21:00Z'),opening=t('2026-01-27T23:00Z');
+ const a='CON.F.US.MGC.G26',b='CON.F.US.MGC.J26';
+ const candidate={anchor:b,tickSize:.1,searchStart:'2026-01-27T00:00Z',searchEndExclusive:'2026-01-29T00:00Z',reason:'search-boundary',segments:[{contractId:a,firstTradingDate:'2026-01-27',adjustmentTicks:20},{contractId:b,firstTradingDate:'2026-01-28',adjustmentTicks:0}],transitions:[{from:a,to:b,previousDate:'2026-01-27',crossoverDate:'2026-01-28',gapTicks:20}],checked:[{id:a,status:'daily',count:2},{id:b,status:'daily',count:2}]};
+ const native=new Map([[a,[bar(prev,100,20),bar(crossDate,103,5)]],[b,[bar(prev,102,5),bar(crossDate,105,20)]]]);
+ const hours=new Map([[a,[bar(closing-HOUR,99),bar(closing,100),bar(opening,103)]],[b,[bar(closing,102),bar(opening,104),bar(opening+HOUR,105)]]]);
+ const rd=async(id:string,before:number)=>(native.get(id)??[]).filter(x=>x.time<before);
+ const rh=async(id:string,from:number,to:number)=>(hours.get(id)??[]).filter(x=>x.time>=from&&x.time<to);
+ const preview=await buildRepresentativeHourlyPreview(candidate,rd,rh,'4h');
+ assert.equal(preview.counts.mixedBuckets,1);assert.equal(preview.counts.omittedHours,3);
+ assert.equal(preview.bars.length,1);assert.equal(preview.bars[0].close,105);
+ assert.equal(preview.bars[0].sourceContractId,b);
 });

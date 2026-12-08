@@ -107,6 +107,60 @@ export async function buildRepresentativeDailyPreview(value:unknown,readDaily:Re
   chartApproved:false,intradayBoundariesVerified:false,topstepXEquivalent:false,completeCoverage:false};
 }
 
+export type RepresentativeHourlyTimeframe='1h'|'2h'|'4h';
+type HourlyPreviewBar=ArchiveCandle&{sourceContractId:string;adjustmentTicks:number;source:'native-hourly'|'aggregated-hourly';observedHours:number};
+// Representative only: candidate session openings select the delivery.
+// Independently recheck paired exact native hours before producing a chart.
+export async function buildRepresentativeHourlyPreview(value:unknown,readDaily:ReadDaily,readHourly:ReadHourly,timeframe:RepresentativeHourlyTimeframe){
+ const size=timeframe==='1h'?1:timeframe==='2h'?2:timeframe==='4h'?4:0;
+ if(!size)throw Error('Unsupported hourly preview interval.');
+ const cached=new Map<string,ArchiveCandle[]>();
+ const daily=await buildRepresentativeDailyPreview(value,readDaily,async(id,from,end)=>{
+  const rows=await readHourly(id,from,end);cached.set(id,rows);return rows;
+ });
+ if(!supportedSessions.has(daily.marketKey))throw Error('Unsupported session template.');
+ const days=new Map(daily.bars.map(b=>[b.time,b]));
+ for(const transition of daily.transitions){
+  const prev=date(transition.previousDate),cross=date(transition.crossoverDate);
+  const count=days.get(prev)?.source==='verified-holiday-split'?21:23;
+  const closing=sessionStart(prev)+(count-1)*HOUR,opening=sessionStart(cross);
+  const pair:ArchiveCandle[]=[];
+  for(const id of [transition.from,transition.to]){
+   const before=index(await readHourly(id,closing,closing+HOUR),closing,closing+HOUR,HOUR,1).get(closing);
+   const after=index(await readHourly(id,opening,opening+HOUR),opening,opening+HOUR,HOUR,1).get(opening);
+   if(!before||!after)throw Error('Missing paired hourly rollover evidence.');
+   pair.push(before);
+  }
+  if(createContinuousPriceAdjuster(daily.tickSize,transition.gapTicks)(pair[0].close)!==pair[1].close)throw Error('Hourly rollover close differs from native daily evidence.');
+ }
+ const buckets=new Map<number,HourlyPreviewBar[]>();
+ let observedHours=0;
+ for(let i=0;i<daily.segments.length;i++){
+  const segment=daily.segments[i],start=sessionStart(date(segment.firstTradingDate)),end=sessionStart(date(daily.segments[i+1]?.firstTradingDate??daily.endExclusive));
+  const adjust=createContinuousPriceAdjuster(daily.tickSize,segment.adjustmentTicks);
+  for(const b of cached.get(segment.contractId)??[]){
+   if(b.time<start||b.time>=end)continue;
+   const row:HourlyPreviewBar={...b,open:adjust(b.open),high:adjust(b.high),low:adjust(b.low),close:adjust(b.close),sourceContractId:segment.contractId,adjustmentTicks:segment.adjustmentTicks,source:'native-hourly',observedHours:1};
+   const key=Math.floor(b.time/(size*HOUR))*size*HOUR;
+   const group=buckets.get(key)??[];group.push(row);buckets.set(key,group);observedHours++;
+  }
+ }
+ const bars:HourlyPreviewBar[]=[];
+ let mixedBuckets=0,partialBuckets=0,omittedHours=0;
+ for(const [time,rows] of [...buckets].sort((a,b)=>a[0]-b[0])){
+  // Never mix deliveries in one UTC bucket, even if both prices have
+  // the same adjusted value. Keep actual shortened/partial buckets visible.
+  if(rows.some(b=>b.sourceContractId!==rows[0].sourceContractId)){
+   mixedBuckets++;omittedHours+=rows.length;continue;
+  }
+  if(rows.length<size)partialBuckets++;
+  bars.push({...aggregate(rows,time),sourceContractId:rows[0].sourceContractId,adjustmentTicks:rows[0].adjustmentTicks,source:size===1?'native-hourly':'aggregated-hourly',observedHours:rows.length});
+ }
+ if(!bars.length)throw Error('No local hourly preview candles.');
+ return {...daily,policy:'dominant-delivery-prior-native-close-hourly-preview-v1',timeframe,bars,
+  counts:{observedHours,partialBuckets,mixedBuckets,omittedHours},
+  chartApproved:false,intradayBoundariesVerified:false,topstepXEquivalent:false,completeCoverage:false};
+}
 type ReadMinutes=(id:string,start:number,end:number)=>Promise<ArchiveCandle[]>;
 const iso=(t:number)=>new Date(t*1000).toISOString();
 function windowCoverage(rows:ArchiveCandle[],start:number,end:number,step:number){
@@ -220,6 +274,12 @@ export async function readRepresentativeDailyPreview(db:Db,dir:string,owner:stri
  if(!r)return null;
  const {readDaily,readHourly}=representativeReaders(db,dir,owner,connectionId);
  return buildRepresentativeDailyPreview(r,readDaily,readHourly);
+}
+export async function readRepresentativeHourlyPreview(db:Db,dir:string,owner:string,connectionId:string,anchor:string,timeframe:RepresentativeHourlyTimeframe){
+ const r=readRepresentativeCandidate(db,owner,connectionId,anchor);
+ if(!r)return null;
+ const {readDaily,readHourly}=representativeReaders(db,dir,owner,connectionId);
+ return buildRepresentativeHourlyPreview(r,readDaily,readHourly,timeframe);
 }
 export async function readRepresentativeIntradayCoverage(db:Db,dir:string,owner:string,connectionId:string){
  const jobs=db.prepare(`SELECT j.contract_id AS anchor FROM archive_initial_history j

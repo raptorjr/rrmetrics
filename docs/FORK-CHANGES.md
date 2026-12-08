@@ -978,3 +978,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Extend selected-market history collection to bounded native hourly backfill for confirmed daily candidate deliveries, preserving original prices and resumable search cursors.
 
 - Show automatically refreshed, per-market history collection progress separately from technical connection diagnostics; distinguish discovery, minute/hourly searches and ongoing collection.
+
+- Extend the isolated representative historical preview to 1H, 2H and 4H from actual archived hourly observations, revalidating paired rollover evidence and identifying partial or mixed-delivery UTC buckets; normal Live history remains unchanged.
