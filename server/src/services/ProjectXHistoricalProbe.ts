@@ -1,0 +1,73 @@
+// Explicit one-off MGC investigation, not a general expired-contract API.
+import {MirrorError,providerRetryDelay} from './ProjectXAccountMirror';
+const candidates=['Q26','V26','Z26','G27'].map(x=>'CON.F.US.MGC.'+x);
+const steps=['contract','1m','5m','1h','1d'] as const;
+type Step=typeof steps[number];
+type Probe={contractId:string;step:Step};
+type Row=Record<string,unknown>;
+type Bar={time:string;open:number;high:number;low:number;close:number;volume:number};
+const target=[4375.7,4480,4371.4,4419.6];
+const sessionStart=Date.parse('2026-06-14T22:00:00Z'),sessionEnd=Date.parse('2026-06-15T21:00:00Z');
+const dailyStart=Date.parse('2026-06-01T00:00:00Z'),dailyEnd=Date.parse('2026-12-01T00:00:00Z');
+const object=(v:unknown):v is Row=>!!v&&typeof v==='object'&&!Array.isArray(v);
+const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
+export function validMgcHistoricalProbe(v:unknown):v is Probe{
+ return object(v)&&typeof v.contractId==='string'&&candidates.includes(v.contractId)&&steps.includes(v.step as Step);
+}
+function comparison(bar:Bar){
+ const values=[bar.open,bar.high,bar.low,bar.close];
+ const differences=values.map((v,i)=>Math.round((v-target[i])*10)/10);
+ return {differences,exactOhlc:differences.every(v=>v===0),constantOffset:differences.every(v=>v===differences[0])};
+}
+function aggregate(bars:Bar[]):Bar|null{
+ if(!bars.length)return null;
+ return {time:bars[0].time,open:bars[0].open,high:Math.max(...bars.map(b=>b.high)),low:Math.min(...bars.map(b=>b.low)),close:bars[bars.length-1].close,volume:bars.reduce((n,b)=>n+b.volume,0)};
+}
+export async function readMgcHistoricalProbe(token:string,probe:Probe,signal:AbortSignal,fetcher:typeof fetch=fetch){
+ if(!validMgcHistoricalProbe(probe))throw Error('Invalid historical diagnostic step.');
+ if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
+ const {contractId,step}=probe,metadata=step==='contract',daily=step==='1d';
+ const start=daily?dailyStart:sessionStart,end=daily?dailyEnd:sessionEnd;
+ const limit=daily?250:1500;
+ const body=metadata?{contractId}:{contractId,live:false,startTime:new Date(start).toISOString(),endTime:new Date(end).toISOString(),unit:daily?4:step==='1h'?3:2,unitNumber:step==='5m'?5:1,limit,includePartialBar:false};
+ const base={contractId,step};
+ const started=performance.now();
+ const result=(data:Row):Row=>({...base,...data,durationMs:Math.max(0,Math.round(performance.now()-started))});
+ let response:Response;
+ try{response=await fetcher('https://api.topstepx.com/api/'+(metadata?'Contract/searchById':'History/retrieveBars'),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(12000)]),redirect:'error'});}
+ catch{if(signal.aborted)throw Error('Diagnostic cancelled.');return result({status:'transport-error'});}
+ if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.');
+ if(response.status===429)throw new MirrorError(429,'Provider rate limit reached.',undefined,providerRetryDelay(response.headers.get('Retry-After')));
+ if(!response.ok)return result({status:response.status===404?'http-not-found':'http-error',httpStatus:response.status});
+ let data:unknown;try{data=await response.json();}catch{return result({status:'invalid-response'});}
+ if(!object(data))return result({status:'invalid-response'});
+ if(data.success!==true||data.errorCode!==0)return result({status:'provider-rejected',errorCode:Number.isSafeInteger(data.errorCode)?data.errorCode:null});
+ if(metadata){
+  if(data.contract==null)return result({status:'empty-contract'});
+  const c=data.contract;
+  if(!object(c)||c.id!==contractId||typeof c.activeContract!=='boolean')return result({status:'invalid-response'});
+  return result({status:'available',activeContract:c.activeContract,name:typeof c.name==='string'&&/^[A-Za-z0-9 ._-]{1,80}$/.test(c.name)?c.name:null});
+ }
+ if(!Array.isArray(data.bars)||data.bars.length>limit)return result({status:'invalid-response'});
+ const rows=new Map<number,Bar>();
+ const period=step==='1m'?60000:step==='5m'?300000:3600000;
+ for(const r of data.bars){
+  if(!object(r))return result({status:'invalid-response'});
+  const t=typeof r.t==='string'?Date.parse(r.t):NaN;
+  if(!finite(t)||t%60000||!daily&&t%period||t<(daily?start-86400000:start)||t>end||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))return result({status:'invalid-response'});
+  if(t>=end)continue;
+  const bar={time:new Date(t).toISOString(),open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v};
+  const old=rows.get(t);
+  if(old&&JSON.stringify(old)!==JSON.stringify(bar))return result({status:'invalid-response'});
+  rows.set(t,bar);
+ }
+ const bars=[...rows.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+ const common={status:bars.length?'returned':'empty-history',start:body.startTime,end:body.endTime,count:bars.length,rawCount:data.bars.length,limitReached:data.bars.length===limit,first:bars[0]?.time??null,last:bars[bars.length-1]?.time??null};
+ if(daily){
+  // Preserve provider timestamps instead of assuming a trading-date label.
+  const june=bars.filter(b=>b.time>='2026-06-12'&&b.time<'2026-06-19').map(b=>({...b,comparison:comparison(b)}));
+  return result({...common,june,volumes:bars.map(b=>[b.time,b.volume])});
+ }
+ const bar=aggregate(bars);
+ return result({...common,expectedSessionSlots:(end-start)/period,observedSlots:bars.length,aggregate:bar,comparison:bar?comparison(bar):null});
+}

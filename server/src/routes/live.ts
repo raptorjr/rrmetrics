@@ -13,6 +13,7 @@ import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents } from '..
 import {connectMarketMirror,createMarketMirrorEvents} from '../services/ProjectXMarketMirror';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
 import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
+import {validMgcHistoricalProbe,readMgcHistoricalProbe} from '../services/ProjectXHistoricalProbe';
 import { readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,verifyLiveAuthorization,issueTrustedLiveSession,LIVE_TRUST_SECONDS } from '../services/live-access';
@@ -202,7 +203,7 @@ live.post('/api/live/mirror',async c=>{
 // per provider, cache discovery, and never authenticate or expose a bearer.
 const chartActive=new Set<string>(),chartNext=new Map<string,number>(),chartCatalogues=new Map<string,{at:number;contracts:ChartContract[]}>();
 const chartHistoryBudget=createLiveChartRequestBudget();
-for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/live/'+kind,async c=>{
+for(const kind of ['market-catalogue','market-bars','market-history-probe'] as const)live.post('/api/live/'+kind,async c=>{
  const started=performance.now();let providerMs=0;
  const captureProvider=(ms:number)=>{providerMs=ms;};
  const timing=(source:'provider'|'cache',readAt:number)=>({source,serverMs:Math.max(0,Math.round(performance.now()-started)),providerMs,normalizeMs:Math.max(0,Math.round(performance.now()-readAt-providerMs))});
@@ -227,6 +228,16 @@ for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/li
   const cached=chartCatalogues.get(id);
   const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
   const signal=AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(15000)]);
+  if(kind==='market-history-probe'){
+   if(!validMgcHistoricalProbe(body.probe))return c.json({error:'Invalid fixed MGC diagnostic step.'},400);
+   if(body.probe.step!=='contract'){
+    const admission=chartHistoryBudget.reserve();
+    if(!admission.allowed)return throttle(admission.retryAfterMs,admission.providerBackoff?'provider_rate_limited':'chart_budget');
+   }else delay=1000;
+   const report=await readMgcHistoricalProbe(token,body.probe,signal);
+   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
+   return c.json(report);
+  }
   const readAt=performance.now(),catalogueCached=!!cached&&now-cached.at<5*60_000;
   const result=kind==='market-catalogue'?{contracts:catalogueCached&&cached?cached.contracts:await readChartContracts(token,signal,fetch,captureProvider)}:null;
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
@@ -244,7 +255,7 @@ for(const kind of ['market-catalogue','market-bars'] as const)live.post('/api/li
  }catch(e){
   if(e instanceof MirrorError){
    if(e.status===401)return c.json({error:'Stored journal session rejected.'},401);
-   if(e.status===429){delay=Math.max(60000,e.retryAfterMs??60000);if(kind==='market-bars')chartHistoryBudget.backoff(delay);return throttle(delay,'provider_rate_limited');}
+   if(e.status===429){delay=Math.max(60000,e.retryAfterMs??60000);if(kind==='market-bars'||kind==='market-history-probe')chartHistoryBudget.backoff(delay);return throttle(delay,'provider_rate_limited');}
   }
   delay=5000;return c.json({error:'Could not retrieve Topstep market data.'},502);
  }finally{chartActive.delete(id);chartNext.set(id,Date.now()+delay);}
