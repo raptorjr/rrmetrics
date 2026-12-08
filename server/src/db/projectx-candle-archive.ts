@@ -39,6 +39,16 @@ export function initializeProjectXArchive(db:Db){
  anchor_meta TEXT,candidate_meta TEXT,results TEXT NOT NULL,report TEXT,
  PRIMARY KEY(owner_id,connection_id,market_key,contract_id)
  );
+ CREATE TABLE IF NOT EXISTS archive_hourly_prepared (
+ owner_id TEXT NOT NULL,connection_id TEXT NOT NULL,anchor_id TEXT NOT NULL,
+ PRIMARY KEY(owner_id,connection_id,anchor_id)
+ );
+ CREATE TABLE IF NOT EXISTS archive_hourly_jobs (
+ owner_id TEXT NOT NULL,connection_id TEXT NOT NULL,anchor_id TEXT NOT NULL,contract_id TEXT NOT NULL,
+ start_ms INTEGER NOT NULL,end_ms INTEGER NOT NULL,cursor_ms INTEGER NOT NULL,next_ms INTEGER NOT NULL,
+ attempts INTEGER NOT NULL DEFAULT 0,empty_attempts INTEGER NOT NULL DEFAULT 0,observed_rows INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(owner_id,connection_id,anchor_id,contract_id,start_ms,end_ms)
+ );
  CREATE TABLE IF NOT EXISTS archive_roll_evidence (
   owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, market_key TEXT NOT NULL, observed_ms INTEGER NOT NULL,
   stage TEXT NOT NULL CHECK(stage IN ('old','new','complete')), next_ms INTEGER NOT NULL, old_sample TEXT, report TEXT,
@@ -141,8 +151,9 @@ export function readArchiveCoverage(db:Db,owner:string,connection:string){
   const rollEvidence=(db.prepare(`SELECT market_key,observed_ms,report FROM archive_roll_evidence
    WHERE owner_id=? AND connection_id=? AND stage='complete' ORDER BY observed_ms DESC LIMIT 51`).all(owner,connection) as {market_key:string;observed_ms:number;report:string|null}[])
    .map(r=>({marketKey:r.market_key,observedAt:r.observed_ms,report:r.report?JSON.parse(r.report):null}));
-  return {series:series.slice(0,200),windows:windows.slice(0,100),rollEvidence:rollEvidence.slice(0,50),
-   truncated:series.length>200||windows.length>100||rollEvidence.length>50,
+  const hourlyHistory=db.prepare(`SELECT anchor_id AS anchorId,contract_id AS contractId,start_ms AS start,end_ms AS end,cursor_ms AS cursor,next_ms AS nextAttempt,attempts,empty_attempts AS emptyAttempts,observed_rows AS observedRows FROM archive_hourly_jobs WHERE owner_id=? AND connection_id=? ORDER BY anchor_id,contract_id,start_ms LIMIT 101`).all(owner,connection);
+  return {series:series.slice(0,200),windows:windows.slice(0,100),rollEvidence:rollEvidence.slice(0,50),hourlyHistory:hourlyHistory.slice(0,100),
+   truncated:series.length>200||windows.length>100||rollEvidence.length>50||hourlyHistory.length>100,
    interpretation:'Physical SQLite and manifest row counts may overlap. Cold ranges are calendar partition bounds, not actual candle bounds. Collection windows are attempts, not proof of complete coverage. Cold files are not reverified by this report.'};
  })();
 }
