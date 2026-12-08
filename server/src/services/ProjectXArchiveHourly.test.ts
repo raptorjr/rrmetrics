@@ -69,7 +69,7 @@ test('upgrade preserves completed hourly windows and only adds a missing Friday 
   assert.equal(jobs[0].contractId,anchor);
   assert.equal(jobs[0].start,Date.parse('2026-11-20T18:00Z'));
   assert.equal(jobs[0].end,Date.parse('2026-11-21T00:00Z'));
-  const coverage=readArchiveCoverage(db,'owner','connection').hourlyHistory;
+  const coverage=readArchiveCoverage(db,'owner','connection').hourlyHistory as {cursor:number;end:number;observedRows:number}[];
   assert.equal(coverage.length,3);
   assert.equal(coverage.filter(j=>j.cursor===j.end).length,2);
   assert.equal(coverage.reduce((n,j)=>n+j.observedRows,0),1000);
