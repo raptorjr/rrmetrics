@@ -124,3 +124,7 @@ The toolbar read UTC+1 on December 8. Crosshair labels aligned with UTC+2 for Ju
 Nine hourly candles match all OHLC fields. On November 27 at 15:00 UTC the open differs by one tick and the other three fields match. Nine hourly volumes agree at display precision. July 29 at 14:00 UTC shows 17.91K versus 17915, exactly at the display rounding boundary. The chart abbreviation leaves that comparison ambiguous. All 18 requested bars were observed. Exact TopstepX volume counts and the cause of the price and volume differences remain unknown.
 
 The samples support the fixed additive adjustments and both candidate cutovers, including the hours immediately before and after the reopening at each roll. They leave the general roll-selection and adjustment rules, older minute coverage and full-series parity unresolved. The prototype still leaves the native Thanksgiving daily aggregation as described above.
+
+## Persistent metadata foundation
+
+The next implementation batch records observed contract identities from existing fresh Live catalogue and exact-metadata diagnostic responses, with no extra provider calls. Dated active-state observations are not a rollover policy. Add append-only roll-map storage primitives, not automatic map publication or chart integration. Independent MGC comparison (8/8 daily, 9/10 hourly, 71/72 OHLC fields) supports this architecture; one-tick and displayed volume differences remain provider evidence, not corrected data. Historical candle retention and archive integration are still gated. See HISTORICAL-MARKET-DATA-ARCHITECTURE.md.

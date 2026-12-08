@@ -13,6 +13,7 @@ import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents } from '..
 import {connectMarketMirror,createMarketMirrorEvents} from '../services/ProjectXMarketMirror';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
 import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
+import {observeProjectXContracts} from '../db/projectx-market-registry';
 import {validMgcHistoricalProbe,readMgcHistoricalProbe} from '../services/ProjectXHistoricalProbe';
 import { readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
@@ -236,12 +237,22 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
    }else delay=1000;
    const report=await readMgcHistoricalProbe(token,body.probe,signal);
    if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
+   if(body.probe.step==='contract'&&report.status==='available'&&typeof report.name==='string'&&typeof report.activeContract==='boolean'){
+    try{observeProjectXContracts(db,user.id,id,[{id:body.probe.contractId,name:report.name,activeContract:report.activeContract,tickSize:typeof report.tickSize==='number'?report.tickSize:null,tickValue:typeof report.tickValue==='number'?report.tickValue:null,symbolId:typeof report.symbolId==='string'?report.symbolId:null}],'exact-lookup',now);report.registryStatus='recorded';}catch{report.registryStatus='unavailable';}
+   }
    return c.json(report);
   }
   const readAt=performance.now(),catalogueCached=!!cached&&now-cached.at<5*60_000;
   const result=kind==='market-catalogue'?{contracts:catalogueCached&&cached?cached.contracts:await readChartContracts(token,signal,fetch,captureProvider)}:null;
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
-  if(result){if(!cached||now-cached.at>=5*60_000)chartCatalogues.set(id,{at:Date.now(),contracts:result.contracts});if(catalogueCached)delay=0;return c.json({...result,timing:timing(catalogueCached?'cache':'provider',readAt)});}
+  if(result){
+   let registryStatus='not-refreshed';
+   if(!catalogueCached){
+    chartCatalogues.set(id,{at:Date.now(),contracts:result.contracts});
+    try{observeProjectXContracts(db,user.id,id,result.contracts,'catalogue',now);registryStatus='recorded';}catch{registryStatus='unavailable';}
+   }else delay=0;
+   return c.json({...result,registryStatus,timing:timing(catalogueCached?'cache':'provider',readAt)});
+  }
   if(typeof body.contractId!=='string'||typeof body.initial!=='boolean'||!cached?.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
   if(body.completedMinute!==undefined&&(!Number.isSafeInteger(body.completedMinute)||body.initial||body.completedMinute%60000!==0||body.completedMinute<Date.now()-86400000||body.completedMinute+60000>Date.now()))return c.json({error:'Invalid completed candle request.'},400);
   if(body.history!==undefined&&(body.initial||body.completedMinute!==undefined||!validChartHistoryPage(body.history)))return c.json({error:'Invalid historical page request.'},400);

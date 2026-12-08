@@ -59,7 +59,7 @@ export async function readMgcHistoricalProbe(token:string,probe:Probe,signal:Abo
   if(data.contract==null)return result({status:'empty-contract'});
   const c=data.contract;
   if(!object(c)||c.id!==contractId||typeof c.activeContract!=='boolean')return result({status:'invalid-response'});
-  return result({status:'available',activeContract:c.activeContract,name:typeof c.name==='string'&&/^[A-Za-z0-9 ._-]{1,80}$/.test(c.name)?c.name:null});
+  return result({status:'available',activeContract:c.activeContract,name:typeof c.name==='string'&&/^[A-Za-z0-9 ._-]{1,80}$/.test(c.name)?c.name:null,tickSize:finite(c.tickSize)&&c.tickSize>0?c.tickSize:null,tickValue:finite(c.tickValue)&&c.tickValue>0?c.tickValue:null,symbolId:typeof c.symbolId==='string'&&c.symbolId.length<=128?c.symbolId:null});
  }
  if(!Array.isArray(data.bars)||data.bars.length>limit)return result({status:'invalid-response'});
  const rows=new Map<number,Bar>();
