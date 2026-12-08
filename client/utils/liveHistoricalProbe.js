@@ -165,12 +165,12 @@ async function runMnqHoldoutCoverage(request,signal,onProgress=()=>{},sleep=wait
  const hourMaps=hourRows.map(r=>new Map(usable(r)?r.bars.map(b=>[b.time,b]):[]));
  // March 2026 is after the US DST transition. Only compare fixed known
  // window cutovers; no general session-calendar inference is made here.
- const hourCut=cut?new Date(Date.parse(cut)-2*3600000).toISOString():null;
+ const hourCut=cut&&cut>='2026-03-12'&&cut<'2026-03-18'?new Date(Date.parse(cut)-2*3600000).toISOString():null;
  if(valid){
   const index=dates.indexOf(cut);
   for(const t of dates.slice(Math.max(0,index-3),index+3))dailySamples.push(sample(t,maps));
   const hourlyTimes=[...new Set(hourMaps.flatMap(m=>[...m.keys()]))].sort();
-  const before=hourlyTimes.filter(t=>t<hourCut).slice(-2),after=hourlyTimes.filter(t=>t>=hourCut).slice(0,2);
+  const before=hourCut?hourlyTimes.filter(t=>t<hourCut).slice(-2):[],after=hourCut?hourlyTimes.filter(t=>t>=hourCut).slice(0,2):[];
   for(const t of [...before,...after]){
    const i=t<hourCut?0:1,b=hourMaps[i].get(t),adjustmentTicks=(i===0?gap:0)+2350;
    hourSamples.push({time:t,contractId:holdoutIds[i],adjustmentTicks,bar:b&&fields.every(k=>Number.isSafeInteger(b[k]*4+adjustmentTicks))?{...Object.fromEntries(fields.map(k=>[k,(b[k]*4+adjustmentTicks)/4])),volume:b.volume}:null});
