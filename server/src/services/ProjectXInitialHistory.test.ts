@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {initializeProjectXArchive,selectArchiveDelivery,archiveProgress,readArchivedCandles,archiveCollectionStatus} from '../db/projectx-candle-archive';
+import {compareDailyCandidateToReference} from '../db/projectx-market-registry';
 import {followSelectedArchiveRoots} from './ProjectXArchiveDiscovery';
 import {historicalDeliveryHypotheses,buildInitialDailyCandidate,collectInitialArchiveHistory,type ExactLookup} from './ProjectXInitialHistory';
 import type {ChartContract} from './ProjectXChartMirror';
@@ -46,4 +47,21 @@ test('initial discovery persists one bounded request per step, archives same-roo
   assert.deepEqual(archiveCollectionStatus(db,'other','connection').initialHistory,[]);
   assert.equal(archiveCollectionStatus(db,'owner','connection',anchor).initialHistory,undefined);
  }finally{db.close();}
+});
+
+test('reference comparison clips an extended candidate at the independently verified start without approving unverified history',()=>{
+ const root='CON.F.US.MGC.',segments=[
+  {contractId:root+'M26',firstTradingDate:'2026-03-01',adjustmentTicks:1200},
+  {contractId:root+'Q26',firstTradingDate:'2026-05-27',adjustmentTicks:883},
+  {contractId:root+'Z26',firstTradingDate:'2026-07-29',adjustmentTicks:289},
+  {contractId:root+'G27',firstTradingDate:'2026-11-25',adjustmentTicks:0}
+ ];
+ const report={anchor,tickSize:.1,segments,searchEndExclusive:'2026-12-08T00:00:00.000Z',lastObservedDate:'2026-12-07'};
+ const result=compareDailyCandidateToReference(report);
+ assert.equal(result?.status,'matched-reference-map');assert.equal(result?.chartApproved,false);assert.equal(result?.intradayBoundariesVerified,false);
+ assert.equal(compareDailyCandidateToReference({...report,segments:segments.slice(2)})?.status,'insufficient-or-incompatible');
+ assert.equal(compareDailyCandidateToReference({...report,segments:segments.map(s=>s.contractId===old?{...s,adjustmentTicks:290}:s)})?.status,'different-reference-map');
+ assert.equal(compareDailyCandidateToReference({...report,segments:segments.map(s=>s.contractId===old?{...s,firstTradingDate:'2026-07-30'}:s)})?.status,'different-reference-map');
+ assert.equal(compareDailyCandidateToReference({...report,lastObservedDate:'2026-11-15'})?.status,'insufficient-or-incompatible');
+ assert.equal(compareDailyCandidateToReference({...report,anchor:'CON.F.US.MES.Z26'}),null);
 });

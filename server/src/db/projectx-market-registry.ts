@@ -104,6 +104,29 @@ const MNQ_MAP:RollMap={marketKey:MNQ_MARKET,evidence:'sample-verified',tickSize:
 type VerifiedDefinition={map:RollMap;evidenceRef:string;endDate:string;endHour:string};
 const MGC_DEF:VerifiedDefinition={map:MGC_MAP,evidenceRef:MGC_EVIDENCE,endDate:MGC_END_DATE,endHour:MGC_END_HOUR};
 const MNQ_DEF:VerifiedDefinition={map:MNQ_MAP,evidenceRef:'mnq-eth-2026-06-to-12:57978914a44380d541e4a1e05959ca37dc5db028',endDate:'2026-12-08',endHour:'2026-12-07T23:00:00.000Z'};
+// Compare a discovered DAILY map to the independently checked reference
+// only over its bounded overlap. A match is not approval of older history,
+// a general roll policy, hourly session boundaries or production activation.
+export function compareDailyCandidateToReference(report:unknown){
+ if(!report||typeof report!=='object'||Array.isArray(report))return null;
+ const r=report as {anchor?:unknown;tickSize?:unknown;segments?:unknown;searchEndExclusive?:unknown;lastObservedDate?:unknown};
+ const definition=[MGC_DEF,MNQ_DEF].find(d=>d.map.segments.at(-1)?.contractId===r.anchor);
+ if(!definition)return null;
+ const expected=definition.map,from=expected.segments[0].firstTradingDate,end=definition.endDate;
+ const base={reference:definition.evidenceRef,from,endExclusive:end,chartApproved:false,intradayBoundariesVerified:false};
+ if(r.tickSize!==expected.tickSize||!Array.isArray(r.segments)||!r.segments.length||r.segments.length>13||typeof r.searchEndExclusive!=='string'||!Number.isFinite(Date.parse(r.searchEndExclusive))||Date.parse(r.searchEndExclusive)<Date.parse(end)||typeof r.lastObservedDate!=='string'||!validDate(r.lastObservedDate)||Date.parse(r.lastObservedDate)<Date.parse(end)-86400000)return {...base,status:'insufficient-or-incompatible' as const};
+ const actual=r.segments as {contractId:string;firstTradingDate:string;adjustmentTicks:number}[];
+ const seen=new Set<string>();
+ for(let i=0;i<actual.length;i++){
+  const s=actual[i];
+  if(!s||projectXMarketKey(s.contractId)!==expected.marketKey||typeof s.firstTradingDate!=='string'||!validDate(s.firstTradingDate)||!Number.isSafeInteger(s.adjustmentTicks)||seen.has(s.contractId)||i>0&&s.firstTradingDate<=actual[i-1].firstTradingDate)return {...base,status:'invalid-segments' as const};
+  seen.add(s.contractId);
+ }
+ if(actual[0].firstTradingDate>from||actual.at(-1)?.contractId!==r.anchor||actual.at(-1)?.adjustmentTicks!==0)return {...base,status:'insufficient-or-incompatible' as const};
+ const clip=(segments:readonly {contractId:string;firstTradingDate:string;adjustmentTicks:number}[])=>segments.filter((s,i)=>s.firstTradingDate<end&&(segments[i+1]?.firstTradingDate??end)>from).map(s=>({contractId:s.contractId,firstTradingDate:s.firstTradingDate<from?from:s.firstTradingDate,adjustmentTicks:s.adjustmentTicks}));
+ const wanted=clip(expected.segments),found=clip(actual),matched=JSON.stringify(wanted)===JSON.stringify(found);
+ return {...base,status:matched?'matched-reference-map' as const:'different-reference-map' as const,expectedSegments:wanted,observedSegments:found,earlierSegmentsUnverified:actual.filter(s=>s.firstTradingDate<from).length};
+}
 type EvidenceRow={version:number;evidence_ref:string;end_trading_date_exclusive:string;end_hour_utc_exclusive:string};
 function evidenceFor(db:Db,connectionId:string,definition:VerifiedDefinition){
  return db.prepare('SELECT version,evidence_ref,end_trading_date_exclusive,end_hour_utc_exclusive FROM projectx_roll_map_evidence WHERE broker_connection_id=? AND market_key=? AND evidence_ref=?').get(connectionId,definition.map.marketKey,definition.evidenceRef) as EvidenceRow|undefined;

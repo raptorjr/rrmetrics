@@ -5,7 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import {DATA_DIR,ensureDataDirs} from '../config';
 import type {Db} from './connection';
-import {projectXMarketKey} from './projectx-market-registry';
+import {projectXMarketKey,compareDailyCandidateToReference} from './projectx-market-registry';
 export type ArchiveCandle={time:number;open:number;high:number;low:number;close:number;volume:number};
 export type NativeArchiveBatch={contractId:string;timeframe:string;requestedFrom:number;requestedUntil:number;receivedAt:number;sourceLimitReached:boolean;bars:readonly ArchiveCandle[]};
 const MINUTE=60000,DAY=86400000,WINDOW=12*3600000,MAX_LOOKBACK=90*DAY,EMPTY_STOP=7*DAY;
@@ -163,7 +163,7 @@ export function archiveCollectionStatus(db:Db,owner:string,connection:string,id?
  const progress=id?archiveProgress(db,owner,connection,id):null;
  const attempt=id?db.prepare('SELECT status,next_ms FROM archive_collection_attempts WHERE owner_id=? AND connection_id=? AND contract_id=?').get(owner,connection,id) as {status:string;next_ms:number}|undefined:undefined;
  const initialHistory=id?undefined:(db.prepare(`SELECT market_key,contract_id,stage,ordinal,next_ms,report
-  FROM archive_initial_history WHERE owner_id=? AND connection_id=? ORDER BY observed_at DESC,market_key LIMIT 50`).all(owner,connection) as {market_key:string;contract_id:string;stage:string;ordinal:number;next_ms:number;report:string|null}[]).map(r=>({marketKey:r.market_key,contractId:r.contract_id,stage:r.stage,checked:r.ordinal,nextAttempt:r.next_ms,report:r.report?JSON.parse(r.report):null}));
+  FROM archive_initial_history WHERE owner_id=? AND connection_id=? ORDER BY observed_at DESC,market_key LIMIT 50`).all(owner,connection) as {market_key:string;contract_id:string;stage:string;ordinal:number;next_ms:number;report:string|null}[]).map(r=>({marketKey:r.market_key,contractId:r.contract_id,stage:r.stage,checked:r.ordinal,nextAttempt:r.next_ms,report:r.report?JSON.parse(r.report):null})).map(r=>({...r,referenceComparison:compareDailyCandidateToReference(r.report)}));
  return {collectionEnabled:enabled,enrolled:count.count,...(includeCoverage&&!id?{coverage:readArchiveCoverage(db,owner,connection)}:{}),...(initialHistory?{initialHistory}:{}),...(id?{contractId:id,status:progress?'idle':'not-selected',...progress,collectionStatus:enabled?(attempt?.status??'waiting'):'paused',nextAttempt:enabled?attempt?.next_ms??null:null}:{})};
 }
 type Selected={contract_id:string;market_key:string;backfill_before_ms:number;backfill_floor_ms:number;backfill_empty_ms:number;backfill_done:number;forward_until_ms:number};
