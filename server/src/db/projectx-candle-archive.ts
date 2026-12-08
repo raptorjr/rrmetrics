@@ -29,6 +29,12 @@ export function initializeProjectXArchive(db:Db){
    volume REAL NOT NULL CHECK(volume>=0), observed_ms INTEGER NOT NULL,
    PRIMARY KEY(owner_id,connection_id,contract_id,timeframe,time)
  ) WITHOUT ROWID;
+ CREATE INDEX IF NOT EXISTS native_candles_time ON native_candles(time,observed_ms);
+ CREATE TABLE IF NOT EXISTS parquet_partitions (
+  owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, contract_id TEXT NOT NULL, timeframe TEXT NOT NULL,
+  month_start INTEGER NOT NULL, month_end INTEGER NOT NULL, filename TEXT NOT NULL UNIQUE, sha256 TEXT NOT NULL,
+  row_count INTEGER NOT NULL CHECK(row_count>0), PRIMARY KEY(owner_id,connection_id,contract_id,timeframe,month_start)
+ ) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS collection_windows (
    owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, contract_id TEXT NOT NULL,
    start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, observed_ms INTEGER NOT NULL,
@@ -42,7 +48,7 @@ export function getProjectXArchive(){
  if(instance)return instance;
  ensureDataDirs();
  const db=new Database(path.join(DATA_DIR,'projectx-history.sqlite'));
- try{db.pragma('journal_mode = WAL');db.pragma('busy_timeout = 1000');initializeProjectXArchive(db);instance=db;return db;}
+ try{db.pragma('journal_mode = WAL');db.pragma('synchronous = FULL');db.pragma('busy_timeout = 1000');initializeProjectXArchive(db);instance=db;return db;}
  catch(error){db.close();throw error;}
 }
 type Selected={contract_id:string;market_key:string;backfill_before_ms:number;backfill_floor_ms:number;backfill_empty_ms:number;backfill_done:number;forward_until_ms:number};
@@ -116,6 +122,7 @@ export function archiveProgress(db:Db,owner:string,connection:string,id:string){
  const r=selected(db,owner,connection,id);
  return r?{contractId:id,backfillBefore:r.backfill_before_ms,backfillDone:!!r.backfill_done,forwardUntil:r.forward_until_ms}:null;
 }
+// SQLite hot tier only; production historical readers must use readHybridArchivedCandles.
 // Observed rows only. Counts and min/max must never imply gap-free coverage.
 export function readArchivedCandles(db:Db,owner:string,connection:string,id:string,timeframe:string,before:number,limit=1000){
  if(!scopeValid(owner,connection)||!projectXMarketKey(id)||!Object.hasOwn(STEPS,timeframe)||!safeTime(before)||!Number.isSafeInteger(limit)||limit<1||limit>5000)throw Error('Invalid archive read.');

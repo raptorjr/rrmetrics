@@ -1,0 +1,54 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {initializeProjectXArchive,selectArchiveDelivery,recordArchiveBatch,readArchivedCandles,type ArchiveCandle} from '../db/projectx-candle-archive';
+import {compactNextProjectXPartition,readHybridArchivedCandles} from './ProjectXArchiveParquet';
+const g='CON.F.US.MGC.G27',at=Date.parse('2026-12-08T12:00:00Z'),observed=at-2*86400000;
+const t=Date.parse('2026-10-23T14:00:00Z'),recent=Date.parse('2026-11-28T14:00:00Z');
+const bar=(ms:number,close=100.1):ArchiveCandle=>({time:ms/1000,open:100.1,high:101.3,low:99.7,close,volume:12});
+function save(db:Database.Database,rows:ArchiveCandle[],at=observed){
+ for(const b of rows)recordArchiveBatch(db,'owner','connection',g,{contractId:g,timeframe:'1m',requestedFrom:b.time*1000,requestedUntil:b.time*1000+60000,receivedAt:at,sourceLimitReached:false,bars:[b]});
+}
+async function fixture(fn:(db:Database.Database,dir:string)=>Promise<void>){
+ const db=new Database(':memory:'),dir=await fs.mkdtemp(path.join(os.tmpdir(),'rr-projectx-cold-'));
+ try{initializeProjectXArchive(db);initializeProjectXArchive(db);selectArchiveDelivery(db,'owner','connection',{id:g,name:g,tickSize:.1},observed);await fn(db,dir);}
+ finally{db.close();await fs.rm(dir,{recursive:true,force:true});}
+}
+test('moves verified older native candles into Parquet and merges with recent SQLite rows across exclusive cursors',()=>fixture(async(db,dir)=>{
+ const expected=[bar(t),bar(t+60000),bar(recent)];
+ save(db,expected);
+ const result=await compactNextProjectXPartition(db,dir,at);
+ assert.equal(result?.removed,2);assert.equal(result?.rows,2);
+ assert.deepEqual(readArchivedCandles(db,'owner','connection',g,'1m',at/1000),[bar(recent)]);
+ assert.deepEqual(await readHybridArchivedCandles(db,dir,'owner','connection',g,'1m',at/1000),expected);
+ assert.deepEqual(await readHybridArchivedCandles(db,dir,'owner','connection',g,'1m',recent/1000,1),[bar(t+60000)]);
+ assert.deepEqual(await readHybridArchivedCandles(db,dir,'other','connection',g,'1m',at/1000),[]);
+ assert.equal(await compactNextProjectXPartition(db,dir,at),null);
+}));
+test('late corrections overlay the cold tier and are merged into a replacement verified partition without deleting the old file',()=>fixture(async(db,dir)=>{
+ save(db,[bar(t)]);await compactNextProjectXPartition(db,dir,at);
+ const first=(db.prepare('SELECT filename FROM parquet_partitions').get() as {filename:string}).filename;
+ save(db,[bar(t,100.8)],at);
+ assert.deepEqual(await readHybridArchivedCandles(db,dir,'owner','connection',g,'1m',at/1000),[bar(t,100.8)]);
+ assert.equal(await compactNextProjectXPartition(db,dir,at),null);
+ const result=await compactNextProjectXPartition(db,dir,at+2*86400000);
+ assert.equal(result?.removed,1);assert.deepEqual(await readHybridArchivedCandles(db,dir,'owner','connection',g,'1m',at/1000),[bar(t,100.8)]);
+ assert.ok((await fs.readdir(dir)).includes(first));
+}));
+test('corrupt partition prevents compaction and reads; newly collected SQLite copies are preserved',()=>fixture(async(db,dir)=>{
+ save(db,[bar(t)]);await compactNextProjectXPartition(db,dir,at);
+ const first=(db.prepare('SELECT filename FROM parquet_partitions').get() as {filename:string}).filename;
+ await fs.writeFile(path.join(dir,first),'corrupt');
+ save(db,[bar(t,100.8)],at);
+ await assert.rejects(readHybridArchivedCandles(db,dir,'owner','connection',g,'1m',at/1000),/checksum/);
+ await assert.rejects(compactNextProjectXPartition(db,dir,at+2*86400000),/checksum/);
+ assert.deepEqual(readArchivedCandles(db,'owner','connection',g,'1m',at/1000),[bar(t,100.8)]);
+}));
+test('supports negative native futures prices without changing the existing import validator',()=>fixture(async(db,dir)=>{
+ const b={time:t/1000,open:-5,high:1,low:-8,close:-2,volume:0};
+ save(db,[b]);await compactNextProjectXPartition(db,dir,at);
+ assert.deepEqual(await readHybridArchivedCandles(db,dir,'owner','connection',g,'1m',at/1000),[b]);
+}));
