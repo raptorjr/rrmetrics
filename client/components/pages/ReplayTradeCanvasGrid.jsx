@@ -620,7 +620,7 @@ const ReplayTradeCanvasGrid = ({
   useEffect(()=>{if(liveMode&&loadLiveSeries)for(const symbol of cacheRef.current.keys())if(Object.hasOwn(marketSeries??{},symbol))cacheRef.current.delete(symbol);},[marketSeries,liveMode,loadLiveSeries]);
   useEffect(()=>{
     if(!liveMode||!hostStatus)return;
-    for(const widget of gridRef.current?.getWidgets()??[]){const symbol=widget.getSymbol(),tf=widget.getTimeframe(),daily=tf==='1d'&&nativeHistoryEnabled?historyFor(tf).status(symbol,tf):null,series=daily?{status:daily.receivedAt?'Daily candles':'Connecting',receivedAt:daily.tailUnavailable?null:daily.receivedAt}:seriesFor(symbol),status=liveChartStatus(series,marketFor(symbol),hostStatusAt||Date.now());widget.setHostStatus(status);widget.getChart().setHostBarCountdown(liveCountdownTimeframe(status,widget.getTimeframe()));}
+    for(const widget of gridRef.current?.getWidgets()??[]){const symbol=widget.getSymbol(),tf=widget.getTimeframe(),daily=tf==='1d'&&nativeHistoryEnabled?historyFor(tf).status(symbol,tf):null,series=daily?{status:daily.receivedAt?'Daily candles':'Connecting',receivedAt:daily.tailUnavailable?null:daily.receivedAt}:seriesFor(symbol),status=liveChartStatus(series,marketFor(symbol),hostStatusAt||Date.now());widget.setHostStatus(status);const pane=widgetStateRef.current.get(widget);widget.getChart().setHostBarCountdown(liveCountdownTimeframe(status,tf,{market:marketFor(symbol),daily,lastTime:pane?.symbol===symbol&&pane?.base===tf&&pane?.history===historyFor(tf)?pane?.candles?.at(-1)?.time:null,at:hostStatusAt||Date.now()}));}
   },[liveMode,hostStatus,hostStatusAt,marketSeries,gridRevision]);
   const appliedJumpRef=useRef(jumpRevision);
   useLayoutEffect(()=>{

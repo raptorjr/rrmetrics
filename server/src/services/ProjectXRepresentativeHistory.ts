@@ -106,7 +106,88 @@ export async function buildRepresentativeDailyPreview(value:unknown,readDaily:Re
   counts:{hourly:bars.filter(b=>b.source==='complete-hourly-session').length,native:bars.filter(b=>b.source==='native-daily').length,holiday:bars.filter(b=>b.source==='verified-holiday-split').length},
   chartApproved:false,intradayBoundariesVerified:false,topstepXEquivalent:false,completeCoverage:false};
 }
-export async function readRepresentativeDailyPreview(db:Db,dir:string,owner:string,connectionId:string,anchor:string){
+
+type ReadMinutes=(id:string,start:number,end:number)=>Promise<ArchiveCandle[]>;
+const iso=(t:number)=>new Date(t*1000).toISOString();
+function windowCoverage(rows:ArchiveCandle[],start:number,end:number,step:number){
+ const indexed=index(rows,start,end,step,(end-start)/step);
+ const missing=[] as string[];
+ for(let t=start;t<end;t+=step)if(!indexed.has(t))missing.push(iso(t));
+ return {observed:rows.length,expected:(end-start)/step,first:rows.length?iso(rows[0].time):null,last:rows.length?iso(rows.at(-1)!.time):null,missing};
+}
+// Inventory the actual native slots, not scheduler cursors. The regular
+// template is a comparison reference, not an exchange holiday calendar.
+export async function buildRepresentativeIntradayCoverage(value:unknown,readDaily:ReadDaily,readHourly:ReadHourly,readMinutes:ReadMinutes){
+ const hourlyById=new Map<string,ArchiveCandle[]>();
+ const preview=await buildRepresentativeDailyPreview(value,readDaily,async(id,from,end)=>{
+  const rows=await readHourly(id,from,end);
+  hourlyById.set(id,rows);
+  return rows;
+ });
+ const {anchor,marketKey,tickSize,segments,transitions,reason}=preview;
+ const status={anchor,marketKey,tickSize,reason,chartApproved:false,intradayBoundariesVerified:false,completeCoverage:false};
+ if(!supportedSessions.has(marketKey))return {...status,status:'unsupported-session-template' as const,segments:[],boundaries:[]};
+ const dailyByTime=new Map(preview.bars.map(b=>[b.time,b]));
+ const summaries=[];
+ for(let i=0;i<segments.length;i++){
+  const segment=segments[i],from=date(segment.firstTradingDate),until=date(segments[i+1]?.firstTradingDate??preview.endExclusive);
+  const first=sessionStart(from),end=sessionStart(until),rows=(hourlyById.get(segment.contractId)??[]).filter(b=>b.time>=first&&b.time<end);
+  const byTime=new Map(rows.map(b=>[b.time,b])),assigned=new Set<number>();
+  const exceptions=[] as {date:string;source:string;observed:number;templateHours:number;missingUtc:string[];unexpectedUtc:string[]}[];
+  let complete=0,partial=0,absent=0,unclassified=0,holiday=0,expectedHours=0,observedExpectedHours=0;
+  for(let t=from;t<until;t+=DAY){
+   const weekday=new Date(t*1000).getUTCDay();
+   if(weekday===0||weekday===6)continue;
+   const start=sessionStart(t),daily=dailyByTime.get(t),source=daily?.source??'no-native-daily-label',count=source==='verified-holiday-split'?21:23;
+   const missing=[] as string[],unexpected=[] as string[];
+   let observed=0;
+   for(let h=0;h<24;h++){
+    const at=start+h*HOUR,has=byTime.has(at);
+    if(has)assigned.add(at);
+    if(h<count){if(has)observed++;else missing.push(iso(at));}
+    else if(has)unexpected.push(iso(at));
+   }
+   if(!daily){
+    // A missing daily label may be a holiday. Never call its missing
+    // template slots a known coverage gap.
+    unclassified++;exceptions.push({date:day(t),source,observed,templateHours:count,missingUtc:[],unexpectedUtc:unexpected});continue;
+   }
+   expectedHours+=count;observedExpectedHours+=observed;
+   if(observed===count&&!unexpected.length){complete++;if(count===21)holiday++;continue;}
+   if(observed===0)absent++;else partial++;
+   exceptions.push({date:day(t),source,observed,templateHours:count,missingUtc:missing,unexpectedUtc:unexpected});
+  }
+  summaries.push({contractId:segment.contractId,from:segment.firstTradingDate,endExclusive:day(until),adjustmentTicks:segment.adjustmentTicks,
+   candidateStartUtc:iso(first),candidateEndUtcExclusive:iso(end),observedHours:rows.length,firstObservedUtc:rows.length?iso(rows[0].time):null,lastObservedUtc:rows.length?iso(rows.at(-1)!.time):null,
+   completeSessions:complete,verifiedShortSessions:holiday,partialSessions:partial,noObservedHoursSessions:absent,unclassifiedWeekdays:unclassified,
+   expectedHours,observedExpectedHours,unassignedUtc:rows.filter(b=>!assigned.has(b.time)).map(b=>iso(b.time)),exceptions});
+ }
+ const boundaries=[];
+ for(const transition of transitions){
+  const prev=date(transition.previousDate),cross=date(transition.crossoverDate),previousDaily=dailyByTime.get(prev);
+  const previousCount=previousDaily?.source==='verified-holiday-split'?21:23;
+  const previousLast=sessionStart(prev)+(previousCount-1)*HOUR,nextFirst=sessionStart(cross);
+  const sides=[];
+  let priorCloseA:number|null=null,priorCloseB:number|null=null;
+  for(const [position,id] of [['outgoing',transition.from],['incoming',transition.to]] as const){
+   // Both deliveries, same prior closing hour and candidate opening hour.
+   // Explicit reads also cover the Friday outside an incoming segment's
+   // Sunday-start overlap. No new provider calls or inferred fills.
+   const before=await readHourly(id,previousLast,previousLast+HOUR),after=await readHourly(id,nextFirst,nextFirst+HOUR);
+   const closing=windowCoverage(before,previousLast,previousLast+HOUR,HOUR),opening=windowCoverage(after,nextFirst,nextFirst+HOUR,HOUR);
+   if(position==='outgoing')priorCloseA=before[0]?.close??null;else priorCloseB=before[0]?.close??null;
+   const closingMinutes=windowCoverage(await readMinutes(id,previousLast,previousLast+HOUR),previousLast,previousLast+HOUR,60);
+   const openingMinutes=windowCoverage(await readMinutes(id,nextFirst,nextFirst+HOUR),nextFirst,nextFirst+HOUR,60);
+   sides.push({position,contractId:id,closing,opening,closingMinutes,openingMinutes});
+  }
+  const gap=priorCloseA!==null&&priorCloseB!==null?Math.round(createContinuousPriceAdjuster(tickSize,0)(priorCloseB)/tickSize)-Math.round(createContinuousPriceAdjuster(tickSize,0)(priorCloseA)/tickSize):null;
+  boundaries.push({...transition,candidateOpeningUtc:iso(nextFirst),priorClosingHourUtc:iso(previousLast),pairedCloseGapTicks:gap,pairedCloseMatchesDaily:gap!==null&&gap===transition.gapTicks,
+   outgoingClosingHourPresent:sides[0].closing.observed===1,incomingOpeningHourPresent:sides[1].opening.observed===1,sides});
+ }
+ return {...status,status:'inventory-only' as const,segments:summaries,boundaries,interpretation:'Actual exact-delivery hourly and minute observations. Expected hours compare native daily labels to the regular Chicago session template or the previously verified holiday split. Missing native weekday labels remain unclassified; gaps may be closures, not missing trades. Candidate openings and matching gaps are evidence, not approved intraday cutovers.'};
+}
+
+function readRepresentativeCandidate(db:Db,owner:string,connectionId:string,anchor:string){
  const row=db.prepare(`SELECT j.report,j.tick_size AS tickSize,s.tick_size AS selectedTick FROM archive_initial_history j
  JOIN archive_root_follow f ON f.owner_id=j.owner_id AND f.connection_id=j.connection_id AND f.market_key=j.market_key AND f.contract_id=j.contract_id
  JOIN selected_deliveries s ON s.owner_id=j.owner_id AND s.connection_id=j.connection_id AND s.contract_id=j.contract_id AND s.market_key=j.market_key
@@ -114,7 +195,11 @@ export async function readRepresentativeDailyPreview(db:Db,dir:string,owner:stri
  if(!row)return null;
  const r=JSON.parse(row.report);
  if(r.anchor!==anchor||r.tickSize!==row.tickSize||row.tickSize!==row.selectedTick)throw Error('Candidate scope mismatch.');
- return buildRepresentativeDailyPreview(r,(id,before)=>readHybridArchivedCandles(db,dir,owner,connectionId,id,'1d',before,400),async(id,start,end)=>{
+ return r;
+}
+function representativeReaders(db:Db,dir:string,owner:string,connectionId:string){
+ const readDaily:ReadDaily=(id,before)=>readHybridArchivedCandles(db,dir,owner,connectionId,id,'1d',before,400);
+ const readHourly:ReadHourly=async(id,start,end)=>{
   const bars:ArchiveCandle[]=[];
   for(let from=start;from<end;from+=31*DAY){
    const page=await readHybridArchiveRange(db,dir,owner,{connectionId,contractId:id,timeframe:'1h',start:from,end:Math.min(end,from+31*DAY),limit:800});
@@ -122,5 +207,32 @@ export async function readRepresentativeDailyPreview(db:Db,dir:string,owner:stri
    bars.push(...page.bars);
   }
   return bars;
- });
+ };
+ const readMinutes:ReadMinutes=async(id,start,end)=>{
+  const page=await readHybridArchiveRange(db,dir,owner,{connectionId,contractId:id,timeframe:'1m',start,end,limit:60});
+  if(page.nextAfter!==null)throw Error('Unexpected minute archive truncation.');
+  return page.bars;
+ };
+ return {readDaily,readHourly,readMinutes};
+}
+export async function readRepresentativeDailyPreview(db:Db,dir:string,owner:string,connectionId:string,anchor:string){
+ const r=readRepresentativeCandidate(db,owner,connectionId,anchor);
+ if(!r)return null;
+ const {readDaily,readHourly}=representativeReaders(db,dir,owner,connectionId);
+ return buildRepresentativeDailyPreview(r,readDaily,readHourly);
+}
+export async function readRepresentativeIntradayCoverage(db:Db,dir:string,owner:string,connectionId:string){
+ const jobs=db.prepare(`SELECT j.contract_id AS anchor FROM archive_initial_history j
+ JOIN archive_root_follow f ON f.owner_id=j.owner_id AND f.connection_id=j.connection_id AND f.market_key=j.market_key AND f.contract_id=j.contract_id
+ WHERE j.owner_id=? AND j.connection_id=? AND j.stage='complete' AND j.report IS NOT NULL ORDER BY j.market_key LIMIT 7`).all(owner,connectionId) as {anchor:string}[];
+ const {readDaily,readHourly,readMinutes}=representativeReaders(db,dir,owner,connectionId);
+ const reports=[];
+ for(const {anchor} of jobs.slice(0,6)){
+  try{
+   const r=readRepresentativeCandidate(db,owner,connectionId,anchor);
+   if(!r)throw Error('Candidate unavailable.');
+   reports.push(await buildRepresentativeIntradayCoverage(r,readDaily,readHourly,readMinutes));
+  }catch{reports.push({anchor,status:'unavailable-or-invalid-local-evidence',chartApproved:false,intradayBoundariesVerified:false});}
+ }
+ return {version:1,reports,truncated:jobs.length>6,chartApproved:false,intradayBoundariesVerified:false};
 }

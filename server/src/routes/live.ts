@@ -25,7 +25,7 @@ import {collectArchiveRollEvidence} from '../services/ProjectXArchiveRollEvidenc
 import {collectInitialArchiveHistory} from '../services/ProjectXInitialHistory';
 import {collectArchiveHourlyHistory} from '../services/ProjectXArchiveHourly';
 import {readArchiveDailyValidation} from '../services/ProjectXArchiveDailyValidation';
-import {readRepresentativeDailyPreview} from '../services/ProjectXRepresentativeHistory';
+import {readRepresentativeDailyPreview,readRepresentativeIntradayCoverage} from '../services/ProjectXRepresentativeHistory';
 import {createHash} from 'node:crypto';
 import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
@@ -335,6 +335,24 @@ live.post('/api/live/market-continuous-preview',async c=>{
   if(!result)return c.json({error:'No completed local candidate.'},404);
   return c.json(result);
  }catch{return c.json({error:'Local continuous preview unavailable.'},502);}
+ finally{representativePreviewActive.delete(key);}
+});
+
+// Explicit local coverage inventory. Shares the preview's bounded scope
+// and admission guard; no provider requests, scheduler changes or chart approval.
+live.post('/api/live/market-intraday-coverage',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId,user=c.get('user');
+ if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Invalid coverage selection.'},400);
+ const key=JSON.stringify([user.id,id]);
+ if(representativePreviewActive.has(key))return c.json({error:'A local history report is already loading.'},409);
+ representativePreviewActive.add(key);
+ try{
+  const archive=existingProjectXArchive();
+  if(!archive)return c.json({error:'No local history archive.'},404);
+  const result=await readRepresentativeIntradayCoverage(archive,PROJECTX_PARQUET_DIR,user.id,id);
+  if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
+  return c.json(result);
+ }catch{return c.json({error:'Local intraday coverage unavailable.'},502);}
  finally{representativePreviewActive.delete(key);}
 });
 

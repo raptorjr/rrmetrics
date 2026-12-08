@@ -57,3 +57,20 @@ test('native market labels count down independently of connection and retain com
  assert.equal(liveChartStatus({status:'Last known candles · request failed'},market,open).connection.state,'error');
  assert.equal(liveChartStatus({status:'Last known candles'},market,open).connection.message,'Stale data');
 });
+test('daily native countdown targets Chicago session close, not UTC midnight, and honors current candle evidence',()=>{
+ const {liveCountdownTimeframe}=require('./liveChartStatus');
+ const seconds=s=>Date.parse(s)/1000;
+ const market={instrument:'MGC',contract:{activeContract:true}},live={connection:{state:'connected',message:'Updating'},market:{state:'open'}};
+ const at=Date.parse('2026-12-08T20:00Z'),label=seconds('2026-12-08T00:00Z'),start=seconds('2026-12-07T23:00Z');
+ const input={market,daily:{receivedAt:at,tailTime:label},lastTime:label,at};
+ assert.equal(liveCountdownTimeframe(live,'1d',input),'22h');
+ assert.equal(liveCountdownTimeframe(live,'1d',{...input,lastTime:start,daily:{...input.daily,tailTime:start}}),'23h');
+ assert.equal(liveCountdownTimeframe(live,'1d',{...input,at:at+120000}),null);
+ assert.equal(liveCountdownTimeframe(live,'1d',{...input,daily:{...input.daily,tailUnavailable:true}}),null);
+ assert.equal(liveCountdownTimeframe(live,'1d',{...input,lastTime:label-86400}),null);
+ assert.equal(liveCountdownTimeframe(live,'1d',{...input,at:Date.parse('2026-12-08T23:01Z')}),null);
+ assert.equal(liveCountdownTimeframe(live,'1d',{...input,market:{instrument:'OTHER',contract:{activeContract:true}}}),null);
+ assert.equal(liveCountdownTimeframe({...live,market:{state:'closed'}},'1d',input),null);
+ const summer=Date.parse('2026-07-06T20:00Z'),summerLabel=seconds('2026-07-06T00:00Z');
+ assert.equal(liveCountdownTimeframe(live,'1d',{market,at:summer,lastTime:summerLabel,daily:{receivedAt:summer,tailTime:summerLabel}}),'21h');
+});

@@ -1,4 +1,4 @@
-const {regularSessionTiming}=require('./liveTradingCalendar');
+const {regularSessionTiming,regularDailySession}=require('./liveTradingCalendar');
 // Round upward so the status never reads "0m" before a boundary.
 // Minute resolution avoids changing native status-bar width every second.
 function countdown(at,next){
@@ -37,9 +37,17 @@ function liveCandleNotice(status){
  if(/first candle partial/i.test(status??''))return 'Initial candle incomplete';
  return null;
 }
-// Only known clock-bound intraday bars use the native host countdown.
+// TradeCanvas calculates its countdown from the displayed bar timestamp
+// plus the supplied duration. For daily trading-date labels this is NOT
+// 24h; derive the duration to the regular exchange close instead. This
+// affects only the timer, never the chart timeframe or data.
 const {STEPS}=require('./liveNativeHistory');
-function liveCountdownTimeframe(status,tf){
- return Object.hasOwn(STEPS,tf)&&status?.market?.state!=='closed'&&status?.connection?.message==='Live'?tf:null;
+function liveCountdownTimeframe(status,tf,{market,daily,lastTime,at=Date.now()}={}){
+ if(tf!=='1d')return Object.hasOwn(STEPS,tf)&&status?.market?.state!=='closed'&&status?.connection?.message==='Live'?tf:null;
+ if(status?.market?.state!=='open'||status?.connection?.state!=='connected'||market?.contract?.activeContract!==true||daily?.tailUnavailable||!Number.isSafeInteger(lastTime)||daily?.tailTime!==lastTime||!Number.isFinite(daily.receivedAt)||at-daily.receivedAt>=120000)return null;
+ const session=regularDailySession(market.instrument,at);
+ if(!session||daily.receivedAt<session.start*1000||daily.receivedAt>at+60000||(lastTime!==session.label&&lastTime!==session.start))return null;
+ const hours=(session.end-lastTime)/3600;
+ return Number.isSafeInteger(hours)&&hours>0&&hours<=24?hours+'h':null;
 }
 module.exports={liveChartStatus,liveCandleNotice,liveCountdownTimeframe};

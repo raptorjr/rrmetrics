@@ -1,3 +1,8 @@
+## Daily candle countdown and intraday evidence
+
+- Use the confirmed current native daily candle and scheduled Chicago session close for the native countdown in both 1D modes, rather than assuming UTC midnight is the bar close. Hide when unconfirmed/stale or unsupported/closed; retain user visibility setting.
+- Copy intraday coverage report from Connections diagnostics to inventory actual hourly session coverage and both deliveries' hourly/minute rollover evidence. No new stitching, provider requests or automatic activation.
+
 ## Live daily candle refresh
 
 - The normal and opt-in representative 1D display now projects the confirmed current native candle from fresh exact-contract minute OHLC in a recognized Chicago session. Native daily snapshots still refresh once per minute; native open and volume remain authoritative, and completed/adjusted history, execution prices and archive rows are untouched. No synthetic daily bars or additional provider requests.

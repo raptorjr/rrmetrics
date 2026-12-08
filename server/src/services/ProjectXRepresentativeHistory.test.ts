@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildRepresentativeDailyPreview} from './ProjectXRepresentativeHistory';
+import {buildRepresentativeDailyPreview,buildRepresentativeIntradayCoverage,readRepresentativeIntradayCoverage} from './ProjectXRepresentativeHistory';
 import Database from 'better-sqlite3';
 import {initializeProjectXArchive,selectArchiveDelivery} from '../db/projectx-candle-archive';
 import {readRepresentativeDailyPreview} from './ProjectXRepresentativeHistory';
@@ -47,5 +47,40 @@ test('preview reads only completed current owner and connection scope',async()=>
   initializeProjectXArchive(db);selectArchiveDelivery(db,'owner','connection',{id:anchor,name:anchor,tickSize:.25},Date.now());
   assert.equal(await readRepresentativeDailyPreview(db,'unused','owner','connection',anchor),null);
   assert.equal(await readRepresentativeDailyPreview(db,'unused','other','connection',anchor),null);
+ }finally{db.close();}
+});
+
+test('intraday inventory measures actual session slots and both exact deliveries at a weekend roll without approving it',async()=>{
+ const friday=session(t('2026-09-10T22:00Z'),23,100),monday=session(t('2026-09-13T22:00Z'),23,107);
+ const last=friday.at(-1)!.time,first=monday[0].time;
+ const all=new Map([[old,[...friday,bar(first,105)]],[anchor,[bar(last,102),...monday,...session(t('2026-09-14T22:00Z'),23,108).filter((_,i)=>i!==8)]]]);
+ const readHours=async(id:string,from:number,to:number)=>(all.get(id)??[]).filter(b=>b.time>=from&&b.time<to);
+ const minuteCalls:string[]=[];
+ const readMinutes=async(id:string,from:number,to:number)=>{
+  minuteCalls.push(id+':'+from);
+  return id===old&&from===last?Array.from({length:60},(_,i)=>bar(from+i*60,100)):id===anchor&&from===first?[bar(first,107)]:[];
+ };
+ const result=await buildRepresentativeIntradayCoverage(report,readDaily,readHours,readMinutes);
+ assert.equal(result.status,'inventory-only');assert.equal(result.chartApproved,false);assert.equal(result.intradayBoundariesVerified,false);
+ assert.equal(result.segments[0].completeSessions,1);
+ assert.equal(result.segments[1].completeSessions,1);assert.equal(result.segments[1].partialSessions,1);
+ assert.equal(result.segments[1].expectedHours,46);assert.equal(result.segments[1].observedExpectedHours,45);
+ assert.deepEqual(result.segments[1].exceptions[0].missingUtc,[new Date((t('2026-09-14T22:00Z')+8*HOUR)*1000).toISOString()]);
+ const roll=result.boundaries[0];assert.equal(roll.pairedCloseGapTicks,8);assert.equal(roll.pairedCloseMatchesDaily,true);
+ assert.equal(roll.candidateOpeningUtc,'2026-09-13T22:00:00.000Z');
+ assert.equal(roll.outgoingClosingHourPresent,true);assert.equal(roll.incomingOpeningHourPresent,true);
+ assert.equal(roll.sides[0].closingMinutes.observed,60);assert.equal(roll.sides[1].openingMinutes.observed,1);
+ assert.equal(minuteCalls.length,4);
+ const missing=await buildRepresentativeIntradayCoverage(report,async(id,before)=>(await readDaily(id,before)).filter(b=>b.time!==cross+DAY),readHours,async()=>[]);
+ assert.equal(missing.segments[1].unclassifiedWeekdays,1);assert.equal(missing.segments[1].expectedHours,23);
+ assert.equal(missing.segments[1].exceptions[0].source,'no-native-daily-label');assert.deepEqual(missing.segments[1].exceptions[0].missingUtc,[]);
+});
+test('intraday inventory does not interpret absent minute or hourly records as a verified boundary',async()=>{
+ const result=await buildRepresentativeIntradayCoverage(report,readDaily,async()=>[],async()=>[]);
+ assert.equal(result.boundaries[0].pairedCloseGapTicks,null);assert.equal(result.boundaries[0].pairedCloseMatchesDaily,false);
+ assert.equal(result.boundaries[0].incomingOpeningHourPresent,false);assert.equal(result.segments[1].noObservedHoursSessions,2);
+ const db=new Database(':memory:');try{
+  initializeProjectXArchive(db);selectArchiveDelivery(db,'owner','connection',{id:anchor,name:anchor,tickSize:.25},Date.now());
+  assert.deepEqual((await readRepresentativeIntradayCoverage(db,'unused','other','connection')).reports,[]);
  }finally{db.close();}
 });
