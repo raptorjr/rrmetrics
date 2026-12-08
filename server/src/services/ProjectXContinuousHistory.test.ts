@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readContinuousHistoryPage,continuousHistoryPlan} from './ProjectXContinuousHistory';
+import {readContinuousHistoryPage,continuousHistoryPlan,verifiedNativeIntradayScope} from './ProjectXContinuousHistory';
 import type {MgcLiveMap,ContinuousLiveMap} from '../db/projectx-market-registry';
 const q='CON.F.US.MGC.Q26',z='CON.F.US.MGC.Z26',g='CON.F.US.MGC.G27';
 const map:MgcLiveMap={contractId:g,version:1,tickSize:.1,firstTradingDate:'2026-06-01',endTradingDateExclusive:'2026-12-01',endHourUtcExclusive:'2026-11-30T23:00:00.000Z',segments:[
@@ -137,4 +137,14 @@ test('raw provider limit cannot cause a continuation even if inclusive or duplic
  const page={timeframe:'1h',before:ms('2026-11-25T00:00Z')};
  const r=await readContinuousHistoryPage('fixture',map,page,signal,(async()=>response(Array.from({length:1000},()=>bar('2026-11-24T23:00Z')))) as typeof fetch,now);
  assert.equal(r.bars.length,1);assert.equal(r.nextBefore,null);
+});
+
+test('independent native evidence is advertised only for the approved MGC cutover and current map version',()=>{
+ assert.deepEqual(verifiedNativeIntradayScope(map),scope);
+ assert.equal(verifiedNativeIntradayScope({...map,version:4})?.mapVersion,4);
+ assert.equal(verifiedNativeIntradayScope(mnq),undefined);
+ assert.equal(verifiedNativeIntradayScope(null),undefined);
+ assert.equal(verifiedNativeIntradayScope({...map,contractId:'CON.F.US.MGC.J27'}),undefined);
+ assert.equal(verifiedNativeIntradayScope({...map,segments:map.segments.map((s,i)=>i===1?{...s,adjustmentTicks:288}:s)}),undefined);
+ assert.equal(verifiedNativeIntradayScope({...map,segments:map.segments.map((s,i)=>i===2?{...s,firstHourUtc:'2026-11-25T00:00:00.000Z'}:s)}),undefined);
 });

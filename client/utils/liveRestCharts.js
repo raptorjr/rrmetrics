@@ -4,6 +4,12 @@ const {chartRequestDetails,safeChartServerTiming}=require('./liveChartLoadDiagno
 const {selectLiveStartupMarket}=require('./liveWorkspaceLayout');
 // Background REST polling still has a cadence; startup/history uses server admission.
 const MAX_BARS=5000,REST_POLL_MS=2250;
+const NATIVE_CONTINUOUS_INTERVALS=['1m','5m','15m','30m'];
+function nativeIntradayCapability(value){
+ const start=Date.parse(value?.firstHourUtc);
+ if(!Number.isSafeInteger(start)||start<=0||start%3600000||new Date(start).toISOString()!==value?.firstHourUtc||!Array.isArray(value.timeframes)||!value.timeframes.length||new Set(value.timeframes).size!==value.timeframes.length||!value.timeframes.every(tf=>NATIVE_CONTINUOUS_INTERVALS.includes(tf)))return null;
+ return {firstHourUtc:value.firstHourUtc,timeframes:[...value.timeframes]};
+}
 function providerChartMarkets(contracts,continuousHistory=null){
  if(!Array.isArray(contracts)||contracts.length>1000)throw Error('Invalid contract catalogue.');
  const names=new Map(),ids=new Set();
@@ -15,7 +21,7 @@ function providerChartMarkets(contracts,continuousHistory=null){
  for(const m of (Array.isArray(continuousHistory)?continuousHistory:[continuousHistory])){
   if(m&&typeof m.contractId==='string'&&Number.isSafeInteger(m.version)&&m.version>0){if(byContract.has(m.contractId))throw Error('Invalid continuous map catalogue.');byContract.set(m.contractId,m);}
  }
- return contracts.map(c=>{const continuousHistory=byContract.get(c.id);return ({key:c.id,instrument:c.name.replace(/[FGHJKMNQUVXZ]\d{1,4}$/,''),sourceSymbol:c.name,displaySymbol:names.get(c.name)>1?c.name+' ['+c.id+']':c.name,label:c.description||c.name,baseTimeframe:'1m',availableTimeframes:LIVE_INTERVALS,contract:c,...(continuousHistory?.contractId===c.id&&c.activeContract===true&&Number.isSafeInteger(continuousHistory.version)&&continuousHistory.version>0?{continuousHistory:{version:continuousHistory.version,firstTradingDate:continuousHistory.firstTradingDate,endTradingDateExclusive:continuousHistory.endTradingDateExclusive}}:{})});});
+ return contracts.map(c=>{const continuousHistory=byContract.get(c.id),native=nativeIntradayCapability(continuousHistory?.nativeIntraday);return ({key:c.id,instrument:c.name.replace(/[FGHJKMNQUVXZ]\d{1,4}$/,''),sourceSymbol:c.name,displaySymbol:names.get(c.name)>1?c.name+' ['+c.id+']':c.name,label:c.description||c.name,baseTimeframe:'1m',availableTimeframes:LIVE_INTERVALS,contract:c,...(continuousHistory?.contractId===c.id&&c.activeContract===true&&Number.isSafeInteger(continuousHistory.version)&&continuousHistory.version>0?{continuousHistory:{version:continuousHistory.version,firstTradingDate:continuousHistory.firstTradingDate,endTradingDateExclusive:continuousHistory.endTradingDateExclusive,...(native?{nativeIntraday:native}:{})}}:{})});});
 }
 function mergeRestBars(previous,incoming,initial=false){
  if(!Array.isArray(incoming)||incoming.length>MAX_BARS)throw Error('Invalid chart bars.');
@@ -104,11 +110,12 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
  async function readHistoricalPage(symbol,timeframe,before,dailyMode){
   const market=markets.find(m=>m.displaySymbol===symbol);
   if(!market)throw Error('Provider market is unavailable.');
-  const version=['1d','1h'].includes(timeframe)?market.continuousHistory?.version:undefined;
+  const capability=market.continuousHistory;
+  const version=['1d','1h'].includes(timeframe)||capability?.nativeIntraday?.timeframes.includes(timeframe)?capability?.version:undefined;
   let cursor=before,mode=dailyMode,bars=[],searchedFrom=null,receivedAt=null;
   // Follow at most two known rollover continuations. Every request is
   // serialized and separately admitted by the server budget. Refresh and
-  // other timeframes retain the existing single-page path.
+  // unadvertised timeframes retain the existing exact-contract path.
   for(let page=0;page<3;page++){
    const data=await serial('market-bars',{contractId:market.key,initial:false,history:{timeframe,before:cursor*1000,...(mode?{dailyMode:mode}:{}),...(version?{continuousVersion:version}:{})}});
    if(!alive()||data?.contractId!==market.key||data.timeframe!==timeframe||data.before!==cursor*1000||!Number.isFinite(data.receivedAt)||!Array.isArray(data.bars)||data.bars.length>1000||data.bars.some(b=>b.time>cursor||(!mode||mode==='older')&&b.time===cursor)||version&&data.continuousVersion!==version)throw Error('Invalid history page.');
@@ -117,7 +124,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
    if(diagnostics)diagnostics.mark('history page validation and merge',{contract:market.key,timeframe,...(mode?{dailyMode:mode}:{}),count:validated.length,durationMs:diagnostics.elapsed()-mergedAt});
    bars=mergeRestBars(bars,validated).slice(-1000);searchedFrom=data.searchedFrom/1000;receivedAt??=data.receivedAt;
    if(!version||mode==='refresh'||bars.length>=1000||data.nextBefore==null)break;
-   if(!Number.isSafeInteger(data.nextBefore)||data.nextBefore%60000||data.nextBefore>=cursor*1000||data.nextBefore<=0||data.nextBefore!==data.searchedFrom||validated.some(b=>b.time*1000<data.nextBefore))throw Error('Invalid continuous history continuation.');
+   if(!Number.isSafeInteger(data.nextBefore)||data.nextBefore%60000||capability?.nativeIntraday?.timeframes.includes(timeframe)&&data.nextBefore<Date.parse(capability.nativeIntraday.firstHourUtc)||data.nextBefore>=cursor*1000||data.nextBefore<=0||data.nextBefore!==data.searchedFrom||validated.some(b=>b.time*1000<data.nextBefore))throw Error('Invalid continuous history continuation.');
    cursor=data.nextBefore/1000;if(timeframe==='1d')mode='older';
   }
   return {bars,searchedFrom,receivedAt};

@@ -15,7 +15,7 @@ import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/liv
 import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
 import {observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,inspectMnqRegistry,registerSampleVerifiedMnqMap,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
 import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe,validIntradayHistoricalProbe,readIntradayHistoricalProbe} from '../services/ProjectXHistoricalProbe';
-import {readContinuousHistoryPage,continuousHistoryPlan} from '../services/ProjectXContinuousHistory';
+import {readContinuousHistoryPage,continuousHistoryPlan,verifiedNativeIntradayScope} from '../services/ProjectXContinuousHistory';
 import { readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,verifyLiveAuthorization,issueTrustedLiveSession,LIVE_TRUST_SECONDS } from '../services/live-access';
@@ -265,7 +265,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
    const continuousHistories=[];
    for(const contract of result.contracts){
     if(!contract.activeContract)continue;
-    try{const map=readVerifiedProjectXLiveMap(db,user.id,id,contract);if(map)continuousHistories.push({contractId:map.contractId,version:map.version,firstTradingDate:map.firstTradingDate,endTradingDateExclusive:map.endTradingDateExclusive});}catch{/* unavailable map: exact-contract source remains available */}
+    try{const map=readVerifiedProjectXLiveMap(db,user.id,id,contract);if(map){const native=verifiedNativeIntradayScope(map);continuousHistories.push({contractId:map.contractId,version:map.version,firstTradingDate:map.firstTradingDate,endTradingDateExclusive:map.endTradingDateExclusive,...(native?{nativeIntraday:{firstHourUtc:native.firstHourUtc,timeframes:native.timeframes}}:{})});}}catch{/* unavailable map: exact-contract source remains available */}
    }
    // Preserve the legacy single MGC field for clients from the earlier release.
    const continuousHistory=continuousHistories.find(m=>m.contractId==='CON.F.US.MGC.G27')??null;
@@ -277,17 +277,19 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
   const version=body.history?.continuousVersion;
   let continuousMap=null;
   if(version!==undefined){
-   if(!Number.isSafeInteger(version)||version<1||!['1d','1h'].includes(body.history.timeframe))return c.json({error:'Invalid continuous history version.'},400);
+   if(!Number.isSafeInteger(version)||version<1)return c.json({error:'Invalid continuous history version.'},400);
    continuousMap=readVerifiedProjectXLiveMap(db,user.id,id,cached?.contracts.find(c=>c.id===body.contractId));
    if(!continuousMap||continuousMap.version!==version)return c.json({error:'Continuous history map unavailable; reconnect charts.'},409);
   }
+  const nativeScope=verifiedNativeIntradayScope(continuousMap);
+  if(continuousMap&&!['1d','1h'].includes(body.history.timeframe)&&!nativeScope?.timeframes.some(tf=>tf===body.history.timeframe))return c.json({error:'Continuous timeframe not verified for this map.'},400);
   // A local empty boundary consumes no provider allowance.
-  if(!continuousMap||continuousHistoryPlan(continuousMap,body.history)){
+  if(!continuousMap||continuousHistoryPlan(continuousMap,body.history,nativeScope)){
    const admission=chartHistoryBudget.reserve();
    if(!admission.allowed)return throttle(admission.retryAfterMs,admission.providerBackoff?'provider_rate_limited':'chart_budget');
   }
   const barsReadAt=performance.now();
-  const bars=continuousMap?await readContinuousHistoryPage(token,continuousMap,body.history,signal,fetch,Date.now,captureProvider):body.history!==undefined?await readChartHistoryPage(token,body.contractId,body.history,signal,fetch,Date.now,captureProvider):await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute,captureProvider);
+  const bars=continuousMap?await readContinuousHistoryPage(token,continuousMap,body.history,signal,fetch,Date.now,captureProvider,nativeScope):body.history!==undefined?await readChartHistoryPage(token,body.contractId,body.history,signal,fetch,Date.now,captureProvider):await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute,captureProvider);
   if(cached)cached.at=Date.now();
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
   return c.json({...bars,timing:timing('provider',barsReadAt)});

@@ -102,3 +102,39 @@ test('MNQ daily and hourly pages request only their own map version; other inter
  assert.deepEqual(calls.filter(x=>x.body.history).map(x=>x.body.history.continuousVersion),[2,2,undefined]);
  controller.abort();
 });
+
+test('advertised MGC native intervals use the map and exclusive continuation; quotes and unadvertised intervals remain exact',async()=>{
+ const {createRestChartSource}=require('./liveRestCharts'),controller=new AbortController(),calls=[];
+ const g='CON.F.US.MGC.G27',z='CON.F.US.MGC.Z26',contract={id:g,name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true};
+ const boundary=Date.parse('2026-11-24T23:00:00Z'),floor=Date.parse('2026-11-24T21:00:00Z');
+ const nativeIntraday={firstHourUtc:new Date(floor).toISOString(),timeframes:['1m','5m','15m','30m']};
+ const source=createRestChartSource({signal:controller.signal,polling:false,onChange:()=>{},onStatus:()=>{},request:async(action,body)=>{
+  calls.push({action,body});
+  if(action==='market-catalogue')return {contracts:[contract],continuousHistories:[{contractId:g,version:4,nativeIntraday}]};
+  const p=body.history;if(!p)return {contractId:g,receivedAt:Date.now(),bars:[]};
+  if(!p.continuousVersion)return {contractId:g,timeframe:p.timeframe,before:p.before,searchedFrom:0,receivedAt:Date.now(),bars:[]};
+  const older=p.before===boundary,id=older?z:g,time=older?boundary-2*3600000:boundary;
+  return {contractId:g,timeframe:p.timeframe,before:p.before,searchedFrom:older?floor:boundary,receivedAt:Date.now(),continuousVersion:4,sourceContractId:id,nextBefore:older?null:boundary,bars:[{time:time/1000,open:100,high:101,low:99,close:100,volume:12,sourceContractId:id,adjustmentTicks:older?289:0}]};
+ }});
+ await source.start();
+ for(const tf of nativeIntraday.timeframes){
+  const r=await source.readHistoricalPage('MGCG7',tf,(boundary+3600000)/1000);
+  assert.deepEqual(r.bars.map(b=>b.sourceContractId),[z,g]);
+  assert.deepEqual(calls.slice(-2).map(x=>[x.body.history.continuousVersion,x.body.history.before]),[[4,boundary+3600000],[4,boundary]]);
+ }
+ for(const tf of ['2m','3m','10m','2h','4h']){
+  await source.readHistoricalPage('MGCG7',tf,(boundary+3600000)/1000);
+  assert.equal(calls.at(-1).body.history.continuousVersion,undefined);
+ }
+ assert.equal(calls[1].body.history,undefined);
+ controller.abort();
+});
+test('native capability is opt-in, requires valid floor and allowlisted intervals, and never attaches to inactive contracts',()=>{
+ const id='CON.F.US.MGC.G27',c={id,name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true},nativeIntraday={firstHourUtc:'2026-11-24T21:00:00.000Z',timeframes:['1m','5m','15m','30m']};
+ const m={contractId:id,version:4,nativeIntraday};
+ assert.deepEqual(providerChartMarkets([c],[m])[0].continuousHistory.nativeIntraday,nativeIntraday);
+ for(const n of [{...nativeIntraday,timeframes:['1m','4h']},{...nativeIntraday,timeframes:['1m','1m']},{...nativeIntraday,firstHourUtc:'2026-11-24T21:01:00.000Z'},null]){
+  assert.equal(providerChartMarkets([c],[{...m,nativeIntraday:n}])[0].continuousHistory.nativeIntraday,undefined);
+ }
+ assert.equal(providerChartMarkets([{...c,activeContract:false}],[m])[0].continuousHistory,undefined);
+});

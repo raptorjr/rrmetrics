@@ -13,10 +13,19 @@ function tickUnits(tickSize:number){
  throw invalid();
 }
 // A separate, explicit evidence scope is required for native minute history.
-// The live route does not supply it until independent chart evidence is accepted.
+// Only advertise an independently sample-supported scope for an already verified map.
 const nativeMinutes=['1m','2m','3m','5m','10m','15m','30m'] as const;
 type NativeMinuteInterval=typeof nativeMinutes[number];
 export type NativeIntradayScope={anchorContractId:string;mapVersion:number;firstHourUtc:string;timeframes:readonly NativeMinuteInterval[]};
+// The route must first resolve the owner/connection-scoped approved map.
+ // This additional capability is tied to the exact independently checked cutover,
+ // not a universal retention rule or a new map registration.
+export function verifiedNativeIntradayScope(map:ContinuousLiveMap|null):NativeIntradayScope|undefined{
+ if(!map||map.contractId!=='CON.F.US.MGC.G27'||map.tickSize!==.1||!Number.isSafeInteger(map.version)||map.version<1||map.segments.length!==3)return undefined;
+ const old=map.segments[1],anchor=map.segments[2];
+ if(old.contractId!=='CON.F.US.MGC.Z26'||old.adjustmentTicks!==289||old.firstHourUtc!=='2026-07-28T22:00:00.000Z'||anchor.contractId!==map.contractId||anchor.adjustmentTicks!==0||anchor.firstHourUtc!=='2026-11-24T23:00:00.000Z')return undefined;
+ return {anchorContractId:map.contractId,mapVersion:map.version,firstHourUtc:'2026-11-24T21:00:00.000Z',timeframes:['1m','5m','15m','30m']};
+}
 export function continuousHistoryPlan(map:ContinuousLiveMap,page:ChartHistoryPage,scope?:NativeIntradayScope){
  const native=page.timeframe!=='1d'&&page.timeframe!=='1h';
  let floor=0;
