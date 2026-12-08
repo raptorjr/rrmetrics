@@ -53,7 +53,7 @@ function LiveAccountMirror({visible,onActivity}){
   try{
    const data=await liveRequest('market-archive-step',null,{connectionId,coverage:true},session.controller.signal);
    if(sessions.current.get(connectionId)!==session)return;
-   await navigator.clipboard.writeText(JSON.stringify({initialHistory:data.initialHistory??[],coverage:data.coverage??null},null,2));
+   await navigator.clipboard.writeText(JSON.stringify({initialHistory:data.initialHistory??[],coverage:data.coverage??null,dailyValidation:data.dailyValidation??null},null,2));
    if(sessions.current.get(connectionId)===session)setArchiveControl({session,message:'Historical discovery report copied.'});
   }catch{if(sessions.current.get(connectionId)===session)setArchiveControl({session,error:'Could not copy historical discovery report.'});}
   finally{setArchiveSaving(false);}

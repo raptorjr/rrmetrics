@@ -24,6 +24,7 @@ import {discoverSelectedArchiveRoots,followSelectedArchiveRoots} from '../servic
 import {collectArchiveRollEvidence} from '../services/ProjectXArchiveRollEvidence';
 import {collectInitialArchiveHistory} from '../services/ProjectXInitialHistory';
 import {collectArchiveHourlyHistory} from '../services/ProjectXArchiveHourly';
+import {readArchiveDailyValidation} from '../services/ProjectXArchiveDailyValidation';
 import {createHash} from 'node:crypto';
 import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
@@ -290,7 +291,14 @@ live.post('/api/live/market-archive-step',async c=>{
   const archive=body.enabled!==undefined?getProjectXArchive():existingProjectXArchive();
   if(!archive)return c.json(body.progressOnly?{asOf:Date.now(),collectionEnabled:true,marketCount:0,markets:[],truncated:false}:{collectionEnabled:true,enrolled:0,...(contractId?{contractId,status:'not-selected'}:{})});
   if(body.enabled!==undefined)setArchiveCollectionEnabled(archive,user.id,id,body.enabled);
-  return c.json(body.progressOnly?readArchiveProgressSummary(archive,user.id,id):archiveCollectionStatus(archive,user.id,id,contractId,body.coverage===true));
+  if(body.progressOnly)return c.json(readArchiveProgressSummary(archive,user.id,id));
+  const status=archiveCollectionStatus(archive,user.id,id,contractId,body.coverage===true);
+  if(body.coverage===true){
+   const dailyValidation=await readArchiveDailyValidation(archive,PROJECTX_PARQUET_DIR,user.id,id);
+   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
+   return c.json({...status,dailyValidation});
+  }
+  return c.json(status);
  }catch{return c.json({error:'Local history archive unavailable.'},502);}
 });
 

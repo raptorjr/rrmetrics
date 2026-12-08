@@ -13,6 +13,19 @@ function tickUnits(tickSize:number){
  }
  throw invalid();
 }
+// Shared price conversion for verified charts and unapproved diagnostic
+// samples. Do not change the original native candles.
+export function createContinuousPriceAdjuster(tickSize:number,adjustmentTicks:number){
+ const {scale,units}=tickUnits(tickSize);
+ if(!Number.isSafeInteger(adjustmentTicks))throw invalid();
+ return (price:number)=>{
+  const value=price/tickSize,ticks=Math.round(value);
+  if(!Number.isSafeInteger(ticks)||Math.abs(value-ticks)>1e-6||!Number.isSafeInteger(ticks+adjustmentTicks))throw invalid();
+  const adjustedUnits=(ticks+adjustmentTicks)*units;
+  if(!Number.isSafeInteger(adjustedUnits))throw invalid();
+  return adjustmentTicks?adjustedUnits/scale:price;
+ };
+}
 // A separate, explicit evidence scope is required for native minute history.
 // Only advertise an independently sample-supported scope for an already verified map.
 const nativeMinutes=['1m','2m','3m','5m','10m','15m','30m'] as const;
@@ -48,7 +61,7 @@ export function continuousHistoryPlan(map:ContinuousLiveMap,page:ChartHistoryPag
  return {segment:map.segments[index],start:Math.max(floor,starts[index]),previous:index>0&&starts[index]>floor,older:index<starts.length-1};
 }
 export async function readContinuousHistoryPage(token:string,map:ContinuousLiveMap,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:(ms:number)=>void,scope?:NativeIntradayScope,captureNative?:NativeArchiveCapture,readArchive?:NativeArchiveRead){
- const {scale,units}=tickUnits(map.tickSize);
+ const {units}=tickUnits(map.tickSize);
  const plan=continuousHistoryPlan(map,page,scope);
  const base={contractId:map.contractId,timeframe:page.timeframe,before:page.before,continuousVersion:map.version};
  if(!plan)return {...base,searchedFrom:page.before,receivedAt:now(),bars:[],nextBefore:null,sourceContractId:null,archiveRows:0,archiveReadStatus:'not-attempted' as const};
@@ -60,17 +73,11 @@ export async function readContinuousHistoryPage(token:string,map:ContinuousLiveM
  }:undefined;
  const result=await readChartHistoryPage(token,plan.segment.contractId,actualPage,signal,fetcher,now,onProviderTiming,plan.start,captureNative,validatedArchive);
  const fields=['open','high','low','close'] as const;
+ const adjust=createContinuousPriceAdjuster(map.tickSize,plan.segment.adjustmentTicks);
  const bars=result.bars.map(b=>{
   // No rounding of off-tick prices or unverified daily date keys.
   if(b.time*1000<plan.start||plan.older&&b.time*1000>=page.before||page.timeframe==='1d'&&plan.older&&b.time%86400!==0)throw invalid();
-  const prices=Object.fromEntries(fields.map(k=>{
-   const value=b[k]/map.tickSize,ticks=Math.round(value);
-   if(!Number.isSafeInteger(ticks)||Math.abs(value-ticks)>1e-6||!Number.isSafeInteger(ticks+plan.segment.adjustmentTicks))throw invalid();
-   const adjustedUnits=(ticks+plan.segment.adjustmentTicks)*units;
-   if(!Number.isSafeInteger(adjustedUnits))throw invalid();
-   // Preserve current exact prices; older segments use their map's tick size.
-   return [k,plan.segment.adjustmentTicks?adjustedUnits/scale:b[k]];
-  })) as Pick<typeof b,typeof fields[number]>;
+  const prices=Object.fromEntries(fields.map(k=>[k,adjust(b[k])])) as Pick<typeof b,typeof fields[number]>;
   return {...b,...prices,sourceContractId:plan.segment.contractId,adjustmentTicks:plan.segment.adjustmentTicks};
  });
  // One provider request per HTTP request. Only cross when the bounded
