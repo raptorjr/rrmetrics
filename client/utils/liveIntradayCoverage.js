@@ -5,8 +5,8 @@ function summarizeIntraday(plan,results){
  const byKey=new Map(results.map(r=>[r.contractId+'/'+r.step,r]));
  const windows=plan.filter(p=>p.step.endsWith('-1h')).map(p=>{
   const prefix=p.step.slice(0,-2),date=p.step.slice(9,19),start=Date.parse(date+'T14:00:00Z');
-  const native=['1m','5m','1h'].map(tf=>{
-   const result=byKey.get(p.contractId+'/'+prefix+tf),step={'1m':60000,'5m':300000,'1h':3600000}[tf],expected=7200000/step;
+  const native=['1m','5m','15m','30m','1h'].filter(tf=>plan.some(q=>q.contractId===p.contractId&&q.step===prefix+tf)).map(tf=>{
+   const result=byKey.get(p.contractId+'/'+prefix+tf),step={'1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000}[tf],expected=7200000/step;
    const source=Array.isArray(result?.bars)?result.bars:[],bars=new Map();
    let valid=result?.status==='returned'&&!result.limitReached&&Number.isFinite(start);
    for(const b of source){
@@ -24,8 +24,8 @@ function summarizeIntraday(plan,results){
    });
    return {timeframe:tf,status:result?.status??'not-requested',expected,observed:source.length,valid,complete:valid&&missing.length===0,missingCount:missing.length,firstMissing:missing[0]??null,lastMissing:missing.at(-1)??null,hourBars};
   });
-  const ref=native[2];
-  const comparisons=native.slice(0,2).map(n=>({timeframe:n.timeframe,hours:n.hourBars.map((b,i)=>{
+  const ref=native.find(n=>n.timeframe==='1h');
+  const comparisons=native.filter(n=>n.timeframe!=='1h').map(n=>({timeframe:n.timeframe,hours:n.hourBars.map((b,i)=>{
    const target=ref.hourBars[i];if(!b||!target)return {status:'insufficient-coverage'};
    const differences=Object.fromEntries(FIELDS.map(k=>[k,b[k]-target[k]]));
    return {time:b.time,status:FIELDS.every(k=>differences[k]===0)?'exact':'different',differences};

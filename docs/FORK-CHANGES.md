@@ -925,3 +925,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Add explicit registration and chart catalogue support for the independently sample-supported MNQ June–December map, alongside MGC. March coverage fallback remains diagnostic-only; unsupported intervals and anchors remain exact-contract.
 
 - Add bounded intraday retention/aggregation experiment for MGC and MNQ; no chart behavior changes.
+
+- Add bounded same-contract intraday retention diagnostic with native 15m/30m coverage; no chart activation.

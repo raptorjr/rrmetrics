@@ -131,3 +131,18 @@ test('intraday coverage windows are allowlisted by exact delivery, date and reso
   assert.equal(r.status,'returned');assert.equal(r.count,1);
  }
 });
+
+test('retention experiment requests only the allowed same-contract dates and genuine 15/30-minute resolution',async()=>{
+ const id='CON.F.US.MNQ.Z26';
+ assert.equal(validIntradayHistoricalProbe({contractId:id,step:'intraday-2026-10-08-15m'}),true);
+ assert.equal(validIntradayHistoricalProbe({contractId:'CON.F.US.MNQ.U26',step:'intraday-2026-10-08-15m'}),false);
+ assert.equal(validIntradayHistoricalProbe({contractId:id,step:'intraday-2026-10-09-15m'}),false);
+ for(const minutes of [15,30]){
+  const r=await readIntradayHistoricalProbe('fixture',{contractId:id,step:'intraday-2026-10-08-'+minutes+'m'},signal,(async(_url,opts)=>{
+   const b=JSON.parse(String(opts?.body));
+   assert.equal(b.unit,2);assert.equal(b.unitNumber,minutes);assert.equal(b.startTime,'2026-10-08T14:00:00.000Z');assert.equal(b.endTime,'2026-10-08T16:00:00.000Z');
+   return json({success:true,errorCode:0,bars:[{t:'2026-10-08T14:00:00Z',o:100,h:101,l:99,c:100,v:2}]});
+  }) as typeof fetch);
+  assert.equal(r.status,'returned');assert.equal(r.count,1);
+ }
+});

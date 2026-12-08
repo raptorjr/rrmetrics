@@ -7,6 +7,116 @@ type Probe={contractId:string;step:Step};
 type MnqProbe={contractId:string;step:'contract'|'mnq-daily'|'mnq-june-hourly'|'mnq-september-hourly'|'mnq-march-daily'|'mnq-spring-daily'|'mnq-march-edge-hourly'};
 // Fixed regular-session samples; neither arbitrary dates nor arbitrary contracts are accepted.
 const intradayWindows:Record<string,{contractId:string;date:string;minutes:number}>={
+ "intraday-2026-10-08-1m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-10-08",
+  "minutes": 1
+ },
+ "intraday-2026-10-08-5m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-10-08",
+  "minutes": 5
+ },
+ "intraday-2026-10-08-15m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-10-08",
+  "minutes": 15
+ },
+ "intraday-2026-10-08-30m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-10-08",
+  "minutes": 30
+ },
+ "intraday-2026-10-08-1h": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-10-08",
+  "minutes": 60
+ },
+ "intraday-2026-10-23-1m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-10-23",
+  "minutes": 1
+ },
+ "intraday-2026-10-23-5m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-10-23",
+  "minutes": 5
+ },
+ "intraday-2026-10-23-15m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-10-23",
+  "minutes": 15
+ },
+ "intraday-2026-10-23-30m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-10-23",
+  "minutes": 30
+ },
+ "intraday-2026-10-23-1h": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-10-23",
+  "minutes": 60
+ },
+ "intraday-2026-11-06-1m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-11-06",
+  "minutes": 1
+ },
+ "intraday-2026-11-06-5m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-11-06",
+  "minutes": 5
+ },
+ "intraday-2026-11-06-15m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-11-06",
+  "minutes": 15
+ },
+ "intraday-2026-11-06-30m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-11-06",
+  "minutes": 30
+ },
+ "intraday-2026-11-06-1h": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-11-06",
+  "minutes": 60
+ },
+ "intraday-2026-11-09-1m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-11-09",
+  "minutes": 1
+ },
+ "intraday-2026-11-09-5m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-11-09",
+  "minutes": 5
+ },
+ "intraday-2026-11-09-15m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-11-09",
+  "minutes": 15
+ },
+ "intraday-2026-11-09-30m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-11-09",
+  "minutes": 30
+ },
+ "intraday-2026-11-09-1h": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-11-09",
+  "minutes": 60
+ },
+ "intraday-2026-09-15-15m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-09-15",
+  "minutes": 15
+ },
+ "intraday-2026-09-15-30m": {
+  "contractId": "CON.F.US.MNQ.Z26",
+  "date": "2026-09-15",
+  "minutes": 30
+ },
  "intraday-2026-11-24-1m": {
   "contractId": "CON.F.US.MGC.Z26",
   "date": "2026-11-24",

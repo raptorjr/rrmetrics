@@ -193,3 +193,22 @@ test('complete native minute/5m aggregates match hourly or explicitly report dif
  const r=summarizeIntraday(plan,results).windows[0];
  assert.equal(r.native[0].complete,false);assert.equal(r.comparisons[0].hours[0].status,'insufficient-coverage');assert.equal(r.comparisons[0].hours[1].status,'exact');
 });
+
+test('retention diagnostic uses the same contract, five fixed dates, and all requested intermediate resolutions',async()=>{
+ const {runIntradayRetentionProbe}=require('./liveHistoricalProbe'),calls=[];
+ const r=await runIntradayRetentionProbe(async(action,{probe})=>{calls.push(probe);return {...probe,status:'empty-history',bars:[]};},new AbortController().signal);
+ assert.equal(calls.length,23);assert.ok(calls.every(p=>p.contractId==='CON.F.US.MNQ.Z26'));
+ assert.equal(r.analysis.windows.length,5);
+ assert.deepEqual(r.analysis.windows[0].native.map(x=>x.expected),[120,24,8,4,2]);
+ assert.deepEqual(r.analysis.windows.at(-1).native.map(x=>x.timeframe),['15m','30m','1h']);
+ assert.ok(r.results.every(x=>!Object.hasOwn(x,'bars')));
+});
+test('intermediate-resolution aggregates compare only complete hours with native hourly control',()=>{
+ const {summarizeIntraday}=require('./liveIntradayCoverage');
+ const contractId='CON.F.US.MNQ.Z26',date='2026-10-08',start=Date.parse(date+'T14:00:00Z');
+ const plan=['15m','30m','1h'].map(tf=>({contractId,step:'intraday-'+date+'-'+tf}));
+ const results=plan.map((p,i)=>{const minutes=[15,30,60][i];return {...p,status:'returned',bars:Array.from({length:120/minutes},(_,j)=>({time:new Date(start+j*minutes*60000).toISOString(),open:100,high:101,low:99,close:100,volume:minutes}))};});
+ assert.ok(summarizeIntraday(plan,results).windows[0].comparisons.every(c=>c.hours.every(h=>h.status==='exact')));
+ results[1].bars.pop();
+ assert.equal(summarizeIntraday(plan,results).windows[0].comparisons[1].hours[1].status,'insufficient-coverage');
+});
