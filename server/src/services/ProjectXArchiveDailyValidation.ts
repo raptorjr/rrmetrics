@@ -28,7 +28,7 @@ async function inspectHourlyBoundary(t:Transition,old:Segment,next:Segment,tickS
  if(t.from!==old.contractId||t.to!==next.contractId||t.crossoverDate!==next.firstTradingDate||!Number.isSafeInteger(t.gapTicks)||old.adjustmentTicks-next.adjustmentTicks!==t.gapTicks||!Number.isFinite(previous)||!Number.isFinite(crossover)||previous<date(old.firstTradingDate)||crossover-previous<DAY||crossover-previous>4*DAY)throw Error('Invalid transition evidence.');
  const windows=[{label:'prior-date evening UTC',start:previous+18*HOUR,end:previous+DAY},{label:'candidate-session opening UTC',start:crossover-DAY+18*HOUR,end:crossover+4*HOUR}];
  const end=Math.max(...windows.map(w=>w.end));
- const indexes=[];
+ const indexes:Map<number,ArchiveCandle>[]=[];
  for(const segment of [old,next]){
   const rows=await read(segment.contractId,end);
   if(!Array.isArray(rows)||rows.length>120||rows.some((b,i)=>!b||!Number.isSafeInteger(b.time)||b.time<0||b.time%HOUR||b.time>=end||i>0&&rows[i-1].time>=b.time||![b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite)||b.volume<0||b.high<Math.max(b.open,b.low,b.close)||b.low>Math.min(b.open,b.high,b.close)))throw Error('Invalid hourly archive evidence.');

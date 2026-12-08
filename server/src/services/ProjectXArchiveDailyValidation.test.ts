@@ -31,7 +31,7 @@ test('hourly boundary diagnostics preserve missing slots and show candidate gap 
  const result=await buildArchiveDailyValidation(tReport,async(id,before)=>(rows.get(id)??[]).filter(b=>b.time<before),async(id,before)=>(id===old?oldHour:newHour).filter(b=>b.time<before));
  const boundary=result.hourlyBoundaries[0];
  assert.equal(boundary.chartApproved,false);assert.equal(boundary.intradayBoundariesVerified,false);
- assert.ok(boundary.hours);if(!boundary.hours)throw Error('No hourly evidence');
+ if(!('hours' in boundary))throw Error('No hourly evidence');
  assert.equal(boundary.pairedHours,2);
  const at21=boundary.hours.find(h=>h.utc==='2026-11-24T21:00:00.000Z')!;
  assert.equal(at21.rawGapTicks,291);assert.equal(at21.differenceFromDailyGapTicks,2);
@@ -41,5 +41,7 @@ test('hourly boundary diagnostics preserve missing slots and show candidate gap 
  assert.equal(at23.incoming?.adjusted[3],130);
  const unavailable=await buildArchiveDailyValidation(tReport,async(id,before)=>(rows.get(id)??[]).filter(b=>b.time<before),async()=>{throw Error('Cold checksum failed');});
  assert.equal(unavailable.hourlyBoundaries[0].chartApproved,false);
- assert.equal(unavailable.hourlyBoundaries[0].status,'unavailable-or-invalid-local-hourly-evidence');
+ const failure=unavailable.hourlyBoundaries[0];
+ if(!('status' in failure))throw Error('Expected unavailable evidence');
+ assert.equal(failure.status,'unavailable-or-invalid-local-hourly-evidence');
 });
