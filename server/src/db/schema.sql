@@ -772,3 +772,17 @@ CREATE TABLE IF NOT EXISTS projectx_roll_map_segments (
  FOREIGN KEY(broker_connection_id,market_key,version) REFERENCES projectx_roll_map_versions(broker_connection_id,market_key,version) ON DELETE CASCADE,
  FOREIGN KEY(broker_connection_id,market_key,contract_id) REFERENCES projectx_market_contracts(broker_connection_id,market_key,contract_id) ON DELETE CASCADE
 );
+
+-- Bounded independent evidence for a specific immutable map version.
+-- End bounds are exclusive; no coverage or current-anchor claim beyond them.
+CREATE TABLE IF NOT EXISTS projectx_roll_map_evidence (
+ broker_connection_id TEXT NOT NULL,
+ market_key TEXT NOT NULL,
+ version INTEGER NOT NULL,
+ evidence_ref TEXT NOT NULL,
+ end_trading_date_exclusive TEXT NOT NULL,
+ end_hour_utc_exclusive TEXT NOT NULL,
+ PRIMARY KEY(broker_connection_id,market_key,version),
+ UNIQUE(broker_connection_id,market_key,evidence_ref),
+ FOREIGN KEY(broker_connection_id,market_key,version) REFERENCES projectx_roll_map_versions(broker_connection_id,market_key,version) ON DELETE CASCADE
+);

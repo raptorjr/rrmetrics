@@ -43,7 +43,7 @@ type Segment={contractId:string;firstTradingDate:string;firstHourUtc:string;adju
 type RollMap={marketKey:string;evidence:'sample-verified'|'candidate';tickSize:number;segments:Segment[]};
 function validDate(s:string){return /^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;}
 function validHour(s:string){return /^\d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s;}
-// Storage primitive only: no route, automatic policy, or activation yet.
+// Storage primitive: no automatic policy or activation.
 // Versions remain immutable; callers must deliberately select a version.
 export function appendProjectXRollMap(db:Db,owner:string,connectionId:string,map:RollMap,at=Date.now()){
  if(!validTime(at)||!positive(map.tickSize)||!['sample-verified','candidate'].includes(map.evidence)||!Array.isArray(map.segments)||!map.segments.length||map.segments.length>1000)throw Error('Invalid roll map.');
@@ -76,4 +76,47 @@ export function readProjectXRollMap(db:Db,owner:string,connectionId:string,marke
  if(!meta)return null;
  const segments=db.prepare('SELECT contract_id,first_trading_date,first_hour_utc,adjustment_ticks FROM projectx_roll_map_segments WHERE broker_connection_id=? AND market_key=? AND version=? ORDER BY ordinal').all(connectionId,marketKey,version);
  return {meta,segments};
+}
+
+
+// Fixed research result, not a provider-wide rule. The immutable evidence
+// reference identifies the independently observed comparisons and the
+// prototype's bounded history. No historical candles are stored.
+const MGC_MARKET='CON.F.US.MGC';
+const MGC_EVIDENCE='mgc-eth-2026-06-to-11:7e184385e99524d9e408f816fa8b7a801314ae66';
+const MGC_END_DATE='2026-12-01',MGC_END_HOUR='2026-11-30T23:00:00.000Z';
+const MGC_MAP:RollMap={
+ marketKey:MGC_MARKET,evidence:'sample-verified',tickSize:.1,
+ segments:[
+  {contractId:MGC_MARKET+'.Q26',firstTradingDate:'2026-06-01',firstHourUtc:'2026-05-31T22:00:00.000Z',adjustmentTicks:883},
+  {contractId:MGC_MARKET+'.Z26',firstTradingDate:'2026-07-29',firstHourUtc:'2026-07-28T22:00:00.000Z',adjustmentTicks:289},
+  {contractId:MGC_MARKET+'.G27',firstTradingDate:'2026-11-25',firstHourUtc:'2026-11-24T23:00:00.000Z',adjustmentTicks:0}
+ ]
+};
+type EvidenceRow={version:number;evidence_ref:string;end_trading_date_exclusive:string;end_hour_utc_exclusive:string};
+function mgcEvidence(db:Db,connectionId:string){
+ return db.prepare('SELECT version,evidence_ref,end_trading_date_exclusive,end_hour_utc_exclusive FROM projectx_roll_map_evidence WHERE broker_connection_id=? AND market_key=? AND evidence_ref=?').get(connectionId,MGC_MARKET,MGC_EVIDENCE) as EvidenceRow|undefined;
+}
+export function inspectMgcRegistry(db:Db,owner:string,connectionId:string){
+ const contracts=readProjectXContracts(db,owner,connectionId,MGC_MARKET);
+ const counts=db.prepare('SELECT count(*) AS total,count(DISTINCT market_key) AS markets FROM projectx_market_contracts WHERE broker_connection_id=?').get(connectionId) as {total:number;markets:number};
+ const evidence=mgcEvidence(db,connectionId);
+ const map=evidence?readProjectXRollMap(db,owner,connectionId,MGC_MARKET,evidence.version):null;
+ return {marketKey:MGC_MARKET,counts,contracts,evidence:evidence??null,map,chartActivation:false,candleArchiveEnabled:false};
+}
+export function registerSampleVerifiedMgcMap(db:Db,owner:string,connectionId:string,at=Date.now()){
+ return db.transaction(()=>{
+  if(!owns(db,owner,connectionId))throw Error('Unknown market registry scope.');
+  const existing=mgcEvidence(db,connectionId);
+  if(existing)return {status:'already-recorded' as const,...inspectMgcRegistry(db,owner,connectionId)};
+  const known=db.prepare('SELECT tick_size FROM projectx_market_contracts WHERE broker_connection_id=? AND market_key=? AND contract_id=?');
+  const missing=MGC_MAP.segments.filter(s=>{
+   const row=known.get(connectionId,MGC_MARKET,s.contractId) as {tick_size:number|null}|undefined;
+   return !row||row.tick_size!==MGC_MAP.tickSize;
+  }).map(s=>s.contractId);
+  if(missing.length)return {status:'missing-compatible-contracts' as const,missing,...inspectMgcRegistry(db,owner,connectionId)};
+  const version=appendProjectXRollMap(db,owner,connectionId,MGC_MAP,at);
+  db.prepare('INSERT INTO projectx_roll_map_evidence VALUES(?,?,?,?,?,?)').run(connectionId,MGC_MARKET,version,MGC_EVIDENCE,MGC_END_DATE,MGC_END_HOUR);
+  return {status:'recorded' as const,...inspectMgcRegistry(db,owner,connectionId)};
+ })();
 }
