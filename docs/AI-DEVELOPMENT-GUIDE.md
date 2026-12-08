@@ -235,14 +235,14 @@ The user's known deployment directory is:
 
 `/mnt/user/appdata/RRMetrics`
 
-The known deployment procedure is:
+The user-confirmed standard deployment procedure is to use the existing local update script on Babylon:
 
 ```bash
 cd /mnt/user/appdata/RRMetrics || exit 1
-git pull origin development
-docker compose build
-docker compose up -d --force-recreate
+./update
 ```
+
+Use `./update` as the normal deployment entry point rather than providing separate Git and Docker Compose commands. The script is maintained locally on Babylon; inspect its actual contents if its behavior needs verification or troubleshooting. Do not assume its implementation from this guide.
 
 Use this only when the user asks to deploy. Before doing so, verify that the intended changes are committed and CI has passed. Do not silently change deployment configuration, bind addresses, ports, volumes, or persistent data paths.
 
