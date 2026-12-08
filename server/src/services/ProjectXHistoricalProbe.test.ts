@@ -100,3 +100,19 @@ test('March MNQ holdout admits only H26/M26 and the fixed completed daily window
  }) as typeof fetch);
  assert.equal(r.status,'empty-history');
 });
+
+test('March coverage follow-up is bounded to the same two deliveries, daily and hourly windows',async()=>{
+ const id='CON.F.US.MNQ.H26';
+ for(const step of ['mnq-spring-daily','mnq-march-edge-hourly'] as const){
+  assert.equal(validMnqHistoricalProbe({contractId:id,step}),true);
+  assert.equal(validMnqHistoricalProbe({contractId:'CON.F.US.MNQ.Z26',step}),false);
+  const result=await readMnqHistoricalProbe('fixture',{contractId:id,step},signal,(async(_url,opts)=>{
+   const b=JSON.parse(String(opts?.body)),daily=step==='mnq-spring-daily';
+   assert.equal(b.unit,daily?4:3);
+   assert.equal(b.startTime,daily?'2026-02-01T00:00:00.000Z':'2026-03-12T00:00:00.000Z');
+   assert.equal(b.endTime,daily?'2026-04-01T00:00:00.000Z':'2026-03-18T00:00:00.000Z');
+   return json({success:true,errorCode:0,bars:[]});
+  }) as typeof fetch);
+  assert.equal(result.status,'empty-history');
+ }
+});

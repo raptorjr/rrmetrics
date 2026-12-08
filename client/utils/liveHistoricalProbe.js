@@ -131,6 +131,54 @@ async function runMnqHoldoutProbe(request,signal,onProgress=()=>{},sleep=wait){
  }
  return {...report,results:report.results.map(({bars,...meta})=>meta),analysis:{...analysis,offsetsRelativeToM26:offsets,conditionalZ26Samples:samples}};
 }
+
+const holdoutCoveragePlan=holdoutIds.flatMap(contractId=>[{contractId,step:'contract'},{contractId,step:'mnq-spring-daily'},{contractId,step:'mnq-march-edge-hourly'}]);
+async function runMnqHoldoutCoverage(request,signal,onProgress=()=>{},sleep=wait){
+ const report=await runProbe(holdoutCoveragePlan,{experiment:'MNQ March coverage and rollover follow-up'},request,signal,onProgress,sleep);
+ const analysis=analyzeRollCandidates({contractIds:holdoutIds,tickSize:.25,symbolId:'F.US.MNQ',dailyStep:'mnq-spring-daily',results:report.results});
+ const pair=analysis.pairs[0],offsets=report.stopped?null:candidateOffsets(analysis,holdoutIds,holdoutIds[1]);
+ const usable=r=>r?.status==='returned'&&!r.limitReached&&Array.isArray(r.bars);
+ const daily=holdoutIds.map(id=>report.results.find(r=>r.contractId===id&&r.step==='mnq-spring-daily'));
+ const maps=daily.map(r=>new Map(usable(r)?r.bars.map(b=>[b.time,b]):[]));
+ const dates=[...new Set(maps.flatMap(m=>[...m.keys()]))].sort();
+ const aligned=(a,b)=>Number.isSafeInteger(a?.close*4)&&Number.isSafeInteger(b?.close*4);
+ const evidence=dates.map(time=>{
+  const a=maps[0].get(time),b=maps[1].get(time);
+  return {date:time.slice(0,10),oldVolume:a?.volume??null,newVolume:b?.volume??null,closeGapTicks:aligned(a,b)?(b.close-a.close)*4:null};
+ });
+ const paired=dates.filter(t=>maps.every(m=>m.has(t))),last=paired.at(-1);
+ const lastOld=[...maps[0].keys()].sort().at(-1),nextOnly=last&&dates.find(t=>t>last&&maps[1].has(t)&&!maps[0].has(t));
+ const anchor=last?evidence.find(e=>e.date===last.slice(0,10)):null;
+ const boundary=last&&last===lastOld&&nextOnly?{status:'coverage-boundary-only',lastShared:last,firstNewOnly:nextOnly,lastSharedCloseGapTicks:anchor?.closeGapTicks??null,lastSharedOldVolume:anchor?.oldVolume??null,lastSharedNewVolume:anchor?.newVolume??null}:null;
+ // Comparison samples from an observed candidate, or explicitly conditional
+ // coverage-edge hypothesis. Missing rows are never interpreted as zero volume.
+ const cut=offsets?pair.candidates[0].crossoverTime:boundary?.firstNewOnly;
+ const gap=offsets?offsets[0].adjustmentTicks:boundary?.lastSharedCloseGapTicks;
+ const valid= !report.stopped&&pair.status==='observed-overlap'&&Number.isSafeInteger(gap)&&cut&&(offsets||pair.decision==='no-observed-crossover'&&boundary.lastSharedOldVolume>0&&boundary.lastSharedNewVolume>0);
+ const fields=['open','high','low','close'];
+ const sample=(time,source)=>{
+  const i=time<cut?0:1,b=source[i].get(time),adjustmentTicks=(i===0?gap:0)+2350;
+  return {time,contractId:holdoutIds[i],adjustmentTicks,bar:b&&fields.every(k=>Number.isSafeInteger(b[k]*4+adjustmentTicks))?{...Object.fromEntries(fields.map(k=>[k,(b[k]*4+adjustmentTicks)/4])),volume:b.volume}:null};
+ };
+ const dailySamples=[],hourSamples=[];
+ const hourRows=holdoutIds.map(id=>report.results.find(r=>r.contractId===id&&r.step==='mnq-march-edge-hourly'));
+ const hourMaps=hourRows.map(r=>new Map(usable(r)?r.bars.map(b=>[b.time,b]):[]));
+ // March 2026 is after the US DST transition. Only compare fixed known
+ // window cutovers; no general session-calendar inference is made here.
+ const hourCut=cut?new Date(Date.parse(cut)-2*3600000).toISOString():null;
+ if(valid){
+  const index=dates.indexOf(cut);
+  for(const t of dates.slice(Math.max(0,index-3),index+3))dailySamples.push(sample(t,maps));
+  const hourlyTimes=[...new Set(hourMaps.flatMap(m=>[...m.keys()]))].sort();
+  const before=hourlyTimes.filter(t=>t<hourCut).slice(-2),after=hourlyTimes.filter(t=>t>=hourCut).slice(0,2);
+  for(const t of [...before,...after]){
+   const i=t<hourCut?0:1,b=hourMaps[i].get(t),adjustmentTicks=(i===0?gap:0)+2350;
+   hourSamples.push({time:t,contractId:holdoutIds[i],adjustmentTicks,bar:b&&fields.every(k=>Number.isSafeInteger(b[k]*4+adjustmentTicks))?{...Object.fromEntries(fields.map(k=>[k,(b[k]*4+adjustmentTicks)/4])),volume:b.volume}:null});
+  }
+ }
+ return {...report,results:report.results.map(({bars,...meta})=>meta),analysis:{...analysis,offsetsRelativeToM26:offsets,coverageBoundary:boundary,dailyEvidence:evidence.slice(0,65),hourlyCoverage:hourRows.map((r,i)=>({contractId:holdoutIds[i],status:r?.status??'missing',count:hourMaps[i].size,first:[...hourMaps[i].keys()].sort()[0]??null,last:[...hourMaps[i].keys()].sort().at(-1)??null})),comparison:valid?{hypothesis:offsets?'observed-volume-crossover':'unverified-coverage-boundary',cutoverDate:cut,hourCutover:hourCut,priorGapTicks:gap,conditionalZ26DailySamples:dailySamples,conditionalZ26HourSamples:hourSamples}:null}};
+}
+
 async function runMnqRollProbe(request,signal,onProgress=()=>{},sleep=wait){
  const report=await runProbe(mnqPlan,{experiment:'MNQ quarterly delivery overlap June–December 2026'},request,signal,onProgress,sleep);
  const analysis=analyzeMnqRollCandidates(report.results);
@@ -149,4 +197,4 @@ async function runMnqContinuousProbe(request,signal,onProgress=()=>{},sleep=wait
  return {...report,results:report.results.map(({bars,...meta})=>meta),analysis:buildMnqContinuousPrototype(report.results,analyzeMnqRollCandidates(report.results))};
 }
 
-module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe,runMgcRegistrySetup,runMnqRollProbe,analyzeMnqRollCandidates,runMnqContinuousProbe,runMnqHoldoutProbe};
+module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe,runMgcRegistrySetup,runMnqRollProbe,analyzeMnqRollCandidates,runMnqContinuousProbe,runMnqHoldoutProbe,runMnqHoldoutCoverage};

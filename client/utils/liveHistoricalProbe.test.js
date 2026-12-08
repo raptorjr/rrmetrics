@@ -144,3 +144,21 @@ test('March holdout selects sample dates from observed crossover, not an assumed
  assert.deepEqual(r.analysis.offsetsRelativeToM26.map(x=>x.adjustmentTicks),[8,0]);
  assert.equal(r.analysis.conditionalZ26Samples[0].bar.close,689.5);assert.equal(r.analysis.conditionalZ26Samples[1].bar.close,690.5);
 });
+
+test('coverage edge does not fabricate a zero volume or promote a missing delivery to a rollover',async()=>{
+ const {runMnqHoldoutCoverage}=require('./liveHistoricalProbe'),calls=[];
+ const b=(d,p,v)=>({time:d+'T00:00:00.000Z',open:p,high:p,low:p,close:p,volume:v});
+ const r=await runMnqHoldoutCoverage(async(action,{probe})=>{
+  calls.push(probe);
+  if(probe.step==='contract')return {...probe,status:'available',tickSize:.25,symbolId:'F.US.MNQ'};
+  if(probe.step==='mnq-march-edge-hourly')return {...probe,status:'empty-history'};
+  return {...probe,status:'returned',bars:probe.contractId.endsWith('.H26')?[b('2026-03-12',100,900),b('2026-03-13',101,800)]:[b('2026-03-12',102,100),b('2026-03-13',103,200),b('2026-03-16',104,900)]};
+ },new AbortController().signal);
+ assert.equal(calls.length,6);assert.equal(r.analysis.pairs[0].candidateCount,0);assert.equal(r.analysis.offsetsRelativeToM26,null);
+ assert.equal(r.analysis.coverageBoundary.lastSharedCloseGapTicks,8);
+ assert.equal(r.analysis.dailyEvidence.at(-1).oldVolume,null);
+ assert.equal(r.analysis.comparison.hypothesis,'unverified-coverage-boundary');
+ assert.equal(r.analysis.comparison.conditionalZ26DailySamples.at(-1).bar.close,691.5);
+ assert.equal(r.analysis.comparison.hourCutover,'2026-03-15T22:00:00.000Z');
+ assert.ok(r.results.every(x=>!Object.hasOwn(x,'bars')));
+});
