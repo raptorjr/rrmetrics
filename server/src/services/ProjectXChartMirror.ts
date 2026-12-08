@@ -56,7 +56,7 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
    if(!finite(t)||t%60000||t<Math.max(0,startAt-day)||t>page.before||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
    if((minimumStart===undefined||t>=minimumStart)&&(partial||t<page.before))map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
   }
-  return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt:now(),bars:[...map.values()].sort((a,b)=>a.time-b.time)};
+  return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt:now(),sourceLimitReached:rows.length===limit,bars:[...map.values()].sort((a,b)=>a.time-b.time)};
  }
  const seconds=HISTORY_INTERVALS[page.timeframe],step=seconds*1000,limit=1000,endAt=page.before;
  // Use the verified hourly source for multi-hour intervals. This avoids
@@ -85,7 +85,7 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
   if(!prior)buckets.set(time,{...b,time});
   else{prior.high=Math.max(prior.high,b.high);prior.low=Math.min(prior.low,b.low);prior.close=b.close;prior.volume+=b.volume;}
  }
- return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt:now(),bars:[...buckets.values()]};
+ return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt:now(),sourceLimitReached:rows.length===limit,bars:[...buckets.values()]};
 }
 export async function readChartBars(token:string,contractId:string,initial:boolean,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,completedMinute?:number,onProviderTiming?:ProviderTiming){
  if(!text(contractId,128)||typeof initial!=='boolean')throw invalid();

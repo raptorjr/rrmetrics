@@ -12,8 +12,21 @@ function tickUnits(tickSize:number){
  }
  throw invalid();
 }
-export function continuousHistoryPlan(map:ContinuousLiveMap,page:ChartHistoryPage){
- if(page.timeframe!=='1d'&&page.timeframe!=='1h')throw invalid();
+// A separate, explicit evidence scope is required for native minute history.
+// The live route does not supply it until independent chart evidence is accepted.
+const nativeMinutes=['1m','2m','3m','5m','10m','15m','30m'] as const;
+type NativeMinuteInterval=typeof nativeMinutes[number];
+export type NativeIntradayScope={anchorContractId:string;mapVersion:number;firstHourUtc:string;timeframes:readonly NativeMinuteInterval[]};
+export function continuousHistoryPlan(map:ContinuousLiveMap,page:ChartHistoryPage,scope?:NativeIntradayScope){
+ const native=page.timeframe!=='1d'&&page.timeframe!=='1h';
+ let floor=0;
+ if(native){
+  const tf=page.timeframe as NativeMinuteInterval;
+  if(!scope||scope.anchorContractId!==map.contractId||scope.mapVersion!==map.version||!nativeMinutes.includes(tf)||!scope.timeframes.includes(tf))throw invalid();
+  floor=Date.parse(scope.firstHourUtc);
+  if(!Number.isSafeInteger(floor)||floor<=0||floor%3600000!==0||new Date(floor).toISOString()!==scope.firstHourUtc||floor<Date.parse(map.segments[0].firstHourUtc))throw invalid();
+  if(page.before<=floor)return null;
+ }
  const daily=page.timeframe==='1d';
  const starts=map.segments.map(s=>Date.parse(daily?s.firstTradingDate+'T00:00:00.000Z':s.firstHourUtc));
  // Only the current zero-offset delivery can extend beyond the independently
@@ -22,11 +35,11 @@ export function continuousHistoryPlan(map:ContinuousLiveMap,page:ChartHistoryPag
  while(index>=0&&starts[index]>=page.before)index--;
  if(index<0)return null;
  if(daily&&page.dailyMode==='refresh'&&index!==starts.length-1)throw invalid();
- return {segment:map.segments[index],start:starts[index],previous:index>0,older:index<starts.length-1};
+ return {segment:map.segments[index],start:Math.max(floor,starts[index]),previous:index>0&&starts[index]>floor,older:index<starts.length-1};
 }
-export async function readContinuousHistoryPage(token:string,map:ContinuousLiveMap,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:(ms:number)=>void){
+export async function readContinuousHistoryPage(token:string,map:ContinuousLiveMap,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:(ms:number)=>void,scope?:NativeIntradayScope){
  const {scale,units}=tickUnits(map.tickSize);
- const plan=continuousHistoryPlan(map,page);
+ const plan=continuousHistoryPlan(map,page,scope);
  const base={contractId:map.contractId,timeframe:page.timeframe,before:page.before,continuousVersion:map.version};
  if(!plan)return {...base,searchedFrom:page.before,receivedAt:now(),bars:[],nextBefore:null,sourceContractId:null};
  const actualPage=plan.older&&page.timeframe==='1d'?{...page,dailyMode:'older' as const}:page;
@@ -47,6 +60,6 @@ export async function readContinuousHistoryPage(token:string,map:ContinuousLiveM
  });
  // One provider request per HTTP request. Only cross when the bounded
  // range reached the cutover and was not potentially limit truncated.
- const nextBefore=plan.previous&&page.dailyMode!=='refresh'&&result.searchedFrom===plan.start&&bars.length<999?plan.start:null;
+ const nextBefore=plan.previous&&page.dailyMode!=='refresh'&&result.searchedFrom===plan.start&&!result.sourceLimitReached&&bars.length<999?plan.start:null;
  return {...result,...base,bars,nextBefore,sourceContractId:plan.segment.contractId};
 }

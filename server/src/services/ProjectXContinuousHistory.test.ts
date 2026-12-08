@@ -96,3 +96,45 @@ test('resolver applies a negative integer-tick adjustment using the map tick siz
  const r=await readContinuousHistoryPage('fixture',negative,{timeframe:'1d',before:ms('2026-06-15T00:00Z'),dailyMode:'older'},signal,(async()=>response([bar('2026-06-12T00:00Z',100.25)])) as typeof fetch,now);
  assert.equal(r.bars[0].open,99.5);assert.equal(r.bars[0].volume,12);
 });
+
+const scope={anchorContractId:g,mapVersion:1,firstHourUtc:'2026-11-24T21:00:00.000Z',timeframes:['1m','5m','15m','30m'] as const};
+test('native intraday scope must explicitly match the anchor, version and tested timeframe',()=>{
+ const before=ms('2026-11-24T23:00Z'),page={timeframe:'5m',before};
+ assert.throws(()=>continuousHistoryPlan(map,page));
+ assert.throws(()=>continuousHistoryPlan(map,page,{...scope,mapVersion:2}));
+ assert.throws(()=>continuousHistoryPlan(map,page,{...scope,anchorContractId:z}));
+ assert.throws(()=>continuousHistoryPlan(map,{...page,timeframe:'2m'},scope));
+ assert.throws(()=>continuousHistoryPlan(map,{...page,timeframe:'4h'},scope));
+ assert.throws(()=>continuousHistoryPlan(map,page,{...scope,firstHourUtc:'2026-11-24T21:01:00.000Z'}));
+ assert.equal(continuousHistoryPlan(map,{...page,before:ms(scope.firstHourUtc)},scope),null);
+ assert.equal(continuousHistoryPlan(map,page,scope)?.segment.contractId,z);
+});
+test('native smaller bars use the same exclusive cutover, correct native interval and bounded coverage',async()=>{
+ for(const [tf,minutes] of [['1m',1],['5m',5],['15m',15],['30m',30]] as const){
+  const before=ms('2026-11-24T23:00Z'),oldTime=ms('2026-11-24T22:00Z')-minutes*60000;
+  const old=await readContinuousHistoryPage('fixture',map,{timeframe:tf,before},signal,(async(_url,opts)=>{
+   const b=JSON.parse(String(opts?.body));assert.equal(b.contractId,z);assert.equal(b.unit,2);assert.equal(b.unitNumber,minutes);
+   assert.equal(b.startTime,scope.firstHourUtc);assert.equal(b.endTime,'2026-11-24T23:00:00.000Z');
+   return response([bar(new Date(oldTime).toISOString(),100.1),bar('2026-11-24T23:00Z')]);
+  }) as typeof fetch,now,undefined,scope);
+  assert.equal(old.nextBefore,null);
+  assert.deepEqual(old.bars,[{time:oldTime/1000,open:129,high:130,low:128,close:129,volume:12,sourceContractId:z,adjustmentTicks:289}]);
+  const next=await readContinuousHistoryPage('fixture',map,{timeframe:tf,before:before+minutes*60000},signal,(async(_url,opts)=>{
+   const b=JSON.parse(String(opts?.body));assert.equal(b.contractId,g);assert.equal(b.startTime,'2026-11-24T23:00:00.000Z');
+   return response([bar('2026-11-24T23:00Z',100.1)]);
+  }) as typeof fetch,now,undefined,scope);
+  assert.equal(next.bars[0].open,100.1);assert.equal(next.bars[0].adjustmentTicks,0);assert.equal(next.nextBefore,before);
+ }
+});
+test('native scope does not synthesize empty bars or fetch outside the evidence floor',async()=>{
+ const page={timeframe:'1m',before:ms('2026-11-24T23:00Z')};
+ const empty=await readContinuousHistoryPage('fixture',map,page,signal,(async()=>response([])) as typeof fetch,now,undefined,scope);
+ assert.deepEqual(empty.bars,[]);assert.equal(empty.nextBefore,null);
+ const bounded=await readContinuousHistoryPage('fixture',map,{...page,before:ms(scope.firstHourUtc)},signal,(async()=>{throw Error('must not fetch');}) as typeof fetch,now,undefined,scope);
+ assert.deepEqual(bounded.bars,[]);assert.equal(bounded.nextBefore,null);
+});
+test('raw provider limit cannot cause a continuation even if inclusive or duplicate rows were filtered',async()=>{
+ const page={timeframe:'1h',before:ms('2026-11-25T00:00Z')};
+ const r=await readContinuousHistoryPage('fixture',map,page,signal,(async()=>response(Array.from({length:1000},()=>bar('2026-11-24T23:00Z')))) as typeof fetch,now);
+ assert.equal(r.bars.length,1);assert.equal(r.nextBefore,null);
+});
