@@ -939,3 +939,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Add verified native Parquet cold partitions and a hybrid archive reader; keep recent and corrected candles in SQLite, compact eligible older months in local maintenance without collecting new markets.
 
 - Supplement completed native live chart history with owner-scoped SQLite/Parquet archive rows. Provider prices win overlaps; continuous maps apply the exact same adjustment to locally saved originals. No archive use for forming candles or unverified resolutions.
+
+- Reconstruct larger intraday chart candles from complete archived minute/hourly input with native/provider precedence, bounded source reads and no invented missing slots.

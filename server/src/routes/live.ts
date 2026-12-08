@@ -20,7 +20,7 @@ import { readChartContracts,readChartBars,readChartHistoryPage,validChartHistory
 import type { Db } from '../db/connection';
 import {getProjectXArchive,selectArchiveDelivery,recordArchiveBatch,planArchiveWindow,commitArchiveWindow,archiveProgress,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 import {readHybridArchivedCandles,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
-import type {NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
+import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,verifyLiveAuthorization,issueTrustedLiveSession,LIVE_TRUST_SECONDS } from '../services/live-access';
 
 const live = new Hono<{ Bindings: Env; Variables: AuthContext }>();
@@ -308,7 +308,8 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe','mark
   }
   const barsReadAt=performance.now(),native:NativeArchiveBatch[]=[];
   const captureNative=(batch:NativeArchiveBatch)=>native.push(batch);
-  const readArchive:NativeArchiveRead=(contract,timeframe,before,limit)=>readHybridArchivedCandles(getProjectXArchive(),PROJECTX_PARQUET_DIR,user.id,id,contract,timeframe,before,limit);
+  const readNativeArchive:NativeArchiveRead=(contract,timeframe,before,limit)=>readHybridArchivedCandles(getProjectXArchive(),PROJECTX_PARQUET_DIR,user.id,id,contract,timeframe,before,limit);
+  const readArchive:NativeArchiveRead=(...args)=>readArchiveWithAggregation(readNativeArchive,...args);
   const bars=continuousMap?await readContinuousHistoryPage(token,continuousMap,body.history,signal,fetch,Date.now,captureProvider,nativeScope,captureNative,readArchive):body.history!==undefined?await readChartHistoryPage(token,body.contractId,body.history,signal,fetch,Date.now,captureProvider,undefined,captureNative,readArchive):await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute,captureProvider,captureNative);
   if(cached)cached.at=Date.now();
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
