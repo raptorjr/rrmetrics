@@ -130,3 +130,12 @@ test('Live statistics and history share one period and keep prior same-account c
  assert.match(panel,/const statsScope=period\?\?localScope/);
  assert.match(panel,/const setStatsScope=onPeriodChange\?\?setLocalScope/);
 });
+
+test('history collection progress is separate from technical diagnostics and refreshes locally while Connections is open',()=>{
+ const mirror=read('../components/pages/LiveAccountMirror.jsx'),panel=read('../components/pages/HistoricalDataProgress.jsx');
+ assert.match(mirror,/<HistoricalDataProgress[\s\S]*?<summary className="cursor-pointer">Diagnostics<\/summary>/);
+ assert.match(mirror,/progressOnly:true/);assert.match(mirror,/setTimeout\(refresh,10000\)/);
+ assert.match(mirror,/controller.abort\(\);clearTimeout\(timer\)/);
+ assert.match(panel,/Contract discovery/);assert.match(panel,/Minute history/);assert.match(panel,/Hourly history/);
+ assert.match(panel,/role="progressbar"/);
+});

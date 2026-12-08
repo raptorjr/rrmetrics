@@ -157,6 +157,49 @@ export function readArchiveCoverage(db:Db,owner:string,connection:string){
    interpretation:'Physical SQLite and manifest row counts may overlap. Cold ranges are calendar partition bounds, not actual candle bounds. Collection windows are attempts, not proof of complete coverage. Cold files are not reverified by this report.'};
  })();
 }
+// Lightweight progress only: read durable scheduler metadata, not candle
+// rows, raw research samples, Parquet files or provider APIs.
+export function readArchiveProgressSummary(db:Db,owner:string,connection:string,now=Date.now()){
+ if(!scopeValid(owner,connection)||!safeTime(now))throw Error('Invalid archive progress scope.');
+ const enabled=archiveCollectionEnabled(db,owner,connection);
+ type Row={marketKey:string;contractId:string;name:string;firstSelected:number;before:number;floor:number;done:number;forward:number;collector:string|null;nextCollection:number|null;ceiling:number|null;stage:string|null;checked:number|null;nextDiscovery:number|null;report:string|null;hourlyPrepared:number;hourlyJobs:number;hourlyDone:number;hourlyTotal:number;hourlySearched:number};
+ const rows=db.prepare(`WITH ranked AS (
+ SELECT s.*,row_number() OVER(PARTITION BY s.market_key ORDER BY CASE WHEN f.contract_id=s.contract_id THEN 0 ELSE 1 END,s.last_selected_ms DESC,s.contract_id) AS rn
+ FROM selected_deliveries s LEFT JOIN archive_root_follow f USING(owner_id,connection_id,market_key)
+ WHERE s.owner_id=? AND s.connection_id=?
+ ), hourly AS (
+ SELECT anchor_id,count(*) AS jobs,sum(CASE WHEN cursor_ms>=end_ms THEN 1 ELSE 0 END) AS done,
+ sum(end_ms-start_ms) AS total,sum(max(0,min(cursor_ms,end_ms)-start_ms)) AS searched
+ FROM archive_hourly_jobs WHERE owner_id=? AND connection_id=? GROUP BY anchor_id
+ )
+ SELECT s.market_key AS marketKey,s.contract_id AS contractId,s.name,s.first_selected_ms AS firstSelected,
+ s.backfill_before_ms AS before,s.backfill_floor_ms AS floor,s.backfill_done AS done,s.forward_until_ms AS forward,
+ a.status AS collector,a.next_ms AS nextCollection,r.forward_ceiling_ms AS ceiling,
+ j.stage,j.ordinal AS checked,j.next_ms AS nextDiscovery,j.report,
+ CASE WHEN p.anchor_id IS NULL THEN 0 ELSE 1 END AS hourlyPrepared,
+ coalesce(h.jobs,0) AS hourlyJobs,coalesce(h.done,0) AS hourlyDone,coalesce(h.total,0) AS hourlyTotal,coalesce(h.searched,0) AS hourlySearched
+ FROM ranked s
+ LEFT JOIN archive_collection_attempts a USING(owner_id,connection_id,contract_id)
+ LEFT JOIN archive_delivery_ceiling r USING(owner_id,connection_id,contract_id)
+ LEFT JOIN archive_initial_history j USING(owner_id,connection_id,market_key,contract_id)
+ LEFT JOIN archive_hourly_prepared p ON p.owner_id=s.owner_id AND p.connection_id=s.connection_id AND p.anchor_id=s.contract_id
+ LEFT JOIN hourly h ON h.anchor_id=s.contract_id
+ WHERE s.rn=1 ORDER BY s.market_key LIMIT 101`).all(owner,connection,owner,connection) as Row[];
+ const count=(db.prepare('SELECT count(DISTINCT market_key) AS n FROM selected_deliveries WHERE owner_id=? AND connection_id=?').get(owner,connection) as {n:number}).n;
+ const markets=rows.slice(0,100).map(r=>{
+  let candidateSegments=0;
+  if(r.stage==='complete'&&r.report){try{const report=JSON.parse(r.report);candidateSegments=Array.isArray(report?.segments)?report.segments.length:0;}catch{}}
+  // The initial search checks the anchor plus 12 prior delivery-month
+  // hypotheses. Its completion is not validation of a continuous map.
+  const total=13,checked=Math.max(0,Math.min(total,r.checked??0));
+  return {marketKey:r.marketKey,contractId:r.contractId,name:r.name,
+   discovery:{stage:r.stage??'queued',checked,total,nextAttempt:r.nextDiscovery,candidateSegments},
+   minute:{done:!!r.done,searchedMs:Math.max(0,floorMinute(r.firstSelected)-r.before),searchBudgetMs:Math.max(0,floorMinute(r.firstSelected)-r.floor),before:r.before},
+   hourly:{stage:r.hourlyJobs?r.hourlyJobs===r.hourlyDone?'complete':'searching':r.hourlyPrepared?'not-available':'queued',jobs:r.hourlyJobs,finished:r.hourlyDone,searchedMs:r.hourlySearched,searchBudgetMs:r.hourlyTotal},
+   collection:{status:enabled?(r.collector??'waiting'):'paused',forwardUntil:r.forward,nextAttempt:r.nextCollection,retired:r.ceiling!==null&&r.forward>=r.ceiling&&!!r.done}};
+ });
+ return {asOf:now,collectionEnabled:enabled,marketCount:count,markets,truncated:count>markets.length};
+}
 export function archiveCollectionStatus(db:Db,owner:string,connection:string,id?:string,includeCoverage=false){
  const enabled=archiveCollectionEnabled(db,owner,connection);
  const count=db.prepare('SELECT count(*) AS count FROM selected_deliveries WHERE owner_id=? AND connection_id=?').get(owner,connection) as {count:number};

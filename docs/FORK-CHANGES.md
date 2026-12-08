@@ -955,3 +955,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Add bounded forward native archive pages with exclusive cursor, deterministic page fingerprint and trusted local access independent of broker-token availability; prevent concurrent compaction admission during the archive existence check.
 
 - Extend selected-market history collection to bounded native hourly backfill for confirmed daily candidate deliveries, preserving original prices and resumable search cursors.
+
+- Show automatically refreshed, per-market history collection progress separately from technical connection diagnostics; distinguish discovery, minute/hourly searches and ongoing collection.

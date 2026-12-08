@@ -18,7 +18,7 @@ import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,r
 import {readContinuousHistoryPage,continuousHistoryPlan,verifiedNativeIntradayScope} from '../services/ProjectXContinuousHistory';
 import { readChartContracts,readExactChartContract,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
-import {getProjectXArchive,existingProjectXArchive,selectArchiveDelivery,recordArchiveBatch,archiveCollectionEnabled,setArchiveCollectionEnabled,archiveCollectionStatus,type ArchiveTarget,type NativeArchiveBatch} from '../db/projectx-candle-archive';
+import {getProjectXArchive,existingProjectXArchive,selectArchiveDelivery,recordArchiveBatch,archiveCollectionEnabled,setArchiveCollectionEnabled,archiveCollectionStatus,readArchiveProgressSummary,type ArchiveTarget,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 import {createPersistentArchiveCollector,type ArchivePermit} from '../services/ProjectXArchiveCollector';
 import {discoverSelectedArchiveRoots,followSelectedArchiveRoots} from '../services/ProjectXArchiveDiscovery';
 import {collectArchiveRollEvidence} from '../services/ProjectXArchiveRollEvidence';
@@ -282,15 +282,15 @@ export async function pollPersistentProjectXArchive(db:Db,env:Env){
 // issues provider requests now that the server owns collection.
 live.post('/api/live/market-archive-step',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,contractId=body?.contractId;
- if(typeof id!=='string'||!id||id.length>128||contractId!==undefined&&(typeof contractId!=='string'||!contractId||contractId.length>128)||body.enabled!==undefined&&typeof body.enabled!=='boolean'||body.coverage!==undefined&&typeof body.coverage!=='boolean'||body.coverage===true&&contractId!==undefined)return c.json({error:'Invalid archive settings.'},400);
+ if(typeof id!=='string'||!id||id.length>128||contractId!==undefined&&(typeof contractId!=='string'||!contractId||contractId.length>128)||body.enabled!==undefined&&typeof body.enabled!=='boolean'||body.coverage!==undefined&&typeof body.coverage!=='boolean'||body.coverage===true&&contractId!==undefined||body.progressOnly!==undefined&&typeof body.progressOnly!=='boolean'||body.progressOnly===true&&(contractId!==undefined||body.coverage===true))return c.json({error:'Invalid archive settings.'},400);
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
  if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
  try{
   const archive=body.enabled!==undefined?getProjectXArchive():existingProjectXArchive();
-  if(!archive)return c.json({collectionEnabled:true,enrolled:0,...(contractId?{contractId,status:'not-selected'}:{})});
+  if(!archive)return c.json(body.progressOnly?{asOf:Date.now(),collectionEnabled:true,marketCount:0,markets:[],truncated:false}:{collectionEnabled:true,enrolled:0,...(contractId?{contractId,status:'not-selected'}:{})});
   if(body.enabled!==undefined)setArchiveCollectionEnabled(archive,user.id,id,body.enabled);
-  return c.json(archiveCollectionStatus(archive,user.id,id,contractId,body.coverage===true));
+  return c.json(body.progressOnly?readArchiveProgressSummary(archive,user.id,id):archiveCollectionStatus(archive,user.id,id,contractId,body.coverage===true));
  }catch{return c.json({error:'Local history archive unavailable.'},502);}
 });
 

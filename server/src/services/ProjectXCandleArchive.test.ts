@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import {initializeProjectXArchive,selectArchiveDelivery,recordArchiveBatch,readArchivedCandles,planArchiveWindow,commitArchiveWindow,archiveProgress,readArchiveCoverage,archiveCollectionStatus,type NativeArchiveBatch} from '../db/projectx-candle-archive';
+import {initializeProjectXArchive,selectArchiveDelivery,recordArchiveBatch,readArchivedCandles,planArchiveWindow,commitArchiveWindow,archiveProgress,readArchiveCoverage,archiveCollectionStatus,readArchiveProgressSummary,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 const g='CON.F.US.MGC.G27',z='CON.F.US.MGC.Z26',mnq='CON.F.US.MNQ.Z26',at=Date.parse('2026-12-08T12:00:00Z'),minute=60000;
 const candle=(time:number,close=100)=>({time:time/1000,open:100,high:101,low:99,close,volume:12});
 const batch=(contractId:string,start=at-2*minute,end=at,bars=[candle(start)]):NativeArchiveBatch=>({contractId,timeframe:'1m',requestedFrom:start,requestedUntil:end,receivedAt:at+minute,sourceLimitReached:false,bars});
@@ -78,5 +78,27 @@ test('coverage is explicitly requested, scoped and distinguishes observed rows f
   assert.equal(archiveCollectionStatus(db,'owner','connection').coverage,undefined);
   assert.equal(archiveCollectionStatus(db,'owner','connection',g,true).coverage,undefined);
   assert.deepEqual(archiveCollectionStatus(db,'owner','connection',undefined,true).coverage,report);
+ }finally{db.close();}
+});
+
+test('lightweight collection progress includes queued roots and current active deliveries, isolates owners and reports independent stages',()=>{
+ const db=fixture();try{
+  select(db,g);select(db,mnq);select(db,z);
+  db.prepare('INSERT INTO archive_root_follow VALUES(?,?,?,?,?)').run('owner','connection','CON.F.US.MGC',g,at);
+  const first=planArchiveWindow(db,'owner','connection',g,at)!;
+  commitArchiveWindow(db,'owner','connection',g,first,batch(g,first.start,first.end,[]));
+  db.prepare(`INSERT INTO archive_initial_history(owner_id,connection_id,market_key,contract_id,tick_size,observed_at,start_ms,end_ms,ordinal,stage,next_ms,results)
+  VALUES(?,?,?,?,?,?,?,?,9,'daily',?,'[]')`).run('owner','connection','CON.F.US.MGC',g,.1,at,at-86400000,at,at+60000);
+  db.prepare(`INSERT INTO archive_hourly_jobs(owner_id,connection_id,anchor_id,contract_id,start_ms,end_ms,cursor_ms,next_ms) VALUES(?,?,?,?,?,?,?,?)`).run('owner','connection',g,g,at-86400000,at,at-43200000,at);
+  const progress=readArchiveProgressSummary(db,'owner','connection',at);
+  assert.equal(progress.marketCount,2);assert.equal(progress.markets.length,2);
+  const gold=progress.markets.find(m=>m.marketKey==='CON.F.US.MGC')!;
+  assert.equal(gold.contractId,g);assert.equal(gold.discovery.checked,9);assert.equal(gold.discovery.stage,'daily');
+  assert.equal(gold.minute.searchedMs,43200000);assert.equal(gold.hourly.searchedMs,43200000);assert.equal(gold.hourly.stage,'searching');
+  assert.equal(progress.markets.find(m=>m.contractId===mnq)?.discovery.stage,'queued');
+  assert.deepEqual(readArchiveProgressSummary(db,'other','connection',at).markets,[]);
+  assert.deepEqual(readArchiveProgressSummary(db,'owner','other',at).markets,[]);
+  db.prepare('INSERT INTO archive_collection_settings VALUES(?,?,0)').run('owner','connection');
+  assert.equal(readArchiveProgressSummary(db,'owner','connection',at).markets[0].collection.status,'paused');
  }finally{db.close();}
 });
