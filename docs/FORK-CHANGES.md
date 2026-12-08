@@ -927,3 +927,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Add bounded intraday retention/aggregation experiment for MGC and MNQ; no chart behavior changes.
 
 - Add bounded same-contract intraday retention diagnostic with native 15m/30m coverage; no chart activation.
+
+- Document observed intraday retention and add MGC November native intraday rollover sample comparison, without activating minute chart maps.

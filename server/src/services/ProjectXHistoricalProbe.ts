@@ -6,7 +6,77 @@ type Step=typeof steps[number];
 type Probe={contractId:string;step:Step};
 type MnqProbe={contractId:string;step:'contract'|'mnq-daily'|'mnq-june-hourly'|'mnq-september-hourly'|'mnq-march-daily'|'mnq-spring-daily'|'mnq-march-edge-hourly'};
 // Fixed regular-session samples; neither arbitrary dates nor arbitrary contracts are accepted.
-const intradayWindows:Record<string,{contractId:string;date:string;minutes:number}>={
+const intradayWindows:Record<string,{contractId:string;date:string;minutes:number;start?:string;end?:string}>={
+ "intraday-mgc-roll-old-1m": {
+  "contractId": "CON.F.US.MGC.Z26",
+  "date": "2026-11-24",
+  "minutes": 1,
+  "start": "2026-11-24T21:00:00Z",
+  "end": "2026-11-24T22:00:00Z"
+ },
+ "intraday-mgc-roll-old-5m": {
+  "contractId": "CON.F.US.MGC.Z26",
+  "date": "2026-11-24",
+  "minutes": 5,
+  "start": "2026-11-24T21:00:00Z",
+  "end": "2026-11-24T22:00:00Z"
+ },
+ "intraday-mgc-roll-old-15m": {
+  "contractId": "CON.F.US.MGC.Z26",
+  "date": "2026-11-24",
+  "minutes": 15,
+  "start": "2026-11-24T21:00:00Z",
+  "end": "2026-11-24T22:00:00Z"
+ },
+ "intraday-mgc-roll-old-30m": {
+  "contractId": "CON.F.US.MGC.Z26",
+  "date": "2026-11-24",
+  "minutes": 30,
+  "start": "2026-11-24T21:00:00Z",
+  "end": "2026-11-24T22:00:00Z"
+ },
+ "intraday-mgc-roll-old-1h": {
+  "contractId": "CON.F.US.MGC.Z26",
+  "date": "2026-11-24",
+  "minutes": 60,
+  "start": "2026-11-24T21:00:00Z",
+  "end": "2026-11-24T22:00:00Z"
+ },
+ "intraday-mgc-roll-new-1m": {
+  "contractId": "CON.F.US.MGC.G27",
+  "date": "2026-11-24",
+  "minutes": 1,
+  "start": "2026-11-24T23:00:00Z",
+  "end": "2026-11-25T00:00:00Z"
+ },
+ "intraday-mgc-roll-new-5m": {
+  "contractId": "CON.F.US.MGC.G27",
+  "date": "2026-11-24",
+  "minutes": 5,
+  "start": "2026-11-24T23:00:00Z",
+  "end": "2026-11-25T00:00:00Z"
+ },
+ "intraday-mgc-roll-new-15m": {
+  "contractId": "CON.F.US.MGC.G27",
+  "date": "2026-11-24",
+  "minutes": 15,
+  "start": "2026-11-24T23:00:00Z",
+  "end": "2026-11-25T00:00:00Z"
+ },
+ "intraday-mgc-roll-new-30m": {
+  "contractId": "CON.F.US.MGC.G27",
+  "date": "2026-11-24",
+  "minutes": 30,
+  "start": "2026-11-24T23:00:00Z",
+  "end": "2026-11-25T00:00:00Z"
+ },
+ "intraday-mgc-roll-new-1h": {
+  "contractId": "CON.F.US.MGC.G27",
+  "date": "2026-11-24",
+  "minutes": 60,
+  "start": "2026-11-24T23:00:00Z",
+  "end": "2026-11-25T00:00:00Z"
+ },
  "intraday-2026-10-08-1m": {
   "contractId": "CON.F.US.MNQ.Z26",
   "date": "2026-10-08",
@@ -248,7 +318,7 @@ async function readFixedHistoricalProbe(token:string,probe:Probe|MnqProbe|Intrad
  const {contractId,step}=probe,metadata=step==='contract',daily=step==='1d'||step==='roll-overlap'||step==='continuous-daily'||step==='mnq-daily'||step==='mnq-march-daily'||step==='mnq-spring-daily';
  const intraday=Object.hasOwn(intradayWindows,step)?intradayWindows[step]:undefined;
  const hourly=intraday?.minutes===60||step==='1h'||step==='continuous-hourly'||step==='continuous-roll-hourly'||step==='continuous-nov-hourly'||step==='mnq-june-hourly'||step==='mnq-september-hourly'||step==='mnq-march-edge-hourly';
- const window=intraday?[intraday.date+'T14:00:00Z',intraday.date+'T16:00:00Z']:step==='mnq-spring-daily'?['2026-02-01T00:00:00Z','2026-04-01T00:00:00Z']:step==='mnq-march-edge-hourly'?['2026-03-12T00:00:00Z','2026-03-18T00:00:00Z']:step==='mnq-march-daily'?['2026-03-01T00:00:00Z','2026-04-01T00:00:00Z']:step==='mnq-june-hourly'?['2026-06-11T00:00:00Z','2026-06-16T22:00:00Z']:step==='mnq-september-hourly'?['2026-09-14T00:00:00Z','2026-09-16T22:00:00Z']:step==='continuous-hourly'?hourlyWindows[contractId]:step==='continuous-roll-hourly'?rollWindows[contractId]:step==='continuous-nov-hourly'?['2026-11-24T21:00:00Z','2026-11-26T00:00:00Z']:null;
+ const window=intraday?[intraday.start??intraday.date+'T14:00:00Z',intraday.end??intraday.date+'T16:00:00Z']:step==='mnq-spring-daily'?['2026-02-01T00:00:00Z','2026-04-01T00:00:00Z']:step==='mnq-march-edge-hourly'?['2026-03-12T00:00:00Z','2026-03-18T00:00:00Z']:step==='mnq-march-daily'?['2026-03-01T00:00:00Z','2026-04-01T00:00:00Z']:step==='mnq-june-hourly'?['2026-06-11T00:00:00Z','2026-06-16T22:00:00Z']:step==='mnq-september-hourly'?['2026-09-14T00:00:00Z','2026-09-16T22:00:00Z']:step==='continuous-hourly'?hourlyWindows[contractId]:step==='continuous-roll-hourly'?rollWindows[contractId]:step==='continuous-nov-hourly'?['2026-11-24T21:00:00Z','2026-11-26T00:00:00Z']:null;
  const start=window?Date.parse(window[0]):daily?dailyStart:sessionStart,end=window?Date.parse(window[1]):step==='mnq-daily'?Date.parse('2026-12-08T00:00:00Z'):daily?dailyEnd:sessionEnd;
  const limit=daily?250:1500;
  const body=metadata?{contractId}:{contractId,live:false,startTime:new Date(start).toISOString(),endTime:new Date(end).toISOString(),unit:daily?4:hourly?3:2,unitNumber:intraday&&intraday.minutes!==60?intraday.minutes:step==='5m'?5:1,limit,includePartialBar:false};

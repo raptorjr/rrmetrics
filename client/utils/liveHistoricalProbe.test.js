@@ -212,3 +212,27 @@ test('intermediate-resolution aggregates compare only complete hours with native
  results[1].bars.pop();
  assert.equal(summarizeIntraday(plan,results).windows[0].comparisons[1].hours[1].status,'insufficient-coverage');
 });
+
+test('MGC intraday diagnostic uses ten exact native requests and never exports full arrays',async()=>{
+ const {runMgcIntradayRollProbe}=require('./liveHistoricalProbe'),calls=[];
+ const r=await runMgcIntradayRollProbe(async(action,{probe})=>{calls.push(probe);return {...probe,status:'empty-history',bars:[]};},new AbortController().signal);
+ assert.equal(calls.length,10);assert.equal(r.analysis.samples.length,10);assert.equal(r.analysis.chartActivation,false);
+ assert.ok(r.results.every(x=>!Object.hasOwn(x,'bars')));
+ assert.ok(r.analysis.samples.every(x=>!x.complete&&x.adjusted===null));
+});
+test('intraday prototype preserves native volume, exact decimal offsets and maintenance gap',()=>{
+ const {plan,analyzeMgcIntradayRoll}=require('./liveMgcIntradayRoll');
+ const results=plan.map(p=>{
+  const old=p.step.includes('-old-'),start=Date.parse(old?'2026-11-24T21:00Z':'2026-11-24T23:00Z'),tf=p.step.split('-').at(-1),minutes=tf==='1h'?60:parseInt(tf);
+  const bars=Array.from({length:60/minutes},(_,i)=>({time:new Date(start+i*minutes*60000).toISOString(),open:100.1,high:101.2,low:99.3,close:100.5,volume:minutes}));
+  return {...p,status:'returned',count:bars.length,bars};
+ });
+ const a=analyzeMgcIntradayRoll(results);
+ assert.ok(a.comparisons.every(x=>x.status==='exact'));
+ const old=a.samples.find(x=>x.side==='old'&&x.timeframe==='1m'),next=a.samples.find(x=>x.side==='new'&&x.timeframe==='1m');
+ assert.equal(old.time,'2026-11-24T21:59:00.000Z');assert.equal(next.time,'2026-11-24T23:00:00.000Z');
+ assert.deepEqual(old.adjusted,{open:129,high:130.1,low:128.2,close:129.4,volume:1});
+ assert.deepEqual(next.adjusted,next.raw);
+ results[0].bars.pop();
+ assert.equal(analyzeMgcIntradayRoll(results).samples[0].adjusted,null);
+});

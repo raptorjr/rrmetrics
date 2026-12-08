@@ -218,4 +218,9 @@ async function runIntradayRetentionProbe(request,signal,onProgress=()=>{},sleep=
  const report=await runProbe(retentionPlan,{experiment:'MNQ same-contract intraday retention and native intermediate intervals'},request,signal,onProgress,sleep);
  return {...report,results:report.results.map(({bars,...meta})=>meta),analysis:summarizeIntraday(retentionPlan,report.results)};
 }
-module.exports={runIntradayRetentionProbe,runIntradayCoverageProbe,runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe,runMgcRegistrySetup,runMnqRollProbe,analyzeMnqRollCandidates,runMnqContinuousProbe,runMnqHoldoutProbe,runMnqHoldoutCoverage,runMnqRegistrySetup};
+async function runMgcIntradayRollProbe(request,signal,onProgress=()=>{},sleep=wait){
+ const {plan,analyzeMgcIntradayRoll}=require('./liveMgcIntradayRoll');
+ const report=await runProbe(plan,{experiment:'MGC November rollover native intraday comparison'},request,signal,onProgress,sleep);
+ return {...report,results:report.results.map(({bars,...meta})=>meta),analysis:analyzeMgcIntradayRoll(report.results)};
+}
+module.exports={runMgcIntradayRollProbe,runIntradayRetentionProbe,runIntradayCoverageProbe,runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe,runMgcRegistrySetup,runMnqRollProbe,analyzeMnqRollCandidates,runMnqContinuousProbe,runMnqHoldoutProbe,runMnqHoldoutCoverage,runMnqRegistrySetup};

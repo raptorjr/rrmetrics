@@ -146,3 +146,18 @@ test('retention experiment requests only the allowed same-contract dates and gen
   assert.equal(r.status,'returned');assert.equal(r.count,1);
  }
 });
+
+test('intraday rollover diagnostic requests only the exact old/new hours around the MGC maintenance break',async()=>{
+ for(const [side,id,start,end] of [['old','CON.F.US.MGC.Z26','2026-11-24T21:00:00.000Z','2026-11-24T22:00:00.000Z'],['new','CON.F.US.MGC.G27','2026-11-24T23:00:00.000Z','2026-11-25T00:00:00.000Z']]){
+  for(const [tf,unit,unitNumber] of [['1m',2,1],['5m',2,5],['15m',2,15],['30m',2,30],['1h',3,1]] as const){
+   const step='intraday-mgc-roll-'+side+'-'+tf;
+   assert.equal(validIntradayHistoricalProbe({contractId:id,step}),true);
+   assert.equal(validIntradayHistoricalProbe({contractId:'CON.F.US.MGC.Q26',step}),false);
+   const r=await readIntradayHistoricalProbe('fixture',{contractId:id,step},signal,(async(_url,opts)=>{
+    const b=JSON.parse(String(opts?.body));assert.equal(b.startTime,start);assert.equal(b.endTime,end);assert.equal(b.unit,unit);assert.equal(b.unitNumber,unitNumber);assert.equal(b.includePartialBar,false);
+    return json({success:true,errorCode:0,bars:[{t:start,o:100,h:101,l:99,c:100,v:2},{t:end,o:100,h:101,l:99,c:100,v:2}]});
+   }) as typeof fetch);
+   assert.equal(r.count,1);
+  }
+ }
+});
