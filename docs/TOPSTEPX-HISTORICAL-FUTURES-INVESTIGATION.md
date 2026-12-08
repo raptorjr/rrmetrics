@@ -184,3 +184,28 @@ All four requests completed; H26 returned 10 daily rows March 2–13, M26 22 Mar
 ### March coverage follow-up: observed provider evidence
 
 The six-request follow-up completed without errors or truncation. H26 returned 29 daily bars (February 2–March 13) and 44 hourly bars (March 12 00:00–March 13 20:00 UTC); M26 returned 41 daily bars (February 2–March 31) and 92 hourly bars (March 12 00:00–March 17 23:00 UTC). Across 29 shared daily dates there were no observed volume crossovers. On March 13 outgoing volume was approximately 79 times incoming volume; incoming volume increased approximately 33-fold on March 16, with outgoing data absent. The last paired close gap was +857 quarter-point ticks (+214.25). The coverage-edge hypothesis is March 16 daily / March 15 22:00 UTC hourly, conditional Z26 offsets +3207/+2350 ticks for H26/M26 respectively. The diagnostic emitted six daily and four hourly samples for independent chart comparison; raw candle arrays are not retained here. Missing outgoing data is not zero volume, and neither true exchange expiry nor provider-wide rollover policy can be inferred from this result. CI passed and user runtime verified the diagnostic. Independent chart comparison remains the next gate; do not activate or extend any production map on this evidence alone.
+
+### December 8 independent TopstepX MNQ March holdout
+
+Compared the predeclared RR Metrics samples from development checkpoint `6908badec76e9112f079fff18bce1e5179728953` against the existing authenticated TopstepX MNQZ26 continuous chart using normal chart controls. The hourly chart showed Extended trading hours and fixed UTC. Daily labels are trading dates. Volume is compared at chart display precision. Prices below are O/H/L/C, and tick deltas are chart minus expected at 0.25 points per tick.
+
+| Sample | Expected O/H/L/C | TopstepX O/H/L/C | Expected volume | Displayed volume | Comparison |
+| --- | --- | --- | ---: | ---: | --- |
+| Daily Mar 11 | 25816.75 / 25981.75 / 25675.50 / 25749.25 | 25816.25 / 25981.25 / 25675.00 / 25748.75 | 1931831 | 1.93M | All four −2 ticks. Volume agrees at display precision. |
+| Daily Mar 12 | 25741.75 / 25751.50 / 25318.75 / 25369.00 | 25741.25 / 25751.00 / 25318.25 / 25368.50 | 2184419 | 2.18M | All four −2 ticks. Volume agrees at display precision. |
+| Daily Mar 13 | 25366.75 / 25606.75 / 25135.50 / 25137.00 | 25366.25 / 25606.25 / 25135.00 / 25137.00 | 2333203 | 2.33M | O/H/L −2 ticks, C matches. Volume agrees at display precision. |
+| Daily Mar 16 | 25081.00 / 25620.25 / 25077.50 / 25460.75 | 25460.75 / 25460.75 / 25460.75 / 25460.75 | 979710 | 3 | O/H/L differ by +1519/−638/+1533 ticks. C matches. Volume differs. |
+| Daily Mar 17 | 25463.50 / 25702.00 / 25316.50 / 25614.50 | 25463.50 / 25702.00 / 25316.50 / 25614.50 | 1334242 | 1.33M | OHLC and displayed volume agree. |
+| Daily Mar 18 | 25613.50 / 25798.25 / 25151.50 / 25193.75 | 25613.50 / 25798.25 / 25151.50 / 25193.75 | 1641155 | 1.64M | OHLC and displayed volume agree. |
+| Hourly Mar 13 19:00 UTC | 25250.50 / 25251.25 / 25152.50 / 25199.25 | 25250.00 / 25250.75 / 25152.00 / 25196.75 | 149487 | 149.4K | O/H/L −2 ticks, C −10 ticks. Volume differs. |
+| Hourly Mar 13 20:00 UTC | 25199.50 / 25202.50 / 25135.50 / 25137.00 | 25196.75 / 25202.00 / 25135.00 / 25137.00 | 35942 | 36.02K | O −11 ticks, H/L −2 ticks, C matches. Volume differs. |
+| Hourly Mar 15 22:00 UTC | 25081.00 / 25275.75 / 25077.50 / 25264.75 | No displayed candle | 20860 | — | Unavailable in the chart. |
+| Hourly Mar 15 23:00 UTC | 25265.00 / 25296.00 / 25204.50 / 25237.50 | No displayed candle | 21129 | — | Unavailable in the chart. |
+
+The hourly chart advanced directly from Mar 13 20:00 UTC to Mar 16 20:00 UTC. The latter displayed the same flat 25460.75 OHLC and volume 3 as Mar 16 daily. Mar 16 22:00 and 23:00 UTC were visible and belong to the following evening, a day later than the requested hours. The cause of the gap and flat candle is unresolved. The interface provides chart observations only. Abbreviated volume cannot establish exact counts. Missing provider or chart bars do not establish zero volume or expiry.
+
+[CME's U.S. equity index roll calendar](https://www.cmegroup.com/trading/equity-index/rolldates.html) lists March 16 as the customary roll and March 20 as expiration. That supports the calendar plausibility of the proposed daily date. The calendar cannot validate TopstepX's stitching, first hourly bar, or adjustment.
+
+The independent check supports the conditional M26 +587.50 offset on the two later daily samples. It does not validate the boundary or the H26 +801.75 offset across the sampled bars. Several H26 fields are two ticks below expectation, but both March 13 closes at the end of coverage (daily and 20:00 UTC) already agree. Retuning a uniform offset would break those matches. Preserve the +857-tick (+214.25) prior paired close gap and the proposed March 16 daily / March 15 22:00 UTC hourly switch as diagnostic evidence only. Keep the coverage-boundary fallback unapproved for resolver use. A further independently observed rollover with visible bars across the boundary is needed before considering a general rule.
+
+Restored the original MGCG27 three-pane layout (1h / 5m / 1m), active 1h pane, collapsed legends and Berlin timezone. Used chart controls in the existing session. No orders, additional authentication, provider connections, private endpoint inspection, raw data archival or production changes.
