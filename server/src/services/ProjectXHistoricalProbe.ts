@@ -1,9 +1,20 @@
 // Explicit one-off MGC investigation, not a general expired-contract API.
 import {MirrorError,providerRetryDelay} from './ProjectXAccountMirror';
 const candidates=['Q26','V26','Z26','G27'].map(x=>'CON.F.US.MGC.'+x);
-const steps=['contract','1m','5m','1h','1d','roll-overlap'] as const;
+const steps=['contract','1m','5m','1h','1d','roll-overlap','continuous-daily','continuous-hourly','continuous-roll-hourly','continuous-nov-hourly'] as const;
 type Step=typeof steps[number];
 type Probe={contractId:string;step:Step};
+const hourlyWindows:Record<string,[string,string]>={
+ 'CON.F.US.MGC.Q26':['2026-06-14T22:00:00Z','2026-06-17T21:00:00Z'],
+ 'CON.F.US.MGC.Z26':['2026-08-09T22:00:00Z','2026-08-12T21:00:00Z'],
+ 'CON.F.US.MGC.G27':['2026-11-25T23:00:00Z','2026-11-30T22:00:00Z']
+};
+const rollWindows:Record<string,[string,string]>={
+ 'CON.F.US.MGC.Q26':['2026-07-28T20:00:00Z','2026-07-30T22:00:00Z'],
+ 'CON.F.US.MGC.Z26':['2026-07-28T20:00:00Z','2026-07-30T22:00:00Z']
+};
+// Separate November overlap step: the middle delivery participates in both.
+
 type Row=Record<string,unknown>;
 type Bar={time:string;open:number;high:number;low:number;close:number;volume:number};
 const target=[4375.7,4480,4371.4,4419.6];
@@ -12,7 +23,7 @@ const dailyStart=Date.parse('2026-06-01T00:00:00Z'),dailyEnd=Date.parse('2026-12
 const object=(v:unknown):v is Row=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 export function validMgcHistoricalProbe(v:unknown):v is Probe{
- return object(v)&&typeof v.contractId==='string'&&candidates.includes(v.contractId)&&steps.includes(v.step as Step)&&(v.step!=='roll-overlap'||v.contractId!=='CON.F.US.MGC.V26');
+ return object(v)&&typeof v.contractId==='string'&&candidates.includes(v.contractId)&&steps.includes(v.step as Step)&&(!['roll-overlap','continuous-daily','continuous-hourly','continuous-roll-hourly','continuous-nov-hourly'].includes(String(v.step))||v.contractId!=='CON.F.US.MGC.V26')&&(v.step!=='continuous-roll-hourly'||Object.hasOwn(rollWindows,v.contractId))&&(v.step!=='continuous-nov-hourly'||['CON.F.US.MGC.Z26','CON.F.US.MGC.G27'].includes(v.contractId));
 }
 function comparison(bar:Bar){
  const values=[bar.open,bar.high,bar.low,bar.close];
@@ -26,10 +37,12 @@ function aggregate(bars:Bar[]):Bar|null{
 export async function readMgcHistoricalProbe(token:string,probe:Probe,signal:AbortSignal,fetcher:typeof fetch=fetch){
  if(!validMgcHistoricalProbe(probe))throw Error('Invalid historical diagnostic step.');
  if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
- const {contractId,step}=probe,metadata=step==='contract',daily=step==='1d'||step==='roll-overlap';
- const start=daily?dailyStart:sessionStart,end=daily?dailyEnd:sessionEnd;
+ const {contractId,step}=probe,metadata=step==='contract',daily=step==='1d'||step==='roll-overlap'||step==='continuous-daily';
+ const hourly=step==='1h'||step==='continuous-hourly'||step==='continuous-roll-hourly'||step==='continuous-nov-hourly';
+ const window=step==='continuous-hourly'?hourlyWindows[contractId]:step==='continuous-roll-hourly'?rollWindows[contractId]:step==='continuous-nov-hourly'?['2026-11-24T21:00:00Z','2026-11-26T00:00:00Z']:null;
+ const start=window?Date.parse(window[0]):daily?dailyStart:sessionStart,end=window?Date.parse(window[1]):daily?dailyEnd:sessionEnd;
  const limit=daily?250:1500;
- const body=metadata?{contractId}:{contractId,live:false,startTime:new Date(start).toISOString(),endTime:new Date(end).toISOString(),unit:daily?4:step==='1h'?3:2,unitNumber:step==='5m'?5:1,limit,includePartialBar:false};
+ const body=metadata?{contractId}:{contractId,live:false,startTime:new Date(start).toISOString(),endTime:new Date(end).toISOString(),unit:daily?4:hourly?3:2,unitNumber:step==='5m'?5:1,limit,includePartialBar:false};
  const base={contractId,step};
  const started=performance.now();
  const result=(data:Row):Row=>({...base,...data,durationMs:Math.max(0,Math.round(performance.now()-started))});
@@ -63,6 +76,7 @@ export async function readMgcHistoricalProbe(token:string,probe:Probe,signal:Abo
  }
  const bars=[...rows.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
  const common={status:bars.length?'returned':'empty-history',start:body.startTime,end:body.endTime,count:bars.length,rawCount:data.bars.length,limitReached:data.bars.length===limit,first:bars[0]?.time??null,last:bars[bars.length-1]?.time??null};
+ if(step.startsWith('continuous-'))return result({...common,bars});
  if(step==='roll-overlap'){
   // Fixed completed dates only. Preserve exact provider timestamps, and do
   // not infer a session label or interpolate an absent delivery.
