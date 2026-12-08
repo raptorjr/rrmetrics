@@ -120,6 +120,17 @@ async function verifyPreview() {
     await page.waitForFunction(()=>[...document.querySelectorAll('[data-live-workspace] canvas')].some(canvas=>canvas.width>300&&canvas.height>100));
     await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount>=81);
     assert.equal(await page.evaluate(()=>window.liveFixtureChart().chartData.at(-1).close),3810);
+    const timeframeMenu=page.locator('[data-live-workspace] [data-role="timeframes"]');
+    const selectTimeframe=async tf=>{
+      await timeframeMenu.click();
+      await page.locator(`[data-tf-pick="${tf}"]`).click();
+    };
+    await selectTimeframe('1h');
+    await liveStatus.waitFor({state:'detached'});
+    await page.waitForFunction(()=>!window.liveFixtureChart?.());
+    await selectTimeframe('1d');
+    await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount>=81);
+    await liveStatus.waitFor();
     await toggle.uncheck();
     await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount===1);
     await liveStatus.waitFor({state:'detached'});
