@@ -114,7 +114,7 @@ test('confirmed daily candle follows exact-contract traded minutes without mutat
  assert.equal(cache.dailyNative('MGC')[1],native);
  assert.equal(cache.compose('MGC','1d',minutes,series),projected);
  at+=1000;
- const updated=[minutes[0],{...minutes[1],close:104}];
+ const updated=[minutes[0],{...minutes[1],low:104,close:104}];
  const next=cache.compose('MGC','1d',updated,live(updated));
  assert.equal(next[1].close,104);assert.equal(next[1].high,105);assert.equal(next[1].volume,1000);assert.equal(next[0],old);
  // Disconnected series retains the last observed price, without accepting stale updates.
@@ -139,4 +139,15 @@ test('daily minute projection refuses an old delivery, stale series, missing nat
  at=Date.parse('2026-12-08T23:01:00Z');
  assert.equal(cache.compose('MGC','1d',minute(),live())[0],native);
  assert.equal(cache.compose('MGC','1d',minute(),live({market:{instrument:'other',key:'current',contract:{id:'current',activeContract:true}}}))[0],native);
+});
+
+test('return to native daily values clears an obsolete display projection',async()=>{
+ const at=Date.parse('2026-12-08T20:00:30Z'),day=Date.parse('2026-12-08T00:00:00Z')/1000,minute=Math.floor(at/60000)*60;
+ const native={time:day,open:100,high:110,low:90,close:101,volume:500};
+ const cache=createLiveNativeHistory(async()=>({bars:[native],receivedAt:at}),()=>{},()=>at);
+ const live={market:{instrument:'MGC',key:'current',contract:{id:'current',activeContract:true}},baseTimeframe:'1m',receivedAt:at,status:'Connected'};
+ await cache.page('MGC','1d');
+ assert.equal(cache.compose('MGC','1d',[bar(minute,105)],live)[0].close,105);
+ assert.equal(cache.compose('MGC','1d',[bar(minute,101)],live)[0],native);
+ assert.equal(cache.compose('MGC','1d',[bar(minute,105)],{...live,status:'Disconnected'})[0],native);
 });

@@ -59,7 +59,7 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
    // If the stream stops, retain the last displayed observation until a
    // fresh native snapshot arrives; never extend it into another session.
    const bar=projected??(prior?.native===native&&prior.receivedAt===e.dailyReceivedAt?prior.bar:null);
-   if(!bar||sameBar(native,bar))return base;
+   if(!bar||sameBar(native,bar)){e.liveDaily=null;return base;}
    if(prior?.base===base&&sameBar(prior.bar,bar)&&prior.receivedAt===e.dailyReceivedAt)return prior.bars;
    const bars=[...base.slice(0,-1),bar];
    e.liveDaily={base,native,bar,bars,receivedAt:e.dailyReceivedAt};return bars;
