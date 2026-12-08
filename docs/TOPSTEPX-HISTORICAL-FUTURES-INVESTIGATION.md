@@ -140,3 +140,39 @@ User-provided diagnostic completed all eight requests without truncation. Exact 
 Connections → Diagnostics → Build MNQ continuous history prototype performs ten fixed sequential requests (three exact metadata, three daily histories, four hourly windows around both observed crossovers). Re-derive and check both crossover dates and close gaps against the prior result before emitting adjusted historical samples, requiring compatible metadata and valid ticks. Export bounded daily/hourly samples with exact delivery and raw/adjusted OHLC and volume; full response arrays remain transient. Missing or changed anchors suppress dependent adjusted samples. Compare these preselected samples independently with TopstepX before chart integration. No live chart changes, data retention, automatic map activation or order activity. Runtime verified by user-provided report; independent TopstepX comparison remains pending.
 
 All ten requests completed without truncation or errors, three compatible exact metadata observations and three daily histories, plus 90/90 hourly rows for the two June delivery windows and 67/67 for the two September windows. Both candidate gaps reproduced exactly (+1173, +1177 ticks); all eleven daily and eight hourly preselected adjusted samples were present, no validation issues. This verifies the ProjectX reconstruction, not equivalence with TopstepX. Independent comparison should use MNQZ26 continuous ETH display, same price tick, daily trading date and hourly UTC start (June/September UTC+2 display if Europe/Oslo). Compare all four OHLC fields and displayed volume, prioritizing June 12/15 and September 14/15 and the last/first hourly bars at both cutovers; include June 8 and August 10 as interior adjusted samples and December 7 as the exact anchor control. Record missing bars and mismatches instead of tuning offsets to a single sample. No raw response arrays saved in repository; chart registration and general resolver integration remain gated on independent evidence.
+
+## December 8 independent TopstepX MNQZ26 chart comparison
+
+Compared the exact bounded prototype JSON from the user's diagnostic with the live chart at RR Metrics development reference [`5c8bfbf`](https://github.com/raptorjr/rrmetrics/commit/5c8bfbf887abb562d4ac5a584a65a7fe08245ef1). Reviewed the [historical data architecture](HISTORICAL-MARKET-DATA-ARCHITECTURE.md) and Babylon shared revision [`912f3bb`](https://github.com/raptorjr/babylon-development/commit/912f3bbbb2e03461af46aa01ba577ca8115d6f70).
+
+In the existing authenticated TopstepX session, the Micro Nasdaq result resolved to **MNQZ26**. Read date and time from the crosshair and OHLC and volume from the visible legend. The intraday footer showed **ETH**. Daily crosshair labels below are trading dates corresponding to the diagnostic's UTC-midnight date keys. For hourly checks the chart was explicitly set to **UTC** and the table shows the visible bar starts. Volume equality is limited to the chart's displayed K/M precision. Price deltas are TopstepX minus prototype at 0.25 points per tick. Delivery is the prototype's source assignment.
+
+Candidate M26 → U26 → Z26 uses June 15 and September 15 trading-date cutovers, June 14 and September 14 at 22:00 UTC for hourly cutovers, and cumulative prior-close offsets of +587.50 / +294.25 / 0 points (+2350 / +1177 / 0 ticks).
+
+| Interval | Trading date or UTC bar start | Prototype delivery | TopstepX O / H / L / C | Price comparison | TopstepX displayed volume | Prototype volume | Volume comparison |
+|---|---|---|---|---|---|---:|---|
+| 1D | 2026-06-08 | M26 | 29431 / 30330.5 / 29408.5 / 30024.25 | All 4 match | 3.08M | 3080738 | Matches display |
+| 1D | 2026-06-11 | M26 | 29045.5 / 30129.75 / 28851.75 / 30019.75 | All 4 match | 3.67M | 3670919 | Matches display |
+| 1D | 2026-06-12 | M26 | 30037.5 / 30346.75 / 29818.75 / 30264.5 | All 4 match | 2.52M | 2520398 | Matches display |
+| 1D | 2026-06-15 | U26 | 30394.25 / 31212.75 / 30394.25 / 31125.5 | All 4 match | 1.72M | 1721764 | Matches display |
+| 1D | 2026-06-16 | U26 | 31127.25 / 31269.75 / 30568 / 30594.5 | All 4 match | 2.78M | 2775306 | Matches display |
+| 1D | 2026-08-10 | U26 | 30145.75 / 30279.25 / 30013.25 / 30058 | All 4 match | 2.22M | 2219540 | Matches display |
+| 1D | 2026-09-14 | U26 | 29364.5 / 29600 / 29109.75 / 29489.25 | All 4 match | 1.27M | 1271547 | Matches display |
+| 1D | 2026-09-15 | Z26 | 29495.75 / 29495.75 / 29208.75 / 29276.75 | All 4 match | 1.62M | 1615889 | Matches display |
+| 1D | 2026-09-16 | Z26 | 29268.5 / 29552.5 / 29052.75 / 29264.75 | All 4 match | 2.14M | 2144015 | Matches display |
+| 1D | 2026-11-30 | Z26 | 26824.75 / 27238 / 26768.25 / 27084.75 | All 4 match | 3.27M | 3271186 | Matches display |
+| 1D | 2026-12-07 | Z26 | 26923.25 / 27120 / 26374.75 / 26503.25 | All 4 match | 3.76M | 3759978 | Matches display |
+| 1h | 2026-06-11 14:00 | M26 | 29488 / 29636.25 / 29193.75 / 29236.75 | All 4 match | 538.46K | 538455 | Matches display |
+| 1h | 2026-06-12 20:00 | M26 | 30239.25 / 30318.25 / 30234.25 / 30264.5 | O +11 ticks (expected 30236.5) | 41.98K | 41847 | Differs (expected 41.85K) |
+| 1h | 2026-06-14 22:00 | U26 | 30394.25 / 30689.5 / 30394.25 / 30641.75 | All 4 match | 73.06K | 73061 | Matches display |
+| 1h | 2026-06-15 14:00 | U26 | 30997 / 31085.5 / 30964.5 / 31071 | O -2 ticks (expected 30997.5) | 288.6K | 288600 | Matches display |
+| 1h | 2026-09-14 14:00 | U26 | 29297.5 / 29382.75 / 29250 / 29305 | All 4 match | 187.18K | 187178 | Matches display |
+| 1h | 2026-09-14 20:00 | U26 | 29444 / 29494.25 / 29442 / 29489.25 | O -8 ticks (expected 29446) | 18.84K | 18818 | Differs (expected 18.82K) |
+| 1h | 2026-09-14 22:00 | Z26 | 29495.75 / 29495.75 / 29449 / 29458.75 | All 4 match | 15.28K | 15276 | Matches display |
+| 1h | 2026-09-15 14:00 | Z26 | 29429.75 / 29432.25 / 29215.75 / 29240 | O +3 ticks (expected 29429) | 295.52K | 295519 | Matches display |
+
+All 19 requested bars were visible. OHLC matches on **11/11 daily** and **4/8 hourly** candles, or **72/76 price fields** (44/44 daily and 28/32 hourly). All four price differences are hourly opens. Volume agrees at display precision on **17/19** candles (11/11 daily, 6/8 hourly). Both first post-cutover hourly bars agree on OHLC and displayed volume. The two last pre-cutover hourly samples agree on H/L/C and differ on open and displayed volume. The September 15 open discrepancy occurs on the unadjusted Z26 anchor. A different additive offset would also shift the fields that already agree.
+
+This supports the candidate dates and offsets for the sampled MNQ windows. Exact TopstepX volume, the cause of the hourly discrepancies, full-series coverage, other resolutions, future rolls and automatic rule generality remain unverified. Restored the original MGCG27 three-pane layout at 1h / 5m / 1m, the active 1h pane, collapsed indicator legend and Berlin timezone. Used normal chart controls only. No orders, new login, direct provider requests, private endpoint inspection, persisted raw responses or production changes.
+
+Next generalization step is an offline resolver test using MNQ as the second root, an explicit versioned map, and synthetic candle fixtures. Exercise daily and hourly boundary selection, integer offsets, delivery provenance, stale anchors and missing coverage while preserving exact-contract behavior when no verified map applies. Carry the observed hourly differences into the parity criteria. Before proposing automatic roll inference or broader chart parity, predeclare a holdout rollover or another root and compare additional ETH samples, including a DST or holiday case.
