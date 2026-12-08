@@ -162,3 +162,13 @@ test('coverage edge does not fabricate a zero volume or promote a missing delive
  assert.equal(r.analysis.comparison.hourCutover,'2026-03-15T22:00:00.000Z');
  assert.ok(r.results.every(x=>!Object.hasOwn(x,'bars')));
 });
+
+test('MNQ setup registers only the three supported deliveries, not the March or next-quarter anchor',async()=>{
+ const {runMnqRegistrySetup}=require('./liveHistoricalProbe'),calls=[];
+ const r=await runMnqRegistrySetup(async(action,body)=>{
+  calls.push([action,body]);return action==='market-registry'?{status:'recorded'}:{...body.probe,status:'available',registryStatus:'recorded',tickSize:.25,symbolId:'F.US.MNQ'};
+ },new AbortController().signal);
+ assert.equal(r.registry.status,'recorded');
+ assert.deepEqual(calls.slice(0,3).map(x=>x[1].probe.contractId),['CON.F.US.MNQ.M26','CON.F.US.MNQ.U26','CON.F.US.MNQ.Z26']);
+ assert.deepEqual(calls.at(-1),['market-registry',{action:'register-mnq'}]);
+});

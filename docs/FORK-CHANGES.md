@@ -921,3 +921,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Generalize continuous-history resolver tick arithmetic and add explicit offline MNQ regression fixtures. Live activation remains MGC-only; no new data persistence or automatic rollover policy.
 
 - Extract reusable daily rollover candidate analysis and add an explicitly invoked MNQ March holdout diagnostic; ambiguous and missing evidence cannot generate candidate offsets. No automatic map activation.
+
+- Add explicit registration and chart catalogue support for the independently sample-supported MNQ June–December map, alongside MGC. March coverage fallback remains diagnostic-only; unsupported intervals and anchors remain exact-contract.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import {projectXMarketKey,observeProjectXContracts,readProjectXContracts,appendProjectXRollMap,readProjectXRollMap,inspectMgcRegistry,registerSampleVerifiedMgcMap,readMgcLiveMap} from '../db/projectx-market-registry';
+import {projectXMarketKey,observeProjectXContracts,readProjectXContracts,appendProjectXRollMap,readProjectXRollMap,inspectMgcRegistry,registerSampleVerifiedMgcMap,readMgcLiveMap,registerSampleVerifiedMnqMap,inspectMnqRegistry,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
 const market='CON.F.US.MGC',a=market+'.Q26',b=market+'.Z26';
 const fixture=()=>{
  const db=new Database(':memory:');db.pragma('foreign_keys=ON');
@@ -84,5 +84,30 @@ test('continuous map is exposed only for the independently verified version and 
   assert.equal(readMgcLiveMap(db,'a','one',obs(g,true,.25)),null);
   assert.equal(readMgcLiveMap(db,'b','two',obs(g,true)),null);
   assert.throws(()=>readMgcLiveMap(db,'b','one',obs(g,true)));
+ }finally{db.close();}
+});
+
+test('explicit MNQ registration uses only the independently supported June map; March and future anchors stay excluded',()=>{
+ const db=fixture(),root='CON.F.US.MNQ',h=root+'.H26',m=root+'.M26',u=root+'.U26',z=root+'.Z26',next=root+'.H27';
+ try{
+  observeProjectXContracts(db,'a','one',[obs(h,false,.25),obs(m,false,.25),obs(u,false,.25)],'exact-lookup',100);
+  assert.equal(registerSampleVerifiedMnqMap(db,'a','one',200).status,'missing-compatible-contracts');
+  observeProjectXContracts(db,'a','one',[obs(z,true,.25),obs(next,false,.25)],'exact-lookup',300);
+  assert.equal(readVerifiedProjectXLiveMap(db,'a','one',obs(z,true,.25)),null);
+  const r=registerSampleVerifiedMnqMap(db,'a','one',400);
+  assert.equal(r.status,'recorded');assert.equal(r.evidence?.end_trading_date_exclusive,'2026-12-08');
+  const map=readVerifiedProjectXLiveMap(db,'a','one',obs(z,true,.25));
+  assert.equal(map?.firstTradingDate,'2026-06-01');assert.deepEqual(map?.segments.map(s=>s.contractId),[m,u,z]);
+  assert.deepEqual(map?.segments.map(s=>s.adjustmentTicks),[2350,1177,0]);
+  assert.equal(registerSampleVerifiedMnqMap(db,'a','one',500).status,'already-recorded');
+  assert.equal(readVerifiedProjectXLiveMap(db,'a','one',obs(z,false,.25)),null);
+  assert.equal(readVerifiedProjectXLiveMap(db,'a','one',obs(next,true,.25)),null);
+  assert.equal(readVerifiedProjectXLiveMap(db,'b','two',obs(z,true,.25)),null);
+  assert.throws(()=>registerSampleVerifiedMnqMap(db,'b','one'));
+  assert.equal(inspectMnqRegistry(db,'a','one').evidence?.version,1);
+  // An unrelated candidate version must not override the immutable approved version.
+  assert.equal(appendProjectXRollMap(db,'a','one',{marketKey:root,evidence:'candidate',tickSize:.25,segments:[{contractId:h,firstTradingDate:'2026-03-01',firstHourUtc:'2026-03-01T23:00:00.000Z',adjustmentTicks:3207},...map!.segments]},600),2);
+  assert.equal(readVerifiedProjectXLiveMap(db,'a','one',obs(z,true,.25))?.version,1);
+  assert.equal(readVerifiedProjectXLiveMap(db,'a','one',obs(h,true,.25)),null);
  }finally{db.close();}
 });

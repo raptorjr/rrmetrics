@@ -11,7 +11,11 @@ function providerChartMarkets(contracts,continuousHistory=null){
   if(!c||typeof c.id!=='string'||!c.id||ids.has(c.id)||typeof c.name!=='string'||!c.name||!Number.isFinite(c.tickSize)||c.tickSize<=0||!Number.isFinite(c.tickValue)||c.tickValue<=0)throw Error('Invalid provider contract.');
   ids.add(c.id);names.set(c.name,(names.get(c.name)||0)+1);
  }
- return contracts.map(c=>({key:c.id,instrument:c.name.replace(/[FGHJKMNQUVXZ]\d{1,4}$/,''),sourceSymbol:c.name,displaySymbol:names.get(c.name)>1?c.name+' ['+c.id+']':c.name,label:c.description||c.name,baseTimeframe:'1m',availableTimeframes:LIVE_INTERVALS,contract:c,...(continuousHistory?.contractId===c.id&&c.activeContract===true&&Number.isSafeInteger(continuousHistory.version)&&continuousHistory.version>0?{continuousHistory:{version:continuousHistory.version,firstTradingDate:continuousHistory.firstTradingDate,endTradingDateExclusive:continuousHistory.endTradingDateExclusive}}:{})}));
+ const byContract=new Map();
+ for(const m of (Array.isArray(continuousHistory)?continuousHistory:[continuousHistory])){
+  if(m&&typeof m.contractId==='string'&&Number.isSafeInteger(m.version)&&m.version>0){if(byContract.has(m.contractId))throw Error('Invalid continuous map catalogue.');byContract.set(m.contractId,m);}
+ }
+ return contracts.map(c=>{const continuousHistory=byContract.get(c.id);return ({key:c.id,instrument:c.name.replace(/[FGHJKMNQUVXZ]\d{1,4}$/,''),sourceSymbol:c.name,displaySymbol:names.get(c.name)>1?c.name+' ['+c.id+']':c.name,label:c.description||c.name,baseTimeframe:'1m',availableTimeframes:LIVE_INTERVALS,contract:c,...(continuousHistory?.contractId===c.id&&c.activeContract===true&&Number.isSafeInteger(continuousHistory.version)&&continuousHistory.version>0?{continuousHistory:{version:continuousHistory.version,firstTradingDate:continuousHistory.firstTradingDate,endTradingDateExclusive:continuousHistory.endTradingDateExclusive}}:{})});});
 }
 function mergeRestBars(previous,incoming,initial=false){
  if(!Array.isArray(incoming)||incoming.length>MAX_BARS)throw Error('Invalid chart bars.');
@@ -130,7 +134,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
    onStatus('Loading Topstep markets…');
    const result=await serial('market-catalogue',{});
    if(!alive())return;
-   markets=providerChartMarkets(result.contracts,result.continuousHistory);
+   markets=providerChartMarkets(result.contracts,result.continuousHistories??result.continuousHistory);
    if(!markets.length){onStatus('No contracts returned by Topstep.');publish();return;}
    const savedLayout=await initialLayout;
    if(!alive())return;

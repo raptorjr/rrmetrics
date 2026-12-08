@@ -76,3 +76,29 @@ test('continuous daily pages follow fixed roll continuations while minute seed a
  assert.equal(calls[1].body.history,undefined);
  controller.abort();
 });
+
+test('two registered map versions attach only to their matching active delivery',()=>{
+ const c=(id,name,tickSize,activeContract=true)=>({id,name,tickSize,tickValue:1,activeContract});
+ const g=c('CON.F.US.MGC.G27','MGCG7',.1),z=c('CON.F.US.MNQ.Z26','MNQZ6',.25),h=c('CON.F.US.MNQ.H27','MNQH7',.25,false);
+ const m=(contractId,version)=>({contractId,version,firstTradingDate:'2026-06-01',endTradingDateExclusive:'2026-12-08'});
+ const markets=providerChartMarkets([g,z,h],[m(g.id,1),m(z.id,2),m(h.id,3)]);
+ assert.deepEqual(markets.map(x=>x.continuousHistory?.version),[1,2,undefined]);
+ assert.throws(()=>providerChartMarkets([g],[m(g.id,1),m(g.id,2)]),/Invalid continuous map catalogue/);
+});
+test('MNQ daily and hourly pages request only their own map version; other intervals stay exact',async()=>{
+ const {createRestChartSource}=require('./liveRestCharts'),controller=new AbortController(),calls=[];
+ const id='CON.F.US.MNQ.Z26',gold='CON.F.US.MGC.G27',contract={id,name:'MNQZ6',tickSize:.25,tickValue:.5,activeContract:true};
+ const before=Date.parse('2026-12-08T00:00:00Z')/1000;
+ const source=createRestChartSource({signal:controller.signal,polling:false,onChange:()=>{},onStatus:()=>{},request:async(action,body)=>{
+  calls.push({action,body});
+  if(action==='market-catalogue')return {contracts:[contract],continuousHistories:[{contractId:gold,version:1},{contractId:id,version:2}]};
+  const p=body.history;
+  return {contractId:id,receivedAt:Date.now(),bars:[],...(p?{timeframe:p.timeframe,before:p.before,searchedFrom:p.before-3600000,continuousVersion:p.continuousVersion,nextBefore:null}:{})};
+ }});
+ await source.start();
+ await source.readHistoricalPage('MNQZ6','1d',before,'initial');
+ await source.readHistoricalPage('MNQZ6','1h',before);
+ await source.readHistoricalPage('MNQZ6','5m',before);
+ assert.deepEqual(calls.filter(x=>x.body.history).map(x=>x.body.history.continuousVersion),[2,2,undefined]);
+ controller.abort();
+});

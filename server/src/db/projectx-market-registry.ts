@@ -93,52 +93,70 @@ const MGC_MAP:RollMap={
   {contractId:MGC_MARKET+'.G27',firstTradingDate:'2026-11-25',firstHourUtc:'2026-11-24T23:00:00.000Z',adjustmentTicks:0}
  ]
 };
+// Only the independently sample-supported June–December MNQ chain.
+// Do not include H26 or the unverified March coverage-edge hypothesis.
+const MNQ_MARKET='CON.F.US.MNQ';
+const MNQ_MAP:RollMap={marketKey:MNQ_MARKET,evidence:'sample-verified',tickSize:.25,segments:[
+ {contractId:MNQ_MARKET+'.M26',firstTradingDate:'2026-06-01',firstHourUtc:'2026-05-31T22:00:00.000Z',adjustmentTicks:2350},
+ {contractId:MNQ_MARKET+'.U26',firstTradingDate:'2026-06-15',firstHourUtc:'2026-06-14T22:00:00.000Z',adjustmentTicks:1177},
+ {contractId:MNQ_MARKET+'.Z26',firstTradingDate:'2026-09-15',firstHourUtc:'2026-09-14T22:00:00.000Z',adjustmentTicks:0}
+]};
+type VerifiedDefinition={map:RollMap;evidenceRef:string;endDate:string;endHour:string};
+const MGC_DEF:VerifiedDefinition={map:MGC_MAP,evidenceRef:MGC_EVIDENCE,endDate:MGC_END_DATE,endHour:MGC_END_HOUR};
+const MNQ_DEF:VerifiedDefinition={map:MNQ_MAP,evidenceRef:'mnq-eth-2026-06-to-12:57978914a44380d541e4a1e05959ca37dc5db028',endDate:'2026-12-08',endHour:'2026-12-07T23:00:00.000Z'};
 type EvidenceRow={version:number;evidence_ref:string;end_trading_date_exclusive:string;end_hour_utc_exclusive:string};
-function mgcEvidence(db:Db,connectionId:string){
- return db.prepare('SELECT version,evidence_ref,end_trading_date_exclusive,end_hour_utc_exclusive FROM projectx_roll_map_evidence WHERE broker_connection_id=? AND market_key=? AND evidence_ref=?').get(connectionId,MGC_MARKET,MGC_EVIDENCE) as EvidenceRow|undefined;
+function evidenceFor(db:Db,connectionId:string,definition:VerifiedDefinition){
+ return db.prepare('SELECT version,evidence_ref,end_trading_date_exclusive,end_hour_utc_exclusive FROM projectx_roll_map_evidence WHERE broker_connection_id=? AND market_key=? AND evidence_ref=?').get(connectionId,definition.map.marketKey,definition.evidenceRef) as EvidenceRow|undefined;
 }
-export function inspectMgcRegistry(db:Db,owner:string,connectionId:string){
- const contracts=readProjectXContracts(db,owner,connectionId,MGC_MARKET);
+function inspectRegistry(db:Db,owner:string,connectionId:string,definition:VerifiedDefinition){
+ const marketKey=definition.map.marketKey,contracts=readProjectXContracts(db,owner,connectionId,marketKey);
  const counts=db.prepare('SELECT count(*) AS total,count(DISTINCT market_key) AS markets FROM projectx_market_contracts WHERE broker_connection_id=?').get(connectionId) as {total:number;markets:number};
- const evidence=mgcEvidence(db,connectionId);
- const map=evidence?readProjectXRollMap(db,owner,connectionId,MGC_MARKET,evidence.version):null;
- return {marketKey:MGC_MARKET,counts,contracts,evidence:evidence??null,map,chartActivation:false,candleArchiveEnabled:false};
+ const evidence=evidenceFor(db,connectionId,definition);
+ const map=evidence?readProjectXRollMap(db,owner,connectionId,marketKey,evidence.version):null;
+ return {marketKey,counts,contracts,evidence:evidence??null,map,chartActivation:false,candleArchiveEnabled:false};
 }
-export function registerSampleVerifiedMgcMap(db:Db,owner:string,connectionId:string,at=Date.now()){
+function registerVerified(db:Db,owner:string,connectionId:string,definition:VerifiedDefinition,at:number){
  return db.transaction(()=>{
   if(!owns(db,owner,connectionId))throw Error('Unknown market registry scope.');
-  const existing=mgcEvidence(db,connectionId);
-  if(existing)return {status:'already-recorded' as const,...inspectMgcRegistry(db,owner,connectionId)};
+  const existing=evidenceFor(db,connectionId,definition);
+  if(existing)return {status:'already-recorded' as const,...inspectRegistry(db,owner,connectionId,definition)};
   const known=db.prepare('SELECT tick_size FROM projectx_market_contracts WHERE broker_connection_id=? AND market_key=? AND contract_id=?');
-  const missing=MGC_MAP.segments.filter(s=>{
-   const row=known.get(connectionId,MGC_MARKET,s.contractId) as {tick_size:number|null}|undefined;
-   return !row||row.tick_size!==MGC_MAP.tickSize;
+  const missing=definition.map.segments.filter(s=>{
+   const row=known.get(connectionId,definition.map.marketKey,s.contractId) as {tick_size:number|null}|undefined;
+   return !row||row.tick_size!==definition.map.tickSize;
   }).map(s=>s.contractId);
-  if(missing.length)return {status:'missing-compatible-contracts' as const,missing,...inspectMgcRegistry(db,owner,connectionId)};
-  const version=appendProjectXRollMap(db,owner,connectionId,MGC_MAP,at);
-  db.prepare('INSERT INTO projectx_roll_map_evidence VALUES(?,?,?,?,?,?)').run(connectionId,MGC_MARKET,version,MGC_EVIDENCE,MGC_END_DATE,MGC_END_HOUR);
-  return {status:'recorded' as const,...inspectMgcRegistry(db,owner,connectionId)};
+  if(missing.length)return {status:'missing-compatible-contracts' as const,missing,...inspectRegistry(db,owner,connectionId,definition)};
+  const version=appendProjectXRollMap(db,owner,connectionId,definition.map,at);
+  db.prepare('INSERT INTO projectx_roll_map_evidence VALUES(?,?,?,?,?,?)').run(connectionId,definition.map.marketKey,version,definition.evidenceRef,definition.endDate,definition.endHour);
+  return {status:'recorded' as const,...inspectRegistry(db,owner,connectionId,definition)};
  })();
 }
-
-
+export const inspectMgcRegistry=(db:Db,owner:string,connectionId:string)=>inspectRegistry(db,owner,connectionId,MGC_DEF);
+export const inspectMnqRegistry=(db:Db,owner:string,connectionId:string)=>inspectRegistry(db,owner,connectionId,MNQ_DEF);
+export const registerSampleVerifiedMgcMap=(db:Db,owner:string,connectionId:string,at=Date.now())=>registerVerified(db,owner,connectionId,MGC_DEF,at);
+export const registerSampleVerifiedMnqMap=(db:Db,owner:string,connectionId:string,at=Date.now())=>registerVerified(db,owner,connectionId,MNQ_DEF,at);
 export type ContinuousLiveMap={version:number;contractId:string;tickSize:number;firstTradingDate:string;endTradingDateExclusive:string;endHourUtcExclusive:string;segments:Segment[]};
-// Live activation remains restricted to the existing sample-verified MGC map.
 export type MgcLiveMap=ContinuousLiveMap;
-export function readMgcLiveMap(db:Db,owner:string,connectionId:string,active:{id:string;activeContract:boolean;tickSize:number}|undefined):MgcLiveMap|null{
- if(!active||active.id!==MGC_MARKET+'.G27'||!active.activeContract||active.tickSize!==.1)return null;
+type ActiveDelivery={id:string;activeContract:boolean;tickSize:number};
+function readVerifiedLiveMap(db:Db,owner:string,connectionId:string,active:ActiveDelivery|undefined,definition:VerifiedDefinition):ContinuousLiveMap|null{
+ const expected=definition.map,anchor=expected.segments.at(-1);
+ if(!active||active.id!==anchor?.contractId||!active.activeContract||active.tickSize!==expected.tickSize)return null;
  if(!owns(db,owner,connectionId))throw Error('Unknown market registry scope.');
- const evidence=mgcEvidence(db,connectionId);
- if(!evidence||evidence.end_trading_date_exclusive!==MGC_END_DATE||evidence.end_hour_utc_exclusive!==MGC_END_HOUR)return null;
- const stored=readProjectXRollMap(db,owner,connectionId,MGC_MARKET,evidence.version);
+ const evidence=evidenceFor(db,connectionId,definition);
+ if(!evidence||evidence.end_trading_date_exclusive!==definition.endDate||evidence.end_hour_utc_exclusive!==definition.endHour)return null;
+ const stored=readProjectXRollMap(db,owner,connectionId,expected.marketKey,evidence.version);
  const meta=stored?.meta as {evidence:string;tick_size:number;method:string}|undefined;
  if(!meta||meta.evidence!=='sample-verified'||meta.tick_size!==active.tickSize||meta.method!=='prior-session-close-additive')return null;
  const rows=stored!.segments as {contract_id:string;first_trading_date:string;first_hour_utc:string;adjustment_ticks:number}[];
  const segments=rows.map(r=>({contractId:r.contract_id,firstTradingDate:r.first_trading_date,firstHourUtc:r.first_hour_utc,adjustmentTicks:r.adjustment_ticks}));
- // This release supports only the independently observed map; don't
- // accidentally use an unrelated future version or changed source anchor.
- if(JSON.stringify(segments)!==JSON.stringify(MGC_MAP.segments))return null;
+ if(JSON.stringify(segments)!==JSON.stringify(expected.segments))return null;
  const known=db.prepare('SELECT tick_size FROM projectx_market_contracts WHERE broker_connection_id=? AND market_key=? AND contract_id=?');
- if(segments.some(s=>(known.get(connectionId,MGC_MARKET,s.contractId) as {tick_size:number}|undefined)?.tick_size!==active.tickSize))return null;
+ if(segments.some(s=>(known.get(connectionId,expected.marketKey,s.contractId) as {tick_size:number}|undefined)?.tick_size!==active.tickSize))return null;
  return {version:evidence.version,contractId:active.id,tickSize:active.tickSize,firstTradingDate:segments[0].firstTradingDate,endTradingDateExclusive:evidence.end_trading_date_exclusive,endHourUtcExclusive:evidence.end_hour_utc_exclusive,segments};
+}
+export const readMgcLiveMap=(db:Db,owner:string,connectionId:string,active:ActiveDelivery|undefined)=>readVerifiedLiveMap(db,owner,connectionId,active,MGC_DEF);
+export function readVerifiedProjectXLiveMap(db:Db,owner:string,connectionId:string,active:ActiveDelivery|undefined):ContinuousLiveMap|null{
+ if(!active)return null;
+ const definition=[MGC_DEF,MNQ_DEF].find(d=>d.map.segments.at(-1)?.contractId===active.id);
+ return definition?readVerifiedLiveMap(db,owner,connectionId,active,definition):null;
 }

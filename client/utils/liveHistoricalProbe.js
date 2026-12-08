@@ -105,6 +105,15 @@ async function runMgcRegistrySetup(request,signal,onProgress=()=>{},sleep=wait){
 }
 
 const mnqContracts=['M26','U26','Z26','H27'].map(x=>'CON.F.US.MNQ.'+x);
+async function runMnqRegistrySetup(request,signal,onProgress=()=>{},sleep=wait){
+ const plan=mnqContracts.slice(0,3).map(contractId=>({contractId,step:'contract'}));
+ const report=await runProbe(plan,{experiment:'MNQ verified June–December registry setup'},request,signal,onProgress,sleep);
+ if(signal.aborted)return report;
+ const complete=!report.stopped&&report.results.length===plan.length&&report.results.every(r=>r.status==='available'&&r.registryStatus==='recorded'&&r.tickSize===.25&&r.symbolId==='F.US.MNQ');
+ onProgress(report.results.length,plan.length,'MNQ',complete?'record map':'inspect stored records');
+ try{return {...report,registry:await request('market-registry',{action:complete?'register-mnq':'inspect-mnq'},signal)};}
+ catch{return {...report,stopped:report.stopped??'registry-unavailable'};}
+}
 const mnqPlan=mnqContracts.flatMap(contractId=>[{contractId,step:'contract'},{contractId,step:'mnq-daily'}]);
 const {analyzeRollCandidates,candidateOffsets}=require('./liveRollCandidates');
 function analyzeMnqRollCandidates(results){
@@ -197,4 +206,4 @@ async function runMnqContinuousProbe(request,signal,onProgress=()=>{},sleep=wait
  return {...report,results:report.results.map(({bars,...meta})=>meta),analysis:buildMnqContinuousPrototype(report.results,analyzeMnqRollCandidates(report.results))};
 }
 
-module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe,runMgcRegistrySetup,runMnqRollProbe,analyzeMnqRollCandidates,runMnqContinuousProbe,runMnqHoldoutProbe,runMnqHoldoutCoverage};
+module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe,runMgcRegistrySetup,runMnqRollProbe,analyzeMnqRollCandidates,runMnqContinuousProbe,runMnqHoldoutProbe,runMnqHoldoutCoverage,runMnqRegistrySetup};

@@ -13,7 +13,7 @@ import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents } from '..
 import {connectMarketMirror,createMarketMirrorEvents} from '../services/ProjectXMarketMirror';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
 import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
-import {observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,readMgcLiveMap} from '../db/projectx-market-registry';
+import {observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,inspectMnqRegistry,registerSampleVerifiedMnqMap,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
 import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe} from '../services/ProjectXHistoricalProbe';
 import {readContinuousHistoryPage,continuousHistoryPlan} from '../services/ProjectXContinuousHistory';
 import { readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
@@ -205,14 +205,14 @@ live.post('/api/live/mirror',async c=>{
 // per provider, cache discovery, and never authenticate or expose a bearer.
 const chartActive=new Set<string>(),chartNext=new Map<string,number>(),chartCatalogues=new Map<string,{at:number;contracts:ChartContract[]}>();
 const chartHistoryBudget=createLiveChartRequestBudget();
-// Local metadata only. No provider session, history fetch, or chart activation.
+// Explicit local verified-map registration; no provider session or history fetch.
 live.post('/api/live/market-registry',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,action=body?.action;
- if(typeof id!=='string'||!id||id.length>128||!['inspect','register-mgc'].includes(action))return c.json({error:'Invalid market registry request.'},400);
+ if(typeof id!=='string'||!id||id.length>128||!['inspect','register-mgc','inspect-mnq','register-mnq'].includes(action))return c.json({error:'Invalid market registry request.'},400);
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
  if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
- try{return c.json(action==='register-mgc'?registerSampleVerifiedMgcMap(db,user.id,id):{status:'inspected',...inspectMgcRegistry(db,user.id,id)});}
+ try{return c.json(action==='register-mgc'?registerSampleVerifiedMgcMap(db,user.id,id):action==='register-mnq'?registerSampleVerifiedMnqMap(db,user.id,id):{status:'inspected',...(action==='inspect-mnq'?inspectMnqRegistry(db,user.id,id):inspectMgcRegistry(db,user.id,id))});}
  catch{return c.json({error:'Market registry unavailable.'},500);}
 });
 for(const kind of ['market-catalogue','market-bars','market-history-probe'] as const)live.post('/api/live/'+kind,async c=>{
@@ -262,9 +262,14 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
     chartCatalogues.set(id,{at:Date.now(),contracts:result.contracts});
     try{observeProjectXContracts(db,user.id,id,result.contracts,'catalogue',now);registryStatus='recorded';}catch{registryStatus='unavailable';}
    }else delay=0;
-   let continuousHistory=null;
-   try{const map=readMgcLiveMap(db,user.id,id,result.contracts.find(c=>c.id==='CON.F.US.MGC.G27'));if(map)continuousHistory={contractId:map.contractId,version:map.version,firstTradingDate:map.firstTradingDate,endTradingDateExclusive:map.endTradingDateExclusive};}catch{/* registry unavailable: exact-contract source remains available */}
-   return c.json({...result,continuousHistory,registryStatus,timing:timing(catalogueCached?'cache':'provider',readAt)});
+   const continuousHistories=[];
+   for(const contract of result.contracts){
+    if(!contract.activeContract)continue;
+    try{const map=readVerifiedProjectXLiveMap(db,user.id,id,contract);if(map)continuousHistories.push({contractId:map.contractId,version:map.version,firstTradingDate:map.firstTradingDate,endTradingDateExclusive:map.endTradingDateExclusive});}catch{/* unavailable map: exact-contract source remains available */}
+   }
+   // Preserve the legacy single MGC field for clients from the earlier release.
+   const continuousHistory=continuousHistories.find(m=>m.contractId==='CON.F.US.MGC.G27')??null;
+   return c.json({...result,continuousHistory,continuousHistories,registryStatus,timing:timing(catalogueCached?'cache':'provider',readAt)});
   }
   if(typeof body.contractId!=='string'||typeof body.initial!=='boolean'||!cached?.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
   if(body.completedMinute!==undefined&&(!Number.isSafeInteger(body.completedMinute)||body.initial||body.completedMinute%60000!==0||body.completedMinute<Date.now()-86400000||body.completedMinute+60000>Date.now()))return c.json({error:'Invalid completed candle request.'},400);
@@ -273,7 +278,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
   let continuousMap=null;
   if(version!==undefined){
    if(!Number.isSafeInteger(version)||version<1||!['1d','1h'].includes(body.history.timeframe))return c.json({error:'Invalid continuous history version.'},400);
-   continuousMap=readMgcLiveMap(db,user.id,id,cached?.contracts.find(c=>c.id===body.contractId));
+   continuousMap=readVerifiedProjectXLiveMap(db,user.id,id,cached?.contracts.find(c=>c.id===body.contractId));
    if(!continuousMap||continuousMap.version!==version)return c.json({error:'Continuous history map unavailable; reconnect charts.'},409);
   }
   // A local empty boundary consumes no provider allowance.
