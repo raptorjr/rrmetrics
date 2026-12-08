@@ -74,3 +74,17 @@ test('MNQ admits only fixed quarterly deliveries and daily/metadata steps',async
  assert.equal(report.status,'returned');assert.equal((report.bars as unknown[]).length,1);
  assert.equal(report.comparison,undefined);
 });
+
+test('MNQ hourly diagnostic is restricted to adjacent observed delivery pairs and fixed windows',async()=>{
+ const id='CON.F.US.MNQ.U26';
+ assert.equal(validMnqHistoricalProbe({contractId:id,step:'mnq-june-hourly'}),true);
+ assert.equal(validMnqHistoricalProbe({contractId:id,step:'mnq-september-hourly'}),true);
+ assert.equal(validMnqHistoricalProbe({contractId:'CON.F.US.MNQ.Z26',step:'mnq-june-hourly'}),false);
+ assert.equal(validMnqHistoricalProbe({contractId:'CON.F.US.MNQ.M26',step:'mnq-september-hourly'}),false);
+ const report=await readMnqHistoricalProbe('fixture',{contractId:id,step:'mnq-september-hourly'},signal,(async(url,opts)=>{
+  const body=JSON.parse(String(opts?.body));
+  assert.equal(body.unit,3);assert.equal(body.startTime,'2026-09-14T00:00:00.000Z');assert.equal(body.endTime,'2026-09-16T22:00:00.000Z');assert.equal(body.includePartialBar,false);
+  return json({success:true,errorCode:0,bars:[{t:'2026-09-14T22:00:00Z',o:100,h:101,l:99,c:100.25,v:123}]});
+ }) as typeof fetch);
+ assert.equal(report.status,'returned');assert.equal((report.bars as unknown[]).length,1);
+});

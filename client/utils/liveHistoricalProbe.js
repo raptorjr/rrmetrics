@@ -150,4 +150,15 @@ async function runMnqRollProbe(request,signal,onProgress=()=>{},sleep=wait){
  return {...report,results:report.results.map(({bars,...meta})=>meta),analysis};
 }
 
-module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe,runMgcRegistrySetup,runMnqRollProbe,analyzeMnqRollCandidates};
+
+const mnqPrototypePlan=mnqPlan.filter(p=>!p.contractId.endsWith('.H27')).concat(
+ ['M26','U26'].map(s=>({contractId:'CON.F.US.MNQ.'+s,step:'mnq-june-hourly'})),
+ ['U26','Z26'].map(s=>({contractId:'CON.F.US.MNQ.'+s,step:'mnq-september-hourly'}))
+);
+async function runMnqContinuousProbe(request,signal,onProgress=()=>{},sleep=wait){
+ const {buildMnqContinuousPrototype}=require('./liveMnqContinuousPrototype');
+ const report=await runProbe(mnqPrototypePlan,{experiment:'MNQ continuous history prototype'},request,signal,onProgress,sleep);
+ return {...report,results:report.results.map(({bars,...meta})=>meta),analysis:buildMnqContinuousPrototype(report.results,analyzeMnqRollCandidates(report.results))};
+}
+
+module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe,runMgcRegistrySetup,runMnqRollProbe,analyzeMnqRollCandidates,runMnqContinuousProbe};

@@ -96,3 +96,33 @@ test('MNQ never invents a candidate over missing overlap, incompatible metadata 
  assert.equal(analyzeMnqRollCandidates([...metadata.slice(0,1),...history]).pairs[0].status,'missing-or-incompatible-evidence');
  assert.equal(analyzeMnqRollCandidates([...metadata,history[0],{...history[1],limitReached:true}]).pairs[0].status,'missing-or-incompatible-evidence');
 });
+
+test('MNQ prototype makes ten fixed requests, selects correct source at the rollover and does not export full raw series',async()=>{
+ const {runMnqContinuousProbe}=require('./liveHistoricalProbe');
+ const calls=[];
+ const bar=(time,close,volume)=>({time:time+'T00:00:00.000Z',open:close,high:close,low:close,close,volume});
+ const daily={
+  M26:[bar('2026-06-12',100,500),bar('2026-06-15',101,100)],
+  U26:[bar('2026-06-12',393.25,100),bar('2026-06-15',394,500),bar('2026-09-14',400,500),bar('2026-09-15',401,100)],
+  Z26:[bar('2026-09-14',694.25,100),bar('2026-09-15',695,500)]
+ };
+ const hourly=(time,close)=>({time,open:close,high:close,low:close,close,volume:10});
+ const report=await runMnqContinuousProbe(async(action,{probe})=>{
+  calls.push(probe);const id=probe.contractId.split('.').at(-1);
+  if(probe.step==='contract')return {...probe,status:'available',tickSize:.25,symbolId:'F.US.MNQ'};
+  const bars=probe.step==='mnq-daily'?daily[id]:probe.step==='mnq-june-hourly'?[hourly('2026-06-12T20:00:00.000Z',100),hourly('2026-06-14T22:00:00.000Z',394)]:[hourly('2026-09-14T20:00:00.000Z',400),hourly('2026-09-14T22:00:00.000Z',695)];
+  return {...probe,status:'returned',bars};
+ },new AbortController().signal);
+ assert.equal(calls.length,10);assert.deepEqual(report.analysis.segments.map(s=>s.adjustmentTicks),[2350,1177,0]);
+ assert.equal(report.analysis.samples.find(s=>s.date==='2026-06-12').bar.close,687.5);
+ assert.equal(report.analysis.samples.find(s=>s.date==='2026-06-15').bar.close,688.25);
+ assert.equal(report.analysis.hourSamples.find(s=>s.time==='2026-09-14T22:00:00.000Z').contractId,'CON.F.US.MNQ.Z26');
+ assert.ok(report.results.every(r=>!Object.hasOwn(r,'bars')));
+ assert.equal(report.analysis.status,'partial'); // deliberately incomplete fixture
+});
+test('MNQ prototype never assumes a missing adjustment',()=>{
+ const {buildMnqContinuousPrototype}=require('./liveMnqContinuousPrototype');
+ const r=buildMnqContinuousPrototype([],null);
+ assert.deepEqual(r.segments.map(s=>s.adjustmentTicks),[null,null,0]);
+ assert.equal(r.status,'partial');assert.ok(r.samples.every(s=>s.bar===null));
+});

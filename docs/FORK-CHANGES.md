@@ -915,3 +915,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - December 8, 2026: First MGC continuous Live daily/hourly integration from registered versioned map; exact active G27 quotes and minute tail preserved. On-demand bounded pages with source provenance and existing rate admission; no historical candle storage or other market/timeframe changes.
 
 - Live diagnostics: add a bounded, explicitly invoked MNQ quarterly delivery overlap check. Report candidate volume crossovers and previous-session close gaps without activating a rollover map or saving candle history. Runtime evidence pending.
+
+- Live diagnostics: add a bounded MNQ daily/hourly continuous history comparison prototype using observed quarterly volume crossovers; preserve raw-price provenance and require independent chart comparison before activation.
