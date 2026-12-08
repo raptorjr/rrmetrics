@@ -103,4 +103,51 @@ async function runMgcRegistrySetup(request,signal,onProgress=()=>{},sleep=wait){
   return {...report,registry};
  }catch{ return {...report,stopped:report.stopped??'registry-unavailable'}; }
 }
-module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe,runMgcRegistrySetup};
+
+const mnqContracts=['M26','U26','Z26','H27'].map(x=>'CON.F.US.MNQ.'+x);
+const mnqPlan=mnqContracts.flatMap(contractId=>[{contractId,step:'contract'},{contractId,step:'mnq-daily'}]);
+// Candidate evidence only: no assumed roll date, automatic activation or chart changes.
+function analyzeMnqRollCandidates(results){
+ const series=new Map(),metadata=new Map();
+ for(const r of results){
+  if(!mnqContracts.includes(r.contractId))continue;
+  if(r.step==='contract'&&r.status==='available')metadata.set(r.contractId,r);
+  if(r.step==='mnq-daily'&&r.status==='returned'&&!r.limitReached&&Array.isArray(r.bars)){
+   const rows=r.bars.filter(b=>typeof b.time==='string'&&Number.isFinite(b.close)&&Number.isFinite(b.volume)&&b.volume>=0);
+   if(rows.length===r.bars.length&&new Set(rows.map(b=>b.time)).size===rows.length)series.set(r.contractId,new Map(rows.map(b=>[b.time,b])));
+  }
+ }
+ const pairs=mnqContracts.slice(0,-1).map((from,i)=>{
+  const to=mnqContracts[i+1],a=series.get(from),b=series.get(to);
+  const compatible=[from,to].every(id=>metadata.get(id)?.tickSize===.25&&metadata.get(id)?.symbolId==='F.US.MNQ');
+  if(!a||!b||!compatible)return {from,to,status:'missing-or-incompatible-evidence',candidates:[]};
+  const times=[...new Set([...a.keys(),...b.keys()])].sort();
+  const rows=times.map(time=>({time,old:a.get(time),next:b.get(time)}));
+  const candidates=[];let pairedSessions=0;
+  const onTick=v=>Number.isSafeInteger(v*4);
+  for(let j=0;j<rows.length;j++){
+   const current=rows[j],previous=rows[j-1];
+   if(current.old&&current.next)pairedSessions++;
+   if(!previous?.old||!previous?.next||!current.old||!current.next)continue;
+   if([previous.old,previous.next,current.old,current.next].some(r=>r.volume<=0))continue;
+   // Adjacent observed timestamps must be at most three calendar days apart
+   // (weekend); missing rows or longer closures leave the hypothesis unresolved.
+   const gap=Date.parse(current.time)-Date.parse(previous.time);
+   if(!Number.isFinite(gap)||gap<=0||gap>3*86400000)continue;
+   if(previous.old.volume>=previous.next.volume&&current.next.volume>current.old.volume){
+    const tickAligned=onTick(previous.old.close)&&onTick(previous.next.close);
+    candidates.push({previousTime:previous.time,crossoverTime:current.time,previousOldVolume:previous.old.volume,previousNewVolume:previous.next.volume,crossoverOldVolume:current.old.volume,crossoverNewVolume:current.next.volume,previousOldClose:previous.old.close,previousNewClose:previous.next.close,previousCloseGapTicks:tickAligned?(previous.next.close-previous.old.close)*4:null});
+   }
+  }
+  return {from,to,status:pairedSessions?'observed-overlap':'no-overlap',pairedSessions,candidateCount:candidates.length,candidates:candidates.slice(0,12)};
+ });
+ return {tickSize:.25,method:'observed adjacent-session volume crossovers; previous close adjustment hypothesis',pairs};
+}
+async function runMnqRollProbe(request,signal,onProgress=()=>{},sleep=wait){
+ const report=await runProbe(mnqPlan,{experiment:'MNQ quarterly delivery overlap June–December 2026'},request,signal,onProgress,sleep);
+ const analysis=analyzeMnqRollCandidates(report.results);
+ // Full daily rows are transient; export only coverage and candidate evidence.
+ return {...report,results:report.results.map(({bars,...meta})=>meta),analysis};
+}
+
+module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe,runMgcRegistrySetup,runMnqRollProbe,analyzeMnqRollCandidates};

@@ -70,3 +70,29 @@ test('a failed metadata lookup only inspects the local registry',async()=>{
  },new AbortController().signal);
  assert.deepEqual(actions,['inspect']);assert.equal(report.registry.status,'inspected');
 });
+
+test('MNQ compares observed synchronized daily crossovers in integer ticks without exporting full series',async()=>{
+ const {runMnqRollProbe}=require('./liveHistoricalProbe');
+ const calls=[];
+ const old=[{time:'2026-06-11T00:00:00Z',close:100,volume:500},{time:'2026-06-12T00:00:00Z',close:101,volume:200}];
+ const next=[{time:'2026-06-11T00:00:00Z',close:103.25,volume:300},{time:'2026-06-12T00:00:00Z',close:104,volume:800}];
+ const report=await runMnqRollProbe(async(action,{probe})=>{
+  calls.push(probe);
+  if(probe.step==='contract')return {...probe,status:'available',tickSize:.25,symbolId:'F.US.MNQ'};
+  return {...probe,status:'returned',bars:probe.contractId.endsWith('.M26')?old:probe.contractId.endsWith('.U26')?next:[]};
+ },new AbortController().signal);
+ assert.equal(calls.length,8);assert.equal(report.stopped,null);
+ assert.equal(report.analysis.pairs[0].candidates[0].previousCloseGapTicks,13);
+ assert.equal(report.analysis.pairs[0].candidates[0].crossoverTime,'2026-06-12T00:00:00Z');
+ assert.equal(report.analysis.pairs[1].candidateCount,0);
+ assert.ok(report.results.every(r=>!Object.hasOwn(r,'bars')));
+});
+test('MNQ never invents a candidate over missing overlap, incompatible metadata or truncated history',()=>{
+ const {analyzeMnqRollCandidates}=require('./liveHistoricalProbe');
+ const a='CON.F.US.MNQ.M26',b='CON.F.US.MNQ.U26',row=(time,volume)=>({time,close:100,volume});
+ const metadata=[a,b].map(contractId=>({contractId,step:'contract',status:'available',tickSize:.25,symbolId:'F.US.MNQ'}));
+ const history=[{contractId:a,step:'mnq-daily',status:'returned',bars:[row('2026-06-11',500),row('2026-06-12',400),row('2026-06-15',200)]},{contractId:b,step:'mnq-daily',status:'returned',bars:[row('2026-06-11',100),row('2026-06-15',500)]}];
+ assert.equal(analyzeMnqRollCandidates([...metadata,...history]).pairs[0].candidateCount,0);
+ assert.equal(analyzeMnqRollCandidates([...metadata.slice(0,1),...history]).pairs[0].status,'missing-or-incompatible-evidence');
+ assert.equal(analyzeMnqRollCandidates([...metadata,history[0],{...history[1],limitReached:true}]).pairs[0].status,'missing-or-incompatible-evidence');
+});

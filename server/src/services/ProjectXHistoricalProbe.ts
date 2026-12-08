@@ -4,6 +4,8 @@ const candidates=['Q26','V26','Z26','G27'].map(x=>'CON.F.US.MGC.'+x);
 const steps=['contract','1m','5m','1h','1d','roll-overlap','continuous-daily','continuous-hourly','continuous-roll-hourly','continuous-nov-hourly'] as const;
 type Step=typeof steps[number];
 type Probe={contractId:string;step:Step};
+type MnqProbe={contractId:string;step:'contract'|'mnq-daily'};
+const mnqCandidates=['M26','U26','Z26','H27'].map(x=>'CON.F.US.MNQ.'+x);
 const hourlyWindows:Record<string,[string,string]>={
  'CON.F.US.MGC.Q26':['2026-06-14T22:00:00Z','2026-06-17T21:00:00Z'],
  'CON.F.US.MGC.Z26':['2026-08-09T22:00:00Z','2026-08-12T21:00:00Z'],
@@ -25,6 +27,9 @@ const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 export function validMgcHistoricalProbe(v:unknown):v is Probe{
  return object(v)&&typeof v.contractId==='string'&&candidates.includes(v.contractId)&&steps.includes(v.step as Step)&&(!['roll-overlap','continuous-daily','continuous-hourly','continuous-roll-hourly','continuous-nov-hourly'].includes(String(v.step))||v.contractId!=='CON.F.US.MGC.V26')&&(v.step!=='continuous-roll-hourly'||Object.hasOwn(rollWindows,v.contractId))&&(v.step!=='continuous-nov-hourly'||['CON.F.US.MGC.Z26','CON.F.US.MGC.G27'].includes(v.contractId));
 }
+export function validMnqHistoricalProbe(v:unknown):v is MnqProbe{
+ return object(v)&&typeof v.contractId==='string'&&mnqCandidates.includes(v.contractId)&&(v.step==='contract'||v.step==='mnq-daily');
+}
 function comparison(bar:Bar){
  const values=[bar.open,bar.high,bar.low,bar.close];
  const differences=values.map((v,i)=>Math.round((v-target[i])*10)/10);
@@ -36,11 +41,18 @@ function aggregate(bars:Bar[]):Bar|null{
 }
 export async function readMgcHistoricalProbe(token:string,probe:Probe,signal:AbortSignal,fetcher:typeof fetch=fetch){
  if(!validMgcHistoricalProbe(probe))throw Error('Invalid historical diagnostic step.');
+ return readFixedHistoricalProbe(token,probe,signal,fetcher);
+}
+export async function readMnqHistoricalProbe(token:string,probe:MnqProbe,signal:AbortSignal,fetcher:typeof fetch=fetch){
+ if(!validMnqHistoricalProbe(probe))throw Error('Invalid MNQ historical diagnostic step.');
+ return readFixedHistoricalProbe(token,probe,signal,fetcher);
+}
+async function readFixedHistoricalProbe(token:string,probe:Probe|MnqProbe,signal:AbortSignal,fetcher:typeof fetch){
  if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
- const {contractId,step}=probe,metadata=step==='contract',daily=step==='1d'||step==='roll-overlap'||step==='continuous-daily';
+ const {contractId,step}=probe,metadata=step==='contract',daily=step==='1d'||step==='roll-overlap'||step==='continuous-daily'||step==='mnq-daily';
  const hourly=step==='1h'||step==='continuous-hourly'||step==='continuous-roll-hourly'||step==='continuous-nov-hourly';
  const window=step==='continuous-hourly'?hourlyWindows[contractId]:step==='continuous-roll-hourly'?rollWindows[contractId]:step==='continuous-nov-hourly'?['2026-11-24T21:00:00Z','2026-11-26T00:00:00Z']:null;
- const start=window?Date.parse(window[0]):daily?dailyStart:sessionStart,end=window?Date.parse(window[1]):daily?dailyEnd:sessionEnd;
+ const start=window?Date.parse(window[0]):daily?dailyStart:sessionStart,end=window?Date.parse(window[1]):step==='mnq-daily'?Date.parse('2026-12-08T00:00:00Z'):daily?dailyEnd:sessionEnd;
  const limit=daily?250:1500;
  const body=metadata?{contractId}:{contractId,live:false,startTime:new Date(start).toISOString(),endTime:new Date(end).toISOString(),unit:daily?4:hourly?3:2,unitNumber:step==='5m'?5:1,limit,includePartialBar:false};
  const base={contractId,step};
@@ -76,7 +88,7 @@ export async function readMgcHistoricalProbe(token:string,probe:Probe,signal:Abo
  }
  const bars=[...rows.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
  const common={status:bars.length?'returned':'empty-history',start:body.startTime,end:body.endTime,count:bars.length,rawCount:data.bars.length,limitReached:data.bars.length===limit,first:bars[0]?.time??null,last:bars[bars.length-1]?.time??null};
- if(step.startsWith('continuous-'))return result({...common,bars});
+ if(step.startsWith('continuous-')||step==='mnq-daily')return result({...common,bars});
  if(step==='roll-overlap'){
   // Fixed completed dates only. Preserve exact provider timestamps, and do
   // not infer a session label or interpolate an absent delivery.

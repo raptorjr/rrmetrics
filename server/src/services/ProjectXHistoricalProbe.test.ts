@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {validMgcHistoricalProbe,readMgcHistoricalProbe} from './ProjectXHistoricalProbe';
+import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe} from './ProjectXHistoricalProbe';
 import {MirrorError} from './ProjectXAccountMirror';
 const contractId='CON.F.US.MGC.Q26',signal=new AbortController().signal;
 const json=(data:unknown)=>new Response(JSON.stringify(data));
@@ -55,4 +55,22 @@ test('continuous prototype admits only its fixed deliveries, bounded hourly wind
   return json({success:true,errorCode:0,bars:[{t:'2026-06-14T22:00:00Z',o:4287.4,h:4391.7,l:4283.1,c:4331.3,v:100}]});
  }) as typeof fetch);
  assert.equal(result.status,'returned');assert.equal((result.bars as unknown[]).length,1);
+});
+
+test('MNQ admits only fixed quarterly deliveries and daily/metadata steps',async()=>{
+ const id='CON.F.US.MNQ.U26';
+ assert.equal(validMnqHistoricalProbe({contractId:id,step:'contract'}),true);
+ assert.equal(validMnqHistoricalProbe({contractId:id,step:'mnq-daily'}),true);
+ assert.equal(validMnqHistoricalProbe({contractId:'CON.F.US.MNQ.H28',step:'mnq-daily'}),false);
+ assert.equal(validMnqHistoricalProbe({contractId:id,step:'1m'}),false);
+ assert.equal(validMnqHistoricalProbe({contractId,step:'mnq-daily'}),false);
+ const report=await readMnqHistoricalProbe('fixture',{contractId:id,step:'mnq-daily'},signal,(async(url,opts)=>{
+  assert.equal(String(url),'https://api.topstepx.com/api/History/retrieveBars');
+  const body=JSON.parse(String(opts?.body));
+  assert.equal(body.contractId,id);assert.equal(body.live,false);assert.equal(body.unit,4);
+  assert.equal(body.startTime,'2026-06-01T00:00:00.000Z');assert.equal(body.endTime,'2026-12-08T00:00:00.000Z');assert.equal(body.includePartialBar,false);
+  return json({success:true,errorCode:0,bars:[{t:'2026-06-15T00:00:00Z',o:100,h:101,l:99,c:100.25,v:123}]});
+ }) as typeof fetch);
+ assert.equal(report.status,'returned');assert.equal((report.bars as unknown[]).length,1);
+ assert.equal(report.comparison,undefined);
 });
