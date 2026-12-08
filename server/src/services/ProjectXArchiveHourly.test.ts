@@ -54,3 +54,24 @@ test('one bounded hourly request per poll persists native candles, empty attempt
   assert.ok(dueArchiveHourlyJobs(db,now+60000).some(j=>j.contractId===before.contractId&&j.cursor===before.cursor));
  }finally{db.close();}
 });
+
+test('upgrade preserves completed hourly windows and only adds a missing Friday incoming-contract overlap',()=>{
+ const db=setup({anchor,segments:[{contractId:old,firstTradingDate:'2026-10-01',adjustmentTicks:289},{contractId:anchor,firstTradingDate:'2026-11-23',adjustmentTicks:0}],checked:[{id:old,status:'daily',count:40},{id:anchor,status:'daily',count:40}],transitions:[{from:old,to:anchor,previousDate:'2026-11-20',crossoverDate:'2026-11-23',gapTicks:289}]});
+ try{
+  const cross=Date.parse('2026-11-23T00:00Z');
+  const insert=db.prepare('INSERT INTO archive_hourly_jobs(owner_id,connection_id,anchor_id,contract_id,start_ms,end_ms,cursor_ms,next_ms,attempts,observed_rows) VALUES(?,?,?,?,?,?,?,?,?,?)');
+  insert.run('owner','connection',anchor,old,start,cross+day,cross+day,0,5,800);
+  insert.run('owner','connection',anchor,anchor,cross-day,end,end,0,2,200);
+  db.prepare('INSERT INTO archive_hourly_prepared VALUES(?,?,?)').run('owner','connection',anchor);
+  initializeProjectXArchive(db);prepareArchiveHourlyJobs(db);prepareArchiveHourlyJobs(db);
+  const jobs=dueArchiveHourlyJobs(db,at);
+  assert.equal(jobs.length,1);
+  assert.equal(jobs[0].contractId,anchor);
+  assert.equal(jobs[0].start,Date.parse('2026-11-20T18:00Z'));
+  assert.equal(jobs[0].end,Date.parse('2026-11-21T00:00Z'));
+  const coverage=readArchiveCoverage(db,'owner','connection').hourlyHistory;
+  assert.equal(coverage.length,3);
+  assert.equal(coverage.filter(j=>j.cursor===j.end).length,2);
+  assert.equal(coverage.reduce((n,j)=>n+j.observedRows,0),1000);
+ }finally{db.close();}
+});

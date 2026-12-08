@@ -28,7 +28,20 @@ function windowsFor(row:ReportRow){
  }
  // Include previous/next calendar day for native session overlap; do not
  // decide which hour belongs to a rollover based on these daily labels.
- return segments.map((s:any,i:number)=>({id:s.contractId as string,start:Math.max(row.start_ms,starts[i]-DAY),end:Math.min(row.end_ms,(starts[i+1]??row.end_ms)+DAY)}));
+ const windows=segments.map((s:any,i:number)=>({id:s.contractId as string,start:Math.max(row.start_ms,starts[i]-DAY),end:Math.min(row.end_ms,(starts[i+1]??row.end_ms)+DAY)})) as {id:string;start:number;end:number}[];
+ // For a Monday crossover the incoming segment's one-day overlap starts
+ // Sunday, omitting the prior Friday close. Schedule only the additional
+ // previous-date evening diagnostic window, not another year-long backfill.
+ const transitions=report?.transitions;
+ if(Array.isArray(transitions)&&transitions.length===segments.length-1){
+  for(let i=0;i<transitions.length;i++){
+   const t=transitions[i],previous=date(t?.previousDate),cross=starts[i+1],incoming=windows[i+1];
+   if(!t||t.from!==segments[i].contractId||t.to!==incoming.id||date(t.crossoverDate)!==cross||!Number.isFinite(previous)||previous<starts[i]||cross-previous<DAY||cross-previous>4*DAY||previous<row.start_ms)continue;
+   const from=previous+18*HOUR,until=Math.min(previous+DAY,incoming.start);
+   if(from<until)windows.push({id:incoming.id,start:from,end:until});
+  }
+ }
+ return windows;
 }
 export function prepareArchiveHourlyJobs(db:Db){
  const reports=db.prepare(`SELECT j.owner_id,j.connection_id,j.market_key,j.contract_id,j.start_ms,j.end_ms,j.report
@@ -36,15 +49,18 @@ export function prepareArchiveHourlyJobs(db:Db){
  JOIN selected_deliveries s ON s.owner_id=j.owner_id AND s.connection_id=j.connection_id AND s.contract_id=j.contract_id AND s.market_key=j.market_key
  LEFT JOIN archive_collection_settings p ON p.owner_id=j.owner_id AND p.connection_id=j.connection_id
  WHERE j.stage='complete' AND j.report IS NOT NULL AND coalesce(p.enabled,1)=1
- AND NOT EXISTS(SELECT 1 FROM archive_hourly_prepared h WHERE h.owner_id=j.owner_id AND h.connection_id=j.connection_id AND h.anchor_id=j.contract_id)
+ AND (NOT EXISTS(SELECT 1 FROM archive_hourly_prepared h WHERE h.owner_id=j.owner_id AND h.connection_id=j.connection_id AND h.anchor_id=j.contract_id)
+ OR NOT EXISTS(SELECT 1 FROM archive_hourly_overlap_prepared h WHERE h.owner_id=j.owner_id AND h.connection_id=j.connection_id AND h.anchor_id=j.contract_id))
  ORDER BY j.observed_at LIMIT 20`).all() as ReportRow[];
  const add=db.prepare(`INSERT OR IGNORE INTO archive_hourly_jobs(owner_id,connection_id,anchor_id,contract_id,start_ms,end_ms,cursor_ms,next_ms)
  VALUES(?,?,?,?,?,?,?,0)`);
  const done=db.prepare('INSERT OR IGNORE INTO archive_hourly_prepared VALUES(?,?,?)');
+ const overlapDone=db.prepare('INSERT OR IGNORE INTO archive_hourly_overlap_prepared VALUES(?,?,?)');
  db.transaction(()=>{
   for(const r of reports){
    for(const w of windowsFor(r))add.run(r.owner_id,r.connection_id,r.contract_id,w.id,w.start,w.end,w.start);
    done.run(r.owner_id,r.connection_id,r.contract_id);
+   overlapDone.run(r.owner_id,r.connection_id,r.contract_id);
   }
  })();
 }

@@ -43,6 +43,10 @@ export function initializeProjectXArchive(db:Db){
  owner_id TEXT NOT NULL,connection_id TEXT NOT NULL,anchor_id TEXT NOT NULL,
  PRIMARY KEY(owner_id,connection_id,anchor_id)
  );
+ CREATE TABLE IF NOT EXISTS archive_hourly_overlap_prepared (
+ owner_id TEXT NOT NULL,connection_id TEXT NOT NULL,anchor_id TEXT NOT NULL,
+ PRIMARY KEY(owner_id,connection_id,anchor_id)
+ );
  CREATE TABLE IF NOT EXISTS archive_hourly_jobs (
  owner_id TEXT NOT NULL,connection_id TEXT NOT NULL,anchor_id TEXT NOT NULL,contract_id TEXT NOT NULL,
  start_ms INTEGER NOT NULL,end_ms INTEGER NOT NULL,cursor_ms INTEGER NOT NULL,next_ms INTEGER NOT NULL,
