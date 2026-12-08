@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import {initializeProjectXArchive,selectArchiveDelivery,archiveProgress,readArchivedCandles} from '../db/projectx-candle-archive';
+import {initializeProjectXArchive,selectArchiveDelivery,archiveProgress,readArchivedCandles,archiveCollectionStatus} from '../db/projectx-candle-archive';
 import {followSelectedArchiveRoots} from './ProjectXArchiveDiscovery';
 import {historicalDeliveryHypotheses,buildInitialDailyCandidate,collectInitialArchiveHistory,type ExactLookup} from './ProjectXInitialHistory';
 import type {ChartContract} from './ProjectXChartMirror';
@@ -42,5 +42,8 @@ test('initial discovery persists one bounded request per step, archives same-roo
   assert.equal(readArchivedCandles(db,'owner','connection',old,'1d',at/1000).length,2);
   const report=JSON.parse((db.prepare('SELECT report FROM archive_initial_history').get() as {report:string}).report);
   assert.equal(report.segments.length,2);assert.equal(report.segments[0].adjustmentTicks,289);assert.equal(report.chartApproved,false);
+  assert.equal(archiveCollectionStatus(db,'owner','connection').initialHistory?.[0].report.segments.length,2);
+  assert.deepEqual(archiveCollectionStatus(db,'other','connection').initialHistory,[]);
+  assert.equal(archiveCollectionStatus(db,'owner','connection',anchor).initialHistory,undefined);
  }finally{db.close();}
 });

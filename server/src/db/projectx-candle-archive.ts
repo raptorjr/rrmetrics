@@ -120,7 +120,9 @@ export function archiveCollectionStatus(db:Db,owner:string,connection:string,id?
  const count=db.prepare('SELECT count(*) AS count FROM selected_deliveries WHERE owner_id=? AND connection_id=?').get(owner,connection) as {count:number};
  const progress=id?archiveProgress(db,owner,connection,id):null;
  const attempt=id?db.prepare('SELECT status,next_ms FROM archive_collection_attempts WHERE owner_id=? AND connection_id=? AND contract_id=?').get(owner,connection,id) as {status:string;next_ms:number}|undefined:undefined;
- return {collectionEnabled:enabled,enrolled:count.count,...(id?{contractId:id,status:progress?'idle':'not-selected',...progress,collectionStatus:enabled?(attempt?.status??'waiting'):'paused',nextAttempt:enabled?attempt?.next_ms??null:null}:{})};
+ const initialHistory=id?undefined:(db.prepare(`SELECT market_key,contract_id,stage,ordinal,next_ms,report
+  FROM archive_initial_history WHERE owner_id=? AND connection_id=? ORDER BY observed_at DESC,market_key LIMIT 50`).all(owner,connection) as {market_key:string;contract_id:string;stage:string;ordinal:number;next_ms:number;report:string|null}[]).map(r=>({marketKey:r.market_key,contractId:r.contract_id,stage:r.stage,checked:r.ordinal,nextAttempt:r.next_ms,report:r.report?JSON.parse(r.report):null}));
+ return {collectionEnabled:enabled,enrolled:count.count,...(initialHistory?{initialHistory}:{}),...(id?{contractId:id,status:progress?'idle':'not-selected',...progress,collectionStatus:enabled?(attempt?.status??'waiting'):'paused',nextAttempt:enabled?attempt?.next_ms??null:null}:{})};
 }
 type Selected={contract_id:string;market_key:string;backfill_before_ms:number;backfill_floor_ms:number;backfill_empty_ms:number;backfill_done:number;forward_until_ms:number};
 function selected(db:Db,owner:string,connection:string,id:string){
