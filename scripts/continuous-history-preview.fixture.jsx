@@ -15,13 +15,15 @@ const archived=Array.from({length:120},(_,i)=>({
 }));
 const series={MGC:{candles:[current],baseTimeframe:'1d'}};
 function LiveFixture(){
+  const diagnostics=React.useRef(null);
+  window.liveFixtureChart=()=>diagnostics.current?.().charts[0];
   return <section data-live-workspace="true" className="relative flex flex-col" style={{height:500}}>
-    <Grid liveMode hostStatus fullHeight ticker="MGC" executionMarket={market} markets={[market]}
+    <Grid liveMode hostStatus fullHeight dailyCandleDiagnosticsRef={diagnostics} ticker="MGC" executionMarket={market} markets={[market]}
       marketSeries={series} baseCandles={[current]} baseTimeframe="1d" timeframe="1d"
       availableTimeframes={market.availableTimeframes} replayTime={cutoff+3600}
       spec={{tickSize:0.1,pointValue:10}} currentPrice={current.close}
       loadLiveHistory={(_symbol,_tf,_before,mode)=>Promise.resolve({bars:mode==='older'?[]:[current],receivedAt:Date.now()})}
-      loadRepresentativeArchive={()=>Promise.resolve({endExclusive:'2025-11-02',bars:archived,missingWeekdays:['2025-10-31']})}/>
+      loadRepresentativeArchive={()=>new Promise(resolve=>{window.releaseLiveArchive=()=>resolve({endExclusive:'2025-11-02',bars:archived,missingWeekdays:['2025-10-31']});})}/>
   </section>;
 }
 

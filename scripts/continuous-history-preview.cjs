@@ -107,10 +107,21 @@ async function verifyPreview() {
     const toggle = page.getByRole('checkbox',{name:/Representative daily history/});
     const liveStatus = page.getByRole('status').filter({hasText:/Representative daily history/});
     assert.equal(await toggle.isChecked(),false);
+    await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount===1);
     await toggle.check();
+    await page.waitForFunction(()=>!!window.releaseLiveArchive);
+    await toggle.uncheck();
+    await page.evaluate(()=>{window.releaseLiveArchive();window.releaseLiveArchive=null;});
+    await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount===1);
+    await toggle.check();
+    await page.waitForFunction(()=>!!window.releaseLiveArchive);
+    await page.evaluate(()=>window.releaseLiveArchive());
     await page.getByRole('status').filter({hasText:/1 missing weekday labels/}).waitFor({timeout:10000});
     await page.waitForFunction(()=>[...document.querySelectorAll('[data-live-workspace] canvas')].some(canvas=>canvas.width>300&&canvas.height>100));
+    await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount>=81);
+    assert.equal(await page.evaluate(()=>window.liveFixtureChart().chartData.at(-1).close),3810);
     await toggle.uncheck();
+    await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount===1);
     await liveStatus.waitFor({state:'detached'});
     assert.deepEqual(errors, []);
   } finally {

@@ -25,11 +25,13 @@ function createRepresentativeDailyReader(readArchive,readExact,isCurrent=()=>tru
   const {bars,cutoff,missingDays}=await archiveFor(symbol);
   if(!isCurrent())throw Error('Representative history selection changed.');
   if(mode==='older')return {bars:bars.filter(bar=>bar.time<before).slice(-PAGE_SIZE),missingDays};
-  const native=await readExact(symbol,timeframe,before,mode,{exact:true});
-  if(!isCurrent())throw Error('Representative history selection changed.');
-  const tail=native.bars.filter(bar=>bar.time>=cutoff);
   const initial=mode==='initial'?bars.filter(bar=>bar.time<before).slice(-PAGE_SIZE):[];
-  return {bars:[...initial,...tail].slice(-1000),receivedAt:native.receivedAt,missingDays};
+  let native;
+  try{native=await readExact(symbol,timeframe,before,mode,{exact:true});}
+  catch{native=null;}
+  if(!isCurrent())throw Error('Representative history selection changed.');
+  const tail=native?.bars.filter(bar=>bar.time>=cutoff)??[];
+  return {bars:[...initial,...tail].slice(-1000),receivedAt:native?.receivedAt,missingDays,tailUnavailable:!tail.length};
  };
 }
 module.exports={createRepresentativeDailyReader};

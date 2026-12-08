@@ -47,3 +47,11 @@ test('missing or deselected archive never populates a representative page or req
  await assert.rejects(missing('MGC','1d',cutoff,'initial'),/Invalid representative daily archive/);
  assert.equal(exactCalls,0);
 });
+test('archive-only history does not report a fresh native candle',async()=>{
+ const read=createRepresentativeDailyReader(()=>archive,()=>Promise.reject(Error('Unavailable')));
+ const history=createLiveNativeHistory(read,()=>{},()=>cutoff*1000);
+ await history.page('MGC','1d');
+ assert.equal(history.compose('MGC','1d').length,80);
+ assert.equal(history.status('MGC','1d').tailUnavailable,true);
+ assert.equal(history.status('MGC','1d').receivedAt,null);
+});

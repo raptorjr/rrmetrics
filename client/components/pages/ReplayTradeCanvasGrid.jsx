@@ -550,7 +550,13 @@ const ReplayTradeCanvasGrid = ({
     appObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-appearance-colors']});
     if(captureRef)captureRef.current=()=>captureLayout(grid);
     if(drawingDiagnosticsRef)drawingDiagnosticsRef.current=()=>captureDrawingDiagnostics(grid);
-    if(dailyCandleDiagnosticsRef&&nativeHistoryEnabled)dailyCandleDiagnosticsRef.current=()=>captureDailyCandleDiagnostics(grid,symbol=>({contractId:marketFor(symbol)?.key??null,bars:nativeHistoryRef.current.dailyNative(symbol),expectedBars:nativeHistoryRef.current.compose(symbol,'1d'),status:nativeHistoryRef.current.status(symbol,'1d')}));
+    if(dailyCandleDiagnosticsRef&&nativeHistoryEnabled)dailyCandleDiagnosticsRef.current=()=>{
+      const history=historyFor('1d');
+      const report=captureDailyCandleDiagnostics(grid,symbol=>({contractId:marketFor(symbol)?.key??null,
+        bars:history.dailyNative(symbol),expectedBars:history.compose(symbol,'1d'),status:history.status(symbol,'1d')}));
+      if(history===nativeHistoryRef.current)return report;
+      return {...report,source:'Representative daily display. Older archive rows may be adjusted. The native tail may include a forming candle.'};
+    };
     if(holidayDiagnosticsRef&&nativeHistoryEnabled)holidayDiagnosticsRef.current=async()=>{
       const scenario=THANKSGIVING_2026;
       const widget=grid.getWidgets().find(w=>w.getTimeframe()==='1d'&&marketFor(w.getSymbol())?.key===scenario.contractId);
@@ -561,6 +567,7 @@ const ReplayTradeCanvasGrid = ({
       return analyzeHolidaySessions(scenario,native,result?.bars,result?.receivedAt);
     };
     if(dailySessionDiagnosticsRef&&nativeHistoryEnabled)dailySessionDiagnosticsRef.current=async date=>{
+      if(representativeRef.current)throw Error('Switch off representative daily history to compare the native daily session.');
       const window=dailySessionWindow(date);
       const widget=grid.getWidgets()[grid.getActiveIndex()];
       if(!widget||widget.getTimeframe()!=='1d')throw Error('Select a daily chart first.');
@@ -613,7 +620,7 @@ const ReplayTradeCanvasGrid = ({
   useEffect(()=>{if(liveMode&&loadLiveSeries)for(const symbol of cacheRef.current.keys())if(Object.hasOwn(marketSeries??{},symbol))cacheRef.current.delete(symbol);},[marketSeries,liveMode,loadLiveSeries]);
   useEffect(()=>{
     if(!liveMode||!hostStatus)return;
-    for(const widget of gridRef.current?.getWidgets()??[]){const symbol=widget.getSymbol(),tf=widget.getTimeframe(),daily=tf==='1d'&&nativeHistoryEnabled?historyFor(tf).status(symbol,tf):null,series=daily?{status:daily.receivedAt?'Daily candles':'Connecting',receivedAt:daily.receivedAt}:seriesFor(symbol),status=liveChartStatus(series,marketFor(symbol),hostStatusAt||Date.now());widget.setHostStatus(status);widget.getChart().setHostBarCountdown(liveCountdownTimeframe(status,widget.getTimeframe()));}
+    for(const widget of gridRef.current?.getWidgets()??[]){const symbol=widget.getSymbol(),tf=widget.getTimeframe(),daily=tf==='1d'&&nativeHistoryEnabled?historyFor(tf).status(symbol,tf):null,series=daily?{status:daily.receivedAt?'Daily candles':'Connecting',receivedAt:daily.tailUnavailable?null:daily.receivedAt}:seriesFor(symbol),status=liveChartStatus(series,marketFor(symbol),hostStatusAt||Date.now());widget.setHostStatus(status);widget.getChart().setHostBarCountdown(liveCountdownTimeframe(status,widget.getTimeframe()));}
   },[liveMode,hostStatus,hostStatusAt,marketSeries,gridRevision]);
   const appliedJumpRef=useRef(jumpRevision);
   useLayoutEffect(()=>{
@@ -849,6 +856,7 @@ const ReplayTradeCanvasGrid = ({
         if(representative&&cell&&!state?.loading)return createPortal(
           <div role="status" className="absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs text-warning">
             Representative daily history{historyNotice?.error?' · History unavailable':liveStatus?' · '+liveStatus:''}
+            {historyNotice?.tailUnavailable?' · Native daily refresh unavailable':''}
             {historyNotice?.missingDays>0?' · '+historyNotice.missingDays+' missing weekday labels':''}
             {historyNotice?.exhausted?' · Archive limit reached':''}
           </div>,cell,'live-status-'+index);
