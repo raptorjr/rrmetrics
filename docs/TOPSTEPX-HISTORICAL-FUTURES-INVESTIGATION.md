@@ -213,3 +213,26 @@ Restored the original MGCG27 three-pane layout (1h / 5m / 1m), active 1h pane, c
 ### December 8 MGC native intraday provider comparison
 
 The predeclared diagnostic on `ef9070c63c44e2fa31cdb20b763408a3ad2f9728` ran successfully on Babylon. Both November 24 windows (Z26 21:00–22:00 UTC, G27 23:00–00:00 UTC) returned full native 1m/5m/15m/30m/1h coverage. All eight complete aggregate-to-hour comparisons matched all OHLC and volume fields exactly. The last adjusted outgoing close was 3583.8 and first incoming open 3586.0. This establishes the provider-side prototype, not TopstepX equivalence. Independent chart comparison is pending; keep minute activation gated. Do not persist raw candle arrays, interpolate missing slots, or generalize beyond observed retention and verified maps. March MNQ fallback stays diagnostic-only.
+
+### December 8 independent TopstepX MGC November intraday rollover
+
+Checked the ten predeclared provider samples in the existing authenticated MGCG27 continuous chart, fixed UTC and Extended trading hours. Used the ordinary chart interval, Go to and crosshair controls. For each resolution the two samples were the adjacent displayed bars on either side of the 22:00–23:00 UTC maintenance break on November 24, 2026. The outgoing candidate is MGCZ26 with +289 ticks (+28.9 points) to each OHLC field. The incoming candidate is MGCG27 with zero adjustment. Prices are O/H/L/C and deltas are TopstepX minus the reconstruction.
+
+| Interval | UTC | Delivery | TopstepX O/H/L/C | Price deltas (ticks) | Expected volume | Chart volume | Volume comparison |
+| --- | --- | --- | --- | --- | ---: | ---: | --- |
+| 1m | 21:59 | Z26 | 3583.3 / 3584.4 / 3583.3 / 3583.8 | 0 / 0 / 0 / 0 | 94 | 94 | Exact, delta 0 |
+| 5m | 21:55 | Z26 | 3582.3 / 3584.4 / 3582.1 / 3583.8 | 0 / 0 / 0 / 0 | 244 | 244 | Exact, delta 0 |
+| 15m | 21:45 | Z26 | 3580.7 / 3584.4 / 3580.4 / 3583.8 | 0 / 0 / 0 / 0 | 815 | 815 | Exact, delta 0 |
+| 30m | 21:30 | Z26 | 3579.8 / 3584.4 / 3579.4 / 3583.8 | 0 / 0 / 0 / 0 | 1435 | 1.44K | Compatible, exact delta unavailable |
+| 1h | 21:00 | Z26 | 3580.2 / 3584.4 / 3576.9 / 3583.8 | 0 / 0 / 0 / 0 | 3615 | 3.62K | Compatible, exact delta unavailable |
+| 1m | 23:00 | G27 | 3586.0 / 3590.0 / 3584.7 / 3588.5 | 0 / 0 / 0 / 0 | 305 | 305 | Exact, delta 0 |
+| 5m | 23:00 | G27 | 3586.0 / 3591.6 / 3584.7 / 3587.0 | 0 / 0 / 0 / 0 | 723 | 723 | Exact, delta 0 |
+| 15m | 23:00 | G27 | 3586.0 / 3591.6 / 3583.7 / 3590.0 | 0 / 0 / 0 / 0 | 1998 | 2K | Compatible, exact delta unavailable |
+| 30m | 23:00 | G27 | 3586.0 / 3596.1 / 3583.7 / 3593.6 | 0 / 0 / 0 / 0 | 4675 | 4.67K | Compatible, exact delta unavailable |
+| 1h | 23:00 | G27 | 3586.0 / 3596.1 / 3575.0 / 3577.9 | 0 / 0 / 0 / 0 | 10406 | 10.41K | Compatible, exact delta unavailable |
+
+All ten candles were available, and all 40 price fields match at the 0.1-point tick. Volume matches exactly where the chart showed integers (5/5). The five abbreviated labels are compatible with the expected counts under two-decimal thousands formatting with trailing zeros stripped, including JavaScript `(4675 / 1000).toFixed(2) === "4.67"`. This check does not establish the chart formatter implementation or the five hidden exact volumes.
+
+The sampled boundary and offset are consistent at all five resolutions. The outgoing close is 3583.8 and incoming open 3586.0 throughout, preserving the +2.2 point roll gap. This supports a scoped MGC intraday activation for the verified Z26→G27 map and tested native resolutions, conditional on explicit coverage and capability wiring. A single cutover does not establish historical coverage beyond the sampled windows, other markets, automatic roll inference or future anchor validity. See [architecture decision](HISTORICAL-MARKET-DATA-ARCHITECTURE.md#independent-mgc-intraday-verdict-and-activation-scope).
+
+Restored the layout as observed at the start of this test: MGCG27 daily / 5m / 1m, 1m active, collapsed indicator legends, Berlin (UTC+1), and ETH. The 15-minute item was confirmed to be unfavorited. No provider login, order action, private endpoint inspection or production-code change. Shared Babylon instructions revision `912f3bb`.
