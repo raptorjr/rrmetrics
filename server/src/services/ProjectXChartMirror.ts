@@ -4,6 +4,7 @@ import {MirrorError,providerRetryDelay} from './ProjectXAccountMirror';
 type Route='Contract/available'|'History/retrieveBars';
 type Row=Record<string,unknown>;
 import type {NativeArchiveBatch} from '../db/projectx-candle-archive';
+import {mergeArchivedNativePage,type NativeArchiveRead} from './ProjectXArchiveChartHistory';
 type ProviderTiming=(ms:number)=>void;
 export type NativeArchiveCapture=(batch:NativeArchiveBatch)=>void;
 const elapsed=(at:number)=>Math.max(0,Math.round(performance.now()-at));
@@ -44,7 +45,7 @@ export function validChartHistoryPage(value:unknown,now=Date.now()):value is Cha
 }
 // An exclusive, aligned history cursor; provider requests use native minutes/hours.
 // A wide calendar window tolerates weekends/holidays. No invented bars.
-export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:ProviderTiming,minimumStart?:number,captureNative?:NativeArchiveCapture){
+export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:ProviderTiming,minimumStart?:number,captureNative?:NativeArchiveCapture,readArchive?:NativeArchiveRead){
  if(!text(contractId,128)||!validChartHistoryPage(page,now())||minimumStart!==undefined&&(!Number.isSafeInteger(minimumStart)||minimumStart<0||minimumStart>=page.before))throw invalid();
  if(page.timeframe==='1d'){
   const partial=page.dailyMode!=='older',day=86400000,limit=1000,startAt=Math.max(minimumStart??0,page.before-(page.dailyMode==='refresh'?7:400)*day);
@@ -61,7 +62,8 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
   const bars=[...map.values()].sort((a,b)=>a.time-b.time),receivedAt=now();
   // Daily partial snapshots have provider-owned session labels; never archive them as completed.
   if(!partial)captureNative?.({contractId,timeframe:'1d',requestedFrom:startAt,requestedUntil:page.before,receivedAt,sourceLimitReached:rows.length===limit,bars});
-  return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt,sourceLimitReached:rows.length===limit,bars};
+  const merged=await mergeArchivedNativePage(bars,contractId,page.timeframe,page.before,startAt,minimumStart??0,rows.length===limit,partial?undefined:readArchive);
+  return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt,sourceLimitReached:rows.length===limit,...merged};
  }
  const seconds=HISTORY_INTERVALS[page.timeframe],step=seconds*1000,limit=1000,endAt=page.before;
  // Use the verified hourly source for multi-hour intervals. This avoids
@@ -92,7 +94,8 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
   if(!prior)buckets.set(time,{...b,time});
   else{prior.high=Math.max(prior.high,b.high);prior.low=Math.min(prior.low,b.low);prior.close=b.close;prior.volume+=b.volume;}
  }
- return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt,sourceLimitReached:rows.length===limit,bars:[...buckets.values()]};
+ const merged=await mergeArchivedNativePage([...buckets.values()],contractId,page.timeframe,page.before,startAt,minimumStart??0,rows.length===limit,readArchive);
+ return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt,sourceLimitReached:rows.length===limit,...merged};
 }
 export async function readChartBars(token:string,contractId:string,initial:boolean,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,completedMinute?:number,onProviderTiming?:ProviderTiming,captureNative?:NativeArchiveCapture){
  if(!text(contractId,128)||typeof initial!=='boolean')throw invalid();

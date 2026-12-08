@@ -100,3 +100,14 @@ test('archive captures only completed native minutes and original hourly source,
  await readChartHistoryPage('fixture',contract.id,{timeframe:'1d',before:boundary,dailyMode:'initial'},signal,(async()=>response('bars',[])) as typeof fetch,()=>at,undefined,undefined,b=>seen.push(b));
  assert.equal(seen.length,2);
 });
+
+test('archive-backed history captures only real provider rows and merges same-resolution saved bars after a successful empty response',async()=>{
+ const before=Date.parse('2026-12-08T12:00Z'),saved={time:(before-20*86400000)/1000,open:100,high:101,low:99,close:100,volume:12},seen:any[]=[];
+ const result=await readChartHistoryPage('fixture',contract.id,{timeframe:'1m',before},signal,(async()=>response('bars',[])) as typeof fetch,()=>before+1000,undefined,undefined,b=>seen.push(b),async(id,tf,cursor)=>{
+  assert.equal(id,contract.id);assert.equal(tf,'1m');assert.equal(cursor,before/1000);return [saved];
+ });
+ assert.deepEqual(result.bars,[saved]);assert.deepEqual(seen[0].bars,[]);assert.equal(result.archiveRows,1);
+ const daily=await readChartHistoryPage('fixture',contract.id,{timeframe:'1d',before,dailyMode:'refresh'},signal,(async()=>response('bars',[])) as typeof fetch,()=>before+1000,undefined,undefined,undefined,async()=>{throw Error('must not read');});
+ assert.equal(daily.archiveReadStatus,undefined);
+ await assert.rejects(readChartHistoryPage('fixture',contract.id,{timeframe:'1m',before},signal,(async()=>new Response('',{status:401})) as typeof fetch,()=>before+1000,undefined,undefined,undefined,async()=>[saved]),MirrorError);
+});

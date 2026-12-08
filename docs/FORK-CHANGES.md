@@ -937,3 +937,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Remove technical continuous-history and archive cursor rows from normal live charts. Move current status into Connections diagnostics; retire completed fixed historical experiments and drawing/Thanksgiving diagnostic menu controls, preserving User Hub, generic daily-session checks, timings and verified-map registration.
 
 - Add verified native Parquet cold partitions and a hybrid archive reader; keep recent and corrected candles in SQLite, compact eligible older months in local maintenance without collecting new markets.
+
+- Supplement completed native live chart history with owner-scoped SQLite/Parquet archive rows. Provider prices win overlaps; continuous maps apply the exact same adjustment to locally saved originals. No archive use for forming candles or unverified resolutions.

@@ -155,3 +155,14 @@ test('continuous history archive capture uses exact delivery prices before adjus
  assert.equal(seen.length,1);assert.equal(seen[0].contractId,z);assert.equal(seen[0].bars[0].open,100.1);assert.equal(result.bars[0].open,129);
  assert.equal(Object.hasOwn(seen[0].bars[0],'adjustmentTicks'),false);
 });
+
+test('saved native history uses selected map segment, exact adjustment once and exclusive scope floor',async()=>{
+ const before=ms('2026-11-24T23:00Z'),saved={time:ms('2026-11-24T21:55Z')/1000,open:100.1,high:101.1,low:99.1,close:100.1,volume:12};
+ const r=await readContinuousHistoryPage('fixture',map,{timeframe:'5m',before},signal,(async()=>response([])) as typeof fetch,now,undefined,scope,undefined,async(id,tf,cursor)=>{
+  assert.equal(id,z);assert.equal(tf,'5m');assert.equal(cursor,before/1000);
+  return [{...saved,time:ms('2026-11-24T20:55Z')/1000},saved];
+ });
+ assert.deepEqual(r.bars,[{...saved,open:129,high:130,low:128,close:129,sourceContractId:z,adjustmentTicks:289}]);assert.equal(r.archiveRows,1);
+ const invalid=await readContinuousHistoryPage('fixture',map,{timeframe:'5m',before},signal,(async()=>response([bar('2026-11-24T21:55Z',100.1)])) as typeof fetch,now,undefined,scope,undefined,async()=>[{...saved,open:100.12}]);
+ assert.equal(invalid.archiveReadStatus,'unavailable');assert.equal(invalid.bars[0].open,129);
+});

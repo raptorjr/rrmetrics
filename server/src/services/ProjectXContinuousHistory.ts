@@ -1,4 +1,5 @@
 import {readChartHistoryPage,type ChartHistoryPage,type NativeArchiveCapture} from './ProjectXChartMirror';
+import type {NativeArchiveRead} from './ProjectXArchiveChartHistory';
 import type {ContinuousLiveMap} from '../db/projectx-market-registry';
 import {MirrorError} from './ProjectXAccountMirror';
 const invalid=()=>new MirrorError(502,'Invalid continuous history response.');
@@ -46,13 +47,18 @@ export function continuousHistoryPlan(map:ContinuousLiveMap,page:ChartHistoryPag
  if(daily&&page.dailyMode==='refresh'&&index!==starts.length-1)throw invalid();
  return {segment:map.segments[index],start:Math.max(floor,starts[index]),previous:index>0&&starts[index]>floor,older:index<starts.length-1};
 }
-export async function readContinuousHistoryPage(token:string,map:ContinuousLiveMap,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:(ms:number)=>void,scope?:NativeIntradayScope,captureNative?:NativeArchiveCapture){
+export async function readContinuousHistoryPage(token:string,map:ContinuousLiveMap,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:(ms:number)=>void,scope?:NativeIntradayScope,captureNative?:NativeArchiveCapture,readArchive?:NativeArchiveRead){
  const {scale,units}=tickUnits(map.tickSize);
  const plan=continuousHistoryPlan(map,page,scope);
  const base={contractId:map.contractId,timeframe:page.timeframe,before:page.before,continuousVersion:map.version};
  if(!plan)return {...base,searchedFrom:page.before,receivedAt:now(),bars:[],nextBefore:null,sourceContractId:null};
  const actualPage=plan.older&&page.timeframe==='1d'?{...page,dailyMode:'older' as const}:page;
- const result=await readChartHistoryPage(token,plan.segment.contractId,actualPage,signal,fetcher,now,onProviderTiming,plan.start,captureNative);
+ const validatedArchive:NativeArchiveRead|undefined=readArchive?async(...args)=>{
+  const rows=await readArchive(...args);
+  if(rows.some(b=>(page.timeframe==='1d'&&plan.older&&b.time%86400!==0)||(['open','high','low','close'] as const).some(k=>{const ticks=b[k]/map.tickSize,rounded=Math.round(ticks);return !Number.isSafeInteger(rounded)||Math.abs(ticks-rounded)>1e-6||!Number.isSafeInteger((rounded+plan.segment.adjustmentTicks)*units);})))throw invalid();
+  return rows;
+ }:undefined;
+ const result=await readChartHistoryPage(token,plan.segment.contractId,actualPage,signal,fetcher,now,onProviderTiming,plan.start,captureNative,validatedArchive);
  const fields=['open','high','low','close'] as const;
  const bars=result.bars.map(b=>{
   // No rounding of off-tick prices or unverified daily date keys.
