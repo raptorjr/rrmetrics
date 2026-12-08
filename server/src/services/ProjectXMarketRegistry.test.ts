@@ -1,0 +1,46 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import {projectXMarketKey,observeProjectXContracts,readProjectXContracts,appendProjectXRollMap,readProjectXRollMap} from '../db/projectx-market-registry';
+const market='CON.F.US.MGC',a=market+'.Q26',b=market+'.Z26';
+const fixture=()=>{
+ const db=new Database(':memory:');db.pragma('foreign_keys=ON');
+ const schema=fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8');
+ db.exec(schema);db.exec(schema); // existing installation, repeated startup
+ db.exec("INSERT INTO profiles(id,email,password_hash) VALUES('a','a@test.invalid','fixture'),('b','b@test.invalid','fixture'); INSERT INTO broker_connections(id,owner,broker) VALUES('one','a','projectx'),('two','b','projectx');");
+ return db;
+};
+const obs=(id:string,activeContract:boolean,tickSize=.1)=>({id,name:id,activeContract,tickSize,tickValue:1});
+test('catalogue refresh retains disappeared contracts and never invents inactive status',()=>{
+ const db=fixture();
+ try{
+  assert.equal(projectXMarketKey(a),market);assert.equal(projectXMarketKey(market),null);
+  observeProjectXContracts(db,'a','one',[obs(a,true)],'catalogue',100);
+  observeProjectXContracts(db,'a','one',[obs(b,true)],'catalogue',200);
+  observeProjectXContracts(db,'a','one',[obs(a,false)],'exact-lookup',300);
+  observeProjectXContracts(db,'a','one',[obs(a,true)],'catalogue',150);
+  const rows=readProjectXContracts(db,'a','one',market) as {contract_id:string;last_active:number;first_seen_ms:number;last_seen_ms:number}[];
+  assert.deepEqual(rows.map(r=>[r.contract_id,r.last_active,r.first_seen_ms,r.last_seen_ms]),[[a,0,100,300],[b,1,200,200]]);
+  assert.throws(()=>readProjectXContracts(db,'b','one',market));assert.deepEqual(readProjectXContracts(db,'b','two',market),[]);
+  assert.throws(()=>observeProjectXContracts(db,'b','one',[obs(b,true)],'catalogue',400));
+ }finally{db.close();}
+});
+test('versioned roll map preserves immutable evidence, rejects missing or incompatible delivery, and cascades on connection deletion',()=>{
+ const db=fixture();
+ try{
+  observeProjectXContracts(db,'a','one',[obs(a,false),obs(b,true)],'catalogue',100);
+  const map={marketKey:market,evidence:'sample-verified' as const,tickSize:.1,segments:[{contractId:a,firstTradingDate:'2026-06-01',firstHourUtc:'2026-05-31T22:00:00.000Z',adjustmentTicks:594},{contractId:b,firstTradingDate:'2026-07-29',firstHourUtc:'2026-07-28T22:00:00.000Z',adjustmentTicks:0}]};
+  assert.equal(appendProjectXRollMap(db,'a','one',map,200),1);
+  assert.equal(appendProjectXRollMap(db,'a','one',{...map,evidence:'candidate',segments:[{...map.segments[0],adjustmentTicks:600},map.segments[1]]},300),2);
+  assert.equal((readProjectXRollMap(db,'a','one',market,1)?.segments[0] as {adjustment_ticks:number}).adjustment_ticks,594);
+  assert.throws(()=>appendProjectXRollMap(db,'a','one',{...map,tickSize:.25}));
+  assert.throws(()=>appendProjectXRollMap(db,'a','one',{...map,segments:[map.segments[1],map.segments[0]]}));
+  assert.throws(()=>appendProjectXRollMap(db,'a','one',{...map,segments:[{...map.segments[0],contractId:market+'.G27'},map.segments[1]]}));
+  assert.throws(()=>readProjectXRollMap(db,'b','one',market,1));
+  db.prepare('DELETE FROM broker_connections WHERE id=?').run('one');
+  assert.equal((db.prepare('SELECT count(*) AS n FROM projectx_roll_map_versions').get() as {n:number}).n,0);
+  assert.equal((db.prepare('SELECT count(*) AS n FROM projectx_roll_map_segments').get() as {n:number}).n,0);
+ }finally{db.close();}
+});

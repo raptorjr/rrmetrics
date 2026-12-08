@@ -723,3 +723,52 @@ CREATE TABLE IF NOT EXISTS live_workspace_selection (
  broker_connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
  account_id INTEGER NOT NULL CHECK(account_id>0)
 );
+
+
+-- ProjectX delivery metadata only. The exact provider identity is never
+-- replaced by a continuous market alias. A missing catalogue row is not
+-- evidence that a contract expired or became inactive.
+CREATE TABLE IF NOT EXISTS projectx_market_contracts (
+ broker_connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
+ contract_id TEXT NOT NULL,
+ market_key TEXT NOT NULL,
+ name TEXT NOT NULL,
+ symbol_id TEXT,
+ tick_size REAL CHECK(tick_size IS NULL OR tick_size>0),
+ tick_value REAL CHECK(tick_value IS NULL OR tick_value>0),
+ last_active INTEGER NOT NULL CHECK(last_active IN (0,1)),
+ first_seen_ms INTEGER NOT NULL CHECK(first_seen_ms>=0),
+ last_seen_ms INTEGER NOT NULL CHECK(last_seen_ms>=first_seen_ms),
+ observation_source TEXT NOT NULL CHECK(observation_source IN ('catalogue','exact-lookup')),
+ PRIMARY KEY(broker_connection_id,contract_id),
+ UNIQUE(broker_connection_id,market_key,contract_id)
+);
+CREATE INDEX IF NOT EXISTS idx_projectx_market_contracts_market
+ ON projectx_market_contracts(broker_connection_id,market_key,last_seen_ms);
+-- Append-only versioned roll-map metadata. No prices or historical bars
+-- are archived here. Each segment starts at a UTC instant; daily labels
+-- are explicit and separate. No implicit latest-version activation.
+CREATE TABLE IF NOT EXISTS projectx_roll_map_versions (
+ broker_connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
+ market_key TEXT NOT NULL,
+ version INTEGER NOT NULL CHECK(version>0),
+ evidence TEXT NOT NULL CHECK(evidence IN ('sample-verified','candidate')),
+ method TEXT NOT NULL CHECK(method='prior-session-close-additive'),
+ tick_size REAL NOT NULL CHECK(tick_size>0),
+ recorded_at_ms INTEGER NOT NULL CHECK(recorded_at_ms>=0),
+ PRIMARY KEY(broker_connection_id,market_key,version)
+);
+CREATE TABLE IF NOT EXISTS projectx_roll_map_segments (
+ broker_connection_id TEXT NOT NULL,
+ market_key TEXT NOT NULL,
+ version INTEGER NOT NULL,
+ ordinal INTEGER NOT NULL CHECK(ordinal>=0),
+ contract_id TEXT NOT NULL,
+ first_trading_date TEXT NOT NULL,
+ first_hour_utc TEXT NOT NULL,
+ adjustment_ticks INTEGER NOT NULL,
+ PRIMARY KEY(broker_connection_id,market_key,version,ordinal),
+ UNIQUE(broker_connection_id,market_key,version,contract_id),
+ FOREIGN KEY(broker_connection_id,market_key,version) REFERENCES projectx_roll_map_versions(broker_connection_id,market_key,version) ON DELETE CASCADE,
+ FOREIGN KEY(broker_connection_id,market_key,contract_id) REFERENCES projectx_market_contracts(broker_connection_id,market_key,contract_id) ON DELETE CASCADE
+);
