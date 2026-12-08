@@ -19,10 +19,10 @@ function initializeStreamSeries(item,buffer,fallbackCutoff){
  return {series,cutoff,seeded:!!seed};
 }
 function createStreamingChartSource({request,readEvents,signal,onChange,onStatus,onRevoked,now=Date.now,diagnostics=null}){
- let markets=[],history={},streamed={},visible=[],started=false,stopped=false,cycle=null,restartTimer=null,closureTimer=null;
+ let markets=[],history={},streamed={},archives={},visible=[],started=false,stopped=false,cycle=null,restartTimer=null,closureTimer=null;
  const alive=()=>!stopped&&!signal.aborted;
- const publish=()=>{if(alive())onChange({markets,series:{...history,...streamed}});};
- const rest=createRestChartSource({request,signal,now,polling:false,diagnostics,onChange:data=>{markets=data.markets;history=data.series;publish();},onStatus});
+ const publish=()=>{if(alive())onChange({markets,series:{...history,...streamed},archives});};
+ const rest=createRestChartSource({request,signal,now,polling:false,diagnostics,onChange:data=>{markets=data.markets;history=data.series;archives=data.archives??{};publish();},onStatus});
  const current=c=>alive()&&cycle===c&&!c.controller.signal.aborted;
  const selectedMarkets=()=>markets.filter(m=>visible.includes(m.displaySymbol));
  const closed=()=>allScheduledClosed(selectedMarkets(),now());

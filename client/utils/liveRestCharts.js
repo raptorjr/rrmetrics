@@ -2,6 +2,7 @@
 const {LIVE_INTERVALS}=require('./liveMarketCatalogue');
 const {chartRequestDetails,safeChartServerTiming}=require('./liveChartLoadDiagnostics');
 const {selectLiveStartupMarket}=require('./liveWorkspaceLayout');
+const {createSelectedMarketArchiveScheduler}=require('./liveSelectedMarketArchive');
 // Background REST polling still has a cadence; startup/history uses server admission.
 const MAX_BARS=5000,REST_POLL_MS=2250;
 const NATIVE_CONTINUOUS_INTERVALS=['1m','5m','15m','30m'];
@@ -35,10 +36,10 @@ function mergeRestBars(previous,incoming,initial=false){
  return result.length===previous.length&&result.every((b,i)=>b===previous[i])?previous:result;
 }
 function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,polling=true,diagnostics=null}){
- let markets=[],series={},visible=[],cursor=0,timer=null,nextAt=0,stopped=false,queue=Promise.resolve(),primary=null;
+ let markets=[],series={},archives={},visible=[],cursor=0,timer=null,nextAt=0,stopped=false,queue=Promise.resolve(),primary=null,queued=0,archiveEnabled=false;
  const pending=new Map();
  const alive=()=>!stopped&&!signal.aborted;
- const publish=()=>{if(alive())onChange({markets,series:{...series}});};
+ const publish=()=>{if(alive())onChange({markets,series:{...series},archives:{...archives}});};
  const wait=ms=>new Promise((resolve,reject)=>{
   if(!alive()){reject(Error('Chart request cancelled.'));return;}
   const done=()=>{signal.removeEventListener('abort',abort);resolve();};
@@ -46,7 +47,8 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
   const abort=()=>{clearTimeout(id);signal.removeEventListener('abort',abort);reject(Error('Chart request cancelled.'));};
   signal.addEventListener('abort',abort,{once:true});
  });
- function serial(action,body){
+ function serial(action,body,background=false){
+  queued++;
   const finish=diagnostics?.start('REST queued request',chartRequestDetails(action,body)),enqueued=diagnostics?.elapsed();
   let queueMs=null,waitMs=0,requestMs=0,attempts=0,rateLimits=0,providerRateLimits=0,localThrottles=0,serverTiming=null,count=null;
   const task=queue.catch(()=>{}).then(async()=>{
@@ -62,14 +64,16 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
     catch(e){
      if(diagnostics)requestMs+=diagnostics.elapsed()-sent;
      if(e.status===429){rateLimits++;if(e.code==='provider_rate_limited'||e.code==='unknown')providerRateLimits++;else localThrottles++;}
-     nextAt=now()+(e.status===429?(e.retryAfterMs??60000)+500:5000);
+     if(!background||e.status===429&&['provider_rate_limited','unknown'].includes(e.code))nextAt=now()+(e.status===429?(e.retryAfterMs??60000)+500:5000);
+     if(background)throw e;
      if(e.status!==429||e.code==='provider_rate_limited'||e.code==='unknown'||retry===2)throw e;
     }
    }
   });
   const measured=task.then(value=>{finish?.({outcome:'ok',queueMs,waitMs,requestMs,attempts,rateLimits,providerRateLimits,localThrottles,serverTiming,count});return value;},error=>{finish?.({outcome:alive()?'failed':'cancelled',queueMs,waitMs,requestMs,attempts,rateLimits,providerRateLimits,localThrottles,httpStatus:Number.isInteger(error?.status)?error.status:null});throw error;});
-  queue=measured;return measured;
+  queue=measured.finally(()=>{queued--;});return queue;
  }
+ const archive=createSelectedMarketArchiveScheduler({request:key=>serial('market-archive-step',{contractId:key},true),signal,selected:()=>visible.map(symbol=>markets.find(m=>m.displaySymbol===symbol)).filter(Boolean),ready:m=>!!series[m.displaySymbol]&&series[m.displaySymbol].archiveStatus==='saved',canRun:()=>archiveEnabled&&queued===0&&now()>=nextAt,onUpdate:(symbol,data)=>{archives={...archives,[symbol]:data};publish();}});
  function load(symbol,refresh=false){
   if(!alive())return Promise.reject(Error('Chart request cancelled.'));
   if(pending.has(symbol))return pending.get(symbol);
@@ -85,7 +89,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
    if(diagnostics)diagnostics.mark('minute merge',{contract:market.key,timeframe:'1m',count:candles.length,durationMs:diagnostics.elapsed()-mergedAt});
    const requestedEndAt=data.requestedEndAt;
    const partialBar=Number.isFinite(requestedEndAt)?data.bars.find(b=>b.time*1000===Math.floor(requestedEndAt/60000)*60000)??null:null;
-   const item={market,contract:market.contract,baseTimeframe:'1m',candles,price:candles.at(-1)?.close,receivedAt:data.receivedAt,requestedEndAt,partialBar,status:'REST candles'};
+   const item={market,contract:market.contract,baseTimeframe:'1m',candles,price:candles.at(-1)?.close,receivedAt:data.receivedAt,requestedEndAt,partialBar,archiveStatus:data.archiveStatus,status:'REST candles'};
    series={...series,[symbol]:item};
    const keys=Object.keys(series).filter(s=>!visible.includes(s)&&s!==symbol&&s!==primary?.displaySymbol).sort((a,b)=>series[a].receivedAt-series[b].receivedAt);
    while(Object.keys(series).length>24&&keys.length)delete series[keys.shift()];
@@ -141,6 +145,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
    onStatus('Loading Topstep markets…');
    const result=await serial('market-catalogue',{});
    if(!alive())return;
+   archiveEnabled=result.archiveSupported===true;
    markets=providerChartMarkets(result.contracts,result.continuousHistories??result.continuousHistory);
    if(!markets.length){onStatus('No contracts returned by Topstep.');publish();return;}
    const savedLayout=await initialLayout;
@@ -148,10 +153,10 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
    primary=selectLiveStartupMarket(markets,savedLayout);
    visible=[primary.displaySymbol];publish();
    await load(primary.displaySymbol);
-   if(alive()){onStatus(polling?'REST candles · no tick stream':'REST history ready');if(polling)timer=setTimeout(tick,Math.max(REST_POLL_MS,nextAt-now()));}
+   if(alive()){if(archiveEnabled)archive.start();onStatus(polling?'REST candles · no tick stream':'REST history ready');if(polling)timer=setTimeout(tick,Math.max(REST_POLL_MS,nextAt-now()));}
   }catch(e){if(alive()){onStatus(e.message);if(polling&&markets.length)timer=setTimeout(tick,Math.max(REST_POLL_MS,nextAt-now()));}}
  }
- function stop(){stopped=true;clearTimeout(timer);}
+ function stop(){stopped=true;clearTimeout(timer);archive.stop();}
  signal.addEventListener('abort',stop,{once:true});
  return {start,load,setVisible,stop,readCompletedMinute,readHistoricalPage};
 }
