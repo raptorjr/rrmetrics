@@ -7,6 +7,7 @@ import { ensureLocalUser } from './db/profiles';
 import { refreshExpiringBrokerTokens } from './scheduled/broker-refresh';
 import * as pxConnDb from './db/projectx-connections';
 import {runProjectXArchiveCompaction} from './services/ProjectXArchiveParquet';
+import {pollPersistentProjectXArchive} from './routes/live';
 
 const BROKER_REFRESH_INTERVAL_MS = 60 * 60 * 1000; // hourly
 const PROJECTX_AUTO_SYNC_POLL_INTERVAL_MS = 15 * 1000;
@@ -120,6 +121,8 @@ const main = async () => {
   // Local-only maintenance; compact at most one eligible monthly partition per run.
   const compactArchive=()=>runProjectXArchiveCompaction().catch(()=>console.error('[ProjectX Archive] Local partition maintenance failed; SQLite copies retained if verification did not complete.'));
   setInterval(compactArchive, 5*60*1000);
+  // Reuse enrolled contracts and the existing token/Live history budget.
+  setInterval(()=>pollPersistentProjectXArchive(getDb(),env).catch(()=>console.error('[ProjectX Archive] Collection step failed.')),20000);
 
 };
 

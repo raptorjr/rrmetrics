@@ -18,7 +18,9 @@ import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,r
 import {readContinuousHistoryPage,continuousHistoryPlan,verifiedNativeIntradayScope} from '../services/ProjectXContinuousHistory';
 import { readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
-import {getProjectXArchive,selectArchiveDelivery,recordArchiveBatch,planArchiveWindow,commitArchiveWindow,archiveProgress,type NativeArchiveBatch} from '../db/projectx-candle-archive';
+import {getProjectXArchive,existingProjectXArchive,selectArchiveDelivery,recordArchiveBatch,archiveCollectionEnabled,setArchiveCollectionEnabled,archiveCollectionStatus,type NativeArchiveBatch} from '../db/projectx-candle-archive';
+import {createPersistentArchiveCollector,type ArchivePermit} from '../services/ProjectXArchiveCollector';
+import {createHash} from 'node:crypto';
 import {readHybridArchivedCandles,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,verifyLiveAuthorization,issueTrustedLiveSession,LIVE_TRUST_SECONDS } from '../services/live-access';
@@ -208,6 +210,63 @@ live.post('/api/live/mirror',async c=>{
 // per provider, cache discovery, and never authenticate or expose a bearer.
 const chartActive=new Set<string>(),chartNext=new Map<string,number>(),chartCatalogues=new Map<string,{at:number;contracts:ChartContract[]}>();
 const chartHistoryBudget=createLiveChartRequestBudget();
+const archiveRejectedTokens=new Map<string,string>();
+// No new login or catalogue lookup: only a still-authorized stored journal
+// token for an already enrolled delivery, with the same Live history gate.
+let persistentArchiveRunning=false;
+export async function pollPersistentProjectXArchive(db:Db,env:Env){
+ if(persistentArchiveRunning||!readLiveAccessDigest())return;
+ const archive=existingProjectXArchive();if(!archive)return;
+ persistentArchiveRunning=true;
+ try{
+  const collector=createPersistentArchiveCollector({
+   acquire:async(target):Promise<ArchivePermit|null>=>{
+    const {ownerId,connectionId:id}=target,at=Date.now(),digest=readLiveAccessDigest();
+    const free=()=>!chartActive.has(id)&&(chartNext.get(id)??0)<=Date.now()&&!(mirrorNext.get(id)?.source==='provider'&&mirrorNext.get(id)!.until>Date.now());
+    if(!digest||!free()||!archiveCollectionEnabled(archive,ownerId,id))return null;
+    const connection=await brokerDb.findById(db,id),px=await pxConnDb.findByBrokerConnectionId(db,id);
+    if(!connection||connection.owner!==ownerId||connection.broker!=='projectx'||!liveProviderEnabled(db,id)||!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at,at))return null;
+    const fingerprint=createHash('sha256').update(px.access_token).digest('hex');
+    if(archiveRejectedTokens.get(id)===fingerprint)return null;
+    const token=await decrypt(px.access_token,env.ENCRYPTION_KEY);
+    if(!free()||!archiveCollectionEnabled(archive,ownerId,id)||readLiveAccessDigest()!==digest)return null;
+    const admission=chartHistoryBudget.reserve();
+    if(!admission.allowed)return null;
+    chartActive.add(id);
+    return {token,authorized:async()=>{
+      const current=await brokerDb.findById(db,id),stored=await pxConnDb.findByBrokerConnectionId(db,id);
+      return readLiveAccessDigest()===digest&&!!current&&current.owner===ownerId&&current.broker==='projectx'&&liveProviderEnabled(db,id)&&stored?.access_token===px.access_token&&validMirrorTokenExpiry(stored.token_expires_at);
+     },release:()=>{chartActive.delete(id);},
+     backoff:ms=>{chartHistoryBudget.backoff(ms);chartNext.set(id,Date.now()+ms);},
+     rejectToken:()=>{archiveRejectedTokens.set(id,fingerprint);}};
+   },
+   read:async(token,target,window,signal)=>{
+    const native:NativeArchiveBatch[]=[];
+    await readChartHistoryPage(token,target.contractId,{timeframe:'1m',before:window.end},signal,fetch,Date.now,undefined,window.start,b=>native.push(b));
+    if(native.length!==1)throw Error('Invalid archive response.');
+    return native[0];
+   }
+  });
+  await collector.step(archive);
+ }finally{persistentArchiveRunning=false;}
+}
+// Browser status polling and an explicit advanced pause control are local
+// only. Retain the original step URL for cached clients; it no longer
+// issues provider requests now that the server owns collection.
+live.post('/api/live/market-archive-step',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId,contractId=body?.contractId;
+ if(typeof id!=='string'||!id||id.length>128||contractId!==undefined&&(typeof contractId!=='string'||!contractId||contractId.length>128)||body.enabled!==undefined&&typeof body.enabled!=='boolean')return c.json({error:'Invalid archive settings.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
+ if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
+ try{
+  const archive=body.enabled!==undefined?getProjectXArchive():existingProjectXArchive();
+  if(!archive)return c.json({collectionEnabled:true,enrolled:0,...(contractId?{contractId,status:'not-selected'}:{})});
+  if(body.enabled!==undefined)setArchiveCollectionEnabled(archive,user.id,id,body.enabled);
+  return c.json(archiveCollectionStatus(archive,user.id,id,contractId));
+ }catch{return c.json({error:'Local history archive unavailable.'},502);}
+});
+
 // Explicit local verified-map registration; no provider session or history fetch.
 live.post('/api/live/market-registry',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,action=body?.action;
@@ -218,7 +277,7 @@ live.post('/api/live/market-registry',async c=>{
  try{return c.json(action==='register-mgc'?registerSampleVerifiedMgcMap(db,user.id,id):action==='register-mnq'?registerSampleVerifiedMnqMap(db,user.id,id):{status:'inspected',...(action==='inspect-mnq'?inspectMnqRegistry(db,user.id,id):inspectMgcRegistry(db,user.id,id))});}
  catch{return c.json({error:'Market registry unavailable.'},500);}
 });
-for(const kind of ['market-catalogue','market-bars','market-history-probe','market-archive-step'] as const)live.post('/api/live/'+kind,async c=>{
+for(const kind of ['market-catalogue','market-bars','market-history-probe'] as const)live.post('/api/live/'+kind,async c=>{
  const started=performance.now();let providerMs=0;
  const captureProvider=(ms:number)=>{providerMs=ms;};
  const timing=(source:'provider'|'cache',readAt:number)=>({source,serverMs:Math.max(0,Math.round(performance.now()-started)),providerMs,normalizeMs:Math.max(0,Math.round(performance.now()-readAt-providerMs))});
@@ -274,21 +333,6 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe','mark
    const continuousHistory=continuousHistories.find(m=>m.contractId==='CON.F.US.MGC.G27')??null;
    return c.json({...result,continuousHistory,continuousHistories,registryStatus,archiveSupported:true,timing:timing(catalogueCached?'cache':'provider',readAt)});
   }
-  if(kind==='market-archive-step'){
-   if(typeof body.contractId!=='string'||!cached?.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
-   const archive=getProjectXArchive(),progress=archiveProgress(archive,user.id,id,body.contractId);
-   if(!progress)return c.json({contractId:body.contractId,status:'not-selected'});
-   const window=planArchiveWindow(archive,user.id,id,body.contractId);
-   if(!window)return c.json({...progress,status:'idle'});
-   const admission=chartHistoryBudget.reserve();if(!admission.allowed)return throttle(admission.retryAfterMs,admission.providerBackoff?'provider_rate_limited':'chart_budget');
-   const native:NativeArchiveBatch[]=[];
-   await readChartHistoryPage(token,body.contractId,{timeframe:'1m',before:window.end},signal,fetch,Date.now,captureProvider,window.start,b=>native.push(b));
-   if(signal.aborted||!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
-   if(native.length!==1)throw Error('Invalid archive response.');
-   const result=commitArchiveWindow(archive,user.id,id,body.contractId,window,native[0]);
-   if(cached)cached.at=Date.now();
-   return c.json({...archiveProgress(archive,user.id,id,body.contractId),status:window.direction,observed:result.observed,changed:result.changed});
-  }
   if(typeof body.contractId!=='string'||typeof body.initial!=='boolean'||!cached?.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
   if(body.completedMinute!==undefined&&(!Number.isSafeInteger(body.completedMinute)||body.initial||body.completedMinute%60000!==0||body.completedMinute<Date.now()-86400000||body.completedMinute+60000>Date.now()))return c.json({error:'Invalid completed candle request.'},400);
   if(body.history!==undefined&&(body.initial||body.completedMinute!==undefined||!validChartHistoryPage(body.history)))return c.json({error:'Invalid historical page request.'},400);
@@ -327,7 +371,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe','mark
  }catch(e){
   if(e instanceof MirrorError){
    if(e.status===401)return c.json({error:'Stored journal session rejected.'},401);
-   if(e.status===429){delay=Math.max(60000,e.retryAfterMs??60000);if(kind==='market-bars'||kind==='market-history-probe'||kind==='market-archive-step')chartHistoryBudget.backoff(delay);return throttle(delay,'provider_rate_limited');}
+   if(e.status===429){delay=Math.max(60000,e.retryAfterMs??60000);if(kind==='market-bars'||kind==='market-history-probe')chartHistoryBudget.backoff(delay);return throttle(delay,'provider_rate_limited');}
   }
   delay=5000;return c.json({error:'Could not retrieve Topstep market data.'},502);
  }finally{chartActive.delete(id);chartNext.set(id,Date.now()+delay);}

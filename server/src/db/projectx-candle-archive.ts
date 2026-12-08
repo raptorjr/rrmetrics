@@ -2,6 +2,7 @@
 // candles; intentionally independent of broker connection deletion.
 import Database from 'better-sqlite3';
 import path from 'node:path';
+import fs from 'node:fs';
 import {DATA_DIR,ensureDataDirs} from '../config';
 import type {Db} from './connection';
 import {projectXMarketKey} from './projectx-market-registry';
@@ -22,6 +23,14 @@ export function initializeProjectXArchive(db:Db){
    last_selected_ms INTEGER NOT NULL, backfill_before_ms INTEGER NOT NULL, backfill_floor_ms INTEGER NOT NULL,
    backfill_empty_ms INTEGER NOT NULL DEFAULT 0, backfill_done INTEGER NOT NULL DEFAULT 0 CHECK(backfill_done IN (0,1)),
    forward_until_ms INTEGER NOT NULL, PRIMARY KEY(owner_id,connection_id,contract_id)
+ );
+ CREATE TABLE IF NOT EXISTS archive_collection_settings (
+   owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+   PRIMARY KEY(owner_id,connection_id)
+ );
+ CREATE TABLE IF NOT EXISTS archive_collection_attempts (
+   owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, contract_id TEXT NOT NULL,
+   status TEXT NOT NULL, next_ms INTEGER NOT NULL, PRIMARY KEY(owner_id,connection_id,contract_id)
  );
  CREATE TABLE IF NOT EXISTS native_candles (
    owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, contract_id TEXT NOT NULL, timeframe TEXT NOT NULL,
@@ -50,6 +59,39 @@ export function getProjectXArchive(){
  const db=new Database(path.join(DATA_DIR,'projectx-history.sqlite'));
  try{db.pragma('journal_mode = WAL');db.pragma('synchronous = FULL');db.pragma('busy_timeout = 1000');initializeProjectXArchive(db);instance=db;return db;}
  catch(error){db.close();throw error;}
+}
+export function existingProjectXArchive(){return instance??(fs.existsSync(path.join(DATA_DIR,'projectx-history.sqlite'))?getProjectXArchive():null);}
+export type ArchiveTarget={ownerId:string;connectionId:string;contractId:string};
+export function archiveCollectionEnabled(db:Db,owner:string,connection:string){
+ if(!scopeValid(owner,connection))return false;
+ const r=db.prepare('SELECT enabled FROM archive_collection_settings WHERE owner_id=? AND connection_id=?').get(owner,connection) as {enabled:number}|undefined;
+ return r?.enabled!==0;
+}
+export function setArchiveCollectionEnabled(db:Db,owner:string,connection:string,enabled:boolean){
+ if(!scopeValid(owner,connection)||typeof enabled!=='boolean')throw Error('Invalid archive setting.');
+ db.transaction(()=>{
+  db.prepare('INSERT INTO archive_collection_settings VALUES(?,?,?) ON CONFLICT(owner_id,connection_id) DO UPDATE SET enabled=excluded.enabled').run(owner,connection,enabled?1:0);
+  if(enabled)db.prepare('DELETE FROM archive_collection_attempts WHERE owner_id=? AND connection_id=?').run(owner,connection);
+ })();
+}
+export function listDueArchiveDeliveries(db:Db,now:number,limit=100){
+ if(!safeTime(now)||!Number.isSafeInteger(limit)||limit<1||limit>100)throw Error('Invalid archive schedule.');
+ return db.prepare(`SELECT s.owner_id AS ownerId,s.connection_id AS connectionId,s.contract_id AS contractId
+ FROM selected_deliveries s LEFT JOIN archive_collection_attempts a USING(owner_id,connection_id,contract_id)
+ LEFT JOIN archive_collection_settings p USING(owner_id,connection_id)
+ WHERE coalesce(p.enabled,1)=1 AND coalesce(a.next_ms,0)<=?
+ ORDER BY coalesce(a.next_ms,0),s.first_selected_ms,s.owner_id,s.connection_id,s.contract_id LIMIT ?`).all(now,limit) as ArchiveTarget[];
+}
+export function markArchiveAttempt(db:Db,target:ArchiveTarget,status:string,next:number){
+ if(!scopeValid(target.ownerId,target.connectionId)||!projectXMarketKey(target.contractId)||!safeTime(next)||!['waiting','idle','backfill','forward','rate-limited','session-unavailable','unavailable'].includes(status)||!selected(db,target.ownerId,target.connectionId,target.contractId))throw Error('Invalid archive attempt.');
+ db.prepare('INSERT INTO archive_collection_attempts VALUES(?,?,?,?,?) ON CONFLICT(owner_id,connection_id,contract_id) DO UPDATE SET status=excluded.status,next_ms=excluded.next_ms').run(target.ownerId,target.connectionId,target.contractId,status,next);
+}
+export function archiveCollectionStatus(db:Db,owner:string,connection:string,id?:string){
+ const enabled=archiveCollectionEnabled(db,owner,connection);
+ const count=db.prepare('SELECT count(*) AS count FROM selected_deliveries WHERE owner_id=? AND connection_id=?').get(owner,connection) as {count:number};
+ const progress=id?archiveProgress(db,owner,connection,id):null;
+ const attempt=id?db.prepare('SELECT status,next_ms FROM archive_collection_attempts WHERE owner_id=? AND connection_id=? AND contract_id=?').get(owner,connection,id) as {status:string;next_ms:number}|undefined:undefined;
+ return {collectionEnabled:enabled,enrolled:count.count,...(id?{contractId:id,status:progress?'idle':'not-selected',...progress,collectionStatus:enabled?(attempt?.status??'waiting'):'paused',nextAttempt:enabled?attempt?.next_ms??null:null}:{})};
 }
 type Selected={contract_id:string;market_key:string;backfill_before_ms:number;backfill_floor_ms:number;backfill_empty_ms:number;backfill_done:number;forward_until_ms:number};
 function selected(db:Db,owner:string,connection:string,id:string){
