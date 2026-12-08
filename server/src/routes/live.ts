@@ -21,6 +21,7 @@ import type { Db } from '../db/connection';
 import {getProjectXArchive,existingProjectXArchive,selectArchiveDelivery,recordArchiveBatch,archiveCollectionEnabled,setArchiveCollectionEnabled,archiveCollectionStatus,type ArchiveTarget,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 import {createPersistentArchiveCollector,type ArchivePermit} from '../services/ProjectXArchiveCollector';
 import {discoverSelectedArchiveRoots,followSelectedArchiveRoots} from '../services/ProjectXArchiveDiscovery';
+import {collectArchiveRollEvidence} from '../services/ProjectXArchiveRollEvidence';
 import {createHash} from 'node:crypto';
 import {readHybridArchivedCandles,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
@@ -243,6 +244,11 @@ export async function pollPersistentProjectXArchive(db:Db,env:Env){
   // A metadata refresh consumes this poll's single provider step. Only
   // enrolled roots can be followed; unrelated catalogue entries are ignored.
   if(await discoverSelectedArchiveRoots(archive,acquire,(token,signal)=>readChartContracts(token,signal)))return;
+  if(await collectArchiveRollEvidence(archive,acquire,async(token,contractId,start,end,signal)=>{
+    const native:NativeArchiveBatch[]=[];
+    await readChartHistoryPage(token,contractId,{timeframe:'1d',before:end,dailyMode:'older'},signal,fetch,Date.now,undefined,start,b=>native.push(b));
+    if(native.length!==1)throw Error('Invalid roll evidence response.');return native[0];
+  }))return;
   const collector=createPersistentArchiveCollector({acquire,
    read:async(token,target,window,signal)=>{
     const native:NativeArchiveBatch[]=[];
