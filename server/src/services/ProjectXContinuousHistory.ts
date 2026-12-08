@@ -8,7 +8,8 @@ export function continuousHistoryPlan(map:MgcLiveMap,page:ChartHistoryPage){
  const starts=map.segments.map(s=>Date.parse(daily?s.firstTradingDate+'T00:00:00.000Z':s.firstHourUtc));
  // Only the current zero-offset delivery can extend beyond the independently
  // sampled interval; older deliveries are strictly bounded by stored cutovers.
- let index=starts.findLastIndex(start=>start<page.before);
+ let index=starts.length-1;
+ while(index>=0&&starts[index]>=page.before)index--;
  if(index<0)return null;
  if(daily&&page.dailyMode==='refresh'&&index!==starts.length-1)throw invalid();
  return {segment:map.segments[index],start:starts[index],previous:index>0,older:index<starts.length-1};
