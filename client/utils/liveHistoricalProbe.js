@@ -9,9 +9,11 @@ const wait=(ms,signal)=>new Promise((resolve,reject)=>{
  const abort=()=>{clearTimeout(timer);signal.removeEventListener('abort',abort);reject(Error('Cancelled'));};
  signal.addEventListener('abort',abort,{once:true});
 });
-async function runHistoricalProbe(request,signal,onProgress=()=>{},sleep=wait){
- const report={version:1,experiment:'MGC June 15 2026',referenceOhlc:[4375.7,4480,4371.4,4419.6],totalSteps:contracts.length*steps.length,results:[],stopped:null};
- for(const contractId of contracts)for(const step of steps){
+const coveragePlan=contracts.flatMap(contractId=>steps.map(step=>({contractId,step})));
+const rollPlan=contracts.filter(id=>!id.endsWith('.V26')).map(contractId=>({contractId,step:'roll-overlap'}));
+async function runProbe(plan,meta,request,signal,onProgress,sleep){
+ const report={version:1,...meta,totalSteps:plan.length,results:[],stopped:null};
+ for(const {contractId,step} of plan){
   if(signal.aborted){report.stopped='cancelled';return report;}
   onProgress(report.results.length,report.totalSteps,contractId,step);
   let value;
@@ -34,4 +36,45 @@ async function runHistoricalProbe(request,signal,onProgress=()=>{},sleep=wait){
  }
  return report;
 }
-module.exports={runHistoricalProbe};
+function runHistoricalProbe(request,signal,onProgress=()=>{},sleep=wait){
+ return runProbe(coveragePlan,{experiment:'MGC June 15 2026',referenceOhlc:[4375.7,4480,4371.4,4419.6]},request,signal,onProgress,sleep);
+}
+// Evaluate only synchronized provider timestamps, using integer ticks.
+// The crossover dates were observed in the previous volume probe; they
+// are not independently confirmed TopstepX rollover dates.
+function analyzeMgcRollOverlap(results){
+ const targetTicks=883;
+ const ticks=value=>Math.round(value*10);
+ const byContract=new Map(results.filter(r=>r.step==='roll-overlap'&&r.status==='returned'&&Array.isArray(r.overlap)&&!r.limitReached).map(r=>[r.contractId,new Map(r.overlap.filter(b=>typeof b.time==='string'&&Number.isFinite(b.close)&&Number.isFinite(b.open)&&Number.isFinite(b.volume)).map(b=>[b.time,b]))]));
+ const compare=(from,to,start,end,previous,crossover)=>{
+  const old=byContract.get('CON.F.US.MGC.'+from),next=byContract.get('CON.F.US.MGC.'+to),rows=[];
+  if(old&&next)for(const [time,a] of old){
+   if(time<start||time>=end)continue;
+   const b=next.get(time);if(!b)continue;
+   rows.push({time,oldClose:a.close,newClose:b.close,oldVolume:a.volume,newVolume:b.volume,closeGapTicks:ticks(b.close)-ticks(a.close),openGapTicks:ticks(b.open)-ticks(a.open)});
+  }
+  rows.sort((a,b)=>a.time.localeCompare(b.time));
+  return {from,to,previousSession:previous,crossover,rows};
+ };
+ const july=compare('Q26','Z26','2026-07-24','2026-08-01','2026-07-28','2026-07-29');
+ const november=compare('Z26','G27','2026-11-19','2026-12-01','2026-11-24','2026-11-25');
+ const summarize=(a,b,field,rule)=>{
+  if(!a||!b)return {rule,status:'missing-overlap'};
+  const adjustmentTicks=a[field]+b[field];
+  return {rule,julyTime:a.time,novemberTime:b.time,julyGap:a[field]/10,novemberGap:b[field]/10,adjustment:adjustmentTicks/10,residual:(adjustmentTicks-targetTicks)/10,exact:adjustmentTicks===targetTicks};
+ };
+ const find=(series,day)=>series.rows.find(r=>r.time.slice(0,10)===day);
+ const hypotheses=[
+  summarize(find(july,july.previousSession),find(november,november.previousSession),'closeGapTicks','previous-session close'),
+  summarize(find(july,july.crossover),find(november,november.crossover),'closeGapTicks','crossover-session close'),
+  summarize(find(july,july.crossover),find(november,november.crossover),'openGapTicks','crossover-session open')
+ ];
+ const matches=[];
+ for(const a of july.rows)for(const b of november.rows)if(a.closeGapTicks+b.closeGapTicks===targetTicks)matches.push(summarize(a,b,'closeGapTicks','exploratory same-date close pair'));
+ return {targetAdjustment:targetTicks/10,tickSize:.1,july,november,hypotheses,exploratoryExactClosePairs:matches,closePairsTested:july.rows.length*november.rows.length};
+}
+async function runMgcRollProbe(request,signal,onProgress=()=>{},sleep=wait){
+ const report=await runProbe(rollPlan,{experiment:'MGC 2026 rollover adjustment',referenceAdjustment:88.3},request,signal,onProgress,sleep);
+ return {...report,analysis:analyzeMgcRollOverlap(report.results)};
+}
+module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap};
