@@ -919,3 +919,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Live diagnostics: add a bounded MNQ daily/hourly continuous history comparison prototype using observed quarterly volume crossovers; preserve raw-price provenance and require independent chart comparison before activation.
 
 - Generalize continuous-history resolver tick arithmetic and add explicit offline MNQ regression fixtures. Live activation remains MGC-only; no new data persistence or automatic rollover policy.
+
+- Extract reusable daily rollover candidate analysis and add an explicitly invoked MNQ March holdout diagnostic; ambiguous and missing evidence cannot generate candidate offsets. No automatic map activation.

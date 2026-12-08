@@ -126,3 +126,21 @@ test('MNQ prototype never assumes a missing adjustment',()=>{
  assert.deepEqual(r.segments.map(s=>s.adjustmentTicks),[null,null,0]);
  assert.equal(r.status,'partial');assert.ok(r.samples.every(s=>s.bar===null));
 });
+
+test('March holdout uses four bounded requests and leaves missing history unresolved',async()=>{
+ const {runMnqHoldoutProbe}=require('./liveHistoricalProbe'),calls=[];
+ const r=await runMnqHoldoutProbe(async(action,{probe})=>{calls.push(probe);return {...probe,status:probe.step==='contract'?'available':'empty-history',tickSize:.25,symbolId:'F.US.MNQ'};},new AbortController().signal);
+ assert.equal(calls.length,4);assert.deepEqual(calls.map(x=>x.contractId),['CON.F.US.MNQ.H26','CON.F.US.MNQ.H26','CON.F.US.MNQ.M26','CON.F.US.MNQ.M26']);
+ assert.equal(r.analysis.offsetsRelativeToM26,null);assert.deepEqual(r.analysis.conditionalZ26Samples,[]);
+ assert.ok(r.results.every(x=>!Object.hasOwn(x,'bars')));
+});
+test('March holdout selects sample dates from observed crossover, not an assumed date',async()=>{
+ const {runMnqHoldoutProbe}=require('./liveHistoricalProbe');
+ const b=(d,p,v)=>({time:d+'T00:00:00.000Z',open:p,high:p,low:p,close:p,volume:v});
+ const r=await runMnqHoldoutProbe(async(action,{probe})=>{
+  if(probe.step==='contract')return {...probe,status:'available',tickSize:.25,symbolId:'F.US.MNQ'};
+  return {...probe,status:'returned',bars:probe.contractId.endsWith('.H26')?[b('2026-03-12',100,900),b('2026-03-13',101,100)]:[b('2026-03-12',102,100),b('2026-03-13',103,900)]};
+ },new AbortController().signal);
+ assert.deepEqual(r.analysis.offsetsRelativeToM26.map(x=>x.adjustmentTicks),[8,0]);
+ assert.equal(r.analysis.conditionalZ26Samples[0].bar.close,689.5);assert.equal(r.analysis.conditionalZ26Samples[1].bar.close,690.5);
+});

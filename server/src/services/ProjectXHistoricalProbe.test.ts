@@ -88,3 +88,15 @@ test('MNQ hourly diagnostic is restricted to adjacent observed delivery pairs an
  }) as typeof fetch);
  assert.equal(report.status,'returned');assert.equal((report.bars as unknown[]).length,1);
 });
+
+test('March MNQ holdout admits only H26/M26 and the fixed completed daily window',async()=>{
+ const id='CON.F.US.MNQ.H26';
+ assert.equal(validMnqHistoricalProbe({contractId:id,step:'contract'}),true);
+ assert.equal(validMnqHistoricalProbe({contractId:id,step:'mnq-daily'}),false);
+ assert.equal(validMnqHistoricalProbe({contractId:'CON.F.US.MNQ.U26',step:'mnq-march-daily'}),false);
+ const r=await readMnqHistoricalProbe('fixture',{contractId:id,step:'mnq-march-daily'},signal,(async(_url,opts)=>{
+  const body=JSON.parse(String(opts?.body));assert.equal(body.unit,4);assert.equal(body.startTime,'2026-03-01T00:00:00.000Z');assert.equal(body.endTime,'2026-04-01T00:00:00.000Z');assert.equal(body.includePartialBar,false);
+  return json({success:true,errorCode:0,bars:[]});
+ }) as typeof fetch);
+ assert.equal(r.status,'empty-history');
+});
