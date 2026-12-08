@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import {initializeProjectXArchive,selectArchiveDelivery,readArchivedCandles,archiveProgress,setArchiveCollectionEnabled,readArchiveCoverage} from '../db/projectx-candle-archive';
-import {prepareArchiveHourlyJobs,dueArchiveHourlyJobs,collectArchiveHourlyHistory} from './ProjectXArchiveHourly';
+import {initializeProjectXArchive,selectArchiveDelivery,readArchivedCandles,archiveProgress,setArchiveCollectionEnabled,readArchiveCoverage,readArchiveProgressSummary} from '../db/projectx-candle-archive';
+import {prepareArchiveHourlyJobs,dueArchiveHourlyJobs,collectArchiveHourlyHistory,prepareArchiveCandidateMinuteJobs,dueArchiveCandidateMinuteJobs,collectArchiveCandidateMinutes} from './ProjectXArchiveHourly';
 import type {ArchivePermit} from './ProjectXArchiveCollector';
 import {MirrorError} from './ProjectXAccountMirror';
 const anchor='CON.F.US.MGC.G27',old='CON.F.US.MGC.Z26',thin='CON.F.US.MGC.F27',other='CON.F.US.MNQ.Z26';
@@ -73,5 +73,45 @@ test('upgrade preserves completed hourly windows and only adds a missing Friday 
   assert.equal(coverage.length,3);
   assert.equal(coverage.filter(j=>j.cursor===j.end).length,2);
   assert.equal(coverage.reduce((n,j)=>n+j.observedRows,0),1000);
+ }finally{db.close();}
+});
+
+test('recent earlier candidate minute jobs are scoped, backwards, resumable and stop after seven successful-empty days',async()=>{
+ const db=setup();try{
+  db.prepare('INSERT INTO archive_root_follow VALUES(?,?,?,?,?)').run('owner','connection','CON.F.US.MGC',anchor,at);
+  prepareArchiveCandidateMinuteJobs(db,at);prepareArchiveCandidateMinuteJobs(db,at);
+  const jobs=dueArchiveCandidateMinuteJobs(db,at);assert.equal(jobs.length,1);
+  const job=jobs[0];assert.equal(job.contractId,old);assert.equal(job.cursor,job.end);assert.equal(job.start,start);
+  assert.equal(archiveProgress(db,'owner','connection',old),null);
+  assert.equal(readArchiveProgressSummary(db,'owner','connection',at).markets[0].previousMinutes.jobs,1);
+  assert.equal(readArchiveCoverage(db,'other','connection').previousMinuteHistory.length,0);
+  let now=at,requests=0,backoffs:number[]=[];
+  const permit=async():Promise<ArchivePermit>=>({token:'fixture',authorized:async()=>true,release:()=>{},backoff:ms=>backoffs.push(ms),rejectToken:()=>{}});
+  const read=async(_token:string,id:string,from:number,to:number)=>{
+   requests++;assert.equal(id,old);assert.equal(to-from,12*3600000);
+   return {contractId:id,timeframe:'1m',requestedFrom:from,requestedUntil:to,receivedAt:now,sourceLimitReached:false,bars:requests===1?[{time:from/1000,open:100,high:101,low:99,close:100,volume:1}]:[]};
+  };
+  setArchiveCollectionEnabled(db,'owner','connection',false);
+  assert.equal(await collectArchiveCandidateMinutes(db,permit,read,()=>now),false);
+  setArchiveCollectionEnabled(db,'owner','connection',true);
+  await collectArchiveCandidateMinutes(db,permit,async()=>{throw new MirrorError(429,'fixture','History/retrieveBars',120000);},()=>now);
+  assert.deepEqual(backoffs,[120000]);now+=120000;
+  assert.equal(dueArchiveCandidateMinuteJobs(db,now)[0].cursor,job.cursor);
+  assert.equal(await collectArchiveCandidateMinutes(db,permit,read,()=>now),true);
+  assert.equal(readArchivedCandles(db,'owner','connection',old,'1m',now/1000).length,1);
+  now+=120000;initializeProjectXArchive(db);
+  for(let i=0;i<14;i++){assert.equal(await collectArchiveCandidateMinutes(db,permit,read,()=>now),true);now+=120000;}
+  assert.equal(requests,15);assert.equal(dueArchiveCandidateMinuteJobs(db,now).length,0);
+  const progress=readArchiveProgressSummary(db,'owner','connection',now).markets[0].previousMinutes;
+  assert.equal(progress.stage,'complete');assert.equal(progress.searchedMs,15*12*3600000);
+  assert.ok(progress.searchedMs<progress.searchBudgetMs);
+ }finally{db.close();}
+});
+test('candidate minute recovery never duplicates an already selected delivery or queries unrelated roots',()=>{
+ const db=setup();try{
+  db.prepare('INSERT INTO archive_root_follow VALUES(?,?,?,?,?)').run('owner','connection','CON.F.US.MGC',anchor,at);
+  selectArchiveDelivery(db,'owner','connection',{id:old,name:old,tickSize:.1},at);
+  prepareArchiveCandidateMinuteJobs(db,at);
+  assert.deepEqual(dueArchiveCandidateMinuteJobs(db,at),[]);
  }finally{db.close();}
 });

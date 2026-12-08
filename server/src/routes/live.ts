@@ -23,7 +23,7 @@ import {createPersistentArchiveCollector,type ArchivePermit} from '../services/P
 import {discoverSelectedArchiveRoots,followSelectedArchiveRoots} from '../services/ProjectXArchiveDiscovery';
 import {collectArchiveRollEvidence} from '../services/ProjectXArchiveRollEvidence';
 import {collectInitialArchiveHistory} from '../services/ProjectXInitialHistory';
-import {collectArchiveHourlyHistory} from '../services/ProjectXArchiveHourly';
+import {collectArchiveHourlyHistory,collectArchiveCandidateMinutes} from '../services/ProjectXArchiveHourly';
 import {readArchiveDailyValidation} from '../services/ProjectXArchiveDailyValidation';
 import {readRepresentativeDailyPreview,readRepresentativeHourlyPreview,readRepresentativeIntradayCoverage,readRepresentativeIntradayMap,readRepresentativeIntradayPage,type RepresentativeIntradayMap} from '../services/ProjectXRepresentativeHistory';
 import {createHash} from 'node:crypto';
@@ -266,6 +266,11 @@ export async function pollPersistentProjectXArchive(db:Db,env:Env){
     const native:NativeArchiveBatch[]=[];
     await readChartHistoryPage(token,contractId,{timeframe:'1h',before:end},signal,fetch,Date.now,undefined,start,b=>native.push(b));
     if(native.length!==1)throw Error('Invalid hourly archive response.');return native[0];
+   }))return;
+   if(await collectArchiveCandidateMinutes(archive,acquire,async(token,contractId,start,end,signal)=>{
+    const native:NativeArchiveBatch[]=[];
+    await readChartHistoryPage(token,contractId,{timeframe:'1m',before:end},signal,fetch,Date.now,undefined,start,b=>native.push(b));
+    if(native.length!==1)throw Error('Invalid candidate minute archive response.');return native[0];
    }))return;
   }
   const collector=createPersistentArchiveCollector({acquire,

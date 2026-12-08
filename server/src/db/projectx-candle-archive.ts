@@ -53,6 +53,17 @@ export function initializeProjectXArchive(db:Db){
  attempts INTEGER NOT NULL DEFAULT 0,empty_attempts INTEGER NOT NULL DEFAULT 0,observed_rows INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(owner_id,connection_id,anchor_id,contract_id,start_ms,end_ms)
  );
+ CREATE TABLE IF NOT EXISTS archive_candidate_minute_prepared (
+ owner_id TEXT NOT NULL,connection_id TEXT NOT NULL,anchor_id TEXT NOT NULL,
+ PRIMARY KEY(owner_id,connection_id,anchor_id)
+ );
+ CREATE TABLE IF NOT EXISTS archive_candidate_minute_jobs (
+ owner_id TEXT NOT NULL,connection_id TEXT NOT NULL,anchor_id TEXT NOT NULL,contract_id TEXT NOT NULL,
+ start_ms INTEGER NOT NULL,end_ms INTEGER NOT NULL,cursor_ms INTEGER NOT NULL,next_ms INTEGER NOT NULL,
+ attempts INTEGER NOT NULL DEFAULT 0,empty_attempts INTEGER NOT NULL DEFAULT 0,observed_rows INTEGER NOT NULL DEFAULT 0,
+ empty_ms INTEGER NOT NULL DEFAULT 0,done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0,1)),
+ PRIMARY KEY(owner_id,connection_id,anchor_id,contract_id,start_ms,end_ms)
+ );
  CREATE TABLE IF NOT EXISTS archive_roll_evidence (
   owner_id TEXT NOT NULL, connection_id TEXT NOT NULL, market_key TEXT NOT NULL, observed_ms INTEGER NOT NULL,
   stage TEXT NOT NULL CHECK(stage IN ('old','new','complete')), next_ms INTEGER NOT NULL, old_sample TEXT, report TEXT,
@@ -156,8 +167,9 @@ export function readArchiveCoverage(db:Db,owner:string,connection:string){
    WHERE owner_id=? AND connection_id=? AND stage='complete' ORDER BY observed_ms DESC LIMIT 51`).all(owner,connection) as {market_key:string;observed_ms:number;report:string|null}[])
    .map(r=>({marketKey:r.market_key,observedAt:r.observed_ms,report:r.report?JSON.parse(r.report):null}));
   const hourlyHistory=db.prepare(`SELECT anchor_id AS anchorId,contract_id AS contractId,start_ms AS start,end_ms AS end,cursor_ms AS cursor,next_ms AS nextAttempt,attempts,empty_attempts AS emptyAttempts,observed_rows AS observedRows FROM archive_hourly_jobs WHERE owner_id=? AND connection_id=? ORDER BY anchor_id,contract_id,start_ms LIMIT 101`).all(owner,connection);
-  return {series:series.slice(0,200),windows:windows.slice(0,100),rollEvidence:rollEvidence.slice(0,50),hourlyHistory:hourlyHistory.slice(0,100),
-   truncated:series.length>200||windows.length>100||rollEvidence.length>50||hourlyHistory.length>100,
+  const previousMinuteHistory=db.prepare(`SELECT anchor_id AS anchorId,contract_id AS contractId,start_ms AS start,end_ms AS end,cursor_ms AS cursor,next_ms AS nextAttempt,attempts,empty_attempts AS emptyAttempts,observed_rows AS observedRows,done FROM archive_candidate_minute_jobs WHERE owner_id=? AND connection_id=? ORDER BY anchor_id,contract_id,start_ms LIMIT 101`).all(owner,connection);
+  return {series:series.slice(0,200),windows:windows.slice(0,100),rollEvidence:rollEvidence.slice(0,50),hourlyHistory:hourlyHistory.slice(0,100),previousMinuteHistory:previousMinuteHistory.slice(0,100),
+   truncated:series.length>200||windows.length>100||rollEvidence.length>50||hourlyHistory.length>100||previousMinuteHistory.length>100,
    interpretation:'Physical SQLite and manifest row counts may overlap. Cold ranges are calendar partition bounds, not actual candle bounds. Collection windows are attempts, not proof of complete coverage. Cold files are not reverified by this report.'};
  })();
 }
@@ -196,7 +208,11 @@ export function readArchiveProgressSummary(db:Db,owner:string,connection:string,
   // The initial search checks the anchor plus 12 prior delivery-month
   // hypotheses. Its completion is not validation of a continuous map.
   const total=13,checked=Math.max(0,Math.min(total,r.checked??0));
+  const previous=db.prepare(`SELECT count(*) AS jobs,coalesce(sum(done),0) AS finished,coalesce(sum(end_ms-start_ms),0) AS budget,coalesce(sum(end_ms-cursor_ms),0) AS searched
+    FROM archive_candidate_minute_jobs WHERE owner_id=? AND connection_id=? AND anchor_id=?`).get(owner,connection,r.contractId) as {jobs:number;finished:number;budget:number;searched:number};
+  const prepared=!!db.prepare('SELECT 1 FROM archive_candidate_minute_prepared WHERE owner_id=? AND connection_id=? AND anchor_id=?').get(owner,connection,r.contractId);
   return {marketKey:r.marketKey,contractId:r.contractId,name:r.name,
+   previousMinutes:{stage:previous.jobs?previous.jobs===previous.finished?'complete':'searching':prepared?'not-available':'queued',jobs:previous.jobs,finished:previous.finished,searchedMs:previous.searched,searchBudgetMs:previous.budget},
    discovery:{stage:r.stage??'queued',checked,total,nextAttempt:r.nextDiscovery,candidateSegments},
    minute:{done:!!r.done,searchedMs:Math.max(0,floorMinute(r.firstSelected)-r.before),searchBudgetMs:Math.max(0,floorMinute(r.firstSelected)-r.floor),before:r.before},
    hourly:{stage:r.hourlyJobs?r.hourlyJobs===r.hourlyDone?'complete':'searching':r.hourlyPrepared?'not-available':'queued',jobs:r.hourlyJobs,finished:r.hourlyDone,searchedMs:r.hourlySearched,searchBudgetMs:r.hourlyTotal},
