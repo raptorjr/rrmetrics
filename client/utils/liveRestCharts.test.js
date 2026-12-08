@@ -138,3 +138,17 @@ test('native capability is opt-in, requires valid floor and allowlisted interval
  }
  assert.equal(providerChartMarkets([{...c,activeContract:false}],[m])[0].continuousHistory,undefined);
 });
+
+test('archive capability is advertised and selected chart enrollment is exposed without loading other markets',async()=>{
+ const {createRestChartSource}=require('./liveRestCharts');
+ const controller=new AbortController(),snapshots=[],calls=[];
+ const source=createRestChartSource({signal:controller.signal,polling:false,onChange:x=>snapshots.push(x),onStatus:()=>{},request:async(action,body)=>{
+  calls.push(action);
+  if(action==='market-catalogue')return {archiveSupported:true,contracts:[{id:'CON.F.US.MGC.G27',name:'MGCG27',tickSize:.1,tickValue:1,activeContract:true},{id:'CON.F.US.MNQ.Z26',name:'MNQZ26',tickSize:.25,tickValue:.5,activeContract:true}]};
+  return {contractId:body.contractId,receivedAt:Date.now(),bars:[],archiveStatus:'saved'};
+ }});
+ await source.start({cells:[{symbol:'MGCG27'}]});controller.abort();
+ assert.deepEqual(calls,['market-catalogue','market-bars']);
+ assert.equal(snapshots.at(-1).series.MGCG27.archiveStatus,'saved');
+ assert.equal(snapshots.at(-1).series.MNQZ26,undefined);
+});

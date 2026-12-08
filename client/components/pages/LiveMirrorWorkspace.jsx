@@ -102,6 +102,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const todayStats=liveTodayStatistics(risk,rows[0]?.history,liveTrades);
  const spec=chartReady&&activeMarket?liveMarketSpec(activeMarket.contract):INSTRUMENT_SPECS[focused?.root]??INSTRUMENT_SPECS.MNQ;
  const currentSeries=activeMarket?chartData.series[activeMarket.displaySymbol]:null;
+ const archiveProgress=activeMarket?chartData.archives?.[activeMarket.displaySymbol]:null;
  const [sessionClock,setSessionClock]=useState(Date.now);
  const historyDay=replayTradingDay(sessionClock/1000);
  const historyKey=JSON.stringify([selectedKey,historyScope,historyPage,historyOtherPage,historyDay]);
@@ -155,6 +156,9 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
     <div className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center p-6 text-center"><div className="space-y-2"><p className="text-sm font-semibold text-text-secondary">{locked?'Unlock Live':chartStatus}</p>{!locked&&chartEnabled&&<button type="button" className="text-xs underline" onClick={()=>setChartRevision(n=>n+1)}>Retry charts</button>}</div></div>
    </>}
    {chartReady&&gridReady&&activeMarket?.continuousHistory&&<div className="shrink-0 border-t border-border px-3 py-1 text-xs text-text-secondary" title="Back-adjusted history is chart-only, limited to verified rollover scopes and actual provider coverage. Execution and quotes retain exact contract prices.">{activeMarket.instrument} · Continuous 1D / 1h history from {activeMarket.continuousHistory.firstTradingDate}{activeMarket.continuousHistory.nativeIntraday?<> · Continuous {activeMarket.continuousHistory.nativeIntraday.timeframes.join(" / ")} from {activeMarket.continuousHistory.nativeIntraday.firstHourUtc.slice(0,10)} {activeMarket.continuousHistory.nativeIntraday.firstHourUtc.slice(11,16)} UTC</>:null} · Other intervals: exact contract</div>}
+   {chartReady&&gridReady&&activeMarket&&currentSeries?.archiveStatus&&<div className="shrink-0 border-t border-border px-3 py-1 text-xs text-text-secondary" title="Original completed provider candles are stored locally for selected markets. Cursor dates describe collection attempts, not guaranteed gap-free coverage. Collection pauses when this chart workspace is closed.">
+    {currentSeries.archiveStatus==='unavailable'||archiveProgress?.status==='unavailable'?'Local history archive unavailable':currentSeries.archiveStatus==='unsupported'?'Local history archive unsupported for this contract':archiveProgress?.backfillDone?'Local history archive · Initial backfill finished':archiveProgress?.backfillBefore?'Local history archive · Backfill cursor '+new Date(archiveProgress.backfillBefore).toISOString().slice(0,10):'Local history archive · Collecting selected market'}
+   </div>}
    {chartReady&&gridReady&&(layoutError||(layout&&!compatibleLiveLayout(layout,chartData.markets))||/disconnected|unavailable|revoked|failed/i.test(chartStatus))&&<div role="status" className="shrink-0 border-t border-border px-3 py-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-warning">
     {/disconnected|unavailable|revoked|failed/i.test(chartStatus)&&<><span>Market data unavailable</span>{isStreamingMode(transport)&&<button type="button" className="underline" onClick={()=>sourceRef.current?.reconnect?.()}>Reconnect charts</button>}</>}
     {layoutError&&<><span>{layoutError}</span><button type="button" className="underline" disabled={layoutSaving} onClick={()=>layoutLoaded?void saveLayout(true):setChartRevision(n=>n+1)}>Retry layout</button></>}
