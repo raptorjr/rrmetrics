@@ -41,6 +41,7 @@ async function verifyPreview() {
       bars.push({ time: Date.UTC(2025, 11, 8 + day) / 1000, open, close,
         high: Math.max(open, close) + 8, low: Math.min(open, close) - 6, volume: 1200 + day * 25 });
     }
+    const requestedTimeframes=[];
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== 'http://preview.test') return route.abort();
@@ -53,17 +54,27 @@ async function verifyPreview() {
       }
       if (url.pathname.startsWith('/api/') && url.pathname !== '/api/live/market-continuous-preview') return route.fulfill({json:{}});
       assert.equal(url.pathname, '/api/live/market-continuous-preview');
-      assert.deepEqual(route.request().postDataJSON(), { connectionId: 1, contractId: 'CON.F.US.MGC.G27' });
+      const request=route.request().postDataJSON(),tf=request.timeframe??'1d';
+      assert.ok(['1d','1h','2h','4h'].includes(tf));
+      assert.deepEqual(request, { connectionId: 1, contractId: 'CON.F.US.MGC.G27', ...(tf==='1d'?{}:{timeframe:tf}) });
+      requestedTimeframes.push(tf);
+      const size=tf==='2h'?2:tf==='4h'?4:1;
+      const hourlyBars=tf==='1d'?bars:Array.from({length:252/size},(_,i)=>{
+        const open=3100+Math.sin(i/7)*30+i/2,close=open+(i%2?8:-8);
+        return {time:Date.UTC(2026,0,1)/1000+i*size*3600,open,close,high:Math.max(open,close)+3,low:Math.min(open,close)-3,volume:100*size,
+          sourceContractId:'CON.F.US.MGC.G27',adjustmentTicks:0,source:size===1?'native-hourly':'aggregated-hourly',observedHours:size};
+      });
       return route.fulfill({ json: {
         anchor: 'CON.F.US.MGC.G27', marketKey: 'F.US.MGC', tickSize: 0.1,
-        policy: 'dominant-delivery-prior-native-close-daily-preview-v1',
+        policy: tf==='1d'?'dominant-delivery-prior-native-close-daily-preview-v1':'dominant-delivery-prior-native-close-hourly-preview-v1',
+        ...(tf==='1d'?{}:{timeframe:tf}),
         chartApproved: false, intradayBoundariesVerified: false, reason: 'search-boundary',
-        from: '2025-12-08', bars, missingWeekdays: [],
+        from: tf==='1d'?'2025-12-08':'2026-01-01', bars:hourlyBars, missingWeekdays: [],
         segments: ['G26', 'J26', 'M26', 'Q26', 'Z26', 'G27'].map((delivery, i) => ({
           contractId: `CON.F.US.MGC.${delivery}`, adjustmentTicks: 150 * (5 - i),
           firstTradingDate: new Date(bars[i * 42].time * 1000).toISOString().slice(0, 10),
         })),
-        counts: { hourly: 248, native: 2, holiday: 2 },
+        counts: tf==='1d'?{ hourly: 248, native: 2, holiday: 2 }:{observedHours:252,partialBuckets:0,mixedBuckets:0,omittedHours:0},
       } });
     });
 
@@ -101,6 +112,15 @@ async function verifyPreview() {
     await open();
     await expectCandles(700);
     if (process.env.PREVIEW_SCREENSHOT) await dialog.screenshot({ path: process.env.PREVIEW_SCREENSHOT });
+    for(const [label,count] of [['1H',252],['2H',126],['4H',63],['1D',252]]){
+      const button=dialog.getByRole('button',{name:label,exact:true});
+      await button.click();
+      await dialog.getByText(new RegExp(count+' '+(label==='1D'?'daily':label)+' candles · 6 deliveries')).waitFor();
+      assert.equal(await button.getAttribute('aria-pressed'),'true');
+      if(label!=='1D')await dialog.getByText(/252 observed native hours/).waitFor();
+      await expectCandles(700);
+    }
+    assert.deepEqual(requestedTimeframes,['1d','1d','1h','2h','4h','1d']);
     assert.deepEqual(errors, []);
     await dialog.getByRole('button', { name: 'Close' }).click();
     await page.getByRole('button', { name: 'Open Live fixture' }).click();
