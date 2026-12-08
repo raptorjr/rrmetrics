@@ -43,3 +43,11 @@ test('missing overlapping prices do not imply zero adjustment',()=>{
  assert.ok(result.hypotheses.every(h=>h.status==='missing-overlap'));
  assert.equal(result.closePairsTested,0);
 });
+
+
+test('continuous prototype runs ten fixed steps and exports a compact report without raw arrays',async()=>{
+ const {runMgcContinuousProbe}=require('./liveHistoricalProbe');
+ const calls=[];
+ const report=await runMgcContinuousProbe(async(action,body)=>{calls.push(body.probe);return {...body.probe,status:'empty-history',bars:[]};},new AbortController().signal);
+ assert.equal(report.totalSteps,10);assert.equal(calls.length,10);assert.equal(report.analysis.status,'partial');assert.ok(report.results.every(r=>!Object.hasOwn(r,'bars')));
+});

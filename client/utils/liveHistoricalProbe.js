@@ -77,4 +77,17 @@ async function runMgcRollProbe(request,signal,onProgress=()=>{},sleep=wait){
  const report=await runProbe(rollPlan,{experiment:'MGC 2026 rollover adjustment',referenceAdjustment:88.3},request,signal,onProgress,sleep);
  return {...report,analysis:analyzeMgcRollOverlap(report.results)};
 }
-module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap};
+const prototypePlan=rollPlan.flatMap(({contractId})=>[{contractId,step:'continuous-daily'},{contractId,step:'continuous-hourly'}]).concat(
+ ['Q26','Z26'].map(s=>({contractId:'CON.F.US.MGC.'+s,step:'continuous-roll-hourly'})),
+ ['Z26','G27'].map(s=>({contractId:'CON.F.US.MGC.'+s,step:'continuous-nov-hourly'}))
+);
+async function runMgcContinuousProbe(request,signal,onProgress=()=>{},sleep=wait){
+ const {buildMgcContinuousPrototype}=require('./liveMgcContinuousPrototype');
+ const report=await runProbe(prototypePlan,{experiment:'MGC continuous history prototype'},request,signal,onProgress,sleep);
+ const analysis=buildMgcContinuousPrototype(report.results);
+ // Compact clipboard report: samples retain both raw and adjusted OHLCV.
+ // The full reconstructed series stays only in transient browser memory.
+ const {dailySeries,hourlySeries,...summary}=analysis;
+ return {...report,results:report.results.map(({bars,...meta})=>meta),analysis:{...summary,dailyCount:dailySeries.length,hourlyCount:hourlySeries.length}};
+}
+module.exports={runHistoricalProbe,runMgcRollProbe,analyzeMgcRollOverlap,runMgcContinuousProbe};

@@ -44,3 +44,15 @@ test('roll overlap returns only fixed July and November dates with actual closes
  assert.deepEqual((result.overlap as {time:string;close:number}[]).map(b=>[b.time,b.close]),[['2026-07-29T00:00:00.000Z',20],['2026-11-25T00:00:00.000Z',30]]);
  assert.equal(validMgcHistoricalProbe({contractId:'CON.F.US.MGC.V26',step:'roll-overlap'}),false);
 });
+
+
+test('continuous prototype admits only its fixed deliveries, bounded hourly windows and daily history',async()=>{
+ assert.equal(validMgcHistoricalProbe({contractId:'CON.F.US.MGC.V26',step:'continuous-daily'}),false);
+ assert.equal(validMgcHistoricalProbe({contractId:'CON.F.US.MGC.G27',step:'continuous-roll-hourly'}),false);
+ assert.equal(validMgcHistoricalProbe({contractId,step:'continuous-nov-hourly'}),false);
+ const result=await readMgcHistoricalProbe('fixture',{contractId,step:'continuous-hourly'},signal,(async(url,opts)=>{
+  const body=JSON.parse(String(opts?.body));assert.equal(body.unit,3);assert.equal(body.startTime,'2026-06-14T22:00:00.000Z');assert.equal(body.endTime,'2026-06-17T21:00:00.000Z');assert.equal(body.includePartialBar,false);
+  return json({success:true,errorCode:0,bars:[{t:'2026-06-14T22:00:00Z',o:4287.4,h:4391.7,l:4283.1,c:4331.3,v:100}]});
+ }) as typeof fetch);
+ assert.equal(result.status,'returned');assert.equal((result.bars as unknown[]).length,1);
+});
