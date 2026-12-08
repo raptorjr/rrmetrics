@@ -57,10 +57,17 @@ test('provider live UI uses native chart status, with technical controls moved t
  assert.equal(workspaceChartFeatures(true,false,true)['statusBar.market'],true);
 });
 
-test('drawing diagnostics are available in Connections without normalizing the captured layout',()=>{
+test('technical history details are confined to Connections diagnostics; completed research controls are retired',()=>{
  const live=read('../components/pages/LiveMirrorWorkspace.jsx'),mirror=read('../components/pages/LiveAccountMirror.jsx');
  assert.match(live,/drawingDiagnosticsRef=\{drawingDiagnosticsRef\}/);
- assert.match(mirror,/>Copy drawing details<\/button>/);
+ assert.doesNotMatch(live,/Continuous 1D \/ 1h history from|Local history archive · Backfill cursor/);
+ assert.match(mirror,/Historical data<\/p>/);
+ assert.match(mirror,/chartDetails\.archiveProgress\.backfillBefore/);
+ assert.match(mirror,/>Copy User Hub diagnostics<\/button>/);
+ assert.match(mirror,/>Copy chart loading timings<\/button>/);
+ assert.match(mirror,/>Register verified MGC history<\/button>/);
+ assert.match(mirror,/>Register verified MNQ history<\/button>/);
+ assert.doesNotMatch(mirror,/>Copy drawing details<|>Check Thanksgiving candles<|>Compare MGC intraday rollover<|>Check intraday retention<|>Check MNQ March holdout</);
 });
 
 test('shared trading history header uses a leading stateful chevron and a single full-width disclosure button',()=>{
