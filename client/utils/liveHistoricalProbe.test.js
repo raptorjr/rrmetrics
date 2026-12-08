@@ -18,3 +18,28 @@ test('probe retries only local throttles and stops on provider rate limit with p
  },signal,()=>{},async ms=>waits.push(ms));
  assert.deepEqual(waits,[1250]);assert.equal(report.results.length,1);assert.equal(report.stopped,'provider-backoff');
 });
+
+
+test('roll probe uses three exact deliveries and reports named and exploratory hypotheses separately',async()=>{
+ const {runMgcRollProbe}=require('./liveHistoricalProbe');
+ const calls=[],signal=new AbortController().signal;
+ const b=(d,close,open=close)=>({time:d+'T00:00:00.000Z',close,open,volume:100});
+ const fixture={
+  Q26:[b('2026-07-28',100),b('2026-07-29',101)],
+  Z26:[b('2026-07-28',160),b('2026-07-29',162),b('2026-11-24',200),b('2026-11-25',201)],
+  G27:[b('2026-11-24',228.3),b('2026-11-25',229)]
+ };
+ const report=await runMgcRollProbe(async(action,body)=>{calls.push(body.probe);return {...body.probe,status:'returned',limitReached:false,overlap:fixture[body.probe.contractId.split('.').at(-1)]};},signal);
+ assert.equal(report.totalSteps,3);assert.equal(calls.length,3);assert.ok(calls.every(c=>c.step==='roll-overlap'));
+ assert.equal(report.analysis.hypotheses[0].adjustment,88.3);
+ assert.equal(report.analysis.hypotheses[0].exact,true);
+ assert.equal(report.analysis.hypotheses[1].exact,false);
+ assert.equal(report.analysis.closePairsTested,4);
+ assert.equal(report.analysis.exploratoryExactClosePairs.length,1);
+});
+test('missing overlapping prices do not imply zero adjustment',()=>{
+ const {analyzeMgcRollOverlap}=require('./liveHistoricalProbe');
+ const result=analyzeMgcRollOverlap([]);
+ assert.ok(result.hypotheses.every(h=>h.status==='missing-overlap'));
+ assert.equal(result.closePairsTested,0);
+});

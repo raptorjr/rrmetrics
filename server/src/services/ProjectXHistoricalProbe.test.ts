@@ -32,3 +32,15 @@ test('successful empty history, provider rejection and authorization/rate limits
  assert.equal((await run({success:false,errorCode:42,errorMessage:'do not expose'})).status,'provider-rejected');
  await assert.rejects(readMgcHistoricalProbe('fixture',{contractId,step:'1m'},signal,(async()=>new Response('',{status:429,headers:{'Retry-After':'120'}})) as typeof fetch),e=>e instanceof MirrorError&&e.status===429&&e.retryAfterMs===120000);
 });
+
+
+test('roll overlap returns only fixed July and November dates with actual closes and volumes',async()=>{
+ const result=await readMgcHistoricalProbe('fixture',{contractId,step:'roll-overlap'},signal,(async(url,opts)=>{
+  const body=JSON.parse(String(opts?.body));assert.equal(body.unit,4);assert.equal(body.startTime,'2026-06-01T00:00:00.000Z');assert.equal(body.endTime,'2026-12-01T00:00:00.000Z');
+  const bar=(t:string,c:number)=>({t,o:c,h:c,l:c,c,v:123});
+  return json({success:true,errorCode:0,bars:[bar('2026-06-15T00:00:00Z',10),bar('2026-07-29T00:00:00Z',20),bar('2026-11-25T00:00:00Z',30)]});
+ }) as typeof fetch);
+ assert.equal(result.status,'returned');
+ assert.deepEqual((result.overlap as {time:string;close:number}[]).map(b=>[b.time,b.close]),[['2026-07-29T00:00:00.000Z',20],['2026-11-25T00:00:00.000Z',30]]);
+ assert.equal(validMgcHistoricalProbe({contractId:'CON.F.US.MGC.V26',step:'roll-overlap'}),false);
+});

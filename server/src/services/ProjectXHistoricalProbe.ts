@@ -1,7 +1,7 @@
 // Explicit one-off MGC investigation, not a general expired-contract API.
 import {MirrorError,providerRetryDelay} from './ProjectXAccountMirror';
 const candidates=['Q26','V26','Z26','G27'].map(x=>'CON.F.US.MGC.'+x);
-const steps=['contract','1m','5m','1h','1d'] as const;
+const steps=['contract','1m','5m','1h','1d','roll-overlap'] as const;
 type Step=typeof steps[number];
 type Probe={contractId:string;step:Step};
 type Row=Record<string,unknown>;
@@ -12,7 +12,7 @@ const dailyStart=Date.parse('2026-06-01T00:00:00Z'),dailyEnd=Date.parse('2026-12
 const object=(v:unknown):v is Row=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 export function validMgcHistoricalProbe(v:unknown):v is Probe{
- return object(v)&&typeof v.contractId==='string'&&candidates.includes(v.contractId)&&steps.includes(v.step as Step);
+ return object(v)&&typeof v.contractId==='string'&&candidates.includes(v.contractId)&&steps.includes(v.step as Step)&&(v.step!=='roll-overlap'||v.contractId!=='CON.F.US.MGC.V26');
 }
 function comparison(bar:Bar){
  const values=[bar.open,bar.high,bar.low,bar.close];
@@ -26,7 +26,7 @@ function aggregate(bars:Bar[]):Bar|null{
 export async function readMgcHistoricalProbe(token:string,probe:Probe,signal:AbortSignal,fetcher:typeof fetch=fetch){
  if(!validMgcHistoricalProbe(probe))throw Error('Invalid historical diagnostic step.');
  if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
- const {contractId,step}=probe,metadata=step==='contract',daily=step==='1d';
+ const {contractId,step}=probe,metadata=step==='contract',daily=step==='1d'||step==='roll-overlap';
  const start=daily?dailyStart:sessionStart,end=daily?dailyEnd:sessionEnd;
  const limit=daily?250:1500;
  const body=metadata?{contractId}:{contractId,live:false,startTime:new Date(start).toISOString(),endTime:new Date(end).toISOString(),unit:daily?4:step==='1h'?3:2,unitNumber:step==='5m'?5:1,limit,includePartialBar:false};
@@ -63,6 +63,12 @@ export async function readMgcHistoricalProbe(token:string,probe:Probe,signal:Abo
  }
  const bars=[...rows.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
  const common={status:bars.length?'returned':'empty-history',start:body.startTime,end:body.endTime,count:bars.length,rawCount:data.bars.length,limitReached:data.bars.length===limit,first:bars[0]?.time??null,last:bars[bars.length-1]?.time??null};
+ if(step==='roll-overlap'){
+  // Fixed completed dates only. Preserve exact provider timestamps, and do
+  // not infer a session label or interpolate an absent delivery.
+  const overlap=bars.filter(b=>b.time>='2026-07-24'&&b.time<'2026-08-01'||b.time>='2026-11-19'&&b.time<'2026-12-01');
+  return result({...common,overlap});
+ }
  if(daily){
   // Preserve provider timestamps instead of assuming a trading-date label.
   const june=bars.filter(b=>b.time>='2026-06-12'&&b.time<'2026-06-19').map(b=>({...b,comparison:comparison(b)}));
