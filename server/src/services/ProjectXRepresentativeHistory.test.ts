@@ -1,3 +1,4 @@
+import {mergeArchivedNativePage,readArchiveWithAggregation} from './ProjectXArchiveChartHistory';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {buildRepresentativeDailyPreview,buildRepresentativeHourlyPreview,buildRepresentativeIntradayMap,readRepresentativeIntradayPage,buildRepresentativeIntradayCoverage,readRepresentativeIntradayCoverage} from './ProjectXRepresentativeHistory';
@@ -154,4 +155,28 @@ test('non-hardcoded market can use an observed break rather than assuming Chicag
  const hours=new Map([[a,[bar(close,100),bar(open,105)]],[b,[bar(close,102),bar(open,107)]]]);
  const map=await buildRepresentativeIntradayMap(candidate,rd,async(id,from,to)=>(hours.get(id)??[]).filter(x=>x.time>=from&&x.time<to));
  assert.ok(map);assert.equal(map.segments[1].start,open);assert.equal(map.segments[1].boundarySource,'observed-break');
+});
+
+test('representative paging drains a bounded archive page before crossing the roll',async()=>{
+ const step=1800,start=t('2026-09-13T22:00Z'),before=(start+240*step)*1000;
+ const map={anchor,tickSize:.25,version:'fixture',segments:[
+  {contractId:old,firstTradingDate:'2026-09-11',adjustmentTicks:8,start:start-4*step,boundarySource:'regular-chicago' as const},
+  {contractId:anchor,firstTradingDate:'2026-09-14',adjustmentTicks:0,start,boundarySource:'regular-chicago' as const},
+ ]};
+ const minutes=Array.from({length:7200},(_,i)=>bar(start+60*i,107));
+ const read=async(id:string,page:{timeframe:string;before:number},minimum:number)=>{
+  if(id===old)return {bars:[bar(minimum/1000,100)],searchedFrom:minimum,receivedAt:before};
+  const merged=await mergeArchivedNativePage([],id,page.timeframe,page.before,minimum,minimum,false,
+   (...args)=>readArchiveWithAggregation(async(_,tf,cursor,limit)=>tf==='1m'?minutes.filter(b=>b.time<cursor).slice(-limit):[],...args));
+  return {...merged,searchedFrom:minimum,receivedAt:before};
+ };
+ const first=await readRepresentativeIntradayPage(map,{timeframe:'30m',before},read,()=>before);
+ assert.equal(first.bars.length,166);
+ assert.equal(first.nextBefore,first.bars[0].time*1000);
+ const second=await readRepresentativeIntradayPage(map,{timeframe:'30m',before:first.nextBefore!},read,()=>before);
+ assert.equal(second.bars.length,74);
+ assert.equal(second.bars.at(-1)!.time+step,first.bars[0].time);
+ assert.equal(second.nextBefore,start*1000);
+ const third=await readRepresentativeIntradayPage(map,{timeframe:'30m',before:second.nextBefore!},read,()=>before);
+ assert.equal(third.bars[0].sourceContractId,old);
 });

@@ -224,7 +224,11 @@ export async function readRepresentativeIntradayPage(map:RepresentativeIntradayM
   const floor=Math.max(start,Math.ceil(result.searchedFrom/step)*step),boundary=Math.floor(segment.start*1000/step)*step;
   let nextBefore:number|null=null;
   if(!result.sourceLimitReached&&bars.length<1000){
-   if(floor===start&&i>0)nextBefore=boundary;
+   // The provider search floor does not certify that a bounded archive page
+   // reached the delivery start. Drain older archive pages before rolling.
+   const oldest=bars[0]?.time*1000;
+   if(floor===start&&(result.archiveRows??0)>0&&oldest>start)nextBefore=oldest;
+   else if(floor===start&&i>0)nextBefore=boundary;
    else if(!bars.length&&floor<end&&floor>start)nextBefore=floor;
   }
   return {...result,...base,bars,sourceContractId:segment.contractId,nextBefore,searchedFrom:result.searchedFrom};

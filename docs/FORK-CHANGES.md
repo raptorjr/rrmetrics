@@ -1,3 +1,7 @@
+## Representative intraday archive paging
+
+- Continue paging within the same delivery when a bounded archive result has more history to check, even when the provider search reached the roll. This prevents archived candles from being skipped before the chart moves to the prior delivery.
+
 ## Daily candle countdown and intraday evidence
 
 - Use the confirmed current native daily candle and scheduled Chicago session close for the native countdown in both 1D modes, rather than assuming UTC midnight is the bar close. Hide when unconfirmed/stale or unsupported/closed; retain user visibility setting.
