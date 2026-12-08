@@ -51,7 +51,7 @@ export async function readContinuousHistoryPage(token:string,map:ContinuousLiveM
  const {scale,units}=tickUnits(map.tickSize);
  const plan=continuousHistoryPlan(map,page,scope);
  const base={contractId:map.contractId,timeframe:page.timeframe,before:page.before,continuousVersion:map.version};
- if(!plan)return {...base,searchedFrom:page.before,receivedAt:now(),bars:[],nextBefore:null,sourceContractId:null};
+ if(!plan)return {...base,searchedFrom:page.before,receivedAt:now(),bars:[],nextBefore:null,sourceContractId:null,archiveRows:0,archiveReadStatus:'not-attempted' as const};
  const actualPage=plan.older&&page.timeframe==='1d'?{...page,dailyMode:'older' as const}:page;
  const validatedArchive:NativeArchiveRead|undefined=readArchive?async(...args)=>{
   const rows=await readArchive(...args);
