@@ -18,9 +18,39 @@ const day=(t:number)=>new Date(t*1000).toISOString().slice(0,10);
 function validateDaily(rows:ArchiveCandle[],end:number){
  if(!Array.isArray(rows)||rows.length>400||rows.some((b,i)=>!b||!Number.isSafeInteger(b.time)||b.time<0||b.time%DAY||b.time>=end||i>0&&rows[i-1].time>=b.time||![b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite)||b.volume<0||b.high<Math.max(b.open,b.low,b.close)||b.low>Math.min(b.open,b.high,b.close)))throw Error('Invalid daily archive evidence.');
 }
-export async function buildArchiveDailyValidation(report:unknown,read:ReadDaily){
+// Examine both deliveries at identical UTC hour starts around the prior
+// daily close and candidate trading-day opening. The windows are diagnostic
+// hypotheses, not asserted exchange sessions, cutovers or settlement times.
+type ReadHourly=(id:string,before:number)=>Promise<ArchiveCandle[]>;
+type Transition={from:string;to:string;crossoverDate:string;previousDate:string;gapTicks:number};
+async function inspectHourlyBoundary(t:Transition,old:Segment,next:Segment,tickSize:number,read:ReadHourly){
+ const previous=date(t.previousDate),crossover=date(t.crossoverDate),HOUR=3600;
+ if(t.from!==old.contractId||t.to!==next.contractId||t.crossoverDate!==next.firstTradingDate||!Number.isSafeInteger(t.gapTicks)||old.adjustmentTicks-next.adjustmentTicks!==t.gapTicks||!Number.isFinite(previous)||!Number.isFinite(crossover)||previous<date(old.firstTradingDate)||crossover-previous<DAY||crossover-previous>4*DAY)throw Error('Invalid transition evidence.');
+ const windows=[{label:'prior-date evening UTC',start:previous+18*HOUR,end:previous+DAY},{label:'candidate-session opening UTC',start:crossover-DAY+18*HOUR,end:crossover+4*HOUR}];
+ const end=Math.max(...windows.map(w=>w.end));
+ const indexes=[];
+ for(const segment of [old,next]){
+  const rows=await read(segment.contractId,end);
+  if(!Array.isArray(rows)||rows.length>120||rows.some((b,i)=>!b||!Number.isSafeInteger(b.time)||b.time<0||b.time%HOUR||b.time>=end||i>0&&rows[i-1].time>=b.time||![b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite)||b.volume<0||b.high<Math.max(b.open,b.low,b.close)||b.low>Math.min(b.open,b.high,b.close)))throw Error('Invalid hourly archive evidence.');
+  indexes.push(new Map(rows.map(b=>[b.time,b])));
+ }
+ const adjusters=[old,next].map(s=>createContinuousPriceAdjuster(tickSize,s.adjustmentTicks));
+ const describe=(b:ArchiveCandle|undefined,i:number)=>{
+  if(!b)return null;
+  const adjust=adjusters[i];
+  return {raw:[b.open,b.high,b.low,b.close],adjusted:[adjust(b.open),adjust(b.high),adjust(b.low),adjust(b.close)],volume:b.volume};
+ };
+ const hours=[...new Set(windows.flatMap(w=>Array.from({length:(w.end-w.start)/HOUR},(_,i)=>w.start+i*HOUR)))].sort((a,b)=>a-b).map(time=>{
+  const a=indexes[0].get(time),b=indexes[1].get(time);
+  const rawGapTicks=a&&b?Math.round(b.close/tickSize)-Math.round(a.close/tickSize):null;
+  return {utc:new Date(time*1000).toISOString(),outgoing:describe(a,0),incoming:describe(b,1),rawGapTicks,differenceFromDailyGapTicks:rawGapTicks===null?null:rawGapTicks-t.gapTicks};
+ });
+ const pairedHours=hours.filter(h=>h.outgoing&&h.incoming).length;
+ return {from:t.from,to:t.to,previousDate:t.previousDate,crossoverDate:t.crossoverDate,dailyGapTicks:t.gapTicks,pairedHours,windows:windows.map(w=>({label:w.label,start:new Date(w.start*1000).toISOString(),endExclusive:new Date(w.end*1000).toISOString()})),hours,chartApproved:false,intradayBoundariesVerified:false};
+}
+export async function buildArchiveDailyValidation(report:unknown,read:ReadDaily,readHourly?:ReadHourly){
  if(!report||typeof report!=='object'||Array.isArray(report))throw Error('Invalid candidate report.');
- const r=report as {anchor:string;tickSize:number;segments:Segment[];searchStart:string;searchEndExclusive:string;reason:string;checked:{id:string;status:string;count:number}[]};
+ const r=report as {anchor:string;tickSize:number;segments:Segment[];transitions?:Transition[];searchStart:string;searchEndExclusive:string;reason:string;checked:{id:string;status:string;count:number}[]};
  const root=projectXMarketKey(r.anchor),hypotheses=historicalDeliveryHypotheses(r.anchor);
  const start=Date.parse(r.searchStart)/1000,end=Date.parse(r.searchEndExclusive)/1000;
  if(!root||!Number.isFinite(r.tickSize)||r.tickSize<=0||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<DAY||start%DAY||end%DAY||end<=start||end-start>365*DAY||!Array.isArray(r.segments)||r.segments.length<1||r.segments.length>13||!Array.isArray(r.checked)||r.checked.length>13||r.segments.at(-1)?.contractId!==r.anchor||r.segments.at(-1)?.adjustmentTicks!==0)throw Error('Invalid daily candidate scope.');
@@ -59,7 +89,15 @@ export async function buildArchiveDailyValidation(report:unknown,read:ReadDaily)
    earlierBoundary={firstCandidateDate:first.firstTradingDate,previousDelivery:previous,observedPairs:pairs};
   }
  }
- return {anchor:r.anchor,tickSize:r.tickSize,segments,earlierBoundary,chartApproved:false,independentComparisonPending:true,interpretation:'Expected adjusted native daily prices; actual TopstepX chart samples must be compared independently. Holiday/session differences may remain. Not a complete coverage report.'};
+ const hourlyBoundaries=[];
+ if(readHourly&&Array.isArray(r.transitions)&&r.transitions.length===r.segments.length-1){
+  for(let i=0;i<r.transitions.length;i++){
+   const t=r.transitions[i];
+   try{hourlyBoundaries.push(await inspectHourlyBoundary(t,r.segments[i],r.segments[i+1],r.tickSize,readHourly));}
+   catch{hourlyBoundaries.push({from:r.segments[i].contractId,to:r.segments[i+1].contractId,status:'unavailable-or-invalid-local-hourly-evidence',chartApproved:false,intradayBoundariesVerified:false});}
+  }
+ }
+ return {anchor:r.anchor,tickSize:r.tickSize,segments,earlierBoundary,hourlyBoundaries,hourlyInterpretation:'OHLC arrays are open/high/low/close. UTC comparison windows are hypotheses only. Null bars are not evidence of no trading. Identical-hour close gaps do not establish the provider adjustment rule or cutover. No map is approved.',chartApproved:false,independentComparisonPending:true,interpretation:'Expected adjusted native daily prices; actual TopstepX chart samples must be compared independently. Holiday/session differences may remain. Not a complete coverage report.'};
 }
 export async function readArchiveDailyValidation(db:Db,dir:string,owner:string,connection:string){
  const jobs=db.prepare(`SELECT j.contract_id AS contractId,j.report FROM archive_initial_history j
@@ -70,7 +108,7 @@ export async function readArchiveDailyValidation(db:Db,dir:string,owner:string,c
   try{
    const r=JSON.parse(j.report);
    if(r.anchor!==j.contractId)throw Error('Candidate anchor mismatch.');
-   reports.push(await buildArchiveDailyValidation(r,(id,before)=>readHybridArchivedCandles(db,dir,owner,connection,id,'1d',before,400)));
+   reports.push(await buildArchiveDailyValidation(r,(id,before)=>readHybridArchivedCandles(db,dir,owner,connection,id,'1d',before,400),(id,before)=>readHybridArchivedCandles(db,dir,owner,connection,id,'1h',before,120)));
   }catch{reports.push({anchor:j.contractId,status:'unavailable-or-invalid-local-evidence',chartApproved:false});}
  }
  return {reports,truncated:jobs.length>6};

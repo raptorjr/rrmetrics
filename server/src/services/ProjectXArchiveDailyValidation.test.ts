@@ -22,3 +22,24 @@ test('missing and incompatible samples are not presented as verified',async()=>{
  await assert.rejects(buildArchiveDailyValidation({...report,segments:[{...report.segments[0],contractId:'CON.F.US.MES.Z26'},report.segments[1]]},async()=>[]),/Invalid candidate/);
  await assert.rejects(buildArchiveDailyValidation(report,async()=>[b('2026-11-23',100.01)]));
 });
+
+test('hourly boundary diagnostics preserve missing slots and show candidate gap differences without approving maps',async()=>{
+ const tReport={...report,transitions:[{from:old,to:anchor,crossoverDate:'2026-11-25',previousDate:'2026-11-24',gapTicks:289}]};
+ const hb=(iso:string,close:number)=>({...b('2026-11-24',close),time:Date.parse(iso)/1000});
+ const oldHour=[hb('2026-11-24T20:00:00Z',100),hb('2026-11-24T21:00:00Z',100.1)];
+ const newHour=[hb('2026-11-24T20:00:00Z',128.9),hb('2026-11-24T21:00:00Z',129.2),hb('2026-11-24T23:00:00Z',130)];
+ const result=await buildArchiveDailyValidation(tReport,async(id,before)=>(rows.get(id)??[]).filter(b=>b.time<before),async(id,before)=>(id===old?oldHour:newHour).filter(b=>b.time<before));
+ const boundary=result.hourlyBoundaries[0];
+ assert.equal(boundary.chartApproved,false);assert.equal(boundary.intradayBoundariesVerified,false);
+ assert.ok(boundary.hours);if(!boundary.hours)throw Error('No hourly evidence');
+ assert.equal(boundary.pairedHours,2);
+ const at21=boundary.hours.find(h=>h.utc==='2026-11-24T21:00:00.000Z')!;
+ assert.equal(at21.rawGapTicks,291);assert.equal(at21.differenceFromDailyGapTicks,2);
+ assert.equal(at21.outgoing?.adjusted[3],129);
+ const at23=boundary.hours.find(h=>h.utc==='2026-11-24T23:00:00.000Z')!;
+ assert.equal(at23.outgoing,null);assert.equal(at23.rawGapTicks,null);
+ assert.equal(at23.incoming?.adjusted[3],130);
+ const unavailable=await buildArchiveDailyValidation(tReport,async(id,before)=>(rows.get(id)??[]).filter(b=>b.time<before),async()=>{throw Error('Cold checksum failed');});
+ assert.equal(unavailable.hourlyBoundaries[0].chartApproved,false);
+ assert.equal(unavailable.hourlyBoundaries[0].status,'unavailable-or-invalid-local-hourly-evidence');
+});

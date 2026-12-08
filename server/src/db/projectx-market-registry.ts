@@ -178,6 +178,10 @@ function readVerifiedLiveMap(db:Db,owner:string,connectionId:string,active:Activ
  return {version:evidence.version,contractId:active.id,tickSize:active.tickSize,firstTradingDate:segments[0].firstTradingDate,endTradingDateExclusive:evidence.end_trading_date_exclusive,endHourUtcExclusive:evidence.end_hour_utc_exclusive,segments};
 }
 export const readMgcLiveMap=(db:Db,owner:string,connectionId:string,active:ActiveDelivery|undefined)=>readVerifiedLiveMap(db,owner,connectionId,active,MGC_DEF);
+// Only explicitly registered, fixed, independently sample-verified maps.
+// The separate archive discovery reports are diagnostic evidence, not
+// authorization to activate daily or intraday continuous history. Independent
+// MES holdout failed parity; do not promote even matching daily candidates.
 export function readVerifiedProjectXLiveMap(db:Db,owner:string,connectionId:string,active:ActiveDelivery|undefined):ContinuousLiveMap|null{
  if(!active)return null;
  const definition=[MGC_DEF,MNQ_DEF].find(d=>d.map.segments.at(-1)?.contractId===active.id);
