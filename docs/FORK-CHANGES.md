@@ -999,3 +999,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Improve live relay recovery, stale-session guards and archive preview startup during provider backoff; exercise an actual local WebSocket HTTP 429 handshake and replacement/resubscription lifecycle.
 
 - Add a read-only personal-device Practice eligibility check and mock-tested Practice order command/confirmation foundation. No server or browser order transmission is enabled yet.
+
+- Recognize the user-verified PRAC-V2 Practice provider-name prefix in the read-only device check and fixture command eligibility; retain strict account identity checks and no broker order transmission.

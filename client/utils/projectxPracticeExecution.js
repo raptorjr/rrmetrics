@@ -8,12 +8,17 @@ const contract=v=>typeof v==='string'&&/^CON\.[A-Z0-9]+\.[A-Z0-9]+\.[A-Z0-9]+\.[
 const size=v=>id(v)&&v<=MAX_SIZE;
 const fail=message=>{throw Error(message);};
 // Topstep documents the PRACTICE label, not an authoritative account-type
-// field in Account/search. Require the exact label and the explicitly
-// selected provider ID. Unknown names fail closed until verified.
+// field in Account/search. The user verified PRAC-V2 is the original
+// provider name prefix for their Practice account. Match that bounded
+// prefix (or exact PRACTICE), never an editable local display name.
+// Unknown names fail closed; this is a naming convention, not a type claim.
+function practiceProviderName(name){
+ return typeof name==='string'&&(name==='PRACTICE'||/^PRAC-V2(?:-[A-Z0-9]+)*$/i.test(name));
+}
 function practiceEligibility(accounts,accountId){
  if(!id(accountId)||!Array.isArray(accounts)||accounts.length>50)return false;
  const matches=accounts.filter(a=>a?.id===accountId);
- return matches.length===1&&matches[0].name==='PRACTICE'&&matches[0].canTrade===true&&matches[0].isVisible===true;
+ return matches.length===1&&practiceProviderName(matches[0].name)&&matches[0].canTrade===true&&matches[0].isVisible===true;
 }
 async function checkPracticeDevice({username,apiKey,accountId,secure,signal,fetcher}){
  if(!secure||!id(accountId)||!username||!apiKey||signal?.aborted)fail('Secure personal-device check unavailable.');
@@ -24,7 +29,7 @@ async function checkPracticeDevice({username,apiKey,accountId,secure,signal,fetc
  const result=await post('Account/search',{onlyActiveAccounts:true},auth.token,signal,fetcher);
  if(signal?.aborted||!Array.isArray(result.accounts)||result.accounts.length>50)fail('Provider account list unavailable.');
  const selected=result.accounts.filter(a=>a?.id===accountId);
- const label=selected.length!==1?'unmatched':selected[0].name==='PRACTICE'?'exact-practice':typeof selected[0].name==='string'&&/^PRACTICE(?:[-_ ]|$)/i.test(selected[0].name)?'practice-like':'other';
+ const label=selected.length!==1?'unmatched':selected[0].name==='PRACTICE'?'exact-practice':practiceProviderName(selected[0].name)?'practice-v2':typeof selected[0].name==='string'&&/^PRACTICE(?:[-_ ]|$)/i.test(selected[0].name)?'practice-like':'other';
  return {directAuthentication:true,selectedMatched:selected.length===1,label,eligible:practiceEligibility(result.accounts,accountId),canTrade:selected.length===1&&selected[0].canTrade===true,visible:selected.length===1&&selected[0].isVisible===true};
 }
 function checkedPrice(value,tick){

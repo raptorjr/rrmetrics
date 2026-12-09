@@ -5,9 +5,11 @@ const accountId=17,contractId='CON.F.US.MGC.G27';
 const account={id:accountId,name:'PRACTICE',canTrade:true,isVisible:true};
 const context=()=>({accountId,accounts:[account],contractId,tickSize:.1,activeContract:true,orders:[],positions:[]});
 const place={kind:'place',side:'buy',type:'limit',quantity:2,price:3780.1};
-test('Practice eligibility requires fresh matching ID and exact label, never merely simulated or user alias',()=>{
+test('Practice eligibility requires fresh matching ID and recognized original provider name, never merely simulated or user alias',()=>{
  assert.equal(practiceEligibility([account],17),true);
- for(const a of [{...account,name:'COMBINE'},{...account,name:'PRACTICE-unknown'},{...account,name:'XFA',simulated:true},{...account,canTrade:false},{...account,isVisible:false}])assert.equal(practiceEligibility([a],17),false);
+ for(const name of ['PRAC-V2','PRAC-V2-123456','PRAC-V2-ABC-123'])assert.equal(practiceEligibility([{...account,name}],17),true);
+ for(const name of ['PRAC-V20-123','PRAC-V2X-123','XFA-PRAC-V2-123','Practice']){assert.equal(practiceEligibility([{...account,name}],17),false);}
+ for(const a of [{...account,name:'COMBINE'},{...account,name:'PRACTICE-unknown'},{...account,name:'XFA',displayName:'Practice',simulated:true},{...account,canTrade:false},{...account,isVisible:false}])assert.equal(practiceEligibility([a],17),false);
  assert.equal(practiceEligibility([account,account],17),false);
  assert.equal(practiceEligibility([account],18),false);
 });
@@ -65,4 +67,11 @@ test('changed identity, stale preview, duplicate confirmations and unknown trans
  const sent=session.confirmPracticeCommand(ticket);
  await assert.rejects(session.confirmPracticeCommand(ticket),/locked/);
  await assert.rejects(sent,/outcome unknown/);assert.equal(calls,1);assert.equal(session.locked(),true);
+});
+
+test('device check recognizes verified PRAC-V2 provider naming without returning the original account name',async()=>{
+ const result=await checkPracticeDevice({username:'fixture',apiKey:'fixture-key',accountId,secure:true,fetcher:async url=>({ok:true,json:async()=>url.endsWith('Auth/loginKey')?{success:true,errorCode:0,token:'fixture-token'}:{success:true,errorCode:0,accounts:[{...account,name:'PRAC-V2-123456'}]}})});
+ assert.equal(result.label,'practice-v2');
+ assert.equal(result.eligible,true);
+ assert.equal(JSON.stringify(result).includes('123456'),false);
 });
