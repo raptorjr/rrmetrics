@@ -57,8 +57,8 @@ function mirrorMarketRows(view,market){
  const rows=market?view.positions.filter(p=>p.contractId===market):[];
  const orders=market?view.orders.filter(o=>o.contractId===market):[];
  return {
-  positions:rows.map(p=>({id:p.key,marketKey:p.contractId,label:mirrorMarkets({positions:[p],orders:[],trades:[]})[0]?.label??p.contractId,direction:p.side==='Long'?'long':'short',quantity:p.size,entryPrice:p.averagePrice,unrealizedPnl:null,closeDisabled:true,stale:true})),
-  orders:orders.map(o=>({id:o.key,marketKey:o.contractId,label:mirrorMarkets({positions:[],orders:[o],trades:[]})[0]?.label??o.contractId,direction:o.side==='Buy'?'long':'short',quantity:o.size,typeLabel:orderTypeName(o.type),priceLabel:[o.limitPrice!=null?'L '+formatPrice(o.limitPrice):'',o.stopPrice!=null?'S '+formatPrice(o.stopPrice):'',o.trailPrice!=null?'Trail '+formatPrice(o.trailPrice):''].filter(Boolean).join(' · ')||'—',fillVolume:o.fillVolume,cancelDisabled:true})),
+  positions:rows.map(p=>({id:p.key,providerId:p.id,marketKey:p.contractId,label:mirrorMarkets({positions:[p],orders:[],trades:[]})[0]?.label??p.contractId,direction:p.side==='Long'?'long':'short',quantity:p.size,entryPrice:p.averagePrice,unrealizedPnl:null,closeDisabled:true,stale:true})),
+  orders:orders.map(o=>({id:o.key,providerId:o.id,providerType:o.type,rawPrice:o.type===1?o.limitPrice:o.type===4?o.stopPrice:null,marketKey:o.contractId,label:mirrorMarkets({positions:[],orders:[o],trades:[]})[0]?.label??o.contractId,direction:o.side==='Buy'?'long':'short',quantity:o.size,typeLabel:orderTypeName(o.type),priceLabel:[o.limitPrice!=null?'L '+formatPrice(o.limitPrice):'',o.stopPrice!=null?'S '+formatPrice(o.stopPrice):'',o.trailPrice!=null?'Trail '+formatPrice(o.trailPrice):''].filter(Boolean).join(' · ')||'—',fillVolume:o.fillVolume,cancelDisabled:true})),
  };
 }
 module.exports={mergeMirrorSnapshot,mirrorView,mirrorMarkets,mirrorMarketOptions,selectMirrorMarket,mirrorMarketRows};

@@ -68,17 +68,25 @@ function preparePracticeCommand(action,context){
   const price=type===2?null:checkedPrice(action.price,tickSize);
   return {route:'Order/place',body:{accountId,contractId,type,side:action.side==='buy'?0:1,size:action.quantity,limitPrice:type===1?price:null,stopPrice:type===4?price:null,trailPrice:null,customTag:null}};
  }
- if(action.kind==='modify'||action.kind==='cancel'){
+ if(action.kind==='modify'||action.kind==='cancel'||action.kind==='breakeven'){
   const row=target(scopedOrders,action.orderId);
   if(![1,4].includes(row.type)||![1,6].includes(row.status)||!size(row.size))fail('Order type or state unsupported.');
   if(action.kind==='cancel')return {route:'Order/cancel',body:{accountId,orderId:row.id}};
   // Modify price only in first milestone. Never change protective quantity
   // implicitly, never send an alternate price field.
-  const price=checkedPrice(action.price,tickSize);
+  let draft=action.price;
+  if(action.kind==='breakeven'){
+   const p=scopedPositions.length===1?scopedPositions[0]:null;
+   if(!p||p.id!==action.positionId||row.type!==4||row.side!==(p.type===1?1:0)||row.size!==p.size||scopedOrders.filter(o=>o.type===4&&o.side===row.side).length!==1||!Number.isFinite(action.marketPrice)||!Number.isFinite(p.averagePrice))fail('A unique full-size opposite-side stop is required.');
+   const ticks=p.averagePrice/tickSize;
+   draft=Number(((p.type===1?Math.ceil(ticks-1e-8):Math.floor(ticks+1e-8))*tickSize).toPrecision(14));
+   if(p.type===1?draft>=action.marketPrice||draft<row.stopPrice:draft<=action.marketPrice||draft>row.stopPrice)fail('Breakeven is not a protective improvement at the current price.');
+  }
+  const price=checkedPrice(draft,tickSize);
   return {route:'Order/modify',body:{accountId,orderId:row.id,size:row.size,limitPrice:row.type===1?price:null,stopPrice:row.type===4?price:null,trailPrice:null}};
  }
  if(action.kind==='close'){
-  if(scopedPositions.length!==1||!size(scopedPositions[0].size))fail('Position no longer available.');
+  if(scopedPositions.length!==1||!size(scopedPositions[0].size)||action.positionId!==undefined&&scopedPositions[0].id!==action.positionId)fail('Position no longer available.');
   // Do not infer that closing cancels protective orders. Require an explicit
   // separate cancellation/reconciliation first in this prototype.
   if(scopedOrders.length)fail('Working orders must be reconciled before closing.');
@@ -295,12 +303,12 @@ async function createPracticeDevicePreview(options){
 // Only this capability is exposed to the actual entry ticket. The persistent
 // marker is written under an exclusive origin lock immediately before send,
 // after the fresh confirmation snapshot. No new session may clear it.
-async function createGuardedPracticeEntry({guard,...options}){
+async function createGuardedPracticeEntry({guard,management=false,...options}){
  if(!guard||guard.blocked())fail('Practice submission interlock locked.');
  const engine=await createPracticeDeviceExecution({...options,beforeSend:()=>guard.mark()});
  return Object.freeze({
-  preview:action=>{if(action?.kind!=='place'||guard.blocked())fail('Practice entry unavailable.');return engine.preview(action);},
-  confirmPracticeCommand:ticket=>{if(ticket?.route!=='Order/place')fail('Practice entry unavailable.');return guard.runNew(()=>engine.confirmPracticeCommand(ticket));},
+  preview:action=>{if(!(management?['place','modify','cancel','close','breakeven']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
+  confirmPracticeCommand:ticket=>{if(!(management?MUTATION_ROUTES.has(ticket?.route):ticket?.route==='Order/place'))fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmPracticeCommand(ticket));},
   reconcile:()=>guard.runOwned(async()=>{
    const result=await engine.reconcile({release:true});
    if(result.outcome&&!result.locked)guard.clearVerified();

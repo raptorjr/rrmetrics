@@ -1,6 +1,7 @@
 const React=require('react');
 const {useState,useRef,useEffect,useLayoutEffect}=React;
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
+const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const {AppModal}=require('../shared/AppModal');
 const {createGuardedPracticeEntry,secureOrigin,PRACTICE_MAX_SIZE}=require('../../utils/projectxPracticeExecution');
 const {browserPracticeGuard,KEY}=require('../../utils/practiceSubmissionGuard');
@@ -15,12 +16,12 @@ const fresh=(ready,series,instrument)=>{
  const now=Date.now(),schedule=regularSession(instrument,now);
  return !!(ready&&schedule?.tradingOpen&&!schedule.label&&series?.status==='Connected'&&Number.isFinite(series.receivedAt)&&now>=series.receivedAt&&now-series.receivedAt<15000&&Number.isFinite(series.price)&&series.price>0);
 };
-function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,ready,series}){
+function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,ready,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
  const session=useRef(null),controller=useRef(null),scope=useRef(null),running=useRef(false);
  const username=useRef(null),apiKey=useRef(null);
  const [guard]=useState(browserPracticeGuard);
  const [,updateGuard]=useState(0);
- const [connected,setConnected]=useState(false),[showLogin,setShowLogin]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[ticket,setTicket]=useState(null),[result,setResult]=useState('');
+ const [connected,setConnected]=useState(false),[showLogin,setShowLogin]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[ticket,setTicket]=useState(null),[result,setResult]=useState(''),[edit,setEdit]=useState(null);
  const [orderType,setOrderType]=useState('market'),[orderPrice,setOrderPrice]=useState(''),[quantity,setQuantity]=useState(1);
  const [quantityPresets,setQuantityPresets]=useState([1,2,3,5,10]),[presetDraft,setPresetDraft]=useState([]),[editingPresets,setEditingPresets]=useState(false);
  const secure=secureOrigin(window.location,window.isSecureContext);
@@ -42,7 +43,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   const name=username.current.value.trim(),key=apiKey.current.value.trim();
   username.current.value='';apiKey.current.value='';
   try{
-   const next=await createGuardedPracticeEntry({guard,username:name,apiKey:key,accountId,contractId,secure,signal:c.signal,isReady});
+   const next=await createGuardedPracticeEntry({guard,management:true,username:name,apiKey:key,accountId,contractId,secure,signal:c.signal,isReady});
    if(controller.current!==c||c.signal.aborted)return;
    session.current=next;setConnected(true);setShowLogin(false);
   }catch{
@@ -53,23 +54,39 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
  const resetOrderPrice=()=>{setOrderPrice(price>0?String(snapReplayPrice(price,spec)):'');setError('');};
  const changeOrderType=type=>{setOrderType(type);setError('');if(type!=='market'&&!orderPrice)resetOrderPrice();};
  const unavailable=!connected||!marketReady||busy||blocked||!!ticket||!!position||orders.length>0;
- async function preview(direction){
+ async function previewAction(action){
   const s=session.current,c=controller.current;
-  if(!s||!c||running.current||s.locked()||!isReady({accountId,contractId})||position||orders.length)return;
+  if(!s||!c||running.current||s.locked()||!isReady({accountId,contractId})||ticket||edit&&action.kind!=='modify')return;
   running.current=true;setBusy(true);setError('');setTicket(null);setResult('');
   try{
-   const next=await s.preview({kind:'place',side:direction==='long'?'buy':'sell',type:orderType==='stop_market'?'stop':orderType,quantity,price:orderType==='market'?undefined:Number(orderPrice)});
+   const next=await s.preview(action);
    if(controller.current===c&&!c.signal.aborted)setTicket(next);
-  }catch{if(controller.current===c&&!c.signal.aborted)setError('Preview unavailable. Verify the current Practice account, contract, working orders and tick-aligned price. No order sent.');}
+  }catch{if(controller.current===c&&!c.signal.aborted)setError('Preview unavailable. Verify the current Practice account, contract, order/position state and price. No order sent.');}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
  }
+ const canManage=connected&&marketReady&&!busy&&!blocked&&!ticket&&!edit;
+ const stop=position&&orders.filter(o=>o.providerType===4&&o.direction!==position.direction&&o.quantity===position.quantity);
+ const be=!!(position&&stop?.length===1&&orders.filter(o=>o.providerType===4&&o.direction!==position.direction).length===1&&Number.isFinite(position.entryPrice)&&Number.isFinite(stop[0].rawPrice));
+ const preview=direction=>{if(!position&&!orders.length)void previewAction({kind:'place',side:direction==='long'?'buy':'sell',type:orderType==='stop_market'?'stop':orderType,quantity,price:orderType==='market'?undefined:Number(orderPrice)});};
+ const findOrder=key=>orders.find(o=>o.id===key||'provider:'+accountId+':order:'+o.providerId===key);
+ const close=key=>{if(canManage&&position&&!orders.length&&(key===position.id||key==='provider:'+accountId+':position:'+position.providerId))void previewAction({kind:'close',positionId:position.providerId});};
+ const cancel=key=>{const o=findOrder(key);if(canManage&&o&&[1,4].includes(o.providerType))void previewAction({kind:'cancel',orderId:o.providerId});};
+ const modify=(key,nextPrice)=>{const o=findOrder(key);if(!canManage||!o||![1,4].includes(o.providerType))return;if(nextPrice!==undefined){if(Number.isFinite(nextPrice))void previewAction({kind:'modify',orderId:o.providerId,price:snapReplayPrice(nextPrice,spec)});}else setEdit({id:o.providerId,price:String(o.rawPrice)});};
+ const breakeven=()=>{if(canManage&&be)void previewAction({kind:'breakeven',orderId:stop[0].providerId,positionId:position.providerId,marketPrice:price});};
+ useLayoutEffect(()=>{
+  if(!actionRef)return;
+  const actions={contractId,accountId,modify,cancel,close};
+  actionRef.current=actions;
+  return()=>{if(actionRef.current===actions)actionRef.current=null;};
+ });
+ useLayoutEffect(()=>{onAvailability?.(canManage);return()=>onAvailability?.(false);},[canManage,onAvailability]);
  async function submit(){
   const s=session.current,c=controller.current,selectedTicket=ticket;
   if(!s||!c||!selectedTicket||running.current||s.locked()||!isReady({accountId,contractId}))return;
   running.current=true;setBusy(true);setError('');setResult('Submitting Practice order…');
   try{
    const at=performance.now();await s.confirmPracticeCommand(selectedTicket);
-   if(controller.current===c&&!c.signal.aborted)setResult('Provider acknowledged · '+Math.round(performance.now()-at)+' ms including fresh state check. Fill not yet verified.');
+   if(controller.current===c&&!c.signal.aborted){setResult('Provider acknowledged · '+Math.round(performance.now()-at)+' ms including fresh state check. Outcome not yet verified.');refresh?.();}
   }catch{
    if(controller.current===c&&!c.signal.aborted){setResult('');setError(guard.blocked()?'Order outcome unresolved. Do not repeat it. Check TopstepX and reconcile.':'Order not submitted: confirmation expired, state changed or interlock unavailable. Review again.');}
   }finally{
@@ -83,7 +100,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   running.current=true;setBusy(true);setError('');
   try{
    const r=await s.reconcile();
-   if(controller.current===c&&!c.signal.aborted)setResult(r.outcome&&!r.locked?'Verified: '+r.outcome+'.':'Outcome not yet verified. Check TopstepX; no retry was sent.');
+   if(controller.current===c&&!c.signal.aborted){setResult(r.outcome&&!r.locked?'Verified: '+r.outcome+'.':'Outcome not yet verified. Check TopstepX; no retry was sent.');if(r.outcome&&!r.locked)refresh?.();}
   }catch{if(controller.current===c&&!c.signal.aborted)setError('Reconciliation unavailable. Check TopstepX; do not repeat the order.');}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
  }
@@ -94,9 +111,11 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
    <span className="text-text-secondary">{connected?'Practice execution connected':'Practice device execution'}</span>
    {connected?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Disconnect</button>:<button type="button" className={button} disabled={!secure||!marketReady||busy||blocked} onClick={()=>{setError('');setShowLogin(true);}}>Connect</button>}
   </div>
-  <TradingOrderPanel readOnly={!connected} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={()=>unavailable} closeDisabled changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>setQuantity(v=>clamp(v+delta))} setQuantity={v=>setQuantity(clamp(v))} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={noop} moveToBreakeven={noop} error={!showLogin?error:''} additionalDraftError={()=>quantity>PRACTICE_MAX_SIZE?'Practice quantity limit':''}/>
+  <TradingOrderPanel readOnly={!connected} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={()=>unavailable||!!edit} closeDisabled={!canManage} displayCloseDisabled={!canManage} breakevenAvailable={be&&canManage} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>setQuantity(v=>clamp(v+delta))} setQuantity={v=>setQuantity(clamp(v))} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={!showLogin?error:''} additionalDraftError={()=>quantity>PRACTICE_MAX_SIZE?'Practice quantity limit':''}/>
   {connected&&!marketReady&&<p role="status" className="text-xs text-warning">Practice entry paused · waiting for fresh market/account data and regular trading hours.</p>}
-  {connected&&(position||orders.length>0)&&<p className="text-xs text-text-secondary">First Practice entry requires a flat selected contract with no working orders. Manage existing orders and positions in TopstepX.</p>}
+  {connected&&(position||orders.length>0)&&<p className="text-xs text-text-secondary">New entries require a flat selected contract. Cancel working orders before closing a position. Existing stop and target orders can be edited or cancelled.</p>}
+  <OpenTradingPositions positions={position?[{...position,closeDisabled:!canManage||orders.length>0}]:[]} orders={orders.map(o=>({...o,cancelDisabled:!canManage||![1,4].includes(o.providerType)}))} readOnly manageProvider={connected} onClose={(_market,id)=>close(id)} onCancel={(_market,id)=>cancel(id)} onModify={(_market,id)=>modify(id)} available={accountAvailable} staleSnapshot={staleSnapshot} compactMarkDetails liveMarks/>
+  {edit&&<AppModal title="Modify Practice order" onCancel={()=>setEdit(null)}><form className="space-y-3 text-sm" onSubmit={e=>{e.preventDefault();const action={kind:'modify',orderId:edit.id,price:Number(edit.price)};setEdit(null);void previewAction(action);}}><label className="block text-xs">New order price<input type="number" step={spec.tickSize} required value={edit.price} onChange={e=>setEdit(old=>({...old,price:e.target.value}))} className={field}/></label><div className="flex justify-end gap-2"><button type="button" className={button} onClick={()=>setEdit(null)}>Cancel</button><button type="submit" className={button} disabled={!marketReady||blocked}>Review change</button></div></form></AppModal>}
   {result&&<p role="status" className="text-xs text-text-secondary">{result}</p>}
   {blocked&&<div role="status" className="rounded border border-border p-2 text-xs space-y-2"><p className="text-warning">Practice submissions locked. {guard.owns()?'Verify the last submission before continuing.':'An unresolved submission or unavailable browser interlock prevents new orders. Check TopstepX; reconnecting does not clear this lock.'}</p>{guard.owns()&&<button type="button" className={button} disabled={busy||!marketReady} onClick={reconcile}>Verify order outcome</button>}</div>}
   {showLogin&&<AppModal title="Connect Practice execution" busy={busy} onCancel={()=>{setShowLogin(false);setError('');}}><form className="space-y-3 text-sm" onSubmit={connect} autoComplete="off">
@@ -108,9 +127,9 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   </form></AppModal>}
   {ticket&&<AppModal title="Confirm Practice order" busy={busy} onCancel={()=>setTicket(null)}><div className="space-y-3 text-sm">
    <p className="text-text-secondary">{accountLabel} · Practice</p>
-   <p><strong>{ticket.body.side===0?'Buy':'Sell'} {ticket.body.size} {marketLabel}</strong> · {({1:'Limit',2:'Market',4:'Stop market'})[ticket.body.type]}{ticket.body.type!==2?' @ '+(ticket.body.limitPrice??ticket.body.stopPrice):''}</p>
-   <p className="text-xs text-text-secondary">This sends a Practice order directly from this device. No protective stop or target is attached. A fresh state check is required; confirmation expires after 15 seconds. An acknowledgment is not a fill. Personal risk and strategy rules are advisory only.</p>
-   <div className="flex justify-end gap-2"><button type="button" className={button} disabled={busy} onClick={()=>setTicket(null)}>Cancel</button><button type="button" className={button+' bg-accent text-accent-text'} disabled={busy||blocked||!marketReady} onClick={submit}>{busy?'Submitting…':'Submit Practice order'}</button></div>
+   <p><strong>{ticket.route==='Order/place'?(ticket.body.side===0?'Buy ':'Sell ')+ticket.body.size+' '+marketLabel:ticket.route==='Order/cancel'?'Cancel order #'+ticket.body.orderId:ticket.route==='Order/modify'?'Modify order #'+ticket.body.orderId+' to '+(ticket.body.limitPrice??ticket.body.stopPrice):'Close '+marketLabel+' position'}</strong>{ticket.route==='Order/place'&&<> · {({1:'Limit',2:'Market',4:'Stop market'})[ticket.body.type]}{ticket.body.type!==2?' @ '+(ticket.body.limitPrice??ticket.body.stopPrice):''}</>}</p>
+   <p className="text-xs text-text-secondary">This sends a Practice action directly from this device. {ticket.route==='Order/place'?'No protective stop or target is attached. ':ticket.route==='Order/cancel'?'Cancelling a protective order may leave a position unprotected. ':''}A fresh state check is required; confirmation expires after 15 seconds. An acknowledgment is not a fill. Personal risk and strategy rules are advisory only.</p>
+   <div className="flex justify-end gap-2"><button type="button" className={button} disabled={busy} onClick={()=>setTicket(null)}>Cancel</button><button type="button" className={button+' bg-accent text-accent-text'} disabled={busy||blocked||!marketReady} onClick={submit}>{busy?'Submitting…':'Confirm Practice action'}</button></div>
   </div></AppModal>}
  </>;
 }

@@ -331,3 +331,15 @@ test('guarded entry releases durable interlock only after exact acknowledged pro
  assert.deepEqual(await session.reconcile(),{outcome:'working',locked:false});
  assert.equal(data.size,0);assert.equal(session.locked(),false);assert.equal(sends,1);
 });
+
+test('breakeven modifies only a unique full-size opposite-side stop from fresh provider state',()=>{
+ const p={id:19,accountId,contractId,type:1,size:2,averagePrice:3780.15};
+ const stop={id:20,accountId,contractId,type:4,side:1,status:1,size:2,stopPrice:3779};
+ const state={...context(),positions:[p],orders:[stop]};
+ const action={kind:'breakeven',positionId:19,orderId:20,marketPrice:3781};
+ assert.equal(preparePracticeCommand(action,state).body.stopPrice,3780.2);
+ assert.throws(()=>preparePracticeCommand({...action,marketPrice:3780.1},state),/protective improvement/);
+ assert.throws(()=>preparePracticeCommand(action,{...state,orders:[stop,{...stop,id:21}]}),/unique/);
+ assert.throws(()=>preparePracticeCommand(action,{...state,orders:[{...stop,size:1}]}),/unique/);
+ assert.throws(()=>preparePracticeCommand({kind:'close',positionId:18},{...state,orders:[]}),/no longer/);
+});

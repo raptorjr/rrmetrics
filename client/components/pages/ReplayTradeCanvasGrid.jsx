@@ -56,7 +56,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
-  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
+  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, practiceProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
   fullHeight, captureRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, chartLoadDiagnostics, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -158,7 +158,7 @@ const ReplayTradeCanvasGrid = ({
   const drawingBankRef=useRef(Object.create(null));
   const liveRef=useRef(null);
   const executionSymbol=executionMarket?replayMarketSymbol(executionMarket):ticker;
-  liveRef.current={executionSymbol,markets,baseCandles,baseTimeframe,replayTime,historicalStart,historicalEnd,pagedSource,pagedMode,paperMode,marketSeries,marketBooks,providerOverlays,demoProviderMode};
+  liveRef.current={executionSymbol,markets,baseCandles,baseTimeframe,replayTime,historicalStart,historicalEnd,pagedSource,pagedMode,paperMode,marketSeries,marketBooks,providerOverlays,demoProviderMode,practiceProviderMode};
   const readIntervals=key=>{try{const value=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(value)?value.filter(v=>typeof v==='string'):[];}catch{return [];}};
   const intervalOptions=market=>replayChartIntervals(market?.baseTimeframe||baseTimeframe||timeframe,
     market?.availableTimeframes||availableTimeframes,readIntervals('tcw:tf-favorites'),
@@ -205,7 +205,7 @@ const ReplayTradeCanvasGrid = ({
   const historyStatus=(widget,through=liveRef.current.replayTime)=>liveRef.current.pagedMode?historyRef.current?.status(widget.getChart(),through*1000)||'loading':'ready';
   const bookFor=widget=>liveRef.current.marketBooks?.[widget.getSymbol()];
   const isExecution=widget=>workspaceAllowsExecution(liveMode,liveRef.current.paperMode)&&(liveRef.current.marketBooks?!!bookFor(widget)&&!!gridRef.current?.getWidgets().includes(widget):canTradeReplayChart(widget,liveRef.current.executionSymbol,gridRef.current?.getWidgets()||[])) && !widgetStateRef.current.get(widget)?.loading;
-  const canInteract=widget=>(isExecution(widget)||(liveMode&&liveRef.current.demoProviderMode&&liveRef.current.providerOverlays?.[widget.getSymbol()]?.editable&&seriesFor(widget.getSymbol())?.status==='Connected'&&!liveRef.current.providerOverlays[widget.getSymbol()].positions.some(p=>p.pausedReason)&&gridRef.current?.getWidgets().includes(widget)&&!widgetStateRef.current.get(widget)?.loading))&&historyStatus(widget)==='ready';
+  const canInteract=widget=>(isExecution(widget)||(liveMode&&(liveRef.current.demoProviderMode&&liveRef.current.providerOverlays?.[widget.getSymbol()]?.editable||liveRef.current.practiceProviderMode&&liveRef.current.providerOverlays?.[widget.getSymbol()]?.practiceEditable)&&seriesFor(widget.getSymbol())?.status==='Connected'&&!liveRef.current.providerOverlays[widget.getSymbol()].positions.some(p=>p.pausedReason)&&gridRef.current?.getWidgets().includes(widget)&&!widgetStateRef.current.get(widget)?.loading))&&historyStatus(widget)==='ready';
   const traceWidget=(widget,event,details={})=>{
     const trace=interactionRef.current.actionTrace;if(!trace)return;
     try{
@@ -220,7 +220,7 @@ const ReplayTradeCanvasGrid = ({
   const routeChartIntent=(widget,name,event)=>{
     const allowed=canInteract(widget),payload=event.payload,key=marketFor(widget.getSymbol())?.key;
     if(interactionRef.current.actionTrace)traceWidget(widget,'chart.'+name,{...interactionFacts(widget),payload:chartPayloadFacts(payload)});
-    if(allowed)interactionRef.current['on'+name[0].toUpperCase()+name.slice(1)](payload,key);
+    if(allowed)interactionRef.current['on'+name[0].toUpperCase()+name.slice(1)]?.(payload,key);
   };
   const reportHistoryError=error=>{if(mountedRef.current){traceWidget(null,'chart.historyError',{error:briefError(error)});setContextError(error.message||'Unable to load chart history.');}};
   // Capture real pointer gestures before TradeCanvas can consume them. Only
@@ -493,7 +493,7 @@ const ReplayTradeCanvasGrid = ({
           if(interactionRef.current.actionTrace)traceWidget(widget,'chart.menuBlocked',{...interactionFacts(widget),price:context.price});
           return [];
         }
-        const items=interactionRef.current.chartMenuItems(context,key);
+        const items=interactionRef.current.chartMenuItems?.(context,key)??[];
         if(interactionRef.current.actionTrace)traceWidget(widget,'chart.menuOpened',{...interactionFacts(widget),price:context.price,items:items.map(item=>({label:item.label,submenu:item.submenu?.map(child=>child.label)}))});
         return guardMenuItems(items,()=>canInteract(widget)&&widget.getSymbol()===symbol,(item,accepted)=>{
           if(interactionRef.current.actionTrace)traceWidget(widget,'chart.menuSelected',{...interactionFacts(widget),accepted,label:item.label,openedSymbol:symbol,price:context.price});

@@ -58,7 +58,8 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  // No execution callback is wired here. The chart also has a host-side
  // execution guard independent of its own lock and button configuration.
  chart.setFeatures({trading:true});
- const editable=!!book?.editable&&series?.status==='Connected'&&!book.positions.some(p=>p.pausedReason);
+ const practice=!!book?.practiceEditable&&book.fresh&&series?.contract?.id===book.contractId;
+ const editable=!!(book?.editable||practice)&&series?.status==='Connected'&&!book.positions.some(p=>p.pausedReason);
  chart.setTradingLocked(!editable);
  const spec=liveMarketSpec(series?.contract);
  const mark=series?.status==='Connected'?series.price:null;
@@ -69,7 +70,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  const exit=(order,price)=>!demoBook&&series?.status==='Connected'&&series.contract?.id===book?.contractId?potentialExit(order,price,book,spec):null;
  const demoBook=book?.editable||book?.contractId?.startsWith('RR-DEMO:');
  const palette=replayPositionColors(colorPosition,mark,spec,colors);
- chart.setTradingConfig({lineButtons:editable?executionButtons:readOnlyButtons,tagSide,pricePrecision:spec.decimals,
+ chart.setTradingConfig({lineButtons:editable?(practice?{...readOnlyButtons,cancel:true,close:book.orders.length===0}:executionButtons):readOnlyButtons,tagSide,pricePrecision:spec.decimals,
   positionColors:palette,
   orderColor:(order,price)=>{const ctx=exit(order,price);if(!ctx)return undefined;const delta=(ctx.currentPrice-ctx.entryPrice)*(ctx.side==='sell'?-1:1);return delta<0?palette.loss:delta>0?palette.profit:colors?.info||'#4c8dff';},
   positionLabel:ctx=>{
@@ -87,7 +88,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
   },
  });
  // Do not replace native lines on every quote.
- const orders=(book?.orders??[]).map(o=>({...o,draggable:editable&&o.draggable}));
+ const orders=(book?.orders??[]).map(o=>({...o,draggable:editable&&o.draggable&&(!practice||['limit','stop'].includes(o.type))}));
  const positions=(book?.positions??[]).map(p=>({...p,pointValue:finite(spec.pointValue)?spec.pointValue:1}));
  if(JSON.stringify(chart.getOrders?.())!==JSON.stringify(orders))chart.setOrders(orders);
  if(JSON.stringify(chart.getPositions?.())!==JSON.stringify(positions))chart.setPositions(positions);

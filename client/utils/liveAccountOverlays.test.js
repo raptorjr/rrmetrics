@@ -110,3 +110,17 @@ test('provider exit candidates show entry-relative projected P/L and risk/profit
  apply({...book,positions:[]});assert.equal(capture.config.orderColor(sl,sl.price),undefined);
  apply(book,{...series,contract:{...series.contract,id:'CON.OTHER'}});assert.equal(capture.config.orderColor(sl,sl.price),undefined);
 });
+
+test('Practice management exposes only existing order drag/cancel and safe flat-order position close; other books remain locked',()=>{
+ let capture={};
+ const chart={setFeatures(){},setTradingLocked:v=>capture.locked=v,setTradingConfig:v=>capture.config=v,setOrders:v=>capture.orders=v,setPositions:v=>capture.positions=v};
+ const s={status:'Connected',price:101,contract:{id:'CON.MNQ',tickSize:.25,tickValue:.5}};
+ const book=project().bySymbol.MNQZ6;
+ const editable={...book,practiceEditable:true,orders:book.orders.map(o=>({...o,draggable:true}))};
+ applyReadOnlyAccountOverlay(chart,editable,s,'right',[],()=> '');
+ assert.equal(capture.locked,false);assert.equal(capture.config.lineButtons.cancel,true);assert.equal(capture.config.lineButtons.close,false);assert.equal(capture.config.lineButtons.addStops,false);assert.equal(capture.orders[0].draggable,true);
+ applyReadOnlyAccountOverlay(chart,{...editable,orders:[]},s,'right',[],()=> '');
+ assert.equal(capture.config.lineButtons.close,true);
+ applyReadOnlyAccountOverlay(chart,editable,{...s,contract:{...s.contract,id:'CON.MGC'}},'right',[],()=> '');
+ assert.equal(capture.locked,true);
+});
