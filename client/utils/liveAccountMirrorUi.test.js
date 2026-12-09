@@ -25,7 +25,7 @@ test('Live and Virtual use the same workspace geometry and shared ticket/account
  assert.match(live,/<ReplayAccountPanel providerAccounts=\{accounts\}/);
  assert.match(live,/<TradingOrderPanel readOnly/);
  assert.match(live,/<OpenTradingPositions positions=\{positions\} orders=\{orders\} readOnly/);
- assert.match(live,/mirrorMarketRows\(view,focused\?\.id\)/);
+ assert.match(live,/mirrorMarketRows\(view,focused\?\.id,spec\.decimals\)/);
  assert.match(ticket,/<fieldset disabled=\{readOnly\}/);
  assert.match(positions,/if\(!readOnly\|\|manageProvider\)onClose/);
  assert.match(positions,/if\(!readOnly\|\|manageProvider\)onCancel/);
