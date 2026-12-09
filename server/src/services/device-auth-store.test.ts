@@ -8,7 +8,7 @@ function fixture() {
   db.pragma('foreign_keys = ON');
   db.exec("CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('owner'), ('other')");
   const store = new DeviceAuthStore(db);
-  const device = { id: 'credential', publicKey: Uint8Array.from([1, 2, 3]), counter: 0, name: 'Desktop' };
+  const device = { id: 'credential', publicKey: Uint8Array.from([1, 2, 3]), counter: 0, name: 'Desktop', origin: 'https://rr.example', rpId: 'rr.example' };
   return { db, store, device };
 }
 
@@ -22,7 +22,7 @@ test('first verified registration activates sticky auth without changing profile
     assert.equal(store.isEnabled('owner'), true);
     assert.equal(store.isEnabled('other'), false);
     assert.equal(store.getCredential('other', device.id), null);
-    assert.deepEqual(store.listCredentials('owner'), [{ id: 'credential', name: 'Desktop', createdAt: 100, lastUsedAt: null }]);
+    assert.deepEqual(store.listCredentials('owner'), [{ id: 'credential', name: 'Desktop', origin: device.origin, rpId: device.rpId, createdAt: 100, lastUsedAt: null }]);
     assert.throws(() => store.registerVerified('other', device));
     assert.equal(store.isEnabled('other'), false);
     assert.equal(store.revokeCredential('other', device.id), false);
@@ -42,18 +42,20 @@ test('session is opaque, hashed, owner-bound, fixed expiry and revocable per cre
     const now = 1000, a = store.issueSession('owner', device.id, now)!, b = store.issueSession('owner', 'phone', now)!;
     assert.ok(a && b && a.token !== b.token);
     assert.equal(a.expiresAt, now + DEVICE_SESSION_MS);
-    assert.deepEqual(store.readSession('owner', a.token, now), { credentialId: device.id, expiresAt: a.expiresAt });
-    assert.equal(store.readSession('other', a.token, now), null);
-    assert.equal(store.readSession('owner', a.token, a.expiresAt), null);
-    assert.equal(store.readSession('owner', a.token + 'x', now), null);
+    assert.deepEqual(store.readSession('owner', a.token, device, now), { credentialId: device.id, expiresAt: a.expiresAt });
+    assert.equal(store.readSession('other', a.token, device, now), null);
+    assert.equal(store.readSession('owner', a.token, { ...device, origin: 'https://rr.example:8443' }, now), null);
+    assert.equal(store.readSession('owner', a.token, { ...device, rpId: 'other.example' }, now), null);
+    assert.equal(store.readSession('owner', a.token, device, a.expiresAt), null);
+    assert.equal(store.readSession('owner', a.token + 'x', device, now), null);
     assert.equal(db.prepare('SELECT 1 FROM device_auth_sessions WHERE token_digest = ?').get(a.token), undefined);
     store.revokeSession('other', a.token);
-    assert.ok(store.readSession('owner', a.token, now));
+    assert.ok(store.readSession('owner', a.token, device, now));
     store.revokeCredential('owner', device.id);
-    assert.equal(store.readSession('owner', a.token, now), null);
-    assert.ok(store.readSession('owner', b.token, now));
+    assert.equal(store.readSession('owner', a.token, device, now), null);
+    assert.ok(store.readSession('owner', b.token, device, now));
     store.revokeSession('owner', b.token);
-    assert.equal(store.readSession('owner', b.token, now), null);
+    assert.equal(store.readSession('owner', b.token, device, now), null);
   } finally { db.close(); }
 });
 

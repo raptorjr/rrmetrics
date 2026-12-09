@@ -10,7 +10,11 @@ const digest = (token: string) => createHash('sha256').update(token).digest('hex
 const validToken = (token: unknown): token is string =>
   typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);
 
-export interface VerifiedDevice {
+export interface DeviceSite {
+  origin: string;
+  rpId: string;
+}
+export interface VerifiedDevice extends DeviceSite {
   id: string;
   publicKey: Uint8Array;
   counter: number;
@@ -42,6 +46,8 @@ export class DeviceAuthStore {
         public_key BLOB NOT NULL,
         counter INTEGER NOT NULL CHECK(counter >= 0),
         name TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        rp_id TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         last_used_at INTEGER
       );
@@ -77,20 +83,20 @@ export class DeviceAuthStore {
   registerVerified(owner: string, device: VerifiedDevice, now = Date.now()): void {
     this.db.transaction(() => {
       this.db.prepare(`INSERT INTO device_auth_credentials
-        (id, owner, public_key, counter, name, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
-        .run(device.id, owner, Buffer.from(device.publicKey), device.counter, device.name, now);
+        (id, owner, public_key, counter, name, origin, rp_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(device.id, owner, Buffer.from(device.publicKey), device.counter, device.name, device.origin, device.rpId, now);
       this.db.prepare('INSERT OR IGNORE INTO device_auth_enabled(owner) VALUES (?)').run(owner);
     })();
   }
 
   getCredential(owner: string, id: string): StoredDevice | null {
-    return (this.db.prepare(`SELECT id, public_key AS publicKey, counter, name,
+    return (this.db.prepare(`SELECT id, public_key AS publicKey, counter, name, origin, rp_id AS rpId,
       created_at AS createdAt, last_used_at AS lastUsedAt
       FROM device_auth_credentials WHERE owner = ? AND id = ?`).get(owner, id) as StoredDevice | undefined) ?? null;
   }
 
   listCredentials(owner: string): Omit<StoredDevice, 'publicKey' | 'counter'>[] {
-    return this.db.prepare(`SELECT id, name, created_at AS createdAt, last_used_at AS lastUsedAt
+    return this.db.prepare(`SELECT id, name, origin, rp_id AS rpId, created_at AS createdAt, last_used_at AS lastUsedAt
       FROM device_auth_credentials WHERE owner = ? ORDER BY created_at, id`).all(owner) as Omit<StoredDevice, 'publicKey' | 'counter'>[];
   }
 
@@ -122,13 +128,13 @@ export class DeviceAuthStore {
     })();
   }
 
-  readSession(owner: string, token: unknown, now = Date.now()): { credentialId: string; expiresAt: number } | null {
+  readSession(owner: string, token: unknown, site: DeviceSite, now = Date.now()): { credentialId: string; expiresAt: number } | null {
     if (!validToken(token)) return null;
     return (this.db.prepare(`SELECT s.credential_id AS credentialId, s.expires_at AS expiresAt
       FROM device_auth_sessions s JOIN device_auth_credentials c
         ON c.id = s.credential_id AND c.owner = s.owner
-      WHERE s.owner = ? AND s.token_digest = ? AND s.expires_at > ?`)
-      .get(owner, digest(token), now) as { credentialId: string; expiresAt: number } | undefined) ?? null;
+      WHERE s.owner = ? AND s.token_digest = ? AND s.expires_at > ? AND c.origin = ? AND c.rp_id = ?`)
+      .get(owner, digest(token), now, site.origin, site.rpId) as { credentialId: string; expiresAt: number } | undefined) ?? null;
   }
 
   revokeSession(owner: string, token: unknown): void {
