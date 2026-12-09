@@ -21,6 +21,8 @@ These instructions apply to every AI assistant and coding agent working in this 
 6. Commit completed work to `development` with a clear message. Keep documentation in the same change when behaviour, architecture, operation, or user-visible functionality changes.
 7. Report exactly what changed, the commit, checks and CI status, and whether deployment is needed. Never claim a check, CI run, commit, or deployment succeeded unless verified.
 
+**User-confirmed workflow (2026-12-09):** Follow the shared Babylon Development working agreement. Normal ChatGPT/GitHub sessions autonomously implement and commit coherent changes to `development` until a meaningful decision or user-only action is needed. The user performs routine deployment and practical acceptance testing. Use Work for substantial automated or local/browser testing, not as a prerequisite for ordinary GitHub coding. If the local checkout or runtime is inaccessible, verify the remote branch, use non-destructive commits, run available checks, and explicitly report what could not be verified; do not claim full verification or silently bypass critical safety gates. Do not require repeated routine approvals or "continue" messages.
+
 Do not deploy to the user's running Unraid installation unless the user explicitly asks. When deployment is requested, use the current deployment instructions in the AI Development Guide and confirm the target branch and state first.
 
 ## Architecture and data safety

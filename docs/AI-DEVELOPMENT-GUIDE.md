@@ -204,8 +204,9 @@ The user prefers a practical, methodical development process:
 - Temporarily suspend the four-change batching rule during Live/Paper acceptance (user request, 2026-12-02). Implement requested refinements directly until the user reinstates batching. The journal New Trade/Add Trade entry points are hidden (form/API and editing retained); the existing Dashboard refresh button now expands left for import/sync status. The separate legacy manual backtesting journal is unchanged.
 - Throughout RR Metrics, place optional explanations behind a small clickable ? beside the relevant label; use the shared InfoTooltip, including inside dialogs. Keep errors, warnings and essential action instructions visible.
 - Do not request unnecessary intermediate deployments.
-- Verify source changes, tests, type-checking, client builds, and CI before asking the user to test.
-- When requesting a live test, provide the exact deployment commands and a concise list of what to verify.
+- User-confirmed 2026-12-09: normal ChatGPT/GitHub development is the default. Investigate, implement, add regression tests, review, document and commit coherent changes autonomously until genuine user input is needed. The user deploys and performs ordinary acceptance tests. Reserve Work for substantial automated testing or local/browser tasks that genuinely need it.
+- Verify source changes and run applicable tests, type-checking, builds and CI whenever accessible. Missing Babylon terminal access alone is not a reason to stop ordinary remote code work: inspect the remote revision and preserve branch discipline, report unverified local state/checks explicitly, and distinguish a committed candidate from a fully verified release. Critical safety and data-integrity gates still apply.
+- When requesting a live test, give the commit and a concise list of what to verify; use the established `./update` procedure when deployment instructions are needed.
 - Do not deploy or claim deployment without the user's explicit instruction.
 - Keep the user informed about meaningful risks, trade-offs, data migrations, and decisions that cannot safely be made autonomously.
 
