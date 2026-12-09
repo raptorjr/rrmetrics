@@ -6,17 +6,11 @@ const {AppModal}=require('../shared/AppModal');
 const PracticeProtectionEvidence=require('../shared/PracticeProtectionEvidence');
 const {createGuardedPracticeEntry,validRecoveryRecord,safeMutationDiagnostic,secureOrigin,PRACTICE_MAX_SIZE}=require('../../utils/projectxPracticeExecution');
 const {browserPracticeGuard,KEY}=require('../../utils/practiceSubmissionGuard');
-const {regularSession}=require('../../utils/liveTradingCalendar');
+const {practiceMarketReadiness}=require('../../utils/practiceMarketReadiness');
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
 const noop=()=>{};
 const field='w-full rounded border border-border bg-bg-input px-3 py-2 text-sm';
 const button='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
-// Regular schedule is an additional conservative restriction, not proof
-// of holiday hours or broker permission. Provider state remains authoritative.
-const fresh=(ready,series,instrument)=>{
- const now=Date.now(),schedule=regularSession(instrument,now);
- return !!(ready&&schedule?.tradingOpen&&!schedule.label&&series?.status==='Connected'&&Number.isFinite(series.receivedAt)&&now>=series.receivedAt&&now-series.receivedAt<15000&&Number.isFinite(series.price)&&series.price>0);
-};
 function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,ready,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
  const session=useRef(null),controller=useRef(null),scope=useRef(null),running=useRef(false);
  const username=useRef(null),apiKey=useRef(null);
@@ -32,8 +26,8 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   const changed=e=>{if(e.key===KEY||e.key===null)updateGuard(n=>n+1);};
   window.addEventListener('storage',changed);return()=>window.removeEventListener('storage',changed);
  },[]);
- const isReady=identity=>{const s=scope.current;return !!s&&s.accountId===identity.accountId&&s.contractId===identity.contractId&&fresh(s.ready,s.series,s.instrument);};
- const marketReady=fresh(ready,series,instrument),blocked=guard.blocked();
+ const isReady=identity=>{const s=scope.current;return !!s&&s.accountId===identity.accountId&&s.contractId===identity.contractId&&practiceMarketReadiness(s.ready,s.series,s.instrument,s.contractId).ready;};
+ const readiness=practiceMarketReadiness(ready,series,instrument,contractId),marketReady=readiness.ready,blocked=guard.blocked();
  const recovery=guard.recovery(),canRecover=blocked&&validRecoveryRecord(recovery?.record,accountId,contractId);
  const recoverable=canRecover&&ready;
  const unresolved=blocked&&recovery?.record?{action:recovery.record.command?.route??null,acknowledged:recovery.record.acknowledged===true,providerResult:safeMutationDiagnostic(recovery.record.providerResult)}:null;
@@ -54,7 +48,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
    if(controller.current!==c||c.signal.aborted)return;
    session.current=next;setConnected(true);setShowLogin(false);
   }catch{
-   if(controller.current===c){c.abort();controller.current=null;setError('Practice connection unavailable. Check credentials, account identity, browser interlock and live market state.');}
+   if(controller.current===c){c.abort();controller.current=null;setError('Practice connection unavailable. Check credentials, account identity and browser interlock.');}
   }finally{running.current=false;if(scope.current)setBusy(false);}
  }
  const price=series?.price??0;
@@ -165,7 +159,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   </div>
   {!connected&&!busy&&!blocked&&!ready&&<p role="status" className="text-xs text-text-secondary">Connect unavailable · waiting for synchronized account data.</p>}
   <TradingOrderPanel readOnly={!connected} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||orders.length>0} displayCloseDisabled={!canManage||orders.length>0} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>setQuantity(v=>clamp(v+delta))} setQuantity={v=>setQuantity(clamp(v))} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={!showLogin?error:''} additionalDraftError={()=>quantity>PRACTICE_MAX_SIZE?'Practice quantity limit':''}/>
-  {connected&&!marketReady&&<p role="status" className="text-xs text-warning">Practice entry paused · waiting for fresh market/account data and regular trading hours.</p>}
+  {connected&&!marketReady&&<p role="status" className="text-xs text-warning">Practice entry paused · {readiness.reason}</p>}
   {connected&&(position||orders.length>0)&&<p className="text-xs text-text-secondary">With no working orders, use the same-side ticket to add contracts or an opposite-side market order to reduce or close. Existing stop and target orders can be edited or cancelled. Position size changes with working orders remain unavailable.</p>}
   <OpenTradingPositions positions={position?[{...position,closeDisabled:!canManage||orders.length>0}]:[]} orders={orders.map(o=>({...o,cancelDisabled:!canManage||![1,4].includes(o.providerType)||![1,6].includes(o.providerStatus)}))} readOnly manageProvider={connected} onClose={(_market,id)=>close(id)} onCancel={(_market,id)=>cancel(id)} onModify={(_market,id)=>modify(id)} available={accountAvailable} staleSnapshot={staleSnapshot} compactMarkDetails liveMarks/>
   {edit&&<AppModal title="Modify Practice order" onCancel={()=>setEdit(null)}><form className="space-y-3 text-sm" onSubmit={e=>{e.preventDefault();const action={kind:'modify',orderId:edit.id,price:Number(edit.price)};setEdit(null);void previewAction(action);}}><label className="block text-xs">New order price<input type="number" step={spec.tickSize} required value={edit.price} onChange={e=>setEdit(old=>({...old,price:e.target.value}))} className={field}/></label><div className="flex justify-end gap-2"><button type="button" className={button} onClick={()=>setEdit(null)}>Cancel</button><button type="submit" className={button} disabled={!marketReady||blocked}>Review change</button></div></form></AppModal>}

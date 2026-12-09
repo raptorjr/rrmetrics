@@ -57,3 +57,16 @@ test('market source replaces its relay, resubscribes to the same contracts, and 
   source.reconnect();assert.equal(subscriptions.length,2);
  }finally{controller.abort();}
 });
+
+test('market relay publishes live price before initial candle verification and clears it on revoke', {timeout:6000}, async()=>{
+ const {createStreamingChartSource}=require('./liveStreamingCharts'),{practiceMarketReadiness}=require('./practiceMarketReadiness');
+ const controller=new AbortController(),at=Date.parse('2026-12-09T16:00:05Z'),id='CON.F.US.MGC.G27',contract={id,name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true};
+ const bars=[{time:Math.floor(at/60000)*60-60,open:100,high:101,low:99,close:100,volume:3}];
+ let observation,revoked,resolveLive,resolveRevoked;
+ const live=new Promise(r=>resolveLive=r),done=new Promise(r=>resolveRevoked=r);
+ const source=createStreamingChartSource({signal:controller.signal,now:()=>at,onChange:data=>{const series=Object.values(data.series)[0];if(series?.livePriceObservation){observation=series;resolveLive();}if(series?.status.includes('revoked'))revoked=series;},onStatus:()=>{},onRevoked:resolveRevoked,request:async(action)=>action==='market-catalogue'?{contracts:[contract]}:{contractId:id,receivedAt:at,requestedEndAt:at,bars},readEvents:async(ids,signal,batch)=>{
+  batch({status:'connected',events:[{contractId:id,quote:{ms:at,price:101},trades:[]}],revoked:false,overflow:false});
+  await live;batch({status:'revoked',events:[],revoked:true,overflow:false});
+ }});
+ try{await source.start();await done;assert.notEqual(observation.status,'Connected');assert.equal(practiceMarketReadiness(true,observation,'MGC',id,at).ready,true);assert.equal(revoked.livePriceObservation,null);assert.equal(practiceMarketReadiness(true,revoked,'MGC',id,at).ready,false);}finally{controller.abort();}
+});

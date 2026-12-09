@@ -1,0 +1,16 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {practiceMarketReadiness}=require('./practiceMarketReadiness');
+const now=Date.parse('2026-12-09T16:00:00Z'),id='CON.F.US.MGC.G27';
+const observation={contractId:id,price:3800,observedAt:now-500,receivedAt:now-100};
+const series={status:'WebSocket · initial volume provisional',market:{instrument:'MGC'},contract:{id},price:3800,livePriceObservation:observation};
+const check=(s=series,account=true,at=now)=>practiceMarketReadiness(account,s,'MGC',id,at);
+test('Practice permits verified fresh live prices before first candle correction; stale or missing price never permits execution',()=>{
+ assert.equal(check().ready,true);
+ for(const status of ['WebSocket · first candle partial','WebSocket · initial candle unverified','Connected'])assert.equal(check({...series,status}).ready,true);
+ for(const v of [null,{...series,livePriceObservation:null},{...series,contract:{id:'other'}},{...series,price:3801},{...series,livePriceObservation:{...observation,contractId:'other'}},{...series,livePriceObservation:{...observation,observedAt:now-16000}},{...series,livePriceObservation:{...observation,receivedAt:now-16000}},{...series,livePriceObservation:{...observation,observedAt:now+3000}}])assert.equal(check(v).ready,false);
+ assert.equal(check(series,false).ready,false);
+ assert.equal(check(series,true,now+16000).ready,false);
+ assert.equal(check({...series,livePriceObservation:{...observation,observedAt:Date.parse('2026-12-09T21:10:00Z'),receivedAt:Date.parse('2026-12-09T21:10:00Z')}},true,Date.parse('2026-12-09T21:10:00Z')).ready,false);
+ assert.match(check({...series,livePriceObservation:null}).reason,/WebSocket/);
+});

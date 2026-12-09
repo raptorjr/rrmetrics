@@ -1,5 +1,6 @@
 // Read-only chart projection of the selected account's reconciled snapshot.
 const {liveMarketSpec}=require('./liveMarketCatalogue');
+const {practiceMarketReadiness,livePriceReadiness}=require('./practiceMarketReadiness');
 const {replayPositionColors}=require('./backtestingReplay');
 const finite=Number.isFinite;
 const positiveSize=n=>Number.isSafeInteger(n)&&n>0;
@@ -54,15 +55,15 @@ function potentialExit(order,price,book,spec){
  // Use the same entry-relative calculation and units as Virtual Trading.
  return {side:p.side,entryPrice:p.entryPrice,currentPrice:price,openQuantity:order.quantity};
 }
-function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,formatAmount,colors){
+function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,formatAmount,colors,now=Date.now()){
  // No execution callback is wired here. The chart also has a host-side
  // execution guard independent of its own lock and button configuration.
  chart.setFeatures({trading:true});
  const practice=!!book?.practiceEditable&&book.fresh&&series?.contract?.id===book.contractId;
- const editable=!!(book?.editable||practice)&&series?.status==='Connected'&&!book.positions.some(p=>p.pausedReason);
+ const editable=!!(book?.editable&&series?.status==='Connected'||practice&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,now).ready)&&!book.positions.some(p=>p.pausedReason);
  chart.setTradingLocked(!editable);
  const spec=liveMarketSpec(series?.contract);
- const mark=series?.status==='Connected'?series.price:null;
+ const mark=series?.status==='Connected'||livePriceReadiness(series,book?.contractId,now).ready?series.price:null;
  // ProjectX reports a net position per contract. If multiple positions ever
  // appear, do not apply one position's P/L color to all of them.
  const position=book?.fresh&&book.positions.length===1&&finite(mark)&&finite(spec.pointValue)?book.positions[0]:null;

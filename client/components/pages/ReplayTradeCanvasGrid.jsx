@@ -16,6 +16,7 @@ const {THANKSGIVING_2026,analyzeHolidaySessions,verifiedHolidayScenario}=require
 const {createLiveNativeHistory,supportsLiveHistory}=require('../../utils/liveNativeHistory');
 const {createRepresentativeHistoryReader}=require('../../utils/liveRepresentativeHistory');
 const {applyReadOnlyAccountOverlay,executionButtons}=require('../../utils/liveAccountOverlays');
+const {practiceMarketReadiness}=require('../../utils/practiceMarketReadiness');
 const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const {customChartPlugins:sessionPlugins}=require('../../utils/sessionsIndicator');
 const {VOLUME_ID,volumeChartPlugins,migrateVolumeLayout,markManagedVolumeLayout}=require('../../utils/volumeIndicator');
@@ -205,7 +206,7 @@ const ReplayTradeCanvasGrid = ({
   const historyStatus=(widget,through=liveRef.current.replayTime)=>liveRef.current.pagedMode?historyRef.current?.status(widget.getChart(),through*1000)||'loading':'ready';
   const bookFor=widget=>liveRef.current.marketBooks?.[widget.getSymbol()];
   const isExecution=widget=>workspaceAllowsExecution(liveMode,liveRef.current.paperMode)&&(liveRef.current.marketBooks?!!bookFor(widget)&&!!gridRef.current?.getWidgets().includes(widget):canTradeReplayChart(widget,liveRef.current.executionSymbol,gridRef.current?.getWidgets()||[])) && !widgetStateRef.current.get(widget)?.loading;
-  const canInteract=widget=>(isExecution(widget)||(liveMode&&(liveRef.current.demoProviderMode&&liveRef.current.providerOverlays?.[widget.getSymbol()]?.editable||liveRef.current.practiceProviderMode&&liveRef.current.providerOverlays?.[widget.getSymbol()]?.practiceEditable)&&seriesFor(widget.getSymbol())?.status==='Connected'&&!liveRef.current.providerOverlays[widget.getSymbol()].positions.some(p=>p.pausedReason)&&gridRef.current?.getWidgets().includes(widget)&&!widgetStateRef.current.get(widget)?.loading))&&historyStatus(widget)==='ready';
+  const canInteract=widget=>(isExecution(widget)||(liveMode&&(liveRef.current.demoProviderMode&&liveRef.current.providerOverlays?.[widget.getSymbol()]?.editable&&seriesFor(widget.getSymbol())?.status==='Connected'||liveRef.current.practiceProviderMode&&liveRef.current.providerOverlays?.[widget.getSymbol()]?.practiceEditable&&practiceMarketReadiness(liveRef.current.providerOverlays?.[widget.getSymbol()]?.fresh,seriesFor(widget.getSymbol()),marketFor(widget.getSymbol())?.instrument,marketFor(widget.getSymbol())?.key).ready)&&!liveRef.current.providerOverlays[widget.getSymbol()].positions.some(p=>p.pausedReason)&&gridRef.current?.getWidgets().includes(widget)&&!widgetStateRef.current.get(widget)?.loading))&&historyStatus(widget)==='ready';
   const traceWidget=(widget,event,details={})=>{
     const trace=interactionRef.current.actionTrace;if(!trace)return;
     try{

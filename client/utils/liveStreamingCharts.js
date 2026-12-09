@@ -51,7 +51,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
  const selectedMarkets=()=>markets.filter(m=>visible.includes(m.displaySymbol));
  const closed=()=>allScheduledClosed(selectedMarkets(),now());
  function halt(){if(cycle){cycle.controller.abort();clearInterval(cycle.timer);cycle=null;}}
- function mark(status){streamed=Object.fromEntries(Object.entries({...history,...streamed}).map(([symbol,item])=>[symbol,{...item,status}]));publish();onStatus(status);}
+ function mark(status){streamed=Object.fromEntries(Object.entries({...history,...streamed}).map(([symbol,item])=>[symbol,{...item,status,livePriceObservation:null}]));publish();onStatus(status);}
  function stop(){if(stopped)return;stopped=true;clearTimeout(restartTimer);clearTimeout(closureTimer);halt();rest.stop();signal.removeEventListener('abort',stop);}
  signal.addEventListener('abort',stop,{once:true});
  function fail(c,status){if(!current(c))return;mark(status);halt();}
@@ -97,7 +97,8 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
    if(!channel.dirty&&prior?.status===status)continue;
    const bars=channel.barsDirty?channel.series.snapshot():prior?.candles??channel.series.snapshot();
    const price=latestStreamPrice(channel.quote,channel.lastTrade,bars.at(-1)?.close);
-   streamed={...streamed,[symbol]:{...history[symbol],candles:bars,price,sessionQuote:channel.sessionQuote,dailyChangeObservation:channel.dailyChangeObservation,status,receivedAt:channel.receivedAt||history[symbol]?.receivedAt}};
+   const observation=c.relayConnected?channel.livePriceObservation:null;
+   streamed={...streamed,[symbol]:{...history[symbol],candles:bars,price,sessionQuote:channel.sessionQuote,dailyChangeObservation:channel.dailyChangeObservation,status,livePriceObservation:observation,receivedAt:channel.receivedAt||history[symbol]?.receivedAt}};
    channel.dirty=false;channel.barsDirty=false;changed=true;
   }
   if(at-c.connectedAt>=60000&&[...c.channels.values()].every(ch=>ch.series&&ch.receivedAt>0&&at-ch.receivedAt<15000))recovery.stable();
@@ -148,6 +149,10 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
     else if(ch.buffer.length<MAX_BUFFER)ch.buffer.push(t);
     else{fail(c,'WebSocket disconnected — stream buffer overflow');return;}
    }
+   // Only actual quote/trade observations from the current relay cycle can
+   // authorize a price. Provider time and browser receipt are both checked.
+   const latest=ch.quote&&(!ch.lastTrade||ch.quote.ms>=ch.lastTrade.ms)?ch.quote:ch.lastTrade;
+   if(latest&&(latest===event.quote||latest===newestTrade)&&Number.isFinite(latest.ms)&&Number.isFinite(latest.price)&&latest.price>0)ch.livePriceObservation={contractId:event.contractId,price:latest.price,observedAt:latest.ms,receivedAt:ch.receivedAt};
    ch.dailyChangeObservation=retainMarketObservation(ch.dailyChangeObservation,event.quote,newestTrade,ch.receivedAt);
   }
   update(c);
@@ -160,7 +165,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   const symbols=visible.filter(symbol=>markets.some(m=>m.displaySymbol===symbol)).slice(0,12);
   if(!symbols.length)return;
   const controller=new AbortController(),channels=new Map(),byContract=new Map();
-  for(const symbol of symbols){const m=markets.find(m=>m.displaySymbol===symbol),ch={series:null,cutoff:0,buffer:[],quote:null,...restoreMarketDailyState(streamed[symbol],m.key),lastTrade:null,receivedAt:0,dirty:true,barsDirty:true,corrected:false,correcting:false,attempts:0,retryAt:0};channels.set(symbol,ch);byContract.set(m.key,ch);}
+  for(const symbol of symbols){const m=markets.find(m=>m.displaySymbol===symbol),ch={series:null,cutoff:0,buffer:[],quote:null,...restoreMarketDailyState(streamed[symbol],m.key),lastTrade:null,livePriceObservation:null,receivedAt:0,dirty:true,barsDirty:true,corrected:false,correcting:false,attempts:0,retryAt:0};channels.set(symbol,ch);byContract.set(m.key,ch);}
   const c={controller,channels,byContract,initializing:false,timer:null,connectedAt:now(),lastRelayAt:now(),relayConnected:false};cycle=c;
   mark('Connecting WebSocket market stream');
   c.timer=setInterval(()=>{
@@ -175,7 +180,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
    if(current(c))interrupted(c,'WebSocket disconnected — event relay ended');
   }catch(error){
    if(!current(c))return;
-   if(error.status===409&&!retry){halt();restartTimer=setTimeout(()=>void connect(true),Math.max(1500,recovery.remaining()));return;}
+   if(error.status===409&&!retry){halt();mark('Connecting WebSocket market stream');restartTimer=setTimeout(()=>void connect(true),Math.max(1500,recovery.remaining()));return;}
    if(error.status===401||error.status===403){revoke(c);return;}
    if(error.status===429){retryStream(c,'rate-limited','Market Hub connection limit reached',error.retryAfterMs);return;}
    if(error.status===404){fail(c,'WebSocket disconnected — stored session unavailable');return;}
