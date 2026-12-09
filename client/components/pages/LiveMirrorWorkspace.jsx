@@ -114,13 +114,13 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  // Retain exact delivery focus even when the last working order disappears.
  useEffect(()=>{if(locked)setMarketByAccount({});},[locked]);
  useEffect(()=>{if(account&&focused&&marketByAccount[selectedKey]!==focused.id)setMarketByAccount(old=>({...old,[selectedKey]:focused.id}));},[selectedKey,account?.id,focused?.id,marketByAccount]);
- const {positions,orders}=mirrorMarketRows(view,focused?.id);
  const advisory=advisories?.[selected]??emptyAdvisory();
  const risk=liveAdvisoryRisk(advisory.profile,account,stale?null:rows[0]?.history,snapshot?.accountReceivedAt,Math.max(30000,(snapshot?.nextPollMs??10000)*(snapshot?.accounts?.length??1)*2+15000));
  const ready=!stale&&!!account&&!!rows[0]?.available;
  const accountSummary=liveAccountSummary(account,view,ready,risk);
  const todayStats=liveTodayStatistics(risk,rows[0]?.history,liveTrades);
  const spec=chartReady&&activeMarket?liveMarketSpec(activeMarket.contract):INSTRUMENT_SPECS[focused?.root]??INSTRUMENT_SPECS.MNQ;
+ const {positions,orders}=mirrorMarketRows(view,focused?.id,spec.decimals);
  const currentSeries=activeMarket?chartData.series[activeMarket.displaySymbol]:null;
  const archiveProgress=activeMarket?chartData.archives?.[activeMarket.displaySymbol]:null;
  const [sessionClock,setSessionClock]=useState(Date.now);

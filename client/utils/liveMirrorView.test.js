@@ -62,3 +62,10 @@ test('full-size opposite-side position stop and favorable target use SL/TP prese
  const rows=mirrorMarketRows({positions:[p],orders:[tp,stop,{...stop,key:'7:4',side:'Sell'},{...tp,key:'7:5',size:1}],trades:[]},id);
  assert.deepEqual(rows.orders.map(o=>o.exitRole),['TP','SL',null,null]);
 });
+
+test('selected contract prices format to tick precision without rounding stored entry and order price',()=>{
+ const {mirrorMarketRows}=require('./liveMirrorView'),contractId='CON.F.US.MGC.G27';
+ const view={positions:[{id:1,key:'7:1',contractId,side:'Long',size:2,averagePrice:3780.15}],orders:[{id:2,key:'7:2',contractId,side:'Sell',type:4,status:1,size:2,stopPrice:3770.0}]};
+ const rows=mirrorMarketRows(view,contractId,1);
+ assert.equal(rows.positions[0].entryPrice,3780.15);assert.equal(rows.positions[0].decimals,1);assert.equal(rows.orders[0].rawPrice,3770);assert.equal(rows.orders[0].priceLabel,'S '+(3770).toLocaleString(undefined,{minimumFractionDigits:1,maximumFractionDigits:1}));
+});

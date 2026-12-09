@@ -689,3 +689,11 @@ test('native position stop and target modifications transmit only price and pres
  assert.deepEqual(await session.reconcile(),{outcome:'modified',locked:false});
  assert.equal(orders[0].stopPrice,3771);assert.equal(orders[1].limitPrice,3791);assert.ok(orders.every(o=>o.size===2));assert.equal(sends,2);
 });
+
+test('Practice can authenticate with a read-ready account while market is unavailable; preview remains blocked',async()=>{
+ const {fetcher}=directFixture();let market=false,scope=true;
+ const session=await createPracticeDeviceExecution({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>scope&&market,isReadReady:()=>scope,fetcher});
+ await assert.rejects(session.preview(place),/not ready/);
+ market=true;await session.preview(place);
+ scope=false;await assert.rejects(session.preview(place),/not ready/);
+});

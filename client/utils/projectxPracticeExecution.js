@@ -497,7 +497,9 @@ async function createPracticeDeviceExecution({username,apiKey,accountId,contract
   const snapshot=await readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now,previouslyVerified,includeSuspended});
   ready(purpose);previouslyVerified=true;return snapshot;
  };
- try{await read();}catch(e){clear();signal.removeEventListener('abort',clear);throw e;}
+ // Connection verifies account and contract via direct read-only state; market
+ // readiness is still required by preview, confirmation and mutation transport.
+ try{await read('reconcile');}catch(e){clear();signal.removeEventListener('abort',clear);throw e;}
  const engine=createPracticeExecution({read,signal,now,beforeSend,onAcknowledged,onVerified,makeTag,recovery,durable,readReductionEvidence:async ack=>{ready('reconcile');const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
  // Read-only evidence stays scoped to the existing authenticated device.
  // It does not touch pending commands or the durable interlock.

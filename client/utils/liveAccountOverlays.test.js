@@ -98,14 +98,15 @@ test('provider exit candidates show entry-relative projected P/L and risk/profit
  const apply=(b=book,v=series)=>applyReadOnlyAccountOverlay(chart,b,v,'left',['currency','ticks'],formatTradingAmounts,colors);
  apply();
  const [sl,tp,entry,reversal]=capture.orders;
- assert.equal(capture.config.orderDetailLabel(sl,sl.price),'If exit -$405.00 · -81 ticks');
+ assert.equal(capture.config.orderDetailLabel(sl,sl.price),'SL · If exit -$405.00 · -81 ticks');
  assert.equal(capture.config.orderColor(sl,sl.price),colors.negative);
- assert.equal(capture.config.orderDetailLabel(tp,tp.price),'If exit +$162.00 · +81 ticks');
+ assert.equal(capture.config.orderDetailLabel(tp,tp.price),'TP · If exit +$162.00 · +81 ticks');
  assert.equal(capture.config.orderColor(tp,tp.price),colors.positive);
  assert.equal(sl.side,'buy');assert.equal(sl.label,undefined);
  assert.equal(capture.locked,true);assert.equal(sl.draggable,false);
  for(const o of [entry,reversal]){assert.equal(capture.config.orderColor(o,o.price),undefined);assert.equal(capture.config.orderDetailLabel(o,o.price),'');}
- apply(book,{...series,price:3806});assert.equal(capture.config.orderDetailLabel(sl,sl.price),'If exit -$405.00 · -81 ticks');
+ apply({...book,practiceEditable:false},{...series,status:'WebSocket · waiting for market data'});assert.equal(capture.locked,true);assert.equal(capture.config.orderDetailLabel(sl,sl.price),'SL · If exit -$405.00 · -81 ticks');
+ apply(book,{...series,price:3806});assert.equal(capture.config.orderDetailLabel(sl,sl.price),'SL · If exit -$405.00 · -81 ticks');
  apply({...book,fresh:false});assert.equal(capture.config.orderColor(sl,sl.price),undefined);assert.equal(capture.config.orderDetailLabel(sl,sl.price),'Last known');
  apply({...book,positions:[]});assert.equal(capture.config.orderColor(sl,sl.price),undefined);
  apply(book,{...series,contract:{...series.contract,id:'CON.OTHER'}});assert.equal(capture.config.orderColor(sl,sl.price),undefined);

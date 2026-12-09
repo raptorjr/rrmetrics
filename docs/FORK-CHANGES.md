@@ -1088,3 +1088,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice mutation failures retain bounded HTTP status, API code, boolean success and fixed provider message categories in the current durable record and copyable verification details. No raw error message, response, credentials or arbitrary provider text is stored or copied. Fail-closed behavior and no-retry rules unchanged.
 
 - All Practice price-only edits (ordinary limit/stop, native bracket SL/TP, breakeven) omit size and unrelated price fields from the public Order/modify request. Fresh preflight and verification still enforce original quantity, position and unchanged unrelated orders. Actual native bracket acceptance remains pending.
+
+- Practice authentication is read-only and no longer waits for a fresh quote or regular session; order preview, submission and management retain the existing market gate. Live side-panel prices use instrument tick precision without altering stored prices. Chart conditional exit estimates retain SL/TP details while the market stream is temporarily not connected if account state and exact contract remain available.

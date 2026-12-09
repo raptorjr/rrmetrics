@@ -67,7 +67,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  // appear, do not apply one position's P/L color to all of them.
  const position=book?.fresh&&book.positions.length===1&&finite(mark)&&finite(spec.pointValue)?book.positions[0]:null;
  const colorPosition=position?{direction:position.side==='sell'?'short':'long',entryPrice:position.entryPrice,quantity:position.quantity}:null;
- const exit=(order,price)=>!demoBook&&series?.status==='Connected'&&series.contract?.id===book?.contractId?potentialExit(order,price,book,spec):null;
+ const exit=(order,price)=>!demoBook&&series?.contract?.id===book?.contractId?potentialExit(order,price,book,spec):null;
  const demoBook=book?.editable||book?.contractId?.startsWith('RR-DEMO:');
  const palette=replayPositionColors(colorPosition,mark,spec,colors);
  chart.setTradingConfig({lineButtons:editable?(practice?{...readOnlyButtons,cancel:true,close:book.orders.length===0}:executionButtons):readOnlyButtons,tagSide,pricePrecision:spec.decimals,
@@ -86,7 +86,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
    if(order.meta?.providerStatus===7)return 'Cancelling';
    if(order.meta?.fillVolume>0)return 'Filled '+order.meta.fillVolume+' / '+order.quantity;
    const ctx=exit(order,price);
-   if(ctx){const amount=formatAmount(ctx,spec,labelUnits);if(amount)return 'If exit '+amount;}
+   if(ctx){const amount=formatAmount(ctx,spec,labelUnits);if(amount){const role=order.type==='stop'?'SL':(ctx.currentPrice-ctx.entryPrice)*(ctx.side==='sell'?-1:1)>0?'TP':null;return (role?role+' · ':'')+'If exit '+amount;}}
    return order.type==='stopLimit'&&finite(order.stopPrice)?'Stop '+order.stopPrice.toFixed(spec.decimals):order.meta?.intent==='reduce'?'Reduce':'';
   },
  });

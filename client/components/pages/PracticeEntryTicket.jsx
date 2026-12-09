@@ -32,7 +32,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   const changed=e=>{if(e.key===KEY||e.key===null)updateGuard(n=>n+1);};
   window.addEventListener('storage',changed);return()=>window.removeEventListener('storage',changed);
  },[]);
- const isReady=identity=>{const s=scope.current;return !!s&&s.accountId===identity.accountId&&s.contractId===identity.contractId&&(session.current?.recoveryOnly?s.ready:fresh(s.ready,s.series,s.instrument));};
+ const isReady=identity=>{const s=scope.current;return !!s&&s.accountId===identity.accountId&&s.contractId===identity.contractId&&fresh(s.ready,s.series,s.instrument);};
  const marketReady=fresh(ready,series,instrument),blocked=guard.blocked();
  const recovery=guard.recovery(),canRecover=blocked&&validRecoveryRecord(recovery?.record,accountId,contractId);
  const recoverable=canRecover&&ready;
@@ -45,14 +45,12 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   controller.current?.abort();controller.current=null;session.current=null;setConnected(false);setBusy(false);setShowLogin(false);setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setReconcileDetails(null);setError('');setResult('');
  }
  async function connect(event){
-  event.preventDefault();if(controller.current||running.current||!secure||!(guard.blocked()?recoverable:marketReady))return;
+  event.preventDefault();if(controller.current||running.current||!secure||!(guard.blocked()?recoverable:ready))return;
   const c=new AbortController();controller.current=c;running.current=true;setBusy(true);setError('');
   const name=username.current.value.trim(),key=apiKey.current.value.trim();
   username.current.value='';apiKey.current.value='';
   try{
-   const recoveryLogin=guard.blocked();
-   const readyForSession=recoveryLogin?identity=>{const s=scope.current;return !!s&&s.accountId===identity.accountId&&s.contractId===identity.contractId&&s.ready;}:isReady;
-   const next=await createGuardedPracticeEntry({guard,management:true,username:name,apiKey:key,accountId,contractId,secure,signal:c.signal,isReady:readyForSession,isReadReady:readReady});
+   const next=await createGuardedPracticeEntry({guard,management:true,username:name,apiKey:key,accountId,contractId,secure,signal:c.signal,isReady,isReadReady:readReady});
    if(controller.current!==c||c.signal.aborted)return;
    session.current=next;setConnected(true);setShowLogin(false);
   }catch{
@@ -163,9 +161,9 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
  return <>
   <div className="flex items-center justify-between gap-2 text-xs px-1">
    <span className="text-text-secondary">{connected?'Practice execution connected':'Practice device execution'}</span>
-   {connected?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Disconnect</button>:<button type="button" className={button} disabled={!secure||busy||!(blocked?recoverable:marketReady)} onClick={()=>{setError('');setShowLogin(true);}} >{canRecover?'Recover session':'Connect'}</button>}
+   {connected?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Disconnect</button>:<button type="button" className={button} disabled={!secure||busy||!(blocked?recoverable:ready)} onClick={()=>{setError('');setShowLogin(true);}} >{canRecover?'Recover session':'Connect'}</button>}
   </div>
-  {!connected&&!busy&&!blocked&&!marketReady&&<p role="status" className="text-xs text-text-secondary">Connect unavailable · waiting for fresh market/account data and regular trading hours.</p>}
+  {!connected&&!busy&&!blocked&&!ready&&<p role="status" className="text-xs text-text-secondary">Connect unavailable · waiting for synchronized account data.</p>}
   <TradingOrderPanel readOnly={!connected} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||orders.length>0} displayCloseDisabled={!canManage||orders.length>0} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>setQuantity(v=>clamp(v+delta))} setQuantity={v=>setQuantity(clamp(v))} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={!showLogin?error:''} additionalDraftError={()=>quantity>PRACTICE_MAX_SIZE?'Practice quantity limit':''}/>
   {connected&&!marketReady&&<p role="status" className="text-xs text-warning">Practice entry paused · waiting for fresh market/account data and regular trading hours.</p>}
   {connected&&(position||orders.length>0)&&<p className="text-xs text-text-secondary">With no working orders, use the same-side ticket to add contracts or an opposite-side market order to reduce or close. Existing stop and target orders can be edited or cancelled. Position size changes with working orders remain unavailable.</p>}
@@ -185,7 +183,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
    <label className="block text-xs">Topstep API username<input ref={username} type="text" className={field} required disabled={busy} autoComplete="off"/></label>
    <label className="block text-xs">API key<input ref={apiKey} type="password" className={field} required disabled={busy} autoComplete="off"/></label>
    {error&&<p role="alert" className="text-xs text-warning">{error}</p>}
-   <div className="flex justify-end gap-2"><button type="button" className={button} disabled={busy} onClick={()=>{setShowLogin(false);setError('');}}>Cancel</button><button type="submit" className={button+' bg-accent text-accent-text'} disabled={busy||!(blocked?recoverable:marketReady)}>{busy?'Checking…':canRecover?'Connect for recovery':'Connect Practice'}</button></div>
+   <div className="flex justify-end gap-2"><button type="button" className={button} disabled={busy} onClick={()=>{setShowLogin(false);setError('');}}>Cancel</button><button type="submit" className={button+' bg-accent text-accent-text'} disabled={busy||!(blocked?recoverable:ready)}>{busy?'Checking…':canRecover?'Connect for recovery':'Connect Practice'}</button></div>
   </form></AppModal>}
   {ticket&&<AppModal title="Confirm Practice order" busy={busy} onCancel={()=>setTicket(null)}><div className="space-y-3 text-sm">
    <p className="text-text-secondary">{accountLabel} · Practice</p>
