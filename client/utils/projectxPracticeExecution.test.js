@@ -306,3 +306,28 @@ test('guarded Practice entry marks before the only send and persists after uncer
  await assert.rejects(createGuardedPracticeEntry({guard:guard(),username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,fetcher}));
  controller.abort();assert.equal(data.size,1);assert.equal(calls.filter(c=>c.route==='Order/place').length,1);
 });
+
+test('guarded entry releases durable interlock only after exact acknowledged provider evidence',async()=>{
+ const {createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+ const locks={request:async(_n,_o,fn)=>fn({})};
+ const guard=createPracticeSubmissionGuard({storage,locks,nonce:()=> 'fixture-nonce'});
+ const now=()=>Date.parse('2026-12-09T13:00:00Z');
+ const row={...orderRow,size:2,fillVolume:0,creationTimestamp:new Date(now()).toISOString(),updateTimestamp:new Date(now()).toISOString()};
+ let sends=0,available=false;
+ const fetcher=async(url)=>{
+  const route=url.split('/api/')[1];
+  let payload={'Auth/loginKey':{token:'fixture-token'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/searchOpen':{orders:sends?[row]:[]},'Position/searchOpen':{positions:[]},'Order/search':{orders:available?[row]:[]}}[route];
+  if(route==='Order/place'){assert.equal(guard.owns(),true);assert.equal(++sends,1);payload={orderId:42};}
+  if(!payload)throw Error('unexpected route');
+  return {ok:true,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const session=await createGuardedPracticeEntry({guard,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,fetcher,now});
+ await session.confirmPracticeCommand(await session.preview(place));
+ assert.equal(guard.blocked(),true);assert.equal(session.canReconcile(),true);
+ assert.deepEqual(await session.reconcile(),{outcome:null,locked:true});
+ assert.equal(data.size,1);
+ available=true;
+ assert.deepEqual(await session.reconcile(),{outcome:'working',locked:false});
+ assert.equal(data.size,0);assert.equal(session.locked(),false);assert.equal(sends,1);
+});
