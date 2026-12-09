@@ -820,3 +820,40 @@ test('protected scale-in verifies tagged entry fill, weighted average and both o
  assert.deepEqual(await recovered.reconcile(),{outcome:'protected-increased',locked:false});
  assert.equal(reads-before,2);assert.equal(data.size,0);assert.equal(sends,1);
 });
+
+test('protected reduction after scale-in accepts changed remaining average only with independent closing trade and intact original exits',async()=>{
+ const at=Date.parse('2026-12-09T16:00:00Z'),stamp=new Date(at).toISOString();
+ const p={...positionRow,type:2,size:2,averagePrice:3805.5},remaining={...p,size:1,averagePrice:3805.7};
+ const stop={...orderRow,id:81,type:4,side:0,size:2,status:1,stopPrice:3811.8,limitPrice:null,fillVolume:0,updateTimestamp:new Date(at-10000).toISOString()};
+ const target={...stop,id:82,type:1,limitPrice:3796.9,stopPrice:null};
+ const resized=[stop,target].map(o=>({...o,size:1,updateTimestamp:stamp}));
+ let positions=[p],orders=[stop,target],exact=[stop,target],sends=0,historyReads=0,tradeMode='missing',changeAfterTrade=false;
+ const data=new Map(),{createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const guard=()=>createPracticeSubmissionGuard({storage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},locks:{request:async(_n,_o,fn)=>fn({})},nonce:()=> 'fixture'});
+ const fetcher=async(url,opts)=>{
+  const route=url.split('/api/')[1],body=JSON.parse(opts.body);let payload;
+  if(route==='Position/partialCloseContract'){sends++;assert.deepEqual(body,{accountId,contractId,size:1});positions=[remaining];orders=resized;exact=resized;payload={};}
+  else if(route==='Order/searchById')payload={order:exact.find(o=>o.id===body.orderId)};
+  else if(route==='Trade/search'){
+   historyReads++;assert.equal(body.accountId,accountId);
+   const fill={id:53,accountId,contractId,orderId:tradeMode==='bracket'?81:88,side:0,size:tradeMode==='wrong-size'?2:1,profitAndLoss:3.5,voided:false,creationTimestamp:stamp};
+   payload={trades:tradeMode==='missing'?[]:tradeMode==='concurrent'?[fill,{...fill,id:54,orderId:89,contractId:'CON.F.US.MNQ.Z26'}]:[fill]};
+   if(changeAfterTrade)positions=[{...remaining,averagePrice:3805.8}];
+  }else payload={'Auth/loginKey':{token:'fixture-token'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders,totalCount:orders.length},'Position/searchOpen':{positions}}[route];
+  if(!payload)throw Error('unexpected route');return {ok:true,status:200,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const config={management:true,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,isReady:()=>true,fetcher,now:()=>at};
+ const controller=new AbortController(),first=await createGuardedPracticeEntry({...config,guard:guard(),signal:controller.signal});
+ await first.confirmPracticeCommand(await first.preview({kind:'protectedReduce',positionId:p.id,nativeBracketConfirmed:true,quantity:1}));
+ assert.deepEqual(await first.reconcile(),{outcome:null,locked:true});assert.equal(first.diagnostic().averagePriceMatches,false);
+ controller.abort();
+ const recovered=await createGuardedPracticeEntry({...config,guard:guard(),signal:new AbortController().signal});
+ assert.equal(recovered.recoveryOnly,true);
+ for(const mode of ['wrong-size','bracket','concurrent']){tradeMode=mode;assert.deepEqual(await recovered.reconcile(),{outcome:null,locked:true});}
+ tradeMode='valid';orders=[resized[0],{...resized[1],limitPrice:3797}];
+ const before=historyReads;assert.deepEqual(await recovered.reconcile(),{outcome:null,locked:true});assert.equal(historyReads,before);
+ orders=resized;changeAfterTrade=true;assert.deepEqual(await recovered.reconcile(),{outcome:null,locked:true});
+ positions=[remaining];changeAfterTrade=false;
+ assert.deepEqual(await recovered.reconcile(),{outcome:'protected-reduced',locked:false});
+ assert.equal(sends,1);assert.equal(data.size,0);
+});

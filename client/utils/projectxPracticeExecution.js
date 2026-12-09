@@ -89,11 +89,11 @@ function protectedCloseTerminal(ack,state,evidence,cancelledOnly){
   return matches.length===1&&row.accountId===c.accountId&&row.contractId===c.contractId&&row.type===old.type&&row.side===old.side&&(row.size===old.size||!cancelledOnly&&(protectedOriginalQuantity(ack)===2&&row.size===1||protectedAddAttempt(ack)&&row.size===2))&&(cancelledOnly?row.status===3:[2,3,4,5].includes(row.status))&&Number.isSafeInteger(row.fillVolume)&&row.fillVolume>=0&&row.fillVolume<=row.size&&(!cancelledOnly||row.fillVolume===0)&&Number.isFinite(Date.parse(row.updateTimestamp))&&Date.parse(row.updateTimestamp)>=ack.sentAt-5000;
  });
 }
-function protectedReductionMatches(ack,state,evidence){
+function protectedReductionMatches(ack,state,evidence,closingTradeVerified=false){
  const c=ack.context;
  if(!protectedCloseAttempt(ack)||ack.command.route!=='Position/partialCloseContract'||ack.command.body.size!==1||ack.acknowledged!==true||!protectedCloseCandidate(c.positions,c.orders,2)||state.accountId!==c.accountId||state.contractId!==c.contractId||state.tickSize!==c.tickSize||!protectedCloseCandidate(state.positions,state.orders,1)||!Array.isArray(evidence)||evidence.length!==2)return false;
  const old=c.positions[0],p=state.positions[0];
- if(p.id!==old.id||p.accountId!==old.accountId||p.contractId!==old.contractId||p.type!==old.type||p.averagePrice!==old.averagePrice)return false;
+ if(p.id!==old.id||p.accountId!==old.accountId||p.contractId!==old.contractId||p.type!==old.type||!positive(p.averagePrice)||p.averagePrice!==old.averagePrice&&!closingTradeVerified)return false;
  return c.orders.every(original=>{
   const matches=state.orders.filter(o=>o.id===original.id),observed=evidence.filter(o=>o?.id===original.id);
   const same=o=>o&&o.accountId===c.accountId&&o.contractId===c.contractId&&o.type===original.type&&o.side===original.side&&o.size===1&&[1,6].includes(o.status)&&o.fillVolume===0&&(o.limitPrice??null)===(original.limitPrice??null)&&(o.stopPrice??null)===(original.stopPrice??null)&&(o.parentOrderId??null)===(original.parentOrderId??null)&&(o.linkedOrderId??null)===(original.linkedOrderId??null);
@@ -278,6 +278,17 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
     const confirmed=await read('reconcile');
     if(!active()||!practiceEligibility(confirmed.accounts,ack.context.accountId)||!(outcome==='protected-increased'?protectedIncreaseMatches(ack,confirmed,evidence):outcome==='protected-reduced'?protectedReductionMatches(ack,confirmed,evidence):protectedCloseTerminal(ack,confirmed,evidence,true)))outcome=null;
     state=confirmed;
+   }
+   // A partial close can change the remaining entry average (lot accounting).
+   // Keep the exact protection checks, and require independent closing-trade
+   // evidence before accepting a changed average. No additional mutation.
+   if(!outcome&&protectedCloseAttempt(ack)&&ack.command.route==='Position/partialCloseContract'&&readReductionEvidence&&protectedReductionMatches(ack,state,evidence,true)){
+    const reduction=await readReductionEvidence(ack);
+    if(active()&&reduction===true){
+     const confirmed=await read('reconcile');
+     if(active()&&practiceEligibility(confirmed.accounts,ack.context.accountId)&&protectedReductionMatches(ack,confirmed,evidence,true)&&snapshotFingerprint(confirmed)===snapshotFingerprint(state))outcome='protected-reduced';
+     state=confirmed;
+    }
    }
    if(!outcome&&!protectedCloseAttempt(ack)&&ack?.command.route==='Position/partialCloseContract'&&readReductionEvidence&&reductionMatches(ack,state)){
     const reduction=await readReductionEvidence(ack);
@@ -521,6 +532,9 @@ async function readPracticeReductionEvidence({token,ack,signal,fetcher,now=Date.
  const result=await post('Trade/search',{accountId:c.accountId,startTimestamp:new Date(ack.sentAt-1000).toISOString(),endTimestamp:new Date(end).toISOString()},token,signal,fetcher);
  if(!Array.isArray(result.trades)||result.trades.length>=500||result.trades.some(r=>!r||!id(r.id)||r.accountId!==c.accountId||!contract(r.contractId)))return false;
  const rows=result.trades.filter(r=>r.contractId===c.contractId);
+ // A protected reduction cannot be established by a fill of either original
+ // exit, or by ambiguous concurrent account activity.
+ if(protectedCloseAttempt(ack)&&(rows.length!==result.trades.length||rows.some(r=>c.orders.some(o=>o.id===r.orderId))))return false;
  if(!rows.length||new Set(rows.map(r=>r.id)).size!==rows.length||rows.some(r=>r.voided!==false||r.side!==(old.type===1?1:0)||!Number.isSafeInteger(r.size)||r.size<=0||!Number.isFinite(r.profitAndLoss)||!id(r.orderId)||!Number.isFinite(Date.parse(r.creationTimestamp))||Date.parse(r.creationTimestamp)<ack.sentAt-1000||Date.parse(r.creationTimestamp)>end)||new Set(rows.map(r=>r.orderId)).size!==1)return false;
  return rows.reduce((sum,r)=>sum+r.size,0)===ack.command.body.size;
 }
