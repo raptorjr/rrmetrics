@@ -402,7 +402,10 @@ async function createPracticeDeviceExecution({username,apiKey,accountId,contract
  };
  try{await read();}catch(e){clear();signal.removeEventListener('abort',clear);throw e;}
  const engine=createPracticeExecution({read,signal,now,beforeSend,onAcknowledged,makeTag,recovery,durable,readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
- return {preview:engine.preview,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,locked:()=>!token||signal.aborted||engine.locked()};
+ // Read-only evidence stays scoped to the existing authenticated device.
+ // It does not touch pending commands or the durable interlock.
+ const inspectProtection=async()=>summarizePracticeProtection(await read('reconcile'));
+ return {preview:engine.preview,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,locked:()=>!token||signal.aborted||engine.locked()};
 }
 
 // First shared-ticket integration exposes only a read-only preview capability.
@@ -445,6 +448,7 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
  const engine=await (recovered?guard.runRecovery(recovered.marker,open):open());
  return Object.freeze({
   recoveryOnly:!!recovered,
+  inspectProtection:engine.inspectProtection,
   preview:action=>{if(recovered||!(management?['place','modify','cancel','close','partialClose','breakeven']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
   confirmPracticeCommand:ticket=>{if(recovered||!(management?MUTATION_ROUTES.has(ticket?.route):ticket?.route==='Order/place'))fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmPracticeCommand(ticket));},
   reconcile:()=>guard.runOwned(async()=>{

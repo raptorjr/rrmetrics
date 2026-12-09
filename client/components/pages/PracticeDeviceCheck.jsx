@@ -1,5 +1,6 @@
 const React=require('react');
 const {AppModal}=require('../shared/AppModal');
+const PracticeProtectionEvidence=require('../shared/PracticeProtectionEvidence');
 const {checkPracticeDevice,secureOrigin}=require('../../utils/projectxPracticeExecution');
 function PracticeDeviceCheck({accountId,contractId,marketLabel,onClose}){
  const username=React.useRef(null),apiKey=React.useRef(null),running=React.useRef(null);
@@ -34,12 +35,7 @@ function PracticeDeviceCheck({accountId,contractId,marketLabel,onClose}){
     <p>Tradable and visible: {result.canTrade&&result.visible?'yes':'no'}</p><p>Provider simulated flag: {result.simulated===null?'missing':result.simulated?'yes':'no'}</p>
     <p className={result.eligible?'text-positive':'text-warning'}>{result.eligible?'Practice identity verified for the prototype.':'Practice identity not verified; execution stays disabled.'}</p>
     {result.executionRead&&<><p>Exact contract: {result.executionRead.activeContract?'matched, active':'matched, inactive'}</p><p>Open orders and positions: verified ({result.executionRead.orders} orders, {result.executionRead.positions} positions across account)</p></>}
-    {result.bracketEvidence&&<div className="border border-border rounded p-2 space-y-1">
-     <p className="font-medium">Selected contract · provider order evidence</p>
-     <p>{result.bracketEvidence.position?result.bracketEvidence.position.side+' × '+result.bracketEvidence.position.quantity:'Flat'}</p>
-     {result.bracketEvidence.rows.length===0?<p>No working or suspended orders.</p>:result.bracketEvidence.rows.map(r=><div key={r.row} className="border-t border-border pt-1"><p>Order {r.row} · {({1:'Limit',2:'Market',3:'Stop limit',4:'Stop',5:'Trailing stop',6:'Join bid',7:'Join ask'})[r.type]} · {({1:'Open',6:'Pending',7:'Cancelling',8:'Suspended'})[r.status]} · {r.side} × {r.quantity} · {r.relativeSide}</p><p>Parent: {r.parent} {r.parentField?'':'(field omitted)'} · Linked: {r.linked} {r.linkedField?'':'(field omitted)'} · Filled: {r.fillVolume??'unknown'}</p></div>)}
-     <p className="text-text-secondary">Relationships are provider observations, not proof of reduce-only or automatic cancellation. IDs, prices and credentials are excluded.</p>
-    </div>}
+    {result.bracketEvidence&&<PracticeProtectionEvidence evidence={result.bracketEvidence}/>}
     {!result.executionRead&&result.eligible&&<p>Select a loaded market chart to check contract and account state.</p>}
     {result.timings&&<p className="tabular-nums text-text-secondary">Direct authentication: {result.timings.authenticationMs} ms · Account: {result.timings.accountMs} ms{Number.isFinite(result.timings.snapshotMs)?' · Fresh state: '+result.timings.snapshotMs+' ms':''}</p>}
     <p>No orders sent. This diagnostic cannot transmit orders.</p>

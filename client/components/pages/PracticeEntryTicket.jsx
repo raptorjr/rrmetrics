@@ -3,6 +3,7 @@ const {useState,useRef,useEffect,useLayoutEffect}=React;
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const {AppModal}=require('../shared/AppModal');
+const PracticeProtectionEvidence=require('../shared/PracticeProtectionEvidence');
 const {createGuardedPracticeEntry,validRecoveryRecord,secureOrigin,PRACTICE_MAX_SIZE}=require('../../utils/projectxPracticeExecution');
 const {browserPracticeGuard,KEY}=require('../../utils/practiceSubmissionGuard');
 const {regularSession}=require('../../utils/liveTradingCalendar');
@@ -21,7 +22,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
  const username=useRef(null),apiKey=useRef(null);
  const [guard]=useState(browserPracticeGuard);
  const [,updateGuard]=useState(0);
- const [connected,setConnected]=useState(false),[showLogin,setShowLogin]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[ticket,setTicket]=useState(null),[result,setResult]=useState(''),[edit,setEdit]=useState(null);
+ const [connected,setConnected]=useState(false),[showLogin,setShowLogin]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[ticket,setTicket]=useState(null),[result,setResult]=useState(''),[edit,setEdit]=useState(null),[showEvidence,setShowEvidence]=useState(false),[evidence,setEvidence]=useState(null);
  const [orderType,setOrderType]=useState('market'),[orderPrice,setOrderPrice]=useState(''),[quantity,setQuantity]=useState(1);
  const [quantityPresets,setQuantityPresets]=useState([1,2,3,5,10]),[presetDraft,setPresetDraft]=useState([]),[editingPresets,setEditingPresets]=useState(false);
  const secure=secureOrigin(window.location,window.isSecureContext);
@@ -38,7 +39,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
  const readReady=identity=>{const s=scope.current;return !!s&&s.ready&&s.accountId===identity.accountId&&s.contractId===identity.contractId;};
  function disconnect(){
   if(running.current||guard.owns())return;
-  controller.current?.abort();controller.current=null;session.current=null;setConnected(false);setBusy(false);setShowLogin(false);setTicket(null);setError('');setResult('');
+  controller.current?.abort();controller.current=null;session.current=null;setConnected(false);setBusy(false);setShowLogin(false);setTicket(null);setShowEvidence(false);setEvidence(null);setError('');setResult('');
  }
  async function connect(event){
   event.preventDefault();if(controller.current||running.current||!secure||!(guard.blocked()?recoverable:marketReady))return;
@@ -58,7 +59,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
  const price=series?.price??0;
  const resetOrderPrice=()=>{setOrderPrice(price>0?String(snapReplayPrice(price,spec)):'');setError('');};
  const changeOrderType=type=>{setOrderType(type);setError('');if(type!=='market'&&!orderPrice)resetOrderPrice();};
- const unavailable=!connected||session.current?.recoveryOnly||!marketReady||busy||blocked||!!ticket||orders.length>0;
+ const unavailable=!connected||session.current?.recoveryOnly||!marketReady||busy||blocked||!!ticket||showEvidence||orders.length>0;
  async function previewAction(action){
   const s=session.current,c=controller.current;
   if(!s||!c||running.current||s.locked()||!isReady({accountId,contractId})||ticket||edit&&action.kind!=='modify')return;
@@ -69,7 +70,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   }catch{if(controller.current===c&&!c.signal.aborted)setError('Preview unavailable. Verify the current Practice account, contract, order/position state and price. No order sent.');}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
  }
- const canManage=connected&&!session.current?.recoveryOnly&&marketReady&&!busy&&!blocked&&!ticket&&!edit;
+ const canManage=connected&&!session.current?.recoveryOnly&&marketReady&&!busy&&!blocked&&!ticket&&!edit&&!showEvidence;
  const stop=position&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&!(o.fillVolume>0)&&o.direction!==position.direction&&o.quantity===position.quantity);
  const be=!!(position&&stop?.length===1&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&o.direction!==position.direction).length===1&&Number.isFinite(position.entryPrice)&&Number.isFinite(stop[0].rawPrice));
  const entryBlocked=direction=>unavailable||!!edit||(position&&(direction===position.direction?position.quantity+quantity>PRACTICE_MAX_SIZE:orderType!=='market'||quantity>position.quantity));
@@ -120,6 +121,16 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
    if(controller.current===c&&!c.signal.aborted){setTicket(null);setBusy(false);}
   }
  }
+ async function inspectProtection(){
+  const s=session.current,c=controller.current;
+  if(!s||!c||running.current||!readReady({accountId,contractId}))return;
+  running.current=true;setBusy(true);setError('');setEvidence(null);setShowEvidence(true);
+  try{
+   const next=await s.inspectProtection();
+   if(controller.current===c&&!c.signal.aborted)setEvidence(next);
+  }catch{if(controller.current===c&&!c.signal.aborted)setError('Read-only evidence unavailable. No order was sent.');}
+  finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
+ }
  async function reconcile(){
   const s=session.current,c=controller.current;
   if(!s||!c||running.current||!s.canReconcile())return;
@@ -142,6 +153,12 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   {connected&&(position||orders.length>0)&&<p className="text-xs text-text-secondary">With no working orders, use the same-side ticket to add contracts or an opposite-side market order to reduce or close. Existing stop and target orders can be edited or cancelled. Position size changes with working orders remain unavailable.</p>}
   <OpenTradingPositions positions={position?[{...position,closeDisabled:!canManage||orders.length>0}]:[]} orders={orders.map(o=>({...o,cancelDisabled:!canManage||![1,4].includes(o.providerType)||![1,6].includes(o.providerStatus)}))} readOnly manageProvider={connected} onClose={(_market,id)=>close(id)} onCancel={(_market,id)=>cancel(id)} onModify={(_market,id)=>modify(id)} available={accountAvailable} staleSnapshot={staleSnapshot} compactMarkDetails liveMarks/>
   {edit&&<AppModal title="Modify Practice order" onCancel={()=>setEdit(null)}><form className="space-y-3 text-sm" onSubmit={e=>{e.preventDefault();const action={kind:'modify',orderId:edit.id,price:Number(edit.price)};setEdit(null);void previewAction(action);}}><label className="block text-xs">New order price<input type="number" step={spec.tickSize} required value={edit.price} onChange={e=>setEdit(old=>({...old,price:e.target.value}))} className={field}/></label><div className="flex justify-end gap-2"><button type="button" className={button} onClick={()=>setEdit(null)}>Cancel</button><button type="submit" className={button} disabled={!marketReady||blocked}>Review change</button></div></form></AppModal>}
+  {connected&&<button type="button" className={button} disabled={busy||!ready||!!ticket||!!edit||showEvidence} onClick={inspectProtection}>Inspect provider order evidence</button>}
+  {showEvidence&&<AppModal title="Practice · read-only order evidence" busy={busy} onCancel={()=>setShowEvidence(false)}><div className="space-y-3 text-sm">
+   <p className="text-xs text-text-secondary">{marketLabel} · Practice · read-only. No new login or order transmission.</p>
+   {evidence?<PracticeProtectionEvidence evidence={evidence}/>:<p role="status">{busy?'Reading provider state…':error||'Evidence unavailable.'}</p>}
+   <div className="flex justify-end gap-2"><button type="button" className={button} disabled={busy||!ready} onClick={inspectProtection}>Refresh evidence</button><button type="button" className={button} disabled={busy} onClick={()=>setShowEvidence(false)}>Close</button></div>
+  </div></AppModal>}
   {result&&<p role="status" className="text-xs text-text-secondary">{result}</p>}
   {blocked&&<div role="status" className="rounded border border-border p-2 text-xs space-y-2"><p className="text-warning">Practice submissions locked. {guard.owns()?'Verify the last submission before continuing.':canRecover?'Reconnect to verify the previous submission; no order will be resent.':'An unresolved submission or unavailable browser interlock prevents new orders. Select the original Practice account and contract. Check TopstepX if recovery evidence is unavailable.'}</p>{guard.owns()&&connected&&<button type="button" className={button} disabled={busy||!ready} onClick={reconcile}>Verify order outcome</button>}</div>}
   {showLogin&&<AppModal title="Connect Practice execution" busy={busy} onCancel={()=>{setShowLogin(false);setError('');}}><form className="space-y-3 text-sm" onSubmit={connect} autoComplete="off">

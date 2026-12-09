@@ -535,3 +535,27 @@ test('malformed cumulative fill volume cannot enter the direct snapshot',async()
   await assert.rejects(readPracticeSnapshot({token:'fixture',accountId,contractId,fetcher}),/order state unavailable/);
  }
 });
+
+test('connected guarded Practice inspection is scoped and redacted, uses no new login or writes, and leaves an unresolved marker intact',async()=>{
+ const {createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+ const guard=createPracticeSubmissionGuard({storage,locks:{request:async(_n,_o,fn)=>fn({})},nonce:()=> 'fixture'});
+ let sends=0,logins=0,scope=true,feed=true;
+ const other={...orderRow,id:99,contractId:'CON.F.US.MNQ.Z26'};
+ const fetcher=async(url)=>{
+  const route=url.split('/api/')[1];
+  if(route==='Auth/loginKey')logins++;
+  if(route==='Order/place'){sends++;throw Error('lost response');}
+  const payload={'Auth/loginKey':{token:'fixture-secret'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders:[other],totalCount:1},'Position/searchOpen':{positions:[]}}[route];
+  if(!payload)throw Error('unexpected route');return {ok:true,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const session=await createGuardedPracticeEntry({management:true,guard,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>scope&&feed,isReadReady:()=>scope,fetcher});
+ const preview=await session.preview(place);
+ await assert.rejects(session.confirmPracticeCommand(preview),/outcome unknown/);
+ feed=false;
+ assert.deepEqual(await session.inspectProtection(),{position:null,rows:[]});
+ assert.equal(guard.blocked(),true);
+ assert.deepEqual(await session.inspectProtection(),{position:null,rows:[]});
+ assert.equal(logins,1);assert.equal(sends,1);
+ scope=false;await assert.rejects(session.inspectProtection(),/not ready/);
+});
