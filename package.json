@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Open-source, self-hosted trading journal with broker sync (Tradovate, TopstepX, Webull)",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "build": "webpack",
@@ -26,6 +26,9 @@
     "@hono/node-server": "^1.14.0",
     "@radix-ui/react-avatar": "^1.1.11",
     "@radix-ui/react-popover": "^1.1.15",
+    "@simplewebauthn/browser": "14.0.0",
+    "@simplewebauthn/server": "14.2.0",
+    "@tradecanvas/chart": "https://pkg.pr.new/raptorjr/tradecanvas/@tradecanvas/chart@f7d06ac",
     "bcryptjs": "^2.4.3",
     "better-sqlite3": "^12.11.1",
     "class-variance-authority": "^0.7.1",
@@ -35,14 +38,13 @@
     "helmet": "^8.1.0",
     "hono": "^4.12.12",
     "html-to-image": "^1.11.13",
-    "lucide-react": "^1.6.0",
-    "papaparse": "^5.5.3",
-    "tailwind-merge": "^3.5.0",
     "hyparquet": "1.33.1",
     "hyparquet-compressors": "1.1.3",
     "hyparquet-writer": "0.18.0",
-    "ws": "8.23.1",
-    "@tradecanvas/chart": "https://pkg.pr.new/raptorjr/tradecanvas/@tradecanvas/chart@f7d06ac"
+    "lucide-react": "^1.6.0",
+    "papaparse": "^5.5.3",
+    "tailwind-merge": "^3.5.0",
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@babel/core": "^7.28.5",

@@ -23,7 +23,7 @@ The application is deployed by the user on an Unraid server using Docker Compose
 
 Verify details against the current source before making architectural changes. The known foundation includes:
 
-- Server: Node.js 20+, TypeScript, Hono, `tsx`.
+- Server: Node.js 22+, TypeScript, Hono, `tsx` (the WebAuthn verification dependency requires Node 22).
 - Database: local SQLite through `better-sqlite3`; user data persists in the mounted data directory.
 - Client: React 19, JSX, Tailwind CSS, webpack.
 - Broker integrations: service/API clients, server routes, persistence modules, and scheduled refresh/sync processes.

@@ -8,6 +8,8 @@ The previous unified browser unlock commit `1be0127` passed CI. The new persiste
 
 The scheduled ProjectX sync now creates an in-process-marked Request. The helper uses a one-use WeakSet capability tied to the original object and exact sync route, with Hono integration tests; cloned/network requests and spoofed headers cannot acquire that capability. No authentication bypass is active until the app gate is implemented.
 
+The isolated GitHub dependency-resolution workflow run 48389011838 successfully generated the exact npm lock for @simplewebauthn/server 14.2.0 and @simplewebauthn/browser 14.0.0 without lifecycle scripts. The original lock reconstruction matched the SHA-256 from the job before aligning the root Node engine to >=22 (the existing CI and Docker image already use Node 22). No existing locked package versions changed. The temporary auth-dependency-resolution branch must not be merged; only its resolved dependency data is used.
+
 ## Integration gates (not completed)
 
 - Use a maintained WebAuthn verification library and its exact resolved dependency lock. Verify challenge, RP ID, exact configured HTTPS origin, user verification, credential ownership and signature counter. Do not hand-roll WebAuthn cryptography. The existing RR access key is never stored in the browser or logged; verify it for recovery/enrollment and recheck authorization before committing registration. Bound and rate-limit attempts and issue/consume server-side challenges.
