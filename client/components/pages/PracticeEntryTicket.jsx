@@ -43,7 +43,7 @@ function PracticeEntryTicket({deviceAuth,accountId,contractId,accountLabel,marke
   event?.preventDefault();if(controller.current||running.current||!secure||!(guard.blocked()?recoverable:ready))return;
   const c=new AbortController();controller.current=c;running.current=true;setBusy(true);setError('');
   try{
-   const next=await createGuardedPracticeEntry({guard,management:true,getDeviceToken:()=>deviceAuth.get({signal:c.signal,secure}),accountId,contractId,secure,signal:c.signal,isReady,isReadReady:readReady});
+   const next=await createGuardedPracticeEntry({guard,management:true,getDeviceToken:()=>deviceAuth.get({signal:c.signal,secure}),authorizeMutation:()=>deviceAuth.authorize({signal:c.signal}),accountId,contractId,secure,signal:c.signal,isReady,isReadReady:readReady});
    if(controller.current!==c||c.signal.aborted)return;
    session.current=next;setConnected(true);
   }catch{

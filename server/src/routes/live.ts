@@ -619,6 +619,12 @@ live.post('/api/live/market-events',async c=>{
 // relay an order, return the journal bearer, or grant access via cookie alone.
 const credentialRequests:number[]=[];
 let credentialIssuing=false;
+// Read-only authorization check, no provider calls or order forwarding.
+live.post('/api/live/trading-authorization',c=>{
+ const tradingExpiresAt=liveTradingExpiresAt(c);
+ if(!tradingExpiresAt)return c.json({error:'Trading authorization expired.'},403);
+ return c.json({tradingExpiresAt});
+});
 live.post('/api/live/device-credentials',async c=>{
  const user=c.get('user'),db=c.get('db');
  const authorized=()=>liveTradingExpiresAt(c)!==null;

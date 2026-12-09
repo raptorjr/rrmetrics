@@ -857,3 +857,19 @@ test('protected reduction after scale-in accepts changed remaining average only 
  assert.deepEqual(await recovered.reconcile(),{outcome:'protected-reduced',locked:false});
  assert.equal(sends,1);assert.equal(data.size,0);
 });
+
+test('revoked browser grant or expiry during grant check prevents mutation and durable marker',async()=>{
+ let sent=0,marked=0,at=1000,allow=false,delay=false;
+ const session=createPracticeExecution({read:async()=>context(),now:()=>at,
+  authorizeMutation:async()=>{if(delay)at+=15000;return allow;},beforeSend:()=>marked++,
+  send:async()=>{sent++;return {success:true,errorCode:0,orderId:42};}});
+ let ticket=await session.preview(place);
+ await assert.rejects(session.confirmPracticeCommand(ticket),/authorization unavailable/);
+ assert.equal(sent,0);assert.equal(marked,0);assert.equal(session.locked(),false);
+ allow=true;delay=true;ticket=await session.preview(place);
+ await assert.rejects(session.confirmPracticeCommand(ticket),/expired/);
+ assert.equal(sent,0);assert.equal(marked,0);assert.equal(session.locked(),false);
+ delay=false;ticket=await session.preview(place);
+ assert.equal((await session.confirmPracticeCommand(ticket)).acknowledged,true);
+ assert.equal(sent,1);assert.equal(marked,1);
+});

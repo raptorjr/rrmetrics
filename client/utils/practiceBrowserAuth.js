@@ -28,6 +28,18 @@ function createPracticeBrowserAuth(connectionId,{fetcher=fetch,now=Date.now}={})
   }catch{throw Error('Device login unavailable.');}
   finally{credentials=null;clearTimeout(timer);signal?.removeEventListener('abort',abort);}
  }
- return Object.freeze({has,clear,get});
+ async function authorize({signal}={}){
+  if(!has()||signal?.aborted)return false;
+  const epoch=generation;
+  try{
+   const response=await fetcher('/api/live/trading-authorization',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:'{}',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(4000)]):AbortSignal.timeout(4000)});
+   if(!response.ok){if(epoch===generation&&(response.status===401||response.status===403))clear();return false;}
+   const data=await response.json(),deadline=data?.tradingExpiresAt;
+   if(signal?.aborted||generation!==epoch||!has()||!Number.isFinite(deadline)||deadline<=now()||deadline>now()+86400000)return false;
+   expiresAt=Math.min(expiresAt,deadline);
+   return true;
+  }catch{return false;}
+ }
+ return Object.freeze({has,clear,get,authorize});
 }
 module.exports={createPracticeBrowserAuth};

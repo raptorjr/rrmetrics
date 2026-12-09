@@ -51,7 +51,7 @@ export function createDeviceGate(siteForRequest: () => DeviceSite | null = confi
       if (!session) {
         if (safe && (route === '/' || route === '/trades' || route === '/trades.html'))
           return c.redirect('/device-access', 303);
-        return c.json({ error: 'Passkey login required.', code: 'DEVICE_AUTH_REQUIRED' }, 401);
+        return c.json({ error: 'Passkey login required.', code: 'DEVICE_AUTH_REQUIRED' }, 401, {'X-RR-Device-Auth':'required'});
       }
       if (!safe && !matchesDeviceOrigin(site, c.req.header('Origin'), c.req.header('Host'), c.req.header('Sec-Fetch-Site')))
         return c.json({ error: 'Same-origin request required.' }, 403);

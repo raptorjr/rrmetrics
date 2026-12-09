@@ -16,6 +16,8 @@ HTTP gate and routes prepared (not mounted yet): exact public bootstrap allowlis
 
 Live authorization integration prepared: once sticky passkey activation exists, legacy key/cookies cannot authorize Live or direct Practice credential handoff. The same app session supplies the trading expiry, including asynchronous relay rechecks, and Lock browser revokes that session. The existing Live digest file remains an operator kill switch. The old read-only/provider and order interlocks are unchanged. HTTP gate and UI still need mounting and end-to-end testing before enrollment is exposed.
 
+Practice confirmation now checks current same-origin RR trading authorization immediately before the durable attempt marker and direct provider mutation. An expired/revoked grant or a failed local check prevents sending; no marker is created for that known pre-send failure. The provider bearer remains memory-only and provider-side revocation is outside RR control. Existing read-only reconciliation and all original Practice scope/price/confirmation checks remain intact.
+
 ## Integration gates (not completed)
 
 - Use a maintained WebAuthn verification library and its exact resolved dependency lock. Verify challenge, RP ID, exact configured HTTPS origin, user verification, credential ownership and signature counter. Do not hand-roll WebAuthn cryptography. The existing RR access key is never stored in the browser or logged; verify it for recovery/enrollment and recheck authorization before committing registration. Bound and rate-limit attempts and issue/consume server-side challenges.
