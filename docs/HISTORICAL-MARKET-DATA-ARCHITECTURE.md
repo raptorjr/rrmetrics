@@ -484,3 +484,27 @@ The unified Live batch passed CI at be91b56 (48170903153; 765 passed, 0 failed, 
 A read-only sweep of the Babylon archive exercised 1m, 2m, 3m, 5m, 10m, 15m, 30m, 1h, 2h, 4h and 1d on the three selected roots, MGC, MNQ and MES. The intraday sweep used the deployed archive reader, an empty provider response, and the same search-window and exclusive-cursor rules as the chart path. It checked ordering, interval alignment, cursor progress, delivery provenance and the unadjusted current leg. Hourly archives covered six MGC and three deliveries each for MNQ and MES. This snapshot had hot SQLite candles and no registered cold Parquet partitions. Previous-delivery minute recovery was in progress and subhourly coverage remained uneven. Additional markets and cold archive behavior require independent runtime evidence.
 
 The sweep found a rollover cursor that could jump past older rows on the same delivery. A provider search that reaches the cutoff can still be merged with a bounded archive scan that has older rows left to read. Keep the exclusive cursor at the oldest returned candle when an archive contribution remains above the delivery start. The regression exercises the 5,000-minute scan limit, two same-delivery 30-minute pages and the subsequent roll. The patched read-only sweep confirmed the previously missed MGC rows are reachable. No raw rows were exported and there were no provider calls in this sweep.
+
+## December 9 expanded representative acceptance
+
+Babylon runtime baseline for the completed sweep was fffdce7. Selection began on d970010. CL, ZN and ZC were selected through the normal RR Metrics REST chart using the existing stored authorization. ProjectX identified them as CLE, TYA and ZCE. The existing background collector completed all three discovery jobs under the configured shared provider budget. The acceptance read was offline against that real Babylon archive and made no provider requests.
+
+Each cell reports the result and the number of distinct deliveries with rendered-history rows in the read-only sweep. Passing required rows from more than one delivery. Intraday checks covered strict backward cursor progress, UTC interval alignment, exact-delivery row provenance, preserved volume, uniform tick adjustment across all four price fields and zero adjustment on the active leg. The daily check used the production preview, including its rollover-evidence validation, and checked active-leg adjustment and delivery count.
+
+| Interval | CL (CLE.F27) | ZN (TYA.H27) | ZC (ZCE.H27) |
+| --- | --- | --- | --- |
+| 1m | Pass (3) | Pass (2) | Pass (2) |
+| 2m | Pass (3) | Pass (2) | Pass (2) |
+| 3m | Pass (3) | Pass (2) | Pass (2) |
+| 5m | Pass (3) | Pass (2) | Pass (2) |
+| 10m | Pass (3) | Pass (2) | Pass (2) |
+| 15m | Pass (3) | Pass (2) | Pass (2) |
+| 30m | Pass (3) | Pass (2) | Pass (2) |
+| 1h | Pass (9) | Pass (5) | Pass (2) |
+| 2h | Pass (9) | Pass (5) | Pass (2) |
+| 4h | Pass (9) | Pass (5) | Pass (2) |
+| 1d | Pass (9) | Pass (5) | Pass (2) |
+
+CL used regular Chicago cutovers across monthly delivery changes. ZN used regular Chicago cutovers and a half-32nd price tick. ZC's evidence used the observed-break path, with no assumed Chicago opening for its first segment. CL and ZC stopped at missing older adjacent overlap. ZN reached the discovery window boundary. Passing cells establish sampled rollover behavior within available coverage. Older minute depth varies by delivery. Independent TopstepX parity, exact intraday holiday/closure alignment and full daily tail behavior under provider backoff remain outside this archive sweep.
+
+Automated fixtures replay all eleven intervals for each provider root and check absent-overlap behavior, rollover identity, integer-tick adjustments and exclusion of mixed UTC buckets. Browser checks on the deployed baseline showed completed daily representative history for all three roots and four-hour representative history for Corn. Before discovery completed, Corn visibly fell back to exact delivery and one CL daily session displayed History unavailable; that symptom did not recur in the completed-archive check and its cause remains unconfirmed.

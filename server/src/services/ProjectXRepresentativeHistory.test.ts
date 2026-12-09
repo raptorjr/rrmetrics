@@ -1,3 +1,4 @@
+import {buildInitialDailyCandidate,historicalDeliveryHypotheses} from './ProjectXInitialHistory';
 import {mergeArchivedNativePage,readArchiveWithAggregation} from './ProjectXArchiveChartHistory';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -180,3 +181,55 @@ test('representative paging drains a bounded archive page before crossing the ro
  const third=await readRepresentativeIntradayPage(map,{timeframe:'30m',before:second.nextBefore!},read,()=>before);
  assert.equal(third.bars[0].sourceContractId,old);
 });
+
+for (const [market, outgoing, incoming, tickSize, splitSession] of [
+ ['CL', 'CON.F.US.CLE.Z26', 'CON.F.US.CLE.F27', .01, false],
+ ['ZN', 'CON.F.US.TYA.Z26', 'CON.F.US.TYA.H27', .015625, false],
+ ['ZC', 'CON.F.US.ZCE.Z26', 'CON.F.US.ZCE.H27', .25, true],
+] as const) {
+ test(market+' discovers a roll and pages all representative intervals', async () => {
+  const first=t('2026-12-01T00:00Z'), next=t('2026-12-02T00:00Z');
+  const offset=3, incomingPrice=Number((100+offset*tickSize).toFixed(6));
+  const dailySource=new Map<string,ReturnType<typeof bar>[]>([
+   [outgoing,[bar(first,100,20),bar(next,100,5)]],
+   [incoming,[bar(first,incomingPrice,5),bar(next,incomingPrice,20)]],
+  ]);
+  const series=[...dailySource].map(([id,bars])=>({id,bars}));
+  const ids=historicalDeliveryHypotheses(incoming);
+  assert.ok(ids.includes(outgoing));
+  const candidate={...buildInitialDailyCandidate(incoming,tickSize,ids,series),
+   searchStart:'2026-12-01T00:00Z',searchEndExclusive:'2026-12-03T00:00Z',
+   checked:series.map(({id,bars})=>({id,status:'daily',count:bars.length})),
+  };
+  assert.deepEqual(candidate.segments.map(s=>s.contractId),[outgoing,incoming]);
+  const closing=first+(splitSession?19:21)*HOUR;
+  const opening=first+(splitSession?25:23)*HOUR;
+  const dailyReader=async(id:string,before:number)=>(dailySource.get(id)??[]).filter(b=>b.time<before);
+  const hourlyReader=async(id:string,from:number,before:number)=>[
+   bar(closing,id===outgoing?100:incomingPrice),bar(opening,id===outgoing?100:incomingPrice),
+  ].filter(b=>b.time>=from&&b.time<before);
+  const dailyPreview=await buildRepresentativeDailyPreview(candidate,dailyReader,hourlyReader);
+  assert.deepEqual(dailyPreview.bars.map(b=>[b.sourceContractId,b.adjustmentTicks,b.close,b.volume]),[
+   [outgoing,offset,incomingPrice,20],[incoming,0,incomingPrice,20],
+  ]);
+  assert.equal(await buildRepresentativeIntradayMap(candidate,dailyReader,async()=>[]),null);
+  const map=await buildRepresentativeIntradayMap(candidate,dailyReader,hourlyReader);
+  assert.ok(map);
+  assert.equal(map.segments[1].boundarySource,splitSession?'observed-break':'regular-chicago');
+  assert.equal(map.segments[1].start,opening);
+  for(const [timeframe,step] of Object.entries({'1m':60,'2m':120,'3m':180,'5m':300,'10m':600,'15m':900,'30m':1800,'1h':3600,'2h':7200,'4h':14400})){
+   const before=(Math.ceil(opening/step)+2)*step*1000;
+   const calls:{id:string;before:number;start:number}[]=[];
+   const read=async(id:string,page:{before:number},start:number)=>{
+    calls.push({id,before:page.before,start});
+    return {bars:[bar((page.before/1000)-step,id===outgoing?100:incomingPrice,17)],searchedFrom:start,receivedAt:before};
+   };
+   const current=await readRepresentativeIntradayPage(map,{timeframe,before},read,()=>before);
+   assert.deepEqual(current.bars.map(b=>[b.sourceContractId,b.adjustmentTicks,b.close,b.volume]),[[incoming,0,incomingPrice,17]],timeframe);
+   assert.ok(current.nextBefore);
+   const prior=await readRepresentativeIntradayPage(map,{timeframe,before:current.nextBefore},read,()=>before);
+   assert.deepEqual(prior.bars.map(b=>[b.sourceContractId,b.adjustmentTicks,b.close,b.volume]),[[outgoing,offset,incomingPrice,17]],timeframe);
+   assert.ok(calls[0].start>=opening*1000&&calls[1].before<=opening*1000,timeframe);
+  }
+ });
+}
