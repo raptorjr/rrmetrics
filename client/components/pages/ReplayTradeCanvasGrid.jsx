@@ -21,6 +21,7 @@ const {customChartPlugins:sessionPlugins}=require('../../utils/sessionsIndicator
 const {VOLUME_ID,volumeChartPlugins,migrateVolumeLayout,markManagedVolumeLayout}=require('../../utils/volumeIndicator');
 const customChartPlugins=[...sessionPlugins,...volumeChartPlugins];
 const {createSharedIndicatorPreferences}=require('../../utils/sharedIndicatorPreferences');
+const {createMarketFavoriteHost}=require('../../utils/marketFavorites');
 const {workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution}=require('../../utils/workspaceChartFeatures');
 const { SharedChartHistory } = require('@tradecanvas/chart');
 const {replayPerformance:perf}=require('../../utils/replayPerformance');
@@ -125,6 +126,7 @@ const ReplayTradeCanvasGrid = ({
   const gridRef = useRef(null);
   const sharedIndicatorsRef=useRef(null);
   const [sharedIndicatorError,setSharedIndicatorError]=useState('');
+  const [marketFavoriteError,setMarketFavoriteError]=useState('');
   const appliedExecutionsRef=useRef(new WeakMap());
   const traceOverlayRef=useRef(new WeakMap()),traceWidgetIds=useRef(new WeakMap()),nextTraceWidgetId=useRef(0);
   const openId=position?.id,openFills=position?.fills;
@@ -407,6 +409,7 @@ const ReplayTradeCanvasGrid = ({
     contextAbortRef.current=new AbortController();
     const sharedIndicators=createSharedIndicatorPreferences({request:authFetch,getCharts:()=>gridRef.current?.getWidgets().map(w=>w.getChart())??[],onError:setSharedIndicatorError});
     sharedIndicatorsRef.current=sharedIndicators;
+    const marketFavorites=createMarketFavoriteHost({request:authFetch,getMarkets:()=>liveRef.current.markets,onError:()=>{if(mountedRef.current)setMarketFavoriteError('Could not synchronize market favourites. Reopen the selector to retry.');}});
     const history=new SharedChartHistory(()=>{
       if(!mountedRef.current||historyRef.current!==history)return;
       const error=gridRef.current?.getWidgets().map(w=>history.error(w.getChart())).find(Boolean);
@@ -489,6 +492,7 @@ const ReplayTradeCanvasGrid = ({
         if (onActiveChartChange) onActiveChartChange(index);
       },
       onChartAdd: widget => {
+        widget.setSymbolFavoriteHost?.(marketFavorites);
         widget.setTheme(desiredChartTheme());
         const chart = widget.getChart();
         chart.setHostReplayViewport(true);
@@ -891,6 +895,7 @@ const ReplayTradeCanvasGrid = ({
         return (state?.loading||behind||waiting)&&cell?createPortal(<div className={catchingUp?'rr-replay-sync-pending absolute top-2 right-2 z-20 pointer-events-none':'absolute inset-0 z-20 pointer-events-none flex items-center justify-center bg-bg-page/75'}><div role="status" className="rounded-lg bg-bg-surface border border-border px-4 py-3 text-center text-sm text-text-primary shadow-lg">{!catchingUp&&<div className="mx-auto mb-2 h-6 w-6 rounded-full border-2 border-accent border-t-transparent animate-spin"/>}{series?.failed||history==='error'?'Historical chart data unavailable. Retry below.':catchingUp?'Synchronizing…':<>Loading {marketFor(widget.getSymbol())?.label||widget.getSymbol()} historical data…</>}</div></div>,cell,'loading-'+index):null;
       })}
       {contextError&&<div className="absolute bottom-3 left-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{contextError}<button className="ml-2 underline" onClick={()=>{for(const series of cacheRef.current.values())series.failed=false;historyRef.current?.retry();setContextError('');setGridRevision(v=>v+1);void syncShared().catch(reportHistoryError);}}>Retry / dismiss</button></div>}
+      {marketFavoriteError&&<div className="absolute top-3 right-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{marketFavoriteError}<button type="button" className="ml-2 underline" onClick={()=>setMarketFavoriteError('')}>Dismiss</button></div>}
       {sharedIndicatorError&&<div className="absolute top-3 right-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{sharedIndicatorError}<button className="ml-2 underline" onClick={()=>void sharedIndicatorsRef.current?.retry()}>Retry</button></div>}
       {!liveMode&&(!marketSeries||onGoTo)&&<ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>}
       <ReplayTradingSettings dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} showNavigation={showNavigation} onNavigationChange={setShowNavigation} spec={spec}

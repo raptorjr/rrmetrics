@@ -100,6 +100,15 @@ export function validateLiveWorkspaceLayout(input:unknown,kind:LiveLayoutKind):L
   return JSON.stringify(result).length<=500000?result:null;
  }catch{return null;}
 }
+// Preferences identify the market, never a dated delivery or a display alias.
+export const marketFavoriteKey = (key: unknown): key is string => typeof key === 'string' && /^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(key);
+const MAX_MARKET_FAVORITES = 256;
+
+export function validateMarketFavorites(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length > MAX_MARKET_FAVORITES || !value.every(marketFavoriteKey) || new Set(value).size !== value.length) return null;
+  return [...value].sort();
+}
+
 export interface ReplayChartSettings {
   version: 1;
   labelUnits: Unit[];
@@ -108,12 +117,13 @@ export interface ReplayChartSettings {
   showNavigation?: boolean;
   executionHistory?: ReplayExecutionHistorySettings;
   indicatorPreferences?: SharedIndicatorPreferences;
+  marketFavorites?: string[];
   liveLayouts?: Partial<Record<LiveLayoutKind,LiveWorkspaceLayout>>;
 }
 
 export function validateReplayChartSettings(input: unknown): ReplayChartSettings | null {
   if (!input || typeof input !== 'object') return null;
-  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown; executionHistory?: unknown; indicatorPreferences?: unknown; liveLayouts?: unknown };
+  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown; executionHistory?: unknown; indicatorPreferences?: unknown; marketFavorites?: unknown; liveLayouts?: unknown };
   if (value.version !== 1 || !Array.isArray(value.labelUnits) ||
       value.labelUnits.length < 1 || value.labelUnits.length > UNITS.length ||
       !value.labelUnits.every(unit => UNITS.includes(unit)) ||
@@ -144,6 +154,11 @@ export function validateReplayChartSettings(input: unknown): ReplayChartSettings
     if(!preferences)return null;
     result.indicatorPreferences=preferences;
   }
+  if(value.marketFavorites!==undefined){
+    const favorites=validateMarketFavorites(value.marketFavorites);
+    if(!favorites)return null;
+    result.marketFavorites=favorites;
+  }
   if(value.liveLayouts!==undefined){
     if(!object(value.liveLayouts)||Object.keys(value.liveLayouts).some(k=>k!=='demo'&&k!=='provider'))return null;
     result.liveLayouts={};
@@ -164,17 +179,32 @@ export function saveReplayChartSettings(db: Db, userId: string, settings: Replay
   const validated = validateReplayChartSettings(settings);
   if (!validated) throw new Error('Invalid replay chart settings.');
   // Older clients must not erase newer preferences they do not send.
-  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.executionHistory===undefined||validated.indicatorPreferences===undefined||validated.liveLayouts===undefined){
+  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.executionHistory===undefined||validated.indicatorPreferences===undefined||validated.marketFavorites===undefined||validated.liveLayouts===undefined){
     const prior=readReplayChartSettings(db,userId);
     if(!validated.memory&&prior?.memory)validated.memory=prior.memory;
     if(validated.tagSide===undefined&&prior?.tagSide!==undefined)validated.tagSide=prior.tagSide;
     if(validated.showNavigation===undefined&&prior?.showNavigation!==undefined)validated.showNavigation=prior.showNavigation;
     if(validated.executionHistory===undefined&&prior?.executionHistory)validated.executionHistory=prior.executionHistory;
     if(validated.indicatorPreferences===undefined&&prior?.indicatorPreferences)validated.indicatorPreferences=prior.indicatorPreferences;
+    if(validated.marketFavorites===undefined&&prior?.marketFavorites!==undefined)validated.marketFavorites=prior.marketFavorites;
     if(validated.liveLayouts===undefined&&prior?.liveLayouts)validated.liveLayouts=prior.liveLayouts;
   }
   db.prepare(`INSERT INTO replay_chart_settings (user_id, settings_json, updated_at)
     VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET
     settings_json = excluded.settings_json, updated_at = excluded.updated_at`)
     .run(userId, JSON.stringify(validated), new Date().toISOString());
+}
+
+/** Merge one explicit membership edit transactionally, preserving other devices' changes. */
+export function setMarketFavorite(db: Db, owner: string, key: unknown, favorite: unknown): string[] | null {
+  if(!marketFavoriteKey(key)||typeof favorite!=='boolean')return null;
+  return db.transaction(()=>{
+    const current=readReplayChartSettings(db,owner)??{version:1 as const,labelUnits:['currency' as const]};
+    const keys=new Set(current.marketFavorites??[]);
+    if(favorite)keys.add(key);else keys.delete(key);
+    const next=validateMarketFavorites([...keys]);
+    if(!next)return null;
+    saveReplayChartSettings(db,owner,{...current,marketFavorites:next});
+    return next;
+  })();
 }

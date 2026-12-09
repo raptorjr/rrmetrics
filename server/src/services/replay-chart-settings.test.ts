@@ -95,6 +95,22 @@ test('replay chart preferences persist per profile, validate requests and surviv
       assert.equal((await indicatorPut(desktop,'rr-sessions',bad)).status,400);
     }
     assert.equal((await indicatorPut(desktop,'ema',first)).status,400);
+    const favoritesUrl='/api/backtesting/market-favorites';
+    const favoritePut=(a:typeof desktop,key:string,favorite:unknown)=>a.request(favoritesUrl+'/'+encodeURIComponent(key),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({favorite,userId:'other-profile'})});
+    assert.deepEqual(await (await desktop.request(favoritesUrl)).json(),{favorites:[]});
+    assert.deepEqual(await (await favoritePut(desktop,'MGC',true)).json(),{favorites:['MGC']});
+    assert.deepEqual(await (await favoritePut(laptop,'MNQ',true)).json(),{favorites:['MGC','MNQ']});
+    assert.deepEqual(await (await favoritePut(desktop,'MGC',true)).json(),{favorites:['MGC','MNQ']});
+    assert.deepEqual(await (await other.request(favoritesUrl)).json(),{favorites:[]});
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
+    assert.deepEqual(await (await laptop.request(favoritesUrl)).json(),{favorites:['MGC','MNQ']});
+    assert.equal((await favoritePut(desktop,'MGC',false)).status,200);
+    assert.deepEqual(await (await laptop.request(favoritesUrl)).json(),{favorites:['MNQ']});
+    for(const key of ['constructor','__proto__','A'.repeat(33),'MGC [MASK]'])assert.equal((await favoritePut(desktop,key,true)).status,400);
+    assert.equal((await favoritePut(desktop,'GC','true')).status,400);
+    assert.equal((await favoritePut(desktop,'MNQ',false)).status,200);
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
+    assert.deepEqual(await (await laptop.request(favoritesUrl)).json(),{favorites:[]});
     const liveUrl='/api/backtesting/live-layout/';
     const layout={v:1,kind:'grid',layout:'1x1',active:0,sync:{drawings:true},cells:[{v:1,symbol:'DEMO ES',timeframe:'1m',chart:{symbol:'DEMO ES',orders:[{id:'secret'}],positions:[{id:1}],alerts:[1],drawings:[{id:'line'}],indicators:[]}}]};
     const saveLayout=(a:typeof desktop,kind:string,body:unknown)=>a.request(liveUrl+kind,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});

@@ -3,7 +3,7 @@ import { readConcentrationSettings, saveConcentrationSettings, validateConcentra
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import * as backtestingDb from '../db/backtesting';
-import { readReplayChartSettings, saveReplayChartSettings, validateReplayChartSettings, sharedIndicatorId, validateSharedIndicatorPreference, validateLiveWorkspaceLayout } from '../db/replay-chart-settings';
+import { readReplayChartSettings, saveReplayChartSettings, validateReplayChartSettings, sharedIndicatorId, validateSharedIndicatorPreference, validateLiveWorkspaceLayout, setMarketFavorite } from '../db/replay-chart-settings';
 import { readGoToSettings, saveGoToSettings, validateGoToSettings } from '../db/replay-go-to-settings';
 import { readAccountView, saveAccountView, validateAccountView, initializeAccountView } from '../db/account-view-settings';
 import * as replaySessions from '../db/replay-sessions';
@@ -77,6 +77,21 @@ backtesting.put('/api/backtesting/live-layout/:kind',requiresLogin,async(c)=>{
   saveReplayChartSettings(db,owner,{...current,liveLayouts:{...current.liveLayouts,[kind]:layout}});
   return c.json({layout});
  }catch{return c.json({error:'Could not save Live layout.'},500);}
+});
+
+// One user-wide market list, independent of contract month, account and chart layout.
+backtesting.get('/api/backtesting/market-favorites',requiresLogin,(c)=>{
+  try{return c.json({favorites:readReplayChartSettings(c.get('db'),c.get('user').id)?.marketFavorites??[]});}
+  catch{return c.json({error:'Could not load market favourites.'},500);}
+});
+backtesting.put('/api/backtesting/market-favorites/:key',requiresLogin,async(c)=>{
+  let body:unknown;
+  try{body=await c.req.json();}catch{return c.json({error:'Invalid market favourite.'},400);}
+  if(!body||typeof body!=='object'||Array.isArray(body))return c.json({error:'Invalid market favourite.'},400);
+  try{
+    const favorites=setMarketFavorite(c.get('db'),c.get('user').id,c.req.param('key'),(body as {favorite?:unknown}).favorite);
+    return favorites===null?c.json({error:'Invalid market favourite.'},400):c.json({favorites});
+  }catch{return c.json({error:'Could not save market favourite.'},500);}
 });
 
 // Profile-scoped RR indicator preferences, independent of individual saved layouts.

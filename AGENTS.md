@@ -42,6 +42,7 @@ Do not deploy to the user's running Unraid installation unless the user explicit
 - Keep explanatory information compact throughout the app: put a small clickable ? beside the relevant label using the shared InfoTooltip; put optional detail in its popup. Keep actionable warnings, errors and essential instructions visible.
 - Automatic when possible, configurable when useful, and ask only when necessary. Use known data and sensible defaults; ask the user only when a meaningful trade-off or unknown preference remains.
 
+- Prefer authenticated database-backed user preferences over browser-local storage for durable settings, so the same user has a consistent experience across browsers and devices. Keep genuinely device-specific UI state local when appropriate; preserve existing preferences and profile isolation during migrations. Market favourites follow the underlying instrument rather than dated futures deliveries; exact chart and execution identities remain unchanged.
 - Preserve existing workflows and functionality unless a change explicitly calls for altering them.
 - Prefer reusable components and shared systems over duplicated implementations.
 - Treat the fork `raptorjr/tradecanvas` as a component we control. Implement reusable chart data, rendering, aggregation, indicator and memory improvements in the library when they belong there; keep RR Metrics-specific execution, accounts, persistence and data-source access in RR Metrics. Pin exact tested fork commits and verify both repositories before requesting a deployment.
