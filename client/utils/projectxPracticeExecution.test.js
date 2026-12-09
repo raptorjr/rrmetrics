@@ -777,3 +777,46 @@ test('protected scale-out remains locked until both original exits and position 
  assert.deepEqual(await recovered.reconcile(),{outcome:'protected-reduced',locked:false});
  assert.equal(reads-before,2);assert.equal(data.size,0);assert.equal(sends,1);
 });
+
+test('protected scale-in requires explicit native confirmation and one contract; ordinary scale-in stays blocked',()=>{
+ const p={...positionRow,type:1,size:1,averagePrice:3780};
+ const stop={...orderRow,id:81,type:4,side:1,size:1,status:1,stopPrice:3770,limitPrice:null,fillVolume:0};
+ const target={...stop,id:82,type:1,limitPrice:3790,stopPrice:null};
+ const state={...context(),positions:[p],orders:[stop,target]},action={kind:'protectedAdd',positionId:p.id,nativeBracketConfirmed:true,quantity:1,customTag:'rrp-add-fixture'};
+ assert.deepEqual(preparePracticeCommand(action,state),{route:'Order/place',body:{accountId,contractId,type:2,side:0,size:1,limitPrice:null,stopPrice:null,trailPrice:null,customTag:'rrp-add-fixture'},protectedClose:true});
+ assert.throws(()=>preparePracticeCommand({...action,nativeBracketConfirmed:false},state),/Protected-increase/);
+ assert.throws(()=>preparePracticeCommand({...action,quantity:2},state),/Protected-increase/);
+ assert.throws(()=>preparePracticeCommand({...place,positionId:p.id,type:'market',quantity:1},state),/Existing working order/);
+ for(const change of [{orders:[stop]},{orders:[stop,{...target,size:2}]},{orders:[stop,{...target,fillVolume:1}]},{orders:[stop,target,{...target,id:83}]},{positions:[{...p,size:2}]}])assert.throws(()=>preparePracticeCommand(action,{...state,...change}),/Protected-increase/);
+});
+test('protected scale-in verifies tagged entry fill, weighted average and both original resized exits after reconnect, without retries',async()=>{
+ const at=Date.parse('2026-12-09T16:00:00Z'),p={...positionRow,type:1,size:1,averagePrice:3780};
+ const stamp=new Date(at).toISOString();
+ const stop={...orderRow,id:81,type:4,side:1,size:1,status:1,stopPrice:3770,limitPrice:null,fillVolume:0,updateTimestamp:new Date(at-10000).toISOString()};
+ const target={...stop,id:82,type:1,limitPrice:3790,stopPrice:null};
+ const resized=[stop,target].map(o=>({...o,size:2,updateTimestamp:stamp}));
+ let positions=[p],orders=[stop,target],exact=[stop,target],entry={...orderRow,id:83,type:2,side:0,size:1,status:2,fillVolume:1,filledPrice:3782,customTag:'rrp-add-fixture',updateTimestamp:stamp},sends=0,reads=0;
+ const data=new Map(),{createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const guard=()=>createPracticeSubmissionGuard({storage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},locks:{request:async(_n,_o,fn)=>fn({})},nonce:()=> 'fixture'});
+ const fetcher=async(url,opts)=>{
+  const route=url.split('/api/')[1],body=JSON.parse(opts.body);let payload;
+  if(route==='Order/place'){sends++;assert.deepEqual(body,{accountId,contractId,type:2,side:0,size:1,limitPrice:null,stopPrice:null,trailPrice:null,customTag:'rrp-add-fixture'});positions=[{...p,size:2,averagePrice:3781}];payload={orderId:83};}
+  else if(route==='Order/searchById')payload={order:body.orderId===83?entry:exact.find(o=>o.id===body.orderId)};
+  else {if(route==='Position/searchOpen')reads++;payload={'Auth/loginKey':{token:'fixture-token'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders,totalCount:orders.length},'Position/searchOpen':{positions}}[route];}
+  if(!payload)throw Error('unexpected route');return {ok:true,status:200,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const config={management:true,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,isReady:()=>true,fetcher,now:()=>at,makeTag:()=> 'rrp-add-fixture'};
+ const controller=new AbortController(),first=await createGuardedPracticeEntry({...config,guard:guard(),signal:controller.signal});
+ await first.confirmPracticeCommand(await first.preview({kind:'protectedAdd',positionId:p.id,nativeBracketConfirmed:true,quantity:1}));
+ assert.deepEqual(await first.reconcile(),{outcome:null,locked:true});
+ controller.abort();
+ const recovered=await createGuardedPracticeEntry({...config,guard:guard(),signal:new AbortController().signal});
+ assert.equal(recovered.recoveryOnly,true);
+ orders=resized;exact=resized;
+ entry={...entry,fillVolume:0};assert.deepEqual(await recovered.reconcile(),{outcome:null,locked:true});
+ entry={...entry,fillVolume:1};positions=[{...p,size:2,averagePrice:3783}];assert.deepEqual(await recovered.reconcile(),{outcome:null,locked:true});
+ positions=[{...p,size:2,averagePrice:3781}];orders=[resized[0],{...resized[1],limitPrice:3791}];assert.deepEqual(await recovered.reconcile(),{outcome:null,locked:true});
+ orders=resized;const before=reads;
+ assert.deepEqual(await recovered.reconcile(),{outcome:'protected-increased',locked:false});
+ assert.equal(reads-before,2);assert.equal(data.size,0);assert.equal(sends,1);
+});
