@@ -101,8 +101,10 @@ function preparePracticeCommand(action,context){
   if(![1,4].includes(row.type)||![1,6].includes(row.status)||!size(row.size))fail('Order type or state unsupported.');
   if(action.kind==='cancel')return {route:'Order/cancel',body:{accountId,orderId:row.id}};
   if(row.fillVolume!=null&&row.fillVolume!==0)fail('Cancel the unfilled remainder before changing a partially filled order.');
-  // Modify price only in first milestone. Never change protective quantity
-  // implicitly, never send an alternate price field.
+  // Price-only modification: omit quantity entirely. Position Bracket
+  // quantities are provider-managed; resending the existing size can be
+  // interpreted as a prohibited quantity modification. Verify size against
+  // the original fresh snapshot, not the mutation payload.
   let draft=action.price;
   if(action.kind==='breakeven'){
    const p=scopedPositions.length===1?scopedPositions[0]:null;
@@ -112,7 +114,7 @@ function preparePracticeCommand(action,context){
    if(p.type===1?draft>=action.marketPrice||draft<row.stopPrice:draft<=action.marketPrice||draft>row.stopPrice)fail('Breakeven is not a protective improvement at the current price.');
   }
   const price=checkedPrice(draft,tickSize);
-  return {route:'Order/modify',body:{accountId,orderId:row.id,size:row.size,limitPrice:row.type===1?price:null,stopPrice:row.type===4?price:null,trailPrice:null}};
+  return {route:'Order/modify',body:{accountId,orderId:row.id,...(row.type===1?{limitPrice:price}:{stopPrice:price})}};
  }
  if(action.kind==='close'||action.kind==='partialClose'){
   if(scopedPositions.length!==1||!size(scopedPositions[0].size)||action.positionId!==undefined&&scopedPositions[0].id!==action.positionId)fail('Position no longer available.');

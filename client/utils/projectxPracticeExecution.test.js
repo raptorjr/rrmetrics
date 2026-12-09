@@ -38,7 +38,7 @@ test('exact contract, order type, side, size and fractional tick validation',()=
 test('management preserves type and quantity, rejects wrong account/contract and working orders during close',()=>{
  const row={id:8,accountId,contractId,type:4,status:1,size:2,stopPrice:3770};
  const ctx={...context(),orders:[row]};
- assert.deepEqual(preparePracticeCommand({kind:'modify',orderId:8,price:3771},ctx),{route:'Order/modify',body:{accountId,orderId:8,size:2,limitPrice:null,stopPrice:3771,trailPrice:null}});
+ assert.deepEqual(preparePracticeCommand({kind:'modify',orderId:8,price:3771},ctx),{route:'Order/modify',body:{accountId,orderId:8,stopPrice:3771}});
  assert.deepEqual(preparePracticeCommand({kind:'cancel',orderId:8},ctx).body,{accountId,orderId:8});
  assert.throws(()=>preparePracticeCommand({kind:'cancel',orderId:8},{...ctx,orders:[{...row,accountId:99}]}),/no longer/);
  assert.throws(()=>preparePracticeCommand({kind:'cancel',orderId:8},{...ctx,orders:[{...row,contractId:'CON.F.US.MNQ.Z26'}]}),/no longer/);
@@ -337,7 +337,7 @@ test('breakeven modifies only a unique full-size opposite-side stop from fresh p
  const stop={id:20,accountId,contractId,type:4,side:1,status:1,size:2,stopPrice:3779};
  const state={...context(),positions:[p],orders:[stop]};
  const action={kind:'breakeven',positionId:19,orderId:20,marketPrice:3781};
- assert.equal(preparePracticeCommand(action,state).body.stopPrice,3780.2);
+ assert.deepEqual(preparePracticeCommand(action,state).body,{accountId,orderId:20,stopPrice:3780.2});
  assert.throws(()=>preparePracticeCommand({...action,marketPrice:3780.1},state),/protective improvement/);
  assert.throws(()=>preparePracticeCommand(action,{...state,orders:[stop,{...stop,id:21}]}),/unique/);
  assert.throws(()=>preparePracticeCommand(action,{...state,orders:[{...stop,size:1}]}),/unique/);
@@ -654,4 +654,38 @@ test('failed modify captures bounded HTTP/API response diagnostic without persis
   assert.ok(!JSON.stringify(record).includes('private-token'));assert.ok(!JSON.stringify(record).includes('123456'));assert.equal(session.locked(),true);
   await assert.rejects(session.confirmPracticeCommand(ticket));assert.equal(sends,1);
  }
+});
+
+test('native position stop and target modifications transmit only price and preserve original size through reconciliation',async()=>{
+ const at=Date.parse('2026-12-09T16:00:00Z');
+ const p={...positionRow,type:1,size:2,averagePrice:3780};
+ const stop={...orderRow,id:81,type:4,side:1,size:2,status:1,stopPrice:3770,limitPrice:null,fillVolume:0,parentOrderId:null,linkedOrderId:null,creationTimestamp:new Date(at-10000).toISOString(),updateTimestamp:new Date(at-10000).toISOString()};
+ const target={...stop,id:82,type:1,limitPrice:3790,stopPrice:null};
+ let orders=[stop,target],sends=0;
+ const {createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const data=new Map(),guard=createPracticeSubmissionGuard({storage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},locks:{request:async(_n,_o,fn)=>fn({})},nonce:()=>String(sends)});
+ const fetcher=async(url,opts)=>{
+  const route=url.split('/api/')[1],body=JSON.parse(opts.body);
+  let payload;
+  if(route==='Order/modify'){
+   sends++;
+   const stopEdit=body.orderId===stop.id;
+   assert.deepEqual(body,stopEdit?{accountId,orderId:stop.id,stopPrice:3771}:{accountId,orderId:target.id,limitPrice:3791});
+   orders=orders.map(o=>o.id===body.orderId?{...o,...(stopEdit?{stopPrice:body.stopPrice}:{limitPrice:body.limitPrice}),updateTimestamp:new Date(at).toISOString()}:o);
+   payload={};
+  }else if(route==='Order/searchById')payload={order:orders.find(o=>o.id===body.orderId)};
+  else payload={'Auth/loginKey':{token:'fixture-token'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders,totalCount:orders.length},'Position/searchOpen':{positions:[p]}}[route];
+  if(!payload)throw Error('unexpected route');return {ok:true,status:200,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const session=await createGuardedPracticeEntry({management:true,guard,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,fetcher,now:()=>at});
+ await session.confirmPracticeCommand(await session.preview({kind:'modify',orderId:stop.id,price:3771}));
+ // Unchanged quantity remains an independent requirement, even though
+ // size is absent from the price-only mutation.
+ orders=orders.map(o=>o.id===stop.id?{...o,size:1}:o);
+ assert.deepEqual(await session.reconcile(),{outcome:null,locked:true});
+ orders=orders.map(o=>o.id===stop.id?{...o,size:2}:o);
+ assert.deepEqual(await session.reconcile(),{outcome:'modified',locked:false});
+ await session.confirmPracticeCommand(await session.preview({kind:'modify',orderId:target.id,price:3791}));
+ assert.deepEqual(await session.reconcile(),{outcome:'modified',locked:false});
+ assert.equal(orders[0].stopPrice,3771);assert.equal(orders[1].limitPrice,3791);assert.ok(orders.every(o=>o.size===2));assert.equal(sends,2);
 });

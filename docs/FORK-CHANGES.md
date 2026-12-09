@@ -1086,3 +1086,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice verification clears the owned persistent marker before discarding the engine attempt; a storage failure preserves read-only retry. Current unresolved route/acknowledgment is displayed separately from previous successful verification details. Explicit flat recovery for an unresolved modification additionally requires exact terminal original-order evidence on both reads. Connect explains market readiness delay.
 
 - Practice mutation failures retain bounded HTTP status, API code, boolean success and fixed provider message categories in the current durable record and copyable verification details. No raw error message, response, credentials or arbitrary provider text is stored or copied. Fail-closed behavior and no-retry rules unchanged.
+
+- All Practice price-only edits (ordinary limit/stop, native bracket SL/TP, breakeven) omit size and unrelated price fields from the public Order/modify request. Fresh preflight and verification still enforce original quantity, position and unchanged unrelated orders. Actual native bracket acceptance remains pending.
