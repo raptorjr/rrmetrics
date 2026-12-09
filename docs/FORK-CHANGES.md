@@ -1076,3 +1076,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice chart and order list show partial fill counts and disable price modification of a partially filled order; cancel remains available. Suppress full-order exit estimates for partially filled orders.
 
 - Practice acceptance: inspect and copy redacted current-contract order evidence directly from the already-authenticated execution session, including while mutation interlock is locked. Refresh is read-only; no additional login, mutation or interlock release.
+
+- Live position stream now projects validated explicit full position updates and exact zero-size closures immediately, with scoped REST reconciliation and bounded fallback. Working order rows distinguish likely full-size position SL/TP by red/green instead of buy/sell alone (presentation only, no assumed native linkage).

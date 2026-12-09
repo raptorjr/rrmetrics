@@ -77,6 +77,24 @@ export function normalizeStreamOrder(args:unknown,allowed:ReadonlySet<number>){
  const order={id:o.id,contractId:o.contractId,side:o.side===0?'Buy':'Sell',size:o.size,type:o.type,status:o.status as number,limitPrice:o.limitPrice??null,stopPrice:o.stopPrice??null,trailPrice:o.trailPrice??null,filledPrice:o.filledPrice??null,fillVolume:o.fillVolume??null,...(o.parentOrderId!==undefined?{parentOrderId:o.parentOrderId}:{}),...(o.linkedOrderId!==undefined?{linkedOrderId:o.linkedOrderId}:{}),updatedAt};
  return {accountId:o.accountId,id:o.id,contractId:o.contractId,updatedAt,status:o.status as number,order};
 }
+// Position payloads use creationTimestamp, not an update sequence. Preserve
+// receive order within a stream generation; explicit size zero is a removal
+// only for the exact position identity. Do not infer closure from trade events.
+export function normalizeStreamPosition(args:unknown,allowed:ReadonlySet<number>){
+ const fields=['id','accountId','contractId','creationTimestamp','type','size','averagePrice'];
+ if(!Array.isArray(args)||args.length!==1||!object(args[0]))return null;
+ const outer=args[0];
+ let p=outer;
+ if(Object.prototype.hasOwnProperty.call(outer,'data')){
+  if(!object(outer.data)||fields.some(k=>Object.prototype.hasOwnProperty.call(outer,k))||ORDER_WRAPPERS.some(k=>k!=='data'&&Object.prototype.hasOwnProperty.call(outer,k))||ORDER_WRAPPERS.some(k=>Object.prototype.hasOwnProperty.call(outer.data,k)))return null;
+  p=outer.data;
+ }
+ if(!id(p.id)||!id(p.accountId)||!allowed.has(p.accountId)||typeof p.contractId!=='string'||!p.contractId.trim()||p.contractId.length>128||typeof p.creationTimestamp!=='string'||!Number.isFinite(Date.parse(p.creationTimestamp))||typeof p.size!=='number'||!Number.isSafeInteger(p.size)||p.size<0)return null;
+ const createdAt=Date.parse(p.creationTimestamp);
+ if(p.size===0)return {accountId:p.accountId,id:p.id,contractId:p.contractId,createdAt,position:null};
+ if(![1,2].includes(p.type as number)||!finite(p.averagePrice)||p.averagePrice<=0)return null;
+ return {accountId:p.accountId,id:p.id,contractId:p.contractId,createdAt,position:{id:p.id,contractId:p.contractId,side:p.type===1?'Long':'Short',size:p.size,averagePrice:p.averagePrice}};
+}
 const USER_EVENT_TYPES={GatewayUserAccount:'account',GatewayUserOrder:'order',GatewayUserPosition:'position',GatewayUserTrade:'trade'} as const;
 type UserEventKind=typeof USER_EVENT_TYPES[keyof typeof USER_EVENT_TYPES];
 export function createUserMirrorEvents(accountIds:number[]){
@@ -85,9 +103,11 @@ export function createUserMirrorEvents(accountIds:number[]){
  const counts={account:0,order:0,position:0,trade:0};
  let unrecognizedCount=0,rejectedOrders=0,orderOverflow=false;
  const orders:NonNullable<ReturnType<typeof normalizeStreamOrder>>[]=[];
+ const positions:NonNullable<ReturnType<typeof normalizeStreamPosition>>[]=[];
+ let positionOverflow=false,rejectedPositions=0;
  const orderRejectionSamples:ReturnType<typeof inspectOrderRejection>[]=[];
  function event(target:string,args:unknown){
-  if(target==='GatewayLogout'){revoked=true;trades.clear();orders.length=0;dirty=false;return;}
+  if(target==='GatewayLogout'){revoked=true;trades.clear();orders.length=0;positions.length=0;dirty=false;return;}
   if(revoked)return;
   if(!Object.prototype.hasOwnProperty.call(USER_EVENT_TYPES,target)){unrecognizedCount++;return;}
   const kind=USER_EVENT_TYPES[target as keyof typeof USER_EVENT_TYPES];
@@ -97,6 +117,12 @@ export function createUserMirrorEvents(accountIds:number[]){
    if(!order){rejectedOrders++;orderRejectionSamples.push(inspectOrderRejection(args,allowed));if(orderRejectionSamples.length>3)orderRejectionSamples.shift();return;}
    if(orders.length>=1000){orderOverflow=true;return;}
    orders.push(order);
+  }
+  if(target==='GatewayUserPosition'){
+   const position=normalizeStreamPosition(args,allowed);
+   if(!position){rejectedPositions++;return;}
+   if(positions.length>=1000){positionOverflow=true;return;}
+   positions.push(position);
   }
   if(target==='GatewayUserTrade'){
    const trade=normalizeStreamTrade(args,allowed);
@@ -108,8 +134,8 @@ export function createUserMirrorEvents(accountIds:number[]){
   }
  }
  function drain(){
-  const result={count,lastEventAt,dirty,revoked,rejectedTrades,truncated,trades:[...trades.values()],orders:[...orders],orderOverflow,rejectedOrders,orderRejectionSamples:[...orderRejectionSamples],diagnostics:{counts:{...counts},lastEventKind,unrecognizedCount,subscribedAccountCount:allowed.size}};
-  dirty=false;trades.clear();orders.length=0;orderOverflow=false;return result;
+  const result={count,lastEventAt,dirty,revoked,rejectedTrades,truncated,trades:[...trades.values()],orders:[...orders],orderOverflow,rejectedOrders,positions:[...positions],positionOverflow,rejectedPositions,orderRejectionSamples:[...orderRejectionSamples],diagnostics:{counts:{...counts},lastEventKind,unrecognizedCount,subscribedAccountCount:allowed.size}};
+  dirty=false;trades.clear();orders.length=0;orderOverflow=false;positions.length=0;positionOverflow=false;return result;
  }
  return {event,drain,revoked:()=>revoked};
 }

@@ -14,6 +14,7 @@ const PracticeDeviceCheck=require('./PracticeDeviceCheck');
 const {AppModal}=require('../shared/AppModal');
 const {mergeMirrorSnapshot}=require('../../utils/liveMirrorView');
 const {createOrderProjection}=require('../../utils/liveOrderProjection');
+const {createPositionProjection}=require('../../utils/livePositionProjection');
 const {updateAdvisory}=require('../../utils/liveMirrorAdvisory');
 const field='rounded-md border border-border bg-bg-input px-3 py-2 text-sm text-text-primary min-w-0';
 const button='rounded-md border border-border px-3 py-2 text-sm disabled:opacity-40';
@@ -166,8 +167,8 @@ function LiveAccountMirror({visible,onActivity}){
   if(s.mode!=='websocket'||sessions.current.get(s.id)!==s)return;
   const ids=data.accounts.filter(a=>a.monitored!==false).map(a=>a.id).sort((a,b)=>a-b).join(',');
   if(s.streamKey===ids)return;
-  s.stream?.abort();s.streamKey=ids;s.orderProjection.reset();
-  patch(s,{snapshot:s.snapshot,orderProjection:s.orderProjection.stats()});
+  s.stream?.abort();s.streamKey=ids;s.orderProjection.reset();s.positionProjection.reset();
+  patch(s,{snapshot:s.snapshot,orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});
   const controller=new AbortController();s.stream=controller;
   patch(s,{userStream:'Connecting User stream',userDiagnostics:null});
   setUserCopyStatus('');
@@ -185,16 +186,19 @@ function LiveAccountMirror({visible,onActivity}){
      if(batch.status==='connected'&&Array.isArray(batch.orders)&&!batch.orderOverflow){
       if(!s.orderProjection.apply(s.snapshot,batch.orders))s.orderProjection.reset();
      }else if(batch.status==='disconnected'||batch.orderOverflow)s.orderProjection.reset();
-     patch(s,{snapshot:s.orderProjection.project(s.snapshot),orderProjection:s.orderProjection.stats()});
+     if(batch.status==='connected'&&Array.isArray(batch.positions)&&!batch.positionOverflow){
+      if(!s.positionProjection.apply(s.snapshot,batch.positions))s.positionProjection.reset();
+     }else if(batch.status==='disconnected'||batch.positionOverflow)s.positionProjection.reset();
+     patch(s,{snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});
      if(batch.dirty)invalidate(s);
     });
-    if(valid()&&!terminal){s.orderProjection.reset();patch(s,{userStream:'User stream disconnected · event relay ended',snapshot:s.snapshot,orderProjection:s.orderProjection.stats()});}
+    if(valid()&&!terminal){s.orderProjection.reset();s.positionProjection.reset();patch(s,{userStream:'User stream disconnected · event relay ended',snapshot:s.snapshot,orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});}
    }catch(e){
     if(!valid())return;
     if(e.status===403){forgetAccess();setError('Live access expired. Unlock again.');return;}
     if(e.status===401||e.status===404){stopProvider(s.id,'Stored provider session unavailable — authenticate through the journal, then reconnect');return;}
     if(e.status===429)retryAfter=Math.max(60000,e.retryAfterMs??60000);
-    s.orderProjection.reset();patch(s,{userStream:'User stream unavailable · '+streamReason(e.message),snapshot:s.snapshot,orderProjection:s.orderProjection.stats()});
+    s.orderProjection.reset();s.positionProjection.reset();patch(s,{userStream:'User stream unavailable · '+streamReason(e.message),snapshot:s.snapshot,orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});
    }
    if(!valid())return;
    // Continue REST account snapshots while the User Hub recovers. Rebuild
@@ -203,7 +207,7 @@ function LiveAccountMirror({visible,onActivity}){
    if(++failures>3){patch(s,{userStream:'User stream disconnected · reconnect provider manually'});return;}
    const delay=Math.max(retryAfter,[2000,5000,15000][failures-1]);
    patch(s,{userStream:'User stream disconnected · retrying in '+Math.ceil(delay/1000)+'s',userDiagnostics:null});
-   const retryTimer=setTimeout(()=>{controller.signal.removeEventListener('abort',cancelRetry);if(valid()){s.orderProjection.reset();void run();}},delay);
+   const retryTimer=setTimeout(()=>{controller.signal.removeEventListener('abort',cancelRetry);if(valid()){s.orderProjection.reset();s.positionProjection.reset();void run();}},delay);
    const cancelRetry=()=>clearTimeout(retryTimer);
    controller.signal.addEventListener('abort',cancelRetry,{once:true});
   };
@@ -213,13 +217,13 @@ function LiveAccountMirror({visible,onActivity}){
   if(sessions.current.get(s.id)!==s||s.running)return;
   clearTimeout(s.timer);s.running=true;s.dirty=false;patch(s,{busy:true,status:'Refreshing',lastRestStartedAt:Date.now()});
   let delay=30000;
-  const orderBarrier=s.orderProjection.barrier();
+  const orderBarrier=s.orderProjection.barrier(),positionBarrier=s.positionProjection.barrier();
   try{
    const data=await liveRequest('mirror',null,{connectionId:s.id},s.controller.signal);
    if(sessions.current.get(s.id)!==s)return;
    s.snapshot=mergeMirrorSnapshot(s.snapshot,data);
-   s.orderProjection.reconcile(s.snapshot,orderBarrier);
-   patch(s,old=>({snapshot:s.orderProjection.project(s.snapshot),orderProjection:s.orderProjection.stats(),lastRestCompletedAt:Date.now(),stale:false,retryAt:null,error:'',status:data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Connected',advisories:Object.fromEntries(Object.entries(old.advisories??{}).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false)))}));
+   s.orderProjection.reconcile(s.snapshot,orderBarrier);s.positionProjection.reconcile(s.snapshot,positionBarrier);
+   patch(s,old=>({snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats(),lastRestCompletedAt:Date.now(),stale:false,retryAt:null,error:'',status:data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Connected',advisories:Object.fromEntries(Object.entries(old.advisories??{}).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false)))}));
    startUserStream(s,data);
    delay=data.nextPollMs+250;s.earliest=Date.now()+Math.max(3000,data.minPollMs??data.nextPollMs)+250;
   }catch(e){
@@ -236,7 +240,7 @@ function LiveAccountMirror({visible,onActivity}){
  }
  function start(id,mode='websocket'){
   if(sessions.current.has(id)||!secure||!connections?.some(c=>c.id===id)||!(mode==='rest'||isStreamingMode(mode)))return;
-  const s={id,mode,controller:new AbortController(),timer:null,running:false,next:0,earliest:0,dirty:false,snapshot:null,stream:null,streamKey:null,orderProjection:createOrderProjection()};
+  const s={id,mode,controller:new AbortController(),timer:null,running:false,next:0,earliest:0,dirty:false,snapshot:null,stream:null,streamKey:null,orderProjection:createOrderProjection(),positionProjection:createPositionProjection()};
   sessions.current.set(id,s);
   setStates(old=>({...old,[id]:{mode,snapshot:null,status:'Connecting',busy:true,stale:false,advisories:{},userStream:mode==='websocket'?'Waiting for account snapshot':null,marketStream:isStreamingMode(mode)?'Waiting for charts':null}}));
   setProviderMessages(old=>({...old,[id]:''}));setError('');void poll(s);
@@ -263,7 +267,7 @@ function LiveAccountMirror({visible,onActivity}){
  const copyUserDiagnostics=async()=>{
   try{
    if(current?.mode!=='websocket'||!current.userDiagnostics)throw Error('User stream diagnostics unavailable');
-   const report={version:1,transport:current.mode,userStream:current.userStream,events:current.userDiagnostics,orderProjection:current.orderProjection??null,rest:{minimumPollMs:current.snapshot?.minPollMs??null,lastStartedAt:current.lastRestStartedAt??null,lastCompletedAt:current.lastRestCompletedAt??null,accountReceivedAt:current.snapshot?.accountReceivedAt??null,stale:!!current.stale}};
+   const report={version:1,transport:current.mode,userStream:current.userStream,events:current.userDiagnostics,orderProjection:current.orderProjection??null,positionProjection:current.positionProjection??null,rest:{minimumPollMs:current.snapshot?.minPollMs??null,lastStartedAt:current.lastRestStartedAt??null,lastCompletedAt:current.lastRestCompletedAt??null,accountReceivedAt:current.snapshot?.accountReceivedAt??null,stale:!!current.stale}};
    await navigator.clipboard.writeText(JSON.stringify(report,null,2));setUserCopyStatus('User Hub diagnostics copied.');
   }catch{setUserCopyStatus('Could not copy User Hub diagnostics.');}
  };

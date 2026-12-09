@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {connectUserMirror,createUserMirrorEvents,normalizeMonitorIds,normalizeStreamOrder} from './ProjectXUserMirror';
+import {connectUserMirror,createUserMirrorEvents,normalizeMonitorIds,normalizeStreamOrder,normalizeStreamPosition} from './ProjectXUserMirror';
 test('one User hub subscribes to all monitored accounts, with no login or market calls',async()=>{
  const calls:unknown[]=[];let opened=0,closed=false;
  const hub=await connectUserMirror('fixture',[7,8],new AbortController().signal,()=>{},async(token)=>{
@@ -86,4 +86,15 @@ test('wrapped order still requires exact valid identity, status and prices; ambi
  ])assert.equal(normalizeStreamOrder(args,allowed),null);
  const events=createUserMirrorEvents([7]);events.event('GatewayUserOrder',[{data:{...row,accountId:8}}]);
  const batch=events.drain();assert.equal(batch.rejectedOrders,1);assert.deepEqual(batch.orderRejectionSamples[0].reasons,['accountScope']);assert.equal(batch.orderRejectionSamples[0].nested.data.kind,'object');
+});
+
+test('position stream accepts full scoped position updates and explicit zero size, rejects malformed and foreign rows',()=>{
+ const p={id:23,accountId:7,contractId:'CON.F.US.MGC.G27',creationTimestamp:'2026-12-09T15:00:00Z',type:2,size:2,averagePrice:3816};
+ const allowed=new Set([7]),events=createUserMirrorEvents([7]);
+ assert.equal(normalizeStreamPosition([p],allowed)?.position?.side,'Short');
+ assert.equal(normalizeStreamPosition([{data:p}],allowed)?.position?.size,2);
+ assert.equal(normalizeStreamPosition([{...p,size:0}],allowed)?.position,null);
+ for(const bad of [{...p,accountId:8},{...p,size:-1},{...p,averagePrice:null},{data:p,id:99}])assert.equal(normalizeStreamPosition([bad],allowed),null);
+ events.event('GatewayUserPosition',[{data:p}]);events.event('GatewayUserPosition',[{...p,size:0}]);events.event('GatewayUserPosition',[{}]);
+ const batch=events.drain();assert.equal(batch.positions.length,2);assert.equal(batch.rejectedPositions,1);assert.equal(batch.positions[1].position,null);assert.deepEqual(events.drain().positions,[]);
 });

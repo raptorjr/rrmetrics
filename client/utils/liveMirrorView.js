@@ -53,12 +53,21 @@ function selectMirrorMarket(view,choice){
  if(root){const candidates=options.filter(m=>m.root===root&&!m.placeholder);if(candidates.length)return candidates.find(m=>view.positions.some(p=>p.contractId===m.id)||view.orders.some(o=>o.contractId===m.id))??candidates[0];}
  return options.find(m=>view.positions.some(p=>p.contractId===m.id)||view.orders.some(o=>o.contractId===m.id))??options.find(m=>m.root==='MNQ')??options[0]??null;
 }
+// Presentation only: classify a full-size opposite-side stop/limit as a
+// likely exit, never assert broker linkage or reduce-only semantics.
+function positionExitRole(order,positions){
+ const p=positions.length===1?positions[0]:null;
+ if(!p||![1,6].includes(order.status)||order.fillVolume>0||order.size!==p.size||!['Buy','Sell'].includes(order.side)||order.side===(p.side==='Long'?'Buy':'Sell'))return null;
+ if(order.type===4)return 'SL';
+ if(order.type===1&&Number.isFinite(order.limitPrice)&&Number.isFinite(p.averagePrice)&&(p.side==='Long'?order.limitPrice>p.averagePrice:order.limitPrice<p.averagePrice))return 'TP';
+ return null;
+}
 function mirrorMarketRows(view,market){
  const rows=market?view.positions.filter(p=>p.contractId===market):[];
  const orders=market?view.orders.filter(o=>o.contractId===market):[];
  return {
   positions:rows.map(p=>({id:p.key,providerId:p.id,marketKey:p.contractId,label:mirrorMarkets({positions:[p],orders:[],trades:[]})[0]?.label??p.contractId,direction:p.side==='Long'?'long':'short',quantity:p.size,entryPrice:p.averagePrice,unrealizedPnl:null,closeDisabled:true,stale:true})),
-  orders:orders.map(o=>({id:o.key,providerId:o.id,providerType:o.type,providerStatus:o.status,parentOrderId:o.parentOrderId??null,rawPrice:o.type===1?o.limitPrice:o.type===4?o.stopPrice:null,marketKey:o.contractId,label:mirrorMarkets({positions:[],orders:[o],trades:[]})[0]?.label??o.contractId,direction:o.side==='Buy'?'long':'short',quantity:o.size,typeLabel:(o.status===8?'Suspended ':o.status===7?'Cancelling ':'')+(o.parentOrderId&&o.type===4?'Bracket stop':o.parentOrderId&&o.type===1?'Bracket target':orderTypeName(o.type)),priceLabel:[o.limitPrice!=null?'L '+formatPrice(o.limitPrice):'',o.stopPrice!=null?'S '+formatPrice(o.stopPrice):'',o.trailPrice!=null?'Trail '+formatPrice(o.trailPrice):''].filter(Boolean).join(' · ')||'—',fillVolume:o.fillVolume,cancelDisabled:true})),
+  orders:orders.map(o=>({id:o.key,providerId:o.id,providerType:o.type,providerStatus:o.status,exitRole:positionExitRole(o,rows),parentOrderId:o.parentOrderId??null,rawPrice:o.type===1?o.limitPrice:o.type===4?o.stopPrice:null,marketKey:o.contractId,label:mirrorMarkets({positions:[],orders:[o],trades:[]})[0]?.label??o.contractId,direction:o.side==='Buy'?'long':'short',quantity:o.size,typeLabel:(o.status===8?'Suspended ':o.status===7?'Cancelling ':'')+(o.parentOrderId&&o.type===4?'Bracket stop':o.parentOrderId&&o.type===1?'Bracket target':orderTypeName(o.type)),priceLabel:[o.limitPrice!=null?'L '+formatPrice(o.limitPrice):'',o.stopPrice!=null?'S '+formatPrice(o.stopPrice):'',o.trailPrice!=null?'Trail '+formatPrice(o.trailPrice):''].filter(Boolean).join(' · ')||'—',fillVolume:o.fillVolume,cancelDisabled:true})),
  };
 }
 module.exports={mergeMirrorSnapshot,mirrorView,mirrorMarkets,mirrorMarketOptions,selectMirrorMarket,mirrorMarketRows};

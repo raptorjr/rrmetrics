@@ -53,3 +53,12 @@ test('flat account can choose familiar instruments; observations retain exact ma
  assert.equal(mirrorMarketRows(v,id).positions.length,0);
  assert.equal(mirrorMarketRows(v,other).positions.length,1);
 });
+
+test('full-size opposite-side position stop and favorable target use SL/TP presentation without claiming linkage',()=>{
+ const {mirrorMarketRows}=require('./liveMirrorView'),id='CON.F.US.MGC.G27';
+ const p={key:'7:1',contractId:id,side:'Short',size:5,averagePrice:3830.3};
+ const stop={key:'7:2',contractId:id,side:'Buy',size:5,type:4,status:1,stopPrice:3841.7};
+ const tp={...stop,key:'7:3',type:1,limitPrice:3822.7};
+ const rows=mirrorMarketRows({positions:[p],orders:[tp,stop,{...stop,key:'7:4',side:'Sell'},{...tp,key:'7:5',size:1}],trades:[]},id);
+ assert.deepEqual(rows.orders.map(o=>o.exitRole),['TP','SL',null,null]);
+});
