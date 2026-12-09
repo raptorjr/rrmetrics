@@ -5,12 +5,20 @@ import { bodyLimit } from 'hono/body-limit';
 import { DevicePasskeys, matchesDeviceOrigin } from '../services/device-passkeys';
 import { DEVICE_CHALLENGE_MS, DEVICE_SESSION_MS, type DeviceSite } from '../services/device-auth-store';
 import { configuredDeviceSite, deviceStore, DEVICE_COOKIE, DEVICE_BOOTSTRAP_COOKIE, readDeviceSession } from '../middleware/device-auth';
+import { DeviceAccessRequests, ACCESS_REQUEST_MS } from '../services/device-access-requests';
 import { readLiveAccessDigest, verifyLiveAccess } from '../services/live-access';
 import type { Env, AuthContext } from '../bindings';
 
 type AppEnv = { Bindings: Env; Variables: AuthContext };
 const cookieOpts = { httpOnly: true, secure: true, sameSite: 'Lax' as const, path: '/' };
 const bootstrapOpts = { ...cookieOpts, sameSite: 'Strict' as const };
+const REQUEST_COOKIE = '__Host-rr_device_request';
+const requestStores = new WeakMap<object, DeviceAccessRequests>();
+function accessRequests(db: AuthContext['db']) {
+  let requests = requestStores.get(db);
+  if (!requests) { requests = new DeviceAccessRequests(db); requestStores.set(db, requests); }
+  return requests;
+}
 const tokenValid = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v);
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -41,7 +49,12 @@ export function createDeviceRoutes(siteForRequest: () => DeviceSite | null = con
   app.post('/api/device/status', c => {
     const site = siteForRequest()!, owner = c.get('user').id, db = c.get('db'), store = deviceStore(db);
     const current = readDeviceSession(db, owner, getCookie(c, DEVICE_COOKIE), c.req.header('Host'), site);
+    const requests=accessRequests(db);
+    const history=current?requests.list(owner,site):[];
     return c.json({ enabled: store.isEnabled(owner), authenticated: !!current, expiresAt: current?.expiresAt ?? null,
+      pendingRequests:history.filter(r=>r.state==='pending').length,
+      accessRequests:history,
+      ownRequest:!current?requests.browserRequest(owner,site,getCookie(c,REQUEST_COOKIE)):null,
       recoveryAvailable: !!digestForRequest(), devices: current ? store.listCredentials(owner) : [], currentCredential: current?.credentialId ?? null });
   });
   // Every registration (including recovery and additional credentials) requires
@@ -92,6 +105,83 @@ export function createDeviceRoutes(siteForRequest: () => DeviceSite | null = con
       return c.json({ authenticated: true, expiresAt: session.expiresAt });
     });
   }
+  // Public request routes are exact same-origin and JSON-only, with no access
+  // to other requests, credentials, journal data or sessions.
+  app.post('/api/device/request/create', async c => {
+    const site=siteForRequest()!, owner=c.get('user').id, db=c.get('db');
+    if(readDeviceSession(db,owner,getCookie(c,DEVICE_COOKIE),c.req.header('Host'),site)) return c.json({error:'This browser is already unlocked.'},409);
+    if(!admit('request:'+owner,8))return c.json({error:'Too many requests. Try again later.'},429);
+    const body=await c.req.json().catch(()=>null);
+    const created=accessRequests(db).create(owner,site,body?.name,getCookie(c,REQUEST_COOKIE));
+    if(!created)return c.json({error:'Cannot start a request. Cancel any pending request or use recovery.'},409);
+    setCookie(c,REQUEST_COOKIE,created.browser,{...bootstrapOpts,maxAge:ACCESS_REQUEST_MS/1000});
+    return c.json({request:created.request});
+  });
+  app.post('/api/device/request/cancel',c=>{
+    const site=siteForRequest()!, owner=c.get('user').id, db=c.get('db');
+    accessRequests(db).cancel(owner,site,getCookie(c,REQUEST_COOKIE));
+    deleteCookie(c,REQUEST_COOKIE,bootstrapOpts);
+    return c.json({cancelled:true});
+  });
+  for(const phase of ['options','verify'] as const){
+    // Fresh assertion on the approving browser, not a login. The challenge
+    // binding includes action, current session token, request ID and code.
+    app.post('/api/device/request/approve/'+phase,async c=>{
+      const site=siteForRequest()!,owner=c.get('user').id,db=c.get('db'),store=deviceStore(db),requests=accessRequests(db);
+      const sessionToken=getCookie(c,DEVICE_COOKIE);
+      const current=()=>readDeviceSession(db,owner,sessionToken,c.req.header('Host'),site);
+      const session=current();
+      if(!session||!tokenValid(sessionToken))return c.json({error:'Passkey login required.'},401);
+      if(!admit('approve:'+owner,12))return c.json({error:'Too many approval attempts.'},429);
+      const body=await c.req.json().catch(()=>null),id=body?.id,code=body?.code;
+      if(!requests.pending(owner,site,id,code))return c.json({error:'Request expired or verification code does not match.'},409);
+      const binding=hash('approve:'+sessionToken+':'+id+':'+code);
+      const service=new DevicePasskeys(store,site);
+      if(phase==='options'){
+        const pending=await service.beginLogin(owner,binding,session.credentialId);
+        if(!pending||current()?.credentialId!==session.credentialId||!requests.pending(owner,site,id,code))
+          return c.json({error:'Approval unavailable.'},403);
+        return c.json(pending);
+      }
+      const approved=await service.finishAssertion(owner,binding,body?.ticket,body?.response,session.credentialId,credential=>{
+        if(current()?.credentialId!==credential.id)return false;
+        return requests.approve(owner,site,id,code,credential.id,credential.generation);
+      });
+      if(!approved)return c.json({error:'Approval failed or expired.'},403);
+      return c.json({approved:true});
+    });
+    app.post('/api/device/request/enroll/'+phase,async c=>{
+      const site=siteForRequest()!,owner=c.get('user').id,db=c.get('db'),store=deviceStore(db),requests=accessRequests(db);
+      const browser=getCookie(c,REQUEST_COOKIE);
+      if(!tokenValid(browser)||!admit('request-enroll:'+owner,12))return c.json({error:'Enrollment unavailable.'},403);
+      const row=requests.browserRequest(owner,site,browser);
+      if(!row||row.state!=='approved')return c.json({error:'No active approved request.'},403);
+      const authorized=()=>{const current=requests.browserRequest(owner,site,browser);return current?.id===row.id&&current.state==='approved';};
+      const binding=hash('request-enroll:'+browser+':'+row.id);
+      const service=new DevicePasskeys(store,site);
+      if(phase==='options'){
+        const pending=await service.beginRegistration(owner,binding,authorized);
+        if(!pending)return c.json({error:'Enrollment unavailable.'},409);
+        return c.json(pending);
+      }
+      const body=await c.req.json().catch(()=>null);
+      const session=await service.finishRegistration(owner,binding,body?.ticket,row.name,body?.response,authorized,
+        ()=>requests.consume(owner,site,browser,row.id));
+      if(!session)return c.json({error:'Approved enrollment failed or expired.'},403);
+      store.revokeSession(owner,getCookie(c,DEVICE_COOKIE));
+      deleteCookie(c,REQUEST_COOKIE,bootstrapOpts);
+      setCookie(c,DEVICE_COOKIE,session.token,{...cookieOpts,maxAge:DEVICE_SESSION_MS/1000});
+      return c.json({authenticated:true,expiresAt:session.expiresAt});
+    });
+  }
+  app.post('/api/device/request/deny',async c=>{
+    const site=siteForRequest()!,owner=c.get('user').id,db=c.get('db');
+    const current=()=>readDeviceSession(db,owner,getCookie(c,DEVICE_COOKIE),c.req.header('Host'),site);
+    const body=await c.req.json().catch(()=>null),session=current();
+    if(!session)return c.json({error:'Passkey login required.'},401);
+    if(!accessRequests(db).deny(owner,site,body?.id,session.credentialId))return c.json({error:'Request no longer active.'},409);
+    return c.json({denied:true});
+  });
   app.post('/api/device/revoke', async c => {
     const owner = c.get('user').id, db = c.get('db'), store = deviceStore(db);
     const session = readDeviceSession(db, owner, getCookie(c, DEVICE_COOKIE), c.req.header('Host'), siteForRequest());

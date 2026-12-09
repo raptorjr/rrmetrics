@@ -22,7 +22,8 @@ export function deviceStore(db: AuthContext['db']): DeviceAuthStore {
 // screenshots and generated application assets pass the same gate.
 const publicGet = new Set(['/device-access', '/assets/deviceAccessBundle.js', '/assets/deviceAccess.css', '/assets/img/logo.svg', '/api/health']);
 const publicPost = new Set(['/api/device/status', '/api/device/register/options', '/api/device/register/verify',
-  '/api/device/login/options', '/api/device/login/verify']);
+  '/api/device/login/options', '/api/device/login/verify',
+  '/api/device/request/create', '/api/device/request/cancel', '/api/device/request/enroll/options', '/api/device/request/enroll/verify']);
 const oauthCallbacks = new Set(['/api/tradovate/callback', '/api/webull/callback']);
 const safeMethod = (method: string) => method === 'GET' || method === 'HEAD';
 
