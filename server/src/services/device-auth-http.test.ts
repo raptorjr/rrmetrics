@@ -70,7 +70,7 @@ test('mandatory gate activates only after verified enrollment; never falls back 
     const legacy = 'rr_live_trusted=' + issueTrustedLiveSession(digest, owner) + '; rr_live_trading_v1=' + issueTradingLiveSession(digest, owner);
     assert.equal((await f.request('/api/private', { cookie: legacy, headers: { 'X-RR-Live-Key': key } })).status, 401);
     assert.equal((await f.request('/api/private', { cookie, method: 'POST' })).status, 200);
-    for (const headers of [{ Origin: 'https://evil.example' }, { 'Sec-Fetch-Site': 'same-site' }, { Host: 'evil.example' }])
+    for (const headers of [{ Origin: 'https://evil.example' }, { 'Sec-Fetch-Site': 'same-site' }, { Host: 'evil.example' }] as Record<string, string>[])
       assert.equal((await f.request('/api/private', { cookie, method: 'POST', headers })).status, 403);
     assert.equal((await f.request('/api/private', { cookie, headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
     assert.equal((await f.request('/api/tradovate/callback', { cookie, headers: { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate' } })).status, 200);
@@ -79,7 +79,7 @@ test('mandatory gate activates only after verified enrollment; never falls back 
     f.setSite(site);
     const revoked = await f.request('/api/device/revoke', { cookie, method: 'POST', body: { id: 'fixture-device' } });
     assert.equal(revoked.status, 200);
-    assert.equal((await revoked.json()).signedOut, true);
+    assert.equal((await revoked.json() as { signedOut: boolean }).signedOut, true);
     assert.equal(f.store.isEnabled(owner), true);
     assert.equal((await f.request('/api/private', { cookie })).status, 401);
     assert.equal((await f.request('/api/device/login/options', { method: 'POST' })).status, 403);
@@ -108,7 +108,7 @@ test('device bootstrap is strict same-origin, key-gated, bounded and bound to it
     assert.equal((await f.request('/api/device/register/options', { method: 'POST', body: { key }, headers: { 'Content-Type': 'text/plain' } })).status, 415);
     const pending = await f.request('/api/device/register/options', { method: 'POST', body: { key } });
     assert.equal(pending.status, 200);
-    const data = await pending.json();
+    const data = await pending.json() as { ticket: string };
     const set = pending.headers.get('Set-Cookie') ?? '';
     assert.match(set, new RegExp(DEVICE_BOOTSTRAP_COOKIE + '='));
     for (const part of ['HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/']) assert.ok(set.includes(part), part);
@@ -127,7 +127,7 @@ test('logout revokes the opaque session and does not affect a second credential'
   try {
     const a = f.register(), b = f.register('other-device'), cookie = f.cookieFor(a.token);
     const status = await f.request('/api/device/status', { method: 'POST', cookie });
-    const data = await status.json();
+    const data = await status.json() as { authenticated: boolean; currentCredential: string; devices: Record<string, unknown>[] };
     assert.equal(data.authenticated, true);
     assert.equal(data.devices.length, 2);
     assert.equal(data.currentCredential, 'fixture-device');
