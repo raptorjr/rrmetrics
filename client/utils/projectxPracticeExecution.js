@@ -61,9 +61,13 @@ function preparePracticeCommand(action,context){
  const target=(rows,orderId)=>{if(!id(orderId))fail('Invalid order identity.');const found=rows.filter(r=>r.id===orderId);if(found.length!==1)fail('Order no longer available.');return found[0];};
  if(action.kind==='place'){
   if(activeContract!==true||!size(action.quantity)||!['buy','sell'].includes(action.side)||!['market','limit','stop'].includes(action.type))fail('Invalid Practice order.');
-  // First milestone is flat entry only. Avoid implicit reversals, duplicate
-  // working entries, or mixing with broker-managed protection.
-  if(scopedOrders.length||scopedPositions.length)fail('Existing position or working order; use management actions.');
+  // Same-direction scaling is explicit and bounded. Do not change the
+  // size of a position with working protection until provider behavior is verified.
+  if(scopedOrders.length)fail('Existing working order; use management actions.');
+  if(scopedPositions.length){
+   const p=scopedPositions[0];
+   if(scopedPositions.length!==1||!id(action.positionId)||p.id!==action.positionId||p.type!==(action.side==='buy'?1:2)||!size(p.size)||p.size+action.quantity>MAX_SIZE||action.brackets!==undefined)fail('Existing position cannot be increased with this order.');
+  }else if(action.positionId!==undefined)fail('Selected position no longer available.');
   const type={market:2,limit:1,stop:4}[action.type];
   const price=type===2?null:checkedPrice(action.price,tickSize);
   const bracket={};
@@ -91,11 +95,15 @@ function preparePracticeCommand(action,context){
   const price=checkedPrice(draft,tickSize);
   return {route:'Order/modify',body:{accountId,orderId:row.id,size:row.size,limitPrice:row.type===1?price:null,stopPrice:row.type===4?price:null,trailPrice:null}};
  }
- if(action.kind==='close'){
+ if(action.kind==='close'||action.kind==='partialClose'){
   if(scopedPositions.length!==1||!size(scopedPositions[0].size)||action.positionId!==undefined&&scopedPositions[0].id!==action.positionId)fail('Position no longer available.');
   // Do not infer that closing cancels protective orders. Require an explicit
   // separate cancellation/reconciliation first in this prototype.
   if(scopedOrders.length)fail('Working orders must be reconciled before closing.');
+  if(action.kind==='partialClose'){
+   if(!id(action.positionId)||!size(action.quantity)||action.quantity>=scopedPositions[0].size)fail('Invalid partial close quantity.');
+   return {route:'Position/partialCloseContract',body:{accountId,contractId,size:action.quantity}};
+  }
   return {route:'Position/closeContract',body:{accountId,contractId}};
  }
  fail('Unsupported Practice action.');
@@ -234,6 +242,12 @@ function reconciledOutcome(ack,state,evidence){
  const beforeOrders=scope(context.orders),beforePositions=scope(context.positions);
  const samePositions=canonical(positions.map(r=>[r.id,r.type,r.size,r.averagePrice]))===canonical(beforePositions.map(r=>[r.id,r.type,r.size,r.averagePrice]));
  if(command.route==='Position/closeContract')return orders.length===0&&positions.length===0?'flat-confirmed':null;
+ if(command.route==='Position/partialCloseContract'){
+  const old=beforePositions[0],p=positions[0];
+  // No order ID is returned by this endpoint. Require acknowledged mutation
+  // and exact remaining position identity and quantity; absence is not proof.
+  return ack.acknowledged===true&&beforePositions.length===1&&beforeOrders.length===0&&orders.length===0&&positions.length===1&&p.id===old.id&&p.type===old.type&&p.size===old.size-command.body.size&&p.averagePrice===old.averagePrice?'reduced':null;
+ }
  const before=beforeOrders.find(r=>r.id===orderId);
  const row=evidence;
  if(!row||!id(orderId)||row.id!==orderId||row.accountId!==context.accountId||row.contractId!==context.contractId||command.body.customTag&&row.customTag!==command.body.customTag)return null;
@@ -263,7 +277,9 @@ function reconciledOutcome(ack,state,evidence){
  const matchesPrice=r=>type===2||(type===1?r.limitPrice:r.stopPrice)===price;
  if(!matchesPrice(row))return null;
  if([1,6].includes(row.status)&&row.fillVolume===0&&open&&[1,6].includes(open.status)&&open.type===type&&open.side===side&&open.size===qty&&(open.fillVolume==null||open.fillVolume===0)&&matchesPrice(open)&&samePositions&&bracketMatches(row.status))return place?'working':'modified';
- if(place&&row.status===2&&row.fillVolume===qty&&!open&&orders.length===children.length&&positions.length===1&&positions[0].type===(side===0?1:2)&&positions[0].size===qty&&bracketMatches(2))return 'filled';
+ const previous=beforePositions.length===1?beforePositions[0]:null;
+ const added=previous&&previous.type===(side===0?1:2)?previous.size:0;
+ if(place&&row.status===2&&row.fillVolume===qty&&!open&&orders.length===children.length&&positions.length===1&&positions[0].type===(side===0?1:2)&&positions[0].size===qty+added&&(!previous||positions[0].id===previous.id&&added>0)&&bracketMatches(2))return 'filled';
  return null;
 }
 async function readPracticeOrderEvidence({token,ack,signal,fetcher,now=Date.now}){
@@ -280,7 +296,7 @@ async function readPracticeOrderEvidence({token,ack,signal,fetcher,now=Date.now}
  const matches=result.orders.filter(r=>r.contractId===context.contractId&&(id(orderId)?r.id===orderId:r.customTag===tag)&&(!tag||r.customTag===tag));
  return matches.length===1?matches[0]:null;
 }
-const MUTATION_ROUTES=new Set(['Order/place','Order/modify','Order/cancel','Position/closeContract']);
+const MUTATION_ROUTES=new Set(['Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract']);
 // Private direct transport. The route/body originate only from the
 // validated two-phase command engine. No URL, server fallback or retry.
 async function sendPracticeMutation(route,body,token,signal,fetcher){
@@ -342,7 +358,8 @@ function validRecoveryRecord(record,accountId,contractId,now=Date.now()){
  try{
   validateOpenRows(c.orders,accountId,'order',true);validateOpenRows(c.positions,accountId,'position');
   if([...c.orders,...c.positions].some(r=>r.contractId!==contractId))return false;
-  if(route==='Order/place')return b.contractId===contractId&&[1,2,4].includes(b.type)&&[0,1].includes(b.side)&&size(b.size)&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag)&&c.orders.length===0&&c.positions.length===0;
+  if(route==='Order/place')return b.contractId===contractId&&[1,2,4].includes(b.type)&&[0,1].includes(b.side)&&size(b.size)&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag)&&c.orders.length===0&&(c.positions.length===0||c.positions.length===1&&!b.stopLossBracket&&!b.takeProfitBracket&&c.positions[0].type===(b.side===0?1:2)&&c.positions[0].size+b.size<=MAX_SIZE);
+  if(route==='Position/partialCloseContract')return b.contractId===contractId&&c.orders.length===0&&c.positions.length===1&&record.orderId===null&&size(b.size)&&b.size<c.positions[0].size;
   if(route==='Position/closeContract')return b.contractId===contractId&&c.orders.length===0&&c.positions.length===1&&record.orderId===null;
   return id(b.orderId)&&record.orderId===b.orderId&&c.orders.some(o=>o.id===b.orderId);
  }catch{return false;}
@@ -358,7 +375,7 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
  const engine=await (recovered?guard.runRecovery(recovered.marker,open):open());
  return Object.freeze({
   recoveryOnly:!!recovered,
-  preview:action=>{if(recovered||!(management?['place','modify','cancel','close','breakeven']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
+  preview:action=>{if(recovered||!(management?['place','modify','cancel','close','partialClose','breakeven']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
   confirmPracticeCommand:ticket=>{if(recovered||!(management?MUTATION_ROUTES.has(ticket?.route):ticket?.route==='Order/place'))fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmPracticeCommand(ticket));},
   reconcile:()=>guard.runOwned(async()=>{
    const result=await engine.reconcile({release:true});

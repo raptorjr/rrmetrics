@@ -1060,3 +1060,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice: durable scoped recovery evidence and unique entry tags permit read-only verification of interrupted submissions after reload. No automatic replay; credentials/tokens are not stored.
 
 - Practice mirror: complete v2 working and suspended order snapshots, explicit provider parent/link metadata, suspended/cancelling chart and list labels, and active-only management gates.
+
+- Practice ticket: normal shared order controls replace the separate Auto OCO fields; same-side additions and explicit partial market reductions use exact position identity, total size cap and the durable confirmation/reconciliation path. Size changes while working orders remain are intentionally blocked pending native position protection verification.

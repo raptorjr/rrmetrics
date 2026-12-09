@@ -396,3 +396,37 @@ test('durable guarded recovery finds a lost entry acknowledgment by unique provi
  assert.deepEqual(await recovered.reconcile(),{outcome:'working',locked:false});
  assert.equal(data.size,0);assert.equal(sends,1);
 });
+
+test('same-direction scaling uses an explicit position identity and never crosses the cap or mixes with working orders',()=>{
+ const p={...positionRow,size:3};
+ const state={...context(),positions:[p]},action={...place,positionId:p.id};
+ assert.equal(preparePracticeCommand(action,state).body.size,2);
+ assert.throws(()=>preparePracticeCommand({...action,side:'sell'},state),/Existing position/);
+ assert.throws(()=>preparePracticeCommand({...action,quantity:13},state),/Existing position/);
+ assert.throws(()=>preparePracticeCommand({...action,positionId:p.id+1},state),/Existing position/);
+ assert.throws(()=>preparePracticeCommand(action,{...state,orders:[orderRow]}),/working order/);
+ assert.throws(()=>preparePracticeCommand(action,context()),/no longer/);
+});
+test('partial close must name the current position and reduce without reversing; working protection blocks size changes',()=>{
+ const p={...positionRow,size:3},state={...context(),positions:[p]},action={kind:'partialClose',positionId:p.id,quantity:1};
+ assert.deepEqual(preparePracticeCommand(action,state),{route:'Position/partialCloseContract',body:{accountId,contractId,size:1}});
+ for(const quantity of [0,3,4])assert.throws(()=>preparePracticeCommand({...action,quantity},state),/Invalid partial/);
+ assert.throws(()=>preparePracticeCommand({...action,positionId:p.id+1},state),/no longer/);
+ assert.throws(()=>preparePracticeCommand(action,{...state,orders:[orderRow]}),/Working orders/);
+});
+test('partial close reconciles only acknowledged exact remaining net position; never replays',async()=>{
+ const p={...positionRow,size:3};let state={...context(),positions:[p]},calls=0;
+ const engine=createPracticeExecution({read:async()=>state,send:async(route,body)=>{calls++;assert.equal(route,'Position/partialCloseContract');assert.equal(body.size,1);return {success:true,errorCode:0};}});
+ await engine.confirmPracticeCommand(await engine.preview({kind:'partialClose',positionId:p.id,quantity:1}));
+ state={...context(),positions:[{...p,size:1}]};assert.equal((await engine.reconcile({release:true})).locked,true);
+ state={...context(),positions:[{...p,size:2}]};assert.equal((await engine.reconcile({release:true})).outcome,'reduced');assert.equal(calls,1);
+});
+test('scale fill verifies exact same-side resulting position and provider entry evidence',async()=>{
+ const p={...positionRow,size:3};let state={...context(),positions:[p]},evidence=null;
+ const at=Date.parse('2026-12-09T13:00:00Z');
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,send:async()=>({success:true,errorCode:0,orderId:42}),now:()=>at});
+ await engine.confirmPracticeCommand(await engine.preview({...place,positionId:p.id}));
+ evidence={...orderRow,size:2,status:2,fillVolume:2,updateTimestamp:new Date(at).toISOString()};
+ state={...context(),positions:[{...p,size:4}]};assert.equal((await engine.reconcile({release:true})).locked,true);
+ state={...context(),positions:[{...p,size:5}]};assert.equal((await engine.reconcile({release:true})).outcome,'filled');
+});
