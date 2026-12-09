@@ -1,0 +1,30 @@
+name: Resolve passkey dependency lock
+on:
+  push:
+    branches: [auth-dependency-resolution]
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve pinned packages without lifecycle scripts
+        run: |
+          cp package-lock.json "$RUNNER_TEMP/original-lock.json"
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-exact @simplewebauthn/server@14.2.0 @simplewebauthn/browser@14.0.0
+          node <<'NODE'
+          const fs = require('node:fs');
+          const old = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/original-lock.json', 'utf8'));
+          const next = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          for (const key of new Set([...Object.keys(old.packages), ...Object.keys(next.packages)])) {
+            if (JSON.stringify(old.packages[key]) !== JSON.stringify(next.packages[key])) {
+              console.log('LOCKDELTA ' + JSON.stringify([key, next.packages[key] ?? null]));
+            }
+          }
+          console.log('LOCKHASH ' + require('node:crypto').createHash('sha256').update(fs.readFileSync('package-lock.json')).digest('hex'));
+          NODE
