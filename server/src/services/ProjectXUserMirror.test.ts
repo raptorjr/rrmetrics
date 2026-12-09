@@ -57,7 +57,33 @@ test('order rejection evidence records only known field types and bounded sample
  const events=createUserMirrorEvents([7]);
  for(let i=0;i<5;i++)events.event('GatewayUserOrder',[{id:'private-id',accountId:999,contractId:'private-contract',updateTimestamp:null,privateKey:'private-value',data:{id:1,secret:'private-secret'}}]);
  const batch=events.drain();assert.equal(batch.rejectedOrders,5);assert.equal(batch.orderRejectionSamples.length,3);
- const sample=batch.orderRejectionSamples[0];assert.ok(sample.reasons.includes('id'));assert.ok(sample.reasons.includes('accountScope'));assert.ok(sample.reasons.includes('updateTimestamp'));assert.equal(sample.argumentCount,1);assert.equal(sample.arguments[0].kind,'object');assert.equal(sample.nested.data.kind,'object');assert.ok(!JSON.stringify(sample).includes('private'));assert.ok(!JSON.stringify(sample).includes('999'));
+ const sample=batch.orderRejectionSamples[0];assert.deepEqual(sample.reasons,['ambiguousEnvelope']);assert.equal(sample.argumentCount,1);assert.equal(sample.arguments[0].kind,'object');assert.equal(sample.nested.data.kind,'object');assert.ok(!JSON.stringify(sample).includes('private'));assert.ok(!JSON.stringify(sample).includes('999'));
  assert.deepEqual(events.drain().orderRejectionSamples,batch.orderRejectionSamples);
  events.event('GatewayUserOrder',[7,{id:1}]);assert.deepEqual(events.drain().orderRejectionSamples.at(-1)?.reasons,['argumentShape']);
+});
+
+test('observed data envelope projects stop creation, price modification and terminal cancellation without REST',()=>{
+ const events=createUserMirrorEvents([7]),allowed=new Set([7]);
+ // Shape reconstructed from the user's sanitized Practice report; values are fixtures.
+ const row={id:42,accountId:7,contractId:'CON.F.US.MGC.G27',symbolId:'F.US.MGC',creationTimestamp:'2026-12-09T13:00:00Z',updateTimestamp:'2026-12-09T13:00:00Z',status:1,type:4,side:0,size:1,stopPrice:3800.1,fillVolume:0};
+ const wrap=(data:unknown)=>[{data,fixtureMetadata:'not relayed'}];
+ assert.deepEqual(normalizeStreamOrder(wrap(row),allowed),normalizeStreamOrder([row],allowed));
+ events.event('GatewayUserOrder',wrap(row));
+ let batch=events.drain();
+ assert.equal(batch.orders.length,1);assert.equal(batch.rejectedOrders,0);assert.equal(batch.orders[0].order?.stopPrice,3800.1);assert.equal(batch.orders[0].order?.limitPrice,null);
+ assert.ok(!JSON.stringify(batch).includes('fixtureMetadata'));
+ events.event('GatewayUserOrder',wrap({...row,stopPrice:3801.1,updateTimestamp:'2026-12-09T13:00:01Z'}));
+ batch=events.drain();assert.equal(batch.orders[0].order?.stopPrice,3801.1);
+ events.event('GatewayUserOrder',wrap({...row,status:3,updateTimestamp:'2026-12-09T13:00:02Z'}));
+ batch=events.drain();assert.equal(batch.orders[0].order,null);assert.equal(batch.orders[0].status,3);assert.equal(batch.rejectedOrders,0);
+});
+test('wrapped order still requires exact valid identity, status and prices; ambiguous envelopes fail closed',()=>{
+ const allowed=new Set([7]),row={id:42,accountId:7,contractId:'CON.F.US.MGC.G27',updateTimestamp:'2026-12-09T13:00:00Z',status:1,type:4,side:0,size:1,stopPrice:3800.1,fillVolume:0};
+ for(const args of [
+  [{data:{...row,accountId:8}}],[{data:{...row,id:'42'}}],[{data:{...row,stopPrice:null}}],[{data:{...row,updateTimestamp:'invalid'}}],
+  [{data:{...row,fillVolume:2}}],[{data:row,id:42}],[{data:row,accountId:8}],[{data:row,order:row}],
+  [{data:{data:row}}],[{data:[row]}],[{data:null}],[{data:row},{}]
+ ])assert.equal(normalizeStreamOrder(args,allowed),null);
+ const events=createUserMirrorEvents([7]);events.event('GatewayUserOrder',[{data:{...row,accountId:8}}]);
+ const batch=events.drain();assert.equal(batch.rejectedOrders,1);assert.deepEqual(batch.orderRejectionSamples[0].reasons,['accountScope']);assert.equal(batch.orderRejectionSamples[0].nested.data.kind,'object');
 });

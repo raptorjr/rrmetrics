@@ -22,15 +22,28 @@ export function normalizeStreamTrade(args:unknown,allowed:ReadonlySet<number>):P
 // Fixed vocabulary only: do not relay arbitrary property names or values.
 const ORDER_FIELDS=['id','accountId','contractId','symbolId','creationTimestamp','updateTimestamp','status','type','side','size','limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'] as const;
 const ORDER_WRAPPERS=['data','order','payload','result'] as const;
+// Actual Practice User Hub traffic uses one argument containing {data: order, ...}.
+// Accept exactly that one-level envelope as well as the documented bare order.
+// Reject mixed/ambiguous representations; never copy outer metadata into orders.
+function streamOrderRow(args:unknown):Record<string,unknown>|null{
+ if(!Array.isArray(args)||args.length!==1||!object(args[0]))return null;
+ const outer=args[0];
+ if(!Object.prototype.hasOwnProperty.call(outer,'data'))return outer;
+ if(!object(outer.data)||ORDER_FIELDS.some(k=>Object.prototype.hasOwnProperty.call(outer,k))
+   ||ORDER_WRAPPERS.some(k=>k!=='data'&&Object.prototype.hasOwnProperty.call(outer,k))
+   ||ORDER_WRAPPERS.some(k=>Object.prototype.hasOwnProperty.call(outer.data,k)))return null;
+ return outer.data;
+}
 const fieldKind=(v:unknown)=>v===undefined?'missing':v===null?'null':Array.isArray(v)?'array':typeof v==='object'?'object':typeof v==='number'?'number':typeof v==='string'?'string':typeof v==='boolean'?'boolean':'other';
 function inspectOrderRejection(args:unknown,allowed:ReadonlySet<number>){
  const shape=(v:unknown)=>{
   if(!object(v))return {kind:fieldKind(v)};
   return {kind:'object',fields:Object.fromEntries(ORDER_FIELDS.map(k=>[k,fieldKind(v[k])])),wrappers:Object.fromEntries(ORDER_WRAPPERS.map(k=>[k,fieldKind(v[k])])),unknownFieldCount:Object.keys(v).filter(k=>!(ORDER_FIELDS as readonly string[]).includes(k)&&!(ORDER_WRAPPERS as readonly string[]).includes(k)).length};
  };
- const row=Array.isArray(args)&&args.length===1&&object(args[0])?args[0]:null;
+ const outer=Array.isArray(args)&&args.length===1&&object(args[0])?args[0]:null;
+ const row=streamOrderRow(args);
  const reasons:string[]=[];
- if(!row)reasons.push('argumentShape');
+ if(!row)reasons.push(outer?'ambiguousEnvelope':'argumentShape');
  else{
   if(!id(row.id))reasons.push('id');
   if(!id(row.accountId))reasons.push('accountId');
@@ -47,12 +60,11 @@ function inspectOrderRejection(args:unknown,allowed:ReadonlySet<number>){
    if((row.type===1||row.type===3)&&!finite(row.limitPrice)||(row.type===3||row.type===4)&&!finite(row.stopPrice)||row.type===5&&!finite(row.trailPrice))reasons.push('requiredPrice');
   }
  }
- return {reasons,argumentKind:fieldKind(args),argumentCount:Array.isArray(args)?args.length:null,arguments:Array.isArray(args)?args.slice(0,4).map(shape):[shape(args)],nested:row?Object.fromEntries(ORDER_WRAPPERS.filter(k=>object(row[k])).map(k=>[k,shape(row[k])])):{}};
+ return {reasons,argumentKind:fieldKind(args),argumentCount:Array.isArray(args)?args.length:null,arguments:Array.isArray(args)?args.slice(0,4).map(shape):[shape(args)],nested:outer?Object.fromEntries(ORDER_WRAPPERS.filter(k=>object(outer[k])).map(k=>[k,shape(outer[k])])):{}};
 }
 export function normalizeStreamOrder(args:unknown,allowed:ReadonlySet<number>){
- if(!Array.isArray(args)||args.length!==1||!object(args[0]))return null;
- const o=args[0];
- if(!id(o.id)||!id(o.accountId)||!allowed.has(o.accountId)||typeof o.contractId!=='string'||!o.contractId.trim()||o.contractId.length>128||typeof o.updateTimestamp!=='string'||!Number.isFinite(Date.parse(o.updateTimestamp)))return null;
+ const o=streamOrderRow(args);
+ if(!o||!id(o.id)||!id(o.accountId)||!allowed.has(o.accountId)||typeof o.contractId!=='string'||!o.contractId.trim()||o.contractId.length>128||typeof o.updateTimestamp!=='string'||!Number.isFinite(Date.parse(o.updateTimestamp)))return null;
  const updatedAt=Date.parse(o.updateTimestamp);
  if(![1,2,3,4,5,6].includes(o.status as number))return null;
  if([2,3,4,5].includes(o.status as number))return {accountId:o.accountId,id:o.id,contractId:o.contractId,updatedAt,status:o.status as number,order:null};
