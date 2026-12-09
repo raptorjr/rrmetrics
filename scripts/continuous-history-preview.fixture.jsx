@@ -36,7 +36,7 @@ function DrawingFixture(){
   const host=React.useRef(null);
   React.useEffect(()=>{
     const grid=new ChartWidgetGrid(host.current,{
-      layout:'1x2',bar:false,layouts:false,sharedDrawingTools:true,
+      layout:'1x2',bar:false,layouts:false,sharedDrawingTools:true,sharedToolbar:true,
       sharedDrawingToolsStorageKey:'rr:shared-drawing-controls:v1',
       sharedSettingsStorageKey:'rr:shared-chart-settings:v1',
       widget:{watchlist:false,symbol:'MGC',timeframe:'1m'},
@@ -53,7 +53,18 @@ function DrawingFixture(){
       pick:tool=>grid.getActiveWidget().getChart().setDrawingTool(tool),
       legend:()=>grid.getWidgets().map(w=>w.isIndicatorLegendCollapsed()),
       active:()=>grid.getActiveIndex(),
-      grow:()=>grid.setLayout('1x3')
+      grow:()=>grid.setLayout('1x3'),
+      selectLines:()=>{
+        grid.setActive(0);
+        return grid.getWidgets().map(w=>{
+          const chart=w.getChart();
+          chart.setData(Array.from({length:60},(_,i)=>candle(cutoff+i*60,3800+i/10)));
+          const id=chart.addDrawing({type:'horizontalLine',anchors:[{time:cutoff+1800,price:3810}],style:{color:'#e8d24c'}});
+          if(!id||!chart.selectDrawing(id))throw Error('fixture drawing selection failed');
+          return id;
+        });
+      },
+      locked:()=>grid.getWidgets().map(w=>w.getChart().getDrawings().at(-1)?.locked===true)
     };
     return()=>{savedDrawingFixtureLayout=grid.captureLayout();delete window.drawingFixture;grid.destroy();};
   },[]);
