@@ -1,0 +1,41 @@
+const React=require('react');
+const {AppModal}=require('../shared/AppModal');
+const {checkPracticeDevice,secureOrigin}=require('../../utils/projectxPracticeExecution');
+function PracticeDeviceCheck({accountId,onClose}){
+ const username=React.useRef(null),apiKey=React.useRef(null),running=React.useRef(null);
+ const [busy,setBusy]=React.useState(false),[result,setResult]=React.useState(null),[error,setError]=React.useState(false);
+ React.useEffect(()=>()=>running.current?.abort(),[]);
+ const secure=secureOrigin(window.location,window.isSecureContext);
+ const field='w-full rounded border border-border bg-bg-input px-3 py-2 text-sm';
+ async function run(event){
+  event.preventDefault();if(running.current||!secure)return;
+  const controller=new AbortController();running.current=controller;
+  const name=username.current.value.trim(),key=apiKey.current.value.trim();
+  username.current.value='';apiKey.current.value='';setBusy(true);setResult(null);setError(false);
+  try{
+   const report=await checkPracticeDevice({username:name,apiKey:key,accountId,secure,signal:controller.signal});
+   if(!controller.signal.aborted)setResult(report);
+  }catch{if(!controller.signal.aborted)setError(true);}
+  finally{if(running.current===controller)running.current=null;if(!controller.signal.aborted)setBusy(false);}
+ }
+ return <AppModal title="Practice execution · device check" onCancel={onClose} busy={busy}>
+  <form className="space-y-3 text-sm" onSubmit={run} autoComplete="off">
+   <p className="text-text-secondary">Check direct Topstep authentication from this browser and verify the selected Practice account. Babylon never receives these credentials. This check cannot submit orders.</p>
+   <p className="text-warning text-xs">A new API-key login may affect an existing API session. Run only when ready to reconnect RR Metrics if necessary. No market subscription is opened.</p>
+   <label className="block text-xs">Topstep API username<input ref={username} type="text" className={field} required disabled={busy||!secure} autoComplete="off"/></label>
+   <label className="block text-xs">API key<input ref={apiKey} type="password" className={field} required disabled={busy||!secure} autoComplete="off"/></label>
+   {!secure&&<p role="alert" className="text-warning">Trusted HTTPS or localhost is required.</p>}
+   {result&&<div role="status" className="space-y-1 text-xs">
+    <p>Direct authentication: passed</p>
+    <p>Selected account identity: {result.selectedMatched?'matched':'not matched'}</p>
+    <p>Provider label: {result.label}</p>
+    <p>Tradable and visible: {result.canTrade&&result.visible?'yes':'no'}</p>
+    <p className={result.eligible?'text-positive':'text-warning'}>{result.eligible?'Practice identity verified for the prototype.':'Practice identity not verified; execution stays disabled.'}</p>
+    <p>No order endpoints tested. Live order transmission remains disabled.</p>
+   </div>}
+   {error&&<p role="alert" className="text-warning text-xs">Direct device check failed. Check credentials, browser connectivity or provider access. No orders sent.</p>}
+   <div className="flex justify-end gap-2"><button type="button" disabled={busy} className="rounded border border-border px-3 py-2" onClick={onClose}>Close</button><button type="submit" disabled={busy||!secure} className="rounded bg-accent text-accent-text px-3 py-2 disabled:opacity-40">{busy?'Checking…':'Run read-only check'}</button></div>
+  </form>
+ </AppModal>;
+}
+module.exports=PracticeDeviceCheck;

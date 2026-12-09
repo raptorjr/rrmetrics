@@ -1,0 +1,68 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution}=require('./projectxPracticeExecution');
+const accountId=17,contractId='CON.F.US.MGC.G27';
+const account={id:accountId,name:'PRACTICE',canTrade:true,isVisible:true};
+const context=()=>({accountId,accounts:[account],contractId,tickSize:.1,activeContract:true,orders:[],positions:[]});
+const place={kind:'place',side:'buy',type:'limit',quantity:2,price:3780.1};
+test('Practice eligibility requires fresh matching ID and exact label, never merely simulated or user alias',()=>{
+ assert.equal(practiceEligibility([account],17),true);
+ for(const a of [{...account,name:'COMBINE'},{...account,name:'PRACTICE-unknown'},{...account,name:'XFA',simulated:true},{...account,canTrade:false},{...account,isVisible:false}])assert.equal(practiceEligibility([a],17),false);
+ assert.equal(practiceEligibility([account,account],17),false);
+ assert.equal(practiceEligibility([account],18),false);
+});
+test('personal device check only calls direct authentication and account search, no order route or token in report',async()=>{
+ const calls=[],fetcher=async(url,options)=>{
+  calls.push([url,options]);
+  return {ok:true,json:async()=>url.endsWith('Auth/loginKey')?{success:true,errorCode:0,token:'fixture-token'}:{success:true,errorCode:0,accounts:[account]}};
+ };
+ const result=await checkPracticeDevice({username:'fixture',apiKey:'fixture-key',accountId,secure:true,signal:new AbortController().signal,fetcher});
+ assert.deepEqual(calls.map(c=>c[0]),['https://api.topstepx.com/api/Auth/loginKey','https://api.topstepx.com/api/Account/search']);
+ assert.equal(calls[1][1].headers.Authorization,'Bearer fixture-token');
+ assert.equal(calls[0][1].credentials,'omit');
+ assert.equal(result.eligible,true);assert.ok(!JSON.stringify(result).includes('fixture-token'));assert.ok(!JSON.stringify(result).includes('17'));
+ await assert.rejects(checkPracticeDevice({username:'fixture',apiKey:'key',accountId,secure:false,fetcher}),/unavailable/);
+ assert.equal(calls.length,2);
+});
+test('exact contract, order type, side, size and fractional tick validation',()=>{
+ assert.deepEqual(preparePracticeCommand(place,context()),{route:'Order/place',body:{accountId,contractId,type:1,side:0,size:2,limitPrice:3780.1,stopPrice:null,trailPrice:null,customTag:null}});
+ assert.equal(preparePracticeCommand({...place,type:'market',side:'sell'},context()).body.side,1);
+ assert.equal(preparePracticeCommand({...place,type:'stop'},context()).body.stopPrice,3780.1);
+ assert.throws(()=>preparePracticeCommand({...place,price:3780.15},context()),/aligned/);
+ assert.throws(()=>preparePracticeCommand({...place,quantity:16},context()),/Invalid/);
+ assert.throws(()=>preparePracticeCommand(place,{...context(),accounts:[{...account,name:'XFA'}]}),/unavailable/);
+ assert.throws(()=>preparePracticeCommand(place,{...context(),activeContract:false}),/Invalid/);
+});
+test('management preserves type and quantity, rejects wrong account/contract and working orders during close',()=>{
+ const row={id:8,accountId,contractId,type:4,status:1,size:2,stopPrice:3770};
+ const ctx={...context(),orders:[row]};
+ assert.deepEqual(preparePracticeCommand({kind:'modify',orderId:8,price:3771},ctx),{route:'Order/modify',body:{accountId,orderId:8,size:2,limitPrice:null,stopPrice:3771,trailPrice:null}});
+ assert.deepEqual(preparePracticeCommand({kind:'cancel',orderId:8},ctx).body,{accountId,orderId:8});
+ assert.throws(()=>preparePracticeCommand({kind:'cancel',orderId:8},{...ctx,orders:[{...row,accountId:99}]}),/no longer/);
+ assert.throws(()=>preparePracticeCommand({kind:'cancel',orderId:8},{...ctx,orders:[{...row,contractId:'CON.F.US.MNQ.Z26'}]}),/no longer/);
+ assert.throws(()=>preparePracticeCommand(place,ctx),/Existing/);
+ assert.throws(()=>preparePracticeCommand({kind:'close'},{...ctx,positions:[{id:9,accountId,contractId,size:2}]}),/Working orders/);
+ assert.deepEqual(preparePracticeCommand({kind:'close'},{...context(),positions:[{id:9,accountId,contractId,size:2}]}),{route:'Position/closeContract',body:{accountId,contractId}});
+});
+test('fresh explicit preview, single send, acknowledgment is not a fill, reconciliation stays locked',async()=>{
+ const calls=[],session=createPracticeExecution({read:async()=>context(),send:async(route,body)=>{calls.push({route,body});return {success:true,errorCode:0,orderId:42};}});
+ const ticket=await session.preview(place);assert.equal(calls.length,0);
+ assert.deepEqual(await session.confirm(ticket),{acknowledged:true,orderId:42,needsReconciliation:true});
+ assert.equal(calls.length,1);assert.equal(session.locked(),true);
+ await assert.rejects(session.confirm(ticket),/locked/);
+ assert.equal((await session.reconcile()).locked,true);assert.equal(calls.length,1);
+});
+test('changed identity, stale preview, duplicate confirmations and unknown transport outcomes never retry',async()=>{
+ let at=1000,state=context(),calls=0;
+ const session=createPracticeExecution({read:async()=>state,send:async()=>{calls++;throw Error('network');},now:()=>at});
+ let ticket=await session.preview(place);state={...state,contractId:'CON.F.US.MNQ.Z26'};
+ await assert.rejects(session.confirm(ticket),/changed/);assert.equal(calls,0);
+ state=context();ticket=await session.preview(place);at+=15000;
+ await assert.rejects(session.confirm(ticket),/expired/);assert.equal(calls,0);
+ ticket=await session.preview(place);
+ await assert.rejects(session.confirm({...ticket}),/expired/);assert.equal(calls,0);
+ ticket=await session.preview(place);
+ const sent=session.confirm(ticket);
+ await assert.rejects(session.confirm(ticket),/locked/);
+ await assert.rejects(sent,/outcome unknown/);assert.equal(calls,1);assert.equal(session.locked(),true);
+});

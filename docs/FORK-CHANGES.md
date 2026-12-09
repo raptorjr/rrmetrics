@@ -997,3 +997,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Handle ProjectX Gateway replacement, subscription result 4, failed MarketHub upgrades and revocation with bounded reconnect/resubscribe, a per-provider-user connection gate and conditional token invalidation; preserve existing read-only Live authorization.
 
 - Improve live relay recovery, stale-session guards and archive preview startup during provider backoff; exercise an actual local WebSocket HTTP 429 handshake and replacement/resubscription lifecycle.
+
+- Add a read-only personal-device Practice eligibility check and mock-tested Practice order command/confirmation foundation. No server or browser order transmission is enabled yet.
