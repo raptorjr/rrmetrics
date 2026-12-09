@@ -14,6 +14,8 @@ The passkey ceremony service is implemented using the pinned library: fixed conf
 
 HTTP gate and routes prepared (not mounted yet): exact public bootstrap allowlist, configured RR_DEVICE_ORIGIN, sticky activation, opaque __Host- cookies, strict same-origin JSON mutations, bounded body/attempts, administrator-key enrollment with nonce binding, revocation, and no-store responses. SameSite=Lax app session preserves OAuth top-level redirects; gate limits cross-origin GET to navigation and existing nonce-checked OAuth callbacks. In-process scheduled sync remains exempt only by its one-use capability. Mount only with complete login UI and Live integration.
 
+Live authorization integration prepared: once sticky passkey activation exists, legacy key/cookies cannot authorize Live or direct Practice credential handoff. The same app session supplies the trading expiry, including asynchronous relay rechecks, and Lock browser revokes that session. The existing Live digest file remains an operator kill switch. The old read-only/provider and order interlocks are unchanged. HTTP gate and UI still need mounting and end-to-end testing before enrollment is exposed.
+
 ## Integration gates (not completed)
 
 - Use a maintained WebAuthn verification library and its exact resolved dependency lock. Verify challenge, RP ID, exact configured HTTPS origin, user verification, credential ownership and signature counter. Do not hand-roll WebAuthn cryptography. The existing RR access key is never stored in the browser or logged; verify it for recovery/enrollment and recheck authorization before committing registration. Bound and rate-limit attempts and issue/consume server-side challenges.

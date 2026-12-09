@@ -29,7 +29,9 @@ import {readRepresentativeDailyPreview,readRepresentativeHourlyPreview,readRepre
 import {createHash} from 'node:crypto';
 import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
-import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,verifyLiveAuthorization,issueTrustedLiveSession,LIVE_TRUST_SECONDS,verifyDeviceCredentialAccess,issueTradingLiveSession,tradingLiveExpiry,LIVE_TRADING_SECONDS } from '../services/live-access';
+import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,issueTrustedLiveSession,LIVE_TRUST_SECONDS,issueTradingLiveSession,tradingLiveExpiry,LIVE_TRADING_SECONDS } from '../services/live-access';
+import { passkeyLiveEnabled,liveRequestAuthorized,liveTradingExpiresAt,revokePasskeyLiveSession } from '../services/device-live-access';
+import { DEVICE_COOKIE } from '../middleware/device-auth';
 
 const live = new Hono<{ Bindings: Env; Variables: AuthContext }>();
 const TRUST_COOKIE='rr_live_trusted';
@@ -47,7 +49,7 @@ live.use('/api/live/*', async (c, next) => {
   if (!validLiveOrigin(c.req.header('Origin'), c.req.header('Host'), c.req.header('Sec-Fetch-Site'))) {
     return c.json({ error: 'Same-origin HTTPS or localhost access required.' }, 403);
   }
-  if (!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),digest,c.get('user').id)) return c.json({ error: 'Invalid or expired RR Live access.' }, 403);
+  if (!liveRequestAuthorized(c)) return c.json({ error: 'Invalid or expired RR Live access.' }, 403);
   await next();
 });
 
@@ -62,8 +64,9 @@ live.post('/api/live/connections', async c => {
     }
     const digest=readLiveAccessDigest();
     const https=c.req.header('Origin')?.startsWith('https:')===true&&c.req.header('Sec-Fetch-Site')==='same-origin';
-    let tradingExpiresAt=https?tradingLiveExpiry(getCookie(c,TRADING_COOKIE),digest,user.id):null;
-    if(verifyLiveAccess(c.req.header('X-RR-Live-Key'),digest)&&digest){
+    let tradingExpiresAt=https?liveTradingExpiresAt(c):null;
+    const deviceAuthenticated=passkeyLiveEnabled(c);
+    if(!deviceAuthenticated&&verifyLiveAccess(c.req.header('X-RR-Live-Key'),digest)&&digest){
       setCookie(c,TRUST_COOKIE,issueTrustedLiveSession(digest,user.id),{httpOnly:true,secure:c.req.header('Origin')?.startsWith('https:')===true,sameSite:'Strict',path:cookiePath,maxAge:LIVE_TRUST_SECONDS});
       if(https){
         const grant=issueTradingLiveSession(digest,user.id);
@@ -71,14 +74,16 @@ live.post('/api/live/connections', async c => {
         tradingExpiresAt=tradingLiveExpiry(grant,digest,user.id);
       }
     }
-    return c.json({ connections: result,selection:readLiveSelection(db,user.id),tradingExpiresAt });
+    return c.json({ connections: result,selection:readLiveSelection(db,user.id),tradingExpiresAt,deviceAuthenticated });
   } catch { return c.json({ error: 'Could not list configured Topstep connections.' }, 500); }
 });
 
 live.post('/api/live/lock',c=>{
  deleteCookie(c,TRUST_COOKIE,{path:cookiePath,httpOnly:true,sameSite:'Strict',secure:c.req.header('Origin')?.startsWith('https:')===true});
  deleteCookie(c,TRADING_COOKIE,{path:cookiePath,httpOnly:true,sameSite:'Strict',secure:true});
- return c.json({locked:true});
+ const signedOut=revokePasskeyLiveSession(c);
+ if(signedOut)deleteCookie(c,DEVICE_COOKIE,{httpOnly:true,secure:true,sameSite:'Lax',path:'/'});
+ return c.json({locked:true,signedOut});
 });
 live.post('/api/live/selection',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,accountId=body?.accountId;
@@ -189,7 +194,7 @@ live.post('/api/live/mirror-events',async c=>{
  if(userStreamActive.has(id))return c.json({error:'A User stream is already open for this provider.'},409);
  const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
  if(userStreamActive.has(id))return c.json({error:'A User stream is already open for this provider.'},409);
- const accessAuthorized=()=>verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)&&liveProviderEnabled(db,id);
+ const accessAuthorized=()=>liveRequestAuthorized(c)&&liveProviderEnabled(db,id);
  const authorized=()=>accessAuthorized()&&liveStoredTokenCurrent(db,id,px.access_token!);
  if(!authorized())return c.json({error:'Live access unavailable.'},403);
  userStreamActive.add(id);
@@ -249,7 +254,7 @@ live.post('/api/live/mirror',async c=>{
   const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
   const result=await readProjectXMirror(token,AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(60_000)]),fetch,Date.now,monitorIds(db,id),mirrorAccounts.get(id)?.historyAfter??null);
   delay=result.minPollMs;
-  if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access has been revoked.'},403);
+  if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access has been revoked.'},403);
   if(liveStoredTokenState(db,id,px.access_token)!=='current')return c.json({error:'Provider session changed; refresh account snapshot.'},409);
   mirrorAccounts.set(id,{owner:user.id,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),at:Date.now(),historyAfter:result.history?.accountId??null});
   const accounts=result.accounts.map(a=>{
@@ -342,7 +347,7 @@ live.post('/api/live/market-archive-step',async c=>{
  if(typeof id!=='string'||!id||id.length>128||contractId!==undefined&&(typeof contractId!=='string'||!contractId||contractId.length>128)||body.enabled!==undefined&&typeof body.enabled!=='boolean'||body.coverage!==undefined&&typeof body.coverage!=='boolean'||body.coverage===true&&contractId!==undefined||body.progressOnly!==undefined&&typeof body.progressOnly!=='boolean'||body.progressOnly===true&&(contractId!==undefined||body.coverage===true))return c.json({error:'Invalid archive settings.'},400);
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
- if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
+ if(!liveRequestAuthorized(c))return c.json({error:'Live access revoked.'},403);
  try{
   const archive=body.enabled!==undefined?getProjectXArchive():existingProjectXArchive();
   if(!archive)return c.json(body.progressOnly?{asOf:Date.now(),collectionEnabled:true,marketCount:0,markets:[],truncated:false}:{collectionEnabled:true,enrolled:0,...(contractId?{contractId,status:'not-selected'}:{})});
@@ -351,7 +356,7 @@ live.post('/api/live/market-archive-step',async c=>{
   const status=archiveCollectionStatus(archive,user.id,id,contractId,body.coverage===true);
   if(body.coverage===true){
    const dailyValidation=await readArchiveDailyValidation(archive,PROJECTX_PARQUET_DIR,user.id,id);
-   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
+   if(!liveRequestAuthorized(c))return c.json({error:'Live access revoked.'},403);
    return c.json({...status,dailyValidation});
   }
   return c.json(status);
@@ -368,7 +373,7 @@ live.post('/api/live/market-archive-range',async c=>{
   const archive=existingProjectXArchive();
   if(!archive)return c.json({error:'No local history archive.'},404);
   const result=await readHybridArchiveRange(archive,PROJECTX_PARQUET_DIR,user.id,body);
-  if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
+  if(!liveRequestAuthorized(c))return c.json({error:'Live access revoked.'},403);
   return c.json(result);
  }catch{return c.json({error:'Local archive range unavailable.'},502);}
 });
@@ -397,7 +402,7 @@ live.post('/api/live/market-continuous-preview',async c=>{
   const archive=existingProjectXArchive();
   if(!archive)return c.json({error:'No local history archive.'},404);
   const result=timeframe==='1d'?await readRepresentativeDailyPreview(archive,PROJECTX_PARQUET_DIR,user.id,id,anchor):await readRepresentativeHourlyPreview(archive,PROJECTX_PARQUET_DIR,user.id,id,anchor,timeframe);
-  if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
+  if(!liveRequestAuthorized(c))return c.json({error:'Live access revoked.'},403);
   if(!result)return c.json({error:'No completed local candidate.'},404);
   return c.json(result);
  }catch{return c.json({error:'Local continuous preview unavailable.'},502);}
@@ -416,7 +421,7 @@ live.post('/api/live/market-intraday-coverage',async c=>{
   const archive=existingProjectXArchive();
   if(!archive)return c.json({error:'No local history archive.'},404);
   const result=await readRepresentativeIntradayCoverage(archive,PROJECTX_PARQUET_DIR,user.id,id);
-  if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
+  if(!liveRequestAuthorized(c))return c.json({error:'Live access revoked.'},403);
   return c.json(result);
  }catch{return c.json({error:'Local intraday coverage unavailable.'},502);}
  finally{representativePreviewActive.delete(key);}
@@ -428,7 +433,7 @@ live.post('/api/live/market-registry',async c=>{
  if(typeof id!=='string'||!id||id.length>128||!['inspect','register-mgc','inspect-mnq','register-mnq'].includes(action))return c.json({error:'Invalid market registry request.'},400);
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
- if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id))return c.json({error:'Live access revoked.'},403);
+ if(!liveRequestAuthorized(c))return c.json({error:'Live access revoked.'},403);
  try{return c.json(action==='register-mgc'?registerSampleVerifiedMgcMap(db,user.id,id):action==='register-mnq'?registerSampleVerifiedMnqMap(db,user.id,id):{status:'inspected',...(action==='inspect-mnq'?inspectMnqRegistry(db,user.id,id):inspectMgcRegistry(db,user.id,id))});}
  catch{return c.json({error:'Market registry unavailable.'},500);}
 });
@@ -468,7 +473,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
     if(!admission.allowed)return throttle(admission.retryAfterMs,admission.providerBackoff?'provider_rate_limited':'chart_budget');
    }else delay=1000;
    const report=validMgcHistoricalProbe(body.probe)?await readMgcHistoricalProbe(token,body.probe,signal):validMnqHistoricalProbe(body.probe)?await readMnqHistoricalProbe(token,body.probe,signal):await readIntradayHistoricalProbe(token,body.probe,signal);
-   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
+   if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
    if(body.probe.step==='contract'&&report.status==='available'&&typeof report.name==='string'&&typeof report.activeContract==='boolean'){
     try{const saved=observeProjectXContracts(db,user.id,id,[{id:body.probe.contractId,name:report.name,activeContract:report.activeContract,tickSize:typeof report.tickSize==='number'?report.tickSize:null,tickValue:typeof report.tickValue==='number'?report.tickValue:null,symbolId:typeof report.symbolId==='string'?report.symbolId:null}],'exact-lookup',now);report.registryStatus=saved.recorded?'recorded':'not-updated';}catch{report.registryStatus='unavailable';}
    }
@@ -476,7 +481,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
   }
   const readAt=performance.now(),catalogueCached=!!cached&&now-cached.at<5*60_000;
   const result=kind==='market-catalogue'?{contracts:catalogueCached&&cached?cached.contracts:await readChartContracts(token,signal,fetch,captureProvider)}:null;
-  if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
+  if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
   if(result){
    let registryStatus='not-refreshed';
    if(!catalogueCached){
@@ -533,7 +538,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
    }
   }):continuousMap?await readContinuousHistoryPage(token,continuousMap,body.history,signal,fetch,Date.now,captureProvider,nativeScope,captureNative,readArchive):body.history!==undefined?await readChartHistoryPage(token,body.contractId,body.history,signal,fetch,Date.now,captureProvider,undefined,captureNative,readArchive):await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute,captureProvider,captureNative);
   if(cached)cached.at=Date.now();
-  if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
+  if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
   if(liveStoredTokenState(db,id,px.access_token)!=='current')return c.json({error:'Provider session changed; refresh chart.'},409);
   // Storage failure must never prevent the selected chart from loading.
   // No archive write for catalogue, diagnostics, revoked sessions or adjusted output.
@@ -572,7 +577,7 @@ live.post('/api/live/market-events',async c=>{
  const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
  if(marketCooldown(marketKey)>0)return limited();
  if(marketStreamActive.has(marketKey))return c.json({error:'A Market stream is already open for this provider user.'},409);
- const accessAuthorized=()=>verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)&&liveProviderEnabled(db,id);
+ const accessAuthorized=()=>liveRequestAuthorized(c)&&liveProviderEnabled(db,id);
  const authorized=()=>accessAuthorized()&&liveStoredTokenCurrent(db,id,px.access_token!);
  if(!authorized())return c.json({error:'Live access unavailable.'},403);
  marketStreamActive.add(marketKey);
@@ -616,7 +621,7 @@ const credentialRequests:number[]=[];
 let credentialIssuing=false;
 live.post('/api/live/device-credentials',async c=>{
  const user=c.get('user'),db=c.get('db');
- const authorized=()=>verifyDeviceCredentialAccess(getCookie(c,TRUST_COOKIE),getCookie(c,TRADING_COOKIE),readLiveAccessDigest(),user.id,c.req.header('Origin'),c.req.header('Host'),c.req.header('Sec-Fetch-Site'));
+ const authorized=()=>liveTradingExpiresAt(c)!==null;
  if(!authorized())return c.json({error:'Unlock this trusted HTTPS browser for trading.'},403);
  if(!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'JSON required.'},400);
  const body=await c.req.json().catch(()=>null),id=body?.connectionId;
@@ -634,7 +639,7 @@ live.post('/api/live/device-credentials',async c=>{
   const current=await brokerDb.findById(db,id),latest=await pxConnDb.findByBrokerConnectionId(db,id);
   if(!authorized()||!current||current.owner!==user.id||current.broker!=='projectx'||!liveProviderEnabled(db,id)||latest?.api_key!==px.api_key||latest?.username!==px.username)return c.json({error:'Device login authorization changed.'},403);
   if(typeof apiKey!=='string'||!apiKey)return c.json({error:'Stored credentials unavailable.'},502);
-  const tradingExpiresAt=tradingLiveExpiry(getCookie(c,TRADING_COOKIE),readLiveAccessDigest(),user.id);
+  const tradingExpiresAt=liveTradingExpiresAt(c);
   if(!tradingExpiresAt)return c.json({error:'Trading authorization expired.'},403);
   return c.json({username:px.username,apiKey,tradingExpiresAt});
  }catch{return c.json({error:'Device login unavailable.'},502);}
@@ -665,7 +670,7 @@ live.post('/api/live/session', async c => {
     if (typeof token !== 'string' || !token) return c.json({ error: 'Topstep authentication returned no token.' }, 502);
     // Re-check the admin key after asynchronous authentication in case it
     // was rotated/disabled while this request was running.
-    if (!verifyLiveAccess(c.req.header('X-RR-Live-Key'),readLiveAccessDigest())||!liveProviderEnabled(db,id)) return c.json({ error: 'Live access has been revoked.' }, 403);
+    if (!liveRequestAuthorized(c)||!verifyLiveAccess(c.req.header('X-RR-Live-Key'),readLiveAccessDigest())||!liveProviderEnabled(db,id)) return c.json({ error: 'Live access has been revoked.' }, 403);
     return c.json({ token, expiresAt: now + 24 * 60 * 60 * 1000 });
   } catch { return c.json({ error: 'Could not authenticate the stored Topstep connection.' }, 502); }
   finally { issuing = false; }

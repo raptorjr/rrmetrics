@@ -138,7 +138,7 @@ function LiveAccountMirror({visible,onActivity}){
  const lock=async()=>{
   await flushLayoutRef.current?.();
   stopAll();setError('');
-  try{await liveRequest('lock',null);forgetAccess();setRemembered(null);}
+  try{const result=await liveRequest('lock',null);forgetAccess();setRemembered(null);if(result?.signedOut)window.location.replace('/device-access');}
   catch(e){if(e.status===403)forgetAccess();else setError('Could not lock this browser. '+e.message);}
  };
  useEffect(()=>{if(!https||!connections||!Number.isFinite(tradingExpiresAt))return;const timer=setTimeout(()=>{forgetAccess();setError('Browser authorization expired. Unlock again.');},Math.max(0,tradingExpiresAt-Date.now()));return()=>clearTimeout(timer);},[https,connections,tradingExpiresAt]);

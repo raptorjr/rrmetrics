@@ -43,7 +43,7 @@ export function createDeviceGate(siteForRequest: () => DeviceSite | null = confi
     const route = c.req.path, method = c.req.method;
     const safe = safeMethod(method), publicRoute = safe ? publicGet.has(route) : method === 'POST' && publicPost.has(route);
     // Override downstream cache headers, including previously public screenshots.
-    await (async () => {
+    const response = await (async () => {
       if (publicRoute) return next();
       if (!site || c.req.header('Host') !== new URL(site.origin).host)
         return c.json({ error: 'Use the configured trusted HTTPS RR Metrics address.', code: 'DEVICE_ORIGIN_REQUIRED' }, 403);
@@ -66,9 +66,11 @@ export function createDeviceGate(siteForRequest: () => DeviceSite | null = confi
       }
       return next();
     })();
-    c.header('Cache-Control', 'no-store, private, max-age=0');
-    c.header('Pragma', 'no-cache');
-    c.header('Referrer-Policy', 'no-referrer');
+    const headers = response ? response.headers : c.res.headers;
+    headers.set('Cache-Control', 'no-store, private, max-age=0');
+    headers.set('Pragma', 'no-cache');
+    headers.set('Referrer-Policy', 'no-referrer');
+    return response;
   });
 }
 
