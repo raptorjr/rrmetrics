@@ -1003,3 +1003,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Recognize the user-verified PRAC-V2 Practice provider-name prefix in the read-only device check and fixture command eligibility; retain strict account identity checks and no broker order transmission.
 
 - Share drawing tool selection, magnet strength and stay-in-drawing across all panes in Live and Virtual Trading; remember selected/last-used tools and magnet preferences in browser storage. Preserve symbol-scoped drawing geometry and existing layouts. TradeCanvas preview 22af237; library and RR browser regression checks cover pane switching, new panes, completion and re-opening.
+
+- Update TradeCanvas preview to `f25e8cf` to include horizontal drawing price tags in main-axis collision avoidance, including the live price countdown; preserve drawing geometry.

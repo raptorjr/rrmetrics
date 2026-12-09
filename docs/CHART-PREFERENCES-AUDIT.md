@@ -30,3 +30,7 @@ Healthy representative continuous history is silent. The active shared bottom st
 ## Pane-local indicator list
 
 The published TradeCanvas preview `26abc70` adds an optional boolean `indicatorLegendCollapsed` to each saved widget layout. Capture/restore includes parked cells and does not reset when indicators temporarily disappear or arrive asynchronously. This is intentionally not shared between panes. The browser fixture checks the actual legend toggle, remount and restored state; existing server-backed layout saves carry this optional cell field. New/legacy layouts without a saved choice use the default expanded list.
+
+## December 9 follow-up: drawing price-axis collisions
+
+Babylon screenshot showed a yellow horizontal drawing price tag covering a red last-price tag/countdown despite overlap avoidance. The earlier test only established settings propagation and overlay indicator tag alignment. Root cause: drawing spans were rendered after the main price-axis tag plan and ignored by it. TradeCanvas `f25e8cf` includes main-axis drawing tags in that plan, reserving the full countdown strip while preserving actual drawing geometry and price; original behavior is retained when alignment is disabled. The new render-engine test captures actual text positions using CurrentPriceLine, BarCountdown and CrosshairHandler. Separate indicator-pane and transient crosshair/time-axis collision coverage is not claimed. Actual Babylon visual acceptance remains necessary. Shared instructions `912f3bb`.
