@@ -697,3 +697,43 @@ test('Practice can authenticate with a read-ready account while market is unavai
  market=true;await session.preview(place);
  scope=false;await assert.rejects(session.preview(place),/not ready/);
 });
+
+test('protected close requires explicit native confirmation, one contract and exactly two opposite exits in the account',()=>{
+ const p={...positionRow,type:1,size:1,averagePrice:3780};
+ const stop={...orderRow,id:81,type:4,side:1,size:1,status:1,stopPrice:3770,limitPrice:null,fillVolume:0};
+ const target={...stop,id:82,type:1,limitPrice:3790,stopPrice:null};
+ const state={...context(),positions:[p],orders:[stop,target]},action={kind:'protectedClose',positionId:p.id,nativeBracketConfirmed:true};
+ assert.deepEqual(preparePracticeCommand(action,state),{route:'Position/closeContract',body:{accountId,contractId},protectedClose:true});
+ assert.throws(()=>preparePracticeCommand({...action,nativeBracketConfirmed:false},state),/Protected-close/);
+ assert.throws(()=>preparePracticeCommand({kind:'close',positionId:p.id},state),/Working orders/);
+ for(const change of [{orders:[stop]},{orders:[stop,{...target,fillVolume:1}]},{orders:[stop,{...target,side:0}]},{orders:[stop,target,{...target,id:83,contractId:'CON.F.US.MNQ.Z26'}]},{positions:[{...p,size:2}]}])assert.throws(()=>preparePracticeCommand(action,{...state,...change}),/Protected-close/);
+});
+test('protected close sends one close request and verifies both exact cancelled orders and two flat snapshots; orphan or fill stays locked',async()=>{
+ const at=Date.parse('2026-12-09T16:00:00Z'),p={...positionRow,type:1,size:1,averagePrice:3780};
+ const stop={...orderRow,id:81,type:4,side:1,size:1,status:1,stopPrice:3770,limitPrice:null,fillVolume:0,updateTimestamp:new Date(at-10000).toISOString()};
+ const target={...stop,id:82,type:1,limitPrice:3790,stopPrice:null};
+ const action={kind:'protectedClose',positionId:p.id,nativeBracketConfirmed:true};
+ let positions=[p],orders=[stop,target],terminal=[stop,target],sends=0,reads=0;
+ const data=new Map(),{createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const guard=()=>createPracticeSubmissionGuard({storage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},locks:{request:async(_n,_o,fn)=>fn({})},nonce:()=> 'fixture'});
+ const fetcher=async(url,opts)=>{
+  const route=url.split('/api/')[1],body=JSON.parse(opts.body);let payload;
+  if(route==='Position/closeContract'){sends++;assert.deepEqual(body,{accountId,contractId});positions=[];orders=[target];payload={};}
+  else if(route==='Order/searchById')payload={order:terminal.find(o=>o.id===body.orderId)};
+  else {if(route==='Position/searchOpen')reads++;payload={'Auth/loginKey':{token:'fixture-token'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders,totalCount:orders.length},'Position/searchOpen':{positions}}[route];}
+  if(!payload)throw Error('unexpected route');return {ok:true,status:200,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const config={management:true,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,isReady:()=>true,fetcher,now:()=>at};
+ const firstController=new AbortController(),first=await createGuardedPracticeEntry({...config,guard:guard(),signal:firstController.signal});
+ await first.confirmPracticeCommand(await first.preview(action));
+ assert.deepEqual(await first.reconcile(),{outcome:null,locked:true});
+ firstController.abort();
+ const recovered=await createGuardedPracticeEntry({...config,guard:guard(),signal:new AbortController().signal});
+ assert.equal(recovered.recoveryOnly,true);
+ orders=[];terminal=[{...stop,status:2,fillVolume:1,updateTimestamp:new Date(at).toISOString()},{...target,status:3,updateTimestamp:new Date(at).toISOString()}];
+ assert.deepEqual(await recovered.reconcile(),{outcome:null,locked:true});
+ terminal=terminal.map(o=>({...o,status:3,fillVolume:0}));
+ const before=reads;
+ assert.deepEqual(await recovered.reconcile(),{outcome:'protected-flat-confirmed',locked:false});
+ assert.equal(reads-before,2);assert.equal(data.size,0);assert.equal(sends,1);
+});
