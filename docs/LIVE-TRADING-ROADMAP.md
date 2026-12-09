@@ -263,3 +263,5 @@ User's browser device check passed direct authentication, selected provider acco
 
 ### December 9 — Live protective-order display
 Virtual Trading already has explicit position SL/TP and amount formatting. Provider orders remain separate and read-only: normalized ProjectX data does not establish parent/bracket ownership. For a fresh same-contract net position and an opposing stop/limit no larger than its remaining quantity, show conditional `If exit` entry-relative projected P&L using existing selected units and profit/loss colors; retain the actual order side/type/ID and lock. Do not claim confirmed SL/TP, net future fills or guaranteed execution. Partial exit uses the order quantity, oversized reversal/same-side/stale/ambiguous orders retain normal display. Stop price is illustrative, excludes slippage/fees. TradeCanvas orderColor display-only callback required; no execution changes. Shared revision 912f3bb.
+
+Integrated published TradeCanvas preview `8da1f7e`, with consistent display-only per-order color on line, tag and axis. The provider labels retain buy/sell stop/limit and explicitly identify conditional exit P&L, not verified bracket links.
