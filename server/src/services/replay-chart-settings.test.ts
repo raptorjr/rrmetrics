@@ -135,6 +135,22 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.deepEqual(collapse(await (await laptop.request(liveUrl+'provider')).json()),[true,false,undefined]);
     assert.equal((await put(desktop,{version:1,labelUnits:['points']})).status,200);
     assert.deepEqual(collapse(await (await laptop.request(liveUrl+'provider')).json()),[true,false,undefined]);
+    // Live viewports are visual-only and must survive the actual database
+    // round trip. Unknown nested fields never become saved chart state.
+    const view={barWidth:7,barSpacing:2,offset:350,plotWidth:850,priceRange:{min:3000,max:4000},autoScale:false};
+    const view2={...view,offset:20,autoScale:true};
+    const anchored={...paneLayout,cells:[
+      {...cell,chart:{...cell.chart,hostReplayView:{...view,apiKey:'never-store',orders:[1]},rrLiveViewAnchor:{mode:'latest',index:300,token:'never-store'}}},
+      {...cell,timeframe:'5m',chart:{...cell.chart,hostReplayView:view2,rrLiveViewAnchor:{mode:'time',index:50,time:1796820000000}}},
+      {...cell,timeframe:'1h',chart:{...cell.chart,hostReplayView:{...view,barWidth:-1},rrLiveViewAnchor:{mode:'latest',index:1}}}
+    ]};
+    assert.equal((await saveLayout(desktop,'provider',anchored)).status,200);
+    const loaded=await (await laptop.request(liveUrl+'provider')).json() as any;
+    assert.deepEqual(loaded.layout.cells.map((c:any)=>c.chart.hostReplayView),[view,view2,undefined]);
+    assert.deepEqual(loaded.layout.cells.map((c:any)=>c.chart.rrLiveViewAnchor),[{mode:'latest',index:300},{mode:'time',index:50,time:1796820000000},undefined]);
+    assert.ok(!JSON.stringify(loaded).includes('never-store'));
+    assert.equal((await put(desktop,{version:1,labelUnits:['points']})).status,200);
+    assert.deepEqual((await (await laptop.request(liveUrl+'provider')).json() as any).layout.cells.map((c:any)=>c.chart.hostReplayView),[view,view2,undefined]);
     // Explicit expansion must overwrite a saved collapsed state; malformed
     // optional fields must never be interpreted as true.
     assert.equal((await saveLayout(desktop,'provider',{...paneLayout,cells:[{...cell,indicatorLegendCollapsed:false},{...cell,indicatorLegendCollapsed:true},{...cell,indicatorLegendCollapsed:'true'}]})).status,200);

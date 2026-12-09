@@ -3,7 +3,7 @@ const {workingOrders}=require('../../utils/replayOrderQueue');
 const { useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 const {createPortal}=require('react-dom');
 const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPaletteMode}=require('../../utils/replayChartTheme');
-const {restoreReplayGridViews,syncReplayJumpViews}=require('../../utils/replayChartViewport');
+const {restoreReplayGridViews,syncReplayJumpViews,resolveLiveView,captureLiveGridViews}=require('../../utils/replayChartViewport');
 const {liveChartUpdate,replaceLiveChartSeries}=require('../../utils/liveChartUpdates');
 const {liveChartStatus,liveCandleNotice,liveCountdownTimeframe}=require('../../utils/liveChartStatus');
 const {liveHistoryWarnings}=require('../../utils/liveHistoryWarnings');
@@ -133,6 +133,7 @@ const ReplayTradeCanvasGrid = ({
   const chartExecutions=useMemo(()=>replayExecutionHistory(closedTrades,openId?{id:openId,fills:openFills}:null,executionHistory),[closedTrades,openId,openFills,executionHistory]);
   const executionOptions=useMemo(()=>({connect:executionHistory.connect,quantities:executionHistory.quantities,formatTime:ms=>practiceTimeLabel(ms/1000,practiceSession)}),[executionHistory.connect,executionHistory.quantities,practiceSession]);
   const restoredRef = useRef(false);
+  const pendingLiveViewsRef=useRef(new Map());
   const restoreStartedRef=useRef(false),restoringViewsRef=useRef(!!restoreLayout);
   const [gridRevision,setGridRevision]=useState(0);
   const [chartTheme,setChartTheme]=useState(()=>readChartTheme());
@@ -280,6 +281,13 @@ const ReplayTradeCanvasGrid = ({
       return Promise.resolve(work).finally(()=>perf.end(timing,'chartHistorySync'));
     }catch(error){perf.end(timing,'chartHistorySync');return Promise.reject(error);}
   };
+  const applyPendingLiveView=widget=>{
+    const cell=pendingLiveViewsRef.current.get(widget);
+    if(!cell)return;
+    if(widget.getSymbol()!==cell.symbol||widget.getTimeframe()!==cell.timeframe){pendingLiveViewsRef.current.delete(widget);return;}
+    const view=resolveLiveView(widget.getChart(),cell);
+    if(view){pendingLiveViewsRef.current.delete(widget);widget.getChart().restoreHostReplayView(view);}
+  };
   const syncData=(widget,force=false,jumped=false)=>{
     const symbol=widget.getSymbol(),series=seriesFor(symbol);
     if(!series?.baseTimeframe)return;
@@ -301,7 +309,8 @@ const ReplayTradeCanvasGrid = ({
         const preserve=previous.length>0&&state.symbol===symbol;
         replaceLiveChartSeries(widget.getChart(),()=>loadReplayData(widget,toChartBars(next,0,next.length),base,preserve),preserve,state.base!==base||state.history!==history);
       }
-      widgetStateRef.current.set(widget,{...state,symbol,candles:next,base,history,count:next.length});return;
+      widgetStateRef.current.set(widget,{...state,symbol,candles:next,base,history,count:next.length});
+      applyPendingLiveView(widget);return;
     }
     const count=revealedCount(series.candles,series.baseTimeframe,liveRef.current.replayTime);
     // Paged replay appends immutable candle objects to the existing prefix.
@@ -383,7 +392,8 @@ const ReplayTradeCanvasGrid = ({
     if(grid.getWidgets().some(widget=>widgetStateRef.current.get(widget)?.loading||historyStatus(widget)==='loading'))throw Error('Historical chart is still loading. Retry after loading finishes.');
     if(grid.getWidgets().some(widget=>historyStatus(widget)==='error'))throw Error('Historical chart data is unavailable. Retry before saving the layout.');
     const captured=markManagedVolumeLayout({...grid.captureLayout(),rrMultiSymbol:true});
-    const raw=sharedIndicatorsRef.current?.rewrite(captured)??captured;
+    const withViews=liveMode?captureLiveGridViews(captured,grid.getWidgets(),pendingLiveViewsRef.current):captured;
+    const raw=sharedIndicatorsRef.current?.rewrite(withViews)??withViews;
     const sources={};
     for(const symbol of liveMode?[]:layoutSymbols(raw,liveRef.current.executionSymbol)){
       const supplied=liveRef.current.marketSeries?.[symbol];
@@ -557,6 +567,15 @@ const ReplayTradeCanvasGrid = ({
     themeObserver.observe(hostRef.current,{attributes:true,subtree:true,attributeFilter:['data-tcw-theme']});
     const appObserver=new MutationObserver(()=>{if(restoredRef.current)applyTheme();});
     appObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-appearance-colors']});
+    const cancelPendingView=event=>{
+      // A deliberate pane interaction takes precedence over an old view
+      // whose historical anchor is still waiting for data.
+      const cell=event.target?.closest?.('.tcw-grid-cell');
+      const index=cell?Array.from(hostRef.current?.querySelectorAll('.tcw-grid-cell')??[]).indexOf(cell):-1;
+      if(index>=0)pendingLiveViewsRef.current.delete(grid.getWidgets()[index]);
+    };
+    const viewHost=hostRef.current;
+    if(liveMode){viewHost.addEventListener('pointerdown',cancelPendingView,true);viewHost.addEventListener('wheel',cancelPendingView,{capture:true,passive:true});}
     if(captureRef)captureRef.current=()=>captureLayout(grid);
     if(drawingDiagnosticsRef)drawingDiagnosticsRef.current=()=>captureDrawingDiagnostics(grid);
     if(dailyCandleDiagnosticsRef&&nativeHistoryEnabled)dailyCandleDiagnosticsRef.current=()=>{
@@ -607,6 +626,7 @@ const ReplayTradeCanvasGrid = ({
     };
     return () => {
       themeObserver.disconnect();appObserver.disconnect();
+      if(liveMode){viewHost.removeEventListener('pointerdown',cancelPendingView,true);viewHost.removeEventListener('wheel',cancelPendingView,true);pendingLiveViewsRef.current.clear();}
       sharedIndicators.dispose();sharedIndicatorsRef.current=null;
       if(captureRef)captureRef.current=null;
       if(drawingDiagnosticsRef)drawingDiagnosticsRef.current=null;
@@ -626,7 +646,13 @@ const ReplayTradeCanvasGrid = ({
   useEffect(()=>{
     if(!nativeHistoryEnabled||!restoredRef.current)return;
     const widgets=gridRef.current?.getWidgets()??[];
-    for(const widget of [...widgets].sort((a,b)=>Number(b.getTimeframe()==='1d')-Number(a.getTimeframe()==='1d')))nativePage(widget);
+    for(const widget of [...widgets].sort((a,b)=>Number(b.getTimeframe()==='1d')-Number(a.getTimeframe()==='1d'))){
+      const saved=pendingLiveViewsRef.current.get(widget),anchor=saved?.chart?.rrLiveViewAnchor,history=historyFor(widget.getTimeframe()).status(widget.getSymbol(),widget.getTimeframe());
+      if(saved&&(saved.symbol!==widget.getSymbol()||saved.timeframe!==widget.getTimeframe()))pendingLiveViewsRef.current.delete(widget);
+      const first=widget.getChart().getData()[0]?.time;
+      const needsOlder=saved?.symbol===widget.getSymbol()&&saved?.timeframe===widget.getTimeframe()&&anchor?.mode==='time'&&Number.isFinite(first)&&anchor.time<first&&!history.initialPending;
+      nativePage(widget,!!needsOlder);
+    }
   },[nativeHistoryEnabled,gridRevision,marketSeries,hostStatusAt]);
   useEffect(()=>{if(liveMode&&gridRef.current)interactionRef.current.onLiveSymbols?.(gridRef.current.getWidgets().map(w=>w.getSymbol()));},[gridRevision,liveMode]);
   useEffect(()=>{if(liveMode&&loadLiveSeries)for(const symbol of cacheRef.current.keys())if(Object.hasOwn(marketSeries??{},symbol))cacheRef.current.delete(symbol);},[marketSeries,liveMode,loadLiveSeries]);
@@ -706,7 +732,11 @@ const ReplayTradeCanvasGrid = ({
           // The first cell was created at full width and can be resized later
           // than the other cells. Restore the original independent views last.
           const viewport=chartLoadDiagnostics?.start('restore chart viewports');
-          const applied=await restoreReplayGridViews(grid,restoredLayout,()=>gridRef.current===grid).finally(()=>viewport?.());
+          const applyView=liveMode?(widget,cell)=>{
+            pendingLiveViewsRef.current.set(widget,cell);
+            applyPendingLiveView(widget);
+          }:undefined;
+          const applied=await restoreReplayGridViews(grid,restoredLayout,()=>gridRef.current===grid,undefined,applyView).finally(()=>viewport?.());
           if(gridRef.current!==grid)return;
           if(!applied)throw Error('Chart arrangement changed while restoring the saved viewport.');
         }

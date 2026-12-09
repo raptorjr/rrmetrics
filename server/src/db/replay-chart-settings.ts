@@ -73,11 +73,26 @@ function validateSharedIndicatorPreferences(input: unknown): SharedIndicatorPref
 // account IDs, credentials, orders, positions, price histories or execution state.
 export type LiveLayoutKind='demo'|'provider';
 export interface LiveWorkspaceLayout { v:1;kind:'grid';layout:string;active:number;sync:Record<string,boolean>;rrMultiSymbol:true;rrDrawings:Record<string,unknown>;rrContextSources:Record<string,never>;cells:Record<string,unknown>[] }
+// Allow only the bounded visual fields of a host viewport. Never restore
+// arbitrary nested state (including credentials, orders or historical bars).
+function cleanLiveView(value:unknown):Record<string,unknown>|null{
+ if(!object(value)||!object(value.priceRange))return null;
+ const {barWidth,barSpacing,offset,plotWidth,autoScale,priceRange}=value;
+ const bounded=(v:unknown,max:number):v is number=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=max;
+ if(!bounded(barWidth,1e6)||barWidth<=0||!bounded(barSpacing,1e6)||barSpacing<0||!bounded(offset,1e10)||!bounded(plotWidth,1e6)||plotWidth<=0||typeof autoScale!=='boolean'||!bounded(priceRange.min,1e12)||!bounded(priceRange.max,1e12)||priceRange.min>=priceRange.max)return null;
+ return {barWidth,barSpacing,offset,plotWidth,autoScale,priceRange:{min:priceRange.min,max:priceRange.max}};
+}
+function cleanLiveViewAnchor(value:unknown):Record<string,unknown>|null{
+ if(!object(value)||!Number.isSafeInteger(value.index)||Number(value.index)<0||Number(value.index)>1e7)return null;
+ if(value.mode==='latest')return {mode:'latest',index:value.index};
+ if(value.mode==='time'&&Number.isSafeInteger(value.time)&&Number(value.time)>0)return {mode:'time',index:value.index,time:value.time};
+ return null;
+}
 export function validateLiveWorkspaceLayout(input:unknown,kind:LiveLayoutKind):LiveWorkspaceLayout|null{
  if(!object(input)||input.v!==1||input.kind!=='grid'||!['1x1','1x2','2x1','1x3','3x1','1+2','2+1','1/2','2/1','2x2','1x4','4x1','1+3','1/3'].includes(String(input.layout))||!Array.isArray(input.cells)||!input.cells.length||input.cells.length>12||!Number.isSafeInteger(input.active)||Number(input.active)<0||Number(input.active)>=input.cells.length)return null;
  const symbol=(s:unknown):s is string=>typeof s==='string'&&(kind==='demo'?/^DEMO (MNQ|MGC|ES|NQ|GC|MES)$/:/^[A-Z0-9][A-Z0-9._-]{0,79}(?: \[[A-Z0-9][A-Z0-9._-]{0,127}\])?$/i).test(s);
  // Bound nested content and reject executable/prototype/credential fields.
- const forbidden=new Set(['__proto__','constructor','prototype','orders','positions','alerts','token','apiKey','accountId','bars','candles','trades','executions','data','hostReplayView']);
+ const forbidden=new Set(['__proto__','constructor','prototype','orders','positions','alerts','token','apiKey','accountId','bars','candles','trades','executions','data','hostReplayView','rrLiveViewAnchor']);
  let nodes=0;
  function clean(v:unknown,depth=0):unknown{
   if(++nodes>40000||depth>20)throw Error('Layout too large.');
@@ -91,7 +106,11 @@ export function validateLiveWorkspaceLayout(input:unknown,kind:LiveLayoutKind):L
   const cells=input.cells.map(c=>{
    if(!object(c)||c.v!==1||!symbol(c.symbol)||typeof c.timeframe!=='string'||!/^[1-9][0-9]{0,3}[mhdwM]$/.test(c.timeframe))throw Error('Invalid chart cell.');
    const chart=object(c.chart)?clean(c.chart) as Record<string,unknown>:null;
-   if(chart){chart.symbol=c.symbol;chart.timeframe=c.timeframe;chart.orders=[];chart.positions=[];chart.alerts=[];}
+   if(chart&&object(c.chart)){
+    chart.symbol=c.symbol;chart.timeframe=c.timeframe;chart.orders=[];chart.positions=[];chart.alerts=[];
+    const view=cleanLiveView(c.chart.hostReplayView),anchor=cleanLiveViewAnchor(c.chart.rrLiveViewAnchor);
+    if(view){chart.hostReplayView=view;if(anchor)chart.rrLiveViewAnchor=anchor;}
+   }
    return {v:1,symbol:c.symbol,timeframe:c.timeframe,scaleMode:typeof c.scaleMode==='string'?c.scaleMode:'normal',invertScale:c.invertScale===true,settings:object(c.settings)?clean(c.settings):{},...(typeof c.indicatorLegendCollapsed==='boolean'?{indicatorLegendCollapsed:c.indicatorLegendCollapsed}:{}),chart};
   });
   const sync:Record<string,boolean>=object(input.sync)?Object.fromEntries(Object.entries(input.sync).filter(([k,v])=>['symbol','interval','drawings','crosshair','time','replay','dateRange'].includes(k)&&typeof v==='boolean')) as Record<string,boolean>:{};

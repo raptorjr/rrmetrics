@@ -45,3 +45,31 @@ test('explicit jumps preserve each chart frontier position, zoom and manual pric
  assert.equal(await syncReplayJumpViews([a,b],async()=>{},()=>true,w=>w===a),true);
  assert.equal(calls.length,1);
 });
+
+test('live viewport anchors preserve zoom and latest candle position despite a different history prefix',()=>{
+ const {captureLiveViewAnchor,resolveLiveView,captureLiveGridViews}=require('./replayChartViewport');
+ const view={barWidth:6,barSpacing:2,offset:700,plotWidth:300,priceRange:{min:90,max:110},autoScale:false};
+ let bars=Array.from({length:120},(_,i)=>({time:1000+i*1000}));
+ const chart={getData:()=>bars,isTimeAligned:()=>true,captureHostReplayView:()=>view};
+ const widget={getChart:()=>chart,getSymbol:()=>'MGC',getTimeframe:()=>'1m'};
+ const layout={cells:[{symbol:'MGC',timeframe:'1m',chart:{}}]};
+ const captured=captureLiveGridViews(layout,[widget],new Map()),cell=captured.cells[0];
+ assert.deepEqual(captureLiveViewAnchor(chart,view),{mode:'latest',index:119});
+ bars=bars.slice(80);
+ assert.deepEqual(resolveLiveView(chart,cell),{...view,offset:60});
+ bars=Array.from({length:300},(_,i)=>({time:1000+i*1000}));
+ assert.deepEqual(resolveLiveView(chart,cell),{...view,offset:2140});
+});
+test('live historical view waits for its timestamp and preserves saved view while loading',()=>{
+ const {captureLiveViewAnchor,resolveLiveView,captureLiveGridViews}=require('./replayChartViewport');
+ const view={barWidth:6,barSpacing:2,offset:240,plotWidth:160,priceRange:{min:90,max:110},autoScale:true};
+ let bars=Array.from({length:120},(_,i)=>({time:1000+i*1000}));
+ const chart={getData:()=>bars,isTimeAligned:()=>true,captureHostReplayView:()=>view};
+ const widget={getChart:()=>chart,getSymbol:()=>'MGC',getTimeframe:()=>'5m'};
+ const anchor=captureLiveViewAnchor(chart,view);assert.deepEqual(anchor,{mode:'time',index:40,time:41000});
+ const cell={symbol:'MGC',timeframe:'5m',chart:{hostReplayView:view,rrLiveViewAnchor:anchor}};
+ bars=bars.slice(80);assert.equal(resolveLiveView(chart,cell),null);
+ assert.deepEqual(captureLiveGridViews({cells:[{...cell,chart:{}}]},[widget],new Map([[widget,cell]])).cells[0].chart,cell.chart);
+ bars=Array.from({length:100},(_,i)=>({time:21000+i*1000}));
+ assert.deepEqual(resolveLiveView(chart,cell),{...view,offset:80});
+});
