@@ -1001,3 +1001,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Add a read-only personal-device Practice eligibility check and mock-tested Practice order command/confirmation foundation. No server or browser order transmission is enabled yet.
 
 - Recognize the user-verified PRAC-V2 Practice provider-name prefix in the read-only device check and fixture command eligibility; retain strict account identity checks and no broker order transmission.
+
+- Share drawing tool selection, magnet strength and stay-in-drawing across all panes in Live and Virtual Trading; remember selected/last-used tools and magnet preferences in browser storage. Preserve symbol-scoped drawing geometry and existing layouts. TradeCanvas preview 22af237; library and RR browser regression checks cover pane switching, new panes, completion and re-opening.

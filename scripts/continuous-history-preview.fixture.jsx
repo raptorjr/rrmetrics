@@ -3,6 +3,7 @@ const { createRoot } = require('react-dom/client');
 const ContinuousHistoryPreview = require('../client/components/pages/ContinuousHistoryPreview');
 const Grid = require('../client/components/pages/ReplayTradeCanvasGrid').default;
 const ProviderConnectionSwitch=require('../client/components/pages/ProviderConnectionSwitch');
+const {ChartWidgetGrid}=require('@tradecanvas/chart/widget');
 require('../client/styles/globals.css');
 
 const contractId='CON.F.US.MGC.G27';
@@ -28,14 +29,36 @@ function LiveFixture(){
   </section>;
 }
 
+function DrawingFixture(){
+  const host=React.useRef(null);
+  React.useEffect(()=>{
+    const grid=new ChartWidgetGrid(host.current,{
+      layout:'1x2',bar:false,layouts:false,sharedDrawingTools:true,
+      sharedDrawingToolsStorageKey:'rr:shared-drawing-controls:v1',
+      widget:{watchlist:false,symbol:'MGC',timeframe:'1m'},
+      cells:[{symbol:'MGC'},{symbol:'MNQ'}]
+    });
+    window.drawingFixture={
+      controls:()=>grid.getWidgets().map(w=>w.getDrawingControls()),
+      pick:tool=>grid.getActiveWidget().getChart().setDrawingTool(tool),
+      active:()=>grid.getActiveIndex(),
+      grow:()=>grid.setLayout('1x3')
+    };
+    return()=>{delete window.drawingFixture;grid.destroy();};
+  },[]);
+  return <div ref={host} data-drawing-fixture style={{width:'100%',height:500}}/>;
+}
+
 function Fixture() {
   const [live,setLive]=React.useState(false);
   const [provider,setProvider]=React.useState(false);
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(false),[drawing,setDrawing]=React.useState(false);
   return <>
     <ProviderConnectionSwitch label="Fixture provider" active={provider} status={provider?'Connected':'Disconnected'} onToggle={async next=>setProvider(next)}/>
     <button type="button" onClick={() => {localStorage.setItem('tcw:tf-favorites',JSON.stringify(['1d']));setLive(true);}}>Open Live fixture</button>
     {live&&<LiveFixture/>}
+    <button type="button" onClick={()=>{setLive(false);setDrawing(v=>!v);}}>{drawing?'Close drawing fixture':'Open drawing fixture'}</button>
+    {drawing&&<DrawingFixture/>}
     <button type="button" onClick={() => setOpen(true)}>Open MGC preview</button>
     {open && <ContinuousHistoryPreview connectionId={1}
       market={{ contractId: 'CON.F.US.MGC.G27', marketKey: 'F.US.MGC' }}

@@ -452,6 +452,7 @@ const ReplayTradeCanvasGrid = ({
       layoutPickerInToolbar: true,
       symbolSyncInToolbar: true,
       sharedDrawingTools: true,
+      sharedDrawingToolsStorageKey: 'rr:shared-drawing-controls:v1',
       sync: { symbol: false, interval: false, crosshair: true, time: false, drawings: true, replay: false },
       onChartSymbolChange: (widget,symbol)=>{
         traceWidget(widget,'chart.symbolChange',{symbol});

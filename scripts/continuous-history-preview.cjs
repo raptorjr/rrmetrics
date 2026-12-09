@@ -150,6 +150,24 @@ async function verifyPreview() {
     await selectTimeframe('1d');
     await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount>=81);
     await liveStatus.waitFor();
+    await page.getByRole('button',{name:'Open drawing fixture'}).click();
+    await page.waitForFunction(()=>!!window.drawingFixture);
+    await page.evaluate(()=>window.drawingFixture.pick('horizontalLine'));
+    const draw=page.locator('[data-drawing-fixture]');
+    const cells=draw.locator('.tcw-grid-cell');
+    await page.waitForFunction(()=>window.drawingFixture.controls().every(c=>c.tool==='horizontalLine'));
+    await cells.nth(1).dispatchEvent('pointerdown');
+    assert.equal(await page.evaluate(()=>window.drawingFixture.active()),1);
+    assert.ok(await page.evaluate(()=>window.drawingFixture.controls().every(c=>c.tool==='horizontalLine')));
+    const magnet=draw.locator('.tcw-grid-shared-drawing-tools [data-role="magnet"]');
+    await magnet.click();
+    await page.waitForFunction(()=>window.drawingFixture.controls().every(c=>c.magnet==='weak'));
+    await page.evaluate(()=>window.drawingFixture.pick(null));
+    await page.getByRole('button',{name:'Close drawing fixture'}).click();
+    await page.getByRole('button',{name:'Open drawing fixture'}).click();
+    await page.waitForFunction(()=>window.drawingFixture?.controls().every(c=>c.tool===null&&c.magnet==='weak'&&c.recentTools.includes('horizontalLine')));
+    await page.evaluate(()=>{window.drawingFixture.pick('horizontalLine');window.drawingFixture.grow();});
+    await page.waitForFunction(()=>window.drawingFixture.controls().length===3&&window.drawingFixture.controls().every(c=>c.tool==='horizontalLine'&&c.magnet==='weak'));
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
