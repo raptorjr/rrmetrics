@@ -1,5 +1,5 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
-const {marketDailyChange,retainSessionQuote}=require('./marketDailyChange');
+const {marketDailyChange,retainSessionQuote,retainMarketObservation,restoreMarketDailyState}=require('./marketDailyChange');
 const {quoteEvent}=require('./projectxMarketEvents');
 const ts=s=>Date.parse(s)/1000;
 const at=ts('2026-12-09T10:00:00Z'),market={instrument:'MGC'};
@@ -59,4 +59,29 @@ test('brief waiting retains dimmable daily change, disconnected and expired pric
  assert.equal(result.percent,3);assert.equal(result.stale,true);
  assert.equal(marketDailyChange({market,series:{...series,status:'Disconnected'},live:true,at}),null);
  assert.equal(marketDailyChange({market,series,live:true,at:at+41}),null);
+});
+
+test('existing contract daily change survives adding or switching chart markets without treating REST reloads as new ticks',()=>{
+ const exact={...market,key:'CON.F.US.MGC.G27'};
+ const reference={ms:(at-3600)*1000,previousClose:100};
+ const observation=retainMarketObservation(null,{ms:at*1000,price:103},null,at*1000);
+ const prior={market:exact,status:'Connected',sessionQuote:reference,dailyChangeObservation:observation,price:103,receivedAt:at*1000};
+ assert.equal(marketDailyChange({market:exact,series:prior,live:true,at}).percent,3);
+ const connecting={...prior,status:'Connecting WebSocket market stream'};
+ assert.equal(marketDailyChange({market:exact,series:connecting,live:true,at:at+2}).percent,3);
+ const restored=restoreMarketDailyState(prior,exact.key);
+ assert.equal(restored.sessionQuote,reference);
+ assert.equal(restored.dailyChangeObservation,observation);
+ const reseeded={...restored,status:'WebSocket · waiting for market data',price:999,receivedAt:(at+3)*1000};
+ assert.equal(marketDailyChange({market:exact,series:reseeded,live:true,at:at+3}).percent,3);
+ const sparseTick={ms:(at+4)*1000,price:104};
+ const resumed={...reseeded,status:'Connected',dailyChangeObservation:retainMarketObservation(observation,sparseTick,null,(at+4)*1000)};
+ assert.equal(marketDailyChange({market:exact,series:resumed,live:true,at:at+4}).percent,4);
+ assert.equal(retainMarketObservation(observation,{ms:at*1000-1,price:999},null,(at+5)*1000),observation);
+ assert.equal(retainMarketObservation(observation,null,null,(at+5)*1000),observation);
+ assert.equal(marketDailyChange({market:exact,series:reseeded,live:true,at:at+61}),null);
+ assert.equal(marketDailyChange({market:exact,series:{...connecting,status:'Disconnected'},live:true,at:at+2}),null);
+ const other=restoreMarketDailyState(prior,'CON.F.US.MGC.J27');
+ assert.equal(other.sessionQuote,null);assert.equal(other.dailyChangeObservation,null);
+ assert.equal(marketDailyChange({market:exact,series:{...reseeded,...other},live:true,at:at+3}),null);
 });

@@ -18,6 +18,17 @@ function retainSessionQuote(previous,incoming){
  if(!incoming||!Number.isFinite(incoming.ms)||!valid(incoming.previousClose))return previous??null;
  return !previous||incoming.ms>=previous.ms?incoming:previous;
 }
+// Keep the last actual market observation independent of candle reloading.
+// Older/replayed events must not refresh its age or replace a newer price.
+function retainMarketObservation(previous,quote,trade,receivedAt){
+ const newest=quote&&(!trade||quote.ms>=trade.ms)?quote:trade;
+ if(!newest||!Number.isFinite(newest.ms)||!valid(newest.price)||!Number.isFinite(receivedAt)||previous&&newest.ms<previous.ms)return previous??null;
+ return {ms:newest.ms,price:newest.price,receivedAt};
+}
+function restoreMarketDailyState(prior,contractId){
+ const same=prior?.market?.key===contractId;
+ return {sessionQuote:same?prior.sessionQuote??null:null,dailyChangeObservation:same?prior.dailyChangeObservation??null:null};
+}
 // A provider previous close is session data, not a streaming price. Keep it
 // for the observed regular session only. Unknown schedules retain the short
 // freshness window rather than assuming a session boundary.
@@ -36,9 +47,14 @@ function marketDailyChange({market,series,live,at}){
   const fresh=series.status==='Connected'||/^REST candles$|initial volume provisional|first candle partial|initial candle unverified/i.test(series.status??'');
   // Brief quiet periods keep the last observed price visibly stale; a
   // disconnected feed or an expired observation remains unavailable.
-  stale=series.status==='WebSocket · waiting for market data';
-  if((!fresh&&!stale)||!Number.isFinite(series.receivedAt)||at*1000-series.receivedAt>60000||series.receivedAt>at*1000+1000)return null;
-  current=series.price;
+  const observation=Object.hasOwn(series,'dailyChangeObservation')?series.dailyChangeObservation:null;
+  // Only an existing, timestamped stream observation may bridge a
+  // subscription restart; a REST seed cannot masquerade as a new tick.
+  const receivedAt=Object.hasOwn(series,'dailyChangeObservation')?observation?.receivedAt:series.receivedAt;
+  stale=series.status==='WebSocket · waiting for market data'||series.status==='Connecting WebSocket market stream'&&!!observation;
+  if((!fresh&&!stale)||!Number.isFinite(receivedAt)||at*1000-receivedAt>60000||receivedAt>at*1000+1000)return null;
+  if(observation&&at*1000-receivedAt>15000)stale=true;
+  current=Object.hasOwn(series,'dailyChangeObservation')?observation?.price:series.price;
   baseline=providerBaseline(market.instrument,quote,at);
   // Live must match the provider's daily-change reference. A regular
   // session closing candle is not necessarily the provider's previous
@@ -67,4 +83,4 @@ function marketDailyChange({market,series,live,at}){
  const points=current-baseline,percent=points/baseline*100;
  return Number.isFinite(percent)?{current,baseline,points,percent,source,...(stale?{stale:true}:{})}:null;
 }
-module.exports={marketDailyChange,retainSessionQuote};
+module.exports={marketDailyChange,retainSessionQuote,retainMarketObservation,restoreMarketDailyState};
