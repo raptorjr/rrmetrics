@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution}=require('./projectxPracticeExecution');
+const {practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution}=require('./projectxPracticeExecution');
 const accountId=17,contractId='CON.F.US.MGC.G27';
 const account={id:accountId,name:'PRACTICE',canTrade:true,isVisible:true};
 const context=()=>({accountId,accounts:[account],contractId,tickSize:.1,activeContract:true,orders:[],positions:[]});
@@ -74,4 +74,83 @@ test('device check recognizes verified PRAC-V2 provider naming without returning
  assert.equal(result.label,'practice-v2');
  assert.equal(result.eligible,true);
  assert.equal(JSON.stringify(result).includes('123456'),false);
+});
+
+const exactContract={id:contractId,tickSize:.1,activeContract:true};
+const orderRow={id:42,accountId,contractId,type:1,side:0,status:1,size:1,limitPrice:3780.1};
+const positionRow={id:43,accountId,contractId,type:1,size:1,averagePrice:3780.1};
+function directFixture(overrides={}){
+ const calls=[];
+ const fetcher=async(url,options)=>{
+  const route=url.split('/api/')[1];calls.push({url,route,options});
+  const result={
+   'Auth/loginKey':{token:'fixture-secret'},
+   'Account/search':{accounts:[account]},
+   'Contract/searchById':{contract:exactContract},
+   'Order/searchOpen':{orders:[]},
+   'Position/searchOpen':{positions:[]},
+   'Order/place':{orderId:42}
+  }[route];
+  const payload=Object.hasOwn(overrides,route)?overrides[route]:result;
+  if(!payload)throw Error('unexpected fixture route');
+  if(payload instanceof Error)throw payload;
+  return {ok:true,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ return {calls,fetcher};
+}
+test('read-only preflight verifies exact delivery and all open account rows, without sending credentials to Babylon',async()=>{
+ const {calls,fetcher}=directFixture({'Order/searchOpen':{orders:[orderRow]},'Position/searchOpen':{positions:[positionRow]}});
+ const result=await checkPracticeDevice({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,fetcher});
+ assert.deepEqual(result.executionRead,{contractMatched:true,activeContract:true,orders:1,positions:1});
+ assert.equal(JSON.stringify(result).includes(contractId),false);
+ assert.equal(JSON.stringify(result).includes('fixture-secret'),false);
+ assert.deepEqual(calls.map(c=>c.route),['Auth/loginKey','Account/search','Account/search','Contract/searchById','Order/searchOpen','Position/searchOpen']);
+ assert.ok(calls.every(c=>c.url.startsWith('https://api.topstepx.com/api/')&&c.options.credentials==='omit'&&c.options.redirect==='error'));
+});
+test('direct snapshot rejects incomplete, foreign, duplicate and wrong-delivery responses',async()=>{
+ for(const overrides of [
+  {'Account/search':{accounts:[{...account,name:'XFA'}]}},
+  {'Contract/searchById':{contract:{...exactContract,id:'CON.F.US.MNQ.Z26'}}},
+  {'Contract/searchById':{contract:{...exactContract,tickSize:0}}},
+  {'Order/searchOpen':{}},
+  {'Order/searchOpen':{orders:[{...orderRow,accountId:18}]}},
+  {'Order/searchOpen':{orders:[orderRow,orderRow]}},
+  {'Order/searchOpen':{orders:[{...orderRow,limitPrice:null}]}},
+  {'Position/searchOpen':{positions:[{...positionRow,averagePrice:null}]}},
+  {'Position/searchOpen':{positions:[positionRow,{...positionRow,id:44}]}}
+ ]){
+  const {calls,fetcher}=directFixture(overrides);
+  await assert.rejects(readPracticeSnapshot({token:'fixture-secret',accountId,contractId,fetcher}));
+  assert.ok(calls.every(c=>!['Order/place','Order/modify','Order/cancel','Position/closeContract'].includes(c.route)));
+ }
+ const {fetcher}=directFixture();let at=0;
+ await assert.rejects(readPracticeSnapshot({token:'fixture-secret',accountId,contractId,fetcher,now:()=>{at+=16000;return at;}}),/fresh/);
+});
+test('device execution adapter uses fresh direct snapshots and sends exactly one explicitly confirmed fixture order',async()=>{
+ const {calls,fetcher}=directFixture();const controller=new AbortController();
+ const session=await createPracticeDeviceExecution({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:controller.signal,isReady:scope=>scope.accountId===accountId&&scope.contractId===contractId,fetcher});
+ const ticket=await session.preview(place);
+ assert.equal(calls.filter(c=>c.route==='Order/place').length,0);
+ assert.deepEqual(await session.confirmPracticeCommand(ticket),{acknowledged:true,orderId:42,needsReconciliation:true});
+ const writes=calls.filter(c=>c.route==='Order/place');assert.equal(writes.length,1);
+ assert.equal(writes[0].url,'https://api.topstepx.com/api/Order/place');
+ assert.equal(writes[0].options.headers.Authorization,'Bearer fixture-secret');
+ assert.deepEqual(JSON.parse(writes[0].options.body),ticket.body);
+ assert.equal(session.locked(),true);
+ await assert.rejects(session.confirmPracticeCommand(ticket),/locked/);
+ controller.abort();assert.equal(session.locked(),true);
+ assert.equal(calls.filter(c=>c.route==='Order/place').length,1);
+});
+test('device gate change and ambiguous mutation never create another order',async()=>{
+ let ready=true;const controller=new AbortController();
+ const {calls,fetcher}=directFixture({'Order/place':Error('network')});
+ const session=await createPracticeDeviceExecution({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:controller.signal,isReady:()=>ready,fetcher});
+ const ticket=await session.preview(place);ready=false;
+ await assert.rejects(session.confirmPracticeCommand(ticket),/not ready/);
+ assert.equal(calls.filter(c=>c.route==='Order/place').length,0);
+ ready=true;const next=await session.preview(place);
+ await assert.rejects(session.confirmPracticeCommand(next),/outcome unknown/);
+ assert.equal(session.locked(),true);
+ await assert.rejects(session.preview(place),/locked/);
+ assert.equal(calls.filter(c=>c.route==='Order/place').length,1);
 });
