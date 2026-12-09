@@ -15,11 +15,12 @@ const archived=Array.from({length:120},(_,i)=>({
   ...candle(cutoff-(120-i)*86400,3300+i),
   adjustmentTicks:i<50?100:0,sourceContractId:i<50?'CON.F.US.MGC.Z26':contractId
 }));
-const series={MGC:{candles:[current],baseTimeframe:'1m'}};
+const series={MGC:{candles:[current],baseTimeframe:'1m',price:3810,status:'Connected',receivedAt:Date.now(),sessionQuote:{ms:Date.now(),price:3810,previousClose:3800}}};
 function LiveFixture(){
   const diagnostics=React.useRef(null);
   window.liveFixtureChart=()=>diagnostics.current?.().charts[0];
   return <section data-live-workspace="true" className="relative flex flex-col" style={{height:500}}>
+    <div data-rr-market-strip-slot/>
     <Grid liveMode hostStatus fullHeight dailyCandleDiagnosticsRef={diagnostics} ticker="MGC" executionMarket={market} markets={[market]}
       marketSeries={series} baseCandles={[current]} baseTimeframe="1m" timeframe="1d"
       availableTimeframes={market.availableTimeframes} replayTime={cutoff+3600}

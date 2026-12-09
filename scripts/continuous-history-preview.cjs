@@ -125,6 +125,14 @@ async function verifyPreview() {
     await dialog.getByRole('button', { name: 'Close' }).click();
     await page.getByRole('button', { name: 'Open Live fixture' }).click();
     const liveStatus = page.locator('[data-live-workspace] [data-rr-history-status]');
+    const marketStrip=page.locator('[data-rr-market-daily-strip]');
+    await marketStrip.getByRole('button',{name:/MGC \+0.26%/}).waitFor();
+    const marketToggle=marketStrip.getByRole('button',{name:/Markets/});
+    await marketToggle.click();
+    assert.equal(await marketToggle.getAttribute('aria-expanded'),'false');
+    assert.equal(await page.evaluate(()=>localStorage.getItem('rr:market-daily-strip:collapsed')),'true');
+    await marketToggle.click();
+    assert.equal(await marketToggle.getAttribute('aria-expanded'),'true');
     assert.equal(await page.getByRole('checkbox',{name:/Representative continuous history/}).count(),0);
     const providerSwitch=page.getByRole('switch',{name:'Connect Fixture provider'});
     assert.equal(await providerSwitch.getAttribute('aria-checked'),'false');
