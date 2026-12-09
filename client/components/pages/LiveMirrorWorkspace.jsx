@@ -24,6 +24,7 @@ const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
 const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const {liveHistoryRows,friendlyContract}=require('../../utils/liveTradeHistory');
+const {projectLiveExecutionHistory}=require('../../utils/liveChartExecutions');
 const {liveTodayStatistics,liveAccountSummary}=require('../../utils/liveAccountStatistics');
 const {replayTradingDay}=require('../../utils/replayDailyStats');
 const format=(v,digits=8)=>Number.isFinite(v)?v.toLocaleString(undefined,{maximumFractionDigits:digits}):'—';
@@ -85,6 +86,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  useEffect(()=>{onChartStatus?.(chartStatus);},[chartStatus,onChartStatus]);
  const view=selected?mirrorView(snapshot,selected):{rows:[],positions:[],orders:[],trades:[],complete:false};
  const {rows}=view,account=rows[0]?.account,hasAccounts=!!account;
+ const providerExecutionHistory=useMemo(()=>projectLiveExecutionHistory(chartEnabled?rows[0]?.history:null,chartEnabled?account?.id:null,chartData.markets),[chartEnabled,rows[0]?.history,account?.id,chartData.markets]);
  const {trades:liveTrades}=useMemo(()=>liveHistoryRows(rows[0]?.history,chartData.markets),[rows[0]?.history,chartData.markets]);
  const primary=selectLiveStartupMarket(chartData.markets,layout);
  const chartReady=chartEnabled&&layout!==undefined&&!!primary&&!!chartData.series[primary.displaySymbol];
@@ -148,7 +150,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
   <TradingWorkspaceBody chart={<>
    {chartReady?<div className="relative flex flex-1 min-w-0 min-h-0" aria-busy={!gridReady}>
     <div inert={!gridReady} className={"relative flex flex-1 min-w-0 min-h-0"+(!gridReady?" opacity-0 pointer-events-none":"")}>
-    <ChartGrid key={connectionId+':'+chartRevision} liveMode hostStatus hostStatusAt={sessionClock} ticker={primary.displaySymbol} executionMarket={primary} markets={chartData.markets} marketSeries={chartData.series} providerOverlays={overlays.bySymbol}
+    <ChartGrid key={connectionId+':'+chartRevision} liveMode hostStatus hostStatusAt={sessionClock} ticker={primary.displaySymbol} executionMarket={primary} markets={chartData.markets} marketSeries={chartData.series} providerOverlays={overlays.bySymbol} providerExecutionHistory={providerExecutionHistory}
      captureRef={captureRef} drawingDiagnosticsRef={drawingDiagnosticsRef} dailyCandleDiagnosticsRef={dailyCandleDiagnosticsRef} holidayDiagnosticsRef={holidayDiagnosticsRef} dailySessionDiagnosticsRef={dailySessionDiagnosticsRef} chartLoadDiagnostics={chartLoadDiagnostics} restoreLayout={compatibleLiveLayout(layout,chartData.markets)} loadLiveSeries={symbol=>sourceRef.current?.load(symbol)} loadLiveHistory={(...args)=>sourceRef.current?.readHistoricalPage(...args)} loadRepresentativeArchive={symbol=>sourceRef.current?.readRepresentativeArchive(symbol)} onLiveSymbols={symbols=>sourceRef.current?.setVisible(symbols)} onMarketFocus={setChartFocus}
      fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={primary.availableTimeframes} baseCandles={chartData.series[primary.displaySymbol].candles} replayTime={Math.floor(Date.now()/1000)} spec={liveMarketSpec(primary.contract)} currentPrice={currentSeries?.price} onReady={setGridReady} onRestoreError={message=>{setGridReady(false);setLayoutError(message);}}/>
     </div>
@@ -170,7 +172,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
   </>}/>
   <TradingWorkspaceHistory title={historyTitle}><div className="p-3 space-y-2">
    <div className="flex flex-wrap gap-2 justify-between items-center">
-    <span className="text-xs text-text-secondary" title="Stored executions only; new trades appear after import. Trading day rolls at 18:00 New York time.">{historyLabel}{history?.lastImportedAt?' · '+formatDateTimeEST(history.lastImportedAt):''}</span>
+    <span className="text-xs text-text-secondary" title="This table shows stored executions; new trades appear here after import. Chart markers use the latest available rolling 24-hour provider execution history. Trading day rolls at 18:00 New York time.">{historyLabel}{history?.lastImportedAt?' · '+formatDateTimeEST(history.lastImportedAt):''}</span>
    </div>
    <div aria-busy={historyPending} inert={historyRetained||historyError} className={'space-y-2'+(historyRetained||historyError?' opacity-60':'')}>
    {history?.status==='incomplete'&&<p role="status" className="text-xs text-warning">Some imported executions cannot be reconstructed safely.</p>}

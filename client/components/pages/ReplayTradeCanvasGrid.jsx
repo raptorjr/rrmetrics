@@ -28,6 +28,7 @@ const {replayPerformance:perf}=require('../../utils/replayPerformance');
 const {bookFacts,chartPayloadFacts,nativeChartFacts,briefError}=require('../../utils/replayActionTrace');
 const { chartHistorySource } = require('../../utils/replayChartSource');
 const {defaultExecutionHistory,validExecutionCount,replayExecutionHistory}=require('../../utils/replayExecutionHistory');
+const {liveChartExecutions}=require('../../utils/liveChartExecutions');
 const {practiceTimeLabel,practiceBarTransform,replayChartTimeFormatter}=require('../../utils/replayPracticeMask');
 const { createReplayPageLoader } = require('../../utils/replayPageLoader');
 const { replayChartIntervals, timeframeSeconds } = require('../../utils/historicalReplay');
@@ -55,7 +56,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
-  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, demoExecutionHistory=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
+  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
   fullHeight, captureRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, chartLoadDiagnostics, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -132,6 +133,7 @@ const ReplayTradeCanvasGrid = ({
   const traceOverlayRef=useRef(new WeakMap()),traceWidgetIds=useRef(new WeakMap()),nextTraceWidgetId=useRef(0);
   const openId=position?.id,openFills=position?.fills;
   const chartExecutions=useMemo(()=>replayExecutionHistory(closedTrades,openId?{id:openId,fills:openFills}:null,executionHistory),[closedTrades,openId,openFills,executionHistory]);
+  const providerChartExecutions=useMemo(()=>liveChartExecutions(providerExecutionHistory,executionHistory),[providerExecutionHistory,executionHistory]);
   const executionOptions=useMemo(()=>({connect:executionHistory.connect,quantities:executionHistory.quantities,formatTime:ms=>practiceTimeLabel(ms/1000,practiceSession)}),[executionHistory.connect,executionHistory.quantities,practiceSession]);
   const restoredRef = useRef(false);
   const pendingLiveViewsRef=useRef(new Map());
@@ -802,13 +804,16 @@ const ReplayTradeCanvasGrid = ({
   useEffect(()=>{
     const grid=gridRef.current;if(!grid)return;
     grid.getWidgets().forEach(widget=>{
-      const chart=widget.getChart(),book=bookFor(widget),demoHistory=liveMode&&demoProviderMode?demoExecutionHistory?.[widget.getSymbol()]:null,trades=demoHistory?replayExecutionHistory(demoHistory.trades,demoHistory.position,executionHistory):isExecution(widget)?(book?replayExecutionHistory(book.closedTrades,book.position,executionHistory):chartExecutions):null;
+      const chart=widget.getChart(),symbol=widget.getSymbol(),book=bookFor(widget),demoHistory=liveMode&&demoProviderMode?demoExecutionHistory?.[symbol]:null;
+      // Execution markers are historical evidence, independent of the order
+      // interaction gate. Provider charts remain locked for order actions.
+      const trades=liveMode&&!paperMode&&!demoProviderMode?(widgetStateRef.current.get(widget)?.loading?null:providerChartExecutions[symbol]??null):demoHistory?replayExecutionHistory(demoHistory.trades,demoHistory.position,executionHistory):isExecution(widget)?(book?replayExecutionHistory(book.closedTrades,book.position,executionHistory):chartExecutions):null;
       const previous=appliedExecutionsRef.current.get(chart);
       if(previous?.trades===trades&&previous?.options===executionOptions)return;
       chart.setExecutionHistory(trades??[],executionOptions);
       appliedExecutionsRef.current.set(chart,{trades,options:executionOptions});
     });
-  },[chartExecutions,executionOptions,executionSymbol,gridRevision,paperMode,marketBooks,executionHistory,demoProviderMode,demoExecutionHistory]);
+  },[chartExecutions,executionOptions,executionSymbol,gridRevision,paperMode,marketBooks,executionHistory,demoProviderMode,demoExecutionHistory,providerChartExecutions,liveMode]);
   useEffect(()=>{
     if(!marketBooks&&!liveMode)return;
     const widgets=gridRef.current?.getWidgets()||[],widget=widgets[Math.min(activeChartRef.current,widgets.length-1)];

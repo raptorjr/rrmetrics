@@ -1046,3 +1046,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 
 
 - Live Trading: share the Virtual order-entry ticket for direct-device Practice previews. Verified Practice and exact delivery only; explicit preview labels, no order transmission, no saved provider credentials. The extended read-only device check passed on MGCG7 on December 9. Actual execution remains gated.
+
+- Live charts: display actual selected-account TopstepX executions using the shared Virtual Trading execution-marker settings. Completed round trips use canonical reconstruction; verified ungrouped fills are standalone markers. Initial coverage is the existing rolling 24-hour provider window, independent of the trade table page; no order actions or new provider requests.
