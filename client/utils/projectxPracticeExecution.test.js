@@ -379,7 +379,7 @@ test('durable guarded recovery finds a lost entry acknowledgment by unique provi
  let sends=0,row=null;
  const fetcher=async(url,opts)=>{
   const route=url.split('/api/')[1];
-  let payload={'Auth/loginKey':{token:'fixture-secret'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders:row?[row]:[],totalCount:row?1:0},'Position/searchOpen':{positions:[]},'Order/search':{orders:row?[row]:[]}}[route];
+  let payload={'Auth/loginKey':{token:'fixture-secret'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders:row?[row]:[],totalCount:row?1:0},'Position/searchOpen':{positions:[]}}[route];
   if(route==='Order/place'){const body=JSON.parse(opts.body);sends++;row={...orderRow,size:2,fillVolume:0,customTag:body.customTag,creationTimestamp:new Date(at).toISOString(),updateTimestamp:new Date(at).toISOString()};throw Error('lost response');}
   if(!payload)throw Error('unexpected fixture route');
   return {ok:true,json:async()=>({success:true,errorCode:0,...payload})};
@@ -447,4 +447,37 @@ test('cancelling bracket parent reconciles only explicitly linked cancelled chil
  evidence.relatedEvidence=[{...child,status:3,updateTimestamp:stamp}];
  state=context();assert.equal((await engine.reconcile({release:true})).locked,true,'unrelated cancellation is not silently accepted');
  state={...context(),orders:[unrelated]};assert.equal((await engine.reconcile({release:true})).outcome,'cancelled-with-linked-orders');assert.equal(sends,1);
+});
+
+test('complete read-only device check reports relative bracket linkage and omits prices, provider IDs and credentials',async()=>{
+ const p={...positionRow,size:2},child={...orderRow,id:1234567,type:4,side:1,stopPrice:3770.1,limitPrice:null,size:2,status:1,parentOrderId:99999,linkedOrderId:1234568},target={...orderRow,id:1234568,type:1,side:1,size:2,status:8,parentOrderId:99999,linkedOrderId:1234567};
+ const {calls,fetcher}=directFixture({'Order/v2/query':{orders:[child,target],totalCount:2},'Position/searchOpen':{positions:[p]}});
+ const result=await checkPracticeDevice({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,fetcher,includeBracketEvidence:true});
+ assert.deepEqual(result.bracketEvidence.position,{side:'long',quantity:2});
+ assert.equal(result.bracketEvidence.rows[0].parent,'outside working orders');
+ assert.equal(result.bracketEvidence.rows[0].linked,'order 2');
+ assert.equal(result.bracketEvidence.rows[1].status,8);
+ for(const value of ['1234567','1234568','99999','3770.1','fixture-key'])assert.ok(!JSON.stringify(result).includes(value));
+ assert.equal(calls.filter(c=>c.route==='Order/v2/query').length,1);
+ assert.ok(!calls.some(c=>['Order/place','Order/cancel','Order/modify'].includes(c.route)));
+});
+test('durable management reads the exact acknowledged order ID, independent of history size and creation timestamp',async()=>{
+ const {createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+ const guard=createPracticeSubmissionGuard({storage,locks:{request:async(_n,_o,fn)=>fn({})},nonce:()=> 'fixture'});
+ const at=Date.parse('2026-12-09T13:00:00Z'),now=()=>at;
+ let row={...orderRow,creationTimestamp:'2026-11-01T12:00:00Z',fillVolume:0},sends=0,evidenceReads=0,wrong=true;
+ const fetcher=async(url,opts)=>{
+  const route=url.split('/api/')[1],body=JSON.parse(opts.body);
+  let payload={'Auth/loginKey':{token:'fixture-secret'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders:sends?[]:[row],totalCount:sends?0:1},'Position/searchOpen':{positions:[]}}[route];
+  if(route==='Order/cancel'){sends++;payload={};}
+  if(route==='Order/searchById'){evidenceReads++;assert.deepEqual(body,{accountId,orderId:row.id});payload={order:{...row,accountId:wrong?accountId+1:accountId,status:3,updateTimestamp:new Date(at).toISOString()}};}
+  if(!payload)throw Error('unexpected fixture route');
+  return {ok:true,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const session=await createGuardedPracticeEntry({management:true,guard,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,fetcher,now});
+ await session.confirmPracticeCommand(await session.preview({kind:'cancel',orderId:row.id}));
+ await assert.rejects(session.reconcile(),/evidence unavailable/);assert.equal(guard.blocked(),true);
+ wrong=false;assert.deepEqual(await session.reconcile(),{outcome:'cancelled',locked:false});
+ assert.equal(sends,1);assert.equal(evidenceReads,2);
 });

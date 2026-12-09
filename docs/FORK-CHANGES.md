@@ -1066,3 +1066,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice cancellation reconciliation now permits explicitly linked provider-cancelled children only with matching terminal history and unchanged unrelated state. No child cancellation request is generated automatically.
 
 - Practice submissions now attempt one automatic read-only reconciliation after acknowledgment; manual verification remains available for inconclusive responses. No mutation is retried.
+
+- Practice: exact provider order-ID evidence for acknowledged submissions; bounded, complete delivery-filtered v2 lookup for lost entry acknowledgments. Read-only device check can report anonymized working/suspended order relationships to investigate native Position Brackets without changing account settings.

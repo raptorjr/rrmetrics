@@ -19,7 +19,7 @@ function practiceEligibility(accounts,accountId){
  const matches=accounts.filter(a=>a?.id===accountId);
  return matches.length===1&&practiceProviderName(matches[0].name)&&matches[0].canTrade===true&&matches[0].isVisible===true;
 }
-async function checkPracticeDevice({username,apiKey,accountId,contractId,secure,signal,fetcher,clock=()=>performance.now()}){
+async function checkPracticeDevice({username,apiKey,accountId,contractId,secure,signal,fetcher,includeBracketEvidence=false,clock=()=>performance.now()}){
  if(!secure||!id(accountId)||!username||!apiKey||signal?.aborted)fail('Secure personal-device check unavailable.');
  // Reuse the existing diagnostic-only allowlist. No token leaves this call,
  // no auth storage, no websocket and no order endpoint.
@@ -39,11 +39,29 @@ async function checkPracticeDevice({username,apiKey,accountId,contractId,secure,
  // exposing identifiers, prices, credentials or raw provider payloads.
  if(report.eligible&&contractId){
   const stateStart=clock();
-  const snapshot=await readPracticeSnapshot({token:auth.token,accountId,contractId,signal,fetcher,previouslyVerified:true});
+  const snapshot=await readPracticeSnapshot({token:auth.token,accountId,contractId,signal,fetcher,previouslyVerified:true,includeSuspended:includeBracketEvidence});
   report.executionRead={contractMatched:true,activeContract:snapshot.activeContract,orders:snapshot.orders.length,positions:snapshot.positions.length};
+  if(includeBracketEvidence)report.bracketEvidence=summarizePracticeProtection(snapshot);
   report.timings.snapshotMs=elapsed(stateStart);
  }
  return report;
+}
+// Read-only, redacted observation of the selected delivery. An order that
+// points at an absent parent may be an exit of a completed entry, not proof
+// of OCO or a position bracket. No provider identifiers or prices escape.
+function summarizePracticeProtection(state){
+ const positions=state.positions.filter(p=>p.accountId===state.accountId&&p.contractId===state.contractId);
+ const orders=state.orders.filter(o=>o.accountId===state.accountId&&o.contractId===state.contractId);
+ const p=positions.length===1?positions[0]:null;
+ const rowIndex=new Map(orders.map((o,i)=>[o.id,i+1]));
+ const relation=value=>value==null?'absent':rowIndex.has(value)?'order '+rowIndex.get(value):'outside working orders';
+ return {position:p?{side:p.type===1?'long':'short',quantity:p.size}:null,rows:orders.map((o,i)=>({
+  row:i+1,type:o.type,status:o.status,side:o.side===0?'buy':'sell',quantity:o.size,
+  fillVolume:Number.isSafeInteger(o.fillVolume)?o.fillVolume:null,
+  relativeSide:p?(o.side===(p.type===1?1:0)?'opposite':'same'):'flat',
+  parent:relation(o.parentOrderId),linked:relation(o.linkedOrderId),
+  parentField:Object.prototype.hasOwnProperty.call(o,'parentOrderId'),linkedField:Object.prototype.hasOwnProperty.call(o,'linkedOrderId')
+ }))};
 }
 function checkedPrice(value,tick){
  if(typeof value!=='number'||!Number.isFinite(value)||value<=0||!Number.isFinite(tick)||tick<=0)fail('Invalid order price.');
@@ -304,17 +322,34 @@ function reconciledOutcome(ack,state,evidence){
  if(place&&row.status===2&&row.fillVolume===qty&&!open&&orders.length===children.length&&positions.length===1&&positions[0].type===(side===0?1:2)&&positions[0].size===qty+added&&(!previous||positions[0].id===previous.id&&added>0)&&bracketMatches(2))return 'filled';
  return null;
 }
-async function readPracticeOrderEvidence({token,ack,signal,fetcher,now=Date.now}){
+async function readPracticeOrderEvidence({token,ack,signal,fetcher,now=Date.now,exactLookup=false}){
  const {context,orderId,sentAt,command}=ack;
  const tag=command.route==='Order/place'?command.body.customTag:null;
  if((!id(orderId)&&!tag)||!id(context.accountId)||!contract(context.contractId)||!Number.isFinite(sentAt))return null;
  const end=now();
  const related=command.route==='Order/cancel'?cancellationRelations(context.orders,orderId):[];
+ // Known orders have an exact, bounded provider lookup. Keep the legacy
+ // fixture/diagnostic path intact. For an interrupted entry without an ID,
+ // search only the selected delivery and time range for the unique tag.
+ if(exactLookup&&id(orderId)){
+  if(related.length>8)return null;
+  const ids=[orderId,...related.map(r=>r.id)];
+  const rows=await Promise.all(ids.map(async orderId=>{
+   const result=await post('Order/searchById',{accountId:context.accountId,orderId},token,signal,fetcher);
+   const row=result.order;
+   if(signal?.aborted||!row||row.id!==orderId||row.accountId!==context.accountId||row.contractId!==context.contractId)fail('Practice order evidence unavailable.');
+   return row;
+  }));
+  if(tag&&rows[0].customTag!==tag)return null;
+  return related.length?{...rows[0],relatedEvidence:rows.slice(1)}:rows[0];
+ }
  const original=command.route==='Order/place'?sentAt:Math.min(Date.parse(context.orders.find(r=>r.id===orderId)?.creationTimestamp),...related.map(r=>Date.parse(r.creationTimestamp)));
  // Do not query an unbounded history if an older order has no trustworthy
  // creation timestamp. A missing or delayed result is not a rejection.
  if(!Number.isFinite(original)||original>end||end-original>7*86400000)return null;
- const result=await post('Order/search',{accountId:context.accountId,startTimestamp:new Date(original-60000).toISOString(),endTimestamp:new Date(end).toISOString()},token,signal,fetcher);
+ const startTimestamp=new Date(original-60000).toISOString(),endTimestamp=new Date(end).toISOString();
+ const result=exactLookup?await post('Order/v2/query',{filter:{accountId:context.accountId,contractId:context.contractId,createdAfter:startTimestamp,createdBefore:endTimestamp},pageSize:500,pageOffset:0,includeTotalCount:true},token,signal,fetcher):await post('Order/search',{accountId:context.accountId,startTimestamp,endTimestamp},token,signal,fetcher);
+ if(exactLookup&&(!Array.isArray(result.orders)||result.totalCount!==result.orders.length||result.orders.some(r=>r?.contractId!==context.contractId)))fail('Complete Practice order evidence unavailable.');
  if(signal?.aborted||!Array.isArray(result.orders)||result.orders.length>500||result.orders.some(r=>!r||!id(r.id)||r.accountId!==context.accountId||!contract(r.contractId)))fail('Practice order evidence unavailable.');
  const matches=result.orders.filter(r=>r.contractId===context.contractId&&(id(orderId)?r.id===orderId:r.customTag===tag)&&(!tag||r.customTag===tag));
  if(matches.length!==1)return null;
@@ -357,7 +392,7 @@ async function createPracticeDeviceExecution({username,apiKey,accountId,contract
   ready();previouslyVerified=true;return snapshot;
  };
  try{await read();}catch(e){clear();signal.removeEventListener('abort',clear);throw e;}
- const engine=createPracticeExecution({read,signal,now,beforeSend,onAcknowledged,makeTag,recovery,durable,readOrderEvidence:async ack=>{ready();const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now});ready();return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
+ const engine=createPracticeExecution({read,signal,now,beforeSend,onAcknowledged,makeTag,recovery,durable,readOrderEvidence:async ack=>{ready();const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready();return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
  return {preview:engine.preview,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,locked:()=>!token||signal.aborted||engine.locked()};
 }
 
@@ -412,4 +447,4 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   canReconcile:()=>guard.owns()
  });
 }
-module.exports={practiceProviderName,practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,createGuardedPracticeEntry,validRecoveryRecord,secureOrigin,PRACTICE_MAX_SIZE:MAX_SIZE};
+module.exports={summarizePracticeProtection,practiceProviderName,practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,createGuardedPracticeEntry,validRecoveryRecord,secureOrigin,PRACTICE_MAX_SIZE:MAX_SIZE};
