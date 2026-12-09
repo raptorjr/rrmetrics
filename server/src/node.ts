@@ -9,6 +9,7 @@ import * as pxConnDb from './db/projectx-connections';
 import {runProjectXArchiveCompaction} from './services/ProjectXArchiveParquet';
 import {pollPersistentProjectXArchive} from './routes/live';
 import {scheduleProjectXArchivePoll} from './services/ProjectXArchivePolicy';
+import { createScheduledProjectXSyncRequest } from './services/scheduled-projectx-request';
 
 const BROKER_REFRESH_INTERVAL_MS = 60 * 60 * 1000; // hourly
 const PROJECTX_AUTO_SYNC_POLL_INTERVAL_MS = 15 * 1000;
@@ -85,12 +86,7 @@ const main = async () => {
         });
 
         const response = await Promise.race([
-          app.fetch(new Request('http://localhost/api/projectx/sync', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ connectionId: id }),
-            signal: controller.signal,
-          }), env),
+          app.fetch(createScheduledProjectXSyncRequest(id, controller.signal), env),
           timeoutPromise,
         ]);
         const result = await response.json() as Record<string, any>;
