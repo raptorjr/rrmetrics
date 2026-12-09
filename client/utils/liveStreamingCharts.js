@@ -96,7 +96,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
    if(!channel.dirty&&prior?.status===status)continue;
    const bars=channel.barsDirty?channel.series.snapshot():prior?.candles??channel.series.snapshot();
    const price=latestStreamPrice(channel.quote,channel.lastTrade,bars.at(-1)?.close);
-   streamed={...streamed,[symbol]:{...history[symbol],candles:bars,price,status,receivedAt:channel.receivedAt||history[symbol]?.receivedAt}};
+   streamed={...streamed,[symbol]:{...history[symbol],candles:bars,price,sessionQuote:channel.quote,status,receivedAt:channel.receivedAt||history[symbol]?.receivedAt}};
    channel.dirty=false;channel.barsDirty=false;changed=true;
   }
   if(at-c.connectedAt>=60000&&[...c.channels.values()].every(ch=>ch.series&&ch.receivedAt>0&&at-ch.receivedAt<15000))recovery.stable();

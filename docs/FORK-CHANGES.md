@@ -1009,3 +1009,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Preserve per-pane indicator legend expansion in the actual server-backed Live layout and Virtual practice-month carry paths, with authenticated persistence regression coverage. Previously the server removed the preference despite successful widget capture/restore.
 
 - Reuse Virtual Trading P&L units and theme colors for conditional Live exit-order projections, preserving actual order identities and read-only controls. Unconfirmed bracket associations remain explicitly conditional.
+
+- Add persistent compact daily-market strip and default latest indicator value labels; preserve crosshair history. No additional provider requests.

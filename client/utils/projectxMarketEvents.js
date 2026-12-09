@@ -9,7 +9,11 @@ function tradeEvent(data){
 }
 function quoteEvent(data){
  const ms=stamp(data?.timestamp??data?.lastUpdated);
- return object(data)&&finite(ms)&&finite(data.lastPrice)?{ms,price:data.lastPrice}:null;
+ if(!object(data)||!finite(ms)||!finite(data.lastPrice))return null;
+ // GatewayQuote.change is the price difference since previous close.
+ // Derive the baseline from the same quote, never combine partial fields.
+ const previousClose=finite(data.change)?data.lastPrice-data.change:null;
+ return {ms,price:data.lastPrice,...(finite(previousClose)&&previousClose>0?{previousClose}:{})};
 }
 function decodeMarketEvent(target,args,contractId){
  const result={quotes:[],trades:[],sparseQuotes:0,invalidQuotes:0,invalidTrades:0,tradeBatches:0,quoteBatches:0,invalidTradeReasons:{shape:0,timestamp:0,price:0,volume:0},invalidQuoteReasons:{shape:0,timestamp:0,price:0}};

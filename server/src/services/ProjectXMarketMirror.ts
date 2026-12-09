@@ -3,7 +3,7 @@ import {createRequire} from 'node:module';
 import {openProjectXServerHub,type HubTerminal} from './ProjectXServerHub';
 const require=createRequire(import.meta.url);
 type Tick={ms:number;price:number;volume:number};
-type Quote={ms:number;price:number};
+type Quote={ms:number;price:number;previousClose?:number};
 type Hub={invoke:(method:string,args?:string[])=>Promise<void>;close:()=>void;isOpen:()=>boolean;failureReason?:()=>string|null;terminal?:()=>HubTerminal|null};
 type OpenMarketHub=(token:string,signal:AbortSignal,event:(target:string,args:unknown)=>void)=>Promise<Hub>;
 const openDefault:OpenMarketHub=(token,signal,event)=>openProjectXServerHub('market',token,signal,event);

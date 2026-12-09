@@ -34,7 +34,7 @@ function readMirrorEvents(key,connectionId,signal,onBatch,fetcher=fetch){
  return readLiveEvents('mirror-events',key,{connectionId},signal,onBatch,b=>Array.isArray(b.trades)&&typeof b.dirty==='boolean'&&(b.orders===undefined||Array.isArray(b.orders)&&b.orders.length<=1000),fetcher);
 }
 const tick=t=>t&&Number.isFinite(t.ms)&&Number.isFinite(t.price)&&Number.isFinite(t.volume)&&t.volume>0;
-const quote=q=>q===null||q&&Number.isFinite(q.ms)&&Number.isFinite(q.price);
+const quote=q=>q===null||q&&Number.isFinite(q.ms)&&Number.isFinite(q.price)&&(q.previousClose===undefined||Number.isFinite(q.previousClose)&&q.previousClose>0);
 function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fetch){
  const allowed=new Set(contractIds);
  return readLiveEvents('market-events',key,{connectionId,contractIds},signal,onBatch,b=>typeof b.revoked==='boolean'&&typeof b.overflow==='boolean'&&(b.replaced===undefined||typeof b.replaced==='boolean')&&(b.status!=='rate-limited'||Number.isFinite(b.retryAfterMs)&&b.retryAfterMs>0&&b.retryAfterMs<=86400000)&&Array.isArray(b.events)&&b.events.length<=12&&b.events.every(e=>allowed.has(e?.contractId)&&Array.isArray(e.trades)&&e.trades.length<=10000&&e.trades.every(tick)&&quote(e.quote)),fetcher);

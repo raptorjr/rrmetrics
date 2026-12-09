@@ -7,6 +7,8 @@ const {restoreReplayGridViews,syncReplayJumpViews}=require('../../utils/replayCh
 const {liveChartUpdate,replaceLiveChartSeries}=require('../../utils/liveChartUpdates');
 const {liveChartStatus,liveCandleNotice,liveCountdownTimeframe}=require('../../utils/liveChartStatus');
 const {liveHistoryWarnings}=require('../../utils/liveHistoryWarnings');
+const {marketDailyChange}=require('../../utils/marketDailyChange');
+const MarketDailyStrip=require('../shared/MarketDailyStrip');
 const {captureDrawingDiagnostics}=require('../../utils/liveDrawingDiagnostics');
 const {captureDailyCandleDiagnostics}=require('../../utils/liveDailyCandleDiagnostics');
 const {dailySessionWindow,compareDailySessions}=require('../../utils/liveDailySessionComparison');
@@ -776,7 +778,14 @@ const ReplayTradeCanvasGrid = ({
     const widgets=gridRef.current?.getWidgets()||[],widget=widgets[Math.min(activeChartRef.current,widgets.length-1)];
     if(widget)interactionRef.current.onMarketFocus?.(marketFor(widget.getSymbol())?.key);
   },[gridRevision,activeChart]);
-  const historyWidgets=liveMode&&hostStatus?gridRef.current?.getWidgets()??[]:[];
+  const marketWidgets=gridRef.current?.getWidgets()??[];
+  const marketStripSlot=hostRef.current?.closest('[data-replay-workspace], [data-live-workspace]')?.querySelector('[data-rr-market-strip-slot]');
+  const marketDailyRows=[...new Set(marketWidgets.map(w=>w.getSymbol()))].map(symbol=>{
+    const index=marketWidgets.findIndex(w=>w.getSymbol()===symbol),market=marketFor(symbol),series=seriesFor(symbol);
+    const change=marketDailyChange({market,series,live:liveMode,at:liveMode?Math.floor((hostStatusAt||Date.now())/1000):replayTime});
+    return {symbol,index,change,active:marketWidgets[activeChart]?.getSymbol()===symbol};
+  });
+  const historyWidgets=liveMode&&hostStatus?marketWidgets:[];
   const historySummary=liveHistoryWarnings(historyWidgets.map((widget,index)=>{
     const symbol=widget.getSymbol(),timeframe=widget.getTimeframe();
     return {index,symbol,timeframe,loading:widgetStateRef.current.get(widget)?.loading,history:nativeHistoryEnabled&&supportsLiveHistory(timeframe)?historyFor(timeframe).status(symbol,timeframe):null,candleNotice:timeframe==='1d'?null:liveCandleNotice(seriesFor(symbol)?.status)};
@@ -854,6 +863,7 @@ const ReplayTradeCanvasGrid = ({
         }
       `}</style>
       <div className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
+      {marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
       {historySlot&&historySummary.issues.length>0&&createPortal(
         <span className="relative inline-flex items-center group" data-rr-history-status>
           <button type="button" className="text-warning text-xs whitespace-nowrap focus-visible:outline focus-visible:outline-1" aria-label={historySummary.label+' — '+historyDetails} title={historyDetails}>

@@ -1009,6 +1009,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           <ReplayDiagnosticsButton getReport={getDebugReport}/>
           <button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button>
         </div>
+        <div className="col-span-3 empty:hidden" data-rr-market-strip-slot/>
       </header>
       {session.executionCompatibility&&<div className="shrink-0 px-3 py-1 text-xs text-text-secondary" role="status">{session.executionCompatibility}</div>}
       {concentrationWarning&&<div className="shrink-0 px-3 py-1 text-xs text-warning" role="status">{concentrationWarning} <button type="button" className="underline" onClick={()=>setConcentrationWarning('')}>Dismiss</button></div>}

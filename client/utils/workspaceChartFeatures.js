@@ -3,6 +3,7 @@
 // its own connection status; it is not a native TradeCanvas feed.
 function workspaceChartFeatures(liveMode=false,hideDates=false,hostStatus=false){
  return {
+  indicatorValueLabels:true,
   replay:false,'toolbar.replay':false,fullscreen:liveMode,'toolbar.fullscreen':liveMode,'dock.watchlist':false,
   depthLadder:false,symbolSearch:true,symbolTyping:false,'hotkeys.symbolSearch':true,'toolbar.compare':false,dragDropImport:false,
   'statusBar.range':liveMode,'statusBar.rangeTimeframe':false,'statusBar.goToDate':liveMode,
