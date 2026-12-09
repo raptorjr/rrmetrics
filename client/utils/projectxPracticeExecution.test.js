@@ -343,3 +343,30 @@ test('breakeven modifies only a unique full-size opposite-side stop from fresh p
  assert.throws(()=>preparePracticeCommand(action,{...state,orders:[{...stop,size:1}]}),/unique/);
  assert.throws(()=>preparePracticeCommand({kind:'close',positionId:18},{...state,orders:[]}),/no longer/);
 });
+
+test('management snapshot includes suspended children and refuses incomplete pagination',async()=>{
+ const {calls,fetcher}=directFixture({'Order/v2/query':{orders:[{...orderRow,status:8,parentOrderId:41,linkedOrderId:43}],totalCount:1}});
+ const state=await readPracticeSnapshot({token:'fixture-secret',accountId,contractId,fetcher,includeSuspended:true});
+ assert.equal(state.orders[0].status,8);assert.equal(state.orders[0].parentOrderId,41);
+ const query=calls.find(c=>c.route==='Order/v2/query');assert.deepEqual(JSON.parse(query.options.body).filter,{accountId,statuses:[1,6,7,8]});
+ const partial=directFixture({'Order/v2/query':{orders:[],totalCount:1}});
+ await assert.rejects(readPracticeSnapshot({token:'fixture-secret',accountId,contractId,fetcher:partial.fetcher,includeSuspended:true}),/Complete/);
+});
+test('explicit native OCO uses one entry command, tick distances and no independent exit requests',()=>{
+ const action={...place,brackets:{mode:'auto-oco',stopTicks:12,targetTicks:24}};
+ const command=preparePracticeCommand(action,context());assert.deepEqual(command.body.stopLossBracket,{ticks:12,type:4});assert.deepEqual(command.body.takeProfitBracket,{ticks:24,type:1});
+ assert.throws(()=>preparePracticeCommand({...action,brackets:{...action.brackets,mode:'position'}},context()),/Auto OCO/);
+ assert.throws(()=>preparePracticeCommand({...action,brackets:{...action.brackets,stopTicks:0}},context()),/Auto OCO/);
+});
+test('native bracket submission remains locked until parent and both exact linked children match',async()=>{
+ const action={...place,brackets:{mode:'auto-oco',stopTicks:10,targetTicks:20}};
+ const at=Date.parse('2026-12-09T13:00:00Z');
+ let state=context(),evidence=null,sends=0;
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,send:async()=>{sends++;return {success:true,errorCode:0,orderId:42};},now:()=>at});
+ await engine.confirmPracticeCommand(await engine.preview(action));
+ evidence={id:42,accountId,contractId,type:1,side:0,size:2,status:1,fillVolume:0,limitPrice:3780.1,updateTimestamp:new Date(at).toISOString()};
+ state={...context(),orders:[evidence,{id:43,accountId,contractId,parentOrderId:42,status:8,type:4,side:1,size:2,stopPrice:3779.1}]};
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ state.orders.push({id:44,accountId,contractId,parentOrderId:42,status:8,type:1,side:1,size:2,limitPrice:3782.1});
+ assert.equal((await engine.reconcile({release:true})).outcome,'working');assert.equal(engine.locked(),false);assert.equal(sends,1);
+});

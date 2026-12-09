@@ -84,7 +84,7 @@ test('replay position details use a fixed header tooltip and never insert a stal
  assert.ok(panel.includes('{!compactMarkDetails&&positions.some(p=>p.stale)&&<p'));
  assert.ok(panel.includes("title={p.stale?(liveMarks?'No fresh market transaction.':'Last completed price; no current candle.')"));
  assert.ok(panel.includes("liveMarks=false"));
- assert.ok(panel.includes('disabled={readOnly||p.closeDisabled}'));
+ assert.ok(panel.includes('disabled={(!manageProvider&&readOnly)||p.closeDisabled}'));
 });
 
 

@@ -66,7 +66,13 @@ function preparePracticeCommand(action,context){
   if(scopedOrders.length||scopedPositions.length)fail('Existing position or working order; use management actions.');
   const type={market:2,limit:1,stop:4}[action.type];
   const price=type===2?null:checkedPrice(action.price,tickSize);
-  return {route:'Order/place',body:{accountId,contractId,type,side:action.side==='buy'?0:1,size:action.quantity,limitPrice:type===1?price:null,stopPrice:type===4?price:null,trailPrice:null,customTag:null}};
+  const bracket={};
+  if(action.brackets!==undefined){
+   const b=action.brackets;
+   if(!b||b.mode!=='auto-oco'||!Number.isSafeInteger(b.stopTicks)||b.stopTicks<1||b.stopTicks>100000||!Number.isSafeInteger(b.targetTicks)||b.targetTicks<1||b.targetTicks>100000)fail('Valid native Auto OCO stop and target distances required.');
+   bracket.stopLossBracket={ticks:b.stopTicks,type:4};bracket.takeProfitBracket={ticks:b.targetTicks,type:1};
+  }
+  return {route:'Order/place',body:{accountId,contractId,type,side:action.side==='buy'?0:1,size:action.quantity,limitPrice:type===1?price:null,stopPrice:type===4?price:null,trailPrice:null,customTag:null,...bracket}};
  }
  if(action.kind==='modify'||action.kind==='cancel'||action.kind==='breakeven'){
   const row=target(scopedOrders,action.orderId);
@@ -97,7 +103,7 @@ function preparePracticeCommand(action,context){
 const canonical=(value)=>JSON.stringify(value);
 function snapshotFingerprint(context){
  const {accountId,contractId,orders,positions,activeContract,tickSize}=context;
- const rows=items=>items.filter(r=>r?.accountId===accountId&&r.contractId===contractId).map(r=>[r.id,r.status,r.type,r.side,r.size,r.limitPrice??null,r.stopPrice??null,r.trailPrice??null,r.averagePrice??null,r.updateTimestamp??null,r.fillVolume??null]).sort((a,b)=>a[0]-b[0]);
+ const rows=items=>items.filter(r=>r?.accountId===accountId&&r.contractId===contractId).map(r=>[r.id,r.status,r.type,r.side,r.size,r.limitPrice??null,r.stopPrice??null,r.trailPrice??null,r.averagePrice??null,r.updateTimestamp??null,r.fillVolume??null,r.parentOrderId??null,r.linkedOrderId??null]).sort((a,b)=>a[0]-b[0]);
  return canonical([accountId,contractId,activeContract,tickSize,rows(orders),rows(positions)]);
 }
 // Two-phase operation: preview a fresh snapshot, then explicit confirmation
@@ -115,7 +121,8 @@ function createPracticeExecution({read,send,readOrderEvidence,beforeSend,signal,
    const context=await read();
    if(!active())fail('Practice execution cancelled.');
    const command=preparePracticeCommand(action,context);
-   const ticket=Object.freeze({route:command.route,body:Object.freeze({...command.body})});
+   const body={...command.body};for(const key of ['stopLossBracket','takeProfitBracket'])if(body[key])body[key]=Object.freeze({...body[key]});
+   const ticket=Object.freeze({route:command.route,body:Object.freeze(body)});
    pending={ticket,action:{...action},fingerprint:snapshotFingerprint(context),until:now()+PREVIEW_MS};
    return ticket;
   }finally{busy=false;}
@@ -165,15 +172,15 @@ const integerSize=v=>Number.isSafeInteger(v)&&v>0;
 const finiteNullable=v=>v==null||typeof v==='number'&&Number.isFinite(v);
 // Never turn an incomplete or malformed account-wide response into a
 // seemingly flat account by filtering invalid rows out.
-function validateOpenRows(rows,accountId,kind){
+function validateOpenRows(rows,accountId,kind,includeSuspended=false){
  if(!Array.isArray(rows)||rows.length>500)fail('Practice account state unavailable.');
  const seen=new Set(),positionContracts=new Set();
  for(const row of rows){
   if(!row||!id(row.id)||seen.has(row.id)||row.accountId!==accountId||!contract(row.contractId)||!integerSize(row.size))fail('Practice account state unavailable.');
   seen.add(row.id);
   if(kind==='order'){
-   if(![1,2,4,5,6,7].includes(row.type)||![0,1].includes(row.side)||![1,6].includes(row.status)||![row.limitPrice,row.stopPrice,row.trailPrice].every(finiteNullable)
-     ||row.type===1&&!positive(row.limitPrice)||row.type===4&&!positive(row.stopPrice))fail('Practice order state unavailable.');
+   if(![1,2,3,4,5,6,7].includes(row.type)||![0,1].includes(row.side)||!(includeSuspended?[1,6,7,8]:[1,6]).includes(row.status)||![row.limitPrice,row.stopPrice,row.trailPrice].every(finiteNullable)
+     ||row.type===1&&!positive(row.limitPrice)||row.type===4&&!positive(row.stopPrice)||row.type===3&&(!positive(row.limitPrice)||!positive(row.stopPrice))||row.parentOrderId!=null&&!id(row.parentOrderId)||row.linkedOrderId!=null&&!id(row.linkedOrderId))fail('Practice order state unavailable.');
   }else{
    if(![1,2].includes(row.type)||!positive(row.averagePrice)||positionContracts.has(row.contractId))fail('Practice position state unavailable.');
    positionContracts.add(row.contractId);
@@ -181,7 +188,7 @@ function validateOpenRows(rows,accountId,kind){
  }
  return rows.map(row=>({...row}));
 }
-async function readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now=Date.now,previouslyVerified=false}){
+async function readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now=Date.now,previouslyVerified=false,includeSuspended=false}){
  if(typeof token!=='string'||!token||!id(accountId)||!contract(contractId)||signal?.aborted)fail('Practice snapshot unavailable.');
  const start=now();
  const accountRead=()=>post('Account/search',{onlyActiveAccounts:true},token,signal,fetcher);
@@ -191,7 +198,7 @@ async function readPracticeSnapshot({token,accountId,contractId,signal,fetcher,n
  };
  const stateReads=()=>[
   post('Contract/searchById',{contractId},token,signal,fetcher),
-  post('Order/searchOpen',{accountId},token,signal,fetcher),
+  includeSuspended?post('Order/v2/query',{filter:{accountId,statuses:[1,6,7,8]},pageSize:500,pageOffset:0,includeTotalCount:true},token,signal,fetcher):post('Order/searchOpen',{accountId},token,signal,fetcher),
   post('Position/searchOpen',{accountId},token,signal,fetcher)
  ];
  // For first contact, identify Practice before requesting its state. On an
@@ -208,7 +215,8 @@ async function readPracticeSnapshot({token,accountId,contractId,signal,fetcher,n
  }
  const c=meta.contract;
  if(signal?.aborted||now()-start>15000||now()<start||c?.id!==contractId||!positive(c.tickSize)||typeof c.activeContract!=='boolean')fail('Exact contract or fresh account state unavailable.');
- return {accountId,accounts:accounts.map(a=>({...a})),contractId,tickSize:c.tickSize,activeContract:c.activeContract,orders:validateOpenRows(open.orders,accountId,'order'),positions:validateOpenRows(net.positions,accountId,'position')};
+ if(includeSuspended&&(!Array.isArray(open.orders)||!Number.isSafeInteger(open.totalCount)||open.totalCount!==open.orders.length))fail('Complete working and suspended order state unavailable.');
+ return {accountId,accounts:accounts.map(a=>({...a})),contractId,tickSize:c.tickSize,activeContract:c.activeContract,orders:validateOpenRows(open.orders,accountId,'order',includeSuspended),positions:validateOpenRows(net.positions,accountId,'position')};
 }
 // Match explicit provider evidence, never infer that absence of a working
 // order proves cancellation or execution. Partial fills and unexpected
@@ -230,15 +238,26 @@ function reconciledOutcome(ack,state,evidence){
  const place=command.route==='Order/place';
  const type=place?body.type:before?.type,side=place?body.side:before?.side,qty=place?body.size:before?.size;
  if(row.type!==type||row.side!==side||row.size!==qty||!Number.isSafeInteger(row.fillVolume)||row.fillVolume<0||row.fillVolume>qty)return null;
- const otherOrders=items=>items.filter(r=>r.id!==orderId).map(r=>[r.id,r.type,r.side,r.size,r.status,r.limitPrice??null,r.stopPrice??null,r.fillVolume??null]).sort((a,b)=>a[0]-b[0]);
+ const nativeBracket=place&&body.stopLossBracket&&body.takeProfitBracket;
+ const children=nativeBracket?orders.filter(r=>r.parentOrderId===orderId):[];
+ const bracketMatches=parentStatus=>{
+  if(!nativeBracket)return true;
+  const stop=children.filter(c=>c.type===4),target=children.filter(c=>c.type===1);
+  if(children.length!==2||stop.length!==1||target.length!==1||children.some(c=>c.side!==1-side||c.size!==qty||c.status!==(parentStatus===2?1:8)))return false;
+  const anchor=parentStatus===2?row.filledPrice:type===1?body.limitPrice:body.stopPrice;
+  if(!positive(anchor))return false;
+  const direction=side===0?1:-1;
+  return Math.abs(stop[0].stopPrice-(anchor-direction*body.stopLossBracket.ticks*state.tickSize))<state.tickSize/100&&Math.abs(target[0].limitPrice-(anchor+direction*body.takeProfitBracket.ticks*state.tickSize))<state.tickSize/100;
+ };
+ const otherOrders=items=>items.filter(r=>r.id!==orderId&&(!nativeBracket||r.parentOrderId!==orderId)).map(r=>[r.id,r.type,r.side,r.size,r.status,r.limitPrice??null,r.stopPrice??null,r.fillVolume??null,r.parentOrderId??null,r.linkedOrderId??null]).sort((a,b)=>a[0]-b[0]);
  if(canonical(otherOrders(orders))!==canonical(otherOrders(beforeOrders)))return null;
  const open=orders.find(r=>r.id===orderId);
  if(command.route==='Order/cancel')return row.status===3&&row.fillVolume===0&&!open&&samePositions?'cancelled':null;
  const price=type===1?body.limitPrice:type===4?body.stopPrice:null;
  const matchesPrice=r=>type===2||(type===1?r.limitPrice:r.stopPrice)===price;
  if(!matchesPrice(row))return null;
- if([1,6].includes(row.status)&&row.fillVolume===0&&open&&[1,6].includes(open.status)&&open.type===type&&open.side===side&&open.size===qty&&(open.fillVolume==null||open.fillVolume===0)&&matchesPrice(open)&&samePositions)return place?'working':'modified';
- if(place&&row.status===2&&row.fillVolume===qty&&!open&&orders.length===0&&positions.length===1&&positions[0].type===(side===0?1:2)&&positions[0].size===qty)return 'filled';
+ if([1,6].includes(row.status)&&row.fillVolume===0&&open&&[1,6].includes(open.status)&&open.type===type&&open.side===side&&open.size===qty&&(open.fillVolume==null||open.fillVolume===0)&&matchesPrice(open)&&samePositions&&bracketMatches(row.status))return place?'working':'modified';
+ if(place&&row.status===2&&row.fillVolume===qty&&!open&&orders.length===children.length&&positions.length===1&&positions[0].type===(side===0?1:2)&&positions[0].size===qty&&bracketMatches(2))return 'filled';
  return null;
 }
 async function readPracticeOrderEvidence({token,ack,signal,fetcher,now=Date.now}){
@@ -273,7 +292,7 @@ async function sendPracticeMutation(route,body,token,signal,fetcher){
 // The caller must bind the device session to the selected
 // account/contract and invalidate it on workspace/connection changes.
 // isReady must synchronously check the current UI identity and feed gate.
-async function createPracticeDeviceExecution({username,apiKey,accountId,contractId,secure,signal,isReady,beforeSend,fetcher=fetch,now=Date.now}){
+async function createPracticeDeviceExecution({username,apiKey,accountId,contractId,secure,signal,isReady,beforeSend,includeSuspended=false,fetcher=fetch,now=Date.now}){
  if(!secure||!id(accountId)||!contract(contractId)||!username||!apiKey||!signal||typeof isReady!=='function'||signal.aborted)fail('Secure personal-device execution unavailable.');
  const auth=await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher);
  username='';apiKey='';
@@ -285,7 +304,7 @@ async function createPracticeDeviceExecution({username,apiKey,accountId,contract
  let previouslyVerified=false;
  const read=async()=>{
   ready();
-  const snapshot=await readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now,previouslyVerified});
+  const snapshot=await readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now,previouslyVerified,includeSuspended});
   ready();previouslyVerified=true;return snapshot;
  };
  try{await read();}catch(e){clear();signal.removeEventListener('abort',clear);throw e;}
@@ -305,7 +324,7 @@ async function createPracticeDevicePreview(options){
 // after the fresh confirmation snapshot. No new session may clear it.
 async function createGuardedPracticeEntry({guard,management=false,...options}){
  if(!guard||guard.blocked())fail('Practice submission interlock locked.');
- const engine=await createPracticeDeviceExecution({...options,beforeSend:()=>guard.mark()});
+ const engine=await createPracticeDeviceExecution({...options,includeSuspended:management,beforeSend:()=>guard.mark()});
  return Object.freeze({
   preview:action=>{if(!(management?['place','modify','cancel','close','breakeven']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
   confirmPracticeCommand:ticket=>{if(!(management?MUTATION_ROUTES.has(ticket?.route):ticket?.route==='Order/place'))fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmPracticeCommand(ticket));},

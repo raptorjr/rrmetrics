@@ -6,7 +6,7 @@ const HUB='wss://rtc.topstepx.com/hubs/';
 const RS='\x1e';
 const {decodeMarketEvent}=require('./projectxMarketEvents');
 const STEPS=['Browser REST preflight','Authentication','Account retrieval','Contract discovery','User WebSocket','User subscription','Market WebSocket','Quote subscription','Live quotes','Live trades'];
-const ROUTES=new Set(['Auth/loginKey','Account/search','Contract/search','Contract/searchById','History/retrieveBars','Position/searchOpen','Order/searchOpen','Order/search']);
+const ROUTES=new Set(['Auth/loginKey','Account/search','Contract/search','Contract/searchById','History/retrieveBars','Position/searchOpen','Order/searchOpen','Order/search','Order/v2/query']);
 const METHODS={user:new Set(['SubscribeAccounts','SubscribeOrders','SubscribePositions','SubscribeTrades']),market:new Set(['SubscribeContractQuotes','SubscribeContractTrades'])};
 class DiagnosticError extends Error {}
 const fault=(message,code=null,retryAfterMs=null)=>Object.assign(new DiagnosticError(message),{code,retryAfterMs});

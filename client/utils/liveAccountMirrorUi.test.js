@@ -27,9 +27,15 @@ test('Live and Virtual use the same workspace geometry and shared ticket/account
  assert.match(live,/<OpenTradingPositions positions=\{positions\} orders=\{orders\} readOnly/);
  assert.match(live,/mirrorMarketRows\(view,focused\?\.id\)/);
  assert.match(ticket,/<fieldset disabled=\{readOnly\}/);
- assert.match(positions,/if\(!readOnly\)onClose/);
- assert.match(positions,/if\(!readOnly\)onCancel/);
- assert.doesNotMatch(live,/liveRequest\(|onClose=|onCancel=|onOrderModify=|onPositionModify=|paperMode|demoProviderMode/);
+ assert.match(positions,/if\(!readOnly\|\|manageProvider\)onClose/);
+ assert.match(positions,/if\(!readOnly\|\|manageProvider\)onCancel/);
+ assert.doesNotMatch(live,/liveRequest\(|onPositionModify=|paperMode|demoProviderMode/);
+ assert.match(live,/practiceProviderName\(account.name\)/);
+ assert.match(live,/!practiceEditable\|\|a\?\.contractId!==key\|\|a.accountId!==account\?\.id/);
+ assert.match(live,/practiceEnabled&&practiceAccess===practiceKey/);
+ const practice=read('../components/pages/PracticeEntryTicket.jsx');
+ assert.match(practice,/createGuardedPracticeEntry\(\{guard,management:true/);
+ assert.match(practice,/manageProvider=\{connected\}/);
  assert.match(live,/<ChartGrid [\s\S]*?liveMode[\s\S]*?markets=\{chartData.markets\}/);
  assert.match(live,/onMarketFocus=\{setChartFocus\}/);
 });

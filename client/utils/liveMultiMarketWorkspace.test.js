@@ -16,7 +16,8 @@ test('Live grid uses supplied live series, not historical replay, and keeps pape
 
 test('provider overlays never expand host execution permission',()=>{
  const grid=read('../components/pages/ReplayTradeCanvasGrid.jsx');
- assert.match(grid,/const canInteract=widget=>\(isExecution\(widget\)\|\|\(liveMode&&liveRef\.current\.demoProviderMode/);
+ assert.match(grid,/const canInteract=widget=>\(isExecution\(widget\)\|\|\(liveMode&&\(liveRef\.current\.demoProviderMode/);
+ assert.match(grid,/liveRef.current.practiceProviderMode&&liveRef.current.providerOverlays\?\.\[widget.getSymbol\(\)\]\?\.practiceEditable/);
  assert.match(grid,/if\(liveMode&&!paperMode\)\{[\s\S]*?applyReadOnlyAccountOverlay[\s\S]*?return;/);
  assert.match(grid,/if\(allowed\)interactionRef\.current\[/);
  assert.match(grid,/if\(liveMode\)\{chart\.setFeatures\(\{trading:true\}\);chart\.setTradingLocked\(false\);\}/);

@@ -1054,3 +1054,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Live Practice: first explicitly confirmed direct-device market/limit/stop entry for verified Practice accounts. A durable browser-origin unresolved submission interlock prevents duplicate attempts after uncertain responses or session replacement. Explicit read-only verification, no broker order relay, no automatic retries, other accounts and management controls remain read-only. Actual provider acceptance pending.
 
 - Live Practice: explicit confirmed cancellation, price modification, full position close when no working orders remain, and breakeven of a unique full-size opposite stop. Shared chart existing order drag/cancel/close and sidebar management wired for selected verified Practice contract only; no inferred bracket linkage.
+
+- Practice native Auto OCO entry protection: optional stop and target ticks, direct complete working/suspended-order preflight, and explicit parent/child reconciliation. No emulated OCO or automatic provider setting changes.
