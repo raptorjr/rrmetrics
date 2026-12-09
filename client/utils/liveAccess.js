@@ -1,7 +1,7 @@
 // Same-origin. Unlock exchanges the key for an HttpOnly trusted-device proof.
 const {secureOrigin}=require('./liveDiagnostics');
 async function liveRequest(action,key,body={},signal,fetcher=fetch){
- if(!['connections','session','mirror','mirror-settings','market-catalogue','market-bars','market-history-probe','market-archive-step','market-archive-range','market-continuous-preview','market-intraday-coverage','market-registry','selection','journal-statistics','journal-history','lock'].includes(action))throw Error('Invalid Live access operation');
+ if(!['connections','session','mirror','mirror-settings','market-catalogue','market-bars','market-history-probe','market-archive-step','market-archive-range','market-continuous-preview','market-intraday-coverage','market-registry','selection','journal-statistics','journal-history','journal-chart-executions','lock'].includes(action))throw Error('Invalid Live access operation');
  if(key!=null&&!/^[a-f0-9]{64}$/.test(key||''))throw Error('Enter your RR Live access key');
  let response;
  try{response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-RR-Live-Key':key}:{})},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});}
@@ -25,6 +25,7 @@ async function liveRequest(action,key,body={},signal,fetcher=fetch){
  if(action==='mirror'&&(!Array.isArray(data?.accounts)||!Array.isArray(data?.snapshots)||!Number.isFinite(data.accountReceivedAt)||!Number.isFinite(data.nextPollMs)||data.nextPollMs<4000))throw Error('Invalid mirror response');
  if(action==='journal-statistics'&&(data?.connectionId!==body.connectionId||data?.accountId!==body.accountId||!['available','incomplete','unimported'].includes(data?.status)))throw Error('Invalid journal statistics response');
  if(action==='journal-history'&&(data?.connectionId!==body.connectionId||data?.accountId!==body.accountId||data?.scope!==body.scope||!['available','incomplete','unimported'].includes(data?.status)||!Array.isArray(data?.trades)||!Array.isArray(data?.grouped?.positions)||!Array.isArray(data?.otherExecutions)||!Number.isSafeInteger(data.page)||data.page<0||!Number.isSafeInteger(data.otherPage)||data.otherPage<0||data.total!==null&&(!Number.isSafeInteger(data.total)||data.total<0)||data.otherTotal!==null&&(!Number.isSafeInteger(data.otherTotal)||data.otherTotal<0)))throw Error('Invalid journal history response');
+ if(action==='journal-chart-executions'&&(data?.connectionId!==body.connectionId||data?.accountId!==body.accountId||!['available','incomplete','unimported'].includes(data?.status)||!Array.isArray(data?.trades)||data.trades.length>100000||!Array.isArray(data?.grouped?.positions)))throw Error('Invalid chart execution history response');
  return data;
 }
 module.exports={liveRequest};

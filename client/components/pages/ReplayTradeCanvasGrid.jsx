@@ -56,7 +56,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
-  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
+  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
   fullHeight, captureRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, chartLoadDiagnostics, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -133,7 +133,7 @@ const ReplayTradeCanvasGrid = ({
   const traceOverlayRef=useRef(new WeakMap()),traceWidgetIds=useRef(new WeakMap()),nextTraceWidgetId=useRef(0);
   const openId=position?.id,openFills=position?.fills;
   const chartExecutions=useMemo(()=>replayExecutionHistory(closedTrades,openId?{id:openId,fills:openFills}:null,executionHistory),[closedTrades,openId,openFills,executionHistory]);
-  const providerChartExecutions=useMemo(()=>liveChartExecutions(providerExecutionHistory,executionHistory),[providerExecutionHistory,executionHistory]);
+  const providerChartExecutions=useMemo(()=>liveChartExecutions(providerExecutionHistory,executionHistory,providerExecutionScope,providerExecutionDay),[providerExecutionHistory,executionHistory,providerExecutionScope,providerExecutionDay]);
   const executionOptions=useMemo(()=>({connect:executionHistory.connect,quantities:executionHistory.quantities,formatTime:ms=>practiceTimeLabel(ms/1000,practiceSession)}),[executionHistory.connect,executionHistory.quantities,practiceSession]);
   const restoredRef = useRef(false);
   const pendingLiveViewsRef=useRef(new Map());
@@ -935,7 +935,7 @@ const ReplayTradeCanvasGrid = ({
       {marketFavoriteError&&<div className="absolute top-3 right-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{marketFavoriteError}<button type="button" className="ml-2 underline" onClick={()=>setMarketFavoriteError('')}>Dismiss</button></div>}
       {sharedIndicatorError&&<div className="absolute top-3 right-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{sharedIndicatorError}<button className="ml-2 underline" onClick={()=>void sharedIndicatorsRef.current?.retry()}>Retry</button></div>}
       {!liveMode&&(!marketSeries||onGoTo)&&<ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>}
-      <ReplayTradingSettings dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} showNavigation={showNavigation} onNavigationChange={setShowNavigation} spec={spec}
+      <ReplayTradingSettings followStatistics={liveMode&&!paperMode&&!demoProviderMode&&providerExecutionScope!==null} dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} showNavigation={showNavigation} onNavigationChange={setShowNavigation} spec={spec}
         executionHistory={executionHistory} onExecutionHistoryChange={setExecutionHistory} chartTheme={chartTheme} onChartThemeChange={chooseTheme} memory={memoryDraft} onMemoryChange={setMemoryDraft} pagedMode={pagedMode} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />
     </>
   );

@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {projectLiveExecutionHistory,liveChartExecutions}=require('./liveChartExecutions');
+const {projectLiveExecutionHistory,liveChartExecutions,mergeLiveExecutionHistory}=require('./liveChartExecutions');
 const A='CON.F.US.MGC.G27',B='CON.F.US.MGC.J27';
 const markets=[{key:A,displaySymbol:'MGCG7'},{key:B,displaySymbol:'MGCJ7'}];
 const leg=(id,side,contractId=A,extra={})=>({id,accountId:7,contractId,creationTimestamp:new Date(Date.UTC(2026,11,9,12,0,id)).toISOString(),price:3800+id/10,profitAndLoss:side===0?null:2,side,size:1,voided:false,...extra});
@@ -35,4 +35,28 @@ test('overlapping reconstructed groups do not duplicate execution markers',()=>{
  const chart=liveChartExecutions(p,{mode:'all'});
  assert.equal(chart.MGCG7.length,3);
  assert.ok(chart.MGCG7.every(t=>t.executions.length===1));
+});
+
+test('Follow statistics uses exit trading date, preserves earlier entry, fixed counts ignore selected period',()=>{
+ const at=(id,side,date)=>leg(id,side,A,{creationTimestamp:date});
+ const a=at(1,0,'2026-11-15T12:00:00Z'),b=at(2,1,'2026-11-15T13:00:00Z');
+ const c=at(3,0,'2026-12-01T12:00:00Z'),d=at(4,1,'2026-12-01T13:00:00Z');
+ const e=at(5,0,'2026-12-08T22:59:00Z'),f=at(6,1,'2026-12-08T23:01:00Z');
+ const p=projectLiveExecutionHistory({accountId:7,trades:[a,b,c,d,e,f],grouped:{positions:[group('older',a,b),group('month',c,d),group('today',e,f)]}},7,markets);
+ const ids=(scope,mode='all',count=2)=>liveChartExecutions(p,{mode,count},scope,'2026-12-09').MGCG7.map(t=>t.id);
+ assert.deepEqual(ids('today'),['today']);assert.deepEqual(ids('month'),['month','today']);assert.deepEqual(ids('account'),['older','month','today']);
+ assert.deepEqual(ids('today','custom'),['month','today']);assert.deepEqual(ids('account','last'),['today']);
+ assert.equal(liveChartExecutions(p,{mode:'all'},'today','2026-12-09').MGCG7[0].executions[0].time,Date.parse(e.creationTimestamp));
+});
+test('journal and recent provider history merge by exact identity, keep old fills and honor explicit corrections',()=>{
+ const a=leg(1,0),b=leg(2,1),c=leg(3,0),d=leg(4,1);
+ const stored={accountId:7,trades:[a,b,c,d],grouped:{positions:[group('old',a,b),group('same',c,d)]}};
+ const recent={accountId:7,trades:[c,d,leg(5,0)],grouped:{positions:[group('same-live',c,d)]}};
+ const merged=mergeLiveExecutionHistory(stored,recent,7);
+ assert.equal(merged.trades.length,5);
+ const p=projectLiveExecutionHistory(merged,7,markets);
+ assert.deepEqual(liveChartExecutions(p,{mode:'all'}).MGCG7.map(t=>t.id),['old','same-live','provider-leg:7:5']);
+ const corrected=projectLiveExecutionHistory(mergeLiveExecutionHistory(stored,{...recent,trades:[{...c,voided:true},d]},7),7,markets);
+ assert.deepEqual(liveChartExecutions(corrected,{mode:'all'}).MGCG7.map(t=>t.id),['old','provider-leg:7:4']);
+ assert.equal(mergeLiveExecutionHistory(stored,recent,8),null);
 });

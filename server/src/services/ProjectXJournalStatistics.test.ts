@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import {readProjectXJournalStatistics,readProjectXJournalHistory} from './ProjectXJournalStatistics';
+import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions} from './ProjectXJournalStatistics';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
 const now=Date.parse('2026-12-07T16:00:00Z');
 function fixture(){
@@ -64,5 +64,21 @@ test('journal history uses the same reconstructed account data, filters by exit 
  assert.equal(readProjectXJournalHistory(db,'u','b',7,'account',0,0,[],now).total,1);
  assert.equal(readProjectXJournalHistory(db,'v','a',7,'account',0,0,[],now).total,null);
  assert.equal(readProjectXJournalHistory(db,'u','a',999,'account',0,0,[],now).status,'unimported');
+ db.close();
+});
+
+test('chart history is account and owner scoped and includes all available rows independently of journal pagination',()=>{
+ const {db,trade}=fixture();
+ for(let i=0;i<30;i++){
+  const start=Date.parse('2026-12-06T12:00:00Z')+i*120000;
+  trade('a',7,10+i*2,new Date(start).toISOString(),new Date(start+60000).toISOString(),10);
+ }
+ trade('b',7,1,'2026-12-07T10:00:00Z','2026-12-07T11:00:00Z',100);
+ trade('a',8,1,'2026-12-07T10:00:00Z','2026-12-07T11:00:00Z',100);
+ const result=readProjectXJournalChartExecutions(db,'u','a',7,[],now);
+ assert.equal(result.trades.length,60);assert.equal(result.grouped.positions.length,30);
+ assert.equal(readProjectXJournalHistory(db,'u','a',7,'account',0,0,[],now).grouped.positions.length,25);
+ assert.equal(readProjectXJournalChartExecutions(db,'v','a',7,[],now).trades.length,0);
+ assert.equal(readProjectXJournalChartExecutions(db,'u','a',99,[],now).status,'unimported');
  db.close();
 });

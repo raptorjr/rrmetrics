@@ -24,7 +24,7 @@ const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
 const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const {liveHistoryRows,friendlyContract}=require('../../utils/liveTradeHistory');
-const {projectLiveExecutionHistory}=require('../../utils/liveChartExecutions');
+const {projectLiveExecutionHistory,mergeLiveExecutionHistory}=require('../../utils/liveChartExecutions');
 const {liveTodayStatistics,liveAccountSummary}=require('../../utils/liveAccountStatistics');
 const {replayTradingDay}=require('../../utils/replayDailyStats');
 const format=(v,digits=8)=>Number.isFinite(v)?v.toLocaleString(undefined,{maximumFractionDigits:digits}):'—';
@@ -32,7 +32,7 @@ const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimum
 const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3';
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
-function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,visible,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails}){
+function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,requestChartExecutions,visible,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails}){
  const [marketByAccount,setMarketByAccount]=useState({});
  const [historySelection,setHistorySelection]=useState(null),[historyResult,setHistoryResult]=useState(null),[historyFailure,setHistoryFailure]=useState(null);
  const historyChoice=historySelection?.key===selectedKey?historySelection:{key:selectedKey,scope:'today',page:0,otherPage:0};
@@ -86,7 +86,23 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  useEffect(()=>{onChartStatus?.(chartStatus);},[chartStatus,onChartStatus]);
  const view=selected?mirrorView(snapshot,selected):{rows:[],positions:[],orders:[],trades:[],complete:false};
  const {rows}=view,account=rows[0]?.account,hasAccounts=!!account;
- const providerExecutionHistory=useMemo(()=>projectLiveExecutionHistory(chartEnabled?rows[0]?.history:null,chartEnabled?account?.id:null,chartData.markets),[chartEnabled,rows[0]?.history,account?.id,chartData.markets]);
+ const [chartExecutionResult,setChartExecutionResult]=useState(null),[chartExecutionFailure,setChartExecutionFailure]=useState(null);
+ const importedChartExecutions=chartEnabled&&chartExecutionResult?.key===selectedKey?chartExecutionResult.data:null;
+ useEffect(()=>{
+  setChartExecutionResult(null);setChartExecutionFailure(null);
+  if(!visible||!chartEnabled||!selectedKey||!requestChartExecutions)return;
+  const controller=new AbortController();let timer;
+  const load=async()=>{
+   try{
+    const data=await requestChartExecutions({accountId:Number(selected)},controller.signal);
+    if(!controller.signal.aborted){setChartExecutionResult({key:selectedKey,data});setChartExecutionFailure(null);}
+   }catch{if(!controller.signal.aborted)setChartExecutionFailure(selectedKey);}
+   finally{if(!controller.signal.aborted)timer=setTimeout(load,60000);}
+  };
+  void load();
+  return()=>{controller.abort();clearTimeout(timer);};
+ },[visible,chartEnabled,selectedKey,selected,requestChartExecutions]);
+ const providerExecutionHistory=useMemo(()=>projectLiveExecutionHistory(mergeLiveExecutionHistory(importedChartExecutions,chartEnabled?rows[0]?.history:null,account?.id),chartEnabled?account?.id:null,chartData.markets),[importedChartExecutions,chartEnabled,rows[0]?.history,account?.id,chartData.markets]);
  const {trades:liveTrades}=useMemo(()=>liveHistoryRows(rows[0]?.history,chartData.markets),[rows[0]?.history,chartData.markets]);
  const primary=selectLiveStartupMarket(chartData.markets,layout);
  const chartReady=chartEnabled&&layout!==undefined&&!!primary&&!!chartData.series[primary.displaySymbol];
@@ -147,10 +163,11 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  return <section data-live-workspace="true" className="flex flex-col overflow-hidden min-w-0 bg-bg-page text-text-primary" style={{height:'100dvh'}}>
   <TradingWorkspaceHeader left={left} account={<ReplayAccountPanel providerAccounts={accounts} providerGroup={group} providerGroups={accountGroups} selectedAccount={selectedKey??''} onSelectAccount={setSelected} disabled={locked||!accountGroups?.length} {...accountSummary} realizedLabel="Today P/L" currencyCode={account?.currencyCode??'USD'}/>} right={right}/>
   {notice}
+  {visible&&chartEnabled&&selectedKey&&(chartExecutionFailure===selectedKey||importedChartExecutions?.status==='incomplete')&&<p role="status" className="shrink-0 px-3 py-1 text-xs text-warning">Chart execution history may be incomplete · {chartExecutionFailure===selectedKey?'journal history refresh failed':'partial imported history'}.</p>}
   <TradingWorkspaceBody chart={<>
    {chartReady?<div className="relative flex flex-1 min-w-0 min-h-0" aria-busy={!gridReady}>
     <div inert={!gridReady} className={"relative flex flex-1 min-w-0 min-h-0"+(!gridReady?" opacity-0 pointer-events-none":"")}>
-    <ChartGrid key={connectionId+':'+chartRevision} liveMode hostStatus hostStatusAt={sessionClock} ticker={primary.displaySymbol} executionMarket={primary} markets={chartData.markets} marketSeries={chartData.series} providerOverlays={overlays.bySymbol} providerExecutionHistory={providerExecutionHistory}
+    <ChartGrid key={connectionId+':'+chartRevision} liveMode hostStatus hostStatusAt={sessionClock} ticker={primary.displaySymbol} executionMarket={primary} markets={chartData.markets} marketSeries={chartData.series} providerOverlays={overlays.bySymbol} providerExecutionHistory={providerExecutionHistory} providerExecutionScope={historyScope} providerExecutionDay={historyDay}
      captureRef={captureRef} drawingDiagnosticsRef={drawingDiagnosticsRef} dailyCandleDiagnosticsRef={dailyCandleDiagnosticsRef} holidayDiagnosticsRef={holidayDiagnosticsRef} dailySessionDiagnosticsRef={dailySessionDiagnosticsRef} chartLoadDiagnostics={chartLoadDiagnostics} restoreLayout={compatibleLiveLayout(layout,chartData.markets)} loadLiveSeries={symbol=>sourceRef.current?.load(symbol)} loadLiveHistory={(...args)=>sourceRef.current?.readHistoricalPage(...args)} loadRepresentativeArchive={symbol=>sourceRef.current?.readRepresentativeArchive(symbol)} onLiveSymbols={symbols=>sourceRef.current?.setVisible(symbols)} onMarketFocus={setChartFocus}
      fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={primary.availableTimeframes} baseCandles={chartData.series[primary.displaySymbol].candles} replayTime={Math.floor(Date.now()/1000)} spec={liveMarketSpec(primary.contract)} currentPrice={currentSeries?.price} onReady={setGridReady} onRestoreError={message=>{setGridReady(false);setLayoutError(message);}}/>
     </div>
@@ -172,7 +189,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
   </>}/>
   <TradingWorkspaceHistory title={historyTitle}><div className="p-3 space-y-2">
    <div className="flex flex-wrap gap-2 justify-between items-center">
-    <span className="text-xs text-text-secondary" title="This table shows stored executions; new trades appear here after import. Chart markers use the latest available rolling 24-hour provider execution history. Trading day rolls at 18:00 New York time.">{historyLabel}{history?.lastImportedAt?' · '+formatDateTimeEST(history.lastImportedAt):''}</span>
+    <span className="text-xs text-text-secondary" title="This table shows stored executions; new trades appear here after import. Chart markers combine available imported history and recent provider executions, using the chart execution settings. Trading day rolls at 18:00 New York time.">{historyLabel}{history?.lastImportedAt?' · '+formatDateTimeEST(history.lastImportedAt):''}</span>
    </div>
    <div aria-busy={historyPending} inert={historyRetained||historyError} className={'space-y-2'+(historyRetained||historyError?' opacity-60':'')}>
    {history?.status==='incomplete'&&<p role="status" className="text-xs text-warning">Some imported executions cannot be reconstructed safely.</p>}

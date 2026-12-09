@@ -50,6 +50,16 @@ export function readProjectXJournalStatistics(db:Db,userId:string,connectionId:s
  return {...meta,scopes:{today:scope(d=>d===day),month:scope(d=>d.startsWith(day.slice(0,7)+'-')),account:scope(()=>true)}};
 }
 
+// Chart execution history is independent of the paginated trade table.
+export function readProjectXJournalChartExecutions(db:Db,userId:string,connectionId:string,accountId:number,overrides:readonly string[]=[],now=Date.now()){
+ const {legs,active,positions,...meta}=readJournalAccount(db,userId,connectionId,accountId,overrides,now);
+ // Include void records so explicit corrections can suppress old markers.
+ // Corroborated reinstatements use the same canonical active set as statistics.
+ const activeIds=new Set(active.map(l=>l.id));
+ const trades=(legs??[]).map(l=>activeIds.has(l.id)&&l.voided?{...l,voided:false}:l);
+ return {accountId,status:meta.status,lastImportedAt:meta.lastImportedAt,trades,grouped:{positions,incomplete:meta.status==='incomplete'}};
+}
+
 // Reconstruct across the entire saved account before filtering; an entry
 // before the selected period must still accompany its closing trade.
 export type JournalHistoryScope='today'|'month'|'account';
