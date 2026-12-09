@@ -1,6 +1,6 @@
 # Device authentication
 
-Implemented on the RR Metrics development branch; activation on Babylon and physical passkey acceptance remain pending. This feature is for private, self-hosted use, not permission to expose RR Metrics publicly.
+Initial passkey enrollment and lock/unlock have been accepted by the owner on desktop and laptop on Babylon. A new device-request workflow is under development; no deployment of this extension yet. This feature is for private, self-hosted use, not permission to expose RR Metrics publicly.
 
 ## Operation
 
@@ -29,3 +29,7 @@ Before enabling on Babylon: use the existing deployment procedure, verify curren
 No production deployment, actual broker actions, or physical device enrollment performed by the assistant.
 
 Shared Babylon instructions: `4d2c2fb`.
+
+## Device-request extension checkpoint
+
+Approved design: a locked new browser requests access by name, receives a matching six-digit code and five-minute browser-bound request. An existing signed-in credential must perform a fresh assertion tied to its current session, request ID and matching code. Approval is not a login and never renews the approving session. The approved browser creates its own passkey; consuming the authorization and inserting the verified credential/session must be atomic. The recovery key remains the independent emergency path. Pending requests are bounded; deny/cancel/expiry/revocation prevent use. History retains at most 100 terminal records for up to 30 days. No persistent browser-side tokens other than HttpOnly cookies. Persistence and ceremony hooks prepared; HTTP, UI and testing still pending.

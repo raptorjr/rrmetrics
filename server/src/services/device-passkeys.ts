@@ -78,7 +78,7 @@ export class DevicePasskeys {
     }
   }
 
-  async finishRegistration(owner: string, binding: string, ticket: unknown, name: unknown, response: RegistrationResponseJSON, authorized: AuthorizationCheck) {
+  async finishRegistration(owner: string, binding: string, ticket: unknown, name: unknown, response: RegistrationResponseJSON, authorized: AuthorizationCheck, consumeAuthorization?: AuthorizationCheck) {
     if (!validBinding(binding) || !authorized()) return null;
     const challenge = this.store.consumeChallenge(this.scope(owner, 'register', binding), ticket);
     if (!challenge || typeof name !== 'string' || !name.trim() || name.trim().length > 64 ||
@@ -93,7 +93,7 @@ export class DevicePasskeys {
       if (!userVerified || credential.id !== response.id || credential.publicKey.length === 0 ||
           !Number.isSafeInteger(credential.counter) || credential.counter < 0) return null;
       return this.store.registerVerifiedAndIssueSession(owner, { ...this.site, id: credential.id, name: name.trim(),
-        publicKey: credential.publicKey, counter: credential.counter });
+        publicKey: credential.publicKey, counter: credential.counter }, Date.now(), consumeAuthorization);
     } catch {
       // Never log verifier exceptions: they can contain credential identifiers,
       // submitted client data, challenges, or other untrusted input.
@@ -101,9 +101,9 @@ export class DevicePasskeys {
     }
   }
 
-  async beginLogin(owner: string, binding: string) {
+  async beginLogin(owner: string, binding: string, expectedCredential?: string) {
     if (!validBinding(binding) || !this.store.isEnabled(owner)) return null;
-    const credentials = this.store.listCredentials(owner).filter(c => sameSite(c, this.site));
+    const credentials = this.store.listCredentials(owner).filter(c => sameSite(c, this.site) && (!expectedCredential || c.id === expectedCredential));
     if (credentials.length === 0) return null;
     const scope = this.scope(owner, 'login', binding), pending = this.store.issueChallenge(scope);
     if (!pending) return null;
@@ -122,11 +122,18 @@ export class DevicePasskeys {
   }
 
   async finishLogin(owner: string, binding: string, ticket: unknown, response: AuthenticationResponseJSON) {
+    return this.finishAssertion(owner,binding,ticket,response,undefined,credential => this.store.issueSession(owner,credential.id));
+  }
+
+  // The callback runs synchronously after a verified, one-use assertion and
+  // credential generation/counter recheck. Approval never issues a login session.
+  async finishAssertion<T>(owner: string, binding: string, ticket: unknown, response: AuthenticationResponseJSON,
+    expectedCredential: string | undefined, complete: (credential: { id: string; generation: string }) => T): Promise<T | null> {
     if (!validBinding(binding) || !this.store.isEnabled(owner)) return null;
     const challenge = this.store.consumeChallenge(this.scope(owner, 'login', binding), ticket);
     if (!challenge || !credentialId(response?.id) || !topLevelClientData(response.response?.clientDataJSON)) return null;
     const credential = this.store.getCredential(owner, response.id);
-    if (!credential || !sameSite(credential, this.site)) return null;
+    if (!credential || !sameSite(credential, this.site) || (expectedCredential && credential.id !== expectedCredential)) return null;
     const handle = response.response?.userHandle;
     if (handle && handle !== userId(owner).toString('base64url')) return null;
     try {
@@ -143,7 +150,7 @@ export class DevicePasskeys {
       if (!current || current.generation !== credential.generation || !sameSite(current, this.site) ||
           !Buffer.from(current.publicKey).equals(Buffer.from(credential.publicKey)) ||
           !this.store.recordVerifiedLogin(owner, credential.id, credential.counter, verification.authenticationInfo.newCounter)) return null;
-      return this.store.issueSession(owner, credential.id);
+      return complete({id:credential.id,generation:credential.generation});
     } catch {
       return null;
     }

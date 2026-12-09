@@ -91,8 +91,9 @@ export class DeviceAuthStore {
     })();
   }
 
-  registerVerifiedAndIssueSession(owner: string, device: VerifiedDevice, now = Date.now()): { token: string; expiresAt: number } {
+  registerVerifiedAndIssueSession(owner: string, device: VerifiedDevice, now = Date.now(), consumeAuthorization?: () => boolean): { token: string; expiresAt: number } {
     return this.db.transaction(() => {
+      if (consumeAuthorization && !consumeAuthorization()) throw new Error('Enrollment authorization expired');
       this.registerVerified(owner, device, now);
       const session = this.issueSession(owner, device.id, now);
       if (!session) throw new Error('Device session could not be issued');
