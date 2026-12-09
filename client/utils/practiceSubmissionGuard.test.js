@@ -32,3 +32,16 @@ test('marker stays after thrown or interrupted submission; no automatic retry or
  await assert.rejects(a.runNew(()=>{a.mark();throw Error('network');}));
  assert.ok(f.data.has(KEY));assert.equal(f.guard().blocked(),true);
 });
+
+test('recovery record survives new guard, cannot be adopted while another tab sends or on changed evidence',async()=>{
+ const f=fixture(),a=f.guard(),b=f.guard();
+ await a.runNew(async()=>{
+  a.mark({scope:'fixture'});const r=b.recovery();assert.deepEqual(r.record,{scope:'fixture'});
+  await assert.rejects(b.runRecovery(r.marker,()=>assert.fail('interleaved')));
+  a.updateRecord({scope:'fixture',ack:true});
+  assert.notEqual(b.recovery().marker,r.marker);
+  assert.deepEqual(b.recovery().record,{scope:'fixture',ack:true});
+ });
+ await b.runRecovery(b.recovery().marker,()=>{assert.equal(b.owns(),true);b.clearVerified();});
+ assert.equal(a.blocked(),false);
+});

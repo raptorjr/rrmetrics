@@ -370,3 +370,29 @@ test('native bracket submission remains locked until parent and both exact linke
  state.orders.push({id:44,accountId,contractId,parentOrderId:42,status:8,type:1,side:1,size:2,limitPrice:3782.1});
  assert.equal((await engine.reconcile({release:true})).outcome,'working');assert.equal(engine.locked(),false);assert.equal(sends,1);
 });
+
+test('durable guarded recovery finds a lost entry acknowledgment by unique provider tag, never replays the write',async()=>{
+ const {createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+ const locks={request:async(_n,_o,fn)=>fn({})},guard=()=>createPracticeSubmissionGuard({storage,locks,nonce:()=> 'fixture-nonce'});
+ const at=Date.parse('2026-12-09T13:00:00Z'),now=()=>at;
+ let sends=0,row=null;
+ const fetcher=async(url,opts)=>{
+  const route=url.split('/api/')[1];
+  let payload={'Auth/loginKey':{token:'fixture-secret'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders:row?[row]:[],totalCount:row?1:0},'Position/searchOpen':{positions:[]},'Order/search':{orders:row?[row]:[]}}[route];
+  if(route==='Order/place'){const body=JSON.parse(opts.body);sends++;row={...orderRow,size:2,fillVolume:0,customTag:body.customTag,creationTimestamp:new Date(at).toISOString(),updateTimestamp:new Date(at).toISOString()};throw Error('lost response');}
+  if(!payload)throw Error('unexpected fixture route');
+  return {ok:true,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const config={management:true,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,isReady:()=>true,fetcher,now,makeTag:()=> 'rrp-fixture'};
+ const controller=new AbortController(),first=await createGuardedPracticeEntry({...config,guard:guard(),signal:controller.signal});
+ const ticket=await first.preview(place);
+ assert.equal(ticket.body.customTag,'rrp-fixture');
+ await assert.rejects(first.confirmPracticeCommand(ticket),/outcome unknown/);
+ controller.abort();assert.equal(data.size,1);assert.ok(!JSON.stringify([...data.values()]).includes('fixture-secret'));
+ const recovered=await createGuardedPracticeEntry({...config,guard:guard(),signal:new AbortController().signal});
+ assert.equal(recovered.recoveryOnly,true);
+ await assert.rejects(async()=>recovered.preview(place));
+ assert.deepEqual(await recovered.reconcile(),{outcome:'working',locked:false});
+ assert.equal(data.size,0);assert.equal(sends,1);
+});

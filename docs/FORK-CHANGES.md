@@ -1056,3 +1056,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Live Practice: explicit confirmed cancellation, price modification, full position close when no working orders remain, and breakeven of a unique full-size opposite stop. Shared chart existing order drag/cancel/close and sidebar management wired for selected verified Practice contract only; no inferred bracket linkage.
 
 - Practice native Auto OCO entry protection: optional stop and target ticks, direct complete working/suspended-order preflight, and explicit parent/child reconciliation. No emulated OCO or automatic provider setting changes.
+
+- Practice: durable scoped recovery evidence and unique entry tags permit read-only verification of interrupted submissions after reload. No automatic replay; credentials/tokens are not stored.
