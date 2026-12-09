@@ -137,6 +137,24 @@ function snapshotFingerprint(context){
 // must re-read matching account/contract state. No automatic mutation retries.
 // A failed/ambiguous response blocks further mutation in this session.
 // Reconciliation is intentionally explicit and requires a fresh read.
+// The provider error body is untrusted and may echo account data, order IDs,
+// prices or credentials. Export only fixed diagnostic vocabulary, HTTP status,
+// and bounded numeric API code. Never persist or copy arbitrary message text.
+const MUTATION_FAILURE_KINDS=['provider-response','http-error','invalid-response','transport-error','timeout','aborted'];
+const MESSAGE_TAGS=['position-bracket','bracket','modify','not-permitted','rejected','order-not-found','account','contract','quantity','price','tick','stop','limit','risk','permission','session','market-closed','pending','invalid','unsupported','other'];
+function safeMutationDiagnostic(value){
+ if(!value||!MUTATION_FAILURE_KINDS.includes(value.kind))return null;
+ return {kind:value.kind,httpStatus:Number.isInteger(value.httpStatus)&&value.httpStatus>=100&&value.httpStatus<=599?value.httpStatus:null,errorCode:Number.isInteger(value.errorCode)&&value.errorCode>=-9999&&value.errorCode<=9999?value.errorCode:null,success:typeof value.success==='boolean'?value.success:null,messagePresent:value.messagePresent===true,messageTags:MESSAGE_TAGS.filter(tag=>Array.isArray(value.messageTags)&&value.messageTags.includes(tag))};
+}
+function mutationDiagnostic(kind,httpStatus,data){
+ const msg=typeof data?.errorMessage==='string'?data.errorMessage.slice(0,2048):'';
+ const patterns=[['position-bracket',/position[ -]?brackets?/i],['bracket',/bracket|\boco\b/i],['modify',/modif|amend/i],['not-permitted',/not allow|not permit|cannot|can't|may not|prohibit/i],['rejected',/reject|denied/i],['order-not-found',/order.{0,30}not found|unknown order/i],['account',/account/i],['contract',/contract|instrument/i],['quantity',/quantity|\bsize\b/i],['price',/price/i],['tick',/tick/i],['stop',/stop/i],['limit',/limit/i],['risk',/risk/i],['permission',/permission|authoriz|forbidden/i],['session',/session|token|authenticat/i],['market-closed',/market.{0,20}closed/i],['pending',/pending/i],['invalid',/invalid/i],['unsupported',/unsupported|not support/i]];
+ const tags=patterns.filter(([,pattern])=>pattern.test(msg)).map(([tag])=>tag);
+ return safeMutationDiagnostic({kind,httpStatus,errorCode:data?.errorCode,success:data?.success,messagePresent:!!msg.trim(),messageTags:tags.length?tags:msg.trim()?['other']:[]});
+}
+class PracticeMutationFault extends Error{
+ constructor(report){super('Practice mutation response unavailable.');this.report=report;}
+}
 function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,beforeSend,onAcknowledged,onVerified,makeTag,recovery=null,durable=false,signal,now=Date.now}){
  if(typeof read!=='function'||typeof send!=='function')fail('Direct device adapter required.');
  let pending=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null;
@@ -173,9 +191,13 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    uncertain=true;ack=durable?attempt:null;
    let response;
    try{response=await send(command.route,{...command.body},signal);}
-   catch{fail('Order outcome unknown. Reconcile in TopstepX before continuing.');}
+   catch(error){
+    const providerResult=safeMutationDiagnostic(error instanceof PracticeMutationFault?error.report:mutationDiagnostic('transport-error',null,null));
+    if(durable){ack={...attempt,providerResult};onAcknowledged?.(ack);}
+    fail('Order outcome unknown. Reconcile in TopstepX before continuing.');
+   }
    const acknowledged=response?.success===true&&response.errorCode===0&&(command.route!=='Order/place'||id(response.orderId));
-   if(acknowledged||durable){ack={...attempt,orderId:command.route==='Order/place'&&id(response?.orderId)?response.orderId:attempt.orderId,acknowledged};if(durable)onAcknowledged?.(ack);}
+   if(acknowledged||durable){ack={...attempt,orderId:command.route==='Order/place'&&id(response?.orderId)?response.orderId:attempt.orderId,acknowledged,...(!acknowledged?{providerResult:safeMutationDiagnostic(response?.providerResult)??mutationDiagnostic('provider-response',null,response)}:{})};if(durable)onAcknowledged?.(ack);}
    if(!acknowledged)fail('Order result not confirmed. Reconcile in TopstepX before continuing.');
    return {acknowledged:true,orderId:command.route==='Order/place'?response.orderId:null,needsReconciliation:true};
   }finally{busy=false;}
@@ -445,8 +467,14 @@ async function sendPracticeMutation(route,body,token,signal,fetcher){
  try{
   if(controller.signal.aborted)fail('Practice execution unavailable.');
   const response=await fetcher('https://api.topstepx.com/api/'+route,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal});
-  if(!response.ok)fail('Practice outcome unavailable.');
-  return await response.json();
+  let data;
+  try{data=await response.json();}catch{throw new PracticeMutationFault(mutationDiagnostic(response.ok?'invalid-response':'http-error',response.status,null));}
+  if(!response.ok)throw new PracticeMutationFault(mutationDiagnostic('http-error',response.status,data));
+  if(!data||typeof data!=='object'||Array.isArray(data))throw new PracticeMutationFault(mutationDiagnostic('invalid-response',response.status,null));
+  return {success:data.success,errorCode:data.errorCode,orderId:data.orderId,providerResult:mutationDiagnostic('provider-response',response.status,data)};
+ }catch(error){
+  if(error instanceof PracticeMutationFault)throw error;
+  throw new PracticeMutationFault(mutationDiagnostic(signal?.aborted?'aborted':controller.signal.aborted?'timeout':'transport-error',null,null));
  }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
 }
 // The caller must bind the device session to the selected
@@ -486,11 +514,11 @@ async function createPracticeDevicePreview(options){
 // subsequent provider evidence. Never persist the authentication result or
 // full account lists; recovery never executes a stored command.
 function practiceRecoveryRecord(attempt){
- const {command,context,sentAt,orderId,acknowledged}=attempt;
+ const {command,context,sentAt,orderId,acknowledged,providerResult}=attempt;
  const scope=rows=>rows.filter(r=>r.accountId===context.accountId&&r.contractId===context.contractId);
  const fields=['id','accountId','contractId','type','status','side','size','limitPrice','stopPrice','trailPrice','averagePrice','creationTimestamp','updateTimestamp','fillVolume','parentOrderId','linkedOrderId'];
  const pick=row=>Object.fromEntries(fields.filter(k=>row[k]!==undefined).map(k=>[k,row[k]]));
- return {command:{route:command.route,body:{...command.body}},context:{accountId:context.accountId,contractId:context.contractId,tickSize:context.tickSize,orders:scope(context.orders).map(pick),positions:scope(context.positions).map(pick)},sentAt,orderId,acknowledged:acknowledged===true};
+ return {command:{route:command.route,body:{...command.body}},context:{accountId:context.accountId,contractId:context.contractId,tickSize:context.tickSize,orders:scope(context.orders).map(pick),positions:scope(context.positions).map(pick)},sentAt,orderId,acknowledged:acknowledged===true,...(safeMutationDiagnostic(providerResult)?{providerResult:safeMutationDiagnostic(providerResult)}:{})};
 }
 function validRecoveryRecord(record,accountId,contractId,now=Date.now()){
  const c=record?.context,b=record?.command?.body,route=record?.command?.route;
@@ -529,4 +557,4 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   canReconcile:()=>guard.owns()
  });
 }
-module.exports={summarizePracticeProtection,practiceProviderName,practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,createGuardedPracticeEntry,validRecoveryRecord,secureOrigin,PRACTICE_MAX_SIZE:MAX_SIZE};
+module.exports={safeMutationDiagnostic,summarizePracticeProtection,practiceProviderName,practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,createGuardedPracticeEntry,validRecoveryRecord,secureOrigin,PRACTICE_MAX_SIZE:MAX_SIZE};

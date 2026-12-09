@@ -625,3 +625,33 @@ test('unresolved modification can recover after external close only with exact t
  assert.equal(engine.locked(),true);evidence={...row,status:3};await engine.reviewFlatRecovery();await engine.confirmFlatRecovery();
  assert.equal(engine.locked(),false);assert.equal(sends,1);
 });
+
+test('failed modify captures bounded HTTP/API response diagnostic without persisting provider text or retrying',async()=>{
+ const {createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+ for(const mode of ['rejected','http-error','transport-error','invalid-response']){
+  data.clear();let sends=0;
+  const guard=createPracticeSubmissionGuard({storage,locks:{request:async(_n,_o,fn)=>fn({})},nonce:()=> 'fixture'});
+  const row={...orderRow,type:4,stopPrice:3770,limitPrice:null,fillVolume:0};
+  const fetcher=async(url)=>{
+   const route=url.split('/api/')[1];
+   if(route==='Order/modify'){
+    sends++;
+    if(mode==='transport-error')throw Error('private-token-12345');
+    if(mode==='invalid-response')return {ok:true,status:200,json:async()=>{throw Error('private-text');}};
+    return {ok:mode==='rejected',status:mode==='rejected'?200:403,json:async()=>({success:false,errorCode:3,errorMessage:'Cannot modify Position Brackets for account 123456; private-token-12345'})};
+   }
+   const payload={'Auth/loginKey':{token:'fixture-token'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders:[row],totalCount:1},'Position/searchOpen':{positions:[]}}[route];
+   if(!payload)throw Error('unexpected route');return {ok:true,status:200,json:async()=>({success:true,errorCode:0,...payload})};
+  };
+  const session=await createGuardedPracticeEntry({management:true,guard,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,fetcher});
+  const ticket=await session.preview({kind:'modify',orderId:row.id,price:3771});
+  await assert.rejects(session.confirmPracticeCommand(ticket),/outcome unknown|result not confirmed/);
+  const record=guard.recovery().record;
+  assert.equal(record.acknowledged,false);assert.equal(record.providerResult.kind,mode==='rejected'?'provider-response':mode);
+  assert.equal(record.providerResult.errorCode,['rejected','http-error'].includes(mode)?3:null);
+  if(['rejected','http-error'].includes(mode))assert.ok(record.providerResult.messageTags.includes('position-bracket'));
+  assert.ok(!JSON.stringify(record).includes('private-token'));assert.ok(!JSON.stringify(record).includes('123456'));assert.equal(session.locked(),true);
+  await assert.rejects(session.confirmPracticeCommand(ticket));assert.equal(sends,1);
+ }
+});
