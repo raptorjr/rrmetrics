@@ -863,7 +863,7 @@ const ReplayTradeCanvasGrid = ({
         }
       `}</style>
       <div className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
-      {marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
+      {marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} live={liveMode} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
       {historySlot&&historySummary.issues.length>0&&createPortal(
         <span className="relative inline-flex items-center group" data-rr-history-status>
           <button type="button" className="text-warning text-xs whitespace-nowrap focus-visible:outline focus-visible:outline-1" aria-label={historySummary.label+' — '+historyDetails} title={historyDetails}>

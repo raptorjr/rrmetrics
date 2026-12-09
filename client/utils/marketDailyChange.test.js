@@ -20,10 +20,24 @@ test('provider quote baseline works for any market without extra history request
  assert.equal(marketDailyChange({market,series,live:true,at:at+61}),null);
  assert.equal(quoteEvent({timestamp:new Date(at*1000).toISOString(),lastPrice:101}).previousClose,undefined);
 });
-test('REST fallback uses only exact known session closing candle and no arbitrary missing-day guess',()=>{
+test('live bootstrap never flashes candle-based daily change before the provider reference arrives',()=>{
  const series={status:'REST candles',receivedAt:at*1000,price:102,candles:bars.slice(0,3),baseTimeframe:'1m'};
- assert.equal(marketDailyChange({market,series,live:true,at}).percent,2);
- assert.equal(marketDailyChange({market,series:{...series,candles:[{time:prev-60,close:100},...bars.slice(1,3)]},live:true,at}),null);
+ // Candle close 100 disagrees with the provider previous close 101.
+ for(const status of ['REST candles','WebSocket · first candle partial','WebSocket · initial volume provisional','WebSocket · initial candle unverified','Connected','WebSocket · waiting for market data']){
+  assert.equal(marketDailyChange({market,series:{...series,status},live:true,at}),null);
+  assert.equal(marketDailyChange({market,series:{...series,status,sessionQuote:{ms:at*1000,price:102}},live:true,at}),null);
+ }
+ const reference={ms:at*1000,price:102,previousClose:101};
+ const result=marketDailyChange({market,series:{...series,status:'Connected',sessionQuote:reference},live:true,at});
+ assert.equal(result.baseline,101);
+ assert.equal(result.percent,1/101*100);
+ assert.equal(result.source,'Provider previous close');
+ const rollover=ts('2026-12-09T23:01:00Z');
+ const rolloverBars=[{time:ts('2026-12-09T21:59:00Z'),close:104},{time:rollover-60,close:105}];
+ const rolloverSeries={...series,status:'Connected',receivedAt:rollover*1000,price:105,candles:rolloverBars,sessionQuote:reference};
+ assert.equal(marketDailyChange({market,series:rolloverSeries,live:true,at:rollover}),null);
+ const newQuote={ms:rollover*1000,price:105,previousClose:103};
+ assert.equal(marketDailyChange({market,series:{...rolloverSeries,sessionQuote:newQuote},live:true,at:rollover}).percent,2/103*100);
 });
 
 test('session baseline survives sparse quotes and old reference timestamps but not rollover',()=>{

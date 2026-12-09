@@ -40,7 +40,12 @@ function marketDailyChange({market,series,live,at}){
   if((!fresh&&!stale)||!Number.isFinite(series.receivedAt)||at*1000-series.receivedAt>60000||series.receivedAt>at*1000+1000)return null;
   current=series.price;
   baseline=providerBaseline(market.instrument,quote,at);
-  if(valid(baseline))source='Provider previous close';
+  // Live must match the provider's daily-change reference. A regular
+  // session closing candle is not necessarily the provider's previous
+  // settlement/close. Never publish a provisional percentage during
+  // REST bootstrap, sparse streaming updates or a session rollover.
+  if(!valid(baseline))return null;
+  source='Provider previous close';
  }else if(step){
   current=atOrBefore(bars,at-step)?.close;
  }
@@ -54,8 +59,8 @@ function marketDailyChange({market,series,live,at}){
   if(!end||end>at)return null;
   const bar=atOrBefore(bars,end-step);
   if(!bar||bar.time+step!==end||!valid(bar.close))return null;
-  // Require an observed current-session bar as well (not an old quote).
-  const currentBar=atOrBefore(bars,live?at:at-step);
+  // Replay uses completed, revealed candles only.
+  const currentBar=atOrBefore(bars,at-step);
   if(!currentBar||currentBar.time<session.start)return null;
   baseline=bar.close;source='Prior regular session closing candle';
  }
