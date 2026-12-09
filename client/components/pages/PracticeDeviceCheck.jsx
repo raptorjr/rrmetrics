@@ -20,7 +20,7 @@ function PracticeDeviceCheck({accountId,onClose}){
  }
  return <AppModal title="Practice execution · device check" onCancel={onClose} busy={busy}>
   <form className="space-y-3 text-sm" onSubmit={run} autoComplete="off">
-   <p className="text-text-secondary">Check direct Topstep authentication from this browser and verify the selected Practice account. Babylon never receives these credentials. This check cannot submit orders.</p>
+   <p className="text-text-secondary">Check direct Topstep authentication from this browser and verify the account selected when this dialog opened. Babylon never receives these credentials. This check cannot submit orders.</p>
    <p className="text-warning text-xs">A new API-key login may affect an existing API session. Run only when ready to reconnect RR Metrics if necessary. No market subscription is opened.</p>
    <label className="block text-xs">Topstep API username<input ref={username} type="text" className={field} required disabled={busy||!secure} autoComplete="off"/></label>
    <label className="block text-xs">API key<input ref={apiKey} type="password" className={field} required disabled={busy||!secure} autoComplete="off"/></label>
