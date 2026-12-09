@@ -71,7 +71,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  const exit=(order,price)=>!demoBook&&series?.contract?.id===book?.contractId?potentialExit(order,price,book,spec):null;
  const demoBook=book?.editable||book?.contractId?.startsWith('RR-DEMO:');
  const palette=replayPositionColors(colorPosition,mark,spec,colors);
- chart.setTradingConfig({lineButtons:editable?(practice?{...readOnlyButtons,cancel:true,close:book.orders.length===0}:executionButtons):readOnlyButtons,tagSide,pricePrecision:spec.decimals,
+ chart.setTradingConfig({lineButtons:editable?(practice?{...readOnlyButtons,cancel:true,close:book.orders.length===0||book.practiceProtectedClose===true}:executionButtons):readOnlyButtons,tagSide,pricePrecision:spec.decimals,
   positionColors:palette,
   orderColor:(order,price)=>{const ctx=exit(order,price);if(!ctx)return undefined;const delta=(ctx.currentPrice-ctx.entryPrice)*(ctx.side==='sell'?-1:1);return delta<0?palette.loss:delta>0?palette.profit:colors?.info||'#4c8dff';},
   positionLabel:ctx=>{

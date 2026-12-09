@@ -1098,3 +1098,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice native protected scale-out experiment: explicit two-to-one reduction, one documented partial close, exact original stop and target both resized with unchanged prices and identity, two matching fresh account reads, durable lock on mismatch. Ordinary protected sizing still unavailable.
 
 - Practice native protected scale-in experiment: explicit one-to-two same-direction market entry with unique tag, exact fill and weighted average verification, original exits resized at unchanged prices, two fresh account snapshots, durable lock and terminal evidence for external flat recovery. No synthetic protection or retries.
+
+- Integrated accepted one-to-two, two-to-one and one-to-zero protected Practice paths into normal market BUY/SELL, position close and chart close controls; removed temporary test buttons. Retained operator native-bracket confirmation and direct account-wide validation, exact reconciliation and durable recovery. Other protected quantities and bracket creation remain unavailable.

@@ -112,7 +112,7 @@ test('provider exit candidates show entry-relative projected P/L and risk/profit
  apply(book,{...series,contract:{...series.contract,id:'CON.OTHER'}});assert.equal(capture.config.orderColor(sl,sl.price),undefined);
 });
 
-test('Practice management exposes only existing order drag/cancel and safe flat-order position close; other books remain locked',()=>{
+test('Practice management exposes existing order drag/cancel and eligible position close; other books remain locked',()=>{
  let capture={};
  const chart={setFeatures(){},setTradingLocked:v=>capture.locked=v,setTradingConfig:v=>capture.config=v,setOrders:v=>capture.orders=v,setPositions:v=>capture.positions=v};
  const now=Date.parse('2026-12-09T16:00:00Z'),s={status:'WebSocket · first candle partial',price:101,market:{instrument:'MNQ'},contract:{id:'CON.MNQ',tickSize:.25,tickValue:.5},livePriceObservation:{contractId:'CON.MNQ',price:101,receivedAt:now,observedAt:now}};
@@ -120,6 +120,8 @@ test('Practice management exposes only existing order drag/cancel and safe flat-
  const editable={...book,practiceEditable:true,orders:book.orders.map(o=>({...o,draggable:true}))};
  applyReadOnlyAccountOverlay(chart,editable,s,'right',[],()=> '',undefined,now);
  assert.equal(capture.locked,false);assert.equal(capture.config.lineButtons.cancel,true);assert.equal(capture.config.lineButtons.close,false);assert.equal(capture.config.lineButtons.addStops,false);assert.equal(capture.orders[0].draggable,true);
+ applyReadOnlyAccountOverlay(chart,{...editable,practiceProtectedClose:true},s,'right',[],()=> '',undefined,now);
+ assert.equal(capture.config.lineButtons.close,true);assert.equal(capture.config.lineButtons.addStops,false);
  applyReadOnlyAccountOverlay(chart,{...editable,orders:[]},s,'right',[],()=> '',undefined,now);
  assert.equal(capture.config.lineButtons.close,true);
  applyReadOnlyAccountOverlay(chart,editable,{...s,contract:{...s.contract,id:'CON.MGC'}},'right',[],()=> '',undefined,now);
