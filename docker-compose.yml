@@ -9,5 +9,6 @@ services:
       PORT: 8459
       DATA_DIR: /app/data
       APP_URL: http://192.168.1.2:8459
+      RR_DEVICE_ORIGIN: ${RR_DEVICE_ORIGIN:-}
     volumes:
       - /mnt/user/appdata/RRMetrics/data:/app/data

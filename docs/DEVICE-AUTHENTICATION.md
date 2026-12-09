@@ -18,6 +18,8 @@ Live authorization integration prepared: once sticky passkey activation exists, 
 
 Practice confirmation now checks current same-origin RR trading authorization immediately before the durable attempt marker and direct provider mutation. An expired/revoked grant or a failed local check prevents sending; no marker is created for that known pre-send failure. The provider bearer remains memory-only and provider-side revocation is outside RR control. Existing read-only reconciliation and all original Practice scope/price/confirmation checks remain intact.
 
+The standalone login/recovery/management interface and Settings → Security link are now wired to the global gate. Feature is opt-in: set RR_DEVICE_ORIGIN to the exact trusted HTTPS URL (for example https://rrmetrics.babylon.home) in the Docker Compose environment and use that origin. No default origin is inferred. First verified enrollment turns on mandatory authentication; do not remove this origin afterward. Locking or revoking a passkey ends app sessions; an open app polls status every 15 seconds and checks again on focus. Existing legacy operation remains before enrollment. No deployment or physical authenticator acceptance yet.
+
 ## Integration gates (not completed)
 
 - Use a maintained WebAuthn verification library and its exact resolved dependency lock. Verify challenge, RP ID, exact configured HTTPS origin, user verification, credential ownership and signature counter. Do not hand-roll WebAuthn cryptography. The existing RR access key is never stored in the browser or logged; verify it for recovery/enrollment and recheck authorization before committing registration. Bound and rate-limit attempts and issue/consume server-side challenges.

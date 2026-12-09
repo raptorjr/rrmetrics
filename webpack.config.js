@@ -4,6 +4,7 @@ const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 module.exports = {
     entry: {
         app: './client/trades.jsx',
+        deviceAccess: './client/device-access.js',
     },
     module: {
         rules: [

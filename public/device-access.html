@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Device access · RR Metrics</title>
+  <link rel="icon" href="/assets/img/logo.svg">
+  <link rel="stylesheet" href="/assets/deviceAccess.css">
+  <script src="/assets/deviceAccessBundle.js" defer></script>
+</head>
+<body>
+  <main class="device-card">
+    <header><img src="/assets/img/logo.svg" alt="" width="42" height="42"><div><h1>RR Metrics</h1><p>Device access</p></div></header>
+    <p id="device-status" role="status">Checking access…</p>
+    <p id="device-error" role="alert" hidden></p>
+    <section id="device-login" hidden>
+      <h2>Unlock RR Metrics</h2>
+      <p>Use Windows Hello, Face ID or another registered passkey. The session also unlocks Live and Practice trading where enabled.</p>
+      <button id="device-unlock" class="primary" type="button">Unlock with passkey</button>
+    </section>
+    <section id="device-enroll" hidden>
+      <details id="device-enroll-details">
+        <summary id="device-enroll-title">Add a passkey / recovery</summary>
+        <p id="device-enroll-description">Verify the administrator key, then create a passkey. Keep the key somewhere safe for recovery. Passkeys can be synced by your password manager.</p>
+        <form id="device-form" autocomplete="off">
+          <label for="device-name">Passkey name</label>
+          <input id="device-name" maxlength="64" required placeholder="e.g. Desktop or phone">
+          <label for="device-key">RR administrator access key</label>
+          <input id="device-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="64" required>
+          <button id="device-create" class="primary" type="submit">Create passkey</button>
+        </form>
+      </details>
+    </section>
+    <section id="device-management" hidden>
+      <h2>Registered passkeys</h2>
+      <p>Revoking a passkey signs out its RR sessions. It does not revoke provider tokens already issued outside RR.</p>
+      <ul id="device-list"></ul>
+      <div id="device-revoke-review" class="review" hidden>
+        <p id="device-revoke-warning"></p>
+        <div class="actions"><button id="device-revoke-cancel" type="button">Cancel</button><button id="device-revoke-confirm" type="button" class="danger">Revoke passkey</button></div>
+      </div>
+      <button id="device-logout" type="button">Lock RR Metrics</button>
+    </section>
+    <a id="device-continue" href="/trades" hidden>Continue to RR Metrics</a>
+  </main>
+</body>
+</html>

@@ -3,6 +3,8 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import type { Env, AuthContext } from './bindings';
 import { securityHeaders } from './middleware/security';
 import { authMiddleware } from './middleware/auth';
+import { deviceAuthMiddleware } from './middleware/device-auth';
+import deviceRoutes from './routes/device-auth';
 import uploadRoutes from './routes/uploads';
 import accountRoutes from './routes/account';
 import tradeRoutes from './routes/trade';
@@ -34,11 +36,13 @@ const app = new Hono<HonoEnv>();
 // Global middleware
 app.use('*', securityHeaders);
 app.use('*', authMiddleware);
+app.use('*', deviceAuthMiddleware);
 
 // Health check
 app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
 // API routes (must be before page routes to take precedence)
+app.route('/', deviceRoutes);
 app.route('/', uploadRoutes);
 app.route('/', accountRoutes);
 app.route('/', tradeRoutes);

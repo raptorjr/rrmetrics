@@ -897,6 +897,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
     { id: 'accounts', label: 'Account Management' },
     { id: 'tags', label: 'Tags' },
     { id: 'preferences', label: 'Preferences' },
+    { id: 'security', label: 'Security' },
   ];
 
   const toggleBroker = (id) => {
@@ -1476,6 +1477,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
       )}
 
       {activeTab === 'accounts' && <AccountManagementPanel triggerReload={triggerReload} />}
+      {activeTab === 'security' && <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3"><h3 className="text-sm font-semibold">Passkeys and browser access</h3><p className="text-sm text-text-secondary">Protect RR Metrics with a passkey, manage registered credentials, or lock this browser. Live and Practice use the same verified session after enrollment.</p><a href="/device-access" className="inline-flex rounded-lg border border-border bg-bg-input px-3 py-2 text-sm font-medium">Manage device access</a></section>}
 
       {/* Tags tab */}
       {activeTab === 'tags' && (

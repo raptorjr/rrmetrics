@@ -53,6 +53,31 @@ const App = () => {
     if (params.get('tab')) return params.get('tab');
     return 'dashboard';
   });
+  // A remote passkey revocation or fixed session expiry also locks an open
+  // tab, including pages whose data reads do not use authFetch.
+  useEffect(()=>{
+    if(window.location.protocol!=='https:')return;
+    let active=true, running=false, enabled=false;
+    const check=async()=>{
+      if(!active||running)return;
+      running=true;
+      try{
+        const response=await fetch('/api/device/status',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(8000)});
+        if(!active)return;
+        if(response.ok){
+          const data=await response.json();
+          if(!active)return;
+          enabled=enabled||data.enabled===true;
+          if(enabled&&data.authenticated!==true)window.location.replace('/device-access');
+        }else if(enabled&&(response.status===401||response.status===403))window.location.replace('/device-access');
+      }catch{}finally{running=false;}
+    };
+    const onVisible=()=>{if(document.visibilityState==='visible')void check();};
+    void check();
+    const interval=setInterval(check,15000);
+    window.addEventListener('focus',check);document.addEventListener('visibilitychange',onVisible);
+    return()=>{active=false;clearInterval(interval);window.removeEventListener('focus',check);document.removeEventListener('visibilitychange',onVisible);};
+  },[]);
   const [reloadTrades, setReloadTrades] = useState(0);
   const [trades, setTrades] = useState([]);
   const [accountBrokers, setAccountBrokers] = useState({});

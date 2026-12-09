@@ -12,7 +12,12 @@ const handleError = (message) => {
  * kept as the app's single API entry point. Name retained to avoid churn across
  * call sites.
  */
-const authFetch = async (url, options = {}) => fetch(url, options);
+const authFetch = async (url, options = {}) => {
+  const response = await fetch(url, options);
+  if (response.status === 401 && response.headers?.get('X-RR-Device-Auth') === 'required' && typeof window !== 'undefined')
+    window.location.replace('/device-access');
+  return response;
+};
 
 /**
  * Uploads a JPEG data URL to the local screenshot store and returns its public
