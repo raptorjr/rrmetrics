@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {replayMarketSymbol,revealedCount,toChartBars,canTradeReplayChart,guardMenuItems,layoutSymbols,cleanReplayLayout,loadContextSeries,verifyContextSource}=require('./replayChartMarkets');
+const {replayMarketSymbol,catalogueSymbols,revealedCount,toChartBars,canTradeReplayChart,guardMenuItems,layoutSymbols,cleanReplayLayout,loadContextSeries,verifyContextSource}=require('./replayChartMarkets');
 const markets=[{instrument:'MGC',sourceSymbol:'MGCZ6',key:'MGC::MGCZ6',label:'MGCZ6',baseTimeframe:'10s'},{instrument:'MNQ',sourceSymbol:'MNQZ6',key:'MNQ::MNQZ6',label:'MNQZ6',baseTimeframe:'1m'},{instrument:'MGC',sourceSymbol:'MGCG7',key:'MGC::MGCG7',label:'MGCG7',baseTimeframe:'1m'}];
 const [gold,nasdaq,otherGold]=markets.map(replayMarketSymbol);
 test('all markets reveal only fully elapsed source bars at the common timestamp',()=>{
@@ -91,4 +91,13 @@ test('menu trace observes rejected and accepted selections without changing the 
  assert.equal(count,1);assert.deepEqual(observed,[['Limit Buy 1',true],['Limit Buy 1',false]]);
  const broken=guardMenuItems([{label:'Buy',onSelect:()=>count++}],()=>true,()=>{throw Error('diagnostics failed');});
  broken[0].onSelect();assert.equal(count,2);
+});
+
+test('symbol selector catalogue is alphabetical without mutating market order',()=>{
+ const original=markets.map(m=>m.key);
+ const input=[{displaySymbol:'MNQZ6',label:'Nasdaq'},{displaySymbol:'ESZ6',label:'S&P'},{displaySymbol:'MGCG7',label:'Gold'}];
+ assert.deepEqual(catalogueSymbols(input).map(row=>row.symbol),['ESZ6','MGCG7','MNQZ6']);
+ assert.deepEqual(input.map(row=>row.displaySymbol),['MNQZ6','ESZ6','MGCG7']);
+ assert.deepEqual(catalogueSymbols(markets).map(row=>row.symbol),[otherGold,gold,nasdaq]);
+ assert.deepEqual(markets.map(m=>m.key),original);
 });

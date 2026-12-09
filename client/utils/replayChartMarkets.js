@@ -9,7 +9,7 @@ function replayMarketSymbol(market) {
   return market.sourceSymbol ? market.instrument+' ['+market.sourceSymbol+']' : market.instrument;
 }
 function catalogueSymbols(markets) {
-  return markets.map(market=>({symbol:replayMarketSymbol(market),description:market.label,type:'futures'}));
+  return markets.map(market=>({symbol:replayMarketSymbol(market),description:market.label,type:'futures'})).sort((a,b)=>a.symbol.localeCompare(b.symbol,'en'));
 }
 function revealedCount(candles,baseTimeframe,replayTime) {
   const interval=timeframeSeconds(baseTimeframe);
