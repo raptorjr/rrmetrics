@@ -1,0 +1,28 @@
+name: Resolve passkey dependency lock
+on:
+  push:
+    branches: [feature/passkey-auth-deps]
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve audited-library dependency versions
+        run: |
+          cp package-lock.json "$RUNNER_TEMP/before.json"
+          npm install --package-lock-only --ignore-scripts --save-exact --no-fund --no-audit @simplewebauthn/server@13.3.0 @simplewebauthn/browser@13.3.0
+          node - <<'NODE'
+          const fs=require('fs');
+          const old=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/before.json')),fresh=JSON.parse(fs.readFileSync('package-lock.json'));
+          const delta={changed:Object.fromEntries(Object.entries(fresh.packages).filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(old.packages[k]))),removed:Object.keys(old.packages).filter(k=>!(k in fresh.packages))};
+          console.log('LOCK_DELTA_BEGIN');
+          console.log(JSON.stringify(delta));
+          console.log('LOCK_DELTA_END');
+          NODE
