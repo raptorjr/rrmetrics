@@ -47,22 +47,22 @@ test('management preserves type and quantity, rejects wrong account/contract and
 test('fresh explicit preview, single send, acknowledgment is not a fill, reconciliation stays locked',async()=>{
  const calls=[],session=createPracticeExecution({read:async()=>context(),send:async(route,body)=>{calls.push({route,body});return {success:true,errorCode:0,orderId:42};}});
  const ticket=await session.preview(place);assert.equal(calls.length,0);
- assert.deepEqual(await session.confirm(ticket),{acknowledged:true,orderId:42,needsReconciliation:true});
+ assert.deepEqual(await session.confirmPracticeCommand(ticket),{acknowledged:true,orderId:42,needsReconciliation:true});
  assert.equal(calls.length,1);assert.equal(session.locked(),true);
- await assert.rejects(session.confirm(ticket),/locked/);
+ await assert.rejects(session.confirmPracticeCommand(ticket),/locked/);
  assert.equal((await session.reconcile()).locked,true);assert.equal(calls.length,1);
 });
 test('changed identity, stale preview, duplicate confirmations and unknown transport outcomes never retry',async()=>{
  let at=1000,state=context(),calls=0;
  const session=createPracticeExecution({read:async()=>state,send:async()=>{calls++;throw Error('network');},now:()=>at});
  let ticket=await session.preview(place);state={...state,contractId:'CON.F.US.MNQ.Z26'};
- await assert.rejects(session.confirm(ticket),/changed/);assert.equal(calls,0);
+ await assert.rejects(session.confirmPracticeCommand(ticket),/changed/);assert.equal(calls,0);
  state=context();ticket=await session.preview(place);at+=15000;
- await assert.rejects(session.confirm(ticket),/expired/);assert.equal(calls,0);
+ await assert.rejects(session.confirmPracticeCommand(ticket),/expired/);assert.equal(calls,0);
  ticket=await session.preview(place);
- await assert.rejects(session.confirm({...ticket}),/expired/);assert.equal(calls,0);
+ await assert.rejects(session.confirmPracticeCommand({...ticket}),/expired/);assert.equal(calls,0);
  ticket=await session.preview(place);
- const sent=session.confirm(ticket);
- await assert.rejects(session.confirm(ticket),/locked/);
+ const sent=session.confirmPracticeCommand(ticket);
+ await assert.rejects(session.confirmPracticeCommand(ticket),/locked/);
  await assert.rejects(sent,/outcome unknown/);assert.equal(calls,1);assert.equal(session.locked(),true);
 });

@@ -94,7 +94,7 @@ function createPracticeExecution({read,send,signal,now=Date.now}){
    return ticket;
   }finally{busy=false;}
  }
- async function confirm(ticket){
+ async function confirmPracticeCommand(ticket){
   ready();const entry=pending;pending=null;
   if(!entry||entry.ticket!==ticket||now()>=entry.until)fail('Practice confirmation expired.');
   busy=true;
@@ -124,6 +124,6 @@ function createPracticeExecution({read,send,signal,now=Date.now}){
    return {state,locked:uncertain};
   }finally{busy=false;}
  }
- return {preview,confirm,reconcile,locked:()=>busy||uncertain||!active()};
+ return {preview,confirmPracticeCommand,reconcile,locked:()=>busy||uncertain||!active()};
 }
 module.exports={practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,secureOrigin};
