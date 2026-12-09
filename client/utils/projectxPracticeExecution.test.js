@@ -2,14 +2,14 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,createGuardedPracticeEntry}=require('./projectxPracticeExecution');
 const accountId=17,contractId='CON.F.US.MGC.G27';
-const account={id:accountId,name:'PRACTICE',canTrade:true,isVisible:true};
+const account={id:accountId,name:'PRACTICE',canTrade:true,isVisible:true,simulated:true};
 const context=()=>({accountId,accounts:[account],contractId,tickSize:.1,activeContract:true,orders:[],positions:[]});
 const place={kind:'place',side:'buy',type:'limit',quantity:2,price:3780.1};
 test('Practice eligibility requires fresh matching ID and recognized original provider name, never merely simulated or user alias',()=>{
  assert.equal(practiceEligibility([account],17),true);
  for(const name of ['PRAC-V2','PRAC-V2-123456','PRAC-V2-ABC-123'])assert.equal(practiceEligibility([{...account,name}],17),true);
  for(const name of ['PRAC-V20-123','PRAC-V2X-123','XFA-PRAC-V2-123','Practice']){assert.equal(practiceEligibility([{...account,name}],17),false);}
- for(const a of [{...account,name:'COMBINE'},{...account,name:'PRACTICE-unknown'},{...account,name:'XFA',displayName:'Practice',simulated:true},{...account,canTrade:false},{...account,isVisible:false}])assert.equal(practiceEligibility([a],17),false);
+ for(const a of [{...account,name:'COMBINE'},{...account,name:'PRACTICE-unknown'},{...account,name:'XFA',displayName:'Practice',simulated:true},{...account,canTrade:false},{...account,isVisible:false},{...account,simulated:false},{...account,simulated:undefined}])assert.equal(practiceEligibility([a],17),false);
  assert.equal(practiceEligibility([account,account],17),false);
  assert.equal(practiceEligibility([account],18),false);
 });
@@ -480,4 +480,21 @@ test('durable management reads the exact acknowledged order ID, independent of h
  await assert.rejects(session.reconcile(),/evidence unavailable/);assert.equal(guard.blocked(),true);
  wrong=false;assert.deepEqual(await session.reconcile(),{outcome:'cancelled',locked:false});
  assert.equal(sends,1);assert.equal(evidenceReads,2);
+});
+
+test('read-only verification can continue when market feed is unavailable, but cannot send another order',async()=>{
+ const at=Date.parse('2026-12-09T13:00:00Z'),now=()=>at;
+ let feed=true,scope=true,sends=0;
+ const row={...orderRow,size:2,fillVolume:0,creationTimestamp:new Date(at).toISOString(),updateTimestamp:new Date(at).toISOString()};
+ const fetcher=async(url)=>{
+  const route=url.split('/api/')[1];
+  let payload={'Auth/loginKey':{token:'fixture-token'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/searchOpen':{orders:sends?[row]:[]},'Position/searchOpen':{positions:[]},'Order/search':{orders:[row]}}[route];
+  if(route==='Order/place'){sends++;payload={orderId:42};}
+  if(!payload)throw Error('unexpected route');return {ok:true,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const session=await createPracticeDeviceExecution({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>feed&&scope,isReadReady:()=>scope,fetcher,now});
+ await session.confirmPracticeCommand(await session.preview(place));feed=false;
+ assert.equal((await session.reconcile({release:true})).outcome,'working');
+ await assert.rejects(session.preview(place),/not ready/);assert.equal(sends,1);
+ scope=false;await assert.rejects(session.reconcile(),/not ready/);
 });

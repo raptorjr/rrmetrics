@@ -35,6 +35,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
  const marketReady=fresh(ready,series,instrument),blocked=guard.blocked();
  const recovery=guard.recovery(),canRecover=blocked&&validRecoveryRecord(recovery?.record,accountId,contractId);
  const recoverable=canRecover&&ready;
+ const readReady=identity=>{const s=scope.current;return !!s&&s.ready&&s.accountId===identity.accountId&&s.contractId===identity.contractId;};
  function disconnect(){
   if(running.current||guard.owns())return;
   controller.current?.abort();controller.current=null;session.current=null;setConnected(false);setBusy(false);setShowLogin(false);setTicket(null);setError('');setResult('');
@@ -47,7 +48,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   try{
    const recoveryLogin=guard.blocked();
    const readyForSession=recoveryLogin?identity=>{const s=scope.current;return !!s&&s.accountId===identity.accountId&&s.contractId===identity.contractId&&s.ready;}:isReady;
-   const next=await createGuardedPracticeEntry({guard,management:true,username:name,apiKey:key,accountId,contractId,secure,signal:c.signal,isReady:readyForSession});
+   const next=await createGuardedPracticeEntry({guard,management:true,username:name,apiKey:key,accountId,contractId,secure,signal:c.signal,isReady:readyForSession,isReadReady:readReady});
    if(controller.current!==c||c.signal.aborted)return;
    session.current=next;setConnected(true);setShowLogin(false);
   }catch{
@@ -142,7 +143,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   <OpenTradingPositions positions={position?[{...position,closeDisabled:!canManage||orders.length>0}]:[]} orders={orders.map(o=>({...o,cancelDisabled:!canManage||![1,4].includes(o.providerType)||![1,6].includes(o.providerStatus)}))} readOnly manageProvider={connected} onClose={(_market,id)=>close(id)} onCancel={(_market,id)=>cancel(id)} onModify={(_market,id)=>modify(id)} available={accountAvailable} staleSnapshot={staleSnapshot} compactMarkDetails liveMarks/>
   {edit&&<AppModal title="Modify Practice order" onCancel={()=>setEdit(null)}><form className="space-y-3 text-sm" onSubmit={e=>{e.preventDefault();const action={kind:'modify',orderId:edit.id,price:Number(edit.price)};setEdit(null);void previewAction(action);}}><label className="block text-xs">New order price<input type="number" step={spec.tickSize} required value={edit.price} onChange={e=>setEdit(old=>({...old,price:e.target.value}))} className={field}/></label><div className="flex justify-end gap-2"><button type="button" className={button} onClick={()=>setEdit(null)}>Cancel</button><button type="submit" className={button} disabled={!marketReady||blocked}>Review change</button></div></form></AppModal>}
   {result&&<p role="status" className="text-xs text-text-secondary">{result}</p>}
-  {blocked&&<div role="status" className="rounded border border-border p-2 text-xs space-y-2"><p className="text-warning">Practice submissions locked. {guard.owns()?'Verify the last submission before continuing.':canRecover?'Reconnect to verify the previous submission; no order will be resent.':'An unresolved submission or unavailable browser interlock prevents new orders. Select the original Practice account and contract. Check TopstepX if recovery evidence is unavailable.'}</p>{guard.owns()&&connected&&<button type="button" className={button} disabled={busy||!(session.current?.recoveryOnly?ready:marketReady)} onClick={reconcile}>Verify order outcome</button>}</div>}
+  {blocked&&<div role="status" className="rounded border border-border p-2 text-xs space-y-2"><p className="text-warning">Practice submissions locked. {guard.owns()?'Verify the last submission before continuing.':canRecover?'Reconnect to verify the previous submission; no order will be resent.':'An unresolved submission or unavailable browser interlock prevents new orders. Select the original Practice account and contract. Check TopstepX if recovery evidence is unavailable.'}</p>{guard.owns()&&connected&&<button type="button" className={button} disabled={busy||!ready} onClick={reconcile}>Verify order outcome</button>}</div>}
   {showLogin&&<AppModal title="Connect Practice execution" busy={busy} onCancel={()=>{setShowLogin(false);setError('');}}><form className="space-y-3 text-sm" onSubmit={connect} autoComplete="off">
    <p className="text-xs text-text-secondary">Authenticate directly on this device for {accountLabel} · {marketLabel}. Only verified Practice accounts are eligible. Each submission requires explicit confirmation. A new API login may affect existing API sessions. Risk and strategy panels remain advisory.</p>
    <label className="block text-xs">Topstep API username<input ref={username} type="text" className={field} required disabled={busy} autoComplete="off"/></label>

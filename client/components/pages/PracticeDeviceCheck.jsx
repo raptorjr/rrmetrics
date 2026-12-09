@@ -31,7 +31,7 @@ function PracticeDeviceCheck({accountId,contractId,marketLabel,onClose}){
     <p>Direct authentication: passed</p>
     <p>Selected account identity: {result.selectedMatched?'matched':'not matched'}</p>
     <p>Provider label: {result.label}</p>
-    <p>Tradable and visible: {result.canTrade&&result.visible?'yes':'no'}</p>
+    <p>Tradable and visible: {result.canTrade&&result.visible?'yes':'no'}</p><p>Provider simulated flag: {result.simulated===null?'missing':result.simulated?'yes':'no'}</p>
     <p className={result.eligible?'text-positive':'text-warning'}>{result.eligible?'Practice identity verified for the prototype.':'Practice identity not verified; execution stays disabled.'}</p>
     {result.executionRead&&<><p>Exact contract: {result.executionRead.activeContract?'matched, active':'matched, inactive'}</p><p>Open orders and positions: verified ({result.executionRead.orders} orders, {result.executionRead.positions} positions across account)</p></>}
     {result.bracketEvidence&&<div className="border border-border rounded p-2 space-y-1">

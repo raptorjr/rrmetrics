@@ -17,7 +17,7 @@ function practiceProviderName(name){
 function practiceEligibility(accounts,accountId){
  if(!id(accountId)||!Array.isArray(accounts)||accounts.length>50)return false;
  const matches=accounts.filter(a=>a?.id===accountId);
- return matches.length===1&&practiceProviderName(matches[0].name)&&matches[0].canTrade===true&&matches[0].isVisible===true;
+ return matches.length===1&&practiceProviderName(matches[0].name)&&matches[0].canTrade===true&&matches[0].isVisible===true&&matches[0].simulated===true;
 }
 async function checkPracticeDevice({username,apiKey,accountId,contractId,secure,signal,fetcher,includeBracketEvidence=false,clock=()=>performance.now()}){
  if(!secure||!id(accountId)||!username||!apiKey||signal?.aborted)fail('Secure personal-device check unavailable.');
@@ -34,7 +34,7 @@ async function checkPracticeDevice({username,apiKey,accountId,contractId,secure,
  if(signal?.aborted||!Array.isArray(result.accounts)||result.accounts.length>50)fail('Provider account list unavailable.');
  const selected=result.accounts.filter(a=>a?.id===accountId);
  const label=selected.length!==1?'unmatched':selected[0].name==='PRACTICE'?'exact-practice':practiceProviderName(selected[0].name)?'practice-v2':typeof selected[0].name==='string'&&/^PRACTICE(?:[-_ ]|$)/i.test(selected[0].name)?'practice-like':'other';
- const report={directAuthentication:true,selectedMatched:selected.length===1,label,eligible:practiceEligibility(result.accounts,accountId),canTrade:selected.length===1&&selected[0].canTrade===true,visible:selected.length===1&&selected[0].isVisible===true,timings:{authenticationMs,accountMs}};
+ const report={directAuthentication:true,selectedMatched:selected.length===1,label,eligible:practiceEligibility(result.accounts,accountId),canTrade:selected.length===1&&selected[0].canTrade===true,visible:selected.length===1&&selected[0].isVisible===true,simulated:selected.length===1&&typeof selected[0].simulated==='boolean'?selected[0].simulated:null,timings:{authenticationMs,accountMs}};
  // Check the selected exact delivery and current account state without
  // exposing identifiers, prices, credentials or raw provider payloads.
  if(report.eligible&&contractId){
@@ -187,7 +187,7 @@ function createPracticeExecution({read,send,readOrderEvidence,beforeSend,onAckno
   busy=true;pending=null;
   try{
    const evidence=ack&&readOrderEvidence&&(ack.orderId!==null||ack.command.body.customTag)?await readOrderEvidence(ack):null;
-   const state=await read();
+   const state=await read('reconcile');
    if(!active()||!practiceEligibility(state?.accounts,state?.accountId)||!contract(state.contractId)||!Array.isArray(state.orders)||!Array.isArray(state.positions))fail('Practice reconciliation unavailable.');
    const outcome=ack?reconciledOutcome(ack,state,evidence):null;
    if(release===true&&outcome){uncertain=false;ack=null;}
@@ -376,7 +376,7 @@ async function sendPracticeMutation(route,body,token,signal,fetcher){
 // The caller must bind the device session to the selected
 // account/contract and invalidate it on workspace/connection changes.
 // isReady must synchronously check the current UI identity and feed gate.
-async function createPracticeDeviceExecution({username,apiKey,accountId,contractId,secure,signal,isReady,beforeSend,onAcknowledged,makeTag,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now}){
+async function createPracticeDeviceExecution({username,apiKey,accountId,contractId,secure,signal,isReady,isReadReady=isReady,beforeSend,onAcknowledged,makeTag,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now}){
  if(!secure||!id(accountId)||!contract(contractId)||!username||!apiKey||!signal||typeof isReady!=='function'||signal.aborted)fail('Secure personal-device execution unavailable.');
  const auth=await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher);
  username='';apiKey='';
@@ -384,15 +384,15 @@ async function createPracticeDeviceExecution({username,apiKey,accountId,contract
  if(typeof token!=='string'||!token||signal.aborted)fail('Provider authentication unavailable.');
  const clear=()=>{token=null;};
  signal.addEventListener('abort',clear,{once:true});
- const ready=()=>{if(signal.aborted||!token||isReady({accountId,contractId})!==true)fail('Practice execution not ready.');};
+ const ready=purpose=>{if(signal.aborted||!token||(purpose==='reconcile'?isReadReady:isReady)({accountId,contractId})!==true)fail('Practice execution not ready.');};
  let previouslyVerified=false;
- const read=async()=>{
-  ready();
+ const read=async(purpose)=>{
+  ready(purpose);
   const snapshot=await readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now,previouslyVerified,includeSuspended});
-  ready();previouslyVerified=true;return snapshot;
+  ready(purpose);previouslyVerified=true;return snapshot;
  };
  try{await read();}catch(e){clear();signal.removeEventListener('abort',clear);throw e;}
- const engine=createPracticeExecution({read,signal,now,beforeSend,onAcknowledged,makeTag,recovery,durable,readOrderEvidence:async ack=>{ready();const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready();return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
+ const engine=createPracticeExecution({read,signal,now,beforeSend,onAcknowledged,makeTag,recovery,durable,readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
  return {preview:engine.preview,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,locked:()=>!token||signal.aborted||engine.locked()};
 }
 

@@ -1068,3 +1068,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice submissions now attempt one automatic read-only reconciliation after acknowledgment; manual verification remains available for inconclusive responses. No mutation is retried.
 
 - Practice: exact provider order-ID evidence for acknowledged submissions; bounded, complete delivery-filtered v2 lookup for lost entry acknowledgments. Read-only device check can report anonymized working/suspended order relationships to investigate native Position Brackets without changing account settings.
+
+- Practice eligibility additionally requires the provider's documented simulated=true flag. Read-only reconciliation can proceed when the market feed is unavailable, provided the same selected account/contract and account readiness remain valid; mutation gates unchanged.
