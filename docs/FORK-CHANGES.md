@@ -1078,3 +1078,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice acceptance: inspect and copy redacted current-contract order evidence directly from the already-authenticated execution session, including while mutation interlock is locked. Refresh is read-only; no additional login, mutation or interlock release.
 
 - Live position stream now projects validated explicit full position updates and exact zero-size closures immediately, with scoped REST reconciliation and bounded fallback. Working order rows distinguish likely full-size position SL/TP by red/green instead of buy/sell alone (presentation only, no assumed native linkage).
+
+- Practice partial-close verification now records redacted mismatch details, consults bounded closing execution history when net side/quantity match but identity/average changes, and offers explicit two-read flat recovery only for acknowledged partial closes after external cleanup. No mutation retry or general unlock.

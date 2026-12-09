@@ -559,3 +559,22 @@ test('connected guarded Practice inspection is scoped and redacted, uses no new 
  assert.equal(logins,1);assert.equal(sends,1);
  scope=false;await assert.rejects(session.inspectProtection(),/not ready/);
 });
+
+test('acknowledged partial reduction with changed average price requires independent matching reduction evidence',async()=>{
+ const p={...positionRow,size:2};let state={...context(),positions:[p]},evidence=false,sends=0;
+ const engine=createPracticeExecution({read:async()=>state,send:async()=>{sends++;return {success:true,errorCode:0};},readReductionEvidence:async()=>evidence});
+ await engine.confirmPracticeCommand(await engine.preview({kind:'partialClose',positionId:p.id,quantity:1}));
+ state={...context(),positions:[{...p,size:1,averagePrice:3780.2}]};
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ assert.equal(engine.diagnostic().averagePriceMatches,false);
+ evidence=true;assert.equal((await engine.reconcile({release:true})).outcome,'reduced');assert.equal(sends,1);
+});
+test('acknowledged partial-close interlock can recover only after two scoped flat reads and explicit confirmation, never resend',async()=>{
+ const p={...positionRow,size:2};let state={...context(),positions:[p]},sends=0;
+ const engine=createPracticeExecution({read:async()=>state,send:async()=>{sends++;return {success:true,errorCode:0};}});
+ await engine.confirmPracticeCommand(await engine.preview({kind:'partialClose',positionId:p.id,quantity:1}));
+ await assert.rejects(engine.reviewFlatRecovery(),/not verified flat/);
+ state=context();assert.equal(await engine.reviewFlatRecovery(),true);
+ state={...context(),orders:[orderRow]};await assert.rejects(engine.confirmFlatRecovery(),/not verified flat/);assert.equal(engine.locked(),true);
+ state=context();await engine.reviewFlatRecovery();assert.equal(await engine.confirmFlatRecovery(),true);assert.equal(engine.locked(),false);assert.equal(sends,1);
+});
