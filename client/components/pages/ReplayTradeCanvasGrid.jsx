@@ -6,6 +6,7 @@ const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPalette
 const {restoreReplayGridViews,syncReplayJumpViews}=require('../../utils/replayChartViewport');
 const {liveChartUpdate,replaceLiveChartSeries}=require('../../utils/liveChartUpdates');
 const {liveChartStatus,liveCandleNotice,liveCountdownTimeframe}=require('../../utils/liveChartStatus');
+const {liveHistoryWarnings}=require('../../utils/liveHistoryWarnings');
 const {captureDrawingDiagnostics}=require('../../utils/liveDrawingDiagnostics');
 const {captureDailyCandleDiagnostics}=require('../../utils/liveDailyCandleDiagnostics');
 const {dailySessionWindow,compareDailySessions}=require('../../utils/liveDailySessionComparison');
@@ -775,6 +776,13 @@ const ReplayTradeCanvasGrid = ({
     const widgets=gridRef.current?.getWidgets()||[],widget=widgets[Math.min(activeChartRef.current,widgets.length-1)];
     if(widget)interactionRef.current.onMarketFocus?.(marketFor(widget.getSymbol())?.key);
   },[gridRevision,activeChart]);
+  const historyWidgets=liveMode&&hostStatus?gridRef.current?.getWidgets()??[]:[];
+  const historySummary=liveHistoryWarnings(historyWidgets.map((widget,index)=>{
+    const symbol=widget.getSymbol(),timeframe=widget.getTimeframe();
+    return {index,symbol,timeframe,loading:widgetStateRef.current.get(widget)?.loading,history:nativeHistoryEnabled&&supportsLiveHistory(timeframe)?historyFor(timeframe).status(symbol,timeframe):null,candleNotice:timeframe==='1d'?null:liveCandleNotice(seriesFor(symbol)?.status)};
+  }));
+  const historySlot=historyWidgets[Math.min(activeChart,historyWidgets.length-1)]?.getSlot('statusBar.right');
+  const historyDetails=historySummary.issues.map(p=>'Chart '+p.pane+' · '+p.symbol+' '+p.timeframe+': '+p.details.join('; ')).join('\n');
   return (
     <>
       {/* Shared toolbar/status bar leave the widget's feature-scoped root. Keep replay-only visibility rules on the workspace. */}
@@ -846,21 +854,23 @@ const ReplayTradeCanvasGrid = ({
         }
       `}</style>
       <div className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
+      {historySlot&&historySummary.issues.length>0&&createPortal(
+        <span className="relative inline-flex items-center group" data-rr-history-status>
+          <button type="button" className="text-warning text-xs whitespace-nowrap focus-visible:outline focus-visible:outline-1" aria-label={historySummary.label+' — '+historyDetails} title={historyDetails}>
+            {historySummary.label}
+          </button>
+          <span role="tooltip" className="hidden group-hover:block group-focus-within:block absolute right-0 bottom-full mb-2 z-50 w-72 max-w-[80vw] whitespace-pre-line rounded-md border border-border bg-bg-surface p-2 text-xs text-text-primary shadow-lg pointer-events-none">{historyDetails}</span>
+        </span>,historySlot,'history-status')}
       {gridRef.current?.getWidgets().map((widget,index)=>{
         const state=widgetStateRef.current.get(widget),cell=hostRef.current?.querySelectorAll('.tcw-grid-cell')[index];
         const series=cacheRef.current.get(widget.getSymbol());
         const history=historyStatus(widget);
         const rawLiveStatus=liveMode&&!(nativeHistoryEnabled&&widget.getTimeframe()==='1d')?seriesFor(widget.getSymbol())?.status:null;
         const historyNotice=nativeHistoryEnabled&&supportsLiveHistory(widget.getTimeframe())?historyFor(widget.getTimeframe()).status(widget.getSymbol(),widget.getTimeframe()):null;
-        const representative=!!representativeRef.current&&supportsLiveHistory(widget.getTimeframe());
-        const liveStatus=(hostStatus?liveCandleNotice(rawLiveStatus):rawLiveStatus)||(historyNotice?.error?'History request failed':historyNotice?.initialPending?'Loading historical candles…':historyNotice?.pending?'Loading older candles…':null);
-        if(representative&&cell&&!state?.loading)return createPortal(
-          <div role="status" className={'absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs '+(historyNotice?.representativeStatus==='representative'&&!historyNotice?.error&&!historyNotice?.tailUnavailable&&!liveStatus?'text-text-secondary':'text-warning')}>
-            {widget.getTimeframe()==='1d'?'Representative daily history':'Representative continuous history'}{historyNotice?.representativeStatus==='exact-only'?' · Exact delivery (no valid candidate)':historyNotice?.error?' · History unavailable':liveStatus?' · '+liveStatus:!historyNotice?.representativeStatus?' · Current delivery until history loads':''}
-            {historyNotice?.tailUnavailable?' · Native daily refresh unavailable':''}
-            {historyNotice?.missingDays>0?' · '+historyNotice.missingDays+' missing weekday labels':''}
-            {historyNotice?.exhausted?' · Available history limit reached':''}
-          </div>,cell,'live-status-'+index);
+        const liveStatus=(hostStatus?null:rawLiveStatus)||(historyNotice?.error?'History request failed':historyNotice?.initialPending?'Loading historical candles…':historyNotice?.pending?'Loading older candles…':null);
+        // Host Live history warnings are aggregated in the shared status bar.
+        // Preserve the blocking initial-load and Virtual replay notices.
+        if(liveMode&&hostStatus&&!state?.loading)return null;
         if(liveMode&&liveStatus&&liveStatus!=='Connected'&&cell&&!state?.loading)return createPortal(<div role="status" className="absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs text-warning shadow-sm">{liveStatus}</div>,cell,'live-status-'+index);
         const behind=!pagedMode&&series?.loader&&series.loader.nextPageStart+timeframeSeconds(series.baseTimeframe)<=replayTime;
         const waiting=pagedMode&&history!=='ready';

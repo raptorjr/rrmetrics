@@ -124,7 +124,7 @@ async function verifyPreview() {
     assert.deepEqual(errors, []);
     await dialog.getByRole('button', { name: 'Close' }).click();
     await page.getByRole('button', { name: 'Open Live fixture' }).click();
-    const liveStatus = page.getByRole('status').filter({hasText:/Representative daily history/});
+    const liveStatus = page.locator('[data-live-workspace] [data-rr-history-status]');
     assert.equal(await page.getByRole('checkbox',{name:/Representative continuous history/}).count(),0);
     const providerSwitch=page.getByRole('switch',{name:'Connect Fixture provider'});
     assert.equal(await providerSwitch.getAttribute('aria-checked'),'false');
@@ -134,7 +134,10 @@ async function verifyPreview() {
     await page.waitForFunction(()=>document.querySelector('[role="switch"]').getAttribute('aria-checked')==='false');
     await page.waitForFunction(()=>!!window.releaseLiveArchive);
     await page.evaluate(()=>window.releaseLiveArchive());
-    await page.getByRole('status').filter({hasText:/1 missing weekday labels/}).waitFor({timeout:10000});
+    await liveStatus.getByRole('button',{name:/1 missing weekday labels/}).waitFor({timeout:10000});
+    await liveStatus.getByRole('button').focus();
+    await liveStatus.getByRole('tooltip').filter({hasText:/Chart 1 · MGC 1d/}).waitFor();
+    assert.equal(await page.getByText('Representative daily history',{exact:true}).count(),0);
     await page.waitForFunction(()=>[...document.querySelectorAll('[data-live-workspace] canvas')].some(canvas=>canvas.width>300&&canvas.height>100));
     await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount>=81);
     assert.equal(await page.evaluate(()=>window.liveFixtureChart().chartData.at(-1).close),3810);
@@ -145,11 +148,11 @@ async function verifyPreview() {
     };
     await selectTimeframe('1h');
     await liveStatus.waitFor({state:'detached'});
-    await page.getByRole('status').filter({hasText:/Representative continuous history/}).waitFor();
+    assert.equal(await page.getByText('Representative continuous history',{exact:true}).count(),0);
     await page.waitForFunction(()=>!window.liveFixtureChart?.());
     await selectTimeframe('1d');
     await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount>=81);
-    await liveStatus.waitFor();
+    await liveStatus.getByRole('button',{name:/1 missing weekday labels/}).waitFor();
     await page.getByRole('button',{name:'Open drawing fixture'}).click();
     await page.waitForFunction(()=>!!window.drawingFixture);
     await page.evaluate(()=>window.drawingFixture.pick('horizontalLine'));

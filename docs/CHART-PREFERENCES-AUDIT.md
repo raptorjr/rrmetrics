@@ -22,3 +22,7 @@ The renderer now uses the overlap switch for right-axis overlay indicator tags a
 - RR Metrics built successfully and the server TypeScript check passed. The full Windows suite produced the same 781 passes, 13 failures and one skip with the changed packages and with the original `22af237` preview. The targeted host status and countdown tests all passed.
 - TradeCanvas core and chart builds and TypeScript checks passed. The drawing-default, renderer, chart-widget and grid regression tests passed. The full per-setting visual matrix and actual Live/Virtual acceptance on Babylon remain open. The available Babylon SSH login did not authenticate.
 - RR Metrics pins the TradeCanvas PR 31 preview at `6adba6c5e3672d2e557cebb5be04960c25b4d109`. GitHub's commit tree matches the locally built and browser-tested TradeCanvas revision `a4d3a2a49ce206cf47386f79be370b442e298550`.
+
+## Historical coverage display
+
+Healthy representative continuous history is silent. The active shared bottom status bar summarizes issues across visible panes, with hover/focus details identifying each affected chart, symbol and timeframe. Connection status stays separate. Unrequested older 1m history is not itself a warning; actual loading, errors, exact-only fallback, unavailable daily refresh, gaps and reached history limits remain visible. Virtual loading notices and diagnostics remain available. Automated tests cover the aggregation and Chromium fixture covers focus details and healthy-history silence.
