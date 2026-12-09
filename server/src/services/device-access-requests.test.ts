@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import { DeviceAccessRequests, ACCESS_REQUEST_MS } from './device-access-requests';
+import { DeviceAccessRequests, ACCESS_REQUEST_MS, MAX_CODE_FAILURES } from './device-access-requests';
 import { DeviceAuthStore } from './device-auth-store';
 
 const owner='owner',site={origin:'https://rr.example',rpId:'rr.example'},now=1000000;
@@ -38,7 +38,7 @@ test('request ownership, browser binding, code, state, origin and expiry are enf
   assert.equal(f.requests.consume(owner,site,r.browser,r.request.id,now),true);
   assert.equal(f.requests.consume(owner,site,r.browser,r.request.id,now),false);
   assert.equal(f.requests.browserRequest(owner,site,r.browser,now)?.state,'consumed');
-  assert.equal(f.requests.list(owner,site,now).find(x=>x.id===r.request.id)?.code,undefined);
+  assert.equal('code' in f.requests.list(owner,site,now).find(x=>x.id===r.request.id)!,false);
   assert.equal(f.approve(other,now+ACCESS_REQUEST_MS),false);
   assert.equal(f.requests.browserRequest(owner,site,other.browser,now+ACCESS_REQUEST_MS)?.state,'expired');
   const a=f.create('Late enrollment',now+ACCESS_REQUEST_MS+1);
@@ -92,5 +92,38 @@ test('requests are bounded, require enrolled credentials, and history excludes b
   assert.ok(rows.every(r=>!('browser' in r)&&!('browser_digest' in r)&&!('approverGeneration' in r)));
   assert.equal(f.requests.list(owner,site,now+31*86400000).length,10); // expiration recorded on first observation
   assert.equal(f.requests.list(owner,site,now+62*86400000).length,0);
+ }finally{f.db.close();}
+});
+
+test('approval listing never contains codes; five wrong attempts persist and deny the request',()=>{
+ const f=fixture();
+ try{
+  const r=f.create(),bad=r.request.code==='000000'?'000001':'000000';
+  assert.equal('code' in f.requests.list(owner,site,now)[0],false);
+  assert.equal(f.requests.browserRequest(owner,site,r.browser,now)?.code,r.request.code);
+  for(let i=0;i<MAX_CODE_FAILURES-1;i++){
+    assert.equal(f.requests.checkApprovalCode(owner,site,r.request.id,bad,now),false);
+    assert.equal(f.requests.checkApprovalCode(owner,site,r.request.id,r.request.code,now),true);
+  }
+  const reopened=new DeviceAccessRequests(f.db);
+  assert.equal(reopened.checkApprovalCode(owner,site,r.request.id,bad,now),false);
+  assert.equal(reopened.checkApprovalCode(owner,site,r.request.id,r.request.code,now),false);
+  assert.equal(f.requests.browserRequest(owner,site,r.browser,now)?.state,'denied');
+  assert.equal(f.approve(r),false);
+ }finally{f.db.close();}
+});
+test('migration expires old outstanding grants but preserves registered credentials and history',()=>{
+ const f=fixture();
+ try{
+  const at=Date.now(),r=f.create('Pending',at),a=f.create('Approved',at),done=f.create('Cancelled',at);
+  assert.ok(f.approve(a,at));assert.ok(f.requests.cancel(owner,site,done.browser,at));
+  f.db.exec('ALTER TABLE device_access_requests DROP COLUMN code_failures');
+  const migrated=new DeviceAccessRequests(f.db);
+  assert.equal(migrated.browserRequest(owner,site,r.browser)?.state,'expired');
+  assert.equal(migrated.browserRequest(owner,site,a.browser)?.state,'expired');
+  assert.equal(migrated.browserRequest(owner,site,done.browser)?.state,'cancelled');
+  assert.ok(f.store.getCredential(owner,f.device.id));
+  const fresh=migrated.create(owner,site,'Fresh',null);assert.ok(fresh);
+  assert.equal(new DeviceAccessRequests(f.db).browserRequest(owner,site,fresh.browser)?.state,'pending');
  }finally{f.db.close();}
 });

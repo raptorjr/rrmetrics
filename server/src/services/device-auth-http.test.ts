@@ -15,7 +15,7 @@ const owner = 'fixture-owner';
 function fixture() {
   const db = new Database(':memory:');
   db.pragma('foreign_keys = ON');
-  db.exec("CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('fixture-owner')");
+  db.exec("CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('fixture-owner'); CREATE TABLE display_preferences(user_id TEXT PRIMARY KEY,settings_json TEXT NOT NULL,updated_at TEXT NOT NULL)");
   const app = new Hono<{ Bindings: Env; Variables: AuthContext }>();
   let configured: typeof site | null = site, currentDigest: string | null = digest;
   app.use('*', async (c, next) => { c.set('db', db); c.set('user', { id: owner, email: 'fixture@example.com' }); await next(); });
@@ -155,6 +155,8 @@ test('locked browser can only see its own request; approval requires current aut
   assert.equal(hidden.ownRequest,null);assert.equal(hidden.accessRequests.length,0);
   const own=await (await post('status',{},browser)).json() as {ownRequest:{id:string};accessRequests:unknown[]};
   assert.equal(own.ownRequest.id,id);assert.equal(own.accessRequests.length,0);
+  const review=await (await post('status',{},admin)).json() as {accessRequests:Record<string,unknown>[]};
+  assert.equal(review.accessRequests[0].id,id);assert.equal('code' in review.accessRequests[0],false);
   assert.equal((await post('request/approve/options',{id,code},browser)).status,401);
   assert.equal((await post('request/enroll/options',{},browser)).status,403);
   assert.equal((await post('request/approve/options',{id,code:'xxxxxx'},admin)).status,409);
@@ -168,5 +170,18 @@ test('locked browser can only see its own request; approval requires current aut
   assert.equal((await post('request/deny',{id},admin)).status,200);
   assert.equal((await post('request/approve/options',{id,code},admin)).status,409);
   assert.equal((await post('request/cancel',{},browser)).status,200);
+ }finally{f.db.close();}
+});
+
+test('display preferences are read only with an authenticated session',async()=>{
+ const f=fixture();
+ try{
+  const settings={dateFormat:'dmy-dot',timeFormat:'24h',timeZone:'Europe/Oslo'};
+  f.db.prepare('INSERT INTO display_preferences VALUES (?,?,?)').run(owner,JSON.stringify(settings),new Date().toISOString());
+  const session=f.register();
+  const locked=await (await f.request('/api/device/status',{method:'POST'})).json() as {displayPreferences:unknown};
+  assert.equal(locked.displayPreferences,null);
+  const unlocked=await (await f.request('/api/device/status',{method:'POST',cookie:f.cookieFor(session.token)})).json() as {displayPreferences:unknown};
+  assert.deepEqual(unlocked.displayPreferences,settings);
  }finally{f.db.close();}
 });

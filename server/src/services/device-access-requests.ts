@@ -3,6 +3,7 @@ import type { Db } from '../db/connection';
 import { DeviceAuthStore, type DeviceSite } from './device-auth-store';
 
 export const ACCESS_REQUEST_MS = 5 * 60 * 1000;
+export const MAX_CODE_FAILURES = 5;
 const HISTORY_MS = 30 * 24 * 60 * 60 * 1000;
 const token = () => randomBytes(32).toString('base64url');
 const validToken = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v);
@@ -39,6 +40,15 @@ export class DeviceAccessRequests {
       CREATE INDEX IF NOT EXISTS device_access_requests_owner ON device_access_requests(owner, origin, rp_id, state);
       CREATE INDEX IF NOT EXISTS device_access_requests_browser ON device_access_requests(owner, browser_digest);
     `);
+    // Additive migration. Older pending grants exposed their codes to approvers;
+    // expire them once, so only newly created requests can use the new protocol.
+    db.transaction(() => {
+      const columns=db.prepare('PRAGMA table_info(device_access_requests)').all() as {name:string}[];
+      if (!columns.some(c=>c.name==='code_failures')) {
+        db.exec('ALTER TABLE device_access_requests ADD COLUMN code_failures INTEGER NOT NULL DEFAULT 0');
+        db.prepare("UPDATE device_access_requests SET state='expired',changed_at=? WHERE state IN ('pending','approved')").run(Date.now());
+      }
+    })();
   }
 
   private prune(owner: string, now: number) {
@@ -102,6 +112,24 @@ export class DeviceAccessRequests {
     return !!row && row.state==='pending' && row.code===code && row.expiresAt>now;
   }
 
+  // Only call after authenticating the approver. Count failures atomically
+  // across all approvers and both phases, surviving server restarts.
+  checkApprovalCode(owner: string, site: DeviceSite, id: unknown, code: unknown, now=Date.now()): boolean {
+    if(!validToken(id))return false;
+    return this.db.transaction(()=>{
+      this.prune(owner,now);
+      const row=this.select(owner,site,'id=?',[id]);
+      if(!row||row.state!=='pending'||row.expiresAt<=now)return false;
+      if(typeof code==='string'&&/^\d{6}$/.test(code)&&row.code===code)return true;
+      this.db.prepare(`UPDATE device_access_requests SET code_failures=code_failures+1,
+        state=CASE WHEN code_failures+1>=? THEN 'denied' ELSE state END,
+        changed_at=CASE WHEN code_failures+1>=? THEN ? ELSE changed_at END
+        WHERE owner=? AND origin=? AND rp_id=? AND id=? AND state='pending' AND expires_at>?`)
+        .run(MAX_CODE_FAILURES,MAX_CODE_FAILURES,now,owner,site.origin,site.rpId,id,now);
+      return false;
+    })();
+  }
+
   approve(owner: string, site: DeviceSite, id: unknown, code: unknown, credentialId: string, generation: string, now=Date.now()): boolean {
     return this.db.transaction(() => {
       if(!this.pending(owner,site,id,code,now))return false;
@@ -142,9 +170,9 @@ export class DeviceAccessRequests {
 
   list(owner: string,site: DeviceSite,now=Date.now()) {
     this.prune(owner,now);
-    const rows=this.db.prepare(`SELECT id,name,code,state,created_at AS createdAt,expires_at AS expiresAt,changed_at AS changedAt,approver_name AS approverName
+    const rows=this.db.prepare(`SELECT id,name,state,created_at AS createdAt,expires_at AS expiresAt,changed_at AS changedAt,approver_name AS approverName
       FROM device_access_requests WHERE owner=? AND origin=? AND rp_id=? ORDER BY changed_at DESC,id LIMIT 110`)
-      .all(owner,site.origin,site.rpId) as Omit<RequestRow,'approverId'|'approverGeneration'>[];
-    return rows.map(({code,...row})=>({...row,...(row.state==='pending'?{code}:{})}));
+      .all(owner,site.origin,site.rpId) as Omit<RequestRow,'approverId'|'approverGeneration'|'code'>[];
+    return rows;
   }
 }

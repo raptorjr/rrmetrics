@@ -7,6 +7,7 @@ import { DEVICE_CHALLENGE_MS, DEVICE_SESSION_MS, type DeviceSite } from '../serv
 import { configuredDeviceSite, deviceStore, DEVICE_COOKIE, DEVICE_BOOTSTRAP_COOKIE, readDeviceSession } from '../middleware/device-auth';
 import { DeviceAccessRequests, ACCESS_REQUEST_MS } from '../services/device-access-requests';
 import { readLiveAccessDigest, verifyLiveAccess } from '../services/live-access';
+import { readDisplayPreferences } from '../db/display-preferences';
 import type { Env, AuthContext } from '../bindings';
 
 type AppEnv = { Bindings: Env; Variables: AuthContext };
@@ -51,9 +52,13 @@ export function createDeviceRoutes(siteForRequest: () => DeviceSite | null = con
     const current = readDeviceSession(db, owner, getCookie(c, DEVICE_COOKIE), c.req.header('Host'), site);
     const requests=accessRequests(db);
     const history=current?requests.list(owner,site):[];
+    // Only authenticated browsers receive saved profile display preferences.
+    // A corrupt preference must not prevent recovery or device management.
+    let displayPreferences=null;
+    if(current){try{displayPreferences=readDisplayPreferences(db,owner);}catch{}}
     return c.json({ enabled: store.isEnabled(owner), authenticated: !!current, expiresAt: current?.expiresAt ?? null,
       pendingRequests:history.filter(r=>r.state==='pending').length,
-      accessRequests:history,
+      accessRequests:history, displayPreferences,
       ownRequest:!current?requests.browserRequest(owner,site,getCookie(c,REQUEST_COOKIE)):null,
       recoveryAvailable: !!digestForRequest(), devices: current ? store.listCredentials(owner) : [], currentCredential: current?.credentialId ?? null });
   });
@@ -134,7 +139,7 @@ export function createDeviceRoutes(siteForRequest: () => DeviceSite | null = con
       if(!session||!tokenValid(sessionToken))return c.json({error:'Passkey login required.'},401);
       if(!admit('approve:'+owner,12))return c.json({error:'Too many approval attempts.'},429);
       const body=await c.req.json().catch(()=>null),id=body?.id,code=body?.code;
-      if(!requests.pending(owner,site,id,code))return c.json({error:'Request expired or verification code does not match.'},409);
+      if(!requests.checkApprovalCode(owner,site,id,code))return c.json({error:'Request expired or verification code does not match.',code:'DEVICE_APPROVAL_CODE_REJECTED'},409);
       const binding=hash('approve:'+sessionToken+':'+id+':'+code);
       const service=new DevicePasskeys(store,site);
       if(phase==='options'){
