@@ -93,3 +93,21 @@ test('verified login counter advances atomically and supports zero-counter authe
     assert.equal(store.getCredential('owner', device.id)?.counter, 4);
   } finally { db.close(); }
 });
+
+test('first registration and session issuance are atomic; re-enrollment has a new generation', () => {
+  const { db, store, device } = fixture();
+  try {
+    db.exec("CREATE TRIGGER reject_session BEFORE INSERT ON device_auth_sessions BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    assert.throws(() => store.registerVerifiedAndIssueSession('owner', device, 100));
+    assert.equal(store.isEnabled('owner'), false);
+    assert.equal(store.getCredential('owner', device.id), null);
+    db.exec('DROP TRIGGER reject_session');
+    const first = store.registerVerifiedAndIssueSession('owner', device, 100);
+    const generation = store.getCredential('owner', device.id)?.generation;
+    assert.ok(generation && store.readSession('owner', first.token, device, 100));
+    store.revokeCredential('owner', device.id);
+    store.registerVerifiedAndIssueSession('owner', device, 100);
+    assert.notEqual(store.getCredential('owner', device.id)?.generation, generation);
+    assert.equal(store.readSession('owner', first.token, device, 100), null);
+  } finally { db.close(); }
+});

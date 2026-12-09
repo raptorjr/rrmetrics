@@ -43,15 +43,15 @@ function fixture() {
   };
   const clientData = (type: string, challenge: string, origin: string, crossOrigin = false) =>
     Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin }));
-  function registration(challenge: string, { origin = site.origin, rpId = site.rpId, flags = 0x45 } = {}): RegistrationResponseJSON {
+  function registration(challenge: string, { origin = site.origin, rpId = site.rpId, flags = 0x45, crossOrigin = false } = {}): RegistrationResponseJSON {
     const len = Buffer.alloc(2); len.writeUInt16BE(id.length);
     const data = Buffer.concat([authData(flags, 0, rpId), Buffer.alloc(16), len, id, cose]);
     const attestation = cbor(new Map<Cbor, Cbor>([['fmt', 'none'], ['attStmt', new Map()], ['authData', data]]));
     return { id: id64, rawId: id64, type: 'public-key', clientExtensionResults: {},
-      response: { clientDataJSON: encode(clientData('webauthn.create', challenge, origin)), attestationObject: encode(attestation) } };
+      response: { clientDataJSON: encode(clientData('webauthn.create', challenge, origin, crossOrigin)), attestationObject: encode(attestation) } };
   }
-  function assertion(challenge: string, counter: number, { origin = site.origin, rpId = site.rpId, flags = 0x05, badSignature = false, userHandle }: { origin?: string; rpId?: string; flags?: number; badSignature?: boolean; userHandle?: string } = {}): AuthenticationResponseJSON {
-    const client = clientData('webauthn.get', challenge, origin), data = authData(flags, counter, rpId);
+  function assertion(challenge: string, counter: number, { origin = site.origin, rpId = site.rpId, flags = 0x05, badSignature = false, userHandle, crossOrigin = false }: { origin?: string; rpId?: string; flags?: number; badSignature?: boolean; userHandle?: string; crossOrigin?: boolean } = {}): AuthenticationResponseJSON {
+    const client = clientData('webauthn.get', challenge, origin, crossOrigin), data = authData(flags, counter, rpId);
     const signature = badSignature ? randomBytes(64) : sign('sha256', Buffer.concat([data, sha(client)]), privateKey);
     return { id: id64, rawId: id64, type: 'public-key', clientExtensionResults: {},
       response: { clientDataJSON: encode(client), authenticatorData: encode(data), signature: encode(signature), userHandle } };
@@ -105,7 +105,7 @@ test('real verifier enrolls synthetic ES256 credential and checks signed asserti
 test('invalid enrollment cannot activate authentication and authorization is rechecked after verification', async () => {
   const { db, store, passkeys, registration } = fixture();
   try {
-    for (const options of [{ origin: 'https://evil.example' }, { rpId: 'evil.example' }, { flags: 0x41 }]) {
+    for (const options of [{ origin: 'https://evil.example' }, { rpId: 'evil.example' }, { flags: 0x41 }, { crossOrigin: true }]) {
       const pending = await passkeys.beginRegistration('owner', binding, () => true);
       assert.ok(pending);
       assert.equal(await passkeys.finishRegistration('owner', binding, pending.ticket, 'Desktop', registration(pending.options.challenge, options), () => true), null);
@@ -126,7 +126,7 @@ test('wrong origin, RP, missing verification, signature or handle never mints a 
     const pending = await passkeys.beginRegistration('owner', binding, () => true);
     assert.ok(pending);
     assert.ok(await passkeys.finishRegistration('owner', binding, pending.ticket, 'Desktop', registration(pending.options.challenge), () => true));
-    for (const options of [{ origin: 'https://evil.example' }, { rpId: 'evil.example' }, { flags: 0x01 }, { badSignature: true }, { userHandle: 'wrong' }]) {
+    for (const options of [{ origin: 'https://evil.example' }, { rpId: 'evil.example' }, { flags: 0x01 }, { badSignature: true }, { userHandle: 'wrong' }, { crossOrigin: true }]) {
       const login = await passkeys.beginLogin('owner', 'login');
       assert.ok(login);
       assert.equal(await passkeys.finishLogin('owner', 'login', login.ticket, assertion(login.options.challenge, 1, options)), null);

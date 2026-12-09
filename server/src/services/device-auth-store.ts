@@ -21,6 +21,7 @@ export interface VerifiedDevice extends DeviceSite {
   name: string;
 }
 export interface StoredDevice extends VerifiedDevice {
+  generation: string;
   createdAt: number;
   lastUsedAt: number | null;
 }
@@ -46,6 +47,7 @@ export class DeviceAuthStore {
         public_key BLOB NOT NULL,
         counter INTEGER NOT NULL CHECK(counter >= 0),
         name TEXT NOT NULL,
+        generation TEXT NOT NULL,
         origin TEXT NOT NULL,
         rp_id TEXT NOT NULL,
         created_at INTEGER NOT NULL,
@@ -83,21 +85,30 @@ export class DeviceAuthStore {
   registerVerified(owner: string, device: VerifiedDevice, now = Date.now()): void {
     this.db.transaction(() => {
       this.db.prepare(`INSERT INTO device_auth_credentials
-        (id, owner, public_key, counter, name, origin, rp_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(device.id, owner, Buffer.from(device.publicKey), device.counter, device.name, device.origin, device.rpId, now);
+        (id, owner, public_key, counter, name, generation, origin, rp_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(device.id, owner, Buffer.from(device.publicKey), device.counter, device.name, opaqueToken(), device.origin, device.rpId, now);
       this.db.prepare('INSERT OR IGNORE INTO device_auth_enabled(owner) VALUES (?)').run(owner);
     })();
   }
 
+  registerVerifiedAndIssueSession(owner: string, device: VerifiedDevice, now = Date.now()): { token: string; expiresAt: number } {
+    return this.db.transaction(() => {
+      this.registerVerified(owner, device, now);
+      const session = this.issueSession(owner, device.id, now);
+      if (!session) throw new Error('Device session could not be issued');
+      return session;
+    })();
+  }
+
   getCredential(owner: string, id: string): StoredDevice | null {
-    return (this.db.prepare(`SELECT id, public_key AS publicKey, counter, name, origin, rp_id AS rpId,
+    return (this.db.prepare(`SELECT id, public_key AS publicKey, counter, name, generation, origin, rp_id AS rpId,
       created_at AS createdAt, last_used_at AS lastUsedAt
       FROM device_auth_credentials WHERE owner = ? AND id = ?`).get(owner, id) as StoredDevice | undefined) ?? null;
   }
 
-  listCredentials(owner: string): Omit<StoredDevice, 'publicKey' | 'counter'>[] {
+  listCredentials(owner: string): Omit<StoredDevice, 'publicKey' | 'counter' | 'generation'>[] {
     return this.db.prepare(`SELECT id, name, origin, rp_id AS rpId, created_at AS createdAt, last_used_at AS lastUsedAt
-      FROM device_auth_credentials WHERE owner = ? ORDER BY created_at, id`).all(owner) as Omit<StoredDevice, 'publicKey' | 'counter'>[];
+      FROM device_auth_credentials WHERE owner = ? ORDER BY created_at, id`).all(owner) as Omit<StoredDevice, 'publicKey' | 'counter' | 'generation'>[];
   }
 
   // Compare-and-set against the counter actually used for verification.

@@ -32,6 +32,20 @@ const sameSite = (a: DeviceSite, b: DeviceSite) => a.origin === b.origin && a.rp
 const validBinding = (binding: string) => typeof binding === 'string' && binding.length > 0 && binding.length <= 256;
 type AuthorizationCheck = () => boolean;
 
+// The library tolerates crossOrigin=true without topOrigin for older Safari.
+// RR Metrics has no embedded/cross-origin WebAuthn use case, so fail closed.
+// The maintained verifier still checks the challenge, signed client data,
+// exact origin, RP ID and authenticator response.
+function topLevelClientData(value: unknown): boolean {
+  if (typeof value !== 'string' || value.length > 16384 || !/^[A-Za-z0-9_-]+$/.test(value)) return false;
+  try {
+    const data = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
+    return !!data && typeof data === 'object' &&
+      (data.crossOrigin === undefined || data.crossOrigin === false) &&
+      data.topOrigin === undefined;
+  } catch { return false; }
+}
+
 // Service only: no HTTP exposure until enrollment authorization, rate limiting,
 // cookie handling, legacy-proof migration and the app middleware are reviewed.
 export class DevicePasskeys {
@@ -68,7 +82,7 @@ export class DevicePasskeys {
     if (!validBinding(binding) || !authorized()) return null;
     const challenge = this.store.consumeChallenge(this.scope(owner, 'register', binding), ticket);
     if (!challenge || typeof name !== 'string' || !name.trim() || name.trim().length > 64 ||
-        /[\x00-\x1f\x7f]/.test(name) || !credentialId(response?.id)) return null;
+        /[\x00-\x1f\x7f]/.test(name) || !credentialId(response?.id) || !topLevelClientData(response.response?.clientDataJSON)) return null;
     try {
       const verification = await verifyRegistrationResponse({
         response, expectedChallenge: challenge, expectedOrigin: this.site.origin,
@@ -78,9 +92,8 @@ export class DevicePasskeys {
       const { credential, userVerified } = verification.registrationInfo;
       if (!userVerified || credential.id !== response.id || credential.publicKey.length === 0 ||
           !Number.isSafeInteger(credential.counter) || credential.counter < 0) return null;
-      this.store.registerVerified(owner, { ...this.site, id: credential.id, name: name.trim(),
+      return this.store.registerVerifiedAndIssueSession(owner, { ...this.site, id: credential.id, name: name.trim(),
         publicKey: credential.publicKey, counter: credential.counter });
-      return this.store.issueSession(owner, credential.id);
     } catch {
       // Never log verifier exceptions: they can contain credential identifiers,
       // submitted client data, challenges, or other untrusted input.
@@ -111,7 +124,7 @@ export class DevicePasskeys {
   async finishLogin(owner: string, binding: string, ticket: unknown, response: AuthenticationResponseJSON) {
     if (!validBinding(binding) || !this.store.isEnabled(owner)) return null;
     const challenge = this.store.consumeChallenge(this.scope(owner, 'login', binding), ticket);
-    if (!challenge || !credentialId(response?.id)) return null;
+    if (!challenge || !credentialId(response?.id) || !topLevelClientData(response.response?.clientDataJSON)) return null;
     const credential = this.store.getCredential(owner, response.id);
     if (!credential || !sameSite(credential, this.site)) return null;
     const handle = response.response?.userHandle;
@@ -127,7 +140,7 @@ export class DevicePasskeys {
       // Re-check after async signature verification: a removed/re-enrolled
       // credential or a counter changed by another login must not mint a session.
       const current = this.store.getCredential(owner, credential.id);
-      if (!current || !sameSite(current, this.site) ||
+      if (!current || current.generation !== credential.generation || !sameSite(current, this.site) ||
           !Buffer.from(current.publicKey).equals(Buffer.from(credential.publicKey)) ||
           !this.store.recordVerifiedLogin(owner, credential.id, credential.counter, verification.authenticationInfo.newCounter)) return null;
       return this.store.issueSession(owner, credential.id);
