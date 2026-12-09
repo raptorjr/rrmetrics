@@ -71,7 +71,7 @@ async function main() {
     assert.equal((await post(outsider,'live/trading-authorization')).status,401);
     const oldCookie=session.value;
     await page.goto(origin+'/device-access');
-    await page.getByText('Virtual desktop (current)',{exact:true}).waitFor();
+    await page.locator('#device-list li').filter({hasText:'Virtual desktop (current)'}).waitFor();
     await page.getByRole('button',{name:'Lock RR Metrics'}).click();
     await page.getByRole('button',{name:'Unlock with passkey'}).waitFor();
     assert.equal((await post(page,'live/trading-authorization')).status,401);
@@ -81,7 +81,7 @@ async function main() {
     await page.waitForURL(origin+'/trades',{timeout:20000});
     assert.equal((await post(page,'live/trading-authorization')).status,200);
     await page.goto(origin+'/device-access');
-    await page.getByText('Virtual desktop (current)',{exact:true}).waitFor();
+    await page.locator('#device-list li').filter({hasText:'Virtual desktop (current)'}).waitFor();
     await page.getByRole('button',{name:'Revoke',exact:true}).click();
     await page.getByText(/This is your last passkey/).waitFor();
     await page.getByRole('button',{name:'Revoke passkey',exact:true}).click();

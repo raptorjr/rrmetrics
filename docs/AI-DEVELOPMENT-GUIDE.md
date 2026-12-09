@@ -99,7 +99,7 @@ The project has a test command in `package.json`; do not repeat older documentat
 - On first load after this feature is deployed, each browser's existing dashboard collection and legacy templates are migrated to the server only when that storage key has no server collection. The browser copy is retained as a local backup.
 - After migration, the server collection is authoritative. A browser must successfully load it before dashboard editing is enabled. Failed saves are shown to the user; the local backup is retained, but an unsaved change will not appear on another computer.
 - The API validates collection structure, dashboard count, names, and payload size. SQLite creates the settings table idempotently during normal schema initialization, including on existing installations.
-- The user's remote access method is Tailscale. Tailscale provides private network reachability; it does not itself add application-level authentication. Do not expose the RR Metrics service publicly or assume the application has per-user login protection.
+- The user's remote access method is Tailscale. Tailscale provides private network reachability; it does not itself add application-level authentication. Do not expose the RR Metrics service publicly. Opt-in single-owner passkey authentication is implemented; it becomes mandatory only after the first verified enrollment. See [Device authentication](DEVICE-AUTHENTICATION.md).
 
 
 The Dashboard is intended to become a flexible, responsive trading workspace, not a fixed collection of hardcoded widgets.
@@ -258,6 +258,7 @@ Use this only when the user asks to deploy. Before doing so, verify that the int
 - `docs/AI-DEVELOPMENT-GUIDE.md` — durable project context, product direction, working agreement, checks, and deployment.
 - `docs/FORK-CHANGES.md` — chronological record of fork-specific changes.
 - `docs/TOPSTEP-SYNC.md` — Topstep importer, reconciliation, account settings, scheduling, diagnostics, and deployment details.
+- `docs/DEVICE-AUTHENTICATION.md` — passkey setup, recovery, Live integration, security boundaries and acceptance gates.
 - `docs/CALENDAR-AND-PREFERENCES.md` — calendar and display preference behaviour.
 - `CONTRIBUTING.md` — general contributor setup and code conventions.
 
@@ -303,7 +304,7 @@ Dashboard, Analytics and Trades use the reusable FilterBar / JournalFilterBar at
 
 ### Live workspace (feasibility stage)
 
-Live is a dedicated Tools entry for browser-origin ProjectX diagnostics, intended as the future live-data / Paper Trading workspace. No execution or simulated order engine is enabled yet. See [LIVE-TRADING-ROADMAP.md](LIVE-TRADING-ROADMAP.md). Preserve the distinction between local read-only diagnostics and approved broker execution. Do not expose stored provider credentials or bearer tokens through unauthenticated routes. The optional Live-only access gate requires an administrator-provisioned strong secret and trusted HTTPS/localhost; never return the permanent provider key or journal token. The journal remains unauthenticated. No broker execution until full security and compliance review. Require trusted HTTPS or localhost for credentialed browser tests; keep tokens ephemeral and reports free of secrets, account identity and raw provider payloads.
+Live is a dedicated workspace for stored-token monitoring and explicitly gated browser-direct Practice execution. See [LIVE-TRADING-ROADMAP.md](LIVE-TRADING-ROADMAP.md). Preserve provider boundaries, exact account/delivery eligibility, durable confirmation and reconciliation. Opt-in passkey authentication is described in [Device authentication](DEVICE-AUTHENTICATION.md); legacy unlock remains until first verified enrollment. Never expose the journal token or stored credentials to unauthenticated browsers; browser credential handoff is limited to the existing authorized HTTPS Practice flow. No real-account mutations, public exposure or broader provider support without the corresponding review and approvals.
 
 Live and Virtual Trading must share the same chart/grid, layout controls, themes, drawing tools, and eventually order/position panels, risk/strategy and review experience. Restore features disabled solely for historical masking/replay where supported by live data; never expose native execution or replay for Live. Keep source/clock adapters independent. First live chart prototype reuses ReplayTradeCanvasGrid in read-only liveMode, one selected contract across panes, bounded history and streamed trades; no separate chart library, no paper/broker orders or live data persistence. See LIVE-TRADING-ROADMAP.md.
 

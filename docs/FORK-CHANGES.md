@@ -1,3 +1,7 @@
+## Opt-in passkey device authentication
+
+- Settings → Security offers named passkeys, one 24-hour journal and enabled Live/Practice session, lock, recovery with the existing administrator key, and per-credential revocation. First verified registration activates protection; configure the exact HTTPS origin using RR_DEVICE_ORIGIN. The journal and scheduled Topstep import retain existing data. A fresh browser authorization check precedes each Practice mutation. See [Device authentication](DEVICE-AUTHENTICATION.md) for setup, verification and limitations.
+
 ## Faster ProjectX history collection
 
 - Run background collection one step at a time, with a two-second delay after each poll. Alternate research and selected-delivery collection when both can run. Background requests share the Live history limiter and leave 10 rolling slots and one burst slot for foreground charts. Provider throttling still pauses both.

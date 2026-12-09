@@ -44,7 +44,7 @@ export function createDeviceGate(siteForRequest: () => DeviceSite | null = confi
     const safe = safeMethod(method), publicRoute = safe ? publicGet.has(route) : method === 'POST' && publicPost.has(route);
     // Override downstream cache headers, including previously public screenshots.
     const response = await (async () => {
-      if (publicRoute) return next();
+      if (publicRoute) { await next(); return; }
       if (!site || c.req.header('Host') !== new URL(site.origin).host)
         return c.json({ error: 'Use the configured trusted HTTPS RR Metrics address.', code: 'DEVICE_ORIGIN_REQUIRED' }, 403);
       const session = readDeviceSession(db, owner, getCookie(c, DEVICE_COOKIE), c.req.header('Host'), site);
@@ -64,7 +64,8 @@ export function createDeviceGate(siteForRequest: () => DeviceSite | null = confi
         if (!(navigation && (oauthCallbacks.has(route) || route === '/' || route === '/trades' || route === '/trades.html')))
           return c.json({ error: 'Same-origin request required.' }, 403);
       }
-      return next();
+      await next();
+      return;
     })();
     const headers = response ? response.headers : c.res.headers;
     headers.set('Cache-Control', 'no-store, private, max-age=0');
