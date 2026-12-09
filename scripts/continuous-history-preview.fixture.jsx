@@ -29,6 +29,7 @@ function LiveFixture(){
   </section>;
 }
 
+let savedDrawingFixtureLayout=null;
 function DrawingFixture(){
   const host=React.useRef(null);
   React.useEffect(()=>{
@@ -39,6 +40,8 @@ function DrawingFixture(){
       widget:{watchlist:false,symbol:'MGC',timeframe:'1m'},
       cells:[{symbol:'MGC'},{symbol:'MNQ'}]
     });
+    for(const w of grid.getWidgets()){w.getChart().addIndicator('ema');w.getChart().addIndicator('sma');}
+    if(savedDrawingFixtureLayout)void grid.restoreLayout(savedDrawingFixtureLayout);
     window.drawingFixture={
       controls:()=>grid.getWidgets().map(w=>w.getDrawingControls()),
       renderedScales:()=>grid.getWidgets().map(w=>({
@@ -46,10 +49,11 @@ function DrawingFixture(){
         countdown:w.getChart().isBarCountdownVisible()
       })),
       pick:tool=>grid.getActiveWidget().getChart().setDrawingTool(tool),
+      legend:()=>grid.getWidgets().map(w=>w.isIndicatorLegendCollapsed()),
       active:()=>grid.getActiveIndex(),
       grow:()=>grid.setLayout('1x3')
     };
-    return()=>{delete window.drawingFixture;grid.destroy();};
+    return()=>{savedDrawingFixtureLayout=grid.captureLayout();delete window.drawingFixture;grid.destroy();};
   },[]);
   return <div ref={host} data-drawing-fixture style={{width:'100%',height:500}}/>;
 }

@@ -26,3 +26,7 @@ The renderer now uses the overlap switch for right-axis overlay indicator tags a
 ## Historical coverage display
 
 Healthy representative continuous history is silent. The active shared bottom status bar summarizes issues across visible panes, with hover/focus details identifying each affected chart, symbol and timeframe. Connection status stays separate. Unrequested older 1m history is not itself a warning; actual loading, errors, exact-only fallback, unavailable daily refresh, gaps and reached history limits remain visible. Virtual loading notices and diagnostics remain available. Automated tests cover the aggregation and Chromium fixture covers focus details and healthy-history silence.
+
+## Pane-local indicator list
+
+The published TradeCanvas preview `26abc70` adds an optional boolean `indicatorLegendCollapsed` to each saved widget layout. Capture/restore includes parked cells and does not reset when indicators temporarily disappear or arrive asynchronously. This is intentionally not shared between panes. The browser fixture checks the actual legend toggle, remount and restored state; existing server-backed layout saves carry this optional cell field. New/legacy layouts without a saved choice use the default expanded list.

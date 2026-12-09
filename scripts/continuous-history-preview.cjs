@@ -186,9 +186,14 @@ async function verifyPreview() {
     await chartSettings.getByLabel('Bar countdown').click();
     await chartSettings.getByRole('button', { name: 'OK', exact: true }).click();
     await page.waitForFunction(expected=>window.drawingFixture.renderedScales().every(s=>s.align===!expected.align&&s.countdown===!expected.countdown),original);
+    const legendToggle=cells.nth(0).locator('.tcw-ind-legend-toggle');
+    await legendToggle.click();
+    await page.waitForFunction(()=>JSON.stringify(window.drawingFixture.legend())===JSON.stringify([true,false]));
     await page.getByRole('button',{name:'Close drawing fixture'}).click();
     await page.getByRole('button',{name:'Open drawing fixture'}).click();
     await page.waitForFunction(()=>window.drawingFixture?.controls().every(c=>c.tool===null&&c.magnet==='weak'&&c.recentTools.includes('horizontalLine')));
+    await page.waitForFunction(()=>JSON.stringify(window.drawingFixture?.legend())===JSON.stringify([true,false]));
+    await page.waitForFunction(()=>document.querySelector('[data-drawing-fixture] .tcw-grid-cell .tcw-ind-legend-toggle')?.getAttribute('aria-expanded')==='false');
     await page.evaluate(()=>{window.drawingFixture.pick('horizontalLine');window.drawingFixture.grow();});
     await page.waitForFunction(()=>window.drawingFixture.controls().length===3&&window.drawingFixture.controls().every(c=>c.tool==='horizontalLine'&&c.magnet==='weak'));
     assert.ok(await page.evaluate(expected=>window.drawingFixture.renderedScales().every(s=>s.align===!expected.align&&s.countdown===!expected.countdown),original));
