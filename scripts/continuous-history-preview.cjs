@@ -126,6 +126,12 @@ async function verifyPreview() {
     await page.getByRole('button', { name: 'Open Live fixture' }).click();
     const liveStatus = page.getByRole('status').filter({hasText:/Representative daily history/});
     assert.equal(await page.getByRole('checkbox',{name:/Representative continuous history/}).count(),0);
+    const providerSwitch=page.getByRole('switch',{name:'Connect Fixture provider'});
+    assert.equal(await providerSwitch.getAttribute('aria-checked'),'false');
+    await providerSwitch.click();
+    await page.waitForFunction(()=>document.querySelector('[role="switch"]').getAttribute('aria-checked')==='true');
+    await providerSwitch.click();
+    await page.waitForFunction(()=>document.querySelector('[role="switch"]').getAttribute('aria-checked')==='false');
     await page.waitForFunction(()=>!!window.releaseLiveArchive);
     await page.evaluate(()=>window.releaseLiveArchive());
     await page.getByRole('status').filter({hasText:/1 missing weekday labels/}).waitFor({timeout:10000});

@@ -2,6 +2,7 @@ const React = require('react');
 const { createRoot } = require('react-dom/client');
 const ContinuousHistoryPreview = require('../client/components/pages/ContinuousHistoryPreview');
 const Grid = require('../client/components/pages/ReplayTradeCanvasGrid').default;
+const ProviderConnectionSwitch=require('../client/components/pages/ProviderConnectionSwitch');
 require('../client/styles/globals.css');
 
 const contractId='CON.F.US.MGC.G27';
@@ -29,8 +30,10 @@ function LiveFixture(){
 
 function Fixture() {
   const [live,setLive]=React.useState(false);
+  const [provider,setProvider]=React.useState(false);
   const [open, setOpen] = React.useState(false);
   return <>
+    <ProviderConnectionSwitch label="Fixture provider" active={provider} status={provider?'Connected':'Disconnected'} onToggle={async next=>setProvider(next)}/>
     <button type="button" onClick={() => {localStorage.setItem('tcw:tf-favorites',JSON.stringify(['1d']));setLive(true);}}>Open Live fixture</button>
     {live&&<LiveFixture/>}
     <button type="button" onClick={() => setOpen(true)}>Open MGC preview</button>
