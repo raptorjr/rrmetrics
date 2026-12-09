@@ -6,17 +6,22 @@ const fixture=(quantity=1,direction='long')=>{
  const row={providerId:2,marketKey:'MGC',direction:direction==='long'?'short':'long',quantity,providerStatus:1,fillVolume:0};
  return {position,orders:[{...row,providerType:4,exitRole:'SL',rawPrice:3770},{...row,providerId:3,providerType:1,exitRole:'TP',rawPrice:3790}]};
 };
-test('ordinary protected controls expose only tested one-contract market changes',()=>{
+test('protected controls support bounded market quantities without reversal',()=>{
  for(const direction of ['long','short']){
   const opposite=direction==='long'?'short':'long',one=fixture(1,direction),two=fixture(2,direction);
   assert.equal(protectedMarketAction(one.position,one.orders,direction,1,'market'),'protectedAdd');
   assert.equal(protectedMarketAction(one.position,one.orders,opposite,1,'market'),'protectedClose');
   assert.equal(protectedMarketAction(two.position,two.orders,opposite,1,'market'),'protectedReduce');
-  assert.equal(protectedMarketAction(two.position,two.orders,direction,1,'market'),null);
-  assert.equal(protectedMarketAction(two.position,two.orders,opposite,2,'market'),null);
+  assert.equal(protectedMarketAction(two.position,two.orders,direction,1,'market'),'protectedAdd');
+  assert.equal(protectedMarketAction(two.position,two.orders,opposite,2,'market'),'protectedClose');
+  const six=fixture(6,direction);
+  assert.equal(protectedMarketAction(six.position,six.orders,direction,9,'market'),'protectedAdd');
+  assert.equal(protectedMarketAction(six.position,six.orders,direction,10,'market'),null);
+  assert.equal(protectedMarketAction(six.position,six.orders,opposite,4,'market'),'protectedReduce');
+  assert.equal(protectedMarketAction(six.position,six.orders,opposite,7,'market'),null);
   assert.equal(protectedMarketAction(one.position,one.orders,direction,1,'limit'),null);
   assert.equal(protectedCloseAvailable(one.position,one.orders),true);
-  assert.equal(protectedCloseAvailable(two.position,two.orders),false);
+  assert.equal(protectedCloseAvailable(two.position,two.orders),true);
  }
 });
 test('ambiguous orders remain ineligible and review invalidates on changed projected identity, price or quantity',()=>{

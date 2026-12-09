@@ -70,49 +70,58 @@ function checkedPrice(value,tick){
  return value;
 }
 // Operator-confirmed Practice test, not proof of provider linkage.
-function protectedCloseCandidate(positions,orders,quantity=1){
+function protectedCloseCandidate(positions,orders,quantity=positions[0]?.size){
  const p=positions.length===1?positions[0]:null;
- if(!p||!id(p.id)||p.size!==quantity||![1,2].includes(p.type)||!positive(p.averagePrice)||orders.length!==2||orders[0].id===orders[1].id)return false;
+ if(!p||!id(p.id)||!size(quantity)||p.size!==quantity||![1,2].includes(p.type)||!positive(p.averagePrice)||orders.length!==2||orders[0].id===orders[1].id)return false;
  if(orders.some(o=>!id(o.id)||o.accountId!==p.accountId||o.contractId!==p.contractId||o.size!==quantity||o.side!==(p.type===1?1:0)||![1,6].includes(o.status)||o.fillVolume!==0))return false;
  const stop=orders.find(o=>o.type===4),target=orders.find(o=>o.type===1);
  return !!stop&&!!target&&positive(stop.stopPrice)&&positive(target.limitPrice)&&(p.type===1?target.limitPrice>p.averagePrice:target.limitPrice<p.averagePrice);
 }
 function protectedCloseAttempt(ack){return ['Position/closeContract','Position/partialCloseContract','Order/place'].includes(ack?.command?.route)&&ack.command.protectedClose===true;}
-function protectedOriginalQuantity(ack){return ack.command.route==='Position/partialCloseContract'?2:1;}
+function protectedOriginalQuantity(ack){return ack.context.positions.length===1?ack.context.positions[0].size:null;}
+function protectedResultQuantity(ack){
+ const original=protectedOriginalQuantity(ack),route=ack.command.route,qty=ack.command.body.size;
+ if(!size(original))return null;
+ if(route==='Position/closeContract')return 0;
+ if(!size(qty))return null;
+ if(route==='Order/place'&&original+qty<=MAX_SIZE)return original+qty;
+ if(route==='Position/partialCloseContract'&&qty<original)return original-qty;
+ return null;
+}
 function protectedAddAttempt(ack){return protectedCloseAttempt(ack)&&ack.command.route==='Order/place';}
 function protectedCloseTerminal(ack,state,evidence,cancelledOnly){
  if(protectedAddAttempt(ack)){if(cancelledOnly||!protectedEntryEvidence(ack,evidence?.entry,false))return false;evidence=evidence.protection;}
- const c=ack.context;
- if(!protectedCloseAttempt(ack)||!protectedCloseCandidate(c.positions,c.orders,protectedOriginalQuantity(ack))||state.accountId!==c.accountId||state.contractId!==c.contractId||state.tickSize!==c.tickSize||state.positions.length||state.orders.length||!Array.isArray(evidence)||evidence.length!==2)return false;
+ const c=ack.context,original=protectedOriginalQuantity(ack),result=protectedResultQuantity(ack);
+ if(!protectedCloseAttempt(ack)||result===null||!protectedCloseCandidate(c.positions,c.orders,original)||state.accountId!==c.accountId||state.contractId!==c.contractId||state.tickSize!==c.tickSize||state.positions.length||state.orders.length||!Array.isArray(evidence)||evidence.length!==2)return false;
  return c.orders.every(old=>{
   const matches=evidence.filter(r=>r?.id===old.id),row=matches[0];
-  return matches.length===1&&row.accountId===c.accountId&&row.contractId===c.contractId&&row.type===old.type&&row.side===old.side&&(row.size===old.size||!cancelledOnly&&(protectedOriginalQuantity(ack)===2&&row.size===1||protectedAddAttempt(ack)&&row.size===2))&&(cancelledOnly?row.status===3:[2,3,4,5].includes(row.status))&&Number.isSafeInteger(row.fillVolume)&&row.fillVolume>=0&&row.fillVolume<=row.size&&(!cancelledOnly||row.fillVolume===0)&&Number.isFinite(Date.parse(row.updateTimestamp))&&Date.parse(row.updateTimestamp)>=ack.sentAt-5000;
+  return matches.length===1&&row.accountId===c.accountId&&row.contractId===c.contractId&&row.type===old.type&&row.side===old.side&&(row.size===old.size||!cancelledOnly&&result>0&&size(row.size)&&row.size>=Math.min(original,result)&&row.size<=Math.max(original,result))&&(cancelledOnly?row.status===3:[2,3,4,5].includes(row.status))&&Number.isSafeInteger(row.fillVolume)&&row.fillVolume>=0&&row.fillVolume<=row.size&&(!cancelledOnly||row.fillVolume===0)&&Number.isFinite(Date.parse(row.updateTimestamp))&&Date.parse(row.updateTimestamp)>=ack.sentAt-5000;
  });
 }
 function protectedReductionMatches(ack,state,evidence,closingTradeVerified=false){
- const c=ack.context;
- if(!protectedCloseAttempt(ack)||ack.command.route!=='Position/partialCloseContract'||ack.command.body.size!==1||ack.acknowledged!==true||!protectedCloseCandidate(c.positions,c.orders,2)||state.accountId!==c.accountId||state.contractId!==c.contractId||state.tickSize!==c.tickSize||!protectedCloseCandidate(state.positions,state.orders,1)||!Array.isArray(evidence)||evidence.length!==2)return false;
+ const c=ack.context,expected=protectedResultQuantity(ack);
+ if(!protectedCloseAttempt(ack)||ack.command.route!=='Position/partialCloseContract'||!size(expected)||ack.acknowledged!==true||!protectedCloseCandidate(c.positions,c.orders)||state.accountId!==c.accountId||state.contractId!==c.contractId||state.tickSize!==c.tickSize||!protectedCloseCandidate(state.positions,state.orders,expected)||!Array.isArray(evidence)||evidence.length!==2)return false;
  const old=c.positions[0],p=state.positions[0];
  if(p.id!==old.id||p.accountId!==old.accountId||p.contractId!==old.contractId||p.type!==old.type||!positive(p.averagePrice)||p.averagePrice!==old.averagePrice&&!closingTradeVerified)return false;
  return c.orders.every(original=>{
   const matches=state.orders.filter(o=>o.id===original.id),observed=evidence.filter(o=>o?.id===original.id);
-  const same=o=>o&&o.accountId===c.accountId&&o.contractId===c.contractId&&o.type===original.type&&o.side===original.side&&o.size===1&&[1,6].includes(o.status)&&o.fillVolume===0&&(o.limitPrice??null)===(original.limitPrice??null)&&(o.stopPrice??null)===(original.stopPrice??null)&&(o.parentOrderId??null)===(original.parentOrderId??null)&&(o.linkedOrderId??null)===(original.linkedOrderId??null);
+  const same=o=>o&&o.accountId===c.accountId&&o.contractId===c.contractId&&o.type===original.type&&o.side===original.side&&o.size===expected&&[1,6].includes(o.status)&&o.fillVolume===0&&(o.limitPrice??null)===(original.limitPrice??null)&&(o.stopPrice??null)===(original.stopPrice??null)&&(o.parentOrderId??null)===(original.parentOrderId??null)&&(o.linkedOrderId??null)===(original.linkedOrderId??null);
   return matches.length===1&&observed.length===1&&same(matches[0])&&same(observed[0])&&Number.isFinite(Date.parse(observed[0].updateTimestamp))&&Date.parse(observed[0].updateTimestamp)>=ack.sentAt-5000;
  });
 }
 function protectedEntryEvidence(ack,row,filledOnly){
  const c=ack.context,b=ack.command.body;
- return !!row&&id(row.id)&&(!id(ack.orderId)||row.id===ack.orderId)&&!c.orders.some(o=>o.id===row.id)&&row.accountId===c.accountId&&row.contractId===c.contractId&&row.customTag===b.customTag&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag)&&row.type===2&&row.side===b.side&&row.size===1&&Number.isSafeInteger(row.fillVolume)&&row.fillVolume>=0&&row.fillVolume<=1&&(filledOnly?row.status===2&&row.fillVolume===1&&positive(row.filledPrice):[2,3,4,5].includes(row.status)&&(row.status!==2||row.fillVolume===1))&&Number.isFinite(Date.parse(row.updateTimestamp))&&Date.parse(row.updateTimestamp)>=ack.sentAt-5000;
+ return !!row&&id(row.id)&&(!id(ack.orderId)||row.id===ack.orderId)&&!c.orders.some(o=>o.id===row.id)&&row.accountId===c.accountId&&row.contractId===c.contractId&&row.customTag===b.customTag&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag)&&row.type===2&&row.side===b.side&&size(b.size)&&row.size===b.size&&Number.isSafeInteger(row.fillVolume)&&row.fillVolume>=0&&row.fillVolume<=b.size&&(filledOnly?row.status===2&&row.fillVolume===b.size&&positive(row.filledPrice):[2,3,4,5].includes(row.status)&&(row.status!==2||row.fillVolume===b.size))&&Number.isFinite(Date.parse(row.updateTimestamp))&&Date.parse(row.updateTimestamp)>=ack.sentAt-5000;
 }
 function protectedIncreaseMatches(ack,state,evidence){
- const c=ack.context,b=ack.command.body;
- if(!protectedAddAttempt(ack)||ack.acknowledged!==true||!id(ack.orderId)||b.size!==1||b.type!==2||!protectedCloseCandidate(c.positions,c.orders,1)||!protectedEntryEvidence(ack,evidence?.entry,true)||state.accountId!==c.accountId||state.contractId!==c.contractId||state.tickSize!==c.tickSize||!protectedCloseCandidate(state.positions,state.orders,2)||!Array.isArray(evidence.protection)||evidence.protection.length!==2)return false;
- const old=c.positions[0],p=state.positions[0],expected=(old.averagePrice+evidence.entry.filledPrice)/2;
+ const c=ack.context,b=ack.command.body,result=protectedResultQuantity(ack);
+ if(!protectedAddAttempt(ack)||ack.acknowledged!==true||!id(ack.orderId)||!size(result)||b.type!==2||!protectedCloseCandidate(c.positions,c.orders)||!protectedEntryEvidence(ack,evidence?.entry,true)||state.accountId!==c.accountId||state.contractId!==c.contractId||state.tickSize!==c.tickSize||!protectedCloseCandidate(state.positions,state.orders,result)||!Array.isArray(evidence.protection)||evidence.protection.length!==2)return false;
+ const old=c.positions[0],p=state.positions[0],expected=(old.averagePrice*old.size+evidence.entry.filledPrice*b.size)/result;
  // Provider may round weighted average to instrument precision.
  if(p.id!==old.id||p.accountId!==old.accountId||p.contractId!==old.contractId||p.type!==old.type||b.side!==(old.type===1?0:1)||Math.abs(p.averagePrice-expected)>c.tickSize/2+1e-8)return false;
  return c.orders.every(original=>{
   const current=state.orders.filter(o=>o.id===original.id),observed=evidence.protection.filter(o=>o?.id===original.id);
-  const same=o=>o&&o.accountId===c.accountId&&o.contractId===c.contractId&&o.type===original.type&&o.side===original.side&&o.size===2&&[1,6].includes(o.status)&&o.fillVolume===0&&(o.limitPrice??null)===(original.limitPrice??null)&&(o.stopPrice??null)===(original.stopPrice??null)&&(o.parentOrderId??null)===(original.parentOrderId??null)&&(o.linkedOrderId??null)===(original.linkedOrderId??null);
+  const same=o=>o&&o.accountId===c.accountId&&o.contractId===c.contractId&&o.type===original.type&&o.side===original.side&&o.size===result&&[1,6].includes(o.status)&&o.fillVolume===0&&(o.limitPrice??null)===(original.limitPrice??null)&&(o.stopPrice??null)===(original.stopPrice??null)&&(o.parentOrderId??null)===(original.parentOrderId??null)&&(o.linkedOrderId??null)===(original.linkedOrderId??null);
   return current.length===1&&observed.length===1&&same(current[0])&&same(observed[0])&&Number.isFinite(Date.parse(observed[0].updateTimestamp))&&Date.parse(observed[0].updateTimestamp)>=ack.sentAt-5000;
  });
 }
@@ -164,15 +173,15 @@ function preparePracticeCommand(action,context){
   return {route:'Order/modify',body:{accountId,orderId:row.id,...(row.type===1?{limitPrice:price}:{stopPrice:price})}};
  }
  if(action.kind==='protectedAdd'){
-  if(activeContract!==true||!id(action.positionId)||action.nativeBracketConfirmed!==true||action.quantity!==1||!protectedCloseCandidate(positions,orders,1)||positions[0].id!==action.positionId||positions[0].accountId!==accountId||positions[0].contractId!==contractId||typeof action.customTag!=='string'||!/^rrp-[a-zA-Z0-9-]{1,80}$/.test(action.customTag))fail('Protected-increase test requires a confirmed one-contract native bracket and no other account orders or positions.');
-  return {route:'Order/place',body:{accountId,contractId,type:2,side:positions[0].type===1?0:1,size:1,limitPrice:null,stopPrice:null,trailPrice:null,customTag:action.customTag},protectedClose:true};
+  if(activeContract!==true||!id(action.positionId)||action.nativeBracketConfirmed!==true||!size(action.quantity)||!protectedCloseCandidate(positions,orders)||positions[0].size+action.quantity>MAX_SIZE||positions[0].id!==action.positionId||positions[0].accountId!==accountId||positions[0].contractId!==contractId||typeof action.customTag!=='string'||!/^rrp-[a-zA-Z0-9-]{1,80}$/.test(action.customTag))fail('Protected-increase requires a confirmed full-size native bracket, bounded quantity and no other account orders or positions.');
+  return {route:'Order/place',body:{accountId,contractId,type:2,side:positions[0].type===1?0:1,size:action.quantity,limitPrice:null,stopPrice:null,trailPrice:null,customTag:action.customTag},protectedClose:true};
  }
  if(action.kind==='protectedReduce'){
-  if(activeContract!==true||!id(action.positionId)||action.nativeBracketConfirmed!==true||action.quantity!==1||!protectedCloseCandidate(positions,orders,2)||positions[0].id!==action.positionId||positions[0].accountId!==accountId||positions[0].contractId!==contractId)fail('Protected-reduction test requires a confirmed two-contract native bracket and no other account orders or positions.');
-  return {route:'Position/partialCloseContract',body:{accountId,contractId,size:1},protectedClose:true};
+  if(activeContract!==true||!id(action.positionId)||action.nativeBracketConfirmed!==true||!size(action.quantity)||!protectedCloseCandidate(positions,orders)||action.quantity>=positions[0].size||positions[0].id!==action.positionId||positions[0].accountId!==accountId||positions[0].contractId!==contractId)fail('Protected-reduction requires a confirmed full-size native bracket, a smaller quantity than the position and no other account orders or positions.');
+  return {route:'Position/partialCloseContract',body:{accountId,contractId,size:action.quantity},protectedClose:true};
  }
  if(action.kind==='protectedClose'){
-  if(activeContract!==true||!id(action.positionId)||action.nativeBracketConfirmed!==true||!protectedCloseCandidate(positions,orders)||positions[0].id!==action.positionId||positions[0].accountId!==accountId||positions[0].contractId!==contractId)fail('Protected-close test requires a confirmed one-contract native bracket and no other account orders or positions.');
+  if(activeContract!==true||!id(action.positionId)||action.nativeBracketConfirmed!==true||!protectedCloseCandidate(positions,orders)||positions[0].id!==action.positionId||positions[0].accountId!==accountId||positions[0].contractId!==contractId)fail('Protected-close requires a confirmed full-size native bracket and no other account orders or positions.');
   return {route:'Position/closeContract',body:{accountId,contractId},protectedClose:true};
  }
  if(action.kind==='close'||action.kind==='partialClose'){
@@ -627,9 +636,9 @@ function validRecoveryRecord(record,accountId,contractId,now=Date.now()){
  try{
   validateOpenRows(c.orders,accountId,'order',true);validateOpenRows(c.positions,accountId,'position');
   if([...c.orders,...c.positions].some(r=>r.contractId!==contractId))return false;
-  if(route==='Order/place'&&record.command.protectedClose===true)return b.contractId===contractId&&b.type===2&&b.size===1&&protectedCloseCandidate(c.positions,c.orders,1)&&b.side===(c.positions[0].type===1?0:1)&&b.limitPrice===null&&b.stopPrice===null&&b.trailPrice===null&&!b.stopLossBracket&&!b.takeProfitBracket&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag);
+  if(route==='Order/place'&&record.command.protectedClose===true)return b.contractId===contractId&&b.type===2&&size(b.size)&&protectedCloseCandidate(c.positions,c.orders)&&c.positions[0].size+b.size<=MAX_SIZE&&b.side===(c.positions[0].type===1?0:1)&&b.limitPrice===null&&b.stopPrice===null&&b.trailPrice===null&&!b.stopLossBracket&&!b.takeProfitBracket&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag);
   if(route==='Order/place')return b.contractId===contractId&&[1,2,4].includes(b.type)&&[0,1].includes(b.side)&&size(b.size)&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag)&&c.orders.length===0&&(c.positions.length===0||c.positions.length===1&&!b.stopLossBracket&&!b.takeProfitBracket&&c.positions[0].type===(b.side===0?1:2)&&c.positions[0].size+b.size<=MAX_SIZE);
-  if(route==='Position/partialCloseContract')return b.contractId===contractId&&record.orderId===null&&(record.command.protectedClose===true?b.size===1&&protectedCloseCandidate(c.positions,c.orders,2):c.orders.length===0&&c.positions.length===1&&size(b.size)&&b.size<c.positions[0].size);
+  if(route==='Position/partialCloseContract')return b.contractId===contractId&&record.orderId===null&&(record.command.protectedClose===true?size(b.size)&&protectedCloseCandidate(c.positions,c.orders)&&b.size<c.positions[0].size:c.orders.length===0&&c.positions.length===1&&size(b.size)&&b.size<c.positions[0].size);
   if(route==='Position/closeContract')return b.contractId===contractId&&record.orderId===null&&(record.command.protectedClose===true?protectedCloseCandidate(c.positions,c.orders):c.orders.length===0&&c.positions.length===1);
   return id(b.orderId)&&record.orderId===b.orderId&&c.orders.some(o=>o.id===b.orderId);
  }catch{return false;}
