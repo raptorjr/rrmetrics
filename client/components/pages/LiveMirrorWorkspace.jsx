@@ -20,6 +20,7 @@ const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const PracticeEntryTicket=require('./PracticeEntryTicket');
 const {practiceProviderName}=require('../../utils/projectxPracticeExecution');
 const {protectedCloseAvailable}=require('../../utils/practiceProtectedControls');
+const {createPracticeBrowserAuth}=require('../../utils/practiceBrowserAuth');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
 const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
@@ -162,6 +163,8 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const overlays=useMemo(()=>projectLiveAccountOverlays({active:!!account&&!stale,state:{selected,accounts:snapshot?.accounts??[],snapshot:rows[0]?.available?rows[0].current:null,sync:'current',stream:'idle',accountFresh:!stale},markets:chartData.markets}),[account,stale,selected,snapshot,chartData.markets]);
  const position=positions.length===1?positions[0]:null;
  const practiceActionRef=useRef(null),[practiceAccess,setPracticeAccess]=useState(null);
+ const deviceAuth=useMemo(()=>createPracticeBrowserAuth(connectionId),[connectionId,locked,chartEnabled]);
+ React.useLayoutEffect(()=>()=>deviceAuth.clear(),[deviceAuth]);
  const practiceKey=JSON.stringify([connectionId,selectedKey,activeMarket?.key]);
  const practiceEnabled=!!(visible&&chartEnabled&&!locked&&account&&practiceProviderName(account.name)&&chartReady&&gridReady&&activeMarket);
  const onPracticeAvailability=React.useCallback(available=>setPracticeAccess(old=>available?practiceKey:old===practiceKey?null:old),[practiceKey]);
@@ -191,7 +194,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
     {layout&&!compatibleLiveLayout(layout,chartData.markets)&&<><span>Saved layout contains unavailable contracts.</span><button type="button" className="underline" disabled={layoutSaving||!layoutLoaded} onClick={()=>void saveLayout(true,true)}>Replace saved layout</button></>}
    </div>}
   </>} sidebar={<>
-   {practiceEnabled?<PracticeEntryTicket key={practiceKey} actionRef={practiceActionRef} onAvailability={onPracticeAvailability} refresh={refresh} accountAvailable={!!rows[0]?.available} staleSnapshot={stale} accountId={account.id} contractId={activeMarket.key} marketLabel={focused?.label} accountLabel={account.displayName??account.name} instrument={activeMarket.instrument} spec={spec} position={position} orders={orders} ready={ready} series={currentSeries}/>:<TradingOrderPanel readOnly marketLabel={account?focused?.label:undefined} orderType="market" orderPrice="" spec={spec} quantity={1} quantityPresets={[1,2,3,5,10]} presetDraft={[]} editingPresets={false} currentPrice={currentSeries?.price??0} historicalLoading compactPositions position={position} blocked={()=>true} closeDisabled changeOrderType={noop} setOrderPrice={noop} setError={noop} resetOrderPrice={noop} adjustQuantity={noop} setQuantity={noop} setPresetDraft={noop} setEditingPresets={noop} savePresets={noop} openPosition={noop} closeFromChart={noop} moveToBreakeven={noop}/>}
+   {practiceEnabled?<PracticeEntryTicket key={practiceKey} deviceAuth={deviceAuth} actionRef={practiceActionRef} onAvailability={onPracticeAvailability} refresh={refresh} accountAvailable={!!rows[0]?.available} staleSnapshot={stale} accountId={account.id} contractId={activeMarket.key} marketLabel={focused?.label} accountLabel={account.displayName??account.name} instrument={activeMarket.instrument} spec={spec} position={position} orders={orders} ready={ready} series={currentSeries}/>:<TradingOrderPanel readOnly marketLabel={account?focused?.label:undefined} orderType="market" orderPrice="" spec={spec} quantity={1} quantityPresets={[1,2,3,5,10]} presetDraft={[]} editingPresets={false} currentPrice={currentSeries?.price??0} historicalLoading compactPositions position={position} blocked={()=>true} closeDisabled changeOrderType={noop} setOrderPrice={noop} setError={noop} resetOrderPrice={noop} adjustQuantity={noop} setQuantity={noop} setPresetDraft={noop} setEditingPresets={noop} savePresets={noop} openPosition={noop} closeFromChart={noop} moveToBreakeven={noop}/>}
    {!practiceEnabled&&<OpenTradingPositions positions={positions} orders={orders} readOnly available={!!account&&!!rows[0]?.available&&!!focused} staleSnapshot={stale} compactMarkDetails liveMarks/>}
    <ReplayRiskPanel key={'risk:'+selectedKey} monitorOnly monitorReason={risk.reason} profile={advisory.profile} rows={risk.rows} ready={ready} canAssign={ready} onPause={noop} onAssign={profile=>onAdvisory(selected,{kind:'profile',profile})}/>
    <ReplayStrategyPanel key={'strategy:'+selectedKey} monitorOnly selection={advisory.selection} canChange={ready} canEdit={ready} onPause={noop} onSelect={strategy=>onAdvisory(selected,{kind:'strategy',strategy})} onAnswer={(id,answer)=>onAdvisory(selected,{kind:'answer',id,answer})} onClear={()=>onAdvisory(selected,{kind:'clear'})}/>

@@ -29,7 +29,7 @@ import {readRepresentativeDailyPreview,readRepresentativeHourlyPreview,readRepre
 import {createHash} from 'node:crypto';
 import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
-import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,verifyLiveAuthorization,issueTrustedLiveSession,LIVE_TRUST_SECONDS } from '../services/live-access';
+import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,verifyLiveAuthorization,issueTrustedLiveSession,LIVE_TRUST_SECONDS,verifyDeviceCredentialAccess } from '../services/live-access';
 
 const live = new Hono<{ Bindings: Env; Variables: AuthContext }>();
 const TRUST_COOKIE='rr_live_trusted';
@@ -599,6 +599,35 @@ live.post('/api/live/market-events',async c=>{
   }catch(error){await finish(error).catch(()=>{});}
   finally{controller.abort();hub?.close();marketStreamActive.delete(marketKey);}
  });
+});
+
+// Explicit personal-device login bootstrap. Never authenticate to Topstep here,
+// relay an order, return the journal bearer, or grant access via cookie alone.
+const credentialRequests:number[]=[];
+let credentialIssuing=false;
+live.post('/api/live/device-credentials',async c=>{
+ const user=c.get('user'),db=c.get('db');
+ const authorized=()=>verifyDeviceCredentialAccess(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id,c.req.header('Origin'),c.req.header('Host'),c.req.header('Sec-Fetch-Site'));
+ if(!authorized())return c.json({error:'Trusted HTTPS browser and explicit RR Live access key required.'},403);
+ if(!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'JSON required.'},400);
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId;
+ if(typeof id!=='string'||!id||id.length>128||body?.purpose!=='practice-device-login')return c.json({error:'Invalid device login request.'},400);
+ const now=Date.now();
+ while(credentialRequests.length&&credentialRequests[0]<=now-60000)credentialRequests.shift();
+ if(credentialIssuing||credentialRequests.length>=3)return c.json({error:'Device login rate limited.'},429);
+ credentialIssuing=true;credentialRequests.push(now);
+ try{
+  const connection=await brokerDb.findById(db,id);
+  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
+  const px=await pxConnDb.findByBrokerConnectionId(db,id);
+  if(!px?.username||!px.api_key)return c.json({error:'Stored Topstep credentials unavailable.'},404);
+  const apiKey=await decrypt(px.api_key,c.env.ENCRYPTION_KEY);
+  const current=await brokerDb.findById(db,id),latest=await pxConnDb.findByBrokerConnectionId(db,id);
+  if(!authorized()||!current||current.owner!==user.id||current.broker!=='projectx'||!liveProviderEnabled(db,id)||latest?.api_key!==px.api_key||latest?.username!==px.username)return c.json({error:'Device login authorization changed.'},403);
+  if(typeof apiKey!=='string'||!apiKey)return c.json({error:'Stored credentials unavailable.'},502);
+  return c.json({username:px.username,apiKey});
+ }catch{return c.json({error:'Device login unavailable.'},502);}
+ finally{credentialIssuing=false;}
 });
 
 live.post('/api/live/session', async c => {

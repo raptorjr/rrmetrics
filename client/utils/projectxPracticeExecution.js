@@ -574,11 +574,10 @@ async function sendPracticeMutation(route,body,token,signal,fetcher){
 // The caller must bind the device session to the selected
 // account/contract and invalidate it on workspace/connection changes.
 // isReady must synchronously check the current UI identity and feed gate.
-async function createPracticeDeviceExecution({username,apiKey,accountId,contractId,secure,signal,isReady,isReadReady=isReady,beforeSend,onAcknowledged,onVerified,makeTag,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now}){
- if(!secure||!id(accountId)||!contract(contractId)||!username||!apiKey||!signal||typeof isReady!=='function'||signal.aborted)fail('Secure personal-device execution unavailable.');
- const auth=await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher);
- username='';apiKey='';
- let token=auth.token;
+async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,accountId,contractId,secure,signal,isReady,isReadReady=isReady,beforeSend,onAcknowledged,onVerified,makeTag,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now}){
+ if(!secure||!id(accountId)||!contract(contractId)||typeof getDeviceToken!=='function'&&(!username||!apiKey)||!signal||typeof isReady!=='function'||signal.aborted)fail('Secure personal-device execution unavailable.');
+ let token=typeof getDeviceToken==='function'?await getDeviceToken(): (await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher)).token;
+ username='';apiKey='';getDeviceToken=null;
  if(typeof token!=='string'||!token||signal.aborted)fail('Provider authentication unavailable.');
  const clear=()=>{token=null;};
  signal.addEventListener('abort',clear,{once:true});

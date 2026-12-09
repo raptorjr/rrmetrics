@@ -12,15 +12,15 @@ const {snapReplayPrice}=require('../../utils/backtestingReplay');
 const noop=()=>{};
 const field='w-full rounded border border-border bg-bg-input px-3 py-2 text-sm';
 const button='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
-function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,ready,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
+function PracticeEntryTicket({deviceAuth,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,ready,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
  const session=useRef(null),controller=useRef(null),scope=useRef(null),running=useRef(false);
- const username=useRef(null),apiKey=useRef(null);
+ const liveKey=useRef(null),autoBindAttempt=useRef(false);
  const [guard]=useState(browserPracticeGuard);
  const [,updateGuard]=useState(0);
  const [connected,setConnected]=useState(false),[showLogin,setShowLogin]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[ticket,setTicket]=useState(null),[result,setResult]=useState(''),[edit,setEdit]=useState(null),[showEvidence,setShowEvidence]=useState(false),[evidence,setEvidence]=useState(null),[reconcileDetails,setReconcileDetails]=useState(null),[flatReview,setFlatReview]=useState(false),[protectedReview,setProtectedReview]=useState(false);
  const [orderType,setOrderType]=useState('market'),[orderPrice,setOrderPrice]=useState(''),[quantity,setQuantity]=useState(1);
  const [quantityPresets,setQuantityPresets]=useState([1,2,3,5,10]),[presetDraft,setPresetDraft]=useState([]),[editingPresets,setEditingPresets]=useState(false);
- const secure=secureOrigin(window.location,window.isSecureContext);
+ const secure=secureOrigin(window.location,window.isSecureContext)&&window.location.protocol==='https:';
  useLayoutEffect(()=>{scope.current={accountId,contractId,ready,series,instrument};},[accountId,contractId,ready,series,instrument]);
  useLayoutEffect(()=>()=>{scope.current=null;controller.current?.abort();controller.current=null;session.current=null;},[]);
  useEffect(()=>{
@@ -37,21 +37,23 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
  const readReady=identity=>{const s=scope.current;return !!s&&s.ready&&s.accountId===identity.accountId&&s.contractId===identity.contractId;};
  function disconnect(){
   if(running.current||guard.owns())return;
-  controller.current?.abort();controller.current=null;session.current=null;setConnected(false);setBusy(false);setShowLogin(false);setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setProtectedReview(false);setReconcileDetails(null);setError('');setResult('');
+  controller.current?.abort();controller.current=null;session.current=null;deviceAuth?.clear();autoBindAttempt.current=true;setConnected(false);setBusy(false);setShowLogin(false);setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setProtectedReview(false);setReconcileDetails(null);setError('');setResult('');
  }
  async function connect(event){
-  event.preventDefault();if(controller.current||running.current||!secure||!(guard.blocked()?recoverable:ready))return;
+  event?.preventDefault();if(controller.current||running.current||!secure||!(guard.blocked()?recoverable:ready))return;
   const c=new AbortController();controller.current=c;running.current=true;setBusy(true);setError('');
-  const name=username.current.value.trim(),key=apiKey.current.value.trim();
-  username.current.value='';apiKey.current.value='';
+  const key=liveKey.current?.value.trim();if(liveKey.current)liveKey.current.value='';
   try{
-   const next=await createGuardedPracticeEntry({guard,management:true,username:name,apiKey:key,accountId,contractId,secure,signal:c.signal,isReady,isReadReady:readReady});
+   const next=await createGuardedPracticeEntry({guard,management:true,getDeviceToken:()=>deviceAuth.get({accessKey:key,signal:c.signal,secure}),accountId,contractId,secure,signal:c.signal,isReady,isReadReady:readReady});
    if(controller.current!==c||c.signal.aborted)return;
    session.current=next;setConnected(true);setShowLogin(false);
   }catch{
-   if(controller.current===c){c.abort();controller.current=null;setError('Practice connection unavailable. Check credentials, account identity and browser interlock.');}
+   if(controller.current===c){c.abort();controller.current=null;deviceAuth?.clear();setShowLogin(true);setError('Trading connection unavailable. Check RR Live access key, provider session, account identity and browser interlock.');}
   }finally{running.current=false;if(scope.current)setBusy(false);}
  }
+ // An already enabled provider session can bind a newly selected exact scope
+ // once, without another login. No order is sent by binding.
+ useEffect(()=>{if(!autoBindAttempt.current&&deviceAuth?.has()&&secure&&!connected&&!busy&&!showLogin&&(blocked?recoverable:ready)){autoBindAttempt.current=true;void connect();}},[deviceAuth,secure,connected,busy,showLogin,blocked,recoverable,ready]);
  const price=series?.price??0;
  const resetOrderPrice=()=>{setOrderPrice(price>0?String(snapReplayPrice(price,spec)):'');setError('');};
  const changeOrderType=type=>{setOrderType(type);setError('');if(type!=='market'&&!orderPrice)resetOrderPrice();};
@@ -161,7 +163,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
  return <>
   <div className="flex items-center justify-between gap-2 text-xs px-1">
    <span className="text-text-secondary">{connected?'Practice execution connected':'Practice device execution'}</span>
-   {connected?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Disconnect</button>:<button type="button" className={button} disabled={!secure||busy||!(blocked?recoverable:ready)} onClick={()=>{setError('');setShowLogin(true);}} >{canRecover?'Recover session':'Connect'}</button>}
+   {connected?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Disconnect</button>:<button type="button" className={button} disabled={!secure||busy||!(blocked?recoverable:ready)} onClick={()=>{setError('');if(deviceAuth?.has())void connect();else setShowLogin(true);}} >{canRecover?'Recover session':'Enable trading'}</button>}
   </div>
   {!connected&&!busy&&!blocked&&!ready&&<p role="status" className="text-xs text-text-secondary">Connect unavailable · waiting for synchronized account data.</p>}
   <TradingOrderPanel readOnly={!connected} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||!closeAllowed} displayCloseDisabled={!canManage||!closeAllowed} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>setQuantity(v=>clamp(v+delta))} setQuantity={v=>setQuantity(clamp(v))} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={!showLogin?error:''} additionalDraftError={()=>quantity>PRACTICE_MAX_SIZE?'Practice quantity limit':''}/>
@@ -179,12 +181,11 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   {result&&<p role="status" className="text-xs text-text-secondary">{result}</p>}
   {blocked&&<div role="status" className="rounded border border-border p-2 text-xs space-y-2"><p className="text-warning">Practice submissions locked. {guard.owns()?'Verify the last submission before continuing.':canRecover?'Reconnect to verify the previous submission; no order will be resent.':'An unresolved submission or unavailable browser interlock prevents new orders. Select the original Practice account and contract. Check TopstepX if recovery evidence is unavailable.'}</p>{guard.owns()&&connected&&<button type="button" className={button} disabled={busy||!ready} onClick={reconcile}>Verify order outcome</button>}{verification&&<p>Current unresolved action: {verification.action} · {verification.acknowledged?'acknowledged':'not acknowledged'}</p>}{verification?.providerResult&&<div className="space-y-1"><p>Provider response: {verification.providerResult.kind} · HTTP {verification.providerResult.httpStatus??'unknown'} · code {verification.providerResult.errorCode??'unknown'}</p><p>Message categories: {verification.providerResult.messageTags.join(', ')||'none'}</p></div>}{verification?.details&&<div className="space-y-1"><p>{reconcileDetails.action} · {reconcileDetails.acknowledged?'acknowledged':'not acknowledged'} · quantity {reconcileDetails.previousQuantity} → {reconcileDetails.currentQuantity}</p><p>Position ID: {String(reconcileDetails.positionIdentityMatches)} · Average price: {String(reconcileDetails.averagePriceMatches)} · Side: {String(reconcileDetails.sideMatches)}</p></div>}{verification?.protectedClose&&verification.details?.workingOrders!==undefined&&<p>Protection orders currently working: {verification.details.workingOrders}. If verification fails, check the position and both exits in TopstepX; do not repeat the action.</p>}{verification&&<button type="button" className="underline" onClick={()=>navigator.clipboard.writeText(JSON.stringify(verification,null,2)).catch(()=>{})}>Copy verification details</button>}{guard.owns()&&connected&&flatRecoverable&&<button type="button" className={button} disabled={busy||!ready} onClick={()=>recoverFlat()}>Recover after closing in TopstepX</button>}</div>}
   {flatReview&&<AppModal title="Recover verified flat Practice contract" busy={busy} onCancel={()=>setFlatReview(false)}><div className="space-y-3 text-sm"><p>The original Practice contract has no open position or working orders in the direct provider snapshot. This does not prove the previous action; it permits retiring the unresolved record after independently closing in TopstepX. For modifications and protected-close tests, original orders must also be verified terminal. No order will be sent.</p><div className="flex justify-end gap-2"><button className={button} disabled={busy} onClick={()=>setFlatReview(false)}>Cancel</button><button className={button} disabled={busy} onClick={()=>recoverFlat(true)}>Confirm flat recovery</button></div></div></AppModal>}
-  {showLogin&&<AppModal title="Connect Practice execution" busy={busy} onCancel={()=>{setShowLogin(false);setError('');}}><form className="space-y-3 text-sm" onSubmit={connect} autoComplete="off">
-   <p className="text-xs text-text-secondary">Authenticate directly on this device for {accountLabel} · {marketLabel}. Only verified Practice accounts are eligible. Each submission requires explicit confirmation. A new API login may affect existing API sessions. Risk and strategy panels remain advisory.</p>
-   <label className="block text-xs">Topstep API username<input ref={username} type="text" className={field} required disabled={busy} autoComplete="off"/></label>
-   <label className="block text-xs">API key<input ref={apiKey} type="password" className={field} required disabled={busy} autoComplete="off"/></label>
+  {showLogin&&<AppModal title="Enable Practice trading" busy={busy} onCancel={()=>{setShowLogin(false);setError('');}}><form className="space-y-3 text-sm" onSubmit={connect} autoComplete="off">
+   <p className="text-xs text-text-secondary">Authorize this browser to use the saved Topstep credentials for {accountLabel} · {marketLabel}. Enter the RR Live access key, not the Topstep API key. The browser authenticates directly; the API key is not stored on this device. Only verified Practice accounts are eligible. A new API login may affect existing provider sessions.</p>
+   <label className="block text-xs">RR Live access key<input ref={liveKey} type="password" className={field} required disabled={busy} autoComplete="off"/></label>
    {error&&<p role="alert" className="text-xs text-warning">{error}</p>}
-   <div className="flex justify-end gap-2"><button type="button" className={button} disabled={busy} onClick={()=>{setShowLogin(false);setError('');}}>Cancel</button><button type="submit" className={button+' bg-accent text-accent-text'} disabled={busy||!(blocked?recoverable:ready)}>{busy?'Checking…':canRecover?'Connect for recovery':'Connect Practice'}</button></div>
+   <div className="flex justify-end gap-2"><button type="button" className={button} disabled={busy} onClick={()=>{setShowLogin(false);setError('');}}>Cancel</button><button type="submit" className={button+' bg-accent text-accent-text'} disabled={busy||!(blocked?recoverable:ready)}>{busy?'Checking…':canRecover?'Connect for recovery':'Enable trading'}</button></div>
   </form></AppModal>}
   {ticket&&<AppModal title="Confirm Practice order" busy={busy} onCancel={()=>setTicket(null)}><div className="space-y-3 text-sm">
    <p className="text-text-secondary">{accountLabel} · Practice</p>

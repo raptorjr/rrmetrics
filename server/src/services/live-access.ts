@@ -48,3 +48,10 @@ export function verifyTrustedLiveSession(value:unknown,digest:string|null,owner:
 export function verifyLiveAuthorization(key:unknown,session:unknown,digest:string|null,owner:string){
  return key!==undefined&&key!==null&&key!==''?verifyLiveAccess(key,digest):verifyTrustedLiveSession(session,digest,owner);
 }
+
+// Permanent credential transfer is more sensitive than a read-only trusted
+// browser session or diagnostic token issuance. Require a fresh administrator
+// secret AND the current owner-bound proof, exact HTTPS browser origin.
+export function verifyDeviceCredentialAccess(key:unknown,session:unknown,digest:string|null,owner:string,origin:string|undefined,host:string|undefined,fetchSite:string|undefined){
+ return !!origin?.startsWith('https://')&&fetchSite==='same-origin'&&validLiveOrigin(origin,host,fetchSite)&&verifyLiveAccess(key,digest)&&verifyTrustedLiveSession(session,digest,owner);
+}
