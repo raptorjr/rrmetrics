@@ -35,11 +35,11 @@ test('market reconnect policy allows one replacement then pauses a competing API
 test('market source replaces its relay, resubscribes to the same contracts, and stops on logout', {timeout:9000}, async()=>{
  const {createStreamingChartSource}=require('./liveStreamingCharts'),controller=new AbortController();
  const at=Date.parse('2026-12-07T16:00:05Z'),id='CON.F.US.MGC.G27',contract={id,name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true};
- const signals=[],subscriptions=[],statuses=[];let revoked=0,resolveRevoked,resolveSeed;
+ const wallStart=Date.now(),signals=[],subscriptions=[],statuses=[];let revoked=0,resolveRevoked,resolveSeed;
  const ended=new Promise(resolve=>resolveRevoked=resolve);
  const seeded=new Promise(resolve=>resolveSeed=resolve);
  const bars=[{time:Math.floor(at/60000)*60-60,open:100,high:101,low:99,close:100,volume:3}];
- const source=createStreamingChartSource({signal:controller.signal,now:()=>at,onChange:()=>{},onStatus:status=>{statuses.push(status);if(status==='WebSocket market stream · REST history')resolveSeed();},onRevoked:()=>{revoked++;resolveRevoked();},request:async(action,body)=>{
+ const source=createStreamingChartSource({signal:controller.signal,now:()=>at+Date.now()-wallStart,onChange:()=>{},onStatus:status=>{statuses.push(status);if(status==='WebSocket market stream · REST history')resolveSeed();},onRevoked:()=>{revoked++;resolveRevoked();},request:async(action,body)=>{
   if(action==='market-catalogue')return {contracts:[contract]};
   return {contractId:id,receivedAt:at,requestedEndAt:at,bars};
  },readEvents:async(ids,signal,batch)=>{

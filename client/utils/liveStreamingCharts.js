@@ -190,7 +190,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
  async function start(initialLayout=null){
   await rest.start(initialLayout);if(!alive())return;
   started=true;
-  if(!visible.length){const primary=Object.keys(history)[0]??require('./liveWorkspaceLayout').selectLiveStartupMarket(markets,await initialLayout)?.displaySymbol;if(primary)visible=[primary];}
+  if(!visible.length){const primary=Object.keys(history)[0]??require('./liveWorkspaceLayout').selectLiveStartupMarket(markets,await Promise.resolve(initialLayout).catch(()=>null))?.displaySymbol;if(primary)visible=[primary];}
   if(!alive())return;
   rest.setVisible(visible);schedule();
  }

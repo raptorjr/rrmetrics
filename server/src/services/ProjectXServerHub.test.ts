@@ -13,7 +13,8 @@ test('real server websocket transport observes HTTP 429 without exposing bearer 
  });
  server.listen(0,'127.0.0.1');await once(server,'listening');
  const address=server.address();assert.ok(address&&typeof address!=='string');
- class LocalSocket extends WS{constructor(_url:string){super('ws://127.0.0.1:'+address.port,{handshakeTimeout:3000});}}
+ const port=address.port;
+ class LocalSocket extends WS{constructor(_url:string){super('ws://127.0.0.1:'+port,{handshakeTimeout:3000});}}
  try{
   await assert.rejects(openHub('market','fixture-bearer',new AbortController().signal,()=>{},LocalSocket),(error:Error)=>{
    assert.deepEqual(safeHubFailure(error),{code:'rate-limited',retryAfterMs:95000});assert.ok(!error.message.includes('fixture-bearer'));return true;

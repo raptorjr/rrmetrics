@@ -182,7 +182,7 @@ live.post('/api/live/mirror-events',async c=>{
    hub=await connectUserMirror(token,known.monitored,controller.signal,event);
    if(!events.revoked()&&authorized()&&hub.isOpen())await send('connected');let last=Date.now();
    while(!controller.signal.aborted&&hub.isOpen()&&authorized()&&!events.revoked()){
-    await stream.sleep(250);if(controller.signal.aborted)break;
+    await stream.sleep(250);if(controller.signal.aborted||!hub.isOpen()||!authorized()||events.revoked())break;
     const batch=events.drain();
     if(batch.dirty||batch.revoked||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:batch.revoked?'revoked':'connected',...batch})});last=Date.now();}
    }
@@ -226,9 +226,9 @@ live.post('/api/live/mirror',async c=>{
   const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
   const result=await readProjectXMirror(token,AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(60_000)]),fetch,Date.now,monitorIds(db,id),mirrorAccounts.get(id)?.historyAfter??null);
   delay=result.minPollMs;
-  mirrorAccounts.set(id,{owner:user.id,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),at:Date.now(),historyAfter:result.history?.accountId??null});
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access has been revoked.'},403);
   if(liveStoredTokenState(db,id,px.access_token)!=='current')return c.json({error:'Provider session changed; refresh account snapshot.'},409);
+  mirrorAccounts.set(id,{owner:user.id,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),at:Date.now(),historyAfter:result.history?.accountId??null});
   const accounts=result.accounts.map(a=>{
    const setting=px.account_settings?.[String(a.id)];
    return {...a,displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
