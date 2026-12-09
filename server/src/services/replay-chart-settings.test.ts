@@ -113,9 +113,9 @@ test('replay chart preferences persist per profile, validate requests and surviv
     // database persistence, read-time validation and unrelated settings saves.
     const cell={...layout.cells[0],symbol:'ESZ6'};
     const paneLayout={...layout,layout:'1x2',cells:[{...cell,indicatorLegendCollapsed:true},{...cell,timeframe:'5m',indicatorLegendCollapsed:false},{...cell,timeframe:'1h'}]};
-    const saved=await saveLayout(desktop,'provider',paneLayout);assert.equal(saved.status,200);
+    const savedPaneLayout=await saveLayout(desktop,'provider',paneLayout);assert.equal(savedPaneLayout.status,200);
     const collapse=(value:any)=>value.layout.cells.map((c:any)=>c.indicatorLegendCollapsed);
-    assert.deepEqual(collapse(await saved.json()),[true,false,undefined]);
+    assert.deepEqual(collapse(await savedPaneLayout.json()),[true,false,undefined]);
     assert.deepEqual(collapse(await (await laptop.request(liveUrl+'provider')).json()),[true,false,undefined]);
     assert.equal((await put(desktop,{version:1,labelUnits:['points']})).status,200);
     assert.deepEqual(collapse(await (await laptop.request(liveUrl+'provider')).json()),[true,false,undefined]);
