@@ -124,3 +124,11 @@ test('Practice management exposes only existing order drag/cancel and safe flat-
  applyReadOnlyAccountOverlay(chart,editable,{...s,contract:{...s.contract,id:'CON.MGC'}},'right',[],()=> '');
  assert.equal(capture.locked,true);
 });
+
+test('provider chart reports partially filled orders without projecting full original exit quantity',()=>{
+ const capture={},chart={setFeatures(){},setTradingLocked(){},setTradingConfig:v=>capture.config=v,setOrders:v=>capture.orders=v,setPositions(){}};
+ const s={...state,snapshot:{accountId:7,positions:[p('CON.MNQ')],orders:[o('CON.MNQ',2,{status:1,size:2,fillVolume:1})]}};
+ const book=project(s).bySymbol.MNQZ6,series={status:'Connected',price:101,contract:{id:'CON.MNQ',tickSize:.25,tickValue:.5}};
+ applyReadOnlyAccountOverlay(chart,book,series,'right',[],()=> 'incorrect full-order estimate');
+ const order=capture.orders[0];assert.equal(order.meta.fillVolume,1);assert.equal(capture.config.orderDetailLabel(order,order.price),'Filled 1 / 2');assert.equal(capture.config.orderColor(order,order.price),undefined);
+});

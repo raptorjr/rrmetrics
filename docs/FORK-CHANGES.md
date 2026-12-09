@@ -1072,3 +1072,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice eligibility additionally requires the provider's documented simulated=true flag. Read-only reconciliation can proceed when the market feed is unavailable, provided the same selected account/contract and account readiness remain valid; mutation gates unchanged.
 
 - Practice reconciliation recognizes exact ordinary-entry partial fills and verified cancellation/expiry of the remainder. Price changes to partly filled orders remain blocked; cancellation requires unchanged cumulative fills and net position. Native bracket partial-fill behavior remains unverified.
+
+- Practice chart and order list show partial fill counts and disable price modification of a partially filled order; cancel remains available. Suppress full-order exit estimates for partially filled orders.
