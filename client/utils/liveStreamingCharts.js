@@ -155,7 +155,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
    if(current(c))interrupted(c,'WebSocket disconnected — event relay ended');
   }catch(error){
    if(!current(c))return;
-   if(error.status===409&&!retry){halt();restartTimer=setTimeout(()=>void connect(true),1500);return;}
+   if(error.status===409&&!retry){halt();restartTimer=setTimeout(()=>void connect(true),Math.max(1500,recovery.remaining()));return;}
    if(error.status===401||error.status===403){revoke(c);return;}
    if(error.status===429){retryStream(c,'rate-limited','Market Hub connection limit reached',error.retryAfterMs);return;}
    if(error.status===404){fail(c,'WebSocket disconnected — stored session unavailable');return;}

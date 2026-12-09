@@ -57,7 +57,7 @@ function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
    signal?.removeEventListener('abort',abort);
    for(const p of pending.values()){clearTimeout(p.timer);p.reject(reason);}
    pending.clear();
-   if(socket&&(socket.readyState===0||socket.readyState===1)){try{socket.close();}catch{}}
+   if(socket&&(socket.readyState===0||socket.readyState===1||socket.readyState===2)){try{if(typeof socket.terminate==='function')socket.terminate();else if(socket.readyState!==2)socket.close();}catch{}}
    if(!ready)reject(reason);
   }
   const abort=()=>finish(fault('Cancelled'));

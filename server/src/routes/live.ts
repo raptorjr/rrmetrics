@@ -530,6 +530,7 @@ live.post('/api/live/market-events',async c=>{
  if(!catalogue||!ids.every(x=>catalogue.contracts.some(contract=>contract.id===x)))return c.json({error:'Load the provider catalogue first.'},409);
  const px=await pxConnDb.findByBrokerConnectionId(db,id);
  if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired.'},401);
+ if(typeof px.username!=='string'||!px.username.trim())return c.json({error:'Stored provider identity unavailable.'},401);
  const marketKey=marketConnectionKey(px.username);
  const limited=()=>{const retryAfterMs=marketCooldown(marketKey);c.header('Retry-After',String(Math.ceil(retryAfterMs/1000)));return c.json({error:'Market Hub connection limit reached.',retryAfterMs},429);};
  if(marketCooldown(marketKey)>0)return limited();
