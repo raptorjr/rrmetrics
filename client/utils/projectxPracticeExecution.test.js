@@ -603,3 +603,25 @@ test('device partial close with changed average requires exact scoped closing tr
  assert.equal((await session.reconcile({release:true})).outcome,'reduced');
  assert.equal(historyReads,2);assert.equal(sends,1);
 });
+
+test('verified close retains the attempt until durable lock release succeeds; retry is read-only',async()=>{
+ let state={...context(),positions:[positionRow]},clears=0,sends=0;
+ const engine=createPracticeExecution({read:async()=>state,send:async()=>{sends++;return {success:true,errorCode:0};},onVerified:()=>{if(++clears===1)throw Error('storage temporarily unavailable');}});
+ await engine.confirmPracticeCommand(await engine.preview({kind:'close',positionId:positionRow.id}));
+ state=context();await assert.rejects(engine.reconcile({release:true}),/storage temporarily unavailable/);
+ assert.equal(engine.locked(),true);assert.equal(engine.diagnostic().outcome,'flat-confirmed');
+ assert.equal((await engine.reconcile({release:true})).outcome,'flat-confirmed');assert.equal(engine.locked(),false);assert.equal(sends,1);
+ await engine.preview(place);assert.equal(engine.diagnostic(),null);
+});
+test('unresolved modification can recover after external close only with exact terminal order and two flat reads',async()=>{
+ const at=Date.parse('2026-12-09T16:00:00Z');
+ const row={...orderRow,updateTimestamp:new Date(at).toISOString(),fillVolume:0};
+ let state={...context(),orders:[row]},evidence={...row,status:1},sends=0;
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,durable:true,now:()=>at,send:async()=>{sends++;throw Error('lost response');}});
+ await assert.rejects(engine.confirmPracticeCommand(await engine.preview({kind:'modify',orderId:row.id,price:3781})),/outcome unknown/);
+ state=context();await assert.rejects(engine.reviewFlatRecovery(),/not verified flat/);
+ evidence={...row,status:3};await engine.reviewFlatRecovery();
+ evidence={...row,status:3,id:99};await assert.rejects(engine.confirmFlatRecovery(),/not verified flat/);
+ assert.equal(engine.locked(),true);evidence={...row,status:3};await engine.reviewFlatRecovery();await engine.confirmFlatRecovery();
+ assert.equal(engine.locked(),false);assert.equal(sends,1);
+});

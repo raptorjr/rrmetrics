@@ -1082,3 +1082,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice partial-close verification now records redacted mismatch details, consults bounded closing execution history when net side/quantity match but identity/average changes, and offers explicit two-read flat recovery only for acknowledged partial closes after external cleanup. No mutation retry or general unlock.
 
 - Position stream diagnostics expose accepted and rejected position events separately. Partial-close fallback rechecks the unchanged net state after closing-trade evidence; direct transport fixture added.
+
+- Practice verification clears the owned persistent marker before discarding the engine attempt; a storage failure preserves read-only retry. Current unresolved route/acknowledgment is displayed separately from previous successful verification details. Explicit flat recovery for an unresolved modification additionally requires exact terminal original-order evidence on both reads. Connect explains market readiness delay.
