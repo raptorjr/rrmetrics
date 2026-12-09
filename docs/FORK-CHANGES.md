@@ -1064,3 +1064,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice ticket: normal shared order controls replace the separate Auto OCO fields; same-side additions and explicit partial market reductions use exact position identity, total size cap and the durable confirmation/reconciliation path. Size changes while working orders remain are intentionally blocked pending native position protection verification.
 
 - Practice cancellation reconciliation now permits explicitly linked provider-cancelled children only with matching terminal history and unchanged unrelated state. No child cancellation request is generated automatically.
+
+- Practice submissions now attempt one automatic read-only reconciliation after acknowledgment; manual verification remains available for inconclusive responses. No mutation is retried.

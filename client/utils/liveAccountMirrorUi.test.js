@@ -145,3 +145,13 @@ test('history collection progress is separate from technical diagnostics and ref
  assert.match(panel,/Contract discovery/);assert.match(panel,/Minute history/);assert.match(panel,/Hourly history/);
  assert.match(panel,/role="progressbar"/);
 });
+
+test('Practice acknowledgement automatically attempts one read-only verification without retrying the mutation',()=>{
+ const ticket=read('../components/pages/PracticeEntryTicket.jsx');
+ const submit=ticket.slice(ticket.indexOf('async function submit(){'),ticket.indexOf('async function reconcile(){'));
+ assert.equal((submit.match(/s\.confirmPracticeCommand\(/g)||[]).length,1);
+ assert.equal((submit.match(/await s\.reconcile\(/g)||[]).length,1);
+ assert.ok(submit.indexOf('await s.confirmPracticeCommand')<submit.indexOf('await s.reconcile'));
+ assert.match(submit,/verified\.outcome&&!verified\.locked/);
+ assert.match(submit,/Verification unavailable/);
+});

@@ -98,7 +98,20 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   running.current=true;setBusy(true);setError('');setResult('Submitting Practice order…');
   try{
    const at=performance.now();await s.confirmPracticeCommand(selectedTicket);
-   if(controller.current===c&&!c.signal.aborted){setResult('Provider acknowledged · '+Math.round(performance.now()-at)+' ms including fresh state check. Outcome not yet verified.');refresh?.();}
+   if(controller.current===c&&!c.signal.aborted){
+    const timing=Math.round(performance.now()-at)+' ms including fresh state check';
+    setResult('Provider acknowledged · '+timing+'. Verifying outcome…');
+    // Reconciliation is read-only. Try once automatically after a successful
+    // acknowledgement; an incomplete result remains locked for manual review.
+    // Never retry a mutation, including when this read fails.
+    try{
+     const verified=await s.reconcile();
+     if(controller.current===c&&!c.signal.aborted)setResult(verified.outcome&&!verified.locked?'Verified: '+verified.outcome+' · '+timing+'.':'Provider acknowledged · '+timing+'. Outcome not yet verified.');
+    }catch{
+     if(controller.current===c&&!c.signal.aborted)setResult('Provider acknowledged · '+timing+'. Verification unavailable; check the order outcome.');
+    }
+    if(controller.current===c&&!c.signal.aborted)refresh?.();
+   }
   }catch{
    if(controller.current===c&&!c.signal.aborted){setResult('');setError(guard.blocked()?'Order outcome unresolved. Do not repeat it. Check TopstepX and reconcile.':'Order not submitted: confirmation expired, state changed or interlock unavailable. Review again.');}
   }finally{
