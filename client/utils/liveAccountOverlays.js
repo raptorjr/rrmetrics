@@ -16,7 +16,7 @@ function nativeOrder(o,accountId){
   type='stopLimit';price=o.limitPrice;stopPrice=o.stopPrice;
  }else return null;
  if(!finite(price))return null;
- return {id:'provider:'+accountId+':order:'+o.id,side:o.side==='Buy'?'buy':'sell',type,price,...(stopPrice!==undefined?{stopPrice}:{}),quantity:o.size,draggable:false};
+ return {id:'provider:'+accountId+':order:'+o.id,side:o.side==='Buy'?'buy':'sell',type,price,...(stopPrice!==undefined?{stopPrice}:{}),quantity:o.size,draggable:false,...(o.status!==undefined?{meta:{providerStatus:o.status,parentOrderId:o.parentOrderId??null}}:{})};
 }
 function projectLiveAccountOverlays({active,paperActive,state,markets,demo=false}){
  const result={bySymbol:{},unplotted:0,selected:false};
@@ -43,12 +43,12 @@ function projectLiveAccountOverlays({active,paperActive,state,markets,demo=false
  }
  return result;
 }
-// ProjectX's normalized order has no confirmed parent/bracket association.
+// Only explicit provider parent IDs identify bracket children.
  // An opposite-side stop or limit no larger than the current net position
  // can reduce it, but is not necessarily a broker-linked SL/TP. Show a
  // conditional projection, not a claimed bracket or guaranteed fill.
 function potentialExit(order,price,book,spec){
- if(!book?.fresh||book.positions.length!==1||!['limit','stop'].includes(order.type))return null;
+ if(!book?.fresh||[7,8].includes(order.meta?.providerStatus)||book.positions.length!==1||!['limit','stop'].includes(order.type))return null;
  const p=book.positions[0];
  if(!['buy','sell'].includes(p.side)||!['buy','sell'].includes(order.side)||order.side===p.side||!positiveSize(order.quantity)||!positiveSize(p.quantity)||order.quantity>p.quantity||!finite(p.entryPrice)||p.entryPrice<=0||!finite(price)||price<=0||!finite(spec.tickSize)||spec.tickSize<=0||!finite(spec.pointValue)||spec.pointValue<=0)return null;
  // Use the same entry-relative calculation and units as Virtual Trading.
@@ -82,6 +82,8 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
   protectiveAmountLabel:ctx=>book?.fresh&&finite(mark)?formatAmount(ctx,spec,labelUnits):'',
   orderDetailLabel:(order,price)=>{
    if(!book?.fresh)return 'Last known';
+   if(order.meta?.providerStatus===8)return 'Suspended'+(order.meta.parentOrderId?' · '+(order.type==='stop'?'SL':order.type==='limit'?'TP':'Bracket'):'');
+   if(order.meta?.providerStatus===7)return 'Cancelling';
    const ctx=exit(order,price);
    if(ctx){const amount=formatAmount(ctx,spec,labelUnits);if(amount)return 'If exit '+amount;}
    return order.type==='stopLimit'&&finite(order.stopPrice)?'Stop '+order.stopPrice.toFixed(spec.decimals):order.meta?.intent==='reduce'?'Reduce':'';

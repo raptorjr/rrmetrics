@@ -106,3 +106,18 @@ test('provider retry guidance is honored and names only the permitted endpoint',
  assert.equal(providerRetryDelay('invalid',now),60000);
  await assert.rejects(readProjectXMirror('fixture-token',new AbortController().signal,(async()=>new Response('',{status:429,headers:{'Retry-After':'120'}})) as typeof fetch,()=>now),e=>e instanceof MirrorError&&e.status===429&&e.endpoint==='Account/search'&&e.retryAfterMs===120000);
 });
+
+test('verified Practice mirror includes suspended children and rejects incomplete v2 pages',async()=>{
+ const child={id:3,accountId:7,contractId:'CON.MGC',side:1,size:1,type:4,status:8,stopPrice:2700,parentOrderId:2,linkedOrderId:4};
+ for(const totalCount of [1,2]){
+  const result=await run((async(url,options)=>{
+   const route=String(url).split('/api/')[1];
+   if(route==='Account/search')return reply('accounts',[{...accounts[0],name:'PRAC-V2-fixture'}]);
+   if(route==='Position/searchOpen')return reply('positions',[]);
+   assert.equal(route,'Order/v2/query');assert.deepEqual(JSON.parse(String(options?.body)),{filter:{accountId:7,statuses:[1,6,7,8]},pageSize:500,pageOffset:0,includeTotalCount:true});
+   return new Response(JSON.stringify({success:true,errorCode:0,orders:[child],totalCount}));
+  }) as typeof fetch);
+  if(totalCount===1){assert.equal(result.snapshots[0].orders?.[0].status,8);assert.equal(result.snapshots[0].orders?.[0].parentOrderId,2);}
+  else{assert.equal(result.snapshots[0].orders,null);assert.ok(result.snapshots[0].error);}
+ }
+});

@@ -4,14 +4,14 @@ const validId=v=>Number.isSafeInteger(v)&&v>0;
 const validTime=v=>Number.isSafeInteger(v)&&v>0;
 const finiteOrNull=v=>v===null||Number.isFinite(v);
 const contract=v=>typeof v==='string'&&v.trim()&&v.length<=128;
-const active=s=>s===1||s===6;
+const active=s=>[1,6,7,8].includes(s);
 const terminal=s=>[2,3,4,5].includes(s);
 const fields=['id','contractId','side','size','type','status','limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'];
 function validEvent(e){
  if(!e||!validId(e.id)||!validId(e.accountId)||!contract(e.contractId)||!validTime(e.updatedAt))return false;
  if(terminal(e.status))return e.order===null;
  const o=e.order;
- return active(e.status)&&o&&o.id===e.id&&o.contractId===e.contractId&&o.status===e.status&&o.updatedAt===e.updatedAt&&['Buy','Sell'].includes(o.side)&&validId(o.size)&&Number.isInteger(o.type)&&o.type>=1&&o.type<=7&&['limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'].every(k=>finiteOrNull(o[k]));
+ return active(e.status)&&o&&o.id===e.id&&o.contractId===e.contractId&&o.status===e.status&&o.updatedAt===e.updatedAt&&['Buy','Sell'].includes(o.side)&&validId(o.size)&&Number.isInteger(o.type)&&o.type>=1&&o.type<=7&&['limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'].every(k=>finiteOrNull(o[k]))&&['parentOrderId','linkedOrderId'].every(k=>o[k]==null||validId(o[k]));
 }
 function createOrderProjection(){
  const pending=new Map(),seen=new Map();
@@ -34,8 +34,8 @@ function createOrderProjection(){
    if(base?.updatedAt>e.updatedAt||old?.updatedAt>e.updatedAt||old&&terminal(old.status)&&active(e.status)){rejected++;continue;}
    // Same provider timestamp is possible; preserve receive order, and never
    // let an active event resurrect a known terminal order in this generation.
-   if(old&&old.updatedAt===e.updatedAt&&old.status===e.status&&fields.every(k=>old.order?.[k]===e.order?.[k]))continue;
-   const item={...e,seq:++sequence,misses:0};seen.set(k,item);pending.set(k,item);applied++;
+   if(old&&old.updatedAt===e.updatedAt&&old.status===e.status&&fields.every(k=>old.order?.[k]===e.order?.[k])&&['parentOrderId','linkedOrderId'].every(k=>e.order?.[k]===undefined||old.order?.[k]===e.order?.[k]))continue;
+   const item={...e,order:e.order?{...base,...old?.order,...e.order}:null,seq:++sequence,misses:0};seen.set(k,item);pending.set(k,item);applied++;
    if(seen.size>5000||pending.size>1000){reset();rejected++;return false;}
   }
   return true;
@@ -46,7 +46,7 @@ function createOrderProjection(){
    const row=snapshot.snapshots?.find(s=>s.accountId===e.accountId);
    if(!row||row.error||!Array.isArray(row.orders)||e.seq>barrier)continue;
    const actual=row.orders.find(o=>o.id===e.id);
-   if(terminal(e.status)?!actual:actual&&fields.every(k=>actual[k]===e.order[k])){pending.delete(k);continue;}
+   if(terminal(e.status)?!actual:actual&&fields.every(k=>actual[k]===e.order[k])&&['parentOrderId','linkedOrderId'].every(k=>e.order[k]===undefined||actual[k]===e.order[k])){pending.delete(k);continue;}
    if(actual?.updatedAt>e.updatedAt){pending.delete(k);conflicts++;continue;}
    // A mismatch in one post-event REST snapshot may reflect eventual
    // consistency. Require two completed post-event polls before yielding.
@@ -63,7 +63,7 @@ function createOrderProjection(){
    const orders=new Map(row.orders.map(o=>[o.id,o]));
    for(const e of events){
     if(terminal(e.status))orders.delete(e.id);
-    else {orders.set(e.id,e.order);knownMarkets[String(row.accountId)]=[...new Set([e.contractId,...(knownMarkets[String(row.accountId)]??[])])].slice(0,200);}
+    else {orders.set(e.id,{...orders.get(e.id),...e.order});knownMarkets[String(row.accountId)]=[...new Set([e.contractId,...(knownMarkets[String(row.accountId)]??[])])].slice(0,200);}
    }
    return {...row,orders:[...orders.values()]};
   });

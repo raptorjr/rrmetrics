@@ -165,7 +165,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const practiceEnabled=!!(visible&&chartEnabled&&!locked&&account&&practiceProviderName(account.name)&&chartReady&&gridReady&&activeMarket);
  const onPracticeAvailability=React.useCallback(available=>setPracticeAccess(old=>available?practiceKey:old===practiceKey?null:old),[practiceKey]);
  const practiceEditable=practiceEnabled&&practiceAccess===practiceKey;
- const providerBooks=useMemo(()=>Object.fromEntries(Object.entries(overlays.bySymbol).map(([symbol,book])=>[symbol,practiceEditable&&book.contractId===activeMarket?.key?{...book,practiceEditable:true,orders:book.orders.map(o=>({...o,draggable:['limit','stop'].includes(o.type)}))}:book])),[overlays,practiceEditable,activeMarket?.key]);
+ const providerBooks=useMemo(()=>Object.fromEntries(Object.entries(overlays.bySymbol).map(([symbol,book])=>[symbol,practiceEditable&&book.contractId===activeMarket?.key?{...book,practiceEditable:true,orders:book.orders.map(o=>({...o,draggable:['limit','stop'].includes(o.type)&&[1,6].includes(o.meta?.providerStatus)}))}:book])),[overlays,practiceEditable,activeMarket?.key]);
  const chartAction=(name,payload,key)=>{const a=practiceActionRef.current;if(!practiceEditable||a?.contractId!==key||a.accountId!==account?.id)return;if(name==='modify')a.modify(payload?.orderId,payload?.newPrice??payload?.price);else if(name==='cancel')a.cancel(payload?.orderId);else if(name==='close')a.close(payload?.positionId);};
  const accounts=(snapshot?.accounts??[]).filter(a=>a.monitored!==false);
  return <section data-live-workspace="true" className="flex flex-col overflow-hidden min-w-0 bg-bg-page text-text-primary" style={{height:'100dvh'}}>

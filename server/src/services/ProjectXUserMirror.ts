@@ -20,7 +20,7 @@ export function normalizeStreamTrade(args:unknown,allowed:ReadonlySet<number>):P
 // Documented GatewayUserOrder payload and OrderStatus enum:
 // https://gateway.docs.projectx.com/docs/realtime/
 // Fixed vocabulary only: do not relay arbitrary property names or values.
-const ORDER_FIELDS=['id','accountId','contractId','symbolId','creationTimestamp','updateTimestamp','status','type','side','size','limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'] as const;
+const ORDER_FIELDS=['id','accountId','contractId','symbolId','creationTimestamp','updateTimestamp','status','type','side','size','limitPrice','stopPrice','trailPrice','filledPrice','fillVolume','parentOrderId','linkedOrderId'] as const;
 const ORDER_WRAPPERS=['data','order','payload','result'] as const;
 // Actual Practice User Hub traffic uses one argument containing {data: order, ...}.
 // Accept exactly that one-level envelope as well as the documented bare order.
@@ -50,12 +50,13 @@ function inspectOrderRejection(args:unknown,allowed:ReadonlySet<number>){
   else if(!allowed.has(row.accountId))reasons.push('accountScope');
   if(typeof row.contractId!=='string'||!row.contractId.trim()||row.contractId.length>128)reasons.push('contractId');
   if(typeof row.updateTimestamp!=='string'||!Number.isFinite(Date.parse(row.updateTimestamp)))reasons.push('updateTimestamp');
-  if(![1,2,3,4,5,6].includes(row.status as number))reasons.push('status');
+  if(![1,2,3,4,5,6,7,8].includes(row.status as number))reasons.push('status');
   if(![2,3,4,5].includes(row.status as number)){
    if(!id(row.size))reasons.push('size');
    if(typeof row.type!=='number'||!Number.isInteger(row.type)||row.type<1||row.type>7)reasons.push('type');
    if(typeof row.side!=='number'||![0,1].includes(row.side))reasons.push('side');
    for(const k of ['limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'])if(row[k]!=null&&!finite(row[k]))reasons.push(k);
+   for(const k of ['parentOrderId','linkedOrderId'])if(row[k]!=null&&!id(row[k]))reasons.push(k);
    if(row.fillVolume!=null&&(!Number.isSafeInteger(row.fillVolume)||Number(row.fillVolume)<0||id(row.size)&&Number(row.fillVolume)>row.size))reasons.push('fillVolumeRange');
    if((row.type===1||row.type===3)&&!finite(row.limitPrice)||(row.type===3||row.type===4)&&!finite(row.stopPrice)||row.type===5&&!finite(row.trailPrice))reasons.push('requiredPrice');
   }
@@ -66,13 +67,14 @@ export function normalizeStreamOrder(args:unknown,allowed:ReadonlySet<number>){
  const o=streamOrderRow(args);
  if(!o||!id(o.id)||!id(o.accountId)||!allowed.has(o.accountId)||typeof o.contractId!=='string'||!o.contractId.trim()||o.contractId.length>128||typeof o.updateTimestamp!=='string'||!Number.isFinite(Date.parse(o.updateTimestamp)))return null;
  const updatedAt=Date.parse(o.updateTimestamp);
- if(![1,2,3,4,5,6].includes(o.status as number))return null;
+ if(![1,2,3,4,5,6,7,8].includes(o.status as number))return null;
  if([2,3,4,5].includes(o.status as number))return {accountId:o.accountId,id:o.id,contractId:o.contractId,updatedAt,status:o.status as number,order:null};
  if(!id(o.size)||typeof o.type!=='number'||!Number.isInteger(o.type)||o.type<1||o.type>7||typeof o.side!=='number'||![0,1].includes(o.side))return null;
  for(const k of ['limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'])if(o[k]!=null&&!finite(o[k]))return null;
+ for(const k of ['parentOrderId','linkedOrderId'])if(o[k]!=null&&!id(o[k]))return null;
  if(o.fillVolume!=null&&(!Number.isSafeInteger(o.fillVolume)||Number(o.fillVolume)<0||Number(o.fillVolume)>o.size))return null;
  if((o.type===1||o.type===3)&&!finite(o.limitPrice)||(o.type===3||o.type===4)&&!finite(o.stopPrice)||o.type===5&&!finite(o.trailPrice))return null;
- const order={id:o.id,contractId:o.contractId,side:o.side===0?'Buy':'Sell',size:o.size,type:o.type,status:o.status as number,limitPrice:o.limitPrice??null,stopPrice:o.stopPrice??null,trailPrice:o.trailPrice??null,filledPrice:o.filledPrice??null,fillVolume:o.fillVolume??null,updatedAt};
+ const order={id:o.id,contractId:o.contractId,side:o.side===0?'Buy':'Sell',size:o.size,type:o.type,status:o.status as number,limitPrice:o.limitPrice??null,stopPrice:o.stopPrice??null,trailPrice:o.trailPrice??null,filledPrice:o.filledPrice??null,fillVolume:o.fillVolume??null,...(o.parentOrderId!==undefined?{parentOrderId:o.parentOrderId}:{}),...(o.linkedOrderId!==undefined?{linkedOrderId:o.linkedOrderId}:{}),updatedAt};
  return {accountId:o.accountId,id:o.id,contractId:o.contractId,updatedAt,status:o.status as number,order};
 }
 const USER_EVENT_TYPES={GatewayUserAccount:'account',GatewayUserOrder:'order',GatewayUserPosition:'position',GatewayUserTrade:'trade'} as const;

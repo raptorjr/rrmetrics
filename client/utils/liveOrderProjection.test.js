@@ -27,3 +27,11 @@ test('malformed or cross-account updates do not create rows; stale REST row is n
  p.apply(base,[event(100,1000),event(100,4000,1,9),{...event(100,4000),order:{}}]);
  assert.equal(p.project(base),base);assert.equal(p.stats().rejected,3);
 });
+
+test('suspended child transitions preserve explicit parent linkage when stream omits it',()=>{
+ const p=createOrderProjection(),base=snapshot([{...order(),status:8,parentOrderId:9,linkedOrderId:10}]);
+ p.apply(base,[{...event(100,2000),status:8,order:{...order(100,2000),status:8}}]);
+ assert.equal(p.project(base).snapshots[0].orders[0].parentOrderId,9);
+ p.apply(base,[event(100,3000)]);
+ assert.equal(p.project(base).snapshots[0].orders[0].status,1);assert.equal(p.project(base).snapshots[0].orders[0].linkedOrderId,10);
+});

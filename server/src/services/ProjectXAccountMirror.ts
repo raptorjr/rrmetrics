@@ -4,7 +4,7 @@ import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
 import {projectLiveHistory} from './ProjectXLiveHistory';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
 const BASE='https://api.topstepx.com/api/';
-type Route='Account/search'|'Position/searchOpen'|'Order/searchOpen'|'Trade/search'|'Contract/available'|'History/retrieveBars';
+type Route='Account/search'|'Position/searchOpen'|'Order/searchOpen'|'Order/v2/query'|'Trade/search'|'Contract/available'|'History/retrieveBars';
 type Row=Record<string,unknown>;
 export class MirrorError extends Error {
  constructor(public readonly status:401|429|502, message:string,public readonly endpoint?:Route,public readonly retryAfterMs?:number){super(message);}
@@ -29,13 +29,14 @@ export function providerRetryDelay(header:string|null,now=Date.now()){
 export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,monitorIds:number[]|null=null,historyAfter?:number|null){
  if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
  const read=async(route:Route,body:Row,field:string):Promise<Row[]>=>{
-  if(!['Account/search','Position/searchOpen','Order/searchOpen','Trade/search'].includes(route))throw invalid();
+  if(!['Account/search','Position/searchOpen','Order/searchOpen','Order/v2/query','Trade/search'].includes(route))throw invalid();
   const response=await fetcher(BASE+route,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(10_000)]),redirect:'error'});
   if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.');
   if(response.status===429)throw new MirrorError(429,'Provider rate limit reached.',route,providerRetryDelay(response.headers.get('Retry-After'),now()));
   if(!response.ok)throw new MirrorError(502,'Provider snapshot unavailable.');
   const result:unknown=await response.json();
   if(!object(result)||result.success!==true||result.errorCode!==0||!Array.isArray(result[field])||!(result[field] as unknown[]).every(object))throw invalid();
+  if(route==='Order/v2/query'&&(result.totalCount!==(result[field] as Row[]).length||(result[field] as Row[]).length>500))throw invalid();
   return result[field] as Row[];
  };
  const seen=new Set<number>();
@@ -59,7 +60,8 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
  for(const a of monitored){
   if(signal.aborted)throw new MirrorError(502,'Snapshot cancelled.');
   try{
-   const [positionRows,orderRows]=await Promise.all([read('Position/searchOpen',{accountId:a.id},'positions'),read('Order/searchOpen',{accountId:a.id},'orders')]);
+   const completeOrders=a.name==='PRACTICE'||/^PRAC-V2(?:-[A-Z0-9]+)*$/i.test(a.name);
+   const [positionRows,orderRows]=await Promise.all([read('Position/searchOpen',{accountId:a.id},'positions'),completeOrders?read('Order/v2/query',{filter:{accountId:a.id,statuses:[1,6,7,8]},pageSize:500,pageOffset:0,includeTotalCount:true},'orders'):read('Order/searchOpen',{accountId:a.id},'orders')]);
    const positions=scoped(positionRows,a.id).map(p=>{
     if(![1,2].includes(Number(p.type))||typeof p.type!=='number'||!finite(p.averagePrice))throw invalid();
     return {id:p.id,contractId:p.contractId,side:p.type===1?'Long':'Short',size:p.size,averagePrice:p.averagePrice};
@@ -67,9 +69,10 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
    const orders=scoped(orderRows,a.id).map(o=>{
     if(!Number.isSafeInteger(o.type)||![0,1].includes(Number(o.side))||typeof o.side!=='number'||!Number.isSafeInteger(o.status))throw invalid();
     for(const k of ['limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'])if(o[k]!=null&&!finite(o[k]))throw invalid();
-    return {id:o.id,contractId:o.contractId,side:o.side===0?'Buy':'Sell',size:o.size,type:o.type,status:o.status,limitPrice:o.limitPrice??null,stopPrice:o.stopPrice??null,trailPrice:o.trailPrice??null,filledPrice:o.filledPrice??null,fillVolume:o.fillVolume??null,updatedAt:typeof o.updateTimestamp==='string'&&Number.isFinite(Date.parse(o.updateTimestamp))?Date.parse(o.updateTimestamp):null};
+    if(completeOrders&&(![1,6,7,8].includes(Number(o.status))||['parentOrderId','linkedOrderId'].some(k=>o[k]!=null&&!id(o[k]))))throw invalid();
+    return {id:o.id,contractId:o.contractId,...(completeOrders?{parentOrderId:o.parentOrderId??null,linkedOrderId:o.linkedOrderId??null}:{}),side:o.side===0?'Buy':'Sell',size:o.size,type:o.type,status:o.status,limitPrice:o.limitPrice??null,stopPrice:o.stopPrice??null,trailPrice:o.trailPrice??null,filledPrice:o.filledPrice??null,fillVolume:o.fillVolume??null,updatedAt:typeof o.updateTimestamp==='string'&&Number.isFinite(Date.parse(o.updateTimestamp))?Date.parse(o.updateTimestamp):null};
    });
-   snapshots.push({accountId:a.id,positions,orders,receivedAt:now(),error:null});
+   snapshots.push({accountId:a.id,positions,orders,orderCoverage:completeOrders?'complete':'open-only',receivedAt:now(),error:null});
   }catch(e){
    if(e instanceof MirrorError&&(e.status===401||e.status===429))throw e;
    if(signal.aborted)throw new MirrorError(502,'Snapshot cancelled.');

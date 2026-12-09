@@ -320,3 +320,7 @@ Verified provider Swagger Order/v2/query supports status-filtered pagination, pa
 ### December 9 — Interrupted Practice submission recovery
 
 Management sessions write a scoped versioned recovery record before send under the existing browser-origin interlock. Persist only exact account/contract, whitelisted prior order/position comparison fields, timestamp, command and optional acknowledged ID; no API credentials or tokens. Unique RR client tags on entry permit evidence lookup after a lost response. Reopening original scope creates a read-only recovery session that can verify a matching provider order and fresh state under the same exclusive lock, never retrying the stored command. Exact rejection with no exposure change can also reconcile. Inconclusive, old, corrupt or mismatched records stay locked. After recovery, disconnect/reconnect for new commands. Legacy opaque markers cannot be reconstructed; fallback remains TopstepX. The normal monitoring path and risk/strategy remain unchanged. User-level provider tests deferred until management batch complete.
+
+### December 9 — Practice bracket visibility
+
+Verified Practice account mirror uses one bounded complete v2 order query per poll including suspended and cancelling children. Incomplete responses fail closed. Stream projections retain explicit parent/link identifiers; suspended children are labelled but cannot be dragged or managed before activation. Other account REST queries unchanged. Provider acceptance and bracket lifecycle tests remain pending.

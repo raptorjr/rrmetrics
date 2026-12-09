@@ -52,8 +52,8 @@ function mergeStreamTrades(previous,incoming,allowed,max=1000){
 const eventKinds=['account','order','position','trade'];
 const nonnegative=v=>Number.isSafeInteger(v)&&v>=0;
 const positiveTime=v=>Number.isSafeInteger(v)&&v>0;
-const orderReasons=['argumentShape','id','accountId','accountScope','contractId','updateTimestamp','status','size','type','side','limitPrice','stopPrice','trailPrice','filledPrice','fillVolume','fillVolumeRange','requiredPrice'];
-const orderFields=['id','accountId','contractId','symbolId','creationTimestamp','updateTimestamp','status','type','side','size','limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'];
+const orderReasons=['argumentShape','id','accountId','accountScope','contractId','updateTimestamp','status','size','type','side','limitPrice','stopPrice','trailPrice','filledPrice','fillVolume','fillVolumeRange','requiredPrice','parentOrderId','linkedOrderId'];
+const orderFields=['id','accountId','contractId','symbolId','creationTimestamp','updateTimestamp','status','type','side','size','limitPrice','stopPrice','trailPrice','filledPrice','fillVolume','parentOrderId','linkedOrderId'];
 const orderWrappers=['data','order','payload','result'];
 const fieldKinds=['missing','null','array','object','number','string','boolean','other'];
 function sanitizeOrderShape(s){

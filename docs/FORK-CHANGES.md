@@ -1058,3 +1058,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice native Auto OCO entry protection: optional stop and target ticks, direct complete working/suspended-order preflight, and explicit parent/child reconciliation. No emulated OCO or automatic provider setting changes.
 
 - Practice: durable scoped recovery evidence and unique entry tags permit read-only verification of interrupted submissions after reload. No automatic replay; credentials/tokens are not stored.
+
+- Practice mirror: complete v2 working and suspended order snapshots, explicit provider parent/link metadata, suspended/cancelling chart and list labels, and active-only management gates.
