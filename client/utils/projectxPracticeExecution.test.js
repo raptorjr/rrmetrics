@@ -737,3 +737,43 @@ test('protected close sends one close request and verifies both exact cancelled 
  assert.deepEqual(await recovered.reconcile(),{outcome:'protected-flat-confirmed',locked:false});
  assert.equal(reads-before,2);assert.equal(data.size,0);assert.equal(sends,1);
 });
+
+test('protected scale-out requires two contracts and exact native confirmation; ordinary partial close remains blocked',()=>{
+ const p={...positionRow,type:1,size:2,averagePrice:3780};
+ const stop={...orderRow,id:81,type:4,side:1,size:2,status:1,stopPrice:3770,limitPrice:null,fillVolume:0};
+ const target={...stop,id:82,type:1,limitPrice:3790,stopPrice:null};
+ const state={...context(),positions:[p],orders:[stop,target]},action={kind:'protectedReduce',positionId:p.id,nativeBracketConfirmed:true,quantity:1};
+ assert.deepEqual(preparePracticeCommand(action,state),{route:'Position/partialCloseContract',body:{accountId,contractId,size:1},protectedClose:true});
+ assert.throws(()=>preparePracticeCommand({...action,nativeBracketConfirmed:false},state),/Protected-reduction/);
+ assert.throws(()=>preparePracticeCommand({...action,quantity:2},state),/Protected-reduction/);
+ assert.throws(()=>preparePracticeCommand({kind:'partialClose',positionId:p.id,quantity:1},state),/Working orders/);
+ for(const change of [{orders:[stop]},{orders:[stop,{...target,size:1}]},{orders:[stop,{...target,fillVolume:1}]},{orders:[stop,target,{...target,id:83}]},{positions:[{...p,size:3}]}])assert.throws(()=>preparePracticeCommand(action,{...state,...change}),/Protected-reduction/);
+});
+test('protected scale-out remains locked until both original exits and position match on two reads, including recovery after reconnect',async()=>{
+ const at=Date.parse('2026-12-09T16:00:00Z'),p={...positionRow,type:1,size:2,averagePrice:3780};
+ const stop={...orderRow,id:81,type:4,side:1,size:2,status:1,stopPrice:3770,limitPrice:null,fillVolume:0,updateTimestamp:new Date(at-10000).toISOString()};
+ const target={...stop,id:82,type:1,limitPrice:3790,stopPrice:null};
+ const resized=[stop,target].map(o=>({...o,size:1,updateTimestamp:new Date(at).toISOString()}));
+ let positions=[p],orders=[stop,target],exact=[stop,target],sends=0,reads=0;
+ const data=new Map(),{createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const guard=()=>createPracticeSubmissionGuard({storage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},locks:{request:async(_n,_o,fn)=>fn({})},nonce:()=> 'fixture'});
+ const fetcher=async(url,opts)=>{
+  const route=url.split('/api/')[1],body=JSON.parse(opts.body);let payload;
+  if(route==='Position/partialCloseContract'){sends++;assert.deepEqual(body,{accountId,contractId,size:1});positions=[{...p,size:1}];payload={};}
+  else if(route==='Order/searchById')payload={order:exact.find(o=>o.id===body.orderId)};
+  else {if(route==='Position/searchOpen')reads++;payload={'Auth/loginKey':{token:'fixture-token'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders,totalCount:orders.length},'Position/searchOpen':{positions}}[route];}
+  if(!payload)throw Error('unexpected route');return {ok:true,status:200,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const config={management:true,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,isReady:()=>true,fetcher,now:()=>at};
+ const controller=new AbortController(),first=await createGuardedPracticeEntry({...config,guard:guard(),signal:controller.signal});
+ await first.confirmPracticeCommand(await first.preview({kind:'protectedReduce',positionId:p.id,nativeBracketConfirmed:true,quantity:1}));
+ assert.deepEqual(await first.reconcile(),{outcome:null,locked:true});
+ controller.abort();
+ const recovered=await createGuardedPracticeEntry({...config,guard:guard(),signal:new AbortController().signal});
+ assert.equal(recovered.recoveryOnly,true);
+ orders=resized;assert.deepEqual(await recovered.reconcile(),{outcome:null,locked:true});
+ exact=resized;orders=[resized[0],{...resized[1],limitPrice:3791}];assert.deepEqual(await recovered.reconcile(),{outcome:null,locked:true});
+ orders=resized;const before=reads;
+ assert.deepEqual(await recovered.reconcile(),{outcome:'protected-reduced',locked:false});
+ assert.equal(reads-before,2);assert.equal(data.size,0);assert.equal(sends,1);
+});
