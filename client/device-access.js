@@ -67,6 +67,8 @@ function renderRequests() {
   const waiting = own && ['pending','approved'].includes(own.state) && own.expiresAt > Date.now();
   show('request-form',!waiting);
   show('request-waiting',!!waiting);
+  show('request-result',!!own && !waiting && own.state!=='consumed');
+  if(own&&!waiting)el('request-result').textContent=own.state==='denied'?'Access was denied. Request again if appropriate.':own.state==='revoked'?'The approving passkey was revoked. Start a new request.':'Request expired or cancelled. Start a new request.';
   show('request-register',!!waiting && own.state==='approved');
   if(waiting){
     el('request-message').textContent=own.state==='approved'?'Access approved. Create your passkey on this device.':'Waiting for approval on an already registered device.';

@@ -1,6 +1,10 @@
 # Device authentication
 
-Initial passkey enrollment and lock/unlock have been accepted by the owner on desktop and laptop on Babylon. A new device-request workflow is under development; no deployment of this extension yet. This feature is for private, self-hosted use, not permission to expose RR Metrics publicly.
+Initial passkey enrollment on desktop and laptop and lock/unlock on the desktop have been accepted by the owner on Babylon. A new device-request workflow is under development; no deployment of this extension yet. This feature is for private, self-hosted use, not permission to expose RR Metrics publicly.
+
+## First-time setup and recovery key
+
+From a trusted server terminal in the repository, run `node server/scripts/live-access-key.cjs --create` (with the same DATA_DIR as the app). For Docker, run `docker exec -it rrmetrics node server/scripts/live-access-key.cjs --create` after the container has started. The generated 64-character key is printed once; keep it in a password manager, never paste it into chat or logs. The script refuses to overwrite an existing key. If the key is lost, `--rotate` creates a new one from the trusted server; it invalidates legacy Live unlock cookies but does not revoke existing passkeys. `--disable` removes the key and disables Live access, not mandatory passkey protection. Re-provision the key before relying on emergency recovery. For the original installation setup, configure a trusted HTTPS origin as below and enroll one passkey before requesting access from other devices.
 
 ## Operation
 

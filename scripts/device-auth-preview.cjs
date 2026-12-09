@@ -88,14 +88,16 @@ async function main() {
     await cdp2.send('WebAuthn.addVirtualAuthenticator',{options:{
       protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true,
     }});
+    await outsider.bringToFront();
     await outsider.getByLabel('New device name').fill('Virtual laptop');
     await outsider.getByRole('button',{name:'Request access',exact:true}).click();
     await outsider.getByText('Waiting for approval on an already registered device.').waitFor();
     const code=await outsider.locator('#device-request-code').textContent();
-    assert.match(code,/^\\d{6}$/);
+    assert.match(code,/^\d{6}$/);
     const own=(await post(outsider,'device/status')).data.ownRequest;
     assert.equal((await post(outsider,'device/request/approve/options',{id:own.id,code})).status,401);
     assert.equal((await post(outsider,'device/request/enroll/options')).status,403);
+    await page.bringToFront();
     const row=page.locator('#device-pending-list .request-row').filter({hasText:'Virtual laptop'});
     await row.getByText(code,{exact:true}).waitFor();
     await row.getByRole('button',{name:'Approve',exact:true}).click();
@@ -105,6 +107,7 @@ async function main() {
     const approvingExpiry=(await post(page,'device/status')).data.expiresAt;
     await page.getByLabel('Enter the code shown on the new device').fill(code);
     await page.getByRole('button',{name:'Verify and approve',exact:true}).click();
+    await outsider.bringToFront();
     await outsider.getByRole('button',{name:'Create approved passkey',exact:true}).waitFor();
     assert.equal((await post(page,'device/status')).data.expiresAt,approvingExpiry);
     assert.equal((await post(outsider,'live/trading-authorization')).status,401);
@@ -113,6 +116,7 @@ async function main() {
     await outsider.waitForURL(origin+'/trades',{timeout:20000});
     assert.equal((await post(outsider,'live/trading-authorization')).status,200);
     assert.equal((await post(outsider,'device/request/enroll/options')).status,403);
+    await page.bringToFront();
     const laptop=page.locator('#device-list li').filter({hasText:'Virtual laptop'});
     await laptop.getByRole('button',{name:'Revoke',exact:true}).click();
     await page.getByRole('button',{name:'Revoke passkey',exact:true}).click();
