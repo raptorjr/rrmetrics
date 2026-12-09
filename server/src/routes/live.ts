@@ -29,10 +29,11 @@ import {readRepresentativeDailyPreview,readRepresentativeHourlyPreview,readRepre
 import {createHash} from 'node:crypto';
 import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
-import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,verifyLiveAuthorization,issueTrustedLiveSession,LIVE_TRUST_SECONDS,verifyDeviceCredentialAccess } from '../services/live-access';
+import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,verifyLiveAuthorization,issueTrustedLiveSession,LIVE_TRUST_SECONDS,verifyDeviceCredentialAccess,issueTradingLiveSession,tradingLiveExpiry,LIVE_TRADING_SECONDS } from '../services/live-access';
 
 const live = new Hono<{ Bindings: Env; Variables: AuthContext }>();
 const TRUST_COOKIE='rr_live_trusted';
+const TRADING_COOKIE='rr_live_trading_v1';
 const cookiePath='/api/live';
 // Bound authorized issuance requests without blocking the journal importer.
 const recent: number[] = [];
@@ -60,15 +61,23 @@ live.post('/api/live/connections', async c => {
       if (px?.username && px.api_key && liveProviderEnabled(db,connection.id)) result.push({ id: connection.id, label: connection.label || 'TopstepX',provider:'projectx' });
     }
     const digest=readLiveAccessDigest();
+    const https=c.req.header('Origin')?.startsWith('https:')===true&&c.req.header('Sec-Fetch-Site')==='same-origin';
+    let tradingExpiresAt=https?tradingLiveExpiry(getCookie(c,TRADING_COOKIE),digest,user.id):null;
     if(verifyLiveAccess(c.req.header('X-RR-Live-Key'),digest)&&digest){
       setCookie(c,TRUST_COOKIE,issueTrustedLiveSession(digest,user.id),{httpOnly:true,secure:c.req.header('Origin')?.startsWith('https:')===true,sameSite:'Strict',path:cookiePath,maxAge:LIVE_TRUST_SECONDS});
+      if(https){
+        const grant=issueTradingLiveSession(digest,user.id);
+        setCookie(c,TRADING_COOKIE,grant,{httpOnly:true,secure:true,sameSite:'Strict',path:cookiePath,maxAge:LIVE_TRADING_SECONDS});
+        tradingExpiresAt=tradingLiveExpiry(grant,digest,user.id);
+      }
     }
-    return c.json({ connections: result,selection:readLiveSelection(db,user.id) });
+    return c.json({ connections: result,selection:readLiveSelection(db,user.id),tradingExpiresAt });
   } catch { return c.json({ error: 'Could not list configured Topstep connections.' }, 500); }
 });
 
 live.post('/api/live/lock',c=>{
  deleteCookie(c,TRUST_COOKIE,{path:cookiePath,httpOnly:true,sameSite:'Strict',secure:c.req.header('Origin')?.startsWith('https:')===true});
+ deleteCookie(c,TRADING_COOKIE,{path:cookiePath,httpOnly:true,sameSite:'Strict',secure:true});
  return c.json({locked:true});
 });
 live.post('/api/live/selection',async c=>{
@@ -607,8 +616,8 @@ const credentialRequests:number[]=[];
 let credentialIssuing=false;
 live.post('/api/live/device-credentials',async c=>{
  const user=c.get('user'),db=c.get('db');
- const authorized=()=>verifyDeviceCredentialAccess(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id,c.req.header('Origin'),c.req.header('Host'),c.req.header('Sec-Fetch-Site'));
- if(!authorized())return c.json({error:'Trusted HTTPS browser and explicit RR Live access key required.'},403);
+ const authorized=()=>verifyDeviceCredentialAccess(getCookie(c,TRUST_COOKIE),getCookie(c,TRADING_COOKIE),readLiveAccessDigest(),user.id,c.req.header('Origin'),c.req.header('Host'),c.req.header('Sec-Fetch-Site'));
+ if(!authorized())return c.json({error:'Unlock this trusted HTTPS browser for trading.'},403);
  if(!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'JSON required.'},400);
  const body=await c.req.json().catch(()=>null),id=body?.connectionId;
  if(typeof id!=='string'||!id||id.length>128||body?.purpose!=='practice-device-login')return c.json({error:'Invalid device login request.'},400);
@@ -625,7 +634,9 @@ live.post('/api/live/device-credentials',async c=>{
   const current=await brokerDb.findById(db,id),latest=await pxConnDb.findByBrokerConnectionId(db,id);
   if(!authorized()||!current||current.owner!==user.id||current.broker!=='projectx'||!liveProviderEnabled(db,id)||latest?.api_key!==px.api_key||latest?.username!==px.username)return c.json({error:'Device login authorization changed.'},403);
   if(typeof apiKey!=='string'||!apiKey)return c.json({error:'Stored credentials unavailable.'},502);
-  return c.json({username:px.username,apiKey});
+  const tradingExpiresAt=tradingLiveExpiry(getCookie(c,TRADING_COOKIE),readLiveAccessDigest(),user.id);
+  if(!tradingExpiresAt)return c.json({error:'Trading authorization expired.'},403);
+  return c.json({username:px.username,apiKey,tradingExpiresAt});
  }catch{return c.json({error:'Device login unavailable.'},502);}
  finally{credentialIssuing=false;}
 });

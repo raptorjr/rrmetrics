@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { validLiveOrigin, verifyLiveAccess, readLiveAccessDigest,issueTrustedLiveSession,verifyTrustedLiveSession,verifyLiveAuthorization,verifyDeviceCredentialAccess,LIVE_TRUST_SECONDS } from './live-access';
+import { validLiveOrigin, verifyLiveAccess, readLiveAccessDigest,issueTrustedLiveSession,verifyTrustedLiveSession,verifyLiveAuthorization,verifyDeviceCredentialAccess,issueTradingLiveSession,tradingLiveExpiry,LIVE_TRADING_SECONDS,LIVE_TRUST_SECONDS } from './live-access';
 
 test('Live token access requires same-origin HTTPS or explicit loopback', () => {
   assert.equal(validLiveOrigin('http://localhost:8459','localhost:8459','same-origin'), true);
@@ -52,11 +52,16 @@ test('trusted device proof is owner-bound, expires and is revoked by key rotatio
  assert.equal(verifyLiveAuthorization(undefined,proof,digest,'owner'),true);
 });
 
-test('permanent device credential transfer requires fresh key AND trusted proof on exact HTTPS origin',()=>{
- const key='a'.repeat(64),digest=createHash('sha256').update(key).digest('hex'),proof=issueTrustedLiveSession(digest,'owner');
+test('unified unlock grants distinct short-lived trading proof, never legacy cookie alone',()=>{
+ const key='a'.repeat(64),digest=createHash('sha256').update(key).digest('hex'),proof=issueTrustedLiveSession(digest,'owner'),trading=issueTradingLiveSession(digest,'owner');
  const origin='https://rr.example',host='rr.example';
- assert.equal(verifyDeviceCredentialAccess(key,proof,digest,'owner',origin,host,'same-origin'),true);
- for(const args of [[undefined,proof,digest,'owner',origin,host,'same-origin'],[key,undefined,digest,'owner',origin,host,'same-origin'],[key,proof,digest,'other',origin,host,'same-origin'],[key,proof,digest,'owner',origin,host,undefined],[key,proof,digest,'owner',origin,host,'cross-site'],[key,proof,digest,'owner','http://localhost','localhost','same-origin'],[key,proof,'b'.repeat(64),'owner',origin,host,'same-origin']]){
+ assert.equal(verifyDeviceCredentialAccess(proof,trading,digest,'owner',origin,host,'same-origin'),true);
+ for(const args of [[undefined,trading,digest,'owner',origin,host,'same-origin'],[proof,undefined,digest,'owner',origin,host,'same-origin'],[proof,proof,digest,'owner',origin,host,'same-origin'],[trading,trading,digest,'owner',origin,host,'same-origin'],[proof,trading,digest,'other',origin,host,'same-origin'],[proof,trading,digest,'owner',origin,host,undefined],[proof,trading,digest,'owner',origin,host,'cross-site'],[proof,trading,digest,'owner','http://localhost','localhost','same-origin'],[proof,trading,'b'.repeat(64),'owner',origin,host,'same-origin']]){
   assert.equal(verifyDeviceCredentialAccess(...args as [unknown,unknown,string|null,string,string|undefined,string|undefined,string|undefined]),false);
  }
+ const now=Date.now(),grant=issueTradingLiveSession(digest,'owner',now);
+ assert.equal(tradingLiveExpiry(grant,digest,'owner',now),(Math.floor(now/1000)+LIVE_TRADING_SECONDS)*1000);
+ assert.equal(tradingLiveExpiry(grant,digest,'owner',now+LIVE_TRADING_SECONDS*1000),null);
+ assert.equal(tradingLiveExpiry(proof,digest,'owner',now),null);
+ assert.equal(tradingLiveExpiry(grant,null,'owner',now),null);
 });

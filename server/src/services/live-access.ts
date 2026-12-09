@@ -49,9 +49,20 @@ export function verifyLiveAuthorization(key:unknown,session:unknown,digest:strin
  return key!==undefined&&key!==null&&key!==''?verifyLiveAccess(key,digest):verifyTrustedLiveSession(session,digest,owner);
 }
 
-// Permanent credential transfer is more sensitive than a read-only trusted
-// browser session or diagnostic token issuance. Require a fresh administrator
-// secret AND the current owner-bound proof, exact HTTPS browser origin.
-export function verifyDeviceCredentialAccess(key:unknown,session:unknown,digest:string|null,owner:string,origin:string|undefined,host:string|undefined,fetchSite:string|undefined){
- return !!origin?.startsWith('https://')&&fetchSite==='same-origin'&&validLiveOrigin(origin,host,fetchSite)&&verifyLiveAccess(key,digest)&&verifyTrustedLiveSession(session,digest,owner);
+// Distinct, shorter-lived trading grant issued ONLY at explicit browser unlock.
+// Legacy read-only cookies cannot be promoted or used for credential transfer.
+export const LIVE_TRADING_SECONDS=24*60*60;
+const tradingSignature=(digest:string,owner:string,body:string)=>createHmac('sha256',Buffer.from(digest,'hex')).update(JSON.stringify(['device-trading-v1',owner,body])).digest('hex');
+export function issueTradingLiveSession(digest:string,owner:string,now=Date.now()){
+ const body=(Math.floor(now/1000)+LIVE_TRADING_SECONDS)+'.'+randomBytes(24).toString('hex');
+ return body+'.'+tradingSignature(digest,owner,body);
+}
+export function tradingLiveExpiry(value:unknown,digest:string|null,owner:string,now=Date.now()):number|null{
+ if(typeof value!=='string'||!digest||!/^[a-f0-9]{64}$/.test(digest)||!/^\d{1,12}\.[a-f0-9]{48}\.[a-f0-9]{64}$/.test(value))return null;
+ const [expiry,nonce,signature]=value.split('.'),seconds=Number(expiry);
+ if(seconds<=Math.floor(now/1000)||seconds>Math.floor(now/1000)+LIVE_TRADING_SECONDS)return null;
+ return timingSafeEqual(Buffer.from(signature,'hex'),Buffer.from(tradingSignature(digest,owner,expiry+'.'+nonce),'hex'))?seconds*1000:null;
+}
+export function verifyDeviceCredentialAccess(session:unknown,trading:unknown,digest:string|null,owner:string,origin:string|undefined,host:string|undefined,fetchSite:string|undefined){
+ return !!origin?.startsWith('https://')&&fetchSite==='same-origin'&&validLiveOrigin(origin,host,fetchSite)&&verifyTrustedLiveSession(session,digest,owner)&&tradingLiveExpiry(trading,digest,owner)!==null;
 }

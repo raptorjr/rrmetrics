@@ -19,13 +19,14 @@ const {updateAdvisory}=require('../../utils/liveMirrorAdvisory');
 const field='rounded-md border border-border bg-bg-input px-3 py-2 text-sm text-text-primary min-w-0';
 const button='rounded-md border border-border px-3 py-2 text-sm disabled:opacity-40';
 function LiveAccountMirror({visible,onActivity}){
- const secure=secureOrigin(window.location,window.isSecureContext);
+ const secure=secureOrigin(window.location,window.isSecureContext),https=window.location.protocol==='https:';
  const input=useRef(null),sessions=useRef(new Map()),unlockingRef=useRef(null),menuRef=useRef(null),selectionQueue=useRef(Promise.resolve()),selectionRevision=useRef(0),accessGeneration=useRef(0),flushLayoutRef=useRef(null),chartActionsRef=useRef(null);
  const [chartDetails,setChartDetails]=useState(null);
  const [userCopyStatus,setUserCopyStatus]=useState('');
  const [dailyCopyStatus,setDailyCopyStatus]=useState(''),[chartLoadCopyStatus,setChartLoadCopyStatus]=useState('');
  const [sessionDate,setSessionDate]=useState(''),[sessionBusy,setSessionBusy]=useState(false),[sessionReport,setSessionReport]=useState(null),[sessionStatus,setSessionStatus]=useState('');
  const onChartDetails=useCallback(value=>setChartDetails(old=>JSON.stringify(old)===JSON.stringify(value)?old:value),[]);
+ const [tradingExpiresAt,setTradingExpiresAt]=useState(null);
  const [connections,setConnections]=useState(null),[states,setStates]=useState({}),[remembered,setRemembered]=useState(null),[providerMessages,setProviderMessages]=useState({});
  const [unlocking,setUnlocking]=useState(false),[restoring,setRestoring]=useState(secure),[showUnlock,setShowUnlock]=useState(false),[showConnections,setShowConnections]=useState(false),[error,setError]=useState('');
  const [monitorEditing,setMonitorEditing]=useState(false),[monitorDraft,setMonitorDraft]=useState(null),[savingMonitor,setSavingMonitor]=useState(false);
@@ -110,16 +111,17 @@ function LiveAccountMirror({visible,onActivity}){
   setProviderMessages(old=>({...old,[id]:message}));
  },[]);
  const stopAll=()=>{for(const s of sessions.current.values())cancelSession(s);sessions.current.clear();setStates({});};
- const forgetAccess=()=>{stopAll();selectionRevision.current++;accessGeneration.current++;setConnections(null);setShowConnections(false);setMonitorEditing(false);};
+ const forgetAccess=()=>{stopAll();selectionRevision.current++;accessGeneration.current++;setConnections(null);setTradingExpiresAt(null);setShowConnections(false);setMonitorEditing(false);};
  useEffect(()=>{
   if(!secure){setRestoring(false);return;}
   const controller=new AbortController();
   liveRequest('connections',null,{},controller.signal).then(result=>{
    if(controller.signal.aborted)return;
-   setConnections(result.connections);setRemembered(result.selection??null);
+   if(https&&!(Number.isFinite(result.tradingExpiresAt)&&result.tradingExpiresAt>Date.now()))return;
+   setTradingExpiresAt(result.tradingExpiresAt??null);setConnections(result.connections);setRemembered(result.selection??null);
   }).catch(e=>{if(!controller.signal.aborted&&e.status!==403)setError(e.message);}).finally(()=>{if(!controller.signal.aborted)setRestoring(false);});
   return()=>controller.abort();
- },[secure]);
+ },[secure,https]);
  useEffect(()=>()=>{for(const s of sessions.current.values())cancelSession(s);sessions.current.clear();unlockingRef.current?.abort();selectionRevision.current++;accessGeneration.current++;},[]);
  const unlock=async e=>{
   e.preventDefault();if(!secure||unlockingRef.current)return;
@@ -128,7 +130,8 @@ function LiveAccountMirror({visible,onActivity}){
   try{
    const r=await liveRequest('connections',key,{},c.signal);
    if(unlockingRef.current!==c)return;
-   accessGeneration.current++;setConnections(r.connections);setRemembered(r.selection??null);setShowUnlock(false);setShowConnections(true);
+   if(https&&!(Number.isFinite(r.tradingExpiresAt)&&r.tradingExpiresAt>Date.now()))throw Error('Trading authorization unavailable. Use a same-origin trusted HTTPS browser.');
+   accessGeneration.current++;setTradingExpiresAt(r.tradingExpiresAt??null);setConnections(r.connections);setRemembered(r.selection??null);setShowUnlock(false);setShowConnections(true);
   }catch(e){if(unlockingRef.current===c)setError(e.message);}
   finally{if(unlockingRef.current===c){unlockingRef.current=null;setUnlocking(false);}}
  };
@@ -138,12 +141,14 @@ function LiveAccountMirror({visible,onActivity}){
   try{await liveRequest('lock',null);forgetAccess();setRemembered(null);}
   catch(e){if(e.status===403)forgetAccess();else setError('Could not lock this browser. '+e.message);}
  };
+ useEffect(()=>{if(!https||!connections||!Number.isFinite(tradingExpiresAt))return;const timer=setTimeout(()=>{forgetAccess();setError('Browser authorization expired. Unlock again.');},Math.max(0,tradingExpiresAt-Date.now()));return()=>clearTimeout(timer);},[https,connections,tradingExpiresAt]);
  const refreshConnections=async()=>{
   const generation=accessGeneration.current;
   try{
    const r=await liveRequest('connections',null);
    if(generation!==accessGeneration.current)return;
-   setConnections(r.connections);
+   if(https&&!(Number.isFinite(r.tradingExpiresAt)&&r.tradingExpiresAt>Date.now())){forgetAccess();setError('Browser authorization expired. Unlock again.');return;}
+   setTradingExpiresAt(r.tradingExpiresAt??null);setConnections(r.connections);
    for(const id of sessions.current.keys())if(!r.connections.some(c=>c.id===id))stopProvider(id,'Live availability disabled');
   }catch(e){if(generation!==accessGeneration.current)return;if(e.status===403)forgetAccess();setError(e.message);}
  };
@@ -333,7 +338,7 @@ function LiveAccountMirror({visible,onActivity}){
    notice={<>{!secure&&<p role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">Use trusted HTTPS to unlock Live access.</p>}{(error||current?.error)&&<p role="status" className="shrink-0 px-3 py-2 text-xs text-warning">{error||current.error}{current?.retryAt?' Next automatic retry: '+formatDateTimeEST(current.retryAt)+'.':''}</p>}{snapshot&&current?.stale&&<p role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">Last known account data · risk evaluation paused.</p>}</>}/>
   {visible&&practiceCheck&&connections&&<PracticeDeviceCheck key={practiceCheck.selectedKey} accountId={practiceCheck.accountId} contractId={practiceCheck.contractId} marketLabel={practiceCheck.marketLabel} onClose={()=>setPracticeCheck(null)}/>}
   {visible&&currentSession&&historyPreview?.session===currentSession&&historyPreview.connectionId===connectionId&&<ContinuousHistoryPreview connectionId={connectionId} market={historyPreview.market} onClose={()=>setHistoryPreview(null)}/>}
-  {showUnlock&&visible&&<AppModal title="Unlock Live" busy={unlocking} onCancel={()=>setShowUnlock(false)}><form className="space-y-3" autoComplete="off" onSubmit={unlock}><label className="block text-xs text-text-secondary">RR Live access key<input ref={input} type="password" autoComplete="off" disabled={!secure||unlocking} required autoFocus className={field+' w-full mt-1'}/></label><p className="text-xs text-text-secondary">Trust this browser so you can manage Live connections without entering the key each time. No provider connects until you turn on its switch.</p>{error&&<p role="alert" className="text-xs text-negative">{error}</p>}<div className="flex justify-end gap-2"><button type="button" className={button} disabled={unlocking} onClick={()=>setShowUnlock(false)}>Cancel</button><button type="submit" className={button+' bg-accent text-accent-text'} disabled={!secure||unlocking}>{unlocking?'Unlocking…':'Unlock'}</button></div></form></AppModal>}
+  {showUnlock&&visible&&<AppModal title="Unlock Live" busy={unlocking} onCancel={()=>setShowUnlock(false)}><form className="space-y-3" autoComplete="off" onSubmit={unlock}><label className="block text-xs text-text-secondary">RR Live access key<input ref={input} type="password" autoComplete="off" disabled={!secure||unlocking} required autoFocus className={field+' w-full mt-1'}/></label><p className="text-xs text-text-secondary">Unlock this browser for Live monitoring and Practice trading for 24 hours over HTTPS. Connecting a provider enables direct device authentication automatically when an eligible Practice account is selected. No provider connects until you turn on its switch.</p>{error&&<p role="alert" className="text-xs text-negative">{error}</p>}<div className="flex justify-end gap-2"><button type="button" className={button} disabled={unlocking} onClick={()=>setShowUnlock(false)}>Cancel</button><button type="submit" className={button+' bg-accent text-accent-text'} disabled={!secure||unlocking}>{unlocking?'Unlocking…':'Unlock'}</button></div></form></AppModal>}
   {monitorEditing&&visible&&snapshot&&<AppModal title="Monitored accounts" busy={savingMonitor} onCancel={()=>setMonitorEditing(false)}><div className="space-y-3 text-sm"><p className="text-xs text-text-secondary">Independent of journal import selection. All monitored accounts continue refreshing when you switch the account bar.</p><label className="flex gap-2 items-center"><input type="checkbox" checked={monitorDraft===null} onChange={e=>setMonitorDraft(e.target.checked?null:accounts.map(a=>a.id))}/>Automatically monitor all visible active accounts</label>{monitorDraft!==null&&accounts.map(a=><label key={a.id} className="flex items-center gap-2"><input type="checkbox" checked={monitorDraft.includes(a.id)} onChange={e=>setMonitorDraft(old=>e.target.checked?[...old,a.id]:old.filter(id=>id!==a.id))}/>{a.displayName??a.name}</label>)}{error&&<p role="alert" className="text-xs text-negative">{error}</p>}<div className="flex justify-end gap-2"><button type="button" className={button} disabled={savingMonitor} onClick={()=>setMonitorEditing(false)}>Cancel</button><button type="button" className={button+' bg-accent text-accent-text'} disabled={savingMonitor||current?.stale} onClick={saveMonitor}>{savingMonitor?'Saving…':'Save'}</button></div></div></AppModal>}
  </>;
 }
