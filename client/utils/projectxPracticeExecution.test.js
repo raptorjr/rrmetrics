@@ -154,3 +154,62 @@ test('device gate change and ambiguous mutation never create another order',asyn
  await assert.rejects(session.preview(place),/locked/);
  assert.equal(calls.filter(c=>c.route==='Order/place').length,1);
 });
+
+test('acknowledged Practice order requires matching provider history and fresh position/order state before explicit release',async()=>{
+ let state=context(),evidence=null,sends=0;
+ const now=()=>Date.parse('2026-12-09T13:00:00Z');
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,send:async()=>{sends++;return {success:true,errorCode:0,orderId:42};}});
+ const ticket=await engine.preview(place);
+ await engine.confirmPracticeCommand(ticket);
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ evidence={...orderRow,size:2,fillVolume:0,updateTimestamp:new Date(now()).toISOString()};
+ state={...context(),orders:[{...evidence}]};
+ assert.equal((await engine.reconcile()).outcome,'working');
+ assert.equal(engine.locked(),true);
+ assert.equal((await engine.reconcile({release:true})).locked,false);
+ assert.equal(sends,1);
+});
+test('partial fills, wrong identity, missing history and uncertain sends never unlock',async()=>{
+ const now=()=>Date.parse('2026-12-09T13:00:00Z');
+ let state=context(),evidence=null;
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,send:async()=>({success:true,errorCode:0,orderId:42})});
+ await engine.confirmPracticeCommand(await engine.preview(place));
+ const row={...orderRow,size:2,fillVolume:1,status:2,updateTimestamp:new Date(now()).toISOString()};
+ state={...context(),positions:[positionRow]};
+ for(const candidate of [row,{...row,fillVolume:2,accountId:18},{...row,fillVolume:2,id:99},null]){
+  evidence=candidate;assert.equal((await engine.reconcile({release:true})).locked,true);
+ }
+ evidence={...row,fillVolume:2};state={...context(),positions:[{...positionRow,size:2}]};
+ assert.equal((await engine.reconcile({release:true})).outcome,'filled');
+ assert.equal(engine.locked(),false);
+ state=context();
+ const uncertain=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,send:async()=>{throw Error('network');}});
+ await assert.rejects(uncertain.confirmPracticeCommand(await uncertain.preview(place)),/outcome unknown/);
+ assert.equal((await uncertain.reconcile({release:true})).locked,true);
+});
+test('cancel requires terminal cancellation evidence, and close confirms flat state only',async()=>{
+ const now=()=>Date.parse('2026-12-09T13:00:00Z');
+ let state={...context(),orders:[orderRow]},evidence=null;
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,send:async()=>({success:true,errorCode:0})});
+ await engine.confirmPracticeCommand(await engine.preview({kind:'cancel',orderId:42}));
+ state=context();
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ evidence={...orderRow,fillVolume:0,status:3,updateTimestamp:new Date(now()).toISOString()};
+ assert.equal((await engine.reconcile({release:true})).outcome,'cancelled');
+ state={...context(),positions:[positionRow]};
+ await engine.confirmPracticeCommand(await engine.preview({kind:'close'}));
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ state=context();
+ assert.equal((await engine.reconcile({release:true})).outcome,'flat-confirmed');
+});
+test('modify needs matching new price in both history and open order',async()=>{
+ const now=()=>Date.parse('2026-12-09T13:00:00Z');
+ let state={...context(),orders:[orderRow]},evidence=null;
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,send:async()=>({success:true,errorCode:0})});
+ await engine.confirmPracticeCommand(await engine.preview({kind:'modify',orderId:42,price:3781.1}));
+ evidence={...orderRow,limitPrice:3781.1,fillVolume:0,updateTimestamp:new Date(now()).toISOString()};
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ state={...context(),orders:[evidence]};
+ assert.equal((await engine.reconcile({release:true})).outcome,'modified');
+ assert.equal(engine.locked(),false);
+});
