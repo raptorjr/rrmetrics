@@ -48,6 +48,11 @@ jobs:
           PREVIEW_SCREENSHOT="$RUNNER_TEMP/mgc-preview.png" \
           NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/continuous-history-preview.cjs
 
+      - name: Test passkey enrollment and app lock in Chromium
+        run: |
+          CHROMIUM_PATH="$(command -v google-chrome)" \
+          NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/device-auth-preview.cjs
+
       - name: Upload the mock MGC preview
         uses: actions/upload-artifact@v4
         with:

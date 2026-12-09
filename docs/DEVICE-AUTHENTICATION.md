@@ -20,7 +20,7 @@ Practice confirmation now checks current same-origin RR trading authorization im
 
 The standalone login/recovery/management interface and Settings → Security link are now wired to the global gate. Feature is opt-in: set RR_DEVICE_ORIGIN to the exact trusted HTTPS URL (for example https://rrmetrics.babylon.home) in the Docker Compose environment and use that origin. No default origin is inferred. First verified enrollment turns on mandatory authentication; do not remove this origin afterward. Locking or revoking a passkey ends app sessions; an open app polls status every 15 seconds and checks again on focus. Existing legacy operation remains before enrollment. No deployment or physical authenticator acceptance yet.
 
-HTTP regression tests cover sticky activation, private journal/uploads/assets, no-store caching, exact origin, old-cookie denial, internal-only scheduled sync, bounded key enrollment, nonce binding, recovery and per-session logout. Physical passkey and deployed reverse-proxy acceptance remain pending.
+HTTP regression tests cover sticky activation, private journal/uploads/assets, no-store caching, exact origin, old-cookie denial, internal-only scheduled sync, bounded key enrollment, nonce binding, recovery and per-session logout. The CI Chromium preview also exercises the real app over an isolated localhost HTTPS server, temporary database and virtual authenticator with all external browser requests blocked. It checks actual enrollment, login, logout, Live grant, old session rejection and revoking the last passkey. Physical passkey and deployed reverse-proxy acceptance remain pending.
 
 ## Integration gates (not completed)
 
