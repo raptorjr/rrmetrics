@@ -578,3 +578,28 @@ test('acknowledged partial-close interlock can recover only after two scoped fla
  state={...context(),orders:[orderRow]};await assert.rejects(engine.confirmFlatRecovery(),/not verified flat/);assert.equal(engine.locked(),true);
  state=context();await engine.reviewFlatRecovery();assert.equal(await engine.confirmFlatRecovery(),true);assert.equal(engine.locked(),false);assert.equal(sends,1);
 });
+
+test('device partial close with changed average requires exact scoped closing trade history and a second unchanged snapshot',async()=>{
+ const now=()=>Date.parse('2026-12-09T15:39:00Z');
+ const old={...positionRow,size:2,type:2,averagePrice:3817};
+ const reduced={...old,size:1,averagePrice:3816};
+ let sends=0,historyReads=0,wrong=true,changed=false;
+ const fetcher=async(url,opts)=>{
+  const route=url.split('/api/')[1];
+  let payload={'Auth/loginKey':{token:'fixture-secret'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders:[],totalCount:0},'Position/searchOpen':{positions:sends?[changed?{...reduced,averagePrice:3815}:reduced]:[old]}}[route];
+  if(route==='Position/partialCloseContract'){sends++;payload={};}
+  if(route==='Trade/search'){
+   historyReads++;
+   assert.equal(JSON.parse(opts.body).accountId,accountId);
+   payload={trades:[{id:53,accountId,contractId,orderId:88,side:0,size:wrong?2:1,profitAndLoss:3.5,voided:false,creationTimestamp:new Date(now()).toISOString()}]};
+  }
+  if(!payload)throw Error('unexpected fixture route');
+  return {ok:true,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const session=await createPracticeDeviceExecution({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,includeSuspended:true,fetcher,now});
+ await session.confirmPracticeCommand(await session.preview({kind:'partialClose',positionId:old.id,quantity:1}));
+ assert.equal((await session.reconcile({release:true})).locked,true);
+ wrong=false;
+ assert.equal((await session.reconcile({release:true})).outcome,'reduced');
+ assert.equal(historyReads,2);assert.equal(sends,1);
+});

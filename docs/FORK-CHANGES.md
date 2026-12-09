@@ -1080,3 +1080,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Live position stream now projects validated explicit full position updates and exact zero-size closures immediately, with scoped REST reconciliation and bounded fallback. Working order rows distinguish likely full-size position SL/TP by red/green instead of buy/sell alone (presentation only, no assumed native linkage).
 
 - Practice partial-close verification now records redacted mismatch details, consults bounded closing execution history when net side/quantity match but identity/average changes, and offers explicit two-read flat recovery only for acknowledged partial closes after external cleanup. No mutation retry or general unlock.
+
+- Position stream diagnostics expose accepted and rejected position events separately. Partial-close fallback rechecks the unchanged net state after closing-trade evidence; direct transport fixture added.

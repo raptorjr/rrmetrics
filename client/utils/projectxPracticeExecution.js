@@ -188,12 +188,18 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   busy=true;pending=null;
   try{
    const evidence=ack&&readOrderEvidence&&(ack.orderId!==null||ack.command.body.customTag)?await readOrderEvidence(ack):null;
-   const state=await read('reconcile');
+   let state=await read('reconcile');
    if(!active()||!practiceEligibility(state?.accounts,state?.accountId)||!contract(state.contractId)||!Array.isArray(state.orders)||!Array.isArray(state.positions))fail('Practice reconciliation unavailable.');
    let outcome=ack?reconciledOutcome(ack,state,evidence):null;
    if(!outcome&&ack?.command.route==='Position/partialCloseContract'&&readReductionEvidence&&reductionMatches(ack,state)){
     const reduction=await readReductionEvidence(ack);
-    if(active()&&reduction===true)outcome='reduced';
+    if(active()&&reduction===true){
+     // Evidence lookup is asynchronous: confirm that net exposure has not
+     // changed in the meantime. Never release against the earlier snapshot.
+     const confirmed=await read('reconcile');
+     if(active()&&reductionMatches(ack,confirmed)&&snapshotFingerprint(confirmed)===snapshotFingerprint(state))outcome='reduced';
+     state=confirmed;
+    }
    }
    diagnostic=ack?reconciliationDiagnostic(ack,state,outcome):null;
    if(release===true&&outcome){uncertain=false;ack=null;}
