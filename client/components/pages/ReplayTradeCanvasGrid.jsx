@@ -167,8 +167,9 @@ const ReplayTradeCanvasGrid = ({
   const nativeHistoryEnabled=liveMode&&hostStatus&&!!loadLiveHistory;
   const representativeRef=useRef(null);
   const historyFor=tf=>representativeRef.current&&supportsLiveHistory(tf)?representativeRef.current:nativeHistoryRef.current;
-  const setRepresentative=enabled=>{
-    if(!enabled){representativeRef.current=null;setGridRevision(v=>v+1);return;}
+  // Use representative history automatically, pinning evidence for this
+  // workspace. The reader selects exact-contract fallback when needed.
+  if(nativeHistoryEnabled&&loadRepresentativeArchive&&!representativeRef.current){
     const read=createRepresentativeHistoryReader(
       symbol=>interactionRef.current.loadRepresentativeArchive(symbol),
       (...args)=>interactionRef.current.loadLiveHistory(...args),
@@ -178,8 +179,7 @@ const ReplayTradeCanvasGrid = ({
       if(mountedRef.current&&representativeRef.current===history)setGridRevision(v=>v+1);
     });
     representativeRef.current=history;
-    setGridRevision(v=>v+1);
-  };
+  }
   const nativePage=(widget,older=false)=>{
     if(!nativeHistoryEnabled||widgetStateRef.current.get(widget)?.loading)return;
     const symbol=widget.getSymbol(),tf=widget.getTimeframe(),series=seriesFor(symbol);
@@ -561,21 +561,24 @@ const ReplayTradeCanvasGrid = ({
       const scenario=THANKSGIVING_2026;
       const widget=grid.getWidgets().find(w=>w.getTimeframe()==='1d'&&marketFor(w.getSymbol())?.key===scenario.contractId);
       if(!widget)throw Error('Open the MGCG27 daily chart first.');
-      const symbol=widget.getSymbol(),native=nativeHistoryRef.current.dailyNative(symbol).find(b=>b.time===scenario.nativeTime);
-      if(!native)throw Error('Load November 27 daily history first.');
-      const result=await interactionRef.current.loadLiveHistory(symbol,'1h',scenario.before);
+      const symbol=widget.getSymbol();
+      const exact=await interactionRef.current.loadLiveHistory(symbol,'1d',Math.max(scenario.nativeTime+86400,Math.ceil(scenario.before/86400)*86400),'older',{exact:true});
+      const native=exact?.bars?.find(b=>b.time===scenario.nativeTime);
+      if(!native)throw Error('Exact November 27 daily candle unavailable.');
+      const result=await interactionRef.current.loadLiveHistory(symbol,'1h',scenario.before,undefined,{exact:true});
       return analyzeHolidaySessions(scenario,native,result?.bars,result?.receivedAt);
     };
     if(dailySessionDiagnosticsRef&&nativeHistoryEnabled)dailySessionDiagnosticsRef.current=async date=>{
-      if(representativeRef.current)throw Error('Switch off representative continuous history to compare the native daily session.');
       const window=dailySessionWindow(date);
       const widget=grid.getWidgets()[grid.getActiveIndex()];
       if(!widget||widget.getTimeframe()!=='1d')throw Error('Select a daily chart first.');
       const symbol=widget.getSymbol(),contractId=marketFor(symbol)?.key;
       if(!contractId)throw Error('Select a daily chart first.');
-      const native=nativeHistoryRef.current.dailyNative(symbol),chart=widget.getChart(),shown=chart.getData();
-      const result=await interactionRef.current.loadLiveHistory(symbol,'1h',window.before);
-      return compareDailySessions({date,contractId,symbol,native,chart:shown,chartTimeZone:chart.getEffectiveTimeZone?.()??null,hourly:result?.bars,receivedAt:result?.receivedAt});
+      const chart=widget.getChart(),shown=chart.getData();
+      const native=await interactionRef.current.loadLiveHistory(symbol,'1d',window.before,'older',{exact:true});
+      const result=await interactionRef.current.loadLiveHistory(symbol,'1h',window.before,undefined,{exact:true});
+      const report=compareDailySessions({date,contractId,symbol,native:native?.bars??[],chart:shown,chartTimeZone:chart.getEffectiveTimeZone?.()??null,hourly:result?.bars,receivedAt:result?.receivedAt});
+      return {...report,chartHistory:historyFor('1d').status(symbol,'1d').representativeStatus??'unconfirmed',note:report.note+' Displayed chart may include adjusted deliveries; the diagnostic requests exact native evidence.'};
     };
     if(activeViewRef)activeViewRef.current=()=>{
       const widgets=grid.getWidgets(),widget=widgets[Math.min(activeChartRef.current,widgets.length-1)];
@@ -840,10 +843,6 @@ const ReplayTradeCanvasGrid = ({
           animation: rr-replay-sync-reveal 750ms step-end both;
         }
       `}</style>
-      {loadRepresentativeArchive&&<label className="shrink-0 flex items-center gap-2 px-3 py-1 text-xs text-text-secondary">
-        <input type="checkbox" checked={!!representativeRef.current} onChange={event=>setRepresentative(event.target.checked)}/>
-        Representative continuous history (all supported intervals; live prices unadjusted)
-      </label>}
       <div className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
       {gridRef.current?.getWidgets().map((widget,index)=>{
         const state=widgetStateRef.current.get(widget),cell=hostRef.current?.querySelectorAll('.tcw-grid-cell')[index];
@@ -854,7 +853,7 @@ const ReplayTradeCanvasGrid = ({
         const representative=!!representativeRef.current&&supportsLiveHistory(widget.getTimeframe());
         const liveStatus=(hostStatus?liveCandleNotice(rawLiveStatus):rawLiveStatus)||(historyNotice?.error?'History request failed':historyNotice?.initialPending?'Loading historical candles…':historyNotice?.pending?'Loading older candles…':null);
         if(representative&&cell&&!state?.loading)return createPortal(
-          <div role="status" className="absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs text-warning">
+          <div role="status" className={'absolute top-2 right-2 z-20 pointer-events-none rounded-md border border-border bg-bg-surface px-2 py-1 text-xs '+(historyNotice?.representativeStatus==='representative'&&!historyNotice?.error&&!historyNotice?.tailUnavailable&&!liveStatus?'text-text-secondary':'text-warning')}>
             {widget.getTimeframe()==='1d'?'Representative daily history':'Representative continuous history'}{historyNotice?.representativeStatus==='exact-only'?' · Exact delivery (no valid candidate)':historyNotice?.error?' · History unavailable':liveStatus?' · '+liveStatus:!historyNotice?.representativeStatus?' · Current delivery until history loads':''}
             {historyNotice?.tailUnavailable?' · Native daily refresh unavailable':''}
             {historyNotice?.missingDays>0?' · '+historyNotice.missingDays+' missing weekday labels':''}

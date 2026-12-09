@@ -124,16 +124,8 @@ async function verifyPreview() {
     assert.deepEqual(errors, []);
     await dialog.getByRole('button', { name: 'Close' }).click();
     await page.getByRole('button', { name: 'Open Live fixture' }).click();
-    const toggle = page.getByRole('checkbox',{name:/Representative continuous history/});
     const liveStatus = page.getByRole('status').filter({hasText:/Representative daily history/});
-    assert.equal(await toggle.isChecked(),false);
-    await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount===1);
-    await toggle.check();
-    await page.waitForFunction(()=>!!window.releaseLiveArchive);
-    await toggle.uncheck();
-    await page.evaluate(()=>{window.releaseLiveArchive();window.releaseLiveArchive=null;});
-    await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount===1);
-    await toggle.check();
+    assert.equal(await page.getByRole('checkbox',{name:/Representative continuous history/}).count(),0);
     await page.waitForFunction(()=>!!window.releaseLiveArchive);
     await page.evaluate(()=>window.releaseLiveArchive());
     await page.getByRole('status').filter({hasText:/1 missing weekday labels/}).waitFor({timeout:10000});
@@ -152,9 +144,6 @@ async function verifyPreview() {
     await selectTimeframe('1d');
     await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount>=81);
     await liveStatus.waitFor();
-    await toggle.uncheck();
-    await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount===1);
-    await liveStatus.waitFor({state:'detached'});
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
