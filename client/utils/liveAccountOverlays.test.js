@@ -87,3 +87,26 @@ test('provider position line uses the same theme profit, loss and break-even col
  assert.equal(apply(book,{...series,status:'WebSocket · waiting for market data'}),colors.info);
  assert.equal(apply({...book,positions:[...book.positions,...book.positions]},series),colors.info);
 });
+
+test('provider exit candidates show entry-relative projected P/L and risk/profit colors without claiming a bracket',()=>{
+ const {formatTradingAmounts}=require('./replayTradingDisplay');
+ const capture={},chart={setFeatures(){},setTradingLocked:v=>capture.locked=v,setTradingConfig:v=>capture.config=v,setOrders:v=>capture.orders=v,setPositions(){}};
+ const colors={positive:'#123456',negative:'#654321',info:'#abcdef'};
+ const s={...state,snapshot:{accountId:7,positions:[{...p('CON.MGC'),side:'Short',size:5,averagePrice:3804.6}],orders:[o('CON.MGC',2,{side:'Buy',size:5,stopPrice:3812.7}),o('CON.MGC',3,{side:'Buy',size:2,type:1,limitPrice:3796.5}),o('CON.MGC',4,{side:'Sell',size:1,stopPrice:3790}),o('CON.MGC',5,{side:'Buy',size:6,stopPrice:3815})]}};
+ const book=project(s).bySymbol.MGCZ6;
+ const series={status:'Connected',price:3805.3,contract:{id:'CON.MGC',tickSize:.1,tickValue:1}};
+ const apply=(b=book,v=series)=>applyReadOnlyAccountOverlay(chart,b,v,'left',['currency','ticks'],formatTradingAmounts,colors);
+ apply();
+ const [sl,tp,entry,reversal]=capture.orders;
+ assert.equal(capture.config.orderDetailLabel(sl,sl.price),'If exit -$405.00 · -81 ticks');
+ assert.equal(capture.config.orderColor(sl,sl.price),colors.negative);
+ assert.equal(capture.config.orderDetailLabel(tp,tp.price),'If exit +$162.00 · +81 ticks');
+ assert.equal(capture.config.orderColor(tp,tp.price),colors.positive);
+ assert.equal(sl.side,'buy');assert.equal(sl.label,undefined);
+ assert.equal(capture.locked,true);assert.equal(sl.draggable,false);
+ for(const o of [entry,reversal]){assert.equal(capture.config.orderColor(o,o.price),undefined);assert.equal(capture.config.orderDetailLabel(o,o.price),'');}
+ apply(book,{...series,price:3806});assert.equal(capture.config.orderDetailLabel(sl,sl.price),'If exit -$405.00 · -81 ticks');
+ apply({...book,fresh:false});assert.equal(capture.config.orderColor(sl,sl.price),undefined);assert.equal(capture.config.orderDetailLabel(sl,sl.price),'Last known');
+ apply({...book,positions:[]});assert.equal(capture.config.orderColor(sl,sl.price),undefined);
+ apply(book,{...series,contract:{...series.contract,id:'CON.OTHER'}});assert.equal(capture.config.orderColor(sl,sl.price),undefined);
+});

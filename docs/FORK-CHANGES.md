@@ -1007,3 +1007,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Update TradeCanvas preview to `f25e8cf` to include horizontal drawing price tags in main-axis collision avoidance, including the live price countdown; preserve drawing geometry.
 
 - Preserve per-pane indicator legend expansion in the actual server-backed Live layout and Virtual practice-month carry paths, with authenticated persistence regression coverage. Previously the server removed the preference despite successful widget capture/restore.
+
+- Reuse Virtual Trading P&L units and theme colors for conditional Live exit-order projections, preserving actual order identities and read-only controls. Unconfirmed bracket associations remain explicitly conditional.

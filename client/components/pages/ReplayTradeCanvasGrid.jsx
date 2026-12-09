@@ -733,7 +733,7 @@ const ReplayTradeCanvasGrid = ({
       const chartSpec=marketBook?marketBook.spec:spec;
       const chartPrice=marketBook?marketBook.currentPrice:currentPrice;
       if(liveMode){chart.setFeatures({trading:true});chart.setTradingLocked(false);}
-      chart.setTradingConfig({ lineButtons:executionButtons,pricePrecision: chartSpec.decimals, tagSide,
+      chart.setTradingConfig({ lineButtons:executionButtons,pricePrecision: chartSpec.decimals, tagSide, orderColor:undefined,
         positionColors: replayPositionColors(chartPosition, chartPrice, chartSpec, getAppliedTheme().palettes[desiredTheme()]),
         positionLabel: ctx => {
           const label = formatTradingAmounts({ ...ctx, currentPrice:chartPrice }, chartSpec, labelUnits);

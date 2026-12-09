@@ -43,6 +43,17 @@ function projectLiveAccountOverlays({active,paperActive,state,markets,demo=false
  }
  return result;
 }
+// ProjectX's normalized order has no confirmed parent/bracket association.
+ // An opposite-side stop or limit no larger than the current net position
+ // can reduce it, but is not necessarily a broker-linked SL/TP. Show a
+ // conditional projection, not a claimed bracket or guaranteed fill.
+function potentialExit(order,price,book,spec){
+ if(!book?.fresh||book.positions.length!==1||!['limit','stop'].includes(order.type))return null;
+ const p=book.positions[0];
+ if(!['buy','sell'].includes(p.side)||!['buy','sell'].includes(order.side)||order.side===p.side||!positiveSize(order.quantity)||!positiveSize(p.quantity)||order.quantity>p.quantity||!finite(p.entryPrice)||p.entryPrice<=0||!finite(price)||price<=0||!finite(spec.tickSize)||spec.tickSize<=0||!finite(spec.pointValue)||spec.pointValue<=0)return null;
+ // Use the same entry-relative calculation and units as Virtual Trading.
+ return {side:p.side,entryPrice:p.entryPrice,currentPrice:price,openQuantity:order.quantity};
+}
 function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,formatAmount,colors){
  // No execution callback is wired here. The chart also has a host-side
  // execution guard independent of its own lock and button configuration.
@@ -55,8 +66,12 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  // appear, do not apply one position's P/L color to all of them.
  const position=book?.fresh&&book.positions.length===1&&finite(mark)&&finite(spec.pointValue)?book.positions[0]:null;
  const colorPosition=position?{direction:position.side==='sell'?'short':'long',entryPrice:position.entryPrice,quantity:position.quantity}:null;
+ const exit=(order,price)=>!demoBook&&series?.status==='Connected'&&series.contract?.id===book?.contractId?potentialExit(order,price,book,spec):null;
+ const demoBook=book?.editable||book?.contractId?.startsWith('RR-DEMO:');
+ const palette=replayPositionColors(colorPosition,mark,spec,colors);
  chart.setTradingConfig({lineButtons:editable?executionButtons:readOnlyButtons,tagSide,pricePrecision:spec.decimals,
-  positionColors:replayPositionColors(colorPosition,mark,spec,colors),
+  positionColors:palette,
+  orderColor:(order,price)=>{const ctx=exit(order,price);if(!ctx)return undefined;const delta=(ctx.currentPrice-ctx.entryPrice)*(ctx.side==='sell'?-1:1);return delta<0?palette.loss:delta>0?palette.profit:colors?.info||'#4c8dff';},
   positionLabel:ctx=>{
    const side=ctx.side==='buy'?'Long':'Short';
    if(!book?.fresh||!finite(mark)||!finite(spec.pointValue))return side+' · last known';
@@ -64,7 +79,12 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
    return side+(amount?' '+amount:'');
   },
   protectiveAmountLabel:ctx=>book?.fresh&&finite(mark)?formatAmount(ctx,spec,labelUnits):'',
-  orderDetailLabel:order=>!book?.fresh?'Last known':order.type==='stopLimit'&&finite(order.stopPrice)?'Stop '+order.stopPrice.toFixed(spec.decimals):order.meta?.intent==='reduce'?'Reduce':'',
+  orderDetailLabel:(order,price)=>{
+   if(!book?.fresh)return 'Last known';
+   const ctx=exit(order,price);
+   if(ctx){const amount=formatAmount(ctx,spec,labelUnits);if(amount)return 'If exit '+amount;}
+   return order.type==='stopLimit'&&finite(order.stopPrice)?'Stop '+order.stopPrice.toFixed(spec.decimals):order.meta?.intent==='reduce'?'Reduce':'';
+  },
  });
  // Do not replace native lines on every quote.
  const orders=(book?.orders??[]).map(o=>({...o,draggable:editable&&o.draggable}));
