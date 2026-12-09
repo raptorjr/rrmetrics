@@ -230,6 +230,22 @@ async function verifyPreview() {
     await page.mouse.up();
     await draw.locator('.tcw-sel-toolbar--docked:not([hidden])').waitFor();
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rr:shared-drawing-controls:v1:selection-toolbar')).mode),'dock');
+    const slideTo=async x=>{
+      const handle=await grip.boundingBox();
+      assert.ok(handle);
+      await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);
+      await page.mouse.down();
+      await page.mouse.move(x,row.y+row.height/2,{steps:6});
+      await page.mouse.up();
+      const position=await selectionToolbar.boundingBox();
+      assert.ok(position&&position.x>=space.x&&position.x+position.width<=space.x+space.width+1,'docked toolbar stays inside gap');
+      assert.equal(await draw.locator('.tcw-sel-toolbar--docked:not([hidden])').count(),1);
+      return position.x;
+    };
+    const left=await slideTo(space.x-10);
+    const right=await slideTo(space.x+space.width+10);
+    assert.ok(right>left+1,'toolbar moves horizontally within gap');
+    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rr:shared-drawing-controls:v1:selection-toolbar')).fraction),1);
     await cells.nth(1).dispatchEvent('pointerdown');
     assert.equal(await selectionToolbar.count(),1);
     await draw.locator('.tcw-sel-toolbar--docked:not([hidden])').waitFor();
