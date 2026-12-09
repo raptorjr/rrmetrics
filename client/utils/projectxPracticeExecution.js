@@ -100,6 +100,7 @@ function preparePracticeCommand(action,context){
   const row=target(scopedOrders,action.orderId);
   if(![1,4].includes(row.type)||![1,6].includes(row.status)||!size(row.size))fail('Order type or state unsupported.');
   if(action.kind==='cancel')return {route:'Order/cancel',body:{accountId,orderId:row.id}};
+  if(row.fillVolume!=null&&row.fillVolume!==0)fail('Cancel the unfilled remainder before changing a partially filled order.');
   // Modify price only in first milestone. Never change protective quantity
   // implicitly, never send an alternate price field.
   let draft=action.price;
@@ -210,7 +211,7 @@ function validateOpenRows(rows,accountId,kind,includeSuspended=false){
   seen.add(row.id);
   if(kind==='order'){
    if(![1,2,3,4,5,6,7].includes(row.type)||![0,1].includes(row.side)||!(includeSuspended?[1,6,7,8]:[1,6]).includes(row.status)||![row.limitPrice,row.stopPrice,row.trailPrice].every(finiteNullable)
-     ||row.type===1&&!positive(row.limitPrice)||row.type===4&&!positive(row.stopPrice)||row.type===3&&(!positive(row.limitPrice)||!positive(row.stopPrice))||row.parentOrderId!=null&&!id(row.parentOrderId)||row.linkedOrderId!=null&&!id(row.linkedOrderId))fail('Practice order state unavailable.');
+     ||row.type===1&&!positive(row.limitPrice)||row.type===4&&!positive(row.stopPrice)||row.type===3&&(!positive(row.limitPrice)||!positive(row.stopPrice))||row.fillVolume!=null&&(!Number.isSafeInteger(row.fillVolume)||row.fillVolume<0||row.fillVolume>row.size)||row.parentOrderId!=null&&!id(row.parentOrderId)||row.linkedOrderId!=null&&!id(row.linkedOrderId))fail('Practice order state unavailable.');
   }else{
    if(![1,2].includes(row.type)||!positive(row.averagePrice)||positionContracts.has(row.contractId))fail('Practice position state unavailable.');
    positionContracts.add(row.contractId);
@@ -249,8 +250,8 @@ async function readPracticeSnapshot({token,accountId,contractId,signal,fetcher,n
  return {accountId,accounts:accounts.map(a=>({...a})),contractId,tickSize:c.tickSize,activeContract:c.activeContract,orders:validateOpenRows(open.orders,accountId,'order',includeSuspended),positions:validateOpenRows(net.positions,accountId,'position')};
 }
 // Match explicit provider evidence, never infer that absence of a working
-// order proves cancellation or execution. Partial fills and unexpected
-// external changes stay locked during the first Practice milestone.
+// order proves cancellation or execution. Partial fills need matching
+// order and net-position evidence; unexplained changes stay locked.
 // Never infer a bracket from matching side, price or quantity. Only explicit
 // parent/link identifiers can explain additional provider-cancelled orders.
 function cancellationRelations(rows,orderId){
@@ -295,7 +296,7 @@ function reconciledOutcome(ack,state,evidence){
  };
  const removed=new Set();
  if(command.route==='Order/cancel'){
-  if(row.status!==3||row.fillVolume!==0||orders.some(r=>r.id===orderId)||!samePositions)return null;
+  if(row.status!==3||row.fillVolume!==(before?.fillVolume??0)||orders.some(r=>r.id===orderId)||!samePositions)return null;
   for(const linked of cancellationRelations(beforeOrders,orderId)){
    if(orders.some(r=>r.id===linked.id)){
     // A suspended child of a cancelled entry must not be silently ignored.
@@ -312,14 +313,22 @@ function reconciledOutcome(ack,state,evidence){
  if(canonical(otherOrders(orders))!==canonical(otherOrders(beforeOrders)))return null;
  const open=orders.find(r=>r.id===orderId);
  if(place&&row.status===5&&row.fillVolume===0&&!open&&samePositions&&children.length===0)return 'rejected';
- if(command.route==='Order/cancel')return removed.size?'cancelled-with-linked-orders':'cancelled';
+ if(command.route==='Order/cancel')return removed.size?'cancelled-with-linked-orders':row.fillVolume>0?'remainder-cancelled':'cancelled';
  const price=type===1?body.limitPrice:type===4?body.stopPrice:null;
  const matchesPrice=r=>type===2||(type===1?r.limitPrice:r.stopPrice)===price;
  if(!matchesPrice(row))return null;
  if([1,6].includes(row.status)&&row.fillVolume===0&&open&&[1,6].includes(open.status)&&open.type===type&&open.side===side&&open.size===qty&&(open.fillVolume==null||open.fillVolume===0)&&matchesPrice(open)&&samePositions&&bracketMatches(row.status))return place?'working':'modified';
  const previous=beforePositions.length===1?beforePositions[0]:null;
  const added=previous&&previous.type===(side===0?1:2)?previous.size:0;
- if(place&&row.status===2&&row.fillVolume===qty&&!open&&orders.length===children.length&&positions.length===1&&positions[0].type===(side===0?1:2)&&positions[0].size===qty+added&&(!previous||positions[0].id===previous.id&&added>0)&&bracketMatches(2))return 'filled';
+ const entryPositionMatches=fill=>fill===0?samePositions:beforePositions.length<=1&&positions.length===1&&positions[0].type===(side===0?1:2)&&positions[0].size===fill+added&&(!previous||positions[0].id===previous.id&&added>0);
+ if(place&&row.status===2&&row.fillVolume===qty&&!open&&orders.length===children.length&&entryPositionMatches(qty)&&bracketMatches(2))return 'filled';
+ // Only ordinary entry orders, not native bracket requests. A partial fill
+ // with a working remainder must agree across both order reads and net size.
+ // A terminal cancelled/expired order can have executed a smaller quantity.
+ if(place&&!nativeBracket&&row.fillVolume<qty&&entryPositionMatches(row.fillVolume)){
+  if(row.fillVolume>0&&[1,6].includes(row.status)&&open&&open.status===row.status&&open.type===type&&open.side===side&&open.size===qty&&open.fillVolume===row.fillVolume&&matchesPrice(open))return 'partially-filled-working';
+  if(!open&&[3,4].includes(row.status)&&orders.length===0)return row.fillVolume>0?'partially-filled-terminal':row.status===3?'cancelled':'expired';
+ }
  return null;
 }
 async function readPracticeOrderEvidence({token,ack,signal,fetcher,now=Date.now,exactLookup=false}){

@@ -70,7 +70,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
  }
  const canManage=connected&&!session.current?.recoveryOnly&&marketReady&&!busy&&!blocked&&!ticket&&!edit;
- const stop=position&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&o.direction!==position.direction&&o.quantity===position.quantity);
+ const stop=position&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&!(o.fillVolume>0)&&o.direction!==position.direction&&o.quantity===position.quantity);
  const be=!!(position&&stop?.length===1&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&o.direction!==position.direction).length===1&&Number.isFinite(position.entryPrice)&&Number.isFinite(stop[0].rawPrice));
  const entryBlocked=direction=>unavailable||!!edit||(position&&(direction===position.direction?position.quantity+quantity>PRACTICE_MAX_SIZE:orderType!=='market'||quantity>position.quantity));
  const preview=direction=>{
@@ -84,7 +84,7 @@ function PracticeEntryTicket({accountId,contractId,accountLabel,marketLabel,inst
  const findOrder=key=>orders.find(o=>o.id===key||'provider:'+accountId+':order:'+o.providerId===key);
  const close=key=>{if(canManage&&position&&!orders.length&&(key===position.id||key==='provider:'+accountId+':position:'+position.providerId))void previewAction({kind:'close',positionId:position.providerId});};
  const cancel=key=>{const o=findOrder(key);if(canManage&&o&&[1,4].includes(o.providerType)&&[1,6].includes(o.providerStatus))void previewAction({kind:'cancel',orderId:o.providerId});};
- const modify=(key,nextPrice)=>{const o=findOrder(key);if(!canManage||!o||![1,4].includes(o.providerType)||![1,6].includes(o.providerStatus))return;if(nextPrice!==undefined){if(Number.isFinite(nextPrice))void previewAction({kind:'modify',orderId:o.providerId,price:snapReplayPrice(nextPrice,spec)});}else setEdit({id:o.providerId,price:String(o.rawPrice)});};
+ const modify=(key,nextPrice)=>{const o=findOrder(key);if(!canManage||!o||![1,4].includes(o.providerType)||![1,6].includes(o.providerStatus))return;if(o.fillVolume>0){setError('Cancel the unfilled remainder before changing a partially filled order.');return;}if(nextPrice!==undefined){if(Number.isFinite(nextPrice))void previewAction({kind:'modify',orderId:o.providerId,price:snapReplayPrice(nextPrice,spec)});}else setEdit({id:o.providerId,price:String(o.rawPrice)});};
  const breakeven=()=>{if(canManage&&be)void previewAction({kind:'breakeven',orderId:stop[0].providerId,positionId:position.providerId,marketPrice:price});};
  useLayoutEffect(()=>{
   if(!actionRef)return;

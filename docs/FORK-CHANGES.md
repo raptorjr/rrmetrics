@@ -1070,3 +1070,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice: exact provider order-ID evidence for acknowledged submissions; bounded, complete delivery-filtered v2 lookup for lost entry acknowledgments. Read-only device check can report anonymized working/suspended order relationships to investigate native Position Brackets without changing account settings.
 
 - Practice eligibility additionally requires the provider's documented simulated=true flag. Read-only reconciliation can proceed when the market feed is unavailable, provided the same selected account/contract and account readiness remain valid; mutation gates unchanged.
+
+- Practice reconciliation recognizes exact ordinary-entry partial fills and verified cancellation/expiry of the remainder. Price changes to partly filled orders remain blocked; cancellation requires unchanged cumulative fills and net position. Native bracket partial-fill behavior remains unverified.

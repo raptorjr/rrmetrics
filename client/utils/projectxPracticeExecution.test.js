@@ -498,3 +498,40 @@ test('read-only verification can continue when market feed is unavailable, but c
  await assert.rejects(session.preview(place),/not ready/);assert.equal(sends,1);
  scope=false;await assert.rejects(session.reconcile(),/not ready/);
 });
+
+test('ordinary entry partial fill can reconcile only when the exact working remainder and net position match',async()=>{
+ const now=()=>Date.parse('2026-12-09T13:00:00Z');
+ let state=context(),evidence=null,sends=0;
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,send:async()=>{sends++;return {success:true,errorCode:0,orderId:42};}});
+ await engine.confirmPracticeCommand(await engine.preview(place));
+ evidence={...orderRow,size:2,fillVolume:1,updateTimestamp:new Date(now()).toISOString()};
+ state={...context(),orders:[evidence],positions:[{...positionRow,size:2}]};
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ state={...context(),orders:[{...evidence,fillVolume:0}],positions:[positionRow]};
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ state={...context(),orders:[evidence],positions:[positionRow]};
+ assert.equal((await engine.reconcile({release:true})).outcome,'partially-filled-working');
+ assert.equal(sends,1);
+ await assert.rejects(engine.preview({kind:'modify',orderId:42,price:3781}),/unfilled remainder/);
+ await engine.confirmPracticeCommand(await engine.preview({kind:'cancel',orderId:42}));
+ evidence={...evidence,status:3};state={...context(),positions:[positionRow]};
+ assert.equal((await engine.reconcile({release:true})).outcome,'remainder-cancelled');
+ assert.equal(sends,2);
+});
+test('ordinary entry cancelled after partial fill verifies exact net exposure, inconsistent terminal status remains locked',async()=>{
+ const now=()=>Date.parse('2026-12-09T13:00:00Z');
+ let state=context(),evidence=null;
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,send:async()=>({success:true,errorCode:0,orderId:42})});
+ await engine.confirmPracticeCommand(await engine.preview(place));
+ evidence={...orderRow,size:2,fillVolume:1,status:3,updateTimestamp:new Date(now()).toISOString()};
+ state={...context(),positions:[{...positionRow,size:2}]};
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ state={...context(),positions:[positionRow]};
+ assert.equal((await engine.reconcile({release:true})).outcome,'partially-filled-terminal');
+});
+test('malformed cumulative fill volume cannot enter the direct snapshot',async()=>{
+ for(const fillVolume of [-1,0.5,2]){
+  const {fetcher}=directFixture({'Order/searchOpen':{orders:[{...orderRow,fillVolume}]}});
+  await assert.rejects(readPracticeSnapshot({token:'fixture',accountId,contractId,fetcher}),/order state unavailable/);
+ }
+});
