@@ -20,11 +20,15 @@ npm run build
 npm start
 ```
 
+### Optional passkey protection (development branch)
+
+Use Node.js 22 or newer and a trusted HTTPS reverse proxy. Set `RR_DEVICE_ORIGIN` to the exact HTTPS address, provision an administrator recovery key as described in [Device authentication](docs/DEVICE-AUTHENTICATION.md), and enroll your first passkey under Settings → Security. Further browsers can request access and be approved by a registered passkey without using the recovery key. Keep this self-hosted installation on a private network.
+
 The standard installation instructions below continue to describe the upstream project's default branch. If you want the fork's additional features, use the development-branch command above.
 
 [![CI](https://github.com/raptorjr/rrmetrics/actions/workflows/ci.yml/badge.svg?branch=development)](https://github.com/raptorjr/rrmetrics/actions/workflows/ci.yml?query=branch%3Adevelopment)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Node >= 20](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
+[![Node >= 22](https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg)](https://nodejs.org)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
 ![Dashboard](.github/screenshots/dashboard.png)

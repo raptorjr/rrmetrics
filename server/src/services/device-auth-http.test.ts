@@ -138,3 +138,35 @@ test('logout revokes the opaque session and does not affect a second credential'
     assert.equal((await f.request('/api/private', { cookie: f.cookieFor(b.token) })).status, 200);
   } finally { f.db.close(); }
 });
+
+test('locked browser can only see its own request; approval requires current authenticated session and valid assertion',async()=>{
+ const f=fixture();
+ try{
+  const post=(path:string,body:unknown={},cookie?:string)=>f.request('/api/device/'+path,{method:'POST',body,cookie});
+  assert.equal((await post('request/create',{name:'New'})).status,409);
+  const s=f.register(),admin=f.cookieFor(s.token);
+  const response=await post('request/create',{name:'New'});
+  assert.equal(response.status,200);
+  const browser=response.headers.get('Set-Cookie')!.split(';')[0];
+  assert.match(browser,/^__Host-rr_device_request=/);
+  const data=await response.json() as {request:{id:string;code:string}};
+  const {id,code}=data.request;
+  const hidden=await (await post('status')).json() as {ownRequest:unknown;accessRequests:unknown[]};
+  assert.equal(hidden.ownRequest,null);assert.equal(hidden.accessRequests.length,0);
+  const own=await (await post('status',{},browser)).json() as {ownRequest:{id:string};accessRequests:unknown[]};
+  assert.equal(own.ownRequest.id,id);assert.equal(own.accessRequests.length,0);
+  assert.equal((await post('request/approve/options',{id,code},browser)).status,401);
+  assert.equal((await post('request/enroll/options',{},browser)).status,403);
+  assert.equal((await post('request/approve/options',{id,code:'xxxxxx'},admin)).status,409);
+  const options=await post('request/approve/options',{id,code},admin);
+  assert.equal(options.status,200);
+  const pending=await options.json() as {ticket:string;options:{allowCredentials:{id:string}[]}};
+  assert.deepEqual(pending.options.allowCredentials.map(c=>c.id),['fixture-device']);
+  assert.equal((await post('request/approve/verify',{id,code,ticket:pending.ticket,response:{}},admin)).status,403);
+  assert.equal((await post('request/enroll/options',{},browser)).status,403);
+  assert.equal((await f.request('/api/private',{cookie:browser})).status,401);
+  assert.equal((await post('request/deny',{id},admin)).status,200);
+  assert.equal((await post('request/approve/options',{id,code},admin)).status,409);
+  assert.equal((await post('request/cancel',{},browser)).status,200);
+ }finally{f.db.close();}
+});

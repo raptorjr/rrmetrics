@@ -1,3 +1,7 @@
+## Approve new devices without the recovery key
+
+- Locked browsers request access by name and show a six-digit verification code. Existing signed-in browsers can review from Settings → Security or the sidebar notification, match the code and perform a fresh passkey assertion. Requests expire after five minutes and are usable once, only by the requesting browser; the new browser must register a passkey. Deny, withdraw, cancel and recent request history are available. Existing recovery and Live safety gates remain unchanged.
+
 ## Opt-in passkey device authentication
 
 - Settings → Security offers named passkeys, one 24-hour journal and enabled Live/Practice session, lock, recovery with the existing administrator key, and per-credential revocation. First verified registration activates protection; configure the exact HTTPS origin using RR_DEVICE_ORIGIN. The journal and scheduled Topstep import retain existing data. A fresh browser authorization check precedes each Practice mutation. See [Device authentication](DEVICE-AUTHENTICATION.md) for setup, verification and limitations.
