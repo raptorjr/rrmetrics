@@ -244,3 +244,8 @@ test('pinned TradeCanvas exposes measured legend clearance to overlay indicators
  const {IndicatorEngine}=require('@tradecanvas/core');
  assert.equal(typeof IndicatorEngine.prototype.setLegendBottomReader,'function');
 });
+
+
+test('pinned TradeCanvas supports user-owned market favourites',()=>{
+  assert.equal(typeof ChartWidget.prototype.setSymbolFavoriteHost,'function');
+});

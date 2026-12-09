@@ -492,7 +492,7 @@ const ReplayTradeCanvasGrid = ({
         if (onActiveChartChange) onActiveChartChange(index);
       },
       onChartAdd: widget => {
-        widget.setSymbolFavoriteHost?.(marketFavorites);
+        widget.setSymbolFavoriteHost(marketFavorites);
         widget.setTheme(desiredChartTheme());
         const chart = widget.getChart();
         chart.setHostReplayViewport(true);
