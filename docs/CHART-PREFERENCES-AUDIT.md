@@ -1,0 +1,24 @@
+# Chart preferences audit
+
+RR Metrics' Live and Virtual chart workspaces use `ReplayTradeCanvasGrid`. The grid opts in to browser-local chart settings with `rr:shared-chart-settings:v1` and uses the existing shared drawing-controls key. RR Metrics continues to own server-backed profile and indicator preferences and the host countdown clock. Existing layouts still restore their pane geometry, symbols, timeframes, indicators and viewports. A confirmed shared preference takes precedence for the fields it covers. A legacy layout's other fields continue to supply their saved values until the viewer changes them.
+
+## Settings paths
+
+| Chart Settings area | Control and model path | Verification |
+| --- | --- | --- |
+| Symbol | Series visibility, extended hours, volume and high/low go through `WidgetChartSettings` to the chart. Chart-type parameters use the chart's normalized type options. Series, price line and volume colors use the active theme's user overrides. | Source trace and TradeCanvas settings tests. Visual cases for every type and extended-hours feed remain open. |
+| Status line | The OHLC legend switch goes to the chart. Legend text and label colors use theme-specific overrides. | Source trace and existing settings and appearance tests. Individual rendering of each color in RR Metrics remains open. |
+| Scales | Mode, inversion, left axis, overlay tags, collision avoidance, countdown, time zone and locale use `ChartSettingsState`. Axis appearance uses user overrides. Auto-scale follows the pane's viewport. | Widget settings and render-engine checks. Chromium fixture exercises the right-click dialog, cancellation, confirmation and chart read-back for collision avoidance and countdown. |
+| Appearance | Background, grid, crosshair, sessions and drawing handle styling use theme-specific overrides. Grid visibility and crosshair mode/cursor use `ChartSettingsState`. | Widget appearance and grid tests cover confirmed and canceled changes and remount. Per-control visual verification remains open. |
+| Layers | Volume/market profile, market profile split, letters, buckets and opacity, heatmap visibility and opacity, swing markers/strength/structure, session shading and period levels route through feature-gated chart setters. | Source trace and settings tests. The full dataset-dependent visual matrix remains open. |
+| Drawing tools | The shared sidebar remembers the active tool, recent tools, magnet strength, stay mode and palette. The explicit **Save as default** action stores each tool's style together with its validated options. | Drawing store, grid and pointer-driven core checks. The core check verifies that saving a default preserves existing drawing styles. |
+
+The renderer now uses the overlap switch for right-axis overlay indicator tags as well as its existing fixed-price tag placement. Last price, quote and trading tag behavior remains covered by the existing renderer tests. Live host-countdown eligibility is separately covered for supported intraday clocks, daily Chicago session boundaries, stale data and closed markets. A mocked settings test can verify countdown visibility but cannot establish that a real feed has correctly identified a forming bar.
+
+## Verification results
+
+- Babylon Development instructions were read at `912f3bbbb2e03461af46aa01ba577ca8115d6f70`. RR Metrics started at `e65eaf06e9ae39ba16fa3b3c96bb49d5fc8fd1e1`. TradeCanvas PR 31 started at `ce8509bb84dca1833cd24f565f9c171077dc805c`. Its changes relative to the installed preview `22af2378f2e89487c977a75a2a30fccb11191d21` were confined to the generated catalog.
+- RR Metrics' baseline development CI failed in the Chromium fixture when the magnet strength submenu intercepted the main magnet button's click. The corrected fixture passed locally with locally built TradeCanvas packages. It exercises the unobstructed magnet control, right-click Settings, Cancel, OK, a grid remount, a new pane and Reset to defaults. It uses routed test data and exercises no order entry.
+- RR Metrics built successfully and the server TypeScript check passed. The full Windows suite produced the same 781 passes, 13 failures and one skip with the changed packages and with the original `22af237` preview. The targeted host status and countdown tests all passed.
+- TradeCanvas core and chart builds and TypeScript checks passed. The drawing-default, renderer, chart-widget and grid regression tests passed. The full per-setting visual matrix and actual Live/Virtual acceptance on Babylon remain open. The available Babylon SSH login did not authenticate.
+- RR Metrics pins the TradeCanvas PR 31 preview at `6adba6c5e3672d2e557cebb5be04960c25b4d109`. GitHub's commit tree matches the locally built and browser-tested TradeCanvas revision `a4d3a2a49ce206cf47386f79be370b442e298550`.

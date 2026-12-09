@@ -160,14 +160,41 @@ async function verifyPreview() {
     assert.equal(await page.evaluate(()=>window.drawingFixture.active()),1);
     assert.ok(await page.evaluate(()=>window.drawingFixture.controls().every(c=>c.tool==='horizontalLine')));
     const magnet=draw.locator('.tcw-grid-shared-drawing-tools [data-role="magnet"]');
-    await magnet.click();
+    // The strength submenu occupies the lower corner of the magnet button.
+    await magnet.click({ position: { x: 5, y: 5 } });
     await page.waitForFunction(()=>window.drawingFixture.controls().every(c=>c.magnet==='weak'));
     await page.evaluate(()=>window.drawingFixture.pick(null));
+    const openChartSettings = async () => {
+      const pane = await cells.nth(1).boundingBox();
+      assert.ok(pane);
+      await page.mouse.click(pane.x + pane.width / 2, pane.y + pane.height / 2, { button: 'right' });
+      await draw.getByRole('menuitem', { name: 'Settings…', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Chart Settings' });
+      await dialog.getByRole('tab', { name: 'Scales' }).click();
+      return dialog;
+    };
+    const original = await page.evaluate(()=>window.drawingFixture.renderedScales()[1]);
+    let chartSettings = await openChartSettings();
+    await chartSettings.getByLabel('No overlapping labels').click();
+    await chartSettings.getByRole('button', { name: 'Cancel', exact: true }).click();
+    assert.ok(await page.evaluate(expected=>window.drawingFixture.renderedScales().every(s=>s.align===expected.align),original));
+    chartSettings = await openChartSettings();
+    await chartSettings.getByLabel('No overlapping labels').click();
+    await chartSettings.getByLabel('Bar countdown').click();
+    await chartSettings.getByRole('button', { name: 'OK', exact: true }).click();
+    await page.waitForFunction(expected=>window.drawingFixture.renderedScales().every(s=>s.align===!expected.align&&s.countdown===!expected.countdown),original);
     await page.getByRole('button',{name:'Close drawing fixture'}).click();
     await page.getByRole('button',{name:'Open drawing fixture'}).click();
     await page.waitForFunction(()=>window.drawingFixture?.controls().every(c=>c.tool===null&&c.magnet==='weak'&&c.recentTools.includes('horizontalLine')));
     await page.evaluate(()=>{window.drawingFixture.pick('horizontalLine');window.drawingFixture.grow();});
     await page.waitForFunction(()=>window.drawingFixture.controls().length===3&&window.drawingFixture.controls().every(c=>c.tool==='horizontalLine'&&c.magnet==='weak'));
+    assert.ok(await page.evaluate(expected=>window.drawingFixture.renderedScales().every(s=>s.align===!expected.align&&s.countdown===!expected.countdown),original));
+    await page.evaluate(()=>window.drawingFixture.pick(null));
+    chartSettings = await openChartSettings();
+    await chartSettings.getByRole('button', { name: 'Template', exact: true }).click();
+    await chartSettings.getByRole('menuitem', { name: 'Reset to defaults', exact: true }).click();
+    await chartSettings.getByRole('button', { name: 'OK', exact: true }).click();
+    await page.waitForFunction(expected=>window.drawingFixture.renderedScales().every(s=>s.align===expected.align&&s.countdown===expected.countdown),original);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

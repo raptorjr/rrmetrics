@@ -35,11 +35,16 @@ function DrawingFixture(){
     const grid=new ChartWidgetGrid(host.current,{
       layout:'1x2',bar:false,layouts:false,sharedDrawingTools:true,
       sharedDrawingToolsStorageKey:'rr:shared-drawing-controls:v1',
+      sharedSettingsStorageKey:'rr:shared-chart-settings:v1',
       widget:{watchlist:false,symbol:'MGC',timeframe:'1m'},
       cells:[{symbol:'MGC'},{symbol:'MNQ'}]
     });
     window.drawingFixture={
       controls:()=>grid.getWidgets().map(w=>w.getDrawingControls()),
+      renderedScales:()=>grid.getWidgets().map(w=>({
+        align:w.getChart().isAxisLabelsAligned(),
+        countdown:w.getChart().isBarCountdownVisible()
+      })),
       pick:tool=>grid.getActiveWidget().getChart().setDrawingTool(tool),
       active:()=>grid.getActiveIndex(),
       grow:()=>grid.setLayout('1x3')
