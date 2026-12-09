@@ -430,3 +430,21 @@ test('scale fill verifies exact same-side resulting position and provider entry 
  state={...context(),positions:[{...p,size:4}]};assert.equal((await engine.reconcile({release:true})).locked,true);
  state={...context(),positions:[{...p,size:5}]};assert.equal((await engine.reconcile({release:true})).outcome,'filled');
 });
+
+test('cancelling bracket parent reconciles only explicitly linked cancelled children with terminal provider evidence',async()=>{
+ const at=Date.parse('2026-12-09T13:00:00Z'),now=()=>at,stamp=new Date(at).toISOString();
+ const parent={...orderRow,fillVolume:0,creationTimestamp:stamp};
+ const child={id:43,accountId,contractId,parentOrderId:42,status:8,type:4,side:1,size:1,stopPrice:3770,fillVolume:0,creationTimestamp:stamp};
+ const unrelated={...child,id:44,parentOrderId:99};
+ let state={...context(),orders:[parent,child,unrelated]},evidence=null,sends=0;
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,send:async()=>{sends++;return {success:true,errorCode:0};}});
+ await engine.confirmPracticeCommand(await engine.preview({kind:'cancel',orderId:42}));
+ evidence={...parent,status:3,updateTimestamp:stamp};
+ state={...context(),orders:[child,unrelated]};
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ state={...context(),orders:[unrelated]};
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ evidence.relatedEvidence=[{...child,status:3,updateTimestamp:stamp}];
+ state=context();assert.equal((await engine.reconcile({release:true})).locked,true,'unrelated cancellation is not silently accepted');
+ state={...context(),orders:[unrelated]};assert.equal((await engine.reconcile({release:true})).outcome,'cancelled-with-linked-orders');assert.equal(sends,1);
+});

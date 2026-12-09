@@ -233,6 +233,13 @@ async function readPracticeSnapshot({token,accountId,contractId,signal,fetcher,n
 // Match explicit provider evidence, never infer that absence of a working
 // order proves cancellation or execution. Partial fills and unexpected
 // external changes stay locked during the first Practice milestone.
+// Never infer a bracket from matching side, price or quantity. Only explicit
+// parent/link identifiers can explain additional provider-cancelled orders.
+function cancellationRelations(rows,orderId){
+ const target=rows.find(r=>r.id===orderId);
+ if(!target)return [];
+ return rows.filter(r=>r.id!==orderId&&r.accountId===target.accountId&&r.contractId===target.contractId&&(r.parentOrderId===orderId||target.linkedOrderId===r.id||r.linkedOrderId===orderId));
+}
 function reconciledOutcome(ack,state,evidence){
  const {command,context,sentAt}=ack;
  const orderId=ack.orderId??(command.route==='Order/place'&&command.body.customTag&&evidence?.customTag===command.body.customTag?evidence.id:null);
@@ -268,11 +275,26 @@ function reconciledOutcome(ack,state,evidence){
   const direction=side===0?1:-1;
   return Math.abs(stop[0].stopPrice-(anchor-direction*body.stopLossBracket.ticks*state.tickSize))<state.tickSize/100&&Math.abs(target[0].limitPrice-(anchor+direction*body.takeProfitBracket.ticks*state.tickSize))<state.tickSize/100;
  };
- const otherOrders=items=>items.filter(r=>r.id!==orderId&&(!nativeBracket||r.parentOrderId!==orderId)).map(r=>[r.id,r.type,r.side,r.size,r.status,r.limitPrice??null,r.stopPrice??null,r.fillVolume??null,r.parentOrderId??null,r.linkedOrderId??null]).sort((a,b)=>a[0]-b[0]);
+ const removed=new Set();
+ if(command.route==='Order/cancel'){
+  if(row.status!==3||row.fillVolume!==0||orders.some(r=>r.id===orderId)||!samePositions)return null;
+  for(const linked of cancellationRelations(beforeOrders,orderId)){
+   if(orders.some(r=>r.id===linked.id)){
+    // A suspended child of a cancelled entry must not be silently ignored.
+    if(linked.parentOrderId===orderId)return null;
+    continue;
+   }
+   const matching=Array.isArray(row.relatedEvidence)?row.relatedEvidence.filter(r=>r.id===linked.id):[];
+   const terminal=matching.length===1?matching[0]:null;
+   if(!terminal||terminal.accountId!==context.accountId||terminal.contractId!==context.contractId||terminal.status!==3||terminal.type!==linked.type||terminal.side!==linked.side||terminal.size!==linked.size||terminal.fillVolume!==0||linked.fillVolume!=null&&linked.fillVolume!==0||!Number.isFinite(Date.parse(terminal.updateTimestamp))||Date.parse(terminal.updateTimestamp)<sentAt-5000)return null;
+   removed.add(linked.id);
+  }
+ }
+ const otherOrders=items=>items.filter(r=>r.id!==orderId&&!removed.has(r.id)&&(!nativeBracket||r.parentOrderId!==orderId)).map(r=>[r.id,r.type,r.side,r.size,r.status,r.limitPrice??null,r.stopPrice??null,r.fillVolume??null,r.parentOrderId??null,r.linkedOrderId??null]).sort((a,b)=>a[0]-b[0]);
  if(canonical(otherOrders(orders))!==canonical(otherOrders(beforeOrders)))return null;
  const open=orders.find(r=>r.id===orderId);
  if(place&&row.status===5&&row.fillVolume===0&&!open&&samePositions&&children.length===0)return 'rejected';
- if(command.route==='Order/cancel')return row.status===3&&row.fillVolume===0&&!open&&samePositions?'cancelled':null;
+ if(command.route==='Order/cancel')return removed.size?'cancelled-with-linked-orders':'cancelled';
  const price=type===1?body.limitPrice:type===4?body.stopPrice:null;
  const matchesPrice=r=>type===2||(type===1?r.limitPrice:r.stopPrice)===price;
  if(!matchesPrice(row))return null;
@@ -287,14 +309,18 @@ async function readPracticeOrderEvidence({token,ack,signal,fetcher,now=Date.now}
  const tag=command.route==='Order/place'?command.body.customTag:null;
  if((!id(orderId)&&!tag)||!id(context.accountId)||!contract(context.contractId)||!Number.isFinite(sentAt))return null;
  const end=now();
- const original=command.route==='Order/place'?sentAt:Date.parse(context.orders.find(r=>r.id===orderId)?.creationTimestamp);
+ const related=command.route==='Order/cancel'?cancellationRelations(context.orders,orderId):[];
+ const original=command.route==='Order/place'?sentAt:Math.min(Date.parse(context.orders.find(r=>r.id===orderId)?.creationTimestamp),...related.map(r=>Date.parse(r.creationTimestamp)));
  // Do not query an unbounded history if an older order has no trustworthy
  // creation timestamp. A missing or delayed result is not a rejection.
  if(!Number.isFinite(original)||original>end||end-original>7*86400000)return null;
  const result=await post('Order/search',{accountId:context.accountId,startTimestamp:new Date(original-60000).toISOString(),endTimestamp:new Date(end).toISOString()},token,signal,fetcher);
  if(signal?.aborted||!Array.isArray(result.orders)||result.orders.length>500||result.orders.some(r=>!r||!id(r.id)||r.accountId!==context.accountId||!contract(r.contractId)))fail('Practice order evidence unavailable.');
  const matches=result.orders.filter(r=>r.contractId===context.contractId&&(id(orderId)?r.id===orderId:r.customTag===tag)&&(!tag||r.customTag===tag));
- return matches.length===1?matches[0]:null;
+ if(matches.length!==1)return null;
+ if(!related.length)return matches[0];
+ const ids=new Set(related.map(r=>r.id));
+ return {...matches[0],relatedEvidence:result.orders.filter(r=>ids.has(r.id)&&r.contractId===context.contractId)};
 }
 const MUTATION_ROUTES=new Set(['Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract']);
 // Private direct transport. The route/body originate only from the
