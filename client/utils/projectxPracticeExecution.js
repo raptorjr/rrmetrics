@@ -1,6 +1,5 @@
-// Browser-side execution foundation. The UI is still read-only. The guarded
-// personal-device factory below is not connected to a production order control.
-// All mutation coverage uses fixture transports; no Babylon order endpoint.
+// Browser-side Practice execution. Production controls use the guarded
+// personal-device entry adapter; no Babylon order endpoint.
 const {post,secureOrigin}=require('./liveDiagnostics');
 const MAX_SIZE=15,PREVIEW_MS=15000;
 const id=v=>Number.isSafeInteger(v)&&v>0;
@@ -97,7 +96,7 @@ function snapshotFingerprint(context){
 // must re-read matching account/contract state. No automatic mutation retries.
 // A failed/ambiguous response blocks further mutation in this session.
 // Reconciliation is intentionally explicit and requires a fresh read.
-function createPracticeExecution({read,send,readOrderEvidence,signal,now=Date.now}){
+function createPracticeExecution({read,send,readOrderEvidence,beforeSend,signal,now=Date.now}){
  if(typeof read!=='function'||typeof send!=='function')fail('Direct device adapter required.');
  let pending=null,busy=false,uncertain=false,ack=null;
  const active=()=>!signal?.aborted;
@@ -124,6 +123,7 @@ function createPracticeExecution({read,send,readOrderEvidence,signal,now=Date.no
    if(snapshotFingerprint(context)!==entry.fingerprint||canonical(command)!==canonical(ticket))fail('Account or order state changed. Review again.');
    // Once sent, a network error or cancellation is not proof of rejection.
    // Never replay the request; even an acknowledged request needs fresh state.
+   beforeSend?.();
    uncertain=true;ack=null;
    const sentAt=now();
    let response;
@@ -262,11 +262,10 @@ async function sendPracticeMutation(route,body,token,signal,fetcher){
   return await response.json();
  }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
 }
-// Not wired to the UI until direct snapshot acceptance and reconciliation
-// are verified on the personal device. The caller must bind the device session to the selected
+// The caller must bind the device session to the selected
 // account/contract and invalidate it on workspace/connection changes.
 // isReady must synchronously check the current UI identity and feed gate.
-async function createPracticeDeviceExecution({username,apiKey,accountId,contractId,secure,signal,isReady,fetcher=fetch,now=Date.now}){
+async function createPracticeDeviceExecution({username,apiKey,accountId,contractId,secure,signal,isReady,beforeSend,fetcher=fetch,now=Date.now}){
  if(!secure||!id(accountId)||!contract(contractId)||!username||!apiKey||!signal||typeof isReady!=='function'||signal.aborted)fail('Secure personal-device execution unavailable.');
  const auth=await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher);
  username='';apiKey='';
@@ -282,7 +281,7 @@ async function createPracticeDeviceExecution({username,apiKey,accountId,contract
   ready();previouslyVerified=true;return snapshot;
  };
  try{await read();}catch(e){clear();signal.removeEventListener('abort',clear);throw e;}
- const engine=createPracticeExecution({read,signal,now,readOrderEvidence:async ack=>{ready();const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now});ready();return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
+ const engine=createPracticeExecution({read,signal,now,beforeSend,readOrderEvidence:async ack=>{ready();const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now});ready();return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
  return {preview:engine.preview,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,locked:()=>!token||signal.aborted||engine.locked()};
 }
 
@@ -293,4 +292,22 @@ async function createPracticeDevicePreview(options){
  return Object.freeze({preview:session.preview,locked:session.locked});
 }
 
-module.exports={practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,secureOrigin,PRACTICE_MAX_SIZE:MAX_SIZE};
+// Only this capability is exposed to the actual entry ticket. The persistent
+// marker is written under an exclusive origin lock immediately before send,
+// after the fresh confirmation snapshot. No new session may clear it.
+async function createGuardedPracticeEntry({guard,...options}){
+ if(!guard||guard.blocked())fail('Practice submission interlock locked.');
+ const engine=await createPracticeDeviceExecution({...options,beforeSend:()=>guard.mark()});
+ return Object.freeze({
+  preview:action=>{if(action?.kind!=='place'||guard.blocked())fail('Practice entry unavailable.');return engine.preview(action);},
+  confirmPracticeCommand:ticket=>{if(ticket?.route!=='Order/place')fail('Practice entry unavailable.');return guard.runNew(()=>engine.confirmPracticeCommand(ticket));},
+  reconcile:()=>guard.runOwned(async()=>{
+   const result=await engine.reconcile({release:true});
+   if(result.outcome&&!result.locked)guard.clearVerified();
+   return {outcome:result.outcome,locked:guard.blocked()||result.locked};
+  }),
+  locked:()=>guard.blocked()||engine.locked(),
+  canReconcile:()=>guard.owns()
+ });
+}
+module.exports={practiceProviderName,practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,createGuardedPracticeEntry,secureOrigin,PRACTICE_MAX_SIZE:MAX_SIZE};

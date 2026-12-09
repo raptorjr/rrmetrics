@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview}=require('./projectxPracticeExecution');
+const {practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,createGuardedPracticeEntry}=require('./projectxPracticeExecution');
 const accountId=17,contractId='CON.F.US.MGC.G27';
 const account={id:accountId,name:'PRACTICE',canTrade:true,isVisible:true};
 const context=()=>({accountId,accounts:[account],contractId,tickSize:.1,activeContract:true,orders:[],positions:[]});
@@ -289,4 +289,20 @@ test('shared Practice ticket receives only read-only preview capability, reuses 
  assert.equal(session.locked(),true);
  await assert.rejects(session.preview(place),/locked/);
  assert.ok(calls.every(c=>['Auth/loginKey','Account/search','Contract/searchById','Order/searchOpen','Position/searchOpen'].includes(c.route)));
+});
+
+
+test('guarded Practice entry marks before the only send and persists after uncertain outcome',async()=>{
+ const {createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+ const locks={request:async(_n,_o,fn)=>fn({})},guard=()=>createPracticeSubmissionGuard({storage,locks,nonce:()=> 'fixture-nonce'});
+ const first=guard(),controller=new AbortController(),{calls,fetcher}=directFixture({'Order/place':Error('network')});
+ const session=await createGuardedPracticeEntry({guard:first,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:controller.signal,isReady:()=>true,fetcher:(url,opts)=>{if(url.endsWith('Order/place'))assert.equal(first.owns(),true);return fetcher(url,opts);}});
+ await assert.rejects(async()=>session.preview({kind:'close'}));
+ const ticket=await session.preview(place);assert.equal(first.blocked(),false);
+ await assert.rejects(session.confirmPracticeCommand(ticket),/outcome unknown/);
+ assert.equal(first.blocked(),true);assert.equal(guard().blocked(),true);
+ await assert.rejects(async()=>session.preview(place));
+ await assert.rejects(createGuardedPracticeEntry({guard:guard(),username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,fetcher}));
+ controller.abort();assert.equal(data.size,1);assert.equal(calls.filter(c=>c.route==='Order/place').length,1);
 });
