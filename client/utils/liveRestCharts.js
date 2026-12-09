@@ -36,7 +36,7 @@ function mergeRestBars(previous,incoming,initial=false){
  return result.length===previous.length&&result.every((b,i)=>b===previous[i])?previous:result;
 }
 function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,polling=true,diagnostics=null}){
- let markets=[],series={},archives={},visible=[],cursor=0,timer=null,nextAt=0,stopped=false,queue=Promise.resolve(),primary=null,queued=0,archiveEnabled=false;
+ let markets=[],series={},archives={},visible=[],cursor=0,timer=null,nextAt=0,stopped=false,queue=Promise.resolve(),localQueue=Promise.resolve(),primary=null,queued=0,archiveEnabled=false;
  const pending=new Map();
  const alive=()=>!stopped&&!signal.aborted;
  const publish=()=>{if(alive())onChange({markets,series:{...series},archives:{...archives}});};
@@ -141,10 +141,16 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
  function readRepresentativeArchive(symbol){
   const market=markets.find(m=>m.displaySymbol===symbol);
   if(!market||market.contract.activeContract!==true)throw Error('Representative daily history requires the active delivery.');
-  return serial('market-continuous-preview',{contractId:market.key}).then(result=>{
+  // The preview endpoint reads only Babylon's archive, so an upstream
+  // History/retrieveBars backoff must not block it. Serialize local previews
+  // separately (the server permits one preview per owner/connection).
+  const task=localQueue.catch(()=>{}).then(async()=>{
+   if(!alive())throw Error('Chart request cancelled.');
+   const result=await request('market-continuous-preview',{contractId:market.key},signal);
    if(!alive()||result?.anchor!==market.key)throw Error('Invalid representative history response.');
    return result;
   });
+  localQueue=task;return task;
  }
  function setVisible(symbols){visible=[...new Set(symbols)].filter(s=>markets.some(m=>m.displaySymbol===s));}
  async function tick(){

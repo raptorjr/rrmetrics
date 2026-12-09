@@ -31,3 +31,29 @@ test('market reconnect policy allows one replacement then pauses a competing API
  now+=5000;assert.equal(policy.next('network'),15000);
  now+=15000;assert.equal(policy.next('network'),null);assert.equal(policy.paused(),true);
 });
+
+test('market source replaces its relay, resubscribes to the same contracts, and stops on logout', {timeout:9000}, async()=>{
+ const {createStreamingChartSource}=require('./liveStreamingCharts'),controller=new AbortController();
+ const at=Date.parse('2026-12-07T16:00:05Z'),id='CON.F.US.MGC.G27',contract={id,name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true};
+ const signals=[],subscriptions=[],statuses=[];let revoked=0,resolveRevoked,resolveSeed;
+ const ended=new Promise(resolve=>resolveRevoked=resolve);
+ const seeded=new Promise(resolve=>resolveSeed=resolve);
+ const bars=[{time:Math.floor(at/60000)*60-60,open:100,high:101,low:99,close:100,volume:3}];
+ const source=createStreamingChartSource({signal:controller.signal,now:()=>at,onChange:()=>{},onStatus:status=>{statuses.push(status);if(status==='WebSocket market stream · REST history')resolveSeed();},onRevoked:()=>{revoked++;resolveRevoked();},request:async(action,body)=>{
+  if(action==='market-catalogue')return {contracts:[contract]};
+  return {contractId:id,receivedAt:at,requestedEndAt:at,bars};
+ },readEvents:async(ids,signal,batch)=>{
+  subscriptions.push(ids);signals.push(signal);
+  if(signals.length===1){batch({status:'replaced',events:[],replaced:true,revoked:false,overflow:false});return;}
+  batch({status:'connected',events:[],replaced:false,revoked:false,overflow:false});
+  await seeded;
+  if(!signal.aborted)batch({status:'revoked',events:[],revoked:true,overflow:false});
+ }});
+ try{
+  await source.start();
+  await ended;
+  assert.deepEqual(subscriptions,[[id],[id]]);assert.ok(signals.every(s=>s.aborted));assert.equal(revoked,1);
+  assert.ok(statuses.some(s=>s.includes('Market data replaced')));assert.ok(statuses.some(s=>s.includes('authenticate before reconnecting')));
+  source.reconnect();assert.equal(subscriptions.length,2);
+ }finally{controller.abort();}
+});

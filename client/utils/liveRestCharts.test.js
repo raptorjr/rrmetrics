@@ -152,3 +152,21 @@ test('archive capability is advertised and selected chart enrollment is exposed 
  assert.equal(snapshots.at(-1).series.MGCG27.archiveStatus,'saved');
  assert.equal(snapshots.at(-1).series.MNQZ26,undefined);
 });
+
+test('local representative preview remains available during provider history backoff',async()=>{
+ const {createRestChartSource}=require('./liveRestCharts'),controller=new AbortController();
+ const id='CON.F.US.MGC.G27',contract={id,name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true},calls=[];
+ const source=createRestChartSource({signal:controller.signal,polling:false,onChange:()=>{},onStatus:()=>{},request:async(action,body)=>{
+  calls.push(action);
+  if(action==='market-catalogue')return {contracts:[contract]};
+  if(action==='market-continuous-preview')return {anchor:id,bars:[],endExclusive:'2026-12-08'};
+  if(body.history)throw Object.assign(Error('Provider rate limited'),{status:429,code:'provider_rate_limited',retryAfterMs:60000});
+  return {contractId:id,receivedAt:Date.now(),bars:[]};
+ }});
+ try{
+  await source.start();
+  await assert.rejects(source.readHistoricalPage('MGCG7','1d',120,'initial'),/rate limited/);
+  const preview=await Promise.race([source.readRepresentativeArchive('MGCG7'),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('Preview blocked by provider cooldown')),1000);controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});})]);
+  assert.equal(preview.anchor,id);assert.equal(calls.at(-1),'market-continuous-preview');
+ }finally{controller.abort();}
+});

@@ -142,10 +142,12 @@ const marketConnectionCooldown=new Map<string,number>();
 function expireLiveProviderToken(db:Db,id:string,encryptedToken:string){
  db.prepare('UPDATE projectx_connections SET token_expires_at=? WHERE broker_connection_id=? AND access_token=?').run(new Date(0).toISOString(),id,encryptedToken);
 }
-function liveStoredTokenCurrent(db:Db,id:string,encryptedToken:string){
+function liveStoredTokenState(db:Db,id:string,encryptedToken:string){
  const row=db.prepare('SELECT access_token,token_expires_at FROM projectx_connections WHERE broker_connection_id=?').get(id) as {access_token:string;token_expires_at:string}|undefined;
- return !!row&&row.access_token===encryptedToken&&validMirrorTokenExpiry(row.token_expires_at);
+ if(!row?.access_token||!validMirrorTokenExpiry(row.token_expires_at))return 'expired';
+ return row.access_token===encryptedToken?'current':'renewed';
 }
+const liveStoredTokenCurrent=(db:Db,id:string,encryptedToken:string)=>liveStoredTokenState(db,id,encryptedToken)==='current';
 function marketConnectionKey(username:string){return createHash('sha256').update(username.trim().toLowerCase()).digest('hex');}
 function marketCooldown(key:string){return Math.max(0,(marketConnectionCooldown.get(key)??0)-Date.now());}
 function setMarketCooldown(key:string,ms:number){
@@ -164,7 +166,8 @@ live.post('/api/live/mirror-events',async c=>{
  if(userStreamActive.has(id))return c.json({error:'A User stream is already open for this provider.'},409);
  const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
  if(userStreamActive.has(id))return c.json({error:'A User stream is already open for this provider.'},409);
- const authorized=()=>verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,px.access_token!);
+ const accessAuthorized=()=>verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)&&liveProviderEnabled(db,id);
+ const authorized=()=>accessAuthorized()&&liveStoredTokenCurrent(db,id,px.access_token!);
  if(!authorized())return c.json({error:'Live access unavailable.'},403);
  userStreamActive.add(id);
  c.header('X-Accel-Buffering','no');
@@ -183,11 +186,17 @@ live.post('/api/live/mirror-events',async c=>{
     const batch=events.drain();
     if(batch.dirty||batch.revoked||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:batch.revoked?'revoked':'connected',...batch})});last=Date.now();}
    }
-   if(!controller.signal.aborted)await send(events.revoked()||!authorized()?'revoked':'disconnected',hub.failureReason?.()??'Provider stream ended');
+   if(!controller.signal.aborted){
+    const renewed=accessAuthorized()&&liveStoredTokenState(db,id,px.access_token!)==='renewed';
+    await send(renewed?'disconnected':events.revoked()||!authorized()?'revoked':'disconnected',renewed?'Stored provider session renewed':hub.failureReason?.()??'Provider stream ended');
+   }
   }catch(error){
    const terminal=liveHubTerminal(error);
    if(terminal?.code==='session-revoked')expireLiveProviderToken(db,id,px.access_token!);
-   if(!controller.signal.aborted)await send(events.revoked()||terminal?.code==='session-revoked'||!authorized()?'revoked':'disconnected',liveStreamFailure(error)).catch(()=>{});
+   if(!controller.signal.aborted){
+    const renewed=accessAuthorized()&&liveStoredTokenState(db,id,px.access_token!)==='renewed';
+    await send(renewed?'disconnected':events.revoked()||terminal?.code==='session-revoked'||!authorized()?'revoked':'disconnected',renewed?'Stored provider session renewed':liveStreamFailure(error)).catch(()=>{});
+   }
   }
   finally{controller.abort();hub?.close();userStreamActive.delete(id);}
  });
@@ -219,6 +228,7 @@ live.post('/api/live/mirror',async c=>{
   delay=result.minPollMs;
   mirrorAccounts.set(id,{owner:user.id,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),at:Date.now(),historyAfter:result.history?.accountId??null});
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access has been revoked.'},403);
+  if(liveStoredTokenState(db,id,px.access_token)!=='current')return c.json({error:'Provider session changed; refresh account snapshot.'},409);
   const accounts=result.accounts.map(a=>{
    const setting=px.account_settings?.[String(a.id)];
    return {...a,displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
@@ -501,6 +511,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
   }):continuousMap?await readContinuousHistoryPage(token,continuousMap,body.history,signal,fetch,Date.now,captureProvider,nativeScope,captureNative,readArchive):body.history!==undefined?await readChartHistoryPage(token,body.contractId,body.history,signal,fetch,Date.now,captureProvider,undefined,captureNative,readArchive):await readChartBars(token,body.contractId,body.initial,signal,fetch,Date.now,body.completedMinute,captureProvider,captureNative);
   if(cached)cached.at=Date.now();
   if(!verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
+  if(liveStoredTokenState(db,id,px.access_token)!=='current')return c.json({error:'Provider session changed; refresh chart.'},409);
   // Storage failure must never prevent the selected chart from loading.
   // No archive write for catalogue, diagnostics, revoked sessions or adjusted output.
   let archiveStatus='unsupported';
@@ -538,7 +549,8 @@ live.post('/api/live/market-events',async c=>{
  const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
  if(marketCooldown(marketKey)>0)return limited();
  if(marketStreamActive.has(marketKey))return c.json({error:'A Market stream is already open for this provider user.'},409);
- const authorized=()=>verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,px.access_token!);
+ const accessAuthorized=()=>verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)&&liveProviderEnabled(db,id);
+ const authorized=()=>accessAuthorized()&&liveStoredTokenCurrent(db,id,px.access_token!);
  if(!authorized())return c.json({error:'Live access unavailable.'},403);
  marketStreamActive.add(marketKey);
  c.header('X-Accel-Buffering','no');
@@ -554,6 +566,7 @@ live.post('/api/live/market-events',async c=>{
    hub?.close();
    if(terminal?.code==='rate-limited')setMarketCooldown(marketKey,terminal.retryAfterMs??60000);
    if(controller.signal.aborted)return;
+   if(accessAuthorized()&&liveStoredTokenState(db,id,px.access_token!)==='renewed')return send('disconnected','Stored provider session renewed');
    if(events.revoked()||terminal?.code==='session-revoked'||!authorized())return send('revoked','Provider session revoked');
    if(events.replaced()||terminal?.code==='market-replaced')return send('replaced','Market data replaced');
    if(terminal?.code==='rate-limited')return send('rate-limited','Market Hub connection limit reached',marketCooldown(marketKey));

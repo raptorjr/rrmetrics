@@ -169,14 +169,15 @@ function LiveAccountMirror({visible,onActivity}){
   patch(s,{userStream:'Connecting User stream',userDiagnostics:null});
   setUserCopyStatus('');
   const valid=()=>sessions.current.get(s.id)===s&&s.stream===controller&&!controller.signal.aborted;
-  const run=async(retry=false)=>{
-   let terminal=false;
+  let failures=0;
+  const run=async()=>{
+   let terminal=false,connectedAt=null,retryAfter=0;
    try{
     await readMirrorEvents(null,s.id,controller.signal,batch=>{
      if(!valid())return;
      if(batch.status==='revoked'||batch.revoked){stopProvider(s.id,'Provider session revoked — authenticate through the journal, then reconnect');setError('Provider session revoked — authenticate through the journal, then reconnect.');return;}
      if(batch.status==='disconnected')terminal=true;
-     const receivedAt=Date.now();
+     const receivedAt=Date.now();if(batch.status==='connected'&&connectedAt===null)connectedAt=receivedAt;
       patch(s,old=>({userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · '+streamReason(batch.reason),userDiagnostics:userStreamDiagnostics(old.userDiagnostics,batch,receivedAt)}));
      if(batch.status==='connected'&&Array.isArray(batch.orders)&&!batch.orderOverflow){
       if(!s.orderProjection.apply(s.snapshot,batch.orders))s.orderProjection.reset();
@@ -187,10 +188,21 @@ function LiveAccountMirror({visible,onActivity}){
     if(valid()&&!terminal){s.orderProjection.reset();patch(s,{userStream:'User stream disconnected · event relay ended',snapshot:s.snapshot,orderProjection:s.orderProjection.stats()});}
    }catch(e){
     if(!valid())return;
-    if(e.status===409&&!retry){setTimeout(()=>{if(valid())void run(true);},1500);return;}
     if(e.status===403){forgetAccess();setError('Live access expired. Unlock again.');return;}
+    if(e.status===401||e.status===404){stopProvider(s.id,'Stored provider session unavailable — authenticate through the journal, then reconnect');return;}
+    if(e.status===429)retryAfter=Math.max(60000,e.retryAfterMs??60000);
     s.orderProjection.reset();patch(s,{userStream:'User stream unavailable · '+streamReason(e.message),snapshot:s.snapshot,orderProjection:s.orderProjection.stats()});
    }
+   if(!valid())return;
+   // Continue REST account snapshots while the User Hub recovers. Rebuild
+   // event projections from fresh snapshots, never replay old order events.
+   if(connectedAt!==null&&Date.now()-connectedAt>=60000)failures=0;
+   if(++failures>3){patch(s,{userStream:'User stream disconnected · reconnect provider manually'});return;}
+   const delay=Math.max(retryAfter,[2000,5000,15000][failures-1]);
+   patch(s,{userStream:'User stream disconnected · retrying in '+Math.ceil(delay/1000)+'s',userDiagnostics:null});
+   const retryTimer=setTimeout(()=>{controller.signal.removeEventListener('abort',cancelRetry);if(valid()){s.orderProjection.reset();void run();}},delay);
+   const cancelRetry=()=>clearTimeout(retryTimer);
+   controller.signal.addEventListener('abort',cancelRetry,{once:true});
   };
   void run();
  }

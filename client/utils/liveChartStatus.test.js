@@ -74,3 +74,10 @@ test('daily native countdown targets Chicago session close, not UTC midnight, an
  const summer=Date.parse('2026-07-06T20:00Z'),summerLabel=seconds('2026-07-06T00:00Z');
  assert.equal(liveCountdownTimeframe(live,'1d',{market,at:summer,lastTime:summerLabel,daily:{receivedAt:summer,tailTime:summerLabel}}),'21h');
 });
+
+test('replacement or throttling never presents stale chart data as live',()=>{
+ const market={instrument:'MNQ'},s={receivedAt:now,status:'Market data replaced by another API session · retrying in 2s'};
+ assert.equal(liveChartStatus(s,market,now).connection.message,'Reconnecting');
+ assert.equal(liveCandleNotice(s.status),s.status);
+ assert.equal(liveChartStatus({...s,status:'Market data replaced by another API session · reconnect manually'},market,now).connection.message,'Reconnect required');
+});

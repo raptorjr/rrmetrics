@@ -19,7 +19,9 @@ function liveChartStatus(series,market,at=Date.now()){
  const schedule=regularSessionTiming(market?.instrument,at),status=series?.status??'';
  const marketState=marketStatusText(schedule,at);
  const state=(state,message,delayed=false)=>({connection:{state,message,delayed},market:marketState});
- if(/revoked|unavailable|failed|disconnected/i.test(status))return state('error','Disconnected');
+ if(/reconnect manually/i.test(status))return state('error','Reconnect required');
+ if(/retrying in|waiting for retry/i.test(status))return state('connecting','Reconnecting');
+ if(/revoked|unavailable|failed|disconnected|market data replaced|connection limit reached/i.test(status))return state('error','Disconnected');
  if(/^(Market closed|Weekend closure)/i.test(status))return schedule?.marketOpen===false?state('disconnected','Paused'):state('connecting','Waiting for data');
  if(/connecting/i.test(status))return state('connecting','Connecting');
  if(status==='Daily candles')return at-(series.receivedAt??0)<120000?state('connected','Updating',true):state('error','Stale data');
@@ -32,6 +34,7 @@ function liveChartStatus(series,market,at=Date.now()){
  return state('connecting','Loading');
 }
 function liveCandleNotice(status){
+ if(/market data replaced|connection limit reached|reconnect manually|retrying in/i.test(status??''))return status;
  if(/initial candle unverified/i.test(status??''))return 'Initial candle not verified';
  if(/initial volume provisional/i.test(status??''))return 'Initial candle volume provisional';
  if(/first candle partial/i.test(status??''))return 'Initial candle incomplete';

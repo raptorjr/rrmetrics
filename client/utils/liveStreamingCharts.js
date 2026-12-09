@@ -80,7 +80,8 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
    else if(!ch.series.snapshot().some(b=>b.time*1000===ch.cutoff)&&ch.attempts===3)ch.corrected=true;
   }catch(e){
    if(!current(c))return;
-   if([401,403,404].includes(e.status)){ch.attempts=3;}else ch.retryAt=now()+Math.max(10000,e.retryAfterMs??0);
+   if(e.status===401||e.status===403){revoke(c);return;}
+   if(e.status===404){ch.attempts=3;}else ch.retryAt=now()+Math.max(10000,e.retryAfterMs??0);
   }finally{if(current(c)){ch.correcting=false;ch.retryAt=Math.max(ch.retryAt,now()+10000);ch.dirty=true;update(c);}}
  }
  function update(c){
@@ -115,16 +116,22 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
    if(!current(c))return;
    onStatus('WebSocket market stream · REST history');
    update(c);
-  }catch(error){if(current(c))fail(c,'WebSocket disconnected — history unavailable');}
+  }catch(error){
+   if(!current(c))return;
+   if(error.status===401||error.status===403){revoke(c);return;}
+   if(error.status===404){fail(c,'WebSocket disconnected — history unavailable');return;}
+   retryStream(c,error.status===429?'rate-limited':'network','WebSocket disconnected — history unavailable',error.retryAfterMs);
+  }
  }
  function accept(c,batch){
   if(!current(c))return;
+  c.lastRelayAt=now();
   if(batch.revoked||batch.status==='revoked'){revoke(c);return;}
   if(batch.replaced||batch.status==='replaced'){retryStream(c,'replaced','Market data replaced by another API session');return;}
   if(batch.status==='rate-limited'){retryStream(c,'rate-limited','Market Hub connection limit reached',batch.retryAfterMs);return;}
   if(batch.overflow){fail(c,'WebSocket disconnected — '+streamReason(batch.reason));return;}
   if(batch.status==='disconnected'){interrupted(c,'WebSocket disconnected — '+streamReason(batch.reason));return;}
-  if(batch.status==='connected')void initialize(c);
+  if(batch.status==='connected'){c.relayConnected=true;void initialize(c);}
   for(const event of batch.events){
    const ch=c.byContract.get(event.contractId);if(!ch)continue;
    ch.receivedAt=now();ch.dirty=true;
@@ -147,9 +154,15 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   if(!symbols.length)return;
   const controller=new AbortController(),channels=new Map(),byContract=new Map();
   for(const symbol of symbols){const m=markets.find(m=>m.displaySymbol===symbol),ch={series:null,cutoff:0,buffer:[],quote:null,lastTrade:null,receivedAt:0,dirty:true,barsDirty:true,corrected:false,correcting:false,attempts:0,retryAt:0};channels.set(symbol,ch);byContract.set(m.key,ch);}
-  const c={controller,channels,byContract,initializing:false,timer:null,connectedAt:now()};cycle=c;
+  const c={controller,channels,byContract,initializing:false,timer:null,connectedAt:now(),lastRelayAt:now(),relayConnected:false};cycle=c;
   mark('Connecting WebSocket market stream');
-  c.timer=setInterval(()=>{if(closed()&&[...c.channels.values()].every(ch=>!ch.correcting&&now()-ch.receivedAt>15000)){waitForOpen();return;}update(c);},250);
+  c.timer=setInterval(()=>{
+   if(closed()&&[...c.channels.values()].every(ch=>!ch.correcting&&now()-ch.receivedAt>15000)){waitForOpen();return;}
+   // The server sends a heartbeat even for quiet markets. A silent SSE
+   // transport is a connection problem, not evidence of zero trades.
+   if(now()-c.lastRelayAt>(c.relayConnected?35000:120000)){interrupted(c,'WebSocket disconnected — relay heartbeat timed out');return;}
+   update(c);
+  },250);
   try{
    await readEvents([...byContract.keys()],controller.signal,b=>accept(c,b));
    if(current(c))interrupted(c,'WebSocket disconnected — event relay ended');
@@ -177,7 +190,8 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
  async function start(initialLayout=null){
   await rest.start(initialLayout);if(!alive())return;
   started=true;
-  if(!visible.length){const primary=Object.keys(history)[0];if(primary)visible=[primary];}
+  if(!visible.length){const primary=Object.keys(history)[0]??require('./liveWorkspaceLayout').selectLiveStartupMarket(markets,await initialLayout)?.displaySymbol;if(primary)visible=[primary];}
+  if(!alive())return;
   rest.setVisible(visible);schedule();
  }
  function load(symbol){return Promise.resolve(streamed[symbol]??history[symbol]??rest.load(symbol));}
