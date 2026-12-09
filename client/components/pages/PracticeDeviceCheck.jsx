@@ -34,6 +34,7 @@ function PracticeDeviceCheck({accountId,contractId,marketLabel,onClose}){
     <p className={result.eligible?'text-positive':'text-warning'}>{result.eligible?'Practice identity verified for the prototype.':'Practice identity not verified; execution stays disabled.'}</p>
     {result.executionRead&&<><p>Exact contract: {result.executionRead.activeContract?'matched, active':'matched, inactive'}</p><p>Open orders and positions: verified ({result.executionRead.orders} orders, {result.executionRead.positions} positions across account)</p></>}
     {!result.executionRead&&result.eligible&&<p>Select a loaded market chart to check contract and account state.</p>}
+    {result.timings&&<p className="tabular-nums text-text-secondary">Direct authentication: {result.timings.authenticationMs} ms · Account: {result.timings.accountMs} ms{Number.isFinite(result.timings.snapshotMs)?' · Fresh state: '+result.timings.snapshotMs+' ms':''}</p>}
     <p>No orders sent. Order transmission remains disabled.</p>
    </div>}
    {error&&<p role="alert" className="text-warning text-xs">Direct device check failed. Check credentials, browser connectivity or provider access. No orders sent.</p>}

@@ -20,22 +20,29 @@ function practiceEligibility(accounts,accountId){
  const matches=accounts.filter(a=>a?.id===accountId);
  return matches.length===1&&practiceProviderName(matches[0].name)&&matches[0].canTrade===true&&matches[0].isVisible===true;
 }
-async function checkPracticeDevice({username,apiKey,accountId,contractId,secure,signal,fetcher}){
+async function checkPracticeDevice({username,apiKey,accountId,contractId,secure,signal,fetcher,clock=()=>performance.now()}){
  if(!secure||!id(accountId)||!username||!apiKey||signal?.aborted)fail('Secure personal-device check unavailable.');
  // Reuse the existing diagnostic-only allowlist. No token leaves this call,
  // no auth storage, no websocket and no order endpoint.
+ const elapsed=start=>Math.max(0,Math.round(clock()-start));
+ const authStart=clock();
  const auth=await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher);
+ const authenticationMs=elapsed(authStart);
  if(typeof auth.token!=='string'||!auth.token||signal?.aborted)fail('Provider authentication unavailable.');
+ const accountStart=clock();
  const result=await post('Account/search',{onlyActiveAccounts:true},auth.token,signal,fetcher);
+ const accountMs=elapsed(accountStart);
  if(signal?.aborted||!Array.isArray(result.accounts)||result.accounts.length>50)fail('Provider account list unavailable.');
  const selected=result.accounts.filter(a=>a?.id===accountId);
  const label=selected.length!==1?'unmatched':selected[0].name==='PRACTICE'?'exact-practice':practiceProviderName(selected[0].name)?'practice-v2':typeof selected[0].name==='string'&&/^PRACTICE(?:[-_ ]|$)/i.test(selected[0].name)?'practice-like':'other';
- const report={directAuthentication:true,selectedMatched:selected.length===1,label,eligible:practiceEligibility(result.accounts,accountId),canTrade:selected.length===1&&selected[0].canTrade===true,visible:selected.length===1&&selected[0].isVisible===true};
+ const report={directAuthentication:true,selectedMatched:selected.length===1,label,eligible:practiceEligibility(result.accounts,accountId),canTrade:selected.length===1&&selected[0].canTrade===true,visible:selected.length===1&&selected[0].isVisible===true,timings:{authenticationMs,accountMs}};
  // Check the selected exact delivery and current account state without
  // exposing identifiers, prices, credentials or raw provider payloads.
  if(report.eligible&&contractId){
-  const snapshot=await readPracticeSnapshot({token:auth.token,accountId,contractId,signal,fetcher});
+  const stateStart=clock();
+  const snapshot=await readPracticeSnapshot({token:auth.token,accountId,contractId,signal,fetcher,previouslyVerified:true});
   report.executionRead={contractMatched:true,activeContract:snapshot.activeContract,orders:snapshot.orders.length,positions:snapshot.positions.length};
+  report.timings.snapshotMs=elapsed(stateStart);
  }
  return report;
 }
@@ -166,17 +173,31 @@ function validateOpenRows(rows,accountId,kind){
  }
  return rows.map(row=>({...row}));
 }
-async function readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now=Date.now}){
+async function readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now=Date.now,previouslyVerified=false}){
  if(typeof token!=='string'||!token||!id(accountId)||!contract(contractId)||signal?.aborted)fail('Practice snapshot unavailable.');
  const start=now();
- const {accounts}=await post('Account/search',{onlyActiveAccounts:true},token,signal,fetcher);
- if(!practiceEligibility(accounts,accountId)||signal?.aborted)fail('Practice account unavailable.');
- // Read only on explicit preflight/preview/confirmation, no background poll.
- const [meta,open,net]=await Promise.all([
+ const accountRead=()=>post('Account/search',{onlyActiveAccounts:true},token,signal,fetcher);
+ const validateAccount=result=>{
+  if(!practiceEligibility(result?.accounts,accountId)||signal?.aborted)fail('Practice account unavailable.');
+  return result.accounts;
+ };
+ const stateReads=()=>[
   post('Contract/searchById',{contractId},token,signal,fetcher),
   post('Order/searchOpen',{accountId},token,signal,fetcher),
   post('Position/searchOpen',{accountId},token,signal,fetcher)
- ]);
+ ];
+ // For first contact, identify Practice before requesting its state. On an
+ // already verified, fixed-scope device session, overlap these four read-only
+ // requests. Still require a fresh successful eligibility check and every
+ // exact-scope state response before accepting the snapshot. No cache, retry,
+ // extra requests or background poll. This removes one sequential round trip.
+ let accounts,meta,open,net;
+ if(previouslyVerified===true){
+  [accounts,meta,open,net]=await Promise.all([accountRead().then(validateAccount),...stateReads()]);
+ }else{
+  accounts=validateAccount(await accountRead());
+  [meta,open,net]=await Promise.all(stateReads());
+ }
  const c=meta.contract;
  if(signal?.aborted||now()-start>15000||now()<start||c?.id!==contractId||!positive(c.tickSize)||typeof c.activeContract!=='boolean')fail('Exact contract or fresh account state unavailable.');
  return {accountId,accounts:accounts.map(a=>({...a})),contractId,tickSize:c.tickSize,activeContract:c.activeContract,orders:validateOpenRows(open.orders,accountId,'order'),positions:validateOpenRows(net.positions,accountId,'position')};
@@ -254,7 +275,12 @@ async function createPracticeDeviceExecution({username,apiKey,accountId,contract
  const clear=()=>{token=null;};
  signal.addEventListener('abort',clear,{once:true});
  const ready=()=>{if(signal.aborted||!token||isReady({accountId,contractId})!==true)fail('Practice execution not ready.');};
- const read=async()=>{ready();const snapshot=await readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now});ready();return snapshot;};
+ let previouslyVerified=false;
+ const read=async()=>{
+  ready();
+  const snapshot=await readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now,previouslyVerified});
+  ready();previouslyVerified=true;return snapshot;
+ };
  try{await read();}catch(e){clear();signal.removeEventListener('abort',clear);throw e;}
  const engine=createPracticeExecution({read,signal,now,readOrderEvidence:async ack=>{ready();const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now});ready();return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
  return {preview:engine.preview,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,locked:()=>!token||signal.aborted||engine.locked()};

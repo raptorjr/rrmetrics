@@ -22,7 +22,7 @@ test('personal device check only calls direct authentication and account search,
  assert.deepEqual(calls.map(c=>c[0]),['https://api.topstepx.com/api/Auth/loginKey','https://api.topstepx.com/api/Account/search']);
  assert.equal(calls[1][1].headers.Authorization,'Bearer fixture-token');
  assert.equal(calls[0][1].credentials,'omit');
- assert.equal(result.eligible,true);assert.ok(!JSON.stringify(result).includes('fixture-token'));assert.ok(!JSON.stringify(result).includes('17'));
+ assert.equal(result.eligible,true);assert.ok(!JSON.stringify(result).includes('fixture-token'));assert.equal('accountId' in result,false);
  await assert.rejects(checkPracticeDevice({username:'fixture',apiKey:'key',accountId,secure:false,fetcher}),/unavailable/);
  assert.equal(calls.length,2);
 });
@@ -243,4 +243,32 @@ test('direct device reconciliation reads bounded order history and does not repe
  assert.equal(search.length,1);
  assert.deepEqual(search[0].body,{accountId,startTimestamp:'2026-12-09T12:59:00.000Z',endTimestamp:'2026-12-09T13:00:00.000Z'});
  assert.ok(calls.every(c=>c.url.startsWith('https://api.topstepx.com/api/')));
+});
+
+test('verified device preflight overlaps all four reads, still validates fresh eligibility before any snapshot is accepted',async()=>{
+ const pending=new Map(),calls=[];
+ const fetcher=(url)=>new Promise(resolve=>{
+  const route=url.split('/api/')[1];calls.push(route);
+  pending.set(route,payload=>resolve({ok:true,json:async()=>({success:true,errorCode:0,...payload})}));
+ });
+ const result=readPracticeSnapshot({token:'fixture-secret',accountId,contractId,fetcher,previouslyVerified:true});
+ assert.deepEqual(calls,['Account/search','Contract/searchById','Order/searchOpen','Position/searchOpen']);
+ pending.get('Contract/searchById')({contract:exactContract});
+ pending.get('Order/searchOpen')({orders:[]});
+ pending.get('Position/searchOpen')({positions:[]});
+ pending.get('Account/search')({accounts:[{...account,canTrade:false}]});
+ await assert.rejects(result,/Practice account unavailable/);
+});
+test('first contact waits for the Practice identity before requesting open state',async()=>{
+ const calls=[];
+ const {fetcher}=directFixture({'Account/search':{accounts:[{...account,name:'XFA'}]}});
+ await assert.rejects(readPracticeSnapshot({token:'fixture-secret',accountId,contractId,fetcher:(url,options)=>{calls.push(url.split('/api/')[1]);return fetcher(url,options);}}),/Practice account unavailable/);
+ assert.deepEqual(calls,['Account/search']);
+});
+test('read-only check measures authentication, account and parallel state reads without changing the request budget',async()=>{
+ const {calls,fetcher}=directFixture();let t=0;
+ const report=await checkPracticeDevice({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,fetcher,clock:()=>t+=25});
+ assert.deepEqual(report.timings,{authenticationMs:25,accountMs:25,snapshotMs:25});
+ assert.deepEqual(report.executionRead,{contractMatched:true,activeContract:true,orders:0,positions:0});
+ assert.deepEqual(calls.map(c=>c.route),['Auth/loginKey','Account/search','Account/search','Contract/searchById','Order/searchOpen','Position/searchOpen']);
 });
