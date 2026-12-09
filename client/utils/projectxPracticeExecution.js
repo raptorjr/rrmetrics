@@ -286,4 +286,11 @@ async function createPracticeDeviceExecution({username,apiKey,accountId,contract
  return {preview:engine.preview,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,locked:()=>!token||signal.aborted||engine.locked()};
 }
 
-module.exports={practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,secureOrigin};
+// First shared-ticket integration exposes only a read-only preview capability.
+// The production UI cannot obtain the mutation or reconciliation methods.
+async function createPracticeDevicePreview(options){
+ const session=await createPracticeDeviceExecution(options);
+ return Object.freeze({preview:session.preview,locked:session.locked});
+}
+
+module.exports={practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,secureOrigin,PRACTICE_MAX_SIZE:MAX_SIZE};

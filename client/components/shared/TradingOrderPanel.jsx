@@ -3,7 +3,7 @@ const {validateReplayOrderDraft,snapReplayPrice,canMoveToBreakeven}=require('../
 const formatMoney=value=>(value<0?'-$':'$')+Math.abs(value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const formatPrice=(value,decimals=2)=>Number(value).toLocaleString(undefined,{minimumFractionDigits:decimals,maximumFractionDigits:decimals});
 // Shared ticket: execution and risk policy belong to the host, never to the chart.
-function TradingOrderPanel({orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked=()=>false,closeDisabled=false,displayBlocked,displayCloseDisabled=closeDisabled,displayHistoricalLoading=historicalLoading,stableMarketPending=false,suspension='',canResume=false,resume,marketLabel,compactPositions=false,additionalDraftError=()=>'',readOnly=false}){
+function TradingOrderPanel({orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked=()=>false,closeDisabled=false,displayBlocked,displayCloseDisabled=closeDisabled,displayHistoricalLoading=historicalLoading,stableMarketPending=false,suspension='',canResume=false,resume,marketLabel,compactPositions=false,additionalDraftError=()=>'',readOnly=false,previewOnly=false}){
  const transient=stableMarketPending&&pendingOrder?.type==='market';
  // Keep actual submission locks, but don't flash disabled opacity or insert
  // a tall pending card during a short-lived live market fill.
@@ -20,7 +20,7 @@ function TradingOrderPanel({orderType,orderPrice,spec,pendingOrder,position,quan
  const showWaiting=!suspension&&!!marketOrderId&&waitingId===marketOrderId;
  return (<div className="relative bg-bg-surface border border-border rounded-lg p-3 space-y-3">
             <h3 className="text-text-primary font-semibold text-sm">Order entry{marketLabel&&<span className="ml-2 text-accent">{marketLabel}</span>}</h3>
-            {readOnly&&<p className="text-[10px] text-text-secondary">Read-only · place and manage orders in TopstepX.</p>}
+            {previewOnly?<p className="text-[10px] text-text-secondary">Practice preview · no orders transmitted.</p>:readOnly&&<p className="text-[10px] text-text-secondary">Read-only · place and manage orders in TopstepX.</p>}
             <fieldset disabled={readOnly} className="min-w-0 space-y-3 disabled:opacity-60">
             <div className={orderType === 'market' ? 'grid grid-cols-1' : 'grid grid-cols-2 gap-2'}>
               <div><label className="block text-text-secondary text-[11px] font-semibold uppercase tracking-wider mb-1">Order type</label><select aria-label="Order type" value={orderType} disabled={!!pendingOrder} onChange={event => changeOrderType(event.target.value)} className="w-full bg-bg-input border border-border rounded-lg px-2 py-2 text-sm text-text-primary"><option value="market">Market</option><option value="limit">Limit</option><option value="stop_market">Stop Market</option></select></div>
@@ -42,7 +42,7 @@ function TradingOrderPanel({orderType,orderPrice,spec,pendingOrder,position,quan
                 const visuallyDisabled=readOnly||!!draftError||(!transient&&(!!pendingOrder||(displayBlocked??blocked)(direction)));
                 const action = !position ? '' : position.direction === direction ? 'Add' : quantity === position.quantity ? 'Close' : 'Reduce';
                 return <button key={direction} type="button" onClick={() => openPosition(direction)} title={pendingOrder ? 'Cancel the working order before submitting another.' : draftError || undefined} disabled={disabled} className={'py-2 rounded-lg text-white text-sm font-semibold '+(visuallyDisabled?'opacity-40 ':'')+(direction === 'long' ? 'bg-positive' : 'bg-negative')}>
-                  {direction === 'long' ? 'BUY' : 'SELL'} {quantity} @ {orderType === 'stop_market' ? 'STOP' : orderType.toUpperCase()}
+                  {previewOnly?'Preview ':''}{direction === 'long' ? 'BUY' : 'SELL'} {quantity} @ {orderType === 'stop_market' ? 'STOP' : orderType.toUpperCase()}
                   {action && <span className="block text-[10px] font-normal opacity-80">{action}</span>}
                 </button>;
               })}

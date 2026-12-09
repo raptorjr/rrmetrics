@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution}=require('./projectxPracticeExecution');
+const {practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview}=require('./projectxPracticeExecution');
 const accountId=17,contractId='CON.F.US.MGC.G27';
 const account={id:accountId,name:'PRACTICE',canTrade:true,isVisible:true};
 const context=()=>({accountId,accounts:[account],contractId,tickSize:.1,activeContract:true,orders:[],positions:[]});
@@ -271,4 +271,22 @@ test('read-only check measures authentication, account and parallel state reads 
  assert.deepEqual(report.timings,{authenticationMs:25,accountMs:25,snapshotMs:25});
  assert.deepEqual(report.executionRead,{contractMatched:true,activeContract:true,orders:0,positions:0});
  assert.deepEqual(calls.map(c=>c.route),['Auth/loginKey','Account/search','Account/search','Contract/searchById','Order/searchOpen','Position/searchOpen']);
+});
+
+
+test('shared Practice ticket receives only read-only preview capability, reuses session and fails closed on scope change',async()=>{
+ const {calls,fetcher}=directFixture();
+ const controller=new AbortController();let ready=true;
+ const session=await createPracticeDevicePreview({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:controller.signal,isReady:scope=>ready&&scope.accountId===accountId&&scope.contractId===contractId,fetcher});
+ assert.deepEqual(Object.keys(session).sort(),['locked','preview']);
+ assert.equal(Object.isFrozen(session),true);
+ assert.equal((await session.preview(place)).route,'Order/place');
+ assert.equal((await session.preview({...place,type:'market'})).body.limitPrice,null);
+ assert.equal(calls.filter(c=>c.route==='Auth/loginKey').length,1);
+ ready=false;
+ await assert.rejects(session.preview(place),/not ready/);
+ controller.abort();
+ assert.equal(session.locked(),true);
+ await assert.rejects(session.preview(place),/locked/);
+ assert.ok(calls.every(c=>['Auth/loginKey','Account/search','Contract/searchById','Order/searchOpen','Position/searchOpen'].includes(c.route)));
 });
