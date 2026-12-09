@@ -53,6 +53,7 @@ const App = () => {
     if (params.get('tab')) return params.get('tab');
     return 'dashboard';
   });
+  const [pendingDeviceRequests,setPendingDeviceRequests]=useState(0);
   // A remote passkey revocation or fixed session expiry also locks an open
   // tab, including pages whose data reads do not use authFetch.
   useEffect(()=>{
@@ -68,6 +69,7 @@ const App = () => {
           const data=await response.json();
           if(!active)return;
           enabled=enabled||data.enabled===true;
+          setPendingDeviceRequests(data.authenticated&&Number.isSafeInteger(data.pendingRequests)?data.pendingRequests:0);
           if(enabled&&data.authenticated!==true)window.location.replace('/device-access');
         }else if(enabled&&(response.status===401||response.status===403))window.location.replace('/device-access');
       }catch{}finally{running=false;}
@@ -513,6 +515,7 @@ const App = () => {
         accountMode={mode} onAccountModeChange={scope.ready?changeMode:undefined}
         replayAccounts={scope.replay.accounts} accountLoading={!scope.ready||isBacktesting&&scope.replayLoading}
         accountBrokers={accountBrokers}
+        pendingDeviceRequests={pendingDeviceRequests}
       />
       <main className="flex-1 min-w-0 min-h-screen transition-[margin] duration-200 max-lg:!ml-0" style={{ marginLeft: sidebarWidth, paddingRight: sidePanelOffset }}>
         <div className={currentPage==='live'?'p-0':'p-6 lg:p-8'}>

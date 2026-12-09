@@ -18,6 +18,22 @@
       <p>Use Windows Hello, Face ID or another registered passkey. The session also unlocks Live and Practice trading where enabled.</p>
       <button id="device-unlock" class="primary" type="button">Unlock with passkey</button>
     </section>
+    <section id="device-request" hidden>
+      <h2>Request access</h2>
+      <p>Ask an already approved device to authorize this browser. You will then create your own passkey.</p>
+      <form id="device-request-form" autocomplete="off">
+        <label for="device-request-name">New device name</label>
+        <input id="device-request-name" maxlength="64" required placeholder="e.g. Phone">
+        <button class="primary" type="submit">Request access</button>
+      </form>
+      <div id="device-request-waiting" hidden>
+        <p id="device-request-message" role="status"></p>
+        <p id="device-request-code" class="verification-code"></p>
+        <p id="device-request-expiry"></p>
+        <button id="device-request-register" class="primary" type="button" hidden>Create approved passkey</button>
+        <button id="device-request-cancel" type="button">Cancel request</button>
+      </div>
+    </section>
     <section id="device-enroll" hidden>
       <details id="device-enroll-details">
         <summary id="device-enroll-title">Add a passkey / recovery</summary>
@@ -30,6 +46,18 @@
           <button id="device-create" class="primary" type="submit">Create passkey</button>
         </form>
       </details>
+    </section>
+    <section id="device-approvals" hidden>
+      <h2>Device access requests</h2>
+      <p>Approve only a request you initiated. Compare the six-digit code on the new device, then verify with your current passkey.</p>
+      <div id="device-pending-list"></div>
+      <form id="device-approve-form" class="review" autocomplete="off" hidden>
+        <p id="device-approve-name"></p>
+        <label for="device-approve-code">Enter the code shown on the new device</label>
+        <input id="device-approve-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required>
+        <div class="actions"><button id="device-approve-cancel" type="button">Cancel</button><button type="submit">Verify and approve</button></div>
+      </form>
+      <details><summary>Recent request history</summary><ul id="device-request-history"></ul></details>
     </section>
     <section id="device-management" hidden>
       <h2>Registered passkeys</h2>

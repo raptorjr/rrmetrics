@@ -51,7 +51,7 @@ function SidebarLink({item,active,collapsed,expandedWidth,onNavigate}){
   </a>;
 }
 
-const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, trades, selectedAccounts, setSelectedAccounts, accountBrokers, accountMode, onAccountModeChange, replayAccounts, accountLoading }) => {
+const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, trades, selectedAccounts, setSelectedAccounts, accountBrokers, accountMode, onAccountModeChange, replayAccounts, accountLoading, pendingDeviceRequests=0 }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [width,setWidth]=useState(()=>readSidebarLayout(localStorage).width);
   const expandedWidth=useRef(readSidebarLayout(localStorage).expandedWidth);
@@ -198,6 +198,7 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
             </div>
           </div>
 
+          {pendingDeviceRequests>0&&<a href="/device-access" target="_blank" rel="noopener noreferrer" aria-label={pendingDeviceRequests+' device access requests'} title="Review device requests in a new tab" className={cn('mt-3 flex items-center gap-2 rounded-lg border border-accent/40 px-2 py-2 text-xs font-medium text-accent',isCollapsed&&'justify-center')}><Icons.ShieldCheck className="w-5 h-5 shrink-0"/><span>{isCollapsed?pendingDeviceRequests:pendingDeviceRequests+' device request'+(pendingDeviceRequests===1?'':'s')}</span></a>}
           {/* Tools */}
           <div className="mt-4">
             <div className="border-t border-border mx-2 mb-2" />
