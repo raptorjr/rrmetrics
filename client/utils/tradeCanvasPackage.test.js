@@ -249,3 +249,11 @@ test('pinned TradeCanvas exposes measured legend clearance to overlay indicators
 test('pinned TradeCanvas supports user-owned market favourites',()=>{
   assert.equal(typeof ChartWidget.prototype.setSymbolFavoriteHost,'function');
 });
+
+test('shared Live and Virtual widget dialogs read the current app date and clock preferences',()=>{
+ const fs=require('node:fs');
+ const source=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
+ assert.equal(typeof ChartWidget.prototype.setWallTimeInputPreferences,'function');
+ assert.ok(source.includes("const { getDateFormat, getTimeFormat } = require('../../utils/dateUtils');"));
+ assert.ok(source.includes('widget.setWallTimeInputPreferences(()=>({dateFormat:getDateFormat(),timeFormat:getTimeFormat()}))'));
+});

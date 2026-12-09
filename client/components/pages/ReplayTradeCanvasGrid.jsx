@@ -38,6 +38,7 @@ const ReplayGoTo = require('./ReplayGoTo');
 const ReplayTradingSettings = require('./ReplayTradingSettings');
 const { addReplayTradingSettingsButton } = require('../../utils/replayTradingToolbar');
 const { authFetch } = require('../../helper');
+const { getDateFormat, getTimeFormat } = require('../../utils/dateUtils');
 const { replayMarketSymbol, catalogueSymbols, revealedCount, toChartBars, canTradeReplayChart, guardMenuItems, layoutSymbols, cleanReplayLayout, loadContextSeries, loadPagedContextSeries, verifyContextSource } = require('../../utils/replayChartMarkets');
 
 // The widget mutates its own base series when appending. Never give it
@@ -503,6 +504,7 @@ const ReplayTradeCanvasGrid = ({
       },
       onChartAdd: widget => {
         widget.setSymbolFavoriteHost(marketFavorites);
+        widget.setWallTimeInputPreferences(()=>({dateFormat:getDateFormat(),timeFormat:getTimeFormat()}));
         widget.setTheme(desiredChartTheme());
         const chart = widget.getChart();
         chart.setHostReplayViewport(true);
