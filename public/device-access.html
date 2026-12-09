@@ -50,14 +50,8 @@
     </section>
     <section id="device-approvals" hidden>
       <h2>Device access requests</h2>
-      <p>Approve only a request you initiated. Compare the six-digit code on the new device, then verify with your current passkey.</p>
+      <p>Approve only a request you initiated. Enter the six-digit code from the new device, then verify with your current passkey. Five incorrect attempts deny the request.</p>
       <div id="device-pending-list"></div>
-      <form id="device-approve-form" class="review" autocomplete="off" hidden>
-        <p id="device-approve-name"></p>
-        <label for="device-approve-code">Enter the code shown on the new device</label>
-        <input id="device-approve-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required>
-        <div class="actions"><button id="device-approve-cancel" type="button">Cancel</button><button type="submit">Verify and approve</button></div>
-      </form>
       <details><summary>Recent request history</summary><ul id="device-request-history"></ul></details>
     </section>
     <section id="device-management" hidden>

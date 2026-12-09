@@ -61,6 +61,17 @@ async function main() {
     await page.waitForURL(origin+'/trades',{timeout:20000});
     assert.equal((await post(page,'device/status')).data.authenticated,true);
     assert.equal((await post(page,'live/trading-authorization')).status,200);
+    // Set real profile preferences; a different browser locale must not override them.
+    const prefs={dateFormat:'dmy-dot',timeFormat:'24h',timeZone:'Europe/Oslo'};
+    await page.evaluate(async prefs=>{
+      for(const [key,value] of Object.entries(prefs)){
+        const res=await fetch('/api/preferences/display',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,value})});
+        if(!res.ok)throw Error('Could not save fixture preference '+key);
+      }
+      localStorage.setItem('rrmetrics_date_format','mdy-slash');
+      localStorage.setItem('rrmetrics_time_format','12h');
+      localStorage.setItem('rrmetrics_time_zone','America/New_York');
+    },prefs);
     const cookies=await ctx.cookies();
     const session=cookies.find(c=>c.name==='__Host-rr_device');
     assert.ok(session?.httpOnly&&session.secure&&session.path==='/'&&session.sameSite==='Lax');
@@ -72,6 +83,16 @@ async function main() {
     const oldCookie=session.value;
     await page.goto(origin+'/device-access');
     await page.locator('#device-list li').filter({hasText:'Virtual desktop (current)'}).waitFor();
+    const deviceStatus=(await post(page,'device/status')).data;
+    assert.deepEqual(deviceStatus.displayPreferences,prefs);
+    const formatted=await page.evaluate(expiry=>{
+      const d=new Date(expiry),tz='Europe/Oslo';
+      const parts=new Intl.DateTimeFormat('en-US',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);
+      const v=Object.fromEntries(parts.map(p=>[p.type,p.value]));
+      return v.day+'.'+v.month+'.'+v.year+' '+d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:tz});
+    },deviceStatus.expiresAt);
+    await page.getByText('Unlocked until '+formatted,{exact:true}).waitFor();
+    assert.equal((await post(outsider,'device/status')).data.displayPreferences,null);
     await page.getByRole('button',{name:'Lock RR Metrics'}).click();
     await page.getByRole('button',{name:'Unlock with passkey'}).waitFor();
     assert.equal((await post(page,'live/trading-authorization')).status,401);
@@ -91,7 +112,7 @@ async function main() {
     await outsider.bringToFront();
     await outsider.getByLabel('New device name').fill('Virtual laptop');
     await outsider.getByRole('button',{name:'Request access',exact:true}).click();
-    await outsider.getByText('Waiting for approval on an already registered device.').waitFor();
+    await outsider.getByText('Enter this code on an already registered device.').waitFor();
     const code=await outsider.locator('#device-request-code').textContent();
     assert.match(code,/^\d{6}$/);
     const own=(await post(outsider,'device/status')).data.ownRequest;
@@ -99,11 +120,14 @@ async function main() {
     assert.equal((await post(outsider,'device/request/enroll/options')).status,403);
     await page.bringToFront();
     const row=page.locator('#device-pending-list .request-row').filter({hasText:'Virtual laptop'});
-    await row.getByText(code,{exact:true}).waitFor();
-    await row.getByRole('button',{name:'Approve',exact:true}).click();
+    await row.waitFor();
+    assert.equal(await row.getByText(code,{exact:true}).count(),0);
+    const approvalData=(await post(page,'device/status')).data;
+    assert.equal('code' in approvalData.accessRequests.find(r=>r.id===own.id),false);
+    assert.equal(await row.getByRole('button',{name:'Approve',exact:true}).count(),0);
     await page.getByLabel('Enter the code shown on the new device').fill(code==='000000'?'000001':'000000');
     await page.getByRole('button',{name:'Verify and approve',exact:true}).click();
-    await page.getByText('The verification code does not match. Check the new device.').waitFor();
+    await page.getByText(/The verification code does not match, or the request has expired/).waitFor();
     const approvingExpiry=(await post(page,'device/status')).data.expiresAt;
     await page.getByLabel('Enter the code shown on the new device').fill(code);
     await page.getByRole('button',{name:'Verify and approve',exact:true}).click();

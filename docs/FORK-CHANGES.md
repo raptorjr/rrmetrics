@@ -1,6 +1,6 @@
 ## Approve new devices without the recovery key
 
-- Locked browsers request access by name and show a six-digit verification code. Existing signed-in browsers can review from Settings → Security or the sidebar notification, match the code and perform a fresh passkey assertion. Requests expire after five minutes and are usable once, only by the requesting browser; the new browser must register a passkey. Deny, withdraw, cancel and recent request history are available. Existing recovery and Live safety gates remain unchanged.
+- Locked browsers request access by name and show a six-digit verification code. Existing signed-in browsers can review from Settings → Security or the sidebar notification, enter the code from the requesting device (not displayed or sent to the approver) and perform a fresh passkey assertion. Five incorrect code submissions deny the request. All device-access dates and times use RR Metrics display preferences (saved authenticated preferences or the local mirror/defaults before login). Requests expire after five minutes and are usable once, only by the requesting browser; the new browser must register a passkey. Deny, withdraw, cancel and recent request history are available. Existing recovery and Live safety gates remain unchanged.
 
 ## Opt-in passkey device authentication
 
