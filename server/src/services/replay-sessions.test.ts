@@ -214,7 +214,7 @@ test('practice selects a fixed twelve-month pool without replacement, carries ba
     assert.equal(pool.length,12);assert.equal(pool.some(m=>m.startTime===start),false);
     const used=new Set<string>();
     const continuation=(s:any)=>({name:'Next month',mode:'practice',accountId,previousSessionId:s.id,previousRevision:s.revision});
-    const checkpoint=(s:any,index:number,extra:Record<string,unknown>={})=>({version:1,marketKey:'NQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index,barCount:11,time:Date.parse(s.startTime)/1000+index*60,orderSequence:2,quantity:1,quantityPresets:[1,2,3,5,10],speed:83,speedMode:'time',orderType:'market',orderPrice:'',position:null,pendingOrder:null,layout:{v:1,kind:'grid',layout:'1x2',cells:[]},...extra});
+    const checkpoint=(s:any,index:number,extra:Record<string,unknown>={})=>({version:1,marketKey:'NQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index,barCount:11,time:Date.parse(s.startTime)/1000+index*60,orderSequence:2,quantity:1,quantityPresets:[1,2,3,5,10],speed:83,speedMode:'time',orderType:'market',orderPrice:'',position:null,pendingOrder:null,layout:{v:1,kind:'grid',layout:'1x2',cells:[{v:1,symbol:'NQ',timeframe:'1m',indicatorLegendCollapsed:true,chart:null},{v:1,symbol:'NQ',timeframe:'5m',indicatorLegendCollapsed:false,chart:null}]},...extra});
     const trade=(s:any,pnl=200)=>{const time=Date.parse(s.startTime)/1000;return {id:'replay-1',direction:'long',quantity:1,entryPrice:100,exitPrice:110,entryTime:time,exitTime:time+60,pnl,rMultiple:2,fills:[{direction:'long',quantity:1,price:100,time,kind:'entry'},{direction:'short',quantity:1,price:110,time:time+60,kind:'exit'}]};};
     const pending={id:'replay-2',direction:'long',quantity:1,type:'limit',triggerPrice:99,stopPrice:null,targetPrice:null};
     const firstId=session.id;
@@ -281,6 +281,7 @@ test('practice selects a fixed twelve-month pool without replacement, carries ba
       session=(await next.json() as any).session;
       assert.equal(session.accountId,accountId);
       assert.equal(session.priorSessions.length,month);
+      assert.deepEqual(session.priorSetup?.layout?.cells.map((c:any)=>c.indicatorLegendCollapsed),[true,false]);
       assert.equal(session.priorSessions[0].id,firstId);
       assert.equal(session.priorSessions[0].instrument,'NQ');
       assert.equal(session.priorSessions[0].trades[0].pnl,200);

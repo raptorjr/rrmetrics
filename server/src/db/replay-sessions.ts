@@ -141,6 +141,7 @@ export function getReplaySession(db: Db, owner: string, session: string) {
         const marketKey=l.rrMultiSymbol?l.rrContextSources?.[cell.symbol]?.marketKey??([2,3].includes(c.version)?null:c.marketKey):[2,3].includes(c.version)?null:c.marketKey;
         const indicators=Array.isArray(chart?.indicators)?chart.indicators.filter((i:Json)=>record(i)&&!(/anchor/i.test(String(i.id)))&&!Object.keys(i.params??{}).some(k=>/anchor|timestamp|date|startTime|endTime/i.test(k))):[];
         return {marketKey,timeframe:cell.timeframe,scaleMode:cell.scaleMode,invertScale:cell.invertScale,settings:cell.settings,
+          ...(typeof cell.indicatorLegendCollapsed==='boolean'?{indicatorLegendCollapsed:cell.indicatorLegendCollapsed}:{}),
           chart:chart?{version:chart.version,chartType:chart.chartType,chartTypeOptions:chart.chartTypeOptions,overrides:chart.overrides,locale:chart.locale,indicators,drawings:[],orders:[],positions:[],alerts:[]}:null};
       });
       priorSetup={marketKey:[2,3].includes(c.version)?null:c.marketKey,speed:c.speed,speedMode:c.speedMode,timeframe:[2,3].includes(c.version)?null:c.timeframe,quantity:c.quantity,quantityPresets:c.quantityPresets,

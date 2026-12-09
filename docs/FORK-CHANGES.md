@@ -1005,3 +1005,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Share drawing tool selection, magnet strength and stay-in-drawing across all panes in Live and Virtual Trading; remember selected/last-used tools and magnet preferences in browser storage. Preserve symbol-scoped drawing geometry and existing layouts. TradeCanvas preview 22af237; library and RR browser regression checks cover pane switching, new panes, completion and re-opening.
 
 - Update TradeCanvas preview to `f25e8cf` to include horizontal drawing price tags in main-axis collision avoidance, including the live price countdown; preserve drawing geometry.
+
+- Preserve per-pane indicator legend expansion in the actual server-backed Live layout and Virtual practice-month carry paths, with authenticated persistence regression coverage. Previously the server removed the preference despite successful widget capture/restore.

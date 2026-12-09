@@ -101,7 +101,7 @@ function carryPracticeLayout(setup,markets,executionMarket){
     const intervals=replayChartIntervals(market.baseTimeframe,market.availableTimeframes,[],[cell.timeframe]);
     const timeframe=intervals.menu.includes(cell.timeframe)?cell.timeframe:intervals.initial;
     const chart=cell.chart?{...cell.chart,symbol,timeframe,viewport:{barWidth:8,barSpacing:2,offset:0},drawings:[],orders:[],positions:[],alerts:[]}:null;
-    return {v:1,symbol,timeframe,scaleMode:cell.scaleMode,invertScale:cell.invertScale,settings:cell.settings,chart};
+    return {v:1,symbol,timeframe,scaleMode:cell.scaleMode,invertScale:cell.invertScale,settings:cell.settings,...(typeof cell.indicatorLegendCollapsed==='boolean'?{indicatorLegendCollapsed:cell.indicatorLegendCollapsed}:{}),chart};
   });
   return {v:1,kind:'grid',layout:source.layout,active:source.active,sync:{...source.sync,symbol:source.sync?.symbol===true,interval:false,drawings:true,replay:false},rrMultiSymbol:true,rrDrawings:{},rrContextSources:{},cells};
 }

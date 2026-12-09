@@ -92,7 +92,7 @@ export function validateLiveWorkspaceLayout(input:unknown,kind:LiveLayoutKind):L
    if(!object(c)||c.v!==1||!symbol(c.symbol)||typeof c.timeframe!=='string'||!/^[1-9][0-9]{0,3}[mhdwM]$/.test(c.timeframe))throw Error('Invalid chart cell.');
    const chart=object(c.chart)?clean(c.chart) as Record<string,unknown>:null;
    if(chart){chart.symbol=c.symbol;chart.timeframe=c.timeframe;chart.orders=[];chart.positions=[];chart.alerts=[];}
-   return {v:1,symbol:c.symbol,timeframe:c.timeframe,scaleMode:typeof c.scaleMode==='string'?c.scaleMode:'normal',invertScale:c.invertScale===true,settings:object(c.settings)?clean(c.settings):{},chart};
+   return {v:1,symbol:c.symbol,timeframe:c.timeframe,scaleMode:typeof c.scaleMode==='string'?c.scaleMode:'normal',invertScale:c.invertScale===true,settings:object(c.settings)?clean(c.settings):{},...(typeof c.indicatorLegendCollapsed==='boolean'?{indicatorLegendCollapsed:c.indicatorLegendCollapsed}:{}),chart};
   });
   const sync:Record<string,boolean>=object(input.sync)?Object.fromEntries(Object.entries(input.sync).filter(([k,v])=>['symbol','interval','drawings','crosshair','time','replay','dateRange'].includes(k)&&typeof v==='boolean')) as Record<string,boolean>:{};
   const rrDrawings=object(input.rrDrawings)?Object.fromEntries(Object.entries(input.rrDrawings).filter(([k,v])=>symbol(k)&&Array.isArray(v)).map(([k,v])=>[k,clean(v)])):{};

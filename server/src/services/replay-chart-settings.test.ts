@@ -109,5 +109,19 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.equal((await (await laptop.request(liveUrl+'provider')).json() as any).layout.cells[0].symbol,'ESZ6');
     assert.equal((await saveLayout(desktop,'provider',{...layout,cells:[{...layout.cells[0],symbol:'6BZ6'}]})).status,200);
     assert.equal((await (await laptop.request(liveUrl+'provider')).json() as any).layout.cells[0].symbol,'6BZ6');
+    // Round-trip the pane-local preference through actual HTTP validation,
+    // database persistence, read-time validation and unrelated settings saves.
+    const cell={...layout.cells[0],symbol:'ESZ6'};
+    const paneLayout={...layout,layout:'1x2',cells:[{...cell,indicatorLegendCollapsed:true},{...cell,timeframe:'5m',indicatorLegendCollapsed:false},{...cell,timeframe:'1h'}]};
+    const saved=await saveLayout(desktop,'provider',paneLayout);assert.equal(saved.status,200);
+    const collapse=(value:any)=>value.layout.cells.map((c:any)=>c.indicatorLegendCollapsed);
+    assert.deepEqual(collapse(await saved.json()),[true,false,undefined]);
+    assert.deepEqual(collapse(await (await laptop.request(liveUrl+'provider')).json()),[true,false,undefined]);
+    assert.equal((await put(desktop,{version:1,labelUnits:['points']})).status,200);
+    assert.deepEqual(collapse(await (await laptop.request(liveUrl+'provider')).json()),[true,false,undefined]);
+    // Explicit expansion must overwrite a saved collapsed state; malformed
+    // optional fields must never be interpreted as true.
+    assert.equal((await saveLayout(desktop,'provider',{...paneLayout,cells:[{...cell,indicatorLegendCollapsed:false},{...cell,indicatorLegendCollapsed:true},{...cell,indicatorLegendCollapsed:'true'}]})).status,200);
+    assert.deepEqual(collapse(await (await laptop.request(liveUrl+'provider')).json()),[false,true,undefined]);
   } finally { db.close(); }
 });
