@@ -208,7 +208,7 @@ function reconciledOutcome(ack,state,evidence){
  const price=type===1?body.limitPrice:type===4?body.stopPrice:null;
  const matchesPrice=r=>type===2||(type===1?r.limitPrice:r.stopPrice)===price;
  if(!matchesPrice(row))return null;
- if([1,6].includes(row.status)&&row.fillVolume===0&&open&&[1,6].includes(open.status)&&open.type===type&&open.side===side&&open.size===qty&&matchesPrice(open)&&samePositions)return place?'working':'modified';
+ if([1,6].includes(row.status)&&row.fillVolume===0&&open&&[1,6].includes(open.status)&&open.type===type&&open.side===side&&open.size===qty&&(open.fillVolume==null||open.fillVolume===0)&&matchesPrice(open)&&samePositions)return place?'working':'modified';
  if(place&&row.status===2&&row.fillVolume===qty&&!open&&orders.length===0&&positions.length===1&&positions[0].type===(side===0?1:2)&&positions[0].size===qty)return 'filled';
  return null;
 }

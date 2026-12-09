@@ -163,6 +163,8 @@ test('acknowledged Practice order requires matching provider history and fresh p
  await engine.confirmPracticeCommand(ticket);
  assert.equal((await engine.reconcile({release:true})).locked,true);
  evidence={...orderRow,size:2,fillVolume:0,updateTimestamp:new Date(now()).toISOString()};
+ state={...context(),orders:[{...evidence,fillVolume:1}]};
+ assert.equal((await engine.reconcile({release:true})).locked,true);
  state={...context(),orders:[{...evidence}]};
  assert.equal((await engine.reconcile()).outcome,'working');
  assert.equal(engine.locked(),true);
@@ -212,4 +214,33 @@ test('modify needs matching new price in both history and open order',async()=>{
  state={...context(),orders:[evidence]};
  assert.equal((await engine.reconcile({release:true})).outcome,'modified');
  assert.equal(engine.locked(),false);
+});
+
+test('direct device reconciliation reads bounded order history and does not repeat a mutation',async()=>{
+ const now=()=>Date.parse('2026-12-09T13:00:00Z');
+ const calls=[];let sent=false;
+ const row={...orderRow,size:2,fillVolume:0,creationTimestamp:new Date(now()).toISOString(),updateTimestamp:new Date(now()).toISOString()};
+ const fetcher=async(url,options)=>{
+  const route=url.split('/api/')[1];const body=JSON.parse(options.body);calls.push({url,route,body});
+  let payload={
+   'Auth/loginKey':{token:'fixture-token'},
+   'Account/search':{accounts:[account]},
+   'Contract/searchById':{contract:exactContract},
+   'Order/searchOpen':{orders:sent?[row]:[]},
+   'Position/searchOpen':{positions:[]},
+   'Order/search':{orders:sent?[row]:[]},
+  }[route];
+  if(route==='Order/place'){assert.equal(sent,false);sent=true;payload={orderId:42};}
+  if(!payload)throw Error('unexpected route');
+  return {ok:true,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const session=await createPracticeDeviceExecution({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,fetcher,now});
+ await session.confirmPracticeCommand(await session.preview(place));
+ assert.equal((await session.reconcile({release:true})).outcome,'working');
+ assert.equal(session.locked(),false);
+ assert.equal(calls.filter(c=>c.route==='Order/place').length,1);
+ const search=calls.filter(c=>c.route==='Order/search');
+ assert.equal(search.length,1);
+ assert.deepEqual(search[0].body,{accountId,startTimestamp:'2026-12-09T12:59:00.000Z',endTimestamp:'2026-12-09T13:00:00.000Z'});
+ assert.ok(calls.every(c=>c.url.startsWith('https://api.topstepx.com/api/')));
 });
