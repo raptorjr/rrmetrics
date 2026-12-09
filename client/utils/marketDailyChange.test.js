@@ -1,5 +1,5 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
-const {marketDailyChange}=require('./marketDailyChange');
+const {marketDailyChange,retainSessionQuote}=require('./marketDailyChange');
 const {quoteEvent}=require('./projectxMarketEvents');
 const ts=s=>Date.parse(s)/1000;
 const at=ts('2026-12-09T10:00:00Z'),market={instrument:'MGC'};
@@ -24,4 +24,25 @@ test('REST fallback uses only exact known session closing candle and no arbitrar
  const series={status:'REST candles',receivedAt:at*1000,price:102,candles:bars.slice(0,3),baseTimeframe:'1m'};
  assert.equal(marketDailyChange({market,series,live:true,at}).percent,2);
  assert.equal(marketDailyChange({market,series:{...series,candles:[{time:prev-60,close:100},...bars.slice(1,3)]},live:true,at}),null);
+});
+
+test('session baseline survives sparse quotes and old reference timestamps but not rollover',()=>{
+ const initial={ms:(at-3600)*1000,price:101,previousClose:100};
+ const sparse={ms:at*1000,price:103};
+ assert.equal(retainSessionQuote(initial,sparse),initial);
+ assert.equal(retainSessionQuote(initial,{ms:initial.ms-1,price:105,previousClose:99}),initial);
+ const next={ms:at*1000,price:103,previousClose:101};
+ assert.equal(retainSessionQuote(initial,next),next);
+ const series={status:'Connected',receivedAt:at*1000,price:103,sessionQuote:retainSessionQuote(initial,sparse)};
+ assert.equal(marketDailyChange({market,series,live:true,at}).percent,3);
+ const nextSession=ts('2026-12-09T23:00:01Z');
+ assert.equal(marketDailyChange({market,series:{...series,receivedAt:nextSession*1000},live:true,at:nextSession}),null);
+ assert.equal(marketDailyChange({market:{instrument:'UNKNOWN'},series,live:true,at}),null);
+});
+test('brief waiting retains dimmable daily change, disconnected and expired prices do not',()=>{
+ const series={status:'WebSocket · waiting for market data',receivedAt:(at-20)*1000,price:103,sessionQuote:{ms:(at-3600)*1000,previousClose:100}};
+ const result=marketDailyChange({market,series,live:true,at});
+ assert.equal(result.percent,3);assert.equal(result.stale,true);
+ assert.equal(marketDailyChange({market,series:{...series,status:'Disconnected'},live:true,at}),null);
+ assert.equal(marketDailyChange({market,series,live:true,at:at+41}),null);
 });

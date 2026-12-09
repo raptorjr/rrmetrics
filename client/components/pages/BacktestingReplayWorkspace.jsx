@@ -1001,15 +1001,15 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   return createPortal(
     <div ref={workspaceRef} data-replay-workspace="true" className="fixed inset-0 z-[9999] bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
       <header className="shrink-0 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-bg-surface px-3 py-2">
-        <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-3">
           <button type="button" disabled={savingExit||historicalLoading} onClick={()=>void saveExit()} className="w-[7.5rem] max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40" title="Save & exit">← {savingExit?'Saving…':'Save & exit'}</button>
+          <div className="min-w-0 max-w-[40vw] overflow-x-auto empty:hidden" data-rr-market-strip-slot/>
         </div>
         <ReplayAccountPanel session={session} sessions={sessions} disabled={savingExit||conflictRef.current} onSwitchSession={saveExit} startingBalance={accountStart} balance={balance} equity={balance+unrealizedPnl} realized={accountRealized} unrealized={unrealizedPnl}/>
         <div className="flex min-w-0 justify-end items-center gap-2">
           <ReplayDiagnosticsButton getReport={getDebugReport}/>
           <button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button>
         </div>
-        <div className="col-span-3 empty:hidden" data-rr-market-strip-slot/>
       </header>
       {session.executionCompatibility&&<div className="shrink-0 px-3 py-1 text-xs text-text-secondary" role="status">{session.executionCompatibility}</div>}
       {concentrationWarning&&<div className="shrink-0 px-3 py-1 text-xs text-warning" role="status">{concentrationWarning} <button type="button" className="underline" onClick={()=>setConcentrationWarning('')}>Dismiss</button></div>}

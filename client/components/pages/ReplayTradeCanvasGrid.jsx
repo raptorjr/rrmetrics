@@ -782,7 +782,7 @@ const ReplayTradeCanvasGrid = ({
   const marketStripSlot=hostRef.current?.closest('[data-replay-workspace], [data-live-workspace]')?.querySelector('[data-rr-market-strip-slot]');
   const marketDailyRows=[...new Set(marketWidgets.map(w=>w.getSymbol()))].map(symbol=>{
     const index=marketWidgets.findIndex(w=>w.getSymbol()===symbol),market=marketFor(symbol),series=seriesFor(symbol);
-    const change=marketDailyChange({market,series,live:liveMode,at:liveMode?Math.floor((hostStatusAt||Date.now())/1000):replayTime});
+    const change=marketDailyChange({market,series,live:liveMode,at:liveMode?Math.floor(Date.now()/1000):replayTime});
     return {symbol,index,change,active:marketWidgets[activeChart]?.getSymbol()===symbol};
   });
   const historyWidgets=liveMode&&hostStatus?marketWidgets:[];

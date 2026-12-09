@@ -1011,3 +1011,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Reuse Virtual Trading P&L units and theme colors for conditional Live exit-order projections, preserving actual order identities and read-only controls. Unconfirmed bracket associations remain explicitly conditional.
 
 - Add persistent compact daily-market strip and default latest indicator value labels; preserve crosshair history. No additional provider requests.
+
+- Move the market daily-change group into the shared trading header, between Connections/Save & exit and the account summary. Match the account toolbar styling and keep one clickable item per displayed market. Remove the separate collapse control. Retain complete provider previous-close quotes through sparse updates within the verified regular session, reset eligibility at rollover, use current wall time for freshness, and show brief market-data waits as stale rather than clearing a still-valid percentage. Unknown session schedules retain the conservative quote-age check; disconnects and expired prices remain unavailable. No added API requests.
