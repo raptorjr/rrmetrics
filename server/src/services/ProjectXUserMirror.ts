@@ -1,12 +1,11 @@
 // Server-only account hub. The transport is the same tested JSON SignalR
 // implementation as diagnostics; only user subscriptions are allowed here.
-import {createRequire} from 'node:module';
+import {openProjectXServerHub,type HubTerminal} from './ProjectXServerHub';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
-const require=createRequire(import.meta.url);
-type Hub={invoke:(method:string,args?:number[])=>Promise<void>;close:()=>void;isOpen:()=>boolean;failureReason?:()=>string|null};
+type Hub={invoke:(method:string,args?:number[])=>Promise<void>;close:()=>void;isOpen:()=>boolean;failureReason?:()=>string|null;terminal?:()=>HubTerminal|null};
 export type OpenUserHub=(token:string,signal:AbortSignal,event:(target:string,args:unknown)=>void)=>Promise<Hub>;
-const openDefault:OpenUserHub=(token,signal,event)=>require('../../../client/utils/liveDiagnostics.js').openHub('user',token,signal,event,WebSocket);
+const openDefault:OpenUserHub=(token,signal,event)=>openProjectXServerHub('user',token,signal,event);
 const id=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0;
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -74,7 +73,8 @@ export function createUserMirrorEvents(accountIds:number[]){
  const orders:NonNullable<ReturnType<typeof normalizeStreamOrder>>[]=[];
  const orderRejectionSamples:ReturnType<typeof inspectOrderRejection>[]=[];
  function event(target:string,args:unknown){
-  if(target==='GatewayLogout'){revoked=true;return;}
+  if(target==='GatewayLogout'){revoked=true;trades.clear();orders.length=0;dirty=false;return;}
+  if(revoked)return;
   if(!Object.prototype.hasOwnProperty.call(USER_EVENT_TYPES,target)){unrecognizedCount++;return;}
   const kind=USER_EVENT_TYPES[target as keyof typeof USER_EVENT_TYPES];
   count++;counts[kind]++;lastEventAt=Date.now();lastEventKind=kind;dirty=true;

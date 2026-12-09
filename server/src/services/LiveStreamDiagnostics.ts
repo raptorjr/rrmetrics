@@ -6,3 +6,5 @@ export function liveStreamFailure(error:unknown):string{
  // transport errors may contain a bearer URL, payload or provider identity.
  return safeError(error);
 }
+
+export const liveHubTerminal=require('../../../client/utils/liveDiagnostics.js').safeHubFailure as (error:unknown)=>import('./ProjectXServerHub').HubTerminal|null;

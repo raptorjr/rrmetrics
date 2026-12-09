@@ -45,3 +45,47 @@ test('closed hub exposes only sanitized failure, not provider error payload',asy
  socket.onmessage({data:JSON.stringify({type:7,error:'secret'})+'\x1e'});
  assert.equal(hub.isOpen(),false);assert.equal(hub.failureReason(),'Provider closed SignalR connection');
 });
+
+test('market replacement event and subscription result 4 both terminate the old connection',async()=>{
+ let socket;
+ class FakeSocket{
+  constructor(){socket=this;this.readyState=1;queueMicrotask(()=>this.onopen());}
+  send(raw){const msg=parseFrames(raw)[0];if(msg.protocol)queueMicrotask(()=>this.onmessage({data:'{}\x1e'}));else if(msg.type===1)queueMicrotask(()=>this.onmessage({data:JSON.stringify({type:3,invocationId:msg.invocationId,result:4})+'\x1e'}));}
+  close(){this.readyState=3;}
+ }
+ const received=[];
+ let hub=await openHub('market','secret',new AbortController().signal,(...args)=>received.push(args),FakeSocket);
+ await assert.rejects(hub.invoke('SubscribeContractQuotes',['A']),/Market data replaced/);
+ assert.deepEqual(hub.terminal(),{code:'market-replaced'});assert.equal(socket.readyState,3);
+ hub=await openHub('market','secret',new AbortController().signal,(...args)=>received.push(args),FakeSocket);
+ socket.onmessage({data:JSON.stringify({type:1,target:'GatewayMarketDataReplaced',arguments:[]})+'\x1e'});
+ assert.deepEqual(received,[['GatewayMarketDataReplaced',[]]]);assert.equal(hub.isOpen(),false);
+ assert.deepEqual(hub.terminal(),{code:'market-replaced'});
+});
+test('server websocket failed upgrade preserves only structured HTTP 429 and retry delay',async()=>{
+ const {safeHubFailure,hubRetryAfter}=require('./liveDiagnostics');let destroyed=false,closed=false;
+ class FakeSocket{
+  constructor(){this.readyState=0;}
+  on(event,fn){assert.equal(event,'unexpected-response');queueMicrotask(()=>fn({}, {statusCode:429,headers:{'retry-after':'120'},destroy(){destroyed=true;}}));}
+  close(){this.readyState=3;closed=true;}
+ }
+ await assert.rejects(openHub('market','secret',new AbortController().signal,()=>{},FakeSocket),e=>{
+  assert.deepEqual(safeHubFailure(e),{code:'rate-limited',retryAfterMs:120000});assert.ok(!e.message.includes('secret'));return true;
+ });
+ assert.ok(destroyed&&closed);assert.equal(hubRetryAfter(null),60000);assert.equal(hubRetryAfter('5'),60000);
+});
+test('logout immediately stops either hub and rejects pending operations',async()=>{
+ let socket;
+ class FakeSocket{
+  constructor(){socket=this;this.readyState=1;queueMicrotask(()=>this.onopen());}
+  send(raw){if(parseFrames(raw)[0].protocol)queueMicrotask(()=>this.onmessage({data:'{}\x1e'}));}
+  close(){this.readyState=3;}
+ }
+ for(const kind of ['market','user']){
+  const hub=await openHub(kind,'secret',new AbortController().signal,()=>{},FakeSocket);
+  const pending=hub.invoke(kind==='market'?'SubscribeContractQuotes':'SubscribeAccounts');
+  socket.onmessage({data:JSON.stringify({type:1,target:'GatewayLogout',arguments:[]})+'\x1e'});
+  await assert.rejects(pending,/Provider session revoked/);
+  assert.deepEqual(hub.terminal(),{code:'session-revoked'});assert.equal(hub.isOpen(),false);
+ }
+});

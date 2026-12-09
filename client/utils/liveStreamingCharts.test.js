@@ -18,3 +18,16 @@ test('each history response uses its own request minute, including rollover whil
  const b=initializeStreamSeries({candles:[previous,completed],requestedEndAt:t+65000,partialBar:null},[{ms:t+67000,price:103,volume:2}],t);
  assert.equal(b.seeded,false);assert.equal(b.series.snapshot().at(-1).volume,2);
 });
+
+test('market reconnect policy allows one replacement then pauses a competing API client, preserving rate cooldown',()=>{
+ const {createMarketReconnectPolicy}=require('./liveStreamingCharts');let now=1000;
+ const policy=createMarketReconnectPolicy(()=>now);
+ assert.equal(policy.next('replaced'),2000);now+=3000;
+ assert.equal(policy.next('replaced'),null);assert.equal(policy.paused(),true);
+ policy.manual();assert.equal(policy.next('rate-limited',120000),120000);
+ policy.manual();assert.equal(policy.remaining(),120000);
+ now+=120000;assert.equal(policy.next('network'),2000);
+ now+=2000;assert.equal(policy.next('network'),5000);
+ now+=5000;assert.equal(policy.next('network'),15000);
+ now+=15000;assert.equal(policy.next('network'),null);assert.equal(policy.paused(),true);
+});

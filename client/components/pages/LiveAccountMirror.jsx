@@ -174,7 +174,7 @@ function LiveAccountMirror({visible,onActivity}){
    try{
     await readMirrorEvents(null,s.id,controller.signal,batch=>{
      if(!valid())return;
-     if(batch.status==='revoked'||batch.revoked){stopProvider(s.id,'WebSocket access revoked — reconnect explicitly');setError('WebSocket access revoked — reconnect explicitly.');return;}
+     if(batch.status==='revoked'||batch.revoked){stopProvider(s.id,'Provider session revoked — authenticate through the journal, then reconnect');setError('Provider session revoked — authenticate through the journal, then reconnect.');return;}
      if(batch.status==='disconnected')terminal=true;
      const receivedAt=Date.now();
       patch(s,old=>({userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · '+streamReason(batch.reason),userDiagnostics:userStreamDiagnostics(old.userDiagnostics,batch,receivedAt)}));
@@ -242,7 +242,7 @@ function LiveAccountMirror({visible,onActivity}){
  const requestJournalHistory=useCallback((body,signal)=>liveRequest('journal-history',null,{...body,connectionId},signal),[connectionId]);
  const onChartStatus=useCallback(value=>setStates(old=>old[connectionId]&&old[connectionId].marketStream!==value?{...old,[connectionId]:{...old[connectionId],marketStream:value}}:old),[connectionId]);
  const readMarketStream=useCallback((ids,signal,onBatch)=>readMarketEvents(null,connectionId,ids,signal,onBatch),[connectionId]);
- const onStreamRevoked=useCallback(()=>{stopProvider(connectionId,'WebSocket access revoked — reconnect explicitly');setError('WebSocket access revoked — reconnect explicitly.');},[connectionId,stopProvider]);
+ const onStreamRevoked=useCallback(()=>{stopProvider(connectionId,'Provider session revoked — authenticate through the journal, then reconnect');setError('Provider session revoked — authenticate through the journal, then reconnect.');},[connectionId,stopProvider]);
  const refresh=()=>{const s=sessions.current.get(connectionId);if(s)invalidate(s);};
  const copyUserDiagnostics=async()=>{
   try{

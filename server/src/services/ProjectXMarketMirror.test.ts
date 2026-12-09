@@ -16,3 +16,14 @@ test('market stream scopes events, separates quote and trade volume, and stops o
  events.event('GatewayTrade',['A',Array(3).fill({timestamp,price:100,volume:1})]);assert.ok(events.failed());assert.ok(events.drain().overflow);
  events.event('GatewayLogout',[]);assert.ok(events.revoked());
 });
+
+test('replacement drops pending ticks, is terminal for market data but not session revocation',()=>{
+ const events=createMarketMirrorEvents(['A']);
+ const timestamp='2026-12-04T20:01:00Z';
+ events.event('GatewayTrade',['A',{timestamp,price:100,volume:1}]);
+ events.event('GatewayMarketDataReplaced',[]);
+ events.event('GatewayTrade',['A',{timestamp,price:101,volume:1}]);
+ assert.equal(events.failed(),true);assert.equal(events.revoked(),false);assert.equal(events.replaced(),true);
+ assert.deepEqual(events.drain(),{events:[],overflow:false,revoked:false,replaced:true});
+ events.event('GatewayLogout',[]);assert.equal(events.revoked(),true);
+});

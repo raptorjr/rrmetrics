@@ -9,7 +9,12 @@ const STEPS=['Browser REST preflight','Authentication','Account retrieval','Cont
 const ROUTES=new Set(['Auth/loginKey','Account/search','Contract/search','History/retrieveBars','Position/searchOpen','Order/searchOpen']);
 const METHODS={user:new Set(['SubscribeAccounts','SubscribeOrders','SubscribePositions','SubscribeTrades']),market:new Set(['SubscribeContractQuotes','SubscribeContractTrades'])};
 class DiagnosticError extends Error {}
-const fault=message=>new DiagnosticError(message);
+const fault=(message,code=null,retryAfterMs=null)=>Object.assign(new DiagnosticError(message),{code,retryAfterMs});
+const safeHubFailure=error=>error instanceof DiagnosticError&&['market-replaced','rate-limited','session-revoked'].includes(error.code)?{code:error.code,...(error.code==='rate-limited'?{retryAfterMs:error.retryAfterMs}: {})}:null;
+function hubRetryAfter(value,now=Date.now()){
+ const ms=typeof value==='string'&&/^\d+$/.test(value.trim())?Number(value)*1000:typeof value==='string'?Date.parse(value)-now:NaN;
+ return Math.max(60000,Math.min(86400000,Number.isFinite(ms)?ms:60000));
+}
 const safeError=error=>error instanceof DiagnosticError?error.message:'Unexpected diagnostic failure (details withheld)';
 function secureOrigin(location,secureContext){
  return !!secureContext&&(location.protocol==='https:'||['localhost','127.0.0.1','[::1]'].includes(location.hostname));
@@ -45,14 +50,14 @@ function parseFrames(text){
 function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
  return new Promise((resolve,reject)=>{
   if(!METHODS[hub]||signal?.aborted){reject(fault('Cancelled or invalid hub'));return;}
-  let socket,ready=false,closed=false,seq=0,timer,ping,lastFrame=Date.now(),failure=null;
+  let socket,ready=false,closed=false,seq=0,timer,ping,lastFrame=Date.now(),failure=null,terminal=null;
   const pending=new Map();
   function finish(reason){
-   if(closed)return;failure=safeError(reason);closed=true;clearTimeout(timer);clearInterval(ping);
+   if(closed)return;failure=safeError(reason);terminal=safeHubFailure(reason);closed=true;clearTimeout(timer);clearInterval(ping);
    signal?.removeEventListener('abort',abort);
    for(const p of pending.values()){clearTimeout(p.timer);p.reject(reason);}
    pending.clear();
-   if(socket&&(socket.readyState===0||socket.readyState===1))socket.close();
+   if(socket&&(socket.readyState===0||socket.readyState===1)){try{socket.close();}catch{}}
    if(!ready)reject(reason);
   }
   const abort=()=>finish(fault('Cancelled'));
@@ -70,6 +75,13 @@ function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
   signal?.addEventListener('abort',abort,{once:true});
   socket.onopen=()=>{try{send({protocol:'json',version:1});}catch{finish(fault('SignalR handshake send failed'));}};
   socket.onerror=()=>finish(fault('WebSocket network or origin failure'));
+  // Server ws exposes the HTTP upgrade response; browsers intentionally do not.
+  if(typeof socket.on==='function')socket.on('unexpected-response',(_request,response)=>{
+   const status=response.statusCode;
+   const reason=status===429?fault('Market Hub connection limit reached','rate-limited',hubRetryAfter(response.headers?.['retry-after'])):
+    status===401||status===403?fault('Provider session rejected','session-revoked'):fault('WebSocket upgrade rejected (HTTP '+(Number.isInteger(status)?status:0)+')');
+   finish(reason);response.destroy?.();
+  });
   socket.onclose=e=>finish(fault('WebSocket closed (code '+(Number.isInteger(e.code)?e.code:0)+')'));
   socket.onmessage=e=>{
    try{
@@ -79,12 +91,16 @@ function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
       if(!frame||typeof frame!=='object'||Array.isArray(frame)||frame.error||Object.keys(frame).length!==0){finish(fault('SignalR handshake rejected'));return;}
       ready=true;clearTimeout(timer);
       ping=setInterval(()=>{if(hub==='user'&&Date.now()-lastFrame>45000){finish(fault('User stream heartbeat timed out'));return;}try{send({type:6});}catch{finish(fault('WebSocket ping failed'));}},15000);
-      resolve({invoke,close,isOpen:()=>!closed,failureReason:()=>failure});continue;
+      resolve({invoke,close,isOpen:()=>!closed,failureReason:()=>failure,terminal:()=>terminal});continue;
      }
      if(frame?.type===3){
       const p=pending.get(frame.invocationId);
-      if(p){pending.delete(frame.invocationId);clearTimeout(p.timer);if(frame.error)p.reject(fault('Provider rejected subscription'));else p.resolve();}
-     }else if(frame?.type===1&&typeof frame.target==='string'){onEvent(frame.target,frame.arguments);}
+      if(p){pending.delete(frame.invocationId);clearTimeout(p.timer);if(hub==='market'&&(frame.result===4||frame.result?.errorCode===4||frame.result?.code===4||frame.result==='MarketDataSessionReplaced')){const error=fault('Market data replaced','market-replaced');p.reject(error);finish(error);return;}if(frame.error||typeof frame.result==='number'&&frame.result!==0||frame.result?.success===false)p.reject(fault('Provider rejected subscription'));else p.resolve();}
+     }else if(frame?.type===1&&typeof frame.target==='string'){
+      onEvent(frame.target,frame.arguments);
+      if(frame.target==='GatewayLogout'){finish(fault('Provider session revoked','session-revoked'));return;}
+      if(hub==='market'&&frame.target==='GatewayMarketDataReplaced'){finish(fault('Market data replaced','market-replaced'));return;}
+     }
      else if(frame?.type===7){finish(fault('Provider closed SignalR connection'));return;}
     }
    }catch{finish(fault('Invalid SignalR message'));}
@@ -165,4 +181,4 @@ async function runDiagnostics({username,apiKey,symbol='MNQ',live=false,secure,si
  }finally{userHub?.close();marketHub?.close();token=null;username='';apiKey='';}
  return rows;
 }
-module.exports={secureOrigin,reportText,parseFrames,post,openHub,runDiagnostics,STEPS,safeError};
+module.exports={secureOrigin,reportText,parseFrames,post,openHub,runDiagnostics,STEPS,safeError,safeHubFailure,hubRetryAfter};

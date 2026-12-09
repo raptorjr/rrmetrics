@@ -1,13 +1,13 @@
 // Same-origin market/account relay; the provider bearer never enters the browser.
 function streamReason(value){
  if(typeof value!=='string')return 'Provider stream ended';
- const allowed=['Cancelled','Connection closed','Subscription unavailable','Subscription acknowledgement timed out','Subscription send failed','WebSocket could not be opened','WebSocket handshake timed out','SignalR handshake send failed','WebSocket network or origin failure','SignalR handshake rejected','User stream heartbeat timed out','WebSocket ping failed','Provider rejected subscription','Provider closed SignalR connection','Invalid SignalR message','Unexpected diagnostic failure (details withheld)','Provider stream ended','Market event buffer overflow or invalid trade payload','Invalid event relay.','Invalid event relay batch.','Event relay frame exceeds limit.'];
+ const allowed=['Cancelled','Connection closed','Subscription unavailable','Subscription acknowledgement timed out','Subscription send failed','WebSocket could not be opened','WebSocket handshake timed out','SignalR handshake send failed','WebSocket network or origin failure','SignalR handshake rejected','User stream heartbeat timed out','WebSocket ping failed','Provider rejected subscription','Provider closed SignalR connection','Invalid SignalR message','Unexpected diagnostic failure (details withheld)','Provider stream ended','Market data replaced','Market Hub connection limit reached','Provider session revoked','Provider session rejected','Market event buffer overflow or invalid trade payload','Invalid event relay.','Invalid event relay batch.','Event relay frame exceeds limit.'];
  return allowed.includes(value)||/^WebSocket closed \(code \d{1,5}\)$/.test(value)||/^WebSocket stream unavailable \(HTTP \d{3}\)$/.test(value)?value:'Provider stream unavailable (details withheld)';
 }
 async function readLiveEvents(action,key,body,signal,onBatch,validate,fetcher=fetch){
  if(!['mirror-events','market-events'].includes(action)||key!=null&&!/^[a-f0-9]{64}$/.test(key||''))throw Error('Live access required.');
  const response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-RR-Live-Key':key}:{})},body:JSON.stringify({...body,transport:'websocket'}),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});
- if(!response.ok){const e=Error('WebSocket stream unavailable (HTTP '+response.status+')');e.status=response.status;throw e;}
+ if(!response.ok){const e=Error('WebSocket stream unavailable (HTTP '+response.status+')');e.status=response.status;if(response.status===429){let data;try{data=await response.json();}catch{}const retry=data?.retryAfterMs;e.retryAfterMs=Number.isFinite(retry)&&retry>0&&retry<=86400000?Math.max(60000,retry):require('./liveDiagnostics').hubRetryAfter(response.headers.get('Retry-After'));}throw e;}
  if(!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))throw Error('Invalid event relay.');
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
  const abort=()=>{void reader.cancel().catch(()=>{});};
@@ -24,7 +24,7 @@ async function readLiveEvents(action,key,body,signal,onBatch,validate,fetcher=fe
     const data=frame.split(/\r?\n/).filter(x=>x.startsWith('data:')).map(x=>x.slice(5).trimStart()).join('\n');
     if(!data)continue;
     const batch=JSON.parse(data);
-    if(!['connecting','connected','disconnected','revoked'].includes(batch?.status)||!validate(batch))throw Error('Invalid event relay batch.');
+    if(!['connecting','connected','disconnected','revoked',...(action==='market-events'?['replaced','rate-limited']:[])].includes(batch?.status)||!validate(batch))throw Error('Invalid event relay batch.');
     if(!signal.aborted)onBatch(batch);
    }
   }
@@ -37,7 +37,7 @@ const tick=t=>t&&Number.isFinite(t.ms)&&Number.isFinite(t.price)&&Number.isFinit
 const quote=q=>q===null||q&&Number.isFinite(q.ms)&&Number.isFinite(q.price);
 function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fetch){
  const allowed=new Set(contractIds);
- return readLiveEvents('market-events',key,{connectionId,contractIds},signal,onBatch,b=>typeof b.revoked==='boolean'&&typeof b.overflow==='boolean'&&Array.isArray(b.events)&&b.events.length<=12&&b.events.every(e=>allowed.has(e?.contractId)&&Array.isArray(e.trades)&&e.trades.length<=10000&&e.trades.every(tick)&&quote(e.quote)),fetcher);
+ return readLiveEvents('market-events',key,{connectionId,contractIds},signal,onBatch,b=>typeof b.revoked==='boolean'&&typeof b.overflow==='boolean'&&(b.replaced===undefined||typeof b.replaced==='boolean')&&(b.status!=='rate-limited'||Number.isFinite(b.retryAfterMs)&&b.retryAfterMs>0&&b.retryAfterMs<=86400000)&&Array.isArray(b.events)&&b.events.length<=12&&b.events.every(e=>allowed.has(e?.contractId)&&Array.isArray(e.trades)&&e.trades.length<=10000&&e.trades.every(tick)&&quote(e.quote)),fetcher);
 }
 function mergeStreamTrades(previous,incoming,allowed,max=1000){
  const map=new Map(previous.filter(t=>allowed.has(t.accountId)).map(t=>[t.accountId+':'+t.id,t]));

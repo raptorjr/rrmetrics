@@ -5,6 +5,28 @@ const {createMinuteSeries}=require('./liveMarketData');
 const {streamReason}=require('./liveMirrorEvents');
 const {regularSession,allScheduledClosed}=require('./liveTradingCalendar');
 const MINUTE=60000,MAX_BUFFER=50000;
+// A brief transport failure can recover; a second replacement in a short
+// period indicates a competing API client. Never fight it indefinitely.
+function createMarketReconnectPolicy(now=Date.now){
+ let replacementAt=null,failures=0,blockedUntil=0,paused=false;
+ return {
+  next(kind,retryAfterMs){
+   const at=now();
+   if(paused)return null;
+   if(kind==='replaced'){
+    if(replacementAt!==null&&at-replacementAt<120000){paused=true;return null;}
+    replacementAt=at;
+   }else if(++failures>3){paused=true;return null;}
+   const delay=kind==='rate-limited'?Math.max(60000,Math.min(86400000,Number.isFinite(retryAfterMs)?retryAfterMs:60000)):kind==='replaced'?2000:[2000,5000,15000][Math.min(failures-1,2)];
+   blockedUntil=Math.max(blockedUntil,at+delay);
+   return blockedUntil-at;
+  },
+  remaining:()=>Math.max(0,blockedUntil-now()),
+  paused:()=>paused,
+  stable:()=>{failures=0;},
+  manual:()=>{paused=false;replacementAt=null;failures=0;}
+ };
+}
 function latestStreamPrice(quote,trade,fallback){
  return quote&&(!trade||quote.ms>=trade.ms)?quote.price:trade?.price??fallback;
 }
@@ -19,7 +41,8 @@ function initializeStreamSeries(item,buffer,fallbackCutoff){
  return {series,cutoff,seeded:!!seed};
 }
 function createStreamingChartSource({request,readEvents,signal,onChange,onStatus,onRevoked,now=Date.now,diagnostics=null}){
- let markets=[],history={},streamed={},archives={},visible=[],started=false,stopped=false,cycle=null,restartTimer=null,closureTimer=null;
+ let markets=[],history={},streamed={},archives={},visible=[],started=false,stopped=false,cycle=null,restartTimer=null,closureTimer=null,revoked=false;
+ const recovery=createMarketReconnectPolicy(now);
  const alive=()=>!stopped&&!signal.aborted;
  const publish=()=>{if(alive())onChange({markets,series:{...history,...streamed},archives});};
  const rest=createRestChartSource({request,signal,now,polling:false,diagnostics,onChange:data=>{markets=data.markets;history=data.series;archives=data.archives??{};publish();},onStatus});
@@ -36,7 +59,17 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   const check=()=>{if(!alive())return;if(closed())closureTimer=setTimeout(check,15000);else void connect();};
   closureTimer=setTimeout(check,15000);
  }
- function interrupted(c,status){if(!current(c))return;if(closed())waitForOpen();else fail(c,status);}
+ function retryStream(c,kind,status,retryAfterMs){
+  if(!current(c))return;
+  halt();clearTimeout(restartTimer);clearTimeout(closureTimer);
+  const delay=recovery.next(kind,retryAfterMs);
+  if(delay===null){mark(status+' · reconnect manually');return;}
+  if(closed()&&kind!=='rate-limited'){waitForOpen();return;}
+  mark(status+' · retrying in '+Math.ceil(delay/1000)+'s');
+  restartTimer=setTimeout(()=>void connect(),delay);
+ }
+ function interrupted(c,status){if(!current(c))return;if(closed())waitForOpen();else retryStream(c,'network',status);}
+ function revoke(c){if(!current(c))return;revoked=true;clearTimeout(restartTimer);clearTimeout(closureTimer);fail(c,'Provider session revoked — authenticate before reconnecting');onRevoked?.();}
  async function reconcile(c,symbol,ch){
   if(!current(c)||ch.correcting||ch.corrected||ch.attempts>=3||now()<ch.retryAt)return;
   ch.correcting=true;ch.attempts++;
@@ -65,6 +98,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
    streamed={...streamed,[symbol]:{...history[symbol],candles:bars,price,status,receivedAt:channel.receivedAt||history[symbol]?.receivedAt}};
    channel.dirty=false;channel.barsDirty=false;changed=true;
   }
+  if(at-c.connectedAt>=60000&&[...c.channels.values()].every(ch=>ch.series&&ch.receivedAt>0&&at-ch.receivedAt<15000))recovery.stable();
   if(changed)publish();
  }
  async function initialize(c){
@@ -85,7 +119,9 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
  }
  function accept(c,batch){
   if(!current(c))return;
-  if(batch.revoked||batch.status==='revoked'){fail(c,'WebSocket access revoked');onRevoked?.();return;}
+  if(batch.revoked||batch.status==='revoked'){revoke(c);return;}
+  if(batch.replaced||batch.status==='replaced'){retryStream(c,'replaced','Market data replaced by another API session');return;}
+  if(batch.status==='rate-limited'){retryStream(c,'rate-limited','Market Hub connection limit reached',batch.retryAfterMs);return;}
   if(batch.overflow){fail(c,'WebSocket disconnected — '+streamReason(batch.reason));return;}
   if(batch.status==='disconnected'){interrupted(c,'WebSocket disconnected — '+streamReason(batch.reason));return;}
   if(batch.status==='connected')void initialize(c);
@@ -103,14 +139,15 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   update(c);
  }
  async function connect(retry=false){
-  if(!alive()||!started)return;
+  if(!alive()||!started||revoked||recovery.paused())return;
+  const remaining=recovery.remaining();if(remaining>0){clearTimeout(restartTimer);restartTimer=setTimeout(()=>void connect(),remaining);return;}
   halt();clearTimeout(closureTimer);
   if(closed()){waitForOpen();return;}
   const symbols=visible.filter(symbol=>markets.some(m=>m.displaySymbol===symbol)).slice(0,12);
   if(!symbols.length)return;
   const controller=new AbortController(),channels=new Map(),byContract=new Map();
   for(const symbol of symbols){const m=markets.find(m=>m.displaySymbol===symbol),ch={series:null,cutoff:0,buffer:[],quote:null,lastTrade:null,receivedAt:0,dirty:true,barsDirty:true,corrected:false,correcting:false,attempts:0,retryAt:0};channels.set(symbol,ch);byContract.set(m.key,ch);}
-  const c={controller,channels,byContract,initializing:false,timer:null};cycle=c;
+  const c={controller,channels,byContract,initializing:false,timer:null,connectedAt:now()};cycle=c;
   mark('Connecting WebSocket market stream');
   c.timer=setInterval(()=>{if(closed()&&[...c.channels.values()].every(ch=>!ch.correcting&&now()-ch.receivedAt>15000)){waitForOpen();return;}update(c);},250);
   try{
@@ -119,15 +156,18 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   }catch(error){
    if(!current(c))return;
    if(error.status===409&&!retry){halt();restartTimer=setTimeout(()=>void connect(true),1500);return;}
-   if(error.status===403){fail(c,'WebSocket access revoked');onRevoked?.();return;}
-   if([401,404].includes(error.status)){fail(c,'WebSocket disconnected — stored session unavailable');return;}
+   if(error.status===401||error.status===403){revoke(c);return;}
+   if(error.status===429){retryStream(c,'rate-limited','Market Hub connection limit reached',error.retryAfterMs);return;}
+   if(error.status===404){fail(c,'WebSocket disconnected — stored session unavailable');return;}
    interrupted(c,'WebSocket disconnected — '+streamReason(error.message));
   }
  }
- function schedule(){
-  clearTimeout(restartTimer);clearTimeout(closureTimer);if(!started||!alive())return;
-  halt();mark('Connecting WebSocket market stream');
-  restartTimer=setTimeout(()=>void connect(),750);
+ function schedule(manual=false){
+  clearTimeout(restartTimer);clearTimeout(closureTimer);if(!started||!alive()||revoked)return;
+  if(manual)recovery.manual();
+  halt();if(recovery.paused())return;
+  const delay=Math.max(750,recovery.remaining());mark(delay>750?'Market stream waiting for retry':'Connecting WebSocket market stream');
+  restartTimer=setTimeout(()=>void connect(),delay);
  }
  function setVisible(symbols){
   const next=[...new Set(symbols)].sort();
@@ -141,6 +181,6 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   rest.setVisible(visible);schedule();
  }
  function load(symbol){return Promise.resolve(streamed[symbol]??history[symbol]??rest.load(symbol));}
- return {start,load,setVisible,stop,reconnect:schedule,readHistoricalPage:rest.readHistoricalPage,readRepresentativeArchive:rest.readRepresentativeArchive};
+ return {start,load,setVisible,stop,reconnect:()=>schedule(true),readHistoricalPage:rest.readHistoricalPage,readRepresentativeArchive:rest.readRepresentativeArchive};
 }
-module.exports={createStreamingChartSource,latestStreamPrice,initializeStreamSeries};
+module.exports={createStreamingChartSource,latestStreamPrice,initializeStreamSeries,createMarketReconnectPolicy};

@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
 import {streamSSE} from 'hono/streaming';
-import {liveStreamFailure} from '../services/LiveStreamDiagnostics';
+import {liveStreamFailure,liveHubTerminal} from '../services/LiveStreamDiagnostics';
 import type { Env, AuthContext } from '../bindings';
 import * as brokerDb from '../db/broker-connections';
 import * as pxConnDb from '../db/projectx-connections';
@@ -136,6 +136,22 @@ live.post('/api/live/mirror-settings',async c=>{
 // WebSockets are an explicit read-only test mode. Never open either hub
 // for REST connections or silently re-authenticate on a stream failure.
 const userStreamActive=new Set<string>(),marketStreamActive=new Set<string>();
+const marketConnectionCooldown=new Map<string,number>();
+// Conditional invalidation cannot expire a newer token installed by the
+// existing journal authentication path while the old hub was closing.
+function expireLiveProviderToken(db:Db,id:string,encryptedToken:string){
+ db.prepare('UPDATE projectx_connections SET token_expires_at=? WHERE broker_connection_id=? AND access_token=?').run(new Date(0).toISOString(),id,encryptedToken);
+}
+function liveStoredTokenCurrent(db:Db,id:string,encryptedToken:string){
+ const row=db.prepare('SELECT access_token,token_expires_at FROM projectx_connections WHERE broker_connection_id=?').get(id) as {access_token:string;token_expires_at:string}|undefined;
+ return !!row&&row.access_token===encryptedToken&&validMirrorTokenExpiry(row.token_expires_at);
+}
+function marketConnectionKey(username:string){return createHash('sha256').update(username.trim().toLowerCase()).digest('hex');}
+function marketCooldown(key:string){return Math.max(0,(marketConnectionCooldown.get(key)??0)-Date.now());}
+function setMarketCooldown(key:string,ms:number){
+ for(const [id,until] of marketConnectionCooldown)if(until<=Date.now())marketConnectionCooldown.delete(id);
+ marketConnectionCooldown.set(key,Date.now()+Math.max(60000,Math.min(86400000,ms)));
+}
 live.post('/api/live/mirror-events',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId;
  if(body?.transport!=='websocket'||typeof id!=='string'||!id||id.length>128)return c.json({error:'Explicit WebSocket mode required.'},400);
@@ -148,7 +164,7 @@ live.post('/api/live/mirror-events',async c=>{
  if(userStreamActive.has(id))return c.json({error:'A User stream is already open for this provider.'},409);
  const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
  if(userStreamActive.has(id))return c.json({error:'A User stream is already open for this provider.'},409);
- const authorized=()=>verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)&&liveProviderEnabled(db,id)&&validMirrorTokenExpiry(px.token_expires_at);
+ const authorized=()=>verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,px.access_token!);
  if(!authorized())return c.json({error:'Live access unavailable.'},403);
  userStreamActive.add(id);
  c.header('X-Accel-Buffering','no');
@@ -156,18 +172,23 @@ live.post('/api/live/mirror-events',async c=>{
   const controller=new AbortController(),events=createUserMirrorEvents(known.monitored);
   let hub:Awaited<ReturnType<typeof connectUserMirror>>|undefined;
   const send=async(status:string,reason?:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(reason?{reason}:{})})});};
+  const event=(target:string,args:unknown)=>{events.event(target,args);if(target==='GatewayLogout')expireLiveProviderToken(db,id,px.access_token!);};
   stream.onAbort(()=>{controller.abort();hub?.close();});
   try{
    await send('connecting');
-   hub=await connectUserMirror(token,known.monitored,controller.signal,events.event);
-   await send('connected');let last=Date.now();
+   hub=await connectUserMirror(token,known.monitored,controller.signal,event);
+   if(!events.revoked()&&authorized()&&hub.isOpen())await send('connected');let last=Date.now();
    while(!controller.signal.aborted&&hub.isOpen()&&authorized()&&!events.revoked()){
     await stream.sleep(250);if(controller.signal.aborted)break;
     const batch=events.drain();
     if(batch.dirty||batch.revoked||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:batch.revoked?'revoked':'connected',...batch})});last=Date.now();}
    }
    if(!controller.signal.aborted)await send(events.revoked()||!authorized()?'revoked':'disconnected',hub.failureReason?.()??'Provider stream ended');
-  }catch(error){if(!controller.signal.aborted)await send('disconnected',liveStreamFailure(error)).catch(()=>{});}
+  }catch(error){
+   const terminal=liveHubTerminal(error);
+   if(terminal?.code==='session-revoked')expireLiveProviderToken(db,id,px.access_token!);
+   if(!controller.signal.aborted)await send(events.revoked()||terminal?.code==='session-revoked'||!authorized()?'revoked':'disconnected',liveStreamFailure(error)).catch(()=>{});
+  }
   finally{controller.abort();hub?.close();userStreamActive.delete(id);}
  });
 });
@@ -509,30 +530,46 @@ live.post('/api/live/market-events',async c=>{
  if(!catalogue||!ids.every(x=>catalogue.contracts.some(contract=>contract.id===x)))return c.json({error:'Load the provider catalogue first.'},409);
  const px=await pxConnDb.findByBrokerConnectionId(db,id);
  if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired.'},401);
- if(marketStreamActive.has(id))return c.json({error:'A Market stream is already open for this provider.'},409);
+ const marketKey=marketConnectionKey(px.username);
+ const limited=()=>{const retryAfterMs=marketCooldown(marketKey);c.header('Retry-After',String(Math.ceil(retryAfterMs/1000)));return c.json({error:'Market Hub connection limit reached.',retryAfterMs},429);};
+ if(marketCooldown(marketKey)>0)return limited();
+ if(marketStreamActive.has(marketKey))return c.json({error:'A Market stream is already open for this provider user.'},409);
  const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
- if(marketStreamActive.has(id))return c.json({error:'A Market stream is already open for this provider.'},409);
- const authorized=()=>verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)&&liveProviderEnabled(db,id)&&validMirrorTokenExpiry(px.token_expires_at);
+ if(marketCooldown(marketKey)>0)return limited();
+ if(marketStreamActive.has(marketKey))return c.json({error:'A Market stream is already open for this provider user.'},409);
+ const authorized=()=>verifyLiveAuthorization(c.req.header('X-RR-Live-Key'),getCookie(c,TRUST_COOKIE),readLiveAccessDigest(),user.id)&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,px.access_token!);
  if(!authorized())return c.json({error:'Live access unavailable.'},403);
- marketStreamActive.add(id);
+ marketStreamActive.add(marketKey);
  c.header('X-Accel-Buffering','no');
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createMarketMirrorEvents(ids);
   let hub:Awaited<ReturnType<typeof connectMarketMirror>>|undefined;
-  const send=async(status:string,reason?:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(reason?{reason}:{})})});};
+  const send=async(status:string,reason?:string,retryAfterMs?:number)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(reason?{reason}:{}),...(retryAfterMs!==undefined?{retryAfterMs}:{})})});};
+  const event=(target:string,args:unknown)=>{events.event(target,args);if(target==='GatewayLogout')expireLiveProviderToken(db,id,px.access_token!);};
   stream.onAbort(()=>{controller.abort();hub?.close();});
+  const finish=async(error?:unknown)=>{
+   const terminal=liveHubTerminal(error)??hub?.terminal?.();
+   if(events.revoked()||terminal?.code==='session-revoked')expireLiveProviderToken(db,id,px.access_token!);
+   hub?.close();
+   if(terminal?.code==='rate-limited')setMarketCooldown(marketKey,terminal.retryAfterMs??60000);
+   if(controller.signal.aborted)return;
+   if(events.revoked()||terminal?.code==='session-revoked'||!authorized())return send('revoked','Provider session revoked');
+   if(events.replaced()||terminal?.code==='market-replaced')return send('replaced','Market data replaced');
+   if(terminal?.code==='rate-limited')return send('rate-limited','Market Hub connection limit reached',marketCooldown(marketKey));
+   return send('disconnected',events.failed()?'Market event buffer overflow or invalid trade payload':error?liveStreamFailure(error):hub?.failureReason?.()??'Provider stream ended');
+  };
   try{
    await send('connecting');
-   hub=await connectMarketMirror(token,ids,controller.signal,events.event);
-   await send('connected');let last=Date.now();
+   hub=await connectMarketMirror(token,ids,controller.signal,event);
+   if(hub.isOpen()&&authorized()&&!events.failed())await send('connected');let last=Date.now();
    while(!controller.signal.aborted&&hub.isOpen()&&authorized()&&!events.failed()){
-    await stream.sleep(200);if(controller.signal.aborted)break;
+    await stream.sleep(200);if(controller.signal.aborted||!hub.isOpen()||!authorized()||events.failed())break;
     const batch=events.drain();
-    if(batch.events.length||batch.overflow||batch.revoked||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:batch.revoked?'revoked':batch.overflow?'disconnected':'connected',...batch,...(batch.overflow?{reason:'Market event buffer overflow or invalid trade payload'}:{})})});last=Date.now();}
+    if(batch.events.length||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:'connected',...batch})});last=Date.now();}
    }
-   if(!controller.signal.aborted)await send(events.revoked()||!authorized()?'revoked':'disconnected',hub.failureReason?.()??'Provider stream ended');
-  }catch(error){if(!controller.signal.aborted)await send('disconnected',liveStreamFailure(error)).catch(()=>{});}
-  finally{controller.abort();hub?.close();marketStreamActive.delete(id);}
+   await finish();
+  }catch(error){await finish(error).catch(()=>{});}
+  finally{controller.abort();hub?.close();marketStreamActive.delete(marketKey);}
  });
 });
 

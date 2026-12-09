@@ -41,3 +41,12 @@ test('diagnostic rejection shapes allow only fixed names and type labels',()=>{
  const batch={count:1,lastEventAt:1000,rejectedTrades:0,rejectedOrders:1,diagnostics:{counts:{account:0,order:1,position:0,trade:0},lastEventKind:'order',unrecognizedCount:0,subscribedAccountCount:2},orderRejectionSamples:[{reasons:['updateTimestamp','private'],argumentKind:'array',argumentCount:1,arguments:[{kind:'object',fields:{updateTimestamp:'missing',id:'private',secret:'private'},wrappers:{data:'object'},unknownFieldCount:1}],nested:{secret:{kind:'object'},data:{kind:'object',fields:{id:'number'}}}}]};
  const report=userStreamDiagnostics(null,batch,1100);assert.deepEqual(report.orderRejectionSamples[0].reasons,['updateTimestamp']);assert.equal(report.orderRejectionSamples[0].arguments[0].fields.id,'other');assert.equal(report.orderRejectionSamples[0].nested.data.fields.id,'number');assert.ok(!JSON.stringify(report).includes('private'));assert.ok(!JSON.stringify(report).includes('secret'));
 });
+
+test('market relay carries structured replacement and rate limiting without raw provider text',async()=>{
+ const {readMarketEvents}=require('./liveMirrorEvents');
+ const frames=[{status:'replaced',revoked:false,overflow:false,replaced:true,events:[]},{status:'rate-limited',revoked:false,overflow:false,replaced:false,retryAfterMs:90000,events:[]}];
+ const seen=[];
+ await readMarketEvents(null,'fixture',['A'],new AbortController().signal,b=>seen.push(b),async()=>new Response(frames.map(b=>'data: '+JSON.stringify(b)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}}));
+ assert.deepEqual(seen,frames);
+ await assert.rejects(readMarketEvents(null,'fixture',['A'],new AbortController().signal,()=>{},async()=>new Response(JSON.stringify({retryAfterMs:120000}),{status:429})),e=>e.status===429&&e.retryAfterMs===120000);
+});
