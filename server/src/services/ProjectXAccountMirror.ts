@@ -39,10 +39,12 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
   if(route==='Order/v2/query'&&(result.totalCount!==(result[field] as Row[]).length||(result[field] as Row[]).length>500))throw invalid();
   return result[field] as Row[];
  };
- const seen=new Set<number>();
+ const seen=new Set<number>(),practiceEvidenceAccountIds:number[]=[];
  const accounts=(await read('Account/search',{onlyActiveAccounts:true},'accounts')).flatMap(a=>{
   if(!id(a.id)||seen.has(a.id)||!text(a.name)||!finite(a.balance)||typeof a.canTrade!=='boolean'||typeof a.isVisible!=='boolean')throw invalid();
-  seen.add(a.id);return a.isVisible?[{id:a.id,name:a.name,balance:a.balance,canTrade:a.canTrade}]:[];
+  seen.add(a.id);
+  if(a.isVisible&&a.canTrade&&a.simulated===true&&(a.name==='PRACTICE'||/^PRAC-V2(?:-[A-Z0-9]+)*$/i.test(a.name)))practiceEvidenceAccountIds.push(a.id);
+  return a.isVisible?[{id:a.id,name:a.name,balance:a.balance,canTrade:a.canTrade}]:[];
  });
  // Bound fanout; never silently present a truncated account list as complete.
  if(accounts.length>50)throw new MirrorError(502,'Account count exceeds the mirror safety limit.');
@@ -104,5 +106,5 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
   }
  }
  const interval=mirrorPollInterval(monitored.length,historyAfter!==undefined);
- return {accounts:accounts.map(a=>({...a,monitored:monitored.some(m=>m.id===a.id)})),snapshots,accountReceivedAt,monitorIds,history,nextPollMs:interval,minPollMs:interval};
+ return {practiceEvidenceAccountIds,accounts:accounts.map(a=>({...a,monitored:monitored.some(m=>m.id===a.id)})),snapshots,accountReceivedAt,monitorIds,history,nextPollMs:interval,minPollMs:interval};
 }

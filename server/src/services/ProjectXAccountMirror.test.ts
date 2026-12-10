@@ -121,3 +121,19 @@ test('verified Practice mirror includes suspended children and rejects incomplet
   else{assert.equal(result.snapshots[0].orders,null);assert.ok(result.snapshots[0].error);}
  }
 });
+
+test('drawing evidence eligibility uses visible tradable simulated provider Practice identity only',async()=>{
+ const result=await run((async(url)=>{
+  const route=String(url).split('/api/')[1];
+  if(route==='Account/search')return reply('accounts',[
+   {...accounts[0],name:'PRAC-V2-OK',simulated:true},
+   {...accounts[1],name:'PRAC-V2-REAL',simulated:false},
+   {...accounts[2],name:'PRACTICE',simulated:true},
+   {...accounts[0],id:10,name:'Combine',simulated:true},
+   {...accounts[0],id:11,name:'PRAC-V2-UNKNOWN'}
+  ]);
+  if(route==='Order/v2/query')return new Response(JSON.stringify({success:true,errorCode:0,totalCount:0,orders:[]}));
+  return reply(route==='Position/searchOpen'?'positions':'orders',[]);
+ }) as typeof fetch);
+ assert.deepEqual(result.practiceEvidenceAccountIds,[7]);
+});

@@ -100,7 +100,7 @@ live.post('/api/live/selection',async c=>{
 // Share the existing journal token inside Babylon only. Explicitly refuse
 // expiry/rejection rather than calling Auth/loginKey or Auth/validate.
 const mirrorActive=new Set<string>(),mirrorNext=new Map<string,{until:number;source:'local'|'provider';endpoint?:string}>();
-const mirrorAccounts=new Map<string,{owner:string;ids:number[];monitored:number[];at:number;historyAfter:number|null}>();
+const mirrorAccounts=new Map<string,{owner:string;ids:number[];monitored:number[];practiceEvidenceAccountIds:number[];at:number;historyAfter:number|null}>();
 // Local database only; deliberately independent of provider rate limits.
 live.post('/api/live/journal-statistics',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,accountId=body?.accountId;
@@ -139,7 +139,7 @@ live.post('/api/live/entry-drawing-evidence',async c=>{
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,value.connectionId);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,value.connectionId))return c.json({error:'Live connection unavailable.'},404);
  const known=mirrorAccounts.get(value.connectionId);
- if(!known||known.owner!==user.id||Date.now()-known.at>120000||!known.monitored.includes(value.accountId))return c.json({error:'Account not available in Live.'},409);
+ if(!known||known.owner!==user.id||Date.now()-known.at>120000||!known.monitored.includes(value.accountId)||!known.practiceEvidenceAccountIds.includes(value.accountId))return c.json({error:'Practice account not available in Live.'},409);
  if(!liveTradingExpiresAt(c))return c.json({error:'Trading authorization expired.'},403);
  try{return saveLiveEntryDrawing(db,user.id,value)?c.json({saved:true}):c.json({error:'Original observation already exists.'},409);}
  catch{return c.json({error:'Could not save original drawing evidence.'},500);}
@@ -286,12 +286,13 @@ live.post('/api/live/mirror',async c=>{
   delay=result.minPollMs;
   if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access has been revoked.'},403);
   if(liveStoredTokenState(db,id,px.access_token)!=='current')return c.json({error:'Provider session changed; refresh account snapshot.'},409);
-  mirrorAccounts.set(id,{owner:user.id,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),at:Date.now(),historyAfter:result.history?.accountId??null});
+  mirrorAccounts.set(id,{owner:user.id,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),practiceEvidenceAccountIds:result.practiceEvidenceAccountIds,at:Date.now(),historyAfter:result.history?.accountId??null});
   const accounts=result.accounts.map(a=>{
    const setting=px.account_settings?.[String(a.id)];
    return {...a,displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
   });
-  return c.json({...result,accounts});
+  const {practiceEvidenceAccountIds:_practiceEvidenceAccountIds,...publicResult}=result;
+  return c.json({...publicResult,accounts});
  }catch(e){
   if(e instanceof MirrorError){
    if(e.status===429){delay=e.retryAfterMs??60_000;source='provider';endpoint=e.endpoint;return limited('provider_rate_limited',delay,endpoint);}
