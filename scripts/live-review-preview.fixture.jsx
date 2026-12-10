@@ -6,8 +6,21 @@ const ReplayTradeHistory=require('../client/components/shared/ReplayTradeHistory
 const ReplayTradeReview=require('../client/components/shared/ReplayTradeReview');
 const {ChartWidget}=require('@tradecanvas/chart/widget');
 // Fixture-only inspection of the actual mounted chart, never a production API.
-const getChart=ChartWidget.prototype.getChart;
-ChartWidget.prototype.getChart=function(){const chart=getChart.call(this);window.reviewChart=()=>({bars:chart.getData(),drawings:chart.getDrawings(),indicators:chart.getIndicatorSetup(),theme:chart.getTheme()});return chart;};
+const getChart=ChartWidget.prototype.getChart,destroy=ChartWidget.prototype.destroy;
+let inspected=null,nextWidgetId=0;
+const widgetIds=new WeakMap();
+ChartWidget.prototype.getChart=function(){
+ const chart=getChart.call(this);
+ if(!widgetIds.has(this))widgetIds.set(this,++nextWidgetId);
+ inspected=this;
+ const widgetId=widgetIds.get(this);
+ window.reviewChart=()=>inspected===this?{widgetId,bars:chart.getData(),drawings:chart.getDrawings(),indicators:chart.getIndicatorSetup(),theme:chart.getTheme()}:null;
+ return chart;
+};
+ChartWidget.prototype.destroy=function(...args){
+ if(inspected===this){inspected=null;window.reviewChart=()=>null;}
+ return destroy.apply(this,args);
+};
 require('../client/styles/globals.css');
 const start=Date.UTC(2026,11,7,10)/1000,marketKey='CON.F.US.MGC.Z6',id='px:7:'+marketKey+':1',fingerprint='a'.repeat(64);
 const trade={id,marketKey,instrument:'MGCZ6',decimals:1,direction:'long',entryTime:start+30,exitTime:start+120,entryPrice:4000,exitPrice:4010,quantity:1,pnl:8,grossPL:10,fees:2,commissions:0,reviewSummary:{positionKey:id,fingerprint,revision:0,completed:false},fills:[

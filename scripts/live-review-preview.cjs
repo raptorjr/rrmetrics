@@ -101,20 +101,25 @@ async function run(){
   await page.evaluate(()=>{localStorage.setItem('rr:replay-chart-theme','light');document.documentElement.dataset.theme='light';});
   await page.getByRole('button',{name:'Open Virtual review'}).click();
   const virtualDialog=page.getByRole('dialog',{name:'Trade review',exact:true});
-  await virtualDialog.getByRole('button',{name:'Management',exact:true}).click();
   const readChart=()=>page.evaluate(()=>window.reviewChart?.());
-  await page.waitForFunction(()=>{const s=window.reviewChart?.();return s?.bars.length>50&&s.indicators.some(i=>i.id==='ema'&&i.params.period===17)&&s.drawings.some(d=>d.id==='original-line');});
+  const readyAt=({time,excludeWidget})=>{const s=window.reviewChart?.();return s&&s.widgetId!==excludeWidget&&s.bars.at(-1)?.time===time&&s.indicators.some(i=>i.id==='ema'&&i.params.period===17)&&s.drawings.some(d=>d.id==='original-line');};
+  await page.waitForFunction(readyAt,{time:virtual.entryTime*1000,excludeWidget:null});
+  const entryWidget=(await readChart()).widgetId;
+  await virtualDialog.getByRole('button',{name:'Management',exact:true}).click();
+  // Changing decision stages intentionally mounts another chart. Do not use
+  // the destroyed entry-stage widget as the baseline for management scrubbing.
+  await page.waitForFunction(readyAt,{time:virtual.entryTime*1000,excludeWidget:entryWidget});
   const initial=await readChart();assert.equal(initial.theme.name,'light');
   const emaId=initial.indicators.find(i=>i.id==='ema').instanceId;
   const slider=virtualDialog.getByRole('slider',{name:'Management review time'});
   await slider.fill(String(virtual.exitTime-60));
   await page.waitForFunction(t=>window.reviewChart?.()?.bars.at(-1)?.time===t, (virtual.exitTime-60)*1000);
-  assert.equal((await readChart()).indicators.find(i=>i.id==='ema').instanceId,emaId);
+  const forward=await readChart();assert.equal(forward.widgetId,initial.widgetId);assert.equal(forward.indicators.find(i=>i.id==='ema').instanceId,emaId);
   await virtualDialog.getByRole('button',{name:'Show P/L',exact:true}).click();
   await virtualDialog.getByRole('region',{name:'Trade P/L progression'}).getByText('Total P/L',{exact:true}).waitFor();
   await slider.fill(String(virtual.entryTime+60));
   await page.waitForFunction(t=>window.reviewChart?.()?.bars.at(-1)?.time===t,(virtual.entryTime+60)*1000);
-  const earlier=await readChart();assert.equal(earlier.indicators.find(i=>i.id==='ema').instanceId,emaId);assert.deepEqual(earlier.drawings,initial.drawings);
+  const earlier=await readChart();assert.equal(earlier.widgetId,initial.widgetId);assert.equal(earlier.indicators.find(i=>i.id==='ema').instanceId,emaId);assert.deepEqual(earlier.drawings,initial.drawings);
   assert.equal(await virtualDialog.getByText('Loading historical context…',{exact:true}).count(),0);
   await virtualDialog.getByRole('button',{name:'Hide P/L',exact:true}).click();
   assert.equal(await virtualDialog.getByRole('region',{name:'Trade P/L progression'}).count(),0);
