@@ -5,6 +5,7 @@ import type {Db} from '../db/connection';
 import {reconstructProjectXPositions,type ProjectXTradeLeg,type ReconstructedPosition} from './ProjectXReconstruction';
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
 import {matchLiveEntryDrawings} from '../db/live-drawing-evidence';
+import {liveReviewIdentity,liveReviewSummaries,readLiveTradeReview,writeLiveTradeReview} from '../db/live-trade-reviews';
 const require=createRequire(import.meta.url);
 const {calculateTradeStats}=require('../../../client/utils/backtestingReplay.js') as {calculateTradeStats:(rows:{pnl:number}[])=>{total:number;wins:number;losses:number;breakeven:number;winRate:number;grossProfit:number;grossLoss:number;netPnl:number;profitFactor:number|null}};
 const {replayTradingDay}=require('../../../client/utils/replayDailyStats.js') as {replayTradingDay:(seconds:number)=>string|null};
@@ -90,4 +91,19 @@ export function readProjectXJournalDrawingEvidence(db:Db,userId:string,connectio
  const position=positions.find(p=>p.positionKey===positionKey);
  if(!legs||!position)return null;
  return {positionKey,contractId:position.contractId,observations:matchLiveEntryDrawings(db,connectionId,position,legs)};
+}
+
+// Resolve current canonical identity immediately before every review read/write.
+// The synchronous DB operation cannot interleave with a journal correction.
+export function accessProjectXJournalReview(db:Db,userId:string,connectionId:string,accountId:number,positionKey:string,fingerprint:string,action:'read'|'save',raw:unknown,overrides:readonly string[]=[],now=Date.now()){
+ const {legs,positions}=readJournalAccount(db,userId,connectionId,accountId,overrides,now);
+ const position=positions.find(p=>p.positionKey===positionKey);
+ const identity=legs&&position?liveReviewIdentity(position,new Map(legs.map(l=>[l.id,l]))):null;
+ if(!identity)return {error:'Imported completed trade unavailable.',status:404} as const;
+ if(identity.fingerprint!==fingerprint)return {error:'Imported executions changed. Refresh trade history before reviewing.',status:409} as const;
+ if(action==='save')return writeLiveTradeReview(db,userId,connectionId,accountId,identity,raw);
+ return readLiveTradeReview(db,userId,connectionId,accountId,identity)??{error:'Imported trade unavailable.',status:404} as const;
+}
+export function projectXJournalReviewSummaries(db:Db,owner:string,connectionId:string,accountId:number,history:ReturnType<typeof readProjectXJournalHistory>){
+ return liveReviewSummaries(db,owner,connectionId,accountId,history.grouped.positions,history.trades);
 }

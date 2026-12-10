@@ -706,6 +706,16 @@ CREATE TABLE IF NOT EXISTS replay_drawing_snapshots (
  PRIMARY KEY(session_id,trade_id,fill_index)
 );
 
+-- Retrospective Live reviews bind to canonical execution identity, not
+-- replaceable journal projections. A corrected execution set keeps its old
+-- review separately and starts a new draft.
+CREATE TABLE IF NOT EXISTS projectx_trade_reviews (
+ broker_connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
+ account_id INTEGER NOT NULL, position_key TEXT NOT NULL, execution_fingerprint TEXT NOT NULL,
+ revision INTEGER NOT NULL CHECK(revision>0), review_json TEXT NOT NULL, updated_at TEXT NOT NULL,
+ PRIMARY KEY(broker_connection_id,account_id,position_key,execution_fingerprint)
+);
+
 -- Original RR-originated Practice entry observations, independent of journal projections.
 CREATE TABLE IF NOT EXISTS projectx_entry_drawing_evidence (
  broker_connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
