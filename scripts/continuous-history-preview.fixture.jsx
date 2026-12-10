@@ -50,6 +50,23 @@ function DrawingFixture(){
         align:w.getChart().isAxisLabelsAligned(),
         countdown:w.getChart().isBarCountdownVisible()
       })),
+      crosshairProbe:async()=>{
+        const [a,b]=grid.getWidgets(),source=a.getChart(),target=b.getChart();
+        await b.setSymbol(a.getSymbol());
+        const data=Array.from({length:60},(_,i)=>candle(cutoff+i*60,3800+i/10));
+        source.setData(data);target.setData(data);
+        const calls=[],original=target.setCrosshairTime;
+        target.setCrosshairTime=function(time,price){calls.push({time,price:price??null});return original.call(this,time,price);};
+        grid.setCrosshairSyncMode('both');
+        window.crosshairProbe={
+          calls:()=>calls.slice(),
+          move:fraction=>{const plot=source.getPlotRect();source.setCrosshairPosition({x:plot.x+plot.width*.5,y:plot.y+plot.height*fraction});},
+          different:async()=>{await b.setSymbol('MNQ');target.setData(data);calls.length=0;},
+          mode:value=>{grid.setCrosshairSyncMode(value);calls.length=0;},
+          clear:()=>source.setCrosshairPosition(null),
+          finish:()=>{source.setCrosshairPosition(null);grid.setCrosshairSyncMode('time');target.setCrosshairTime=original;delete window.crosshairProbe;}
+        };
+      },
       pick:tool=>grid.getActiveWidget().getChart().setDrawingTool(tool),
       legend:()=>grid.getWidgets().map(w=>w.isIndicatorLegendCollapsed()),
       active:()=>grid.getActiveIndex(),

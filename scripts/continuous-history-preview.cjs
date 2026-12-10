@@ -164,6 +164,20 @@ async function verifyPreview() {
     await liveStatus.getByRole('button',{name:/1 missing weekday labels/}).waitFor();
     await page.getByRole('button',{name:'Open drawing fixture'}).click();
     await page.waitForFunction(()=>!!window.drawingFixture);
+    // Real TradeCanvas widgets, actual render callback, no provider data.
+    await page.evaluate(()=>window.drawingFixture.crosshairProbe());
+    await page.evaluate(()=>window.crosshairProbe.move(.4));
+    await page.waitForFunction(()=>window.crosshairProbe.calls().some(c=>Number.isFinite(c.price)));
+    const initialCrosshair=await page.evaluate(()=>window.crosshairProbe.calls().at(-1));
+    await page.evaluate(()=>window.crosshairProbe.move(.65));
+    await page.waitForFunction(first=>{const last=window.crosshairProbe.calls().at(-1);return last?.time===first.time&&Number.isFinite(last.price)&&last.price!==first.price;},initialCrosshair);
+    await page.evaluate(()=>window.crosshairProbe.different());
+    await page.evaluate(()=>window.crosshairProbe.move(.25));
+    await page.waitForFunction(()=>window.crosshairProbe.calls().some(c=>Number.isFinite(c.time)&&c.price===null));
+    await page.evaluate(()=>{window.crosshairProbe.mode('off');window.crosshairProbe.move(.8);});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.deepEqual(await page.evaluate(()=>window.crosshairProbe.calls()),[]);
+    await page.evaluate(()=>window.crosshairProbe.finish());
     await page.evaluate(()=>window.drawingFixture.pick('horizontalLine'));
     const draw=page.locator('[data-drawing-fixture]');
     const cells=draw.locator('.tcw-grid-cell');

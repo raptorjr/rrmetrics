@@ -1135,3 +1135,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Market price formatting derives decimals from provider tick size or recognized futures roots; GC/MGC show one decimal. Shared trading/history/review/journal displays and chart precision use market-aware formatting; underlying prices and currency amounts remain unchanged.
 
 - Shared Trading Settings supports profile-persisted crosshair synchronization modes, gated on the TradeCanvas price-sync API. Defaults to time only; applies after saved layout restoration.
+
+- Pin TradeCanvas preview 1e7475b with crosshair price synchronization; Settings offers Off, Time only, Time and price. Same-symbol absolute price mirroring works with separate viewport scales; mixed symbols remain time only. Focused core/grid tests passed; integrated Chromium verification pending.
