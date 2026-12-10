@@ -4,30 +4,36 @@ const {replayExecutionHistory}=require('./replayExecutionHistory');
 const CONTEXT_SECONDS=24*3600;
 function liveReviewDecisions(trade,evidence){
  const steps=[],seen=new Set();
- const valid=evidence?.positionKey===trade.id&&evidence.contractId===trade.marketKey&&Array.isArray(evidence.observations)?evidence.observations:[];
+ const scoped=evidence?.positionKey===trade.id&&evidence.contractId===trade.marketKey;
+ const valid=scoped&&Array.isArray(evidence.observations)?evidence.observations:[];
+ const strategies=scoped&&Array.isArray(evidence.strategyObservations)?evidence.strategyObservations:[];
+ const matched=(rows,fill)=>rows.filter(o=>o.orderId===fill.raw?.orderId&&Array.isArray(o.tradeIds)&&o.tradeIds.includes(fill.raw?.id)&&Number.isSafeInteger(o.observedAt)&&o.observedAt/1000<=fill.time);
  let entries=0,exits=0;
  for(const [index,fill] of trade.fills.entries()){
   if(fill.kind==='entry'){
    const orderId=fill.raw?.orderId;
    const firstOrder=!seen.has(orderId);
    const label=entries===0?'Entry':'Scale-in '+entries;
+   const drawings=matched(valid,fill).filter(o=>Array.isArray(o.drawings)),assessments=matched(strategies,fill).filter(o=>o.strategy&&o.definition&&Array.isArray(o.strategy.answers));
+   const drawing=drawings.length===1?drawings[0]:null,strategy=assessments.length===1?assessments[0]:null;
    if(firstOrder){
     entries++;
-    const matches=valid.filter(o=>o.orderId===orderId&&Array.isArray(o.tradeIds)&&o.tradeIds.includes(fill.raw?.id)&&Number.isSafeInteger(o.observedAt)&&o.observedAt/1000<fill.time&&Array.isArray(o.drawings));
-    if(matches.length===1){
-     const o=matches[0];
-     steps.push({id:'submission-'+index,label:label+' submission',time:o.observedAt/1000,fillIndex:index,submission:true,drawingSnapshot:{time:o.observedAt/1000,drawings:o.drawings}});
-    }
+    // Independent observations may have different timestamps. Never reveal
+    // one before its recorded instant.
+    const times=[...new Set([drawing?.observedAt,strategy?.observedAt].filter(t=>Number.isSafeInteger(t)&&t/1000<fill.time))].sort((a,b)=>a-b);
+    times.forEach((t,i)=>steps.push({id:'submission-'+index+(i?'-'+i:''),label:label+' submission'+(times.length>1?' · '+(i+1):''),time:t/1000,fillIndex:index,submission:true,
+     ...(drawing?.observedAt===t?{drawingSnapshot:{time:t/1000,drawings:drawing.drawings}}:{}),
+     ...(strategy?.observedAt===t?{strategyObservation:strategy}:{})}));
    }
    seen.add(orderId);
-   steps.push({id:'fill-'+index,label:firstOrder?label+' fill':'Additional entry fill',time:fill.time,fillIndex:index});
+   steps.push({id:'fill-'+index,label:firstOrder?label+' fill':'Additional entry fill',time:fill.time,fillIndex:index,...(strategy?{strategyObservation:strategy}:{})});
   }else{
    exits++;
    steps.push({id:'fill-'+index,label:index===trade.fills.length-1?'Exit':'Reduction '+exits,time:fill.time,fillIndex:index});
   }
  }
  steps.push({id:'full',label:'Full trade',time:trade.exitTime,fillIndex:trade.fills.length-1});
- return steps.sort((a,b)=>a.time-b.time||(a.submission?-1:b.submission?1:0)||a.fillIndex-b.fillIndex||(a.id==='full'?1:b.id==='full'?-1:0));
+ return steps.sort((a,b)=>a.time-b.time||(Number(!!b.submission)-Number(!!a.submission))||a.fillIndex-b.fillIndex||(a.id==='full'?1:b.id==='full'?-1:0));
 }
 function liveReviewWindow(trade,step){
  if(!Number.isFinite(step?.time)||!Number.isInteger(step.fillIndex))throw Error('Invalid review decision.');

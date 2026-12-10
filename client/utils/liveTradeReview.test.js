@@ -27,3 +27,15 @@ test('archive request is exact, bounded, rejects wrong scope and forming/future 
   await assert.rejects(readLiveReviewBars(async()=>({ok:true,json:async()=>({...data,...change})}),'c',trade,window));
  }
 });
+
+test('strategy-only submission stages and partial fills retain exact order assessment without future evidence',()=>{
+ const strategy={orderId:8,tradeIds:[1,2],observedAt:(start+10)*1000,strategy:{strategyId:'s',version:1,answers:[]},definition:{conditions:[]}};
+ const evidence={positionKey:'p',contractId:trade.marketKey,observations:[],strategyObservations:[strategy]};
+ const steps=liveReviewDecisions(trade,evidence);
+ assert.equal(steps[0].id,'submission-0');assert.equal(steps[0].strategyObservation,strategy);assert.equal(steps[0].drawingSnapshot,undefined);
+ assert.equal(steps[2].strategyObservation,strategy);assert.equal(steps[3].strategyObservation,undefined);
+ const separate=liveReviewDecisions(trade,{...evidence,observations:[{orderId:8,tradeIds:[1,2],observedAt:(start+5)*1000,drawings:[]}]});
+ assert.equal(separate[0].strategyObservation,undefined);assert.equal(separate[1].strategyObservation,strategy);
+ assert.equal(liveReviewDecisions(trade,{...evidence,strategyObservations:[{...strategy,orderId:999}]}).some(s=>s.strategyObservation),false);
+ assert.equal(liveReviewDecisions(trade,{...evidence,strategyObservations:[{...strategy,observedAt:(start+40)*1000}]}).some(s=>s.strategyObservation),false);
+});

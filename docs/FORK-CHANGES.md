@@ -1145,3 +1145,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Live imported history now opens a read-only decision review using exact-delivery local archived candles and original RR entry drawing observations, with later executions and forming candles excluded. Live notes and strategy review are not yet implemented.
 
 - Live review notes, completion and retrospective strategy answers use revision-checked local storage tied to exact canonical execution identity. Corrected trades preserve previous reviews separately.
+
+- RR Practice entry and scale-in submissions now record optional original advisory strategy answers independently of chart drawings, matched to canonical provider executions and shown separately from retrospective review.
