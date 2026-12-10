@@ -135,3 +135,14 @@ test('provider chart reports partially filled orders without projecting full ori
  applyReadOnlyAccountOverlay(chart,book,series,'right',[],()=> 'incorrect full-order estimate');
  const order=capture.orders[0];assert.equal(order.meta.fillVolume,1);assert.equal(capture.config.orderDetailLabel(order,order.price),'Filled 1 / 2');assert.equal(capture.config.orderColor(order,order.price),undefined);
 });
+
+test('native quantity opt-in is stripped when Practice permissions or market freshness are lost',()=>{
+ const capture={},chart={setFeatures(){},setTradingLocked:v=>capture.locked=v,setTradingConfig(){},setOrders:v=>capture.orders=v,setPositions(){}};
+ const now=Date.parse('2026-12-09T16:00:00Z'),series={status:'Connected',price:101,market:{instrument:'MNQ'},contract:{id:'CON.MNQ',tickSize:.25,tickValue:.5},livePriceObservation:{contractId:'CON.MNQ',price:101,receivedAt:now,observedAt:now}};
+ const book={...project().bySymbol.MNQZ6,positions:[],practiceEditable:true};book.orders=book.orders.map(o=>({...o,quantityEditable:true,draggable:true}));
+ const apply=(b,v=series)=>applyReadOnlyAccountOverlay(chart,b,v,'right',[],()=>'',undefined,now);
+ apply(book);assert.equal(capture.orders[0].quantityEditable,true);
+ apply({...book,practiceEditable:false});assert.equal(capture.orders[0].quantityEditable,false);
+ apply({...book,fresh:false});assert.equal(capture.orders[0].quantityEditable,false);
+ apply(book,{...series,contract:{...series.contract,id:'CON.MGC'}});assert.equal(capture.orders[0].quantityEditable,false);
+});

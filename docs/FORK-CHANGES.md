@@ -1157,3 +1157,7 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 ### Practice chart trading menu (December 10)
 
 Live Practice now supplies the existing shared chart context menu with guarded market, limit and stop entries, quantity presets, position close/breakeven and working order edit/cancel/quantity actions. The chart menu rechecks exact account, delivery and unchanged working book, and validates pending prices against the latest mark. Direct drag and edit compare the displayed original price and size with the fresh provider snapshot. Quantity amendments retain mandatory confirmation and account-wide flat/single unlinked entry eligibility. Read-only accounts remain locked; the existing instrument symbol search is retained. Clicking the order quantity tag itself is not implemented by this batch; right-click Change contracts and Custom quantity are available. No provider writes or deployment.
+
+### Native TradeCanvas working-order quantity control (December 10)
+
+The pinned fork preview adds a per-order `quantityEditable` opt-in and `orderQuantityClick` host UI event. In RR Live Practice, only an exact-scope eligible unfilled entry gets that control; the click opens a quantity-only editor with saved presets/custom input. Price stays unchanged. The existing review and mandatory explicit confirmation send and reconcile any size change. Price dragging and cancel remain independent. Virtual and non-Practice orders retain existing behavior. Preview, CI and practical acceptance are required before deployment.

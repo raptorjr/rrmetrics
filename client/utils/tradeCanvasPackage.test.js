@@ -257,3 +257,13 @@ test('shared Live and Virtual widget dialogs read the current app date and clock
  assert.ok(source.includes("const { getDateFormat, getTimeFormat } = require('../../utils/dateUtils');"));
  assert.ok(source.includes('widget.setWallTimeInputPreferences(()=>({dateFormat:getDateFormat(),timeFormat:getTimeFormat()}))'));
 });
+
+test('installed TradeCanvas package supports the per-order quantity click intent without replacing the draggable tag',()=>{
+ const {OrderRenderer}=require('@tradecanvas/core');
+ const viewport={visibleRange:{from:0,to:100},priceRange:{min:0,max:100},barWidth:10,barSpacing:0,offset:0,chartRect:{x:0,y:0,width:1000,height:300}};
+ const order={id:'o1',side:'buy',type:'limit',price:50,quantity:2,quantityEditable:true};
+ const renderer=new OrderRenderer(),tag=renderer.tags([order],viewport,{enabled:true},null)[0];
+ assert.deepEqual(tag.cells[0].action,{type:'editOrderQuantity',orderId:'o1',quantity:2,price:50});
+ assert.deepEqual(tag.grab,{kind:'order',orderId:'o1'});
+ assert.equal(renderer.tags([{...order,quantityEditable:false}],viewport,{enabled:true},null)[0].cells[0].action,undefined);
+});

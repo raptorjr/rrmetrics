@@ -42,3 +42,12 @@ test('partial and linked orders cannot be resized; suspended orders are not muta
  assert.equal(practiceChartDraftAllowed(base,{direction:'long',type:'limit',quantity:151,price:99}),false);
  assert.equal(practiceChartDraftAllowed({...base,entryReady:false},{direction:'long',type:'limit',quantity:1,price:99}),false);
 });
+
+test('native quantity click can only open the matching unfilled entry with unchanged quantity and price',()=>{
+ const {quantityClickOrder}=require('./practiceChartMenu');
+ const state={ready:true,accountId:7,resizeEligible:true,position:null,orders:[order]};
+ const payload={orderId:'provider:7:order:91',quantity:2,price:99};
+ assert.equal(quantityClickOrder(state,payload),order);
+ for(const change of [{orderId:'provider:8:order:91'},{quantity:3},{price:100}])assert.equal(quantityClickOrder(state,{...payload,...change}),null);
+ for(const change of [{ready:false},{resizeEligible:false},{orders:[{...order,fillVolume:1}]},{position:{quantity:1}}])assert.equal(quantityClickOrder({...state,...change},payload),null);
+});

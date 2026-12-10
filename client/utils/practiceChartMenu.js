@@ -8,6 +8,12 @@ const editableOrder=o=>manageableOrder(o)&&!(o.fillVolume>0)&&Number.isFinite(o.
 function resizeableOrder(state,o){
  return editableOrder(o)&&state.resizeEligible===true&&!state.position&&state.orders.length===1&&state.orders[0].providerId===o.providerId&&o.fillVolume===0&&o.parentOrderId==null;
 }
+// A native click is only an editor request for the exact displayed order.
+function quantityClickOrder(state,payload){
+ if(!state?.ready||!payload||typeof payload.orderId!=='string')return null;
+ const order=state.orders.find(o=>o.id===payload.orderId||'provider:'+state.accountId+':order:'+o.providerId===payload.orderId);
+ return resizeableOrder(state,order)&&payload.quantity===order.quantity&&payload.price===order.rawPrice?order:null;
+}
 function practiceChartDraftAllowed(state,draft){
  if(!state?.entryReady||!['long','short'].includes(draft.direction)||!['market','limit','stop_market'].includes(draft.type))return false;
  const {position,orders,price,spec,maxQuantity}=state;
@@ -53,4 +59,4 @@ function practiceChartMenu(context,read){
  if(opened.entryReady)items.push(...replayOrderMenu(clicked,price,presets,quantity,v=>formatMarketPrice(v,spec.decimals),draft=>invoke(s=>s.submit(draft),s=>practiceChartDraftAllowed(s,draft))(),{spec,position,maxQuantity,allowDraft:draft=>practiceChartDraftAllowed(opened,draft)}));
  return items;
 }
-module.exports={practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder};
+module.exports={practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder,quantityClickOrder};

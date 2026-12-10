@@ -71,10 +71,10 @@ const ReplayTradeCanvasGrid = ({
   position, closedTrades=[],
   pendingOrder,
   onActiveChartChange, onGoTo, jumpRevision=0,
-  onPracticeConfirmations, spec, currentPrice, chartMenuItems, onOrderModify, onOrderCancel, onPositionModify, onPositionClose,
+  onPracticeConfirmations, spec, currentPrice, chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderCancel, onPositionModify, onPositionClose,
 }) => {
   const interactionRef = useRef(null);
-  interactionRef.current = { chartMenuItems, onOrderModify, onOrderCancel, onPositionModify, onPositionClose, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, actionTrace };
+  interactionRef.current = { chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderCancel, onPositionModify, onPositionClose, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, actionTrace };
   const hostRef = useRef(null);
   const goToRef = useRef(null);
   const settingsRef = useRef(null);
@@ -554,7 +554,7 @@ const ReplayTradeCanvasGrid = ({
           }
         }
         chart.setTradingConfig({ lineButtons: { reverse: false, trailStop: false, addStops: true, cancel: true, close: true, removeStops: true } });
-        for(const name of ['orderModify','orderCancel','positionModify','positionClose'])chart.on(name,event=>routeChartIntent(widget,name,event));
+        for(const name of ['orderModify','orderQuantityClick','orderCancel','positionModify','positionClose'])chart.on(name,event=>routeChartIntent(widget,name,event));
         // Observe native intents that the host deliberately does not execute.
         // This helps identify a gesture handled by a non-host trading tool.
         for(const name of ['orderPlace','bracketPlace','positionReverse'])chart.on(name,event=>{

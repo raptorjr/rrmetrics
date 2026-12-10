@@ -92,7 +92,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
   },
  });
  // Do not replace native lines on every quote.
- const orders=(book?.orders??[]).map(o=>({...o,draggable:editable&&o.draggable&&(!practice||['limit','stop'].includes(o.type))}));
+ const orders=(book?.orders??[]).map(o=>({...o,draggable:editable&&o.draggable&&(!practice||['limit','stop'].includes(o.type)),...(o.quantityEditable?{quantityEditable:editable&&practice}: {})}));
  const positions=(book?.positions??[]).map(p=>({...p,pointValue:finite(spec.pointValue)?spec.pointValue:1}));
  if(JSON.stringify(chart.getOrders?.())!==JSON.stringify(orders))chart.setOrders(orders);
  if(JSON.stringify(chart.getPositions?.())!==JSON.stringify(positions))chart.setPositions(positions);

@@ -11,7 +11,7 @@ const {protectedControlCandidate,protectedMarketAction,protectedCloseAvailable,p
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
 const {formatMarketPrice}=require('../../utils/marketPriceFormat');
 const {skipPracticeConfirmation}=require('../../utils/practiceConfirmationPreferences');
-const {practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder}=require('../../utils/practiceChartMenu');
+const {practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder,quantityClickOrder}=require('../../utils/practiceChartMenu');
 const {authFetch}=require('../../helper');
 const {captureLiveEntryDrawings,saveLiveEntryDrawings}=require('../../utils/liveDrawingEvidence');
 const {captureLiveEntryStrategy,saveLiveEntryStrategy}=require('../../utils/liveStrategyEvidence');
@@ -125,6 +125,11 @@ function PracticeEntryTicket({confirmationPreferences,deviceAuth,connectionId,dr
    if(Number.isFinite(snapped)&&snapped>0&&snapped!==o.rawPrice)void previewAction({kind:'modify',orderId:o.providerId,price:snapped,expectedPrice:o.rawPrice,expectedSize:o.quantity});
   }else setEdit({id:o.providerId,price:String(o.rawPrice),originalPrice:o.rawPrice,quantity:String(o.quantity),originalQuantity:o.quantity,resize:resizeableOrder({resizeEligible,position,orders},o)});
  };
+ const openQuantityEditor=payload=>{
+  const o=quantityClickOrder({ready:canManage,accountId,resizeEligible,position,orders},payload);
+  if(!o){if(canManage)setError('Order context changed. Review the current working order.');return;}
+  setEdit({id:o.providerId,price:String(o.rawPrice),originalPrice:o.rawPrice,quantity:String(o.quantity),originalQuantity:o.quantity,resize:true,quantityOnly:true});
+ };
  const resize=(key,amount)=>{const o=findOrder(key);if(!canManage||!resizeableOrder({resizeEligible,position,orders},o)||!Number.isSafeInteger(amount)||amount<1||amount>maxQuantity||amount===o.quantity)return;
   void previewAction({kind:'modify',orderId:o.providerId,quantity:amount,expectedPrice:o.rawPrice,expectedSize:o.quantity});
  };
@@ -132,7 +137,7 @@ function PracticeEntryTicket({confirmationPreferences,deviceAuth,connectionId,dr
  useLayoutEffect(()=>{
   if(!actionRef)return;
   chartMenuState.current={...draftState,accountId,contractId,resizeEligible,ready:canManage,quantity,presets:quantityPresets,canClose:closeAllowed,canBreakeven:be,submit:draft=>preview(draft.direction,draft),modify,resize,cancel,close,breakeven,reject:setError};
-  const actions={contractId,accountId,modify,cancel,close,chartMenuItems:context=>practiceChartMenu(context,()=>chartMenuState.current)};
+  const actions={contractId,accountId,modify,cancel,close,openQuantityEditor,chartMenuItems:context=>practiceChartMenu(context,()=>chartMenuState.current)};
   actionRef.current=actions;
   return()=>{chartMenuState.current=null;if(actionRef.current===actions)actionRef.current=null;};
  });
@@ -234,15 +239,16 @@ function PracticeEntryTicket({confirmationPreferences,deviceAuth,connectionId,dr
   {protectedReview&&<AppModal title={protectedReview.kind==='protectedAdd'?'Add to protected position':protectedReview.kind==='protectedReduce'?'Reduce protected position':'Close protected position'} onCancel={()=>setProtectedReview(false)}><div className="space-y-3 text-sm"><p>Confirm these are native Position Brackets created in TopstepX, not independent orders, and that there are no other orders or positions in this Practice account. {protectedReview.kind==='protectedAdd'?'Add '+protectedReview.quantity+' contract(s) and verify both existing exits resize to '+(protectedReview.originalQuantity+protectedReview.quantity)+' at unchanged prices.':protectedReview.kind==='protectedReduce'?'Reduce by '+protectedReview.quantity+' contract(s) and verify both existing exits resize to '+(protectedReview.originalQuantity-protectedReview.quantity)+' at unchanged prices.':'Close the position and verify both existing exits are cancelled.'} If the resulting protection is incorrect, manage the remaining position and orders immediately in TopstepX. RR will not retry or send extra cancellations.</p><div className="flex justify-end gap-2"><button className={button} onClick={()=>setProtectedReview(false)}>Cancel</button><button className={button} disabled={!canReview||protectedReview.key!==protectedReviewKey(position,orders)} onClick={()=>{const {kind,positionId,key,quantity:reviewedQuantity}=protectedReview;if(key!==protectedReviewKey(position,orders)||!canReview)return;setProtectedReview(false);void previewAction({kind,positionId,nativeBracketConfirmed:true,...(kind==='protectedClose'?{}:{quantity:reviewedQuantity})});}}>I verified native brackets · Review action</button></div></div></AppModal>}
   {connected&&orders.length>0&&<p className="text-xs text-text-secondary">{protectedCandidate?'Native protection: select Market and the quantity to add or reduce, or close the position. RR verifies both existing exits; provider limits still apply.':'Position size changes are unavailable with these working orders.'} Existing stop and target orders can be edited or cancelled.</p>}
   <OpenTradingPositions positions={position?[{...position,closeDisabled:!canManage||!closeAllowed}]:[]} orders={orders.map(o=>({...o,cancelDisabled:!canManage||![1,4].includes(o.providerType)||![1,6].includes(o.providerStatus)}))} readOnly manageProvider={connected} onClose={(_market,id)=>close(id)} onCancel={(_market,id)=>cancel(id)} onModify={(_market,id)=>modify(id)} available={accountAvailable} staleSnapshot={staleSnapshot} compactMarkDetails liveMarks/>
-  {edit&&<AppModal title="Modify Practice order" onCancel={()=>setEdit(null)}><form className="space-y-3 text-sm" onSubmit={e=>{
+  {edit&&<AppModal title={edit.quantityOnly?"Change Practice order quantity":"Modify Practice order"} onCancel={()=>setEdit(null)}><form className="space-y-3 text-sm" onSubmit={e=>{
    e.preventDefault();
    const nextQuantity=Number(edit.quantity),nextPrice=Number(edit.price),resize=edit.resize&&nextQuantity!==edit.originalQuantity;
    if(resize&&(!Number.isSafeInteger(nextQuantity)||nextQuantity<1||nextQuantity>maxQuantity))return;
-   const action={kind:'modify',orderId:edit.id,price:nextPrice,expectedSize:edit.originalQuantity,expectedPrice:edit.originalPrice,...(resize?{quantity:nextQuantity}:{})};
+   if(!Number.isFinite(nextPrice)||nextPrice<=0||!resize&&nextPrice===edit.originalPrice||edit.quantityOnly&&!resize)return;
+   const action={kind:'modify',orderId:edit.id,...(edit.quantityOnly?{}:{price:nextPrice}),expectedSize:edit.originalQuantity,expectedPrice:edit.originalPrice,...(resize?{quantity:nextQuantity}:{})};
    setEdit(null);void previewAction(action);
-  }}><label className="block text-xs">New order price<input type="number" step={spec.tickSize} required value={edit.price} onChange={e=>setEdit(old=>({...old,price:e.target.value}))} className={field}/></label>
-  {edit.resize&&<><label className="block text-xs">Contracts<input type="number" min="1" max={maxQuantity} step="1" required value={edit.quantity} onChange={e=>setEdit(old=>({...old,quantity:e.target.value}))} className={field}/></label><p className="text-xs text-text-secondary">Quantity changes are available for a single unfilled entry in a flat Practice account, without linked orders. They require confirmation.</p></>}
-  <div className="flex justify-end gap-2"><button type="button" className={button} onClick={()=>setEdit(null)}>Cancel</button><button type="submit" className={button} disabled={!marketReady||blocked||busy}>Review change</button></div></form></AppModal>}
+  }}>{edit.quantityOnly?<p className="text-xs text-text-secondary">{marketLabel} · Order #{edit.id} · Price {formatMarketPrice(edit.originalPrice,spec.decimals)} (unchanged)</p>:<label className="block text-xs">New order price<input type="number" step={spec.tickSize} required value={edit.price} onChange={e=>setEdit(old=>({...old,price:e.target.value}))} className={field}/></label>}
+  {edit.resize&&<><div className="flex flex-wrap gap-2" aria-label="Contract quantity presets">{[...new Set([...quantityPresets,quantity,edit.originalQuantity])].filter(q=>Number.isSafeInteger(q)&&q>=1&&q<=maxQuantity).sort((a,b)=>a-b).map(q=><button key={q} type="button" aria-pressed={Number(edit.quantity)===q} className={button+(Number(edit.quantity)===q?" border-accent text-accent":"")} onClick={()=>setEdit(old=>({...old,quantity:String(q)}))}>{q}</button>)}</div><label className="block text-xs">Contracts<input type="number" min="1" max={maxQuantity} step="1" required value={edit.quantity} onChange={e=>setEdit(old=>({...old,quantity:e.target.value}))} className={field}/></label><p className="text-xs text-text-secondary">Quantity changes are available for a single unfilled entry in a flat Practice account, without linked orders. They require confirmation.</p></>}
+  <div className="flex justify-end gap-2"><button type="button" className={button} onClick={()=>setEdit(null)}>Cancel</button><button type="submit" className={button} disabled={!marketReady||blocked||busy||Number(edit.quantity)===edit.originalQuantity&&Number(edit.price)===edit.originalPrice}>Review change</button></div></form></AppModal>}
   {connected&&<button type="button" className={button} disabled={busy||!ready||!!ticket||!!edit||showEvidence||!!protectedReview} onClick={inspectProtection}>Inspect provider order evidence</button>}
   {showEvidence&&<AppModal title="Practice · read-only order evidence" busy={busy} onCancel={()=>setShowEvidence(false)}><div className="space-y-3 text-sm">
    <p className="text-xs text-text-secondary">{marketLabel} · Practice · read-only. No new login or order transmission.</p>
