@@ -81,7 +81,7 @@ test('replay chart preferences persist per profile, validate requests and surviv
     const presets=[1,5,10,100,150];
     assert.equal((await ticketPut(laptop,{presets})).status,200);
     assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
-    assert.deepEqual((await (await desktop.request(ticketUrl)).json()).settings,{presets,live:{MGC:{quantity:150,orderType:'limit'},MNQ:{quantity:2}}});
+    assert.deepEqual(await (await desktop.request(ticketUrl)).json(),{settings:{presets,live:{MGC:{quantity:150,orderType:'limit'},MNQ:{quantity:2}}}});
     assert.deepEqual(await (await other.request(ticketUrl)).json(),{settings:{}});
     for(const bad of [{instrument:'MGC',draft:{quantity:151}},{instrument:'MGC',draft:{orderType:'market',orderPrice:3800}},{instrument:'MGC',draft:{quantity:1.5}},{instrument:'__proto__',draft:{quantity:1}},{presets:[1,2,3,4,151]},{presets:[1,2,3,4]},{instrument:'MGC',draft:{orderType:'market'},userId:'other-profile'}])assert.equal((await ticketPut(desktop,bad)).status,400);
     const intro='/api/backtesting/virtual-introduction';

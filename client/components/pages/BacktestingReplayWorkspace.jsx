@@ -836,7 +836,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     const values = presetDraft.map(Number);
     if (!validPresets(values)) { setError('Presets must be five whole numbers from 1 to '+PRESET_MAX+'.'); return; }
     if(presetSaveRef.current)return;presetSaveRef.current=true;setSavingPresets(true);
-    try{const savedPrefs=await saveTicketPreferences(authFetch,{presets:values});if(presetAlive.current){setQuantityPresets(savedPrefs.presets);if(values[0]<=100)setQuantity(values[0]);setEditingPresets(false);setError('');}}
+    try{const savedPrefs=await saveTicketPreferences(authFetch,{presets:values});if(presetAlive.current){setQuantityPresets(savedPrefs.presets);if(values[0]<=100)setQuantity(current=>current===quantity?values[0]:current);setEditingPresets(false);setError('');}}
     catch{if(presetAlive.current)setError('Could not save shared presets. Previous presets retained; retry.');}
     finally{presetSaveRef.current=false;if(presetAlive.current)setSavingPresets(false);}
   };

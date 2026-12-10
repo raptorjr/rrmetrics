@@ -79,10 +79,12 @@ test('persistent replay accounts resume across clients, isolate trades and rejec
     const open={id:'replay-2',direction:'long',quantity:1,entryPrice:110,entryTime:time+120,stopPrice:105,targetPrice:120,realizedPnl:20,fills:[
       {direction:'long',quantity:2,price:110,time:time+120,kind:'entry'},
       {direction:'short',quantity:1,price:111,time:time+180,kind:'exit'}]};
-    const checkpoint={version:1,marketKey:'NQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index:3,barCount:11,time:time+180,orderSequence:2,quantity:1,quantityPresets:[1,2,3,5,10],speed:2,orderType:'market',orderPrice:'',position:open,pendingOrder:null,layout:{v:1,kind:'grid',layout:'1x2',cells:[{chart:{drawings:[{id:'drawing'}]}},{}]}};
+    const checkpoint={version:1,marketKey:'NQ::',timeframe:'1m',fingerprint:'a'.repeat(64),index:3,barCount:11,time:time+180,orderSequence:2,quantity:1,quantityPresets:[1,2,3,100,150],speed:2,orderType:'market',orderPrice:'',position:open,pendingOrder:null,layout:{v:1,kind:'grid',layout:'1x2',cells:[{chart:{drawings:[{id:'drawing'}]}},{}]}};
     const save=url+'/'+session.id+'/checkpoint', payload={revision:0,checkpoint,trades:[closed]};
     const sample=(tradeId:string,phase:string,activeMs:number)=>({tradeId,phase,activeMs,cycles:1,observedAt:Date.parse('2026-11-30T12:00:00Z')});
     const concentrationObservations=[sample('replay-1','entry',60000),sample('replay-1','exit',120000),sample('replay-2','entry',180000),sample('replay-99','entry',180000),sample('replay-2','exit',180000),sample('replay-2','entry',-1)];
+    assert.equal((await write(desktop,save,'PUT',{...payload,checkpoint:{...checkpoint,quantity:101}})).status,400);
+    assert.equal((await write(desktop,save,'PUT',{...payload,checkpoint:{...checkpoint,quantityPresets:[1,2,3,100,151]}})).status,400);
     const observed=await write(desktop,save,'PUT',{...payload,concentrationObservations});
     assert.equal(observed.status,200);assert.equal((await observed.json() as any).concentrationIgnored,3);
     const observationCount=(sid:string)=>(db.prepare('SELECT COUNT(*) AS n FROM replay_concentration_observations WHERE session_id=?').get(sid) as any).n;
