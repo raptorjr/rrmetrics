@@ -90,7 +90,7 @@ test('replay position details use a fixed header tooltip and never insert a stal
 
 test('automatic replay saves are silent on success but retain failure and partial-save warnings',()=>{
  assert.doesNotMatch(source,/savedStatus|setSavedStatus/);
- assert.ok(source.includes("setSaveError(result.concentrationIgnored?'Session saved, but some optional concentration evidence could not be saved.':'')"));
+ assert.ok(source.includes("setSaveError(result.concentrationIgnored||result.drawingSnapshotsIgnored||drawingQueue.current.omitted?'Session saved, but some optional review evidence could not be recorded.':'')"));
  assert.ok(source.includes('setSaveError(e.message);if(writer.current.conflict)setPlay(false);throw e;'));
  assert.ok(source.includes('{saveError&&<div role="alert"'));
  assert.ok(source.includes('if(await save(true)){await leaveFullscreen();onExit();}'));
