@@ -146,13 +146,14 @@ test('history collection progress is separate from technical diagnostics and ref
  assert.match(panel,/role="progressbar"/);
 });
 
-test('Practice acknowledgement automatically attempts one read-only verification without retrying the mutation',()=>{
+test('Practice acknowledgment hands off read-only verification without retrying the mutation',()=>{
  const ticket=read('../components/pages/PracticeEntryTicket.jsx');
- const submit=ticket.slice(ticket.indexOf('async function submit(){'),ticket.indexOf('async function reconcile(){'));
+ const submit=ticket.slice(ticket.indexOf('async function submit(){'),ticket.indexOf('async function inspectProtection(){'));
  assert.equal((submit.match(/s\.confirmPracticeCommand\(/g)||[]).length,1);
- assert.equal((submit.match(/await s\.reconcile\(/g)||[]).length,1);
- assert.ok(submit.indexOf('await s.confirmPracticeCommand')<submit.indexOf('await s.reconcile'));
- assert.match(submit,/verified\.outcome&&!verified\.locked/);
+ assert.equal((submit.match(/s\.submitDirect\(/g)||[]).length,1);
+ assert.equal((submit.match(/s\.reconcile\(/g)||[]).length,1);
+ assert.ok(submit.indexOf('await s.confirmPracticeCommand')<submit.indexOf('void settleAcknowledged'));
+ assert.match(submit,/verifyAcknowledgedInBackground\(\{reconcile:\(\)=>s\.reconcile\(\),canRetry:\(\)=>s\.canRetryVerification\(\),active\}\)/);
  assert.match(submit,/Verification unavailable/);
 });
 
