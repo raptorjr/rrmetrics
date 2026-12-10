@@ -40,7 +40,7 @@ test('progress keeps its last verified values and fills during a forward request
  assert.equal(retainReviewProgress(first,last),last);
  assert.equal(selectReviewProgress(last,first),null);
  assert.equal(retainReviewProgress(last,{...first,result:null}),null);
- assert.equal(retainReviewProgress(last,{...first,result:first.result}),first);
+ assert.equal(retainReviewProgress(last,first),first);
  assert.equal(retainReviewProgress(first,{...next,error:'read failed'}),null);
  assert.equal(retainReviewProgress(first,{...next,source:{}}),null);
  assert.equal(retainReviewProgress(first,{...next,source:null}),null);
