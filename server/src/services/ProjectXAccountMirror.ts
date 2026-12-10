@@ -65,7 +65,7 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
    const completeOrders=a.name==='PRACTICE'||/^PRAC-V2(?:-[A-Z0-9]+)*$/i.test(a.name);
    const [positionRows,orderRows]=await Promise.all([read('Position/searchOpen',{accountId:a.id},'positions'),completeOrders?read('Order/v2/query',{filter:{accountId:a.id,statuses:[1,6,7,8]},pageSize:500,pageOffset:0,includeTotalCount:true},'orders'):read('Order/searchOpen',{accountId:a.id},'orders')]);
    const positions=scoped(positionRows,a.id).map(p=>{
-    if(![1,2].includes(Number(p.type))||typeof p.type!=='number'||!finite(p.averagePrice))throw invalid();
+    if(!id(p.id)||!text(p.contractId,128)||!id(p.size)||![1,2].includes(Number(p.type))||typeof p.type!=='number'||!finite(p.averagePrice))throw invalid();
     return {id:p.id,contractId:p.contractId,side:p.type===1?'Long':'Short',size:p.size,averagePrice:p.averagePrice};
    });
    const orders=scoped(orderRows,a.id).map(o=>{
