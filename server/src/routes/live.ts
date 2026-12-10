@@ -349,7 +349,7 @@ live.post('/api/live/mirror',async c=>{
   mirrorAccounts.set(id,{owner:user.id,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),practiceEvidenceAccountIds:result.practiceEvidenceAccountIds,managementAnchors,at:Date.now(),historyAfter:result.history?.accountId??null});
   const accounts=result.accounts.map(a=>{
    const setting=px.account_settings?.[String(a.id)];
-   return {...a,displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
+   return {...a,practiceEligible:result.practiceEvidenceAccountIds.includes(a.id),displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
   });
   const {practiceEvidenceAccountIds:_practiceEvidenceAccountIds,...publicResult}=result;
   return c.json({...publicResult,accounts,managementAnchors:managementAnchors.map(publicManagementAnchor)});

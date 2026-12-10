@@ -315,7 +315,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
     const allowed=()=>skipPracticeConfirmation(preparedFast.action,getPreferences(),false);
     if(!allowed())fail('Practice confirmation preference changed. Review again.');
     const result=await sendValidated(preparedFast.command,fast.context,until,started,clock(),allowed,fast.valid);
-    if(!result.fastFallback)return {...result,preflightSource:'websocket-anchored'};
+    if(!result.fastFallback)return {...result,preflightSource:'websocket-anchored',fastAnchorSource:fast.source??'direct'};
    }
    const fallbackReason=fastPreflightStatus?.()??null;
    const context=await read(),stateDone=clock();

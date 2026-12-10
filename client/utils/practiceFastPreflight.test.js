@@ -30,3 +30,20 @@ test('anchor cannot span stream generation or account eligibility changes; flat 
  f.capture(flat,at,flatView,flatView);assert.ok(f.candidate(place));
  assert.equal(f.candidate({...place,positionId:2}),null);assert.equal(f.candidate({...place,brackets:{}}),null);
 });
+
+test('a fresh independently eligible background REST book can renew the stream fast path after the direct book expires',()=>{
+ let t=at,v=view;
+ const fast=createPracticeFastPreflight({getView:()=>v,now:()=>t});
+ fast.capture(context,t,view,view);
+ t+=20000;
+ const updated={...row.orders[0],size:3,updatedAt:t-500};
+ const fresh={accounts:[{...account,practiceEligible:true}],accountReceivedAt:t-100,snapshots:[{...row,receivedAt:t-100,orders:[updated]}]};
+ v={...view,rawSnapshot:fresh,snapshot:fresh,baselineAccountEvents:2,baselinePollStartedAt:t-200,diagnostics:{...view.diagnostics,counts:{account:2},lastRelayAt:t-50}};
+ const next={...action,expectedSize:3,quantity:4};
+ const candidate=fast.candidate(next);
+ assert.ok(candidate);assert.equal(candidate.source,'background-rest');assert.equal(candidate.context.orders[0].size,3);assert.equal(candidate.valid(),true);
+ for(const patch of [{baselineAccountEvents:1},{baselinePollStartedAt:t-16000},{rawSnapshot:{...fresh,accounts:[{...account,practiceEligible:false}]}},{rawSnapshot:{...fresh,snapshots:[{...fresh.snapshots[0],orderCoverage:'open-only'}]}},{snapshot:{...fresh,snapshots:[{...fresh.snapshots[0],orders:[{...updated,size:4}]}]}},{generation:{}}]){
+  const saved=v;v={...saved,...patch};assert.equal(candidate.valid(),false);assert.equal(fast.candidate(next),null);v=saved;
+ }
+ t=at+60001;assert.equal(candidate.valid(),false);assert.equal(fast.candidate(next),null);
+});

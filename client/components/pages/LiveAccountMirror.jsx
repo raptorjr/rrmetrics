@@ -231,12 +231,13 @@ function LiveAccountMirror({visible,onActivity}){
   clearTimeout(s.timer);s.running=true;s.dirty=false;patch(s,{busy:true,status:'Refreshing',lastRestStartedAt:Date.now()});
   let delay=30000;
   const orderBarrier=s.orderProjection.barrier(),positionBarrier=s.positionProjection.barrier(),health=s.fast?.connected?s.fast:null;
+  const baselineStartedAt=Date.now(),baselineAccountEvents=health?.diagnostics?.counts?.account;
   try{
    const data=await liveRequest('mirror',null,{connectionId:s.id},s.controller.signal);
    if(sessions.current.get(s.id)!==s)return;
    s.snapshot=mergeMirrorSnapshot(s.snapshot,data);
    s.orderProjection.reconcile(s.snapshot,orderBarrier);s.positionProjection.reconcile(s.snapshot,positionBarrier);
-   s.fastStale=false;if(health&&s.fast===health&&health.connected&&!health.unsafe)health.baselineReady=true;
+   s.fastStale=false;if(health&&s.fast===health&&health.connected&&!health.unsafe){health.baselineReady=true;health.baselineAccountEvents=health.diagnostics?.counts?.account===baselineAccountEvents?baselineAccountEvents:null;health.baselinePollStartedAt=baselineStartedAt;}
    patch(s,old=>({snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats(),lastRestCompletedAt:Date.now(),stale:false,retryAt:null,error:'',status:data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Connected',advisories:Object.fromEntries(Object.entries(old.advisories??{}).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false)))}));
    startUserStream(s,data);
    delay=data.nextPollMs+250;s.earliest=Date.now()+Math.max(3000,data.minPollMs??data.nextPollMs)+250;
@@ -283,7 +284,7 @@ function LiveAccountMirror({visible,onActivity}){
   const s=sessions.current.get(connectionId),h=s?.fast;
   if(!s||!h||s.controller.signal.aborted||s.stream?.signal.aborted)return null;
   const o=s.orderProjection.stats(),p=s.positionProjection.stats();
-  return {mode:s.mode,userStream:h.connected?'User WebSocket connected':'disconnected',stale:s.fastStale!==false,generation:h.generation,baselineReady:h.baselineReady,unsafe:h.unsafe,snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),diagnostics:h.diagnostics,orderConflicts:o.conflicts,positionConflicts:p.conflicts,orderRejected:o.rejected,positionRejected:p.rejected};
+  return {mode:s.mode,userStream:h.connected?'User WebSocket connected':'disconnected',stale:s.fastStale!==false,generation:h.generation,baselineReady:h.baselineReady,unsafe:h.unsafe,rawSnapshot:s.snapshot,baselineAccountEvents:h.baselineAccountEvents,baselinePollStartedAt:h.baselinePollStartedAt,snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),diagnostics:h.diagnostics,orderConflicts:o.conflicts,positionConflicts:p.conflicts,orderRejected:o.rejected,positionRejected:p.rejected};
  },[connectionId]);
  const copyUserDiagnostics=async()=>{
   try{
