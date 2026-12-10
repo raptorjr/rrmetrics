@@ -10,7 +10,7 @@ function safeValue(value:unknown,depth=0):boolean{
  if(Array.isArray(value))return value.length<=2000&&value.every(v=>safeValue(v,depth+1));
  return record(value)&&Object.keys(value).length<=200&&Object.entries(value).every(([k,v])=>!['__proto__','constructor','prototype'].includes(k)&&safeValue(v,depth+1));
 }
-function validDrawings(v:unknown):v is Json[]{
+export function validDrawings(v:unknown):v is Json[]{
  return Array.isArray(v)&&v.length<=200&&v.every(d=>record(d)&&typeof d.id==='string'&&d.id.length<=200&&typeof d.type==='string'&&d.type.length<=100&&Array.isArray(d.anchors)&&safeValue(d));
 }
 const fillOrderId=(trade:Json,fill:Json,index:number)=>fill.orderId??fill.strategyEvidence?.orderId??(index===0?trade.id:null);

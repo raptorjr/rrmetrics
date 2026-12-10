@@ -4,6 +4,7 @@ import {createRequire} from 'node:module';
 import type {Db} from '../db/connection';
 import {reconstructProjectXPositions,type ProjectXTradeLeg,type ReconstructedPosition} from './ProjectXReconstruction';
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
+import {matchLiveEntryDrawings} from '../db/live-drawing-evidence';
 const require=createRequire(import.meta.url);
 const {calculateTradeStats}=require('../../../client/utils/backtestingReplay.js') as {calculateTradeStats:(rows:{pnl:number}[])=>{total:number;wins:number;losses:number;breakeven:number;winRate:number;grossProfit:number;grossLoss:number;netPnl:number;profitFactor:number|null}};
 const {replayTradingDay}=require('../../../client/utils/replayDailyStats.js') as {replayTradingDay:(seconds:number)=>string|null};
@@ -81,4 +82,12 @@ export function readProjectXJournalHistory(db:Db,userId:string,connectionId:stri
  const selected=closed.slice(actualPage*HISTORY_PAGE_SIZE,(actualPage+1)*HISTORY_PAGE_SIZE);
  const ids=new Set(selected.flatMap(p=>p.tradeIds));
  return {...empty,page:actualPage,otherPage:actualOther,total:closed.length,otherTotal:other.length,trades:legs.filter(l=>ids.has(l.id)),grouped:{positions:selected,incomplete:meta.status==='incomplete'},otherExecutions:other.slice(actualOther*HISTORY_PAGE_SIZE,(actualOther+1)*HISTORY_PAGE_SIZE)};
+}
+
+// On-demand local review evidence, not a provider request or journal write.
+export function readProjectXJournalDrawingEvidence(db:Db,userId:string,connectionId:string,accountId:number,positionKey:string,overrides:readonly string[]=[],now=Date.now()){
+ const {legs,positions}=readJournalAccount(db,userId,connectionId,accountId,overrides,now);
+ const position=positions.find(p=>p.positionKey===positionKey);
+ if(!legs||!position)return null;
+ return {positionKey,contractId:position.contractId,observations:matchLiveEntryDrawings(db,connectionId,position,legs)};
 }

@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions} from './ProjectXJournalStatistics';
+import {saveLiveEntryDrawing,validateLiveEntryDrawing} from '../db/live-drawing-evidence';
+import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions,readProjectXJournalDrawingEvidence} from './ProjectXJournalStatistics';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
 const now=Date.parse('2026-12-07T16:00:00Z');
 function fixture(){
@@ -80,5 +81,30 @@ test('chart history is account and owner scoped and includes all available rows 
  assert.equal(readProjectXJournalHistory(db,'u','a',7,'account',0,0,[],now).grouped.positions.length,25);
  assert.equal(readProjectXJournalChartExecutions(db,'v','a',7,[],now).trades.length,0);
  assert.equal(readProjectXJournalChartExecutions(db,'u','a',99,[],now).status,'unimported');
+ db.close();
+});
+
+test('Live entry drawings join exact nonvoid canonical account/order/delivery evidence',()=>{
+ const {db,trade,put}=fixture();
+ db.exec('CREATE TABLE projectx_entry_drawing_evidence(broker_connection_id TEXT,account_id INTEGER,contract_id TEXT,order_id INTEGER,observed_at INTEGER,side INTEGER,quantity INTEGER,drawings_json TEXT,PRIMARY KEY(broker_connection_id,account_id,contract_id,order_id))');
+ const start='2026-12-07T10:00:00Z',exit='2026-12-07T11:00:00Z',contractId='CON.F.US.MGC.Z6',at=Date.parse(start)-1000;
+ trade('a',7,1,start,exit,20);trade('b',7,1,start,exit,30);trade('a',8,1,start,exit,40);
+ const p=readProjectXJournalHistory(db,'u','a',7,'account',0,0,[],now).grouped.positions[0];
+ const raw={connectionId:'a',accountId:7,contractId,orderId:1,observedAt:at,side:0,quantity:1,drawings:[{id:'line',type:'horizontalLine',anchors:[]}]};
+ const valid=validateLiveEntryDrawing(raw,at+1000)!;assert.ok(valid);
+ assert.equal(validateLiveEntryDrawing({...raw,quantity:151},at+1000),null);
+ assert.equal(validateLiveEntryDrawing({...raw,token:'not allowed'},at+1000),null);
+ assert.equal(saveLiveEntryDrawing(db,'v',valid),false);
+ assert.equal(saveLiveEntryDrawing(db,'u',valid),true);
+ assert.equal(saveLiveEntryDrawing(db,'u',valid),true);
+ assert.equal(saveLiveEntryDrawing(db,'u',{...valid,drawings:[]}),false);
+ assert.equal(saveLiveEntryDrawing(db,'u',{...valid,orderId:2,side:1}),true);
+ assert.deepEqual(readProjectXJournalDrawingEvidence(db,'u','a',7,p.positionKey,[],now)?.observations,[{orderId:1,observedAt:at,tradeIds:[1],drawings:raw.drawings}]);
+ assert.equal(readProjectXJournalDrawingEvidence(db,'v','a',7,p.positionKey,[],now),null);
+ assert.deepEqual(readProjectXJournalDrawingEvidence(db,'u','b',7,p.positionKey,[],now)?.observations,[]);
+ const rows=readProjectXJournalChartExecutions(db,'u','a',7,[],now).trades;
+ put('a',{...rows[0],voided:true});
+ assert.equal(readProjectXJournalDrawingEvidence(db,'u','a',7,p.positionKey,[],now),null);
+ assert.deepEqual(readProjectXJournalDrawingEvidence(db,'u','a',7,p.positionKey,['7:1'],now)?.observations,[]);
  db.close();
 });

@@ -706,6 +706,15 @@ CREATE TABLE IF NOT EXISTS replay_drawing_snapshots (
  PRIMARY KEY(session_id,trade_id,fill_index)
 );
 
+-- Original RR-originated Practice entry observations, independent of journal projections.
+CREATE TABLE IF NOT EXISTS projectx_entry_drawing_evidence (
+ broker_connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
+ account_id INTEGER NOT NULL, contract_id TEXT NOT NULL, order_id INTEGER NOT NULL,
+ observed_at INTEGER NOT NULL, side INTEGER NOT NULL CHECK(side IN (0,1)),
+ quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 150), drawings_json TEXT NOT NULL,
+ PRIMARY KEY(broker_connection_id,account_id,contract_id,order_id)
+);
+
 -- Original pending-entry observations survive checkpoint saves before fills.
 CREATE TABLE IF NOT EXISTS replay_submission_drawings (
  session_id TEXT NOT NULL REFERENCES replay_sessions(id) ON DELETE CASCADE,
