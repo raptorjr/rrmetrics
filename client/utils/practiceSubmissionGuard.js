@@ -1,7 +1,10 @@
 // Browser-origin interlock, deliberately global to all Practice accounts.
-// The v2 recovery marker contains only scoped command/evidence metadata.
+// The v3 recovery ledger contains only scoped command/evidence metadata.
+// Current callers still allow one unresolved action; never treat a multi-entry
+// ledger as recoverable through the legacy single-attempt UI.
 // No provider credential, token, or full provider payload is persisted.
 // It is a cooperative same-browser safeguard, not a provider idempotency key.
+const L=require('./practiceAttemptLedger');
 const KEY='rr:practice-unresolved:v1',LOCK='rr:practice-submission:v1';
 const fail=()=>{throw Error('Practice submission interlock unavailable or locked.');};
 function createPracticeSubmissionGuard({storage,locks,nonce}){
@@ -15,7 +18,12 @@ function createPracticeSubmissionGuard({storage,locks,nonce}){
   return locks.request(LOCK,{mode:'exclusive',ifAvailable:true},async lock=>{
    if(!lock||inLock)fail();
    if(mode==='new'?blocked():mode==='recover'?typeof expected!=='string'||marker()!==expected:!owns())fail();
-   if(mode==='recover')owned=expected;
+   if(mode==='recover'){
+    // Recovery remains single-record and cannot adopt an opaque, corrupted,
+    // or multi-entry ledger. A future multi-entry owner needs exact IDs.
+    const current=recovery();if(!current||current.marker!==expected)fail();
+    owned=expected;
+   }
    inLock=true;
    try{return await task();}finally{inLock=false;}
   });
@@ -24,7 +32,7 @@ function createPracticeSubmissionGuard({storage,locks,nonce}){
   if(!inLock||blocked())fail();
   const unique=nonce();
   if(typeof unique!=='string'||!unique||unique.length>128)fail();
-  const value=record===null?unique:JSON.stringify({version:2,nonce:unique,record});
+  const value=record===null?unique:L.encode(L.append(L.decode(null),unique,record));
   if(value.length>200000)fail();
   storage.setItem(KEY,value);
   if(marker()!==value)fail();
@@ -32,16 +40,21 @@ function createPracticeSubmissionGuard({storage,locks,nonce}){
  }
  function recovery(){
   try{
-   const raw=marker();if(typeof raw!=='string'||raw.length>200000)return null;
-   const parsed=JSON.parse(raw);
-   if(parsed?.version!==2||typeof parsed.nonce!=='string'||!parsed.record)return null;
-   return {marker:raw,record:parsed.record};
+   const raw=marker();if(raw===null)return null;
+   const ledger=L.decode(raw);
+   if(ledger.entries.length!==1)return null;
+   return {marker:raw,record:ledger.entries[0].record};
   }catch{return null;}
  }
+ // Read-only inspection; a malformed marker is distinguishable from empty.
+ // The existing single-attempt recovery API deliberately cannot adopt a
+ // multi-attempt ledger until the dependency/reconciliation flow is ready.
+ function recoveries(){try{return L.decode(marker()).entries;}catch{return null;}}
  function updateRecord(record){
   if(!inLock||!owns())fail();
   const current=recovery();if(!current)fail();
-  const value=JSON.stringify({...JSON.parse(current.marker),record});
+  const ledger=L.decode(current.marker),entry=ledger.entries[0];
+  const value=L.encode(L.update(ledger,entry.nonce,entry.revision,record));
   if(value.length>200000)fail();
   storage.setItem(KEY,value);if(marker()!==value)fail();owned=value;
  }
@@ -51,7 +64,7 @@ function createPracticeSubmissionGuard({storage,locks,nonce}){
   if(marker()!==null)fail();
   owned=null;
  }
- return {blocked,owns,recovery,runNew:task=>run('new',task),runOwned:task=>run('owned',task),runRecovery:(expected,task)=>run('recover',task,expected),mark,updateRecord,clearVerified};
+ return {blocked,owns,recovery,recoveries,runNew:task=>run('new',task),runOwned:task=>run('owned',task),runRecovery:(expected,task)=>run('recover',task,expected),mark,updateRecord,clearVerified};
 }
 function browserPracticeGuard(){
  try{return createPracticeSubmissionGuard({storage:window.localStorage,locks:navigator.locks,nonce:()=>window.crypto.randomUUID()});}

@@ -45,3 +45,28 @@ test('recovery record survives new guard, cannot be adopted while another tab se
  await b.runRecovery(b.recovery().marker,()=>{assert.equal(b.owns(),true);b.clearVerified();});
  assert.equal(a.blocked(),false);
 });
+
+test('durable records use v3 revisions and recover from a v2 marker without loss',async()=>{
+ const f=fixture(),a=f.guard(),b=f.guard();
+ const old={version:2,nonce:'old',record:{scope:'fixture',ack:false}};
+ f.data.set(KEY,JSON.stringify(old));
+ assert.deepEqual(a.recovery().record,old.record);
+ await a.runRecovery(a.recovery().marker,()=>a.updateRecord({...old.record,ack:true}));
+ const parsed=JSON.parse(f.data.get(KEY));assert.equal(parsed.version,3);
+ assert.deepEqual(parsed.entries,[{nonce:'old',revision:1,record:{scope:'fixture',ack:true}}]);
+ await b.runRecovery(b.recovery().marker,()=>b.clearVerified());
+ assert.equal(a.blocked(),false);
+ await a.runNew(()=>a.mark({scope:'fresh'}));
+ assert.equal(JSON.parse(f.data.get(KEY)).entries[0].revision,0);
+});
+test('a multi-attempt or malformed ledger blocks old single-record recovery instead of clearing unrelated attempts',async()=>{
+ const f=fixture(),a=f.guard(),L=require('./practiceAttemptLedger');
+ const multi=L.encode(L.append(L.append(L.decode(null),'first',{ack:true}),'second',{ack:false}));
+ f.data.set(KEY,multi);
+ assert.equal(a.blocked(),true);assert.equal(a.recovery(),null);assert.equal(a.recoveries().length,2);
+ await assert.rejects(a.runNew(()=>assert.fail('sent')));
+ await assert.rejects(a.runRecovery(multi,()=>assert.fail('adopted')));
+ assert.equal(f.data.get(KEY),multi);
+ f.data.set(KEY,'{"version":3,"entries":[]}');assert.equal(a.recoveries(),null);
+ await assert.rejects(a.runRecovery(f.data.get(KEY),()=>assert.fail('adopted')));
+});

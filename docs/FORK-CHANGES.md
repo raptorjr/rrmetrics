@@ -1181,3 +1181,7 @@ Enable existing anchored fast path by default, with opt-out under latency diagno
 User Hub account/order/position events now wake the browser relay immediately, with short burst coalescing, while idle checks and heartbeat remain unchanged.
 
 The ordinary Practice fast path can reuse a fresh complete background REST account snapshot that matches the current WebSocket book and an independently device-verified exact contract. Strict eligibility, freshness and account-event barriers retain automatic REST fallback without extra provider requests.
+
+### Multi-attempt execution foundation
+
+Durable Practice recovery storage uses a bounded version-3 attempt ledger at the existing key, with per-entry identity and revision, backward-compatible v2 adoption and fail-closed handling of corruption. Single-attempt submission/recovery remains enforced until exact WebSocket event receipts and multi-attempt reconciliation/recovery are implemented. No provider action or deployment.
