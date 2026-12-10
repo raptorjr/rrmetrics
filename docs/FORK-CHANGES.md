@@ -1199,3 +1199,5 @@ Working orders: remove list Edit buttons, retain cancellation and chart-based or
 Native Auto OCO entry groundwork: strict flat-account tick-based fixed/trailing SL + limit TP, explicit parent/child reconciliation; separate from existing Position Bracket behavior. No account-setting changes or independent synthetic exits.
 
 Expose explicit optional native Auto OCO bracket draft in Practice trading panel/chart menu (market, limit, stop; fixed/trailing SL plus limit TP). Owner must confirm account mode; existing Position Brackets and ordinary entries remain unchanged. Revalidate pending entry side at send and report unresolved protection.
+
+Native trailing child amendments use explicit shared-parent position/target proof and guarded price-only mutation; linked cancellations and suspended children reconcile through exact evidence. Parent drag disabled when children are present. No position-bracket conversion or Auto OCO scale/flatten assumption.

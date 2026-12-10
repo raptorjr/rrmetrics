@@ -37,4 +37,13 @@ function bracketEntryPriceValid(body,mark){
  if(body.type===4)return positive(body.stopPrice)&&(body.side===0?body.stopPrice>mark:body.stopPrice<mark);
  return false;
 }
-module.exports={bracketEntryPriceValid,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS,validTicks,bracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat};
+// A full-size active trailing exit can only be amended in the initial
+// scope when its exact parent-linked target and net position are present.
+function nativeTrailingExit(context,orderId){
+ const {orders,positions,accountId,contractId}=context??{};
+ if(!Array.isArray(orders)||orders.length!==2||!Array.isArray(positions)||positions.length!==1)return false;
+ const p=positions[0],stop=orders.find(o=>o.id===orderId),target=orders.find(o=>o.id!==orderId);
+ if(!p||p.accountId!==accountId||p.contractId!==contractId||![1,2].includes(p.type)||!Number.isSafeInteger(p.size)||p.size<1||!positive(p.averagePrice)||!stop||stop.type!==5||!target||target.type!==1||!Number.isSafeInteger(stop.parentOrderId)||stop.parentOrderId<=0||target.parentOrderId!==stop.parentOrderId||!positive(stop.trailPrice)||!positive(target.limitPrice))return false;
+ return orders.every(o=>o.accountId===accountId&&o.contractId===contractId&&o.size===p.size&&o.side===(p.type===1?1:0)&&[1,6].includes(o.status)&&o.fillVolume===0)&&stop.id!==target.id&&(stop.linkedOrderId==null||stop.linkedOrderId===target.id)&&(target.linkedOrderId==null||target.linkedOrderId===stop.id);
+}
+module.exports={nativeTrailingExit,bracketEntryPriceValid,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS,validTicks,bracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat};
