@@ -1149,3 +1149,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - RR Practice entry and scale-in submissions now record optional original advisory strategy answers independently of chart drawings, matched to canonical provider executions and shown separately from retrospective review.
 
 - Added append-only Practice management and exit-condition observations anchored to a fresh exact open execution prefix, with chronological review stages and conservative rejection of stale/corrected identities. No automatic exit-order attribution.
+
+- Pin verified TradeCanvas preview 7861af1. Matching-symbol crosshair time and price are clipped independently; ATR and other price-unit legend/Data Window values use the instrument's precision without rounding calculations or changing RSI/volume formatting. Folded indicator panes no longer reserve axis width for hidden labels. All library CI/test workflows passed; RR integration CI pending.
