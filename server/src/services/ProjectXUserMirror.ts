@@ -152,3 +152,21 @@ export async function connectUserMirror(token:string,accountIds:number[],signal:
   return hub;
  }catch(e){hub.close();throw e;}
 }
+
+/** Retain a wake arriving before the consumer waits; coalesce event bursts. */
+export function createUserRelayWake(signal:AbortSignal){
+ let pending=false,waiting:(()=>void)|null=null;
+ const notify=()=>{if(signal.aborted)return;if(waiting)waiting();else pending=true;};
+ const wait=(ms:number):Promise<void>=>{
+  if(signal.aborted||pending){pending=false;return Promise.resolve();}
+  if(waiting)throw Error('Concurrent relay wait');
+  return new Promise(resolve=>{
+   let timer:ReturnType<typeof setTimeout>;
+   const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);waiting=null;resolve();};
+   waiting=done;timer=setTimeout(done,ms);
+   signal.addEventListener('abort',done,{once:true});
+   if(signal.aborted)done();
+  });
+ };
+ return {notify,wait};
+}

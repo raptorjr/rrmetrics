@@ -1177,3 +1177,5 @@ Temporary explicit Practice ticket opt-in reuses only recent complete direct RES
 ### Quiet WebSocket-first Practice workflow
 
 Enable existing anchored fast path by default, with opt-out under latency diagnostics. Normal acknowledged submissions hand off to quiet bounded read-only reconciliation; do not show routine success/verification text or clear previous diagnostics while a new action runs. Slow or unresolved verification, rejection, expiry and terminal partial fills remain actionable. The existing durable single-attempt guard still protects subsequent sends; concurrent unresolved mutations remain deferred. Copy report now records actual preflight source, fallback and verification outcome. No broker calls/deployment by development agent.
+
+User Hub account/order/position events now wake the browser relay immediately, with short burst coalescing, while idle checks and heartbeat remain unchanged.

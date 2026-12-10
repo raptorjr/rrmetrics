@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {connectUserMirror,createUserMirrorEvents,normalizeMonitorIds,normalizeStreamOrder,normalizeStreamPosition} from './ProjectXUserMirror';
+import {connectUserMirror,createUserMirrorEvents,normalizeMonitorIds,normalizeStreamOrder,normalizeStreamPosition,createUserRelayWake} from './ProjectXUserMirror';
 test('one User hub subscribes to all monitored accounts, with no login or market calls',async()=>{
  const calls:unknown[]=[];let opened=0,closed=false;
  const hub=await connectUserMirror('fixture',[7,8],new AbortController().signal,()=>{},async(token)=>{
@@ -97,4 +97,12 @@ test('position stream accepts full scoped position updates and explicit zero siz
  for(const bad of [{...p,accountId:8},{...p,size:-1},{...p,averagePrice:null},{data:p,id:99}])assert.equal(normalizeStreamPosition([bad],allowed),null);
  events.event('GatewayUserPosition',[{data:p}]);events.event('GatewayUserPosition',[{...p,size:0}]);events.event('GatewayUserPosition',[{}]);
  const batch=events.drain();assert.equal(batch.positions.length,2);assert.equal(batch.rejectedPositions,1);assert.equal(batch.positions[1].position,null);assert.deepEqual(events.drain().positions,[]);
+});
+
+test('User relay wakes immediately, coalesces bursts and releases pending wait on abort',async()=>{
+ const controller=new AbortController(),wake=createUserRelayWake(controller.signal);
+ wake.notify();wake.notify();await wake.wait(60000);
+ let settled=false;const pending=wake.wait(60000).then(()=>{settled=true;});
+ await Promise.resolve();assert.equal(settled,false);wake.notify();await pending;assert.equal(settled,true);
+ const aborted=wake.wait(60000);controller.abort();await aborted;await wake.wait(60000);
 });

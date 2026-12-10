@@ -13,7 +13,7 @@ import {validateManagementObservation,saveLiveManagementObservation} from '../db
 import {validateLiveEntryStrategy,saveLiveEntryStrategy} from '../db/live-strategy-evidence';
 import {validateLiveEntryDrawing,saveLiveEntryDrawing} from '../db/live-drawing-evidence';
 import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions,readProjectXJournalDrawingEvidence,accessProjectXJournalReview,projectXJournalReviewSummaries} from '../services/ProjectXJournalStatistics';
-import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents } from '../services/ProjectXUserMirror';
+import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents,createUserRelayWake } from '../services/ProjectXUserMirror';
 import {connectMarketMirror,createMarketMirrorEvents} from '../services/ProjectXMarketMirror';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
 import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
@@ -286,19 +286,22 @@ live.post('/api/live/mirror-events',async c=>{
  userStreamActive.add(id);
  c.header('X-Accel-Buffering','no');
  return streamSSE(c,async stream=>{
-  const controller=new AbortController(),events=createUserMirrorEvents(known.monitored);
+  const controller=new AbortController(),events=createUserMirrorEvents(known.monitored),wake=createUserRelayWake(controller.signal);
   let hub:Awaited<ReturnType<typeof connectUserMirror>>|undefined;
   const send=async(status:string,reason?:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(reason?{reason}:{})})});};
-  const event=(target:string,args:unknown)=>{events.event(target,args);if(target==='GatewayLogout')expireLiveProviderToken(db,id,px.access_token!);};
+  const event=(target:string,args:unknown)=>{events.event(target,args);if(target==='GatewayLogout')expireLiveProviderToken(db,id,px.access_token!);wake.notify();};
   stream.onAbort(()=>{controller.abort();hub?.close();});
   try{
    await send('connecting');
    hub=await connectUserMirror(token,known.monitored,controller.signal,event);
-   if(!events.revoked()&&authorized()&&hub.isOpen())await send('connected');let last=Date.now();
+   if(!events.revoked()&&authorized()&&hub.isOpen())await send('connected');let last=Date.now(),lastUnknown=0;
    while(!controller.signal.aborted&&hub.isOpen()&&authorized()&&!events.revoked()){
-    await stream.sleep(250);if(controller.signal.aborted||!hub.isOpen()||!authorized()||events.revoked())break;
+    await wake.wait(250);
+    // Keep idle authorization checks; coalesce a burst to at most 40 frames/s.
+    const spacing=25-(Date.now()-last);if(spacing>0)await stream.sleep(spacing);
+    if(controller.signal.aborted||!hub.isOpen()||!authorized()||events.revoked())break;
     const batch=events.drain();
-    if(batch.dirty||batch.revoked||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:batch.revoked?'revoked':'connected',...batch})});last=Date.now();}
+    if(batch.dirty||batch.revoked||batch.diagnostics.unrecognizedCount!==lastUnknown||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:batch.revoked?'revoked':'connected',...batch})});last=Date.now();lastUnknown=batch.diagnostics.unrecognizedCount;}
    }
    if(!controller.signal.aborted){
     const renewed=accessAuthorized()&&liveStoredTokenState(db,id,px.access_token!)==='renewed';
