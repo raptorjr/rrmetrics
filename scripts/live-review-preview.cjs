@@ -98,7 +98,7 @@ async function run(){
   await page.getByRole('button',{name:'Reviewed',exact:true}).waitFor();
   // Actual Virtual review: original indicators and drawings survive scrub
   // updates; backwards clipping never leaves a later bar in the chart.
-  await page.evaluate(()=>{localStorage.removeItem('rr:replay-chart-theme');window.applyReviewFixtureTheme('dark');localStorage.setItem('rr:shared-chart-settings:v1:look:dark',JSON.stringify({'candle.upColor':'#123456'}));});
+  await page.evaluate(()=>{localStorage.removeItem('rr:replay-chart-theme');window.applyReviewFixtureTheme('dark');localStorage.setItem('rr:shared-chart-settings:v1:look:dark',JSON.stringify({'series.candlestick.upColor':'#123456'}));});
   await page.getByRole('button',{name:'Open Virtual review'}).click();
   const virtualDialog=page.getByRole('dialog',{name:'Trade review',exact:true});
   const readChart=()=>page.evaluate(()=>window.reviewChart?.());
@@ -110,7 +110,7 @@ async function run(){
   // the destroyed entry-stage widget as the baseline for management scrubbing.
   await page.waitForFunction(readyAt,{time:virtual.entryTime*1000,excludeWidget:entryWidget});
   const initial=await readChart();assert.equal(initial.theme.name,'dark');assert.equal(initial.theme.background,'#1c2732');
-  assert.equal(initial.overrides['candle.upColor'],'#123456');
+  assert.equal(initial.overrides['series.candlestick.upColor'],'#123456');
   const chartRoot=virtualDialog.locator('[data-review-workspace] .tcw-root');
   const chrome=await chartRoot.evaluate(el=>getComputedStyle(el).getPropertyValue('--tcw-bg').trim());
   assert.equal(chrome,'rgb(28 39 50)');

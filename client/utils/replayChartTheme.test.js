@@ -58,9 +58,9 @@ test('Live and Virtual share the same chart chrome palettes',()=>{
 test('review uses the trading grid confirmed look for each mode, without carrying the other mode overrides',()=>{
  const {applyReviewChartTheme,readSharedChartLook}=require('./replayChartTheme');
  const {PRESETS}=require('../../shared/appThemes');
- const data=new Map([['rr:shared-chart-settings:v1:look:dark',JSON.stringify({'candle.upColor':'#123456'})],['rr:shared-chart-settings:v1:look:light',JSON.stringify({'candle.upColor':'#654321'})]]);
+ const data=new Map([['rr:shared-chart-settings:v1:look:dark',JSON.stringify({'series.candlestick.upColor':'#123456'})],['rr:shared-chart-settings:v1:look:light',JSON.stringify({'series.candlestick.upColor':'#654321'})]]);
  const storage={getItem:k=>data.get(k)},calls=[],widget={setTheme:t=>calls.push(t.background),getChart:()=>({setOverrides:(look,options)=>calls.push({look,options})})};
  applyReviewChartTheme(widget,PRESETS[1],'dark',storage);applyReviewChartTheme(widget,PRESETS[1],'light',storage);
- assert.deepEqual(calls,[PRESETS[1].palettes.dark.bgSurface,{look:{'candle.upColor':'#123456'},options:{layer:'user'}},PRESETS[1].palettes.light.bgSurface,{look:{'candle.upColor':'#654321'},options:{layer:'user'}}]);
+ assert.deepEqual(calls,[PRESETS[1].palettes.dark.bgSurface,{look:{'series.candlestick.upColor':'#123456'},options:{layer:'user'}},PRESETS[1].palettes.light.bgSurface,{look:{'series.candlestick.upColor':'#654321'},options:{layer:'user'}}]);
  data.set('rr:shared-chart-settings:v1:look:dark','not json');assert.deepEqual(readSharedChartLook('dark',storage),{});
 });
