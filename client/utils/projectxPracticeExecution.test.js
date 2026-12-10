@@ -402,7 +402,11 @@ test('same-direction scaling uses an explicit position identity and never crosse
  const state={...context(),positions:[p]},action={...place,positionId:p.id};
  assert.equal(preparePracticeCommand(action,state).body.size,2);
  assert.throws(()=>preparePracticeCommand({...action,side:'sell'},state),/Existing position/);
- assert.throws(()=>preparePracticeCommand({...action,quantity:13},state),/Existing position/);
+ assert.equal(preparePracticeCommand({...action,quantity:147},state).body.size,147);
+ assert.throws(()=>preparePracticeCommand({...action,quantity:148},state),/Existing position/);
+ const miniId='CON.F.US.GC.G27',miniState={...state,contractId:miniId,positions:[{...p,contractId:miniId}]};
+ assert.equal(preparePracticeCommand({...action,quantity:12},miniState).body.size,12);
+ assert.throws(()=>preparePracticeCommand({...action,quantity:13},miniState),/Existing position/);
  assert.throws(()=>preparePracticeCommand({...action,positionId:p.id+1},state),/Existing position/);
  assert.throws(()=>preparePracticeCommand(action,{...state,orders:[orderRow]}),/working order/);
  assert.throws(()=>preparePracticeCommand(action,context()),/no longer/);
