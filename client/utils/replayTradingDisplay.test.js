@@ -64,6 +64,7 @@ test('saved confirmation preferences round trip; old or malformed records defaul
 
 
 test('crosshair synchronization defaults to time, saves all three modes and ignores malformed values',async()=>{
+ const {loadReplayChartPreferences,saveReplayChartPreferences}=require('./replayTradingDisplay');
  let saved={};const request=async(_url,options)=>{if(options?.method==='PUT')saved=JSON.parse(options.body);return {ok:true,json:async()=>({settings:saved})};};
  assert.equal((await loadReplayChartPreferences(request)).crosshairSync,'time');
  for(const mode of ['both','off','time']){assert.equal((await saveReplayChartPreferences(['currency'],{},request,'right',true,undefined,undefined,mode)).crosshairSync,mode);assert.equal((await loadReplayChartPreferences(request)).crosshairSync,mode);}
