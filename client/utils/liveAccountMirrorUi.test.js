@@ -174,3 +174,18 @@ test('only direct same-order continuations can proceed while quiet verification 
  assert.match(p,/continuationAllows\('modify'\)/);assert.match(p,/continuationAllows\('cancel'\)/);
  assert.match(p,/marketReady\|\|busy\|\|settling\|\|blocked/);
 });
+
+test('working-order list reserves cancel space and wraps details; edits are chart-only including native trailing stops',()=>{
+ const panel=read('../components/shared/OpenTradingPositions.jsx'),ticket=read('../components/pages/PracticeEntryTicket.jsx'),menu=read('../utils/practiceChartMenu.js');
+ const orders=panel.slice(panel.indexOf('Working orders'));
+ assert.doesNotMatch(panel,/onModify|>Edit<|trailEditable/);
+ assert.match(orders,/grid-cols-\[auto_minmax\(0,1fr\)_auto\]/);
+ assert.match(orders,/flex-wrap.*min-w-0/);
+ assert.match(orders,/min-w-0 break-words tabular-nums/);
+ assert.match(orders,/shrink-0.*aria-label=\{'Cancel /);
+ assert.match(orders,/if\(!readOnly\|\|manageProvider\)onCancel/);
+ const row=ticket.split('\n').find(line=>line.includes('<OpenTradingPositions'));
+ assert.ok(row);assert.doesNotMatch(row,/onModify|trailEditable/);
+ assert.match(menu,/o.providerType===5&&opened.canEditTrail/);
+ assert.match(menu,/onSelect:invoke\(s=>s.modify\(o.id\)/);
+});

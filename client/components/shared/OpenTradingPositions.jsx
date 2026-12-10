@@ -2,7 +2,7 @@ const React=require('react');
 const InfoTooltip=require('./InfoTooltip');
 const {formatMarketPrice,marketDecimals}=require('../../utils/marketPriceFormat');
 const money=n=>Number.isFinite(n)?(n<0?'-$':'$')+Math.abs(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
-function OpenTradingPositions({positions,orders=[],onClose,onCancel,onModify,manageProvider=false,compactMarkDetails=false,liveMarks=false,readOnly=false,available=true,staleSnapshot=false}){
+function OpenTradingPositions({positions,orders=[],onClose,onCancel,manageProvider=false,compactMarkDetails=false,liveMarks=false,readOnly=false,available=true,staleSnapshot=false}){
  const total=positions.every(p=>Number.isFinite(p.unrealizedPnl))?positions.reduce((sum,p)=>sum+p.unrealizedPnl,0):null;
  const color=n=>n==null?'text-text-secondary':n<0?'text-negative':'text-positive';
  return <section className="rounded-lg border border-border bg-bg-surface p-3 text-xs space-y-2">
@@ -20,7 +20,14 @@ function OpenTradingPositions({positions,orders=[],onClose,onCancel,onModify,man
    const price=readOnly?(o.priceLabel??'—'):formatMarketPrice(o.triggerPrice,marketDecimals(o.marketKey,o));
    const side=o.direction==='long'?'Buy':'Sell',exitRole=readOnly?o.exitRole:null,kind=readOnly?(o.typeLabel??'Order'):o.type==='limit'?'Limit':'Stop';
    const description=(exitRole?exitRole+' (potential exit) · ':'')+side+' '+o.quantity+' '+o.label+' '+kind+' @ '+price+(o.intent==='reduce'?' · Reduce only':'');
-   return <div key={o.id} className="flex items-center gap-2" title={description}><span className={'shrink-0 '+(exitRole==='SL'?'text-negative':exitRole==='TP'?'text-positive':o.direction==='long'?'text-positive':'text-negative')}>{exitRole??side} × {o.quantity}</span><span className="flex-1 min-w-0 truncate">{o.label} · {kind}{o.intent==='reduce'?' · Reduce':''}{readOnly&&Number.isFinite(o.fillVolume)&&o.fillVolume>0&&<span className="block text-[10px] text-text-secondary">Filled {o.fillVolume} / {o.quantity}</span>}</span><span className="tabular-nums whitespace-nowrap">{price}</span>{manageProvider&&onModify&&([1,4].includes(o.providerType)||o.providerType===5&&o.trailEditable===true)&&<button type="button" disabled={o.cancelDisabled||o.fillVolume>0} title={o.fillVolume>0?'Cancel the unfilled remainder before modifying':undefined} className="px-2 py-1 border border-border rounded disabled:opacity-40" aria-label={'Modify '+description} onClick={()=>onModify(o.marketKey,o.id)}>Edit</button>}<button type="button" disabled={(!manageProvider&&readOnly)||o.cancelDisabled} title={readOnly&&!manageProvider?'Read-only · cancel in TopstepX':undefined} className="px-2 py-1 border border-border rounded disabled:opacity-40" aria-label={'Cancel '+description+' #'+o.id} onClick={()=>{if(!readOnly||manageProvider)onCancel?.(o.marketKey,o.id);}}>×</button></div>;
+   return <div key={o.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 min-w-0" title={description}>
+    <span className={'whitespace-nowrap '+(exitRole==='SL'?'text-negative':exitRole==='TP'?'text-positive':o.direction==='long'?'text-positive':'text-negative')}>{exitRole??side} × {o.quantity}</span>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0 min-w-0">
+     <span className="min-w-0 break-words">{o.label} · {kind}{o.intent==='reduce'?' · Reduce':''}{readOnly&&Number.isFinite(o.fillVolume)&&o.fillVolume>0&&<span className="block text-[10px] text-text-secondary">Filled {o.fillVolume} / {o.quantity}</span>}</span>
+     <span className="min-w-0 break-words tabular-nums">{price}</span>
+    </div>
+    <button type="button" disabled={(!manageProvider&&readOnly)||o.cancelDisabled} title={readOnly&&!manageProvider?'Read-only · cancel in TopstepX':undefined} className="shrink-0 px-2 py-1 border border-border rounded disabled:opacity-40" aria-label={'Cancel '+description+' #'+o.id} onClick={()=>{if(!readOnly||manageProvider)onCancel?.(o.marketKey,o.id);}}>×</button>
+   </div>;
   })}</>}
  </section>;
 }
