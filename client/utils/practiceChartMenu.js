@@ -3,8 +3,8 @@ const {replayOrderMenu,snapReplayPrice,validateReplayOrderDraft}=require('./back
 const {protectedMarketAction}=require('./practiceProtectedControls');
 const {formatMarketPrice}=require('./marketPriceFormat');
 
-const manageableOrder=o=>!!o&&[1,4].includes(o.providerType)&&[1,6].includes(o.providerStatus);
-const editableOrder=o=>manageableOrder(o)&&!(o.fillVolume>0)&&Number.isFinite(o.rawPrice)&&o.rawPrice>0;
+const manageableOrder=o=>!!o&&[1,4,5].includes(o.providerType)&&[1,6].includes(o.providerStatus);
+const editableOrder=o=>manageableOrder(o)&&[1,4].includes(o.providerType)&&!(o.fillVolume>0)&&Number.isFinite(o.rawPrice)&&o.rawPrice>0;
 function resizeableOrder(state,o){
  return editableOrder(o)&&state.resizeEligible===true&&!state.position&&state.orders.length===1&&state.orders[0].providerId===o.providerId&&o.fillVolume===0&&o.parentOrderId==null;
 }
@@ -39,7 +39,7 @@ function practiceChartDraftAllowed(state,draft){
 }
 function menuBookKey({accountId,contractId,position,orders,resizeEligible}){
  return JSON.stringify([accountId,contractId,position?[position.providerId,position.direction,position.quantity,position.entryPrice]:null,
-  orders.map(o=>[o.providerId,o.providerType,o.providerStatus,o.direction,o.quantity,o.rawPrice,o.fillVolume,o.parentOrderId,o.exitRole]).sort((a,b)=>a[0]-b[0]),resizeEligible]);
+  orders.map(o=>[o.providerId,o.providerType,o.providerStatus,o.direction,o.quantity,o.rawPrice,o.fillVolume,o.parentOrderId,o.exitRole,o.trailDistance,o.linkedOrderId]).sort((a,b)=>a[0]-b[0]),resizeEligible]);
 }
 function practiceChartMenu(context,read){
  const opened=read();
@@ -60,8 +60,9 @@ function practiceChartMenu(context,read){
  const items=[];
  if(position&&opened.canClose)items.push({label:'Close position',onSelect:invoke(s=>s.close(position.id),s=>s.canClose)});
  if(opened.canBreakeven)items.push({label:'Move to breakeven',onSelect:invoke(s=>s.breakeven(),s=>s.canBreakeven)});
- const name=o=>(o.exitRole==='SL'?'stop-loss':o.exitRole==='TP'?'take-profit':(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' '+(o.providerType===1?'limit':'stop'))+' @ '+formatMarketPrice(o.rawPrice,spec.decimals);
+ const name=o=>o.providerType===5?(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' trailing stop · distance '+formatMarketPrice(o.trailDistance,spec.decimals):(o.exitRole==='SL'?'stop-loss':o.exitRole==='TP'?'take-profit':(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' '+(o.providerType===1?'limit':'stop'))+' @ '+formatMarketPrice(o.rawPrice,spec.decimals);
  for(const o of orders.filter(manageableOrder)){
+  if(o.providerType===5&&opened.canEditTrail?.(o))items.push({label:'Edit '+name(o),onSelect:invoke(s=>s.modify(o.id),s=>s.canEditTrail?.(s.orders.find(row=>row.providerId===o.providerId)))});
   if(editableOrder(o))items.push({label:'Edit '+name(o),onSelect:invoke(s=>s.modify(o.id),s=>editableOrder(s.orders.find(row=>row.providerId===o.providerId)))});
   if(protectiveMoveAllowed(opened,o,clicked))items.push({label:'Move '+(o.exitRole==='SL'?'stop-loss':'take-profit')+' to '+formatMarketPrice(clicked,spec.decimals),onSelect:invoke(s=>s.modify(o.id,clicked,o.rawPrice),s=>protectiveMoveAllowed(s,s.orders.find(row=>row.providerId===o.providerId),clicked))});
   if(resizeableOrder(opened,o)){
@@ -72,6 +73,10 @@ function practiceChartMenu(context,read){
    ]});
   }
   items.push({label:'Cancel '+name(o),onSelect:invoke(s=>s.cancel(o.id),s=>manageableOrder(s.orders.find(row=>row.providerId===o.providerId)))});
+ }
+ if(opened.entryReady&&!position&&!orders.length&&opened.openTrail){
+  const side=clicked>price?'buy':clicked<price?'sell':null;
+  if(side)items.push({label:(side==='buy'?'Buy':'Sell')+' trailing stop…',onSelect:invoke(s=>s.openTrail(side,clicked),s=>!s.position&&!s.orders.length&&(side==='buy'?clicked>s.price:clicked<s.price))});
  }
  if(opened.entryReady)items.push(...replayOrderMenu(clicked,price,presets,quantity,v=>formatMarketPrice(v,spec.decimals),draft=>invoke(s=>s.submit(draft),s=>practiceChartDraftAllowed(s,draft))(),{spec,position,maxQuantity,allowDraft:draft=>practiceChartDraftAllowed(opened,draft)}));
  return items;

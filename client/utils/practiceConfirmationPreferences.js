@@ -15,7 +15,8 @@ function confirmationKind(action){
   case 'protectedAdd':case 'protectedReduce':case 'partialClose':return 'scale';
   case 'protectedClose':case 'close':return 'close';
   case 'modify':return 'modify'; // The saved opt-out covers ordinary price and size changes; fresh validation still applies.
-  case 'cancel':case 'breakeven':return action.kind;
+  case 'cancel':return action.expectedTrailDistance!==undefined?null:'cancel';
+  case 'breakeven':return action.kind;
   default:return null;
  }
 }

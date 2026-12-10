@@ -2,11 +2,12 @@
 // personal-device entry adapter; no Babylon order endpoint.
 const {post,secureOrigin}=require('./liveDiagnostics');
 const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
+const {distanceTicks,trailLevelTicks,trailingFacts,isTrailingMutation,isTrailingRow,trailDistanceReport,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');
 const {createPracticeFastPreflight,ordinaryFastAction}=require('./practiceFastPreflight');
 const {captureOrderWatermark,observeOrderReceipt,createContinuationCandidate}=require('./practiceStreamReceipt');
 const {MAX_CHAIN,MAX_CHAIN_AGE_MS,finalChainOutcome,flatChainRecovery}=require('./practicePendingChain');
 // Native bracket attestations keep the established two-snapshot workflow.
-const directAction=action=>['place','modify','cancel','close','partialClose','breakeven'].includes(action?.kind)&&action.brackets===undefined;
+const directAction=action=>['place','modify','cancel','close','partialClose','breakeven'].includes(action?.kind)&&action.brackets===undefined&&action.type!=='trailing'&&action.expectedTrailDistance===undefined;
 const PREVIEW_MS=15000;
 const id=v=>Number.isSafeInteger(v)&&v>0;
 const contract=v=>typeof v==='string'&&/^CON\.[A-Z0-9]+\.[A-Z0-9]+\.[A-Z0-9]+\.[A-Z]\d{1,4}$/.test(v);
@@ -143,6 +144,15 @@ function preparePracticeCommand(action,context){
  const scope=rows=>rows.filter(r=>r?.accountId===accountId&&r.contractId===contractId);
  const scopedOrders=scope(orders),scopedPositions=scope(positions);
  const target=(rows,orderId)=>{if(!id(orderId))fail('Invalid order identity.');const found=rows.filter(r=>r.id===orderId);if(found.length!==1)fail('Order no longer available.');return found[0];};
+ if(action.kind==='place'&&action.type==='trailing'){
+  if(activeContract!==true||orders.length||positions.length||action.positionId!==undefined||action.brackets!==undefined||!size(action.quantity,contractId)||!['buy','sell'].includes(action.side)||trailLevelTicks(action.price,action.marketPrice,action.side==='buy'?0:1,tickSize)===null)fail('Trailing entry requires a flat Practice account and a valid initial level 1–1000 ticks from market.');
+  return {route:'Order/place',body:{accountId,contractId,type:5,side:action.side==='buy'?0:1,size:action.quantity,limitPrice:null,stopPrice:null,trailPrice:checkedPrice(action.price,tickSize),customTag:typeof action.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(action.customTag)?action.customTag:null}};
+ }
+ if(action.kind==='modifyTrail'){
+  const row=target(scopedOrders,action.orderId);
+  if(activeContract!==true||positions.length||orders.length!==1||!isTrailingRow(row)||!size(row.size,contractId)||action.expectedSize!==row.size||action.expectedTrailDistance!==row.trailPrice||distanceTicks(row.trailPrice,tickSize)===null||trailLevelTicks(action.price,action.marketPrice,row.side,tickSize)===null)fail('Trailing modification requires one unchanged unfilled unlinked entry and a valid initial level.');
+  return {route:'Order/modify',body:{accountId,orderId:row.id,trailPrice:checkedPrice(action.price,tickSize)}};
+ }
  if(action.kind==='place'){
   if(activeContract!==true||!size(action.quantity,contractId)||!['buy','sell'].includes(action.side)||!['market','limit','stop'].includes(action.type))fail('Invalid Practice order.');
   // Same-direction scaling is explicit and bounded. Do not change the
@@ -164,7 +174,8 @@ function preparePracticeCommand(action,context){
  }
  if(action.kind==='modify'||action.kind==='cancel'||action.kind==='breakeven'){
   const row=target(scopedOrders,action.orderId);
-  if(![1,4].includes(row.type)||![1,6].includes(row.status)||!size(row.size,contractId))fail('Order type or state unsupported.');
+  if(!(action.kind==='cancel'?[1,4,5]:[1,4]).includes(row.type)||![1,6].includes(row.status)||!size(row.size,contractId))fail('Order type or state unsupported.');
+  if(action.kind==='cancel'&&row.type===5&&(action.expectedTrailDistance!==row.trailPrice||action.expectedSize!==row.size))fail('Trailing order changed. Review again.');
   if(action.kind==='cancel')return {route:'Order/cancel',body:{accountId,orderId:row.id}};
   if(row.fillVolume!=null&&row.fillVolume!==0)fail('Cancel the unfilled remainder before changing a partially filled order.');
   if(action.kind==='modify'&&action.quantity!==undefined){
@@ -248,7 +259,7 @@ class PracticeMutationFault extends Error{
 function requiresCancellationReview(action,context){
  if(action.kind!=='cancel')return false;
  const target=context.orders.find(o=>o.id===action.orderId);
- return !target||context.positions.length>0||target.parentOrderId!=null||target.linkedOrderId!=null||context.orders.some(o=>o.parentOrderId===target.id||o.linkedOrderId===target.id);
+ return !target||target.type===5||context.positions.length>0||target.parentOrderId!=null||target.linkedOrderId!=null||context.orders.some(o=>o.parentOrderId===target.id||o.linkedOrderId===target.id);
 }
 function ordinaryPendingVerification(ack){
  const c=ack?.context,b=ack?.command?.body,route=ack?.command?.route;
@@ -258,7 +269,7 @@ function ordinaryPendingVerification(ack){
  const o=c.orders[0];
  return o.id===b.orderId&&o.accountId===c.accountId&&o.contractId===c.contractId&&[1,4].includes(o.type)&&[1,6].includes(o.status)&&o.fillVolume===0&&o.parentOrderId==null&&o.linkedOrderId==null;
 }
-function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,observeReceipt,fastPreflight,fastPreflightStatus,continuationCandidate,isChain=()=>false,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
+function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,observeReceipt,getTrailMarketPrice,fastPreflight,fastPreflightStatus,continuationCandidate,isChain=()=>false,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
  if(typeof read!=='function'||typeof send!=='function')fail('Direct device adapter required.');
  let pending=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null,suspectAttempt=null;
  const active=()=>!signal?.aborted;
@@ -368,7 +379,13 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    if(validateFast){let valid=false;try{valid=validateFast()===true;}catch{}if(!valid)return {fastFallback:true};}
    const authDone=clock();
    const sentAt=now();
-   const attempt={command,context,sentAt,orderId:command.body.orderId??null,acknowledged:false};
+   let trailExpectedTicks;
+   if(isTrailingMutation(command)){
+    const facts=trailingFacts(command,context);
+    trailExpectedTicks=facts?trailLevelTicks(facts.level,getTrailMarketPrice?.(),facts.side,context.tickSize):null;
+    if(trailExpectedTicks===null)fail('Trailing stop market or initial level changed. No order sent.');
+   }
+   const attempt={command,context,sentAt,orderId:command.body.orderId??null,acknowledged:false,...(trailExpectedTicks!==undefined?{trailExpectedTicks}:{})};
    beforeSend?.(attempt,predecessorProof);
    uncertain=true;ack=durable?attempt:null;
    let response;
@@ -486,6 +503,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    }
    if(isChain()&&!finalChainOutcome(ack,state,evidence,outcome))outcome=null;
    diagnostic=ack?reconciliationDiagnostic(ack,state,outcome):null;
+   if(diagnostic&&isTrailingMutation(ack.command))diagnostic.trailingDistance=trailDistanceReport(ack,evidence);
    if(diagnostic&&observeReceipt){try{diagnostic.streamReceipt=observeReceipt(ack);}catch{}}
    // Persistently clear the owned marker before discarding the in-memory
    // evidence. If storage clearing fails, keep the attempt reconcilable.
@@ -655,13 +673,18 @@ function reconciledOutcome(ack,state,evidence){
    removed.add(linked.id);
   }
  }
- const otherOrders=items=>items.filter(r=>r.id!==orderId&&!removed.has(r.id)&&(!nativeBracket||r.parentOrderId!==orderId)).map(r=>[r.id,r.type,r.side,r.size,r.status,r.limitPrice??null,r.stopPrice??null,r.fillVolume??null,r.parentOrderId??null,r.linkedOrderId??null]).sort((a,b)=>a[0]-b[0]);
+ const otherOrders=items=>items.filter(r=>r.id!==orderId&&!removed.has(r.id)&&(!nativeBracket||r.parentOrderId!==orderId)).map(r=>[r.id,r.type,r.side,r.size,r.status,r.limitPrice??null,r.stopPrice??null,r.trailPrice??null,r.fillVolume??null,r.parentOrderId??null,r.linkedOrderId??null]).sort((a,b)=>a[0]-b[0]);
  if(canonical(otherOrders(orders))!==canonical(otherOrders(beforeOrders)))return null;
  const open=orders.find(r=>r.id===orderId);
  if(place&&row.status===5&&row.fillVolume===0&&!open&&samePositions&&children.length===0)return 'rejected';
  if(command.route==='Order/cancel')return removed.size?'cancelled-with-linked-orders':row.fillVolume>0?'remainder-cancelled':'cancelled';
  const price=type===1?(body.limitPrice??(resized?before?.limitPrice:undefined)):type===4?(body.stopPrice??(resized?before?.stopPrice:undefined)):null;
- const matchesPrice=r=>type===2||(type===1?r.limitPrice:r.stopPrice)===price;
+ const observedTrail=type===5?distanceTicks(row.trailPrice,state.tickSize):null;
+ if(type===5){
+  if(!isTrailingMutation(command)||observedTrail===null||nativeBracket||!ack.acknowledged||context.positions.length||context.orders.length!==(place?0:1)||state.orders.length!==orders.length||state.positions.length!==positions.length||row.parentOrderId!=null||row.linkedOrderId!=null)return null;
+  if(!place&&row.trailPrice===before.trailPrice&&update<sentAt)return null;
+ }
+ const matchesPrice=r=>type===5?distanceTicks(r.trailPrice,state.tickSize)===observedTrail&&r.parentOrderId==null&&r.linkedOrderId==null:type===2||(type===1?r.limitPrice:r.stopPrice)===price;
  if(!matchesPrice(row))return null;
  // A size amendment is verified only as an unfilled working order with
  // the requested size and unchanged identity/protection fields. A fill
@@ -770,7 +793,7 @@ async function sendPracticeMutation(route,body,token,signal,fetcher){
 // The caller must bind the device session to the selected
 // account/contract and invalidate it on workspace/connection changes.
 // isReady must synchronously check the current UI identity and feed gate.
-async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,accountId,contractId,secure,signal,isReady,isReadReady=isReady,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,getFastView,allowChainedPending=false,isChain,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now}){
+async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,accountId,contractId,secure,signal,isReady,isReadReady=isReady,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,getFastView,getTrailMarketPrice,allowChainedPending=false,isChain,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now}){
  if(!secure||!id(accountId)||!contract(contractId)||typeof getDeviceToken!=='function'&&(!username||!apiKey)||!signal||typeof isReady!=='function'||signal.aborted)fail('Secure personal-device execution unavailable.');
  let token=typeof getDeviceToken==='function'?await getDeviceToken(): (await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher)).token;
  username='';apiKey='';getDeviceToken=null;
@@ -793,7 +816,7 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
  // Connection verifies account and contract via direct read-only state; market
  // readiness is still required by preview, confirmation and mutation transport.
  try{await read('reconcile');}catch(e){clear();signal.removeEventListener('abort',clear);throw e;}
- const engine=createPracticeExecution({read,signal,now,authorizeMutation:authorizeMutation?async()=>{if(await authorizeMutation()!==true)return false;ready();return true;}:undefined,beforeSend:(attempt,proof)=>{fast?.clear();mutationEpoch++;const watermark=captureOrderWatermark(readView(),attempt);beforeSend?.(attempt,proof);receiptWatermark=watermark;},onAcknowledged,onVerified,makeTag,observePreflight,isChain,continuationCandidate:allowChainedPending&&fast?(ack,action)=>createContinuationCandidate(readView,receiptWatermark,ack,action,now):undefined,observeReceipt:ack=>observeOrderReceipt(readView(),receiptWatermark,ack,now()),fastPreflight:fast?action=>fast.candidate(action):undefined,fastPreflightStatus:fast?()=>fast.reason():undefined,recovery,durable,readProtectedCloseEvidence:async ack=>{ready('reconcile');const evidence=await readProtectedCloseEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},readReductionEvidence:async ack=>{ready('reconcile');const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
+ const engine=createPracticeExecution({read,signal,now,getTrailMarketPrice,authorizeMutation:authorizeMutation?async()=>{if(await authorizeMutation()!==true)return false;ready();return true;}:undefined,beforeSend:(attempt,proof)=>{fast?.clear();mutationEpoch++;const watermark=captureOrderWatermark(readView(),attempt);beforeSend?.(attempt,proof);receiptWatermark=watermark;},onAcknowledged,onVerified,makeTag,observePreflight,isChain,continuationCandidate:allowChainedPending&&fast?(ack,action)=>createContinuationCandidate(readView,receiptWatermark,ack,action,now):undefined,observeReceipt:ack=>observeOrderReceipt(readView(),receiptWatermark,ack,now()),fastPreflight:fast?action=>fast.candidate(action):undefined,fastPreflightStatus:fast?()=>fast.reason():undefined,recovery,durable,readProtectedCloseEvidence:async ack=>{ready('reconcile');const evidence=await readProtectedCloseEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},readReductionEvidence:async ack=>{ready('reconcile');const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
  // Read-only evidence stays scoped to the existing authenticated device.
  // It does not touch pending commands or the durable interlock.
  const inspectProtection=async()=>summarizePracticeProtection(await read('reconcile'));
@@ -811,11 +834,11 @@ async function createPracticeDevicePreview(options){
 // subsequent provider evidence. Never persist the authentication result or
 // full account lists; recovery never executes a stored command.
 function practiceRecoveryRecord(attempt){
- const {command,context,sentAt,orderId,acknowledged,providerResult}=attempt;
+ const {command,context,sentAt,orderId,acknowledged,providerResult,trailExpectedTicks}=attempt;
  const scope=rows=>rows.filter(r=>r.accountId===context.accountId&&r.contractId===context.contractId);
  const fields=['id','accountId','contractId','type','status','side','size','limitPrice','stopPrice','trailPrice','averagePrice','creationTimestamp','updateTimestamp','fillVolume','parentOrderId','linkedOrderId'];
  const pick=row=>Object.fromEntries(fields.filter(k=>row[k]!==undefined).map(k=>[k,row[k]]));
- return {command:{route:command.route,body:{...command.body},...(command.protectedClose===true?{protectedClose:true}:{})},context:{accountId:context.accountId,contractId:context.contractId,tickSize:context.tickSize,orders:scope(context.orders).map(pick),positions:scope(context.positions).map(pick)},sentAt,orderId,acknowledged:acknowledged===true,...(safeMutationDiagnostic(providerResult)?{providerResult:safeMutationDiagnostic(providerResult)}:{})};
+ return {command:{route:command.route,body:{...command.body},...(command.protectedClose===true?{protectedClose:true}:{})},context:{accountId:context.accountId,contractId:context.contractId,tickSize:context.tickSize,orders:scope(context.orders).map(pick),positions:scope(context.positions).map(pick)},sentAt,orderId,acknowledged:acknowledged===true,...(Number.isSafeInteger(trailExpectedTicks)?{trailExpectedTicks}:{}),...(safeMutationDiagnostic(providerResult)?{providerResult:safeMutationDiagnostic(providerResult)}:{})};
 }
 function validRecoveryRecord(record,accountId,contractId,now=Date.now()){
  const c=record?.context,b=record?.command?.body,route=record?.command?.route;
@@ -824,6 +847,12 @@ function validRecoveryRecord(record,accountId,contractId,now=Date.now()){
   validateOpenRows(c.orders,accountId,'order',true);validateOpenRows(c.positions,accountId,'position');
   if([...c.orders,...c.positions].some(r=>r.contractId!==contractId))return false;
   if(route==='Order/place'&&record.command.protectedClose===true)return b.contractId===contractId&&b.type===2&&size(b.size,contractId)&&protectedCloseCandidate(c.positions,c.orders)&&c.positions[0].size+b.size<=practiceQuantityCeiling(contractId)&&b.side===(c.positions[0].type===1?0:1)&&b.limitPrice===null&&b.stopPrice===null&&b.trailPrice===null&&!b.stopLossBracket&&!b.takeProfitBracket&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag);
+  if(isTrailingMutation(record.command)){
+   const ticks=record.trailExpectedTicks;
+   if(!Number.isSafeInteger(ticks)||ticks<1||ticks>MAX_TRAIL_TICKS||!distanceTicks(b.trailPrice,c.tickSize)||c.positions.length||b.stopLossBracket||b.takeProfitBracket)return false;
+   if(route==='Order/place')return b.contractId===contractId&&[0,1].includes(b.side)&&size(b.size,contractId)&&b.limitPrice===null&&b.stopPrice===null&&c.orders.length===0&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag);
+   return c.orders.length===1&&isTrailingRow(c.orders[0])&&c.orders[0].id===b.orderId&&b.orderId===record.orderId&&!Object.hasOwn(b,'size')&&!Object.hasOwn(b,'limitPrice')&&!Object.hasOwn(b,'stopPrice');
+  }
   if(route==='Order/place')return b.contractId===contractId&&[1,2,4].includes(b.type)&&[0,1].includes(b.side)&&size(b.size,contractId)&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag)&&c.orders.length===0&&(c.positions.length===0||c.positions.length===1&&!b.stopLossBracket&&!b.takeProfitBracket&&c.positions[0].type===(b.side===0?1:2)&&c.positions[0].size+b.size<=practiceQuantityCeiling(contractId));
   if(route==='Position/partialCloseContract')return b.contractId===contractId&&record.orderId===null&&(record.command.protectedClose===true?size(b.size,contractId)&&protectedCloseCandidate(c.positions,c.orders)&&b.size<c.positions[0].size:c.orders.length===0&&c.positions.length===1&&size(b.size,contractId)&&b.size<c.positions[0].size);
   if(route==='Position/closeContract')return b.contractId===contractId&&record.orderId===null&&(record.command.protectedClose===true?protectedCloseCandidate(c.positions,c.orders):c.orders.length===0&&c.positions.length===1);
@@ -903,7 +932,7 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   streamReceipt:engine.streamReceipt,
   reviewFlatRecovery:()=>guard.runOwned(()=>engine.reviewFlatRecovery()),
   confirmFlatRecovery:()=>guard.runOwned(()=>engine.confirmFlatRecovery()),
-  preview:action=>{if(recovered||!(management?['place','modify','cancel','close','partialClose','breakeven','protectedClose','protectedReduce','protectedAdd']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
+  preview:action=>{if(recovered||!(management?['place','modify','modifyTrail','cancel','close','partialClose','breakeven','protectedClose','protectedReduce','protectedAdd']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
   submitDirect,canContinue,
   requiresSafetyConfirmation:ticket=>!!recovered||guard.blocked()||engine.requiresSafetyConfirmation(ticket),
   confirmPracticeCommand:ticket=>{if(recovered||!(management?MUTATION_ROUTES.has(ticket?.route):ticket?.route==='Order/place'))fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmPracticeCommand(ticket));},
