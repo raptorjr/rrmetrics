@@ -3,9 +3,15 @@
 // where the same position was held for the entire base bar. No intrabar
 // sequence is inferred; peak-to-trough is measured from ordered marks.
 const {INSTRUMENT_SPECS}=require('./backtestingReplay');
+const {aggregateCandles}=require('./historicalReplay');
 function reviewTradeProgress(trade,reveal,result,baseInterval){
  const spec=INSTRUMENT_SPECS[trade.instrument];
  if(!spec||!result||!Number.isFinite(baseInterval)||baseInterval<=0)return null;
+ // Legacy reviews may have finer raw source candles than the simulator's
+ // execution interval. Do not infer exposure in the middle of an execution
+ // bar; aggregate to the exact simulator interval for these observations.
+ const interval=Math.max(baseInterval,Number.isFinite(reveal.interval)?reveal.interval:baseInterval);
+ const bars=interval===baseInterval?result.bars:aggregateCandles(result.bars.map(b=>({...b,time:b.time/1000})),interval+'s').map(b=>({...b,time:b.time*1000}));
  const fills=reveal.fills,dir=trade.direction==='long'?1:trade.direction==='short'?-1:0;
  if(!dir||!Array.isArray(fills)||fills.some(f=>!Number.isFinite(f.price)||!Number.isSafeInteger(f.quantity)||f.quantity<=0||!Number.isFinite(f.time)))return null;
  let qty=0,avg=0,realized=0,best=0,worst=0,peak=0,drawdown=0,current=0,mark=null,i=0,started=false,invalid=false;
@@ -21,9 +27,9 @@ function reviewTradeProgress(trade,reveal,result,baseInterval){
   }else invalid=true;
  };
  let complete=!result.truncated;
- if(fills.length&&(!result.bars.length||result.bars[0].time/1000>fills[0].time))complete=false;
- for(const bar of result.bars){
-  const t=bar.time/1000,end=t+baseInterval;
+ if(fills.length&&(!bars.length||bars[0].time/1000>fills[0].time))complete=false;
+ for(const bar of bars){
+  const t=bar.time/1000,end=t+interval;
   if(t>trade.exitTime)break;
   while(i<fills.length&&fills[i].time<t){complete=false;apply(fills[i++]);}
   const wasOpen=qty>0,startIndex=i;

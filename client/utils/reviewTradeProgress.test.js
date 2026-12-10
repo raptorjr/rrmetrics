@@ -20,3 +20,10 @@ test('short partial reduction keeps realized and unrealized separate',()=>{
  const p=reviewTradeProgress(t,{fills:f},{bars:[bar(0,101,99,100),bar(60,100,97,97)]},60);
  assert.equal(p.quantity,1);assert.equal(p.realized,20);assert.equal(p.unrealized,30);assert.equal(p.total,50);
 });
+
+test('legacy finer source does not invent intrabar exposure within an execution candle',()=>{
+ const t={instrument:'MNQ',direction:'long',exitTime:180};
+ const f=[{kind:'entry',direction:'long',time:0,price:100,quantity:1}];
+ const p=reviewTradeProgress(t,{fills:f,interval:60},{bars:[bar(0,999,1,120),bar(30,999,1,101),bar(60,105,98,104),bar(90,104,99,104)],truncated:false},30);
+ assert.equal(p.best,10);assert.equal(p.worst,-4);assert.equal(p.total,8);assert.equal(p.drawdown,0);
+});

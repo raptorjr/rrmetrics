@@ -6,6 +6,11 @@ const path=require('node:path');
 const webpack=require('webpack');
 const {chromium}=require('playwright');
 const start=Date.UTC(2026,11,7,10)/1000,contractId='CON.F.US.MGC.Z6',positionKey='px:7:'+contractId+':1',fingerprint='a'.repeat(64);
+const virtual={id:'replay-1',instrument:'MNQ',marketKey:'MNQ::',direction:'long',entryTime:start+3600,exitTime:start+4020,entryPrice:100,exitPrice:110,quantity:1,pnl:20,fills:[{kind:'entry',time:start+3600,price:100,direction:'long',quantity:1},{kind:'exit',time:start+4020,price:110,direction:'short',quantity:1}]};
+const virtualSession={id:'virtual-fixture',startTime:new Date(start*1000).toISOString(),endTime:new Date((start+79*60)*1000).toISOString(),checkpoint:{version:1,marketKey:'MNQ::',timeframe:'1m',fingerprint:'b'.repeat(64),index:79,barCount:80,time:start+79*60},trades:[virtual]};
+const virtualBars=Array.from({length:80},(_,i)=>({timestamp:(start+i*60)*1000,open:100+i*.1,high:102+i*.1,low:99+i*.1,close:101+i*.1,volume:10}));
+const originalChartSetup={timeframe:'1m',indicators:[{id:'ema',instanceId:'original-ema',params:{period:17}}]};
+const originalDrawing={id:'original-line',type:'horizontalLine',anchors:[{time:(start+3600)*1000,price:101}],style:{color:'#e8d24c',lineWidth:2,lineStyle:'solid'},visible:true,locked:false};
 const definition={name:'Fixture strategy',minimumOptionalPercent:0,enforcement:'lock',conditions:[{id:'entry',section:'entry',kind:'required',label:'Entry signal',notes:''},{id:'manage',section:'management',kind:'required',label:'Management signal',notes:''}]};
 async function run(){
  const output=await mkdtemp(path.join(tmpdir(),'rr-live-review-'));let browser;
@@ -21,6 +26,11 @@ async function run(){
    if(url.origin!=='http://preview.test')return route.abort();
    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/preview.css"><div id="root"></div><script src="/previewBundle.js"></script>'});
    if(['/preview.css','/previewBundle.js'].includes(url.pathname))return route.fulfill({path:path.join(output,url.pathname.slice(1))});
+   if(url.pathname==='/api/backtesting/replay-sessions/virtual-fixture')return route.fulfill({json:{session:virtualSession}});
+   if(url.pathname==='/api/backtesting/replay-sessions/virtual-fixture/reviews')return route.fulfill({json:{reviews:[]}});
+   if(url.pathname==='/api/backtesting/replay-sessions/virtual-fixture/reviews/replay-1/drawings')return route.fulfill({json:{snapshots:[{tradeId:'replay-1',fillIndex:0,marketKey:'MNQ::',time:virtual.entryTime,drawings:[originalDrawing],chartSetup:originalChartSetup}]}});
+   if(url.pathname==='/api/market-data/datasets')return route.fulfill({json:{datasets:[{instrument:'MNQ',source_symbol:'',data_kind:'ohlcv',timeframe:'1m'}]}});
+   if(url.pathname==='/api/market-data/query')return route.fulfill({json:{fingerprint:'b'.repeat(64),bars:virtualBars}});
    if(url.pathname==='/api/strategies/published')return route.fulfill({json:{strategies:[{id:'s',version:1,name:definition.name}]}});
    if(url.pathname==='/api/strategies/s/versions/1')return route.fulfill({json:{strategy:{id:'s',version:1,definition}}});
    if(url.pathname==='/api/live/journal-drawing-evidence'){
@@ -86,7 +96,31 @@ async function run(){
   assert.equal(saved.completed,true);assert.equal(saved.notes,'Not saved');assert.equal(saved.revision,2);
   await dialog.getByRole('button',{name:'Close review'}).click();await dialog.waitFor({state:'detached'});
   await page.getByRole('button',{name:'Reviewed',exact:true}).waitFor();
+  // Actual Virtual review: original indicators and drawings survive scrub
+  // updates; backwards clipping never leaves a later bar in the chart.
+  await page.evaluate(()=>{localStorage.setItem('rr:replay-chart-theme','light');document.documentElement.dataset.theme='light';});
+  await page.getByRole('button',{name:'Open Virtual review'}).click();
+  const virtualDialog=page.getByRole('dialog',{name:'Trade review',exact:true});
+  await virtualDialog.getByRole('button',{name:'Management',exact:true}).click();
+  const readChart=()=>page.evaluate(()=>window.reviewChart?.());
+  await page.waitForFunction(()=>{const s=window.reviewChart?.();return s?.bars.length>50&&s.indicators.some(i=>i.id==='ema'&&i.params.period===17)&&s.drawings.some(d=>d.id==='original-line');});
+  const initial=await readChart();assert.equal(initial.theme.name,'light');
+  const emaId=initial.indicators.find(i=>i.id==='ema').instanceId;
+  const slider=virtualDialog.getByRole('slider',{name:'Management review time'});
+  await slider.fill(String(virtual.exitTime-60));
+  await page.waitForFunction(t=>window.reviewChart?.()?.bars.at(-1)?.time===t, (virtual.exitTime-60)*1000);
+  assert.equal((await readChart()).indicators.find(i=>i.id==='ema').instanceId,emaId);
+  await virtualDialog.getByRole('button',{name:'Show P/L',exact:true}).click();
+  await virtualDialog.getByRole('region',{name:'Trade P/L progression'}).getByText('Total P/L',{exact:true}).waitFor();
+  await slider.fill(String(virtual.entryTime+60));
+  await page.waitForFunction(t=>window.reviewChart?.()?.bars.at(-1)?.time===t,(virtual.entryTime+60)*1000);
+  const earlier=await readChart();assert.equal(earlier.indicators.find(i=>i.id==='ema').instanceId,emaId);assert.deepEqual(earlier.drawings,initial.drawings);
+  assert.equal(await virtualDialog.getByText('Loading historical context…',{exact:true}).count(),0);
+  await virtualDialog.getByRole('button',{name:'Hide P/L',exact:true}).click();
+  assert.equal(await virtualDialog.getByRole('region',{name:'Trade P/L progression'}).count(),0);
+  await virtualDialog.getByRole('button',{name:'Close',exact:true}).click();await virtualDialog.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
+  console.log('Virtual review: theme, original indicator/drawing restoration, scrub identity and P/L visibility passed.');
   console.log('Live review: history, original stages, chart failure, retrospective draft/reopen/conflict/completion passed.');
  }finally{await browser?.close();await rm(output,{recursive:true,force:true});}
 }

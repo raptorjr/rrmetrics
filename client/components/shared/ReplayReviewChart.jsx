@@ -29,12 +29,12 @@ const reviewFeatures={
 // chart stays mounted while scrubbing Management. Stage changes reset the
 // decision-local tools; timeframe changes only resample revealed bars.
 function ReviewChartView({result,source,session,timeframe,onTimeframe,drawingSnapshot}){
- const host=useRef(null),widgetRef=useRef(null),callback=useRef(onTimeframe),lastBars=useRef(null),lastDrawings=useRef(null),initialSetup=useRef(false),[error,setError]=useState(''),[drawingError,setDrawingError]=useState('');
+ const host=useRef(null),widgetRef=useRef(null),callback=useRef(onTimeframe),lastBars=useRef(null),lastDrawings=useRef(null),hadSetup=useRef(false),[error,setError]=useState(''),[drawingError,setDrawingError]=useState('');
  callback.current=onTimeframe;
  useLayoutEffect(()=>{
   if(!host.current)return;
   let widget,observer;
-  lastBars.current=null;lastDrawings.current=null;initialSetup.current=false;
+  lastBars.current=null;lastDrawings.current=null;hadSetup.current=false;
   try{
    const recorded=drawingSnapshot?.chartSetup?.timeframe;
    const preferred=recorded??timeframe;
@@ -85,8 +85,9 @@ function ReviewChartView({result,source,session,timeframe,onTimeframe,drawingSna
   if(lastDrawings.current===json)return;
   lastDrawings.current=json;setDrawingError('');
   try{
+   if(hadSetup.current&&!drawingSnapshot?.chartSetup){chart.applyIndicatorSetup([]);chart.addIndicator(VOLUME_ID);}
    restoreReviewChartObservation(chart,drawingSnapshot);
-   if(drawingSnapshot&&!initialSetup.current){initialSetup.current=true;const recorded=drawingSnapshot.chartSetup?.timeframe;if(recorded&&recorded!==widgetRef.current.getTimeframe()&&replayChartIntervals(source.baseTimeframe,[],[],[recorded]).menu.includes(recorded)&&!['1w','1M'].includes(recorded))void widgetRef.current.setTimeframe(recorded);}
+   hadSetup.current=!!drawingSnapshot?.chartSetup;
   }
   catch{chart.setDrawings([]);setDrawingError('Recorded chart setup could not be restored.');}
  },[source,session,drawingSnapshot]);
@@ -137,7 +138,7 @@ function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey,drawingSna
  return <div className="flex flex-col min-h-0 h-full gap-2">
   <div className="flex items-center justify-between flex-wrap gap-2 text-xs text-text-secondary shrink-0"><span>Market context · {practiceTimeLabel(reveal.time,session)}</span><span>Read-only · future bars hidden</span></div>
   <div className="relative flex-1 min-h-0 flex flex-col">
-   {source&&<ReviewChartView key={stageKey} result={displayed} source={source} session={session} timeframe={timeframe} onTimeframe={setTimeframe} drawingSnapshot={displayedDrawing}/>}
+   {source&&displayed&&<ReviewChartView key={stageKey} result={displayed} source={source} session={session} timeframe={timeframe} onTimeframe={setTimeframe} drawingSnapshot={displayedDrawing}/>}
    {(!displayed||error||!displayed.bars.length)&&<div className="absolute inset-0 z-10 bg-bg-surface flex flex-col items-center justify-center gap-3 text-center p-4">
     {error?<><p role="alert" className="text-sm text-text-secondary">{session.mask?.hideDates?'Original historical data could not be verified or loaded.':error} Review answers and notes remain available.</p><button className="px-3 py-2 rounded border border-border text-sm" onClick={()=>{setResult(null);setRetry(v=>v+1);}}>Retry chart</button></>:<p className="text-sm text-text-secondary">{ready?'No completed source bars available at this decision.':'Loading historical context…'}</p>}
    </div>}
