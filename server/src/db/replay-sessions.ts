@@ -23,6 +23,8 @@ const integer = (x: unknown): x is number => number(x) && Number.isSafeInteger(x
 const direction = (x: unknown) => x === 'long' || x === 'short';
 const price = (x: unknown) => number(x) && x > 0;
 const qty = (x: unknown) => integer(x) && x > 0 && x <= 100;
+// Presets are display preferences, not executable quantities.
+const presetQty = (x: unknown) => integer(x) && x > 0 && x <= 150;
 const level = (x: unknown) => x == null || price(x);
 const type = (x: unknown) => ['market','limit','stop_market'].includes(String(x));
 const id = (x: unknown) => typeof x === 'string' && /^replay-\d+$/.test(x);
@@ -420,7 +422,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
     || typeof c.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(c.fingerprint)
     || !integer(c.index) || c.index < 0 || !integer(c.barCount) || c.barCount < 2 || c.index >= c.barCount || !integer(c.time)
     || !integer(c.orderSequence) || c.orderSequence < 0 || !qty(c.quantity)
-    || !Array.isArray(c.quantityPresets) || c.quantityPresets.length !== 5 || !c.quantityPresets.every(qty)
+    || !Array.isArray(c.quantityPresets) || c.quantityPresets.length !== 5 || !c.quantityPresets.every(presetQty)
     || !(c.speedMode === 'time' ? integer(c.speed) && c.speed>=1 && c.speed<=1200 : c.speedMode == null && [.25,.5,1,2,5,10,20].includes(c.speed)) || !type(c.orderType) || typeof c.orderPrice !== 'string' || c.orderPrice.length > 80
     || (c.position != null && !position(c.position)) || (c.pendingOrder != null && !pending(c.pendingOrder))
     || !record(c.layout) || c.layout.kind !== 'grid' || c.layout.v !== 1 || !Array.isArray(c.layout.cells) || c.layout.cells.length > 4
@@ -504,7 +506,7 @@ function saveConcentrationEvidence(db:Db,row:Row,c:Json,prior:Json|null,trades:J
 const v2Fields=new Set(['version','cursor','orderSequence','capitalFailureClock','books','layout','speed','speedMode','quantity','quantityPresets','orderType','orderPrice','riskEvents','strategyChecklist','managementObservations','maskVersion']);
 function v2Workspace(c:Json){
  return Object.keys(c).every(k=>v2Fields.has(k))&&c.speedMode==='time'&&integer(c.speed)&&c.speed>=1&&c.speed<=1200&&qty(c.quantity)
-  &&Array.isArray(c.quantityPresets)&&c.quantityPresets.length===5&&c.quantityPresets.every(qty)&&type(c.orderType)
+  &&Array.isArray(c.quantityPresets)&&c.quantityPresets.length===5&&c.quantityPresets.every(presetQty)&&type(c.orderType)
   &&typeof c.orderPrice==='string'&&c.orderPrice.length<=80&&record(c.layout)&&c.layout.v===1&&c.layout.kind==='grid'
   &&Array.isArray(c.layout.cells)&&c.layout.cells.length>=1&&c.layout.cells.length<=4;
 }

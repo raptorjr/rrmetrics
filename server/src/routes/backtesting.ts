@@ -3,7 +3,7 @@ import { readConcentrationSettings, saveConcentrationSettings, validateConcentra
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import * as backtestingDb from '../db/backtesting';
-import { readReplayChartSettings, saveReplayChartSettings, validateReplayChartSettings, sharedIndicatorId, validateSharedIndicatorPreference, validateLiveWorkspaceLayout, setMarketFavorite } from '../db/replay-chart-settings';
+import { readReplayChartSettings, saveReplayChartSettings, validateReplayChartSettings, sharedIndicatorId, validateSharedIndicatorPreference, validateLiveWorkspaceLayout, setMarketFavorite, patchOrderTicketPreferences } from '../db/replay-chart-settings';
 import { readGoToSettings, saveGoToSettings, validateGoToSettings } from '../db/replay-go-to-settings';
 import { readAccountView, saveAccountView, validateAccountView, initializeAccountView } from '../db/account-view-settings';
 import * as replaySessions from '../db/replay-sessions';
@@ -60,6 +60,17 @@ backtesting.put('/api/backtesting/chart-settings', requiresLogin, async (c) => {
     console.error('Replay chart settings save failed:', err);
     return c.json({ error: 'Could not save trading settings.' }, 500);
   }
+});
+
+// Ticket defaults are independent of session checkpoints and order execution.
+backtesting.get('/api/backtesting/order-ticket-preferences',requiresLogin,c=>{
+ try{return c.json({settings:readReplayChartSettings(c.get('db'),c.get('user').id)?.orderTicketPreferences??{}});}
+ catch{return c.json({error:'Could not load order ticket preferences.'},500);}
+});
+backtesting.put('/api/backtesting/order-ticket-preferences',requiresLogin,async c=>{
+ let body:unknown;try{body=await c.req.json();}catch{return c.json({error:'Invalid order ticket preferences.'},400);}
+ try{const settings=patchOrderTicketPreferences(c.get('db'),c.get('user').id,body);return settings===null?c.json({error:'Invalid order ticket preferences.'},400):c.json({settings});}
+ catch{return c.json({error:'Could not save order ticket preferences.'},500);}
 });
 
 // Visual layouts are isolated from Virtual and from provider execution state.

@@ -1,0 +1,26 @@
+const URL='/api/backtesting/order-ticket-preferences';
+const PRESET_MAX=150;
+const validPresets=v=>Array.isArray(v)&&v.length===5&&v.every(n=>Number.isSafeInteger(n)&&n>=1&&n<=PRESET_MAX);
+const orderType=v=>['market','limit','stop_market'].includes(v)?v:'market';
+const defaults=()=>[1,2,3,5,10];
+function restoredLiveTicket(settings,instrument,maxQuantity){
+ const draft=settings?.live?.[instrument],q=draft?.quantity;
+ return {quantity:Number.isSafeInteger(q)&&q>=1&&q<=maxQuantity?q:1,orderType:orderType(draft?.orderType),presets:validPresets(settings?.presets)?[...settings.presets]:defaults()};
+}
+function choosePresets(settings,fallback){return validPresets(settings?.presets)?[...settings.presets]:validPresets(fallback)?[...fallback]:defaults();}
+function createOrderTicketPreferencesClient(){
+ let pending=Promise.resolve();
+ async function request(fetcher,patch){
+  const response=await fetcher(URL,patch===undefined?{cache:'no-store'}:{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});
+  if(!response.ok)throw Error('Could not '+(patch===undefined?'load':'save')+' order ticket preferences.');
+  const {settings}=await response.json();
+  if(!settings||typeof settings!=='object'||Array.isArray(settings))throw Error('Invalid order ticket preferences.');
+  return settings;
+ }
+ return {
+  load:async fetcher=>{await pending;return request(fetcher);},
+  save:(fetcher,patch)=>{const work=pending.then(()=>request(fetcher,patch));pending=work.catch(()=>{});return work;}
+ };
+}
+const client=createOrderTicketPreferencesClient();
+module.exports={PRESET_MAX,validPresets,restoredLiveTicket,choosePresets,createOrderTicketPreferencesClient,loadTicketPreferences:client.load,saveTicketPreferences:client.save};

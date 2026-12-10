@@ -10,6 +10,8 @@ const {practiceMarketReadiness}=require('../../utils/practiceMarketReadiness');
 const {protectedControlCandidate,protectedMarketAction,protectedCloseAvailable,protectedReviewKey}=require('../../utils/practiceProtectedControls');
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
 const {skipPracticeConfirmation}=require('../../utils/practiceConfirmationPreferences');
+const {authFetch}=require('../../helper');
+const {PRESET_MAX,validPresets,restoredLiveTicket,loadTicketPreferences,saveTicketPreferences}=require('../../utils/orderTicketPreferences');
 const noop=()=>{};
 const field='w-full rounded border border-border bg-bg-input px-3 py-2 text-sm';
 const button='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
@@ -23,6 +25,13 @@ function PracticeEntryTicket({confirmationPreferences,deviceAuth,accountId,contr
  const maxQuantity=practiceQuantityCeiling(contractId);
  const [orderType,setOrderType]=useState('market'),[orderPrice,setOrderPrice]=useState(''),[quantity,setQuantity]=useState(1);
  const [quantityPresets,setQuantityPresets]=useState([1,2,3,5,10]),[presetDraft,setPresetDraft]=useState([]),[editingPresets,setEditingPresets]=useState(false);
+ const [ticketPrefsReady,setTicketPrefsReady]=useState(false),[ticketPrefsError,setTicketPrefsError]=useState(''),[savingPresets,setSavingPresets]=useState(false);
+ const quantityRef=useRef(1),prefsAlive=useRef(false),presetSaveRef=useRef(false);
+ useEffect(()=>{let alive=true;prefsAlive.current=true;
+  loadTicketPreferences(authFetch).then(settings=>{if(alive){const restored=restoredLiveTicket(settings,instrument,maxQuantity);quantityRef.current=restored.quantity;setQuantity(restored.quantity);setOrderType(restored.orderType);setOrderPrice('');setQuantityPresets(restored.presets);}}).catch(()=>{if(alive)setTicketPrefsError('Could not load saved order preferences. Using default quantity and order type.');}).finally(()=>{if(alive)setTicketPrefsReady(true);});
+  return()=>{alive=false;prefsAlive.current=false;};
+ },[instrument,maxQuantity]);
+ const saveDraft=changes=>{void saveTicketPreferences(authFetch,{instrument,draft:changes}).catch(()=>{if(prefsAlive.current)setTicketPrefsError('Could not save order preferences. Your current selection is still usable.');});};
  const secure=secureOrigin(window.location,window.isSecureContext)&&window.location.protocol==='https:';
  useLayoutEffect(()=>{scope.current={accountId,contractId,ready,series,instrument,confirmationPreferences};},[accountId,contractId,ready,series,instrument,confirmationPreferences]);
  useLayoutEffect(()=>()=>{scope.current=null;controller.current?.abort();controller.current=null;session.current=null;},[]);
@@ -58,8 +67,8 @@ function PracticeEntryTicket({confirmationPreferences,deviceAuth,accountId,contr
  useEffect(()=>{if(!autoBindAttempt.current&&deviceAuth&&secure&&!connected&&!busy&&(blocked?recoverable:ready)){autoBindAttempt.current=true;void connect();}},[deviceAuth,secure,connected,busy,blocked,recoverable,ready]);
  const price=series?.price??0;
  const resetOrderPrice=()=>{setOrderPrice(price>0?String(snapReplayPrice(price,spec)):'');setError('');};
- const changeOrderType=type=>{setOrderType(type);setError('');if(type!=='market'&&!orderPrice)resetOrderPrice();};
- const unavailable=!connected||!deviceAuth?.has()||session.current?.recoveryOnly||!marketReady||busy||blocked||!!ticket||showEvidence||protectedReview;
+ const changeOrderType=type=>{if(!ticketPrefsReady)return;setOrderType(type);saveDraft({orderType:type});setError('');if(type!=='market'&&!orderPrice)resetOrderPrice();};
+ const unavailable=!ticketPrefsReady||!connected||!deviceAuth?.has()||session.current?.recoveryOnly||!marketReady||busy||blocked||!!ticket||showEvidence||protectedReview;
  async function previewAction(action){
   const s=session.current,c=controller.current;
   if(!s||!c||running.current||s.locked()||!isReady({accountId,contractId})||ticket||edit&&action.kind!=='modify'||protectedReview&&action.kind!==protectedReview.kind)return;
@@ -179,15 +188,17 @@ function PracticeEntryTicket({confirmationPreferences,deviceAuth,accountId,contr
   }catch{if(controller.current===c&&!c.signal.aborted)setError('Reconciliation unavailable. Check TopstepX; do not repeat the order.');}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
  }
- const clamp=v=>Math.max(1,Math.min(maxQuantity,v));
- const savePresets=()=>{const values=presetDraft.map(Number);if(values.length!==5||values.some(v=>!Number.isSafeInteger(v)||v<1||v>maxQuantity)){setError('Presets must be whole numbers from 1 to '+maxQuantity+'.');return;}setQuantityPresets(values);setEditingPresets(false);setError('');};
+ const changeQuantity=value=>{if(!ticketPrefsReady||!Number.isSafeInteger(value)||value<1||value>maxQuantity||value===quantityRef.current)return;quantityRef.current=value;setQuantity(value);saveDraft({quantity:value});};
+ const savePresets=async()=>{const values=presetDraft.map(Number);if(!validPresets(values)){setError('Presets must be five whole numbers from 1 to '+PRESET_MAX+'.');return;}if(presetSaveRef.current||!ticketPrefsReady)return;presetSaveRef.current=true;setSavingPresets(true);try{const saved=await saveTicketPreferences(authFetch,{presets:values});if(prefsAlive.current){setQuantityPresets(saved.presets);setEditingPresets(false);setError('');setTicketPrefsError('');}}catch{if(prefsAlive.current)setError('Could not save shared presets. Previous presets retained; retry.');}finally{presetSaveRef.current=false;if(prefsAlive.current)setSavingPresets(false);}};
  return <>
   <div className="flex items-center justify-between gap-2 text-xs px-1">
    <span className="text-text-secondary">{connected?'Practice execution connected':'Practice device execution'}</span>
    {connected&&session.current?.recoveryOnly&&!blocked?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Resume trading</button>:!connected&&!busy&&error?<button type="button" className={button} disabled={!secure||!(blocked?recoverable:ready)} onClick={()=>{autoBindAttempt.current=true;void connect();}}>Retry connection</button>:busy?<span className="text-text-secondary">Connecting…</span>:null}
   </div>
   {!connected&&!busy&&!blocked&&!ready&&<p role="status" className="text-xs text-text-secondary">Connect unavailable · waiting for synchronized account data.</p>}
-  <TradingOrderPanel maxQuantity={maxQuantity} readOnly={!connected} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||!closeAllowed} displayCloseDisabled={!canManage||!closeAllowed} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>setQuantity(v=>clamp(v+delta))} setQuantity={v=>setQuantity(clamp(v))} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={error} additionalDraftError={()=>quantity>maxQuantity?'Practice quantity limit':''}/>
+  <TradingOrderPanel maxQuantity={maxQuantity} presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} readOnly={!connected||!ticketPrefsReady} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||!closeAllowed} displayCloseDisabled={!canManage||!closeAllowed} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>changeQuantity(quantityRef.current+delta)} setQuantity={changeQuantity} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={error} additionalDraftError={()=>quantity>maxQuantity?'Practice quantity limit':''}/>
+  {!ticketPrefsReady&&<p role="status" className="text-xs text-text-secondary">Loading saved order preferences…</p>}
+  {ticketPrefsError&&<p role="alert" className="text-xs text-warning">{ticketPrefsError}</p>}
   {connected&&!marketReady&&<p role="status" className="text-xs text-warning">Practice entry paused · {readiness.reason}</p>}
   {protectedReview&&<AppModal title={protectedReview.kind==='protectedAdd'?'Add to protected position':protectedReview.kind==='protectedReduce'?'Reduce protected position':'Close protected position'} onCancel={()=>setProtectedReview(false)}><div className="space-y-3 text-sm"><p>Confirm these are native Position Brackets created in TopstepX, not independent orders, and that there are no other orders or positions in this Practice account. {protectedReview.kind==='protectedAdd'?'Add '+protectedReview.quantity+' contract(s) and verify both existing exits resize to '+(protectedReview.originalQuantity+protectedReview.quantity)+' at unchanged prices.':protectedReview.kind==='protectedReduce'?'Reduce by '+protectedReview.quantity+' contract(s) and verify both existing exits resize to '+(protectedReview.originalQuantity-protectedReview.quantity)+' at unchanged prices.':'Close the position and verify both existing exits are cancelled.'} If the resulting protection is incorrect, manage the remaining position and orders immediately in TopstepX. RR will not retry or send extra cancellations.</p><div className="flex justify-end gap-2"><button className={button} onClick={()=>setProtectedReview(false)}>Cancel</button><button className={button} disabled={!canReview||protectedReview.key!==protectedReviewKey(position,orders)} onClick={()=>{const {kind,positionId,key,quantity:reviewedQuantity}=protectedReview;if(key!==protectedReviewKey(position,orders)||!canReview)return;setProtectedReview(false);void previewAction({kind,positionId,nativeBracketConfirmed:true,...(kind==='protectedClose'?{}:{quantity:reviewedQuantity})});}}>I verified native brackets · Review action</button></div></div></AppModal>}
   {connected&&orders.length>0&&<p className="text-xs text-text-secondary">{protectedCandidate?'Native protection: select Market and the quantity to add or reduce, or close the position. RR verifies both existing exits; provider limits still apply.':'Position size changes are unavailable with these working orders.'} Existing stop and target orders can be edited or cancelled.</p>}

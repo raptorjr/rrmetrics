@@ -72,6 +72,18 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.deepEqual(readReplayChartSettings(db,'desktop-profile')?.practiceConfirmations,practiceConfirmations);
     assert.equal(readReplayChartSettings(db,'other-profile')?.practiceConfirmations,undefined);
     for(const bad of [null,{market:false},{...practiceConfirmations,close:0},{...practiceConfirmations,extra:false}])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],practiceConfirmations:bad})).status,400);
+    const ticketUrl='/api/backtesting/order-ticket-preferences';
+    const ticketPut=(a:typeof desktop,body:unknown)=>a.request(ticketUrl,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    assert.deepEqual(await (await laptop.request(ticketUrl)).json(),{settings:{}});
+    assert.equal((await ticketPut(desktop,{instrument:'MGC',draft:{quantity:150}})).status,200);
+    assert.equal((await ticketPut(laptop,{instrument:'MGC',draft:{orderType:'limit'}})).status,200);
+    assert.equal((await ticketPut(desktop,{instrument:'MNQ',draft:{quantity:2}})).status,200);
+    const presets=[1,5,10,100,150];
+    assert.equal((await ticketPut(laptop,{presets})).status,200);
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
+    assert.deepEqual((await (await desktop.request(ticketUrl)).json()).settings,{presets,live:{MGC:{quantity:150,orderType:'limit'},MNQ:{quantity:2}}});
+    assert.deepEqual(await (await other.request(ticketUrl)).json(),{settings:{}});
+    for(const bad of [{instrument:'MGC',draft:{quantity:151}},{instrument:'MGC',draft:{orderType:'market',orderPrice:3800}},{instrument:'MGC',draft:{quantity:1.5}},{instrument:'__proto__',draft:{quantity:1}},{presets:[1,2,3,4,151]},{presets:[1,2,3,4]},{instrument:'MGC',draft:{orderType:'market'},userId:'other-profile'}])assert.equal((await ticketPut(desktop,bad)).status,400);
     const intro='/api/backtesting/virtual-introduction';
     assert.deepEqual(await (await desktop.request(intro)).json(),{seen:false});
     assert.deepEqual(await (await desktop.request(intro,{method:'PUT'})).json(),{seen:true});

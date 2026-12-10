@@ -1129,3 +1129,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Shared order panel and draft validation now respect the host quantity ceiling; Virtual retains its existing 100-contract cap, Practice micros can reach 150. Potentially protective cancellation discovered during the confirmation recheck requires a new review.
 
 - Ordinary Practice actions with saved confirmation opt-out use one fresh state snapshot inside the submission interlock instead of preview plus repeated snapshot. Mandatory safety reviews, native bracket attestation, authorization, durable locking and reconciliation remain; latency details identify direct acknowledgment.
+
+- Remember Live order quantity and type per underlying instrument, with profile-wide shared Live/Virtual quantity presets. Never restore an old Live price or order intent. Existing Virtual session checkpoint workflow retained, display presets may reach 150 without increasing simulator execution cap.

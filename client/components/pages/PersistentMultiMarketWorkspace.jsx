@@ -2,6 +2,7 @@ const React=require('react');
 const {useState,useRef,useEffect,useMemo}=React;
 const {createPortal}=require('react-dom');
 const {authFetch}=require('../../helper');
+const {PRESET_MAX,validPresets,choosePresets,loadTicketPreferences,saveTicketPreferences}=require('../../utils/orderTicketPreferences');
 const {useConfirm}=require('../shared/AppModal');
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
@@ -62,6 +63,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const [measuredRate,setMeasuredRate]=useState(null);
  const [error,setError]=useState(''),[saveError,setSaveError]=useState(''),[notice,setNotice]=useState(null),noticeRef=useRef(null);
  const [review,setReview]=useState(null),[reviewRefresh,setReviewRefresh]=useState(0),[editingPresets,setEditingPresets]=useState(false),[presetDraft,setPresetDraft]=useState(['1','2','3','5','10']);
+ const [savingPresets,setSavingPresets]=useState(false),presetSaveRef=useRef(false);
  const [armed,setArmed]=useState(false),armedRef=useRef(false),previousTicket=useRef(MARKET_DRAFT);
  const captureRef=useRef(null),activeViewRef=useRef(null),chartPendingRef=useRef(null),concentrationRef=useRef(null),observations=useRef(new Map());
  const url='/api/backtesting/replay-sessions/'+encodeURIComponent(session.id);
@@ -105,7 +107,9 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   mounted.current=true;const controller=new AbortController();
   actionTrace.record('workspace.load',{mode:session.mode,checkpointVersion:saved?.version??null,revision:session.revision});
   setLoadError('');setReady(false);setPlay(false);
-  loadPersistentMarketReplay(datasets,session,authFetch,controller.signal).then(result=>{
+  const prefsPromise=loadTicketPreferences(authFetch).catch(()=>null);
+  loadPersistentMarketReplay(datasets,session,authFetch,controller.signal).then(async result=>{
+   const prefs=await prefsPromise;
    if(controller.signal.aborted)return;
    const source=result.restoreLayout,cell=source?.cells?.[source.active??0];
    const market=result.markets.find(m=>replayMarketSymbol(m)===cell?.symbol)||result.markets[0];
@@ -114,7 +118,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
     selection:{strategy:session.selectedStrategy??null,policy:session.strategyPolicy??'fixed',answers:sameStrategy?saved?.strategyChecklist?.answers??[]:[]},
     unavailable:!!session.strategySelectionUnavailable,selectionDirty:!!session.strategyVersionChanged,
     overridePending:false,management:saved?.managementObservations??[],
-    ticket:{speed:restoreReplaySpeed(saved||session.priorSetup,timeframeSeconds(session.priorSetup?.timeframe||market.baseTimeframe)),quantity:saved?.quantity??session.priorSetup?.quantity??1,quantityPresets:saved?.quantityPresets??session.priorSetup?.quantityPresets??[1,2,3,5,10],orderType:saved?.orderType??'market',orderPrice:saved?.orderPrice??''}});
+    ticket:{speed:restoreReplaySpeed(saved||session.priorSetup,timeframeSeconds(session.priorSetup?.timeframe||market.baseTimeframe)),quantity:saved?.quantity??session.priorSetup?.quantity??1,quantityPresets:choosePresets(prefs,saved?.quantityPresets??session.priorSetup?.quantityPresets),orderType:saved?.orderType??'market',orderPrice:saved?.orderPrice??''}});
   }).catch(e=>{if(!controller.signal.aborted){actionTrace.record('workspace.loadError',{error:briefError(e)});setLoadError(e.message||'Unable to load historical replay.');}});
   return()=>{mounted.current=false;controller.abort();playingRef.current=false;};
  },[session.id,loadRevision]);
@@ -571,11 +575,11 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const totals=state?multiMarketTotals(state,session.startingBalance):null;
  const accountStart=session.accountStartingBalance??session.startingBalance;
  const progress=m?Math.max(0,Math.min(100,100*(state.clock-loaded.merged.firstClock)/(loaded.merged.endClock-loaded.merged.firstClock))):0;
- const ticketProps=m?{...ticket,spec,position,additionalDraftError:draft=>validateQueuedOrderCapacity(active,draft.direction,draft.type,draft.quantity),editingPresets,presetDraft,currentPrice:price,historicalLoading:!ready,displayHistoricalLoading:!presentation.ready,unrealizedPnl:position?calculateTradePnl(position,price,spec.pointValue):0,realizedOpenPnl:position?.realizedPnl||0,error,
+ const ticketProps=m?{...ticket,presetMaxQuantity:PRESET_MAX,savingPresets,spec,position,additionalDraftError:draft=>validateQueuedOrderCapacity(active,draft.direction,draft.type,draft.quantity),editingPresets,presetDraft,currentPrice:price,historicalLoading:!ready,displayHistoricalLoading:!presentation.ready,unrealizedPnl:position?calculateTradePnl(position,price,spec.pointValue):0,realizedOpenPnl:position?.realizedPnl||0,error,
   changeOrderType:type=>{previousTicket.current={type:ticket.orderType,price:ticket.orderPrice};updateTicket({orderType:type,orderPrice:seedReplayOrderPrice(type,price,spec)});},
   setOrderPrice:value=>updateTicket({orderPrice:value}),setError,resetOrderPrice:()=>updateTicket({orderPrice:seedReplayOrderPrice(ticket.orderType,price,spec)}),
   adjustQuantity:n=>updateTicket({quantity:Math.max(1,Math.min(100,ticket.quantity+n))}),setQuantity:quantity=>updateTicket({quantity}),setPresetDraft,setEditingPresets,
-  savePresets:()=>{const values=presetDraft.map(Number);if(values.some(n=>!Number.isInteger(n)||n<1||n>100)){setError('Presets must be whole numbers from 1 to 100.');return;}updateTicket({quantityPresets:values,quantity:values[0]});setEditingPresets(false);},
+  savePresets:async()=>{const values=presetDraft.map(Number);if(!validPresets(values)){setError('Presets must be five whole numbers from 1 to '+PRESET_MAX+'.');return;}if(presetSaveRef.current||lock.current)return;presetSaveRef.current=true;setSavingPresets(true);try{const prefs=await saveTicketPreferences(authFetch,{presets:values});if(mounted.current){updateTicket({quantityPresets:prefs.presets,...(values[0]<=100?{quantity:values[0]}:{})});setEditingPresets(false);setError('');}}catch{if(mounted.current)setError('Could not save shared presets. Previous presets retained; retry.');}finally{presetSaveRef.current=false;if(mounted.current)setSavingPresets(false);}},
   openPosition:(direction,options={})=>submit(m.activeKey,{direction,type:options.type??ticket.orderType,quantity:Number(options.quantity??ticket.quantity),price:options.price??ticket.orderPrice},options),
   cancelPendingOrder:id=>cancel(m.activeKey,id),closeFromChart:id=>close(m.activeKey,id),moveToBreakeven:()=>breakeven(m.activeKey,position?.id),
   blocked:direction=>failed||!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),

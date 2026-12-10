@@ -19,6 +19,7 @@ const {useConfirm}=require('../shared/AppModal');
 const {allowedMinutes,closestAllowedTime}=require('../../utils/replayAccountPresentation');
 const { replayDatePopupPosition } = require('../../utils/replayDatePopup');
 const { authFetch } = require('../../helper.js');
+const {PRESET_MAX,validPresets,choosePresets,loadTicketPreferences,saveTicketPreferences}=require('../../utils/orderTicketPreferences');
 const { createReplayPageLoader } = require('../../utils/replayPageLoader');
 const { practiceTimeLabel,practiceBarTransform,practiceMarkets }=require('../../utils/replayPracticeMask');
 const ReplayTradeCanvasGrid = require('./ReplayTradeCanvasGrid').default;
@@ -281,6 +282,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const [measuredRate,setMeasuredRate]=useState(null);
   const [quantity, setQuantity] = useState(1);
   const [quantityPresets, setQuantityPresets] = useState([1, 2, 3, 5, 10]);
+  const [savingPresets,setSavingPresets]=useState(false),presetSaveRef=useRef(false),presetAlive=useRef(false);
+  useEffect(()=>{presetAlive.current=true;return()=>{presetAlive.current=false;};},[]);
   const [editingPresets, setEditingPresets] = useState(false);
   const [presetDraft, setPresetDraft] = useState(['1', '2', '3', '5', '10']);
   const [orderType, setOrderType] = useState('market');
@@ -358,6 +361,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       setHistoricalLoading(true);setChartReady(false);
       setImportError('');
       try {
+        const prefsPromise=loadTicketPreferences(authFetch).catch(()=>null);
         let baseCandles,normalized,fingerprint,barCount,offset=0;
         // Preserve existing content-hash checkpoints. New base-resolution sessions
         // use a stable index and load only the pages required at the replay position.
@@ -392,7 +396,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         pendingOrderRef.current=saved?.pendingOrder ?? null;setPendingOrder(pendingOrderRef.current);
         closedTradesRef.current=session.trades || [];setClosedTrades(closedTradesRef.current);
         orderSequence.current=saved?.orderSequence ?? 0;
-        setQuantity(saved?.quantity ?? (priorSetup?.marketKey?.split('::')[0]===selectedMarket.instrument?priorSetup.quantity:1) ?? 1);setQuantityPresets(saved?.quantityPresets ?? priorSetup?.quantityPresets ?? [1,2,3,5,10]);
+        setQuantity(saved?.quantity ?? (priorSetup?.marketKey?.split('::')[0]===selectedMarket.instrument?priorSetup.quantity:1) ?? 1);const prefs=await prefsPromise;if(cancelled)return;setQuantityPresets(choosePresets(prefs,saved?.quantityPresets ?? priorSetup?.quantityPresets));
         previousTicket.current=MARKET_DRAFT;setOrderType(saved?.orderType ?? 'market');setOrderPrice(saved?.orderPrice ?? '');setSpeed(restoreReplaySpeed(saved||priorSetup,timeframeSeconds(historicalTimeframe)));
         setMessage(saved ? '' : 'Select your execution market before trading.');
       } catch (loadError) {
@@ -828,10 +832,13 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   };
 
   const adjustQuantity = delta => setQuantity(value => Math.max(1, Math.min(100, Number(value) + delta)));
-  const savePresets = () => {
+  const savePresets = async () => {
     const values = presetDraft.map(Number);
-    if (values.some(value => !Number.isInteger(value) || value < 1 || value > 100)) { setError('Each preset must be a whole number from 1 to 100.'); return; }
-    setQuantityPresets(values); setQuantity(values[0]); setEditingPresets(false); setError('');
+    if (!validPresets(values)) { setError('Presets must be five whole numbers from 1 to '+PRESET_MAX+'.'); return; }
+    if(presetSaveRef.current)return;presetSaveRef.current=true;setSavingPresets(true);
+    try{const savedPrefs=await saveTicketPreferences(authFetch,{presets:values});if(presetAlive.current){setQuantityPresets(savedPrefs.presets);if(values[0]<=100)setQuantity(values[0]);setEditingPresets(false);setError('');}}
+    catch{if(presetAlive.current)setError('Could not save shared presets. Previous presets retained; retry.');}
+    finally{presetSaveRef.current=false;if(presetAlive.current)setSavingPresets(false);}
   };
 
   const strategyReady=chartReady&&!historicalLoading&&!savingExit&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted;
@@ -1110,7 +1117,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         </div>
 
         <div className="min-h-0 overflow-y-auto flex flex-col gap-2 bg-bg-surface">
-          <TradingOrderPanel {...{orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven}} blocked={direction=>reviewBusy || atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)||strategyBlocked))}/>
+          <TradingOrderPanel presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} {...{orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven}} blocked={direction=>reviewBusy || atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)||strategyBlocked))}/>
 
           <ReplayStrategyPanel versionChange={session.strategyVersionChanged?{from:session.strategyPreviousVersion,to:session.selectedStrategy?.version}:null} position={position} managementObservations={managementObservations} onManagementAnswer={observeManagement} canObserve={strategyReady&&!!position} selection={strategySelection} unavailable={strategyUnavailable} canChange={canChangeStrategy} canEdit={canEditStrategy} pending={pendingOrder} armed={strategyArmed} onArm={()=>{if(!canEditStrategy||pendingOrderRef.current||strategyPromptRef.current)return;strategyOverrideRef.current=!strategyOverrideRef.current;setStrategyArmed(strategyOverrideRef.current);}} onSelect={chooseStrategy} onAnswer={editStrategyAnswer} onClear={()=>{if(canEditStrategy&&!pendingOrderRef.current)clearStrategyAnswers();}} onPause={()=>setIsPlaying(false)}/>
           <ReplayRiskPanel profile={riskProfile} rows={riskRows} pendingSave={riskSavePending} ready={chartReady&&!historicalLoading&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted} canAssign={canAssignRisk} onAssign={assignRisk} onOverride={overridePersonalRisk} onPause={()=>setIsPlaying(false)}/>
