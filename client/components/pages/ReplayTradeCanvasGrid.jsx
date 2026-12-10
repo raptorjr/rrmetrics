@@ -34,6 +34,7 @@ const {practiceTimeLabel,practiceBarTransform,replayChartTimeFormatter}=require(
 const { createReplayPageLoader } = require('../../utils/replayPageLoader');
 const { replayChartIntervals, timeframeSeconds } = require('../../utils/historicalReplay');
 const {getAppliedTheme}=require('../../../shared/appThemes');
+const {applyChartMarketPrecision,marketDecimals}=require('../../utils/marketPriceFormat');
 const { toReplayChartPosition, snapReplayPrice, replayPositionColors } = require('../../utils/backtestingReplay');
 const { loadReplayChartPreferences, saveReplayChartPreferences, defaultMemory, formatTradingAmounts, formatPendingDistance } = require('../../utils/replayTradingDisplay');
 const ReplayGoTo = require('./ReplayGoTo');
@@ -759,6 +760,9 @@ const ReplayTradeCanvasGrid = ({
     const timing=perf.begin();
     grid.getWidgets().forEach(widget => {
       const chart = widget.getChart();
+      const market=marketFor(widget.getSymbol()),series=seriesFor(widget.getSymbol());
+      const chartPrecision=marketDecimals(market?.instrument??widget.getSymbol(),series?.contract??market?.contract??(widget.getSymbol()===executionSymbol?spec:null));
+      applyChartMarketPrecision(chart,chartPrecision);
       // Keep initialized chart trading handlers intact across Live/Paper
       // transitions. Clearing host state is independent of feature setup.
       if(liveMode&&!paperMode){
@@ -803,7 +807,7 @@ const ReplayTradeCanvasGrid = ({
       }
     });
     perf.end(timing,'chartTradingOverlays');
-  }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol,paperMode,marketBooks,providerOverlays,demoProviderMode,liveMode?marketSeries:null]);
+  }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol,paperMode,marketBooks,providerOverlays,demoProviderMode,markets,liveMode?marketSeries:null]);
   // Reindex only when trade evidence, display settings or the chart identity changes.
   useEffect(()=>{
     const grid=gridRef.current;if(!grid)return;

@@ -30,7 +30,7 @@ const {liveHistoryRows,friendlyContract}=require('../../utils/liveTradeHistory')
 const {projectLiveExecutionHistory,mergeLiveExecutionHistory}=require('../../utils/liveChartExecutions');
 const {liveTodayStatistics,liveAccountSummary}=require('../../utils/liveAccountStatistics');
 const {replayTradingDay}=require('../../utils/replayDailyStats');
-const format=(v,digits=8)=>Number.isFinite(v)?v.toLocaleString(undefined,{maximumFractionDigits:digits}):'—';
+const {formatMarketPrice,marketDecimals}=require('../../utils/marketPriceFormat');
 const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currency:'—';
 const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3';
 const td='py-2 pr-3 whitespace-nowrap';
@@ -123,7 +123,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const accountSummary=liveAccountSummary(account,view,ready,risk);
  const todayStats=liveTodayStatistics(risk,rows[0]?.history,liveTrades);
  const spec=chartReady&&activeMarket?liveMarketSpec(activeMarket.contract):INSTRUMENT_SPECS[focused?.root]??INSTRUMENT_SPECS.MNQ;
- const {positions,orders}=mirrorMarketRows(view,focused?.id,spec.decimals);
+ const {positions,orders}=mirrorMarketRows(view,focused?.id,chartReady&&activeMarket?spec.decimals:marketDecimals(focused?.id??focused?.root));
  const currentSeries=activeMarket?chartData.series[activeMarket.displaySymbol]:null;
  const archiveProgress=activeMarket?chartData.archives?.[activeMarket.displaySymbol]:null;
  const [sessionClock,setSessionClock]=useState(Date.now);
@@ -209,7 +209,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
    {history?.status==='incomplete'&&<p role="status" className="text-xs text-warning">Some imported executions cannot be reconstructed safely.</p>}
    {historyKnown?<ReplayTradeHistory key={selectedKey+':'+history.scope+':'+history.page} trades={trades} session={{id:selectedKey}} showMarket reviewEnabled={false} providerMode groupByTradingDate={history.scope!=='today'} currencyCode={account?.currencyCode??'USD'} providerPage={{page:history.page,total:history.total,onPage:page=>chooseHistory({page})}}/>:<p className="py-3 text-sm text-text-secondary">{historyLabel}</p>}
    {!!ungrouped.length&&<details className="border border-border rounded-md p-2"><summary className="cursor-pointer text-xs">Other executions · {history.otherTotal} (open, voided or unmatched)</summary>
-    <div className="overflow-auto"><table className="w-full text-xs"><thead><tr>{['Time','Contract','Side','Qty','Price','Gross P/L','Fees','Commission','Order / trade ID','Status'].map(label=><th key={label} className={th}>{label}</th>)}</tr></thead><tbody>{ungrouped.map(t=><tr key={t.id} className={'border-t border-border '+(t.voided?'opacity-60':'')}><td className={td}>{formatDateTimeEST(t.creationTimestamp)}</td><td className={td} title={t.contractId}>{friendlyContract(t.contractId,chartData.markets)}</td><td className={td}>{t.side===0?'Buy':'Sell'}</td><td className={td}>{t.size}</td><td className={td}>{format(t.price)}</td><td className={td}>{money(t.profitAndLoss,account?.currencyCode??'USD')}</td><td className={td}>{money(t.fees,account?.currencyCode??'USD')}</td><td className={td}>{money(t.commissions,account?.currencyCode??'USD')}</td><td className={td}>{t.orderId} / {t.id}</td><td className={td}>{t.voided?'Voided':'Ungrouped'}</td></tr>)}</tbody></table></div>
+    <div className="overflow-auto"><table className="w-full text-xs"><thead><tr>{['Time','Contract','Side','Qty','Price','Gross P/L','Fees','Commission','Order / trade ID','Status'].map(label=><th key={label} className={th}>{label}</th>)}</tr></thead><tbody>{ungrouped.map(t=><tr key={t.id} className={'border-t border-border '+(t.voided?'opacity-60':'')}><td className={td}>{formatDateTimeEST(t.creationTimestamp)}</td><td className={td} title={t.contractId}>{friendlyContract(t.contractId,chartData.markets)}</td><td className={td}>{t.side===0?'Buy':'Sell'}</td><td className={td}>{t.size}</td><td className={td}>{formatMarketPrice(t.price,marketDecimals(t.contractId,chartData.markets.find(m=>m.key===t.contractId)?.contract))}</td><td className={td}>{money(t.profitAndLoss,account?.currencyCode??'USD')}</td><td className={td}>{money(t.fees,account?.currencyCode??'USD')}</td><td className={td}>{money(t.commissions,account?.currencyCode??'USD')}</td><td className={td}>{t.orderId} / {t.id}</td><td className={td}>{t.voided?'Voided':'Ungrouped'}</td></tr>)}</tbody></table></div>
     {history.otherTotal>25&&<div className="flex items-center justify-end gap-2 text-xs text-text-secondary"><span>{history.otherPage*25+1}–{Math.min((history.otherPage+1)*25,history.otherTotal)} of {history.otherTotal}</span><button type="button" disabled={history.otherPage===0} className="rounded border border-border px-2 py-1 disabled:opacity-40" onClick={()=>chooseHistory({otherPage:history.otherPage-1})}>Previous</button><button type="button" disabled={(history.otherPage+1)*25>=history.otherTotal} className="rounded border border-border px-2 py-1 disabled:opacity-40" onClick={()=>chooseHistory({otherPage:history.otherPage+1})}>Next</button></div>}
    </details>}
    </div>

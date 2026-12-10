@@ -42,7 +42,7 @@ const getCssColor = (name, fallback) => {
 };
 
 const formatMoney = value => (value < 0 ? '-$' : '$') + Math.abs(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const formatPrice = (value, decimals = 2) => Number(value).toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+const {formatMarketPrice:formatPrice}=require('../../utils/marketPriceFormat');
 const { formatDateEST, formatTimeEST, getDisplayTimeZone, getDateFormat, getTimeFormat } = require('../../utils/dateUtils');
 const { nextGoToIndex } = require('../../utils/replayGoTo');
 const { getSessionMarkets, isRangeWithinCoverage, aggregateCandles, timeframeSeconds, replaySpeedAtPercent, replaySpeedPercent, restoreReplaySpeed, replayStepBudget, resetReplayChartLayout } = require('../../utils/historicalReplay');
@@ -1128,7 +1128,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       {reviewNotice&&!position&&!pendingOrder&&<div className="shrink-0 flex items-center justify-between gap-2 flex-wrap bg-bg-surface border-t border-border px-3 py-2 text-xs"><span>Trade ready for review · <strong>{formatMoney(reviewNotice.pnl)}</strong></span><div className="flex items-center gap-2"><button type="button" className="text-text-secondary px-2 py-1" onClick={()=>setReviewNotice(null)}>Review later</button><button type="button" className="rounded border border-border bg-bg-input px-3 py-1 text-accent disabled:opacity-40" disabled={reviewBusy||historicalLoading||savingExit||!!notice?.pause} onClick={()=>void openTradeReview(reviewNotice)}>Review now</button></div></div>}
       <div className="shrink-0 bg-bg-surface border-t border-border px-3 py-1 max-h-[30vh] overflow-auto">
         <button className="w-full text-left text-xs text-text-secondary py-1" onClick={()=>setShowDetails(v=>!v)}>{showDetails?"▾":"▸"} Trade history · {closedTrades.length} closed</button>
-        {showDetails && <ReplayTradeHistory trades={closedTrades} session={session} onReview={openTradeReview} reviewDisabled={reviewBusy||!!position||!!pendingOrder||historicalLoading||savingExit||!!notice?.pause} reviewRefresh={reviewTrade}/>}
+        {showDetails && <ReplayTradeHistory trades={closedTrades} session={session} instrument={ticker} onReview={openTradeReview} reviewDisabled={reviewBusy||!!position||!!pendingOrder||historicalLoading||savingExit||!!notice?.pause} reviewRefresh={reviewTrade}/>}
       </div>
 
       {reviewTrade&&<ReplayTradeReview trade={reviewTrade} session={session} queue={[...closedTrades].reverse()} observations={managementObservations} onClose={()=>setReviewTrade(null)}/>}

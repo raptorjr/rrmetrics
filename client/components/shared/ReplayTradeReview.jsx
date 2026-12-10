@@ -22,6 +22,7 @@ async function request(path,method='GET',body){
 // One review workspace for immediate review and saved trade history. The queue
 // is a snapshot of the caller's current list, so completing a review does not
 // shift the navigation target while that workspace is open.
+const {formatMarketPrice,tradePriceDecimals}=require('../../utils/marketPriceFormat');
 function ReplayTradeReview({trade,session,queue,observations,onClose}){
  const [items]=useState(()=>reviewQueue(trade,queue??session.trades??[]));
  const [index,setIndex]=useState(()=>items.findIndex(t=>t.id===trade.id));
@@ -132,7 +133,7 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
     <aside className="lg:w-[360px] xl:w-[420px] shrink-0 lg:overflow-y-auto min-w-0 space-y-4 rounded-lg border border-border p-3">
      <div className="flex items-center gap-2"><h4 className="text-sm font-semibold">{decision.label} review</h4><InfoTooltip text="Move freely between decisions. Original assessments are read-only; unanswered means unknown. Future candles and fills are limited to the selected decision, but prior knowledge of the outcome and the list of trade stages can influence your review. Review answers and notes are stored separately from trading evidence."/></div>
      {decision.stage==='entry'&&<p className="text-xs text-text-secondary">{decision.hasSubmission?'Original order submission bar. A later fill is not shown until revealed.':'Original order submission was not recorded; using the execution bar.'}</p>}
-     {visibleFill&&<p className="text-xs text-text-secondary">{visibleFill.direction==='long'?'Buy':'Sell'} {visibleFill.quantity} @ {visibleFill.price}{visibleFill.reason?' · '+visibleFill.reason:''}</p>}
+     {visibleFill&&<p className="text-xs text-text-secondary">{visibleFill.direction==='long'?'Buy':'Sell'} {visibleFill.quantity} @ {formatMarketPrice(visibleFill.price,tradePriceDecimals(trade,chartSession??session))}{visibleFill.reason?' · '+visibleFill.reason:''}</p>}
      {!draft?<p className="text-sm text-text-secondary">{error?'Review could not be loaded.':'Loading review…'}</p>:<>
       {decision.stage==='entry'&&<section className="space-y-3">
        {evidence?<><p className="text-xs text-text-secondary">{entryDefinition?.name} · v{evidence.version}</p>{entryDefinition?.conditions.filter(c=>c.section==='context'||c.section==='entry').map(c=><div key={c.id} className="space-y-1"><p className="text-[11px] text-text-secondary">Original: {display(evidence.answers.find(a=>a.id===c.id)?.answer)}</p><ReviewAnswer condition={c} answer={entryAnswers.find(a=>a.id===c.id)?.answer} disabled={busy} onChange={a=>changeEntry(evidence.orderId,c.id,a)}/></div>)}{!entryDefinition?.conditions.some(c=>c.section==='context'||c.section==='entry')&&<p className="text-xs text-text-secondary">No entry conditions in this version.</p>}</>:<p className="text-xs text-text-secondary">No original strategy evidence for this execution. You can still add review notes.</p>}

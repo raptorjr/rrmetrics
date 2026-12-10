@@ -1,7 +1,7 @@
 const React=require('react');
 const {validateReplayOrderDraft,snapReplayPrice,canMoveToBreakeven}=require('../../utils/backtestingReplay');
 const formatMoney=value=>(value<0?'-$':'$')+Math.abs(value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
-const formatPrice=(value,decimals=2)=>Number(value).toLocaleString(undefined,{minimumFractionDigits:decimals,maximumFractionDigits:decimals});
+const {formatMarketPrice:formatPrice}=require('../../utils/marketPriceFormat');
 // Shared ticket: execution and risk policy belong to the host, never to the chart.
 function TradingOrderPanel({orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked=()=>false,closeDisabled=false,displayBlocked,displayCloseDisabled=closeDisabled,breakevenAvailable=null,breakevenDisabled=closeDisabled,displayHistoricalLoading=historicalLoading,stableMarketPending=false,suspension='',canResume=false,resume,marketLabel,compactPositions=false,additionalDraftError=()=>'',readOnly=false,previewOnly=false,maxQuantity=100,presetMaxQuantity=maxQuantity,savingPresets=false}){
  const transient=stableMarketPending&&pendingOrder?.type==='market';

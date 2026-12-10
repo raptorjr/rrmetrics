@@ -1,5 +1,6 @@
 // Explicit, bounded subscription set. Exact contract identity owns every bar,
 // quote and order-routing key; root labels are only used for discovery.
+const {tickDecimals}=require('./marketPriceFormat');
 const LIVE_SYMBOLS=Object.freeze(['MNQ','MGC','ES','NQ','GC','MES']);
 const LIVE_INTERVALS=Object.freeze(['1m','2m','3m','5m','10m','15m','30m','1h','2h','4h','1d']);
 function subscriptionSymbols(primary,additional=[]){
@@ -16,8 +17,8 @@ function resolveLiveContract(rows,symbol){
  return {id:c.id,name:c.name,tickSize:c.tickSize,tickValue:c.tickValue};
 }
 function liveMarketSpec(contract){
- const tickSize=contract?.tickSize??.25,raw=String(tickSize).toLowerCase(),[mantissa,exponent='0']=raw.split('e');
- return {decimals:Math.max(0,(mantissa.split('.')[1]?.length||0)-Number(exponent)),tickSize,tickValue:contract?.tickValue??0,pointValue:contract?.tickValue/contract?.tickSize};
+ const tickSize=contract?.tickSize??.25;
+ return {decimals:tickDecimals(tickSize)??2,tickSize,tickValue:contract?.tickValue??0,pointValue:contract?.tickValue/contract?.tickSize};
 }
 function liveMarketCatalogue(symbols,snapshots){
  return symbols.flatMap(symbol=>{

@@ -14,6 +14,7 @@ const JournalFilterBar=require('../shared/JournalFilterBar');
 const {getDateRange,filterTradesByDateRange}=require('../../utils/periodUtils');
 const {filterInstruments}=require('../../utils/instrumentFilter');
 const RuleChecklist = require('../shared/RuleChecklist');
+const {formatMarketPrice,tradePriceDecimals}=require('../../utils/marketPriceFormat');
 
 
 const DailyPnlChart = ({ trades, currency, formatMoney, totalPL }) => {
@@ -999,8 +1000,8 @@ const TradeListPage = ({ trades, triggerReload, onEdit, tags, strategyRules, dai
                             </div>
                           </td>
                         )}
-                        {isCol('entry') && <td className="px-4 py-3 font-mono text-sm text-text-secondary">${trade.enterPrice.toFixed(2)}</td>}
-                        {isCol('exit') && <td className="px-4 py-3 font-mono text-sm text-text-secondary">${trade.exitPrice.toFixed(2)}</td>}
+                        {isCol('entry') && <td className="px-4 py-3 font-mono text-sm text-text-secondary">{formatMarketPrice(trade.enterPrice,tradePriceDecimals(trade))}</td>}
+                        {isCol('exit') && <td className="px-4 py-3 font-mono text-sm text-text-secondary">{formatMarketPrice(trade.exitPrice,tradePriceDecimals(trade))}</td>}
                         {isCol('qty') && <td className="px-4 py-3 font-mono text-sm text-text-secondary">{trade.quantity}</td>}
                         {isCol('gross') && <td className="px-4 py-3 font-mono text-sm text-text-secondary">{trade.grossPL == null ? '—' : formatMoney(Number(trade.grossPL), (trade.currency_code || trade.currencyCode || 'USD').toUpperCase())}</td>}
                         {isCol('fees') && <td className="px-4 py-3 font-mono text-sm text-text-secondary">{formatMoney(Number(trade.fees || 0), (trade.currency_code || trade.currencyCode || 'USD').toUpperCase())}</td>}

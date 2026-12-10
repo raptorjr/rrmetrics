@@ -7,10 +7,11 @@ const {formatDateEST,formatTimeEST,formatDateTimeEST,getDisplayTimeZone}=require
 const {replayHistoryRows,replayFillSide,historyDateMarkers,historyDateLabel}=require('../../utils/replayTradeHistory');
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const money=n=>(n<0?'-$':'$')+Math.abs(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
-const price=n=>n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:6});
+const {formatMarketPrice,tradePriceDecimals}=require('../../utils/marketPriceFormat');
 const PAGE_SIZE=25;
 const control='rounded border border-border px-2 py-1 text-text-primary disabled:opacity-40';
-function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,reviewRefresh,reviewEnabled=true,showMarket=false,providerMode=false,currencyCode='USD',providerPage=null,groupByTradingDate=false}) {
+function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,reviewRefresh,reviewEnabled=true,showMarket=false,providerMode=false,currencyCode='USD',providerPage=null,groupByTradingDate=false,instrument}) {
+  const price=(n,trade)=>formatMarketPrice(n,tradePriceDecimals(trade,session,instrument));
   const time=n=>providerMode?formatDateTimeEST(n*1000):practiceTimeLabel(n,session);
   const amount=n=>providerMode&&currencyCode!=='USD'?n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currencyCode:money(n);
   const rows=useMemo(()=>replayHistoryRows(trades),[trades]);
@@ -44,14 +45,14 @@ function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,review
           {showMarket&&<td className="p-2" title={trade.marketKey}>{trade.instrument||'—'}</td>}
           <td className={'p-2 font-semibold '+(trade.direction==='long'?'text-positive':'text-negative')}>{trade.direction.toUpperCase()}</td>
           <td className="p-2 whitespace-nowrap">{time(trade.entryTime)}</td><td className="p-2 whitespace-nowrap">{time(trade.exitTime)}</td>
-          <td className="p-2">{price(trade.entryPrice)}</td><td className="p-2">{price(trade.exitPrice)}</td><td className="p-2">{trade.quantity}</td>
+          <td className="p-2">{price(trade.entryPrice,trade)}</td><td className="p-2">{price(trade.exitPrice,trade)}</td><td className="p-2">{trade.quantity}</td>
           {providerMode&&<><td className="p-2">{amount(trade.grossPL)}</td><td className="p-2">{amount(trade.fees)}</td><td className="p-2">{amount(trade.commissions)}</td></>}
           <td className={'p-2 font-semibold '+(trade.pnl>0?'text-positive':trade.pnl<0?'text-negative':'text-text-primary')}>{amount(trade.pnl)}</td>
           {!providerMode&&<><td className="p-2">{trade.rMultiple==null?'—':trade.rMultiple.toFixed(2)}</td><td className="p-2">{trade.reason||'—'}</td></>}{reviewEnabled&&<td className="p-2"><button type="button" className={control+' whitespace-nowrap'} disabled={reviewDisabled} onClick={()=>onReview?onReview(trade):setReview(trade)}>{reviewById.get(trade.id)?.completed?'Reviewed':reviewById.has(trade.id)?'Draft':'Review'}</button></td>}
         </tr>
         {expanded===trade.id&&<tr><td colSpan={columnCount} className="p-3 bg-bg-input"><p className="font-semibold text-text-primary mb-2">Executions · recorded fill order</p>
           <table className="w-full text-xs text-left"><thead><tr className="text-text-secondary">{['#','Time','Type','Side','Quantity','Price',...(providerMode?['Gross P/L','Fees','Commission','Order / trade ID']:['Reason'])].map(label=><th scope="col" key={label} className="p-1">{label}</th>)}</tr></thead>
-          <tbody>{trade.fills.map((fill,i)=><tr key={i} className="border-t border-border text-text-primary"><td className="p-1">{i+1}</td><td className="p-1">{time(fill.time)}</td><td className="p-1">{fill.kind==='entry'?'Entry':'Exit'}</td><td className="p-1">{replayFillSide(fill)}</td><td className="p-1">{fill.quantity}</td><td className="p-1">{price(fill.price)}</td>{providerMode?<><td className="p-1">{fill.raw.profitAndLoss==null?'—':amount(fill.raw.profitAndLoss)}</td><td className="p-1">{fill.raw.fees==null?'—':amount(fill.raw.fees)}</td><td className="p-1">{fill.raw.commissions==null?'—':amount(fill.raw.commissions)}</td><td className="p-1" title={fill.raw.fillId==null?undefined:'Fill ID '+fill.raw.fillId}>{fill.raw.orderId} / {fill.raw.id}</td></>:<td className="p-1">{fill.reason||'—'}</td>}</tr>)}</tbody></table>
+          <tbody>{trade.fills.map((fill,i)=><tr key={i} className="border-t border-border text-text-primary"><td className="p-1">{i+1}</td><td className="p-1">{time(fill.time)}</td><td className="p-1">{fill.kind==='entry'?'Entry':'Exit'}</td><td className="p-1">{replayFillSide(fill)}</td><td className="p-1">{fill.quantity}</td><td className="p-1">{price(fill.price,trade)}</td>{providerMode?<><td className="p-1">{fill.raw.profitAndLoss==null?'—':amount(fill.raw.profitAndLoss)}</td><td className="p-1">{fill.raw.fees==null?'—':amount(fill.raw.fees)}</td><td className="p-1">{fill.raw.commissions==null?'—':amount(fill.raw.commissions)}</td><td className="p-1" title={fill.raw.fillId==null?undefined:'Fill ID '+fill.raw.fillId}>{fill.raw.orderId} / {fill.raw.id}</td></>:<td className="p-1">{fill.reason||'—'}</td>}</tr>)}</tbody></table>
           {!providerMode&&<ReplayStrategyEvidence fills={trade.fills} session={session}/>}
         </td></tr>}
       </React.Fragment>)}</tbody>

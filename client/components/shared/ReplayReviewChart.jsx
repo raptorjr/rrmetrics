@@ -9,6 +9,7 @@ const {practiceTimeLabel,replayChartTimeFormatter,practiceMarkets}=require('../.
 const {replayMarketSymbol}=require('../../utils/replayChartMarkets');
 const {replayChartIntervals}=require('../../utils/historicalReplay');
 const {loadReviewSource,readReviewWindow}=require('../../utils/replayReviewChart');
+const {applyChartMarketPrecision,marketDecimals}=require('../../utils/marketPriceFormat');
 const reviewFeatures={
  replay:false,navigation:false,fullscreen:false,layouts:false,alerts:false,accountPanel:false,orderTicket:false,bracketOrders:false,depthLadder:false,
  symbolSearch:false,symbolTyping:false,compare:false,shareView:false,dragDropImport:false,customTimeframes:false,intervalTyping:false,
@@ -41,6 +42,7 @@ function ReviewChartView({result,source,session,timeframe,onTimeframe}){
     resampleTimeframes:true,onTimeframeChange:tf=>callback.current?.(tf)
    });
    const chart=widget.getChart();
+   applyChartMarketPrecision(chart,marketDecimals(source.market.instrument));
    chart.setTimeFormatter(replayChartTimeFormatter(session));
    chart.setTimeZone(getDisplayTimeZone());
    chart.setHostReplayViewport(true);

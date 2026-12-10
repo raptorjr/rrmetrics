@@ -1,10 +1,11 @@
+const {tickDecimals}=require('./marketPriceFormat');
 const INSTRUMENT_SPECS = {
   NQ: { pointValue: 20, tickSize: 0.25, decimals: 2, basePrice: 25000 },
   MNQ: { pointValue: 2, tickSize: 0.25, decimals: 2, basePrice: 25000 },
   ES: { pointValue: 50, tickSize: 0.25, decimals: 2, basePrice: 6800 },
   MES: { pointValue: 5, tickSize: 0.25, decimals: 2, basePrice: 6800 },
-  GC: { pointValue: 100, tickSize: 0.1, decimals: 2, basePrice: 4200 },
-  MGC: { pointValue: 10, tickSize: 0.1, decimals: 2, basePrice: 4200 },
+  GC: { pointValue: 100, tickSize: 0.1, decimals: tickDecimals(0.1), basePrice: 4200 },
+  MGC: { pointValue: 10, tickSize: 0.1, decimals: tickDecimals(0.1), basePrice: 4200 },
 };
 
 function getInstrumentSpec(symbol) {
@@ -30,12 +31,15 @@ function createDemoCandles(symbol, count = 720) {
     const close = Math.max(spec.tickSize, open + impulse + sessionWave);
     const high = Math.max(open, close) + random() * volatility * 0.42;
     const low = Math.min(open, close) - random() * volatility * 0.42;
+    // Preserve the original deterministic demo OHLC generator; this is not
+    // real market execution data and old demo series must not change.
+    const sourceDecimals=Math.max(2,spec.decimals);
     candles.push({
       time: startTime + index * 60,
-      open: Number(open.toFixed(spec.decimals)),
-      high: Number(high.toFixed(spec.decimals)),
-      low: Number(low.toFixed(spec.decimals)),
-      close: Number(close.toFixed(spec.decimals)),
+      open: Number(open.toFixed(sourceDecimals)),
+      high: Number(high.toFixed(sourceDecimals)),
+      low: Number(low.toFixed(sourceDecimals)),
+      close: Number(close.toFixed(sourceDecimals)),
       volume: Math.round(80 + random() * 620),
     });
     previousClose = close;

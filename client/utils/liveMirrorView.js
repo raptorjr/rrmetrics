@@ -34,7 +34,7 @@ module.exports={mergeMirrorSnapshot,mirrorView};
 
 const rootMarket=id=>typeof id==='string'?(/^CON\.[^.]+\.[^.]+\.([A-Z0-9]+)\.[A-Z]\d{1,4}$/.exec(id)?.[1]??null):null;
 const orderTypeName=v=>({1:'Limit',2:'Market',3:'Stop limit',4:'Stop',5:'Trailing stop',6:'Join bid',7:'Join ask'}[v]??('Type '+v));
-const formatPrice=(v,decimals)=>Number.isFinite(v)?v.toLocaleString(undefined,Number.isInteger(decimals)&&decimals>=0&&decimals<=8?{minimumFractionDigits:decimals,maximumFractionDigits:decimals}:{maximumFractionDigits:8}):null;
+const {formatMarketPrice:formatPrice,marketDecimals}=require('./marketPriceFormat');
 function mirrorMarkets(view){
  const ids=[...new Set([...(view.marketIds??[]),...[...view.positions,...view.orders,...view.trades].map(r=>r.contractId)].filter(id=>typeof id==='string'&&id))];
  return ids.sort().map(id=>({id,label:rootMarket(id)?rootMarket(id)+' · '+id.split('.').at(-1):id,root:rootMarket(id)}));
@@ -62,7 +62,7 @@ function positionExitRole(order,positions){
  if(order.type===1&&Number.isFinite(order.limitPrice)&&Number.isFinite(p.averagePrice)&&(p.side==='Long'?order.limitPrice>p.averagePrice:order.limitPrice<p.averagePrice))return 'TP';
  return null;
 }
-function mirrorMarketRows(view,market,decimals){
+function mirrorMarketRows(view,market,decimals=marketDecimals(market)){
  const rows=market?view.positions.filter(p=>p.contractId===market):[];
  const orders=market?view.orders.filter(o=>o.contractId===market):[];
  return {
