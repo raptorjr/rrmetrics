@@ -1,0 +1,38 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {bracketFields,bracketChildrenMatch,bracketEntryPriceValid,nativeTrailingExit}=require('./practiceNativeBrackets');
+const accountId=7,contractId='CON.F.US.MGC.G27',tickSize=.1;
+const body={accountId,contractId,type:1,side:0,size:2,limitPrice:3780,stopLossBracket:{ticks:10,type:4},takeProfitBracket:{ticks:20,type:1}};
+const parent={id:42,accountId,contractId,type:1,side:0,size:2,status:1,fillVolume:0};
+const stop={id:43,accountId,contractId,type:4,side:1,size:2,status:8,parentOrderId:42,linkedOrderId:44,fillVolume:0,stopPrice:3779};
+const target={...stop,id:44,type:1,linkedOrderId:43,limitPrice:3782,stopPrice:null};
+const match=(patch={})=>bracketChildrenMatch({body,parent,children:[stop,target],tickSize,...patch});
+test('native fixed/trailing bracket fields are bounded tick counts, not price levels',()=>{
+ assert.deepEqual(bracketFields({mode:'auto-oco',stopTicks:6,targetTicks:1000,stopKind:'trailing'}),{stopLossBracket:{ticks:6,type:5},takeProfitBracket:{ticks:1000,type:1}});
+ for(const value of [0,5,6.5,1001,'10',NaN])assert.equal(bracketFields({mode:'auto-oco',stopTicks:value,targetTicks:20}),null);
+ assert.equal(bracketFields({mode:'position',stopTicks:10,targetTicks:20}),null);
+ assert.equal(bracketFields({mode:'auto-oco',stopTicks:10,targetTicks:20,stopKind:'other'}),null);
+ assert.equal(bracketEntryPriceValid(body,3781),true);assert.equal(bracketEntryPriceValid(body,3780),false);
+ assert.equal(bracketEntryPriceValid({...body,type:4,stopPrice:3782},3781),true);
+ assert.equal(bracketEntryPriceValid({...body,type:2},null),false);
+});
+test('exact pending and activated bracket children must agree on identities, status, size, links, price and zero fills',()=>{
+ assert.equal(match(),true);
+ for(const patch of [{parentOrderId:99},{linkedOrderId:99},{status:1},{size:1},{fillVolume:1},{fillVolume:undefined},{stopPrice:3778},{accountId:99},{contractId:'wrong'},{side:0},{id:44}])assert.equal(match({children:[{...stop,...patch},target]}),false);
+ assert.equal(match({children:[stop]}),false);
+ const filled={...parent,status:2,filledPrice:3780.2,fillVolume:2};
+ assert.equal(match({parent:filled,children:[{...stop,status:1,stopPrice:3779.2},{...target,status:1,limitPrice:3782.2}]}),true);
+ const trailBody={...body,stopLossBracket:{ticks:10,type:5}};
+ assert.equal(match({body:trailBody,children:[{...stop,type:5,trailPrice:1},target]}),true);
+ assert.equal(match({body:trailBody,children:[{...stop,type:5,trailPrice:3779},target]}),false);
+ assert.equal(match({body:trailBody,parent:filled,children:[{...stop,type:5,status:6,trailPrice:1},{...target,status:1,limitPrice:3782.2}]}),true);
+});
+test('active trail edit is allowed only with explicit complete native pair and matching net exposure',()=>{
+ const p={id:55,accountId,contractId,type:1,size:2,averagePrice:3780};
+ const trail={...stop,type:5,status:1,trailPrice:1},tp={...target,status:1};
+ const c={accountId,contractId,positions:[p],orders:[trail,tp]};
+ assert.equal(nativeTrailingExit(c,43),true);
+ for(const patch of [{parentOrderId:null},{parentOrderId:99},{size:1},{fillVolume:1},{linkedOrderId:999},{status:8},{side:0}])assert.equal(nativeTrailingExit({...c,orders:[{...trail,...patch},tp]},43),false);
+ assert.equal(nativeTrailingExit({...c,positions:[{...p,size:1}]},43),false);
+ assert.equal(nativeTrailingExit({...c,orders:[trail,tp,{...tp,id:45}]},43),false);
+});
