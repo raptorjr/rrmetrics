@@ -134,9 +134,10 @@ function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey,drawingSna
  const displayed=exact?result.data:clipped??(safePrevious?result.data:null);
  const displayedDrawing=ready?drawingSnapshot:safePrevious?result.drawingSnapshot:null;
  const error=sourceError||windowError;
- // Only publish data for the exact revealed decision. The parent owns the
- // independent progression panel, so a pending request cannot resize the chart.
- useLayoutEffect(()=>{onProgress?.({decisionKey,source,result:ready&&!error?displayed:null});},[onProgress,decisionKey,source,ready,displayed,error]);
+ // Publish exact verified bars together with their reveal boundary. During
+ // forward requests the parent can retain its previous complete readout;
+ // source changes, failure or rewind must never retain a future snapshot.
+ useLayoutEffect(()=>{onProgress?.({decisionKey,stageKey,session,trade,reveal,source,error,result:ready&&!error?displayed:null});},[onProgress,decisionKey,stageKey,session,trade,source,ready,displayed,error]);
  return <div className="flex flex-col min-h-0 h-full gap-2">
   <div className="flex items-center justify-between flex-wrap gap-2 text-xs text-text-secondary shrink-0"><span>Market context · {practiceTimeLabel(reveal.time,session)}</span><span>Read-only · future bars hidden</span></div>
   <div className="relative flex-1 min-h-0 flex flex-col">

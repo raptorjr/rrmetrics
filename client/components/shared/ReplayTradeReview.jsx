@@ -1,11 +1,12 @@
 const React=require('react');
-const {useState,useEffect,useRef}=React;
+const {useState,useEffect,useRef,useCallback}=React;
 const {authFetch}=require('../../helper');
 const {AppModal,useConfirm}=require('./AppModal');
 const ReviewAnswer=require('./ReviewAnswer');
 const InfoTooltip=require('./InfoTooltip');
 const ReplayReviewChart=require('./ReplayReviewChart');
 const {ReviewTradeProgress}=require('./ReviewTradeProgress');
+const {selectReviewProgress,retainReviewProgress}=require('../../utils/reviewTradeProgress');
 const {setAnswer}=require('../../../server/src/shared/strategy-checklist');
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const {timeframeSeconds}=require('../../utils/historicalReplay');
@@ -106,7 +107,8 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
  let reveal=null;
  try{if(chartSession?.checkpoint&&drawingEvidence.status!=='loading')reveal=reviewReveal(trade,decision,chartSession.checkpoint,{managementTime,after});}catch{/* Missing source must not prevent review. */}
  const decisionKey=reveal?decision.id+'|'+reveal.through+'|'+reveal.fills.length:null;
- const matchingProgress=progress?.decisionKey===decisionKey?progress:null;
+ const matchingProgress=selectReviewProgress(progress,{decisionKey,stageKey:decision.id,session:chartSession,trade,reveal});
+ const onProgress=useCallback(update=>setProgress(previous=>retainReviewProgress(previous,update)),[]);
  const decisionTime=decision.stage==='management'?managementTime:decision.time;
  const drawingSnapshot=selectReviewDrawingSnapshot(drawingEvidence.snapshots,trade,decision,decisionTime);
  const fill=Number.isInteger(decision.fillIndex)?trade.fills[decision.fillIndex]:null;
@@ -136,7 +138,7 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
    {decision.stage==='full'&&<label className="flex items-center gap-2 text-xs text-text-secondary shrink-0"><input type="checkbox" checked={after} disabled={!chartSession?.checkpoint||!sourceCheckpoint||sourceCheckpoint.time<=trade.exitTime} onChange={e=>setAfter(e.target.checked)}/>Show up to 30 minutes after exit (already replayed)</label>}
    <div className="flex flex-col lg:flex-row flex-1 min-h-0 overflow-y-auto lg:overflow-hidden gap-3">
     <div className="flex flex-col flex-1 min-w-0 min-h-[340px] lg:min-h-0 rounded-lg border border-border bg-bg-page p-2">
-     {reveal?<ReplayReviewChart session={chartSession} trade={trade} reveal={reveal} stageKey={decision.id} drawingSnapshot={drawingSnapshot} drawingStatus={drawingEvidence.status} onProgress={setProgress} decisionKey={decisionKey}/>:<div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-sm text-text-secondary text-center">{chartError?'Saved historical chart unavailable. You can still review the trade.':evidenceLoading?'Loading original review evidence…':chartSession?'Saved historical chart unavailable. You can still review the trade.':'Loading saved historical source…'}{chartError&&<button type="button" className={secondary} onClick={retryChart}>Retry source</button>}</div>}
+     {reveal?<ReplayReviewChart session={chartSession} trade={trade} reveal={reveal} stageKey={decision.id} drawingSnapshot={drawingSnapshot} drawingStatus={drawingEvidence.status} onProgress={onProgress} decisionKey={decisionKey}/>:<div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-sm text-text-secondary text-center">{chartError?'Saved historical chart unavailable. You can still review the trade.':evidenceLoading?'Loading original review evidence…':chartSession?'Saved historical chart unavailable. You can still review the trade.':'Loading saved historical source…'}{chartError&&<button type="button" className={secondary} onClick={retryChart}>Retry source</button>}</div>}
     </div>
     <aside className="lg:w-[360px] xl:w-[420px] shrink-0 lg:overflow-y-auto min-w-0 space-y-3"><section className="space-y-4 rounded-lg border border-border p-3">
      <div className="flex items-center gap-2"><h4 className="text-sm font-semibold">{decision.label} review</h4><InfoTooltip text="Move freely between decisions. Original assessments are read-only; unanswered means unknown. Future candles and fills are limited to the selected decision, but prior knowledge of the outcome and the list of trade stages can influence your review. Review answers and notes are stored separately from trading evidence."/></div>
@@ -160,7 +162,7 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
       <p className="text-xs text-text-secondary">{draft.completed?'Previously marked reviewed.':'Save a draft to return later, or mark reviewed even if some answers remain unknown.'}</p>
      </>}
      </section>
-     <ReviewTradeProgress trade={trade} result={matchingProgress?.result??null} reveal={reveal} source={matchingProgress?.source??null}/>
+     <ReviewTradeProgress trade={trade} result={matchingProgress?.result??null} reveal={matchingProgress?.reveal??null} source={matchingProgress?.source??null}/>
     </aside>
    </div>
    {error&&<p role="alert" className="text-sm text-negative shrink-0">{error}</p>}

@@ -43,4 +43,21 @@ function reviewTradeProgress(trade,reveal,result,baseInterval){
  const scale=spec.pointValue,round=n=>Math.round(n*100)/100;
  return {quantity:qty,averagePrice:qty?avg:null,mark,unrealized:round((current-realized)*scale),realized:round(realized*scale),total:round(current*scale),best:round(best*scale),worst:round(worst*scale),drawdown:round(drawdown*scale),points:round(current),complete};
 }
-module.exports={reviewTradeProgress};
+// Keep only a verified, earlier snapshot of this very trade/decision. Pair
+// its bars with its own revealed fills: never mix old prices and new fills,
+// and never expose a later position or P/L while rewinding.
+function selectReviewProgress(snapshot,target){
+ if(!snapshot?.result||!target?.reveal||snapshot.session!==target.session||snapshot.trade!==target.trade||snapshot.stageKey!==target.stageKey)return null;
+ if(snapshot.decisionKey===target.decisionKey)return snapshot;
+ const prior=snapshot.reveal,next=target.reveal;
+ if(target.stageKey!=='management'||prior.selectedTime>next.selectedTime||prior.through>next.through||prior.fills.length>next.fills.length)return null;
+ if(!prior.fills.every((fill,i)=>fill===next.fills[i]))return null;
+ return snapshot;
+}
+function retainReviewProgress(previous,update){
+ if(update.error||!update.source)return null;
+ if(update.result)return update;
+ if(previous?.source!==update.source)return null;
+ return selectReviewProgress(previous,update);
+}
+module.exports={reviewTradeProgress,selectReviewProgress,retainReviewProgress};

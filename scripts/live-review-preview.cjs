@@ -122,14 +122,30 @@ async function run(){
   const beforeHeight=await height();
   await toggle.click();await panel.getByText('Total P/L',{exact:true}).waitFor();
   assert.equal(await height(),beforeHeight);
+  // The first forward request waits for its coalesced historical read.
+  // Observe DOM text changes, not just the final render: the old complete
+  // values must remain until the new complete values replace them.
+  const beforeProgress=await panel.evaluate(el=>el.textContent);
+  assert.match(beforeProgress,/Long × 1/);
+  await panel.evaluate(el=>{
+    window.progressTexts=[];
+    window.progressObserver=new MutationObserver(()=>window.progressTexts.push(el.textContent));
+    window.progressObserver.observe(el,{subtree:true,childList:true,characterData:true});
+  });
   await slider.fill(String(virtual.exitTime-60));
   assert.equal(await height(),beforeHeight);
   await page.waitForFunction(t=>window.reviewChart?.()?.bars.at(-1)?.time===t, (virtual.exitTime-60)*1000);
+  await page.waitForFunction(before=>document.querySelector('[aria-label="Trade progression"]').textContent!==before,beforeProgress);
+  const afterProgress=await panel.evaluate(el=>el.textContent);
+  const progressTexts=await page.evaluate(()=>{window.progressObserver.disconnect();return window.progressTexts;});
+  assert.notEqual(afterProgress,beforeProgress);
+  assert.ok(progressTexts.length>0);
+  assert.ok(progressTexts.every(text=>text===beforeProgress||text===afterProgress),JSON.stringify(progressTexts));
   const forward=await readChart();assert.equal(forward.widgetId,initial.widgetId);assert.equal(forward.indicators.find(i=>i.id==='ema').instanceId,emaId);
   assert.equal(await height(),beforeHeight);
   await slider.fill(String(virtual.entryTime+60));
   await page.waitForFunction(t=>window.reviewChart?.()?.bars.at(-1)?.time===t,(virtual.entryTime+60)*1000);
-  const earlier=await readChart();assert.equal(earlier.widgetId,initial.widgetId);assert.equal(earlier.indicators.find(i=>i.id==='ema').instanceId,emaId);assert.deepEqual(earlier.drawings,initial.drawings);
+  const earlier=await readChart();assert.notEqual(await panel.evaluate(el=>el.textContent),afterProgress);assert.equal(earlier.widgetId,initial.widgetId);assert.equal(earlier.indicators.find(i=>i.id==='ema').instanceId,emaId);assert.deepEqual(earlier.drawings,initial.drawings);
   assert.equal(await virtualDialog.getByText('Loading historical context…',{exact:true}).count(),0);
   assert.equal(await height(),beforeHeight);
   await toggle.click();assert.equal(await toggle.getAttribute('aria-expanded'),'false');
