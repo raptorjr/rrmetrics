@@ -39,6 +39,7 @@ function updateAdvisory(current,action){
   case 'strategy':return {...state,selection:{strategy:action.strategy??null,answers:[],policy:'fixed'}};
   case 'answer':return {...state,selection:{...state.selection,answers:setAnswer(state.selection.answers,action.id,action.answer)}};
   case 'clear':return {...state,selection:{...state.selection,answers:[]}};
+  case 'entry-recorded':return state.selection===action.selection?{...state,selection:{...state.selection,answers:[]}}:state;
   default:return state;
  }
 }

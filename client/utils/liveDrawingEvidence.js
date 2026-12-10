@@ -1,16 +1,24 @@
 // Optional browser observations, never provider commands or financial evidence.
 const MAX=32000;
-function captureLiveEntryDrawings({connectionId,accountId,contractId,directAction,ticket,capture,now=Date.now}){
+function liveEntryObservationScope({connectionId,accountId,contractId,directAction,ticket,now=Date.now}){
  try{
   const body=ticket?.route==='Order/place'?ticket.body:null;
   const direct=directAction?.kind==='place'?directAction:null;
-  if(!body&&!direct||typeof capture!=='function'||typeof connectionId!=='string'||!connectionId)return null;
+  if(!body&&!direct||typeof connectionId!=='string'||!connectionId||!Number.isSafeInteger(accountId)||accountId<1||typeof contractId!=='string'||!contractId)return null;
   const side=body?body.side:direct.side==='buy'?0:direct.side==='sell'?1:null;
   const quantity=body?body.size:direct.quantity;
   if(![0,1].includes(side)||!Number.isSafeInteger(quantity)||quantity<1||quantity>150||body&&(body.accountId!==accountId||body.contractId!==contractId))return null;
-  const observedAt=now(),drawings=capture(contractId);
+  const observedAt=now();if(!Number.isSafeInteger(observedAt)||observedAt<=0)return null;
+  return {connectionId,accountId,contractId,side,quantity,observedAt};
+ }catch{return null;}
+}
+function captureLiveEntryDrawings(options){
+ try{
+  const scope=liveEntryObservationScope(options);
+  if(!scope||typeof options.capture!=='function')return null;
+  const drawings=options.capture(scope.contractId);
   if(!Array.isArray(drawings))return null;
-  const json=JSON.stringify({connectionId,accountId,contractId,side,quantity,observedAt,drawings});
+  const json=JSON.stringify({...scope,drawings});
   return new TextEncoder().encode(json).length<=MAX?JSON.parse(json):null;
  }catch{return null;}
 }
@@ -21,4 +29,4 @@ async function saveLiveEntryDrawings(observation,ack,request=fetch){
   return response.ok;
  }catch{return false;}
 }
-module.exports={captureLiveEntryDrawings,saveLiveEntryDrawings};
+module.exports={captureLiveEntryDrawings,saveLiveEntryDrawings,liveEntryObservationScope};

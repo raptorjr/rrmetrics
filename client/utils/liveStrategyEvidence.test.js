@@ -1,0 +1,21 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');
+const {captureLiveEntryStrategy,saveLiveEntryStrategy}=require('./liveStrategyEvidence');
+const scope={connectionId:'c',accountId:7,contractId:'CON.F.US.MGC.Z6',now:()=>1000,directAction:{kind:'place',side:'buy',quantity:2}};
+const selection={strategy:{id:'s',version:1,definition:{conditions:[{id:'a',section:'entry',kind:'required'},{id:'b',section:'exit',kind:'required'}]}},answers:[{id:'a',answer:'no'}]};
+test('capture original advisory answers independently of drawings and do not require conditions met',async()=>{
+ const observed=captureLiveEntryStrategy({...scope,selection});
+ assert.deepEqual(observed.strategy,{strategyId:'s',version:1,answers:[{id:'a',answer:'no'}]});
+ assert.equal(observed.side,0);assert.equal(observed.quantity,2);
+ let calls=0;const request=async(url,options)=>{calls++;assert.equal(url,'/api/live/entry-strategy-evidence');assert.deepEqual(JSON.parse(options.body),{...observed,orderId:42});return {ok:true};};
+ assert.equal(await saveLiveEntryStrategy(observed,{reviewTicket:{}},request),false);
+ assert.equal(await saveLiveEntryStrategy(observed,{acknowledged:false,orderId:42},request),false);
+ assert.equal(await saveLiveEntryStrategy(observed,{acknowledged:true,orderId:42},request),true);assert.equal(calls,1);
+ assert.equal(await saveLiveEntryStrategy(observed,{acknowledged:true,orderId:42},async()=>{throw Error('offline');}),false);
+ assert.deepEqual(captureLiveEntryStrategy({...scope,selection:{...selection,answers:[]}}).strategy.answers,[]);
+ assert.equal(captureLiveEntryStrategy({...scope,selection:{...selection,answers:[{id:'b',answer:'yes'}]}}),null);
+ assert.equal(captureLiveEntryStrategy({...scope,selection,directAction:{kind:'close'}}),null);
+ const ticket={route:'Order/place',body:{accountId:7,contractId:scope.contractId,side:1,size:3},protectedClose:true};
+ assert.equal(captureLiveEntryStrategy({...scope,directAction:null,ticket,selection}).side,1);
+ assert.equal(captureLiveEntryStrategy({...scope,directAction:null,ticket:{...ticket,body:{...ticket.body,accountId:8}},selection}),null);
+ const copy=captureLiveEntryStrategy({...scope,selection});selection.answers[0].answer='yes';assert.equal(copy.strategy.answers[0].answer,'no');selection.answers[0].answer='no';
+});

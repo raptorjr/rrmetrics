@@ -25,3 +25,14 @@ test('manual account strategy draft is independent and resets answers when chang
  const next=updateAdvisory({...chosen,selection:{...chosen.selection,answers:[{conditionId:'x',answer:'yes'}]}},{kind:'strategy',strategy:null});
  assert.deepEqual(next.selection.answers,[]);assert.equal(next.selection.strategy,null);
 });
+
+test('acknowledged evidence clears only the exact unchanged checklist draft',()=>{
+ const start=updateAdvisory(emptyAdvisory(),{kind:'strategy',strategy:{id:'s',version:1}});
+ const chosen=updateAdvisory(start,{kind:'answer',id:'a',answer:'yes'});
+ const action={kind:'entry-recorded',selection:chosen.selection};
+ assert.deepEqual(updateAdvisory(chosen,action).selection.answers,[]);
+ const next=updateAdvisory(chosen,{kind:'answer',id:'a',answer:'no'});
+ assert.equal(updateAdvisory(next,action),next);
+ const reset=updateAdvisory(updateAdvisory(chosen,{kind:'clear'}),{kind:'answer',id:'a',answer:'yes'});
+ assert.equal(updateAdvisory(reset,action),reset);
+});
