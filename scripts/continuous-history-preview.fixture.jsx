@@ -5,6 +5,7 @@ const Grid = require('../client/components/pages/ReplayTradeCanvasGrid').default
 const {TradingWorkspaceHeader}=require('../client/components/shared/TradingWorkspaceLayout');
 const ProviderConnectionSwitch=require('../client/components/pages/ProviderConnectionSwitch');
 const {ChartWidgetGrid}=require('@tradecanvas/chart/widget');
+const {createReplayPageLoader}=require('../client/utils/replayPageLoader');
 require('../client/styles/globals.css');
 
 const contractId='CON.F.US.MGC.G27';
@@ -29,6 +30,34 @@ function LiveFixture(){
       loadLiveHistory={(_symbol,_tf,_before,mode,options)=>Promise.resolve(options?.representative?{bars:[{...candle(_before-3600,3700),sourceContractId:contractId,adjustmentTicks:0}],receivedAt:Date.now(),representativeVersion:'a'.repeat(64),representativeStatus:'representative',nextBefore:null}:{bars:_tf!=='1d'||mode==='older'?[]:[current],receivedAt:Date.now()})}
       loadRepresentativeArchive={()=>new Promise(resolve=>{window.releaseLiveArchive=()=>resolve({endExclusive:'2025-11-02',bars:archived,missingWeekdays:['2025-10-31']});})}/>
   </section>;
+}
+
+// Real paged replay source with a previous close, two revealed prices and
+// one deliberately extreme future bar. No provider connection or network.
+const virtualMarket={key:'MGC::',instrument:'MGC',sourceSymbol:'',displaySymbol:'MGC',label:'MGC',baseTimeframe:'1m',availableTimeframes:['1m','1h']};
+const virtualPrevious=Date.parse('2026-12-08T21:59:00Z')/1000;
+const virtualOpen=Date.parse('2026-12-08T23:00:00Z')/1000;
+const virtualBars=[{time:virtualPrevious,close:100},{time:virtualOpen,close:102},{time:virtualOpen+60,close:99},{time:virtualOpen+120,close:999}].map(b=>({...b,open:b.close,high:b.close+1,low:b.close-1,volume:10,timestamp:b.time*1000}));
+const virtualStart=new Date(virtualPrevious*1000).toISOString(),virtualEnd=new Date((virtualOpen+120)*1000).toISOString();
+const virtualSession={id:'daily-change-fixture',startTime:virtualStart,endTime:virtualEnd};
+const emptyVirtualBars=[];
+function VirtualDailyFixture(){
+ const [loader,setLoader]=React.useState(null),[clock,setClock]=React.useState(virtualOpen+60);
+ React.useEffect(()=>{
+  let active=true;
+  const source='a'.repeat(64);
+  const pages=[{startTime:virtualStart,endTime:virtualStart,firstIndex:0,count:1},{startTime:new Date(virtualOpen*1000).toISOString(),endTime:virtualEnd,firstIndex:1,count:3}];
+  const request=async url=>{
+   const q=new URLSearchParams(url.split('?')[1]);
+   return {ok:true,json:async()=>q.has('replayIndex')?{replaySource:source,totalBars:4,pages}:{replaySource:source,bars:Date.parse(q.get('start'))===virtualPrevious*1000?virtualBars.slice(0,1):virtualBars.slice(1)}};
+  };
+  createReplayPageLoader(virtualMarket,virtualStart,virtualEnd,request).then(value=>{if(active)setLoader(value);});
+  return()=>{active=false;};
+ },[]);
+ return <section data-replay-workspace="true" className="relative flex flex-col" style={{height:500}}>
+  <TradingWorkspaceHeader left={<button type="button">Virtual fixture</button>} right={<><button onClick={()=>setClock(virtualOpen+120)}>Next Virtual bar</button><button onClick={()=>setClock(virtualOpen+60)}>Previous Virtual bar</button></>}/>
+  {loader&&<Grid ticker="MGC" executionMarket={virtualMarket} markets={[virtualMarket]} fullHeight practiceSession={virtualSession} historicalStart={virtualStart} historicalEnd={virtualEnd} baseCandles={emptyVirtualBars} pagedSource={loader} pagedMode baseTimeframe="1m" timeframe="1m" availableTimeframes={virtualMarket.availableTimeframes} replayTime={clock} spec={{tickSize:.1,pointValue:10,decimals:1}} currentPrice={clock===virtualOpen+60?102:99}/>}
+ </section>;
 }
 
 let savedDrawingFixtureLayout=null;
@@ -89,14 +118,16 @@ function DrawingFixture(){
 }
 
 function Fixture() {
-  const [live,setLive]=React.useState(false);
+  const [live,setLive]=React.useState(false),[virtualDaily,setVirtualDaily]=React.useState(false);
   const [provider,setProvider]=React.useState(false);
   const [open, setOpen] = React.useState(false),[drawing,setDrawing]=React.useState(false);
   return <>
     <ProviderConnectionSwitch label="Fixture provider" active={provider} status={provider?'Connected':'Disconnected'} onToggle={async next=>setProvider(next)}/>
     <button type="button" onClick={() => {localStorage.setItem('tcw:tf-favorites',JSON.stringify(['1d']));setLive(true);}}>Open Live fixture</button>
     {live&&<LiveFixture/>}
-    <button type="button" onClick={()=>{setLive(false);setDrawing(v=>!v);}}>{drawing?'Close drawing fixture':'Open drawing fixture'}</button>
+    <button type="button" onClick={()=>{setLive(false);setVirtualDaily(v=>!v);}}>{virtualDaily?'Close Virtual daily fixture':'Open Virtual daily fixture'}</button>
+    {virtualDaily&&<VirtualDailyFixture/>}
+    <button type="button" onClick={()=>{setLive(false);setVirtualDaily(false);setDrawing(v=>!v);}}>{drawing?'Close drawing fixture':'Open drawing fixture'}</button>
     {drawing&&<DrawingFixture/>}
     <button type="button" onClick={() => setOpen(true)}>Open MGC preview</button>
     {open && <ContinuousHistoryPreview connectionId={1}

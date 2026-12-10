@@ -162,6 +162,14 @@ async function verifyPreview() {
     await selectTimeframe('1d');
     await page.waitForFunction(()=>window.liveFixtureChart?.()?.chartCount>=81);
     await liveStatus.getByRole('button',{name:/1 missing weekday labels/}).waitFor();
+    await page.getByRole('button',{name:'Open Virtual daily fixture'}).click();
+    const virtualStrip=page.locator('[data-replay-workspace] [data-rr-market-daily-strip]');
+    await virtualStrip.getByRole('button',{name:'MGC +2.00%',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Next Virtual bar'}).click();
+    await virtualStrip.getByRole('button',{name:'MGC -1.00%',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Previous Virtual bar'}).click();
+    await virtualStrip.getByRole('button',{name:'MGC +2.00%',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Close Virtual daily fixture'}).click();
     await page.getByRole('button',{name:'Open drawing fixture'}).click();
     await page.waitForFunction(()=>!!window.drawingFixture);
     // Real TradeCanvas widgets, actual render callback, no provider data.

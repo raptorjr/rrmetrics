@@ -69,7 +69,7 @@ function marketDailyChange({market,series,live,at}){
  if(!valid(baseline)){
   // Only the already verified regular schedule roots. No guessing holiday
   // close times, no using the last available bar when the close is absent.
-  const session=regularDailySession(market.instrument,at*1000);
+  const session=replayDailySession(market,at);
   if(!session||!step||step>3600)return null;
   const end=previousRegularClose(market.instrument,session);
   if(!end||end>at)return null;
@@ -88,7 +88,13 @@ function marketDailyChange({market,series,live,at}){
 // Only one small reference per loader/session is retained, not a price prefix.
 const replayBaselines=new WeakMap();
 function replayDailySession(market,at){
- return Number.isSafeInteger(at)&&at>0?regularDailySession(market?.instrument,at*1000):null;
+ if(!Number.isSafeInteger(at)||at<=0)return null;
+ const session=regularDailySession(market?.instrument,at*1000);
+ if(session)return session;
+ // At the instant the last candle completes, the exchange is already
+ // closed. Its final daily change still belongs to the ending session.
+ const ending=regularDailySession(market?.instrument,at*1000-1000);
+ return ending?.end===at?ending:null;
 }
 async function pagedReplayDailyChange({market,series,at,masked=false}){
  const loader=series?.loader,step=timeframeSeconds(series?.baseTimeframe);

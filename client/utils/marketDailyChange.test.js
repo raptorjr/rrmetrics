@@ -110,3 +110,11 @@ test('paged Virtual refuses a missing exact closing bar and uses masked prices c
  const result=await pagedReplayDailyChange({...args,masked:true,series:{...args.series,loader:{readBarAtOrBefore:async t=>shifted.filter(b=>b.time<=t).at(-1)??null}}});
  assert.equal(result.points,2);assert.equal(result.percent,1);assert.match(result.source,/shifted/);
 });
+
+test('final completed regular-session candle retains its session reference at the exact closing boundary',async()=>{
+ const close=ts('2026-12-09T22:00:00Z'),closingBars=[...bars.slice(0,3),{time:close-60,close:105}];
+ const args={market:{...market,key:'MGC::'},at:close,series:{baseTimeframe:'1m',candles:closingBars}};
+ assert.equal(marketDailyChange({...args,live:false}).percent,5);
+ const loader={readBarAtOrBefore:async t=>closingBars.filter(b=>b.time<=t).at(-1)??null};
+ assert.equal((await pagedReplayDailyChange({...args,series:{...args.series,loader}})).percent,5);
+});
