@@ -8,7 +8,8 @@ import * as pxConnDb from '../db/projectx-connections';
 import { decrypt } from '../utils/crypto';
 import { ProjectXAPI } from '../services/ProjectXAPI';
 import { MirrorError, readProjectXMirror, validMirrorTokenExpiry } from '../services/ProjectXAccountMirror';
-import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions} from '../services/ProjectXJournalStatistics';
+import {validateLiveEntryDrawing,saveLiveEntryDrawing} from '../db/live-drawing-evidence';
+import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions,readProjectXJournalDrawingEvidence} from '../services/ProjectXJournalStatistics';
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents } from '../services/ProjectXUserMirror';
 import {connectMarketMirror,createMarketMirrorEvents} from '../services/ProjectXMarketMirror';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
@@ -127,6 +128,35 @@ live.post('/api/live/journal-history',async c=>{
   if(!px)return c.json({error:'Journal connection unavailable.'},404);
   return c.json({...readProjectXJournalHistory(db,user.id,id,accountId,scope,page,otherPage,px.reinstated_order_keys??[]),connectionId:id});
  }catch{return c.json({error:'Imported trade history unavailable.'},500);}
+});
+// Optional chart evidence is local metadata, never authority for execution.
+live.post('/api/live/entry-drawing-evidence',async c=>{
+ if(!liveTradingExpiresAt(c))return c.json({error:'Trading authorization expired.'},403);
+ if(!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'JSON required.'},400);
+ const raw=await c.req.text();if(Buffer.byteLength(raw,'utf8')>32768)return c.json({error:'Drawing observation too large.'},400);
+ let body;try{body=JSON.parse(raw);}catch{return c.json({error:'Invalid drawing observation.'},400);}
+ const value=validateLiveEntryDrawing(body);if(!value)return c.json({error:'Invalid drawing observation.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,value.connectionId);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,value.connectionId))return c.json({error:'Live connection unavailable.'},404);
+ const known=mirrorAccounts.get(value.connectionId);
+ if(!known||known.owner!==user.id||Date.now()-known.at>120000||!known.monitored.includes(value.accountId))return c.json({error:'Account not available in Live.'},409);
+ if(!liveTradingExpiresAt(c))return c.json({error:'Trading authorization expired.'},403);
+ try{return saveLiveEntryDrawing(db,user.id,value)?c.json({saved:true}):c.json({error:'Original observation already exists.'},409);}
+ catch{return c.json({error:'Could not save original drawing evidence.'},500);}
+});
+live.post('/api/live/journal-drawing-evidence',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId,accountId=body?.accountId,positionKey=body?.positionKey;
+ if(typeof id!=='string'||!id||id.length>128||!Number.isSafeInteger(accountId)||accountId<=0||typeof positionKey!=='string'||!positionKey||positionKey.length>300)return c.json({error:'Invalid Live trade selection.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
+ const known=mirrorAccounts.get(id);
+ if(!known||known.owner!==user.id||Date.now()-known.at>120000||!known.monitored.includes(accountId))return c.json({error:'Account not available in Live.'},409);
+ try{
+  const px=await pxConnDb.findByBrokerConnectionId(db,id);if(!px)return c.json({error:'Journal connection unavailable.'},404);
+  if(!liveRequestAuthorized(c))return c.json({error:'Live access revoked.'},403);
+  const evidence=readProjectXJournalDrawingEvidence(db,user.id,id,accountId,positionKey,px.reinstated_order_keys??[]);
+  return evidence?c.json(evidence):c.json({error:'Imported trade unavailable.'},404);
+ }catch{return c.json({error:'Original drawing evidence unavailable.'},500);}
 });
 // Local-only canonical execution evidence, independent of table pages.
 live.post('/api/live/journal-chart-executions',async c=>{
