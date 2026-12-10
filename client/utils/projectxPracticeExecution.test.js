@@ -49,7 +49,7 @@ test('management preserves type and quantity, rejects wrong account/contract and
 test('fresh explicit preview, single send, acknowledgment is not a fill, reconciliation stays locked',async()=>{
  const calls=[],session=createPracticeExecution({read:async()=>context(),send:async(route,body)=>{calls.push({route,body});return {success:true,errorCode:0,orderId:42};}});
  const ticket=await session.preview(place);assert.equal(calls.length,0);
- assert.deepEqual(await session.confirmPracticeCommand(ticket),{acknowledged:true,orderId:42,needsReconciliation:true});
+ const {timings,...confirmed}=await session.confirmPracticeCommand(ticket);assert.deepEqual(confirmed,{acknowledged:true,orderId:42,needsReconciliation:true});assert.ok(Object.values(timings).every(v=>Number.isFinite(v)&&v>=0));
  assert.equal(calls.length,1);assert.equal(session.locked(),true);
  await assert.rejects(session.confirmPracticeCommand(ticket),/locked/);
  assert.equal((await session.reconcile()).locked,true);assert.equal(calls.length,1);
@@ -131,7 +131,7 @@ test('device execution adapter uses fresh direct snapshots and sends exactly one
  const session=await createPracticeDeviceExecution({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:controller.signal,isReady:scope=>scope.accountId===accountId&&scope.contractId===contractId,fetcher});
  const ticket=await session.preview(place);
  assert.equal(calls.filter(c=>c.route==='Order/place').length,0);
- assert.deepEqual(await session.confirmPracticeCommand(ticket),{acknowledged:true,orderId:42,needsReconciliation:true});
+ const {timings,...confirmed}=await session.confirmPracticeCommand(ticket);assert.deepEqual(confirmed,{acknowledged:true,orderId:42,needsReconciliation:true});assert.ok(Object.values(timings).every(v=>Number.isFinite(v)&&v>=0));
  const writes=calls.filter(c=>c.route==='Order/place');assert.equal(writes.length,1);
  assert.equal(writes[0].url,'https://api.topstepx.com/api/Order/place');
  assert.equal(writes[0].options.headers.Authorization,'Bearer fixture-secret');
@@ -1008,4 +1008,14 @@ test('Practice quantity ceiling distinguishes supported standard micros from oth
  assert.throws(()=>preparePracticeCommand({...native,quantity:2},protectedState),/Protected-increase/);
  assert.equal(preparePracticeCommand({kind:'protectedReduce',positionId:position.id,nativeBracketConfirmed:true,quantity:148},protectedState).body.size,148);
  assert.equal(preparePracticeCommand({kind:'protectedClose',positionId:position.id,nativeBracketConfirmed:true},protectedState).route,'Position/closeContract');
+});
+
+
+test('confirmation timing separates fresh state, local authorization and provider round trip without extra reads or sends',async()=>{
+ let clockMs=0,reads=0,auths=0,sends=0;
+ const engine=createPracticeExecution({clock:()=>clockMs,read:async()=>{reads++;clockMs+=120;return context();},authorizeMutation:async()=>{auths++;clockMs+=17;return true;},beforeSend:()=>{clockMs+=2;},send:async()=>{sends++;clockMs+=235;return {success:true,errorCode:0,orderId:42};}});
+ const ticket=await engine.preview(place);
+ const result=await engine.confirmPracticeCommand(ticket);
+ assert.deepEqual(result.timings,{stateMs:120,authorizationMs:17,providerMs:235,totalMs:374});
+ assert.equal(reads,2);assert.equal(auths,1);assert.equal(sends,1);assert.equal(engine.locked(),true);
 });

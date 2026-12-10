@@ -1121,3 +1121,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 
 
 - Practice order quantity ceiling now distinguishes exact supported standard micro deliveries (150) from the conservative 15-contract fallback. Applies consistently to the ticket, protected controls, command validation and recovery. These are technical ceilings, not account-specific permissions. Provider and program limits remain authoritative; no real-account execution enabled.
+
+- Practice execution reports expandable elapsed preview, fresh-state, authorization, provider request/response and reconciliation timings. No extra provider requests or change to submission safety; not an exchange fill-latency measurement.

@@ -14,7 +14,8 @@ const field='w-full rounded border border-border bg-bg-input px-3 py-2 text-sm';
 const button='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
 function PracticeEntryTicket({deviceAuth,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,ready,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
  const session=useRef(null),controller=useRef(null),scope=useRef(null),running=useRef(false);
- const autoBindAttempt=useRef(false);
+ const autoBindAttempt=useRef(false),previewDuration=useRef(null);
+ const [latency,setLatency]=useState(null);
  const [guard]=useState(browserPracticeGuard);
  const [,updateGuard]=useState(0);
  const [connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[ticket,setTicket]=useState(null),[result,setResult]=useState(''),[edit,setEdit]=useState(null),[showEvidence,setShowEvidence]=useState(false),[evidence,setEvidence]=useState(null),[reconcileDetails,setReconcileDetails]=useState(null),[flatReview,setFlatReview]=useState(false),[protectedReview,setProtectedReview]=useState(false);
@@ -38,7 +39,7 @@ function PracticeEntryTicket({deviceAuth,accountId,contractId,accountLabel,marke
  const readReady=identity=>{const s=scope.current;return !!s&&deviceAuth?.has()&&s.ready&&s.accountId===identity.accountId&&s.contractId===identity.contractId;};
  function disconnect(){
   if(running.current||guard.owns())return;
-  controller.current?.abort();controller.current=null;session.current=null;autoBindAttempt.current=false;setConnected(false);setBusy(false);setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setProtectedReview(false);setReconcileDetails(null);setError('');setResult('');
+  controller.current?.abort();controller.current=null;session.current=null;autoBindAttempt.current=false;setConnected(false);setBusy(false);setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setProtectedReview(false);setReconcileDetails(null);setError('');setResult('');setLatency(null);previewDuration.current=null;
  }
  async function connect(event){
   event?.preventDefault();if(controller.current||running.current||!secure||!(guard.blocked()?recoverable:ready))return;
@@ -61,10 +62,10 @@ function PracticeEntryTicket({deviceAuth,accountId,contractId,accountLabel,marke
  async function previewAction(action){
   const s=session.current,c=controller.current;
   if(!s||!c||running.current||s.locked()||!isReady({accountId,contractId})||ticket||edit&&action.kind!=='modify'||protectedReview&&action.kind!==protectedReview.kind)return;
-  running.current=true;setBusy(true);setError('');setTicket(null);setResult('');setReconcileDetails(null);
+  running.current=true;setBusy(true);setError('');setTicket(null);setResult('');setReconcileDetails(null);setLatency(null);previewDuration.current=null;
   try{
-   const next=await s.preview(action);
-   if(controller.current===c&&!c.signal.aborted)setTicket(next);
+   const at=performance.now(),next=await s.preview(action);
+   if(controller.current===c&&!c.signal.aborted){previewDuration.current=Math.round(performance.now()-at);setTicket(next);}
   }catch{if(controller.current===c&&!c.signal.aborted)setError('Preview unavailable. Verify the current Practice account, contract, order/position state and price. No order sent.');}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
  }
@@ -102,19 +103,22 @@ function PracticeEntryTicket({deviceAuth,accountId,contractId,accountLabel,marke
   if(!s||!c||!selectedTicket||running.current||s.locked()||!isReady({accountId,contractId}))return;
   running.current=true;setBusy(true);setError('');setReconcileDetails(null);setResult('Submitting Practice order…');
   try{
-   const at=performance.now();await s.confirmPracticeCommand(selectedTicket);
+   const at=performance.now(),ack=await s.confirmPracticeCommand(selectedTicket);
    if(controller.current===c&&!c.signal.aborted){
     const timing=Math.round(performance.now()-at)+' ms including fresh state check';
+    const measured={previewMs:previewDuration.current,...ack.timings};
+    setLatency(measured);
     setResult('Provider acknowledged · '+timing+'. Verifying outcome…');
+    const verifyAt=performance.now();
     // Reconciliation is read-only. Try once automatically after a successful
     // acknowledgement; an incomplete result remains locked for manual review.
     // Never retry a mutation, including when this read fails.
     try{
      const verified=await s.reconcile();
-     if(controller.current===c&&!c.signal.aborted)setReconcileDetails(s.diagnostic());
+     if(controller.current===c&&!c.signal.aborted){setReconcileDetails(s.diagnostic());setLatency({...measured,verificationMs:Math.round(performance.now()-verifyAt)});}
      if(controller.current===c&&!c.signal.aborted)setResult(verified.outcome&&!verified.locked?'Verified: '+verified.outcome+' · '+timing+'.':'Provider acknowledged · '+timing+'. Outcome not yet verified.');
     }catch{
-     if(controller.current===c&&!c.signal.aborted)setResult('Provider acknowledged · '+timing+'. Verification unavailable; check the order outcome.');
+     if(controller.current===c&&!c.signal.aborted){setLatency({...measured,verificationMs:Math.round(performance.now()-verifyAt)});setResult('Provider acknowledged · '+timing+'. Verification unavailable; check the order outcome.');}
     }
     if(controller.current===c&&!c.signal.aborted)refresh?.();
    }
@@ -179,6 +183,7 @@ function PracticeEntryTicket({deviceAuth,accountId,contractId,accountLabel,marke
    <div className="flex justify-end gap-2"><button type="button" className={button} disabled={busy||!ready} onClick={inspectProtection}>Refresh evidence</button><button type="button" className={button} disabled={busy} onClick={()=>setShowEvidence(false)}>Close</button></div>
   </div></AppModal>}
   {result&&<p role="status" className="text-xs text-text-secondary">{result}</p>}
+   {latency&&<details className="text-xs text-text-secondary"><summary>Order latency details</summary><div className="grid grid-cols-2 gap-x-2 gap-y-1 py-1 tabular-nums">{[['Preview',latency.previewMs],['Fresh state',latency.stateMs],['Babylon authorization',latency.authorizationMs],['Provider request / response',latency.providerMs],['Confirm to acknowledgment',latency.totalMs],['Outcome verification',latency.verificationMs]].filter(([,v])=>Number.isFinite(v)).map(([label,value])=><React.Fragment key={label}><span>{label}</span><span className="text-right">{value} ms</span></React.Fragment>)}</div><p>Provider timing includes network and response processing, not measured exchange fill latency.</p></details>}
   {blocked&&<div role="status" className="rounded border border-border p-2 text-xs space-y-2"><p className="text-warning">Practice submissions locked. {guard.owns()?'Verify the last submission before continuing.':canRecover?'Reconnect to verify the previous submission; no order will be resent.':'An unresolved submission or unavailable browser interlock prevents new orders. Select the original Practice account and contract. Check TopstepX if recovery evidence is unavailable.'}</p>{guard.owns()&&connected&&<button type="button" className={button} disabled={busy||!ready} onClick={reconcile}>Verify order outcome</button>}{verification&&<p>Current unresolved action: {verification.action} · {verification.acknowledged?'acknowledged':'not acknowledged'}</p>}{verification?.providerResult&&<div className="space-y-1"><p>Provider response: {verification.providerResult.kind} · HTTP {verification.providerResult.httpStatus??'unknown'} · code {verification.providerResult.errorCode??'unknown'}</p><p>Message categories: {verification.providerResult.messageTags.join(', ')||'none'}</p></div>}{verification?.details&&<div className="space-y-1"><p>{reconcileDetails.action} · {reconcileDetails.acknowledged?'acknowledged':'not acknowledged'} · quantity {reconcileDetails.previousQuantity} → {reconcileDetails.currentQuantity}</p><p>Position ID: {String(reconcileDetails.positionIdentityMatches)} · Average price: {String(reconcileDetails.averagePriceMatches)} · Side: {String(reconcileDetails.sideMatches)}</p></div>}{verification?.protectedClose&&verification.details?.workingOrders!==undefined&&<p>Protection orders currently working: {verification.details.workingOrders}. If verification fails, check the position and both exits in TopstepX; do not repeat the action.</p>}{verification&&<button type="button" className="underline" onClick={()=>navigator.clipboard.writeText(JSON.stringify(verification,null,2)).catch(()=>{})}>Copy verification details</button>}{guard.owns()&&connected&&flatRecoverable&&<button type="button" className={button} disabled={busy||!ready} onClick={()=>recoverFlat()}>Recover after closing in TopstepX</button>}</div>}
   {flatReview&&<AppModal title="Recover verified flat Practice contract" busy={busy} onCancel={()=>setFlatReview(false)}><div className="space-y-3 text-sm"><p>The original Practice contract has no open position or working orders in the direct provider snapshot. This does not prove the previous action; it permits retiring the unresolved record after independently closing in TopstepX. For modifications and protected-close tests, original orders must also be verified terminal. No order will be sent.</p><div className="flex justify-end gap-2"><button className={button} disabled={busy} onClick={()=>setFlatReview(false)}>Cancel</button><button className={button} disabled={busy} onClick={()=>recoverFlat(true)}>Confirm flat recovery</button></div></div></AppModal>}
   {ticket&&<AppModal title="Confirm Practice order" busy={busy} onCancel={()=>setTicket(null)}><div className="space-y-3 text-sm">

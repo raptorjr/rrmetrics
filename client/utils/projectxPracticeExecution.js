@@ -229,7 +229,7 @@ function mutationDiagnostic(kind,httpStatus,data){
 class PracticeMutationFault extends Error{
  constructor(report){super('Practice mutation response unavailable.');this.report=report;}
 }
-function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,recovery=null,durable=false,signal,now=Date.now}){
+function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
  if(typeof read!=='function'||typeof send!=='function')fail('Direct device adapter required.');
  let pending=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null;
  const active=()=>!signal?.aborted;
@@ -253,33 +253,41 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   if(!entry||entry.ticket!==ticket||now()>=entry.until)fail('Practice confirmation expired.');
   busy=true;
   try{
+   // Monotonic, ephemeral timings; never persist them or change safety deadlines.
+   const started=clock();
    const context=await read();
+   const stateDone=clock();
    if(!active()||now()>=entry.until)fail('Practice confirmation expired.');
    const command=preparePracticeCommand(entry.action,context);
    if(snapshotFingerprint(context)!==entry.fingerprint||canonical(command)!==canonical(ticket))fail('Account or order state changed. Review again.');
    // Verify the current RR browser grant before creating a durable attempt.
    // A denial here is known not to have reached the provider.
+   const authStarted=clock();
    if(authorizeMutation){
     if(await authorizeMutation()!==true)fail('Practice browser authorization unavailable.');
     if(!active()||now()>=entry.until)fail('Practice confirmation expired.');
    }
    // Once sent, a network error or cancellation is not proof of rejection.
    // Never replay the request; even an acknowledged request needs fresh state.
+   const authDone=clock();
    const sentAt=now();
    const attempt={command,context,sentAt,orderId:command.body.orderId??null,acknowledged:false};
    beforeSend?.(attempt);
    uncertain=true;ack=durable?attempt:null;
    let response;
+   const sendStarted=clock();
    try{response=await send(command.route,{...command.body},signal);}
    catch(error){
     const providerResult=safeMutationDiagnostic(error instanceof PracticeMutationFault?error.report:mutationDiagnostic('transport-error',null,null));
     if(durable){ack={...attempt,providerResult};onAcknowledged?.(ack);}
     fail('Order outcome unknown. Reconcile in TopstepX before continuing.');
    }
+   const responseDone=clock();
    const acknowledged=response?.success===true&&response.errorCode===0&&(command.route!=='Order/place'||id(response.orderId));
    if(acknowledged||durable){ack={...attempt,orderId:command.route==='Order/place'&&id(response?.orderId)?response.orderId:attempt.orderId,acknowledged,...(!acknowledged?{providerResult:safeMutationDiagnostic(response?.providerResult)??mutationDiagnostic('provider-response',null,response)}:{})};if(durable)onAcknowledged?.(ack);}
    if(!acknowledged)fail('Order result not confirmed. Reconcile in TopstepX before continuing.');
-   return {acknowledged:true,orderId:command.route==='Order/place'?response.orderId:null,needsReconciliation:true};
+   const elapsed=(a,b)=>Math.max(0,Math.round(b-a));
+   return {acknowledged:true,orderId:command.route==='Order/place'?response.orderId:null,needsReconciliation:true,timings:{stateMs:elapsed(started,stateDone),authorizationMs:authorizeMutation?elapsed(authStarted,authDone):0,providerMs:elapsed(sendStarted,responseDone),totalMs:elapsed(started,clock())}};
   }finally{busy=false;}
  }
  // Explicit read-only reconciliation. An ambiguous send has no ack and
