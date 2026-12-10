@@ -65,6 +65,12 @@ function PracticeEntryTicket({confirmationPreferences,deviceAuth,accountId,contr
   if(!s||!c||running.current||s.locked()||!isReady({accountId,contractId})||ticket||edit&&action.kind!=='modify'||protectedReview&&action.kind!==protectedReview.kind)return;
   running.current=true;setBusy(true);setError('');setTicket(null);setResult('');setReconcileDetails(null);setLatency(null);previewDuration.current=null;
   try{
+   // Do not bypass the explicit native-bracket attestation path. Ordinary
+   // saved opt-outs can use the guarded, single-snapshot direct action.
+   if(!['protectedAdd','protectedReduce','protectedClose'].includes(action.kind)&&skipPracticeConfirmation(action,scope.current?.confirmationPreferences,false)){
+    await executeTicket(s,c,null,action);
+    return;
+   }
    const at=performance.now(),next=await s.preview(action);
    if(controller.current===c&&!c.signal.aborted){
     previewDuration.current=Math.round(performance.now()-at);
@@ -113,13 +119,14 @@ function PracticeEntryTicket({confirmationPreferences,deviceAuth,accountId,contr
   try{await executeTicket(s,c,selectedTicket);}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted){setTicket(null);setBusy(false);}}
  }
- async function executeTicket(s,c,selectedTicket){
+ async function executeTicket(s,c,selectedTicket,directAction=null){
   setError('');setReconcileDetails(null);setResult('Submitting Practice order…');
   try{
-   const at=performance.now(),ack=await s.confirmPracticeCommand(selectedTicket);
+   const at=performance.now(),ack=directAction?await s.submitDirect(directAction,()=>scope.current?.confirmationPreferences):await s.confirmPracticeCommand(selectedTicket);
    if(controller.current===c&&!c.signal.aborted){
+    if(ack.reviewTicket){previewDuration.current=Math.round(performance.now()-at);setResult('');setTicket(ack.reviewTicket);return;}
     const timing=Math.round(performance.now()-at)+' ms including fresh state check';
-    const measured={previewMs:previewDuration.current,...ack.timings};
+    const measured={previewMs:previewDuration.current,direct:!!directAction,...ack.timings};
     setLatency(measured);
     setResult('Provider acknowledged · '+timing+'. Verifying outcome…');
     const verifyAt=performance.now();
@@ -193,7 +200,7 @@ function PracticeEntryTicket({confirmationPreferences,deviceAuth,accountId,contr
    <div className="flex justify-end gap-2"><button type="button" className={button} disabled={busy||!ready} onClick={inspectProtection}>Refresh evidence</button><button type="button" className={button} disabled={busy} onClick={()=>setShowEvidence(false)}>Close</button></div>
   </div></AppModal>}
   {result&&<p role="status" className="text-xs text-text-secondary">{result}</p>}
-   {latency&&<details className="text-xs text-text-secondary"><summary>Order latency details</summary><div className="grid grid-cols-2 gap-x-2 gap-y-1 py-1 tabular-nums">{[['Preview',latency.previewMs],['Fresh state',latency.stateMs],['Babylon authorization',latency.authorizationMs],['Provider request / response',latency.providerMs],['Confirm to acknowledgment',latency.totalMs],['Outcome verification',latency.verificationMs]].filter(([,v])=>Number.isFinite(v)).map(([label,value])=><React.Fragment key={label}><span>{label}</span><span className="text-right">{value} ms</span></React.Fragment>)}</div><p>Provider timing includes network and response processing, not measured exchange fill latency.</p></details>}
+   {latency&&<details className="text-xs text-text-secondary"><summary>Order latency details</summary><div className="grid grid-cols-2 gap-x-2 gap-y-1 py-1 tabular-nums">{[['Preview',latency.previewMs],['Fresh state',latency.stateMs],['Babylon authorization',latency.authorizationMs],['Provider request / response',latency.providerMs],[latency.direct?'Direct to acknowledgment':'Confirm to acknowledgment',latency.totalMs],['Outcome verification',latency.verificationMs]].filter(([,v])=>Number.isFinite(v)).map(([label,value])=><React.Fragment key={label}><span>{label}</span><span className="text-right">{value} ms</span></React.Fragment>)}</div><p>Provider timing includes network and response processing, not measured exchange fill latency.</p></details>}
   {blocked&&<div role="status" className="rounded border border-border p-2 text-xs space-y-2"><p className="text-warning">Practice submissions locked. {guard.owns()?'Verify the last submission before continuing.':canRecover?'Reconnect to verify the previous submission; no order will be resent.':'An unresolved submission or unavailable browser interlock prevents new orders. Select the original Practice account and contract. Check TopstepX if recovery evidence is unavailable.'}</p>{guard.owns()&&connected&&<button type="button" className={button} disabled={busy||!ready} onClick={reconcile}>Verify order outcome</button>}{verification&&<p>Current unresolved action: {verification.action} · {verification.acknowledged?'acknowledged':'not acknowledged'}</p>}{verification?.providerResult&&<div className="space-y-1"><p>Provider response: {verification.providerResult.kind} · HTTP {verification.providerResult.httpStatus??'unknown'} · code {verification.providerResult.errorCode??'unknown'}</p><p>Message categories: {verification.providerResult.messageTags.join(', ')||'none'}</p></div>}{verification?.details&&<div className="space-y-1"><p>{reconcileDetails.action} · {reconcileDetails.acknowledged?'acknowledged':'not acknowledged'} · quantity {reconcileDetails.previousQuantity} → {reconcileDetails.currentQuantity}</p><p>Position ID: {String(reconcileDetails.positionIdentityMatches)} · Average price: {String(reconcileDetails.averagePriceMatches)} · Side: {String(reconcileDetails.sideMatches)}</p></div>}{verification?.protectedClose&&verification.details?.workingOrders!==undefined&&<p>Protection orders currently working: {verification.details.workingOrders}. If verification fails, check the position and both exits in TopstepX; do not repeat the action.</p>}{verification&&<button type="button" className="underline" onClick={()=>navigator.clipboard.writeText(JSON.stringify(verification,null,2)).catch(()=>{})}>Copy verification details</button>}{guard.owns()&&connected&&flatRecoverable&&<button type="button" className={button} disabled={busy||!ready} onClick={()=>recoverFlat()}>Recover after closing in TopstepX</button>}</div>}
   {flatReview&&<AppModal title="Recover verified flat Practice contract" busy={busy} onCancel={()=>setFlatReview(false)}><div className="space-y-3 text-sm"><p>The original Practice contract has no open position or working orders in the direct provider snapshot. This does not prove the previous action; it permits retiring the unresolved record after independently closing in TopstepX. For modifications and protected-close tests, original orders must also be verified terminal. No order will be sent.</p><div className="flex justify-end gap-2"><button className={button} disabled={busy} onClick={()=>setFlatReview(false)}>Cancel</button><button className={button} disabled={busy} onClick={()=>recoverFlat(true)}>Confirm flat recovery</button></div></div></AppModal>}
   {ticket&&<AppModal title="Confirm Practice order" busy={busy} onCancel={()=>setTicket(null)}><div className="space-y-3 text-sm">

@@ -1,6 +1,9 @@
 // Browser-side Practice execution. Production controls use the guarded
 // personal-device entry adapter; no Babylon order endpoint.
 const {post,secureOrigin}=require('./liveDiagnostics');
+const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
+// Native bracket attestations keep the established two-snapshot workflow.
+const directAction=action=>['place','modify','cancel','close','partialClose','breakeven'].includes(action?.kind)&&action.brackets===undefined;
 const PREVIEW_MS=15000;
 const id=v=>Number.isSafeInteger(v)&&v>0;
 const contract=v=>typeof v==='string'&&/^CON\.[A-Z0-9]+\.[A-Z0-9]+\.[A-Z0-9]+\.[A-Z]\d{1,4}$/.test(v);
@@ -239,21 +242,26 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
  let pending=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null;
  const active=()=>!signal?.aborted;
  const ready=()=>{if(!active()||busy||uncertain)fail('Practice execution locked.');};
+ function resetAttempt(){pending=null;diagnostic=null;flatReview=null;}
+ function prepare(action,context){
+  if(['place','protectedAdd'].includes(action.kind)&&makeTag)action={...action,customTag:makeTag()};
+  const command=preparePracticeCommand(action,context);
+  if(action.kind==='place'&&makeTag&&!command.body.customTag)fail('Unique Practice order identity unavailable.');
+  return {action,command};
+ }
+ function review(action,command,context){
+  const body={...command.body};for(const key of ['stopLossBracket','takeProfitBracket'])if(body[key])body[key]=Object.freeze({...body[key]});
+  const ticket=Object.freeze({route:command.route,body:Object.freeze(body),...(command.protectedClose===true?{protectedClose:true}:{})});
+  pending={ticket,action:{...action},safetyReview:requiresCancellationReview(action,context),fingerprint:snapshotFingerprint(context),until:now()+PREVIEW_MS};
+  return ticket;
+ }
  async function preview(action){
-  ready();busy=true;pending=null;diagnostic=null;flatReview=null;
+  ready();busy=true;resetAttempt();
   try{
    const context=await read();
    if(!active())fail('Practice execution cancelled.');
-   if(['place','protectedAdd'].includes(action.kind)&&makeTag)action={...action,customTag:makeTag()};
-   const command=preparePracticeCommand(action,context);
-   if(action.kind==='place'&&makeTag&&!command.body.customTag)fail('Unique Practice order identity unavailable.');
-   const body={...command.body};for(const key of ['stopLossBracket','takeProfitBracket'])if(body[key])body[key]=Object.freeze({...body[key]});
-   const ticket=Object.freeze({route:command.route,body:Object.freeze(body),...(command.protectedClose===true?{protectedClose:true}:{})});
-   // Cancellation may remove protective or linked orders. Keep explicit review
-   // when fresh account state contains exposure or the order has linkage.
-   const safetyReview=requiresCancellationReview(action,context);
-   pending={ticket,action:{...action},safetyReview,fingerprint:snapshotFingerprint(context),until:now()+PREVIEW_MS};
-   return ticket;
+   const prepared=prepare(action,context);
+   return review(prepared.action,prepared.command,context);
   }finally{busy=false;}
  }
  async function confirmPracticeCommand(ticket){
@@ -261,22 +269,45 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   if(!entry||entry.ticket!==ticket||now()>=entry.until)fail('Practice confirmation expired.');
   busy=true;
   try{
-   // Monotonic, ephemeral timings; never persist them or change safety deadlines.
    const started=clock();
-   const context=await read();
-   const stateDone=clock();
+   const context=await read(),stateDone=clock();
    if(!active()||now()>=entry.until)fail('Practice confirmation expired.');
    const command=preparePracticeCommand(entry.action,context);
    if(snapshotFingerprint(context)!==entry.fingerprint||canonical(command)!==canonical(ticket)||!entry.safetyReview&&requiresCancellationReview(entry.action,context))fail('Account or order state changed. Review again.');
+   return await sendValidated(command,context,entry.until,started,stateDone);
+  }finally{busy=false;}
+ }
+ // The guard owns the exclusive submission lock for the entire direct path.
+ // A single freshly validated snapshot is sufficient when there is no human
+ // pause. Mandatory review falls back to a ticket, never to a second send.
+ async function submitDirect(action,getPreferences){
+  ready();
+  if(!directAction(action)||typeof getPreferences!=='function'||!skipPracticeConfirmation(action,getPreferences(),false))fail('Direct Practice action unavailable.');
+  action={...action};
+  busy=true;resetAttempt();
+  try{
+   const started=clock(),until=now()+PREVIEW_MS;
+   const context=await read(),stateDone=clock();
+   if(!active()||now()>=until)fail('Practice confirmation expired.');
+   const prepared=prepare(action,context);
+   const safetyReview=requiresCancellationReview(prepared.action,context);
+   const allowed=()=>skipPracticeConfirmation(prepared.action,getPreferences(),safetyReview);
+   if(!allowed())return {reviewTicket:review(prepared.action,prepared.command,context)};
+   return await sendValidated(prepared.command,context,until,started,stateDone,allowed);
+  }finally{busy=false;}
+ }
+ async function sendValidated(command,context,until,started,stateDone,allowDirect){
    // Verify the current RR browser grant before creating a durable attempt.
    // A denial here is known not to have reached the provider.
    const authStarted=clock();
    if(authorizeMutation){
     if(await authorizeMutation()!==true)fail('Practice browser authorization unavailable.');
-    if(!active()||now()>=entry.until)fail('Practice confirmation expired.');
+    if(!active()||now()>=until)fail('Practice confirmation expired.');
    }
    // Once sent, a network error or cancellation is not proof of rejection.
    // Never replay the request; even an acknowledged request needs fresh state.
+   if(!active()||now()>=until)fail('Practice confirmation expired.');
+   if(allowDirect&&!allowDirect())fail('Practice confirmation preference changed. Review again.');
    const authDone=clock();
    const sentAt=now();
    const attempt={command,context,sentAt,orderId:command.body.orderId??null,acknowledged:false};
@@ -296,7 +327,6 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    if(!acknowledged)fail('Order result not confirmed. Reconcile in TopstepX before continuing.');
    const elapsed=(a,b)=>Math.max(0,Math.round(b-a));
    return {acknowledged:true,orderId:command.route==='Order/place'?response.orderId:null,needsReconciliation:true,timings:{stateMs:elapsed(started,stateDone),authorizationMs:authorizeMutation?elapsed(authStarted,authDone):0,providerMs:elapsed(sendStarted,responseDone),totalMs:elapsed(started,clock())}};
-  }finally{busy=false;}
  }
  // Explicit read-only reconciliation. An ambiguous send has no ack and
  // can never be released by this method. Even a matching result is only
@@ -365,7 +395,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    onVerified?.();uncertain=false;ack=null;diagnostic=null;return true;
   }finally{busy=false;}
  }
- return {preview,requiresSafetyConfirmation:ticket=>!active()||!pending||pending.ticket!==ticket||now()>=pending.until||pending.safetyReview!==false,confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
+ return {preview,submitDirect,requiresSafetyConfirmation:ticket=>!active()||!pending||pending.ticket!==ticket||now()>=pending.until||pending.safetyReview!==false,confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
 }
 
 const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
@@ -630,7 +660,7 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
  // Read-only evidence stays scoped to the existing authenticated device.
  // It does not touch pending commands or the durable interlock.
  const inspectProtection=async()=>summarizePracticeProtection(await read('reconcile'));
- return {preview:engine.preview,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:engine.diagnostic,locked:()=>!token||signal.aborted||engine.locked()};
+ return {preview:engine.preview,submitDirect:engine.submitDirect,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:engine.diagnostic,locked:()=>!token||signal.aborted||engine.locked()};
 }
 
 // First shared-ticket integration exposes only a read-only preview capability.
@@ -679,6 +709,7 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   reviewFlatRecovery:()=>guard.runOwned(()=>engine.reviewFlatRecovery()),
   confirmFlatRecovery:()=>guard.runOwned(()=>engine.confirmFlatRecovery()),
   preview:action=>{if(recovered||!(management?['place','modify','cancel','close','partialClose','breakeven','protectedClose','protectedReduce','protectedAdd']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
+  submitDirect:(action,getPreferences)=>{if(recovered||!durable||!directAction(action)||guard.blocked())fail('Direct Practice action unavailable.');return guard.runNew(()=>engine.submitDirect(action,getPreferences));},
   requiresSafetyConfirmation:ticket=>!!recovered||guard.blocked()||engine.requiresSafetyConfirmation(ticket),
   confirmPracticeCommand:ticket=>{if(recovered||!(management?MUTATION_ROUTES.has(ticket?.route):ticket?.route==='Order/place'))fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmPracticeCommand(ticket));},
   reconcile:()=>guard.runOwned(async()=>{

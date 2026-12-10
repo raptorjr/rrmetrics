@@ -1041,3 +1041,50 @@ test('cancellation preview must be reviewed again if account-wide protective ris
  state={...state,positions:[{...positionRow,contractId:'CON.F.US.MNQ.Z26'}]};
  await assert.rejects(engine.confirmPracticeCommand(ticket),/changed/);assert.equal(sends,0);
 });
+
+
+test('ordinary direct opt-out validates one snapshot and retains authorization, durable mark and acknowledgment interlock',async()=>{
+ const {defaultConfirmations}=require('./practiceConfirmationPreferences');
+ const prefs={...defaultConfirmations(),pending:false};
+ let ms=0,reads=0,sends=0,marks=0,auths=0;
+ const engine=createPracticeExecution({read:async()=>{reads++;ms+=250;return context();},clock:()=>ms,authorizeMutation:async()=>{auths++;ms+=12;return true;},beforeSend:()=>{marks++;ms+=1;},send:async()=>{sends++;ms+=249;assert.equal(marks,1);return {success:true,errorCode:0,orderId:42};}});
+ const ack=await engine.submitDirect(place,()=>prefs);
+ assert.deepEqual(ack.timings,{stateMs:250,authorizationMs:12,providerMs:249,totalMs:512});
+ assert.equal(reads,1);assert.equal(auths,1);assert.equal(sends,1);assert.equal(engine.locked(),true);
+ await assert.rejects(engine.submitDirect(place,()=>prefs),/locked/);assert.equal(sends,1);
+});
+test('direct cancellation with fresh exposure falls back to explicit review; native, changed preference, revoked and expired paths never send',async()=>{
+ const {defaultConfirmations}=require('./practiceConfirmationPreferences');
+ const defaults=defaultConfirmations(),prefs={...defaults,pending:false,cancel:false,scale:false,close:false};
+ let state={...context(),orders:[{...orderRow,fillVolume:0}],positions:[positionRow]},current=prefs,allow=true,expire=false,change=false,sends=0,marks=0,now=1000;
+ const engine=createPracticeExecution({read:async()=>state,now:()=>now,authorizeMutation:async()=>{if(expire)now+=15000;if(change)current=defaults;return allow;},beforeSend:()=>marks++,send:async()=>{sends++;return {success:true,errorCode:0,orderId:42};}});
+ const fallback=await engine.submitDirect({kind:'cancel',orderId:orderRow.id},()=>current);
+ assert.ok(fallback.reviewTicket);assert.equal(engine.requiresSafetyConfirmation(fallback.reviewTicket),true);
+ await assert.rejects(engine.submitDirect({kind:'protectedClose',positionId:positionRow.id,nativeBracketConfirmed:true},()=>current),/unavailable/);
+ state=context();allow=false;
+ await assert.rejects(engine.submitDirect(place,()=>current),/authorization unavailable/);
+ allow=true;expire=true;await assert.rejects(engine.submitDirect(place,()=>current),/expired/);
+ expire=false;change=true;await assert.rejects(engine.submitDirect(place,()=>current),/preference changed/);
+ await assert.rejects(engine.submitDirect(place,()=>current),/unavailable/);
+ assert.equal(sends,0);assert.equal(marks,0);assert.equal(engine.locked(),false);
+});
+test('guarded direct device submission marks before provider write, locks on ambiguity and does not repeat',async()=>{
+ const {defaultConfirmations}=require('./practiceConfirmationPreferences');
+ const {createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const data=new Map();let held=false,reads=0,sends=0,auths=0;
+ const guard=createPracticeSubmissionGuard({storage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},locks:{request:async(_n,_o,fn)=>{if(held)return fn(null);held=true;try{return await fn({});}finally{held=false;}}},nonce:()=> 'fixture'});
+ const fetcher=async(url,opts)=>{
+  const route=url.split('/api/')[1],body=JSON.parse(opts.body);
+  if(route==='Order/place'){sends++;assert.equal(held,true);assert.equal(guard.owns(),true);assert.equal(body.customTag,'rrp-direct-fixture');throw Error('transport ambiguity');}
+  if(route==='Position/searchOpen')reads++;
+  const payload={'Auth/loginKey':{token:'fixture-token'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders:[],totalCount:0},'Position/searchOpen':{positions:[]}}[route];
+  if(!payload)throw Error('unexpected route');return {ok:true,status:200,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const session=await createGuardedPracticeEntry({management:true,guard,username:'fixture',apiKey:'fixture',accountId,contractId,secure:true,isReady:()=>true,authorizeMutation:async()=>{auths++;return true;},signal:new AbortController().signal,fetcher,makeTag:()=> 'rrp-direct-fixture'});
+ const before=reads,prefs={...defaultConfirmations(),pending:false};
+ await assert.rejects(session.submitDirect(place,()=>prefs),/outcome unknown/);
+ assert.equal(reads-before,1);assert.equal(sends,1);assert.equal(auths,1);assert.equal(guard.blocked(),true);
+ assert.equal(guard.recovery().record.command.body.customTag,'rrp-direct-fixture');
+ await assert.rejects(async()=>session.submitDirect(place,()=>prefs),/unavailable/);
+ assert.equal(sends,1);
+});
