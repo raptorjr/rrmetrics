@@ -744,6 +744,9 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       commitFill(result, reason, candle.close);
       if(adds&&!result.error)clearStrategyAnswers();
     } else {
+      // Legacy initial entries have a stable trade/order ID; legacy
+      // scale-ins require strategy evidence to identify the eventual fill.
+      if(adds&&(!active||strategyEvidence))drawingQueue.current.collectSubmission(orderId,selectedMarketKey,candle.time,drawingSnapshotRef.current);
       pendingOrderRef.current = order; setPendingOrder(order);
       if(restore){setOrderType(restore.type);setOrderPrice(restore.price);previousTicket.current=MARKET_DRAFT;}
       traceAction('legacy.orderEngineResult',{accepted:true,orderId,price:triggerPrice});

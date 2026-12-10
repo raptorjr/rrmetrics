@@ -470,11 +470,12 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
       if(currentRisk.id!=='unrestricted')recordRiskAssignment(db,m.accountId,session,currentRisk,c.time,0);
       db.prepare('DELETE FROM replay_concentration_observations WHERE session_id=?').run(session);
     db.prepare('DELETE FROM replay_drawing_snapshots WHERE session_id=?').run(session);
+    db.prepare('DELETE FROM replay_submission_drawings WHERE session_id=?').run(session);
       db.prepare('DELETE FROM replay_session_trades WHERE session_id=?').run(session);
     }
     commitSnapshot(db,row,c,trades);
     const concentrationIgnored=restart?0:saveConcentrationEvidence(db,row,c,prior,trades,existing,input.concentrationObservations);
-    const drawingSnapshotsIgnored=restart?0:saveReplayDrawingSnapshots(db,row.id,c,executionSummary(prior).positions,executionSummary(c).positions,trades,existing,input.drawingSnapshots);
+    const drawingSnapshotsIgnored=restart?0:saveReplayDrawingSnapshots(db,row.id,c,prior,executionSummary(prior).positions,executionSummary(c).positions,trades,existing,input.drawingSnapshots,Date.parse(row.start_time)/1000);
     return { revision: row.revision+1, ...(concentrationIgnored?{concentrationIgnored}:{}),...(drawingSnapshotsIgnored?{drawingSnapshotsIgnored}:{}) };
   })();
 }
@@ -715,11 +716,12 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
    if(currentRisk.id!=='unrestricted')recordRiskAssignment(db,account,session,currentRisk,c.cursor.clock-1,0);
    db.prepare('DELETE FROM replay_concentration_observations WHERE session_id=?').run(session);
     db.prepare('DELETE FROM replay_drawing_snapshots WHERE session_id=?').run(session);
+    db.prepare('DELETE FROM replay_submission_drawings WHERE session_id=?').run(session);
    db.prepare('DELETE FROM replay_session_trades WHERE session_id=?').run(session);
   }
   commitSnapshot(db,row,c,trades);
   const concentrationIgnored=restart?0:saveConcentrationEvidence(db,row,c,prior,trades,existing,input.concentrationObservations);
-    const drawingSnapshotsIgnored=restart?0:saveReplayDrawingSnapshots(db,row.id,c,executionSummary(prior).positions,executionSummary(c).positions,trades,existing,input.drawingSnapshots);
+    const drawingSnapshotsIgnored=restart?0:saveReplayDrawingSnapshots(db,row.id,c,prior,executionSummary(prior).positions,executionSummary(c).positions,trades,existing,input.drawingSnapshots,Date.parse(row.start_time)/1000);
   return {revision:row.revision+1,...(concentrationIgnored?{concentrationIgnored}:{}),...(drawingSnapshotsIgnored?{drawingSnapshotsIgnored}:{})};
  })();
 }

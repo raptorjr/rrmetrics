@@ -480,6 +480,9 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    if(modelRef.current!==m)throw Error('Order context changed. Review the current setup and submit again.');
    const restore=afterTicketSubmission({options,type:draft.type,previous:previousTicket.current});
    if(result.error)return apply(m,result);
+   // Capture only accepted pending exposure orders, never rejected drafts.
+   if(adds&&draft.type!=='market'&&result.order&&workingOrders(marketBook(result.state,key)).some(o=>o.id===result.order.id))
+    drawingQueue.current.collectSubmission(result.order.id,key,b.lastBar.time,drawingSnapshotRef.current);
    arm(false);
    return apply(m,result,{selection:adds?{...selection,answers:[]}:selection,ticket:restore?{...m.ticket,orderType:restore.type,orderPrice:restore.price}:m.ticket});
   },{key,attemptId});

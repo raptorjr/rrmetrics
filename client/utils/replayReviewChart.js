@@ -9,16 +9,17 @@ const CONTEXT_SECONDS=24*3600;
 // Source timestamps identify the opening of the simulator's fully processed
 // execution bar, not a tick-precise decision instant. Use exactly the reveal
 // boundary used by the workspace (bar time + execution interval).
-function reviewDecisions(trade){
+function reviewDecisions(trade,snapshots=[]){
  let entries=0,exits=0;
  const steps=[];
  trade.fills.forEach((f,i)=>{
   if(f.kind==='entry'){
    const ordinal=entries++;
    const label=ordinal?'Scale-in '+ordinal:'Entry';
-   const submittedAt=f.strategyEvidence?.submittedAt;
+   const submission=snapshots.find(s=>s.kind==='submission'&&s.tradeId===trade.id&&s.fillIndex===i&&(!trade.marketKey||s.marketKey===trade.marketKey)&&Number.isSafeInteger(s.time)&&s.time<f.time);
+   const submittedAt=f.strategyEvidence?.submittedAt??submission?.time;
    const delayed=Number.isSafeInteger(submittedAt)&&submittedAt<f.time;
-   steps.push({id:'entry-'+i,stage:'entry',label,time:submittedAt??f.time,fillIndex:i,hasSubmission:!!f.strategyEvidence});
+   steps.push({id:'entry-'+i,stage:'entry',label,time:submittedAt??f.time,fillIndex:i,hasSubmission:Number.isSafeInteger(submittedAt)});
    // A delayed execution has two distinct observations. The submission
    // stage must never borrow the drawing snapshot from its later fill.
    if(delayed)steps.push({id:'entry-fill-'+i,stage:'entry',label:label+' fill',time:f.time,fillIndex:i,hasSubmission:true,isExecution:true});

@@ -706,6 +706,13 @@ CREATE TABLE IF NOT EXISTS replay_drawing_snapshots (
  PRIMARY KEY(session_id,trade_id,fill_index)
 );
 
+-- Original pending-entry observations survive checkpoint saves before fills.
+CREATE TABLE IF NOT EXISTS replay_submission_drawings (
+ session_id TEXT NOT NULL REFERENCES replay_sessions(id) ON DELETE CASCADE,
+ order_id TEXT NOT NULL, market_key TEXT NOT NULL, submitted_at INTEGER NOT NULL, drawings_json TEXT NOT NULL,
+ PRIMARY KEY(session_id,order_id)
+);
+
 -- Retrospective reviews are independent of immutable saved replay executions.
 CREATE TABLE IF NOT EXISTS replay_trade_reviews (
  session_id TEXT NOT NULL, trade_id TEXT NOT NULL,

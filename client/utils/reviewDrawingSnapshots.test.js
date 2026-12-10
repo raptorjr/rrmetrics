@@ -40,3 +40,23 @@ test('delayed entry and scale-in expose fill observations only at their own exec
  for(const i of [0,2])assert.equal(selectReviewDrawingSnapshot(snapshots,trade,steps[i],steps[i].time),null);
  for(const [step,index] of [[1,0],[3,1]])assert.equal(selectReviewDrawingSnapshot(snapshots,trade,steps[step],steps[step].time),snapshots[index]);
 });
+
+test('submission and fill share bounded retry queue but have independent identities',()=>{
+ const q=createDrawingSnapshotQueue(),drawings=[{id:'original'}];
+ q.collectSubmission('replay-1',marketKey,5,()=>drawings);
+ drawings[0].id='changed';
+ q.collectSubmission('replay-1',marketKey,5,()=>drawings);
+ const trade={id:'replay-1',marketKey,entryTime:10,exitTime:30,fills:[entry,exit]};
+ q.collect([], [trade],()=>[]);
+ const batch=q.batch();assert.equal(batch.length,3);assert.equal(batch[0].drawings[0].id,'original');
+ q.acknowledge(batch.slice(0,1));assert.equal(q.batch().length,2);
+ const snapshot={kind:'submission',tradeId:trade.id,fillIndex:0,marketKey,time:5,drawings:[]};
+ const fillSnapshot=batch[1],all=[snapshot,fillSnapshot];
+ const {reviewDecisions}=require('./replayReviewChart');
+ const steps=reviewDecisions(trade,all);
+ assert.equal(steps[0].time,5);assert.equal(steps[1].label,'Entry fill');
+ assert.equal(selectReviewDrawingSnapshot(all,trade,steps[0],5),snapshot);
+ assert.equal(selectReviewDrawingSnapshot(all,trade,steps[1],10),fillSnapshot);
+ assert.equal(selectReviewDrawingSnapshot([snapshot],trade,{stage:'management'},20),null);
+ assert.equal(reviewDecisions(trade,[{...snapshot,marketKey:'other'}])[0].time,10);
+});

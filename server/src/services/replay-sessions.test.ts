@@ -6,6 +6,7 @@ import path from 'node:path';
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import backtesting from '../routes/backtesting';
+import {saveReplayDrawingSnapshots,readReplayDrawingSnapshots} from '../db/replay-drawing-snapshots';
 
 test('persistent replay accounts resume across clients, isolate trades and reject stale checkpoints', async () => {
   const db = new Database(':memory:');
@@ -430,5 +431,35 @@ test('practice automatically includes all compatible markets, asks only for cove
   const continued=createReplaySession(db,'owner',next)!;assert.deepEqual(continued.requiredMarkets,['ES','MNQ']);
   assert.notEqual(continued.startTime,selected.startTime);
   assert.equal(continued.checkpoint,null);assert.equal(continued.priorSetup?.marketKey,'MNQ::');assert.equal(continued.priorSetup?.quantity,1);assert.equal(continued.priorSetup?.speed,83);assert.equal(continued.priorSetup?.layout,null);
+ }finally{db.close();}
+});
+
+test('pending entry drawing survives checkpoint saves, joins exact fill, rejects backfill and removes cancellation',()=>{
+ const db=new Database(':memory:');
+ try{
+  db.pragma('foreign_keys = ON');db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  db.prepare("INSERT INTO profiles(id,email,password_hash,created_at) VALUES('owner','owner@example.test','','2026-01-01')").run();
+  const start=Date.parse('2026-01-01T00:00:00Z')/1000,marketKey='NQ::';
+  const cp=(seq:number,time:number,order:any=null)=>({version:1,marketKey,orderSequence:seq,time,pendingOrder:order});
+  const before=cp(0,start),pending=cp(1,start,{id:'replay-1',direction:'long'});
+  const raw={kind:'submission',orderId:'replay-1',marketKey,time:start,drawings:[{id:'line',type:'horizontalLine',anchors:[]}]};
+  const insert=db.prepare("INSERT INTO replay_sessions(id,user_id,name,description,start_time,end_time,starting_balance_cents,revision,checkpoint_json,created_at,updated_at) VALUES('session','owner','Review','',?,?,5000000,1,?,'2026-01-01','2026-01-01')");
+  insert.run(new Date(start*1000).toISOString(),new Date((start+600)*1000).toISOString(),JSON.stringify(pending));
+  const save=(current:any,prior:any,trades:any[],observations?:unknown)=>saveReplayDrawingSnapshots(db,'session',current,prior,[],[],trades,[],observations,start);
+  assert.equal(save(pending,before,[],[raw,{...raw,marketKey:'MNQ::'}]),1);
+  assert.equal(save(pending,pending,[],[{...raw,drawings:[]}]),1);
+  assert.equal(readReplayDrawingSnapshots(db,'owner','session','replay-1'),null);
+  const trade={id:'replay-1',fills:[{kind:'entry',time:start+60},{kind:'exit',time:start+120}]};
+  const done=cp(1,start+120);
+  db.prepare("INSERT INTO replay_session_trades(session_id,trade_id,trade_json) VALUES('session','replay-1',?)").run(JSON.stringify(trade));
+  db.prepare("UPDATE replay_sessions SET checkpoint_json=? WHERE id='session'").run(JSON.stringify(done));
+  assert.equal(save(done,pending,[trade]),0);
+  const snapshots=readReplayDrawingSnapshots(db,'owner','session','replay-1');
+  assert.deepEqual(snapshots,[{kind:'submission',tradeId:'replay-1',fillIndex:0,marketKey,time:start,drawings:raw.drawings}]);
+  assert.equal(readReplayDrawingSnapshots(db,'other','session','replay-1'),null);
+  const next=cp(2,start+120,{id:'replay-2',direction:'long'});
+  assert.equal(save(next,done,[],[{...raw,orderId:'replay-2',time:start+120}]),0);
+  assert.equal(save(cp(2,start+180),next,[]),0);
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM replay_submission_drawings WHERE session_id='session'").get() as any).n,1);
  }finally{db.close();}
 });

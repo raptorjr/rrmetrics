@@ -145,7 +145,10 @@ async function main() {
     await laptop.getByRole('button',{name:'Revoke',exact:true}).click();
     await page.getByRole('button',{name:'Revoke passkey',exact:true}).click();
     await laptop.waitFor({state:'detached'});
-    assert.equal((await post(outsider,'live/trading-authorization')).status,401);
+    // Use the browser's shared cookie jar without racing its asynchronous
+    // revocation redirect. Explicit same-origin headers mirror the page call.
+    const revoked=await outside.request.post(origin+'/api/live/trading-authorization',{headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},data:{}});
+    assert.equal(revoked.status(),401);
     await page.getByRole('button',{name:'Revoke',exact:true}).click();
     await page.getByText(/This is your last passkey/).waitFor();
     await page.getByRole('button',{name:'Revoke passkey',exact:true}).click();
