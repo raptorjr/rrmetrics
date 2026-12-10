@@ -6,6 +6,7 @@ import {reconstructProjectXPositions,type ProjectXTradeLeg,type ReconstructedPos
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
 import {matchLiveEntryDrawings} from '../db/live-drawing-evidence';
 import {matchLiveEntryStrategies} from '../db/live-strategy-evidence';
+import {matchLiveManagementObservations} from '../db/live-management-evidence';
 import {liveReviewIdentity,liveReviewSummaries,readLiveTradeReview,writeLiveTradeReview} from '../db/live-trade-reviews';
 const require=createRequire(import.meta.url);
 const {calculateTradeStats}=require('../../../client/utils/backtestingReplay.js') as {calculateTradeStats:(rows:{pnl:number}[])=>{total:number;wins:number;losses:number;breakeven:number;winRate:number;grossProfit:number;grossLoss:number;netPnl:number;profitFactor:number|null}};
@@ -93,7 +94,7 @@ export function readProjectXJournalDrawingEvidence(db:Db,userId:string,connectio
  if(!legs||!position)return null;
  const identity=liveReviewIdentity(position,new Map(legs.map(l=>[l.id,l])));
  if(!identity||fingerprint!==undefined&&identity.fingerprint!==fingerprint)return null;
- return {positionKey,contractId:position.contractId,fingerprint:identity.fingerprint,observations:matchLiveEntryDrawings(db,connectionId,position,legs),strategyObservations:matchLiveEntryStrategies(db,userId,connectionId,position,legs)};
+ return {positionKey,contractId:position.contractId,fingerprint:identity.fingerprint,observations:matchLiveEntryDrawings(db,connectionId,position,legs),strategyObservations:matchLiveEntryStrategies(db,userId,connectionId,position,legs),managementObservations:matchLiveManagementObservations(db,userId,connectionId,position,legs)};
 }
 
 // Resolve current canonical identity immediately before every review read/write.

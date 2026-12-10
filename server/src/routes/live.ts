@@ -8,6 +8,8 @@ import * as pxConnDb from '../db/projectx-connections';
 import { decrypt } from '../utils/crypto';
 import { ProjectXAPI } from '../services/ProjectXAPI';
 import { MirrorError, readProjectXMirror, validMirrorTokenExpiry } from '../services/ProjectXAccountMirror';
+import {refreshManagementAnchors,publicManagementAnchor,MANAGEMENT_MAX_AGE,type ManagementAnchor} from '../services/ProjectXManagementAnchors';
+import {validateManagementObservation,saveLiveManagementObservation} from '../db/live-management-evidence';
 import {validateLiveEntryStrategy,saveLiveEntryStrategy} from '../db/live-strategy-evidence';
 import {validateLiveEntryDrawing,saveLiveEntryDrawing} from '../db/live-drawing-evidence';
 import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions,readProjectXJournalDrawingEvidence,accessProjectXJournalReview,projectXJournalReviewSummaries} from '../services/ProjectXJournalStatistics';
@@ -101,7 +103,7 @@ live.post('/api/live/selection',async c=>{
 // Share the existing journal token inside Babylon only. Explicitly refuse
 // expiry/rejection rather than calling Auth/loginKey or Auth/validate.
 const mirrorActive=new Set<string>(),mirrorNext=new Map<string,{until:number;source:'local'|'provider';endpoint?:string}>();
-const mirrorAccounts=new Map<string,{owner:string;ids:number[];monitored:number[];practiceEvidenceAccountIds:number[];at:number;historyAfter:number|null}>();
+const mirrorAccounts=new Map<string,{owner:string;ids:number[];monitored:number[];practiceEvidenceAccountIds:number[];managementAnchors:ManagementAnchor[];at:number;historyAfter:number|null}>();
 // Local database only; deliberately independent of provider rate limits.
 live.post('/api/live/journal-statistics',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,accountId=body?.accountId;
@@ -161,6 +163,24 @@ live.post('/api/live/entry-strategy-evidence',async c=>{
   const result=saveLiveEntryStrategy(db,user.id,value);
   return result==='saved'?c.json({saved:true}):result==='invalid'?c.json({error:'Published strategy or answers unavailable.'},400):result==='conflict'?c.json({error:'Original observation already exists.'},409):c.json({error:'Live connection unavailable.'},404);
  }catch{return c.json({error:'Could not save original strategy evidence.'},500);}
+});
+// Local manual observation only; never submits or attributes an exit order.
+live.post('/api/live/management-observation',async c=>{
+ if(!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'JSON required.'},400);
+ const raw=await c.req.text();if(Buffer.byteLength(raw,'utf8')>4096)return c.json({error:'Observation too large.'},400);
+ let body;try{body=JSON.parse(raw);}catch{return c.json({error:'Invalid observation.'},400);}
+ const id=body?.connectionId,accountId=body?.accountId,anchorKey=body?.anchorKey,value=validateManagementObservation(body?.observation);
+ if(typeof id!=='string'||!id||id.length>128||!Number.isSafeInteger(accountId)||accountId<=0||typeof anchorKey!=='string'||!/^[a-f0-9]{64}$/.test(anchorKey)||!value)return c.json({error:'Invalid observation.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
+ const known=mirrorAccounts.get(id),now=Date.now();
+ const anchor=known?.managementAnchors.find(a=>a.accountId===accountId&&a.key===anchorKey);
+ if(!known||known.owner!==user.id||now-known.at>MANAGEMENT_MAX_AGE||!known.monitored.includes(accountId)||!known.practiceEvidenceAccountIds.includes(accountId)||!anchor||now-anchor.historyAt>MANAGEMENT_MAX_AGE)return c.json({error:'Fresh matching Practice position and execution history required.'},409);
+ if(!liveRequestAuthorized(c))return c.json({error:'Live access revoked.'},403);
+ try{
+  const observation=saveLiveManagementObservation(db,user.id,id,anchor,value,now);
+  return observation?c.json({observation}):c.json({error:'Observation could not be saved. Check strategy version and evidence limits.'},409);
+ }catch{return c.json({error:'Management observation unavailable.'},500);}
 });
 live.post('/api/live/journal-drawing-evidence',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,accountId=body?.accountId,positionKey=body?.positionKey,fingerprint=body?.fingerprint;
@@ -322,13 +342,14 @@ live.post('/api/live/mirror',async c=>{
   delay=result.minPollMs;
   if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access has been revoked.'},403);
   if(liveStoredTokenState(db,id,px.access_token)!=='current')return c.json({error:'Provider session changed; refresh account snapshot.'},409);
-  mirrorAccounts.set(id,{owner:user.id,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),practiceEvidenceAccountIds:result.practiceEvidenceAccountIds,at:Date.now(),historyAfter:result.history?.accountId??null});
+  const managementAnchors=refreshManagementAnchors(mirrorAccounts.get(id)?.managementAnchors??[],result.history,result.snapshots,result.practiceEvidenceAccountIds,Date.now());
+  mirrorAccounts.set(id,{owner:user.id,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),practiceEvidenceAccountIds:result.practiceEvidenceAccountIds,managementAnchors,at:Date.now(),historyAfter:result.history?.accountId??null});
   const accounts=result.accounts.map(a=>{
    const setting=px.account_settings?.[String(a.id)];
    return {...a,displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
   });
   const {practiceEvidenceAccountIds:_practiceEvidenceAccountIds,...publicResult}=result;
-  return c.json({...publicResult,accounts});
+  return c.json({...publicResult,accounts,managementAnchors:managementAnchors.map(publicManagementAnchor)});
  }catch(e){
   if(e instanceof MirrorError){
    if(e.status===429){delay=e.retryAfterMs??60_000;source='provider';endpoint=e.endpoint;return limited('provider_rate_limited',delay,endpoint);}

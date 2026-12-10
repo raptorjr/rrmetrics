@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
+import {buildManagementAnchors,refreshManagementAnchors} from './ProjectXManagementAnchors';
+import {saveLiveManagementObservation,validateManagementObservation,matchLiveManagementObservations} from '../db/live-management-evidence';
 import {saveLiveEntryStrategy,validateLiveEntryStrategy} from '../db/live-strategy-evidence';
 import {saveLiveEntryDrawing,validateLiveEntryDrawing} from '../db/live-drawing-evidence';
 import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions,readProjectXJournalDrawingEvidence,accessProjectXJournalReview,projectXJournalReviewSummaries} from './ProjectXJournalStatistics';
@@ -10,7 +12,8 @@ function fixture(){
  const db=new Database(':memory:');
  db.exec(`CREATE TABLE broker_connections(id TEXT PRIMARY KEY,owner TEXT,broker TEXT);
  INSERT INTO broker_connections VALUES('a','u','projectx'),('b','u','projectx'),('other','v','projectx');
- CREATE TABLE projectx_trade_legs(broker_connection_id TEXT,account_id INTEGER,trade_id INTEGER,creation_timestamp TEXT,raw_json TEXT,updated_at TEXT,PRIMARY KEY(broker_connection_id,account_id,trade_id));`);
+ CREATE TABLE projectx_trade_legs(broker_connection_id TEXT,account_id INTEGER,trade_id INTEGER,creation_timestamp TEXT,raw_json TEXT,updated_at TEXT,PRIMARY KEY(broker_connection_id,account_id,trade_id));
+ CREATE TABLE projectx_management_evidence(id TEXT PRIMARY KEY,broker_connection_id TEXT,account_id INTEGER,contract_id TEXT,position_key TEXT,observed_at INTEGER,prefix_json TEXT,observation_json TEXT);`);
  const put=(connection:string,leg:ProjectXTradeLeg)=>db.prepare('INSERT OR REPLACE INTO projectx_trade_legs VALUES(?,?,?,?,?,?)').run(connection,leg.accountId,leg.id,leg.creationTimestamp,JSON.stringify(leg),new Date(now).toISOString());
  const trade=(connection:string,accountId:number,id:number,entry:string,exit:string,pnl:number,voided=false)=>{
   const base={accountId,contractId:'CON.F.US.MGC.Z6',price:4000,fees:1,commissions:0,size:1,voided,fillId:null};
@@ -169,5 +172,36 @@ test('original Live strategy evidence is independent of drawings, exact scoped a
  assert.deepEqual(readProjectXJournalDrawingEvidence(db,'u','b',7,p.positionKey,[],now)?.strategyObservations,[]);
  const legs=readProjectXJournalChartExecutions(db,'u','a',7,[],now).trades;put('a',{...legs[0],voided:true});
  assert.deepEqual(readProjectXJournalDrawingEvidence(db,'u','a',7,p.positionKey,['7:1'],now)?.strategyObservations,[]);
+ db.close();
+});
+
+test('management and exit observations require a fresh exact open execution prefix and reject corrections',()=>{
+ const {db,put}=fixture();
+ db.exec("CREATE TABLE trading_strategies(id TEXT,user_id TEXT,archived INTEGER);CREATE TABLE trading_strategy_versions(strategy_id TEXT,version INTEGER,definition_json TEXT,published_at TEXT,source_version INTEGER);INSERT INTO trading_strategies VALUES('s','u',0)");
+ const definition={name:'Original',conditions:[{id:'m',section:'management'},{id:'e',section:'exit'},{id:'entry',section:'entry'}]};
+ db.prepare('INSERT INTO trading_strategy_versions VALUES(?,?,?,?,?)').run('s',1,JSON.stringify(definition),'2026-01-01',null);
+ const at=Date.parse('2026-12-07T10:00:10Z'),contractId='CON.F.US.MGC.Z6';
+ const entry:ProjectXTradeLeg={id:1,accountId:7,contractId,creationTimestamp:new Date(at-10000).toISOString(),price:4000,profitAndLoss:null,fees:1,commissions:0,side:0,size:1,voided:false,orderId:1,fillId:null};
+ const history={accountId:7,startAt:at-86400000,endAt:at,receivedAt:at,trades:[entry],error:null,truncated:false};
+ const snapshot={accountId:7,receivedAt:at,error:null,positions:[{id:19,contractId,side:'Long',size:1,averagePrice:4000}]};
+ const anchors=buildManagementAnchors(history,[snapshot],[7],at);assert.equal(anchors.length,1);
+ const a=anchors[0];assert.equal(a.providerPositionId,19);assert.deepEqual(a.tradeIds,[1]);
+ assert.deepEqual(buildManagementAnchors({...history,truncated:true},[snapshot],[7],at),[]);
+ assert.deepEqual(buildManagementAnchors(history,[snapshot],[],at),[]);
+ assert.deepEqual(refreshManagementAnchors(anchors,null,[{...snapshot,positions:[]}],[7],at),[]);
+ assert.deepEqual(refreshManagementAnchors(anchors,null,[snapshot],[7],at+31000),[]);
+ const value=validateManagementObservation({strategyId:'s',version:1,conditionId:'m',answer:'yes'})!;
+ assert.equal(saveLiveManagementObservation(db,'v','a',a,value,at),null);
+ assert.equal(saveLiveManagementObservation(db,'u','a',a,{...value,conditionId:'entry'},at),null);
+ assert.equal(saveLiveManagementObservation(db,'u','a',a,value,at+31000),null);
+ assert.ok(saveLiveManagementObservation(db,'u','a',a,value,at+1));
+ assert.ok(saveLiveManagementObservation(db,'u','a',a,{...value,conditionId:'e',answer:'unknown'},at+2));
+ const close={...entry,id:2,orderId:2,side:1,profitAndLoss:10,creationTimestamp:new Date(at+10000).toISOString()};
+ put('a',entry);put('a',close);
+ const p=readProjectXJournalHistory(db,'u','a',7,'account',0,0,[],now).grouped.positions[0];
+ const result=matchLiveManagementObservations(db,'u','a',p,[entry,close]);assert.equal(result.length,2);assert.equal(result[1].section,'exit');
+ assert.deepEqual(matchLiveManagementObservations(db,'u','b',p,[entry,close]),[]);
+ assert.deepEqual(matchLiveManagementObservations(db,'u','a',p,[{...entry,price:4001},close]),[]);
+ assert.deepEqual(matchLiveManagementObservations(db,'u','a',p,[entry,{...close,creationTimestamp:new Date(at).toISOString()}]),[]);
  db.close();
 });

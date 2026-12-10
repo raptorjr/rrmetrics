@@ -113,6 +113,8 @@ export interface ReconstructionResult {
     contractId: string;
     quantity: number;
     enterTime: string;
+    positionKey: string;
+    tradeIds: number[];
   }>;
   warnings: string[];
   /** Account/contract pairs whose previous projection must be retained. */
@@ -348,6 +350,8 @@ export function reconstructProjectXPositions(
         contractId: current.contractId,
         quantity: netQuantity,
         enterTime: current.enterTime,
+        positionKey: `px:${current.accountId}:${current.contractId}:${current.firstTradeId}`,
+        tradeIds: [...current.tradeIds],
       });
     }
   }

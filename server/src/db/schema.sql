@@ -716,6 +716,15 @@ CREATE TABLE IF NOT EXISTS projectx_trade_reviews (
  PRIMARY KEY(broker_connection_id,account_id,position_key,execution_fingerprint)
 );
 
+-- Append-only manual management/exit-condition observations, anchored to
+-- an exact nonvoid provider execution prefix of an open position.
+CREATE TABLE IF NOT EXISTS projectx_management_evidence (
+ id TEXT PRIMARY KEY, broker_connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
+ account_id INTEGER NOT NULL, contract_id TEXT NOT NULL, position_key TEXT NOT NULL,
+ observed_at INTEGER NOT NULL, prefix_json TEXT NOT NULL, observation_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS projectx_management_evidence_position ON projectx_management_evidence(broker_connection_id,account_id,contract_id,position_key,observed_at);
+
 -- Original advisory checklist observations: separate from drawings and
 -- retrospective reviews, so failure in either optional capture does not
 -- erase or fabricate the other.
