@@ -125,3 +125,11 @@ test('timestamp search uses page descriptors and only loads the matching raw pag
  assert.equal(loader.candles.length,0);
  assert.equal(loader.cacheSize,1);
 });
+
+test('two-price lookup jumps directly to the last candle at or before a timestamp, without growing a prefix',async()=>{
+ const {request,requests}=mock(),loader=await createReplayPageLoader(market,start,end,request,undefined,1);
+ assert.equal(await loader.readBarAtOrBefore(times[0]/1000-1),null);assert.equal(requests.length,1);
+ assert.equal((await loader.readBarAtOrBefore(times[3]/1000+4)).time,times[3]/1000);assert.equal(requests.length,2);
+ assert.equal((await loader.readBarAtOrBefore(times[3]/1000-1)).time,times[2]/1000);assert.equal(requests.length,3);
+ assert.equal(loader.candles.length,0);assert.equal(loader.cacheSize,1);
+});

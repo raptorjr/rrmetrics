@@ -10,6 +10,7 @@ const {liveChartStatus,liveCandleNotice,liveCountdownTimeframe}=require('../../u
 const {liveHistoryWarnings}=require('../../utils/liveHistoryWarnings');
 const {marketDailyChange}=require('../../utils/marketDailyChange');
 const MarketDailyStrip=require('../shared/MarketDailyStrip');
+const useReplayMarketDailyChanges=require('../shared/useReplayMarketDailyChanges');
 const {captureDrawingDiagnostics}=require('../../utils/liveDrawingDiagnostics');
 const {captureDailyCandleDiagnostics}=require('../../utils/liveDailyCandleDiagnostics');
 const {dailySessionWindow,compareDailySessions}=require('../../utils/liveDailySessionComparison');
@@ -842,10 +843,16 @@ const ReplayTradeCanvasGrid = ({
   },[gridRevision,activeChart]);
   const marketWidgets=gridRef.current?.getWidgets()??[];
   const marketStripSlot=hostRef.current?.closest('[data-replay-workspace], [data-live-workspace]')?.querySelector('[data-rr-market-strip-slot]');
-  const marketDailyRows=[...new Set(marketWidgets.map(w=>w.getSymbol()))].map(symbol=>{
-    const index=marketWidgets.findIndex(w=>w.getSymbol()===symbol),market=marketFor(symbol),series=seriesFor(symbol);
-    const change=marketDailyChange({market,series,live:liveMode,at:liveMode?Math.floor(Date.now()/1000):replayTime});
-    return {symbol,index,change,active:marketWidgets[activeChart]?.getSymbol()===symbol};
+  const marketDailyInputs=[...new Set(marketWidgets.map(w=>w.getSymbol()))].map(symbol=>({
+    symbol,index:marketWidgets.findIndex(w=>w.getSymbol()===symbol),market:marketFor(symbol),series:seriesFor(symbol),active:marketWidgets[activeChart]?.getSymbol()===symbol
+  }));
+  const masked=!!practiceSession?.mask?.shiftPrices;
+  const pagedDaily=useReplayMarketDailyChanges(marketDailyInputs,replayTime,!liveMode,masked);
+  const marketDailyRows=marketDailyInputs.map(({symbol,index,market,series,active})=>{
+    const change=!liveMode&&series?.loader?.readBarAtOrBefore
+      ?pagedDaily.get(symbol)??null
+      :marketDailyChange({market,series,live:liveMode,at:liveMode?Math.floor(Date.now()/1000):replayTime});
+    return {symbol,index,change:!liveMode&&masked&&change?{...change,source:'Prior regular session close · shifted practice prices'}:change,active};
   });
   const historyWidgets=liveMode&&hostStatus?marketWidgets:[];
   const historySummary=liveHistoryWarnings(historyWidgets.map((widget,index)=>{

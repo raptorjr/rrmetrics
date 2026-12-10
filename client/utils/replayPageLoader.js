@@ -59,6 +59,18 @@ async function createReplayPageLoader(market,start,end,request,signal,cachePages
     try{return await work;}finally{if(requests.get(n)===work)requests.delete(n);}
   };
   const readPageAt=absolute=>readPage(pageNumberAt(absolute));
+  // Two-price readouts (daily change) can locate a completed source candle
+  // directly, including across a page boundary, without building a prefix.
+  const readBarAtOrBefore=async time=>{
+    if(!Number.isFinite(time))throw Error('Invalid replay timestamp.');
+    let lo=0,hi=pages.length;
+    while(lo<hi){const mid=(lo+hi)>>1;if(pages[mid].firstTime<=time)lo=mid+1;else hi=mid;}
+    if(!lo)return null;
+    const page=await readPage(lo-1);
+    let a=0,b=page.bars.length;
+    while(a<b){const mid=(a+b)>>1;if(page.bars[mid].time<=time)a=mid+1;else b=mid;}
+    return a?page.bars[a-1]:null;
+  };
   const peekPageAt=absolute=>cache.get(pageNumberAt(absolute))||null;
   // Binary-search immutable page timestamps before touching raw prices.
   // The monotonic predicate is evaluated on timestamps, not on candle data.
@@ -127,7 +139,7 @@ async function createReplayPageLoader(market,start,end,request,signal,cachePages
     return candles;
   };
   return {fingerprint:index.replaySource,totalBars:index.totalBars,firstTime:pages[0].firstTime,lastTime:pages[pages.length-1].lastTime,
-    readPageAt,peekPageAt,pageNumberAt,pageFirstIndexAt:absolute=>pages[pageNumberAt(absolute)].firstIndex,firstIndexAtOrAfterTime,firstMatchingIndex,visitRevealed,resizeCache,clearCache,get cacheSize(){return cache.size;},
+    readPageAt,readBarAtOrBefore,peekPageAt,pageNumberAt,pageFirstIndexAt:absolute=>pages[pageNumberAt(absolute)].firstIndex,firstIndexAtOrAfterTime,firstMatchingIndex,visitRevealed,resizeCache,clearCache,get cacheSize(){return cache.size;},
     readNext,readThrough,readThroughTime,get nextPageStart(){return pageIndex<pages.length?pages[pageIndex].firstTime:Infinity;},get candles(){return candles;}};
 }
 module.exports={createReplayPageLoader,DEFAULT_CACHE_PAGES};

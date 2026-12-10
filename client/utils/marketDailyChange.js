@@ -83,4 +83,41 @@ function marketDailyChange({market,series,live,at}){
  const points=current-baseline,percent=points/baseline*100;
  return Number.isFinite(percent)?{current,baseline,points,percent,source,...(stale?{stale:true}:{})}:null;
 }
-module.exports={marketDailyChange,retainSessionQuote,retainMarketObservation,restoreMarketDailyState};
+// Virtual has no provider settlement field. Use the same exact regular
+// closing-candle reference as the legacy array path, on the frozen raw source.
+// Only one small reference per loader/session is retained, not a price prefix.
+const replayBaselines=new WeakMap();
+function replayDailySession(market,at){
+ return Number.isSafeInteger(at)&&at>0?regularDailySession(market?.instrument,at*1000):null;
+}
+async function pagedReplayDailyChange({market,series,at,masked=false}){
+ const loader=series?.loader,step=timeframeSeconds(series?.baseTimeframe);
+ const session=replayDailySession(market,at);
+ if(!loader||typeof loader.readBarAtOrBefore!=='function'||!session||!step||step>3600)return null;
+ const end=previousRegularClose(market.instrument,session);
+ if(!end||end>at)return null;
+ const key=market.key+'|'+market.instrument+'|'+step+'|'+session.label;
+ let cached=replayBaselines.get(loader);
+ if(cached?.key!==key){
+  const promise=loader.readBarAtOrBefore(end-step).then(bar=>bar&&bar.time+step===end&&valid(bar.close)?bar.close:null);
+  cached={key,promise};replayBaselines.set(loader,cached);
+  promise.catch(()=>{if(replayBaselines.get(loader)===cached)replayBaselines.delete(loader);});
+ }
+ const baseline=await cached.promise;
+ if(!valid(baseline))return null;
+ const current=await loader.readBarAtOrBefore(at-step);
+ if(!current||current.time<session.start||current.time+step>at||!valid(current.close))return null;
+ const points=current.close-baseline,percent=points/baseline*100;
+ return Number.isFinite(percent)?{current:current.close,baseline,points,percent,source:masked?'Prior regular session close · shifted practice prices':'Prior regular session closing candle'}:null;
+}
+function replayDailyChangeContext(market,series,at){
+ const session=replayDailySession(market,at);
+ return series?.loader&&session?{loader:series.loader,key:market.key,root:market.instrument,base:series.baseTimeframe,session:session.label,at}:null;
+}
+function sameReplayDailyContext(a,b){
+ return !!a&&!!b&&a.loader===b.loader&&a.key===b.key&&a.root===b.root&&a.base===b.base&&a.session===b.session;
+}
+function selectReplayDailyChange(record,target){
+ return sameReplayDailyContext(record?.context,target)&&record.context.at<=target.at?record.change:null;
+}
+module.exports={marketDailyChange,retainSessionQuote,retainMarketObservation,restoreMarketDailyState,pagedReplayDailyChange,replayDailyChangeContext,sameReplayDailyContext,selectReplayDailyChange};

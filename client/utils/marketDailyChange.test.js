@@ -85,3 +85,28 @@ test('existing contract daily change survives adding or switching chart markets 
  assert.equal(other.sessionQuote,null);assert.equal(other.dailyChangeObservation,null);
  assert.equal(marketDailyChange({market:exact,series:{...reseeded,...other},live:true,at:at+3}),null);
 });
+
+const {pagedReplayDailyChange,replayDailyChangeContext,selectReplayDailyChange}=require('./marketDailyChange');
+test('paged Virtual reads the exact prior close once and only the latest completed candle, independent of the chart data array',async()=>{
+ const calls=[],loader={readBarAtOrBefore:async time=>{calls.push(time);return bars.filter(b=>b.time<=time).at(-1)??null;}};
+ const series={loader,baseTimeframe:'1m',candles:[]};
+ const args={market:{...market,key:'MGC::'},series,at};
+ const first=await pagedReplayDailyChange(args);assert.equal(first.percent,2);assert.deepEqual(calls,[prev,at-60]);
+ const next=await pagedReplayDailyChange({...args,at:at+60});assert.equal(next.current,999);
+ assert.deepEqual(calls,[prev,at-60,at]);
+ const earlier=await pagedReplayDailyChange({...args,at:at-60});assert.equal(earlier.current,101);
+ const target=replayDailyChangeContext(args.market,series,at);
+ const record={context:target,change:first};
+ assert.equal(selectReplayDailyChange(record,replayDailyChangeContext(args.market,series,at+60)),first);
+ assert.equal(selectReplayDailyChange(record,replayDailyChangeContext(args.market,series,at-60)),null);
+ assert.equal(selectReplayDailyChange(record,replayDailyChangeContext({...args.market,key:'other'},series,at)),null);
+ assert.equal(selectReplayDailyChange(record,replayDailyChangeContext(args.market,{...series,loader:{}},at)),null);
+ assert.equal(selectReplayDailyChange(record,replayDailyChangeContext(args.market,series,ts('2026-12-09T23:01:00Z'))),null);
+});
+test('paged Virtual refuses a missing exact closing bar and uses masked prices consistently',async()=>{
+ const args={market:{...market,key:'MGC::'},at,series:{baseTimeframe:'1m',loader:{readBarAtOrBefore:async t=>bars.slice(1).filter(b=>b.time<=t).at(-1)??null}}};
+ assert.equal(await pagedReplayDailyChange(args),null);
+ const shifted=bars.map(b=>({...b,close:b.close+100}));
+ const result=await pagedReplayDailyChange({...args,masked:true,series:{...args.series,loader:{readBarAtOrBefore:async t=>shifted.filter(b=>b.time<=t).at(-1)??null}}});
+ assert.equal(result.points,2);assert.equal(result.percent,1);assert.match(result.source,/shifted/);
+});
