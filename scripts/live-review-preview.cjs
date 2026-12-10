@@ -111,7 +111,7 @@ async function run(){
   await page.waitForFunction(readyAt,{time:virtual.entryTime*1000,excludeWidget:entryWidget});
   const initial=await readChart();assert.equal(initial.theme.name,'dark');assert.equal(initial.theme.background,'#1c2732');
   assert.equal(initial.overrides['series.candlestick.upColor'],'#123456');
-  const chartRoot=virtualDialog.locator('[data-review-workspace] .tcw-root');
+  const chartRoot=virtualDialog.locator('[data-review-workspace] .tcw-root:not(.tcw-portal)');
   const chrome=await chartRoot.evaluate(el=>getComputedStyle(el).getPropertyValue('--tcw-bg').trim());
   assert.equal(chrome,'rgb(28 39 50)');
   const emaId=initial.indicators.find(i=>i.id==='ema').instanceId;
