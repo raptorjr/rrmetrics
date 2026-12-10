@@ -319,3 +319,12 @@ test('chart order menu can omit quantities rejected by host reservation validati
  assert.deepEqual(limit.submenu.map(x=>x.label),['Limit Buy 1','Limit Buy 2']);
  assert.equal(menu.find(x=>x.label==='Market Buy').submenu.length,5);
 });
+
+
+test('shared order draft accepts host quantity ceiling without raising the simulator default',()=>{
+ const {validateReplayOrderDraft,getInstrumentSpec}=require('./backtestingReplay');
+ const spec=getInstrumentSpec('MGC'),draft=(q,cap,position=null,direction='long')=>validateReplayOrderDraft(position,direction,q,'market','',3780,spec,cap).error;
+ assert.ok(draft(101,undefined));assert.equal(draft(150,150),'');assert.ok(draft(151,150));assert.ok(draft(16,15));
+ assert.equal(draft(20,150,{quantity:130,direction:'long'}),'');assert.ok(draft(21,150,{quantity:130,direction:'long'}));
+ assert.equal(draft(149,150,{quantity:150,direction:'long'},'short'),'');
+});

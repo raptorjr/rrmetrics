@@ -229,6 +229,11 @@ function mutationDiagnostic(kind,httpStatus,data){
 class PracticeMutationFault extends Error{
  constructor(report){super('Practice mutation response unavailable.');this.report=report;}
 }
+function requiresCancellationReview(action,context){
+ if(action.kind!=='cancel')return false;
+ const target=context.orders.find(o=>o.id===action.orderId);
+ return !target||context.positions.length>0||target.parentOrderId!=null||target.linkedOrderId!=null||context.orders.some(o=>o.parentOrderId===target.id||o.linkedOrderId===target.id);
+}
 function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
  if(typeof read!=='function'||typeof send!=='function')fail('Direct device adapter required.');
  let pending=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null;
@@ -246,8 +251,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    const ticket=Object.freeze({route:command.route,body:Object.freeze(body),...(command.protectedClose===true?{protectedClose:true}:{})});
    // Cancellation may remove protective or linked orders. Keep explicit review
    // when fresh account state contains exposure or the order has linkage.
-   const target=action.kind==='cancel'?context.orders.find(o=>o.id===action.orderId):null;
-   const safetyReview=action.kind==='cancel'&&(!target||context.positions.length>0||target.parentOrderId!=null||target.linkedOrderId!=null||context.orders.some(o=>o.parentOrderId===target.id||o.linkedOrderId===target.id));
+   const safetyReview=requiresCancellationReview(action,context);
    pending={ticket,action:{...action},safetyReview,fingerprint:snapshotFingerprint(context),until:now()+PREVIEW_MS};
    return ticket;
   }finally{busy=false;}
@@ -263,7 +267,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    const stateDone=clock();
    if(!active()||now()>=entry.until)fail('Practice confirmation expired.');
    const command=preparePracticeCommand(entry.action,context);
-   if(snapshotFingerprint(context)!==entry.fingerprint||canonical(command)!==canonical(ticket))fail('Account or order state changed. Review again.');
+   if(snapshotFingerprint(context)!==entry.fingerprint||canonical(command)!==canonical(ticket)||!entry.safetyReview&&requiresCancellationReview(entry.action,context))fail('Account or order state changed. Review again.');
    // Verify the current RR browser grant before creating a durable attempt.
    // A denial here is known not to have reached the provider.
    const authStarted=clock();
@@ -361,7 +365,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    onVerified?.();uncertain=false;ack=null;diagnostic=null;return true;
   }finally{busy=false;}
  }
- return {preview,requiresSafetyConfirmation:ticket=>!active()||pending?.ticket!==ticket||now()>=pending.until||pending.safetyReview!==false,confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
+ return {preview,requiresSafetyConfirmation:ticket=>!active()||!pending||pending.ticket!==ticket||now()>=pending.until||pending.safetyReview!==false,confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
 }
 
 const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;

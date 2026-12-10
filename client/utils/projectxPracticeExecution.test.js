@@ -1031,3 +1031,13 @@ test('direct confirmation opt-out cannot suppress review of potentially protecti
  state={...context(),orders:[{...row,parentOrderId:10}]};ticket=await engine.preview(action);assert.equal(engine.requiresSafetyConfirmation(ticket),true);
  assert.equal(sends,0);
 });
+
+
+test('cancellation preview must be reviewed again if account-wide protective risk changes before submission',async()=>{
+ const row={...orderRow,fillVolume:0};let state={...context(),orders:[row]},sends=0;
+ const engine=createPracticeExecution({read:async()=>state,send:async()=>{sends++;return {success:true,errorCode:0};}});
+ assert.equal(engine.requiresSafetyConfirmation(undefined),true);
+ const ticket=await engine.preview({kind:'cancel',orderId:row.id});assert.equal(engine.requiresSafetyConfirmation(ticket),false);
+ state={...state,positions:[{...positionRow,contractId:'CON.F.US.MNQ.Z26'}]};
+ await assert.rejects(engine.confirmPracticeCommand(ticket),/changed/);assert.equal(sends,0);
+});

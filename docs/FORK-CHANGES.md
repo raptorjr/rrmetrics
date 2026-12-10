@@ -1125,3 +1125,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Practice execution reports expandable elapsed preview, fresh-state, authorization, provider request/response and reconciliation timings. No extra provider requests or change to submission safety; not an exchange fill-latency measurement.
 
 - Shared chart Trading Settings includes saved Practice order confirmation preferences (all enabled by default). Optional confirmation dialog can be bypassed by an explicit user action, with underlying preview, fresh-state confirmation, authorization and reconciliation unchanged. Native bracket attestation and potentially protective cancellation review remain mandatory; Virtual behaviour unchanged.
+
+- Shared order panel and draft validation now respect the host quantity ceiling; Virtual retains its existing 100-contract cap, Practice micros can reach 150. Potentially protective cancellation discovered during the confirmation recheck requires a new review.

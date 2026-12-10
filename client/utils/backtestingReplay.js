@@ -160,11 +160,11 @@ function validateReplayEntry(direction, type, price, marketPrice) {
 }
 
 // Used by both the live panel and final submission against the latest replay price.
-function validateReplayOrderDraft(position, direction, quantity, type, draftPrice, marketPrice, spec) {
+function validateReplayOrderDraft(position, direction, quantity, type, draftPrice, marketPrice, spec, maxQuantity=100) {
   const triggerPrice = type === 'market' ? marketPrice : snapReplayPrice(draftPrice, spec);
   return {
     triggerPrice,
-    error: validateReplayQuantity(position, direction, quantity) || validateReplayEntry(direction, type, triggerPrice, marketPrice),
+    error: validateReplayQuantity(position, direction, quantity, maxQuantity) || validateReplayEntry(direction, type, triggerPrice, marketPrice),
   };
 }
 
@@ -226,10 +226,10 @@ function replayOrderMenu(price, marketPrice, presets, quantity, format, submit, 
 }
 
 // One net position; one working entry/adjustment order. No implicit reversal.
-function validateReplayQuantity(position, direction, quantity) {
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) return 'Quantity must be a whole number between 1 and 100.';
+function validateReplayQuantity(position, direction, quantity, maxQuantity=100) {
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > maxQuantity) return 'Quantity must be a whole number between 1 and '+maxQuantity+'.';
   if (!position) return '';
-  if (direction === position.direction && position.quantity + quantity > 100) return 'Maximum open position is 100 contracts.';
+  if (direction === position.direction && position.quantity + quantity > maxQuantity) return 'Maximum open position is '+maxQuantity+' contracts.';
   if (direction !== position.direction && quantity > position.quantity) return 'Reduction exceeds the open position. Select a smaller quantity; reversing is not supported.';
   return '';
 }
