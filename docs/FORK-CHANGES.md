@@ -1147,3 +1147,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Live review notes, completion and retrospective strategy answers use revision-checked local storage tied to exact canonical execution identity. Corrected trades preserve previous reviews separately.
 
 - RR Practice entry and scale-in submissions now record optional original advisory strategy answers independently of chart drawings, matched to canonical provider executions and shown separately from retrospective review.
+
+- Added append-only Practice management and exit-condition observations anchored to a fresh exact open execution prefix, with chronological review stages and conservative rejection of stale/corrected identities. No automatic exit-order attribution.

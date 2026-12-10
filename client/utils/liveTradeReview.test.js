@@ -39,3 +39,15 @@ test('strategy-only submission stages and partial fills retain exact order asses
  assert.equal(liveReviewDecisions(trade,{...evidence,strategyObservations:[{...strategy,orderId:999}]}).some(s=>s.strategyObservation),false);
  assert.equal(liveReviewDecisions(trade,{...evidence,strategyObservations:[{...strategy,observedAt:(start+40)*1000}]}).some(s=>s.strategyObservation),false);
 });
+
+test('management and exit observations reveal exact existing prefix and no later execution',()=>{
+ const base={id:'m',observedAt:(start+60)*1000,section:'management',condition:{label:'Manage'},answer:'yes',tradeIds:[1,2]};
+ const exit={...base,id:'e',section:'exit',observedAt:(start+90)*1000,answer:'unknown'};
+ const evidence={positionKey:'p',contractId:trade.marketKey,managementObservations:[base,exit,{...base,id:'stale',tradeIds:[1]},{...exit,id:'late',observedAt:trade.exitTime*1000},{...exit,id:'wrong',tradeIds:[2,1]}]};
+ const steps=liveReviewDecisions(trade,evidence);
+ const observations=steps.filter(s=>s.managementObservation);
+ assert.deepEqual(observations.map(s=>s.label),['Management observation','Exit observation']);
+ assert.equal(liveReviewWindow(trade,observations[0]).history[0].executions.length,2);
+ assert.equal(liveReviewWindow(trade,observations[1]).end,start+60);
+ assert.equal(liveReviewDecisions(trade,{...evidence,contractId:'wrong'}).some(s=>s.managementObservation),false);
+});

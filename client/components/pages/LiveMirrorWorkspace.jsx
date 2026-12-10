@@ -24,6 +24,7 @@ const {createPracticeBrowserAuth}=require('../../utils/practiceBrowserAuth');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
 const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
+const LiveManagementPanel=require('../shared/LiveManagementPanel');
 const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const LiveTradeReview=require('../shared/LiveTradeReview');
@@ -205,6 +206,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
    {!practiceEnabled&&<OpenTradingPositions positions={positions} orders={orders} readOnly available={!!account&&!!rows[0]?.available&&!!focused} staleSnapshot={stale} compactMarkDetails liveMarks/>}
    <ReplayRiskPanel key={'risk:'+selectedKey} monitorOnly monitorReason={risk.reason} profile={advisory.profile} rows={risk.rows} ready={ready} canAssign={ready} onPause={noop} onAssign={profile=>onAdvisory(selected,{kind:'profile',profile})}/>
    <ReplayStrategyPanel key={'strategy:'+selectedKey} monitorOnly recordPracticeEntries={practiceEnabled} selection={advisory.selection} canChange={ready} canEdit={ready} onPause={noop} onSelect={strategy=>onAdvisory(selected,{kind:'strategy',strategy})} onAnswer={(id,answer)=>onAdvisory(selected,{kind:'answer',id,answer})} onClear={()=>onAdvisory(selected,{kind:'clear'})}/>
+   {practiceEnabled&&position&&advisory.selection.strategy&&<LiveManagementPanel key={JSON.stringify([connectionId,account.id,position.marketKey,position.providerId,advisory.selection.strategy.id,advisory.selection.strategy.version])} connectionId={connectionId} accountId={account.id} position={position} strategy={advisory.selection.strategy} anchors={snapshot?.managementAnchors} now={sessionClock} ready={ready}/>}
    <ReplayStatisticsPanel key={'stats:'+selectedKey} monitorOnly period={historyScope} onPeriodChange={choosePeriod} liveRealized={risk.day===replayTradingDay(sessionClock/1000)?risk.net:null} liveTodayStats={risk.day===replayTradingDay(sessionClock/1000)?todayStats:null} liveJournalStats={journalStatistics} liveJournalStatus={journalStatisticsStatus} replayTime={sessionClock/1000}/>
   </>}/>
   <TradingWorkspaceHistory title={historyTitle}><div className="p-3 space-y-2">

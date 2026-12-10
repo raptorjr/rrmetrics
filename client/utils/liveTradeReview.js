@@ -32,6 +32,15 @@ function liveReviewDecisions(trade,evidence){
    steps.push({id:'fill-'+index,label:index===trade.fills.length-1?'Exit':'Reduction '+exits,time:fill.time,fillIndex:index});
   }
  }
+ const management=scoped&&Array.isArray(evidence.managementObservations)?evidence.managementObservations:[];
+ const seenObservations=new Set();
+ for(const observation of management){
+  const ids=observation?.tradeIds,t=observation?.observedAt/1000;
+  if(typeof observation?.id!=='string'||seenObservations.has(observation.id)||!Number.isSafeInteger(observation.observedAt)||!['management','exit'].includes(observation.section)||!Array.isArray(ids)||!ids.length||ids.length>=trade.fills.length||!observation.condition||!['yes','no','unknown'].includes(observation.answer)||t>=trade.exitTime)continue;
+  if(ids.some((id,i)=>trade.fills[i].raw?.id!==id||trade.fills[i].time>t)||trade.fills.slice(ids.length).some(f=>f.time<=t))continue;
+  seenObservations.add(observation.id);
+  steps.push({id:'observation-'+observation.id,label:observation.section==='exit'?'Exit observation':'Management observation',time:t,fillIndex:ids.length-1,managementObservation:observation});
+ }
  steps.push({id:'full',label:'Full trade',time:trade.exitTime,fillIndex:trade.fills.length-1});
  return steps.sort((a,b)=>a.time-b.time||(Number(!!b.submission)-Number(!!a.submission))||a.fillIndex-b.fillIndex||(a.id==='full'?1:b.id==='full'?-1:0));
 }

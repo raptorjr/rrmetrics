@@ -20,7 +20,7 @@ function LiveTradeReview({trade,connectionId,accountId,onClose,onSaved}){
  useEffect(()=>{
   const controller=new AbortController();setEvidence({status:'loading',data:null});
   authFetch('/api/live/journal-drawing-evidence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId,accountId,positionKey:trade.id,fingerprint:trade.reviewSummary?.fingerprint}),signal:controller.signal}).then(async res=>{
-   const data=await res.json();if(!res.ok||data.positionKey!==trade.id||data.contractId!==trade.marketKey||data.fingerprint!==trade.reviewSummary?.fingerprint||!Array.isArray(data.observations)||!Array.isArray(data.strategyObservations))throw Error('Evidence unavailable.');
+   const data=await res.json();if(!res.ok||data.positionKey!==trade.id||data.contractId!==trade.marketKey||data.fingerprint!==trade.reviewSummary?.fingerprint||!Array.isArray(data.observations)||!Array.isArray(data.strategyObservations)||!Array.isArray(data.managementObservations))throw Error('Evidence unavailable.');
    if(!controller.signal.aborted)setEvidence({status:'ready',data});
   }).catch(()=>{if(!controller.signal.aborted)setEvidence({status:'error',data:null});});
   return()=>controller.abort();
@@ -38,12 +38,13 @@ function LiveTradeReview({trade,connectionId,accountId,onClose,onSaved}){
   return()=>controller.abort();
  },[connectionId,trade,window,key,chartRetry,evidence.status]);
  const current=evidence.status!=='loading'&&chart?.key===key?chart:null;
- const fill=step.submission?null:trade.fills[step.fillIndex];
+ const fill=step.submission||step.managementObservation?null:trade.fills[step.fillIndex];
  const original=step.strategyObservation,assessment=original?evaluateChecklist(original.definition,original.strategy.answers):null;
+ const management=step.managementObservation;
  return <AppModal workspace title="Live trade review" onCancel={close}>
   <div className="flex flex-col flex-1 min-h-0 gap-3">
    <div className="flex justify-between items-center gap-2 text-xs"><span className="font-semibold">{trade.instrument} · {trade.direction.toUpperCase()}</span><span>{evidence.status==='loading'?'Loading original observations…':time(step.time)}</span><button type="button" className={control} onClick={close}>Close review</button></div>
-   {evidence.status==='error'&&<p className="text-xs text-warning">Original entry evidence unavailable. Submission stages may be missing. <button type="button" className="underline" onClick={()=>{setChart(null);setEvidence({status:'loading',data:null});setEvidenceRetry(n=>n+1);}}>Retry</button></p>}
+   {evidence.status==='error'&&<p className="text-xs text-warning">Original trading evidence unavailable. Submission or management stages may be missing. <button type="button" className="underline" onClick={()=>{setChart(null);setEvidence({status:'loading',data:null});setEvidenceRetry(n=>n+1);}}>Retry</button></p>}
    <div className="flex flex-wrap gap-1" role="group" aria-label="Live review decision">
     {steps.map(s=><button key={s.id} type="button" className={control+(s.id===step.id?' bg-bg-input text-accent':'')} aria-pressed={s.id===step.id} disabled={evidence.status==='loading'} onClick={()=>setStepId(s.id)}>{s.label}</button>)}
    </div>
@@ -57,9 +58,10 @@ function LiveTradeReview({trade,connectionId,accountId,onClose,onSaved}){
     </div>
     <aside className="lg:w-[330px] shrink-0 lg:overflow-y-auto border border-border rounded-lg p-3 space-y-3">
      <h4 className="font-semibold text-sm">{evidence.status==='loading'?'Decision':step.label}</h4>
-     {evidence.status!=='loading'&&<>{step.submission?<p className="text-xs text-text-secondary">Captured when the order was submitted through RR. Later fills are hidden.</p>:fill&&<p className="text-sm">{fill.direction==='long'?'Buy':'Sell'} {fill.quantity} @ {formatMarketPrice(fill.price,trade.decimals)} · Order {fill.raw?.orderId}</p>}
+     {evidence.status!=='loading'&&<>{management?<p className="text-xs text-text-secondary">Recorded while the exact reconstructed position was open. Later fills are hidden.</p>:step.submission?<p className="text-xs text-text-secondary">Captured when the order was submitted through RR. Later fills are hidden.</p>:fill&&<p className="text-sm">{fill.direction==='long'?'Buy':'Sell'} {fill.quantity} @ {formatMarketPrice(fill.price,trade.decimals)} · Order {fill.raw?.orderId}</p>}
       <p className="text-xs text-text-secondary">{step.drawingSnapshot?step.drawingSnapshot.drawings.length+' original drawing(s) saved for this submission.':'No original drawing observation for this decision.'}</p>
       {original&&assessment&&<section className="border border-border rounded p-2 space-y-2 text-xs"><h4 className="font-semibold">Original advisory checklist</h4><p>{original.definition.name} · v{original.strategy.version}</p><p className="text-text-secondary">Observed {time(original.observedAt/1000)} · order {original.orderId} · {assessment.eligible?'Requirements met':'Requirements unmet / unknown'} · not enforced</p>{assessment.checks.map(c=><div key={c.id} className="flex justify-between gap-2"><span className="break-words">{c.label}</span><span className={'shrink-0 '+(c.satisfied===null?'text-text-secondary':c.satisfied?'text-positive':'text-negative')}>{c.answer==='unknown'?'Unanswered':c.answer==='yes'?'Yes':'No'}</span></div>)}{!assessment.checks.length&&<p>No pre-entry conditions in this version.</p>}<p className="text-text-secondary">Trader observations at submission; not a provider-confirmed assessment or retrospective answer.</p></section>}
+      {management&&<section className="border border-border rounded p-2 text-xs space-y-2"><h4 className="font-semibold">Original {management.section} observation</h4><p>{management.strategyName} · v{management.version}</p><p>{management.condition.label} · {management.condition.kind}</p><p className="font-medium">{management.answer==='yes'?'Yes':management.answer==='no'?'No':'Unanswered'}</p><p className="text-text-secondary">Saved {time(management.observedAt/1000)} · advisory only. This does not establish that an exit order was submitted or executed.</p></section>}
       {step.id==='full'&&<p className="text-sm">Net P/L: {trade.pnl.toLocaleString(undefined,{maximumFractionDigits:2})}</p>}
       {current?.result?.truncated&&<p className="text-xs text-warning">Earlier executions fall outside the 24-hour chart window.</p>}
      </>}
