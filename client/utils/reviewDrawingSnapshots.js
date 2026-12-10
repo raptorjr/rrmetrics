@@ -1,5 +1,6 @@
 // Original fill-time observations, separate from editable review drawings.
 // A missing snapshot is not an empty chart. Never use the final saved layout.
+const {reviewChartObservation}=require('./reviewChartObservation');
 const MAX_SNAPSHOT=32768,MAX_QUEUE=260000,MAX_COUNT=128;
 const snapshotKey=value=>value.kind==='submission'?JSON.stringify(['submission',value.orderId]):JSON.stringify([value.tradeId,value.fillIndex]);
 function createDrawingSnapshotQueue(){
@@ -8,8 +9,10 @@ function createDrawingSnapshotQueue(){
   if(typeof capture!=='function'||!identity.marketKey)return;
   const key=snapshotKey(identity);if(pending.has(key))return;
   try{
-   const drawings=capture(identity.marketKey);if(!Array.isArray(drawings))return;
-   const json=JSON.stringify({...identity,drawings});
+   const observed=reviewChartObservation(capture(identity.marketKey));if(!observed)return;
+   let json=JSON.stringify({...identity,...observed});
+   // A complex indicator configuration must not discard valid drawings.
+   if(json.length>MAX_SNAPSHOT&&observed.chartSetup)json=JSON.stringify({...identity,drawings:observed.drawings});
    if(json.length>MAX_SNAPSHOT||size+json.length>MAX_QUEUE||pending.size>=MAX_COUNT){omitted++;return;}
    pending.set(key,{value:JSON.parse(json),size:json.length});size+=json.length;
   }catch{omitted++;}

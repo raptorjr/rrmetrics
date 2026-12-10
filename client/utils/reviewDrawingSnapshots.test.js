@@ -60,3 +60,12 @@ test('submission and fill share bounded retry queue but have independent identit
  assert.equal(selectReviewDrawingSnapshot([snapshot],trade,{stage:'management'},20),null);
  assert.equal(reviewDecisions(trade,[{...snapshot,marketKey:'other'}])[0].time,10);
 });
+
+test('chart evidence deep copies original indicator setup and preserves drawings on oversized setup',()=>{
+ const q=createDrawingSnapshotQueue(),trade={id:'a',marketKey,fills:[entry]},setup={indicators:[{id:'ema',instanceId:'i',params:{period:20}}],timeframe:'5m'};
+ q.collect([], [trade],()=>({drawings:[],chartSetup:setup}));
+ setup.indicators[0].params.period=100;
+ assert.equal(q.batch()[0].chartSetup.indicators[0].params.period,20);
+ q.collect([], [{...trade,id:'b'}],()=>({drawings:[],chartSetup:{...setup,indicators:[{id:'x',params:{text:'a'.repeat(40000)}}]}}));
+ assert.equal(q.batch()[1].chartSetup,undefined);assert.deepEqual(q.batch()[1].drawings,[]);
+});

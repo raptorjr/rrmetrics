@@ -19,3 +19,9 @@ test('exclude other routes, cross-account tickets, missing and oversized charts'
   assert.equal(captureLiveEntryDrawings({...scope,capture,...options}),null);
  }
 });
+
+test('optional original indicator settings are captured without mutating the active chart',()=>{
+ const setup={indicators:[{id:'ema',instanceId:'i',params:{period:21}}],timeframe:'5m'};
+ const observation=captureLiveEntryDrawings({...scope,directAction:{kind:'place',side:'buy',quantity:1},capture:()=>({drawings:[],chartSetup:setup})});
+ setup.indicators[0].params.period=10;assert.equal(observation.chartSetup.indicators[0].params.period,21);
+});

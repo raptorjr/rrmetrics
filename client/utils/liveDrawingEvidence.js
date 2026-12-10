@@ -1,4 +1,5 @@
 // Optional browser observations, never provider commands or financial evidence.
+const {reviewChartObservation}=require('./reviewChartObservation');
 const MAX=32000;
 function liveEntryObservationScope({connectionId,accountId,contractId,directAction,ticket,now=Date.now}){
  try{
@@ -16,9 +17,9 @@ function captureLiveEntryDrawings(options){
  try{
   const scope=liveEntryObservationScope(options);
   if(!scope||typeof options.capture!=='function')return null;
-  const drawings=options.capture(scope.contractId);
-  if(!Array.isArray(drawings))return null;
-  const json=JSON.stringify({...scope,drawings});
+  const observed=reviewChartObservation(options.capture(scope.contractId));if(!observed)return null;
+  let json=JSON.stringify({...scope,...observed});
+  if(new TextEncoder().encode(json).length>MAX&&observed.chartSetup)json=JSON.stringify({...scope,drawings:observed.drawings});
   return new TextEncoder().encode(json).length<=MAX?JSON.parse(json):null;
  }catch{return null;}
 }

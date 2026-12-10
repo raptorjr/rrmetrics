@@ -13,6 +13,7 @@ const {customChartPlugins:sessionPlugins}=require('../../utils/sessionsIndicator
 const {VOLUME_ID,volumeChartPlugins}=require('../../utils/volumeIndicator');
 const customChartPlugins=[...sessionPlugins,...volumeChartPlugins];
 const {ReviewTradeProgress}=require('./ReviewTradeProgress');
+const {restoreReviewChartObservation}=require('../../utils/reviewChartObservation');
 const {applyChartMarketPrecision,marketDecimals}=require('../../utils/marketPriceFormat');
 const reviewFeatures={
  replay:false,navigation:false,fullscreen:false,layouts:false,alerts:false,accountPanel:false,orderTicket:false,bracketOrders:false,depthLadder:false,
@@ -28,23 +29,25 @@ const reviewFeatures={
 // chart stays mounted while scrubbing Management. Stage changes reset the
 // decision-local tools; timeframe changes only resample revealed bars.
 function ReviewChartView({result,source,session,timeframe,onTimeframe,drawingSnapshot}){
- const host=useRef(null),widgetRef=useRef(null),callback=useRef(onTimeframe),lastBars=useRef(null),lastDrawings=useRef(null),[error,setError]=useState(''),[drawingError,setDrawingError]=useState('');
+ const host=useRef(null),widgetRef=useRef(null),callback=useRef(onTimeframe),lastBars=useRef(null),lastDrawings=useRef(null),initialSetup=useRef(false),[error,setError]=useState(''),[drawingError,setDrawingError]=useState('');
  callback.current=onTimeframe;
  useLayoutEffect(()=>{
   if(!host.current)return;
   let widget,observer;
-  lastBars.current=null;lastDrawings.current=null;
+  lastBars.current=null;lastDrawings.current=null;initialSetup.current=false;
   try{
-   const intervals=replayChartIntervals(source.baseTimeframe,[],[],[timeframe]);
+   const recorded=drawingSnapshot?.chartSetup?.timeframe;
+   const preferred=recorded??timeframe;
+   const intervals=replayChartIntervals(source.baseTimeframe,[],[],[preferred]);
    const allowed=intervals.menu.filter(tf=>!['1w','1M'].includes(tf));
-   const initial=allowed.includes(timeframe)?timeframe:intervals.initial;
+   const initial=allowed.includes(preferred)?preferred:intervals.initial;
    const symbol=replayMarketSymbol(practiceMarkets([source.market],session)[0]);
    const theme=chartPalette(getAppliedTheme(),resolveChartTheme(readChartTheme(),document.documentElement.dataset.theme));
    widget=new ChartWidget(host.current,{
     symbol,timeframe:initial,timeframes:allowed,theme,ui:'modern',plugins:customChartPlugins,trading:false,layouts:false,shareUrl:false,
     overlayContainer:host.current,
     features:{...reviewFeatures,...(session.mask?.hideDates?{dataWindow:false,symbolInfo:false,drawingSettings:false,marks:false}:{})},
-    chartOptions:{timeFormatter:replayChartTimeFormatter(session),timeZone:getDisplayTimeZone(),features:{trading:false,tradingContextMenu:false,timeframes:allowed,defaultTimeframeFavorites:intervals.defaults.filter(tf=>allowed.includes(tf))}},
+    chartOptions:{timeFormatter:replayChartTimeFormatter(session),timeZone:getDisplayTimeZone(),features:{trading:false,tradingContextMenu:false,saveLoad:true,timeframes:allowed,defaultTimeframeFavorites:intervals.defaults.filter(tf=>allowed.includes(tf))}},
     resampleTimeframes:true,onTimeframeChange:tf=>callback.current?.(tf)
    });
    const chart=widget.getChart();
@@ -78,11 +81,14 @@ function ReviewChartView({result,source,session,timeframe,onTimeframe,drawingSna
  },[result,source,session]);
  useLayoutEffect(()=>{
   const chart=widgetRef.current?.getChart();if(!chart)return;
-  const json=JSON.stringify(drawingSnapshot?.drawings??[]);
+  const json=JSON.stringify({drawings:drawingSnapshot?.drawings??[],chartSetup:drawingSnapshot?.chartSetup});
   if(lastDrawings.current===json)return;
   lastDrawings.current=json;setDrawingError('');
-  try{chart.setDrawings(JSON.parse(json));}
-  catch{chart.setDrawings([]);setDrawingError('Recorded drawings could not be restored.');}
+  try{
+   restoreReviewChartObservation(chart,drawingSnapshot);
+   if(drawingSnapshot&&!initialSetup.current){initialSetup.current=true;const recorded=drawingSnapshot.chartSetup?.timeframe;if(recorded&&recorded!==widgetRef.current.getTimeframe()&&replayChartIntervals(source.baseTimeframe,[],[],[recorded]).menu.includes(recorded)&&!['1w','1M'].includes(recorded))void widgetRef.current.setTimeframe(recorded);}
+  }
+  catch{chart.setDrawings([]);setDrawingError('Recorded chart setup could not be restored.');}
  },[source,session,drawingSnapshot]);
  return <div className="relative flex-1 min-h-0 min-w-0">
   {drawingError&&<p role="status" className="absolute top-1 left-2 z-10 text-xs text-warning">{drawingError}</p>}
@@ -139,7 +145,7 @@ function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey,drawingSna
   </div>
   {showProgress&&<ReviewTradeProgress trade={trade} result={ready?displayed:null} reveal={reveal} source={source}/>}
   {displayed&&displayed.truncated&&<p className="shrink-0 text-xs text-warning">Long trade: displaying the most recent 120,000 source bars. Earlier executions may be outside the chart window.</p>}
-  <p className="text-[11px] text-text-secondary shrink-0">Reconstructed at the original replay bar resolution, not a tick-by-tick reconstruction. {drawingStatus==='loading'?'Loading original drawing evidence…':drawingStatus==='error'?'Original drawing evidence unavailable.':displayedDrawing?'Original drawings observed at '+practiceTimeLabel(displayedDrawing.time,session)+'.':'No original drawing snapshot recorded for this decision.'} Review annotations are temporary; changing snapshot replaces them.</p>
+  <p className="text-[11px] text-text-secondary shrink-0">Reconstructed at the original replay bar resolution, not a tick-by-tick reconstruction. {drawingStatus==='loading'?'Loading original drawing evidence…':drawingStatus==='error'?'Original drawing evidence unavailable.':displayedDrawing?'Original drawings observed at '+practiceTimeLabel(displayedDrawing.time,session)+'.':'No original drawing snapshot recorded for this decision.'} {displayedDrawing?.chartSetup?'Original indicators and settings recorded.':'Original indicator setup was not recorded.'} Review annotations are temporary; changing snapshot replaces them.</p>
  </div>;
 }
 module.exports=ReplayReviewChart;

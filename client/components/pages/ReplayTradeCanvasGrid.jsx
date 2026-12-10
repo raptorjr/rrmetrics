@@ -3,6 +3,7 @@ const {workingOrders}=require('../../utils/replayOrderQueue');
 const { useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 const {createPortal}=require('react-dom');
 const {readChartTheme,saveChartTheme,resolveChartTheme,chartPalette,chartPaletteMode}=require('../../utils/replayChartTheme');
+const {captureReviewChartObservation}=require('../../utils/reviewChartObservation');
 const {restoreReplayGridViews,syncReplayJumpViews,resolveLiveView,captureLiveGridViews}=require('../../utils/replayChartViewport');
 const {liveChartUpdate,replaceLiveChartSeries}=require('../../utils/liveChartUpdates');
 const {liveChartStatus,liveCandleNotice,liveCountdownTimeframe}=require('../../utils/liveChartStatus');
@@ -595,7 +596,7 @@ const ReplayTradeCanvasGrid = ({
       const visible=grid.getWidgets().filter(w=>marketFor(w.getSymbol())?.key===key&&!widgetStateRef.current.get(w)?.loading&&historyStatus(w)!=='loading'&&historyStatus(w)!=='error');
       const active=grid.getActiveWidget();
       const widget=visible.includes(active)?active:visible[0];
-      return widget?widget.getChart().getDrawings():null;
+      return widget?captureReviewChartObservation(widget):null;
     };
     if(drawingDiagnosticsRef)drawingDiagnosticsRef.current=()=>captureDrawingDiagnostics(grid);
     if(dailyCandleDiagnosticsRef&&nativeHistoryEnabled)dailyCandleDiagnosticsRef.current=()=>{

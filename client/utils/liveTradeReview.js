@@ -23,7 +23,7 @@ function liveReviewDecisions(trade,evidence){
     // one before its recorded instant.
     const times=[...new Set([drawing?.observedAt,strategy?.observedAt].filter(t=>Number.isSafeInteger(t)&&t/1000<fill.time))].sort((a,b)=>a-b);
     times.forEach((t,i)=>steps.push({id:'submission-'+index+(i?'-'+i:''),label:label+' submission'+(times.length>1?' · '+(i+1):''),time:t/1000,fillIndex:index,submission:true,
-     ...(drawing?.observedAt===t?{drawingSnapshot:{time:t/1000,drawings:drawing.drawings}}:{}),
+     ...(drawing?.observedAt===t?{drawingSnapshot:{time:t/1000,drawings:drawing.drawings,...(drawing.chartSetup?{chartSetup:drawing.chartSetup}:{})}}:{}),
      ...(strategy?.observedAt===t?{strategyObservation:strategy}:{})}));
    }
    seen.add(orderId);

@@ -87,7 +87,7 @@ test('persistent replay accounts resume across clients, isolate trades and rejec
     assert.equal((await write(desktop,save,'PUT',{...payload,checkpoint:{...checkpoint,quantity:101}})).status,400);
     assert.equal((await write(desktop,save,'PUT',{...payload,checkpoint:{...checkpoint,quantityPresets:[1,2,3,100,151]}})).status,400);
     const drawing={id:'line-1',type:'horizontalLine',anchors:[{time:time*1000,price:100}]};
-    const originalDrawing={tradeId:closed.id,fillIndex:0,marketKey:'NQ::',time,drawings:[drawing]};
+    const originalDrawing={tradeId:closed.id,fillIndex:0,marketKey:'NQ::',time,drawings:[drawing],chartSetup:{timeframe:'5m',indicators:[{id:'ema',instanceId:'ema-1',params:{period:20}}]}};
     const exitDrawing={tradeId:closed.id,fillIndex:1,marketKey:'NQ::',time:time+60,drawings:[]};
     const openDrawing={tradeId:open.id,fillIndex:0,marketKey:'NQ::',time:time+120,drawings:[drawing]};
     const drawingsUrl=url+'/'+session.id+'/reviews/'+closed.id+'/drawings';
@@ -442,7 +442,7 @@ test('pending entry drawing survives checkpoint saves, joins exact fill, rejects
   const start=Date.parse('2026-01-01T00:00:00Z')/1000,marketKey='NQ::';
   const cp=(seq:number,time:number,order:any=null)=>({version:1,marketKey,orderSequence:seq,time,pendingOrder:order});
   const before=cp(0,start),pending=cp(1,start,{id:'replay-1',direction:'long'});
-  const raw={kind:'submission',orderId:'replay-1',marketKey,time:start,drawings:[{id:'line',type:'horizontalLine',anchors:[]}]};
+  const raw={kind:'submission',orderId:'replay-1',marketKey,time:start,drawings:[{id:'line',type:'horizontalLine',anchors:[]}],chartSetup:{timeframe:'1m',indicators:[]}};
   const insert=db.prepare("INSERT INTO replay_sessions(id,user_id,name,description,start_time,end_time,starting_balance_cents,revision,checkpoint_json,created_at,updated_at) VALUES('session','owner','Review','',?,?,5000000,1,?,'2026-01-01','2026-01-01')");
   insert.run(new Date(start*1000).toISOString(),new Date((start+600)*1000).toISOString(),JSON.stringify(pending));
   const save=(current:any,prior:any,trades:any[],observations?:unknown)=>saveReplayDrawingSnapshots(db,'session',current,prior,[],[],trades,[],observations,start);
@@ -455,7 +455,7 @@ test('pending entry drawing survives checkpoint saves, joins exact fill, rejects
   db.prepare("UPDATE replay_sessions SET checkpoint_json=? WHERE id='session'").run(JSON.stringify(done));
   assert.equal(save(done,pending,[trade]),0);
   const snapshots=readReplayDrawingSnapshots(db,'owner','session','replay-1');
-  assert.deepEqual(snapshots,[{kind:'submission',tradeId:'replay-1',fillIndex:0,marketKey,time:start,drawings:raw.drawings}]);
+  assert.deepEqual(snapshots,[{kind:'submission',tradeId:'replay-1',fillIndex:0,marketKey,time:start,drawings:raw.drawings,chartSetup:raw.chartSetup}]);
   assert.equal(readReplayDrawingSnapshots(db,'other','session','replay-1'),null);
   const next=cp(2,start+120,{id:'replay-2',direction:'long'});
   assert.equal(save(next,done,[],[{...raw,orderId:'replay-2',time:start+120}]),0);

@@ -95,7 +95,7 @@ test('Live entry drawings join exact nonvoid canonical account/order/delivery ev
  const start='2026-12-07T10:00:00Z',exit='2026-12-07T11:00:00Z',contractId='CON.F.US.MGC.Z6',at=Date.parse(start)-1000;
  trade('a',7,1,start,exit,20);trade('b',7,1,start,exit,30);trade('a',8,1,start,exit,40);
  const p=readProjectXJournalHistory(db,'u','a',7,'account',0,0,[],now).grouped.positions[0];
- const raw={connectionId:'a',accountId:7,contractId,orderId:1,observedAt:at,side:0,quantity:1,drawings:[{id:'line',type:'horizontalLine',anchors:[]}]};
+ const raw={connectionId:'a',accountId:7,contractId,orderId:1,observedAt:at,side:0,quantity:1,drawings:[{id:'line',type:'horizontalLine',anchors:[]}],chartSetup:{timeframe:'5m',indicators:[{id:'ema',instanceId:'i',params:{period:20}}]}};
  const valid=validateLiveEntryDrawing(raw,at+1000)!;assert.ok(valid);
  assert.equal(validateLiveEntryDrawing({...raw,quantity:151},at+1000),null);
  assert.equal(validateLiveEntryDrawing({...raw,token:'not allowed'},at+1000),null);
@@ -104,7 +104,7 @@ test('Live entry drawings join exact nonvoid canonical account/order/delivery ev
  assert.equal(saveLiveEntryDrawing(db,'u',valid),true);
  assert.equal(saveLiveEntryDrawing(db,'u',{...valid,drawings:[]}),false);
  assert.equal(saveLiveEntryDrawing(db,'u',{...valid,orderId:2,side:1}),true);
- assert.deepEqual(readProjectXJournalDrawingEvidence(db,'u','a',7,p.positionKey,[],now)?.observations,[{orderId:1,observedAt:at,tradeIds:[1],drawings:raw.drawings}]);
+ assert.deepEqual(readProjectXJournalDrawingEvidence(db,'u','a',7,p.positionKey,[],now)?.observations,[{orderId:1,observedAt:at,tradeIds:[1],drawings:raw.drawings,chartSetup:raw.chartSetup}]);
  assert.equal(readProjectXJournalDrawingEvidence(db,'v','a',7,p.positionKey,[],now),null);
  assert.deepEqual(readProjectXJournalDrawingEvidence(db,'u','b',7,p.positionKey,[],now)?.observations,[]);
  const rows=readProjectXJournalChartExecutions(db,'u','a',7,[],now).trades;
