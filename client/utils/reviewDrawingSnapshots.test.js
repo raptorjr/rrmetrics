@@ -21,3 +21,12 @@ test('never show later or wrong-contract drawings; empty observations differ fro
  assert.equal(selectReviewDrawingSnapshot(snapshots,trade,{stage:'full'},30),snapshots[2]);
  assert.equal(selectReviewDrawingSnapshot([{...snapshots[0],marketKey:'MNQ::'}],trade,{stage:'entry',fillIndex:0},10),null);
 });
+
+test('ordinary replay frames do not inspect historical fills or capture drawings',()=>{
+ const q=createDrawingSnapshotQueue(),open={id:'a',marketKey,fills:[entry]},history=[{id:'old',get fills(){throw Error('historical fills must not be scanned');}}];
+ const before={books:[{position:open}],trades:history};
+ q.collectTransition(before,{books:[{position:{...open}}],trades:history},()=>{throw Error('no new fill');});
+ assert.equal(q.omitted,0);assert.equal(q.batch().length,0);
+ q.collectTransition(before,{books:[{position:null}],trades:[...history,{...open,fills:[entry,exit]}]},()=>[]);
+ assert.equal(q.batch().length,1);assert.equal(q.batch()[0].fillIndex,1);
+});

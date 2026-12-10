@@ -138,8 +138,9 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  };
  const command=async(fn,diagnostic=null)=>{try{if(closing.current)throw Error('Saving and exiting.');return await exclusive(fn);}catch(e){traceAction('workspace.commandRejected',diagnostic?.key??modelRef.current?.activeKey,{attemptId:diagnostic?.attemptId,error:briefError(e)});if(mounted.current)setError(e.message);return false;}};
  const collect=(before,after)=>{
-  const all=s=>[...s.trades,...s.books.flatMap(b=>b.position?[b.position]:[])];
-  drawingQueue.current.collect(all(before),all(after),drawingSnapshotRef.current);
+  // Replay frames usually only update market prices. Inspect the open
+  // books and newly appended completed trades, never the full history.
+  try{drawingQueue.current.collectTransition(before,after,drawingSnapshotRef.current);}catch{/* Optional evidence must not interfere with execution. */}
   try{traceExecutionChanges(actionTrace,before,after);}catch{}
   const prior=new Set([...before.trades,...before.books.flatMap(b=>b.position?[b.position]:[])].map(t=>t.id));
   const closed=new Set(before.trades.map(t=>t.id));

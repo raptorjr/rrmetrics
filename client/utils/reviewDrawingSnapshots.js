@@ -3,7 +3,7 @@
 const MAX_SNAPSHOT=32768,MAX_QUEUE=260000,MAX_COUNT=128;
 function createDrawingSnapshotQueue(){
  const pending=new Map();let size=0,omitted=0;
- return {
+ const queue={
   collect(before,after,capture,fallbackMarket){
    if(typeof capture!=='function')return;
    const counts=new Map(before.map(t=>[t.id,t.fills.length]));
@@ -24,11 +24,17 @@ function createDrawingSnapshotQueue(){
     }
    }
   },
+  collectTransition(before,after,capture){
+   const prior=before.books.flatMap(b=>b.position?[b.position]:[]),next=after.books.flatMap(b=>b.position?[b.position]:[]);
+   if(before.trades.length===after.trades.length&&prior.length===next.length&&prior.every(p=>next.some(n=>n.id===p.id&&n.fills.length===p.fills.length)))return;
+   queue.collect(prior,[...after.trades.slice(before.trades.length),...next],capture);
+  },
   batch:()=>[...pending.values()].map(x=>x.value),
   get omitted(){return omitted;},
   acknowledge(batch){for(const value of batch){const key=JSON.stringify([value.tradeId,value.fillIndex]),entry=pending.get(key);if(entry?.value===value){size-=entry.size;pending.delete(key);}}},
   clear(){pending.clear();size=0;omitted=0;}
  };
+ return queue;
 }
 function selectReviewDrawingSnapshot(snapshots,trade,decision,selectedTime){
  if(!Array.isArray(snapshots))return null;

@@ -428,7 +428,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
     || (c.position != null && !position(c.position)) || (c.pendingOrder != null && !pending(c.pendingOrder))
     || !record(c.layout) || c.layout.kind !== 'grid' || c.layout.v !== 1 || !Array.isArray(c.layout.cells) || c.layout.cells.length > 4
     || trades.length > 20000 || !trades.every(trade) || new Set(trades.map(t=>t.id)).size !== trades.length
-    || JSON.stringify({...input,drawingSnapshots:undefined}).length > MAX_CHECKPOINT) return {error:'Invalid or oversized checkpoint.',status:400} as const;
+    || (JSON.stringify({...input,drawingSnapshots:undefined}).length > MAX_CHECKPOINT || JSON.stringify(input).length > MAX_CHECKPOINT+262144)) return {error:'Invalid or oversized checkpoint.',status:400} as const;
   return db.transaction(() => {
     const row = rowFor(db,owner,session);
     if (!row) return {error:'Session not found.',status:404} as const;
@@ -635,7 +635,7 @@ export async function upgradeLegacyReplaySession(db:Db,owner:string,session:stri
 
 export async function saveMultiMarketReplaySession(db:Db,owner:string,session:string,input:unknown,normalizedDir?:string){
  if(!record(input)||!integer(input.revision)||input.revision<0||!record(input.checkpoint)||!Array.isArray(input.trades)
-  ||Object.keys(input).some(k=>!['revision','checkpoint','trades','concentrationObservations','drawingSnapshots','navigation'].includes(k))||JSON.stringify({...input,drawingSnapshots:undefined}).length>MAX_CHECKPOINT)return {error:'Invalid or oversized multi-market checkpoint.',status:400} as const;
+  ||Object.keys(input).some(k=>!['revision','checkpoint','trades','concentrationObservations','drawingSnapshots','navigation'].includes(k))||(JSON.stringify({...input,drawingSnapshots:undefined}).length>MAX_CHECKPOINT||JSON.stringify(input).length>MAX_CHECKPOINT+262144))return {error:'Invalid or oversized multi-market checkpoint.',status:400} as const;
  const c=input.checkpoint,trades=input.trades as Json[],navigation=input.navigation;
  if(navigation!==undefined&&(!['seek','restart'].includes(String(navigation))||typeof navigation!=='string'||input.concentrationObservations!==undefined||input.drawingSnapshots!==undefined))return {error:'Invalid replay navigation request.',status:400} as const;
  try{
