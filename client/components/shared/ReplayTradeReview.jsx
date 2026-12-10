@@ -8,6 +8,7 @@ const ReplayReviewChart=require('./ReplayReviewChart');
 const {setAnswer}=require('../../../server/src/shared/strategy-checklist');
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const {timeframeSeconds}=require('../../utils/historicalReplay');
+const {selectReviewDrawingSnapshot}=require('../../utils/reviewDrawingSnapshots');
 const {reviewCheckpoint,reviewDecisions,reviewReveal,reviewQueue}=require('../../utils/replayReviewChart');
 const secondary='rounded-lg border border-border bg-bg-input px-3 py-2 text-sm disabled:opacity-40';
 const primary='rounded-lg bg-accent text-accent-text px-4 py-2 text-sm font-semibold disabled:opacity-40';
@@ -48,6 +49,7 @@ function ReplayTradeReview({trade,session,queue,observations,onClose}){
 function TradeReviewBody({trade,session,chartSession,chartError,retryChart,observations,index,total,onNavigate,onClose}){
  const [draft,setDraft]=useState(null),[versions,setVersions]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false),[showResult,setShowResult]=useState(false);
  const initial=useRef(null),lock=useRef(false),askConfirm=useConfirm();
+ const [drawingEvidence,setDrawingEvidence]=useState({status:'loading',snapshots:[]});
  const entries=trade.fills.filter(f=>f.kind==='entry'&&f.strategyEvidence);
  const first=trade.fills.find(f=>f.kind==='entry')?.strategyEvidence;
  const steps=reviewDecisions(trade);
@@ -55,6 +57,11 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
  const decision=steps.find(s=>s.id===stepId)??steps[0];
  const url='/api/backtesting/replay-sessions/'+encodeURIComponent(session.id)+'/reviews';
  const labelTime=time=>practiceTimeLabel(time,session);
+ useEffect(()=>{
+  let alive=true;setDrawingEvidence({status:'loading',snapshots:[]});
+  request(url+'/'+encodeURIComponent(trade.id)+'/drawings').then(data=>{if(alive)setDrawingEvidence({status:'ready',snapshots:data.snapshots});}).catch(()=>{if(alive)setDrawingEvidence({status:'error',snapshots:[]});});
+  return()=>{alive=false;};
+ },[url,trade.id]);
  useEffect(()=>{
   let alive=true;
   const load=async()=>{
@@ -97,6 +104,7 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
  let reveal=null;
  try{if(chartSession?.checkpoint)reveal=reviewReveal(trade,decision,chartSession.checkpoint,{managementTime,after});}catch{/* Missing source must not prevent review. */}
  const decisionTime=decision.stage==='management'?managementTime:decision.time;
+ const drawingSnapshot=selectReviewDrawingSnapshot(drawingEvidence.snapshots,trade,decision,decisionTime);
  const fill=Number.isInteger(decision.fillIndex)?trade.fills[decision.fillIndex]:null;
  const evidence=decision.stage==='entry'?fill?.strategyEvidence:null;
  const entryDefinition=evidence?versions[versionKey(evidence)]?.definition:null;
@@ -128,7 +136,7 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
    </div>}
    <div className="flex flex-col lg:flex-row flex-1 min-h-0 overflow-y-auto lg:overflow-hidden gap-3">
     <div className="flex flex-col flex-1 min-w-0 min-h-[340px] lg:min-h-0 rounded-lg border border-border bg-bg-page p-2">
-     {reveal?<ReplayReviewChart session={chartSession} trade={trade} reveal={reveal} stageKey={decision.id} decisionKey={decision.id+'|'+reveal.through+'|'+reveal.fills.length}/>:<div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-sm text-text-secondary text-center">{chartError||chartSession?'Saved historical chart unavailable. You can still review the trade.':'Loading saved historical source…'}{chartError&&<button type="button" className={secondary} onClick={retryChart}>Retry source</button>}</div>}
+     {reveal?<ReplayReviewChart session={chartSession} trade={trade} reveal={reveal} stageKey={decision.id} drawingSnapshot={drawingSnapshot} drawingStatus={drawingEvidence.status} decisionKey={decision.id+'|'+reveal.through+'|'+reveal.fills.length}/>:<div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-sm text-text-secondary text-center">{chartError||chartSession?'Saved historical chart unavailable. You can still review the trade.':'Loading saved historical source…'}{chartError&&<button type="button" className={secondary} onClick={retryChart}>Retry source</button>}</div>}
     </div>
     <aside className="lg:w-[360px] xl:w-[420px] shrink-0 lg:overflow-y-auto min-w-0 space-y-4 rounded-lg border border-border p-3">
      <div className="flex items-center gap-2"><h4 className="text-sm font-semibold">{decision.label} review</h4><InfoTooltip text="Move freely between decisions. Original assessments are read-only; unanswered means unknown. Future candles and fills are limited to the selected decision, but prior knowledge of the outcome and the list of trade stages can influence your review. Review answers and notes are stored separately from trading evidence."/></div>

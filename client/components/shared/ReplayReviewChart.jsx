@@ -18,12 +18,13 @@ const reviewFeatures={
  'statusBar.market':false,'statusBar.connection':false,'menu.chart.exportData':false,
 };
 
-// No trading adapter, no persisted chart layout, no original drawings. Only
+// No trading adapter or persisted chart layout. Original drawings are
+// separate, stage-scoped observations, never the final workspace layout. Only
 // this independently verified, revealed prefix enters TradeCanvas. The
 // chart stays mounted while scrubbing Management. Stage changes reset the
 // decision-local tools; timeframe changes only resample revealed bars.
-function ReviewChartView({result,source,session,timeframe,onTimeframe}){
- const host=useRef(null),widgetRef=useRef(null),callback=useRef(onTimeframe),[error,setError]=useState('');
+function ReviewChartView({result,source,session,timeframe,onTimeframe,drawingSnapshot}){
+ const host=useRef(null),widgetRef=useRef(null),callback=useRef(onTimeframe),[error,setError]=useState(''),[drawingError,setDrawingError]=useState('');
  callback.current=onTimeframe;
  useLayoutEffect(()=>{
   if(!host.current)return;
@@ -59,12 +60,19 @@ function ReviewChartView({result,source,session,timeframe,onTimeframe}){
    if(result.bars.length){chart.scrollToEnd();}
   }catch(e){setError('Unable to update review chart.');}
  },[result,source,session]);
+ useLayoutEffect(()=>{
+  const chart=widgetRef.current?.getChart();if(!chart)return;
+  setDrawingError('');
+  try{chart.setDrawings(drawingSnapshot?JSON.parse(JSON.stringify(drawingSnapshot.drawings)):[]);}
+  catch{chart.setDrawings([]);setDrawingError('Recorded drawings could not be restored.');}
+ },[source,session,drawingSnapshot]);
  return <div className="relative flex-1 min-h-0 min-w-0">
+  {drawingError&&<p role="status" className="absolute top-1 left-2 z-10 text-xs text-warning">{drawingError}</p>}
   <div ref={host} className={'absolute inset-0 '+(!result?'invisible':'')}/>
   {error&&<p role="alert" className="absolute inset-0 flex items-center justify-center bg-bg-surface text-sm text-negative p-4">{error}</p>}
  </div>;
 }
-function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey}){
+function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey,drawingSnapshot=null,drawingStatus='ready'}){
  const [source,setSource]=useState(null),[result,setResult]=useState(null),[sourceError,setSourceError]=useState(''),[windowError,setWindowError]=useState(''),[retry,setRetry]=useState(0);
  const [timeframe,setTimeframe]=useState('1m');
  const latest=useRef(null),timer=useRef(null),active=useRef(null),generation=useRef(0);
@@ -99,14 +107,14 @@ function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey}){
  return <div className="flex flex-col min-h-0 h-full gap-2">
   <div className="flex items-center justify-between flex-wrap gap-2 text-xs text-text-secondary shrink-0"><span>Market context · {practiceTimeLabel(reveal.time,session)}</span><span>Read-only · future bars hidden</span></div>
   <div className="relative flex-1 min-h-0 flex flex-col">
-   {source&&<ReviewChartView key={stageKey} result={displayed} source={source} session={session} timeframe={timeframe} onTimeframe={setTimeframe}/>}
+   {source&&<ReviewChartView key={stageKey} result={displayed} source={source} session={session} timeframe={timeframe} onTimeframe={setTimeframe} drawingSnapshot={ready?drawingSnapshot:null}/>}
    {(!displayed||error||!displayed.bars.length)&&<div className="absolute inset-0 z-10 bg-bg-surface flex flex-col items-center justify-center gap-3 text-center p-4">
     {error?<><p role="alert" className="text-sm text-text-secondary">{session.mask?.hideDates?'Original historical data could not be verified or loaded.':error} Review answers and notes remain available.</p><button className="px-3 py-2 rounded border border-border text-sm" onClick={()=>{setResult(null);setRetry(v=>v+1);}}>Retry chart</button></>:<p className="text-sm text-text-secondary">{ready?'No completed source bars available at this decision.':'Loading historical context…'}</p>}
    </div>}
    {!ready&&displayed&&!error&&<div className="absolute top-12 right-3 z-20 pointer-events-none rounded-md border border-border bg-bg-surface shadow-sm px-2.5 py-1.5 text-[11px] text-text-secondary flex items-center gap-2" role="status"><span aria-hidden="true" className="w-3 h-3 rounded-full border border-border border-t-accent animate-spin"/>Updating chart…</div>}
   </div>
   {displayed&&displayed.truncated&&<p className="shrink-0 text-xs text-warning">Long trade: displaying the most recent 120,000 source bars. Earlier executions may be outside the chart window.</p>}
-  <p className="text-[11px] text-text-secondary shrink-0">Reconstructed at the original replay bar resolution, not a tick-by-tick reconstruction. Chart annotations are temporary and stage-local.</p>
+  <p className="text-[11px] text-text-secondary shrink-0">Reconstructed at the original replay bar resolution, not a tick-by-tick reconstruction. {drawingStatus==='loading'?'Loading original drawing evidence…':drawingStatus==='error'?'Original drawing evidence unavailable.':drawingSnapshot?'Original drawings observed at '+practiceTimeLabel(drawingSnapshot.time,session)+'.':'No original drawing snapshot recorded for this decision.'} Review annotations are temporary; changing snapshot replaces them.</p>
  </div>;
 }
 module.exports=ReplayReviewChart;

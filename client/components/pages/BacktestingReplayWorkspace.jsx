@@ -235,6 +235,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const revisionRef = useRef(session.revision), saveInFlight = useRef(null), lastSavedRef = useRef('');
   const exitRef = useRef(false), conflictRef = useRef(false), snapshotRef = useRef(null);
   const concentrationRef=useRef(null),concentrationQueue=useRef(new Map());
+  const drawingSnapshotRef=useRef(null),drawingQueue=useRef(null);
+  if(!drawingQueue.current)drawingQueue.current=require('../../utils/reviewDrawingSnapshots').createDrawingSnapshotQueue();
   const [concentrationWarning,setConcentrationWarning]=useState('');
   const [jumpRevision,setJumpRevision]=useState(0);
   const [restartLayout,setRestartLayout]=useState(null), [chartGeneration,setChartGeneration]=useState(0);
@@ -488,6 +490,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
 
   const commitFill = useCallback((result, reason, price) => {
     if (result.error) { setError(result.error); return; }
+    drawingQueue.current.collect(positionRef.current?[positionRef.current]:[],result.trade?[result.trade]:result.position?[result.position]:[],drawingSnapshotRef.current,selectedMarketKey);
     const phase=result.trade?'exit':!positionRef.current&&result.position?'entry':null;
     if(phase){
       const tradeId=result.trade?.id??result.position?.id;
@@ -511,7 +514,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     setError('');
     const fillTime=result.trade?.exitTime??result.position?.fills?.at(-1)?.time;
     if(Number.isFinite(fillTime))syncRisk(fillTime,true);
-  }, [spec.decimals,exhaustedNow,syncRisk]);
+  }, [spec.decimals,exhaustedNow,syncRisk,selectedMarketKey]);
 
   const closePosition = useCallback((activePosition, exitPrice, exitTime, reason) => {
     const result = applyReplayFill(activePosition, {
@@ -891,21 +894,22 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       payload=snapshotRef.current?.();if(!payload){if(explicit)setSaveError('Could not save session: chart or replay data is not ready. Try Save & exit again.');return false;}key=JSON.stringify(payload);
     }
     catch(e){setSaveError('Could not capture session: '+e.message);return false;}
-    const observations=[...concentrationQueue.current.entries()];
-    if(key===lastSavedRef.current&&!observations.length){setSaveError('');return true;}
+    const observations=[...concentrationQueue.current.entries()],drawingSnapshots=drawingQueue.current.batch();
+    if(key===lastSavedRef.current&&!observations.length&&!drawingSnapshots.length){setSaveError('');return true;}
     setLockedMarket(true);
     const work=(async()=>{
       try{
         const response=await authFetch('/api/backtesting/replay-sessions/'+encodeURIComponent(session.id)+'/checkpoint',{
-          method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,revision:revisionRef.current,...(observations.length?{concentrationObservations:observations.map(([,value])=>value)}:{})})});
+          method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,revision:revisionRef.current,...(observations.length?{concentrationObservations:observations.map(([,value])=>value)}:{}),...(drawingSnapshots.length?{drawingSnapshots}:{})})});
         const data=await response.json();
         if(!response.ok){if(response.status===409){conflictRef.current=true;setIsPlaying(false);}throw Error(data.error||'Save failed.');}
         revisionRef.current=data.revision;lastSavedRef.current=key;
+        drawingQueue.current.acknowledge(drawingSnapshots);
         if(riskOverridePending.current&&JSON.stringify(payload.checkpoint.riskEvents??[])===JSON.stringify(riskEventsRef.current)){riskOverridePending.current=false;setRiskSavePending(false);}
         for(const [observationKey,value] of observations){
           if(concentrationQueue.current.get(observationKey)===value)concentrationQueue.current.delete(observationKey);
         }
-        if(data.concentrationIgnored)setConcentrationWarning('Some optional concentration observations could not be saved. Trade history was saved successfully.');
+        if(data.concentrationIgnored||data.drawingSnapshotsIgnored||drawingQueue.current.omitted)setConcentrationWarning('Some optional review evidence could not be recorded. Trade history was saved successfully.');
         setSaveError('');return true;
       }catch(e){setSaveError(e.message||'Save failed');return false;}
     })();
@@ -992,7 +996,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       const data=await response.json();
       if(!response.ok){if(response.status===409)conflictRef.current=true;throw Error(data.error||'Restart failed.');}
       revisionRef.current=data.revision;lastSavedRef.current=JSON.stringify({checkpoint,trades:[]});
-      positionRef.current=null;pendingOrderRef.current=null;closedTradesRef.current=[];concentrationQueue.current.clear();setConcentrationWarning('');riskEventsRef.current=[];riskOverridePending.current=false;setRiskSavePending(false);riskResultRef.current={rows:[],events:[],day:null};setRiskRows([]);riskReadyRef.current=false;acknowledgeRisk();managementRef.current=[];setManagementObservations([]);setReviewNotice(null);
+      positionRef.current=null;pendingOrderRef.current=null;closedTradesRef.current=[];concentrationQueue.current.clear();drawingQueue.current.clear();setConcentrationWarning('');riskEventsRef.current=[];riskOverridePending.current=false;setRiskSavePending(false);riskResultRef.current={rows:[],events:[],day:null};setRiskRows([]);riskReadyRef.current=false;acknowledgeRisk();managementRef.current=[];setManagementObservations([]);setReviewNotice(null);
       setPosition(null);setPendingOrder(null);setClosedTrades([]);previousTicket.current=MARKET_DRAFT;setOrderType('market');setOrderPrice('');clearStrategyAnswers();
       if(firstPage)installWindow(0,firstPage.bars);
       currentIndexRef.current=0;setCurrentIndex(0);setLockedMarket(true);setSaveError('');
@@ -1043,7 +1047,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
             key={(selectedMarketKey || 'loading')+'|'+chartGeneration}
             actionTrace={actionTrace}
             ticker={ticker} executionMarket={selectedMarket} markets={availableMarkets} historicalStart={historicalStart} historicalEnd={historicalEnd} practiceSession={session}
-            fullHeight={true} captureRef={chartCaptureRef} pendingRef={chartPendingRef} restoreLayout={restartLayout || saved?.layout || carriedLayout} freshLayout={!!(!restartLayout&&!saved&&carriedLayout)} onReady={setChartReady} onRestoreError={setImportError}
+            fullHeight={true} captureRef={chartCaptureRef} drawingSnapshotRef={drawingSnapshotRef} pendingRef={chartPendingRef} restoreLayout={restartLayout || saved?.layout || carriedLayout} freshLayout={!!(!restartLayout&&!saved&&carriedLayout)} onReady={setChartReady} onRestoreError={setImportError}
             timeframe={historicalTimeframe}
             availableTimeframes={selectedMarket?.availableTimeframes}
             baseCandles={marketBaseCandles}

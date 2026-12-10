@@ -1137,3 +1137,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Shared Trading Settings supports profile-persisted crosshair synchronization modes, gated on the TradeCanvas price-sync API. Defaults to time only; applies after saved layout restoration.
 
 - Pin TradeCanvas preview 1e7475b with crosshair price synchronization; Settings offers Off, Time only, Time and price. Same-symbol absolute price mirroring works with separate viewport scales; mixed symbols remain time only. Focused core/grid tests passed; integrated Chromium verification pending.
+
+- Virtual trades record optional original drawings by fill and exact market, with separate immutable storage and stage-aware review restoration. Old trades and unobserved decisions remain explicitly missing rather than using final layout.

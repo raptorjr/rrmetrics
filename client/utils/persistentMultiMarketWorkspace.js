@@ -97,14 +97,14 @@ function createCheckpointWriter(revision,request){
  let saved=null,conflict=false,busy=false;
  return {
   get revision(){return revision;},get conflict(){return conflict;},get busy(){return busy;},
-  async save(payload,observations=[]){
+  async save(payload,observations=[],drawingSnapshots=[]){
    if(conflict)throw Error('Session changed on another device. Reopen before saving.');
    if(busy)throw Error('A checkpoint save is already in progress.');
    const key=JSON.stringify(payload);
-   if(key===saved&&!observations.length)return {revision};
+   if(key===saved&&!observations.length&&!drawingSnapshots.length)return {revision};
    busy=true;
    try{
-    const response=await request({...payload,revision,...(observations.length?{concentrationObservations:observations}:{})});
+    const response=await request({...payload,revision,...(observations.length?{concentrationObservations:observations}:{}),...(drawingSnapshots.length?{drawingSnapshots}:{})});
     if(response.status===409)conflict=true;
     const data=await response.json();
     if(!response.ok)throw Error(data.error||'Save failed.');

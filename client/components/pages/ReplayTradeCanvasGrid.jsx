@@ -60,7 +60,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
   marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, practiceProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
-  fullHeight, captureRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, chartLoadDiagnostics, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
+  fullHeight, captureRef, drawingSnapshotRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, chartLoadDiagnostics, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
   baseCandles, pagedSource, pagedMode=false,
@@ -590,6 +590,13 @@ const ReplayTradeCanvasGrid = ({
     const viewHost=hostRef.current;
     if(liveMode){viewHost.addEventListener('pointerdown',cancelPendingView,true);viewHost.addEventListener('wheel',cancelPendingView,{capture:true,passive:true});}
     if(captureRef)captureRef.current=()=>captureLayout(grid);
+    if(drawingSnapshotRef)drawingSnapshotRef.current=key=>{
+      if(!restoredRef.current||gridRef.current!==grid)return null;
+      const visible=grid.getWidgets().filter(w=>marketFor(w.getSymbol())?.key===key&&!widgetStateRef.current.get(w)?.loading&&historyStatus(w)!=='loading'&&historyStatus(w)!=='error');
+      const active=grid.getActiveWidget();
+      const widget=visible.includes(active)?active:visible[0];
+      return widget?widget.getChart().getDrawings():null;
+    };
     if(drawingDiagnosticsRef)drawingDiagnosticsRef.current=()=>captureDrawingDiagnostics(grid);
     if(dailyCandleDiagnosticsRef&&nativeHistoryEnabled)dailyCandleDiagnosticsRef.current=()=>{
       const history=historyFor('1d');
@@ -642,6 +649,7 @@ const ReplayTradeCanvasGrid = ({
       if(liveMode){viewHost.removeEventListener('pointerdown',cancelPendingView,true);viewHost.removeEventListener('wheel',cancelPendingView,true);pendingLiveViewsRef.current.clear();}
       sharedIndicators.dispose();sharedIndicatorsRef.current=null;
       if(captureRef)captureRef.current=null;
+      if(drawingSnapshotRef)drawingSnapshotRef.current=null;
       if(drawingDiagnosticsRef)drawingDiagnosticsRef.current=null;
       if(dailyCandleDiagnosticsRef)dailyCandleDiagnosticsRef.current=null;
       if(holidayDiagnosticsRef)holidayDiagnosticsRef.current=null;
