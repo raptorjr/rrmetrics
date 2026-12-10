@@ -49,7 +49,8 @@ function ReplayTradeReview({trade,session,queue,observations,onClose}){
 function TradeReviewBody({trade,session,chartSession,chartError,retryChart,observations,index,total,onNavigate,onClose}){
  const [draft,setDraft]=useState(null),[versions,setVersions]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false),[showResult,setShowResult]=useState(false);
  const initial=useRef(null),lock=useRef(false),askConfirm=useConfirm();
- const [drawingEvidence,setDrawingEvidence]=useState({status:'loading',snapshots:[]});
+ const [drawingEvidence,setDrawingEvidence]=useState({status:'loading',snapshots:[]}),[drawingRetry,setDrawingRetry]=useState(0);
+ const evidenceLoading=drawingEvidence.status==='loading';
  const entries=trade.fills.filter(f=>f.kind==='entry'&&f.strategyEvidence);
  const first=trade.fills.find(f=>f.kind==='entry')?.strategyEvidence;
  const steps=reviewDecisions(trade,drawingEvidence.snapshots);
@@ -61,7 +62,7 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
   let alive=true;setDrawingEvidence({status:'loading',snapshots:[]});
   request(url+'/'+encodeURIComponent(trade.id)+'/drawings').then(data=>{if(alive)setDrawingEvidence({status:'ready',snapshots:data.snapshots});}).catch(()=>{if(alive)setDrawingEvidence({status:'error',snapshots:[]});});
   return()=>{alive=false;};
- },[url,trade.id]);
+ },[url,trade.id,drawingRetry]);
  useEffect(()=>{
   let alive=true;
   const load=async()=>{
@@ -109,19 +110,19 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
  const evidence=decision.stage==='entry'?fill?.strategyEvidence:null;
  const entryDefinition=evidence?versions[versionKey(evidence)]?.definition:null;
  const entryAnswers=evidence?draft?.entryReviews.find(r=>r.orderId===evidence.orderId)?.answers??[]:[];
- const visibleFill=fill&&fill.time<=decisionTime?fill:null;
+ const visibleFill=!evidenceLoading&&fill&&fill.time<=decisionTime?fill:null;
  const reviewedCount=draft?draft.answers.length+draft.entryReviews.reduce((sum,r)=>sum+r.answers.length,0):0;
  return <AppModal title="Trade review" workspace busy={busy} onCancel={close}>
   <div className="flex flex-col flex-1 min-h-0 gap-3">
    <div className="flex flex-wrap justify-between items-center gap-2 shrink-0 text-xs text-text-secondary">
-    <div className="flex gap-2 items-center"><span className="font-semibold text-text-primary">{trade.instrument?trade.instrument+' · ':''}{trade.direction.toUpperCase()}</span><span>{labelTime(decisionTime)}</span>{draft?.completed&&<span className="text-positive">Reviewed</span>}</div>
+    <div className="flex gap-2 items-center"><span className="font-semibold text-text-primary">{trade.instrument?trade.instrument+' · ':''}{trade.direction.toUpperCase()}</span><span>{evidenceLoading?'Loading decision…':labelTime(decisionTime)}</span>{draft?.completed&&<span className="text-positive">Reviewed</span>}</div>
     <div className="flex items-center gap-2"><button type="button" className={secondary} disabled={busy||index===0} onClick={()=>leave(()=>onNavigate(index-1))}>← Previous trade</button><span>Trade {index+1} of {total}</span><button type="button" className={secondary} disabled={busy||index+1>=total} onClick={()=>leave(()=>onNavigate(index+1))}>Next trade →</button></div>
    </div>
    <div className="flex flex-wrap items-center gap-2 shrink-0">
     <div className="flex items-center gap-1 flex-wrap p-1 rounded-lg bg-bg-input flex-1" role="group" aria-label="Review stage">
-     {steps.map(s=><button type="button" key={s.id} aria-pressed={s.id===decision.id} disabled={busy} className={'px-3 py-2 rounded-md text-xs font-medium '+(s.id===decision.id?'bg-bg-surface text-accent':'text-text-secondary hover:text-text-primary')} onClick={()=>selectStep(s.id)}>{s.label}</button>)}
+     {steps.map(s=><button type="button" key={s.id} aria-pressed={s.id===decision.id} disabled={busy||evidenceLoading} className={'px-3 py-2 rounded-md text-xs font-medium '+(s.id===decision.id?'bg-bg-surface text-accent':'text-text-secondary hover:text-text-primary')} onClick={()=>selectStep(s.id)}>{s.label}</button>)}
     </div>
-    <button type="button" aria-label="Previous decision" className={secondary} disabled={busy||decision===steps[0]} onClick={()=>moveStep(-1)}>‹</button><button type="button" aria-label="Next decision" className={secondary} disabled={busy||decision===steps.at(-1)} onClick={()=>moveStep(1)}>›</button>
+    <button type="button" aria-label="Previous decision" className={secondary} disabled={busy||evidenceLoading||decision===steps[0]} onClick={()=>moveStep(-1)}>‹</button><button type="button" aria-label="Next decision" className={secondary} disabled={busy||evidenceLoading||decision===steps.at(-1)} onClick={()=>moveStep(1)}>›</button>
    </div>
    {decision.stage==='management'&&<div className="flex flex-wrap gap-2 items-center shrink-0 text-xs">
     <button type="button" className={secondary} disabled={managementTime<=trade.entryTime} onClick={()=>goManagement(managementTime-interval)}>−1 bar</button>
@@ -136,11 +137,12 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
    </div>}
    <div className="flex flex-col lg:flex-row flex-1 min-h-0 overflow-y-auto lg:overflow-hidden gap-3">
     <div className="flex flex-col flex-1 min-w-0 min-h-[340px] lg:min-h-0 rounded-lg border border-border bg-bg-page p-2">
-     {reveal?<ReplayReviewChart session={chartSession} trade={trade} reveal={reveal} stageKey={decision.id} drawingSnapshot={drawingSnapshot} drawingStatus={drawingEvidence.status} decisionKey={decision.id+'|'+reveal.through+'|'+reveal.fills.length}/>:<div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-sm text-text-secondary text-center">{chartError||chartSession?'Saved historical chart unavailable. You can still review the trade.':drawingEvidence.status==='loading'?'Loading original review evidence…':'Loading saved historical source…'}{chartError&&<button type="button" className={secondary} onClick={retryChart}>Retry source</button>}</div>}
+     {reveal?<ReplayReviewChart session={chartSession} trade={trade} reveal={reveal} stageKey={decision.id} drawingSnapshot={drawingSnapshot} drawingStatus={drawingEvidence.status} decisionKey={decision.id+'|'+reveal.through+'|'+reveal.fills.length}/>:<div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-sm text-text-secondary text-center">{chartError?'Saved historical chart unavailable. You can still review the trade.':evidenceLoading?'Loading original review evidence…':chartSession?'Saved historical chart unavailable. You can still review the trade.':'Loading saved historical source…'}{chartError&&<button type="button" className={secondary} onClick={retryChart}>Retry source</button>}</div>}
     </div>
     <aside className="lg:w-[360px] xl:w-[420px] shrink-0 lg:overflow-y-auto min-w-0 space-y-4 rounded-lg border border-border p-3">
      <div className="flex items-center gap-2"><h4 className="text-sm font-semibold">{decision.label} review</h4><InfoTooltip text="Move freely between decisions. Original assessments are read-only; unanswered means unknown. Future candles and fills are limited to the selected decision, but prior knowledge of the outcome and the list of trade stages can influence your review. Review answers and notes are stored separately from trading evidence."/></div>
-     {decision.stage==='entry'&&<p className="text-xs text-text-secondary">{decision.isExecution?'Original execution bar. Strategy answers refer to the same submitted order.':decision.hasSubmission?'Original order submission bar. A later fill is not shown until revealed.':'Original order submission was not recorded; using the execution bar.'}</p>}
+     {drawingEvidence.status==='error'&&<p role="status" className="text-xs text-warning">Original drawing evidence could not be loaded. Submission timing may be incomplete. <button type="button" className="underline" onClick={()=>{setDrawingEvidence({status:'loading',snapshots:[]});setDrawingRetry(v=>v+1);}}>Retry evidence</button></p>}
+     {!evidenceLoading&&decision.stage==='entry'&&<p className="text-xs text-text-secondary">{decision.isExecution?(evidence?'Original execution bar. Strategy answers refer to the same submitted order.':'Original execution bar.'):decision.hasSubmission?'Original order submission bar. A later fill is not shown until revealed.':'Original order submission was not recorded; using the execution bar.'}</p>}
      {visibleFill&&<p className="text-xs text-text-secondary">{visibleFill.direction==='long'?'Buy':'Sell'} {visibleFill.quantity} @ {formatMarketPrice(visibleFill.price,tradePriceDecimals(trade,chartSession??session))}{visibleFill.reason?' · '+visibleFill.reason:''}</p>}
      {!draft?<p className="text-sm text-text-secondary">{error?'Review could not be loaded.':'Loading review…'}</p>:<>
       {decision.stage==='entry'&&<section className="space-y-3">

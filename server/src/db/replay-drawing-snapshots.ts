@@ -30,10 +30,16 @@ function markTime(cp:Json|null,key:string){
 // Only observations of newly committed fill indexes in the same revision
 // transaction are eligible. Never backfill or overwrite original evidence.
 export function saveReplayDrawingSnapshots(db:Db,session:string,checkpoint:Json,prior:Json|null,priorPositions:Json[],positions:Json[],trades:Json[],existing:Json[],raw:unknown,startTime:number){
- const currentOrders=pendingEntries(checkpoint),oldOrders=pendingEntries(prior);
+ const oldOrders=pendingEntries(prior);
+ // Ordinary saves without optional evidence or a removed pending order do
+ // not need a second pass over the entire saved trade history.
+ if(raw===undefined&&!oldOrders.size)return 0;
+ const currentOrders=pendingEntries(checkpoint);
+ const removed=[...oldOrders.keys()].filter(id=>!currentOrders.has(id));
+ if(raw===undefined&&!removed.length)return 0;
  const oldCounts=new Map([...existing,...priorPositions].map(t=>[t.id,t.fills.length]));
  const freshEntries=new Map<string,{marketKey:string;fill:Json}>();
- if(oldOrders.size||Array.isArray(raw)&&raw.some(x=>record(x)&&x.kind==='submission')){
+ if(removed.length||Array.isArray(raw)&&raw.some(x=>record(x)&&x.kind==='submission')){
   for(const t of [...trades,...positions])for(let i=oldCounts.get(t.id)??0;i<t.fills.length;i++){
    const fill=t.fills[i],id=fillOrderId(t,fill,i);
    if(fill.kind==='entry'&&typeof id==='string')freshEntries.set(id,{marketKey:t.marketKey??checkpoint.marketKey,fill});
@@ -41,7 +47,7 @@ export function saveReplayDrawingSnapshots(db:Db,session:string,checkpoint:Json,
  }
  // An order cancelled without a fill cannot contribute to a trade review.
  const remove=db.prepare('DELETE FROM replay_submission_drawings WHERE session_id=? AND order_id=?');
- for(const id of oldOrders.keys())if(!currentOrders.has(id)&&!freshEntries.has(id))remove.run(session,id);
+ for(const id of removed)if(!freshEntries.has(id))remove.run(session,id);
  if(raw===undefined)return 0;
  if(!Array.isArray(raw)||raw.length>MAX_COUNT||JSON.stringify(raw).length>MAX_QUEUE)return Array.isArray(raw)?raw.length||1:1;
  const previous=oldCounts;

@@ -463,3 +463,24 @@ test('pending entry drawing survives checkpoint saves, joins exact fill, rejects
   assert.equal((db.prepare("SELECT COUNT(*) n FROM replay_submission_drawings WHERE session_id='session'").get() as any).n,1);
  }finally{db.close();}
 });
+
+test('multi-market submission evidence joins exact entry fill even when submitted and filled between saves',()=>{
+ const db=new Database(':memory:');
+ try{
+  db.pragma('foreign_keys = ON');db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  db.prepare("INSERT INTO profiles(id,email,password_hash,created_at) VALUES('owner','owner@example.test','','2026-01-01')").run();
+  const start=Date.parse('2026-01-01T00:00:00Z')/1000,marketKey='MNQ::MNQH26',gold='MGC::MGCJ26';
+  const cp=(seq:number,time:number,orders:any[]=[])=>({version:3,orderSequence:seq,cursor:{sources:[{key:marketKey,lastTimeRevealed:time},{key:gold,lastTimeRevealed:time}]},books:[{key:marketKey,position:null,pendingOrders:orders},{key:gold,position:null,pendingOrders:[]}]});
+  const prior=cp(1,start),current=cp(3,start+180);
+  const trade={id:'replay-2',marketKey,fills:[{kind:'entry',time:start+60,orderId:'replay-2'},{kind:'entry',time:start+120,orderId:'replay-3'},{kind:'exit',time:start+180}]};
+  db.prepare("INSERT INTO replay_sessions(id,user_id,name,description,start_time,end_time,starting_balance_cents,revision,checkpoint_json,created_at,updated_at) VALUES('session','owner','Review','',?,?,5000000,1,?,'2026-01-01','2026-01-01')").run(new Date(start*1000).toISOString(),new Date((start+600)*1000).toISOString(),JSON.stringify(current));
+  db.prepare("INSERT INTO replay_session_trades(session_id,trade_id,trade_json) VALUES('session','replay-2',?)").run(JSON.stringify(trade));
+  const raw=(orderId:string,time:number,key=marketKey)=>({kind:'submission',orderId,marketKey:key,time,drawings:[]});
+  const candidates=[raw('replay-2',start),raw('replay-3',start+60),raw('replay-3',start+60,gold),raw('replay-3',start-60),raw('replay-3',start+120),raw('replay-1',start)];
+  assert.equal(saveReplayDrawingSnapshots(db,'session',current,prior,[],[],[trade],[],candidates,start),4);
+  assert.deepEqual(readReplayDrawingSnapshots(db,'owner','session','replay-2'),[
+   {kind:'submission',tradeId:'replay-2',fillIndex:0,marketKey,time:start,drawings:[]},
+   {kind:'submission',tradeId:'replay-2',fillIndex:1,marketKey,time:start+60,drawings:[]}
+  ]);
+ }finally{db.close();}
+});
