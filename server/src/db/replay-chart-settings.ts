@@ -128,6 +128,13 @@ export function validateMarketFavorites(value: unknown): string[] | null {
   return [...value].sort();
 }
 
+const CONFIRMATION_KEYS=['market','pending','modify','cancel','scale','breakeven','close'] as const;
+export type PracticeConfirmations=Record<typeof CONFIRMATION_KEYS[number],boolean>;
+function validatePracticeConfirmations(value:unknown):PracticeConfirmations|null{
+ if(!object(value)||Object.keys(value).length!==CONFIRMATION_KEYS.length||!CONFIRMATION_KEYS.every(k=>Object.prototype.hasOwnProperty.call(value,k)&&typeof value[k]==='boolean'))return null;
+ return Object.fromEntries(CONFIRMATION_KEYS.map(k=>[k,value[k]])) as PracticeConfirmations;
+}
+
 export interface ReplayChartSettings {
   version: 1;
   labelUnits: Unit[];
@@ -135,6 +142,7 @@ export interface ReplayChartSettings {
   tagSide?: 'left' | 'right';
   showNavigation?: boolean;
   executionHistory?: ReplayExecutionHistorySettings;
+  practiceConfirmations?: PracticeConfirmations;
   indicatorPreferences?: SharedIndicatorPreferences;
   marketFavorites?: string[];
   liveLayouts?: Partial<Record<LiveLayoutKind,LiveWorkspaceLayout>>;
@@ -142,7 +150,7 @@ export interface ReplayChartSettings {
 
 export function validateReplayChartSettings(input: unknown): ReplayChartSettings | null {
   if (!input || typeof input !== 'object') return null;
-  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown; executionHistory?: unknown; indicatorPreferences?: unknown; marketFavorites?: unknown; liveLayouts?: unknown };
+  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown; executionHistory?: unknown; practiceConfirmations?: unknown; indicatorPreferences?: unknown; marketFavorites?: unknown; liveLayouts?: unknown };
   if (value.version !== 1 || !Array.isArray(value.labelUnits) ||
       value.labelUnits.length < 1 || value.labelUnits.length > UNITS.length ||
       !value.labelUnits.every(unit => UNITS.includes(unit)) ||
@@ -167,6 +175,11 @@ export function validateReplayChartSettings(input: unknown): ReplayChartSettings
     const h=value.executionHistory as Partial<ReplayExecutionHistorySettings>|null;
     if(!h||typeof h!=='object'||Array.isArray(h)||typeof h.enabled!=='boolean'||!['last','custom','all'].includes(String(h.mode))||typeof h.mode!=='string'||typeof h.count!=='number'||!Number.isSafeInteger(h.count)||h.count<1||h.count>20000||typeof h.connect!=='boolean'||typeof h.quantities!=='boolean')return null;
     result.executionHistory={enabled:h.enabled,mode:h.mode!,count:h.count,connect:h.connect,quantities:h.quantities};
+  }
+  if(value.practiceConfirmations!==undefined){
+    const confirmations=validatePracticeConfirmations(value.practiceConfirmations);
+    if(!confirmations)return null;
+    result.practiceConfirmations=confirmations;
   }
   if(value.indicatorPreferences!==undefined){
     const preferences=validateSharedIndicatorPreferences(value.indicatorPreferences);
@@ -198,12 +211,13 @@ export function saveReplayChartSettings(db: Db, userId: string, settings: Replay
   const validated = validateReplayChartSettings(settings);
   if (!validated) throw new Error('Invalid replay chart settings.');
   // Older clients must not erase newer preferences they do not send.
-  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.executionHistory===undefined||validated.indicatorPreferences===undefined||validated.marketFavorites===undefined||validated.liveLayouts===undefined){
+  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.executionHistory===undefined||validated.practiceConfirmations===undefined||validated.indicatorPreferences===undefined||validated.marketFavorites===undefined||validated.liveLayouts===undefined){
     const prior=readReplayChartSettings(db,userId);
     if(!validated.memory&&prior?.memory)validated.memory=prior.memory;
     if(validated.tagSide===undefined&&prior?.tagSide!==undefined)validated.tagSide=prior.tagSide;
     if(validated.showNavigation===undefined&&prior?.showNavigation!==undefined)validated.showNavigation=prior.showNavigation;
     if(validated.executionHistory===undefined&&prior?.executionHistory)validated.executionHistory=prior.executionHistory;
+    if(validated.practiceConfirmations===undefined&&prior?.practiceConfirmations)validated.practiceConfirmations=prior.practiceConfirmations;
     if(validated.indicatorPreferences===undefined&&prior?.indicatorPreferences)validated.indicatorPreferences=prior.indicatorPreferences;
     if(validated.marketFavorites===undefined&&prior?.marketFavorites!==undefined)validated.marketFavorites=prior.marketFavorites;
     if(validated.liveLayouts===undefined&&prior?.liveLayouts)validated.liveLayouts=prior.liveLayouts;

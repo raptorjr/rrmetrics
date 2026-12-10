@@ -9,10 +9,11 @@ const {browserPracticeGuard,KEY}=require('../../utils/practiceSubmissionGuard');
 const {practiceMarketReadiness}=require('../../utils/practiceMarketReadiness');
 const {protectedControlCandidate,protectedMarketAction,protectedCloseAvailable,protectedReviewKey}=require('../../utils/practiceProtectedControls');
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
+const {skipPracticeConfirmation}=require('../../utils/practiceConfirmationPreferences');
 const noop=()=>{};
 const field='w-full rounded border border-border bg-bg-input px-3 py-2 text-sm';
 const button='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
-function PracticeEntryTicket({deviceAuth,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,ready,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
+function PracticeEntryTicket({confirmationPreferences,deviceAuth,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,ready,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
  const session=useRef(null),controller=useRef(null),scope=useRef(null),running=useRef(false);
  const autoBindAttempt=useRef(false),previewDuration=useRef(null);
  const [latency,setLatency]=useState(null);
@@ -23,7 +24,7 @@ function PracticeEntryTicket({deviceAuth,accountId,contractId,accountLabel,marke
  const [orderType,setOrderType]=useState('market'),[orderPrice,setOrderPrice]=useState(''),[quantity,setQuantity]=useState(1);
  const [quantityPresets,setQuantityPresets]=useState([1,2,3,5,10]),[presetDraft,setPresetDraft]=useState([]),[editingPresets,setEditingPresets]=useState(false);
  const secure=secureOrigin(window.location,window.isSecureContext)&&window.location.protocol==='https:';
- useLayoutEffect(()=>{scope.current={accountId,contractId,ready,series,instrument};},[accountId,contractId,ready,series,instrument]);
+ useLayoutEffect(()=>{scope.current={accountId,contractId,ready,series,instrument,confirmationPreferences};},[accountId,contractId,ready,series,instrument,confirmationPreferences]);
  useLayoutEffect(()=>()=>{scope.current=null;controller.current?.abort();controller.current=null;session.current=null;},[]);
  useEffect(()=>{
   const changed=e=>{if(e.key===KEY||e.key===null)updateGuard(n=>n+1);};
@@ -65,7 +66,14 @@ function PracticeEntryTicket({deviceAuth,accountId,contractId,accountLabel,marke
   running.current=true;setBusy(true);setError('');setTicket(null);setResult('');setReconcileDetails(null);setLatency(null);previewDuration.current=null;
   try{
    const at=performance.now(),next=await s.preview(action);
-   if(controller.current===c&&!c.signal.aborted){previewDuration.current=Math.round(performance.now()-at);setTicket(next);}
+   if(controller.current===c&&!c.signal.aborted){
+    previewDuration.current=Math.round(performance.now()-at);
+    // Only a saved opt-out and an explicit action in this active scope may
+    // bypass the UI modal. The same guarded confirmation still reads fresh
+    // state, validates identity and sends once. No effect-driven submission.
+    if(skipPracticeConfirmation(action,scope.current?.confirmationPreferences,s.requiresSafetyConfirmation(next))&&isReady({accountId,contractId})&&!s.locked())await executeTicket(s,c,next);
+    else setTicket(next);
+   }
   }catch{if(controller.current===c&&!c.signal.aborted)setError('Preview unavailable. Verify the current Practice account, contract, order/position state and price. No order sent.');}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
  }
@@ -101,7 +109,12 @@ function PracticeEntryTicket({deviceAuth,accountId,contractId,accountLabel,marke
  async function submit(){
   const s=session.current,c=controller.current,selectedTicket=ticket;
   if(!s||!c||!selectedTicket||running.current||s.locked()||!isReady({accountId,contractId}))return;
-  running.current=true;setBusy(true);setError('');setReconcileDetails(null);setResult('Submitting Practice order…');
+  running.current=true;setBusy(true);
+  try{await executeTicket(s,c,selectedTicket);}
+  finally{running.current=false;if(controller.current===c&&!c.signal.aborted){setTicket(null);setBusy(false);}}
+ }
+ async function executeTicket(s,c,selectedTicket){
+  setError('');setReconcileDetails(null);setResult('Submitting Practice order…');
   try{
    const at=performance.now(),ack=await s.confirmPracticeCommand(selectedTicket);
    if(controller.current===c&&!c.signal.aborted){
@@ -124,9 +137,6 @@ function PracticeEntryTicket({deviceAuth,accountId,contractId,accountLabel,marke
    }
   }catch{
    if(controller.current===c&&!c.signal.aborted){setResult('');setError(guard.blocked()?'Order outcome unresolved. Do not repeat it. Check TopstepX and reconcile.':'Order not submitted: confirmation expired, state changed or interlock unavailable. Review again.');}
-  }finally{
-   running.current=false;
-   if(controller.current===c&&!c.signal.aborted){setTicket(null);setBusy(false);}
   }
  }
  async function inspectProtection(){

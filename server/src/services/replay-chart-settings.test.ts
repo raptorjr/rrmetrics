@@ -66,6 +66,12 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.deepEqual(readReplayChartSettings(db,'desktop-profile')?.executionHistory,executionHistory);
     assert.equal(readReplayChartSettings(db,'other-profile')?.executionHistory,undefined);
     for(const bad of [{...executionHistory,count:0},{...executionHistory,count:1.5},{...executionHistory,count:20001},{...executionHistory,mode:'invalid'},{...executionHistory,enabled:1},null])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],executionHistory:bad})).status,400);
+    const practiceConfirmations={market:false,pending:true,modify:false,cancel:true,scale:true,breakeven:true,close:true};
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],practiceConfirmations})).status,200);
+    assert.equal((await put(desktop,{version:1,labelUnits:['points']})).status,200);
+    assert.deepEqual(readReplayChartSettings(db,'desktop-profile')?.practiceConfirmations,practiceConfirmations);
+    assert.equal(readReplayChartSettings(db,'other-profile')?.practiceConfirmations,undefined);
+    for(const bad of [null,{market:false},{...practiceConfirmations,close:0},{...practiceConfirmations,extra:false}])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],practiceConfirmations:bad})).status,400);
     const intro='/api/backtesting/virtual-introduction';
     assert.deepEqual(await (await desktop.request(intro)).json(),{seen:false});
     assert.deepEqual(await (await desktop.request(intro,{method:'PUT'})).json(),{seen:true});

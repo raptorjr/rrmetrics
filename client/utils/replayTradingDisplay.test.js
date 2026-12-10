@@ -30,9 +30,9 @@ test('all units use correct direction, quantity and instrument tick size', () =>
 test('advanced replay memory preferences round trip without affecting execution or label units',async()=>{
  const {loadReplayChartPreferences,saveReplayChartPreferences,normalizeReplayMemory}=require('./replayTradingDisplay');
  let stored=null;const request=async(url,options)=>{if(options?.method==='PUT')stored=JSON.parse(options.body);return {ok:true,json:async()=>({settings:stored})};};
- assert.deepEqual(await loadReplayChartPreferences(request),{units:['currency'],memory:{rawPages:3,retainedResolution:'auto'},tagSide:'right',showNavigation:true,executionHistory:{enabled:true,mode:'custom',count:5,connect:true,quantities:true}});
- assert.deepEqual(await saveReplayChartPreferences(['points'],{rawPages:1,retainedResolution:'1m'},request,'left',false),{units:['points'],memory:{rawPages:1,retainedResolution:'1m'},tagSide:'left',showNavigation:false,executionHistory:{enabled:true,mode:'custom',count:5,connect:true,quantities:true}});
- assert.deepEqual(await loadReplayChartPreferences(request),{units:['points'],memory:{rawPages:1,retainedResolution:'1m'},tagSide:'left',showNavigation:false,executionHistory:{enabled:true,mode:'custom',count:5,connect:true,quantities:true}});
+ assert.deepEqual(await loadReplayChartPreferences(request),{units:['currency'],memory:{rawPages:3,retainedResolution:'auto'},tagSide:'right',showNavigation:true,executionHistory:{enabled:true,mode:'custom',count:5,connect:true,quantities:true},practiceConfirmations:require('./practiceConfirmationPreferences').defaultConfirmations()});
+ assert.deepEqual(await saveReplayChartPreferences(['points'],{rawPages:1,retainedResolution:'1m'},request,'left',false),{units:['points'],memory:{rawPages:1,retainedResolution:'1m'},tagSide:'left',showNavigation:false,executionHistory:{enabled:true,mode:'custom',count:5,connect:true,quantities:true},practiceConfirmations:require('./practiceConfirmationPreferences').defaultConfirmations()});
+ assert.deepEqual(await loadReplayChartPreferences(request),{units:['points'],memory:{rawPages:1,retainedResolution:'1m'},tagSide:'left',showNavigation:false,executionHistory:{enabled:true,mode:'custom',count:5,connect:true,quantities:true},practiceConfirmations:require('./practiceConfirmationPreferences').defaultConfirmations()});
  assert.deepEqual(normalizeReplayMemory({rawPages:500,retainedResolution:'bad'}),{rawPages:3,retainedResolution:'auto'});
 });
 
@@ -42,4 +42,22 @@ test('execution history settings round-trip without affecting label units',async
  const history={enabled:true,mode:'custom',count:17,connect:false,quantities:true};
  assert.deepEqual((await saveReplayChartPreferences(['ticks'],{rawPages:3,retainedResolution:'auto'},request,'right',true,history)).executionHistory,history);
  assert.deepEqual((await loadReplayChartPreferences(request)).executionHistory,history);
+});
+
+
+test('saved confirmation preferences round trip; old or malformed records default to review',async()=>{
+ const {loadReplayChartPreferences,saveReplayChartPreferences}=require('./replayTradingDisplay');
+ const {defaultConfirmations,skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
+ let stored=null;const request=async(url,options)=>{if(options?.method==='PUT')stored=JSON.parse(options.body);return {ok:true,json:async()=>({settings:stored})};};
+ const preferences={...defaultConfirmations(),market:false,cancel:false,scale:false};
+ assert.deepEqual((await saveReplayChartPreferences(['currency'],{},request,'right',true,undefined,preferences)).practiceConfirmations,preferences);
+ const loaded=(await loadReplayChartPreferences(request)).practiceConfirmations;
+ assert.equal(skipPracticeConfirmation({kind:'place',type:'market'},loaded,false),true);
+ assert.equal(skipPracticeConfirmation({kind:'place',type:'limit'},loaded,false),false);
+ assert.equal(skipPracticeConfirmation({kind:'place',type:'market',positionId:5},loaded,false),true);
+ assert.equal(skipPracticeConfirmation({kind:'protectedReduce'},loaded,false),true);
+ assert.equal(skipPracticeConfirmation({kind:'cancel'},loaded,true),false);
+ assert.equal(skipPracticeConfirmation({kind:'place',type:'market',brackets:{}},loaded,false),false);
+ for(const bad of [null,{market:false},{...preferences,pending:'false'}])assert.equal(skipPracticeConfirmation({kind:'place',type:'market'},bad,false),false);
+ assert.equal(skipPracticeConfirmation({kind:'place',type:'market'},loaded,undefined),false);
 });

@@ -1,9 +1,10 @@
 const {defaultExecutionHistory,validExecutionCount,MAX_COMPLETED_TRADES}=require('../../utils/replayExecutionHistory');
 const React = require('react');
 const InfoTooltip=require('../shared/InfoTooltip');
+const {CONFIRMATION_OPTIONS,defaultConfirmations}=require('../../utils/practiceConfirmationPreferences');
 const { LABEL_UNITS, formatTradingAmounts, defaultMemory, RAW_CACHE_CHOICES, RETAINED_RESOLUTIONS } = require('../../utils/replayTradingDisplay');
 
-function ReplayTradingSettings({ dialogRef, units, onChange, tagSide, onTagSideChange, showNavigation, onNavigationChange, spec, status, error, onRetry, onSave, onDiscard, chartTheme, onChartThemeChange, memory, onMemoryChange, pagedMode, executionHistory, onExecutionHistoryChange, followStatistics=false }) {
+function ReplayTradingSettings({ dialogRef, units, onChange, tagSide, onTagSideChange, showNavigation, onNavigationChange, spec, status, error, onRetry, onSave, onDiscard, chartTheme, onChartThemeChange, memory, onMemoryChange, pagedMode, executionHistory, onExecutionHistoryChange, followStatistics=false, practiceConfirmations=null, onPracticeConfirmationsChange }) {
   const entry = spec.basePrice;
   const ready = status === 'ready';
   const saving = status === 'saving';
@@ -72,6 +73,7 @@ function ReplayTradingSettings({ dialogRef, units, onChange, tagSide, onTagSideC
           </fieldset>
           {!validCount&&<p role="alert" className="text-xs text-negative">Enter a whole number between 1 and {MAX_COMPLETED_TRADES.toLocaleString()}.</p>}
         </div>
+        {practiceConfirmations&&<div className="space-y-2 border-t border-border pt-3"><div className="flex items-center gap-2"><h3 className="text-sm font-semibold">Practice order confirmations</h3><InfoTooltip text="Checked actions show an extra confirmation dialog. Unchecked actions can send immediately after fresh state and authorization checks. Native bracket warnings and potentially protective cancellations still require review. Only Practice execution is enabled."/></div><p className="text-xs text-text-secondary">Unchecked actions can submit an order directly. Changes apply after Save &amp; close.</p>{CONFIRMATION_OPTIONS.map(([key,label])=><label key={key} className="flex gap-2 items-center text-sm"><input type="checkbox" checked={practiceConfirmations[key]} disabled={!ready} onChange={e=>onPracticeConfirmationsChange(old=>({...old,[key]:e.target.checked}))}/>{label}</label>)}</div>}
         <details className="border border-border rounded-lg p-3">
           <summary className="font-semibold text-sm cursor-pointer">Advanced · historical data cache</summary>
           <div className="space-y-3 mt-3">
@@ -84,7 +86,7 @@ function ReplayTradingSettings({ dialogRef, units, onChange, tagSide, onTagSideC
         {status === 'loading' && <p role="status" className="text-xs text-text-muted">Loading saved settings…</p>}
         {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-          <button type="button" disabled={!ready} className="text-sm text-text-secondary hover:text-text-primary disabled:opacity-40" onClick={() => {onChange(['currency']);onTagSideChange('right');onNavigationChange(true);onMemoryChange(defaultMemory());onExecutionHistoryChange(defaultExecutionHistory());}}>Reset defaults</button>
+          <button type="button" disabled={!ready} className="text-sm text-text-secondary hover:text-text-primary disabled:opacity-40" onClick={() => {onChange(['currency']);onTagSideChange('right');onNavigationChange(true);onMemoryChange(defaultMemory());onExecutionHistoryChange(defaultExecutionHistory());if(practiceConfirmations)onPracticeConfirmationsChange(defaultConfirmations());}}>Reset defaults</button>
           <div className="flex items-center gap-2">
             <button type="button" disabled={saving} className="text-sm text-text-secondary disabled:opacity-40" onClick={close}>Cancel</button>
             {status === 'load-error' ? <button type="button" onClick={onRetry} className="rounded-lg bg-accent text-accent-text px-4 py-2 text-sm font-semibold">Retry</button> :

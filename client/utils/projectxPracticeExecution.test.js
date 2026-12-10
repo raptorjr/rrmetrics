@@ -1019,3 +1019,15 @@ test('confirmation timing separates fresh state, local authorization and provide
  assert.deepEqual(result.timings,{stateMs:120,authorizationMs:17,providerMs:235,totalMs:374});
  assert.equal(reads,2);assert.equal(auths,1);assert.equal(sends,1);assert.equal(engine.locked(),true);
 });
+
+
+test('direct confirmation opt-out cannot suppress review of potentially protective cancellation or invalid preview',async()=>{
+ const row={...orderRow,fillVolume:0};let state={...context(),orders:[row]},sends=0;
+ const engine=createPracticeExecution({read:async()=>state,send:async()=>{sends++;return {success:true,errorCode:0};}});
+ const action={kind:'cancel',orderId:row.id};
+ let ticket=await engine.preview(action);assert.equal(engine.requiresSafetyConfirmation(ticket),false);
+ assert.equal(engine.requiresSafetyConfirmation({...ticket}),true);
+ state={...state,positions:[positionRow]};ticket=await engine.preview(action);assert.equal(engine.requiresSafetyConfirmation(ticket),true);
+ state={...context(),orders:[{...row,parentOrderId:10}]};ticket=await engine.preview(action);assert.equal(engine.requiresSafetyConfirmation(ticket),true);
+ assert.equal(sends,0);
+});
