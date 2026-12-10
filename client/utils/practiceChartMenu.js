@@ -63,7 +63,7 @@ function practiceChartMenu(context,read){
  const name=o=>o.providerType===5?(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' trailing stop · distance '+formatMarketPrice(o.trailDistance,spec.decimals):(o.exitRole==='SL'?'stop-loss':o.exitRole==='TP'?'take-profit':(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' '+(o.providerType===1?'limit':'stop'))+' @ '+formatMarketPrice(o.rawPrice,spec.decimals);
  for(const o of orders.filter(manageableOrder)){
   if(o.providerType===5&&opened.canEditTrail?.(o))items.push({label:'Edit '+name(o),onSelect:invoke(s=>s.modify(o.id),s=>s.canEditTrail?.(s.orders.find(row=>row.providerId===o.providerId)))});
-  if(editableOrder(o))items.push({label:'Edit '+name(o),onSelect:invoke(s=>s.modify(o.id),s=>editableOrder(s.orders.find(row=>row.providerId===o.providerId)))});
+  if(editableOrder(o)&&!orders.some(child=>child.parentOrderId===o.providerId))items.push({label:'Edit '+name(o),onSelect:invoke(s=>s.modify(o.id),s=>editableOrder(s.orders.find(row=>row.providerId===o.providerId)))});
   if(protectiveMoveAllowed(opened,o,clicked))items.push({label:'Move '+(o.exitRole==='SL'?'stop-loss':'take-profit')+' to '+formatMarketPrice(clicked,spec.decimals),onSelect:invoke(s=>s.modify(o.id,clicked,o.rawPrice),s=>protectiveMoveAllowed(s,s.orders.find(row=>row.providerId===o.providerId),clicked))});
   if(resizeableOrder(opened,o)){
    const quantities=[...new Set([...presets,quantity])].filter(q=>Number.isSafeInteger(q)&&q>=1&&q<=maxQuantity&&q!==o.quantity);
@@ -74,6 +74,7 @@ function practiceChartMenu(context,read){
   }
   items.push({label:'Cancel '+name(o),onSelect:invoke(s=>s.cancel(o.id),s=>manageableOrder(s.orders.find(row=>row.providerId===o.providerId)))});
  }
+ if(opened.entryReady&&!position&&!orders.length&&opened.openBracket)items.push({label:'Bracket order…',onSelect:invoke(s=>s.openBracket(clicked),s=>s.entryReady&&!s.position&&!s.orders.length)});
  if(opened.entryReady&&!position&&!orders.length&&opened.openTrail){
   const side=clicked>price?'buy':clicked<price?'sell':null;
   if(side)items.push({label:(side==='buy'?'Buy':'Sell')+' trailing stop…',onSelect:invoke(s=>s.openTrail(side,clicked),s=>!s.position&&!s.orders.length&&(side==='buy'?clicked>s.price:clicked<s.price))});

@@ -189,3 +189,13 @@ test('working-order list reserves cancel space and wraps details; edits are char
  assert.match(menu,/o.providerType===5&&opened.canEditTrail/);
  assert.match(menu,/onSelect:invoke\(s=>s.modify\(o.id\)/);
 });
+
+test('native Auto OCO is an explicit per-entry mode, not a position-bracket or saved preference override',()=>{
+ const ticket=read('../components/pages/PracticeEntryTicket.jsx'),menu=read('../utils/practiceChartMenu.js');
+ assert.match(ticket,/I verified that this Practice account is in Auto OCO mode/);
+ assert.match(ticket,/bracketDraft\?\.confirmed&&!!bracketFields/);
+ assert.match(ticket,/void previewAction\(\{kind:'place'.*brackets\}\)/);
+ assert.match(ticket,/bracketRequested\(ticket\)/);
+ assert.match(ticket,/RR will not change your settings/);
+ assert.match(menu,/opened.openBracket/);
+});

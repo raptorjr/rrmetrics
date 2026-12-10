@@ -362,7 +362,7 @@ test('native bracket submission remains locked until parent and both exact linke
  const action={...place,brackets:{mode:'auto-oco',stopTicks:10,targetTicks:20}};
  const at=Date.parse('2026-12-09T13:00:00Z');
  let state=context(),evidence=null,sends=0;
- const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,send:async()=>{sends++;return {success:true,errorCode:0,orderId:42};},now:()=>at});
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,send:async()=>{sends++;return {success:true,errorCode:0,orderId:42};},now:()=>at,getTrailMarketPrice:()=>3781});
  await engine.confirmPracticeCommand(await engine.preview(action));
  evidence={id:42,accountId,contractId,type:1,side:0,size:2,status:1,fillVolume:0,limitPrice:3780.1,updateTimestamp:new Date(at).toISOString()};
  state={...context(),orders:[evidence,{id:43,accountId,contractId,parentOrderId:42,status:8,type:4,side:1,size:2,fillVolume:0,stopPrice:3779.1}]};

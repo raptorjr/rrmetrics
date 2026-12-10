@@ -84,3 +84,11 @@ test('native trail menu opens a review at the clicked level and does not treat d
  f.set({orders:[row],canEditTrail:()=>true});
  const items=f.menu();assert.ok(items.some(x=>x.label.startsWith('Edit Buy 2 trailing stop')));assert.ok(items.some(x=>x.label.startsWith('Cancel Buy 2 trailing stop')));assert.ok(!items.some(x=>x.label.startsWith('Change contracts')||x.label.startsWith('Move ')));
 });
+
+test('optional chart Auto OCO entry opens a draft, refuses stale scope, and does not amend an entry with attached children',()=>{
+ const f=fixture({openBracket:p=>f.calls.push(['bracket',p])});
+ f.menu(99).find(x=>x.label==='Bracket order…').onSelect();assert.deepEqual(f.calls,[['bracket',99]]);
+ const menu=f.menu(99);f.set({orders:[order]});menu.find(x=>x.label==='Bracket order…').onSelect();assert.equal(f.calls.at(-1)[0],'reject');
+ f.set({orders:[order,{...order,providerId:92,id:'7:92',providerType:4,providerStatus:8,parentOrderId:91}]});
+ assert.ok(!f.menu().some(x=>x.label.startsWith('Edit Buy 2 limit')));assert.ok(f.menu().some(x=>x.label.startsWith('Cancel Buy 2 limit')));
+});

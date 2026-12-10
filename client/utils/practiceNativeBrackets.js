@@ -30,4 +30,11 @@ function bracketParentFlat(ack,state,row){
  const b=ack?.command?.body,c=ack?.context;
  return bracketRequested(ack?.command)&&validBracketBody(b)&&c?.orders?.length===0&&c?.positions?.length===0&&state?.accountId===c.accountId&&state.contractId===c.contractId&&state.tickSize===c.tickSize&&state.orders.length===0&&state.positions.length===0&&row?.accountId===c.accountId&&row.contractId===c.contractId&&Number.isSafeInteger(row.id)&&row.id>0&&(ack.orderId===null||row.id===ack.orderId)&&typeof b.customTag==='string'&&row.customTag===b.customTag&&row.type===b.type&&row.side===b.side&&row.size===b.size&&[2,3,4,5].includes(row.status)&&Number.isSafeInteger(row.fillVolume)&&row.fillVolume>=0&&row.fillVolume<=row.size&&(row.status!==2||row.fillVolume===row.size)&&Number.isFinite(Date.parse(row.updateTimestamp))&&Date.parse(row.updateTimestamp)>=ack.sentAt-5000;
 }
-module.exports={MIN_BRACKET_TICKS,MAX_BRACKET_TICKS,validTicks,bracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat};
+function bracketEntryPriceValid(body,mark){
+ if(!positive(mark)||![0,1].includes(body?.side))return false;
+ if(body.type===2)return true;
+ if(body.type===1)return positive(body.limitPrice)&&(body.side===0?body.limitPrice<mark:body.limitPrice>mark);
+ if(body.type===4)return positive(body.stopPrice)&&(body.side===0?body.stopPrice>mark:body.stopPrice<mark);
+ return false;
+}
+module.exports={bracketEntryPriceValid,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS,validTicks,bracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat};

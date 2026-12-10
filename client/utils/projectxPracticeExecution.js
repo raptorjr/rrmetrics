@@ -3,7 +3,7 @@
 const {post,secureOrigin}=require('./liveDiagnostics');
 const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
 const {distanceTicks,trailLevelTicks,trailingFacts,isTrailingMutation,isTrailingRow,trailDistanceReport,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');
-const {bracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat}=require('./practiceNativeBrackets');
+const {bracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat,bracketEntryPriceValid}=require('./practiceNativeBrackets');
 const {createPracticeFastPreflight,ordinaryFastAction}=require('./practiceFastPreflight');
 const {captureOrderWatermark,observeOrderReceipt,createContinuationCandidate}=require('./practiceStreamReceipt');
 const {MAX_CHAIN,MAX_CHAIN_AGE_MS,finalChainOutcome,flatChainRecovery}=require('./practicePendingChain');
@@ -381,6 +381,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    if(allowDirect&&!allowDirect())fail('Practice confirmation preference changed. Review again.');
    if(validateFast){let valid=false;try{valid=validateFast()===true;}catch{}if(!valid)return {fastFallback:true};}
    const authDone=clock();
+   if(bracketRequested(command)&&!bracketEntryPriceValid(command.body,getTrailMarketPrice?.()))fail('Bracket entry price or market changed. No order sent.');
    const sentAt=now();
    let trailExpectedTicks;
    if(isTrailingMutation(command)){
