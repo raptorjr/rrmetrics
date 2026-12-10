@@ -8,6 +8,7 @@ import * as pxConnDb from '../db/projectx-connections';
 import { decrypt } from '../utils/crypto';
 import { ProjectXAPI } from '../services/ProjectXAPI';
 import { MirrorError, readProjectXMirror, validMirrorTokenExpiry } from '../services/ProjectXAccountMirror';
+import {validateLiveEntryStrategy,saveLiveEntryStrategy} from '../db/live-strategy-evidence';
 import {validateLiveEntryDrawing,saveLiveEntryDrawing} from '../db/live-drawing-evidence';
 import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions,readProjectXJournalDrawingEvidence,accessProjectXJournalReview,projectXJournalReviewSummaries} from '../services/ProjectXJournalStatistics';
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents } from '../services/ProjectXUserMirror';
@@ -145,9 +146,25 @@ live.post('/api/live/entry-drawing-evidence',async c=>{
  try{return saveLiveEntryDrawing(db,user.id,value)?c.json({saved:true}):c.json({error:'Original observation already exists.'},409);}
  catch{return c.json({error:'Could not save original drawing evidence.'},500);}
 });
+live.post('/api/live/entry-strategy-evidence',async c=>{
+ if(!liveTradingExpiresAt(c))return c.json({error:'Trading authorization expired.'},403);
+ if(!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'JSON required.'},400);
+ const raw=await c.req.text();if(Buffer.byteLength(raw,'utf8')>16384)return c.json({error:'Strategy observation too large.'},400);
+ let body;try{body=JSON.parse(raw);}catch{return c.json({error:'Invalid strategy observation.'},400);}
+ const value=validateLiveEntryStrategy(body);if(!value)return c.json({error:'Invalid strategy observation.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,value.connectionId);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,value.connectionId))return c.json({error:'Live connection unavailable.'},404);
+ const known=mirrorAccounts.get(value.connectionId);
+ if(!known||known.owner!==user.id||Date.now()-known.at>120000||!known.monitored.includes(value.accountId)||!known.practiceEvidenceAccountIds.includes(value.accountId))return c.json({error:'Practice account not available in Live.'},409);
+ if(!liveTradingExpiresAt(c))return c.json({error:'Trading authorization expired.'},403);
+ try{
+  const result=saveLiveEntryStrategy(db,user.id,value);
+  return result==='saved'?c.json({saved:true}):result==='invalid'?c.json({error:'Published strategy or answers unavailable.'},400):result==='conflict'?c.json({error:'Original observation already exists.'},409):c.json({error:'Live connection unavailable.'},404);
+ }catch{return c.json({error:'Could not save original strategy evidence.'},500);}
+});
 live.post('/api/live/journal-drawing-evidence',async c=>{
- const body=await c.req.json().catch(()=>null),id=body?.connectionId,accountId=body?.accountId,positionKey=body?.positionKey;
- if(typeof id!=='string'||!id||id.length>128||!Number.isSafeInteger(accountId)||accountId<=0||typeof positionKey!=='string'||!positionKey||positionKey.length>300)return c.json({error:'Invalid Live trade selection.'},400);
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId,accountId=body?.accountId,positionKey=body?.positionKey,fingerprint=body?.fingerprint;
+ if(typeof id!=='string'||!id||id.length>128||!Number.isSafeInteger(accountId)||accountId<=0||typeof positionKey!=='string'||!positionKey||positionKey.length>300||typeof fingerprint!=='string'||!/^[a-f0-9]{64}$/.test(fingerprint))return c.json({error:'Invalid Live trade selection.'},400);
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
  const known=mirrorAccounts.get(id);
@@ -155,7 +172,7 @@ live.post('/api/live/journal-drawing-evidence',async c=>{
  try{
   const px=await pxConnDb.findByBrokerConnectionId(db,id);if(!px)return c.json({error:'Journal connection unavailable.'},404);
   if(!liveRequestAuthorized(c))return c.json({error:'Live access revoked.'},403);
-  const evidence=readProjectXJournalDrawingEvidence(db,user.id,id,accountId,positionKey,px.reinstated_order_keys??[]);
+  const evidence=readProjectXJournalDrawingEvidence(db,user.id,id,accountId,positionKey,px.reinstated_order_keys??[],Date.now(),fingerprint);
   return evidence?c.json(evidence):c.json({error:'Imported trade unavailable.'},404);
  }catch{return c.json({error:'Original drawing evidence unavailable.'},500);}
 });

@@ -5,6 +5,7 @@ import type {Db} from '../db/connection';
 import {reconstructProjectXPositions,type ProjectXTradeLeg,type ReconstructedPosition} from './ProjectXReconstruction';
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
 import {matchLiveEntryDrawings} from '../db/live-drawing-evidence';
+import {matchLiveEntryStrategies} from '../db/live-strategy-evidence';
 import {liveReviewIdentity,liveReviewSummaries,readLiveTradeReview,writeLiveTradeReview} from '../db/live-trade-reviews';
 const require=createRequire(import.meta.url);
 const {calculateTradeStats}=require('../../../client/utils/backtestingReplay.js') as {calculateTradeStats:(rows:{pnl:number}[])=>{total:number;wins:number;losses:number;breakeven:number;winRate:number;grossProfit:number;grossLoss:number;netPnl:number;profitFactor:number|null}};
@@ -86,11 +87,13 @@ export function readProjectXJournalHistory(db:Db,userId:string,connectionId:stri
 }
 
 // On-demand local review evidence, not a provider request or journal write.
-export function readProjectXJournalDrawingEvidence(db:Db,userId:string,connectionId:string,accountId:number,positionKey:string,overrides:readonly string[]=[],now=Date.now()){
+export function readProjectXJournalDrawingEvidence(db:Db,userId:string,connectionId:string,accountId:number,positionKey:string,overrides:readonly string[]=[],now=Date.now(),fingerprint?:string){
  const {legs,positions}=readJournalAccount(db,userId,connectionId,accountId,overrides,now);
  const position=positions.find(p=>p.positionKey===positionKey);
  if(!legs||!position)return null;
- return {positionKey,contractId:position.contractId,observations:matchLiveEntryDrawings(db,connectionId,position,legs)};
+ const identity=liveReviewIdentity(position,new Map(legs.map(l=>[l.id,l])));
+ if(!identity||fingerprint!==undefined&&identity.fingerprint!==fingerprint)return null;
+ return {positionKey,contractId:position.contractId,fingerprint:identity.fingerprint,observations:matchLiveEntryDrawings(db,connectionId,position,legs),strategyObservations:matchLiveEntryStrategies(db,userId,connectionId,position,legs)};
 }
 
 // Resolve current canonical identity immediately before every review read/write.

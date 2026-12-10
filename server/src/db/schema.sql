@@ -716,6 +716,17 @@ CREATE TABLE IF NOT EXISTS projectx_trade_reviews (
  PRIMARY KEY(broker_connection_id,account_id,position_key,execution_fingerprint)
 );
 
+-- Original advisory checklist observations: separate from drawings and
+-- retrospective reviews, so failure in either optional capture does not
+-- erase or fabricate the other.
+CREATE TABLE IF NOT EXISTS projectx_entry_strategy_evidence (
+ broker_connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
+ account_id INTEGER NOT NULL, contract_id TEXT NOT NULL, order_id INTEGER NOT NULL,
+ observed_at INTEGER NOT NULL, side INTEGER NOT NULL CHECK(side IN (0,1)),
+ quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 150), strategy_json TEXT NOT NULL,
+ PRIMARY KEY(broker_connection_id,account_id,contract_id,order_id)
+);
+
 -- Original RR-originated Practice entry observations, independent of journal projections.
 CREATE TABLE IF NOT EXISTS projectx_entry_drawing_evidence (
  broker_connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,

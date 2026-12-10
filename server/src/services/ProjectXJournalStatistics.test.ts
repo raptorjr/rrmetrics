@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
+import {saveLiveEntryStrategy,validateLiveEntryStrategy} from '../db/live-strategy-evidence';
 import {saveLiveEntryDrawing,validateLiveEntryDrawing} from '../db/live-drawing-evidence';
 import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions,readProjectXJournalDrawingEvidence,accessProjectXJournalReview,projectXJournalReviewSummaries} from './ProjectXJournalStatistics';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
@@ -87,6 +88,7 @@ test('chart history is account and owner scoped and includes all available rows 
 test('Live entry drawings join exact nonvoid canonical account/order/delivery evidence',()=>{
  const {db,trade,put}=fixture();
  db.exec('CREATE TABLE projectx_entry_drawing_evidence(broker_connection_id TEXT,account_id INTEGER,contract_id TEXT,order_id INTEGER,observed_at INTEGER,side INTEGER,quantity INTEGER,drawings_json TEXT,PRIMARY KEY(broker_connection_id,account_id,contract_id,order_id))');
+ db.exec('CREATE TABLE projectx_entry_strategy_evidence(broker_connection_id TEXT,account_id INTEGER,contract_id TEXT,order_id INTEGER,observed_at INTEGER,side INTEGER,quantity INTEGER,strategy_json TEXT,PRIMARY KEY(broker_connection_id,account_id,contract_id,order_id))');
  const start='2026-12-07T10:00:00Z',exit='2026-12-07T11:00:00Z',contractId='CON.F.US.MGC.Z6',at=Date.parse(start)-1000;
  trade('a',7,1,start,exit,20);trade('b',7,1,start,exit,30);trade('a',8,1,start,exit,40);
  const p=readProjectXJournalHistory(db,'u','a',7,'account',0,0,[],now).grouped.positions[0];
@@ -141,5 +143,31 @@ test('Live reviews persist exact canonical identity, reject stale writers and re
  assert.equal(fresh.review.notes,'');assert.equal(fresh.previousReview.notes,'Original plan');
  assert.equal((review('save',{...draft,fingerprint:corrected.fingerprint,notes:'Corrected',strategyRef:null,answers:[]},corrected.fingerprint) as any).review.revision,1);
  assert.equal((db.prepare('SELECT COUNT(*) n FROM projectx_trade_reviews').get() as any).n,2);
+ db.close();
+});
+
+test('original Live strategy evidence is independent of drawings, exact scoped and immutable',()=>{
+ const {db,trade,put}=fixture();
+ db.exec('CREATE TABLE projectx_entry_drawing_evidence(broker_connection_id TEXT,account_id INTEGER,contract_id TEXT,order_id INTEGER,observed_at INTEGER,side INTEGER,quantity INTEGER,drawings_json TEXT,PRIMARY KEY(broker_connection_id,account_id,contract_id,order_id));CREATE TABLE projectx_entry_strategy_evidence(broker_connection_id TEXT,account_id INTEGER,contract_id TEXT,order_id INTEGER,observed_at INTEGER,side INTEGER,quantity INTEGER,strategy_json TEXT,PRIMARY KEY(broker_connection_id,account_id,contract_id,order_id))');
+ db.exec("CREATE TABLE trading_strategies(id TEXT,user_id TEXT,archived INTEGER);CREATE TABLE trading_strategy_versions(strategy_id TEXT,version INTEGER,definition_json TEXT,published_at TEXT,source_version INTEGER);INSERT INTO trading_strategies VALUES('s','u',0),('private','v',0)");
+ const definition={name:'Original',minimumOptionalPercent:0,conditions:[{id:'entry',section:'entry',kind:'required'},{id:'exit',section:'exit',kind:'required'}]};
+ for(const id of ['s','private'])db.prepare('INSERT INTO trading_strategy_versions VALUES(?,?,?,?,?)').run(id,1,JSON.stringify(definition),'2026-01-01',null);
+ const start='2026-12-07T10:00:00Z',exit='2026-12-07T11:00:00Z',contractId='CON.F.US.MGC.Z6',at=Date.parse(start)-1000;
+ trade('a',7,1,start,exit,20);trade('b',7,1,start,exit,20);
+ const p=readProjectXJournalHistory(db,'u','a',7,'account',0,0,[],now).grouped.positions[0];
+ const raw={connectionId:'a',accountId:7,contractId,orderId:1,observedAt:at,side:0,quantity:1,strategy:{strategyId:'s',version:1,answers:[{id:'entry',answer:'no'}]}};
+ const v=validateLiveEntryStrategy(raw,at+1000)!;assert.ok(v);
+ assert.equal(validateLiveEntryStrategy({...raw,token:'not allowed'},at+1000),null);
+ assert.equal(saveLiveEntryStrategy(db,'v',v),'unavailable');
+ assert.equal(saveLiveEntryStrategy(db,'u',{...v,strategy:{...v.strategy,strategyId:'private'}}),'invalid');
+ assert.equal(saveLiveEntryStrategy(db,'u',{...v,strategy:{...v.strategy,answers:[{id:'exit',answer:'yes'}]}}),'invalid');
+ assert.equal(saveLiveEntryStrategy(db,'u',v),'saved');assert.equal(saveLiveEntryStrategy(db,'u',v),'saved');
+ assert.equal(saveLiveEntryStrategy(db,'u',{...v,strategy:{...v.strategy,answers:[]}}),'conflict');
+ const e=readProjectXJournalDrawingEvidence(db,'u','a',7,p.positionKey,[],now)!;
+ assert.deepEqual(e.observations,[]);assert.deepEqual(e.strategyObservations,[{orderId:1,observedAt:at,tradeIds:[1],strategy:raw.strategy,definition}]);
+ assert.equal(readProjectXJournalDrawingEvidence(db,'u','a',7,p.positionKey,[],now,'0'.repeat(64)),null);
+ assert.deepEqual(readProjectXJournalDrawingEvidence(db,'u','b',7,p.positionKey,[],now)?.strategyObservations,[]);
+ const legs=readProjectXJournalChartExecutions(db,'u','a',7,[],now).trades;put('a',{...legs[0],voided:true});
+ assert.deepEqual(readProjectXJournalDrawingEvidence(db,'u','a',7,p.positionKey,['7:1'],now)?.strategyObservations,[]);
  db.close();
 });
