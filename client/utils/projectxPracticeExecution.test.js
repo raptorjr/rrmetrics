@@ -1208,3 +1208,18 @@ test('shadow observer is advisory only and cannot change or abort the order',asy
  const engine=createPracticeExecution({read:async()=>context(),observePreflight:()=>{observed++;throw Error('telemetry');},send:async()=>{sends++;return {success:true,errorCode:0,orderId:42};}});
  await engine.confirmPracticeCommand(await engine.preview(place));assert.equal(observed,1);assert.equal(sends,1);
 });
+
+test('parallel verification keeps the lock until both reads settle and preserves the original evidence error',async()=>{
+ const at=Date.parse('2026-12-09T13:00:00Z'),row={...orderRow,fillVolume:0};
+ let phase='before',resolveState,sends=0;
+ const engine=createPracticeExecution({now:()=>at,read:async()=>phase==='before'?{...context(),orders:[row]}:new Promise(r=>{resolveState=r;}),readOrderEvidence:async()=>{throw Error('Practice order evidence unavailable.');},send:async()=>{sends++;return {success:true,errorCode:0};}});
+ await engine.confirmPracticeCommand(await engine.preview({kind:'modify',orderId:row.id,price:3781.2}));phase='after';
+ const pending=engine.reconcile({release:true});
+ const checked=assert.rejects(pending,/evidence unavailable/);
+ await Promise.resolve();await Promise.resolve();
+ assert.equal(engine.locked(),true);
+ await assert.rejects(engine.reconcile({release:true}),/locked/);
+ resolveState({...context(),orders:[row]});
+ await checked;
+ assert.equal(engine.locked(),true);assert.equal(sends,1);
+});

@@ -358,14 +358,15 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   try{
    const evidenceRead=()=>protectedCloseAttempt(ack)?readProtectedCloseEvidence?.(ack):ack&&readOrderEvidence&&(ack.orderId!==null||ack.command.body.customTag)?readOrderEvidence(ack):null;
    let evidence,state;
-   if(ordinaryPendingVerification(ack)&&readOrderEvidence&&(ack.orderId!==null||ack.command.body.customTag)){
+   if(!recovery&&ordinaryPendingVerification(ack)&&readOrderEvidence&&(ack.orderId!==null||ack.command.body.customTag)){
     // Both requests start after acknowledgment. An ordinary pending-order
     // result must still match the exact order evidence AND the fresh account
     // book; unexpected fills, linkage, exposure or discrepancies cannot
     // release through this fast path. Keep the old ordered read for recovery.
     // allSettled also retains the read interlock until BOTH requests finish.
     const pair=await Promise.allSettled([Promise.resolve().then(evidenceRead),Promise.resolve().then(()=>read('reconcile'))]);
-    if(pair.some(p=>p.status==='rejected'))fail('Practice reconciliation unavailable.');
+    const failed=pair.find(p=>p.status==='rejected');
+    if(failed)throw failed.reason; // preserve the existing specific evidence/read error, after both reads settle
     [evidence,state]=pair.map(p=>p.value);
     const candidate=reconciledOutcome(ack,state,evidence);
     // If anything other than the expected ordinary pending result occurred,
