@@ -172,7 +172,7 @@ function LiveAccountMirror({visible,onActivity}){
   if(s.mode!=='websocket'||sessions.current.get(s.id)!==s)return;
   const ids=data.accounts.filter(a=>a.monitored!==false).map(a=>a.id).sort((a,b)=>a-b).join(',');
   if(s.streamKey===ids)return;
-  s.stream?.abort();s.streamKey=ids;s.orderProjection.reset();s.positionProjection.reset();
+  s.stream?.abort();s.fast=null;s.streamKey=ids;s.orderProjection.reset();s.positionProjection.reset();
   patch(s,{snapshot:s.snapshot,orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});
   const controller=new AbortController();s.stream=controller;
   patch(s,{userStream:'Connecting User stream',userDiagnostics:null});
@@ -181,24 +181,32 @@ function LiveAccountMirror({visible,onActivity}){
   let failures=0;
   const run=async()=>{
    let terminal=false,connectedAt=null,retryAfter=0;
+   const health={generation:{},connected:false,baselineReady:false,unsafe:false,diagnostics:null};s.fast=health;
    try{
     await readMirrorEvents(null,s.id,controller.signal,batch=>{
      if(!valid())return;
      if(batch.status==='revoked'||batch.revoked){stopProvider(s.id,'Provider session revoked — authenticate through the journal, then reconnect');setError('Provider session revoked — authenticate through the journal, then reconnect.');return;}
      if(batch.status==='disconnected')terminal=true;
      const receivedAt=Date.now();if(batch.status==='connected'&&connectedAt===null)connectedAt=receivedAt;
+     const diagnostics=userStreamDiagnostics(health.diagnostics,batch,receivedAt);
+     health.connected=batch.status==='connected';
+     if(!health.connected)health.baselineReady=false;
+     if(batch.orderOverflow||batch.positionOverflow||!Array.isArray(batch.orders)||!Array.isArray(batch.positions)||!diagnostics||diagnostics.lastRelayAt!==receivedAt||diagnostics.rejectedOrders!==0||diagnostics.rejectedPositions!==0||diagnostics.unrecognizedCount!==0||diagnostics.rejectedTrades!==0||batch.truncated)health.unsafe=true;
+     health.diagnostics=diagnostics;
       patch(s,old=>({userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · '+streamReason(batch.reason),userDiagnostics:userStreamDiagnostics(old.userDiagnostics,batch,receivedAt)}));
      if(batch.status==='connected'&&Array.isArray(batch.orders)&&!batch.orderOverflow){
-      if(!s.orderProjection.apply(s.snapshot,batch.orders))s.orderProjection.reset();
+      if(!s.orderProjection.apply(s.snapshot,batch.orders)){health.unsafe=true;s.orderProjection.reset();}
      }else if(batch.status==='disconnected'||batch.orderOverflow)s.orderProjection.reset();
      if(batch.status==='connected'&&Array.isArray(batch.positions)&&!batch.positionOverflow){
-      if(!s.positionProjection.apply(s.snapshot,batch.positions))s.positionProjection.reset();
+      if(!s.positionProjection.apply(s.snapshot,batch.positions)){health.unsafe=true;s.positionProjection.reset();}
      }else if(batch.status==='disconnected'||batch.positionOverflow)s.positionProjection.reset();
      patch(s,{snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});
      if(batch.dirty)invalidate(s);
     });
+    health.connected=false;health.baselineReady=false;
     if(valid()&&!terminal){s.orderProjection.reset();s.positionProjection.reset();patch(s,{userStream:'User stream disconnected · event relay ended',snapshot:s.snapshot,orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});}
    }catch(e){
+    health.connected=false;health.baselineReady=false;
     if(!valid())return;
     if(e.status===403){forgetAccess();setError('Live access expired. Unlock again.');return;}
     if(e.status===401||e.status===404){stopProvider(s.id,'Stored provider session unavailable — authenticate through the journal, then reconnect');return;}
@@ -222,12 +230,13 @@ function LiveAccountMirror({visible,onActivity}){
   if(sessions.current.get(s.id)!==s||s.running)return;
   clearTimeout(s.timer);s.running=true;s.dirty=false;patch(s,{busy:true,status:'Refreshing',lastRestStartedAt:Date.now()});
   let delay=30000;
-  const orderBarrier=s.orderProjection.barrier(),positionBarrier=s.positionProjection.barrier();
+  const orderBarrier=s.orderProjection.barrier(),positionBarrier=s.positionProjection.barrier(),health=s.fast?.connected?s.fast:null;
   try{
    const data=await liveRequest('mirror',null,{connectionId:s.id},s.controller.signal);
    if(sessions.current.get(s.id)!==s)return;
    s.snapshot=mergeMirrorSnapshot(s.snapshot,data);
    s.orderProjection.reconcile(s.snapshot,orderBarrier);s.positionProjection.reconcile(s.snapshot,positionBarrier);
+   s.fastStale=false;if(health&&s.fast===health&&health.connected&&!health.unsafe)health.baselineReady=true;
    patch(s,old=>({snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats(),lastRestCompletedAt:Date.now(),stale:false,retryAt:null,error:'',status:data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Connected',advisories:Object.fromEntries(Object.entries(old.advisories??{}).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false)))}));
    startUserStream(s,data);
    delay=data.nextPollMs+250;s.earliest=Date.now()+Math.max(3000,data.minPollMs??data.nextPollMs)+250;
@@ -236,6 +245,7 @@ function LiveAccountMirror({visible,onActivity}){
    if(e.status===403){forgetAccess();setError(e.message);return;}
    if([401,404].includes(e.status)){stopProvider(s.id,e.message);setError(e.message);return;}
    if(e.status===429)delay=(e.retryAfterMs??60000)+500;
+   s.fastStale=true;if(s.fast)s.fast.baselineReady=false;
    patch(s,{error:e.message,stale:true,status:e.status===429?'Waiting for retry':'Unavailable',retryAt:e.status===429?Date.now()+delay:null});
    s.earliest=Date.now()+delay;
   }finally{
@@ -269,6 +279,12 @@ function LiveAccountMirror({visible,onActivity}){
  const readMarketStream=useCallback((ids,signal,onBatch)=>readMarketEvents(null,connectionId,ids,signal,onBatch),[connectionId]);
  const onStreamRevoked=useCallback(()=>{stopProvider(connectionId,'Provider session revoked — authenticate through the journal, then reconnect');setError('Provider session revoked — authenticate through the journal, then reconnect.');},[connectionId,stopProvider]);
  const refresh=()=>{const s=sessions.current.get(connectionId);if(s)invalidate(s);};
+ const getPracticeFastView=useCallback(()=>{
+  const s=sessions.current.get(connectionId),h=s?.fast;
+  if(!s||!h||s.controller.signal.aborted||s.stream?.signal.aborted)return null;
+  const o=s.orderProjection.stats(),p=s.positionProjection.stats();
+  return {mode:s.mode,userStream:h.connected?'User WebSocket connected':'disconnected',stale:s.fastStale!==false,generation:h.generation,baselineReady:h.baselineReady,unsafe:h.unsafe,snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),diagnostics:h.diagnostics,orderConflicts:o.conflicts,positionConflicts:p.conflicts,orderRejected:o.rejected,positionRejected:p.rejected};
+ },[connectionId]);
  const copyUserDiagnostics=async()=>{
   try{
    if(current?.mode!=='websocket'||!current.userDiagnostics)throw Error('User stream diagnostics unavailable');
@@ -314,7 +330,7 @@ function LiveAccountMirror({visible,onActivity}){
  const selectedGroup=connections?.find(c=>c.id===connectionId)?.label??'TopstepX';
  const openSettings=()=>{setMonitorDraft(snapshot?.monitorIds??null);setMonitorEditing(true);};
  return <>
-  <LiveMirrorWorkspace key={connectionId||'disconnected'} chartEnabled={!!current} connectionId={connectionId} transport={current?.mode??'rest'} streamComparisonView={{mode:current?.mode,userStream:current?.userStream,stale:current?.stale,snapshot,diagnostics:current?.userDiagnostics,orderConflicts:current?.orderProjection?.conflicts,positionConflicts:current?.positionProjection?.conflicts,orderRejected:current?.orderProjection?.rejected,positionRejected:current?.positionProjection?.rejected}} requestMarket={requestMarket} requestJournalHistory={requestJournalHistory} requestChartExecutions={requestChartExecutions} visible={visible} readMarketStream={readMarketStream} onChartStatus={onChartStatus} onStreamRevoked={onStreamRevoked} snapshot={snapshot} journalStatistics={journal?.data??null} journalStatisticsStatus={journal?.status??'loading'} selected={selected} selectedKey={selectedKey} flushLayoutRef={flushLayoutRef} chartActionsRef={chartActionsRef} onChartDetails={onChartDetails} setSelected={selectAccount} accountGroups={groups} group={selectedGroup} refresh={refresh} busy={current?.busy} stale={current?.stale} locked={!connections} status={current?current.status+(current.userStream?' · '+current.userStream:''):connections?'No provider connected':'Locked'} advisories={current?.advisories??{}} onAdvisory={(id,action)=>setStates(old=>old[connectionId]?{...old,[connectionId]:{...old[connectionId],advisories:{...old[connectionId].advisories,[id]:updateAdvisory(old[connectionId].advisories[id],action)}}}:old)}
+  <LiveMirrorWorkspace key={connectionId||'disconnected'} chartEnabled={!!current} connectionId={connectionId} transport={current?.mode??'rest'} getPracticeFastView={getPracticeFastView} streamComparisonView={{mode:current?.mode,userStream:current?.userStream,stale:current?.stale,snapshot,diagnostics:current?.userDiagnostics,orderConflicts:current?.orderProjection?.conflicts,positionConflicts:current?.positionProjection?.conflicts,orderRejected:current?.orderProjection?.rejected,positionRejected:current?.positionProjection?.rejected}} requestMarket={requestMarket} requestJournalHistory={requestJournalHistory} requestChartExecutions={requestChartExecutions} visible={visible} readMarketStream={readMarketStream} onChartStatus={onChartStatus} onStreamRevoked={onStreamRevoked} snapshot={snapshot} journalStatistics={journal?.data??null} journalStatisticsStatus={journal?.status??'loading'} selected={selected} selectedKey={selectedKey} flushLayoutRef={flushLayoutRef} chartActionsRef={chartActionsRef} onChartDetails={onChartDetails} setSelected={selectAccount} accountGroups={groups} group={selectedGroup} refresh={refresh} busy={current?.busy} stale={current?.stale} locked={!connections} status={current?current.status+(current.userStream?' · '+current.userStream:''):connections?'No provider connected':'Locked'} advisories={current?.advisories??{}} onAdvisory={(id,action)=>setStates(old=>old[connectionId]?{...old,[connectionId]:{...old[connectionId],advisories:{...old[connectionId].advisories,[id]:updateAdvisory(old[connectionId].advisories[id],action)}}}:old)}
    left={connections?<div ref={menuRef} className="relative">
     <button type="button" className={headerButton} aria-expanded={showConnections} onClick={()=>{setShowConnections(v=>!v);if(!showConnections)void refreshConnections();}}>Connections{active?' · '+Object.keys(states).length:''}</button>
     {showConnections&&<div className="absolute left-0 top-full mt-2 w-[min(360px,calc(100vw-32px))] z-50 border border-border bg-bg-surface rounded-lg shadow-xl p-3 space-y-3 max-h-[70vh] overflow-y-auto">

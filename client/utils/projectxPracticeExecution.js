@@ -2,6 +2,7 @@
 // personal-device entry adapter; no Babylon order endpoint.
 const {post,secureOrigin}=require('./liveDiagnostics');
 const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
+const {createPracticeFastPreflight}=require('./practiceFastPreflight');
 // Native bracket attestations keep the established two-snapshot workflow.
 const directAction=action=>['place','modify','cancel','close','partialClose','breakeven'].includes(action?.kind)&&action.brackets===undefined;
 const PREVIEW_MS=15000;
@@ -255,7 +256,7 @@ function ordinaryPendingVerification(ack){
  const o=c.orders[0];
  return o.id===b.orderId&&o.accountId===c.accountId&&o.contractId===c.contractId&&[1,4].includes(o.type)&&[1,6].includes(o.status)&&o.fillVolume===0&&o.parentOrderId==null&&o.linkedOrderId==null;
 }
-function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
+function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,fastPreflight,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
  if(typeof read!=='function'||typeof send!=='function')fail('Direct device adapter required.');
  let pending=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null;
  const active=()=>!signal?.aborted;
@@ -306,6 +307,16 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   busy=true;resetAttempt();
   try{
    const started=clock(),until=now()+PREVIEW_MS;
+   // Only an explicitly opted-in, short-lived, complete anchored book may
+   // avoid preflight. A failed candidate is never a provider mutation.
+   let fast=null,preparedFast=null;
+   try{fast=fastPreflight?.(action)??null;if(fast?.valid())preparedFast=prepare(action,fast.context);}catch{fast=null;}
+   if(fast&&preparedFast&&!requiresCancellationReview(preparedFast.action,fast.context)){
+    const allowed=()=>skipPracticeConfirmation(preparedFast.action,getPreferences(),false);
+    if(!allowed())fail('Practice confirmation preference changed. Review again.');
+    const result=await sendValidated(preparedFast.command,fast.context,until,started,clock(),allowed,fast.valid);
+    if(!result.fastFallback)return {...result,preflightSource:'websocket-anchored'};
+   }
    const context=await read(),stateDone=clock();
    if(!active()||now()>=until)fail('Practice confirmation expired.');
    const prepared=prepare(action,context);
@@ -314,10 +325,11 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    const safetyReview=requiresCancellationReview(prepared.action,context);
    const allowed=()=>skipPracticeConfirmation(prepared.action,getPreferences(),safetyReview);
    if(!allowed())return {reviewTicket:review(prepared.action,prepared.command,context)};
-   return await sendValidated(prepared.command,context,until,started,stateDone,allowed);
+   const result=await sendValidated(prepared.command,context,until,started,stateDone,allowed);
+   return fastPreflight?{...result,preflightSource:'rest'}:result;
   }finally{busy=false;}
  }
- async function sendValidated(command,context,until,started,stateDone,allowDirect){
+ async function sendValidated(command,context,until,started,stateDone,allowDirect,validateFast){
    // Verify the current RR browser grant before creating a durable attempt.
    // A denial here is known not to have reached the provider.
    const authStarted=clock();
@@ -329,6 +341,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    // Never replay the request; even an acknowledged request needs fresh state.
    if(!active()||now()>=until)fail('Practice confirmation expired.');
    if(allowDirect&&!allowDirect())fail('Practice confirmation preference changed. Review again.');
+   if(validateFast){let valid=false;try{valid=validateFast()===true;}catch{}if(!valid)return {fastFallback:true};}
    const authDone=clock();
    const sentAt=now();
    const attempt={command,context,sentAt,orderId:command.body.orderId??null,acknowledged:false};
@@ -693,7 +706,7 @@ async function sendPracticeMutation(route,body,token,signal,fetcher){
 // The caller must bind the device session to the selected
 // account/contract and invalidate it on workspace/connection changes.
 // isReady must synchronously check the current UI identity and feed gate.
-async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,accountId,contractId,secure,signal,isReady,isReadReady=isReady,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now}){
+async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,accountId,contractId,secure,signal,isReady,isReadReady=isReady,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,getFastView,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now}){
  if(!secure||!id(accountId)||!contract(contractId)||typeof getDeviceToken!=='function'&&(!username||!apiKey)||!signal||typeof isReady!=='function'||signal.aborted)fail('Secure personal-device execution unavailable.');
  let token=typeof getDeviceToken==='function'?await getDeviceToken(): (await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher)).token;
  username='';apiKey='';getDeviceToken=null;
@@ -702,15 +715,20 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
  signal.addEventListener('abort',clear,{once:true});
  const ready=purpose=>{if(signal.aborted||!token||(purpose==='reconcile'?isReadReady:isReady)({accountId,contractId})!==true)fail('Practice execution not ready.');};
  let previouslyVerified=false;
+ const readView=()=>{try{return typeof getFastView==='function'?getFastView():null;}catch{return null;}};
+ const fast=durable&&includeSuspended&&!recovery&&typeof getFastView==='function'?createPracticeFastPreflight({getView:readView,now}):null;
  const read=async(purpose)=>{
   ready(purpose);
+  const start=now(),before=readView();fast?.clear();
   const snapshot=await readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now,previouslyVerified,includeSuspended});
-  ready(purpose);previouslyVerified=true;return snapshot;
+  ready(purpose);previouslyVerified=true;
+  fast?.capture(snapshot,start,before,readView());
+  return snapshot;
  };
  // Connection verifies account and contract via direct read-only state; market
  // readiness is still required by preview, confirmation and mutation transport.
  try{await read('reconcile');}catch(e){clear();signal.removeEventListener('abort',clear);throw e;}
- const engine=createPracticeExecution({read,signal,now,authorizeMutation:authorizeMutation?async()=>{if(await authorizeMutation()!==true)return false;ready();return true;}:undefined,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,recovery,durable,readProtectedCloseEvidence:async ack=>{ready('reconcile');const evidence=await readProtectedCloseEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},readReductionEvidence:async ack=>{ready('reconcile');const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
+ const engine=createPracticeExecution({read,signal,now,authorizeMutation:authorizeMutation?async()=>{if(await authorizeMutation()!==true)return false;ready();return true;}:undefined,beforeSend:attempt=>{fast?.clear();beforeSend?.(attempt);},onAcknowledged,onVerified,makeTag,observePreflight,fastPreflight:fast?action=>fast.candidate(action):undefined,recovery,durable,readProtectedCloseEvidence:async ack=>{ready('reconcile');const evidence=await readProtectedCloseEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},readReductionEvidence:async ack=>{ready('reconcile');const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
  // Read-only evidence stays scoped to the existing authenticated device.
  // It does not touch pending commands or the durable interlock.
  const inspectProtection=async()=>summarizePracticeProtection(await read('reconcile'));

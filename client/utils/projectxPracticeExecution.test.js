@@ -1223,3 +1223,19 @@ test('parallel verification keeps the lock until both reads settle and preserves
  await checked;
  assert.equal(engine.locked(),true);assert.equal(sends,1);
 });
+
+test('opt-in anchored direct send avoids a fresh REST read and still authorizes, marks and verifies',async()=>{
+ const {defaultConfirmations}=require('./practiceConfirmationPreferences');
+ let reads=0,sends=0,auths=0,marks=0;
+ const c=context(),prefs={...defaultConfirmations(),pending:false};
+ const engine=createPracticeExecution({read:async()=>{reads++;return c;},fastPreflight:()=>({context:c,valid:()=>true}),authorizeMutation:async()=>{auths++;return true;},beforeSend:()=>marks++,send:async()=>{sends++;return {success:true,errorCode:0,orderId:42};}});
+ const result=await engine.submitDirect(place,()=>prefs);
+ assert.equal(result.preflightSource,'websocket-anchored');assert.equal(reads,0);assert.equal(auths,1);assert.equal(marks,1);assert.equal(sends,1);assert.equal(engine.locked(),true);
+});
+test('stream change during authorization falls back to one direct REST preflight, with only one durable mark and send',async()=>{
+ const {defaultConfirmations}=require('./practiceConfirmationPreferences');
+ const prefs={...defaultConfirmations(),pending:false};let valid=true,reads=0,auths=0,marks=0,sends=0;
+ const c=context(),engine=createPracticeExecution({read:async()=>{reads++;return c;},fastPreflight:()=>({context:c,valid:()=>valid}),authorizeMutation:async()=>{auths++;valid=false;return true;},beforeSend:()=>marks++,send:async()=>{sends++;return {success:true,errorCode:0,orderId:42};}});
+ const result=await engine.submitDirect(place,()=>prefs);
+ assert.equal(result.preflightSource,'rest');assert.equal(reads,1);assert.equal(auths,2);assert.equal(marks,1);assert.equal(sends,1);
+});

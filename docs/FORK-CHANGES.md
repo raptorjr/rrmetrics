@@ -1169,3 +1169,7 @@ Owner confirmed chart quantity editing works and requested fewer dialogs. The ex
 ### Practice execution responsiveness (December 10)
 
 Overlap the independent post-ack evidence and complete fresh book reads for ordinary flat pending-entry actions, with exact matching, ordered fallback for unusual outcomes, and unchanged mutation/lock boundaries. Add read-only User Hub versus direct preflight comparison and a sanitized Copy order timings button. Streaming projections remain advisory for execution. No new authentication, provider subscriptions or automatic order submissions.
+
+### Experimental Practice fast preflight (December 10)
+
+Temporary explicit Practice ticket opt-in reuses only recent complete direct REST anchors when synchronous live User Hub book and health agree. Flat entries and ordinary single unlinked, unfilled order amendments/cancellation only. Exact account/contract, previous order facts, age, stream generation, health and per-action authorization checked before the same durable single-send path; automatic REST fallback on mismatch. Existing full reconciliation remains mandatory. Experimental, not a gap-free stream guarantee. No actual deployment/provider orders.
