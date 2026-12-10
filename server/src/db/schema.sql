@@ -698,6 +698,14 @@ CREATE TABLE IF NOT EXISTS archived_strategy_rules (
  rule_id TEXT PRIMARY KEY REFERENCES strategy_rules(id) ON DELETE CASCADE, archived_at TEXT NOT NULL
 );
 
+-- Optional original drawing observations can also belong to an open trade.
+CREATE TABLE IF NOT EXISTS replay_drawing_snapshots (
+ session_id TEXT NOT NULL REFERENCES replay_sessions(id) ON DELETE CASCADE,
+ trade_id TEXT NOT NULL, fill_index INTEGER NOT NULL CHECK(fill_index>=0),
+ market_key TEXT NOT NULL, fill_time INTEGER NOT NULL, drawings_json TEXT NOT NULL,
+ PRIMARY KEY(session_id,trade_id,fill_index)
+);
+
 -- Retrospective reviews are independent of immutable saved replay executions.
 CREATE TABLE IF NOT EXISTS replay_trade_reviews (
  session_id TEXT NOT NULL, trade_id TEXT NOT NULL,

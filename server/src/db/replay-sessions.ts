@@ -1,4 +1,5 @@
 import { validManagementObservations } from './replay-reviews';
+import {saveReplayDrawingSnapshots} from './replay-drawing-snapshots';
 import { getPublishedStrategy, resolveStrategyPolicy } from './strategy-catalogue';
 import { validStrategyCheckpoint } from './replay-strategy';
 import { findRiskProfile, readRiskAssignment, recordRiskAssignment, readRiskHistory, RULE_IDS, type RiskProfile } from './risk-profiles';
@@ -427,7 +428,7 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
     || (c.position != null && !position(c.position)) || (c.pendingOrder != null && !pending(c.pendingOrder))
     || !record(c.layout) || c.layout.kind !== 'grid' || c.layout.v !== 1 || !Array.isArray(c.layout.cells) || c.layout.cells.length > 4
     || trades.length > 20000 || !trades.every(trade) || new Set(trades.map(t=>t.id)).size !== trades.length
-    || JSON.stringify(input).length > MAX_CHECKPOINT) return {error:'Invalid or oversized checkpoint.',status:400} as const;
+    || JSON.stringify({...input,drawingSnapshots:undefined}).length > MAX_CHECKPOINT) return {error:'Invalid or oversized checkpoint.',status:400} as const;
   return db.transaction(() => {
     const row = rowFor(db,owner,session);
     if (!row) return {error:'Session not found.',status:404} as const;
@@ -468,11 +469,13 @@ export function saveReplaySession(db: Db, owner: string, session: string, input:
       db.prepare('DELETE FROM replay_risk_assignment_history WHERE session_id=?').run(session);
       if(currentRisk.id!=='unrestricted')recordRiskAssignment(db,m.accountId,session,currentRisk,c.time,0);
       db.prepare('DELETE FROM replay_concentration_observations WHERE session_id=?').run(session);
+    db.prepare('DELETE FROM replay_drawing_snapshots WHERE session_id=?').run(session);
       db.prepare('DELETE FROM replay_session_trades WHERE session_id=?').run(session);
     }
     commitSnapshot(db,row,c,trades);
     const concentrationIgnored=restart?0:saveConcentrationEvidence(db,row,c,prior,trades,existing,input.concentrationObservations);
-    return { revision: row.revision+1, ...(concentrationIgnored?{concentrationIgnored}:{}) };
+    const drawingSnapshotsIgnored=restart?0:saveReplayDrawingSnapshots(db,row.id,c,executionSummary(prior).positions,executionSummary(c).positions,trades,existing,input.drawingSnapshots);
+    return { revision: row.revision+1, ...(concentrationIgnored?{concentrationIgnored}:{}),...(drawingSnapshotsIgnored?{drawingSnapshotsIgnored}:{}) };
   })();
 }
 
@@ -632,9 +635,9 @@ export async function upgradeLegacyReplaySession(db:Db,owner:string,session:stri
 
 export async function saveMultiMarketReplaySession(db:Db,owner:string,session:string,input:unknown,normalizedDir?:string){
  if(!record(input)||!integer(input.revision)||input.revision<0||!record(input.checkpoint)||!Array.isArray(input.trades)
-  ||Object.keys(input).some(k=>!['revision','checkpoint','trades','concentrationObservations','navigation'].includes(k))||JSON.stringify(input).length>MAX_CHECKPOINT)return {error:'Invalid or oversized multi-market checkpoint.',status:400} as const;
+  ||Object.keys(input).some(k=>!['revision','checkpoint','trades','concentrationObservations','drawingSnapshots','navigation'].includes(k))||JSON.stringify({...input,drawingSnapshots:undefined}).length>MAX_CHECKPOINT)return {error:'Invalid or oversized multi-market checkpoint.',status:400} as const;
  const c=input.checkpoint,trades=input.trades as Json[],navigation=input.navigation;
- if(navigation!==undefined&&(!['seek','restart'].includes(String(navigation))||typeof navigation!=='string'||input.concentrationObservations!==undefined))return {error:'Invalid replay navigation request.',status:400} as const;
+ if(navigation!==undefined&&(!['seek','restart'].includes(String(navigation))||typeof navigation!=='string'||input.concentrationObservations!==undefined||input.drawingSnapshots!==undefined))return {error:'Invalid replay navigation request.',status:400} as const;
  try{
   validateMarketExecution(c,trades);
   if(!v2Workspace(c))throw Error('Invalid replay workspace.');
@@ -711,10 +714,12 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
    db.prepare('DELETE FROM replay_risk_assignment_history WHERE session_id=?').run(session);
    if(currentRisk.id!=='unrestricted')recordRiskAssignment(db,account,session,currentRisk,c.cursor.clock-1,0);
    db.prepare('DELETE FROM replay_concentration_observations WHERE session_id=?').run(session);
+    db.prepare('DELETE FROM replay_drawing_snapshots WHERE session_id=?').run(session);
    db.prepare('DELETE FROM replay_session_trades WHERE session_id=?').run(session);
   }
   commitSnapshot(db,row,c,trades);
   const concentrationIgnored=restart?0:saveConcentrationEvidence(db,row,c,prior,trades,existing,input.concentrationObservations);
-  return {revision:row.revision+1,...(concentrationIgnored?{concentrationIgnored}:{})};
+    const drawingSnapshotsIgnored=restart?0:saveReplayDrawingSnapshots(db,row.id,c,executionSummary(prior).positions,executionSummary(c).positions,trades,existing,input.drawingSnapshots);
+  return {revision:row.revision+1,...(concentrationIgnored?{concentrationIgnored}:{}),...(drawingSnapshotsIgnored?{drawingSnapshotsIgnored}:{})};
  })();
 }
