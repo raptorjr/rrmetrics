@@ -2,7 +2,7 @@ const React=require('react');
 const {useState,useEffect,useLayoutEffect,useRef,useMemo}=React;
 const {ChartWidget}=require('@tradecanvas/chart/widget');
 const {authFetch}=require('../../helper');
-const {chartPalette,readChartTheme,resolveChartTheme}=require('../../utils/replayChartTheme');
+const {chartPalette,readChartTheme,resolveChartTheme,applyReviewChartTheme}=require('../../utils/replayChartTheme');
 const {getAppliedTheme}=require('../../../shared/appThemes');
 const {getDisplayTimeZone}=require('../../utils/dateUtils');
 const {practiceTimeLabel,replayChartTimeFormatter,practiceMarkets}=require('../../utils/replayPracticeMask');
@@ -12,7 +12,6 @@ const {loadReviewSource,readReviewWindow,clipReviewWindow}=require('../../utils/
 const {customChartPlugins:sessionPlugins}=require('../../utils/sessionsIndicator');
 const {VOLUME_ID,volumeChartPlugins}=require('../../utils/volumeIndicator');
 const customChartPlugins=[...sessionPlugins,...volumeChartPlugins];
-const {ReviewTradeProgress}=require('./ReviewTradeProgress');
 const {restoreReviewChartObservation}=require('../../utils/reviewChartObservation');
 const {applyChartMarketPrecision,marketDecimals}=require('../../utils/marketPriceFormat');
 const reviewFeatures={
@@ -59,7 +58,7 @@ function ReviewChartView({result,source,session,timeframe,onTimeframe,drawingSna
    chart.addIndicator(VOLUME_ID);
    // Match both the chart and widget chrome to the workspace palette,
    // including appearance changes while the modal is open.
-   const applyTheme=()=>widget?.setTheme(chartPalette(getAppliedTheme(),resolveChartTheme(readChartTheme(),document.documentElement.dataset.theme)));
+   const applyTheme=()=>{if(widget)applyReviewChartTheme(widget,getAppliedTheme(),document.documentElement.dataset.theme);};
    applyTheme();observer=new MutationObserver(applyTheme);
    observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-appearance-colors']});
    widgetRef.current=widget;
@@ -93,11 +92,11 @@ function ReviewChartView({result,source,session,timeframe,onTimeframe,drawingSna
  },[source,session,drawingSnapshot]);
  return <div className="relative flex-1 min-h-0 min-w-0">
   {drawingError&&<p role="status" className="absolute top-1 left-2 z-10 text-xs text-warning">{drawingError}</p>}
-  <div ref={host} className={'absolute inset-0 '+(!result?'invisible':'')}/>
+  <div data-review-workspace ref={host} className={'absolute inset-0 '+(!result?'invisible':'')}/>
   {error&&<p role="alert" className="absolute inset-0 flex items-center justify-center bg-bg-surface text-sm text-negative p-4">{error}</p>}
  </div>;
 }
-function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey,drawingSnapshot=null,drawingStatus='ready',showProgress=false}){
+function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey,drawingSnapshot=null,drawingStatus='ready',onProgress}){
  const [source,setSource]=useState(null),[result,setResult]=useState(null),[sourceError,setSourceError]=useState(''),[windowError,setWindowError]=useState(''),[retry,setRetry]=useState(0);
  const [timeframe,setTimeframe]=useState('1m');
  const latest=useRef(null),timer=useRef(null),active=useRef(null),generation=useRef(0);
@@ -135,6 +134,9 @@ function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey,drawingSna
  const displayed=exact?result.data:clipped??(safePrevious?result.data:null);
  const displayedDrawing=ready?drawingSnapshot:safePrevious?result.drawingSnapshot:null;
  const error=sourceError||windowError;
+ // Only publish data for the exact revealed decision. The parent owns the
+ // independent progression panel, so a pending request cannot resize the chart.
+ useLayoutEffect(()=>{onProgress?.({decisionKey,source,result:ready&&!error?displayed:null});},[onProgress,decisionKey,source,ready,displayed,error]);
  return <div className="flex flex-col min-h-0 h-full gap-2">
   <div className="flex items-center justify-between flex-wrap gap-2 text-xs text-text-secondary shrink-0"><span>Market context · {practiceTimeLabel(reveal.time,session)}</span><span>Read-only · future bars hidden</span></div>
   <div className="relative flex-1 min-h-0 flex flex-col">
@@ -144,9 +146,7 @@ function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey,drawingSna
    </div>}
    {!ready&&displayed&&!error&&<div className="absolute top-12 right-3 z-20 pointer-events-none rounded-md border border-border bg-bg-surface shadow-sm px-2.5 py-1.5 text-[11px] text-text-secondary flex items-center gap-2" role="status"><span aria-hidden="true" className="w-3 h-3 rounded-full border border-border border-t-accent animate-spin"/>Updating chart…</div>}
   </div>
-  {showProgress&&<ReviewTradeProgress trade={trade} result={ready?displayed:null} reveal={reveal} source={source}/>}
-  {displayed&&displayed.truncated&&<p className="shrink-0 text-xs text-warning">Long trade: displaying the most recent 120,000 source bars. Earlier executions may be outside the chart window.</p>}
-  <p className="text-[11px] text-text-secondary shrink-0">Reconstructed at the original replay bar resolution, not a tick-by-tick reconstruction. {drawingStatus==='loading'?'Loading original drawing evidence…':drawingStatus==='error'?'Original drawing evidence unavailable.':displayedDrawing?'Original drawings observed at '+practiceTimeLabel(displayedDrawing.time,session)+'.':'No original drawing snapshot recorded for this decision.'} {displayedDrawing?.chartSetup?'Original indicators and settings recorded.':'Original indicator setup was not recorded.'} Review annotations are temporary; changing snapshot replaces them.</p>
+  <div className="shrink-0 h-12 overflow-y-auto text-[11px] text-text-secondary" aria-label="Chart evidence details">{displayed?.truncated&&<p className="text-warning">Long trade: displaying the most recent 120,000 source bars. Earlier executions may be outside the chart window.</p>}<p>Reconstructed at the original replay bar resolution, not a tick-by-tick reconstruction. {drawingStatus==='loading'?'Loading original drawing evidence…':drawingStatus==='error'?'Original drawing evidence unavailable.':displayedDrawing?'Original drawings observed at '+practiceTimeLabel(displayedDrawing.time,session)+'.':'No original drawing snapshot recorded for this decision.'} {displayedDrawing?.chartSetup?'Original indicators and settings recorded.':'Original indicator setup was not recorded.'} Review annotations are temporary; changing snapshot replaces them.</p></div>
  </div>;
 }
 module.exports=ReplayReviewChart;

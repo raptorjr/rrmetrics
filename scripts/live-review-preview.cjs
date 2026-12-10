@@ -98,7 +98,7 @@ async function run(){
   await page.getByRole('button',{name:'Reviewed',exact:true}).waitFor();
   // Actual Virtual review: original indicators and drawings survive scrub
   // updates; backwards clipping never leaves a later bar in the chart.
-  await page.evaluate(()=>{localStorage.setItem('rr:replay-chart-theme','light');document.documentElement.dataset.theme='light';});
+  await page.evaluate(()=>{localStorage.removeItem('rr:replay-chart-theme');window.applyReviewFixtureTheme('dark');localStorage.setItem('rr:shared-chart-settings:v1:look:dark',JSON.stringify({'candle.upColor':'#123456'}));});
   await page.getByRole('button',{name:'Open Virtual review'}).click();
   const virtualDialog=page.getByRole('dialog',{name:'Trade review',exact:true});
   const readChart=()=>page.evaluate(()=>window.reviewChart?.());
@@ -109,20 +109,34 @@ async function run(){
   // Changing decision stages intentionally mounts another chart. Do not use
   // the destroyed entry-stage widget as the baseline for management scrubbing.
   await page.waitForFunction(readyAt,{time:virtual.entryTime*1000,excludeWidget:entryWidget});
-  const initial=await readChart();assert.equal(initial.theme.name,'light');
+  const initial=await readChart();assert.equal(initial.theme.name,'dark');assert.equal(initial.theme.background,'#1c2732');
+  assert.equal(initial.overrides['candle.upColor'],'#123456');
+  const chartRoot=virtualDialog.locator('[data-review-workspace] .tcw-root');
+  const chrome=await chartRoot.evaluate(el=>getComputedStyle(el).getPropertyValue('--tcw-bg').trim());
+  assert.equal(chrome,'rgb(28 39 50)');
   const emaId=initial.indicators.find(i=>i.id==='ema').instanceId;
   const slider=virtualDialog.getByRole('slider',{name:'Management review time'});
+  const panel=virtualDialog.getByRole('region',{name:'Trade progression',exact:true});
+  const toggle=panel.getByRole('button',{name:'Trade progression'});
+  const height=()=>chartRoot.evaluate(el=>el.getBoundingClientRect().height);
+  const beforeHeight=await height();
+  await toggle.click();await panel.getByText('Total P/L',{exact:true}).waitFor();
+  assert.equal(await height(),beforeHeight);
   await slider.fill(String(virtual.exitTime-60));
+  assert.equal(await height(),beforeHeight);
   await page.waitForFunction(t=>window.reviewChart?.()?.bars.at(-1)?.time===t, (virtual.exitTime-60)*1000);
   const forward=await readChart();assert.equal(forward.widgetId,initial.widgetId);assert.equal(forward.indicators.find(i=>i.id==='ema').instanceId,emaId);
-  await virtualDialog.getByRole('button',{name:'Show P/L',exact:true}).click();
-  await virtualDialog.getByRole('region',{name:'Trade P/L progression'}).getByText('Total P/L',{exact:true}).waitFor();
+  assert.equal(await height(),beforeHeight);
   await slider.fill(String(virtual.entryTime+60));
   await page.waitForFunction(t=>window.reviewChart?.()?.bars.at(-1)?.time===t,(virtual.entryTime+60)*1000);
   const earlier=await readChart();assert.equal(earlier.widgetId,initial.widgetId);assert.equal(earlier.indicators.find(i=>i.id==='ema').instanceId,emaId);assert.deepEqual(earlier.drawings,initial.drawings);
   assert.equal(await virtualDialog.getByText('Loading historical context…',{exact:true}).count(),0);
-  await virtualDialog.getByRole('button',{name:'Hide P/L',exact:true}).click();
-  assert.equal(await virtualDialog.getByRole('region',{name:'Trade P/L progression'}).count(),0);
+  assert.equal(await height(),beforeHeight);
+  await toggle.click();assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+  assert.equal(await panel.getByText('Total P/L',{exact:true}).count(),0);assert.equal(await height(),beforeHeight);
+  await page.evaluate(()=>window.applyReviewFixtureTheme('light'));
+  await page.waitForFunction(()=>window.reviewChart?.()?.theme.name==='light');
+  assert.equal((await readChart()).theme.background,'#ffffff');
   await virtualDialog.getByRole('button',{name:'Close',exact:true}).click();await virtualDialog.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
   console.log('Virtual review: theme, original indicator/drawing restoration, scrub identity and P/L visibility passed.');

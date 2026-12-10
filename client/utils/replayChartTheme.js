@@ -10,4 +10,20 @@ function chartPalette(theme,mode){
 }
 // TradeCanvas infers its chrome's mode from the actual chart background.
 function chartPaletteMode(theme){const c=theme.background;return [1,3,5].reduce((n,i)=>n+parseInt(c.slice(i,i+2),16),0)<384?'dark':'light';}
-module.exports={chartPalette,chartPaletteMode,normalizeChartTheme,resolveChartTheme,readChartTheme,saveChartTheme};
+// Mirror the trading grid's browser-local per-theme confirmed appearance.
+// Only apply the user style layer, never the saved layout, trading settings,
+// alerts or historical bars. TradeCanvas validates style keys and values.
+function readSharedChartLook(mode,storage){
+ try{
+  const raw=JSON.parse((storage||localStorage).getItem('rr:shared-chart-settings:v1:look:'+mode)||'null');
+  return raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
+ }catch{return {};}
+}
+function applyReviewChartTheme(widget,appTheme,appMode,storage){
+ const mode=resolveChartTheme(readChartTheme(storage),appMode);
+ widget.setTheme(chartPalette(appTheme,mode));
+ // Replace rather than merge: changing mode must not carry the other mode's
+ // user colors over, even though the widget intentionally keeps look keys.
+ widget.getChart().setOverrides(readSharedChartLook(mode,storage),{layer:'user'});
+}
+module.exports={chartPalette,chartPaletteMode,normalizeChartTheme,resolveChartTheme,readChartTheme,saveChartTheme,readSharedChartLook,applyReviewChartTheme};

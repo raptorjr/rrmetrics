@@ -868,44 +868,6 @@ const ReplayTradeCanvasGrid = ({
         :is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.connection"] { display: none !important; }
         `:''}
         :is([data-replay-workspace], [data-live-workspace]) [data-hide-navigation="true"] .tcw-nav { display: none !important; }
-        :is([data-replay-workspace], [data-live-workspace]) .tcw-root[data-tcw-theme="dark"] {
-          --tcw-bg: rgb(var(--rr-dark-bg-surface));
-          --tcw-bg-surface: rgb(var(--rr-dark-bg-page));
-          --tcw-bg-elevated: rgb(var(--rr-dark-bg-input));
-          --tcw-border: rgb(var(--rr-dark-border));
-          --tcw-border-strong: rgb(var(--rr-dark-text-tertiary));
-          --tcw-text: rgb(var(--rr-dark-text-primary));
-          --tcw-text-dim: rgb(var(--rr-dark-text-secondary));
-          --tcw-text-muted: rgb(var(--rr-dark-text-tertiary));
-          --tcw-accent: rgb(var(--rr-dark-accent));
-          --tcw-accent-fill: rgb(var(--rr-dark-accent));
-          --tcw-accent-hover: rgb(var(--rr-dark-accent-secondary));
-          --tcw-accent-ink: rgb(var(--rr-dark-accent-text));
-          --tcw-bg-overlay: rgb(var(--rr-dark-bg-surface) / .8);
-          --tcw-accent-soft: rgb(var(--rr-dark-accent) / .14);
-          --tcw-accent-glow: rgb(var(--rr-dark-accent) / .22);
-          --tcw-accent-line: rgb(var(--rr-dark-accent) / .55);
-          --tcw-hover-bg: rgb(var(--rr-dark-text-primary) / .08);
-        }
-        :is([data-replay-workspace], [data-live-workspace]) .tcw-root[data-tcw-theme="light"] {
-          --tcw-bg: rgb(var(--rr-light-bg-surface));
-          --tcw-bg-surface: rgb(var(--rr-light-bg-page));
-          --tcw-bg-elevated: rgb(var(--rr-light-bg-input));
-          --tcw-border: rgb(var(--rr-light-border));
-          --tcw-border-strong: rgb(var(--rr-light-text-tertiary));
-          --tcw-text: rgb(var(--rr-light-text-primary));
-          --tcw-text-dim: rgb(var(--rr-light-text-secondary));
-          --tcw-text-muted: rgb(var(--rr-light-text-tertiary));
-          --tcw-accent: rgb(var(--rr-light-accent));
-          --tcw-accent-fill: rgb(var(--rr-light-accent));
-          --tcw-accent-hover: rgb(var(--rr-light-accent-secondary));
-          --tcw-accent-ink: rgb(var(--rr-light-accent-text));
-          --tcw-bg-overlay: rgb(var(--rr-light-bg-surface) / .8);
-          --tcw-accent-soft: rgb(var(--rr-light-accent) / .14);
-          --tcw-accent-glow: rgb(var(--rr-light-accent) / .22);
-          --tcw-accent-line: rgb(var(--rr-light-accent) / .55);
-          --tcw-hover-bg: rgb(var(--rr-light-text-primary) / .08);
-        }
         /* Match RR's selected controls, not the library's transient hover state.
            TradeCanvas supplies the grid's authoritative aria-pressed value. */
         :is([data-replay-workspace], [data-live-workspace]) .tcw-toolbar [data-role="symbolSync"][aria-pressed="true"] {

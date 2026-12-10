@@ -5,6 +5,8 @@ const LiveTradeReview=require('../client/components/shared/LiveTradeReview');
 const ReplayTradeHistory=require('../client/components/shared/ReplayTradeHistory');
 const ReplayTradeReview=require('../client/components/shared/ReplayTradeReview');
 const {ChartWidget}=require('@tradecanvas/chart/widget');
+const {applyTheme,resolveTheme,PRESETS}=require('../shared/appThemes');
+window.applyReviewFixtureTheme=mode=>applyTheme(document.documentElement,resolveTheme(PRESETS[1],mode));
 // Fixture-only inspection of the actual mounted chart, never a production API.
 const getChart=ChartWidget.prototype.getChart,destroy=ChartWidget.prototype.destroy;
 let inspected=null,nextWidgetId=0;
@@ -14,7 +16,7 @@ ChartWidget.prototype.getChart=function(){
  if(!widgetIds.has(this))widgetIds.set(this,++nextWidgetId);
  inspected=this;
  const widgetId=widgetIds.get(this);
- window.reviewChart=()=>inspected===this?{widgetId,bars:chart.getData(),drawings:chart.getDrawings(),indicators:chart.getIndicatorSetup(),theme:chart.getTheme()}:null;
+ window.reviewChart=()=>inspected===this?{widgetId,bars:chart.getData(),drawings:chart.getDrawings(),indicators:chart.getIndicatorSetup(),theme:chart.getTheme(),overrides:chart.getOverrides({layer:'user'})}:null;
  return chart;
 };
 ChartWidget.prototype.destroy=function(...args){
