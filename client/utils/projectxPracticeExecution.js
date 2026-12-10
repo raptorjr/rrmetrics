@@ -3,7 +3,7 @@
 const {post,secureOrigin}=require('./liveDiagnostics');
 const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
 // Native bracket attestations keep the established two-snapshot workflow.
-const directAction=action=>['place','modify','cancel','close','partialClose','breakeven'].includes(action?.kind)&&action.brackets===undefined;
+const directAction=action=>['place','modify','cancel','close','partialClose','breakeven'].includes(action?.kind)&&action.brackets===undefined&&!(action.kind==='modify'&&action.quantity!==undefined);
 const PREVIEW_MS=15000;
 const id=v=>Number.isSafeInteger(v)&&v>0;
 const contract=v=>typeof v==='string'&&/^CON\.[A-Z0-9]+\.[A-Z0-9]+\.[A-Z0-9]+\.[A-Z]\d{1,4}$/.test(v);
@@ -164,6 +164,15 @@ function preparePracticeCommand(action,context){
   if(![1,4].includes(row.type)||![1,6].includes(row.status)||!size(row.size,contractId))fail('Order type or state unsupported.');
   if(action.kind==='cancel')return {route:'Order/cancel',body:{accountId,orderId:row.id}};
   if(row.fillVolume!=null&&row.fillVolume!==0)fail('Cancel the unfilled remainder before changing a partially filled order.');
+  if(action.kind==='modify'&&action.quantity!==undefined){
+   // First acceptance scope: one ordinary, completely unfilled entry and
+   // no other exposure or working/suspended orders in the account. Never
+   // send a size change to a potential native/linked protection order.
+   const oldPrice=row.type===1?row.limitPrice:row.stopPrice;
+   if(activeContract!==true||positions.length!==0||orders.length!==1||row.fillVolume!==0||row.parentOrderId!=null||row.linkedOrderId!=null||!size(action.quantity,contractId)||action.quantity===row.size||action.expectedSize!==row.size||action.expectedPrice!==oldPrice)fail('Quantity changes require one unchanged, unfilled, unlinked Practice entry in a flat account.');
+   const price=action.price===undefined?oldPrice:checkedPrice(action.price,tickSize);
+   return {route:'Order/modify',body:{accountId,orderId:row.id,size:action.quantity,...(price===oldPrice?{}:row.type===1?{limitPrice:price}:{stopPrice:price})}};
+  }
   // Price-only modification: omit quantity entirely. Position Bracket
   // quantities are provider-managed; resending the existing size can be
   // interpreted as a prohibited quantity modification. Verify size against
@@ -473,7 +482,9 @@ function flatAfterReduction(ack,state,evidence=null){
  // be terminal, with matching identity/type/side/size and fresh evidence.
  if(ack.command.route!=='Order/modify')return false;
  const old=c.orders.find(o=>o.id===ack.orderId);
- return !!old&&!!evidence&&evidence.id===old.id&&evidence.accountId===c.accountId&&evidence.contractId===c.contractId&&evidence.type===old.type&&evidence.side===old.side&&evidence.size===old.size&&[2,3,4,5].includes(evidence.status)&&Number.isSafeInteger(evidence.fillVolume)&&evidence.fillVolume>=0&&evidence.fillVolume<=old.size&&Number.isFinite(Date.parse(evidence.updateTimestamp))&&Date.parse(evidence.updateTimestamp)>=ack.sentAt-5000;
+ const requested=ack.command.body.size;
+ const allowedSize=!!old&&!!evidence&&(evidence.size===old.size||size(requested,c.contractId)&&evidence.size===requested);
+ return !!old&&!!evidence&&evidence.id===old.id&&evidence.accountId===c.accountId&&evidence.contractId===c.contractId&&evidence.type===old.type&&evidence.side===old.side&&allowedSize&&[2,3,4,5].includes(evidence.status)&&Number.isSafeInteger(evidence.fillVolume)&&evidence.fillVolume>=0&&evidence.fillVolume<=evidence.size&&Number.isFinite(Date.parse(evidence.updateTimestamp))&&Date.parse(evidence.updateTimestamp)>=ack.sentAt-5000;
 }
 function reconciliationDiagnostic(ack,state,outcome){
  const c=ack.context,old=c.positions.filter(p=>p.contractId===c.contractId),current=state.positions.filter(p=>p.contractId===c.contractId);
@@ -503,7 +514,8 @@ function reconciledOutcome(ack,state,evidence){
  if(!Number.isFinite(update)||update<sentAt-5000)return null;
  const body=command.body;
  const place=command.route==='Order/place';
- const type=place?body.type:before?.type,side=place?body.side:before?.side,qty=place?body.size:before?.size;
+ const resized=command.route==='Order/modify'&&Object.hasOwn(body,'size');
+ const type=place?body.type:before?.type,side=place?body.side:before?.side,qty=place||resized?body.size:before?.size;
  if(row.type!==type||row.side!==side||row.size!==qty||!Number.isSafeInteger(row.fillVolume)||row.fillVolume<0||row.fillVolume>qty)return null;
  const nativeBracket=place&&body.stopLossBracket&&body.takeProfitBracket;
  const children=nativeBracket?orders.filter(r=>r.parentOrderId===orderId):[];
@@ -536,9 +548,16 @@ function reconciledOutcome(ack,state,evidence){
  const open=orders.find(r=>r.id===orderId);
  if(place&&row.status===5&&row.fillVolume===0&&!open&&samePositions&&children.length===0)return 'rejected';
  if(command.route==='Order/cancel')return removed.size?'cancelled-with-linked-orders':row.fillVolume>0?'remainder-cancelled':'cancelled';
- const price=type===1?body.limitPrice:type===4?body.stopPrice:null;
+ const price=type===1?(body.limitPrice??(resized?before?.limitPrice:undefined)):type===4?(body.stopPrice??(resized?before?.stopPrice:undefined)):null;
  const matchesPrice=r=>type===2||(type===1?r.limitPrice:r.stopPrice)===price;
  if(!matchesPrice(row))return null;
+ // A size amendment is verified only as an unfilled working order with
+ // the requested size and unchanged identity/protection fields. A fill
+ // racing the modification is ambiguous; leave the durable lock in place.
+ if(resized){
+  const sameLinks=r=>r&&(r.parentOrderId??null)===(before.parentOrderId??null)&&(r.linkedOrderId??null)===(before.linkedOrderId??null);
+  if(ack.acknowledged!==true||!before||!size(qty,context.contractId)||beforePositions.length!==0||beforeOrders.length!==1||positions.length!==0||orders.length!==1||state.positions.length!==0||state.orders.length!==1||before.fillVolume!==0||before.parentOrderId!=null||before.linkedOrderId!=null||!sameLinks(row)||!sameLinks(open)||open?.fillVolume!==0)return null;
+ }
  if([1,6].includes(row.status)&&row.fillVolume===0&&open&&[1,6].includes(open.status)&&open.type===type&&open.side===side&&open.size===qty&&(open.fillVolume==null||open.fillVolume===0)&&matchesPrice(open)&&samePositions&&bracketMatches(row.status))return place?'working':'modified';
  const previous=beforePositions.length===1?beforePositions[0]:null;
  const added=previous&&previous.type===(side===0?1:2)?previous.size:0;
@@ -690,6 +709,10 @@ function validRecoveryRecord(record,accountId,contractId,now=Date.now()){
   if(route==='Order/place')return b.contractId===contractId&&[1,2,4].includes(b.type)&&[0,1].includes(b.side)&&size(b.size,contractId)&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag)&&c.orders.length===0&&(c.positions.length===0||c.positions.length===1&&!b.stopLossBracket&&!b.takeProfitBracket&&c.positions[0].type===(b.side===0?1:2)&&c.positions[0].size+b.size<=practiceQuantityCeiling(contractId));
   if(route==='Position/partialCloseContract')return b.contractId===contractId&&record.orderId===null&&(record.command.protectedClose===true?size(b.size,contractId)&&protectedCloseCandidate(c.positions,c.orders)&&b.size<c.positions[0].size:c.orders.length===0&&c.positions.length===1&&size(b.size,contractId)&&b.size<c.positions[0].size);
   if(route==='Position/closeContract')return b.contractId===contractId&&record.orderId===null&&(record.command.protectedClose===true?protectedCloseCandidate(c.positions,c.orders):c.orders.length===0&&c.positions.length===1);
+  if(route==='Order/modify'&&Object.hasOwn(b,'size')){
+   const row=c.orders.find(o=>o.id===b.orderId);
+   return id(b.orderId)&&record.orderId===b.orderId&&c.positions.length===0&&c.orders.length===1&&!!row&&[1,4].includes(row.type)&&[1,6].includes(row.status)&&row.fillVolume===0&&row.parentOrderId==null&&row.linkedOrderId==null&&size(b.size,contractId)&&b.size!==row.size;
+  }
   return id(b.orderId)&&record.orderId===b.orderId&&c.orders.some(o=>o.id===b.orderId);
  }catch{return false;}
 }

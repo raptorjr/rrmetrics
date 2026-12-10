@@ -14,7 +14,8 @@ function confirmationKind(action){
   case 'place':return action.brackets!==undefined?null:action.positionId!==undefined?'scale':action.type==='market'?'market':['limit','stop'].includes(action.type)?'pending':null;
   case 'protectedAdd':case 'protectedReduce':case 'partialClose':return 'scale';
   case 'protectedClose':case 'close':return 'close';
-  case 'modify':case 'cancel':case 'breakeven':return action.kind;
+  case 'modify':return action.quantity!==undefined?null:'modify'; // Size amendments always require explicit review.
+  case 'cancel':case 'breakeven':return action.kind;
   default:return null;
  }
 }

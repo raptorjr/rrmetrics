@@ -1088,3 +1088,54 @@ test('guarded direct device submission marks before provider write, locks on amb
  await assert.rejects(async()=>session.submitDirect(place,()=>prefs),/unavailable/);
  assert.equal(sends,1);
 });
+
+test('quantity amendments are limited to a single unchanged unfilled unlinked entry in a flat Practice account',()=>{
+ const row={...orderRow,fillVolume:0},ctx={...context(),orders:[row]};
+ const action={kind:'modify',orderId:row.id,quantity:3,expectedSize:1,expectedPrice:row.limitPrice};
+ assert.deepEqual(preparePracticeCommand(action,ctx),{route:'Order/modify',body:{accountId,orderId:row.id,size:3}});
+ assert.deepEqual(preparePracticeCommand({...action,price:3781.2},ctx).body,{accountId,orderId:row.id,size:3,limitPrice:3781.2});
+ assert.deepEqual(preparePracticeCommand({kind:'modify',orderId:row.id,price:3781.2},ctx).body,{accountId,orderId:row.id,limitPrice:3781.2});
+ const stop={...row,type:4,limitPrice:null,stopPrice:3790};
+ assert.deepEqual(preparePracticeCommand({...action,expectedPrice:3790,price:3791}, {...ctx,orders:[stop]}).body,{accountId,orderId:row.id,size:3,stopPrice:3791});
+ for(const changes of [{quantity:151},{quantity:0},{quantity:1},{expectedSize:2},{expectedPrice:3780},{quantity:1.5}]){
+  assert.throws(()=>preparePracticeCommand({...action,...changes},ctx),/Quantity changes/);
+ }
+ for(const state of [{...ctx,positions:[positionRow]},{...ctx,orders:[row,{...row,id:99}]},...([{fillVolume:undefined},{parentOrderId:99},{linkedOrderId:99},{status:8}].map(p=>({...ctx,orders:[{...row,...p}]})))]){
+  assert.throws(()=>preparePracticeCommand(action,state));
+ }
+ const {skipPracticeConfirmation,defaultConfirmations}=require('./practiceConfirmationPreferences');
+ assert.equal(skipPracticeConfirmation(action,{...defaultConfirmations(),modify:false},false),false);
+});
+test('quantity amendment sends once and releases only after matching unfilled size and price in both exact reads',async()=>{
+ const now=()=>Date.parse('2026-12-09T13:00:00Z'),row={...orderRow,fillVolume:0};
+ let state={...context(),orders:[row]},evidence=null,sends=0;
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,send:async(route,body)=>{sends++;assert.equal(route,'Order/modify');assert.deepEqual(body,{accountId,orderId:row.id,size:3});return {success:true,errorCode:0};}});
+ const action={kind:'modify',orderId:row.id,quantity:3,expectedSize:1,expectedPrice:row.limitPrice};
+ let ticket=await engine.preview(action);
+ state={...context(),orders:[{...row,size:2}]};
+ await assert.rejects(engine.confirmPracticeCommand(ticket));assert.equal(sends,0);
+ state={...context(),orders:[row]};ticket=await engine.preview(action);
+ await engine.confirmPracticeCommand(ticket);assert.equal(sends,1);
+ const updated={...row,size:3,updateTimestamp:new Date(now()).toISOString()};
+ evidence=updated;
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ state={...context(),orders:[{...updated,limitPrice:3782}]};
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ state={...context(),orders:[{...updated,fillVolume:1}],positions:[positionRow]};
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ state={...context(),orders:[{...updated,linkedOrderId:99}]};
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ state={...context(),orders:[updated]};
+ assert.equal((await engine.reconcile({release:true})).outcome,'modified');assert.equal(engine.locked(),false);assert.equal(sends,1);
+});
+test('ambiguous quantity amendment allows explicit terminal-flat recovery at original or requested size, never resends',async()=>{
+ const now=()=>Date.parse('2026-12-09T13:00:00Z'),row={...orderRow,fillVolume:0};
+ let state={...context(),orders:[row]},evidence=null,sends=0;
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,durable:true,send:async()=>{sends++;throw Error('lost response');}});
+ await assert.rejects(engine.confirmPracticeCommand(await engine.preview({kind:'modify',orderId:row.id,quantity:3,expectedSize:1,expectedPrice:row.limitPrice})),/outcome unknown/);
+ state=context();
+ evidence={...row,size:2,status:3,updateTimestamp:new Date(now()).toISOString()};
+ await assert.rejects(engine.reviewFlatRecovery());
+ evidence={...evidence,size:3};await engine.reviewFlatRecovery();await engine.confirmFlatRecovery();
+ assert.equal(engine.locked(),false);assert.equal(sends,1);
+});

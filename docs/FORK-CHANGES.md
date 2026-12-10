@@ -1151,3 +1151,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Added append-only Practice management and exit-condition observations anchored to a fresh exact open execution prefix, with chronological review stages and conservative rejection of stale/corrected identities. No automatic exit-order attribution.
 
 - Pin verified TradeCanvas preview 7861af1. Matching-symbol crosshair time and price are clipped independently; ATR and other price-unit legend/Data Window values use the instrument's precision without rounding calculations or changing RSI/volume formatting. Folded indicator panes no longer reserve axis width for hidden labels. All library CI/test workflows passed; RR integration CI pending.
+
+- Live Practice pending-order Edit supports explicit quantity amendments for a single unfilled unlinked entry in a flat account; retains price-only protection modification behavior. Always confirm size amendments and verify exact provider outcome. CI and Practice acceptance pending.
