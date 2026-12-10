@@ -1187,3 +1187,7 @@ The ordinary Practice fast path can reuse a fresh complete background REST accou
 Durable Practice recovery storage uses a bounded version-3 attempt ledger at the existing key, with per-entry identity and revision, backward-compatible v2 adoption and fail-closed handling of corruption. Single-attempt submission/recovery remains enforced until exact WebSocket event receipts and multi-attempt reconciliation/recovery are implemented. No provider action or deployment.
 
 Retain exact raw normalized User Hub order receipts apart from inherited projection fields and compare them against a pre-send stream watermark. Advisory timing report observes whether the action's explicit order event is complete at acknowledgment and REST verification. No execution decision changed.
+
+### Dependent Practice pending-order chains
+
+Ordinary single unfilled pending order actions can now continue after exact provider event proof, while a prior read-only verification is in flight. Atomic revisioned recovery chain and single mutation lock persist each action. Coalesced final-head reconciliation validates the full account state; older reads cannot release newer attempts. Recovery adopts the complete chain, never replays. Scope remains bounded same-order, flat, unlinked Practice modifications/cancellation with confirmations disabled; no independent-account or position/protection concurrency. User acceptance and CI pending.

@@ -166,3 +166,11 @@ test('routine provider verification stays out of the trading panel; diagnostics 
  assert.doesNotMatch(p,/Submitting Practice order…|Provider acknowledged ·.*Verifying outcome/);
  assert.match(p,/if\(verified.problem\)setError\(verified.problem\)/);
 });
+
+test('only direct same-order continuations can proceed while quiet verification is active',()=>{
+ const p=read('../components/pages/PracticeEntryTicket.jsx');
+ assert.match(p,/allowChainedPending:true/);assert.match(p,/session.current\?\.canContinue\?\.\(\)/);
+ assert.match(p,/!s.canContinue\?\.\(action\)\|\|!skipPracticeConfirmation/);
+ assert.match(p,/continuationAllows\('modify'\)/);assert.match(p,/continuationAllows\('cancel'\)/);
+ assert.match(p,/marketReady\|\|busy\|\|settling\|\|blocked/);
+});

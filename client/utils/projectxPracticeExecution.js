@@ -3,7 +3,8 @@
 const {post,secureOrigin}=require('./liveDiagnostics');
 const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
 const {createPracticeFastPreflight,ordinaryFastAction}=require('./practiceFastPreflight');
-const {captureOrderWatermark,observeOrderReceipt}=require('./practiceStreamReceipt');
+const {captureOrderWatermark,observeOrderReceipt,createContinuationCandidate}=require('./practiceStreamReceipt');
+const {MAX_CHAIN,MAX_CHAIN_AGE_MS,finalChainOutcome,flatChainRecovery}=require('./practicePendingChain');
 // Native bracket attestations keep the established two-snapshot workflow.
 const directAction=action=>['place','modify','cancel','close','partialClose','breakeven'].includes(action?.kind)&&action.brackets===undefined;
 const PREVIEW_MS=15000;
@@ -257,7 +258,7 @@ function ordinaryPendingVerification(ack){
  const o=c.orders[0];
  return o.id===b.orderId&&o.accountId===c.accountId&&o.contractId===c.contractId&&[1,4].includes(o.type)&&[1,6].includes(o.status)&&o.fillVolume===0&&o.parentOrderId==null&&o.linkedOrderId==null;
 }
-function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,observeReceipt,fastPreflight,fastPreflightStatus,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
+function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,observeReceipt,fastPreflight,fastPreflightStatus,continuationCandidate,isChain=()=>false,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
  if(typeof read!=='function'||typeof send!=='function')fail('Direct device adapter required.');
  let pending=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null;
  const active=()=>!signal?.aborted;
@@ -331,7 +332,27 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    return fastPreflight?{...result,preflightSource:'rest',...(fallbackReason?{fastFallbackReason:fallbackReason}:{})}:result;
   }finally{busy=false;}
  }
- async function sendValidated(command,context,until,started,stateDone,allowDirect,validateFast){
+ // One active mutation at a time. Only a precisely corroborated, ordinary
+ // same-order successor may overtake read-only verification.
+ function canContinue(action){
+  if(!active()||busy||!uncertain||recovery||!ordinaryPendingVerification(ack)||typeof continuationCandidate!=='function')return false;
+  try{return !!continuationCandidate(ack,action);}catch{return false;}
+ }
+ async function submitContinuation(action,getPreferences){
+  if(!canContinue(action)||!directAction(action)||!['modify','cancel'].includes(action.kind)||typeof getPreferences!=='function'||!skipPracticeConfirmation(action,getPreferences(),false))fail('Pending order continuation unavailable. No order sent.');
+  const candidate=continuationCandidate(ack,action);
+  if(!candidate||!candidate.valid())fail('Pending order changed. No order sent.');
+  action={...action};busy=true;resetAttempt();
+  try{
+   const started=clock(),until=now()+PREVIEW_MS,prepared=prepare(action,candidate.context);
+   const allowed=()=>skipPracticeConfirmation(prepared.action,getPreferences(),false);
+   if(requiresCancellationReview(prepared.action,candidate.context)||!ordinaryFastAction(action,candidate.context)||!allowed())fail('Pending order continuation unavailable. No order sent.');
+   const result=await sendValidated(prepared.command,candidate.context,until,started,clock(),allowed,candidate.valid,candidate.proof);
+   if(result.fastFallback)fail('Pending order changed. No order sent.');
+   return {...result,preflightSource:'websocket-chain'};
+  }finally{busy=false;}
+ }
+ async function sendValidated(command,context,until,started,stateDone,allowDirect,validateFast,predecessorProof){
    // Verify the current RR browser grant before creating a durable attempt.
    // A denial here is known not to have reached the provider.
    const authStarted=clock();
@@ -347,7 +368,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    const authDone=clock();
    const sentAt=now();
    const attempt={command,context,sentAt,orderId:command.body.orderId??null,acknowledged:false};
-   beforeSend?.(attempt);
+   beforeSend?.(attempt,predecessorProof);
    uncertain=true;ack=durable?attempt:null;
    let response;
    const sendStarted=clock();
@@ -363,6 +384,39 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    if(!acknowledged)fail('Order result not confirmed. Reconcile in TopstepX before continuing.');
    const elapsed=(a,b)=>Math.max(0,Math.round(b-a));
    return {acknowledged:true,orderId:command.route==='Order/place'?response.orderId:null,needsReconciliation:true,timings:{stateMs:elapsed(started,stateDone),authorizationMs:authorizeMutation?elapsed(authStarted,authDone):0,providerMs:elapsed(sendStarted,responseDone),totalMs:elapsed(started,clock())}};
+ }
+ // Ordinary verification is split into a read phase and an atomic
+ // commit phase. A later submission can supersede a read, but not clear
+ // or overwrite its durable predecessor record. Never reuse a stale read.
+ const canReadPendingVerification=()=>active()&&!busy&&!recovery&&ordinaryPendingVerification(ack)&&typeof readOrderEvidence==='function';
+ const currentVerification=result=>active()&&!busy&&result?.attempt===ack&&uncertain;
+ async function readPendingVerification(){
+  if(!canReadPendingVerification())fail('Practice verification unavailable.');
+  const target=ack,stale=()=>ack!==target||busy;
+  const pair=await Promise.allSettled([Promise.resolve().then(()=>readOrderEvidence(target)),Promise.resolve().then(()=>read('reconcile'))]);
+  if(!active())fail('Practice reconciliation unavailable.');
+  if(stale())return {attempt:target,superseded:true};
+  const failed=pair.find(p=>p.status==='rejected');if(failed)throw failed.reason;
+  let [evidence,state]=pair.map(p=>p.value);
+  const expected=target.command.route==='Order/place'?'working':target.command.route==='Order/modify'?'modified':'cancelled';
+  const candidate=reconciledOutcome(target,state,evidence),open=state?.orders?.find(o=>o.id===evidence?.id),unlinked=o=>!o||o.parentOrderId==null&&o.linkedOrderId==null;
+  if(candidate!==expected||state.positions.length!==0||state.orders.length!==(expected==='cancelled'?0:1)||evidence?.fillVolume!==0||!unlinked(evidence)||!unlinked(open)){
+   try{state=await read('reconcile');}catch(error){if(stale())return {attempt:target,superseded:true};throw error;}
+  }
+  if(!active())fail('Practice reconciliation unavailable.');
+  if(stale())return {attempt:target,superseded:true};
+  if(!practiceEligibility(state?.accounts,state?.accountId)||!contract(state.contractId)||!Array.isArray(state.orders)||!Array.isArray(state.positions))fail('Practice reconciliation unavailable.');
+  return {attempt:target,state,evidence,outcome:reconciledOutcome(target,state,evidence)};
+ }
+ function commitPendingVerification(result){
+  if(!currentVerification(result)||result.superseded)return {superseded:true};
+  const {state,evidence}=result;
+  let outcome=result.outcome;
+  if(isChain()&&!finalChainOutcome(ack,state,evidence,outcome))outcome=null;
+  diagnostic=reconciliationDiagnostic(ack,state,outcome);
+  try{diagnostic.streamReceipt=observeReceipt?.(ack)??null;}catch{}
+  if(outcome){onVerified?.();uncertain=false;ack=null;}
+  return {outcome,locked:uncertain};
  }
  // Explicit read-only reconciliation. An ambiguous send has no ack and
  // can never be released by this method. Even a matching result is only
@@ -424,6 +478,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
      state=confirmed;
     }
    }
+   if(isChain()&&!finalChainOutcome(ack,state,evidence,outcome))outcome=null;
    diagnostic=ack?reconciliationDiagnostic(ack,state,outcome):null;
    if(diagnostic&&observeReceipt){try{diagnostic.streamReceipt=observeReceipt(ack);}catch{}}
    // Persistently clear the owned marker before discarding the in-memory
@@ -436,12 +491,12 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
  // partial close or an exact terminal modification target may be retired
  // after external cleanup. Both reads must find the contract flat/order-free.
  async function reviewFlatRecovery(){
-  if(!active()||busy||!uncertain||!ack||!(ack.command.route==='Position/partialCloseContract'&&ack.acknowledged===true||ack.command.route==='Order/modify'&&readOrderEvidence||protectedCloseAttempt(ack)&&readProtectedCloseEvidence))fail('Flat recovery unavailable.');
+  if(!active()||busy||!uncertain||!ack||!(ack.command.route==='Position/partialCloseContract'&&ack.acknowledged===true||ack.command.route==='Order/modify'&&readOrderEvidence||isChain()&&ack.command.route==='Order/cancel'&&readOrderEvidence||protectedCloseAttempt(ack)&&readProtectedCloseEvidence))fail('Flat recovery unavailable.');
   busy=true;flatReview=null;pending=null;
   try{
-   const evidence=protectedCloseAttempt(ack)?await readProtectedCloseEvidence(ack):ack.command.route==='Order/modify'?await readOrderEvidence(ack):null;
+   const evidence=protectedCloseAttempt(ack)?await readProtectedCloseEvidence(ack):(ack.command.route==='Order/modify'||isChain()&&ack.command.route==='Order/cancel')?await readOrderEvidence(ack):null;
    const state=await read('reconcile');
-   if(!active()||!flatAfterReduction(ack,state,evidence))fail('Original contract is not verified flat.');
+   if(!active()||!(isChain()?practiceEligibility(state.accounts,ack.context.accountId)&&flatChainRecovery(ack,state,evidence):flatAfterReduction(ack,state,evidence)))fail('Original contract is not verified flat.');
    flatReview={ack,until:now()+PREVIEW_MS};return true;
   }finally{busy=false;}
  }
@@ -449,13 +504,13 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   if(!active()||busy||!flatReview||flatReview.ack!==ack||now()>=flatReview.until)fail('Flat recovery review expired.');
   const review=flatReview;flatReview=null;busy=true;
   try{
-   const evidence=protectedCloseAttempt(ack)?await readProtectedCloseEvidence(ack):ack.command.route==='Order/modify'?await readOrderEvidence(ack):null;
+   const evidence=protectedCloseAttempt(ack)?await readProtectedCloseEvidence(ack):(ack.command.route==='Order/modify'||isChain()&&ack.command.route==='Order/cancel')?await readOrderEvidence(ack):null;
    const state=await read('reconcile');
-   if(!active()||now()>=review.until||!flatAfterReduction(ack,state,evidence))fail('Original contract is not verified flat.');
+   if(!active()||now()>=review.until||!(isChain()?practiceEligibility(state.accounts,ack.context.accountId)&&flatChainRecovery(ack,state,evidence):flatAfterReduction(ack,state,evidence)))fail('Original contract is not verified flat.');
    onVerified?.();uncertain=false;ack=null;diagnostic=null;return true;
   }finally{busy=false;}
  }
- return {preview,submitDirect,streamReceipt:()=>{try{return observeReceipt?.(ack)??null;}catch{return null;}},canRetryVerification:()=>ordinaryPendingVerification(ack),requiresSafetyConfirmation:ticket=>!active()||!pending||pending.ticket!==ticket||now()>=pending.until||pending.safetyReview!==false,confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
+ return {preview,submitDirect,canContinue,submitContinuation,canReadPendingVerification,readPendingVerification,currentVerification,commitPendingVerification,streamReceipt:()=>{try{return observeReceipt?.(ack)??null;}catch{return null;}},canRetryVerification:()=>ordinaryPendingVerification(ack),requiresSafetyConfirmation:ticket=>!active()||!pending||pending.ticket!==ticket||now()>=pending.until||pending.safetyReview!==false,confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
 }
 
 const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
@@ -709,7 +764,7 @@ async function sendPracticeMutation(route,body,token,signal,fetcher){
 // The caller must bind the device session to the selected
 // account/contract and invalidate it on workspace/connection changes.
 // isReady must synchronously check the current UI identity and feed gate.
-async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,accountId,contractId,secure,signal,isReady,isReadReady=isReady,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,getFastView,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now}){
+async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,accountId,contractId,secure,signal,isReady,isReadReady=isReady,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,getFastView,allowChainedPending=false,isChain,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now}){
  if(!secure||!id(accountId)||!contract(contractId)||typeof getDeviceToken!=='function'&&(!username||!apiKey)||!signal||typeof isReady!=='function'||signal.aborted)fail('Secure personal-device execution unavailable.');
  let token=typeof getDeviceToken==='function'?await getDeviceToken(): (await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher)).token;
  username='';apiKey='';getDeviceToken=null;
@@ -720,23 +775,23 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
  let previouslyVerified=false;
  const readView=()=>{try{return typeof getFastView==='function'?getFastView():null;}catch{return null;}};
  const fast=durable&&includeSuspended&&!recovery&&typeof getFastView==='function'?createPracticeFastPreflight({getView:readView,now}):null;
- let receiptWatermark=null;
+ let receiptWatermark=null,mutationEpoch=0;
  const read=async(purpose)=>{
   ready(purpose);
-  const start=now(),before=readView();fast?.clear();
+  const start=now(),before=readView(),epoch=mutationEpoch;fast?.clear();
   const snapshot=await readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now,previouslyVerified,includeSuspended});
   ready(purpose);previouslyVerified=true;
-  fast?.capture(snapshot,start,before,readView());
+  if(epoch===mutationEpoch)fast?.capture(snapshot,start,before,readView());
   return snapshot;
  };
  // Connection verifies account and contract via direct read-only state; market
  // readiness is still required by preview, confirmation and mutation transport.
  try{await read('reconcile');}catch(e){clear();signal.removeEventListener('abort',clear);throw e;}
- const engine=createPracticeExecution({read,signal,now,authorizeMutation:authorizeMutation?async()=>{if(await authorizeMutation()!==true)return false;ready();return true;}:undefined,beforeSend:attempt=>{fast?.clear();try{receiptWatermark=captureOrderWatermark(readView(),attempt);}catch{receiptWatermark=null;}beforeSend?.(attempt);},onAcknowledged,onVerified,makeTag,observePreflight,observeReceipt:ack=>observeOrderReceipt(readView(),receiptWatermark,ack,now()),fastPreflight:fast?action=>fast.candidate(action):undefined,fastPreflightStatus:fast?()=>fast.reason():undefined,recovery,durable,readProtectedCloseEvidence:async ack=>{ready('reconcile');const evidence=await readProtectedCloseEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},readReductionEvidence:async ack=>{ready('reconcile');const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
+ const engine=createPracticeExecution({read,signal,now,authorizeMutation:authorizeMutation?async()=>{if(await authorizeMutation()!==true)return false;ready();return true;}:undefined,beforeSend:(attempt,proof)=>{fast?.clear();mutationEpoch++;const watermark=captureOrderWatermark(readView(),attempt);beforeSend?.(attempt,proof);receiptWatermark=watermark;},onAcknowledged,onVerified,makeTag,observePreflight,isChain,continuationCandidate:allowChainedPending&&fast?(ack,action)=>createContinuationCandidate(readView,receiptWatermark,ack,action,now):undefined,observeReceipt:ack=>observeOrderReceipt(readView(),receiptWatermark,ack,now()),fastPreflight:fast?action=>fast.candidate(action):undefined,fastPreflightStatus:fast?()=>fast.reason():undefined,recovery,durable,readProtectedCloseEvidence:async ack=>{ready('reconcile');const evidence=await readProtectedCloseEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},readReductionEvidence:async ack=>{ready('reconcile');const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
  // Read-only evidence stays scoped to the existing authenticated device.
  // It does not touch pending commands or the durable interlock.
  const inspectProtection=async()=>summarizePracticeProtection(await read('reconcile'));
- return {preview:engine.preview,submitDirect:engine.submitDirect,streamReceipt:engine.streamReceipt,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:engine.diagnostic,locked:()=>!token||signal.aborted||engine.locked()};
+ return {preview:engine.preview,submitDirect:engine.submitDirect,canContinue:engine.canContinue,submitContinuation:engine.submitContinuation,canReadPendingVerification:engine.canReadPendingVerification,readPendingVerification:engine.readPendingVerification,currentVerification:engine.currentVerification,commitPendingVerification:engine.commitPendingVerification,streamReceipt:engine.streamReceipt,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:engine.diagnostic,locked:()=>!token||signal.aborted||engine.locked()};
 }
 
 // First shared-ticket integration exposes only a read-only preview capability.
@@ -777,11 +832,64 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
  if(!guard)fail('Practice submission interlock unavailable.');
  const durable=management===true;
  const recovered=durable&&guard.blocked()?guard.recovery():null;
- if(guard.blocked()&&(!recovered||!validRecoveryRecord(recovered.record,options.accountId,options.contractId,(options.now??Date.now)())))fail('Practice submission interlock locked.');
- const open=()=>createPracticeDeviceExecution({...options,includeSuspended:management,durable,makeTag:durable?makeTag:undefined,recovery:recovered?.record??null,
-  beforeSend:attempt=>guard.mark(durable?practiceRecoveryRecord(attempt):null),
-  onAcknowledged:durable?attempt=>guard.updateRecord(practiceRecoveryRecord(attempt)):undefined,onVerified:()=>guard.clearVerified()});
+ if(guard.blocked()&&(!recovered||!(recovered.records??[recovered.record]).every(record=>validRecoveryRecord(record,options.accountId,options.contractId,(options.now??Date.now)()))))fail('Practice submission interlock locked.');
+ const chainEnabled=durable&&!recovered&&options.allowChainedPending===true&&typeof options.getFastView==='function';
+ const isChain=()=>!!guard.recovery()?.records;
+ const open=()=>createPracticeDeviceExecution({...options,allowChainedPending:chainEnabled,isChain,includeSuspended:management,durable,makeTag:durable?makeTag:undefined,recovery:recovered?.record??null,
+  beforeSend:(attempt,proof)=>proof?guard.appendPending(practiceRecoveryRecord(attempt),proof):guard.mark(durable?practiceRecoveryRecord(attempt):null),
+  onAcknowledged:durable?attempt=>guard.updateRecord(practiceRecoveryRecord(attempt)):undefined,onVerified:()=>isChain()?guard.clearVerifiedChain():guard.clearVerified()});
  const engine=await (recovered?guard.runRecovery(recovered.marker,open):open());
+ let background=null,submitting=null;
+ const canContinue=action=>{
+  if(!chainEnabled||!background||submitting||!guard.owns())return false;
+  const entries=guard.recoveries(),at=(options.now??Date.now)();
+  return !!entries?.length&&entries.length<MAX_CHAIN&&at>=entries[0].record.sentAt&&at-entries[0].record.sentAt<=MAX_CHAIN_AGE_MS&&engine.canContinue(action);
+ };
+ function submitDirect(action,getPreferences){
+  if(recovered||!durable||!directAction(action)||submitting||guard.blocked()&&!canContinue(action))fail('Direct Practice action unavailable.');
+  if(!chainEnabled)return guard.runNew(()=>engine.submitDirect(action,getPreferences));
+  const work=guard.runNext(continuing=>{
+   if(!continuing)return engine.submitDirect(action,getPreferences);
+   // The lock owns the latest ledger revision. Recheck the same-order
+   // event immediately before authorization and again before the send.
+   const entries=guard.recoveries(),at=(options.now??Date.now)();
+   if(!background||!guard.owns()||!entries?.length||entries.length>=MAX_CHAIN||at-entries[0].record.sentAt>MAX_CHAIN_AGE_MS||at<entries[0].record.sentAt||!engine.canContinue(action))fail('Pending order continuation unavailable. No order sent.');
+   return engine.submitContinuation(action,getPreferences);
+  });
+  const task=work.finally(()=>{if(submitting===task)submitting=null;});
+  submitting=task;return task;
+ }
+ async function reconcileLatest(){
+  // There is one coalescing read worker. A newer acknowledged mutation
+  // makes the older in-flight result obsolete; no older read may clear it.
+  for(let i=0;i<=MAX_CHAIN;i++){
+   if(submitting)await submitting.catch(()=>{});
+   if(!engine.canReadPendingVerification())return {outcome:null,locked:guard.blocked()};
+   const result=await engine.readPendingVerification();
+   if(submitting)await submitting.catch(()=>{});
+   if(result.superseded||!engine.currentVerification(result))continue;
+   try{
+    const committed=await guard.runOwned(()=>engine.commitPendingVerification(result));
+    if(committed.superseded)continue;
+    return {outcome:committed.outcome,locked:guard.blocked()||committed.locked};
+   }catch(error){
+    if(submitting||!engine.currentVerification(result))continue;
+    throw error;
+   }
+  }
+  return {outcome:null,locked:guard.blocked()};
+ }
+ function reconcile(){
+  if(background)return background;
+  if(chainEnabled&&engine.canReadPendingVerification()){
+   const task=reconcileLatest().finally(()=>{if(background===task)background=null;});
+   background=task;return task;
+  }
+  return guard.runOwned(async()=>{
+   const result=await engine.reconcile({release:true});
+   return {outcome:result.outcome,locked:guard.blocked()||result.locked};
+  });
+ }
  return Object.freeze({
   recoveryOnly:!!recovered,
   inspectProtection:engine.inspectProtection,
@@ -790,13 +898,10 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   reviewFlatRecovery:()=>guard.runOwned(()=>engine.reviewFlatRecovery()),
   confirmFlatRecovery:()=>guard.runOwned(()=>engine.confirmFlatRecovery()),
   preview:action=>{if(recovered||!(management?['place','modify','cancel','close','partialClose','breakeven','protectedClose','protectedReduce','protectedAdd']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
-  submitDirect:(action,getPreferences)=>{if(recovered||!durable||!directAction(action)||guard.blocked())fail('Direct Practice action unavailable.');return guard.runNew(()=>engine.submitDirect(action,getPreferences));},
+  submitDirect,canContinue,
   requiresSafetyConfirmation:ticket=>!!recovered||guard.blocked()||engine.requiresSafetyConfirmation(ticket),
   confirmPracticeCommand:ticket=>{if(recovered||!(management?MUTATION_ROUTES.has(ticket?.route):ticket?.route==='Order/place'))fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmPracticeCommand(ticket));},
-  reconcile:()=>guard.runOwned(async()=>{
-   const result=await engine.reconcile({release:true});
-   return {outcome:result.outcome,locked:guard.blocked()||result.locked};
-  }),
+  reconcile,
   locked:()=>!!recovered||guard.blocked()||engine.locked(),
   canReconcile:()=>guard.owns(),
   canRetryVerification:()=>guard.owns()&&!recovered&&engine.canRetryVerification()
