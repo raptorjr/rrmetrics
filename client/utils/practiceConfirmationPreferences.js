@@ -1,7 +1,7 @@
 // Missing or malformed preferences must never authorize a direct submission.
 const CONFIRMATION_OPTIONS=Object.freeze([
  ['market','Place market order'],['pending','Place pending order'],
- ['modify','Modify order / drag chart line'],['cancel','Cancel pending order'],
+ ['modify','Modify order price or quantity'],['cancel','Cancel pending order'],
  ['scale','Scale in / out'],['breakeven','Move stop to breakeven'],['close','Close position']
 ].map(Object.freeze));
 const defaultConfirmations=()=>Object.fromEntries(CONFIRMATION_OPTIONS.map(([key])=>[key,true]));
@@ -14,7 +14,7 @@ function confirmationKind(action){
   case 'place':return action.brackets!==undefined?null:action.positionId!==undefined?'scale':action.type==='market'?'market':['limit','stop'].includes(action.type)?'pending':null;
   case 'protectedAdd':case 'protectedReduce':case 'partialClose':return 'scale';
   case 'protectedClose':case 'close':return 'close';
-  case 'modify':return action.quantity!==undefined?null:'modify'; // Size amendments always require explicit review.
+  case 'modify':return 'modify'; // The saved opt-out covers ordinary price and size changes; fresh validation still applies.
   case 'cancel':case 'breakeven':return action.kind;
   default:return null;
  }

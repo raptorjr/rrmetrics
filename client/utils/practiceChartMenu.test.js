@@ -51,3 +51,27 @@ test('native quantity click can only open the matching unfilled entry with uncha
  for(const change of [{orderId:'provider:8:order:91'},{quantity:3},{price:100}])assert.equal(quantityClickOrder(state,{...payload,...change}),null);
  for(const change of [{ready:false},{resizeEligible:false},{orders:[{...order,fillVolume:1}]},{position:{quantity:1}}])assert.equal(quantityClickOrder({...state,...change},payload),null);
 });
+
+test('explicit preset/custom quantity action validates displayed original quantity, price and account eligibility',()=>{
+ const {quantityAmendment}=require('./practiceChartMenu');
+ const state={ready:true,accountId:7,resizeEligible:true,position:null,orders:[order],maxQuantity:150};
+ const payload={orderId:'provider:7:order:91',quantity:2,price:99};
+ assert.deepEqual(quantityAmendment(state,payload,5),{kind:'modify',orderId:91,quantity:5,expectedSize:2,expectedPrice:99});
+ for(const q of [0,2,1.5,151,NaN])assert.equal(quantityAmendment(state,payload,q),null);
+ assert.equal(quantityAmendment({...state,ready:false},payload,5),null);
+ assert.equal(quantityAmendment({...state,orders:[{...order,rawPrice:98}]},payload,5),null);
+});
+test('existing protective exits get named move/edit/cancel controls, with a market-side and unchanged-book check; no new protection is fabricated',()=>{
+ const position={providerId:12,id:'7:12',direction:'long',quantity:2,entryPrice:100};
+ const stop={...order,id:'7:81',providerId:81,providerType:4,direction:'short',rawPrice:96,exitRole:'SL'};
+ const target={...order,id:'7:82',providerId:82,providerType:1,direction:'short',rawPrice:105,exitRole:'TP'};
+ const f=fixture({position,orders:[stop,target],canClose:false});
+ const below=f.menu(98);
+ assert.ok(below.some(x=>x.label==='Edit stop-loss @ 96.00'));
+ assert.ok(below.some(x=>x.label==='Cancel take-profit @ 105.00'));
+ assert.ok(!below.some(x=>x.label.startsWith('Move take-profit')));
+ below.find(x=>x.label==='Move stop-loss to 98.00').onSelect();assert.deepEqual(f.calls.at(-1),['modify',stop.id,98,96]);
+ const above=f.menu(104);above.find(x=>x.label==='Move take-profit to 104.00').onSelect();assert.deepEqual(f.calls.at(-1),['modify',target.id,104,105]);
+ f.set({price:105});above.find(x=>x.label==='Move take-profit to 104.00').onSelect();assert.equal(f.calls.at(-1)[0],'reject');
+ f.set({price:100,orders:[stop]});assert.ok(!f.menu().some(x=>/add take-profit|create bracket/i.test(x.label)));
+});

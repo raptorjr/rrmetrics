@@ -14,6 +14,22 @@ function quantityClickOrder(state,payload){
  const order=state.orders.find(o=>o.id===payload.orderId||'provider:'+state.accountId+':order:'+o.providerId===payload.orderId);
  return resizeableOrder(state,order)&&payload.quantity===order.quantity&&payload.price===order.rawPrice?order:null;
 }
+// A preset or custom quantity is an explicit action against the displayed book.
+// The command engine will independently read and validate the whole account.
+function quantityAmendment(state,payload,quantity){
+ const order=quantityClickOrder(state,payload);
+ if(!order||!Number.isSafeInteger(quantity)||quantity<1||quantity>state.maxQuantity||quantity===order.quantity)return null;
+ return {kind:'modify',orderId:order.providerId,quantity,expectedSize:order.quantity,expectedPrice:order.rawPrice};
+}
+// The mirror's exitRole is a presentation classification, not proof of broker
+// linkage. Only move an existing identified exit; never create one here.
+function protectiveMoveAllowed(state,order,price){
+ const p=state?.position;
+ if(!p||!editableOrder(order)||!['SL','TP'].includes(order.exitRole)||order.direction===p.direction||order.quantity!==p.quantity||!Number.isFinite(state.price)||!Number.isFinite(price)||price<=0||price===order.rawPrice)return false;
+ if(order.exitRole==='SL'&&order.providerType===4)return p.direction==='long'?price<state.price:price>state.price;
+ if(order.exitRole==='TP'&&order.providerType===1)return p.direction==='long'?price>state.price:price<state.price;
+ return false;
+}
 function practiceChartDraftAllowed(state,draft){
  if(!state?.entryReady||!['long','short'].includes(draft.direction)||!['market','limit','stop_market'].includes(draft.type))return false;
  const {position,orders,price,spec,maxQuantity}=state;
@@ -44,9 +60,10 @@ function practiceChartMenu(context,read){
  const items=[];
  if(position&&opened.canClose)items.push({label:'Close position',onSelect:invoke(s=>s.close(position.id),s=>s.canClose)});
  if(opened.canBreakeven)items.push({label:'Move to breakeven',onSelect:invoke(s=>s.breakeven(),s=>s.canBreakeven)});
- const name=o=>(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' '+(o.providerType===1?'limit':'stop')+' @ '+formatMarketPrice(o.rawPrice,spec.decimals);
+ const name=o=>(o.exitRole==='SL'?'stop-loss':o.exitRole==='TP'?'take-profit':(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' '+(o.providerType===1?'limit':'stop'))+' @ '+formatMarketPrice(o.rawPrice,spec.decimals);
  for(const o of orders.filter(manageableOrder)){
   if(editableOrder(o))items.push({label:'Edit '+name(o),onSelect:invoke(s=>s.modify(o.id),s=>editableOrder(s.orders.find(row=>row.providerId===o.providerId)))});
+  if(protectiveMoveAllowed(opened,o,clicked))items.push({label:'Move '+(o.exitRole==='SL'?'stop-loss':'take-profit')+' to '+formatMarketPrice(clicked,spec.decimals),onSelect:invoke(s=>s.modify(o.id,clicked,o.rawPrice),s=>protectiveMoveAllowed(s,s.orders.find(row=>row.providerId===o.providerId),clicked))});
   if(resizeableOrder(opened,o)){
    const quantities=[...new Set([...presets,quantity])].filter(q=>Number.isSafeInteger(q)&&q>=1&&q<=maxQuantity&&q!==o.quantity);
    items.push({label:'Change contracts · '+o.quantity,onSelect:()=>{},submenu:[
@@ -59,4 +76,4 @@ function practiceChartMenu(context,read){
  if(opened.entryReady)items.push(...replayOrderMenu(clicked,price,presets,quantity,v=>formatMarketPrice(v,spec.decimals),draft=>invoke(s=>s.submit(draft),s=>practiceChartDraftAllowed(s,draft))(),{spec,position,maxQuantity,allowDraft:draft=>practiceChartDraftAllowed(opened,draft)}));
  return items;
 }
-module.exports={practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder,quantityClickOrder};
+module.exports={practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder,quantityClickOrder,quantityAmendment,protectiveMoveAllowed};

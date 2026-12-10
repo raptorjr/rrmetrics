@@ -3,7 +3,7 @@
 const {post,secureOrigin}=require('./liveDiagnostics');
 const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
 // Native bracket attestations keep the established two-snapshot workflow.
-const directAction=action=>['place','modify','cancel','close','partialClose','breakeven'].includes(action?.kind)&&action.brackets===undefined&&!(action.kind==='modify'&&action.quantity!==undefined);
+const directAction=action=>['place','modify','cancel','close','partialClose','breakeven'].includes(action?.kind)&&action.brackets===undefined;
 const PREVIEW_MS=15000;
 const id=v=>Number.isSafeInteger(v)&&v>0;
 const contract=v=>typeof v==='string'&&/^CON\.[A-Z0-9]+\.[A-Z0-9]+\.[A-Z0-9]+\.[A-Z]\d{1,4}$/.test(v);

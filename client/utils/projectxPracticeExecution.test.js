@@ -1104,7 +1104,9 @@ test('quantity amendments are limited to a single unchanged unfilled unlinked en
   assert.throws(()=>preparePracticeCommand(action,state));
  }
  const {skipPracticeConfirmation,defaultConfirmations}=require('./practiceConfirmationPreferences');
- assert.equal(skipPracticeConfirmation(action,{...defaultConfirmations(),modify:false},false),false);
+ assert.equal(skipPracticeConfirmation(action,{...defaultConfirmations(),modify:false},false),true);
+  assert.equal(skipPracticeConfirmation(action,defaultConfirmations(),false),false);
+  assert.equal(skipPracticeConfirmation(action,{...defaultConfirmations(),modify:false},true),false);
 });
 test('quantity amendment sends once and releases only after matching unfilled size and price in both exact reads',async()=>{
  const now=()=>Date.parse('2026-12-09T13:00:00Z'),row={...orderRow,fillVolume:0};
@@ -1147,3 +1149,34 @@ test('ambiguous quantity amendment allows explicit terminal-flat recovery at ori
   assert.throws(()=>preparePracticeCommand(action,{...ctx,orders:[{...row,limitPrice:3781.1}]}),/Working order changed/);
   assert.throws(()=>preparePracticeCommand(action,{...ctx,orders:[{...row,size:2}]}),/Working order changed/);
  });
+
+test('quantity opt-out uses the single-snapshot direct path, never resends and retains the exact reconciliation lock',async()=>{
+ const {defaultConfirmations}=require('./practiceConfirmationPreferences');
+ const now=()=>Date.parse('2026-12-09T13:00:00Z'),row={...orderRow,fillVolume:0},prefs={...defaultConfirmations(),modify:false};
+ let state={...context(),orders:[row]},evidence=null,reads=0,sends=0,marks=0,auths=0;
+ const action={kind:'modify',orderId:row.id,quantity:3,expectedSize:row.size,expectedPrice:row.limitPrice};
+ const engine=createPracticeExecution({read:async()=>{reads++;return state;},readOrderEvidence:async()=>evidence,now,authorizeMutation:async()=>{auths++;return true;},beforeSend:()=>marks++,send:async(route,body)=>{sends++;assert.equal(route,'Order/modify');assert.deepEqual(body,{accountId,orderId:row.id,size:3});return {success:true,errorCode:0};}});
+ await assert.rejects(engine.submitDirect(action,()=>defaultConfirmations()),/unavailable/);
+ state={...state,positions:[positionRow]};await assert.rejects(engine.submitDirect(action,()=>prefs),/Quantity changes/);
+ state={...context(),orders:[{...row,fillVolume:1}]};await assert.rejects(engine.submitDirect(action,()=>prefs),/partially filled/);
+ state={...context(),orders:[{...row,size:2}]};await assert.rejects(engine.submitDirect(action,()=>prefs),/Quantity changes/);
+ state={...context(),orders:[{...row,linkedOrderId:99}]};await assert.rejects(engine.submitDirect(action,()=>prefs),/Quantity changes/);
+ assert.equal(sends,0);assert.equal(marks,0);assert.equal(auths,0);
+ state={...context(),orders:[row]};const before=reads;
+ await engine.submitDirect(action,()=>prefs);assert.equal(reads-before,1);assert.equal(auths,1);assert.equal(marks,1);assert.equal(sends,1);assert.equal(engine.locked(),true);
+ await assert.rejects(engine.submitDirect(action,()=>prefs),/locked/);
+ const updated={...row,size:3,updateTimestamp:new Date(now()).toISOString()};evidence=updated;
+ state={...context(),orders:[updated],positions:[positionRow]};
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ state={...context(),orders:[updated]};
+ assert.equal((await engine.reconcile({release:true})).outcome,'modified');assert.equal(engine.locked(),false);assert.equal(sends,1);
+});
+test('ordinary quantity direct action cannot send after a preference is re-enabled or authorization fails',async()=>{
+ const {defaultConfirmations}=require('./practiceConfirmationPreferences'),defaults=defaultConfirmations(),prefs={...defaults,modify:false};
+ const row={...orderRow,fillVolume:0},action={kind:'modify',orderId:row.id,quantity:3,expectedSize:row.size,expectedPrice:row.limitPrice};
+ let current=prefs,allowed=false,change=false,sends=0,marks=0;
+ const engine=createPracticeExecution({read:async()=>({...context(),orders:[row]}),authorizeMutation:async()=>{if(change)current=defaults;return allowed;},beforeSend:()=>marks++,send:async()=>{sends++;return {success:true,errorCode:0};}});
+ await assert.rejects(engine.submitDirect(action,()=>current),/authorization unavailable/);
+ allowed=true;change=true;await assert.rejects(engine.submitDirect(action,()=>current),/preference changed/);
+ assert.equal(sends,0);assert.equal(marks,0);assert.equal(engine.locked(),false);
+});

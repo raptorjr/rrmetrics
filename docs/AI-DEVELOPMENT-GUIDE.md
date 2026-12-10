@@ -359,3 +359,5 @@ Use the shared Virtual workspace. Unlock is a persistent trusted-device proof, n
 
 ### December 10 execution-first checkpoint
 Owner approved prioritizing complete Live trading functionality and practical Practice reliability before more Live Review/Strategy Analytics. See the latest [Live Trading roadmap](LIVE-TRADING-ROADMAP.md). Retain existing optional original evidence capture while the user accumulates RR trades. Practice-only execution until broader account/security/risk gates are verified; no unsupported native protection or provider actions by the assistant.
+
+2026-12-10 owner accepted native Practice quantity click and requested that ordinary quantity modification honor the saved Modify order confirmation preference. Default remains on; an explicit saved opt-out removes the extra review, not pre-send provider validation, authorization, exact order reconciliation or durable recovery. Keep mandatory cancellation review for exposure/linked protection. Post-entry native bracket attachment remains unsupported by the documented public API; never fabricate it with independent orders.
