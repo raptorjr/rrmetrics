@@ -70,3 +70,20 @@ test('a multi-attempt or malformed ledger blocks old single-record recovery inst
  f.data.set(KEY,'{"version":3,"entries":[]}');assert.equal(a.recoveries(),null);
  await assert.rejects(a.runRecovery(f.data.get(KEY),()=>assert.fail('adopted')));
 });
+
+test('same-order chain appends predecessor receipt and new attempt atomically, keeps both on crash and requires explicit chain release',async()=>{
+ const f=fixture(),a=f.guard(),b=f.guard(),{expectedPending}=require('./practicePendingChain');
+ const context={accountId:7,contractId:'CON.F.US.MNQ.H27',tickSize:.25,orders:[],positions:[]};
+ const first={context,command:{route:'Order/place',body:{accountId:7,contractId:context.contractId,type:1,side:0,size:1,limitPrice:99}},orderId:42,sentAt:1000,acknowledged:true};
+ const proof={facts:expectedPending(first).facts,status:1,sequence:2,watermark:1,receivedAt:1200,updatedAt:1200};
+ const next={context:{...context,orders:[{...proof.facts,limitPrice:99,status:1,fillVolume:0,parentOrderId:null,linkedOrderId:null,updateTimestamp:new Date(1200).toISOString()}]},command:{route:'Order/modify',body:{accountId:7,orderId:42,limitPrice:98}},orderId:42,sentAt:1300,acknowledged:false};
+ await a.runNew(()=>a.mark(first));const old=a.recovery().marker;
+ await assert.rejects(b.runNext(()=>assert.fail('another tab sent')));
+ await a.runNext(continuing=>{assert.equal(continuing,true);a.appendPending(next,proof);});
+ assert.equal(a.recoveries().length,2);assert.notEqual(a.recovery().marker,old);
+ assert.equal(b.recovery().record.acknowledged,false);
+ await assert.rejects(a.runOwned(()=>a.clearVerified()));
+ await assert.rejects(b.runRecovery(old,()=>assert.fail('old revision')));
+ await b.runRecovery(b.recovery().marker,()=>{b.updateRecord({...next,acknowledged:true});b.clearVerifiedChain();});
+ assert.equal(a.blocked(),false);
+});

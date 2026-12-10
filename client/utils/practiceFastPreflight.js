@@ -74,4 +74,4 @@ function createPracticeFastPreflight({getView,now=Date.now}){
  }
  return {capture,clear,candidate,reason:()=>lastReason};
 }
-module.exports={createPracticeFastPreflight,ordinaryFastAction,MAX_ANCHOR_MS};
+module.exports={createPracticeFastPreflight,ordinaryFastAction,matchingView,MAX_ANCHOR_MS};

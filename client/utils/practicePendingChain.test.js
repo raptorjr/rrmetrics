@@ -1,0 +1,31 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {expectedPending,validPendingChain,finalChainOutcome,flatChainRecovery}=require('./practicePendingChain');
+const accountId=7,contractId='CON.F.US.MNQ.H27',id=42,tickSize=.25,at=100000;
+const context={accountId,contractId,tickSize,orders:[],positions:[]};
+const place={command:{route:'Order/place',body:{accountId,contractId,type:1,side:0,size:1,limitPrice:99}},context,sentAt:at,orderId:id,acknowledged:true};
+const proof=(r,seq,receivedAt)=>({facts:expectedPending(r).facts,status:1,watermark:seq-1,sequence:seq,receivedAt,updatedAt:receivedAt});
+const row=(r,proof)=>({id,accountId,contractId,type:1,side:0,status:proof.status,size:proof.facts.size,limitPrice:proof.facts.price,stopPrice:null,fillVolume:0,parentOrderId:null,linkedOrderId:null,updateTimestamp:new Date(proof.updatedAt).toISOString()});
+const p1=proof(place,11,at+200),first={...place,streamProof:p1};
+const modify={command:{route:'Order/modify',body:{accountId,orderId:id,limitPrice:98}},context:{...context,orders:[row(place,p1)]},sentAt:at+300,orderId:id,acknowledged:true};
+const p2=proof(modify,12,at+500),second={...modify,streamProof:p2};
+const cancel={command:{route:'Order/cancel',body:{accountId,orderId:id}},context:{...context,orders:[row(modify,p2)]},sentAt:at+600,orderId:id,acknowledged:true};
+const entries=(...records)=>records.map((record,i)=>({nonce:String(i),revision:0,record}));
+test('same-order place/modify/cancel chain preserves earlier event facts while final REST sees cancellation',()=>{
+ assert.equal(validPendingChain(entries(first,modify)),true);
+ assert.equal(validPendingChain(entries(first,second,cancel)),true);
+ const terminal={...row(modify,p2),status:3,updateTimestamp:new Date(at+700).toISOString()};
+ assert.equal(finalChainOutcome(cancel,context,terminal,'cancelled'),true);
+ assert.equal(finalChainOutcome(cancel,{...context,positions:[{}]},terminal,'cancelled'),false);
+ assert.equal(finalChainOutcome(cancel,context,{...terminal,fillVolume:1},'cancelled'),false);
+ assert.equal(finalChainOutcome(cancel,context,{...terminal,limitPrice:99},'cancelled'),false);
+ assert.equal(finalChainOutcome({...cancel,acknowledged:false},context,terminal,'cancelled'),false);
+ assert.equal(flatChainRecovery({...cancel,acknowledged:false},context,terminal),true);
+});
+test('stale, unacknowledged, linked, conflicting and foreign predecessor cannot authorize a chain',()=>{
+ for(const prior of [{...first,acknowledged:false},{...first,streamProof:undefined},{...first,streamProof:{...p1,sequence:10}},{...first,streamProof:{...p1,facts:{...p1.facts,size:2}}}])assert.equal(validPendingChain(entries(prior,modify)),false);
+ for(const next of [{...modify,sentAt:at+100},{...modify,sentAt:at+16000},{...modify,context:{...modify.context,orders:[{...modify.context.orders[0],linkedOrderId:3}]}},{...modify,context:{...modify.context,orders:[{...modify.context.orders[0],limitPrice:100}]}},{...modify,context:{...modify.context,positions:[{}]}},{...modify,orderId:99}])assert.equal(validPendingChain(entries(first,next)),false);
+ assert.equal(validPendingChain(entries(first,{...modify,acknowledged:false})),true);
+ assert.equal(validPendingChain(entries(first,{...second,acknowledged:false},cancel)),false);
+ assert.equal(validPendingChain(entries(first,second,{...cancel,context:{...cancel.context,orders:[{...cancel.context.orders[0],updateTimestamp:new Date(at).toISOString()}]}})),false);
+});
