@@ -75,3 +75,12 @@ test('existing protective exits get named move/edit/cancel controls, with a mark
  f.set({price:105});above.find(x=>x.label==='Move take-profit to 104.00').onSelect();assert.equal(f.calls.at(-1)[0],'reject');
  f.set({price:100,orders:[stop]});assert.ok(!f.menu().some(x=>/add take-profit|create bracket/i.test(x.label)));
 });
+
+test('native trail menu opens a review at the clicked level and does not treat distance as a static price',()=>{
+ const f=fixture({openTrail:(...args)=>f.calls.push(['trail',...args])});
+ f.menu(101).find(x=>x.label==='Buy trailing stop…').onSelect();assert.deepEqual(f.calls,[['trail','buy',101]]);
+ const stale=f.menu(99);f.set({price:98});stale.find(x=>x.label==='Sell trailing stop…').onSelect();assert.equal(f.calls.at(-1)[0],'reject');
+ const row={...order,providerType:5,rawPrice:null,trailDistance:.75};
+ f.set({orders:[row],canEditTrail:()=>true});
+ const items=f.menu();assert.ok(items.some(x=>x.label.startsWith('Edit Buy 2 trailing stop')));assert.ok(items.some(x=>x.label.startsWith('Cancel Buy 2 trailing stop')));assert.ok(!items.some(x=>x.label.startsWith('Change contracts')||x.label.startsWith('Move ')));
+});
