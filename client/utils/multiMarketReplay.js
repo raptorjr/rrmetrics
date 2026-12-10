@@ -7,6 +7,7 @@ const {
  calculateTradePnl,evaluateEntryOrder,evaluateCandleExit,
 }=require('./backtestingReplay');
 const {orderIntent,workingOrders,reconcileWorkingOrders,validateQueuedOrderCapacity,applyQueuedFill}=require('./replayOrderQueue');
+const {isBracketOrder,moveBracketOrder,replaceBracketLevels,nextBracketExit}=require('./replayDynamicBrackets');
 
 function createMultiMarketReplay(markets,{multipleOrders=false}={}){
  if(!Array.isArray(markets)||!markets.length)throw Error('At least one execution market is required.');
@@ -75,10 +76,25 @@ function advanceQueuedFrame(state,clock,byKey,beforeExposure,ending,allowAdditio
  }
  for(const original of state.books){
   if(!byKey.has(original.key))continue;
-  const book=marketBook(next,original.key),p=book.position;
-  const exit=evaluateCandleExit(p,book.lastBar);
-  if(exit)fill(book,{direction:p.direction==='long'?'short':'long',quantity:p.quantity},exit.price,exit.reason);
-  else process(book.key,'reduce');
+  let book=marketBook(next,original.key),p=book.position;
+  if(p?.dynamicBracket){
+   let hit=nextBracketExit(p,book.lastBar,specOf(book)),protectedFill=false;
+   while(hit){
+    // Give every partial protective exit a fresh global execution ID so
+    // the existing V3 immutable-fill validator can reconcile it.
+    if(!Number.isSafeInteger(next.sequence+1))return {error:'Order sequence exhausted.'};
+    next={...next,sequence:next.sequence+1};
+    fill(book,{id:'replay-'+next.sequence,direction:p.direction==='long'?'short':'long',quantity:hit.quantity,dynamicExit:{kind:hit.kind,priceTicks:hit.priceTicks}},hit.price,hit.reason);
+    protectedFill=true;
+    book=marketBook(next,original.key);p=book.position;
+    hit=nextBracketExit(p,book.lastBar,specOf(book));
+   }
+   if(!protectedFill)process(book.key,'reduce');
+  }else{
+   const exit=evaluateCandleExit(p,book.lastBar);
+   if(exit)fill(book,{direction:p.direction==='long'?'short':'long',quantity:p.quantity},exit.price,exit.reason);
+   else process(book.key,'reduce');
+  }
  }
  for(const key of ending){
   const book=marketBook(next,key),p=book.position;
@@ -233,7 +249,7 @@ function submitMarketReplayOrder(state,key,draft){
 function changeMarketProtection(state,key,positionId,changes){
  const book=currentBook(state,key);
  if(!book?.position||book.position.id!==positionId)return {error:'Position or current market mark unavailable.'};
- const result=updateReplayLevels(book.position,changes,book.lastBar.close,specOf(book));
+ const result=book.position.dynamicBracket?replaceBracketLevels(book.position,changes,book.lastBar.close,specOf(book)):updateReplayLevels(book.position,changes,book.lastBar.close,specOf(book));
  return result.error?result:{state:replaceBook(state,{...book,position:result.position})};
 }
 function cancelMarketReplayOrder(state,key,orderId){
@@ -245,7 +261,14 @@ function cancelMarketReplayOrder(state,key,orderId){
  if(!book?.pendingOrder||book.pendingOrder.id!==orderId)return {error:'Working order not found in this market.'};
  return {state:replaceBook(state,{...book,pendingOrder:null})};
 }
+function moveMarketBracketOrder(state,key,intent){
+ const book=currentBook(state,key);
+ if(!Array.isArray(book?.pendingOrders)||!book.position)return {error:'Dynamic brackets require an active V3 Virtual position and current market price.'};
+ const result=moveBracketOrder(book.position,specOf(book),book.lastBar.close,intent);
+ return result.error?result:{state:replaceBook(state,{...book,position:result.position})};
+}
 function moveMarketReplayOrder(state,key,orderId,newPrice){
+ if(isBracketOrder(orderId))return moveMarketBracketOrder(state,key,{orderId,newPrice});
  const book=currentBook(state,key),order=workingOrders(book).find(o=>o.id===orderId);
  if(!order||order.id!==orderId)return {error:'Working order or current market mark unavailable.'};
  const spec=specOf(book),triggerPrice=snapReplayPrice(newPrice,spec);
@@ -277,4 +300,4 @@ function multiMarketTotals(state,startingBalance){
  const cents=n=>Math.round(n*100)/100;
  return {realized:cents(realized),unrealized:cents(unrealized),balance:cents(startingBalance+realized),equity:cents(startingBalance+realized+unrealized)};
 }
-module.exports={createMultiMarketReplay,marketBook,advanceMarketFrame,submitMarketReplayOrder,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,closeMarketReplayPosition,multiMarketTotals};
+module.exports={createMultiMarketReplay,marketBook,advanceMarketFrame,submitMarketReplayOrder,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,moveMarketBracketOrder,closeMarketReplayPosition,multiMarketTotals};

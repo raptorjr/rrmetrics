@@ -3,6 +3,7 @@
 // paged cursor supplies authoritative marks on restore, never client prices.
 const {INSTRUMENT_SPECS,calculateTradePnl,validateReplayQuantity}=require('./backtestingReplay');
 const {MAX_WORKING_ORDERS,orderIntent,workingOrders,reconcileWorkingOrders}=require('./replayOrderQueue');
+const {validatePositionBracket}=require('./replayDynamicBrackets');
 const whole=n=>Number.isSafeInteger(n)&&n>=0;
 const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const price=x=>Number.isFinite(x)&&x>0;
@@ -80,7 +81,13 @@ function validateMarketExecution(checkpoint,trades){
   const s=cursor.sources[i];
   const field=queued?'pendingOrders':'pendingOrder';
   if(!object(b)||b.key!==s.key||!Object.hasOwn(b,'position')||!Object.hasOwn(b,field)||Object.keys(b).some(k=>!['key','position',field].includes(k)))fail('Invalid market book.');
-  if(b.position!=null)execution(b.position,s,true);
+  if(b.position!=null){
+   execution(b.position,s,true);
+   if(Object.hasOwn(b.position,'dynamicBracket')){
+    if(!queued)fail('Dynamic brackets require a V3 checkpoint.');
+    validatePositionBracket(b.position,INSTRUMENT_SPECS[s.instrument]);
+   }
+  }
   if(failure!=null&&(workingOrders(b).length||(b.position&&s.lastTimeRevealed+s.intervalSeconds>=failure)))fail('Account failure requires cancellation and liquidation at the first available mark.');
   if(queued&&(!Array.isArray(b.pendingOrders)||b.pendingOrders.length>MAX_WORKING_ORDERS))fail('Invalid working order queue.');
   if(!queued&&b.pendingOrder!=null&&!object(b.pendingOrder))fail('Invalid working order.');

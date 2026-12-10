@@ -1,4 +1,5 @@
 const {tickDecimals}=require('./marketPriceFormat');
+const {resizeBracket}=require('./replayDynamicBrackets');
 const INSTRUMENT_SPECS = {
   NQ: { pointValue: 20, tickSize: 0.25, decimals: 2, basePrice: 25000 },
   MNQ: { pointValue: 2, tickSize: 0.25, decimals: 2, basePrice: 25000 },
@@ -261,14 +262,14 @@ function applyReplayFill(position, order, price, time, spec, reason) {
     const entryPrice = (position.entryPrice * position.quantity + price * order.quantity) / quantity;
     const additionalRisk = position.stopPrice == null ? null : Math.max(0, (price - position.stopPrice) * (position.direction === 'long' ? 1 : -1)) * order.quantity;
     const riskIncomplete = position.riskIncomplete || (position.riskBudgetPoints != null && additionalRisk == null);
-    return { position: { ...position, quantity, entryPrice, fills, riskIncomplete,
-      riskBudgetPoints: position.riskBudgetPoints == null ? null : position.riskBudgetPoints + (additionalRisk ?? 0) } };
+    return { position: resizeBracket(position,{ ...position, quantity, entryPrice, fills, riskIncomplete,
+      riskBudgetPoints: position.riskBudgetPoints == null ? null : position.riskBudgetPoints + (additionalRisk ?? 0) },spec) };
   }
   const pnl = calculateTradePnl({ ...position, quantity: order.quantity }, price, spec.pointValue);
   const realizedPnl = (position.realizedPnl ?? 0) + pnl;
   const quantity = position.quantity - order.quantity;
-  if (quantity > 0) return { position: { ...position, quantity, fills, realizedPnl,
-    riskIncomplete: position.riskIncomplete || position.riskBudgetPoints == null } };
+  if (quantity > 0) return { position: resizeBracket(position,{ ...position, quantity, fills, realizedPnl,
+    riskIncomplete: position.riskIncomplete || position.riskBudgetPoints == null },spec,order.dynamicExit) };
   const entries = fills.filter(f => f.kind === 'entry'), exits = fills.filter(f => f.kind === 'exit');
   const totalQuantity = entries.reduce((sum, f) => sum + f.quantity, 0);
   const weighted = fs => fs.reduce((sum, f) => sum + f.price * f.quantity, 0) / totalQuantity;
