@@ -8,6 +8,9 @@ function matchingView(view,context,now){
  const account=view.snapshot?.accounts?.filter(a=>a.id===context.accountId);
  const direct=context.accounts?.filter(a=>a.id===context.accountId);
  if(account?.length!==1||direct?.length!==1||account[0].monitored===false||account[0].canTrade!==true||account[0].name!==direct[0].name||direct[0].simulated!==true||direct[0].canTrade!==true||direct[0].isVisible!==true)return false;
+ const monitored=view.snapshot.accounts.filter(a=>a.monitored!==false).length;
+ const accountAge=now-view.snapshot.accountReceivedAt;
+ if(!Number.isFinite(accountAge)||accountAge<0||accountAge>MAX_BASELINE_MS||view.diagnostics.subscribedAccountCount!==monitored)return false;
  const report=comparePracticeStream(view,context,now);
  return report.status==='matched'&&report.ageMs<=MAX_BASELINE_MS&&report.relayAgeMs<=MAX_RELAY_MS;
 }
@@ -21,8 +24,8 @@ function ordinaryFastAction(action,c){
 // Fresh full direct snapshot only. The stream may catch up after the REST
 // response; a candidate is usable only if it matches at action and send time.
 function createPracticeFastPreflight({getView,now=Date.now}){
- let anchor=null;
- const clear=()=>{anchor=null;};
+ let anchor=null,lastReason='no recent direct anchor';
+ const clear=()=>{anchor=null;lastReason='no recent direct anchor';};
  function capture(context,start,before,after){
   clear();
   if(!healthy(before)||!healthy(after)||before.generation!==after.generation||before.diagnostics.counts.account!==after.diagnostics.counts.account||!Number.isFinite(start)||now()<start||now()-start>MAX_ANCHOR_MS)return;
@@ -32,10 +35,17 @@ function createPracticeFastPreflight({getView,now=Date.now}){
   const a=anchor;
   const valid=()=>{
    const view=getView?.(),at=now();
-   return anchor===a&&!!a&&at>=a.start&&at-a.start<=MAX_ANCHOR_MS&&ordinaryFastAction(action,a.context)&&healthy(view)&&view.generation===a.generation&&view.diagnostics.counts.account===a.accountEvents&&matchingView(view,a.context,at);
+   if(!a||anchor!==a){lastReason='no recent direct anchor';return false;}
+   if(at<a.start||at-a.start>MAX_ANCHOR_MS){lastReason='direct anchor expired';return false;}
+   if(!ordinaryFastAction(action,a.context)){lastReason='action requires direct REST';return false;}
+   if(!healthy(view)){lastReason='stream disabled, incomplete or unavailable';return false;}
+   if(view.generation!==a.generation){lastReason='stream generation changed';return false;}
+   if(view.diagnostics.counts.account!==a.accountEvents){lastReason='account event since direct anchor';return false;}
+   if(!matchingView(view,a.context,at)){lastReason='account book, eligibility or freshness differs';return false;}
+   lastReason='matched';return true;
   };
   return valid()?{context:a.context,valid}:null;
  }
- return {capture,clear,candidate};
+ return {capture,clear,candidate,reason:()=>lastReason};
 }
 module.exports={createPracticeFastPreflight,ordinaryFastAction,MAX_ANCHOR_MS};

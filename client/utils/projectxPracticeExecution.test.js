@@ -1239,3 +1239,37 @@ test('stream change during authorization falls back to one direct REST preflight
  const result=await engine.submitDirect(place,()=>prefs);
  assert.equal(result.preflightSource,'rest');assert.equal(reads,1);assert.equal(auths,2);assert.equal(marks,1);assert.equal(sends,1);
 });
+
+test('guarded browser adapter skips all four preflight calls only after an exact direct anchor; reconciliation refreshes it, stream mismatch falls back',async()=>{
+ const {defaultConfirmations}=require('./practiceConfirmationPreferences'),{createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const data=new Map(),guard=createPracticeSubmissionGuard({storage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},locks:{request:async(_n,_o,fn)=>fn({})},nonce:()=> 'fixture'});
+ const at=Date.parse('2026-12-09T13:00:00Z'),generation={};
+ let enabled=false,order=null,terminal=null,viewOrder=null,sends=0,auths=0;
+ const calls=[];
+ const view=()=>enabled?{mode:'websocket',userStream:'User WebSocket connected',stale:false,baselineReady:true,unsafe:false,generation,snapshot:{accounts:[account],accountReceivedAt:at,snapshots:[{accountId,receivedAt:at,orderCoverage:'complete',orders:viewOrder?[{...viewOrder,side:'Buy'}]:[],positions:[]}]},diagnostics:{lastRelayAt:at,counts:{account:0},subscribedAccountCount:1,rejectedOrders:0,rejectedPositions:0,unrecognizedCount:0},orderConflicts:0,positionConflicts:0,orderRejected:0,positionRejected:0}:null;
+ const fetcher=async(url,opts)=>{
+  const route=url.split('/api/')[1],body=JSON.parse(opts.body);calls.push(route);
+  let payload={'Auth/loginKey':{token:'fixture-secret'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders:order?[order]:[],totalCount:order?1:0},'Position/searchOpen':{positions:[]}}[route];
+  if(route==='Order/place'){assert.equal(guard.owns(),true);sends++;order={...orderRow,size:body.size,limitPrice:body.limitPrice,fillVolume:0,parentOrderId:null,linkedOrderId:null,customTag:body.customTag,updateTimestamp:new Date(at).toISOString()};viewOrder=order;payload={orderId:order.id};}
+  if(route==='Order/modify'){assert.equal(guard.owns(),true);sends++;order={...order,...(body.size!==undefined?{size:body.size}:{}),...(body.limitPrice!==undefined?{limitPrice:body.limitPrice}:{})};viewOrder=order;payload={};}
+  if(route==='Order/cancel'){assert.equal(guard.owns(),true);sends++;terminal={...order,status:3};order=null;viewOrder=null;payload={};}
+  if(route==='Order/searchById')payload={order:order??terminal};
+  if(!payload)throw Error('unexpected route '+route);
+  return {ok:true,status:200,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const session=await createGuardedPracticeEntry({management:true,guard,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,authorizeMutation:async()=>{auths++;return true;},getFastView:view,fetcher,now:()=>at,makeTag:()=> 'rrp-fast-fixture'});
+ const prefs={...defaultConfirmations(),pending:false,modify:false,cancel:false};
+ enabled=true;let start=calls.length;
+ const first=await session.submitDirect(place,()=>prefs);
+ assert.equal(first.preflightSource,'rest');assert.deepEqual(calls.slice(start),['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/place']);
+ assert.deepEqual(await session.reconcile(),{outcome:'working',locked:false});
+ start=calls.length;
+ const modified=await session.submitDirect({kind:'modify',orderId:order.id,quantity:3,expectedSize:order.size,expectedPrice:order.limitPrice},()=>prefs);
+ assert.equal(modified.preflightSource,'websocket-anchored');assert.deepEqual(calls.slice(start),['Order/modify']);
+ assert.equal(guard.blocked(),true);assert.deepEqual(await session.reconcile(),{outcome:'modified',locked:false});
+ start=calls.length;viewOrder={...order,size:4};
+ const cancel=await session.submitDirect({kind:'cancel',orderId:order.id,expectedSize:order.size,expectedPrice:order.limitPrice},()=>prefs);
+ assert.equal(cancel.preflightSource,'rest');assert.deepEqual(calls.slice(start),['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/cancel']);
+ assert.deepEqual(await session.reconcile(),{outcome:'cancelled',locked:false});
+ assert.equal(sends,3);assert.equal(auths,3);
+});
