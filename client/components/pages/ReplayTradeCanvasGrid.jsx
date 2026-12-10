@@ -38,6 +38,7 @@ const { replayChartIntervals, timeframeSeconds } = require('../../utils/historic
 const {getAppliedTheme}=require('../../../shared/appThemes');
 const {applyChartMarketPrecision,marketDecimals}=require('../../utils/marketPriceFormat');
 const { toReplayChartPosition, snapReplayPrice, replayPositionColors } = require('../../utils/backtestingReplay');
+const {chartBracketOrders}=require('../../utils/replayDynamicBrackets');
 const { loadReplayChartPreferences, saveReplayChartPreferences, defaultMemory, formatTradingAmounts, formatPendingDistance } = require('../../utils/replayTradingDisplay');
 const ReplayGoTo = require('./ReplayGoTo');
 const ReplayTradingSettings = require('./ReplayTradingSettings');
@@ -71,10 +72,10 @@ const ReplayTradeCanvasGrid = ({
   position, closedTrades=[],
   pendingOrder,
   onActiveChartChange, onGoTo, jumpRevision=0,
-  onPracticeConfirmations, spec, currentPrice, chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderCancel, onPositionModify, onPositionClose,
+  onPracticeConfirmations, spec, currentPrice, chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderQuantityDrag, onOrderCancel, onPositionModify, onPositionClose,
 }) => {
   const interactionRef = useRef(null);
-  interactionRef.current = { chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderCancel, onPositionModify, onPositionClose, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, actionTrace };
+  interactionRef.current = { chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderQuantityDrag, onOrderCancel, onPositionModify, onPositionClose, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, actionTrace };
   const hostRef = useRef(null);
   const goToRef = useRef(null);
   const settingsRef = useRef(null);
@@ -554,7 +555,7 @@ const ReplayTradeCanvasGrid = ({
           }
         }
         chart.setTradingConfig({ lineButtons: { reverse: false, trailStop: false, addStops: true, cancel: true, close: true, removeStops: true } });
-        for(const name of ['orderModify','orderQuantityClick','orderCancel','positionModify','positionClose'])chart.on(name,event=>routeChartIntent(widget,name,event));
+        for(const name of ['orderModify','orderQuantityClick','orderQuantityDrag','orderCancel','positionModify','positionClose'])chart.on(name,event=>routeChartIntent(widget,name,event));
         // Observe native intents that the host deliberately does not execute.
         // This helps identify a gesture handled by a non-host trading tool.
         for(const name of ['orderPlace','bracketPlace','positionReverse'])chart.on(name,event=>{
@@ -794,22 +795,29 @@ const ReplayTradeCanvasGrid = ({
       const chartOrders=marketBook?workingOrders(marketBook):pendingOrder?[pendingOrder]:[];
       const chartSpec=marketBook?marketBook.spec:spec;
       const chartPrice=marketBook?marketBook.currentPrice:currentPrice;
+      // Only the persistent V3 Virtual host opts into synthetic bracket display.
+      // Never project these as broker or Paper orders.
+      const dynamicOrders=!liveMode&&onOrderQuantityDrag&&Array.isArray(marketBook?.pendingOrders)?chartBracketOrders(chartPosition,chartSpec):[];
+      const colors=replayPositionColors(chartPosition,chartPrice,chartSpec,getAppliedTheme().palettes[desiredTheme()]);
       if(liveMode){chart.setFeatures({trading:true});chart.setTradingLocked(false);}
-      chart.setTradingConfig({ lineButtons:executionButtons,pricePrecision: chartSpec.decimals, tagSide, orderColor:undefined,
-        positionColors: replayPositionColors(chartPosition, chartPrice, chartSpec, getAppliedTheme().palettes[desiredTheme()]),
+      chart.setTradingConfig({ lineButtons:dynamicOrders.length?{...executionButtons,addStops:false,cancel:false,removeStops:false}:executionButtons,pricePrecision: chartSpec.decimals, tagSide,
+        orderColor:dynamicOrders.length?(order=>order.meta?.rrDynamicBracket?(order.label==='TP'?colors.profit:colors.loss):undefined):undefined,
+        positionColors: colors,
         positionLabel: ctx => {
           const label = formatTradingAmounts({ ...ctx, currentPrice:chartPrice }, chartSpec, labelUnits);
           return (ctx.side === 'buy' ? 'Long' : 'Short') + (label ? ' ' + label : '');
         },
         protectiveAmountLabel: ctx => formatTradingAmounts({ ...ctx, currentPrice: snapReplayPrice(ctx.currentPrice, chartSpec) }, chartSpec, labelUnits),
-        orderDetailLabel: (order, price) => formatPendingDistance(order, snapReplayPrice(price, chartSpec), chartPrice, chartSpec, labelUnits),
+        orderDetailLabel: (order, price) => order.meta?.rrDynamicBracket&&chartPosition?formatTradingAmounts({side:chartPosition.direction==='long'?'buy':'sell',entryPrice:chartPosition.entryPrice,currentPrice:snapReplayPrice(price,chartSpec),openQuantity:order.quantity},chartSpec,labelUnits):formatPendingDistance(order, snapReplayPrice(price, chartSpec), chartPrice, chartSpec, labelUnits),
       });
-      chart.setOrders(chartOrders.filter(order=>order.type!=='market').map(order=>({
+      chart.setOrders([...chartOrders.filter(order=>order.type!=='market').map(order=>({
         id: order.id, side: order.direction === 'long' ? 'buy' : 'sell',
         type: order.type === 'stop_market' ? 'stop' : 'limit', price: order.triggerPrice,
         quantity: order.quantity, draggable: true,
-      })));
-      chart.setPositions(chartPosition ? [toReplayChartPosition(chartPosition, chartSpec)] : []);
+      })),...dynamicOrders]);
+      const nativePosition=chartPosition?toReplayChartPosition(chartPosition,chartSpec):null;
+      if(nativePosition&&dynamicOrders.length){delete nativePosition.stopLoss;delete nativePosition.takeProfit;}
+      chart.setPositions(nativePosition?[nativePosition]:[]);
       if(actionTrace){
         const previous=traceOverlayRef.current.get(widget),symbol=widget.getSymbol();
         if(!previous?.enabled||previous.symbol!==symbol||previous.position!==chartPosition||previous.orders!==chartOrders){

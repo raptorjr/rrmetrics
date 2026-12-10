@@ -84,9 +84,11 @@ function advanceQueuedFrame(state,clock,byKey,beforeExposure,ending,allowAdditio
     // the existing V3 immutable-fill validator can reconcile it.
     if(!Number.isSafeInteger(next.sequence+1))return {error:'Order sequence exhausted.'};
     next={...next,sequence:next.sequence+1};
+    const priorQuantity=p.quantity;
     fill(book,{id:'replay-'+next.sequence,direction:p.direction==='long'?'short':'long',quantity:hit.quantity,dynamicExit:{kind:hit.kind,priceTicks:hit.priceTicks}},hit.price,hit.reason);
     protectedFill=true;
     book=marketBook(next,original.key);p=book.position;
+    if((p?.quantity??0)>=priorQuantity)return {error:'Dynamic bracket fill did not reduce the position.'};
     hit=nextBracketExit(p,book.lastBar,specOf(book));
    }
    if(!protectedFill)process(book.key,'reduce');

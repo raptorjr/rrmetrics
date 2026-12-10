@@ -28,7 +28,7 @@
     "@radix-ui/react-popover": "^1.1.15",
     "@simplewebauthn/browser": "14.0.0",
     "@simplewebauthn/server": "14.2.0",
-    "@tradecanvas/chart": "https://pkg.pr.new/raptorjr/tradecanvas/@tradecanvas/chart@11e934a",
+    "@tradecanvas/chart": "https://pkg.pr.new/raptorjr/tradecanvas/@tradecanvas/chart@dfe15a0",
     "bcryptjs": "^2.4.3",
     "better-sqlite3": "^12.11.1",
     "class-variance-authority": "^0.7.1",

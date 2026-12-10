@@ -38,7 +38,7 @@ function bookFacts(book){
  return {key:book.key,instrument:book.instrument,intervalSeconds:book.intervalSeconds,lastBarTime:book.lastBar?.time,currentPrice:book.lastBar?.close,position:positionFacts(book.position),orderCount:orders.length,orders:orders.slice(0,16).map(orderFacts),omittedOrders:Math.max(0,orders.length-16)};
 }
 function orderDraftFacts(draft){return pick(draft,['type','direction','quantity','price','stopPrice','targetPrice']);}
-function chartPayloadFacts(payload){return pick(payload,['orderId','positionId','newPrice','price','entry','entryPrice','stopLoss','takeProfit','quantity','side','type']);}
+function chartPayloadFacts(payload){return pick(payload,['orderId','positionId','newPrice','previousPrice','price','entry','entryPrice','stopLoss','takeProfit','quantity','moveQuantity','side','type']);}
 function nativeChartFacts(chart){
  try{
   const orders=chart.getOrders(),positions=chart.getPositions();

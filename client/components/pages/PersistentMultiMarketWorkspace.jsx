@@ -28,7 +28,7 @@ const ReplayDiagnosticsButton=require('../shared/ReplayDiagnosticsButton');
 const {hasCurrentActionMark,hasShortActionGap,sameActionBook,prepareReplayAction}=require('../../utils/replayActionAlignment');
 const {advancePlaybackBatch,MAX_PLAYBACK_BATCH_FRAMES}=require('../../utils/replayPlaybackBatch');
 const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState,canSkipIdleFrames,advanceIdleToClock}=require('../../utils/persistentMultiMarketWorkspace');
-const {marketBook,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
+const {marketBook,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,moveMarketBracketOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
 const {advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition,capitalFailed,capitalExhausted}=require('../../utils/multiMarketLifecycle');
 const {syncMarketRisk}=require('../../utils/multiMarketRisk');
 const {workingOrders,validateQueuedOrderCapacity}=require('../../utils/replayOrderQueue');
@@ -505,8 +505,9 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const close=(key,id)=>mutate(key,'position.close',{positionId:id},m=>closeLifecyclePosition(m.state,key,id,context(m,session)));
  const cancel=(key,id)=>mutate(key,'order.cancel',{orderId:id},m=>cancelMarketReplayOrder(m.state,key,id),false);
  const move=(key,id,price)=>mutate(key,'order.move',{orderId:id,newPrice:price},m=>moveMarketReplayOrder(m.state,key,id,price));
+ const splitBracket=(key,intent)=>mutate(key,'position.splitBracket',{orderId:intent.orderId,quantity:intent.quantity,moveQuantity:intent.moveQuantity,newPrice:intent.newPrice},m=>moveMarketBracketOrder(m.state,key,intent));
  const protect=(key,id,changes)=>mutate(key,'position.protect',{positionId:id,changes:changeFacts(changes)},m=>changeMarketProtection(m.state,key,id,changes));
- const breakeven=(key,id)=>{const m=modelRef.current,b=marketBook(m.state,key),sp=INSTRUMENT_SPECS[b?.instrument];if(b?.position?.id===id&&canMoveToBreakeven(b.position,b.lastBar.close,sp))void protect(key,id,{stopPrice:replayBreakevenPrice(b.position,sp)});};
+ const breakeven=(key,id)=>{const m=modelRef.current,b=marketBook(m.state,key),sp=INSTRUMENT_SPECS[b?.instrument];if(b?.position?.id===id&&canMoveToBreakeven(b.position,b.lastBar.close,sp))void protect(key,id,{stopPrice:replayBreakevenPrice(b.position,sp),preserveTighterStops:true});};
  const menu=(ctx,key)=>{
   const m=modelRef.current;if(lock.current||!canRequest(key,m)||ctx.price==null){traceAction('workspace.menuRejected',key,{price:ctx.price});return [];}
   const b=marketBook(m.state,key),p=b.position,orders=workingOrders(b),sp=INSTRUMENT_SPECS[b.instrument],current=b.lastBar.close,clicked=snapReplayPrice(ctx.price,sp),items=[];
@@ -515,8 +516,10 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   if(p){
    items.push({label:'Close position',onSelect:()=>close(key,p.id)});
    if(canMoveToBreakeven(p,current,sp))items.push({label:'Move to breakeven',onSelect:()=>breakeven(key,p.id)});
-   if(p.direction==='long'?clicked<current:clicked>current)items.push({label:'Set stop loss',onSelect:()=>protect(key,p.id,{stopPrice:clicked})});
-   if(p.direction==='long'?clicked>current:clicked<current)items.push({label:'Set take profit',onSelect:()=>protect(key,p.id,{targetPrice:clicked})});
+   if(p.direction==='long'?clicked<current:clicked>current)items.push({label:p.dynamicBracket?'Set all stop losses':'Set stop loss',onSelect:()=>protect(key,p.id,{stopPrice:clicked})});
+   if(p.direction==='long'?clicked>current:clicked<current)items.push({label:p.dynamicBracket?'Set all take profits':'Set take profit',onSelect:()=>protect(key,p.id,{targetPrice:clicked})});
+   if(p.stopPrice!=null&&(!p.dynamicBracket||p.dynamicBracket.targets.length===1))items.push({label:'Remove stop loss',onSelect:()=>protect(key,p.id,{stopPrice:null})});
+   if(p.targetPrice!=null&&(!p.dynamicBracket||p.dynamicBracket.stops.length===1))items.push({label:'Remove take profit',onSelect:()=>protect(key,p.id,{targetPrice:null})});
   }
   if(orders.length===1)items.push({label:'Cancel pending order',onSelect:()=>cancel(key,orders[0].id)});
   else if(orders.length)items.push({label:'Cancel working order',onSelect:()=>{},submenu:orders.map(o=>({label:(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' · '+(o.type==='limit'?'Limit':'Stop')+' @ '+Number(o.triggerPrice).toFixed(sp.decimals)+' · #'+o.id.slice(7),onSelect:()=>cancel(key,o.id)}))});
@@ -610,7 +613,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
        baseCandles={empty} pagedMode pagedSource={loaded.sources[0].loader} historicalStart={session.startTime} historicalEnd={session.endTime} practiceSession={session}
        replayTime={state.clock} onGoTo={goTo} jumpRevision={jumpRevision} spec={spec} currentPrice={price} captureRef={captureRef} drawingSnapshotRef={drawingSnapshotRef} pendingRef={chartPendingRef} restoreLayout={loaded.restoreLayout} freshLayout={loaded.freshLayout} onReady={setReady} onRestoreError={setError}
        position={position} closedTrades={state.trades} chartMenuItems={menu}
-       onOrderModify={({orderId,newPrice},key)=>move(key,orderId,newPrice)} onOrderCancel={({orderId},key)=>cancel(key,orderId)}
+       onOrderModify={({orderId,newPrice},key)=>move(key,orderId,newPrice)} onOrderQuantityDrag={(intent,key)=>splitBracket(key,intent)} onOrderCancel={({orderId},key)=>cancel(key,orderId)}
        onPositionModify={({positionId,stopLoss,takeProfit},key)=>protect(key,positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={({positionId},key)=>close(key,positionId)}/>
      </div>
      <div className="shrink-0 border-t border-border px-3 py-2 space-y-1">
