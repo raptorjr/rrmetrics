@@ -20,18 +20,19 @@ function normalizeReplayMemory(value){
   return {rawPages:RAW_CACHE_CHOICES.includes(value?.rawPages)?value.rawPages:3,
     retainedResolution:RETAINED_RESOLUTIONS.includes(value?.retainedResolution)?value.retainedResolution:'auto'};
 }
+const normalizeCrosshairSync=value=>value==='off'||value==='both'?value:'time';
 const normalizeTagSide=value=>value==='left'?'left':'right';
 async function loadReplayChartPreferences(request){
   const response=await request(SETTINGS_URL);
   if(!response.ok)throw Error('Could not load trading settings.');
   const data=await response.json();
-  return {units:normalizeTradingDisplay(data.settings?.labelUnits),memory:normalizeReplayMemory(data.settings?.memory),tagSide:normalizeTagSide(data.settings?.tagSide),showNavigation:data.settings?.showNavigation!==false,executionHistory:normalizeExecutionHistory(data.settings?.executionHistory),practiceConfirmations:normalizeConfirmations(data.settings?.practiceConfirmations)};
+  return {units:normalizeTradingDisplay(data.settings?.labelUnits),memory:normalizeReplayMemory(data.settings?.memory),tagSide:normalizeTagSide(data.settings?.tagSide),showNavigation:data.settings?.showNavigation!==false,executionHistory:normalizeExecutionHistory(data.settings?.executionHistory),practiceConfirmations:normalizeConfirmations(data.settings?.practiceConfirmations),crosshairSync:normalizeCrosshairSync(data.settings?.crosshairSync)};
 }
-async function saveReplayChartPreferences(units,memory,request,tagSide='right',showNavigation=true,executionHistory,practiceConfirmations){
-  const response=await request(SETTINGS_URL,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,labelUnits:normalizeTradingDisplay(units),memory:normalizeReplayMemory(memory),tagSide:normalizeTagSide(tagSide),showNavigation:showNavigation!==false,...(executionHistory!==undefined?{executionHistory:normalizeExecutionHistory(executionHistory)}:{}),...(practiceConfirmations!==undefined?{practiceConfirmations:normalizeConfirmations(practiceConfirmations)}:{})})});
+async function saveReplayChartPreferences(units,memory,request,tagSide='right',showNavigation=true,executionHistory,practiceConfirmations,crosshairSync){
+  const response=await request(SETTINGS_URL,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,labelUnits:normalizeTradingDisplay(units),memory:normalizeReplayMemory(memory),tagSide:normalizeTagSide(tagSide),showNavigation:showNavigation!==false,...(executionHistory!==undefined?{executionHistory:normalizeExecutionHistory(executionHistory)}:{}),...(practiceConfirmations!==undefined?{practiceConfirmations:normalizeConfirmations(practiceConfirmations)}:{}),...(crosshairSync!==undefined?{crosshairSync:normalizeCrosshairSync(crosshairSync)}:{})})});
   if(!response.ok)throw Error('Could not save trading settings.');
   const {settings}=await response.json();
-  return {units:normalizeTradingDisplay(settings.labelUnits),memory:normalizeReplayMemory(settings.memory),tagSide:normalizeTagSide(settings.tagSide),showNavigation:settings.showNavigation!==false,executionHistory:normalizeExecutionHistory(settings.executionHistory),practiceConfirmations:normalizeConfirmations(settings.practiceConfirmations)};
+  return {units:normalizeTradingDisplay(settings.labelUnits),memory:normalizeReplayMemory(settings.memory),tagSide:normalizeTagSide(settings.tagSide),showNavigation:settings.showNavigation!==false,executionHistory:normalizeExecutionHistory(settings.executionHistory),practiceConfirmations:normalizeConfirmations(settings.practiceConfirmations),crosshairSync:normalizeCrosshairSync(settings.crosshairSync)};
 }
 async function loadTradingDisplay(request) {
   const response = await request(SETTINGS_URL);

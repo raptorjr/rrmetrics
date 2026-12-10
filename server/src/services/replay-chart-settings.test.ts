@@ -72,6 +72,11 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.deepEqual(readReplayChartSettings(db,'desktop-profile')?.practiceConfirmations,practiceConfirmations);
     assert.equal(readReplayChartSettings(db,'other-profile')?.practiceConfirmations,undefined);
     for(const bad of [null,{market:false},{...practiceConfirmations,close:0},{...practiceConfirmations,extra:false}])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],practiceConfirmations:bad})).status,400);
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],crosshairSync:'both'})).status,200);
+    assert.equal((await put(desktop,{version:1,labelUnits:['points']})).status,200);
+    assert.equal(readReplayChartSettings(db,'desktop-profile')?.crosshairSync,'both');
+    assert.equal(readReplayChartSettings(db,'other-profile')?.crosshairSync,undefined);
+    for(const invalid of [null,true,'price','invalid'])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],crosshairSync:invalid})).status,400);
     const ticketUrl='/api/backtesting/order-ticket-preferences';
     const ticketPut=(a:typeof desktop,body:unknown)=>a.request(ticketUrl,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     assert.deepEqual(await (await laptop.request(ticketUrl)).json(),{settings:{}});

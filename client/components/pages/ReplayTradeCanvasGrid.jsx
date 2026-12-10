@@ -78,6 +78,8 @@ const ReplayTradeCanvasGrid = ({
   const settingsRef = useRef(null);
   const [labelUnits, setLabelUnits] = useState(['currency']);
   const [tagSide,setTagSide]=useState('right'),savedTagSideRef=useRef('right');
+  const [crosshairSync,setCrosshairSync]=useState('time'),savedCrosshairSync=useRef('time');
+  const [appliedCrosshairSync,setAppliedCrosshairSync]=useState('time');
   const [showNavigation,setShowNavigation]=useState(true),savedNavigationRef=useRef(true);
   const savedUnitsRef = useRef(['currency']);
   const [executionHistory,setExecutionHistory]=useState(defaultExecutionHistory),savedExecutionHistoryRef=useRef(defaultExecutionHistory());
@@ -93,9 +95,9 @@ const ReplayTradeCanvasGrid = ({
     const generation = ++loadGeneration.current;
     setSettingsStatus('loading'); setSettingsError('');confirmationCallback.current?.(null);
     try {
-      const {units,memory,tagSide:side,showNavigation:navigation,executionHistory:history,practiceConfirmations:confirmations}=await loadReplayChartPreferences(authFetch);
+      const {units,memory,tagSide:side,showNavigation:navigation,executionHistory:history,practiceConfirmations:confirmations,crosshairSync:crosshair}=await loadReplayChartPreferences(authFetch);
       if (!mountedRef.current || generation !== loadGeneration.current) return;
-      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);savedExecutionHistoryRef.current=history;setExecutionHistory(history);savedConfirmationsRef.current=confirmations;setPracticeConfirmations(confirmations);confirmationCallback.current?.(confirmations);setSettingsStatus('ready');
+      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);savedExecutionHistoryRef.current=history;setExecutionHistory(history);savedConfirmationsRef.current=confirmations;setPracticeConfirmations(confirmations);savedCrosshairSync.current=crosshair;setCrosshairSync(crosshair);setAppliedCrosshairSync(crosshair);confirmationCallback.current?.(confirmations);setSettingsStatus('ready');
     } catch {
       if (!mountedRef.current || generation !== loadGeneration.current) return;
       setSettingsStatus('load-error'); setSettingsError('Could not load saved settings. Retry to edit.');
@@ -115,15 +117,15 @@ const ReplayTradeCanvasGrid = ({
   };
   const cancelSettings = () => {
     setLabelUnits(savedUnitsRef.current);setMemoryDraft(savedMemoryRef.current);setTagSide(savedTagSideRef.current);setShowNavigation(savedNavigationRef.current);setExecutionHistory(savedExecutionHistoryRef.current);
-    setPracticeConfirmations(savedConfirmationsRef.current);setSettingsError('');
+    setPracticeConfirmations(savedConfirmationsRef.current);setCrosshairSync(savedCrosshairSync.current);setSettingsError('');
   };
   const saveSettings = async () => {
     if (settingsStatus !== 'ready'||!validExecutionCount(executionHistory.count)) return;
     setSettingsStatus('saving'); setSettingsError('');
     try {
-      const {units,memory,tagSide:side,showNavigation:navigation,executionHistory:history,practiceConfirmations:confirmations}=await saveReplayChartPreferences(labelUnits,memoryDraft,authFetch,tagSide,showNavigation,executionHistory,onPracticeConfirmations?practiceConfirmations:undefined);
+      const {units,memory,tagSide:side,showNavigation:navigation,executionHistory:history,practiceConfirmations:confirmations,crosshairSync:crosshair}=await saveReplayChartPreferences(labelUnits,memoryDraft,authFetch,tagSide,showNavigation,executionHistory,onPracticeConfirmations?practiceConfirmations:undefined,crosshairSync);
       if (!mountedRef.current) return;
-      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);savedExecutionHistoryRef.current=history;setExecutionHistory(history);savedConfirmationsRef.current=confirmations;setPracticeConfirmations(confirmations);confirmationCallback.current?.(confirmations);setSettingsStatus('ready');
+      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);savedExecutionHistoryRef.current=history;setExecutionHistory(history);savedConfirmationsRef.current=confirmations;setPracticeConfirmations(confirmations);savedCrosshairSync.current=crosshair;setCrosshairSync(crosshair);setAppliedCrosshairSync(crosshair);confirmationCallback.current?.(confirmations);setSettingsStatus('ready');
       settingsRef.current?.close();
     } catch {
       if (!mountedRef.current) return;
@@ -144,6 +146,7 @@ const ReplayTradeCanvasGrid = ({
   const pendingLiveViewsRef=useRef(new Map());
   const restoreStartedRef=useRef(false),restoringViewsRef=useRef(!!restoreLayout);
   const [gridRevision,setGridRevision]=useState(0);
+  useEffect(()=>{gridRef.current?.setCrosshairSyncMode?.(appliedCrosshairSync);},[appliedCrosshairSync]);
   const [chartTheme,setChartTheme]=useState(()=>readChartTheme());
   const themeRef=useRef(chartTheme), expectedThemeRef=useRef(null);
   const contextWorkRef=useRef(new Map());
@@ -565,6 +568,7 @@ const ReplayTradeCanvasGrid = ({
       },
     });
     gridRef.current = grid;
+    grid.setCrosshairSyncMode?.(savedCrosshairSync.current);
     expectedThemeRef.current=chartPaletteMode(desiredChartTheme());
     const themeObserver=new MutationObserver(()=>{
       if(!restoredRef.current)return;
@@ -722,7 +726,7 @@ const ReplayTradeCanvasGrid = ({
           const layout=migrateVolumeLayout(cleanReplayLayout(restoreLayout,executionSymbol,markets,restoreLayout.rrDrawings||{},restoreLayout.cells.length,restoreLayout.rrContextSources||{}));
           drawingBankRef.current=Object.assign(Object.create(null),layout.rrDrawings);
           const restored=chartLoadDiagnostics?.start('TradeCanvas restore layout');
-          try{await grid.restoreLayout(layout);}finally{restored?.();}
+          try{await grid.restoreLayout(layout);grid.setCrosshairSyncMode?.(savedCrosshairSync.current);}finally{restored?.();}
           restoredLayout=layout;
         }
         if(gridRef.current!==grid)return;
@@ -943,7 +947,7 @@ const ReplayTradeCanvasGrid = ({
       {marketFavoriteError&&<div className="absolute top-3 right-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{marketFavoriteError}<button type="button" className="ml-2 underline" onClick={()=>setMarketFavoriteError('')}>Dismiss</button></div>}
       {sharedIndicatorError&&<div className="absolute top-3 right-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{sharedIndicatorError}<button className="ml-2 underline" onClick={()=>void sharedIndicatorsRef.current?.retry()}>Retry</button></div>}
       {!liveMode&&(!marketSeries||onGoTo)&&<ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>}
-      <ReplayTradingSettings practiceConfirmations={onPracticeConfirmations?practiceConfirmations:null} onPracticeConfirmationsChange={setPracticeConfirmations} followStatistics={liveMode&&!paperMode&&!demoProviderMode&&providerExecutionScope!==null} dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} showNavigation={showNavigation} onNavigationChange={setShowNavigation} spec={spec}
+      <ReplayTradingSettings crosshairSync={crosshairSync} onCrosshairSyncChange={setCrosshairSync} crosshairPriceAvailable={typeof gridRef.current?.setCrosshairSyncMode==='function'} practiceConfirmations={onPracticeConfirmations?practiceConfirmations:null} onPracticeConfirmationsChange={setPracticeConfirmations} followStatistics={liveMode&&!paperMode&&!demoProviderMode&&providerExecutionScope!==null} dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} showNavigation={showNavigation} onNavigationChange={setShowNavigation} spec={spec}
         executionHistory={executionHistory} onExecutionHistoryChange={setExecutionHistory} chartTheme={chartTheme} onChartThemeChange={chooseTheme} memory={memoryDraft} onMemoryChange={setMemoryDraft} pagedMode={pagedMode} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />
     </>
   );

@@ -179,6 +179,7 @@ export interface ReplayChartSettings {
   showNavigation?: boolean;
   executionHistory?: ReplayExecutionHistorySettings;
   practiceConfirmations?: PracticeConfirmations;
+  crosshairSync?: 'off'|'time'|'both';
   orderTicketPreferences?: OrderTicketPreferences;
   indicatorPreferences?: SharedIndicatorPreferences;
   marketFavorites?: string[];
@@ -187,7 +188,7 @@ export interface ReplayChartSettings {
 
 export function validateReplayChartSettings(input: unknown): ReplayChartSettings | null {
   if (!input || typeof input !== 'object') return null;
-  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown; executionHistory?: unknown; practiceConfirmations?: unknown; orderTicketPreferences?: unknown; indicatorPreferences?: unknown; marketFavorites?: unknown; liveLayouts?: unknown };
+  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown; executionHistory?: unknown; practiceConfirmations?: unknown; crosshairSync?: unknown; orderTicketPreferences?: unknown; indicatorPreferences?: unknown; marketFavorites?: unknown; liveLayouts?: unknown };
   if (value.version !== 1 || !Array.isArray(value.labelUnits) ||
       value.labelUnits.length < 1 || value.labelUnits.length > UNITS.length ||
       !value.labelUnits.every(unit => UNITS.includes(unit)) ||
@@ -212,6 +213,10 @@ export function validateReplayChartSettings(input: unknown): ReplayChartSettings
     const h=value.executionHistory as Partial<ReplayExecutionHistorySettings>|null;
     if(!h||typeof h!=='object'||Array.isArray(h)||typeof h.enabled!=='boolean'||!['last','custom','all'].includes(String(h.mode))||typeof h.mode!=='string'||typeof h.count!=='number'||!Number.isSafeInteger(h.count)||h.count<1||h.count>20000||typeof h.connect!=='boolean'||typeof h.quantities!=='boolean')return null;
     result.executionHistory={enabled:h.enabled,mode:h.mode!,count:h.count,connect:h.connect,quantities:h.quantities};
+  }
+  if(value.crosshairSync!==undefined){
+    if(value.crosshairSync!=='off'&&value.crosshairSync!=='time'&&value.crosshairSync!=='both')return null;
+    result.crosshairSync=value.crosshairSync;
   }
   if(value.practiceConfirmations!==undefined){
     const confirmations=validatePracticeConfirmations(value.practiceConfirmations);
@@ -249,13 +254,14 @@ export function saveReplayChartSettings(db: Db, userId: string, settings: Replay
   const validated = validateReplayChartSettings(settings);
   if (!validated) throw new Error('Invalid replay chart settings.');
   // Older clients must not erase newer preferences they do not send.
-  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.executionHistory===undefined||validated.practiceConfirmations===undefined||validated.orderTicketPreferences===undefined||validated.indicatorPreferences===undefined||validated.marketFavorites===undefined||validated.liveLayouts===undefined){
+  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.executionHistory===undefined||validated.practiceConfirmations===undefined||validated.crosshairSync===undefined||validated.orderTicketPreferences===undefined||validated.indicatorPreferences===undefined||validated.marketFavorites===undefined||validated.liveLayouts===undefined){
     const prior=readReplayChartSettings(db,userId);
     if(!validated.memory&&prior?.memory)validated.memory=prior.memory;
     if(validated.tagSide===undefined&&prior?.tagSide!==undefined)validated.tagSide=prior.tagSide;
     if(validated.showNavigation===undefined&&prior?.showNavigation!==undefined)validated.showNavigation=prior.showNavigation;
     if(validated.executionHistory===undefined&&prior?.executionHistory)validated.executionHistory=prior.executionHistory;
     if(validated.practiceConfirmations===undefined&&prior?.practiceConfirmations)validated.practiceConfirmations=prior.practiceConfirmations;
+    if(validated.crosshairSync===undefined&&prior?.crosshairSync!==undefined)validated.crosshairSync=prior.crosshairSync;
     if(validated.orderTicketPreferences===undefined&&prior?.orderTicketPreferences)validated.orderTicketPreferences=prior.orderTicketPreferences;
     if(validated.indicatorPreferences===undefined&&prior?.indicatorPreferences)validated.indicatorPreferences=prior.indicatorPreferences;
     if(validated.marketFavorites===undefined&&prior?.marketFavorites!==undefined)validated.marketFavorites=prior.marketFavorites;

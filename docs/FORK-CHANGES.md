@@ -1133,3 +1133,5 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 - Remember Live order quantity and type per underlying instrument, with profile-wide shared Live/Virtual quantity presets. Never restore an old Live price or order intent. Existing Virtual session checkpoint workflow retained, display presets may reach 150 without increasing simulator execution cap.
 
 - Market price formatting derives decimals from provider tick size or recognized futures roots; GC/MGC show one decimal. Shared trading/history/review/journal displays and chart precision use market-aware formatting; underlying prices and currency amounts remain unchanged.
+
+- Shared Trading Settings supports profile-persisted crosshair synchronization modes, gated on the TradeCanvas price-sync API. Defaults to time only; applies after saved layout restoration.
