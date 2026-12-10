@@ -31,7 +31,7 @@ test('exact contract, order type, side, size and fractional tick validation',()=
  assert.equal(preparePracticeCommand({...place,type:'market',side:'sell'},context()).body.side,1);
  assert.equal(preparePracticeCommand({...place,type:'stop'},context()).body.stopPrice,3780.1);
  assert.throws(()=>preparePracticeCommand({...place,price:3780.15},context()),/aligned/);
- assert.throws(()=>preparePracticeCommand({...place,quantity:16},context()),/Invalid/);
+ assert.throws(()=>preparePracticeCommand({...place,quantity:151},context()),/Invalid/);
  assert.throws(()=>preparePracticeCommand(place,{...context(),accounts:[{...account,name:'XFA'}]}),/unavailable/);
  assert.throws(()=>preparePracticeCommand(place,{...context(),activeContract:false}),/Invalid/);
 });
@@ -785,7 +785,7 @@ test('protected scale-in requires explicit native confirmation and bounded quant
  const state={...context(),positions:[p],orders:[stop,target]},action={kind:'protectedAdd',positionId:p.id,nativeBracketConfirmed:true,quantity:1,customTag:'rrp-add-fixture'};
  assert.deepEqual(preparePracticeCommand(action,state),{route:'Order/place',body:{accountId,contractId,type:2,side:0,size:1,limitPrice:null,stopPrice:null,trailPrice:null,customTag:'rrp-add-fixture'},protectedClose:true});
  assert.throws(()=>preparePracticeCommand({...action,nativeBracketConfirmed:false},state),/Protected-increase/);
- assert.throws(()=>preparePracticeCommand({...action,quantity:15},state),/Protected-increase/);
+ assert.throws(()=>preparePracticeCommand({...action,quantity:150},state),/Protected-increase/);
  assert.equal(preparePracticeCommand({...action,quantity:2},state).body.size,2);
  assert.throws(()=>preparePracticeCommand({...place,positionId:p.id,type:'market',quantity:1},state),/Existing working order/);
  for(const change of [{orders:[stop]},{orders:[stop,{...target,size:2}]},{orders:[stop,{...target,fillVolume:1}]},{orders:[stop,target,{...target,id:83}]},{positions:[{...p,size:2}]}])assert.throws(()=>preparePracticeCommand(action,{...state,...change}),/Protected-increase/);
@@ -974,3 +974,34 @@ test('multi-contract protected close sends one close request and verifies both e
  assert.equal(reads-before,2);assert.equal(data.size,0);assert.equal(sends,1);
 });
 
+
+
+test('Practice quantity ceiling distinguishes supported standard micros from other exact deliveries',()=>{
+ const {practiceQuantityCeiling}=require('./projectxPracticeExecution');
+ for(const root of ['MGC','MNQ','MES']){
+  const id='CON.F.US.'+root+'.G27',state={...context(),contractId:id};
+  assert.equal(practiceQuantityCeiling(id),150);
+  assert.equal(preparePracticeCommand({...place,type:'market',quantity:150},state).body.size,150);
+  assert.throws(()=>preparePracticeCommand({...place,type:'market',quantity:151},state),/Invalid/);
+ }
+ for(const root of ['GC','NQ','ES','SIL','MBT','UNKNOWN']){
+  const id='CON.F.US.'+root+'.G27',state={...context(),contractId:id};
+  assert.equal(practiceQuantityCeiling(id),15);
+  assert.equal(preparePracticeCommand({...place,type:'market',quantity:15},state).body.size,15);
+  assert.throws(()=>preparePracticeCommand({...place,type:'market',quantity:16},state),/Invalid/);
+ }
+ assert.equal(practiceQuantityCeiling('MGC'),15);
+ const position={...positionRow,type:1,size:149,averagePrice:3780};
+ const state={...context(),positions:[position]};
+ const add={...place,type:'market',positionId:position.id,quantity:1};
+ assert.equal(preparePracticeCommand(add,state).body.size,1);
+ assert.throws(()=>preparePracticeCommand({...add,quantity:2},state),/increased/);
+ const stop={...orderRow,id:81,type:4,side:1,status:1,size:149,fillVolume:0,stopPrice:3770,limitPrice:null};
+ const target={...stop,id:82,type:1,limitPrice:3790,stopPrice:null};
+ const protectedState={...state,orders:[stop,target]};
+ const native={kind:'protectedAdd',positionId:position.id,nativeBracketConfirmed:true,quantity:1,customTag:'rrp-boundary'};
+ assert.equal(preparePracticeCommand(native,protectedState).body.size,1);
+ assert.throws(()=>preparePracticeCommand({...native,quantity:2},protectedState),/Protected-increase/);
+ assert.equal(preparePracticeCommand({kind:'protectedReduce',positionId:position.id,nativeBracketConfirmed:true,quantity:148},protectedState).body.size,148);
+ assert.equal(preparePracticeCommand({kind:'protectedClose',positionId:position.id,nativeBracketConfirmed:true},protectedState).route,'Position/closeContract');
+});

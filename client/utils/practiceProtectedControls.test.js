@@ -34,3 +34,14 @@ test('ambiguous orders remain ineligible and review invalidates on changed proje
  assert.notEqual(protectedReviewKey(position,[orders[0],{...orders[1],rawPrice:3791}]),key);
  assert.notEqual(protectedReviewKey({...position,providerId:5},orders),key);
 });
+
+
+test('protected controls use exact micro delivery quantity ceiling',()=>{
+ const {position,orders}=fixture(149);
+ const marketKey='CON.F.US.MGC.G27',p={...position,marketKey},o=orders.map(row=>({...row,marketKey}));
+ assert.equal(protectedMarketAction(p,o,'long',1,'market'),'protectedAdd');
+ assert.equal(protectedMarketAction(p,o,'long',2,'market'),null);
+ assert.equal(protectedMarketAction(p,o,'short',148,'market'),'protectedReduce');
+ assert.equal(protectedMarketAction(p,o,'short',149,'market'),'protectedClose');
+ assert.equal(protectedCloseAvailable(p,o),true);
+});
