@@ -15,7 +15,13 @@ function reviewDecisions(trade){
  trade.fills.forEach((f,i)=>{
   if(f.kind==='entry'){
    const ordinal=entries++;
-   steps.push({id:'entry-'+i,stage:'entry',label:ordinal?'Scale-in '+ordinal:'Entry',time:f.strategyEvidence?.submittedAt??f.time,fillIndex:i,hasSubmission:!!f.strategyEvidence});
+   const label=ordinal?'Scale-in '+ordinal:'Entry';
+   const submittedAt=f.strategyEvidence?.submittedAt;
+   const delayed=Number.isSafeInteger(submittedAt)&&submittedAt<f.time;
+   steps.push({id:'entry-'+i,stage:'entry',label,time:submittedAt??f.time,fillIndex:i,hasSubmission:!!f.strategyEvidence});
+   // A delayed execution has two distinct observations. The submission
+   // stage must never borrow the drawing snapshot from its later fill.
+   if(delayed)steps.push({id:'entry-fill-'+i,stage:'entry',label:label+' fill',time:f.time,fillIndex:i,hasSubmission:true,isExecution:true});
   }else exits++;
  });
  steps.push({id:'management',stage:'management',label:'Management',time:trade.entryTime});

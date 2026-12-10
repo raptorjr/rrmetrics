@@ -140,7 +140,7 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
     </div>
     <aside className="lg:w-[360px] xl:w-[420px] shrink-0 lg:overflow-y-auto min-w-0 space-y-4 rounded-lg border border-border p-3">
      <div className="flex items-center gap-2"><h4 className="text-sm font-semibold">{decision.label} review</h4><InfoTooltip text="Move freely between decisions. Original assessments are read-only; unanswered means unknown. Future candles and fills are limited to the selected decision, but prior knowledge of the outcome and the list of trade stages can influence your review. Review answers and notes are stored separately from trading evidence."/></div>
-     {decision.stage==='entry'&&<p className="text-xs text-text-secondary">{decision.hasSubmission?'Original order submission bar. A later fill is not shown until revealed.':'Original order submission was not recorded; using the execution bar.'}</p>}
+     {decision.stage==='entry'&&<p className="text-xs text-text-secondary">{decision.isExecution?'Original execution bar. Strategy answers refer to the same submitted order.':decision.hasSubmission?'Original order submission bar. A later fill is not shown until revealed.':'Original order submission was not recorded; using the execution bar.'}</p>}
      {visibleFill&&<p className="text-xs text-text-secondary">{visibleFill.direction==='long'?'Buy':'Sell'} {visibleFill.quantity} @ {formatMarketPrice(visibleFill.price,tradePriceDecimals(trade,chartSession??session))}{visibleFill.reason?' · '+visibleFill.reason:''}</p>}
      {!draft?<p className="text-sm text-text-secondary">{error?'Review could not be loaded.':'Loading review…'}</p>:<>
       {decision.stage==='entry'&&<section className="space-y-3">

@@ -30,3 +30,13 @@ test('ordinary replay frames do not inspect historical fills or capture drawings
  q.collectTransition(before,{books:[{position:null}],trades:[...history,{...open,fills:[entry,exit]}]},()=>[]);
  assert.equal(q.batch().length,1);assert.equal(q.batch()[0].fillIndex,1);
 });
+
+test('delayed entry and scale-in expose fill observations only at their own execution stage',()=>{
+ const {reviewDecisions}=require('./replayReviewChart');
+ const trade={id:'a',marketKey,entryTime:10,exitTime:30,fills:[{...entry,strategyEvidence:{submittedAt:5}},{...fill('entry',20),strategyEvidence:{submittedAt:15}},exit]};
+ const snapshots=trade.fills.map((f,i)=>({tradeId:trade.id,marketKey,time:f.time,fillIndex:i,drawings:[{id:String(i)}]}));
+ const steps=reviewDecisions(trade);
+ assert.deepEqual(steps.map(s=>s.label),['Entry','Entry fill','Scale-in 1','Scale-in 1 fill','Management','Exit','Full trade']);
+ for(const i of [0,2])assert.equal(selectReviewDrawingSnapshot(snapshots,trade,steps[i],steps[i].time),null);
+ for(const [step,index] of [[1,0],[3,1]])assert.equal(selectReviewDrawingSnapshot(snapshots,trade,steps[step],steps[step].time),snapshots[index]);
+});

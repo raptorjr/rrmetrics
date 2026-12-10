@@ -18,23 +18,25 @@ const checkpoint={marketKey:'MNQ::',timeframe:'10s',fingerprint,index:8,barCount
 const session={id:'session-1',startTime:new Date(start*1000).toISOString(),endTime:new Date((start+110)*1000).toISOString(),checkpoint};
 const steps=reviewDecisions(trade);
 test('review follows recorded submission, scale-in, management, partial exit and final exit',()=>{
- assert.deepEqual(steps.map(s=>s.label),['Entry','Scale-in 1','Management','Reduction 1','Exit','Full trade']);
+ assert.deepEqual(steps.map(s=>s.label),['Entry','Entry fill','Scale-in 1','Management','Reduction 1','Exit','Full trade']);
  const entry=reviewReveal(trade,steps[0],checkpoint);
  assert.equal(entry.through,start+20);assert.deepEqual(entry.fills,[]);
- const add=reviewReveal(trade,steps[1],checkpoint);
+ const entryFill=reviewReveal(trade,steps[1],checkpoint);
+ assert.equal(steps[1].isExecution,true);assert.equal(entryFill.through,start+30);assert.deepEqual(entryFill.fills,[fills[0]]);
+ const add=reviewReveal(trade,steps[2],checkpoint);
  assert.equal(add.through,start+40);assert.deepEqual(add.fills,fills.slice(0,2));
- const reduction=reviewReveal(trade,steps[3],checkpoint);
+ const reduction=reviewReveal(trade,steps[4],checkpoint);
  assert.deepEqual(reduction.fills,fills.slice(0,3));
- assert.deepEqual(reviewReveal(trade,steps[2],checkpoint,{managementTime:start+20}).fills,[fills[0]]);
- assert.deepEqual(reviewReveal(trade,steps[4],checkpoint).fills,fills);
- assert.equal(reviewReveal(trade,steps[5],checkpoint,{after:true}).through,start+90);
- assert.equal(reviewReveal(trade,steps[5],checkpoint).through,start+60);
+ assert.deepEqual(reviewReveal(trade,steps[3],checkpoint,{managementTime:start+20}).fills,[fills[0]]);
+ assert.deepEqual(reviewReveal(trade,steps[5],checkpoint).fills,fills);
+ assert.equal(reviewReveal(trade,steps[6],checkpoint,{after:true}).through,start+90);
+ assert.equal(reviewReveal(trade,steps[6],checkpoint).through,start+60);
  const noEvidence={...trade,fills:[{...fills[0],strategyEvidence:undefined},...fills.slice(1)]};
  assert.equal(reviewDecisions(noEvidence)[0].time,start+20);
  assert.equal(reviewDecisions(noEvidence)[0].hasSubmission,false);
 });
 test('review window only passes fully revealed raw bars to the chart, including a partial higher-timeframe candle',async()=>{
- const reveal=reviewReveal(trade,steps[1],checkpoint);
+ const reveal=reviewReveal(trade,steps[2],checkpoint);
  const source={baseInterval:10,baseTimeframe:'10s',base:base.map((b,i)=>i===4?{...b,high:999}:b)};
  const result=await readReviewWindow(source,session,trade,reveal);
  assert.equal(result.bars.length,4);assert.equal(result.bars.at(-1).time,(start+30)*1000);
