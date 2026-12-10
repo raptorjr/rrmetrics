@@ -14,7 +14,7 @@ async function json(url,options){
 const LiveReviewEditor=forwardRef(function LiveReviewEditor({trade,connectionId,accountId,onClose,onSaved},ref){
  const [draft,setDraft]=useState(null),[previous,setPrevious]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[reload,setReload]=useState(0);
  const [choices,setChoices]=useState([]),[choiceError,setChoiceError]=useState(''),[definition,setDefinition]=useState(null),[definitionError,setDefinitionError]=useState('');
- const saved=useRef(null),lock=useRef(false),alive=useRef(true),confirm=useConfirm();
+ const saved=useRef(null),lock=useRef(false),alive=useRef(true),askConfirm=useConfirm();
  const fingerprint=trade.reviewSummary?.fingerprint;
  const request=(action,review,signal)=>json('/api/live/journal-review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId,accountId,positionKey:trade.id,fingerprint,action,...(review?{review}:{})}),signal});
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
@@ -41,12 +41,12 @@ const LiveReviewEditor=forwardRef(function LiveReviewEditor({trade,connectionId,
   return()=>controller.abort();
  },[selectedKey,reload]);
  const dirty=!!draft&&JSON.stringify(draft)!==saved.current;
- const discard=async()=>!dirty||await confirm({title:'Discard unsaved Live review changes?',message:'Saved reviews and original trading evidence remain unchanged.',confirmLabel:'Discard changes',danger:true});
+ const discard=async()=>!dirty||await askConfirm({title:'Discard unsaved Live review changes?',message:'Saved reviews and original trading evidence remain unchanged.',confirmLabel:'Discard changes',danger:true});
  const close=async()=>{if(!lock.current&&await discard())onClose();};
  useImperativeHandle(ref,()=>({close}));
  const changeStrategy=async key=>{
   if(!draft||lock.current||key===selectedKey)return;
-  if(draft.answers.length&&!(await confirm({title:'Change retrospective strategy?',message:'Changing the strategy version clears the current retrospective answers, but keeps your notes.',confirmLabel:'Change strategy',danger:true})))return;
+  if(draft.answers.length&&!(await askConfirm({title:'Change retrospective strategy?',message:'Changing the strategy version clears the current retrospective answers, but keeps your notes.',confirmLabel:'Change strategy',danger:true})))return;
   const choice=choices.find(s=>refKey(s)===key);
   if(key&&!choice)return;
   setDraft(d=>({...d,strategyRef:choice?{id:choice.id,version:choice.version}:null,answers:[],completed:false}));
