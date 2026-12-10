@@ -247,7 +247,15 @@ function requiresCancellationReview(action,context){
  const target=context.orders.find(o=>o.id===action.orderId);
  return !target||context.positions.length>0||target.parentOrderId!=null||target.linkedOrderId!=null||context.orders.some(o=>o.parentOrderId===target.id||o.linkedOrderId===target.id);
 }
-function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
+function ordinaryPendingVerification(ack){
+ const c=ack?.context,b=ack?.command?.body,route=ack?.command?.route;
+ if(ack?.acknowledged!==true||!c||!b||c.positions.length||ack.command.protectedClose||b.stopLossBracket||b.takeProfitBracket)return false;
+ if(route==='Order/place')return c.orders.length===0&&[1,4].includes(b.type);
+ if(!['Order/modify','Order/cancel'].includes(route)||c.orders.length!==1)return false;
+ const o=c.orders[0];
+ return o.id===b.orderId&&o.accountId===c.accountId&&o.contractId===c.contractId&&[1,4].includes(o.type)&&[1,6].includes(o.status)&&o.fillVolume===0&&o.parentOrderId==null&&o.linkedOrderId==null;
+}
+function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
  if(typeof read!=='function'||typeof send!=='function')fail('Direct device adapter required.');
  let pending=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null;
  const active=()=>!signal?.aborted;
@@ -283,6 +291,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    const context=await read(),stateDone=clock();
    if(!active()||now()>=entry.until)fail('Practice confirmation expired.');
    const command=preparePracticeCommand(entry.action,context);
+   try{observePreflight?.(context);}catch{}
    if(snapshotFingerprint(context)!==entry.fingerprint||canonical(command)!==canonical(ticket)||!entry.safetyReview&&requiresCancellationReview(entry.action,context))fail('Account or order state changed. Review again.');
    return await sendValidated(command,context,entry.until,started,stateDone);
   }finally{busy=false;}
@@ -300,6 +309,8 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    const context=await read(),stateDone=clock();
    if(!active()||now()>=until)fail('Practice confirmation expired.');
    const prepared=prepare(action,context);
+   // Shadow comparison only: telemetry can never authorize or obstruct a send.
+   try{observePreflight?.(context);}catch{}
    const safetyReview=requiresCancellationReview(prepared.action,context);
    const allowed=()=>skipPracticeConfirmation(prepared.action,getPreferences(),safetyReview);
    if(!allowed())return {reviewTicket:review(prepared.action,prepared.command,context)};
@@ -345,8 +356,30 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   if(!active()||busy)fail('Practice execution locked.');
   busy=true;pending=null;
   try{
-   const evidence=protectedCloseAttempt(ack)?await readProtectedCloseEvidence?.(ack):ack&&readOrderEvidence&&(ack.orderId!==null||ack.command.body.customTag)?await readOrderEvidence(ack):null;
-   let state=await read('reconcile');
+   const evidenceRead=()=>protectedCloseAttempt(ack)?readProtectedCloseEvidence?.(ack):ack&&readOrderEvidence&&(ack.orderId!==null||ack.command.body.customTag)?readOrderEvidence(ack):null;
+   let evidence,state;
+   if(ordinaryPendingVerification(ack)&&readOrderEvidence&&(ack.orderId!==null||ack.command.body.customTag)){
+    // Both requests start after acknowledgment. An ordinary pending-order
+    // result must still match the exact order evidence AND the fresh account
+    // book; unexpected fills, linkage, exposure or discrepancies cannot
+    // release through this fast path. Keep the old ordered read for recovery.
+    // allSettled also retains the read interlock until BOTH requests finish.
+    const pair=await Promise.allSettled([Promise.resolve().then(evidenceRead),Promise.resolve().then(()=>read('reconcile'))]);
+    if(pair.some(p=>p.status==='rejected'))fail('Practice reconciliation unavailable.');
+    [evidence,state]=pair.map(p=>p.value);
+    const candidate=reconciledOutcome(ack,state,evidence);
+    // If anything other than the expected ordinary pending result occurred,
+    // preserve the original evidence-before-snapshot ordering. Never resend.
+    const expected=ack.command.route==='Order/place'?'working':ack.command.route==='Order/modify'?'modified':'cancelled';
+    const order=evidence,open=state?.orders?.find(o=>o.id===order?.id);
+    const unlinked=o=>!o||o.parentOrderId==null&&o.linkedOrderId==null;
+    if(candidate!==expected||state.positions.length!==0||state.orders.length!==(expected==='cancelled'?0:1)||order?.fillVolume!==0||!unlinked(order)||!unlinked(open)){
+     state=await read('reconcile');
+    }
+   }else{
+    evidence=await evidenceRead();
+    state=await read('reconcile');
+   }
    if(!active()||!practiceEligibility(state?.accounts,state?.accountId)||!contract(state.contractId)||!Array.isArray(state.orders)||!Array.isArray(state.positions))fail('Practice reconciliation unavailable.');
    let outcome=ack?reconciledOutcome(ack,state,evidence):null;
    if(['protected-flat-confirmed','protected-reduced','protected-increased'].includes(outcome)){
@@ -659,7 +692,7 @@ async function sendPracticeMutation(route,body,token,signal,fetcher){
 // The caller must bind the device session to the selected
 // account/contract and invalidate it on workspace/connection changes.
 // isReady must synchronously check the current UI identity and feed gate.
-async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,accountId,contractId,secure,signal,isReady,isReadReady=isReady,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now}){
+async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,accountId,contractId,secure,signal,isReady,isReadReady=isReady,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now}){
  if(!secure||!id(accountId)||!contract(contractId)||typeof getDeviceToken!=='function'&&(!username||!apiKey)||!signal||typeof isReady!=='function'||signal.aborted)fail('Secure personal-device execution unavailable.');
  let token=typeof getDeviceToken==='function'?await getDeviceToken(): (await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher)).token;
  username='';apiKey='';getDeviceToken=null;
@@ -676,7 +709,7 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
  // Connection verifies account and contract via direct read-only state; market
  // readiness is still required by preview, confirmation and mutation transport.
  try{await read('reconcile');}catch(e){clear();signal.removeEventListener('abort',clear);throw e;}
- const engine=createPracticeExecution({read,signal,now,authorizeMutation:authorizeMutation?async()=>{if(await authorizeMutation()!==true)return false;ready();return true;}:undefined,beforeSend,onAcknowledged,onVerified,makeTag,recovery,durable,readProtectedCloseEvidence:async ack=>{ready('reconcile');const evidence=await readProtectedCloseEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},readReductionEvidence:async ack=>{ready('reconcile');const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
+ const engine=createPracticeExecution({read,signal,now,authorizeMutation:authorizeMutation?async()=>{if(await authorizeMutation()!==true)return false;ready();return true;}:undefined,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,recovery,durable,readProtectedCloseEvidence:async ack=>{ready('reconcile');const evidence=await readProtectedCloseEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},readReductionEvidence:async ack=>{ready('reconcile');const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
  // Read-only evidence stays scoped to the existing authenticated device.
  // It does not touch pending commands or the durable interlock.
  const inspectProtection=async()=>summarizePracticeProtection(await read('reconcile'));

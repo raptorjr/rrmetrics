@@ -1180,3 +1180,31 @@ test('ordinary quantity direct action cannot send after a preference is re-enabl
  allowed=true;change=true;await assert.rejects(engine.submitDirect(action,()=>current),/preference changed/);
  assert.equal(sends,0);assert.equal(marks,0);assert.equal(engine.locked(),false);
 });
+
+test('ordinary acknowledged pending amendments overlap exact evidence and fresh state, saving one read round trip',async()=>{
+ const at=Date.parse('2026-12-09T13:00:00Z'),row={...orderRow,fillVolume:0};
+ const updated={...row,size:3,updateTimestamp:new Date(at).toISOString()};
+ let phase='before',sends=0,calls=[],resolveEvidence,resolveState;
+ const engine=createPracticeExecution({now:()=>at,read:async()=>{if(phase==='before')return {...context(),orders:[row]};calls.push('state');return new Promise(r=>{resolveState=r;});},readOrderEvidence:async()=>{calls.push('evidence');return new Promise(r=>{resolveEvidence=r;});},send:async()=>{sends++;return {success:true,errorCode:0};}});
+ const action={kind:'modify',orderId:row.id,quantity:3,expectedSize:row.size,expectedPrice:row.limitPrice};
+ await engine.confirmPracticeCommand(await engine.preview(action));phase='after';
+ const pending=engine.reconcile({release:true});
+ await Promise.resolve();await Promise.resolve();
+ assert.deepEqual(calls,['evidence','state']);resolveEvidence(updated);
+ await Promise.resolve();assert.equal(engine.locked(),true);
+ resolveState({...context(),orders:[updated]});
+ assert.equal((await pending).outcome,'modified');assert.equal(engine.locked(),false);
+ assert.equal(sends,1);assert.equal(calls.length,2);
+});
+test('overlap falls back to ordered read when pending result disagrees and never sends again',async()=>{
+ const at=Date.parse('2026-12-09T13:00:00Z'),row={...orderRow,fillVolume:0},updated={...row,limitPrice:3781.2,updateTimestamp:new Date(at).toISOString()};
+ let sent=false,reads=0,sends=0;
+ const engine=createPracticeExecution({now:()=>at,read:async()=>{if(!sent)return {...context(),orders:[row]};reads++;return {...context(),orders:[row],positions:[positionRow]};},readOrderEvidence:async()=>updated,send:async()=>{sent=true;sends++;return {success:true,errorCode:0};}});
+ await engine.confirmPracticeCommand(await engine.preview({kind:'modify',orderId:row.id,price:3781.2}));
+ assert.equal((await engine.reconcile({release:true})).locked,true);assert.equal(reads,2);assert.equal(sends,1);
+});
+test('shadow observer is advisory only and cannot change or abort the order',async()=>{
+ let observed=0,sends=0;
+ const engine=createPracticeExecution({read:async()=>context(),observePreflight:()=>{observed++;throw Error('telemetry');},send:async()=>{sends++;return {success:true,errorCode:0,orderId:42};}});
+ await engine.confirmPracticeCommand(await engine.preview(place));assert.equal(observed,1);assert.equal(sends,1);
+});
