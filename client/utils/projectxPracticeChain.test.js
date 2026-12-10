@@ -9,7 +9,7 @@ const exactContract={id:contractId,tickSize:.1,activeContract:true};
 const prefs={...defaultConfirmations(),pending:false,modify:false,cancel:false};
 const place={kind:'place',side:'buy',type:'limit',quantity:2,price:3780.1};
 function fixture(){
- let at=Date.parse('2026-12-09T13:00:00Z'),generation={},order=null,terminal=null,receipt=null,seq=0,auths=0,nonce=0,lock=false,hold=null,authHook=null,loseCancel=false;
+ let at=Date.parse('2026-12-09T13:00:00Z'),generation={},order=null,terminal=null,receipt=null,seq=0,auths=0,nonce=0,lock=false,hold=null,authHook=null,loseCancel=false,badEvidence=false;
  const calls=[],data=new Map();
  const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
  const locks={request:async(_n,_o,fn)=>{if(lock)return fn(null);lock=true;try{return await fn({});}finally{lock=false;}}};
@@ -36,13 +36,13 @@ function fixture(){
    assert.equal(lock,true);if(loseCancel)throw Error('lost response');cancelExternally();payload={};
   }
   if(route==='Order/searchById'){
-   payload={order:{...(order??terminal)}};
+   payload={order:{...(order??terminal),...(badEvidence?{limitPrice:3770.1}:{})}};
    if(hold){const paused=hold;hold=null;paused.started();await paused.wait;}
   }
   if(!payload)throw Error('unexpected fixture route '+route);
   return respond(payload);
  };
- const open=(guard=g,signal=new AbortController().signal)=>createGuardedPracticeEntry({guard,management:true,allowChainedPending:true,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal,isReady:()=>true,authorizeMutation:async()=>{auths++;authHook?.();return true;},getFastView:view,fetcher,now:()=>at,makeTag:()=> 'rrp-chain-fixture'});
+ const open=(guard=g,signal=new AbortController().signal)=>createGuardedPracticeEntry({guard,management:true,allowChainedPending:true,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal,isReady:()=>true,authorizeMutation:async()=>{auths++;await authHook?.();return true;},getFastView:view,fetcher,now:()=>at,makeTag:()=> 'rrp-chain-fixture'});
  function pauseEvidence(){
   let start,release;
   const started=new Promise(r=>{start=r;});const wait=new Promise(r=>{release=r;});hold={started:start,wait};
@@ -50,7 +50,7 @@ function fixture(){
  }
  const modify=(price,quantity)=>({kind:'modify',orderId:id,expectedPrice:order.limitPrice,expectedSize:order.size,...(price===undefined?{}:{price}),...(quantity===undefined?{}:{quantity})});
  const cancel=()=>({kind:'cancel',orderId:id,expectedPrice:order.limitPrice,expectedSize:order.size});
- return {g,guard,open,calls,mutation,pauseEvidence,modify,cancel,cancelExternally,auths:()=>auths,changeGeneration:()=>{generation={};},missingLink:()=>{delete receipt.details.linkedOrderId;},onAuth:f=>{authHook=f;},loseCancel:()=>{loseCancel=true;}};
+ return {g,guard,open,calls,mutation,pauseEvidence,modify,cancel,cancelExternally,auths:()=>auths,changeGeneration:()=>{generation={};},missingLink:()=>{delete receipt.details.linkedOrderId;},onAuth:f=>{authHook=f;},loseCancel:()=>{loseCancel=true;},badEvidence:()=>{badEvidence=true;}};
 }
 test('place, price change, quantity change and cancel continue across a deliberately slow earlier REST verification; stale read cannot clear the chain',async()=>{
  const f=fixture(),s=await f.open();
@@ -124,4 +124,26 @@ test('ambiguous chained cancellation remains durable and requires explicit verif
  assert.equal(await restored.confirmFlatRecovery(),true);
  assert.equal(other.blocked(),false);
  assert.deepEqual(f.mutation(),['Order/place','Order/cancel']);
+});
+
+test('a current REST discrepancy observed during successor authorization stops that successor before durable append and send',async()=>{
+ const f=fixture(),s=await f.open();
+ await s.submitDirect(place,()=>prefs);
+ f.badEvidence();
+ const hold=f.pauseEvidence(),verification=s.reconcile();await hold.started;
+ let started,finish;
+ const waiting=new Promise(r=>{started=r;}),authorization=new Promise(r=>{finish=r;});
+ f.onAuth(()=>{started();return authorization;});
+ const next=s.submitDirect(f.modify(3780.2),()=>prefs),denied=assert.rejects(next,/No order sent/);
+ await waiting;
+ hold.release();
+ // Observe completion of the verification read wave and fallback without
+ // letting the pending authorization resolve until the mismatch is known.
+ const end=Date.now()+2000;
+ while(f.calls.filter(r=>r==='Order/v2/query').length<3&&Date.now()<end)await new Promise(r=>setImmediate(r));
+ assert.ok(f.calls.filter(r=>r==='Order/v2/query').length>=3);
+ finish();await denied;
+ assert.equal(f.g.recoveries().length,1);
+ assert.deepEqual(f.mutation(),['Order/place']);
+ assert.deepEqual(await verification,{outcome:null,locked:true});
 });

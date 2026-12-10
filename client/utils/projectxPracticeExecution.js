@@ -260,7 +260,7 @@ function ordinaryPendingVerification(ack){
 }
 function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,observeReceipt,fastPreflight,fastPreflightStatus,continuationCandidate,isChain=()=>false,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
  if(typeof read!=='function'||typeof send!=='function')fail('Direct device adapter required.');
- let pending=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null;
+ let pending=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null,suspectAttempt=null;
  const active=()=>!signal?.aborted;
  const ready=()=>{if(!active()||busy||uncertain)fail('Practice execution locked.');};
  function resetAttempt(){pending=null;diagnostic=null;flatReview=null;}
@@ -335,19 +335,20 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
  // One active mutation at a time. Only a precisely corroborated, ordinary
  // same-order successor may overtake read-only verification.
  function canContinue(action){
-  if(!active()||busy||!uncertain||recovery||!ordinaryPendingVerification(ack)||typeof continuationCandidate!=='function')return false;
+  if(!active()||busy||!uncertain||recovery||suspectAttempt===ack||!ordinaryPendingVerification(ack)||typeof continuationCandidate!=='function')return false;
   try{return !!continuationCandidate(ack,action);}catch{return false;}
  }
  async function submitContinuation(action,getPreferences){
   if(!canContinue(action)||!directAction(action)||!['modify','cancel'].includes(action.kind)||typeof getPreferences!=='function'||!skipPracticeConfirmation(action,getPreferences(),false))fail('Pending order continuation unavailable. No order sent.');
-  const candidate=continuationCandidate(ack,action);
-  if(!candidate||!candidate.valid())fail('Pending order changed. No order sent.');
+  const predecessor=ack,candidate=continuationCandidate(predecessor,action);
+  const stillValid=()=>ack===predecessor&&suspectAttempt!==predecessor&&candidate?.valid()===true;
+  if(!candidate||!stillValid())fail('Pending order changed. No order sent.');
   action={...action};busy=true;resetAttempt();
   try{
    const started=clock(),until=now()+PREVIEW_MS,prepared=prepare(action,candidate.context);
    const allowed=()=>skipPracticeConfirmation(prepared.action,getPreferences(),false);
    if(requiresCancellationReview(prepared.action,candidate.context)||!ordinaryFastAction(action,candidate.context)||!allowed())fail('Pending order continuation unavailable. No order sent.');
-   const result=await sendValidated(prepared.command,candidate.context,until,started,clock(),allowed,candidate.valid,candidate.proof);
+   const result=await sendValidated(prepared.command,candidate.context,until,started,clock(),allowed,stillValid,candidate.proof);
    if(result.fastFallback)fail('Pending order changed. No order sent.');
    return {...result,preflightSource:'websocket-chain'};
   }finally{busy=false;}
@@ -392,21 +393,26 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
  const currentVerification=result=>active()&&!busy&&result?.attempt===ack&&uncertain;
  async function readPendingVerification(){
   if(!canReadPendingVerification())fail('Practice verification unavailable.');
-  const target=ack,stale=()=>ack!==target||busy;
+  const target=ack,stale=()=>ack!==target;
   const pair=await Promise.allSettled([Promise.resolve().then(()=>readOrderEvidence(target)),Promise.resolve().then(()=>read('reconcile'))]);
   if(!active())fail('Practice reconciliation unavailable.');
   if(stale())return {attempt:target,superseded:true};
-  const failed=pair.find(p=>p.status==='rejected');if(failed)throw failed.reason;
+  const failed=pair.find(p=>p.status==='rejected');if(failed){suspectAttempt=target;throw failed.reason;}
   let [evidence,state]=pair.map(p=>p.value);
   const expected=target.command.route==='Order/place'?'working':target.command.route==='Order/modify'?'modified':'cancelled';
   const candidate=reconciledOutcome(target,state,evidence),open=state?.orders?.find(o=>o.id===evidence?.id),unlinked=o=>!o||o.parentOrderId==null&&o.linkedOrderId==null;
-  if(candidate!==expected||state.positions.length!==0||state.orders.length!==(expected==='cancelled'?0:1)||evidence?.fillVolume!==0||!unlinked(evidence)||!unlinked(open)){
+  if(candidate!==expected||state.positions.length!==0||state.orders.length!==(expected==='cancelled'?0:1)||evidence?.fillVolume!==0||!unlinked(evidence)||!unlinked(open)||isChain()&&!finalChainOutcome(target,state,evidence,candidate)){
+   // An authorization may be in flight but the successor has not been sent.
+   // Immediately deny its last-moment validity check on a discrepancy.
+   suspectAttempt=target;
    try{state=await read('reconcile');}catch(error){if(stale())return {attempt:target,superseded:true};throw error;}
   }
   if(!active())fail('Practice reconciliation unavailable.');
   if(stale())return {attempt:target,superseded:true};
   if(!practiceEligibility(state?.accounts,state?.accountId)||!contract(state.contractId)||!Array.isArray(state.orders)||!Array.isArray(state.positions))fail('Practice reconciliation unavailable.');
-  return {attempt:target,state,evidence,outcome:reconciledOutcome(target,state,evidence)};
+  const outcome=reconciledOutcome(target,state,evidence);
+  if(!outcome||isChain()&&!finalChainOutcome(target,state,evidence,outcome))suspectAttempt=target;
+  return {attempt:target,state,evidence,outcome};
  }
  function commitPendingVerification(result){
   if(!currentVerification(result)||result.superseded)return {superseded:true};
