@@ -112,10 +112,21 @@ async function readReviewWindow(source,session,trade,reveal,signal){
  const history=replayExecutionHistory([{...trade,fills:reveal.fills}],null,{enabled:true,mode:'all',count:1,connect:true,quantities:true});
  return {bars,history,truncated,from,through};
 }
+// A previously verified, untruncated management window is an immutable
+// prefix of the same market. Clip synchronously on backward scrubs; never
+// display a later bar or marker while a requested prefix is loading.
+function clipReviewWindow(result,trade,reveal,baseInterval){
+ if(!result||result.truncated||result.through<reveal.through||!Number.isFinite(baseInterval)||baseInterval<=0)return null;
+ const limit=(reveal.through-baseInterval)*1000;
+ let lo=0,hi=result.bars.length;
+ while(lo<hi){const mid=(lo+hi)>>1;if(result.bars[mid].time<=limit)lo=mid+1;else hi=mid;}
+ const bars=lo===result.bars.length?result.bars:result.bars.slice(0,lo);
+ return {...result,bars,history:replayExecutionHistory([{...trade,fills:reveal.fills}],null,{enabled:true,mode:'all',count:1}),through:reveal.through};
+}
 function reviewQueue(selected,trades){
  const seen=new Set(),queue=[];
  for(const t of trades){if(t?.id&&!seen.has(t.id)){seen.add(t.id);queue.push(t);}}
  if(!seen.has(selected.id))queue.unshift(selected);
  return queue;
 }
-module.exports={reviewCheckpoint,reviewDecisions,reviewReveal,loadReviewSource,readReviewWindow,reviewQueue,MAX_REVIEW_BARS};
+module.exports={reviewCheckpoint,reviewDecisions,reviewReveal,loadReviewSource,readReviewWindow,clipReviewWindow,reviewQueue,MAX_REVIEW_BARS};

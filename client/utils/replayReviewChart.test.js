@@ -107,3 +107,18 @@ test('multi-market review uses the selected trade source, its reveal boundary an
  assert.equal(result.bars.length,2);
  await assert.rejects(loadReviewSource({...multi,checkpoint:{...cp,cursor:{...cp.cursor,sources:[a,{...b,fingerprint:'c'.repeat(64)}]}}},request,undefined,gold),/changed/);
 });
+
+test('backward management scrub clips verified candles and markers without fetching or leaking later state',async()=>{
+ const {clipReviewWindow}=require('./replayReviewChart');
+ const source={baseInterval:10,baseTimeframe:'10s',base};
+ const later=reviewReveal(trade,steps[3],checkpoint,{managementTime:start+50});
+ const earlier=reviewReveal(trade,steps[3],checkpoint,{managementTime:start+20});
+ const result=await readReviewWindow(source,session,trade,later);
+ const clipped=clipReviewWindow(result,trade,earlier,10);
+ assert.equal(clipped.bars.at(-1).time,(start+20)*1000);
+ assert.equal(clipped.history[0].executions.length,1);
+ assert.equal(clipped.through,earlier.through);
+ assert.equal(result.bars.length,6);
+ assert.equal(clipReviewWindow({...result,truncated:true},trade,earlier,10),null);
+ assert.equal(clipReviewWindow(clipped,trade,later,10),null);
+});

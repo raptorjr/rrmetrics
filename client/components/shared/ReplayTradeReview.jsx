@@ -96,7 +96,7 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
   }catch(e){setError(e.message);}finally{lock.current=false;setBusy(false);}
  };
  const definition=first?versions[versionKey(first)]?.definition:null;
- const selectStep=id=>{setStepId(id);setShowResult(false);setAfter(false);};
+ const selectStep=id=>{setStepId(id);setAfter(false);};
  const moveStep=delta=>{const target=steps[steps.indexOf(decision)+delta];if(target)selectStep(target.id);};
  let sourceCheckpoint=null;
  try{sourceCheckpoint=reviewCheckpoint(chartSession?.checkpoint??session.checkpoint,trade);}catch{/* Missing source remains reviewable. */}
@@ -130,14 +130,13 @@ function TradeReviewBody({trade,session,chartSession,chartError,retryChart,obser
     <span className="tabular-nums text-text-secondary">{labelTime(managementTime)}</span>
     <button type="button" className={secondary} disabled={managementTime>=trade.exitTime} onClick={()=>goManagement(managementTime+interval)}>+1 bar</button>
    </div>}
-   {decision.stage==='full'&&<div className="flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-    <label className="flex items-center gap-2 text-text-secondary"><input type="checkbox" checked={after} disabled={!chartSession?.checkpoint||!sourceCheckpoint||sourceCheckpoint.time<=trade.exitTime} onChange={e=>setAfter(e.target.checked)}/>Show up to 30 minutes after exit (already replayed)</label>
-    <button type="button" className="text-accent underline" onClick={()=>setShowResult(v=>!v)}>{showResult?'Hide P/L':'Show P/L'}</button>
-    {showResult&&<strong className={trade.pnl<0?'text-negative':'text-positive'}>{trade.pnl.toLocaleString(undefined,{style:'currency',currency:'USD'})}</strong>}
-   </div>}
+   <div className="flex flex-wrap items-center gap-2 text-xs shrink-0">
+    {decision.stage==='full'&&<label className="flex items-center gap-2 text-text-secondary"><input type="checkbox" checked={after} disabled={!chartSession?.checkpoint||!sourceCheckpoint||sourceCheckpoint.time<=trade.exitTime} onChange={e=>setAfter(e.target.checked)}/>Show up to 30 minutes after exit (already replayed)</label>}
+    <button type="button" aria-pressed={showResult} className="ml-auto text-accent underline min-w-[76px] text-right" onClick={()=>setShowResult(v=>!v)}>{showResult?'Hide P/L':'Show P/L'}</button>
+   </div>
    <div className="flex flex-col lg:flex-row flex-1 min-h-0 overflow-y-auto lg:overflow-hidden gap-3">
     <div className="flex flex-col flex-1 min-w-0 min-h-[340px] lg:min-h-0 rounded-lg border border-border bg-bg-page p-2">
-     {reveal?<ReplayReviewChart session={chartSession} trade={trade} reveal={reveal} stageKey={decision.id} drawingSnapshot={drawingSnapshot} drawingStatus={drawingEvidence.status} decisionKey={decision.id+'|'+reveal.through+'|'+reveal.fills.length}/>:<div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-sm text-text-secondary text-center">{chartError?'Saved historical chart unavailable. You can still review the trade.':evidenceLoading?'Loading original review evidence…':chartSession?'Saved historical chart unavailable. You can still review the trade.':'Loading saved historical source…'}{chartError&&<button type="button" className={secondary} onClick={retryChart}>Retry source</button>}</div>}
+     {reveal?<ReplayReviewChart session={chartSession} trade={trade} reveal={reveal} stageKey={decision.id} drawingSnapshot={drawingSnapshot} drawingStatus={drawingEvidence.status} showProgress={showResult} decisionKey={decision.id+'|'+reveal.through+'|'+reveal.fills.length}/>:<div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-sm text-text-secondary text-center">{chartError?'Saved historical chart unavailable. You can still review the trade.':evidenceLoading?'Loading original review evidence…':chartSession?'Saved historical chart unavailable. You can still review the trade.':'Loading saved historical source…'}{chartError&&<button type="button" className={secondary} onClick={retryChart}>Retry source</button>}</div>}
     </div>
     <aside className="lg:w-[360px] xl:w-[420px] shrink-0 lg:overflow-y-auto min-w-0 space-y-4 rounded-lg border border-border p-3">
      <div className="flex items-center gap-2"><h4 className="text-sm font-semibold">{decision.label} review</h4><InfoTooltip text="Move freely between decisions. Original assessments are read-only; unanswered means unknown. Future candles and fills are limited to the selected decision, but prior knowledge of the outcome and the list of trade stages can influence your review. Review answers and notes are stored separately from trading evidence."/></div>
