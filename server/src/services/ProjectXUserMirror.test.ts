@@ -106,3 +106,10 @@ test('User relay wakes immediately, coalesces bursts and releases pending wait o
  await Promise.resolve();assert.equal(settled,false);wake.notify();await pending;assert.equal(settled,true);
  const aborted=wake.wait(60000);controller.abort();await aborted;await wake.wait(60000);
 });
+
+test('terminal order status preserves optional explicit cancellation facts without requiring them for chart removal',()=>{
+ const allowed=new Set([7]),row={id:42,accountId:7,contractId:'CON.F.US.MGC.G27',updateTimestamp:'2026-12-09T13:00:00Z',type:1,side:0,status:3,size:2,limitPrice:3800.1,fillVolume:0,parentOrderId:null,linkedOrderId:null};
+ const e=normalizeStreamOrder([row],allowed);
+ assert.equal(e?.order,null);assert.deepEqual(e?.terminalDetails,{type:1,side:'Buy',size:2,fillVolume:0,limitPrice:3800.1,stopPrice:null,parentOrderId:null,linkedOrderId:null});
+ const incomplete=normalizeStreamOrder([{...row,fillVolume:undefined}],allowed);assert.equal(incomplete?.order,null);assert.equal(incomplete?.terminalDetails,undefined);
+});

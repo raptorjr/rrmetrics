@@ -3,6 +3,7 @@
 const {post,secureOrigin}=require('./liveDiagnostics');
 const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
 const {createPracticeFastPreflight,ordinaryFastAction}=require('./practiceFastPreflight');
+const {captureOrderWatermark,observeOrderReceipt}=require('./practiceStreamReceipt');
 // Native bracket attestations keep the established two-snapshot workflow.
 const directAction=action=>['place','modify','cancel','close','partialClose','breakeven'].includes(action?.kind)&&action.brackets===undefined;
 const PREVIEW_MS=15000;
@@ -256,7 +257,7 @@ function ordinaryPendingVerification(ack){
  const o=c.orders[0];
  return o.id===b.orderId&&o.accountId===c.accountId&&o.contractId===c.contractId&&[1,4].includes(o.type)&&[1,6].includes(o.status)&&o.fillVolume===0&&o.parentOrderId==null&&o.linkedOrderId==null;
 }
-function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,fastPreflight,fastPreflightStatus,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
+function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,observeReceipt,fastPreflight,fastPreflightStatus,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
  if(typeof read!=='function'||typeof send!=='function')fail('Direct device adapter required.');
  let pending=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null;
  const active=()=>!signal?.aborted;
@@ -424,6 +425,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
     }
    }
    diagnostic=ack?reconciliationDiagnostic(ack,state,outcome):null;
+   if(diagnostic&&observeReceipt){try{diagnostic.streamReceipt=observeReceipt(ack);}catch{}}
    // Persistently clear the owned marker before discarding the in-memory
    // evidence. If storage clearing fails, keep the attempt reconcilable.
    if(release===true&&outcome){onVerified?.();uncertain=false;ack=null;}
@@ -453,7 +455,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    onVerified?.();uncertain=false;ack=null;diagnostic=null;return true;
   }finally{busy=false;}
  }
- return {preview,submitDirect,canRetryVerification:()=>ordinaryPendingVerification(ack),requiresSafetyConfirmation:ticket=>!active()||!pending||pending.ticket!==ticket||now()>=pending.until||pending.safetyReview!==false,confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
+ return {preview,submitDirect,streamReceipt:()=>{try{return observeReceipt?.(ack)??null;}catch{return null;}},canRetryVerification:()=>ordinaryPendingVerification(ack),requiresSafetyConfirmation:ticket=>!active()||!pending||pending.ticket!==ticket||now()>=pending.until||pending.safetyReview!==false,confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
 }
 
 const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
@@ -718,6 +720,7 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
  let previouslyVerified=false;
  const readView=()=>{try{return typeof getFastView==='function'?getFastView():null;}catch{return null;}};
  const fast=durable&&includeSuspended&&!recovery&&typeof getFastView==='function'?createPracticeFastPreflight({getView:readView,now}):null;
+ let receiptWatermark=null;
  const read=async(purpose)=>{
   ready(purpose);
   const start=now(),before=readView();fast?.clear();
@@ -729,11 +732,11 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
  // Connection verifies account and contract via direct read-only state; market
  // readiness is still required by preview, confirmation and mutation transport.
  try{await read('reconcile');}catch(e){clear();signal.removeEventListener('abort',clear);throw e;}
- const engine=createPracticeExecution({read,signal,now,authorizeMutation:authorizeMutation?async()=>{if(await authorizeMutation()!==true)return false;ready();return true;}:undefined,beforeSend:attempt=>{fast?.clear();beforeSend?.(attempt);},onAcknowledged,onVerified,makeTag,observePreflight,fastPreflight:fast?action=>fast.candidate(action):undefined,fastPreflightStatus:fast?()=>fast.reason():undefined,recovery,durable,readProtectedCloseEvidence:async ack=>{ready('reconcile');const evidence=await readProtectedCloseEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},readReductionEvidence:async ack=>{ready('reconcile');const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
+ const engine=createPracticeExecution({read,signal,now,authorizeMutation:authorizeMutation?async()=>{if(await authorizeMutation()!==true)return false;ready();return true;}:undefined,beforeSend:attempt=>{fast?.clear();try{receiptWatermark=captureOrderWatermark(readView(),attempt);}catch{receiptWatermark=null;}beforeSend?.(attempt);},onAcknowledged,onVerified,makeTag,observePreflight,observeReceipt:ack=>observeOrderReceipt(readView(),receiptWatermark,ack,now()),fastPreflight:fast?action=>fast.candidate(action):undefined,fastPreflightStatus:fast?()=>fast.reason():undefined,recovery,durable,readProtectedCloseEvidence:async ack=>{ready('reconcile');const evidence=await readProtectedCloseEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},readReductionEvidence:async ack=>{ready('reconcile');const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
  // Read-only evidence stays scoped to the existing authenticated device.
  // It does not touch pending commands or the durable interlock.
  const inspectProtection=async()=>summarizePracticeProtection(await read('reconcile'));
- return {preview:engine.preview,submitDirect:engine.submitDirect,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:engine.diagnostic,locked:()=>!token||signal.aborted||engine.locked()};
+ return {preview:engine.preview,submitDirect:engine.submitDirect,streamReceipt:engine.streamReceipt,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:engine.diagnostic,locked:()=>!token||signal.aborted||engine.locked()};
 }
 
 // First shared-ticket integration exposes only a read-only preview capability.
@@ -783,6 +786,7 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   recoveryOnly:!!recovered,
   inspectProtection:engine.inspectProtection,
   diagnostic:engine.diagnostic,
+  streamReceipt:engine.streamReceipt,
   reviewFlatRecovery:()=>guard.runOwned(()=>engine.reviewFlatRecovery()),
   confirmFlatRecovery:()=>guard.runOwned(()=>engine.confirmFlatRecovery()),
   preview:action=>{if(recovered||!(management?['place','modify','cancel','close','partialClose','breakeven','protectedClose','protectedReduce','protectedAdd']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},

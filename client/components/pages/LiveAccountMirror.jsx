@@ -195,7 +195,7 @@ function LiveAccountMirror({visible,onActivity}){
      health.diagnostics=diagnostics;
       patch(s,old=>({userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · '+streamReason(batch.reason),userDiagnostics:userStreamDiagnostics(old.userDiagnostics,batch,receivedAt)}));
      if(batch.status==='connected'&&Array.isArray(batch.orders)&&!batch.orderOverflow){
-      if(!s.orderProjection.apply(s.snapshot,batch.orders)){health.unsafe=true;s.orderProjection.reset();}
+      if(!s.orderProjection.apply(s.snapshot,batch.orders,receivedAt)){health.unsafe=true;s.orderProjection.reset();}
      }else if(batch.status==='disconnected'||batch.orderOverflow)s.orderProjection.reset();
      if(batch.status==='connected'&&Array.isArray(batch.positions)&&!batch.positionOverflow){
       if(!s.positionProjection.apply(s.snapshot,batch.positions)){health.unsafe=true;s.positionProjection.reset();}
@@ -284,7 +284,7 @@ function LiveAccountMirror({visible,onActivity}){
   const s=sessions.current.get(connectionId),h=s?.fast;
   if(!s||!h||s.controller.signal.aborted||s.stream?.signal.aborted)return null;
   const o=s.orderProjection.stats(),p=s.positionProjection.stats();
-  return {mode:s.mode,userStream:h.connected?'User WebSocket connected':'disconnected',stale:s.fastStale!==false,generation:h.generation,baselineReady:h.baselineReady,unsafe:h.unsafe,rawSnapshot:s.snapshot,baselineAccountEvents:h.baselineAccountEvents,baselinePollStartedAt:h.baselinePollStartedAt,snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),diagnostics:h.diagnostics,orderConflicts:o.conflicts,positionConflicts:p.conflicts,orderRejected:o.rejected,positionRejected:p.rejected};
+  return {mode:s.mode,userStream:h.connected?'User WebSocket connected':'disconnected',stale:s.fastStale!==false,generation:h.generation,baselineReady:h.baselineReady,unsafe:h.unsafe,orderBarrier:s.orderProjection.barrier(),getOrderReceipt:(accountId,orderId)=>s.orderProjection.receipt(accountId,orderId),rawSnapshot:s.snapshot,baselineAccountEvents:h.baselineAccountEvents,baselinePollStartedAt:h.baselinePollStartedAt,snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),diagnostics:h.diagnostics,orderConflicts:o.conflicts,positionConflicts:p.conflicts,orderRejected:o.rejected,positionRejected:p.rejected};
  },[connectionId]);
  const copyUserDiagnostics=async()=>{
   try{

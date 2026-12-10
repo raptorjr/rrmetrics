@@ -35,3 +35,15 @@ test('suspended child transitions preserve explicit parent linkage when stream o
  p.apply(base,[event(100,3000)]);
  assert.equal(p.project(base).snapshots[0].orders[0].status,1);assert.equal(p.project(base).snapshots[0].orders[0].linkedOrderId,10);
 });
+
+test('raw order receipt never inherits display fields, survives matching REST and clears on stream reset',()=>{
+ const p=createOrderProjection(),base=snapshot([{...order(),parentOrderId:null,linkedOrderId:null}]);
+ const before=p.barrier();p.apply(base,[event(101,2000)],2500);
+ const observed=p.receipt(7,1);assert.ok(observed.seq>before);assert.equal(observed.receivedAt,2500);
+ assert.equal(observed.details.limitPrice,101);assert.equal(Object.hasOwn(observed.details,'linkedOrderId'),false);
+ assert.equal(p.project(base).snapshots[0].orders[0].linkedOrderId,null);
+ assert.equal(p.receipt(8,1),null);
+ observed.details.limitPrice=999;assert.equal(p.receipt(7,1).details.limitPrice,101);
+ p.reconcile(snapshot([{...order(101,2000),parentOrderId:null,linkedOrderId:null}]),p.barrier());assert.equal(p.stats().pending,0);assert.ok(p.receipt(7,1));
+ p.reset();assert.equal(p.receipt(7,1),null);
+});

@@ -1185,3 +1185,5 @@ The ordinary Practice fast path can reuse a fresh complete background REST accou
 ### Multi-attempt execution foundation
 
 Durable Practice recovery storage uses a bounded version-3 attempt ledger at the existing key, with per-entry identity and revision, backward-compatible v2 adoption and fail-closed handling of corruption. Single-attempt submission/recovery remains enforced until exact WebSocket event receipts and multi-attempt reconciliation/recovery are implemented. No provider action or deployment.
+
+Retain exact raw normalized User Hub order receipts apart from inherited projection fields and compare them against a pre-send stream watermark. Advisory timing report observes whether the action's explicit order event is complete at acknowledgment and REST verification. No execution decision changed.

@@ -68,7 +68,13 @@ export function normalizeStreamOrder(args:unknown,allowed:ReadonlySet<number>){
  if(!o||!id(o.id)||!id(o.accountId)||!allowed.has(o.accountId)||typeof o.contractId!=='string'||!o.contractId.trim()||o.contractId.length>128||typeof o.updateTimestamp!=='string'||!Number.isFinite(Date.parse(o.updateTimestamp)))return null;
  const updatedAt=Date.parse(o.updateTimestamp);
  if(![1,2,3,4,5,6,7,8].includes(o.status as number))return null;
- if([2,3,4,5].includes(o.status as number))return {accountId:o.accountId,id:o.id,contractId:o.contractId,updatedAt,status:o.status as number,order:null};
+ if([2,3,4,5].includes(o.status as number)){
+  // Terminal status alone suffices to remove a chart order, but not to
+  // establish an unfilled cancellation. Preserve optional explicit facts.
+  const complete=id(o.size)&&typeof o.type==='number'&&Number.isInteger(o.type)&&o.type>=1&&o.type<=7&&typeof o.side==='number'&&[0,1].includes(o.side)&&Number.isSafeInteger(o.fillVolume)&&Number(o.fillVolume)>=0&&Number(o.fillVolume)<=o.size&&['limitPrice','stopPrice','trailPrice','filledPrice'].every(k=>o[k]==null||finite(o[k]))&&['parentOrderId','linkedOrderId'].every(k=>o[k]==null||id(o[k]))&&(![1,3].includes(o.type)||finite(o.limitPrice))&&(![3,4].includes(o.type)||finite(o.stopPrice));
+  const terminalDetails=complete?{type:o.type,side:o.side===0?'Buy':'Sell',size:o.size,fillVolume:o.fillVolume,limitPrice:o.limitPrice??null,stopPrice:o.stopPrice??null,...(o.parentOrderId!==undefined?{parentOrderId:o.parentOrderId}:{}),...(o.linkedOrderId!==undefined?{linkedOrderId:o.linkedOrderId}:{})}:undefined;
+  return {accountId:o.accountId,id:o.id,contractId:o.contractId,updatedAt,status:o.status as number,order:null,...(terminalDetails?{terminalDetails}:{})};
+ }
  if(!id(o.size)||typeof o.type!=='number'||!Number.isInteger(o.type)||o.type<1||o.type>7||typeof o.side!=='number'||![0,1].includes(o.side))return null;
  for(const k of ['limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'])if(o[k]!=null&&!finite(o[k]))return null;
  for(const k of ['parentOrderId','linkedOrderId'])if(o[k]!=null&&!id(o[k]))return null;

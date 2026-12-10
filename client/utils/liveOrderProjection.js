@@ -24,7 +24,7 @@ function createOrderProjection(){
   for(const [k,e] of pending)if(!accounts.has(e.accountId))pending.delete(k);
   for(const [k,e] of seen)if(!accounts.has(e.accountId))seen.delete(k);
  }
- function apply(snapshot,events){
+ function apply(snapshot,events,receivedAt=Date.now()){
   const accounts=allowed(snapshot);
   for(const e of events??[]){
    if(!validEvent(e)||!accounts.has(e.accountId)){rejected++;continue;}
@@ -35,7 +35,11 @@ function createOrderProjection(){
    // Same provider timestamp is possible; preserve receive order, and never
    // let an active event resurrect a known terminal order in this generation.
    if(old&&old.updatedAt===e.updatedAt&&old.status===e.status&&fields.every(k=>old.order?.[k]===e.order?.[k])&&['parentOrderId','linkedOrderId'].every(k=>e.order?.[k]===undefined||old.order?.[k]===e.order?.[k]))continue;
-   const item={...e,order:e.order?{...base,...old?.order,...e.order}:null,seq:++sequence,misses:0};seen.set(k,item);pending.set(k,item);applied++;
+   const seq=++sequence;
+   // Store the raw normalized event separately from inherited chart fields.
+   // This bounded last-event receipt is observation only, not a replay log.
+   const receipt={accountId:e.accountId,id:e.id,contractId:e.contractId,status:e.status,updatedAt:e.updatedAt,seq,receivedAt,details:e.order?{...e.order}:e.terminalDetails?{...e.terminalDetails}:null};
+   const item={...e,order:e.order?{...base,...old?.order,...e.order}:null,seq,receipt,misses:0};seen.set(k,item);pending.set(k,item);applied++;
    if(seen.size>5000||pending.size>1000){reset();rejected++;return false;}
   }
   return true;
@@ -69,6 +73,7 @@ function createOrderProjection(){
   });
   return {...snapshot,snapshots,knownMarkets};
  }
- return {apply,reconcile,project,reset,barrier:()=>sequence,stats:()=>({applied,rejected,conflicts,pending:pending.size})};
+ function receipt(accountId,orderId){const r=seen.get(accountId+':'+orderId)?.receipt;return r?{...r,details:r.details?{...r.details}:null}:null;}
+ return {apply,reconcile,project,reset,receipt,barrier:()=>sequence,stats:()=>({applied,rejected,conflicts,pending:pending.size})};
 }
 module.exports={createOrderProjection,validEvent};

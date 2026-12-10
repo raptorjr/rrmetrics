@@ -186,7 +186,7 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
     });
    if(controller.current===c&&!c.signal.aborted){
     if(ack.reviewTicket){previewDuration.current=Math.round(performance.now()-at);setSettling(false);setResult('');setTicket(ack.reviewTicket);return;}
-    const measured={drawingCaptureMs,previewMs:previewDuration.current,direct:!!directAction,preflightSource:ack.preflightSource??'rest',...(ack.fastAnchorSource?{fastAnchorSource:ack.fastAnchorSource}:{}),...(ack.fastFallbackReason?{fastFallbackReason:ack.fastFallbackReason}:{}),...ack.timings,actionToAckMs:Math.round(performance.now()-captureStarted),streamComparison:streamReport.current};
+    const measured={drawingCaptureMs,previewMs:previewDuration.current,direct:!!directAction,preflightSource:ack.preflightSource??'rest',...(ack.fastAnchorSource?{fastAnchorSource:ack.fastAnchorSource}:{}),...(ack.fastFallbackReason?{fastFallbackReason:ack.fastFallbackReason}:{}),...ack.timings,actionToAckMs:Math.round(performance.now()-captureStarted),streamComparison:streamReport.current,streamReceiptAtAck:s.streamReceipt?.()??null};
     setLatency(measured);
     // Foreground returns at acknowledgment. Provider state drives the chart;
     // the durable marker still protects subsequent sends until verification.
@@ -205,7 +205,7 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
    const verified=await verifyAcknowledgedInBackground({reconcile:()=>s.reconcile(),canRetry:()=>s.canRetryVerification(),active});
    if(!active())return;
    setReconcileDetails(s.diagnostic());
-   setLatency({...measured,verificationMs:Math.round(performance.now()-verifyAt),actionToVerificationMs:Math.round(performance.now()-captureStarted),verificationAttempts:verified.attempts,verificationOutcome:verified.outcome??null});
+   setLatency({...measured,verificationMs:Math.round(performance.now()-verifyAt),actionToVerificationMs:Math.round(performance.now()-captureStarted),verificationAttempts:verified.attempts,verificationOutcome:verified.outcome??null,streamReceiptAtVerification:s.diagnostic()?.streamReceipt??null});
    if(verified.problem)setError(verified.problem);
    if(verified.outcome||verified.problem)refresh?.();
   }catch{
