@@ -1,0 +1,66 @@
+const React=require('react');
+const {useState,useEffect,useMemo}=React;
+const {AppModal}=require('./AppModal');
+const {ReviewChartView}=require('./ReplayReviewChart');
+const {authFetch}=require('../../helper');
+const {formatDateTimeEST}=require('../../utils/dateUtils');
+const {formatMarketPrice}=require('../../utils/marketPriceFormat');
+const {liveReviewDecisions,liveReviewWindow,readLiveReviewBars}=require('../../utils/liveTradeReview');
+const control='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
+const time=n=>formatDateTimeEST(n*1000);
+function LiveTradeReview({trade,connectionId,accountId,onClose}){
+ const [evidence,setEvidence]=useState({status:'loading',data:null}),[evidenceRetry,setEvidenceRetry]=useState(0);
+ const [stepId,setStepId]=useState(null),[chartRetry,setChartRetry]=useState(0),[chart,setChart]=useState(null),[timeframe,setTimeframe]=useState('1m');
+ const session=useMemo(()=>({id:'live-review'}),[]);
+ const source=useMemo(()=>({market:{instrument:trade.marketKey,displaySymbol:trade.instrument,decimals:trade.decimals},baseTimeframe:'1m',baseInterval:60}),[trade.marketKey,trade.instrument,trade.decimals]);
+ useEffect(()=>{
+  const controller=new AbortController();setEvidence({status:'loading',data:null});
+  authFetch('/api/live/journal-drawing-evidence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId,accountId,positionKey:trade.id}),signal:controller.signal}).then(async res=>{
+   const data=await res.json();if(!res.ok||data.positionKey!==trade.id||data.contractId!==trade.marketKey||!Array.isArray(data.observations))throw Error('Evidence unavailable.');
+   if(!controller.signal.aborted)setEvidence({status:'ready',data});
+  }).catch(()=>{if(!controller.signal.aborted)setEvidence({status:'error',data:null});});
+  return()=>controller.abort();
+ },[connectionId,accountId,trade.id,trade.marketKey,evidenceRetry]);
+ const steps=useMemo(()=>liveReviewDecisions(trade,evidence.data),[trade,evidence.data]);
+ const step=steps.find(s=>s.id===stepId)??steps[0];
+ const window=useMemo(()=>liveReviewWindow(trade,step),[trade,step]);
+ const key=step.id+'|'+step.time;
+ useEffect(()=>{
+  if(evidence.status==='loading')return;
+  const controller=new AbortController();setChart(null);
+  readLiveReviewBars(authFetch,connectionId,trade,window,controller.signal).then(result=>{
+   if(!controller.signal.aborted)setChart({key,result});
+  }).catch(()=>{if(!controller.signal.aborted)setChart({key,error:true});});
+  return()=>controller.abort();
+ },[connectionId,trade,window,key,chartRetry,evidence.status]);
+ const current=evidence.status!=='loading'&&chart?.key===key?chart:null;
+ const fill=step.submission?null:trade.fills[step.fillIndex];
+ return <AppModal workspace title="Live trade review" onCancel={onClose}>
+  <div className="flex flex-col flex-1 min-h-0 gap-3">
+   <div className="flex justify-between items-center gap-2 text-xs"><span className="font-semibold">{trade.instrument} · {trade.direction.toUpperCase()}</span><span>{evidence.status==='loading'?'Loading original observations…':time(step.time)}</span><button type="button" className={control} onClick={onClose}>Close review</button></div>
+   {evidence.status==='error'&&<p className="text-xs text-warning">Original drawing evidence unavailable. Submission stages may be missing. <button type="button" className="underline" onClick={()=>{setChart(null);setEvidence({status:'loading',data:null});setEvidenceRetry(n=>n+1);}}>Retry</button></p>}
+   <div className="flex flex-wrap gap-1" role="group" aria-label="Live review decision">
+    {steps.map(s=><button key={s.id} type="button" className={control+(s.id===step.id?' bg-bg-input text-accent':'')} aria-pressed={s.id===step.id} disabled={evidence.status==='loading'} onClick={()=>setStepId(s.id)}>{s.label}</button>)}
+   </div>
+   <div className="flex flex-col lg:flex-row gap-3 flex-1 min-h-0 overflow-y-auto lg:overflow-hidden">
+    <div className="flex flex-col flex-1 min-w-0 min-h-[340px] rounded-lg border border-border p-2">
+     <p className="text-xs text-text-secondary shrink-0 mb-2">Exact delivery · local archived 1m candles · completed bars only</p>
+     {current?.result?.bars.length>0?<ReviewChartView key={key} source={source} session={session} result={current.result} timeframe={timeframe} onTimeframe={setTimeframe} drawingSnapshot={step.drawingSnapshot??null}/>:<div className="flex flex-1 items-center justify-center flex-col gap-2 text-sm text-text-secondary text-center p-3">
+      {current?.error?<><p>Exact local archive unavailable. No provider request or substitute delivery was used.</p><button type="button" className={control} onClick={()=>setChartRetry(n=>n+1)}>Retry chart</button></>:current?<p>No completed archived candles in the selected window.</p>:<p>Loading decision context…</p>}
+     </div>}
+     <p className="text-xs text-text-secondary shrink-0 mt-2">Up to 24 hours of archived context; gaps and forming candles are not reconstructed. Drawings are original browser observations, not a recording of the full chart or provider-confirmed state.</p>
+    </div>
+    <aside className="lg:w-[330px] shrink-0 lg:overflow-y-auto border border-border rounded-lg p-3 space-y-3">
+     <h4 className="font-semibold text-sm">{evidence.status==='loading'?'Decision':step.label}</h4>
+     {evidence.status!=='loading'&&<>{step.submission?<p className="text-xs text-text-secondary">Captured when the order was submitted through RR. Later fills are hidden.</p>:fill&&<p className="text-sm">{fill.direction==='long'?'Buy':'Sell'} {fill.quantity} @ {formatMarketPrice(fill.price,trade.decimals)} · Order {fill.raw?.orderId}</p>}
+      <p className="text-xs text-text-secondary">{step.drawingSnapshot?step.drawingSnapshot.drawings.length+' original drawing(s) saved for this submission.':'No original drawing observation for this decision.'}</p>
+      {step.id==='full'&&<p className="text-sm">Net P/L: {trade.pnl.toLocaleString(undefined,{maximumFractionDigits:2})}</p>}
+      {current?.result?.truncated&&<p className="text-xs text-warning">Earlier executions fall outside the 24-hour chart window.</p>}
+     </>}
+     <p className="text-xs text-text-secondary">Read-only reconstruction. Original execution records are unchanged. Review notes and strategy assessments for Live are not yet available.</p>
+    </aside>
+   </div>
+  </div>
+ </AppModal>;
+}
+module.exports=LiveTradeReview;

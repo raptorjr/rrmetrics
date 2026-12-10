@@ -1,0 +1,29 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');
+const {liveReviewDecisions,liveReviewWindow,readLiveReviewBars}=require('./liveTradeReview');
+const start=Date.parse('2026-12-07T10:00:00Z')/1000;
+const trade={id:'p',marketKey:'CON.F.US.MGC.Z6',entryTime:start+30,exitTime:start+120,fills:[
+ {kind:'entry',time:start+30,direction:'long',quantity:1,price:4000,raw:{id:1,orderId:8}},
+ {kind:'entry',time:start+35,direction:'long',quantity:1,price:4001,raw:{id:2,orderId:8}},
+ {kind:'exit',time:start+120,direction:'short',quantity:2,price:4010,raw:{id:3,orderId:9}}
+]};
+test('submission is distinct, no fill from its future or same instant leaks; partial fills share original order',()=>{
+ const evidence={positionKey:'p',contractId:trade.marketKey,observations:[{orderId:8,tradeIds:[1,2],observedAt:(start+10)*1000,drawings:[]}]};
+ const steps=liveReviewDecisions(trade,evidence);
+ assert.deepEqual(steps.map(s=>s.label),['Entry submission','Entry fill','Additional entry fill','Exit','Full trade']);
+ assert.equal(liveReviewWindow(trade,steps[0]).history[0].executions.length,0);
+ assert.equal(liveReviewWindow(trade,steps[1]).history[0].executions.length,1);
+ assert.equal(liveReviewWindow(trade,steps[1]).end,start);
+ assert.equal(liveReviewWindow(trade,steps[3]).end,start+120);
+ assert.equal(liveReviewDecisions(trade,{...evidence,contractId:'other'})[0].id,'fill-0');
+ assert.equal(liveReviewDecisions(trade,{...evidence,observations:[{...evidence.observations[0],observedAt:(start+31)*1000}]}).some(s=>s.submission),false);
+});
+test('archive request is exact, bounded, rejects wrong scope and forming/future candles',async()=>{
+ const step=liveReviewDecisions(trade)[3],window=liveReviewWindow(trade,step);
+ const bar={time:window.end-60,open:100,high:101,low:99,close:100,volume:3};
+ const data={source:'local-native-archive',contractId:trade.marketKey,timeframe:'1m',start:window.start,end:window.end,nextAfter:null,bars:[bar]};
+ const fetcher=async(url,options)=>{assert.equal(url,'/api/live/market-archive-range');assert.deepEqual(JSON.parse(options.body),{connectionId:'c',contractId:trade.marketKey,timeframe:'1m',start:window.start,end:window.end,limit:1440});return {ok:true,json:async()=>data};};
+ assert.equal((await readLiveReviewBars(fetcher,'c',trade,window)).bars[0].time,bar.time*1000);
+ for(const change of [{contractId:'other'},{bars:[{...bar,time:window.end}]},{bars:[bar,bar]},{nextAfter:bar.time}]){
+  await assert.rejects(readLiveReviewBars(async()=>({ok:true,json:async()=>({...data,...change})}),'c',trade,window));
+ }
+});

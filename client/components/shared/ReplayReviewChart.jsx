@@ -43,7 +43,7 @@ function ReviewChartView({result,source,session,timeframe,onTimeframe,drawingSna
     resampleTimeframes:true,onTimeframeChange:tf=>callback.current?.(tf)
    });
    const chart=widget.getChart();
-   applyChartMarketPrecision(chart,marketDecimals(source.market.instrument));
+   applyChartMarketPrecision(chart,marketDecimals(source.market.instrument,source.market));
    chart.setTimeFormatter(replayChartTimeFormatter(session));
    chart.setTimeZone(getDisplayTimeZone());
    chart.setHostReplayViewport(true);
@@ -118,3 +118,4 @@ function ReplayReviewChart({session,trade,reveal,decisionKey,stageKey,drawingSna
  </div>;
 }
 module.exports=ReplayReviewChart;
+module.exports.ReviewChartView=ReviewChartView;
