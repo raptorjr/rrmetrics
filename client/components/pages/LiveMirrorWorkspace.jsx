@@ -39,7 +39,7 @@ const noop=()=>{};
 function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,requestChartExecutions,visible,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails}){
  const [marketByAccount,setMarketByAccount]=useState({});
  const [confirmationState,setConfirmationState]=useState(null);
- const [reviewSelection,setReviewSelection]=useState(null);
+ const [reviewSelection,setReviewSelection]=useState(null),[historyRefresh,setHistoryRefresh]=useState(0);
  const [historySelection,setHistorySelection]=useState(null),[historyResult,setHistoryResult]=useState(null),[historyFailure,setHistoryFailure]=useState(null);
  const historyChoice=historySelection?.key===selectedKey?historySelection:{key:selectedKey,scope:'today',page:0,otherPage:0};
  const {scope:historyScope,page:historyPage,otherPage:historyOtherPage}=historyChoice;
@@ -151,13 +151,15 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
   };
   void load();
   return()=>{controller.abort();clearTimeout(timer);};
- },[visible,chartEnabled,selectedKey,selected,historyScope,historyPage,historyOtherPage,historyKey,requestJournalHistory]);
+ },[visible,chartEnabled,selectedKey,selected,historyScope,historyPage,historyOtherPage,historyKey,requestJournalHistory,historyRefresh]);
  useEffect(()=>{if(!chartEnabled){setHistoryResult(null);setHistoryFailure(null);}},[chartEnabled]);
  useEffect(()=>{setHistoryResult(old=>old?.accountKey===selectedKey?old:null);setHistoryFailure(null);},[selectedKey]);
  const journalRows=useMemo(()=>liveHistoryRows(history,chartData.markets),[history,chartData.markets]);
  const trades=journalRows.trades,ungrouped=history?.otherExecutions??[];
- const reviewTrade=reviewSelection?.key===historyKey&&reviewSelection?.connectionId===connectionId&&reviewSelection?.accountId===account?.id&&visible&&chartEnabled&&!locked&&historyCurrent&&!historyError?reviewSelection.trade:null;
- useEffect(()=>{if(!visible||!chartEnabled||locked||!historyCurrent||historyError)setReviewSelection(null);},[visible,chartEnabled,locked,historyKey,historyCurrent,historyError,connectionId]);
+ // A routine history refresh or trading-day rollover must not discard an
+ // open review draft. A change of access/account/connection still closes it.
+ const reviewTrade=reviewSelection?.connectionId===connectionId&&reviewSelection?.accountId===account?.id&&visible&&chartEnabled&&!locked?reviewSelection.trade:null;
+ useEffect(()=>{if(!visible||!chartEnabled||locked||reviewSelection&&(reviewSelection.connectionId!==connectionId||reviewSelection.accountId!==account?.id))setReviewSelection(null);},[visible,chartEnabled,locked,connectionId,account?.id,reviewSelection]);
  const historyKnown=Number.isSafeInteger(history?.total);
  const historyLabel=historyError?(history?'History refresh failed · showing '+periodLabel(history.scope)+' (previous data)':'Imported history unavailable'):historyPending?(historyRetained?'Loading '+periodLabel(historyScope)+' · showing '+periodLabel(history.scope)+' (previous data)':'Loading imported history…'):!selectedKey?'Select an account':history?.status==='unimported'?'No imported history yet':history?.status==='incomplete'?'Partial imported history':historyKnown?'Imported history':'Loading imported history…';
  const historyTitle='Trade history · '+periodLabel(historyScope)+(historyCurrent&&historyKnown?' · '+history.total+' closed'+(history.otherTotal?' · '+history.otherTotal+' other executions':''):'');
@@ -217,7 +219,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
     {history.otherTotal>25&&<div className="flex items-center justify-end gap-2 text-xs text-text-secondary"><span>{history.otherPage*25+1}–{Math.min((history.otherPage+1)*25,history.otherTotal)} of {history.otherTotal}</span><button type="button" disabled={history.otherPage===0} className="rounded border border-border px-2 py-1 disabled:opacity-40" onClick={()=>chooseHistory({otherPage:history.otherPage-1})}>Previous</button><button type="button" disabled={(history.otherPage+1)*25>=history.otherTotal} className="rounded border border-border px-2 py-1 disabled:opacity-40" onClick={()=>chooseHistory({otherPage:history.otherPage+1})}>Next</button></div>}
    </details>}
    </div>
-  </div>{reviewTrade&&<LiveTradeReview key={connectionId+':'+account.id+':'+reviewTrade.id} trade={reviewTrade} connectionId={connectionId} accountId={account.id} onClose={()=>setReviewSelection(null)}/>}</TradingWorkspaceHistory>
+  </div>{reviewTrade&&<LiveTradeReview key={connectionId+':'+account.id+':'+reviewTrade.id} trade={reviewTrade} connectionId={connectionId} accountId={account.id} onSaved={()=>setHistoryRefresh(n=>n+1)} onClose={()=>setReviewSelection(null)}/>}</TradingWorkspaceHistory>
  </section>;
 }
 module.exports=LiveMirrorWorkspace;

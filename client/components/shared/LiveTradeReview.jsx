@@ -1,6 +1,7 @@
 const React=require('react');
 const {useState,useEffect,useMemo}=React;
 const {AppModal}=require('./AppModal');
+const LiveReviewEditor=require('./LiveReviewEditor');
 const {ReviewChartView}=require('./ReplayReviewChart');
 const {authFetch}=require('../../helper');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
@@ -8,7 +9,9 @@ const {formatMarketPrice}=require('../../utils/marketPriceFormat');
 const {liveReviewDecisions,liveReviewWindow,readLiveReviewBars}=require('../../utils/liveTradeReview');
 const control='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
 const time=n=>formatDateTimeEST(n*1000);
-function LiveTradeReview({trade,connectionId,accountId,onClose}){
+function LiveTradeReview({trade,connectionId,accountId,onClose,onSaved}){
+ const editorRef=React.useRef(null);
+ const close=()=>editorRef.current?editorRef.current.close():onClose();
  const [evidence,setEvidence]=useState({status:'loading',data:null}),[evidenceRetry,setEvidenceRetry]=useState(0);
  const [stepId,setStepId]=useState(null),[chartRetry,setChartRetry]=useState(0),[chart,setChart]=useState(null),[timeframe,setTimeframe]=useState('1m');
  const session=useMemo(()=>({id:'live-review'}),[]);
@@ -35,9 +38,9 @@ function LiveTradeReview({trade,connectionId,accountId,onClose}){
  },[connectionId,trade,window,key,chartRetry,evidence.status]);
  const current=evidence.status!=='loading'&&chart?.key===key?chart:null;
  const fill=step.submission?null:trade.fills[step.fillIndex];
- return <AppModal workspace title="Live trade review" onCancel={onClose}>
+ return <AppModal workspace title="Live trade review" onCancel={close}>
   <div className="flex flex-col flex-1 min-h-0 gap-3">
-   <div className="flex justify-between items-center gap-2 text-xs"><span className="font-semibold">{trade.instrument} · {trade.direction.toUpperCase()}</span><span>{evidence.status==='loading'?'Loading original observations…':time(step.time)}</span><button type="button" className={control} onClick={onClose}>Close review</button></div>
+   <div className="flex justify-between items-center gap-2 text-xs"><span className="font-semibold">{trade.instrument} · {trade.direction.toUpperCase()}</span><span>{evidence.status==='loading'?'Loading original observations…':time(step.time)}</span><button type="button" className={control} onClick={close}>Close review</button></div>
    {evidence.status==='error'&&<p className="text-xs text-warning">Original drawing evidence unavailable. Submission stages may be missing. <button type="button" className="underline" onClick={()=>{setChart(null);setEvidence({status:'loading',data:null});setEvidenceRetry(n=>n+1);}}>Retry</button></p>}
    <div className="flex flex-wrap gap-1" role="group" aria-label="Live review decision">
     {steps.map(s=><button key={s.id} type="button" className={control+(s.id===step.id?' bg-bg-input text-accent':'')} aria-pressed={s.id===step.id} disabled={evidence.status==='loading'} onClick={()=>setStepId(s.id)}>{s.label}</button>)}
@@ -57,7 +60,8 @@ function LiveTradeReview({trade,connectionId,accountId,onClose}){
       {step.id==='full'&&<p className="text-sm">Net P/L: {trade.pnl.toLocaleString(undefined,{maximumFractionDigits:2})}</p>}
       {current?.result?.truncated&&<p className="text-xs text-warning">Earlier executions fall outside the 24-hour chart window.</p>}
      </>}
-     <p className="text-xs text-text-secondary">Read-only reconstruction. Original execution records are unchanged. Review notes and strategy assessments for Live are not yet available.</p>
+     <LiveReviewEditor ref={editorRef} trade={trade} connectionId={connectionId} accountId={accountId} onClose={onClose} onSaved={onSaved}/>
+     <p className="text-xs text-text-secondary">Original execution records are unchanged. Retrospective answers never become original trading evidence.</p>
     </aside>
    </div>
   </div>
