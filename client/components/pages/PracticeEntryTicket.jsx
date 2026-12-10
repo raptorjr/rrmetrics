@@ -11,6 +11,7 @@ const {protectedControlCandidate,protectedMarketAction,protectedCloseAvailable,p
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
 const {formatMarketPrice}=require('../../utils/marketPriceFormat');
 const {comparePracticeStream}=require('../../utils/practiceStreamComparison');
+const {verifyAcknowledgedInBackground}=require('../../utils/practiceQuietVerification');
 const {skipPracticeConfirmation}=require('../../utils/practiceConfirmationPreferences');
 const {practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder,quantityClickOrder,quantityAmendment}=require('../../utils/practiceChartMenu');
 const {authFetch}=require('../../helper');
@@ -24,7 +25,8 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
  const session=useRef(null),controller=useRef(null),scope=useRef(null),running=useRef(false);
  const autoBindAttempt=useRef(false),previewDuration=useRef(null),chartMenuState=useRef(null),streamViewRef=useRef(streamComparisonView),streamReport=useRef(null),streamAtAction=useRef(null);
  useLayoutEffect(()=>{streamViewRef.current=streamComparisonView;},[streamComparisonView]);
- const [fastEnabled,setFastEnabled]=useState(false),fastEnabledRef=useRef(false);
+ const [fastEnabled,setFastEnabled]=useState(true),fastEnabledRef=useRef(true);
+ const [settling,setSettling]=useState(false),[settlingSlow,setSettlingSlow]=useState(false),settlingRef=useRef(null);
  const [latency,setLatency]=useState(null),[drawingWarning,setDrawingWarning]=useState(''),[strategyWarning,setStrategyWarning]=useState('');
  const [guard]=useState(browserPracticeGuard);
  const [,updateGuard]=useState(0);
@@ -55,8 +57,8 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
  const flatRecoverable=unresolved?.protectedClose===true||unresolved?.action==='Order/modify'||unresolved?.action==='Position/partialCloseContract'&&unresolved.acknowledged;
  const readReady=identity=>{const s=scope.current;return !!s&&deviceAuth?.has()&&s.ready&&s.accountId===identity.accountId&&s.contractId===identity.contractId;};
  function disconnect(){
-  if(running.current||guard.owns())return;
-  controller.current?.abort();controller.current=null;session.current=null;autoBindAttempt.current=false;fastEnabledRef.current=false;setFastEnabled(false);setConnected(false);setBusy(false);setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setProtectedReview(false);setReconcileDetails(null);setError('');setResult('');setLatency(null);previewDuration.current=null;
+  if(running.current||settlingRef.current||guard.owns())return;
+  controller.current?.abort();controller.current=null;session.current=null;autoBindAttempt.current=false;fastEnabledRef.current=true;setFastEnabled(true);setConnected(false);setBusy(false);setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setProtectedReview(false);setReconcileDetails(null);setError('');setResult('');setLatency(null);previewDuration.current=null;
  }
  async function connect(event){
   event?.preventDefault();if(controller.current||running.current||!secure||!(guard.blocked()?recoverable:ready))return;
@@ -78,8 +80,8 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
  const unavailable=!ticketPrefsReady||!connected||!deviceAuth?.has()||session.current?.recoveryOnly||!marketReady||busy||blocked||!!ticket||showEvidence||protectedReview;
  async function previewAction(action){
   const s=session.current,c=controller.current;
-  if(!s||!c||running.current||s.locked()||!isReady({accountId,contractId})||ticket||edit&&action.kind!=='modify'||protectedReview&&action.kind!==protectedReview.kind)return;
-  running.current=true;setBusy(true);setError('');setTicket(null);setResult('');setReconcileDetails(null);setLatency(null);previewDuration.current=null;
+  if(!s||!c||running.current||settlingRef.current||s.locked()||!isReady({accountId,contractId})||ticket||edit&&action.kind!=='modify'||protectedReview&&action.kind!==protectedReview.kind)return;
+  running.current=true;setBusy(true);setError('');setTicket(null);setResult('');setReconcileDetails(null);previewDuration.current=null;
   try{
    // Do not bypass the explicit native-bracket attestation path. Ordinary
    // saved opt-outs can use the guarded, single-snapshot direct action.
@@ -156,13 +158,13 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
  useLayoutEffect(()=>{onAvailability?.(canManage);return()=>onAvailability?.(false);},[canManage,onAvailability]);
  async function submit(){
   const s=session.current,c=controller.current,selectedTicket=ticket;
-  if(!s||!c||!selectedTicket||running.current||s.locked()||!isReady({accountId,contractId}))return;
+  if(!s||!c||!selectedTicket||running.current||settlingRef.current||s.locked()||!isReady({accountId,contractId}))return;
   running.current=true;setBusy(true);
   try{await executeTicket(s,c,selectedTicket);}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted){setTicket(null);setBusy(false);}}
  }
  async function executeTicket(s,c,selectedTicket,directAction=null){
-  setError('');setReconcileDetails(null);setResult('Submitting Practice order…');
+  setError('');setReconcileDetails(null);setResult('');setSettling(true);setSettlingSlow(false);
   try{
    // Optional bounded observation at the explicit submission action.
    // No local or provider network call is awaited before the existing send.
@@ -183,31 +185,39 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
      if(saved)recorded?.(selected);
     });
    if(controller.current===c&&!c.signal.aborted){
-    if(ack.reviewTicket){previewDuration.current=Math.round(performance.now()-at);setResult('');setTicket(ack.reviewTicket);return;}
-    const timing=Math.round(performance.now()-at)+' ms · '+(ack.preflightSource==='websocket-anchored'?'stream-anchored preflight':'REST preflight');
-    const measured={drawingCaptureMs,previewMs:previewDuration.current,direct:!!directAction,...ack.timings,actionToAckMs:Math.round(performance.now()-captureStarted),streamComparison:streamReport.current};
+    if(ack.reviewTicket){previewDuration.current=Math.round(performance.now()-at);setSettling(false);setResult('');setTicket(ack.reviewTicket);return;}
+    const measured={drawingCaptureMs,previewMs:previewDuration.current,direct:!!directAction,preflightSource:ack.preflightSource??'rest',...(ack.fastFallbackReason?{fastFallbackReason:ack.fastFallbackReason}:{}),...ack.timings,actionToAckMs:Math.round(performance.now()-captureStarted),streamComparison:streamReport.current};
     setLatency(measured);
-    setResult('Provider acknowledged · '+timing+'. Verifying outcome…');
-    const verifyAt=performance.now();
-    // Reconciliation is read-only. Try once automatically after a successful
-    // acknowledgement; an incomplete result remains locked for manual review.
-    // Never retry a mutation, including when this read fails.
-    try{
-     const verified=await s.reconcile();
-     if(controller.current===c&&!c.signal.aborted){setReconcileDetails(s.diagnostic());setLatency({...measured,verificationMs:Math.round(performance.now()-verifyAt),actionToVerificationMs:Math.round(performance.now()-captureStarted)});}
-     if(controller.current===c&&!c.signal.aborted)setResult(verified.outcome&&!verified.locked?'Verified: '+verified.outcome+' · '+timing+'.':'Provider acknowledged · '+timing+'. Outcome not yet verified.');
-    }catch{
-     if(controller.current===c&&!c.signal.aborted){setLatency({...measured,verificationMs:Math.round(performance.now()-verifyAt),actionToVerificationMs:Math.round(performance.now()-captureStarted)});setResult('Provider acknowledged · '+timing+'. Verification unavailable; check the order outcome.');}
-    }
-    if(controller.current===c&&!c.signal.aborted)refresh?.();
+    // Foreground returns at acknowledgment. Provider state drives the chart;
+    // the durable marker still protects subsequent sends until verification.
+    const task={controller:c};settlingRef.current=task;
+    void settleAcknowledged(s,c,task,measured,captureStarted);
    }
   }catch{
-   if(controller.current===c&&!c.signal.aborted){setResult('');setError(guard.blocked()?'Order outcome unresolved. Do not repeat it. Check TopstepX and reconcile.':'Order not submitted: confirmation expired, state changed or interlock unavailable. Review again.');}
+   if(controller.current===c&&!c.signal.aborted){setSettling(false);setResult('');setError(guard.blocked()?'Order outcome unresolved. Do not repeat it. Check TopstepX and reconcile.':'Order not submitted: confirmation expired, state changed or interlock unavailable. Review again.');}
+  }
+ }
+ async function settleAcknowledged(s,c,task,measured,captureStarted){
+  const active=()=>controller.current===c&&!c.signal.aborted&&settlingRef.current===task;
+  const verifyAt=performance.now();
+  const slow=setTimeout(()=>{if(active())setSettlingSlow(true);},1200);
+  try{
+   const verified=await verifyAcknowledgedInBackground({reconcile:()=>s.reconcile(),canRetry:()=>s.canRetryVerification(),active});
+   if(!active())return;
+   setReconcileDetails(s.diagnostic());
+   setLatency({...measured,verificationMs:Math.round(performance.now()-verifyAt),actionToVerificationMs:Math.round(performance.now()-captureStarted),verificationAttempts:verified.attempts,verificationOutcome:verified.outcome??null});
+   if(verified.problem)setError(verified.problem);
+   if(verified.outcome||verified.problem)refresh?.();
+  }catch{
+   if(active())setError('Verification unavailable. Check TopstepX; do not repeat the action.');
+  }finally{
+   clearTimeout(slow);
+   if(active()){settlingRef.current=null;setSettling(false);setSettlingSlow(false);}
   }
  }
  async function inspectProtection(){
   const s=session.current,c=controller.current;
-  if(!s||!c||running.current||!readReady({accountId,contractId}))return;
+  if(!s||!c||running.current||settlingRef.current||!readReady({accountId,contractId}))return;
   running.current=true;setBusy(true);setError('');setEvidence(null);setShowEvidence(true);
   try{
    const next=await s.inspectProtection();
@@ -217,7 +227,7 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
  }
  async function recoverFlat(confirm=false){
   const s=session.current,c=controller.current;
-  if(!s||!c||running.current||!s.canReconcile())return;
+  if(!s||!c||running.current||settlingRef.current||!s.canReconcile())return;
   running.current=true;setBusy(true);setError('');
   try{
    if(confirm){
@@ -229,7 +239,7 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
  }
  async function reconcile(){
   const s=session.current,c=controller.current;
-  if(!s||!c||running.current||!s.canReconcile())return;
+  if(!s||!c||running.current||settlingRef.current||!s.canReconcile())return;
   running.current=true;setBusy(true);setError('');
   try{
    const r=await s.reconcile();
@@ -243,9 +253,8 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
  return <>
   <div className="flex items-center justify-between gap-2 text-xs px-1">
    <span className="text-text-secondary">{connected?'Practice execution connected':'Practice device execution'}</span>
-   {connected&&session.current?.recoveryOnly&&!blocked?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Resume trading</button>:!connected&&!busy&&error?<button type="button" className={button} disabled={!secure||!(blocked?recoverable:ready)} onClick={()=>{autoBindAttempt.current=true;void connect();}}>Retry connection</button>:busy?<span className="text-text-secondary">Connecting…</span>:null}
+   {connected&&session.current?.recoveryOnly&&!blocked?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Resume trading</button>:!connected&&!busy&&error?<button type="button" className={button} disabled={!secure||!(blocked?recoverable:ready)} onClick={()=>{autoBindAttempt.current=true;void connect();}}>Retry connection</button>:!connected&&busy?<span className="text-text-secondary">Connecting…</span>:null}
   </div>
-  {connected&&!session.current?.recoveryOnly&&<label className="flex items-start gap-2 px-1 text-xs"><input type="checkbox" checked={fastEnabled} disabled={busy||blocked||!!ticket||!!edit||!!protectedReview} onChange={e=>{fastEnabledRef.current=e.target.checked;setFastEnabled(e.target.checked);}}/><span>Experimental Practice fast execution <span className="block text-text-secondary">Uses recent matching account state for ordinary orders; REST fallback. First action may use REST. Stream gaps can still occur. Resets when account or market changes.</span></span></label>}
   {!connected&&!busy&&!blocked&&!ready&&<p role="status" className="text-xs text-text-secondary">Connect unavailable · waiting for synchronized account data.</p>}
   <TradingOrderPanel maxQuantity={maxQuantity} presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} readOnly={!connected||!ticketPrefsReady} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||!closeAllowed} displayCloseDisabled={!canManage||!closeAllowed} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>changeQuantity(quantityRef.current+delta)} setQuantity={changeQuantity} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={error} additionalDraftError={()=>quantity>maxQuantity?'Practice quantity limit':''}/>
   {!ticketPrefsReady&&<p role="status" className="text-xs text-text-secondary">Loading saved order preferences…</p>}
@@ -265,7 +274,7 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
   }}>{edit.quantityOnly?<p className="text-xs text-text-secondary">{marketLabel} · Order #{edit.id} · Price {formatMarketPrice(edit.originalPrice,spec.decimals)} (unchanged)</p>:<label className="block text-xs">New order price<input type="number" step={spec.tickSize} required value={edit.price} onChange={e=>setEdit(old=>({...old,price:e.target.value}))} className={field}/></label>}
   {edit.resize&&<><div className="flex flex-wrap gap-2" aria-label="Contract quantity presets">{[...new Set([...quantityPresets,quantity,edit.originalQuantity])].filter(q=>Number.isSafeInteger(q)&&q>=1&&q<=maxQuantity).sort((a,b)=>a-b).map(q=><button key={q} type="button" aria-pressed={Number(edit.quantity)===q} className={button+(Number(edit.quantity)===q?" border-accent text-accent":"")} disabled={edit.quantityOnly&&(q===edit.originalQuantity||!marketReady||blocked||busy)} onClick={()=>edit.quantityOnly?applyQuantityEdit(q):setEdit(old=>({...old,quantity:String(q)}))}>{q}</button>)}</div><label className="block text-xs">Contracts<input type="number" min="1" max={maxQuantity} step="1" required value={edit.quantity} onChange={e=>setEdit(old=>({...old,quantity:e.target.value}))} className={field}/></label><p className="text-xs text-text-secondary">{edit.quantityOnly?'Choose a preset to apply, or enter a custom quantity. ':'Quantity changes are limited to a single unfilled, unlinked entry in a flat Practice account. '}{skipPracticeConfirmation({kind:'modify'},confirmationPreferences,false)?'Automatic verification is enabled.':'A confirmation will be shown before sending.'}</p></>}
   <div className="flex justify-end gap-2"><button type="button" className={button} onClick={()=>setEdit(null)}>Cancel</button><button type="submit" className={button} disabled={!marketReady||blocked||busy||Number(edit.quantity)===edit.originalQuantity&&Number(edit.price)===edit.originalPrice}>Apply</button></div></form></AppModal>}
-  {connected&&<button type="button" className={button} disabled={busy||!ready||!!ticket||!!edit||showEvidence||!!protectedReview} onClick={inspectProtection}>Inspect provider order evidence</button>}
+  {connected&&<button type="button" className={button} disabled={busy||settling||!ready||!!ticket||!!edit||showEvidence||!!protectedReview} onClick={inspectProtection}>Inspect provider order evidence</button>}
   {showEvidence&&<AppModal title="Practice · read-only order evidence" busy={busy} onCancel={()=>setShowEvidence(false)}><div className="space-y-3 text-sm">
    <p className="text-xs text-text-secondary">{marketLabel} · Practice · read-only. No new login or order transmission.</p>
    {evidence?<PracticeProtectionEvidence evidence={evidence}/>:<p role="status">{busy?'Reading provider state…':error||'Evidence unavailable.'}</p>}
@@ -274,8 +283,9 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
   {result&&<p role="status" className="text-xs text-text-secondary">{result}</p>}
    {drawingWarning&&<p role="status" className="text-xs text-warning">{drawingWarning}</p>}
    {strategyWarning&&<p role="status" className="text-xs text-warning">{strategyWarning}</p>}
-   {latency&&<details className="text-xs text-text-secondary"><summary>Order latency details</summary><p>Preflight: {latency.preflightSource==='websocket-anchored'?'WebSocket + recent direct snapshot':'Direct REST'}</p>{fastEnabled&&latency.fastFallbackReason&&<p>REST fallback: {latency.fastFallbackReason}.</p>}<div className="grid grid-cols-2 gap-x-2 gap-y-1 py-1 tabular-nums">{[['Preview',latency.previewMs],['Original evidence capture',latency.drawingCaptureMs],['Fresh state',latency.stateMs],['Babylon authorization',latency.authorizationMs],['Provider request / response',latency.providerMs],[latency.direct?'Direct to acknowledgment':'Confirm to acknowledgment',latency.totalMs],['Action to acknowledgment',latency.actionToAckMs],['Outcome verification',latency.verificationMs],['Action to verification result',latency.actionToVerificationMs]].filter(([,v])=>Number.isFinite(v)).map(([label,value])=><React.Fragment key={label}><span>{label}</span><span className="text-right">{value} ms</span></React.Fragment>)}</div>{latency.streamComparison&&<div className="space-y-1">{[['At action',latency.streamComparison.atAction],['After preflight',latency.streamComparison.afterPreflight]].map(([label,report])=><p key={label}>User Hub · {label}: {report.status}{Number.isFinite(report.ageMs)?' · baseline '+report.ageMs+' ms old':''}{Number.isFinite(report.relayAgeMs)?' · relay '+report.relayAgeMs+' ms old':''}</p>)}<p>Comparison only; direct preflight remains authoritative.</p></div>}<button type="button" className="underline" onClick={()=>navigator.clipboard.writeText(JSON.stringify(latency,null,2)).catch(()=>{})}>Copy order timings</button><p>Provider timing includes network and response processing, not measured exchange fill latency.</p></details>}
-  {blocked&&<div role="status" className="rounded border border-border p-2 text-xs space-y-2"><p className="text-warning">Practice submissions locked. {guard.owns()?'Verify the last submission before continuing.':canRecover?'Reconnect to verify the previous submission; no order will be resent.':'An unresolved submission or unavailable browser interlock prevents new orders. Select the original Practice account and contract. Check TopstepX if recovery evidence is unavailable.'}</p>{guard.owns()&&connected&&<button type="button" className={button} disabled={busy||!ready} onClick={reconcile}>Verify order outcome</button>}{verification&&<p>Current unresolved action: {verification.action} · {verification.acknowledged?'acknowledged':'not acknowledged'}</p>}{verification?.providerResult&&<div className="space-y-1"><p>Provider response: {verification.providerResult.kind} · HTTP {verification.providerResult.httpStatus??'unknown'} · code {verification.providerResult.errorCode??'unknown'}</p><p>Message categories: {verification.providerResult.messageTags.join(', ')||'none'}</p></div>}{verification?.details&&<div className="space-y-1"><p>{reconcileDetails.action} · {reconcileDetails.acknowledged?'acknowledged':'not acknowledged'} · quantity {reconcileDetails.previousQuantity} → {reconcileDetails.currentQuantity}</p><p>Position ID: {String(reconcileDetails.positionIdentityMatches)} · Average price: {String(reconcileDetails.averagePriceMatches)} · Side: {String(reconcileDetails.sideMatches)}</p></div>}{verification?.protectedClose&&verification.details?.workingOrders!==undefined&&<p>Protection orders currently working: {verification.details.workingOrders}. If verification fails, check the position and both exits in TopstepX; do not repeat the action.</p>}{verification&&<button type="button" className="underline" onClick={()=>navigator.clipboard.writeText(JSON.stringify(verification,null,2)).catch(()=>{})}>Copy verification details</button>}{guard.owns()&&connected&&flatRecoverable&&<button type="button" className={button} disabled={busy||!ready} onClick={()=>recoverFlat()}>Recover after closing in TopstepX</button>}</div>}
+   {connected&&<details className="text-xs text-text-secondary"><summary>Order latency details</summary>{!session.current?.recoveryOnly&&<label className="flex items-start gap-2 py-1"><input type="checkbox" checked={fastEnabled} disabled={busy||blocked||settling||!!ticket||!!edit||!!protectedReview} onChange={e=>{fastEnabledRef.current=e.target.checked;setFastEnabled(e.target.checked);}}/><span>WebSocket-first Practice execution <span className="block">Experimental, default on. Uncertain state uses direct REST. Stream gaps remain possible.</span></span></label>}{latency&&<><p>Preflight: {latency.preflightSource==='websocket-anchored'?'WebSocket + recent direct snapshot':'Direct REST'}</p>{fastEnabled&&latency.fastFallbackReason&&<p>REST fallback: {latency.fastFallbackReason}.</p>}<div className="grid grid-cols-2 gap-x-2 gap-y-1 py-1 tabular-nums">{[['Preview',latency.previewMs],['Original evidence capture',latency.drawingCaptureMs],['Fresh state',latency.stateMs],['Babylon authorization',latency.authorizationMs],['Provider request / response',latency.providerMs],[latency.direct?'Direct to acknowledgment':'Confirm to acknowledgment',latency.totalMs],['Action to acknowledgment',latency.actionToAckMs],['Outcome verification',latency.verificationMs],['Action to verification result',latency.actionToVerificationMs]].filter(([,v])=>Number.isFinite(v)).map(([label,value])=><React.Fragment key={label}><span>{label}</span><span className="text-right">{value} ms</span></React.Fragment>)}</div>{latency.streamComparison&&<div className="space-y-1">{[['At action',latency.streamComparison.atAction],['After preflight',latency.streamComparison.afterPreflight]].map(([label,report])=><p key={label}>User Hub · {label}: {report.status}{Number.isFinite(report.ageMs)?' · baseline '+report.ageMs+' ms old':''}{Number.isFinite(report.relayAgeMs)?' · relay '+report.relayAgeMs+' ms old':''}</p>)}<p>Comparison only; direct preflight remains authoritative.</p></div>}<button type="button" className="underline" onClick={()=>navigator.clipboard.writeText(JSON.stringify(latency,null,2)).catch(()=>{})}>Copy order timings</button><p>Provider timing includes network and response processing, not measured exchange fill latency.</p></>}</details>}
+  {settling&&settlingSlow&&<p role="status" className="text-xs text-warning">Waiting for provider verification. Do not repeat the action.</p>}
+  {blocked&&!settling&&<div role="status" className="rounded border border-border p-2 text-xs space-y-2"><p className="text-warning">Practice submissions locked. {guard.owns()?'Verify the last submission before continuing.':canRecover?'Reconnect to verify the previous submission; no order will be resent.':'An unresolved submission or unavailable browser interlock prevents new orders. Select the original Practice account and contract. Check TopstepX if recovery evidence is unavailable.'}</p>{guard.owns()&&connected&&<button type="button" className={button} disabled={busy||!ready} onClick={reconcile}>Verify order outcome</button>}{verification&&<p>Current unresolved action: {verification.action} · {verification.acknowledged?'acknowledged':'not acknowledged'}</p>}{verification?.providerResult&&<div className="space-y-1"><p>Provider response: {verification.providerResult.kind} · HTTP {verification.providerResult.httpStatus??'unknown'} · code {verification.providerResult.errorCode??'unknown'}</p><p>Message categories: {verification.providerResult.messageTags.join(', ')||'none'}</p></div>}{verification?.details&&<div className="space-y-1"><p>{reconcileDetails.action} · {reconcileDetails.acknowledged?'acknowledged':'not acknowledged'} · quantity {reconcileDetails.previousQuantity} → {reconcileDetails.currentQuantity}</p><p>Position ID: {String(reconcileDetails.positionIdentityMatches)} · Average price: {String(reconcileDetails.averagePriceMatches)} · Side: {String(reconcileDetails.sideMatches)}</p></div>}{verification?.protectedClose&&verification.details?.workingOrders!==undefined&&<p>Protection orders currently working: {verification.details.workingOrders}. If verification fails, check the position and both exits in TopstepX; do not repeat the action.</p>}{verification&&<button type="button" className="underline" onClick={()=>navigator.clipboard.writeText(JSON.stringify(verification,null,2)).catch(()=>{})}>Copy verification details</button>}{guard.owns()&&connected&&flatRecoverable&&<button type="button" className={button} disabled={busy||!ready} onClick={()=>recoverFlat()}>Recover after closing in TopstepX</button>}</div>}
   {flatReview&&<AppModal title="Recover verified flat Practice contract" busy={busy} onCancel={()=>setFlatReview(false)}><div className="space-y-3 text-sm"><p>The original Practice contract has no open position or working orders in the direct provider snapshot. This does not prove the previous action; it permits retiring the unresolved record after independently closing in TopstepX. For modifications and protected-close tests, original orders must also be verified terminal. No order will be sent.</p><div className="flex justify-end gap-2"><button className={button} disabled={busy} onClick={()=>setFlatReview(false)}>Cancel</button><button className={button} disabled={busy} onClick={()=>recoverFlat(true)}>Confirm flat recovery</button></div></div></AppModal>}
   {ticket&&<AppModal title="Confirm Practice order" busy={busy} onCancel={()=>setTicket(null)}><div className="space-y-3 text-sm">
    <p className="text-text-secondary">{accountLabel} · Practice</p>

@@ -1173,3 +1173,7 @@ Overlap the independent post-ack evidence and complete fresh book reads for ordi
 ### Experimental Practice fast preflight (December 10)
 
 Temporary explicit Practice ticket opt-in reuses only recent complete direct REST anchors when synchronous live User Hub book and health agree. Flat entries and ordinary single unlinked, unfilled order amendments/cancellation only. Exact account/contract, previous order facts, age, stream generation, health and per-action authorization checked before the same durable single-send path; automatic REST fallback on mismatch. Existing full reconciliation remains mandatory. Experimental, not a gap-free stream guarantee. No actual deployment/provider orders.
+
+### Quiet WebSocket-first Practice workflow
+
+Enable existing anchored fast path by default, with opt-out under latency diagnostics. Normal acknowledged submissions hand off to quiet bounded read-only reconciliation; do not show routine success/verification text or clear previous diagnostics while a new action runs. Slow or unresolved verification, rejection, expiry and terminal partial fills remain actionable. The existing durable single-attempt guard still protects subsequent sends; concurrent unresolved mutations remain deferred. Copy report now records actual preflight source, fallback and verification outcome. No broker calls/deployment by development agent.

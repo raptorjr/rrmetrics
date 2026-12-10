@@ -453,7 +453,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    onVerified?.();uncertain=false;ack=null;diagnostic=null;return true;
   }finally{busy=false;}
  }
- return {preview,submitDirect,requiresSafetyConfirmation:ticket=>!active()||!pending||pending.ticket!==ticket||now()>=pending.until||pending.safetyReview!==false,confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
+ return {preview,submitDirect,canRetryVerification:()=>ordinaryPendingVerification(ack),requiresSafetyConfirmation:ticket=>!active()||!pending||pending.ticket!==ticket||now()>=pending.until||pending.safetyReview!==false,confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
 }
 
 const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
@@ -733,7 +733,7 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
  // Read-only evidence stays scoped to the existing authenticated device.
  // It does not touch pending commands or the durable interlock.
  const inspectProtection=async()=>summarizePracticeProtection(await read('reconcile'));
- return {preview:engine.preview,submitDirect:engine.submitDirect,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:engine.diagnostic,locked:()=>!token||signal.aborted||engine.locked()};
+ return {preview:engine.preview,submitDirect:engine.submitDirect,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:engine.diagnostic,locked:()=>!token||signal.aborted||engine.locked()};
 }
 
 // First shared-ticket integration exposes only a read-only preview capability.
@@ -794,7 +794,8 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
    return {outcome:result.outcome,locked:guard.blocked()||result.locked};
   }),
   locked:()=>!!recovered||guard.blocked()||engine.locked(),
-  canReconcile:()=>guard.owns()
+  canReconcile:()=>guard.owns(),
+  canRetryVerification:()=>guard.owns()&&!recovered&&engine.canRetryVerification()
  });
 }
 module.exports={safeMutationDiagnostic,summarizePracticeProtection,practiceProviderName,practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,createGuardedPracticeEntry,validRecoveryRecord,secureOrigin,practiceQuantityCeiling};

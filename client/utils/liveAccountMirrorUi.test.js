@@ -155,3 +155,13 @@ test('Practice acknowledgement automatically attempts one read-only verification
  assert.match(submit,/verified\.outcome&&!verified\.locked/);
  assert.match(submit,/Verification unavailable/);
 });
+
+test('routine provider verification stays out of the trading panel; diagnostics retain opt-out',()=>{
+ const p=read('../components/pages/PracticeEntryTicket.jsx');
+ assert.match(p,/useState\(true\),fastEnabledRef=useRef\(true\)/);
+ assert.match(p,/void settleAcknowledged\(s,c,task,measured,captureStarted\)/);
+ assert.match(p,/blocked&&!settling&&/);assert.match(p,/settling&&settlingSlow&&/);
+ assert.match(p,/preflightSource:ack.preflightSource/);assert.match(p,/fastFallbackReason:ack.fastFallbackReason/);
+ assert.doesNotMatch(p,/Submitting Practice order…|Provider acknowledged ·.*Verifying outcome/);
+ assert.match(p,/if\(verified.problem\)setError\(verified.problem\)/);
+});
