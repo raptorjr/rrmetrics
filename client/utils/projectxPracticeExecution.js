@@ -177,6 +177,7 @@ function preparePracticeCommand(action,context){
   // quantities are provider-managed; resending the existing size can be
   // interpreted as a prohibited quantity modification. Verify size against
   // the original fresh snapshot, not the mutation payload.
+  if(action.kind==='modify'&&(action.expectedPrice!==undefined&&action.expectedPrice!==(row.type===1?row.limitPrice:row.stopPrice)||action.expectedSize!==undefined&&action.expectedSize!==row.size))fail('Working order changed. Review the current order.');
   let draft=action.price;
   if(action.kind==='breakeven'){
    const p=scopedPositions.length===1?scopedPositions[0]:null;

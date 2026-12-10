@@ -11,6 +11,7 @@ const {protectedControlCandidate,protectedMarketAction,protectedCloseAvailable,p
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
 const {formatMarketPrice}=require('../../utils/marketPriceFormat');
 const {skipPracticeConfirmation}=require('../../utils/practiceConfirmationPreferences');
+const {practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder}=require('../../utils/practiceChartMenu');
 const {authFetch}=require('../../helper');
 const {captureLiveEntryDrawings,saveLiveEntryDrawings}=require('../../utils/liveDrawingEvidence');
 const {captureLiveEntryStrategy,saveLiveEntryStrategy}=require('../../utils/liveStrategyEvidence');
@@ -18,9 +19,9 @@ const {PRESET_MAX,validPresets,restoredLiveTicket,loadTicketPreferences,saveTick
 const noop=()=>{};
 const field='w-full rounded border border-border bg-bg-input px-3 py-2 text-sm';
 const button='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
-function PracticeEntryTicket({confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,ready,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
+function PracticeEntryTicket({confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
  const session=useRef(null),controller=useRef(null),scope=useRef(null),running=useRef(false);
- const autoBindAttempt=useRef(false),previewDuration=useRef(null);
+ const autoBindAttempt=useRef(false),previewDuration=useRef(null),chartMenuState=useRef(null);
  const [latency,setLatency]=useState(null),[drawingWarning,setDrawingWarning]=useState(''),[strategyWarning,setStrategyWarning]=useState('');
  const [guard]=useState(browserPracticeGuard);
  const [,updateGuard]=useState(0);
@@ -102,26 +103,38 @@ function PracticeEntryTicket({confirmationPreferences,deviceAuth,connectionId,dr
  const closeAllowed=!orders.length||protectedCloseAvailable(position,orders);
  const reviewProtected=(kind,amount=position?.quantity)=>{const key=protectedReviewKey(position,orders);if(canManage&&key)setProtectedReview({kind,key,positionId:position.providerId,quantity:amount,originalQuantity:position.quantity});};
  const be=!!(position&&stop?.length===1&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&o.direction!==position.direction).length===1&&Number.isFinite(position.entryPrice)&&Number.isFinite(stop[0].rawPrice));
- const entryBlocked=direction=>unavailable||!!edit||quantity>maxQuantity||(orders.length>0?!protectedMarketAction(position,orders,direction,quantity,orderType):!!(position&&(direction===position.direction?position.quantity+quantity>maxQuantity:orderType!=='market'||quantity>position.quantity)));
- const preview=direction=>{
-  if(entryBlocked(direction))return;
-  if(orders.length){const kind=protectedMarketAction(position,orders,direction,quantity,orderType);if(kind)reviewProtected(kind,quantity);return;}
+ const draftState={entryReady:!unavailable&&!edit,position,orders,price,spec,maxQuantity};
+ const entryBlocked=direction=>!practiceChartDraftAllowed(draftState,{direction,type:orderType,quantity,price:Number(orderPrice)});
+ const preview=(direction,draft={direction,type:orderType,quantity,price:Number(orderPrice)})=>{
+  if(draft.direction!==direction||!practiceChartDraftAllowed(draftState,draft))return;
+  const {type,quantity:amount}=draft;
+  if(orders.length){const kind=protectedMarketAction(position,orders,direction,amount,type);if(kind)reviewProtected(kind,amount);return;}
   if(position&&direction!==position.direction){
-   void previewAction({kind:quantity===position.quantity?'close':'partialClose',positionId:position.providerId,quantity});
+   void previewAction({kind:amount===position.quantity?'close':'partialClose',positionId:position.providerId,quantity:amount});
    return;
   }
-  void previewAction({kind:'place',...(position?{positionId:position.providerId}:{}),side:direction==='long'?'buy':'sell',type:orderType==='stop_market'?'stop':orderType,quantity,price:orderType==='market'?undefined:Number(orderPrice)});
+  void previewAction({kind:'place',...(position?{positionId:position.providerId}:{}),side:direction==='long'?'buy':'sell',type:type==='stop_market'?'stop':type,quantity:amount,price:type==='market'?undefined:snapReplayPrice(draft.price,spec)});
  };
  const findOrder=key=>orders.find(o=>o.id===key||'provider:'+accountId+':order:'+o.providerId===key);
  const close=key=>{if(!canManage||!position||!closeAllowed||!(key===position.id||key==='provider:'+accountId+':position:'+position.providerId))return;if(orders.length)reviewProtected('protectedClose');else void previewAction({kind:'close',positionId:position.providerId});};
  const cancel=key=>{const o=findOrder(key);if(canManage&&o&&[1,4].includes(o.providerType)&&[1,6].includes(o.providerStatus))void previewAction({kind:'cancel',orderId:o.providerId});};
- const modify=(key,nextPrice)=>{const o=findOrder(key);if(!canManage||!o||![1,4].includes(o.providerType)||![1,6].includes(o.providerStatus))return;if(o.fillVolume>0){setError('Cancel the unfilled remainder before changing a partially filled order.');return;}if(nextPrice!==undefined){if(Number.isFinite(nextPrice))void previewAction({kind:'modify',orderId:o.providerId,price:snapReplayPrice(nextPrice,spec)});}else setEdit({id:o.providerId,price:String(o.rawPrice),originalPrice:o.rawPrice,quantity:String(o.quantity),originalQuantity:o.quantity,resize:!position&&orders.length===1&&o.fillVolume===0});};
+ const modify=(key,nextPrice,previousPrice)=>{const o=findOrder(key);if(!canManage||!o)return;if(o.fillVolume>0){setError('Cancel the unfilled remainder before changing a partially filled order.');return;}if(!editableOrder(o))return;
+  if(nextPrice!==undefined){
+   if(previousPrice!==undefined&&previousPrice!==o.rawPrice){setError('Order price changed. Review the current working order.');return;}
+   const snapped=Number.isFinite(nextPrice)?snapReplayPrice(nextPrice,spec):null;
+   if(Number.isFinite(snapped)&&snapped>0&&snapped!==o.rawPrice)void previewAction({kind:'modify',orderId:o.providerId,price:snapped,expectedPrice:o.rawPrice,expectedSize:o.quantity});
+  }else setEdit({id:o.providerId,price:String(o.rawPrice),originalPrice:o.rawPrice,quantity:String(o.quantity),originalQuantity:o.quantity,resize:resizeableOrder({resizeEligible,position,orders},o)});
+ };
+ const resize=(key,amount)=>{const o=findOrder(key);if(!canManage||!resizeableOrder({resizeEligible,position,orders},o)||!Number.isSafeInteger(amount)||amount<1||amount>maxQuantity||amount===o.quantity)return;
+  void previewAction({kind:'modify',orderId:o.providerId,quantity:amount,expectedPrice:o.rawPrice,expectedSize:o.quantity});
+ };
  const breakeven=()=>{if(canManage&&be)void previewAction({kind:'breakeven',orderId:stop[0].providerId,positionId:position.providerId,marketPrice:price});};
  useLayoutEffect(()=>{
   if(!actionRef)return;
-  const actions={contractId,accountId,modify,cancel,close};
+  chartMenuState.current={...draftState,accountId,contractId,resizeEligible,ready:canManage,quantity,presets:quantityPresets,canClose:closeAllowed,canBreakeven:be,submit:draft=>preview(draft.direction,draft),modify,resize,cancel,close,breakeven,reject:setError};
+  const actions={contractId,accountId,modify,cancel,close,chartMenuItems:context=>practiceChartMenu(context,()=>chartMenuState.current)};
   actionRef.current=actions;
-  return()=>{if(actionRef.current===actions)actionRef.current=null;};
+  return()=>{chartMenuState.current=null;if(actionRef.current===actions)actionRef.current=null;};
  });
  useLayoutEffect(()=>{onAvailability?.(canManage);return()=>onAvailability?.(false);},[canManage,onAvailability]);
  async function submit(){
@@ -225,7 +238,7 @@ function PracticeEntryTicket({confirmationPreferences,deviceAuth,connectionId,dr
    e.preventDefault();
    const nextQuantity=Number(edit.quantity),nextPrice=Number(edit.price),resize=edit.resize&&nextQuantity!==edit.originalQuantity;
    if(resize&&(!Number.isSafeInteger(nextQuantity)||nextQuantity<1||nextQuantity>maxQuantity))return;
-   const action={kind:'modify',orderId:edit.id,price:nextPrice,...(resize?{quantity:nextQuantity,expectedSize:edit.originalQuantity,expectedPrice:edit.originalPrice}:{})};
+   const action={kind:'modify',orderId:edit.id,price:nextPrice,expectedSize:edit.originalQuantity,expectedPrice:edit.originalPrice,...(resize?{quantity:nextQuantity}:{})};
    setEdit(null);void previewAction(action);
   }}><label className="block text-xs">New order price<input type="number" step={spec.tickSize} required value={edit.price} onChange={e=>setEdit(old=>({...old,price:e.target.value}))} className={field}/></label>
   {edit.resize&&<><label className="block text-xs">Contracts<input type="number" min="1" max={maxQuantity} step="1" required value={edit.quantity} onChange={e=>setEdit(old=>({...old,quantity:e.target.value}))} className={field}/></label><p className="text-xs text-text-secondary">Quantity changes are available for a single unfilled entry in a flat Practice account, without linked orders. They require confirmation.</p></>}

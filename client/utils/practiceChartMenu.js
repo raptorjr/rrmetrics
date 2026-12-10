@@ -1,0 +1,56 @@
+// Host menu only. All actions still enter the existing guarded Practice ticket.
+const {replayOrderMenu,snapReplayPrice,validateReplayOrderDraft}=require('./backtestingReplay');
+const {protectedMarketAction}=require('./practiceProtectedControls');
+const {formatMarketPrice}=require('./marketPriceFormat');
+
+const manageableOrder=o=>!!o&&[1,4].includes(o.providerType)&&[1,6].includes(o.providerStatus);
+const editableOrder=o=>manageableOrder(o)&&!(o.fillVolume>0)&&Number.isFinite(o.rawPrice)&&o.rawPrice>0;
+function resizeableOrder(state,o){
+ return editableOrder(o)&&state.resizeEligible===true&&!state.position&&state.orders.length===1&&state.orders[0].providerId===o.providerId&&o.fillVolume===0&&o.parentOrderId==null;
+}
+function practiceChartDraftAllowed(state,draft){
+ if(!state?.entryReady||!['long','short'].includes(draft.direction)||!['market','limit','stop_market'].includes(draft.type))return false;
+ const {position,orders,price,spec,maxQuantity}=state;
+ if(validateReplayOrderDraft(position,draft.direction,draft.quantity,draft.type,draft.price,price,spec,maxQuantity).error)return false;
+ if(orders.length)return !!protectedMarketAction(position,orders,draft.direction,draft.quantity,draft.type);
+ return !position||draft.direction===position.direction||draft.type==='market';
+}
+function menuBookKey({accountId,contractId,position,orders,resizeEligible}){
+ return JSON.stringify([accountId,contractId,position?[position.providerId,position.direction,position.quantity,position.entryPrice]:null,
+  orders.map(o=>[o.providerId,o.providerType,o.providerStatus,o.direction,o.quantity,o.rawPrice,o.fillVolume,o.parentOrderId,o.exitRole]).sort((a,b)=>a[0]-b[0]),resizeEligible]);
+}
+function practiceChartMenu(context,read){
+ const opened=read();
+ if(!opened?.ready||context?.price==null)return [];
+ const {position,orders,price,spec,quantity,presets,maxQuantity}=opened;
+ const clicked=snapReplayPrice(context.price,spec);
+ if(!Number.isFinite(clicked)||clicked<=0||!Number.isFinite(price)||price<=0)return [];
+ const signature=menuBookKey(opened);
+ // Closures deliberately consult the latest committed ticket state. Neither a
+ // quote refresh nor a new snapshot with identical order facts invalidates it.
+ // A different account/delivery, working book or permission does.
+ const invoke=(action,valid=()=>true)=>()=>{
+  const latest=read();
+  if(!latest?.ready)return;
+  if(menuBookKey(latest)!==signature||!valid(latest)){latest.reject('Order context changed. Reopen the chart menu.');return;}
+  action(latest);
+ };
+ const items=[];
+ if(position&&opened.canClose)items.push({label:'Close position',onSelect:invoke(s=>s.close(position.id),s=>s.canClose)});
+ if(opened.canBreakeven)items.push({label:'Move to breakeven',onSelect:invoke(s=>s.breakeven(),s=>s.canBreakeven)});
+ const name=o=>(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' '+(o.providerType===1?'limit':'stop')+' @ '+formatMarketPrice(o.rawPrice,spec.decimals);
+ for(const o of orders.filter(manageableOrder)){
+  if(editableOrder(o))items.push({label:'Edit '+name(o),onSelect:invoke(s=>s.modify(o.id),s=>editableOrder(s.orders.find(row=>row.providerId===o.providerId)))});
+  if(resizeableOrder(opened,o)){
+   const quantities=[...new Set([...presets,quantity])].filter(q=>Number.isSafeInteger(q)&&q>=1&&q<=maxQuantity&&q!==o.quantity);
+   items.push({label:'Change contracts · '+o.quantity,onSelect:()=>{},submenu:[
+    ...quantities.map(q=>({label:String(q)+' contracts',onSelect:invoke(s=>s.resize(o.id,q),s=>resizeableOrder(s,s.orders.find(row=>row.providerId===o.providerId))&&q<=s.maxQuantity)})),
+    {label:'Custom quantity…',onSelect:invoke(s=>s.modify(o.id),s=>resizeableOrder(s,s.orders.find(row=>row.providerId===o.providerId)))}
+   ]});
+  }
+  items.push({label:'Cancel '+name(o),onSelect:invoke(s=>s.cancel(o.id),s=>manageableOrder(s.orders.find(row=>row.providerId===o.providerId)))});
+ }
+ if(opened.entryReady)items.push(...replayOrderMenu(clicked,price,presets,quantity,v=>formatMarketPrice(v,spec.decimals),draft=>invoke(s=>s.submit(draft),s=>practiceChartDraftAllowed(s,draft))(),{spec,position,maxQuantity,allowDraft:draft=>practiceChartDraftAllowed(opened,draft)}));
+ return items;
+}
+module.exports={practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder};

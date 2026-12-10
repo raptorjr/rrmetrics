@@ -1139,3 +1139,11 @@ test('ambiguous quantity amendment allows explicit terminal-flat recovery at ori
  evidence={...evidence,size:3};await engine.reviewFlatRecovery();await engine.confirmFlatRecovery();
  assert.equal(engine.locked(),false);assert.equal(sends,1);
 });
+
+ test('price-only chart amendment checks the displayed original price and size against the fresh provider snapshot',()=>{
+  const row={...orderRow,fillVolume:0},ctx={...context(),orders:[row]};
+  const action={kind:'modify',orderId:row.id,price:3781.2,expectedPrice:row.limitPrice,expectedSize:row.size};
+  assert.deepEqual(preparePracticeCommand(action,ctx).body,{accountId,orderId:row.id,limitPrice:3781.2});
+  assert.throws(()=>preparePracticeCommand(action,{...ctx,orders:[{...row,limitPrice:3781.1}]}),/Working order changed/);
+  assert.throws(()=>preparePracticeCommand(action,{...ctx,orders:[{...row,size:2}]}),/Working order changed/);
+ });

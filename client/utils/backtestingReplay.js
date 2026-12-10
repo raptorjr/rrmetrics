@@ -206,7 +206,8 @@ function canMoveToBreakeven(position, marketPrice, spec) {
 
 function replayOrderMenu(price, marketPrice, presets, quantity, format, submit, options={}) {
   if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(marketPrice) || marketPrice <= 0) return [];
-  const quantities = [...new Set([...presets, quantity])].filter(q => Number.isInteger(q) && q >= 1 && q <= 100);
+  const maxQuantity=options.maxQuantity??100;
+  const quantities = [...new Set([...presets, quantity])].filter(q => Number.isInteger(q) && q >= 1 && q <= maxQuantity);
   const choices = [['long', 'market', 'Market Buy', price], ['short', 'market', 'Market Sell', price]];
   if (price > marketPrice) choices.push(['long', 'stop_market', 'Stop Buy', price], ['short', 'limit', 'Limit Sell', price]);
   else if (price < marketPrice) choices.push(['long', 'limit', 'Limit Buy', price], ['short', 'stop_market', 'Stop Sell', price]);
@@ -219,7 +220,7 @@ function replayOrderMenu(price, marketPrice, presets, quantity, format, submit, 
     if(below>0&&below<marketPrice)choices.push(['long','limit','Limit Buy',below],['short','stop_market','Stop Sell',below]);
   }
   return choices.flatMap(([direction, type, label, orderPrice]) => {
-    const allowed=quantities.filter(q=>!validateReplayQuantity(options.position,direction,q)&&(!options.allowDraft||options.allowDraft({direction,type,quantity:q,price:orderPrice})));
+    const allowed=quantities.filter(q=>!validateReplayQuantity(options.position,direction,q,maxQuantity)&&(!options.allowDraft||options.allowDraft({direction,type,quantity:q,price:orderPrice})));
     if(!allowed.length)return [];
     return [{
       label: type === 'market' ? label : label + ' @ ' + format(orderPrice),
