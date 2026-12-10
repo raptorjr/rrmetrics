@@ -45,3 +45,8 @@ test('protected controls use exact micro delivery quantity ceiling',()=>{
  assert.equal(protectedMarketAction(p,o,'short',149,'market'),'protectedClose');
  assert.equal(protectedCloseAvailable(p,o),true);
 });
+
+test('explicitly parent-linked Auto OCO exits cannot use position-bracket resizing or closing',()=>{
+ const {position,orders}=fixture();
+ assert.equal(protectedControlCandidate(position,orders.map(o=>({...o,parentOrderId:99}))),false);
+});

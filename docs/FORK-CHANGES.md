@@ -1195,3 +1195,5 @@ Ordinary single unfilled pending order actions can now continue after exact prov
 Native Practice trailing-stop entry and distance amendment use provider type 5, absolute initial level at send and separately verified returned distance. Explicit confirmation and current price guard; no client-side trailing simulation, no guessed chart line, no synthetic protective order. Existing native trailing orders are listed with distance and can be reviewed for cancellation. Practice only; live validation pending.
 
 Working orders: remove list Edit buttons, retain cancellation and chart-based order editing, wrap names and price/distance details without pushing cancellation outside the sidebar.
+
+Native Auto OCO entry groundwork: strict flat-account tick-based fixed/trailing SL + limit TP, explicit parent/child reconciliation; separate from existing Position Bracket behavior. No account-setting changes or independent synthetic exits.

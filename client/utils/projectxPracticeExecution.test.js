@@ -365,9 +365,9 @@ test('native bracket submission remains locked until parent and both exact linke
  const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,send:async()=>{sends++;return {success:true,errorCode:0,orderId:42};},now:()=>at});
  await engine.confirmPracticeCommand(await engine.preview(action));
  evidence={id:42,accountId,contractId,type:1,side:0,size:2,status:1,fillVolume:0,limitPrice:3780.1,updateTimestamp:new Date(at).toISOString()};
- state={...context(),orders:[evidence,{id:43,accountId,contractId,parentOrderId:42,status:8,type:4,side:1,size:2,stopPrice:3779.1}]};
+ state={...context(),orders:[evidence,{id:43,accountId,contractId,parentOrderId:42,status:8,type:4,side:1,size:2,fillVolume:0,stopPrice:3779.1}]};
  assert.equal((await engine.reconcile({release:true})).locked,true);
- state.orders.push({id:44,accountId,contractId,parentOrderId:42,status:8,type:1,side:1,size:2,limitPrice:3782.1});
+ state.orders.push({id:44,accountId,contractId,parentOrderId:42,status:8,type:1,side:1,size:2,fillVolume:0,limitPrice:3782.1});
  assert.equal((await engine.reconcile({release:true})).outcome,'working');assert.equal(engine.locked(),false);assert.equal(sends,1);
 });
 

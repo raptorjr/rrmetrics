@@ -1,0 +1,33 @@
+// Explicit per-entry Auto OCO, never a Position Bracket mode switch.
+// Public gateway accepts tick distances and native stop type 4 or 5.
+// RR uses the stricter Topstep UI minimum and a bounded local maximum.
+const MIN_BRACKET_TICKS=6,MAX_BRACKET_TICKS=1000;
+const validTicks=v=>Number.isSafeInteger(v)&&v>=MIN_BRACKET_TICKS&&v<=MAX_BRACKET_TICKS;
+const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
+function bracketFields(b){
+ if(!b||b.mode!=='auto-oco'||!validTicks(b.stopTicks)||!validTicks(b.targetTicks)||!['fixed','trailing'].includes(b.stopKind??'fixed'))return null;
+ return {stopLossBracket:{ticks:b.stopTicks,type:b.stopKind==='trailing'?5:4},takeProfitBracket:{ticks:b.targetTicks,type:1}};
+}
+function validBracketBody(b){
+ return !!b&&[4,5].includes(b.stopLossBracket?.type)&&b.takeProfitBracket?.type===1&&validTicks(b.stopLossBracket.ticks)&&validTicks(b.takeProfitBracket.ticks);
+}
+const bracketRequested=command=>command?.route==='Order/place'&&(command.body?.stopLossBracket!=null||command.body?.takeProfitBracket!=null);
+const near=(a,b,tick)=>positive(a)&&positive(b)&&Math.abs(a-b)<tick/100;
+// Parent IDs must be explicitly returned. If sibling links are present,
+// they must name the other child; absence does not prove OCO behavior.
+function bracketChildrenMatch({body,parent,children,tickSize}){
+ if(!validBracketBody(body)||!positive(tickSize)||!parent||![1,2,6].includes(parent.status)||children.length!==2||new Set(children.map(c=>c.id)).size!==2)return false;
+ const filled=parent.status===2,stop=children.find(c=>c.type===body.stopLossBracket.type),target=children.find(c=>c.type===1);
+ if(!stop||!target||children.some(c=>!Number.isSafeInteger(c.id)||c.id<=0||c.id===parent.id||c.accountId!==parent.accountId||c.contractId!==parent.contractId||c.parentOrderId!==parent.id||c.side!==1-body.side||c.size!==body.size||c.fillVolume!==0||(filled?![1,6].includes(c.status):c.status!==8)))return false;
+ if(stop.linkedOrderId!=null&&stop.linkedOrderId!==target.id||target.linkedOrderId!=null&&target.linkedOrderId!==stop.id)return false;
+ const anchor=filled?parent.filledPrice:body.type===1?body.limitPrice:body.type===4?body.stopPrice:null;
+ if(!positive(anchor))return false;
+ const direction=body.side===0?1:-1;
+ const stopMatches=stop.type===5?near(stop.trailPrice,body.stopLossBracket.ticks*tickSize,tickSize):near(stop.stopPrice,anchor-direction*body.stopLossBracket.ticks*tickSize,tickSize);
+ return stopMatches&&near(target.limitPrice,anchor+direction*body.takeProfitBracket.ticks*tickSize,tickSize);
+}
+function bracketParentFlat(ack,state,row){
+ const b=ack?.command?.body,c=ack?.context;
+ return bracketRequested(ack?.command)&&validBracketBody(b)&&c?.orders?.length===0&&c?.positions?.length===0&&state?.accountId===c.accountId&&state.contractId===c.contractId&&state.tickSize===c.tickSize&&state.orders.length===0&&state.positions.length===0&&row?.accountId===c.accountId&&row.contractId===c.contractId&&Number.isSafeInteger(row.id)&&row.id>0&&(ack.orderId===null||row.id===ack.orderId)&&typeof b.customTag==='string'&&row.customTag===b.customTag&&row.type===b.type&&row.side===b.side&&row.size===b.size&&[2,3,4,5].includes(row.status)&&Number.isSafeInteger(row.fillVolume)&&row.fillVolume>=0&&row.fillVolume<=row.size&&(row.status!==2||row.fillVolume===row.size)&&Number.isFinite(Date.parse(row.updateTimestamp))&&Date.parse(row.updateTimestamp)>=ack.sentAt-5000;
+}
+module.exports={MIN_BRACKET_TICKS,MAX_BRACKET_TICKS,validTicks,bracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat};

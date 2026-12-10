@@ -3,6 +3,7 @@
 const {post,secureOrigin}=require('./liveDiagnostics');
 const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
 const {distanceTicks,trailLevelTicks,trailingFacts,isTrailingMutation,isTrailingRow,trailDistanceReport,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');
+const {bracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat}=require('./practiceNativeBrackets');
 const {createPracticeFastPreflight,ordinaryFastAction}=require('./practiceFastPreflight');
 const {captureOrderWatermark,observeOrderReceipt,createContinuationCandidate}=require('./practiceStreamReceipt');
 const {MAX_CHAIN,MAX_CHAIN_AGE_MS,finalChainOutcome,flatChainRecovery}=require('./practicePendingChain');
@@ -83,7 +84,7 @@ function checkedPrice(value,tick){
 // Operator-confirmed Practice test, not proof of provider linkage.
 function protectedCloseCandidate(positions,orders,quantity=positions[0]?.size){
  const p=positions.length===1?positions[0]:null;
- if(!p||!id(p.id)||!size(quantity,p.contractId)||p.size!==quantity||![1,2].includes(p.type)||!positive(p.averagePrice)||orders.length!==2||orders[0].id===orders[1].id)return false;
+ if(!p||!id(p.id)||!size(quantity,p.contractId)||p.size!==quantity||![1,2].includes(p.type)||!positive(p.averagePrice)||orders.length!==2||orders[0].id===orders[1].id||orders.some(o=>o.parentOrderId!=null))return false;
  if(orders.some(o=>!id(o.id)||o.accountId!==p.accountId||o.contractId!==p.contractId||o.size!==quantity||o.side!==(p.type===1?1:0)||![1,6].includes(o.status)||o.fillVolume!==0))return false;
  const stop=orders.find(o=>o.type===4),target=orders.find(o=>o.type===1);
  return !!stop&&!!target&&positive(stop.stopPrice)&&positive(target.limitPrice)&&(p.type===1?target.limitPrice>p.averagePrice:target.limitPrice<p.averagePrice);
@@ -166,9 +167,9 @@ function preparePracticeCommand(action,context){
   const price=type===2?null:checkedPrice(action.price,tickSize);
   const bracket={};
   if(action.brackets!==undefined){
-   const b=action.brackets;
-   if(!b||b.mode!=='auto-oco'||!Number.isSafeInteger(b.stopTicks)||b.stopTicks<1||b.stopTicks>100000||!Number.isSafeInteger(b.targetTicks)||b.targetTicks<1||b.targetTicks>100000)fail('Valid native Auto OCO stop and target distances required.');
-   bracket.stopLossBracket={ticks:b.stopTicks,type:4};bracket.takeProfitBracket={ticks:b.targetTicks,type:1};
+   const fields=bracketFields(action.brackets);
+   if(!fields||orders.length||positions.length)fail('Valid native Auto OCO stop and target distances required in a flat Practice account.');
+   Object.assign(bracket,fields);
   }
   return {route:'Order/place',body:{accountId,contractId,type,side:action.side==='buy'?0:1,size:action.quantity,limitPrice:type===1?price:null,stopPrice:type===4?price:null,trailPrice:null,customTag:typeof action.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(action.customTag)?action.customTag:null,...bracket}};
  }
@@ -177,6 +178,7 @@ function preparePracticeCommand(action,context){
   if(!(action.kind==='cancel'?[1,4,5]:[1,4]).includes(row.type)||![1,6].includes(row.status)||!size(row.size,contractId))fail('Order type or state unsupported.');
   if(action.kind==='cancel'&&row.type===5&&(action.expectedTrailDistance!==row.trailPrice||action.expectedSize!==row.size))fail('Trailing order changed. Review again.');
   if(action.kind==='cancel')return {route:'Order/cancel',body:{accountId,orderId:row.id}};
+  if(orders.some(o=>o.parentOrderId===row.id))fail('An entry with attached brackets cannot be modified until provider behavior is verified. Cancel the entry instead.');
   if(row.fillVolume!=null&&row.fillVolume!==0)fail('Cancel the unfilled remainder before changing a partially filled order.');
   if(action.kind==='modify'&&action.quantity!==undefined){
    // First acceptance scope: one ordinary, completely unfilled entry and
@@ -257,6 +259,7 @@ class PracticeMutationFault extends Error{
  constructor(report){super('Practice mutation response unavailable.');this.report=report;}
 }
 function requiresCancellationReview(action,context){
+ if(action.kind==='modify'||action.kind==='breakeven'){const target=context.orders.find(o=>o.id===action.orderId);return !!target&&(target.parentOrderId!=null||target.linkedOrderId!=null);}
  if(action.kind!=='cancel')return false;
  const target=context.orders.find(o=>o.id===action.orderId);
  return !target||target.type===5||context.positions.length>0||target.parentOrderId!=null||target.linkedOrderId!=null||context.orders.some(o=>o.parentOrderId===target.id||o.linkedOrderId===target.id);
@@ -515,10 +518,10 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
  // partial close or an exact terminal modification target may be retired
  // after external cleanup. Both reads must find the contract flat/order-free.
  async function reviewFlatRecovery(){
-  if(!active()||busy||!uncertain||!ack||!(ack.command.route==='Position/partialCloseContract'&&ack.acknowledged===true||ack.command.route==='Order/modify'&&readOrderEvidence||isChain()&&ack.command.route==='Order/cancel'&&readOrderEvidence||trailingRecovery(ack)&&readOrderEvidence||protectedCloseAttempt(ack)&&readProtectedCloseEvidence))fail('Flat recovery unavailable.');
+  if(!active()||busy||!uncertain||!ack||!(ack.command.route==='Position/partialCloseContract'&&ack.acknowledged===true||ack.command.route==='Order/modify'&&readOrderEvidence||isChain()&&ack.command.route==='Order/cancel'&&readOrderEvidence||(trailingRecovery(ack)||bracketRequested(ack.command))&&readOrderEvidence||protectedCloseAttempt(ack)&&readProtectedCloseEvidence))fail('Flat recovery unavailable.');
   busy=true;flatReview=null;pending=null;
   try{
-   const evidence=protectedCloseAttempt(ack)?await readProtectedCloseEvidence(ack):(ack.command.route==='Order/modify'||isChain()&&ack.command.route==='Order/cancel'||trailingRecovery(ack))?await readOrderEvidence(ack):null;
+   const evidence=protectedCloseAttempt(ack)?await readProtectedCloseEvidence(ack):(ack.command.route==='Order/modify'||isChain()&&ack.command.route==='Order/cancel'||trailingRecovery(ack)||bracketRequested(ack.command))?await readOrderEvidence(ack):null;
    const state=await read('reconcile');
    if(!active()||!(isChain()?practiceEligibility(state.accounts,ack.context.accountId)&&flatChainRecovery(ack,state,evidence):flatAfterReduction(ack,state,evidence)))fail('Original contract is not verified flat.');
    flatReview={ack,until:now()+PREVIEW_MS};return true;
@@ -528,7 +531,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   if(!active()||busy||!flatReview||flatReview.ack!==ack||now()>=flatReview.until)fail('Flat recovery review expired.');
   const review=flatReview;flatReview=null;busy=true;
   try{
-   const evidence=protectedCloseAttempt(ack)?await readProtectedCloseEvidence(ack):(ack.command.route==='Order/modify'||isChain()&&ack.command.route==='Order/cancel'||trailingRecovery(ack))?await readOrderEvidence(ack):null;
+   const evidence=protectedCloseAttempt(ack)?await readProtectedCloseEvidence(ack):(ack.command.route==='Order/modify'||isChain()&&ack.command.route==='Order/cancel'||trailingRecovery(ack)||bracketRequested(ack.command))?await readOrderEvidence(ack):null;
    const state=await read('reconcile');
    if(!active()||now()>=review.until||!(isChain()?practiceEligibility(state.accounts,ack.context.accountId)&&flatChainRecovery(ack,state,evidence):flatAfterReduction(ack,state,evidence)))fail('Original contract is not verified flat.');
    onVerified?.();uncertain=false;ack=null;diagnostic=null;return true;
@@ -607,6 +610,7 @@ function flatAfterReduction(ack,state,evidence=null){
  const c=ack.context;
  const flat=practiceEligibility(state.accounts,c.accountId)&&state.accountId===c.accountId&&state.contractId===c.contractId&&state.tickSize===c.tickSize&&state.orders.every(o=>o.contractId!==c.contractId)&&state.positions.every(p=>p.contractId!==c.contractId);
  if(!flat)return false;
+ if(bracketRequested(ack.command))return bracketParentFlat(ack,state,evidence);
  if(trailingRecovery(ack)){
   const b=ack.command.body,place=ack.command.route==='Order/place',old=c.orders.find(o=>o.id===ack.orderId);
   return state.orders.length===0&&state.positions.length===0&&!!evidence&&id(evidence.id)&&(place?typeof b.customTag==='string'&&evidence.customTag===b.customTag&&(ack.orderId===null||ack.orderId===evidence.id):evidence.id===ack.orderId)&&evidence.accountId===c.accountId&&evidence.contractId===c.contractId&&evidence.type===5&&evidence.side===(place?b.side:old?.side)&&evidence.size===(place?b.size:old?.size)&&[2,3,4,5].includes(evidence.status)&&Number.isSafeInteger(evidence.fillVolume)&&evidence.fillVolume>=0&&evidence.fillVolume<=evidence.size&&Number.isFinite(Date.parse(evidence.updateTimestamp))&&Date.parse(evidence.updateTimestamp)>=ack.sentAt-5000;
@@ -652,17 +656,10 @@ function reconciledOutcome(ack,state,evidence){
  const resized=command.route==='Order/modify'&&Object.hasOwn(body,'size');
  const type=place?body.type:before?.type,side=place?body.side:before?.side,qty=place||resized?body.size:before?.size;
  if(row.type!==type||row.side!==side||row.size!==qty||!Number.isSafeInteger(row.fillVolume)||row.fillVolume<0||row.fillVolume>qty)return null;
- const nativeBracket=place&&body.stopLossBracket&&body.takeProfitBracket;
+ const nativeBracket=bracketRequested(command);
+ if(nativeBracket&&(!validBracketBody(body)||context.orders.length!==0||context.positions.length!==0||state.orders.length!==orders.length||state.positions.length!==positions.length))return null;
  const children=nativeBracket?orders.filter(r=>r.parentOrderId===orderId):[];
- const bracketMatches=parentStatus=>{
-  if(!nativeBracket)return true;
-  const stop=children.filter(c=>c.type===4),target=children.filter(c=>c.type===1);
-  if(children.length!==2||stop.length!==1||target.length!==1||children.some(c=>c.side!==1-side||c.size!==qty||c.status!==(parentStatus===2?1:8)))return false;
-  const anchor=parentStatus===2?row.filledPrice:type===1?body.limitPrice:body.stopPrice;
-  if(!positive(anchor))return false;
-  const direction=side===0?1:-1;
-  return Math.abs(stop[0].stopPrice-(anchor-direction*body.stopLossBracket.ticks*state.tickSize))<state.tickSize/100&&Math.abs(target[0].limitPrice-(anchor+direction*body.takeProfitBracket.ticks*state.tickSize))<state.tickSize/100;
- };
+ const bracketMatches=parentStatus=>!nativeBracket||bracketChildrenMatch({body,parent:{...row,status:parentStatus},children,tickSize:state.tickSize});
  const removed=new Set();
  if(command.route==='Order/cancel'){
   if(row.status!==3||row.fillVolume!==(before?.fillVolume??0)||orders.some(r=>r.id===orderId)||!samePositions)return null;
@@ -682,6 +679,7 @@ function reconciledOutcome(ack,state,evidence){
  if(canonical(otherOrders(orders))!==canonical(otherOrders(beforeOrders)))return null;
  const open=orders.find(r=>r.id===orderId);
  if(place&&row.status===5&&row.fillVolume===0&&!open&&samePositions&&children.length===0)return 'rejected';
+ if(nativeBracket&&[3,4].includes(row.status)&&row.fillVolume===0&&!open&&state.orders.length===0&&state.positions.length===0)return row.status===3?'cancelled':'expired';
  if(command.route==='Order/cancel')return removed.size?'cancelled-with-linked-orders':row.fillVolume>0?'remainder-cancelled':'cancelled';
  const price=type===1?(body.limitPrice??(resized?before?.limitPrice:undefined)):type===4?(body.stopPrice??(resized?before?.stopPrice:undefined)):null;
  const observedTrail=type===5?distanceTicks(row.trailPrice,state.tickSize):null;
@@ -691,6 +689,10 @@ function reconciledOutcome(ack,state,evidence){
  }
  const matchesPrice=r=>type===5?distanceTicks(r.trailPrice,state.tickSize)===observedTrail&&r.parentOrderId==null&&r.linkedOrderId==null:type===2||(type===1?r.limitPrice:r.stopPrice)===price;
  if(!matchesPrice(row))return null;
+ if(!place&&before&&(before.parentOrderId!=null||before.linkedOrderId!=null)){
+  const linksMatch=r=>!!r&&(r.parentOrderId??null)===(before.parentOrderId??null)&&(r.linkedOrderId??null)===(before.linkedOrderId??null);
+  if(!ack.acknowledged||!linksMatch(row)||!linksMatch(open))return null;
+ }
  // A size amendment is verified only as an unfilled working order with
  // the requested size and unchanged identity/protection fields. A fill
  // racing the modification is ambiguous; leave the durable lock in place.
@@ -858,6 +860,7 @@ function validRecoveryRecord(record,accountId,contractId,now=Date.now()){
    if(route==='Order/place')return b.contractId===contractId&&[0,1].includes(b.side)&&size(b.size,contractId)&&b.limitPrice===null&&b.stopPrice===null&&c.orders.length===0&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag);
    return c.orders.length===1&&isTrailingRow(c.orders[0])&&c.orders[0].id===b.orderId&&b.orderId===record.orderId&&!Object.hasOwn(b,'size')&&!Object.hasOwn(b,'limitPrice')&&!Object.hasOwn(b,'stopPrice');
   }
+  if(bracketRequested(record.command))return validBracketBody(b)&&b.contractId===contractId&&[1,2,4].includes(b.type)&&[0,1].includes(b.side)&&size(b.size,contractId)&&c.orders.length===0&&c.positions.length===0&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag);
   if(route==='Order/place')return b.contractId===contractId&&[1,2,4].includes(b.type)&&[0,1].includes(b.side)&&size(b.size,contractId)&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag)&&c.orders.length===0&&(c.positions.length===0||c.positions.length===1&&!b.stopLossBracket&&!b.takeProfitBracket&&c.positions[0].type===(b.side===0?1:2)&&c.positions[0].size+b.size<=practiceQuantityCeiling(contractId));
   if(route==='Position/partialCloseContract')return b.contractId===contractId&&record.orderId===null&&(record.command.protectedClose===true?size(b.size,contractId)&&protectedCloseCandidate(c.positions,c.orders)&&b.size<c.positions[0].size:c.orders.length===0&&c.positions.length===1&&size(b.size,contractId)&&b.size<c.positions[0].size);
   if(route==='Position/closeContract')return b.contractId===contractId&&record.orderId===null&&(record.command.protectedClose===true?protectedCloseCandidate(c.positions,c.orders):c.orders.length===0&&c.positions.length===1);
