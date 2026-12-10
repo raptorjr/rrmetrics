@@ -1,0 +1,93 @@
+// Browser acceptance against the actual Live history/review components.
+const assert=require('node:assert/strict');
+const {mkdtemp,rm}=require('node:fs/promises');
+const {tmpdir}=require('node:os');
+const path=require('node:path');
+const webpack=require('webpack');
+const {chromium}=require('playwright');
+const start=Date.UTC(2026,11,7,10)/1000,contractId='CON.F.US.MGC.Z6',positionKey='px:7:'+contractId+':1',fingerprint='a'.repeat(64);
+const definition={name:'Fixture strategy',minimumOptionalPercent:0,enforcement:'lock',conditions:[{id:'entry',section:'entry',kind:'required',label:'Entry signal',notes:''},{id:'manage',section:'management',kind:'required',label:'Management signal',notes:''}]};
+async function run(){
+ const output=await mkdtemp(path.join(tmpdir(),'rr-live-review-'));let browser;
+ try{
+  const config=require('../webpack.config');
+  await new Promise((resolve,reject)=>webpack({...config,entry:{preview:'./scripts/live-review-preview.fixture.jsx'},output:{...config.output,path:output},optimization:{minimize:false}},(error,stats)=>error||stats.hasErrors()?reject(error||Error(stats.toString('errors-only'))):resolve()));
+  browser=await chromium.launch(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{});
+  const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[],archives=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  let saved={fingerprint,revision:0,notes:'',completed:false,strategyRef:null,answers:[],updatedAt:null},failArchive=false,conflict=false;
+  await page.route('**/*',async route=>{
+   const url=new URL(route.request().url());
+   if(url.origin!=='http://preview.test')return route.abort();
+   if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/preview.css"><div id="root"></div><script src="/previewBundle.js"></script>'});
+   if(['/preview.css','/previewBundle.js'].includes(url.pathname))return route.fulfill({path:path.join(output,url.pathname.slice(1))});
+   if(url.pathname==='/api/strategies/published')return route.fulfill({json:{strategies:[{id:'s',version:1,name:definition.name}]}});
+   if(url.pathname==='/api/strategies/s/versions/1')return route.fulfill({json:{strategy:{id:'s',version:1,definition}}});
+   if(url.pathname==='/api/live/journal-drawing-evidence'){
+    assert.deepEqual(route.request().postDataJSON(),{connectionId:'fixture',accountId:7,positionKey,fingerprint});
+    return route.fulfill({json:{positionKey,contractId,fingerprint,observations:[{orderId:8,observedAt:(start+10)*1000,tradeIds:[1],drawings:[]}],strategyObservations:[{orderId:8,observedAt:(start+10)*1000,tradeIds:[1],strategy:{strategyId:'s',version:1,answers:[{id:'entry',answer:'no'}]},definition}],managementObservations:[{id:'obs',observedAt:(start+60)*1000,tradeIds:[1],strategyId:'s',version:1,conditionId:'manage',condition:definition.conditions[1],strategyName:definition.name,section:'management',answer:'yes'}]}});
+   }
+   if(url.pathname==='/api/live/market-archive-range'){
+    const req=route.request().postDataJSON();assert.equal(req.connectionId,'fixture');assert.equal(req.contractId,contractId);assert.equal(req.timeframe,'1m');assert.equal(req.end-req.start,86400);assert.equal(req.limit,1440);archives.push(req.end);
+    if(failArchive)return route.fulfill({status:503,json:{error:'Fixture unavailable'}});
+    const bars=Array.from({length:80},(_,i)=>{const open=3990+i*.1,close=open+(i%2?.2:-.2);return {time:req.end-(80-i)*60,open,close,high:Math.max(open,close)+.3,low:Math.min(open,close)-.3,volume:10};});
+    return route.fulfill({json:{source:'local-native-archive',contractId,timeframe:'1m',start:req.start,end:req.end,nextAfter:null,bars}});
+   }
+   if(url.pathname==='/api/live/journal-review'){
+    const req=route.request().postDataJSON();assert.equal(req.connectionId,'fixture');assert.equal(req.accountId,7);assert.equal(req.positionKey,positionKey);assert.equal(req.fingerprint,fingerprint);
+    if(req.action==='read')return route.fulfill({json:{positionKey,review:saved,previousReview:null}});
+    assert.equal(req.action,'save');assert.equal(req.review.revision,saved.revision);
+    if(conflict)return route.fulfill({status:409,json:{error:'Review changed on another device.'}});
+    saved={...req.review,revision:saved.revision+1,updatedAt:new Date().toISOString()};return route.fulfill({json:{positionKey,review:saved}});
+   }
+   errors.push('Unexpected request: '+url.pathname);return route.fulfill({status:404,json:{}});
+  });
+  await page.goto('http://preview.test/');
+  await page.getByRole('button',{name:'Review',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Live trade review'}),decision=dialog.getByRole('combobox',{name:'Review decision'});
+  const notes=dialog.getByRole('textbox',{name:'Live review notes'});
+  await dialog.getByText('Original advisory checklist',{exact:true}).waitFor();
+  await notes.waitFor();
+  assert.equal(await decision.inputValue(),'submission-0');
+  await page.waitForFunction(()=>[...document.querySelectorAll('dialog canvas')].some(c=>c.width>300&&c.height>150));
+  assert.equal(archives.at(-1),start);
+  await dialog.getByRole('button',{name:'Next decision'}).click();
+  assert.equal(await decision.inputValue(),'fill-0');
+  await dialog.getByRole('button',{name:'Next decision'}).click();
+  await dialog.getByText('Original management observation',{exact:true}).waitFor();
+  assert.equal(await decision.inputValue(),'observation-obs');
+  await page.waitForFunction(()=>[...document.querySelectorAll('dialog canvas')].some(c=>c.width>300&&c.height>150));
+  assert.equal(archives.at(-1),start+60);
+  failArchive=true;
+  await decision.selectOption('full');
+  await dialog.getByText('Exact local archive unavailable.',{exact:false}).waitFor();
+  await notes.fill('Fixture notes');
+  await dialog.getByRole('combobox',{name:'Retrospective strategy version'}).selectOption(JSON.stringify(['s',1]));
+  const answer=dialog.getByRole('group',{name:'Entry signal'});
+  await answer.getByRole('button',{name:'Yes',exact:true}).click();
+  await dialog.getByRole('button',{name:'Save draft'}).click();
+  await dialog.getByText('Draft saved',{exact:true}).waitFor();
+  assert.equal(saved.notes,'Fixture notes');assert.deepEqual(saved.answers,[{id:'entry',answer:'yes'}]);assert.equal(saved.completed,false);
+  await dialog.getByRole('button',{name:'Close review'}).click();await dialog.waitFor({state:'detached'});
+  await page.getByRole('button',{name:'Draft',exact:true}).click();
+  await notes.waitFor();assert.equal(await notes.inputValue(),'Fixture notes');
+  await notes.fill('Not saved');
+  await dialog.getByRole('button',{name:'Close review'}).click();
+  const confirmDialog=page.getByRole('dialog',{name:'Discard unsaved Live review changes?'});
+  await confirmDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  assert.equal(await notes.inputValue(),'Not saved');
+  conflict=true;
+  await dialog.getByRole('button',{name:'Mark reviewed'}).click();
+  await dialog.getByText('Review changed on another device.',{exact:false}).waitFor();
+  assert.equal(await notes.inputValue(),'Not saved');
+  conflict=false;
+  await dialog.getByRole('button',{name:'Mark reviewed'}).click();
+  await dialog.getByText('Reviewed',{exact:true}).waitFor();
+  assert.equal(saved.completed,true);assert.equal(saved.notes,'Not saved');assert.equal(saved.revision,2);
+  await dialog.getByRole('button',{name:'Close review'}).click();await dialog.waitFor({state:'detached'});
+  await page.getByRole('button',{name:'Reviewed',exact:true}).waitFor();
+  assert.deepEqual(errors,[]);
+  console.log('Live review: history, original stages, chart failure, retrospective draft/reopen/conflict/completion passed.');
+ }finally{await browser?.close();await rm(output,{recursive:true,force:true});}
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});

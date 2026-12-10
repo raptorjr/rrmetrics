@@ -10,6 +10,7 @@ const {formatMarketPrice}=require('../../utils/marketPriceFormat');
 const {liveReviewDecisions,liveReviewWindow,readLiveReviewBars}=require('../../utils/liveTradeReview');
 const control='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
 const time=n=>formatDateTimeEST(n*1000);
+const decisionTime=n=>time(n)+' ('+new Date(n*1000).toISOString().slice(11,23)+' UTC)';
 function LiveTradeReview({trade,connectionId,accountId,onClose,onSaved}){
  const editorRef=React.useRef(null);
  const close=()=>editorRef.current?editorRef.current.close():onClose();
@@ -24,9 +25,10 @@ function LiveTradeReview({trade,connectionId,accountId,onClose,onSaved}){
    if(!controller.signal.aborted)setEvidence({status:'ready',data});
   }).catch(()=>{if(!controller.signal.aborted)setEvidence({status:'error',data:null});});
   return()=>controller.abort();
- },[connectionId,accountId,trade.id,trade.marketKey,evidenceRetry]);
+ },[connectionId,accountId,trade.id,trade.marketKey,trade.reviewSummary?.fingerprint,evidenceRetry]);
  const steps=useMemo(()=>liveReviewDecisions(trade,evidence.data),[trade,evidence.data]);
  const step=steps.find(s=>s.id===stepId)??steps[0];
+ const stepIndex=steps.indexOf(step),moveStep=delta=>{const next=steps[stepIndex+delta];if(next)setStepId(next.id);};
  const window=useMemo(()=>liveReviewWindow(trade,step),[trade,step]);
  const key=step.id+'|'+step.time;
  useEffect(()=>{
@@ -43,10 +45,13 @@ function LiveTradeReview({trade,connectionId,accountId,onClose,onSaved}){
  const management=step.managementObservation;
  return <AppModal workspace title="Live trade review" onCancel={close}>
   <div className="flex flex-col flex-1 min-h-0 gap-3">
-   <div className="flex justify-between items-center gap-2 text-xs"><span className="font-semibold">{trade.instrument} · {trade.direction.toUpperCase()}</span><span>{evidence.status==='loading'?'Loading original observations…':time(step.time)}</span><button type="button" className={control} onClick={close}>Close review</button></div>
+   <div className="flex justify-between items-center gap-2 text-xs"><span className="font-semibold">{trade.instrument} · {trade.direction.toUpperCase()}</span><span>{evidence.status==='loading'?'Loading original observations…':decisionTime(step.time)}</span><button type="button" className={control} onClick={close}>Close review</button></div>
    {evidence.status==='error'&&<p className="text-xs text-warning">Original trading evidence unavailable. Submission or management stages may be missing. <button type="button" className="underline" onClick={()=>{setChart(null);setEvidence({status:'loading',data:null});setEvidenceRetry(n=>n+1);}}>Retry</button></p>}
-   <div className="flex flex-wrap gap-1" role="group" aria-label="Live review decision">
-    {steps.map(s=><button key={s.id} type="button" className={control+(s.id===step.id?' bg-bg-input text-accent':'')} aria-pressed={s.id===step.id} disabled={evidence.status==='loading'} onClick={()=>setStepId(s.id)}>{s.label}</button>)}
+   <div className="flex flex-wrap gap-1 shrink-0 items-center" role="group" aria-label="Live review decision">
+    <button type="button" aria-label="Previous decision" className={control} disabled={evidence.status==='loading'||stepIndex===0} onClick={()=>moveStep(-1)}>Previous</button>
+    <label className="min-w-0 flex-1 text-xs"><select aria-label="Review decision" value={step.id} disabled={evidence.status==='loading'} onChange={e=>setStepId(e.target.value)} className="w-full rounded border border-border bg-bg-input px-2 py-2 text-xs">{steps.map((s,i)=><option key={s.id} value={s.id}>{i+1}. {s.label} · {decisionTime(s.time)}</option>)}</select></label>
+    <span className="text-xs text-text-secondary tabular-nums">{stepIndex+1} / {steps.length}</span>
+    <button type="button" aria-label="Next decision" className={control} disabled={evidence.status==='loading'||stepIndex===steps.length-1} onClick={()=>moveStep(1)}>Next</button>
    </div>
    <div className="flex flex-col lg:flex-row gap-3 flex-1 min-h-0 overflow-y-auto lg:overflow-hidden">
     <div className="flex flex-col flex-1 min-w-0 min-h-[340px] rounded-lg border border-border p-2">

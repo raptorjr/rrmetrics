@@ -51,3 +51,9 @@ test('management and exit observations reveal exact existing prefix and no later
  assert.equal(liveReviewWindow(trade,observations[1]).end,start+60);
  assert.equal(liveReviewDecisions(trade,{...evidence,contractId:'wrong'}).some(s=>s.managementObservation),false);
 });
+
+test('later partial fill cannot rescue an observation made after the order first executed',()=>{
+ const observation={orderId:8,tradeIds:[1,2],observedAt:(start+32)*1000,strategy:{strategyId:'s',version:1,answers:[]},definition:{conditions:[]}};
+ const steps=liveReviewDecisions(trade,{positionKey:'p',contractId:trade.marketKey,strategyObservations:[observation],observations:[]});
+ assert.equal(steps.some(s=>s.strategyObservation||s.submission),false);
+});

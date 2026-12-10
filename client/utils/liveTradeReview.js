@@ -3,11 +3,12 @@
 const {replayExecutionHistory}=require('./replayExecutionHistory');
 const CONTEXT_SECONDS=24*3600;
 function liveReviewDecisions(trade,evidence){
- const steps=[],seen=new Set();
+ const steps=[],seen=new Set(),firstFillByOrder=new Map();
+ for(const fill of trade.fills)if(fill.kind==='entry'&&!firstFillByOrder.has(fill.raw?.orderId))firstFillByOrder.set(fill.raw?.orderId,fill);
  const scoped=evidence?.positionKey===trade.id&&evidence.contractId===trade.marketKey;
  const valid=scoped&&Array.isArray(evidence.observations)?evidence.observations:[];
  const strategies=scoped&&Array.isArray(evidence.strategyObservations)?evidence.strategyObservations:[];
- const matched=(rows,fill)=>rows.filter(o=>o.orderId===fill.raw?.orderId&&Array.isArray(o.tradeIds)&&o.tradeIds.includes(fill.raw?.id)&&Number.isSafeInteger(o.observedAt)&&o.observedAt/1000<=fill.time);
+ const matched=(rows,fill)=>rows.filter(o=>o.orderId===fill.raw?.orderId&&Array.isArray(o.tradeIds)&&o.tradeIds.includes(fill.raw?.id)&&Number.isSafeInteger(o.observedAt)&&o.observedAt/1000<=(firstFillByOrder.get(fill.raw?.orderId)?.time??fill.time));
  let entries=0,exits=0;
  for(const [index,fill] of trade.fills.entries()){
   if(fill.kind==='entry'){

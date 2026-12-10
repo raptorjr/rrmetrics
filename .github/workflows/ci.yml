@@ -53,6 +53,11 @@ jobs:
           CHROMIUM_PATH="$(command -v google-chrome)" \
           NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/device-auth-preview.cjs
 
+      - name: Test Live trade review in Chromium
+        run: |
+          CHROMIUM_PATH="$(command -v google-chrome)" \
+          NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/live-review-preview.cjs
+
       - name: Upload the mock MGC preview
         uses: actions/upload-artifact@v4
         with:
