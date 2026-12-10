@@ -44,7 +44,7 @@ function fixture({reject=false}={}){
   return {ok:true,status:200,json:async()=>({success:true,errorCode:0,...payload})};
  };
  const open=(guard=g)=>createGuardedPracticeEntry({guard,management:true,allowChainedPending:true,username:'fixture',apiKey:'fixture',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,authorizeMutation:async()=>{auths++;return true;},getTrailMarketPrice:()=>mark,fetcher,now:()=>at,makeTag:()=> 'rrp-bracket-fixture'});
- return {g,guard,open,now:()=>at,mark:v=>mark=v,orders:()=>orders,positions:()=>positions,setOrders,terminalize,auths:()=>auths,mutations:()=>calls.filter(x=>['Order/place','Order/modify','Order/cancel'].includes(x.route))};
+ return {g,guard,open,now:()=>at,mark:v=>mark=v,orders:()=>orders,positions:()=>positions,setPositions:values=>{positions=values;},setOrders,terminalize,auths:()=>auths,mutations:()=>calls.filter(x=>['Order/place','Order/modify','Order/cancel'].includes(x.route))};
 }
 test('flat-account attached entry is one native mutation, never independent exits; missing child holds lock and parent cancellation verifies both',async()=>{
  const f=fixture(),s=await f.open();
@@ -95,4 +95,32 @@ test('crossed bracket entry price stops before durable marker or provider send; 
 test('native brackets cannot be submitted while other contracts or net exposure exist',()=>{
  assert.throws(()=>preparePracticeCommand(action,{...base,orders:[{id:2,accountId,contractId:'CON.F.US.MNQ.H27'}]}),/flat Practice/);
  assert.throws(()=>preparePracticeCommand(action,{...base,positions:[{id:3,accountId,contractId:'CON.F.US.MNQ.H27'}]}),/flat Practice/);
+});
+
+test('filled native bracket requires the exact net average to agree with the parent fill for both sides',async()=>{
+ for(const side of ['buy','sell']){
+  const f=fixture(),s=await f.open();
+  await s.confirmPracticeCommand(await s.preview({...action,type:'market',side}));
+  const correct=f.positions();
+  f.setPositions([{...correct[0],averagePrice:correct[0].averagePrice+.1}]);
+  assert.equal((await s.reconcile()).locked,true);
+  assert.equal(f.g.blocked(),true);
+  f.setPositions(correct);
+  assert.deepEqual(await s.reconcile(),{outcome:'filled',locked:false});
+  assert.equal(f.mutations().length,1);
+  assert.equal(f.auths(),1);
+ }
+});
+test('short stop entry verifies correctly oriented native stop and target',async()=>{
+ const f=fixture(),s=await f.open();
+ await s.confirmPracticeCommand(await s.preview({...action,type:'stop',side:'sell'}));
+ const all=f.orders(),sl=all.find(o=>o.type===4&&o.parentOrderId===42),tp=all.find(o=>o.type===1&&o.parentOrderId===42);
+ assert.ok(Math.abs(sl.stopPrice-3781)<.0001);
+ assert.ok(Math.abs(tp.limitPrice-3778)<.0001);
+ assert.equal(sl.side,0);assert.equal(tp.side,0);
+ f.setOrders(all.map(o=>o.id===sl.id?{...o,stopPrice:3779}:o));
+ assert.equal((await s.reconcile()).locked,true);
+ f.setOrders(all);
+ assert.deepEqual(await s.reconcile(),{outcome:'working',locked:false});
+ assert.equal(f.mutations().length,1);
 });

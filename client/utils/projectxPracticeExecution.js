@@ -708,7 +708,11 @@ function reconciledOutcome(ack,state,evidence){
  const previous=beforePositions.length===1?beforePositions[0]:null;
  const added=previous&&previous.type===(side===0?1:2)?previous.size:0;
  const entryPositionMatches=fill=>fill===0?samePositions:beforePositions.length<=1&&positions.length===1&&positions[0].type===(side===0?1:2)&&positions[0].size===fill+added&&(!previous||positions[0].id===previous.id&&added>0);
- if(place&&row.status===2&&row.fillVolume===qty&&!open&&orders.length===children.length&&entryPositionMatches(qty)&&bracketMatches(2))return 'filled';
+ // For a flat-account native bracket, the entire net position originates
+ // from this parent fill. Its reported average must agree with the fill
+ // anchoring the attached stop and target, not merely side and quantity.
+ const nativeFillPriceMatches=()=>!nativeBracket||(Number.isFinite(row.filledPrice)&&row.filledPrice>0&&Number.isFinite(positions[0]?.averagePrice)&&positions[0].averagePrice>0&&Math.abs(positions[0].averagePrice-row.filledPrice)<state.tickSize/100);
+ if(place&&row.status===2&&row.fillVolume===qty&&!open&&orders.length===children.length&&entryPositionMatches(qty)&&nativeFillPriceMatches()&&bracketMatches(2))return 'filled';
  // Only ordinary entry orders, not native bracket requests. A partial fill
  // with a working remainder must agree across both order reads and net size.
  // A terminal cancelled/expired order can have executed a smaller quantity.
