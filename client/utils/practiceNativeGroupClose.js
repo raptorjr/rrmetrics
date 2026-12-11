@@ -76,16 +76,21 @@ function targetPriceValid(c,b,market){
  const distance=(c.positions[0].type===1?market-b.limitPrice:b.limitPrice-market)/c.tickSize;
  return distance>=1-1e-6&&distance<=MAX_EXIT_OFFSET_TICKS+1e-6;
 }
-// Practice acceptance: a filled native TP may expose its execution price
-// in limitPrice. Accept only the exact requested limit or this specific
-// terminal representation, with a tick-aligned fill respecting the original
-// reviewed price bound. An unchanged original TP is ambiguous (it could
-// have filled naturally), so it is not sufficient amendment evidence.
+// Practice evidence: the reported terminal limit may be the requested
+// price, the execution price, or a price between the two. For a changed
+// reported limit, require both limit and fill to be strictly before the
+// original target in the favorable direction (otherwise a natural fill
+// at the old target cannot be excluded). The fill must satisfy both limits.
+// All other lifecycle and whole-book checks remain mandatory.
 function terminalTargetPriceMatches(row,original,requested,tick,positionType){
- if(!row||!original||row.status!==2||row.fillVolume!==1)return false;
- const fill=priceTicks(row.filledPrice,tick),limit=priceTicks(requested,tick),reported=priceTicks(row.limitPrice,tick);
- if(fill===null||limit===null||reported===null||(positionType===1?fill<limit:positionType===2?fill>limit:true))return false;
- return row.limitPrice===requested||row.limitPrice===row.filledPrice&&reported!==priceTicks(original.limitPrice,tick);
+ if(!row||!original||row.status!==2||row.fillVolume!==1||![1,2].includes(positionType))return false;
+ const fill=priceTicks(row.filledPrice,tick),limit=priceTicks(requested,tick),reported=priceTicks(row.limitPrice,tick),old=priceTicks(original.limitPrice,tick);
+ if([fill,limit,reported,old].some(v=>v===null||!Number.isSafeInteger(v)))return false;
+ const direction=positionType===1?1:-1;
+ const improvement=(fill-limit)*direction,reportedImprovement=(reported-limit)*direction,oldDistance=(old-limit)*direction;
+ if(improvement<0||oldDistance<=0)return false;
+ if(row.limitPrice===requested)return true;
+ return reportedImprovement>0&&reportedImprovement<=improvement&&improvement<oldDistance;
 }
 function assessTarget(ack,state,evidence,{cleanup=false}={}){
  if(!nativeTarget(ack))return null;
@@ -135,7 +140,7 @@ function targetDiagnostic(ack,state,evidence){
  };
  const limitDelta=offset(tp?.limitPrice,b.limitPrice),fillDelta=offset(tp?.filledPrice,b.limitPrice);
  const limitField=!tp?'no-row':!Object.hasOwn(tp,'limitPrice')?'absent':tp.limitPrice===null?'null':!finite(tp.limitPrice)?'invalid':'numeric';
- const limitRelation=limitField!=='numeric'?limitField:tp.limitPrice===b.limitPrice?'requested-exact':limitDelta===0?'requested-tick-equivalent':tp.limitPrice===g?.target.limitPrice?'original':tp.limitPrice===tp.filledPrice?'fill-price':'other';
+ const limitRelation=limitField!=='numeric'?limitField:tp.limitPrice===b.limitPrice?'requested-exact':limitDelta===0?'requested-tick-equivalent':tp.limitPrice===g?.target.limitPrice?'original':tp.limitPrice===tp.filledPrice?'fill-price':shape&&g&&terminalTargetPriceMatches(tp,g.target,b.limitPrice,c.tickSize,shape.position.type)?'between-requested-and-fill':'other';
  const checks={terminalTargetPriceAccepted:!!shape&&!!g&&terminalTargetPriceMatches(tp,g.target,b.limitPrice,c.tickSize,shape.position.type),targetIdentity:!!g&&same(g.target,tp,c),targetRecent:!!tp&&recent(tp,ack),targetFillWithinRequestedLimit:fillDelta===null?null:shape?.position.type===1?tp.filledPrice>=b.limitPrice-1e-8:tp.filledPrice<=b.limitPrice+1e-8,siblingIdentity:!!g&&same(g.stop,sl,c),siblingRecent:!!sl&&recent(sl,ack),siblingPriceUnchanged:!!g&&!!sl&&samePrice(g.stop,sl),targetAbsentFromWorking:!!g&&!state.orders.some(o=>o.id===g.target.id),siblingAbsentFromWorking:!!g&&!state.orders.some(o=>o.id===g.stop.id),survivingPairsUnchanged:!!shape&&!!g&&Array.isArray(evidence)&&state.orders.length===2*(shape.groups.length-1)&&shape.groups.filter(x=>x.parentId!==g.parentId).every(x=>[x.target,x.stop].every(o=>active(o,state.orders.find(r=>r.id===o.id),c)&&active(o,evidence.find(r=>r?.id===o.id),c)))};
  const exact=assessTarget(ack,state,evidence);
  return {nativeTargetExit:true,targetStatus:tp?.status??null,targetFillVolume:tp?.fillVolume??null,targetLimitMatches:tp?tp.limitPrice===b.limitPrice:null,targetLimitField:limitField,targetLimitRelation:limitRelation,targetLimitOffsetTicks:limitDelta,originalLimitOffsetTicks:offset(g?.target.limitPrice,b.limitPrice),targetFillOffsetTicks:fillDelta,targetLimitTickAligned:finite(tp?.limitPrice)?priceTicks(tp.limitPrice,c.tickSize)!==null:null,siblingStatus:sl?.status??null,siblingFillVolume:sl?.fillVolume??null,checks,verifiedGroups:exact?.survivingGroups??null,singlePairExitObserved:!!exact};

@@ -42,7 +42,7 @@ test('native target fill and exact sibling cancellation are required, with every
   assert.deepEqual(assessTarget(f.ack,f.after,f.evidence),{survivingGroups:count-1,targetFilled:true,siblingCancelled:true});
   assert.equal(assessTarget(f.ack,f.original,f.evidence),null);
   assert.equal(assessTarget({...f.ack,acknowledged:false},f.after,f.evidence),null);
-  const variants=[{...f.evidence[1],limitPrice:short?3780.1:3779.9},{...f.evidence[1],status:1,fillVolume:0},{...f.evidence[1],parentOrderId:99},{...f.evidence[1],filledPrice:short?3781:3779}];
+  const variants=[{...f.evidence[1],limitPrice:short?3780.6:3779.4},{...f.evidence[1],status:1,fillVolume:0},{...f.evidence[1],parentOrderId:99},{...f.evidence[1],filledPrice:short?3781:3779}];
   for(const row of variants)assert.equal(assessTarget(f.ack,f.after,[f.evidence[0],row,...f.evidence.slice(2)]),null);
   assert.equal(assessTarget(f.ack,f.after,[{...f.evidence[0],status:2,fillVolume:1},...f.evidence.slice(1)]),null);
   assert.equal(assessTarget(f.ack,{...f.after,orders:[...f.after.orders,f.original.orders[0]]},f.evidence),null);
@@ -126,4 +126,35 @@ test('observed terminal fill-price representation verifies only with the exact f
    assert.equal(assessTarget(f.ack,changed,evidence),null);
   }
  }
+});
+
+test('terminal limit between submitted and actual fill is valid for both directions only before the old target',()=>{
+ for(const short of [false,true])for(const count of [1,2,3]){
+  const f=fixture(short,count),row=f.evidence[1],old=f.original.orders.find(o=>o.id===row.id),sign=short?-1:1;
+  const at=ticks=>Number((f.limit+sign*ticks*tickSize).toFixed(1));
+  const filled={...row,limitPrice:at(11),filledPrice:at(12)};
+  const evidence=[f.evidence[0],filled,...f.evidence.slice(2)],check=patch=>assessTarget(f.ack,f.after,[f.evidence[0],{...filled,...patch},...f.evidence.slice(2)]);
+  assert.deepEqual(assessTarget(f.ack,f.after,evidence),{survivingGroups:count-1,targetFilled:true,siblingCancelled:true});
+  assert.equal(targetDiagnostic(f.ack,f.after,evidence).targetLimitRelation,'between-requested-and-fill');
+  assert.equal(check({limitPrice:at(13)}),null); // fill violates reported limit
+  assert.equal(check({limitPrice:at(-1)}),null); // reported limit worse than requested
+  assert.equal(check({filledPrice:at(-1)}),null);
+  assert.equal(check({limitPrice:old.limitPrice,filledPrice:old.limitPrice}),null);
+  assert.equal(check({filledPrice:old.limitPrice}),null); // cannot exclude natural old-target fill
+  assert.equal(check({limitPrice:at(11)+.025}),null);
+  assert.equal(check({filledPrice:null}),null);
+  assert.equal(check({status:1,fillVolume:0}),null);
+  assert.equal(check({linkedOrderId:999}),null);
+  assert.equal(assessTarget(f.ack,f.after,[{...evidence[0],status:1},...evidence.slice(1)]),null);
+  if(count>1){
+   const changed={...f.after,orders:f.after.orders.map((o,i)=>i===0?{...o,stopPrice:o.stopPrice+.1}:o)};
+   assert.equal(assessTarget(f.ack,changed,evidence),null);
+  }
+ }
+});
+test('read-only recovery can verify existing short reduction with intermediate terminal limit and no resubmission',async()=>{
+ const f=fixture(true),evidence=[f.evidence[0],{...f.evidence[1],limitPrice:3779.4,filledPrice:3779.3},...f.evidence.slice(2)];let sends=0,clears=0;
+ const engine=createPracticeExecution({read:async()=>f.after,now:()=>sentAt,durable:true,recovery:f.ack,readProtectedCloseEvidence:async()=>evidence,send:async()=>{sends++;},onVerified:()=>clears++});
+ const result=await engine.reconcile({release:true});
+ assert.equal(result.outcome,'native-target-filled');assert.equal(result.locked,false);assert.equal(engine.diagnostic().checks.terminalTargetPriceAccepted,true);assert.equal(engine.diagnostic().singlePairExitObserved,true);assert.equal(sends,0);assert.equal(clears,1);
 });

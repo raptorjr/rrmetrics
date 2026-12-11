@@ -1221,3 +1221,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Correct native Auto OCO API bracket tick offsets to signed entry-relative distances while preserving positive UI input and historical unsigned recovery records.
 
 - Show read-only combined native OCO unit chart labels at equal tick prices for a complete matching Practice book; individual orders remain in the sidebar. No synthetic order ID can authorize a chart action. Fix signed-offset mock broker regression fixtures.
+
+- Recognize the observed intermediate terminal target limit only when tick-aligned, improved from the requested limit, satisfied by the fill, and strictly before the old target; preserve exact native pair and surviving book verification.
