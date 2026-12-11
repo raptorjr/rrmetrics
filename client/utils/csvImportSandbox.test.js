@@ -176,3 +176,31 @@ test('reported Trades rates fill missing Orders settings without inventing varia
  r=resolveCostRates([...records,...other],{feeMode:'inclusive'}).get(costKey('Other','MGC'));
  assert.equal(r.fee.value,null);assert.equal(r.commission.value,null);
 });
+
+test('unresolved costs are grouped with a specific action, not repeated for each position',()=>{
+ const s=createStaging();s.import(csv(th,tradeRows),'trades.csv',adapters,config);
+ const result=reconcileTestPositions(s.snapshot().records,{});
+ assert.equal(result.positions.length,0);
+ assert.equal(result.issues.length,1);
+ assert.equal(result.issues[0].reason,'Trades fee interpretation required');
+ assert.equal(result.issues[0].count,2);
+ assert.match(result.issues[0].action,/Trading cost settings/);
+});
+test('historical rate variation is not an issue for positions with reported costs',()=>{
+ const s=createStaging();
+ const historical=tradeRows.map((r,i)=>({...r,Fees:i===2?1.24:1.4*r.Size,Commissions:i===2?0:0.5*r.Size}));
+ s.import(csv(th,historical),'historical.csv',adapters,config);
+ s.import(csv(oh,orderRows),'orders.csv',adapters,config);
+ const result=reconcileTestPositions(s.snapshot().records,{feeMode:'separate'});
+ assert.equal(result.positions.length,2);
+ assert.deepEqual(result.issues,[]);
+ assert.deepEqual(result.positions.map(p=>[p.source,p.fees,p.commissions]),[['Both',4.2,1.5],['Both',1.24,0]]);
+});
+test('different coverage is not a reconciliation warning when periods are disjoint',()=>{
+ const s=createStaging();
+ s.import(csv(th,tradeRows.slice(0,2)),'trades.csv',adapters,config);
+ s.import(csv(oh,orderRows.slice(3,5)),'orders.csv',adapters,config);
+ const result=reconcileTestPositions(s.snapshot().records,config);
+ assert.equal(result.positions.length,2);
+ assert.deepEqual(result.issues,[]);
+});
