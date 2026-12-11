@@ -58,6 +58,11 @@ jobs:
           CHROMIUM_PATH="$(command -v google-chrome)" \
           NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/live-review-preview.cjs
 
+      - name: Test TopstepX CSV import in Chromium
+        run: |
+          CHROMIUM_PATH="$(command -v google-chrome)" \
+          NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/csv-import-preview.cjs
+
       - name: Upload the mock MGC preview
         uses: actions/upload-artifact@v4
         with:
