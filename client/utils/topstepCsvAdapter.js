@@ -17,7 +17,9 @@ function timestamp(v){
 }
 const contract=v=>nonempty(v,'contract');
 const base=(format,r,account)=>({provider,format,account,id:nonempty(r.Id,'record ID'),contract:contract(r.ContractName)});
-const trades={id:'TopstepX Trades',detect:h=>requiredTrades.every(k=>h.includes(k)),normalize(r,c){
+const trades={id:'TopstepX Trades',detect:h=>requiredTrades.every(k=>h.includes(k)),validateConfig(c){
+ if(typeof c.tradesAccount!=='string'||!c.tradesAccount.trim()){const e=Error('Select the account for the Trades export to continue.');e.code='account-required';throw e;}
+},normalize(r,c){
  const account=nonempty(c.tradesAccount,'Trades account (configure before importing)');
  const direction=r.Type==='Long'?1:r.Type==='Short'?-1:0;
  if(!direction)throw Error('Unsupported trade direction.');
