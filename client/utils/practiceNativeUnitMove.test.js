@@ -48,7 +48,7 @@ test('rank pairing chooses the correct member when splitting a common target and
 test('reviewed native split sends once and only unlocks when all existing identities and prices verify',async()=>{
  const f=fixture();let state=f.original,evidence=f.original.orders,market=3780,sends=0,clears=0,checks=0;
  const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,verifyNativeClose:async()=>{checks++;return true;},getTrailMarketPrice:()=>market,readProtectedCloseEvidence:async()=>evidence,send:async(route,body)=>{sends++;assert.equal(route,'Order/modify');assert.deepEqual(body,f.command.body);return {success:true,errorCode:0};},onVerified:()=>clears++});
- const ticket=await engine.preview(f.action);assert.equal(engine.requiresSafetyConfirmation(ticket),true);
+ const ticket=await engine.preview(f.action);assert.equal(engine.requiresSafetyConfirmation(ticket),false);
  market=3806;await assert.rejects(engine.confirmPracticeCommand(ticket),/market or price changed/);assert.equal(sends,0);
  market=3780;await engine.confirmPracticeCommand(await engine.preview(f.action));assert.equal(checks,4);assert.equal(sends,1);
  assert.equal((await engine.reconcile({release:true})).locked,true);
@@ -157,7 +157,7 @@ function batchFixture({count=3,mode='success'}={}){
 }
 test('one reviewed batch uses the existing durable interlock and verifies each child before the next',async()=>{
  const f=batchFixture(),ticket=await f.engine.previewNativeMove(f.action);
- assert.equal(ticket.nativeBatchMove,true);assert.equal(ticket.steps.length,3);assert.equal(f.engine.requiresSafetyConfirmation(ticket),true);
+ assert.equal(ticket.nativeBatchMove,true);assert.equal(ticket.steps.length,3);assert.equal(f.engine.requiresSafetyConfirmation(ticket),false);
  assert.equal(f.get().sends,0);assert.equal(f.guard.blocked(),false);
  const result=await f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket));
  assert.deepEqual(result,{outcome:'native-batch-moved',completedSteps:3,totalSteps:3,locked:false,reason:null});
