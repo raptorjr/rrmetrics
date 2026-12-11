@@ -1244,3 +1244,6 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 
 - Practice native price-only confirmation rechecks filled parents before a fresh matching complete book; successful first verification compares two independent complete working books without duplicating their exact child evidence via another query. Unknown or terminal results retain exact read-only recovery and the durable submission lock.
+
+
+- Share observed non-history ProjectX API traffic counts and provider cooldown across Babylon account monitoring, journal imports, chart metadata and authorized direct Practice device reports. Automatic imports/archive collection defer during active trading; mirror retains higher priority. Diagnostic copy includes source/route counts. Best-effort reporting is not a global provider quota guarantee; history keeps its independent budget.
