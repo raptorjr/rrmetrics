@@ -11,6 +11,7 @@ const useDisplayPreferences=require('./utils/useDisplayPreferences');
 const {filterAccountDomain,filterReplayAccounts,splitReplayAccounts,analyticsPage,tradingPage}=require('./utils/accountScope');
 const { createRoot } = require('react-dom/client');
 const { ConfirmationProvider }=require('./components/shared/AppModal');
+const {CsvSandboxProvider}=require('./components/settings/CsvSandbox');
 require('./styles/globals.css');
 
 // Context
@@ -568,7 +569,7 @@ const init = () => {
     window.history.replaceState(null, '', window.location.pathname);
   }
   const root = createRoot(document.getElementById('app'));
-  root.render(<ConfirmationProvider><App /></ConfirmationProvider>);
+  root.render(<ConfirmationProvider><CsvSandboxProvider><App /></CsvSandboxProvider></ConfirmationProvider>);
 };
 
 window.onload = init;
