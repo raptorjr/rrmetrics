@@ -135,9 +135,24 @@ function reconstruct(rows,kind,config,rates,dailyRates){
   const list=byTime.get(e.time)??[];list.push(e);byTime.set(e.time,list);
  }
  let position=null,warning='',warningAt=null,completed=[];
+ let leadingGap=null, started=false;
  const root=rootFor(rows[0].contract),spec=root?INSTRUMENT_SPECS[root]:null;
  for(const [time,list] of [...byTime].sort((a,b)=>a[0]-b[0])){
   if(list.some(e=>e.side!==list[0].side||e.role!==list[0].role)||!['Opening','Closing'].includes(list[0].role)){warning='Ambiguous execution sequence';warningAt=time;break;}
+  const first=list[0];
+  if(kind===orders.id&&!started){
+   if(first.role==='Closing'){
+    if(!leadingGap)leadingGap={side:first.side,time,recovered:false};
+    if(first.side===leadingGap.side)continue;
+    warning='Closing directions disagree before a known opening.';warningAt=time;break;
+   }
+   // Orders have a single net position per account/contract. An opening
+   // in the closing side's direction proves the earlier inventory was flat
+   // by this later timestamp. An opening in the old direction can be a scale-in.
+   if(leadingGap&&first.side!==leadingGap.side)break;
+   if(leadingGap)leadingGap.recovered=true;
+   started=true;
+  }
   for(const e of list){
    if(e.role==='Opening'){
     if(!position)position={entryTime:time,direction:e.side,remaining:0,size:0,entryValue:0,exitValue:0,gross:0,fees:0,commissions:0,eventGroups:new Map()};
@@ -163,7 +178,9 @@ function reconstruct(rows,kind,config,rates,dailyRates){
   }
   if(warning)break;
  }
- return {completed,warning,warningAt,open:!!position};
+ const blockedGap=leadingGap&&!leadingGap.recovered&&!warning;
+ return {completed,warning:blockedGap?'Incomplete or unmatched closing execution.':warning,
+  warningAt:blockedGap?leadingGap.time:warningAt,open:!!position,leadingGap};
 }
 function eventTotals(rows,kind){
  const totals=new Map();
@@ -201,6 +218,7 @@ function reconcileTestPositions(records,config={}){
    else {const issue={account:scope.account,contract:scope.contract,reason,count,action};grouped.set(reason,issue);issues.push(issue);}
   };
   for(const [name,result] of [['Trades',scope.trades],['Orders',scope.orders]]){
+   if(result?.leadingGap?.recovered)report(name+': incomplete leading history',1,'Import an earlier Orders export that includes the missing opening executions. Later complete positions are included.');
    if(result?.warning)report(name+': '+result.warning,1,'Export a wider period including opening and closing executions. If needed, include the Trades export.');
    else if(result?.open)report(name+': unclosed execution sequence',1,'Import the remaining executions after the position closes.');
   }

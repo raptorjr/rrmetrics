@@ -201,3 +201,47 @@ test('CSV acceptance withholds ambiguous and conflicting scopes and isolates ide
   db.close();
  }
 });
+
+test('a later opposite-side opening recovers a complete position while earlier missing history stays actionable', () => {
+ const db = fixture();
+ try {
+  const stage = createStaging();
+  const add = (name: string, ...rows: string[]) => stage.import(orderCsv(...rows),name,adapters,settings);
+  const short = csvOrder('short',30,'Ask','Opening',210,1);
+  const cover = csvOrder('cover',40,'Bid','Closing',208,1);
+  const save = () => saveCsvTestAccount(db,'owner',{...settings,sourceAccount:csvAccount,records:stage.snapshot().records});
+  assert.equal(add('later-export.csv',partial,closing,short,cover).added,4);
+  const first = save();
+  assert.equal(first.tradeCount,1);
+  assert.deepEqual(first.issues.map(i => [i.reason,i.count]),[['Orders: incomplete leading history',1]]);
+  assert.match(first.issues[0].action,/earlier Orders export.*missing opening/);
+  const audit = () => csvTestAudit(db,'owner',first.id);
+  assert.deepEqual(audit().trades.map((r: any) => [r.quantity,r.gross_pl,r.manual_pl]),[[-1,20,18.5]]);
+  const saved = db.prepare('SELECT id FROM trades WHERE csv_test_account_id=?').get(first.id) as {id: string};
+  db.prepare('UPDATE trades SET comments=? WHERE id=?').run('Synthetic review note',saved.id);
+
+  assert.equal(add('earlier-export.csv',opening).added,1);
+  const repaired = save();
+  assert.deepEqual([repaired.id,repaired.added,repaired.duplicates,repaired.tradeCount], [first.id,1,4,2]);
+  assert.deepEqual(repaired.issues,[]);
+  assert.deepEqual(audit().trades.map((r: any) => [r.quantity,r.gross_pl,r.manual_pl]),[[3,120,115.5],[-1,20,18.5]]);
+  assert.deepEqual(db.prepare('SELECT comments FROM trades WHERE id=?').get(saved.id),{comments:'Synthetic review note'});
+ } finally {
+  db.close();
+ }
+});
+
+test('a possible scale-in and a same-second reversal do not prove a flat boundary', () => {
+ const scenarios = [
+  [partial, csvOrder('possible-scale',30,'Bid','Opening',210,1), csvOrder('close-scale',40,'Ask','Closing',208,1)],
+  [partial, csvOrder('reversal',10,'Ask','Opening',210,1), csvOrder('cover',40,'Bid','Closing',208,1)],
+ ];
+ for(const rows of scenarios){
+  const stage = createStaging();
+  assert.equal(stage.import(orderCsv(...rows),'ambiguous-boundary.csv',adapters,settings).added,3);
+  const result = reconcileTestPositions(stage.snapshot().records,settings);
+  assert.deepEqual(result.positions,[]);
+  assert.equal(result.issues.length,1);
+  assert.match(result.issues[0].reason,/unmatched closing|Ambiguous execution sequence/);
+ }
+});
