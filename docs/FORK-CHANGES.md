@@ -1231,3 +1231,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Replace independent post-drop tick magnet with shared TradeCanvas exact merge preview, combined quantity and host veto using Virtual allocation and Practice native single-amendment validators.
 
 - Use a symmetric two-market-tick merge magnet for Virtual and Practice, independent of zoom, with temporary overlap of the moving label and ordinary collision layout after release.
+
+- Experiment: quantize opted-in order dragging to valid market ticks and merge only at the same tick; retain floating overlap and host veto, no extra magnet.
