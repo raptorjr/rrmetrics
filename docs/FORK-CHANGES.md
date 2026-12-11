@@ -1225,3 +1225,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Recognize the observed intermediate terminal target limit only when tick-aligned, improved from the requested limit, satisfied by the fill, and strictly before the old target; preserve exact native pair and surviving book verification.
 
 - Add guarded single-contract native OCO chart split/drag experiment, using existing gesture and exact whole-book verification; reject coordinated multi-amendment plans before sending.
+
+- Improve native single-level merge drag with a two-tick same-side magnet and explicit preflight reasons; preserve all exact native verification rules. Fix locked aggregate boolean regression.

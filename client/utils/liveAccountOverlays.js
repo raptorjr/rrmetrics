@@ -60,7 +60,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  // execution guard independent of its own lock and button configuration.
  chart.setFeatures({trading:true});
  const practice=!!book?.practiceEditable&&(!book.nativeUnitAggregate||book.nativeUnitMoveEditable)&&book.fresh&&series?.contract?.id===book.contractId;
- const editable=(!book?.nativeUnitAggregate||book.nativeUnitMoveEditable)&&!!(book?.editable&&series?.status==='Connected'||practice&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,now).ready)&&!book.positions.some(p=>p.pausedReason);
+ const editable=(!book?.nativeUnitAggregate||book.nativeUnitMoveEditable===true)&&!!(book?.editable&&series?.status==='Connected'||practice&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,now).ready)&&!book.positions.some(p=>p.pausedReason);
  chart.setTradingLocked(!editable);
  const spec=liveMarketSpec(series?.contract);
  const mark=series?.status==='Connected'||livePriceReadiness(series,book?.contractId,now).ready?series.price:null;

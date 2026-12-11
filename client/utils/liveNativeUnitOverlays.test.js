@@ -46,3 +46,15 @@ test('only enabled current aggregate IDs accept exact drag intents; stale book a
  assert.equal(nativeMoveIntent(enableNativeUnitDrag(aggregate(project(changed),changed),true),payload,true),null);
  assert.ok(active.orders.every(o=>o.draggable&&o.quantitySplitDraggable&&!o.quantityEditable));
 });
+
+test('single-level merge drops within two ticks snap only to a unique existing same-side level',()=>{
+ const {book,snapshot}=fixture(),active=enableNativeUnitDrag(aggregate(book,snapshot),true);
+ const src=active.orders.find(o=>o.meta.nativeRole==='TP'&&o.quantity===1),dest=active.orders.find(o=>o.meta.nativeRole==='TP'&&o.quantity===2);
+ const payload={orderId:src.id,previousPrice:src.price,newPrice:dest.price+.1};
+ assert.equal(nativeMoveIntent(active,payload,false).price,dest.price);
+ assert.equal(nativeMoveIntent(active,{...payload,newPrice:dest.price+.3},false).price,dest.price+.3);
+ const split={orderId:dest.id,previousPrice:dest.price,newPrice:src.price+.1,quantity:2,moveQuantity:1};
+ assert.equal(nativeMoveIntent(active,split,true).price,src.price+.1);
+ const ambiguous={...active,orders:[...active.orders,{...dest,id:'other',price:dest.price+.2}]};
+ assert.equal(nativeMoveIntent(ambiguous,payload,false).price,payload.newPrice);
+});

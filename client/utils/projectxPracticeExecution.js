@@ -229,9 +229,10 @@ function preparePracticeCommand(action,context){
  if(action.kind==='nativeGroupReduce')fail('Native OCO partial close disabled: provider leaves excess working exits.');
  if(action.kind==='nativeGroupClose')fail('Native OCO full close disabled: provider leaves excess working exits.');
  if(action.kind==='nativeUnitMove'){
-  const body=nativeUnitMove.selectMove(context,action);
-  if(activeContract!==true||!body)fail('Native split requires an unchanged complete Practice book and exactly one safe native amendment.');
-  return {route:'Order/modify',body,protectedClose:true,nativeUnitMove:true};
+  if(activeContract!==true)fail(nativeUnitMove.MOVE_REJECTIONS.book);
+  const plan=nativeUnitMove.planMove(context,action);
+  if(!plan.body)fail(plan.reason);
+  return {route:'Order/modify',body:plan.body,protectedClose:true,nativeUnitMove:true};
  }
  if(action.kind==='nativeTargetExit'){
   const body={accountId,orderId:action.orderId,limitPrice:checkedPrice(action.price,tickSize)};

@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {nativeMoveBook,selectMove,validMove,movePriceValid,assessMove}=require('./practiceNativeUnitMove');
+const {nativeMoveBook,selectMove,planMove,MOVE_REJECTIONS,validMove,movePriceValid,assessMove}=require('./practiceNativeUnitMove');
 const {preparePracticeCommand,createPracticeExecution,validRecoveryRecord}=require('./projectxPracticeExecution');
 const accountId=17,contractId='CON.F.US.MGC.G27',tickSize=.1;
 const sentAt=Date.parse('2026-12-11T09:00:00Z'),stamp=new Date(sentAt).toISOString();
@@ -61,4 +61,23 @@ test('interrupted native move recovery checks every original terminal row before
  await assert.rejects(engine.reviewFlatRecovery());
  evidence=f.original.orders.map(o=>({...o,status:3}));
  await engine.reviewFlatRecovery();await engine.confirmFlatRecovery();assert.equal(engine.locked(),false);assert.equal(sends,0);
+});
+
+test('two distinct targets can merge in either direction without changing either native stop',()=>{
+ for(const short of [false,true]){
+  const f=fixture(short),sign=short?-1:1;
+  // Existing correct inverse rank pairing: nearer target, farther stop.
+  const original={...f.original,orders:f.original.orders.map(o=>o.id===12?{...o,limitPrice:3780+sign*16}:o.id===21?{...o,stopPrice:3780-sign*16}:o)};
+  const key=nativeMoveBook(original).key;
+  for(const [source,dest,id] of [[3780+sign*16,3780+sign*20,12],[3780+sign*20,3780+sign*16,22]]){
+   const action={...f.action,bookKey:key,previousPrice:source,price:dest,quantity:1};
+   const b=selectMove(original,action);assert.deepEqual(b,{accountId,orderId:id,limitPrice:dest});
+   const after={...original,orders:original.orders.map(o=>o.id===id?{...o,limitPrice:dest}:o)};
+   assert.deepEqual(assessMove({...f.ack,context:original,orderId:id,command:{...f.command,body:b}},after,after.orders),{groups:2,moved:true});
+  }
+  const overshoot={...f.action,bookKey:key,previousPrice:3780+sign*16,price:3780+sign*20.1,quantity:1};
+  assert.equal(planMove(original,overshoot).reason,MOVE_REJECTIONS.pairing);
+  assert.equal(planMove(original,{...overshoot,bookKey:'stale'}).reason,MOVE_REJECTIONS.book);
+  assert.equal(planMove(original,{...overshoot,price:3780}).reason,MOVE_REJECTIONS.market);
+ }
 });

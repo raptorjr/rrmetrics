@@ -40,19 +40,36 @@ function movePriceValid(c,b,mark){
  const valid=book=>book.targets.every(l=>dir*(l.priceTicks*c.tickSize-mark)>1e-8)&&book.stops.every(l=>dir*(l.priceTicks*c.tickSize-mark)<-1e-8);
  return valid(plan.book.allocation)&&valid(plan.next);
 }
-function selectMove(c,a){
+const MOVE_REJECTIONS=Object.freeze({
+ book:'Native OCO book changed or is incomplete. Wait for synchronized orders, then drag again. No order sent.',
+ quantity:'Only one existing native contract may be moved at a time. No order sent.',
+ price:'Native exit price is unchanged or invalid. No order sent.',
+ market:'Native exit levels must remain on the correct sides of the current market. No order sent.',
+ pairing:'This move requires coordinated changes to multiple native OCO pairs. Merge at the exact existing level or move within the current rank. No order sent.',
+ parents:'Native group parent evidence or account state changed. No order sent.'
+});
+function planMove(c,a){
+ const reject=reason=>({body:null,reason:MOVE_REJECTIONS[reason]});
  const book=nativeMoveBook(c);
- if(!book||a.bookKey!==book.key||a.positionId!==book.shape.position.id||!['target','stop'].includes(a.exitKind)||a.moveQuantity!==1||!Number.isFinite(a.marketPrice))return null;
+ if(!book||a.bookKey!==book.key||a.positionId!==book.shape.position.id||!['target','stop'].includes(a.exitKind))return reject('book');
+ if(a.moveQuantity!==1)return reject('quantity');
+ if(!Number.isFinite(a.marketPrice)||a.marketPrice<=0)return reject('market');
  const from=tickIndex(a.previousPrice,c.tickSize),to=tickIndex(a.price,c.tickSize),mark=Math.round(a.marketPrice/c.tickSize),kind=a.exitKind;
- if(from===null||to===null||from===to)return null;
- let next;try{next=moveExitQuantity(book.allocation,{kind,fromTicks:from,toTicks:to,expectedQuantity:a.quantity,moveQuantity:1,markTicks:mark});}catch{return null;}
+ if(from===null||to===null||from===to)return reject('price');
+ const source=book.allocation[kind==='target'?'targets':'stops'].find(l=>l.priceTicks===from);
+ if(!source||source.quantity!==a.quantity)return reject('book');
+ let next;try{next=moveExitQuantity(book.allocation,{kind,fromTicks:from,toTicks:to,expectedQuantity:a.quantity,moveQuantity:1,markTicks:mark});}catch{return reject('market');}
+ let validPair=false;
  for(const g of book.units.filter(g=>g[kind+'Ticks']===from)){
   const b={accountId:c.accountId,orderId:g[kind].id,[kind==='target'?'limitPrice':'stopPrice']:a.price};
   const plan=validMove(c,b);
-  if(plan&&JSON.stringify(plan.next)===JSON.stringify(next)&&movePriceValid(c,b,a.marketPrice))return b;
+  if(plan&&JSON.stringify(plan.next)===JSON.stringify(next)){
+   validPair=true;if(movePriceValid(c,b,a.marketPrice))return {body:b,reason:null};
+  }
  }
- return null;
+ return reject(validPair?'market':'pairing');
 }
+function selectMove(c,a){return planMove(c,a).body;}
 function assessMove(ack,state,evidence,{cleanup=false}={}){
  if(!nativeMove(ack))return null;
  const c=ack.context,b=ack.command.body,plan=validMove(c,b);
@@ -74,4 +91,4 @@ function moveDiagnostic(ack,state,evidence){
  const result=assessMove(ack,state,evidence);
  return {nativeUnitMove:true,exactAmendmentVerified:!!result,verifiedGroups:result?.groups??null};
 }
-module.exports={nativeMove,nativeMoveBook,validMove,movePriceValid,selectMove,assessMove,moveDiagnostic};
+module.exports={nativeMove,nativeMoveBook,validMove,movePriceValid,selectMove,planMove,MOVE_REJECTIONS,assessMove,moveDiagnostic};

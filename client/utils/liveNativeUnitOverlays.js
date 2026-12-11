@@ -33,7 +33,7 @@ function aggregateNativeUnitOrders({book,snapshot,accountId,tickSize}){
   // IDs only in local presentation metadata; do not send to provider.
   orders.push({id:'rr-native-display:'+accountId+':'+book.contractId+':'+kind+':'+level.priceTicks+':'+nativeBook.key,side:side==='long'?'sell':'buy',type:kind==='target'?'limit':'stop',price:kind==='target'?rows[0].limitPrice:rows[0].stopPrice,quantity:level.quantity,draggable:false,quantityEditable:false,quantitySplitDraggable:false,meta:{nativeUnitAggregate:true,nativeRole:kind==='target'?'TP':'SL',nativeBookKey:nativeBook.key,providerStatus:1,fillVolume:0,memberIds:rows.map(o=>o.id).sort((a,b)=>a-b)}});
  }
- return {...book,nativeUnitAggregate:true,practiceEditable:false,practiceProtectedClose:false,editable:false,orders};
+ return {...book,nativeUnitAggregate:true,nativeTickSize:tickSize,practiceEditable:false,practiceProtectedClose:false,editable:false,orders};
 }
 // Only the active Practice chart may opt into the guarded single-unit path.
 function enableNativeUnitDrag(book,enabled){
@@ -44,6 +44,17 @@ function nativeMoveIntent(book,payload,split){
  if(!book?.nativeUnitMoveEditable||!book.fresh||!payload)return null;
  const o=book.orders.find(o=>o.id===payload.orderId);
  if(!o?.meta?.nativeUnitAggregate||payload.previousPrice!==o.price||!Number.isFinite(payload.newPrice)||payload.newPrice<=0||payload.newPrice===o.price||split&&(payload.quantity!==o.quantity||!Number.isSafeInteger(payload.moveQuantity)||payload.moveQuantity<1||payload.moveQuantity>o.quantity))return null;
- return {bookKey:o.meta.nativeBookKey,exitKind:o.meta.nativeRole==='TP'?'target':'stop',previousPrice:o.price,price:payload.newPrice,quantity:o.quantity,moveQuantity:split?payload.moveQuantity:o.quantity};
+ const moveQuantity=split?payload.moveQuantity:o.quantity;
+ let price=payload.newPrice;
+ // Small merge magnet only when moving an entire one-contract level.
+ // A split from a larger level keeps its precise requested destination.
+ // Never auto-choose between equally near levels or snap to the source.
+ // Final snapped price is shown in the mandatory review; no send here.
+ if(o.quantity===1&&moveQuantity===1&&Number.isFinite(book.nativeTickSize)&&book.nativeTickSize>0){
+  const tick=book.nativeTickSize,drop=Math.round(price/tick);
+  const nearby=book.orders.filter(x=>x.id!==o.id&&x.meta?.nativeRole===o.meta.nativeRole).map(x=>({price:x.price,distance:Math.abs(Math.round(x.price/tick)-drop)})).filter(x=>x.distance<=2).sort((a,b)=>a.distance-b.distance);
+  if(nearby.length&&(nearby.length===1||nearby[0].distance<nearby[1].distance))price=nearby[0].price;
+ }
+ return {bookKey:o.meta.nativeBookKey,exitKind:o.meta.nativeRole==='TP'?'target':'stop',previousPrice:o.price,price,quantity:o.quantity,moveQuantity};
 }
 module.exports={aggregateNativeUnitOrders,enableNativeUnitDrag,nativeMoveIntent};

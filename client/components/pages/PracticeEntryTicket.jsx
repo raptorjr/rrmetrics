@@ -16,6 +16,7 @@ const {skipPracticeConfirmation}=require('../../utils/practiceConfirmationPrefer
 const {trailLevelTicks,distanceTicks}=require('../../utils/practiceTrailingStop');
 const {bracketFields,bracketRequested,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS}=require('../../utils/practiceNativeBrackets');
 const {practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder,quantityClickOrder,quantityAmendment}=require('../../utils/practiceChartMenu');
+const {MOVE_REJECTIONS}=require('../../utils/practiceNativeUnitMove');
 const {authFetch}=require('../../helper');
 const {captureLiveEntryDrawings,saveLiveEntryDrawings}=require('../../utils/liveDrawingEvidence');
 const {captureLiveEntryStrategy,saveLiveEntryStrategy}=require('../../utils/liveStrategyEvidence');
@@ -106,7 +107,7 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
     if(skipPracticeConfirmation(action,scope.current?.confirmationPreferences,s.requiresSafetyConfirmation(next))&&isReady({accountId,contractId})&&!s.locked())await executeTicket(s,c,next);
     else setTicket(next);
    }
-  }catch{if(controller.current===c&&!c.signal.aborted)setError('Preview unavailable. Verify the current Practice account, contract, order/position state and price. No order sent.');}
+  }catch(e){if(controller.current===c&&!c.signal.aborted)setError(action.kind==='nativeUnitMove'&&Object.values(MOVE_REJECTIONS).includes(e?.message)?e.message:'Preview unavailable. Verify the current Practice account, contract, order/position state and price. No order sent.');}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
  }
  const canReview=connected&&deviceAuth?.has()&&!session.current?.recoveryOnly&&marketReady&&!busy&&(!settling&&!blocked||continuationReady)&&!ticket&&!edit&&!showEvidence;
