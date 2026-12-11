@@ -198,6 +198,8 @@ async function verifyPreview() {
     const cancel=virtual.getByRole('button',{name:/^Cancel .*#/});
     await cancel.waitFor();
     const cancelLabel=await cancel.getAttribute('aria-label');
+    // Submitting a limit can restore the previous market ticket by design.
+    const savedOrderType=await virtual.getByLabel('Order type',{exact:true}).inputValue();
     await virtual.locator('.tcw-grid-cell').first().evaluate(el=>window.virtualNavigationCell=el);
     const indexReads=navIndexReads;
     const time=()=>virtual.locator('span[aria-live="off"]').first().textContent();
@@ -222,7 +224,7 @@ async function verifyPreview() {
     assert.equal(navIndexReads,indexReads);
     await virtual.getByRole('button',{name:'Close MNQ position',exact:true}).waitFor();
     await virtual.getByRole('button',{name:cancelLabel,exact:true}).waitFor();
-    assert.equal(await virtual.getByLabel('Order type',{exact:true}).inputValue(),'limit');
+    assert.equal(await virtual.getByLabel('Order type',{exact:true}).inputValue(),savedOrderType);
     await virtual.getByRole('button',{name:'Play replay',exact:true}).click();
     await page.waitForFunction(before=>document.querySelector('[data-navigation-fixture] [data-replay-workspace] span[aria-live="off"]')?.textContent!==before,frozen);
     await virtual.getByRole('button',{name:/Save & exit/}).click();
