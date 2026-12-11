@@ -70,9 +70,12 @@ function CsvSandboxProvider({children}){
  return <Context.Provider value={{snapshot,config,configure,directory,enabled,status,busy,choose,add,clear,accounts,results,pause:()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');},resume:()=>{scanner.current.reset();setEnabled(true);},retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider>;
 }
 function CsvSandboxPanel(){
- const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false);
+ const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false);
  if(!s)return null;
  const {snapshot,config,configure,results}=s;
+ const accountLocked=snapshot.records.some(r=>r.format==='TopstepX Trades');
+ const useManual=manualAccount||(!s.accounts.includes(config.tradesAccount)&&!!config.tradesAccount);
+ const selectedAccount=useManual?'manual':config.tradesAccount?'known:'+config.tradesAccount:'';
  return <div className="space-y-4">
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
   <div className="flex flex-wrap justify-between gap-2"><h2 className="text-lg font-semibold text-text-primary">CSV import · Development mode</h2><span className="rounded border border-warning/40 px-2 py-1 text-xs text-warning">Isolated test journal</span></div>
@@ -87,9 +90,9 @@ function CsvSandboxPanel(){
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
   <h3 className="font-semibold">TopstepX adapter</h3>
   <p className="text-xs text-text-secondary">Recognizes Trades and Orders by their headers. Trades has no account field; configure the exact intended account before importing. Orders reads the account from each row. Timestamps use the offset in the file.</p>
-  <label className="block text-sm">Trades export account<input className={field} value={config.tradesAccount} list="rr-csv-test-accounts" disabled={snapshot.records.some(r=>r.format==='TopstepX Trades')} onChange={e=>configure({tradesAccount:e.target.value})} placeholder="Exact account name"/></label>
-  <datalist id="rr-csv-test-accounts">{s.accounts.map(a=><option key={a} value={a}/>)}</datalist>
-  <p className="text-xs text-text-secondary">Import Orders first to discover account names if needed. Account mapping locks after the first Trades import; clear test data to change it. Retry folder scan or select the file again after configuring.</p>
+  <label className="block text-sm">Trades export account<select className={field} value={selectedAccount} disabled={accountLocked} onChange={e=>{const value=e.target.value;setManualAccount(value==='manual');configure({tradesAccount:value.startsWith('known:')?value.slice(6):''});}}><option value="">Select account</option>{s.accounts.map(a=><option key={a} value={'known:'+a}>{a}</option>)}<option value="manual">Enter account manually…</option></select></label>
+  {useManual&&<label className="block text-sm">Account name<input className={field} value={config.tradesAccount} disabled={accountLocked} onChange={e=>configure({tradesAccount:e.target.value})} placeholder="Exact account name"/></label>}
+  <p className="text-xs text-text-secondary">Select an account detected in Orders exports, or enter an account manually if you only have Trades exports. Account mapping locks after the first Trades import; clear test data to change it. Retry folder scan or select the file again after configuring.</p>
   <label className="block text-sm">Trades fee interpretation<select className={field} value={config.feeMode} onChange={e=>configure({feeMode:e.target.value})}><option value="unknown">Not verified — show gross P/L only</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select></label>
   <p className="text-xs text-text-secondary">Orders has no reported costs. Optional estimated total cost per contract per side (USD). These values affect only the isolated preview, not any API records.</p>
   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{['MNQ','NQ','MGC','GC','MES','ES'].map(root=><label key={root} className="text-xs">{root}<input type="number" min="0" step="0.01" placeholder="Unknown" className={field} value={config.fees[root]??''} onChange={e=>configure({fees:{...config.fees,[root]:e.target.value}})}/></label>)}</div>
