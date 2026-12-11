@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {parseCsv,recognize,createStaging,createFolderScanner}=require('./csvImportSandbox');
-const {adapters,analyze,timestamp,rootFor,costKey,discoverCostMarkets,configuredRate,reconcileTestPositions}=require('./topstepCsvAdapter');
+const {adapters,analyze,timestamp,rootFor,costKey,discoverCostMarkets,configuredRate,reconcileTestPositions,inferCostRates,resolveCostRates}=require('./topstepCsvAdapter');
 // Synthetic rows modeled after the documented export schema; no actual account data.
 const th=['Id','ContractName','EnteredAt','ExitedAt','EntryPrice','ExitPrice','Fees','PnL','Size','Type','TradeDay','TradeDuration','Commissions'];
 const oh=['Id','AccountName','ContractName','Status','Type','Size','Side','CreatedAt','TradeDay','FilledAt','CancelledAt','TriggeredAt','StopPrice','LimitPrice','ExecutePrice','TriggeredPrice','PositionDisposition','CreationDisposition','RejectionReason','ExchangeOrderId','PlatformOrderId'];
@@ -154,4 +154,25 @@ test('conflicting overlapping positions and unknown costs are not published',()=
  assert.equal(result.positions.length,1);assert.equal(result.positions[0].source,'Orders');
  assert.ok(result.issues.some(i=>i.reason.includes('Conflicting overlapping')));
  assert.equal(reconcileTestPositions(s.snapshot().records,{}).positions.length,0);
+});
+
+test('reported Trades rates fill missing Orders settings without inventing variable rates',()=>{
+ const s=createStaging();s.import(csv(th,tradeRows),'trades.csv',adapters,config);s.import(csv(oh,orderRows),'orders.csv',adapters,config);
+ const records=s.snapshot().records,key=costKey(account,'MGC');
+ let r=resolveCostRates(records,{feeMode:'inclusive'}).get(key);
+ assert.equal(r.fee.value,0.45);assert.equal(r.commission.value,0.25);
+ assert.equal(r.fee.source,'inferred');assert.equal(r.commission.source,'inferred');
+ assert.equal(analyze(records,{feeMode:'inclusive'})[0].orders.net,114.4);
+ r=resolveCostRates(records,{feeMode:'separate'}).get(key);
+ assert.equal(r.fee.value,0.7);assert.equal(r.commission.value,0.25);
+ r=resolveCostRates(records,{feeMode:'unknown'}).get(key);
+ assert.equal(r.fee.value,null);assert.equal(r.commission.value,0.25);
+ r=resolveCostRates(records,{feeMode:'inclusive',costs:{[key]:{fee:0}}}).get(key);
+ assert.equal(r.fee.value,0);assert.equal(r.fee.source,'manual');assert.equal(r.commission.value,0.25);
+ const variable=records.map(x=>x.id==='t1'?{...x,fees:x.fees+0.2}:x);
+ r=resolveCostRates(variable,{feeMode:'inclusive'}).get(key);
+ assert.equal(r.fee.value,null);assert.equal(r.evidence.variableFee,true);assert.equal(r.commission.value,0.25);
+ const other=records.filter(x=>x.format==='TopstepX Orders').map(x=>({...x,account:'Other'}));
+ r=resolveCostRates([...records,...other],{feeMode:'inclusive'}).get(costKey('Other','MGC'));
+ assert.equal(r.fee.value,null);assert.equal(r.commission.value,null);
 });
