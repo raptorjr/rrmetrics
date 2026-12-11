@@ -47,7 +47,7 @@ test('repeat and overlapping exports dedupe; malformed or changed records leave 
  assert.equal(s.import(csv(th,[tradeRows[0],{...tradeRows[1],PnL:'invalid'}]),'c.csv',adapters,config).status,'Needs review');
  assert.equal(s.import(csv(th,[trade('new',45,50,100,101,1),{...tradeRows[0],PnL:999}]),'d.csv',adapters,config).status,'Needs review');
  assert.equal(s.snapshot().records.length,3);
- assert.equal(s.import(csv(th,tradeRows),'other-account.csv',adapters,{}).status,'Needs review');
+ assert.equal(s.import(csv(th,tradeRows),'other-account.csv',adapters,{}).status,'Awaiting account');
  assert.equal(s.snapshot().records.length,3);
  s.clear();assert.equal(s.snapshot().records.length,0);assert.equal(s.snapshot().history.length,0);
 });
@@ -112,4 +112,21 @@ test('each missing cost remains unknown, explicit zero is valid, actual Trades c
  assert.equal(r.orders.fees,3.6);assert.equal(r.orders.commissions,null);assert.equal(r.orders.net,null);
  r=result({fee:'0',commission:'0'});assert.equal(r.orders.cost,0);assert.equal(r.orders.net,120);assert.equal(r.trades.net,114.4);
  for(const invalid of ['',null,undefined,'-1','abc','Infinity','0x10'])assert.equal(configuredRate(invalid),null);
+});
+
+test('selecting the account retries only monitored files awaiting that setting',async()=>{
+ const store=createStaging(),files=[['trades.csv',csv(th,tradeRows)],['orders.csv',csv(oh,orderRows)],['invalid.csv','a,b\n1,2']];
+ let settings={};const reads=[];
+ const directory={async *entries(){for(const [name,content] of files)yield [name,{kind:'file',getFile:async()=>({name,size:content.length,lastModified:1,text:async()=>content})}];}};
+ const scanner=createFolderScanner({read:async f=>{reads.push(f.name);return f.text();},accept:(name,content)=>store.import(content,name,adapters,settings)});
+ await scanner.scan(directory);await scanner.scan(directory);
+ assert.equal(store.snapshot().records.length,6);
+ assert.equal(store.snapshot().history.find(h=>h.name==='trades.csv').status,'Awaiting account');
+ assert.equal(store.snapshot().history.find(h=>h.name==='invalid.csv').status,'Needs review');
+ await scanner.scan(directory);assert.equal(reads.length,3);
+ settings=config;scanner.retryWaiting('account-required');await scanner.scan(directory);
+ assert.deepEqual(reads,['trades.csv','orders.csv','invalid.csv','trades.csv']);
+ assert.equal(store.snapshot().records.length,9);assert.equal(store.snapshot().history[0].status,'Imported');
+ assert.equal(analyze(store.snapshot().records,settings)[0].match.exact,true);
+ await scanner.scan(directory);assert.equal(reads.length,4);
 });
