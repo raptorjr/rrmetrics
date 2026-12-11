@@ -172,10 +172,15 @@ function analyze(records,config={}){
 function reconcileTestPositions(records,config={}){
  const positions=[],issues=[];
  for(const scope of analyze(records,config)){
-  const report=(reason,count=1)=>issues.push({account:scope.account,contract:scope.contract,reason,count});
+  const grouped=new Map();
+  const report=(reason,count=1,action='')=>{
+   const prior=grouped.get(reason);
+   if(prior)prior.count+=count;
+   else {const issue={account:scope.account,contract:scope.contract,reason,count,action};grouped.set(reason,issue);issues.push(issue);}
+  };
   for(const [name,result] of [['Trades',scope.trades],['Orders',scope.orders]]){
-   if(result?.warning)report(name+': '+result.warning);
-   if(result?.open)report(name+': unclosed execution sequence');
+   if(result?.warning)report(name+': '+result.warning,1,'Export a wider period including opening and closing executions. If needed, include the Trades export.');
+   else if(result?.open)report(name+': unclosed execution sequence',1,'Import the remaining executions after the position closes.');
   }
   const t=scope.trades?.completed??[],o=scope.orders?.completed??[],union=[];
   let i=0,j=0;
@@ -193,15 +198,20 @@ function reconcileTestPositions(records,config={}){
     while(j<o.length&&o[j].entryTime<=end){end=Math.max(end,o[j++].exitTime);count++;advanced=true;}
     if(!advanced)break;
    }
-   report('Conflicting overlapping Trades/Orders positions',count);
+   report('Conflicting overlapping Trades/Orders positions',count,'Re-export both formats for the same account and period, including complete positions.');
   }
   for(const p of union){
-   if(p.net===null||p.gross===null){report('Missing gross P/L or cost configuration');continue;}
+   if(p.gross===null){report('Unknown instrument multiplier',1,'Import the matching Trades export with reported gross P/L.');continue;}
+   if(p.net===null){
+    if(p.source!=='Orders'&&(!config.feeMode||config.feeMode==='unknown'))report('Trades fee interpretation required',1,'Choose whether reported fees include commissions in Trading cost settings.');
+    else report('Orders trading costs unavailable',1,'Import matching Trades, or configure the missing fee/commission rates in Trading cost settings. Historical rates can differ.');
+    continue;
+   }
    // Inclusive reported fees contain the commission component. Persist only
    // the non-commission fee so the normal journal sums the two correctly.
    const fees=p.source!=='Orders'&&config.feeMode==='inclusive'?round(p.fees-p.commissions):p.fees;
    if(fees===null||p.commissions===null||fees<0||p.commissions<0||![p.net,p.gross,fees,p.commissions,p.entryPrice,p.exitPrice].every(Number.isFinite)){
-    report('Invalid or unresolved fee breakdown');continue;
+    report('Invalid or unresolved fee breakdown',1,'Verify the fee interpretation against the original Trades export.');continue;
    }
    positions.push({...p,fees,account:scope.account,contract:scope.contract,ticker:rootFor(scope.contract)??scope.contract});
   }
