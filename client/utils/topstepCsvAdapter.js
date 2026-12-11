@@ -39,6 +39,26 @@ function rootFor(contract){
  const root=Object.hasOwn(INSTRUMENT_SPECS,contract)?contract:match?.[1];
  return root&&Object.hasOwn(INSTRUMENT_SPECS,root)?root:null;
 }
+// Known dated deliveries share their underlying market's rate. Unknown
+// contracts retain their exact symbol; do not guess their multiplier.
+const costMarket=contract=>rootFor(contract)??contract;
+const costKey=(account,market)=>JSON.stringify([account,market]);
+function discoverCostMarkets(records){
+ const found=new Map();
+ for(const r of records){
+  const market=costMarket(r.contract),key=costKey(r.account,market);
+  const row=found.get(key)??{key,account:r.account,market,contracts:new Set(),hasOrders:false};
+  row.contracts.add(r.contract);
+  row.hasOrders ||= r.format===orders.id;
+  found.set(key,row);
+ }
+ return [...found.values()].map(r=>({...r,contracts:[...r.contracts].sort()})).sort((a,b)=>a.account.localeCompare(b.account)||a.market.localeCompare(b.market));
+}
+function configuredRate(value){
+ if(typeof value!=='number'&&(typeof value!=='string'||!/^\d+(?:\.\d*)?$|^\.\d+$/.test(value.trim())))return null;
+ const n=Number(value);
+ return Number.isFinite(n)&&n>=0?n:null;
+}
 const round=n=>Math.round(n*1e8)/1e8;
 function events(rows,kind){
  const out=[];
@@ -69,9 +89,12 @@ function reconstruct(rows,kind,config){
     if(kind===trades.id){position.gross+=e.gross;position.fees+=e.fees;position.commissions+=e.commissions;}
     if(!position.remaining){
      const p=position, gross=kind===trades.id?round(p.gross):spec?round((p.exitValue-p.entryValue)*p.direction*spec.pointValue):null;
-     const configured=config.fees?.[root],rate=typeof configured==='string'&&configured.trim()!==''?Number(configured):configured;
-     const cost=kind===trades.id?(config.feeMode==='separate'?p.fees+p.commissions:config.feeMode==='inclusive'?p.fees:null):Number.isFinite(rate)&&rate>=0?2*p.size*rate:null;
-     completed.push({entryTime:p.entryTime,exitTime:time,direction:p.direction,size:p.size,entryPrice:round(p.entryValue/p.size),exitPrice:round(p.exitValue/p.size),gross,cost:cost===null?null:round(cost),net:cost===null||gross===null?null:round(gross-cost),costSource:cost===null?'unknown':kind===trades.id?'reported':'configured',fees:kind===trades.id?round(p.fees):null,commissions:kind===trades.id?round(p.commissions):null});
+     const configured=config.costs?.[costKey(rows[0].account,costMarket(rows[0].contract))];
+     const feeRate=configuredRate(configured?.fee),commissionRate=configuredRate(configured?.commission);
+     const fees=kind===trades.id?round(p.fees):feeRate===null?null:round(2*p.size*feeRate);
+     const commissions=kind===trades.id?round(p.commissions):commissionRate===null?null:round(2*p.size*commissionRate);
+     const cost=kind===trades.id?(config.feeMode==='separate'?fees+commissions:config.feeMode==='inclusive'?fees:null):fees===null||commissions===null?null:fees+commissions;
+     completed.push({entryTime:p.entryTime,exitTime:time,direction:p.direction,size:p.size,entryPrice:round(p.entryValue/p.size),exitPrice:round(p.exitValue/p.size),gross,cost:cost===null?null:round(cost),net:cost===null||gross===null?null:round(gross-cost),costSource:cost===null?'unknown':kind===trades.id?'reported':'configured',fees,commissions});
      position=null;
     }
    }
@@ -96,11 +119,11 @@ function analyze(records,config={}){
    if(!rows.length)return null;
    const result=reconstruct(rows,kind,config),p=result.completed;
    const sum=k=>p.length&&p.every(x=>x[k]!==null)?round(p.reduce((n,x)=>n+x[k],0)):null;
-   return {...result,rows:rows.length,filled:kind===orders.id?rows.filter(r=>r.status==='Filled').length:null,gross:sum('gross'),cost:sum('cost'),net:sum('net'),reportedFees:kind===trades.id?round(rows.reduce((n,r)=>n+r.fees,0)):null,reportedCommissions:kind===trades.id?round(rows.reduce((n,r)=>n+r.commissions,0)):null};
+   return {...result,rows:rows.length,filled:kind===orders.id?rows.filter(r=>r.status==='Filled').length:null,gross:sum('gross'),cost:sum('cost'),net:sum('net'),fees:sum('fees'),commissions:sum('commissions'),reportedFees:kind===trades.id?round(rows.reduce((n,r)=>n+r.fees,0)):null,reportedCommissions:kind===trades.id?round(rows.reduce((n,r)=>n+r.commissions,0)):null};
   };
   const t=summarize(s.trades,trades.id),o=summarize(s.orders,orders.id),a=eventTotals(s.trades,trades.id),b=eventTotals(s.orders,orders.id);
   const match=t&&o?{matched:[...a].filter(([k,v])=>b.get(k)===v).length,trades:a.size,orders:b.size,exact:a.size===b.size&&[...a].every(([k,v])=>b.get(k)===v)}:null;
   return {account:s.account,contract:s.contract,trades:t,orders:o,match};
  });
 }
-module.exports={adapters,analyze,timestamp,rootFor};
+module.exports={adapters,analyze,timestamp,rootFor,costKey,discoverCostMarkets,configuredRate};
