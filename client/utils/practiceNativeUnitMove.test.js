@@ -234,3 +234,23 @@ test('direct request trace counts attempts by allowlisted route and expires with
  assert.deepEqual(trace.report(),{windowSeconds:60,attempts:3,byRoute:{'Account/search':1,'Order/modify':1,'Order/searchById':1},lastRateLimit:'Account/search'});
  at+=60000;assert.deepEqual(trace.report(),{windowSeconds:60,attempts:0,byRoute:{},lastRateLimit:null});
 });
+
+const {readVerifiedNativeCloseState}=require('./practiceNativeGroupClose');
+test('native confirmation reads filled parents then exactly one current whole book',async()=>{
+ const f=fixture(false,3),c=f.original,events=[];
+ const parents=[10,20,30].map(id=>({id,accountId,contractId,status:2,type:2,side:0,size:1,fillVolume:1,filledPrice:3780}));
+ const options={lookupMany:async ids=>{events.push('parents');assert.deepEqual(ids,[10,20,30]);return parents;},read:async()=>{events.push('snapshot');return c;}};
+ assert.equal(await readVerifiedNativeCloseState(c,options),c);assert.deepEqual(events,['parents','snapshot']);
+ assert.equal(await readVerifiedNativeCloseState(c,{...options,read:async()=>f.after}),null);
+ assert.equal(await readVerifiedNativeCloseState(c,{...options,lookupMany:async()=>parents.map(p=>({...p,fillVolume:0})),read:async()=>assert.fail('invalid parents must stop')}),null);
+});
+test('first native move reconciliation verifies two complete post-send books without extra order evidence',async()=>{
+ for(const mode of ['success','changed','incomplete','recovery-read']){
+  const f=fixture(),reads=[],evidenceReads=[];let state=f.original,afterReads=0,sent=false,clears=0;
+  const engine=createPracticeExecution({read:async purpose=>{reads.push(purpose??'preflight');if(sent&&purpose==='reconcile'){afterReads++;if(mode==='changed'&&afterReads===2)return {...state,positions:[{...state.positions[0],averagePrice:3780.1}]};if((mode==='incomplete'||mode==='recovery-read')&&afterReads===1)return {...state,orders:state.orders.slice(1)};}return state;},now:()=>sentAt,durable:true,nativeSnapshotEvidence:true,
+   verifyNativeClose:async()=>true,confirmNativeMoveState:async c=>{assert.equal(c,f.original);reads.push('parent-then-snapshot');return state;},getTrailMarketPrice:()=>3780,readProtectedCloseEvidence:async()=>{evidenceReads.push('exact');return state.orders;},send:async()=>{sent=true;state=f.after;return {success:true,errorCode:0};},onVerified:()=>{clears++;}});
+  const ticket=await engine.previewNativeMove(f.action);await engine.confirmPracticeCommand(ticket);
+  const result=await engine.reconcile({release:true});assert.equal(result.outcome,mode==='success'?'native-unit-moved':null);assert.equal(result.locked,mode!=='success');assert.equal(evidenceReads.length,0);assert.equal(clears,mode==='success'?1:0);assert.equal(afterReads,['success','changed'].includes(mode)?2:1);assert.equal(reads.includes('parent-then-snapshot'),true);
+  if(mode==='recovery-read'){const verified=await engine.reconcile({release:true});assert.equal(verified.outcome,'native-unit-moved');assert.equal(evidenceReads.length,1);assert.equal(clears,1);}
+ }
+});
