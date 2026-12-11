@@ -13,3 +13,9 @@ test('report failures are best effort, never retried',async()=>{
  let calls=0;const tasks=[],r=createPracticeTrafficReporter('fixture',{schedule:fn=>tasks.push(fn),fetcher:async()=>{calls++;throw Error('offline');}});
  r.record('Order/modify','attempt');tasks.shift()();assert.equal(calls,1);assert.equal(await r.readBudget(),null);assert.equal(calls,2);assert.equal(tasks.length,0);
 });
+
+test('budget read drains queued traffic before querying shared observation',async()=>{
+ const scheduled=[],calls=[];let release;
+ const r=createPracticeTrafficReporter('fixture',{schedule:fn=>scheduled.push(fn),fetcher:async(_url,options)=>{const body=JSON.parse(options.body);calls.push(body);if(Object.keys(body.counts).length)await new Promise(resolve=>{release=resolve;});return {ok:true,json:async()=>({budget:{attempts:3}})};}});
+ r.record('Order/modify','attempt');const read=r.readBudget();assert.equal(calls.length,1);assert.deepEqual(calls[0].counts,{'Order/modify':1});release();assert.deepEqual(await read,{attempts:3});assert.equal(calls.length,2);assert.deepEqual(calls[1].counts,{});scheduled.shift()();assert.equal(calls.length,2);
+});
