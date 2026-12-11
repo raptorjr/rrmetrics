@@ -1,0 +1,73 @@
+// Shared browser-side CSV ingestion. No server or journal write capability.
+const Papa=require('papaparse');
+const MAX_BYTES=8*1024*1024,MAX_ROWS=50000;
+function parseCsv(text){
+ if(typeof text!=='string'||text.length>MAX_BYTES||text.includes('\0'))throw Error('Unsupported or oversized text file (maximum 8 MB).');
+ const parsed=Papa.parse(text.replace(/^\uFEFF/,''),{skipEmptyLines:'greedy',delimiter:','});
+ if(parsed.errors.length)throw Error('Invalid CSV structure.');
+ const [header,...rows]=parsed.data;
+ if(!header?.length||header.some(x=>!x.trim())||new Set(header).size!==header.length||!rows.length||rows.length>MAX_ROWS)throw Error('Invalid headers or row count.');
+ if(rows.some(r=>r.length!==header.length))throw Error('A CSV row has the wrong number of columns.');
+ return {header,rows:rows.map(r=>Object.fromEntries(header.map((h,i)=>[h,r[i]])))};
+}
+function recognize(text,adapters,config={}){
+ const table=parseCsv(text),matches=adapters.filter(a=>a.detect(table.header));
+ if(matches.length!==1)throw Error(matches.length?'Ambiguous CSV format.':'Unrecognized CSV format.');
+ const adapter=matches[0],records=table.rows.map((r,i)=>{
+  try{return adapter.normalize(r,config);}catch(e){throw Error('Row '+(i+2)+': '+e.message);}
+ });
+ return {format:adapter.id,records};
+}
+function recordKey(record){return JSON.stringify([record.provider,record.format,record.account,record.id]);}
+function createStaging(){
+ const data=new Map(),history=[];
+ return {
+  import(text,name,adapters,config){
+   const at=Date.now();
+   try{
+    const {format,records}=recognize(text,adapters,config),incoming=new Map();let duplicates=0;
+    for(const record of records){
+     const key=recordKey(record),old=incoming.get(key)??data.get(key);
+     if(old){if(JSON.stringify(old)!==JSON.stringify(record))throw Error('Conflicting record identity; no rows imported from this file.');duplicates++;continue;}
+     incoming.set(key,record);
+    }
+    if(data.size+incoming.size>MAX_ROWS)throw Error('Test journal row limit reached; clear test data before importing more.');
+    for(const [key,r] of incoming)data.set(key,r);
+    const entry={name,at,format,added:incoming.size,duplicates,status:'Imported'};history.unshift(entry);return entry;
+   }catch(e){const entry={name,at,status:'Needs review',error:e.message,added:0,duplicates:0};history.unshift(entry);return entry;}
+   finally{if(history.length>100)history.length=100;}
+  },
+  snapshot:()=>({records:[...data.values()],history:[...history]}),
+  clear:()=>{data.clear();history.length=0;}
+ };
+}
+// A file is eligible only after unchanged metadata on two separate scans.
+// No recursive traversal, writes, moves, or deletes. Failed files are
+// recorded once per version; explicit retry clears the observation cache.
+function createFolderScanner({read,accept,maxBytes=MAX_BYTES}){
+ let observed=new Map(),done=new Map(),busy=false,generation=0;
+ return {
+  reset(){generation++;observed.clear();done.clear();},
+  async scan(directory){
+   if(busy)return;busy=true;const epoch=generation;
+   try{
+    const next=new Map();
+    for await(const [name,handle] of directory.entries()){
+     if(epoch!==generation)return;
+     if(handle.kind!=='file'||!name.toLowerCase().endsWith('.csv')||name.startsWith('.')||name.startsWith('~'))continue;
+     const file=await handle.getFile(),signature=file.size+':'+file.lastModified;
+     if(epoch!==generation)return;
+     next.set(name,signature);
+     if(observed.get(name)!==signature||done.get(name)===signature)continue;
+     if(file.size>maxBytes){accept(name,null,'File exceeds 8 MB.');done.set(name,signature);continue;}
+     const content=await read(file),after=await handle.getFile();
+     if(epoch!==generation)return;
+     if(after.size+':'+after.lastModified!==signature){next.delete(name);continue;}
+     accept(name,content);done.set(name,signature);
+    }
+    if(epoch===generation){observed=next;for(const name of done.keys())if(!next.has(name))done.delete(name);}
+   }finally{busy=false;}
+  }
+ };
+}
+module.exports={MAX_BYTES,parseCsv,recognize,createStaging,createFolderScanner};
