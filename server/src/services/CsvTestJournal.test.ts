@@ -65,3 +65,21 @@ test('unresolved costs retain raw records but never invent journal P/L; explicit
   const saved=listCsvTestAccounts(db,'owner')[0];assert.equal(saved.sourceRecords,0);assert.equal(saved.tradeCount,0);
  }finally{db.close();}
 });
+
+test('stored Trades evidence supplies rates for later Orders-only imports, with partial overrides and automatic reset',async()=>{
+ const db=fixture();
+ try{
+  const a=saveCsvTestAccount(db,'owner',{...body([trade]),costs:{}});
+  assert.equal(a.tradeCount,1);
+  const b=saveCsvTestAccount(db,'owner',{...body(orders,'unknown'),costs:{}});
+  assert.equal(b.tradeCount,2);
+  const find=async()=>(await getTrades(db,'owner')).find(x=>x.csvTestAccountId===a.id&&x.quantity===-1);
+  assert.equal((await find())?.manualPL,18.6);
+  const key=JSON.stringify([account,'MGC']);
+  saveCsvTestAccount(db,'owner',{...body(orders),costs:{[key]:{fee:0}}});
+  assert.equal((await find())?.manualPL,19.5);
+  assert.equal((await find())?.commissions,0.5);
+  saveCsvTestAccount(db,'owner',{...body(orders),costs:{[key]:{}}});
+  assert.equal((await find())?.manualPL,18.6);
+ }finally{db.close();}
+});
