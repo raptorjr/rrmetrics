@@ -167,6 +167,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const saveInside=async(explicit=false)=>{
   if(!modelRef.current||!chartReadyRef.current)throw Error('Historical charts are not ready to save.');
   if(explicit)await chartPendingRef.current?.('wait');
+  if(!visibleRef.current)throw Error('Return to Virtual Trading to finish saving the chart layout.');
   const m=modelRef.current;
   if(!readyNow(m))throw Error('Wait for the historical charts to synchronize before saving.');
   const layout=captureRef.current?.();
