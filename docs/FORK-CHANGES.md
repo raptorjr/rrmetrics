@@ -1259,3 +1259,7 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 
 - Native Practice price-only movement uses recent exact book planning, reuses short-lived filled-parent evidence for unchanged topology, and verifies exact successful amendments with one complete fresh provider book. Saved Modify confirmation preference now applies to these bounded native moves; other native review requirements and unresolved-outcome recovery remain unchanged. Shared observed capacity reflects the cheaper fallback.
+
+
+- Virtual Trading now uses RR's normal sidebar-aware page layout. Switching pages pauses the historical clock and keeps the current workspace mounted; return without reloading the session, charts, open positions or working orders. Save & exit and explicit fullscreen remain available. Timed checkpoint capture resumes when the workspace is visible.
+- Fix native confirmation lookup for an absent ticket and align two older assertions with the newly approved Modify confirmation preference; prior normal-path CI had failed on these three tests, not the request-count fixtures.
