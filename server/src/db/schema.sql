@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS trades (
   tradovate_source     TEXT NOT NULL DEFAULT 'manual',
   projectx_trade_id    TEXT,
   projectx_source      TEXT,
+  csv_test_account_id  TEXT,
   broker_connection_id TEXT,
   account              TEXT,
   created_date         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -839,4 +840,17 @@ CREATE TABLE IF NOT EXISTS projectx_roll_map_evidence (
  PRIMARY KEY(broker_connection_id,market_key,version),
  UNIQUE(broker_connection_id,market_key,evidence_ref),
  FOREIGN KEY(broker_connection_id,market_key,version) REFERENCES projectx_roll_map_versions(broker_connection_id,market_key,version) ON DELETE CASCADE
+);
+
+-- Disposable CSV development journals, separate from API account identities.
+CREATE TABLE IF NOT EXISTS csv_test_accounts (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  source_name TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  fee_mode TEXT NOT NULL DEFAULT 'unknown',
+  costs_json TEXT NOT NULL DEFAULT '{}',
+  records_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL,
+  UNIQUE(user_id,source_name)
 );
