@@ -1,3 +1,8 @@
+## Topstep journal reconciliation
+
+- Normal CSV history has its own retained evidence, independent of disposable CSV TEST accounts. Journal writes recheck the preview and preserve the original trade ID when API fills arrive. Destructive Topstep cleanup is blocked for linked accounts.
+- A zero commission needs no fee interpretation. Complete API cost evidence can distinguish inclusive and separate fees. Disputed API components remain unchanged.
+
 ## Topstep CSV recovery and provider entry
 
 - Open the isolated CSV importer from the Topstep provider card. The help control explains when to use Trades, Orders, or both. Folder and manual files waiting for a Trades account retry once you confirm the mapping.

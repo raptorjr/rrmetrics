@@ -1,3 +1,4 @@
+import {syncTopstepCsv,hasCsvBinding,linkedMessage} from './TopstepJournal';
 import type { Db } from '../db/connection';
 import type { ProjectXTradeLeg, ReconstructedPosition } from './ProjectXReconstruction';
 import { reconstructProjectXPositions } from './ProjectXReconstruction';
@@ -109,14 +110,17 @@ export function reconcileProjectXHistory(
     const allLegs = stored.map(row => JSON.parse(row.raw_json) as ProjectXRawTrade);
     const reconstruction = reconstructProjectXPositions(allLegs, reinstatedVoidedOrderKeys);
 
+    const csv = syncTopstepCsv(db,userId,connectionId,allLegs,reinstatedVoidedOrderKeys,multiplier);
+    reconstruction.warnings.push(...csv.warnings);
     const existingPositionIds = new Set(
       (db.prepare(`SELECT id FROM trades WHERE user_id = ? AND broker_connection_id = ? AND projectx_source = 'projectx'`).all(userId, connectionId) as Array<{ id: string }>).map(row => row.id),
     );
     let newTradesImported = 0;
-    const currentPositionIds = new Set<string>();
+    const currentPositionIds = new Set(csv.ids);
     clearCurrentIds.run();
 
     for (const position of reconstruction.positions) {
+      if (csv.matched.has(position.positionKey)) continue;
       const accountName = accountNames.get(position.accountId) || `ProjectX ${position.accountId}`;
       const ticker = contractNames[position.contractId] || position.contractId;
       const scaled: ReconstructedPosition = {
@@ -195,6 +199,8 @@ export function clearProjectXImport(
   connectionId: string,
 ): { deletedPositions: number; deletedRawLegs: number } {
   const run = db.transaction(() => {
+    if (!db.prepare('SELECT 1 FROM broker_connections WHERE id=? AND owner=?').get(connectionId,userId)) throw Error('Connection not found.');
+    if (hasCsvBinding(db,userId,connectionId)) throw Error(linkedMessage);
     const deletedPositions = db.prepare(`
       DELETE FROM trades
       WHERE user_id = ? AND broker_connection_id = ? AND projectx_source = 'projectx'

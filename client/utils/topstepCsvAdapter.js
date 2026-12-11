@@ -71,7 +71,7 @@ function inferCostRates(records,feeMode,keyFor=r=>costKey(r.account,costMarket(r
   const key=keyFor(r);
   const rate=rates.get(key)??{fee:undefined,commission:undefined,rows:0,variableFee:false,variableCommission:false};
   const sides=2*r.size;
-  const fee=feeMode==='separate'?r.fees/sides:feeMode==='inclusive'?(r.fees-r.commissions)/sides:null;
+  const fee=feeMode==='separate'||r.commissions===0?r.fees/sides:feeMode==='inclusive'?(r.fees-r.commissions)/sides:null;
   const commission=r.commissions/sides;
   for(const [field,value,flag] of [['fee',fee,'variableFee'],['commission',commission,'variableCommission']]){
    const next=value===null?null:configuredRate(round(value));
@@ -170,7 +170,7 @@ function reconstruct(rows,kind,config,rates,dailyRates){
      const feeRate=resolved?.fee.value??null,commissionRate=resolved?.commission.value??null;
      const fees=kind===trades.id?round(p.fees):feeRate===null?null:round(2*p.size*feeRate);
      const commissions=kind===trades.id?round(p.commissions):commissionRate===null?null:round(2*p.size*commissionRate);
-     const cost=kind===trades.id?(config.feeMode==='separate'?fees+commissions:config.feeMode==='inclusive'?fees:null):fees===null||commissions===null?null:fees+commissions;
+     const cost=kind===trades.id?(config.feeMode==='separate'?fees+commissions:config.feeMode==='inclusive'||commissions===0?fees:null):fees===null||commissions===null?null:fees+commissions;
      completed.push({entryTime:p.entryTime,exitTime:time,direction:p.direction,size:p.size,entryPrice:round(p.entryValue/p.size),exitPrice:round(p.exitValue/p.size),gross,executionKey:JSON.stringify([...p.eventGroups].sort((a,b)=>a[0].localeCompare(b[0]))),cost:cost===null?null:round(cost),net:cost===null||gross===null?null:round(gross-cost),costSource:cost===null?'unknown':kind===trades.id?'reported':resolved?.fee.source==='inferred'||resolved?.commission.source==='inferred'?'inferred':'configured',fees,commissions});
      position=null;
     }

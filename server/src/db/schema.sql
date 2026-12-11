@@ -854,3 +854,23 @@ CREATE TABLE IF NOT EXISTS csv_test_accounts (
   updated_at TEXT NOT NULL,
   UNIQUE(user_id,source_name)
 );
+
+-- Durable import evidence is independent of the disposable CSV sandbox.
+CREATE TABLE IF NOT EXISTS topstep_csv_journals (
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ source_name TEXT NOT NULL,
+ connection_id TEXT REFERENCES broker_connections(id) ON DELETE RESTRICT,
+ account_id INTEGER,
+ records_json TEXT NOT NULL,
+ settings_json TEXT NOT NULL,
+ links_json TEXT NOT NULL,
+ updated_at TEXT NOT NULL,
+ PRIMARY KEY(user_id,source_name),
+ UNIQUE(connection_id,account_id),
+ CHECK ((connection_id IS NULL) = (account_id IS NULL))
+);
+CREATE TABLE IF NOT EXISTS csv_provider_help (
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ provider TEXT NOT NULL,
+ PRIMARY KEY(user_id,provider)
+);

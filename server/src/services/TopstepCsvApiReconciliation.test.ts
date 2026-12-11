@@ -101,3 +101,63 @@ test('owner-scoped SQLite preview uses incremental mirror evidence and leaves re
   assert.deepEqual(db.serialize(),before);
  }finally{db.close();}
 });
+
+
+import {importTopstep,topstepPreferences} from './TopstepJournal';
+import {reconcileProjectXHistory,clearProjectXImport} from './ProjectXSync';
+
+for(const first of ['csv','api']){
+ test('durable Topstep '+first+' first: replay, binding, costs, cleanup and rollback',()=>{
+  const db=new Database(':memory:');
+  try{
+   db.pragma('foreign_keys=ON');
+   const schema=fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8');
+   db.exec(schema);
+   db.exec(schema);
+   for(const id of ['owner','other'])db.prepare('INSERT INTO profiles(id,email,password_hash) VALUES(?,?,?)').run(id,id+'@example.invalid','fixture');
+   const conn=binding.connectionId;
+   const sync=(items:ProjectXTradeLeg[])=>reconcileProjectXHistory(db,'owner',conn,items,new Map([[44,'Friendly']]),{[contractId]:'MGC'},1,false,[44]);
+   const records=recognize(trades,adapters,config).records;
+   const body={sourceAccount:account,records,feeMode:'separate'};
+   const save=(batch=body)=>{
+    const preview=importTopstep(db,'owner',batch);
+    return importTopstep(db,'owner',{...batch,token:preview.token},true);
+   };
+   const row=()=>db.prepare("SELECT * FROM trades WHERE user_id='owner'").get() as any;
+   if(first==='csv')assert.equal(save().added,1);
+   db.prepare("INSERT INTO broker_connections(id,owner,broker) VALUES(?,'owner','projectx')").run(conn);
+   db.prepare("INSERT INTO projectx_connections(id,broker_connection_id,account_settings) VALUES('child',?,?)")
+    .run(conn,JSON.stringify({44:{accountName:account,displayName:'Friendly'}}));
+   if(first==='api')sync(legs);
+   const original=row().id;
+   db.prepare("UPDATE trades SET comments='Keep',screenshot='fixture' WHERE id=?").run(original);
+   const key='px:44:'+contractId+':1';
+   db.prepare(`INSERT INTO projectx_trade_reviews(broker_connection_id,account_id,position_key,execution_fingerprint,revision,review_json,updated_at)
+     VALUES(?,44,?,?,1,'{"notes":"Keep"}','2025-02-04')`).run(conn,key,'a'.repeat(64));
+   if(first==='csv'){sync(legs.slice(0,2));assert.equal(row().id,original);sync(legs.slice(2));}
+   assert.equal(save().matched,1);
+   assert.equal(save().added,0);
+   sync([]);
+   sync(legs);
+   assert.equal((db.prepare('SELECT count(*) n FROM trades').get() as any).n,1);
+   assert.equal(row().id,original);
+   assert.equal(row().projectx_trade_id,'px:'+conn+':'+key);
+   assert.equal(row().manual_pl,115.5);
+   assert.equal(row().comments,'Keep');
+   assert.equal(row().screenshot,'fixture');
+   assert.equal((db.prepare('SELECT review_json FROM projectx_trade_reviews').get() as any).review_json,'{"notes":"Keep"}');
+   assert.equal(topstepPreferences(db,'other').accounts.length,0);
+   assert.equal(importTopstep(db,'other',body).accountId,null);
+   const before=db.serialize();
+   assert.throws(()=>clearProjectXImport(db,'owner',conn),/linked/);
+   assert.throws(()=>save({...body,records:[{...records[0],gross:999}]}),/Changed source/);
+   assert.throws(()=>importTopstep(db,'owner',{...body,token:'expired'},true),/Preview changed/);
+   assert.throws(()=>sync([{...legs[0],price:199}]),/conflicting/);
+   assert.deepEqual(db.serialize(),before);
+   const later=records.map((r:any)=>({...r,id:r.id+'-later',entryTime:r.entryTime+86400000,exitTime:r.exitTime+86400000}));
+   assert.equal(save({...body,records:later}).added,1);
+   sync(legs);
+   assert.equal((db.prepare('SELECT count(*) n FROM trades').get() as any).n,2);
+  }finally{db.close();}
+ });
+}

@@ -11,7 +11,7 @@ type Account={id:string;user_id:string;source_name:string;display_name:string;fe
 const cleanString=(v:unknown,max=250):v is string=>typeof v==='string'&&v.length>0&&v.length<=max&&v===v.trim()&&!/[\u0000-\u001f]/.test(v);
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<1e12;
 const time=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=Date.UTC(2000,0,1)&&v<=Date.UTC(2100,0,1);
-function validRecord(v:any,account:string):Row {
+export function validRecord(v:any,account:string):Row {
  if(!v||typeof v!=='object'||v.provider!=='topstepx'||v.account!==account||!cleanString(v.id)||!cleanString(v.contract)||!Number.isSafeInteger(v.size)||v.size<=0||v.size>100000)throw Error('Invalid source record.');
  const base={provider:'topstepx',format:v.format,account,id:v.id,contract:v.contract};
  if(v.format==='TopstepX Trades'){
@@ -28,7 +28,7 @@ function validRecord(v:any,account:string):Row {
 const recordKey=(r:Row)=>JSON.stringify([r.format,r.id]);
 const stableId=(id:string,p:Row)=>'csvtest:'+createHash('sha256').update(JSON.stringify([id,p.contract,p.executionKey])).digest('hex');
 const getAccount=(db:Db,user:string,id:string)=>db.prepare('SELECT * FROM csv_test_accounts WHERE user_id=? AND id=?').get(user,id) as Account|undefined;
-function cleanCosts(v:any,account:string,records:Row[]):Record<string,{fee?:number|null;commission?:number|null}>{
+export function cleanCosts(v:any,account:string,records:Row[]):Record<string,{fee?:number|null;commission?:number|null}>{
  const result:Record<string,{fee?:number|null;commission?:number|null}>={};
  if(v==null)return result;
  if(typeof v!=='object'||Array.isArray(v))throw Error('Invalid costs.');

@@ -1,3 +1,4 @@
+import {hasCsvBinding,linkedMessage} from '../services/TopstepJournal';
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import * as brokerDb from '../db/broker-connections';
@@ -303,6 +304,7 @@ projectx.post('/api/projectx/reset-setup', requiresLogin, async (c) => {
   const db = getDb(); const connection = await brokerDb.findById(db, connectionId);
   if (!connection || connection.owner !== user.id || connection.broker !== 'projectx') return c.json({ error: 'Topstep connection not found' }, 404);
   if (activeSyncs.has(connectionId)) return c.json({ error: 'Wait for the current sync to finish before resetting setup' }, 409);
+  if(hasCsvBinding(db,user.id,connectionId))return c.json({error:linkedMessage},409);
   const cleared = clearProjectXImport(db, user.id, connectionId);
   await pxConnDb.updateByBrokerConnectionId(db, connectionId, {
     selected_accounts: [], account_settings: {}, copytrade_config: null,
@@ -731,6 +733,7 @@ projectx.post('/api/projectx/clear', requiresLogin, async (c) => {
   }
 
   try {
+    if(hasCsvBinding(db,user.id,connectionId))return c.json({error:linkedMessage},409);
     const result = clearProjectXImport(db, user.id, connectionId);
     await pxConnDb.updateByBrokerConnectionId(db, connectionId, { last_full_sync_time: null, reinstated_order_keys: [] });
     return c.json({
@@ -754,6 +757,7 @@ projectx.delete('/api/projectx/connections/:connectionId', requiresLogin, async 
   const serviceClient = getDb();
 
   try {
+    if(hasCsvBinding(serviceClient,user.id,connectionId))return c.json({error:linkedMessage},409);
     await brokerDb.deleteById(serviceClient, connectionId, user.id);
     return c.json({ message: 'Connection deleted' });
   } catch (err: any) {

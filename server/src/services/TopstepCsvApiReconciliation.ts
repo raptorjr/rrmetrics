@@ -1,7 +1,7 @@
 import {reconstructProjectXPositions, type ProjectXTradeLeg} from './ProjectXReconstruction';
 
 type Cost = 'fees' | 'commissions';
-type CsvPosition = {
+export type CsvPosition = {
  account: string;
  contract: string;
  executionKey: string;
@@ -89,18 +89,18 @@ export function planTopstepCsvApiReconciliation(
   const csvExecutionKey = csv.executionKey;
   const contractId = binding.contractIds.get(csv.contract);
   if(!contractId){unresolved.push({csvExecutionKey,reason:'contract-unmapped'});continue;}
-  if(unsafe.has(binding.accountId + ':' + contractId) || csv.exitTime >= (openStart.get(contractId) ?? Infinity)){
+  if(unsafe.has(binding.accountId + ':' + contractId) || second(csv.exitTime) >= (openStart.get(contractId) ?? Infinity)){
    unresolved.push({csvExecutionKey,reason:'api-history-incomplete'});continue;
   }
   const positions = apiByContract.get(contractId) ?? [];
   let offset = offsets.get(contractId) ?? 0;
-  while(offset < positions.length && second(Date.parse(positions[offset].exitTime)) < csv.entryTime)offset++;
+  while(offset < positions.length && second(Date.parse(positions[offset].exitTime)) < second(csv.entryTime))offset++;
   offsets.set(contractId,offset);
   const position = positions[offset], next = positions[offset+1];
-  if(!position || second(Date.parse(position.enterTime)) > csv.exitTime){
+  if(!position || second(Date.parse(position.enterTime)) > second(csv.exitTime)){
    unresolved.push({csvExecutionKey,reason:'no-api-evidence'});continue;
   }
-  if(next && second(Date.parse(next.enterTime)) <= csv.exitTime){
+  if(next && second(Date.parse(next.enterTime)) <= second(csv.exitTime)){
    unresolved.push({csvExecutionKey,reason:'ambiguous-overlap'});continue;
   }
   const legs = position.tradeIds.map(id => legsById.get(id)!);

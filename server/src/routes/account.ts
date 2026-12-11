@@ -1,3 +1,4 @@
+import {hasCsvBinding,linkedMessage} from '../services/TopstepJournal';
 import {listCsvTestAccounts,deleteCsvTestAccount,renameCsvTestAccount} from '../services/CsvTestJournal';
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
@@ -323,6 +324,7 @@ account.post('/api/account/managed-accounts/action', requiresLogin, async (c) =>
         const owned = db.prepare("SELECT id FROM broker_connections WHERE id = ? AND owner = ? AND broker = 'projectx'").get(connectionId, user.id);
         if (!owned || !Number.isSafeInteger(accountId)) throw new Error('Topstep account not found.');
         const prefix = `px:${connectionId}:px:${accountId}:`;
+        if(hasCsvBinding(db,user.id,connectionId,Number(accountId)))throw Error(linkedMessage);
         const deleted = db.prepare(`DELETE FROM trades WHERE user_id = ? AND broker_connection_id = ?
           AND projectx_source = 'projectx' AND projectx_trade_id LIKE ?`).run(user.id, connectionId, `${prefix}%`).changes;
         const raw = db.prepare('DELETE FROM projectx_trade_legs WHERE broker_connection_id = ? AND account_id = ?').run(connectionId, accountId).changes;

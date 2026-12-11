@@ -1,3 +1,4 @@
+import {importTopstep,topstepPreferences} from '../services/TopstepJournal';
 import {Hono} from 'hono';
 import type {Env,AuthContext} from '../bindings';
 import {requiresLogin} from '../middleware/auth';
@@ -20,4 +21,24 @@ csv.get('/api/csv-test/accounts/:id/audit',requiresLogin,c=>{
  try{c.header('Cache-Control','no-store');return c.json(csvTestAudit(c.get('db'),c.get('user').id,c.req.param('id')));}
  catch(e:any){return c.json({error:e?.message??'Could not export test account.'},400);}
 });
+csv.get('/api/csv/topstep',requiresLogin,c=>{
+ c.header('Cache-Control','no-store');
+ return c.json(topstepPreferences(c.get('db'),c.get('user').id));
+});
+csv.post('/api/csv/topstep/help',requiresLogin,c=>{
+ c.get('db').prepare("INSERT OR IGNORE INTO csv_provider_help(user_id,provider) VALUES(?,'topstepx')").run(c.get('user').id);
+ return c.json({ok:true});
+});
+for(const action of ['preview','import']){
+ csv.post('/api/csv/topstep/'+action,requiresLogin,async c=>{
+  try{
+   if(Number(c.req.header('Content-Length'))>32*1024*1024)return c.json({error:'Use a smaller CSV batch.'},413);
+   const raw=await c.req.text();
+   if(raw.length>32*1024*1024)return c.json({error:'Use a smaller CSV batch.'},413);
+   const body=JSON.parse(raw);
+   if(body.profile!==c.get('user').id)return c.json({error:'Profile changed. Reload before importing.'},409);
+   return c.json(importTopstep(c.get('db'),c.get('user').id,body,action==='import'));
+  }catch(e:any){return c.json({error:e.code?'Journal import failed. Check account identity and retry.':e.message},400);}
+ });
+}
 export default csv;
