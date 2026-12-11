@@ -22,6 +22,7 @@ interface TradeAPI {
   tradovateSource: string;
   projectxTradeId: string | null;
   projectxSource: string | null;
+  csvTestAccountId: string | null;
   brokerConnectionId: string | null;
   account: string | null;
   createdDate: string;
@@ -63,6 +64,7 @@ function rowToAPI(row: any, tagIds: string[] = []): TradeAPI {
     tradovateSource: row.tradovate_source,
     projectxTradeId: row.projectx_trade_id || null,
     projectxSource: row.projectx_source || null,
+    csvTestAccountId: row.csv_test_account_id || null,
     brokerConnectionId: row.broker_connection_id || null,
     account: row.account || null,
     createdDate: row.created_date,
