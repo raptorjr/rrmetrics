@@ -1,0 +1,79 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {parseCsv,recognize,createStaging,createFolderScanner}=require('./csvImportSandbox');
+const {adapters,analyze,timestamp,rootFor}=require('./topstepCsvAdapter');
+// Synthetic rows modeled after the documented export schema; no actual account data.
+const th=['Id','ContractName','EnteredAt','ExitedAt','EntryPrice','ExitPrice','Fees','PnL','Size','Type','TradeDay','TradeDuration','Commissions'];
+const oh=['Id','AccountName','ContractName','Status','Type','Size','Side','CreatedAt','TradeDay','FilledAt','CancelledAt','TriggeredAt','StopPrice','LimitPrice','ExecutePrice','TriggeredPrice','PositionDisposition','CreationDisposition','RejectionReason','ExchangeOrderId','PlatformOrderId'];
+const t=n=>'12/10/2026 10:00:'+String(n).padStart(2,'0')+' +01:00';
+const csv=(header,rows)=>'\uFEFF'+header.join(',')+'\r\n'+rows.map(r=>header.map(k=>'"'+String(r[k]??'').replaceAll('"','""')+'"').join(',')).join('\r\n');
+const trade=(id,entry,exit,ep,xp,size,direction='Long')=>({Id:id,ContractName:'MGCG7',EnteredAt:t(entry),ExitedAt:t(exit),EntryPrice:ep,ExitPrice:xp,Fees:1.4*size,PnL:(xp-ep)*10*size*(direction==='Long'?1:-1),Size:size,Type:direction,Commissions:.5*size});
+const order=(id,time,side,role,p,size,status='Filled')=>({Id:id,AccountName:'Test, "quoted" account',ContractName:'MGCG7',Status:status,Type:'Market',Size:size,Side:side,CreatedAt:t(time),FilledAt:status==='Filled'?t(time):'',ExecutePrice:status==='Filled'?p:'',PositionDisposition:role});
+const config={tradesAccount:'Test, "quoted" account',feeMode:'inclusive',fees:{MGC:'0.70'}};
+const tradeRows=[trade('t1',0,10,100,102,1),trade('t2',0,20,100,103,2),trade('t3',30,40,104,100,1,'Short')];
+const orderRows=[order('o1',0,'Bid','Opening',100,3),order('o2',10,'Ask','Closing',102,1),order('o3',20,'Ask','Closing',103,2),order('o4',30,'Ask','Opening',104,1),order('o5',40,'Bid','Closing',100,1),order('o6',50,'Bid','Undetermined',0,1,'Cancelled')];
+test('strict detection is based on schema, handles quoted fields and validates real offsets',()=>{
+ assert.equal(parseCsv(csv(oh,orderRows)).rows[0].AccountName,config.tradesAccount);
+ assert.equal(recognize(csv(th,tradeRows),adapters,config).format,'TopstepX Trades');
+ assert.equal(recognize(csv(oh,orderRows),adapters,config).format,'TopstepX Orders');
+ assert.throws(()=>recognize('a,b\n1,2',adapters,config),/Unrecognized/);
+ assert.throws(()=>parseCsv('a,a\n1,2'),/headers/);
+ assert.throws(()=>parseCsv('a,b\n1'),/wrong number/);
+ assert.equal(timestamp(t(0)),Date.parse('2026-12-10T09:00:00Z'));
+ assert.throws(()=>timestamp('02/30/2026 10:00:00 +01:00'),/Invalid/);
+ assert.throws(()=>timestamp('12/10/2026 10:00:00'),/offset/);
+ assert.equal(rootFor('MGCG7'),'MGC');assert.equal(rootFor('INVALID'),null);
+});
+test('two exports reconcile without adding their positions or P/L; costs are explicit',()=>{
+ const s=createStaging();
+ assert.equal(s.import(csv(th,tradeRows),'different-name.csv',adapters,config).added,3);
+ assert.equal(s.import(csv(oh,orderRows),'anything.csv',adapters,config).added,6);
+ const [r]=analyze(s.snapshot().records,config);
+ assert.equal(r.match.exact,true);assert.equal(r.match.matched,5);
+ assert.equal(r.trades.completed.length,2);assert.equal(r.orders.completed.length,2);
+ assert.equal(r.trades.gross,120);assert.equal(r.orders.gross,120);
+ assert.equal(r.orders.filled,5);assert.equal(r.orders.rows,6);
+ assert.equal(r.trades.net,114.4);assert.equal(r.orders.net,114.4);
+ const [unknown]=analyze(s.snapshot().records,{});
+ assert.equal(unknown.trades.net,null);assert.equal(unknown.orders.net,null);
+ assert.equal(analyze(s.snapshot().records,{feeMode:'separate'})[0].trades.net,112.4);
+});
+test('repeat and overlapping exports dedupe; malformed or changed records leave staging unchanged',()=>{
+ const s=createStaging();
+ assert.equal(s.import(csv(th,tradeRows),'a.csv',adapters,config).added,3);
+ assert.equal(s.import(csv(th,tradeRows.slice(1)),'b.csv',adapters,config).duplicates,2);
+ assert.equal(s.import(csv(th,[tradeRows[0],{...tradeRows[1],PnL:'invalid'}]),'c.csv',adapters,config).status,'Needs review');
+ assert.equal(s.import(csv(th,[trade('new',45,50,100,101,1),{...tradeRows[0],PnL:999}]),'d.csv',adapters,config).status,'Needs review');
+ assert.equal(s.snapshot().records.length,3);
+ assert.equal(s.import(csv(th,tradeRows),'other-account.csv',adapters,{}).status,'Needs review');
+ assert.equal(s.snapshot().records.length,3);
+ s.clear();assert.equal(s.snapshot().records.length,0);assert.equal(s.snapshot().history.length,0);
+});
+test('unknown instrument costs and ambiguous or unmatched execution history are not invented',()=>{
+ const s=createStaging();
+ s.import(csv(oh,[orderRows[1],orderRows[2]]),'close.csv',adapters,config);
+ const [r]=analyze(s.snapshot().records,config);assert.match(r.orders.warning,/unmatched/);assert.equal(r.orders.completed.length,0);
+ s.clear();
+ s.import(csv(oh,orderRows.slice(0,3).map(x=>({...x,ContractName:'UNKNOWN'}))),'unknown.csv',adapters,config);
+ assert.equal(analyze(s.snapshot().records,config)[0].orders.gross,null);
+ s.clear();
+ s.import(csv(oh,[orderRows[0],{...orderRows[1],FilledAt:t(0)}]),'ambiguous.csv',adapters,config);
+ assert.match(analyze(s.snapshot().records,config)[0].orders.warning,/Ambiguous/);
+});
+test('folder scanner waits for stable files, detects changes, skips temporary and nested entries and never writes',async()=>{
+ let file={size:4,lastModified:1,text:async()=> 'test'};
+ const handle={kind:'file',getFile:async()=>file},directory={async *entries(){yield ['test.csv',handle];yield ['~temporary.csv',handle];yield ['ignore.txt',handle];yield ['nested',{kind:'directory'}];}};
+ const seen=[],scanner=createFolderScanner({read:f=>f.text(),accept:(...args)=>seen.push(args)});
+ await scanner.scan(directory);assert.equal(seen.length,0);
+ file={...file,lastModified:2};await scanner.scan(directory);assert.equal(seen.length,0);
+ await scanner.scan(directory);assert.deepEqual(seen,[['test.csv','test']]);
+ await scanner.scan(directory);assert.equal(seen.length,1);
+ scanner.reset();await scanner.scan(directory);await scanner.scan(directory);assert.equal(seen.length,2);
+});
+test('folder scanner discards a file changed during read or reset',async()=>{
+ let file={size:4,lastModified:1,text:async()=> 'test'},changed=true;
+ const directory={async *entries(){yield ['a.csv',{kind:'file',getFile:async()=>file}];}};
+ const seen=[],scanner=createFolderScanner({read:async f=>{if(changed){changed=false;file={...file,lastModified:2};}return f.text();},accept:(...args)=>seen.push(args)});
+ await scanner.scan(directory);await scanner.scan(directory);assert.equal(seen.length,0);
+ await scanner.scan(directory);await scanner.scan(directory);assert.equal(seen.length,1);
+});
