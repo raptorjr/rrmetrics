@@ -1,5 +1,6 @@
 // Read-only chart data, using the existing journal token. No authentication,
 // websocket, order API, or synthetic data is used.
+import {foregroundProjectXFetch} from './ProjectXRequestBudget';
 import {MirrorError,providerRetryDelay} from './ProjectXAccountMirror';
 import {ARCHIVE_MAX_BATCH_BARS} from './ProjectXArchivePolicy';
 type Route='Contract/available'|'History/retrieveBars';
@@ -26,7 +27,7 @@ async function read(token:string,route:Route,body:Row,field:string,signal:AbortS
  return data[field] as Row[];
 }
 export type ChartContract={id:string;name:string;description:string;tickSize:number;tickValue:number;activeContract:boolean;symbolId:string|null};
-export async function readChartContracts(token:string,signal:AbortSignal,fetcher:typeof fetch=fetch,onProviderTiming?:ProviderTiming){
+export async function readChartContracts(token:string,signal:AbortSignal,fetcher:typeof fetch=foregroundProjectXFetch,onProviderTiming?:ProviderTiming){
  const rows=await read(token,'Contract/available',{live:false},'contracts',signal,fetcher,onProviderTiming);
  if(rows.length>1000)throw invalid();
  const seen=new Set<string>(),contracts:ChartContract[]=[];
@@ -38,7 +39,7 @@ export async function readChartContracts(token:string,signal:AbortSignal,fetcher
 }
 // Bounded exact metadata lookup; a rejected lookup is not proof that
 // a delivery never existed. No login or broad search.
-export async function readExactChartContract(token:string,contractId:string,signal:AbortSignal,fetcher:typeof fetch=fetch):Promise<import('./ProjectXInitialHistory').ExactLookup>{
+export async function readExactChartContract(token:string,contractId:string,signal:AbortSignal,fetcher:typeof fetch=foregroundProjectXFetch):Promise<import('./ProjectXInitialHistory').ExactLookup>{
  if(!token||!text(contractId,128))throw invalid();
  const response=await fetcher('https://api.topstepx.com/api/Contract/searchById',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify({contractId}),signal:AbortSignal.any([signal,AbortSignal.timeout(12000)]),redirect:'error'});
  if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.');
@@ -81,7 +82,7 @@ async function readNativeIntraday(token:string,contractId:string,startAt:number,
 
 // The collector owns an aligned half-open window. Budget for the inclusive
 // end candle and one spare slot so a full valid window never hits the limit.
-export async function readArchiveIntradayBatch(token:string,contractId:string,timeframe:'1m'|'1h',start:number,end:number,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now):Promise<NativeArchiveBatch>{
+export async function readArchiveIntradayBatch(token:string,contractId:string,timeframe:'1m'|'1h',start:number,end:number,signal:AbortSignal,fetcher:typeof fetch=foregroundProjectXFetch,now=Date.now):Promise<NativeArchiveBatch>{
  const seconds=timeframe==='1h'?3600:60,step=seconds*1000;
  const slots=(end-start)/step;
  if(!text(contractId,128)||!Number.isSafeInteger(start)||start<0||start%step||!validChartHistoryPage({timeframe,before:end},now())||slots<1||slots>ARCHIVE_MAX_BATCH_BARS)throw invalid();
@@ -91,7 +92,7 @@ export async function readArchiveIntradayBatch(token:string,contractId:string,ti
 
 // An exclusive, aligned history cursor; provider requests use native minutes/hours.
 // A wide calendar window tolerates weekends/holidays. No invented bars.
-export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,onProviderTiming?:ProviderTiming,minimumStart?:number,captureNative?:NativeArchiveCapture,readArchive?:NativeArchiveRead){
+export async function readChartHistoryPage(token:string,contractId:string,page:ChartHistoryPage,signal:AbortSignal,fetcher:typeof fetch=foregroundProjectXFetch,now=Date.now,onProviderTiming?:ProviderTiming,minimumStart?:number,captureNative?:NativeArchiveCapture,readArchive?:NativeArchiveRead){
  if(!text(contractId,128)||!validChartHistoryPage(page,now())||minimumStart!==undefined&&(!Number.isSafeInteger(minimumStart)||minimumStart<0||minimumStart>=page.before))throw invalid();
  if(page.timeframe==='1d'){
   const partial=page.dailyMode!=='older',day=86400000,limit=1000,startAt=Math.max(minimumStart??0,page.before-(page.dailyMode==='refresh'?7:400)*day);
@@ -132,7 +133,7 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
  const merged=await mergeArchivedNativePage([...buckets.values()],contractId,page.timeframe,page.before,startAt,minimumStart??0,sourceLimitReached,readArchive);
  return {contractId,timeframe:page.timeframe,before:page.before,searchedFrom:startAt,receivedAt,sourceLimitReached,...merged};
 }
-export async function readChartBars(token:string,contractId:string,initial:boolean,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,completedMinute?:number,onProviderTiming?:ProviderTiming,captureNative?:NativeArchiveCapture){
+export async function readChartBars(token:string,contractId:string,initial:boolean,signal:AbortSignal,fetcher:typeof fetch=foregroundProjectXFetch,now=Date.now,completedMinute?:number,onProviderTiming?:ProviderTiming,captureNative?:NativeArchiveCapture){
  if(!text(contractId,128)||typeof initial!=='boolean')throw invalid();
  const at=now();
  if(completedMinute!==undefined&&(!Number.isSafeInteger(completedMinute)||completedMinute%60000!==0||completedMinute<at-86400000||completedMinute+60000>at))throw invalid();
