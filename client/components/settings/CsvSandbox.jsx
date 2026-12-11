@@ -3,6 +3,7 @@ const {createContext,useContext,useState,useRef,useEffect,useMemo}=React;
 const {MAX_BYTES,createStaging,createFolderScanner}=require('../../utils/csvImportSandbox');
 const {adapters,analyze,discoverCostMarkets,configuredRate}=require('../../utils/topstepCsvAdapter');
 const {formatDateTimeEST,formatTimeEST}=require('../../utils/dateUtils');
+const CsvTestJournalPanel=require('./CsvTestJournalPanel');
 const Context=createContext(null);
 const initial=()=>({tradesAccount:'',feeMode:'unknown',costs:{}});
 const empty={records:[],history:[]};
@@ -71,7 +72,7 @@ function CsvSandboxProvider({children}){
  const results=useMemo(()=>analyze(snapshot.records,config),[snapshot,config]);
  return <Context.Provider value={{snapshot,config,configure,directory,enabled,status,busy,choose,add,clear,accounts,results,pause:()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');},resume:()=>{scanner.current.reset();setEnabled(true);},retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider>;
 }
-function CsvSandboxPanel(){
+function CsvSandboxPanel({triggerReload}){
  const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false),[manualDraft,setManualDraft]=useState('');
  if(!s)return null;
  const {snapshot,config,configure,results}=s;
@@ -82,7 +83,7 @@ function CsvSandboxPanel(){
  return <div className="space-y-4">
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
   <div className="flex flex-wrap justify-between gap-2"><h2 className="text-lg font-semibold text-text-primary">CSV import · Development mode</h2><span className="rounded border border-warning/40 px-2 py-1 text-xs text-warning">Isolated test journal</span></div>
-  <p className="text-sm text-text-secondary">Nothing here is sent to the server or added to your regular journal. Test data and folder access live in this browser tab until reload or close. Existing API imports are unaffected.</p>
+  <p className="text-sm text-text-secondary">Preview data stays in this browser tab until you explicitly save it to a separate persistent CSV test account. Existing API imports are unaffected.</p>
   <div className="flex flex-wrap items-center gap-2"><button type="button" className={button} onClick={s.choose}>Choose import folder</button>{s.directory&&<><span className="text-sm">{s.directory.name} · Read only</span><button type="button" className={button} onClick={s.enabled?s.pause:s.resume}>{s.enabled?'Pause monitoring':'Resume monitoring'}</button>{s.enabled&&<button type="button" className={button} onClick={s.retry}>Rescan folder</button>}</>}</div>
   <p role="status" className="text-xs text-text-secondary">{s.status?.kind==='monitoring'?'Monitoring · '+formatTimeEST(s.status.at):s.status||'Choose a folder or drop CSV files below. Monitoring continues while navigating RR.'}</p>
   <div className={'rounded-xl border border-dashed p-5 text-center space-y-2 '+(drag?'border-accent':'border-border')} onDragOver={e=>{e.preventDefault();setDrag(true);}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);void s.add(e.dataTransfer.files);}}>
@@ -127,6 +128,7 @@ function CsvSandboxPanel(){
    <details className="text-xs"><summary className="cursor-pointer">Reconstructed positions</summary><div className="max-h-64 overflow-auto"><table className="w-full text-left"><thead><tr>{['Exit','Side','Qty','Gross','Net'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{v.completed.map((p,i)=><tr key={i} className="border-t border-border"><td>{formatDateTimeEST(p.exitTime)}</td><td>{p.direction===1?'Long':'Short'}</td><td>{p.size}</td><td>{money(p.gross)}</td><td>{money(p.net)}</td></tr>)}</tbody></table></div></details></div>)}</div>
   </div>)}
  </section>
+ <CsvTestJournalPanel snapshot={snapshot} config={config} configure={configure} triggerReload={triggerReload}/>
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-2">
   <h3 className="font-semibold">Import history</h3>
   {!snapshot.history.length&&<p className="text-sm text-text-secondary">No files processed.</p>}
