@@ -53,4 +53,65 @@ function assess(ack,state,evidence,{cleanup=false,tradeVerified=false}={}){
  if(survived.length!==wanted||removed.length!==original.groups.length-wanted||state.orders.length!==2*survived.length)return null;
  return {survivingGroups:survived.length,cancelledGroups:removed.length};
 }
-module.exports={nativeClose,candidate,validBody,verifyNativeClosePreflight,assess};
+// Marketable-limit hypothesis, scoped to an exact existing one-contract TP.
+// Explicit bounded limit chosen by the operator; a last quote/trade is not
+// the executable bid/ask and can never guarantee a fill.
+const MAX_EXIT_OFFSET_TICKS=20;
+const nativeTarget=ack=>ack?.command?.protectedClose===true&&ack.command.nativeTargetExit===true&&ack.command.route==='Order/modify';
+const priceTicks=(p,t)=>typeof p==='number'&&Number.isFinite(p)&&p>0&&Math.abs(p/t-Math.round(p/t))<1e-6?Math.round(p/t):null;
+function targetGroup(c,b){
+ const shape=candidate(c);
+ if(!shape||!b||b.accountId!==c.accountId||Object.keys(b).length!==3||!Number.isSafeInteger(b.orderId)||!Object.hasOwn(b,'limitPrice'))return null;
+ // Parent identity alone is insufficient to authorize this experiment.
+ if(!shape.groups.every(g=>g.target.linkedOrderId===g.stop.id||g.stop.linkedOrderId===g.target.id))return null;
+ const g=shape.groups.find(g=>g.target.id===b.orderId),level=priceTicks(b.limitPrice,c.tickSize);
+ if(!g||level===null)return null;
+ const old=priceTicks(g.target.limitPrice,c.tickSize),stop=priceTicks(g.stop.stopPrice,c.tickSize);
+ if(old===null||stop===null||(shape.position.type===1?!(stop<level&&level<old):!(old<level&&level<stop)))return null;
+ return g;
+}
+function targetPriceValid(c,b,market){
+ const g=targetGroup(c,b);
+ if(!g||typeof market!=='number'||!Number.isFinite(market)||market<=0)return false;
+ const distance=(c.positions[0].type===1?market-b.limitPrice:b.limitPrice-market)/c.tickSize;
+ return distance>=1-1e-6&&distance<=MAX_EXIT_OFFSET_TICKS+1e-6;
+}
+function assessTarget(ack,state,evidence,{cleanup=false}={}){
+ if(!nativeTarget(ack))return null;
+ const c=ack.context,b=ack.command.body,shape=candidate(c),chosen=targetGroup(c,b);
+ if(!shape||!chosen||ack.orderId!==b.orderId||!cleanup&&ack.acknowledged!==true||state.accountId!==c.accountId||state.contractId!==c.contractId||state.tickSize!==c.tickSize||!Array.isArray(evidence)||evidence.length!==c.orders.length||new Set(evidence.map(o=>o?.id)).size!==c.orders.length)return null;
+ const wanted=cleanup?0:shape.position.size-1;
+ if(wanted===0){
+  if(state.positions.length||state.orders.length)return null;
+ }else{
+  const p=candidate(state)?.position;
+  if(!p||state.activeContract!==true||p.id!==shape.position.id||p.type!==shape.position.type||p.size!==wanted||state.orders.length!==2*wanted)return null;
+ }
+ for(const g of shape.groups){
+  const chosenGroup=g.parentId===chosen.parentId;
+  for(const o of [g.stop,g.target]){
+   const row=evidence.find(r=>r?.id===o.id),working=state.orders.find(r=>r.id===o.id);
+   if(cleanup){
+    if(working||!same(o,row,c)||!recent(row,ack)||![2,3,4,5].includes(row.status)||![0,1].includes(row.fillVolume)||row.status===2&&row.fillVolume!==1)return null;
+   }else if(!chosenGroup){
+    if(!active(o,row,c)||!active(o,working,c))return null;
+   }else{
+    if(working||!same(o,row,c)||!recent(row,ack))return null;
+    if(o.type===4){
+     if(row.status!==3||row.fillVolume!==0||!samePrice(o,row))return null;
+    }else{
+     if(row.status!==2||row.fillVolume!==1||row.limitPrice!==b.limitPrice||typeof row.filledPrice!=='number'||!Number.isFinite(row.filledPrice)||row.filledPrice<=0||(shape.position.type===1?row.filledPrice<b.limitPrice-1e-8:row.filledPrice>b.limitPrice+1e-8))return null;
+    }
+   }
+  }
+ }
+ return {survivingGroups:wanted,targetFilled:!cleanup,siblingCancelled:!cleanup};
+}
+function targetDiagnostic(ack,state,evidence){
+ if(!nativeTarget(ack))return {};
+ const g=targetGroup(ack.context,ack.command.body);
+ const tp=Array.isArray(evidence)?evidence.find(r=>r?.id===g?.target.id):null,sl=Array.isArray(evidence)?evidence.find(r=>r?.id===g?.stop.id):null;
+ const exact=assessTarget(ack,state,evidence);
+ return {nativeTargetExit:true,targetStatus:tp?.status??null,targetFillVolume:tp?.fillVolume??null,targetLimitMatches:tp?tp.limitPrice===ack.command.body.limitPrice:null,siblingStatus:sl?.status??null,siblingFillVolume:sl?.fillVolume??null,verifiedGroups:exact?.survivingGroups??null,singlePairExitObserved:!!exact};
+}
+module.exports={nativeClose,candidate,validBody,verifyNativeClosePreflight,assess,nativeTarget,targetGroup,targetPriceValid,assessTarget,targetDiagnostic,MAX_EXIT_OFFSET_TICKS};

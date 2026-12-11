@@ -28,7 +28,7 @@ test('only a confirmed bounded native book can issue a dedicated close command, 
  for(const side of [0,1]){
   const f=fixture(side),{original,action,command}=f;
   assert.throws(()=>preparePracticeCommand(action,original),/partial close disabled/);
-  assert.deepEqual(preparePracticeCommand({...action,kind:'nativeGroupClose'},original).body,{accountId,contractId});
+  assert.throws(()=>preparePracticeCommand({...action,kind:'nativeGroupClose'},original),/full close disabled/);
   for(const bad of [{...action,kind:'nativeGroupClose',nativeBracketConfirmed:false},{...action,kind:'nativeGroupClose',positionId:78}])assert.throws(()=>preparePracticeCommand(bad,original));
   for(const state of [{...original,orders:original.orders.slice(1)},{...original,activeContract:false},{...original,accounts:[{...account,name:'XFA'}]},{...original,orders:[...original.orders,{...original.orders[0],id:999,contractId:'CON.F.US.MNQ.Z26'}]}])assert.throws(()=>preparePracticeCommand({...action,kind:'nativeGroupClose'},state));
   assert.throws(()=>preparePracticeCommand({kind:'place',side:side===0?'sell':'buy',type:'market',quantity:1},original));
@@ -56,7 +56,7 @@ test('partial close needs exact cancelled pair, unchanged surviving pairs, corre
 });
 test('full close only verifies entire flat account and exact zero-fill cancelled children; cleanup is not historical outcome',()=>{
  const f=fixture();
- const ack={...f.ack,command:preparePracticeCommand({...f.action,kind:'nativeGroupClose'},f.original)};
+ const ack={...f.ack,command:{route:'Position/closeContract',body:{accountId,contractId},protectedClose:true,nativeGroupClose:true}};
  assert.deepEqual(assess(ack,f.flat,f.evidenceFull),{survivingGroups:0,cancelledGroups:2});
  assert.equal(assess(ack,{...f.flat,orders:[f.original.orders[0]]},f.evidenceFull),null);
  assert.equal(assess(ack,f.flat,f.evidenceFull.slice(1)),null);
@@ -73,23 +73,22 @@ test('old partial-close recovery stays locked when the provider leaves all four 
  assert.equal(engine.diagnostic().workingOrders,4);
  assert.equal(sends,0);assert.equal(verified,0);
 });
-test('full close sends exactly once and verifies all original cancelled children',async()=>{
- const f=fixture();let state=f.original,sends=0,verified=0,lookups=0;
- const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,verifyNativeClose:async()=>{lookups++;return true;},readProtectedCloseEvidence:async()=>f.evidenceFull,
-  send:async(route,body)=>{sends++;assert.equal(route,'Position/closeContract');assert.deepEqual(body,{accountId,contractId});state=f.flat;return {success:true,errorCode:0};},onVerified:()=>verified++});
- await assert.rejects(engine.preview(f.action),/partial close disabled/);
- const ticket=await engine.preview({...f.action,kind:'nativeGroupClose'});
- assert.equal(engine.requiresSafetyConfirmation(ticket),true);
- await engine.confirmPracticeCommand(ticket);
- assert.equal(lookups,2);assert.equal(sends,1);
- const result=await engine.reconcile({release:true});
- assert.equal(result.outcome,'protected-flat-confirmed');assert.equal(result.locked,false);assert.equal(sends,1);assert.equal(verified,1);
+test('old full-close recovery remains locked with four residual exits and retires only after verified flat cleanup',async()=>{
+ const f=fixture(),ack={...f.ack,command:{route:'Position/closeContract',body:{accountId,contractId},protectedClose:true,nativeGroupClose:true}};
+ let state={...f.flat,orders:f.original.orders},evidence=f.original.orders,sends=0;
+ const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,recovery:ack,readProtectedCloseEvidence:async()=>evidence,send:async()=>{sends++;}});
+ assert.equal(validRecoveryRecord(ack,accountId,contractId,sentAt),true);
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ await assert.rejects(engine.reviewFlatRecovery());
+ state=f.flat;evidence=f.evidenceFull;
+ await engine.reviewFlatRecovery();await engine.confirmFlatRecovery();assert.equal(sends,0);assert.equal(engine.locked(),false);
 });
 test('missing preflight or stale state denies send and recovery never replays a close',async()=>{
  const f=fixture();let state=f.original,sends=0,preflight=false;
  const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,verifyNativeClose:async()=>preflight,send:async()=>{sends++;}});
- await assert.rejects(engine.preview({...f.action,kind:'nativeGroupClose'}),/parent evidence/);
- preflight=true;const ticket=await engine.preview({...f.action,kind:'nativeGroupClose'});preflight=false;
+ const action={kind:'nativeTargetExit',positionId:77,orderId:12,expectedPrice:3790,price:3779.5,marketPrice:3780,nativeBracketConfirmed:true};
+ await assert.rejects(engine.preview(action),/parent evidence/);
+ preflight=true;const ticket=await engine.preview(action);preflight=false;
  await assert.rejects(engine.confirmPracticeCommand(ticket),/parent evidence/);assert.equal(sends,0);
  state=f.flat;
  const recovered=createPracticeExecution({read:async()=>state,now:()=>sentAt,recovery:{...f.ack,acknowledged:false},durable:true,readProtectedCloseEvidence:async()=>f.evidenceFull,send:async()=>{sends++;}});

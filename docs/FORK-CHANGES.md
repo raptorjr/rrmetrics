@@ -1209,3 +1209,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Explicit Practice-only native OCO close experiment: dedicated one-contract partial close or full close of a bounded verified native group book, mandatory review, durable reconciliation of original children and remaining coverage, independent closing-trade evidence for partial close. Provider API behavior not yet accepted; no Live Dynamic Brackets support.
 
 - Disabled new dedicated partial-close experiments for native per-entry OCO groups after Practice demonstrated excess working exits; retained previous attempt reconciliation and verified-flat recovery, and the separately gated full-close experiment.
+
+- Retire native per-entry dedicated full-close experiment following provider acceptance failure (four residual orders when flat). Add bounded Practice-only native target exit experiment with explicit reviewed limit, one price-only amendment, exact terminal pair and unchanged surviving group verification; no automatic order retry, no Live enablement.
