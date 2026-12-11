@@ -244,13 +244,13 @@ test('native confirmation reads filled parents then exactly one current whole bo
  assert.equal(await readVerifiedNativeCloseState(c,{...options,read:async()=>f.after}),null);
  assert.equal(await readVerifiedNativeCloseState(c,{...options,lookupMany:async()=>parents.map(p=>({...p,fillVolume:0})),read:async()=>assert.fail('invalid parents must stop')}),null);
 });
-test('first native move reconciliation verifies two complete post-send books without extra order evidence',async()=>{
+test('first native move reconciliation needs one exact complete post-send book; exceptions retain recovery',async()=>{
  for(const mode of ['success','changed','incomplete','recovery-read']){
   const f=fixture(),reads=[],evidenceReads=[];let state=f.original,afterReads=0,sent=false,clears=0;
-  const engine=createPracticeExecution({read:async purpose=>{reads.push(purpose??'preflight');if(sent&&purpose==='reconcile'){afterReads++;if(mode==='changed'&&afterReads===2)return {...state,positions:[{...state.positions[0],averagePrice:3780.1}]};if((mode==='incomplete'||mode==='recovery-read')&&afterReads===1)return {...state,orders:state.orders.slice(1)};}return state;},now:()=>sentAt,durable:true,nativeSnapshotEvidence:true,
+  const engine=createPracticeExecution({read:async purpose=>{reads.push(purpose??'preflight');if(sent&&purpose==='reconcile'){afterReads++;if(mode==='changed'&&afterReads===1)return {...state,positions:[{...state.positions[0],averagePrice:3780.1}]};if((mode==='incomplete'||mode==='recovery-read')&&afterReads===1)return {...state,orders:state.orders.slice(1)};}return state;},now:()=>sentAt,durable:true,nativeSnapshotEvidence:true,
    verifyNativeClose:async()=>true,confirmNativeMoveState:async c=>{assert.equal(c,f.original);reads.push('parent-then-snapshot');return state;},getTrailMarketPrice:()=>3780,readProtectedCloseEvidence:async()=>{evidenceReads.push('exact');return state.orders;},send:async()=>{sent=true;state=f.after;return {success:true,errorCode:0};},onVerified:()=>{clears++;}});
   const ticket=await engine.previewNativeMove(f.action);await engine.confirmPracticeCommand(ticket);
-  const result=await engine.reconcile({release:true});assert.equal(result.outcome,mode==='success'?'native-unit-moved':null);assert.equal(result.locked,mode!=='success');assert.equal(evidenceReads.length,0);assert.equal(clears,mode==='success'?1:0);assert.equal(afterReads,['success','changed'].includes(mode)?2:1);assert.equal(reads.includes('parent-then-snapshot'),true);
+  const result=await engine.reconcile({release:true});assert.equal(result.outcome,mode==='success'?'native-unit-moved':null);assert.equal(result.locked,mode!=='success');assert.equal(evidenceReads.length,0);assert.equal(clears,mode==='success'?1:0);assert.equal(afterReads,1);assert.equal(reads.includes('parent-then-snapshot'),true);
   if(mode==='recovery-read'){const verified=await engine.reconcile({release:true});assert.equal(verified.outcome,'native-unit-moved');assert.equal(evidenceReads.length,1);assert.equal(clears,1);}
  }
 });
@@ -291,7 +291,7 @@ test('native stream confirmation rechecks parent evidence and authorization; los
   if(mode==='parent-rejected'){await assert.rejects(engine.confirmPracticeCommand(ticket));assert.equal(sends,0);assert.equal(restConfirm,0);continue;}
   const result=await engine.confirmPracticeCommand(ticket);assert.equal(sends,1);assert.equal(parentReads,1);assert.equal(restConfirm,mode==='fast'?0:1);
   if(mode==='fast')assert.equal(result.preflightSource,'websocket-anchored');
-  const verified=await engine.reconcile({release:true});assert.equal(verified.outcome,'native-unit-moved');assert.equal(verified.verificationSource,mode==='fast'?'stream+rest':'two-rest-books');assert.equal(postReads,mode==='fast'?1:2);
+  const verified=await engine.reconcile({release:true});assert.equal(verified.outcome,'native-unit-moved');assert.equal(verified.verificationSource,mode==='fast'?'stream+rest':'rest-book');assert.equal(postReads,1);
  }
 });
 
@@ -328,11 +328,11 @@ test('integrated direct transport moves three native exits repeatedly within mea
    const action={kind:'nativeUnitMove',bookKey:nativeMoveBook(state).key,positionId:77,exitKind:'target',previousPrice:from,price:to,quantity:3,moveQuantity:3,marketPrice:3780};
    const start=f.calls.length,ticket=await session.previewNativeMove(action),result=await session.confirmNativeMoveBatch(ticket);
    assert.equal(result.outcome,'native-batch-moved');assert.equal(result.completedSteps,3);assert.equal(session.locked(),false);
-   const calls=f.calls.slice(start);assert.equal(calls.filter(r=>r==='Order/modify').length,3);assert.equal(calls.length,stream?23:41);assert.equal(calls.includes('Order/searchById'),false);
+   const calls=f.calls.slice(start);assert.equal(calls.filter(r=>r==='Order/modify').length,3);assert.equal(calls.length,(stream?15:27)+(i===0?1:0));assert.equal(calls.includes('Order/searchById'),false);
    assert.equal(session.diagnostic().streamPreflightSteps,stream?3:0);assert.equal(session.diagnostic().streamVerifiedSteps,stream?3:0);
    assert.equal(f.get().orders.filter(o=>o.type===1).every(o=>o.limitPrice===to),true);assert.equal(f.get().positions[0].size,3);
   }
-  assert.equal(f.calls.length,4+repeats*(stream?23:41));
+  assert.equal(f.calls.length,5+repeats*(stream?15:27));
  }
 });
 test('native comparison read refreshes both complete books, never stale metadata or truncated rows',async()=>{
@@ -347,18 +347,43 @@ test('native comparison read refreshes both complete books, never stale metadata
 const {nativeBatchCapacity}=require('./practiceNativeBatchCapacity');
 test('known request budget leaves room for all steps including conservative fallback',()=>{
  const scope={steps:3,groups:3,direct:{attempts:80},shared:{attempts:100,providerCooldownMs:0}};
- assert.deepEqual(nativeBatchCapacity(scope),{allowed:true,knownAttempts:100,estimatedRemaining:63,ceiling:180,scope:'shared-observed',reason:null});
- assert.equal(nativeBatchCapacity({...scope,shared:{attempts:118}}).allowed,false);
+ assert.deepEqual(nativeBatchCapacity(scope),{allowed:true,knownAttempts:100,estimatedRemaining:39,ceiling:190,scope:'shared-observed',reason:null});
+ assert.equal(nativeBatchCapacity({...scope,shared:{attempts:152}}).allowed,false);
  assert.equal(nativeBatchCapacity({...scope,shared:{attempts:0,providerCooldownMs:60000}}).reason,'provider-cooldown');
- assert.equal(nativeBatchCapacity({...scope,shared:null,direct:{attempts:120}}).allowed,false);
+ assert.equal(nativeBatchCapacity({...scope,shared:null,direct:{attempts:152}}).allowed,false);
  assert.equal(nativeBatchCapacity({...scope,direct:{attempts:1,lastRateLimit:'Order/modify'}}).reason,'provider-cooldown');
 });
 test('multi-amendment capacity denial happens before the first provider mutation or durable marker',async()=>{
  const f=fixture(false,3);let sends=0,markers=0;
  const engine=createPracticeExecution({read:async()=>f.original,now:()=>sentAt,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>3780,
-  admitNativeBatch:async scope=>nativeBatchCapacity({...scope,direct:{attempts:150}}),send:async()=>{sends++;return {success:true,errorCode:0};},beforeSend:()=>{markers++;}});
+  admitNativeBatch:async scope=>nativeBatchCapacity({...scope,direct:{attempts:152}}),send:async()=>{sends++;return {success:true,errorCode:0};},beforeSend:()=>{markers++;}});
  const ticket=await engine.previewNativeMove({...f.action,moveQuantity:3});
  const result=await engine.confirmNativeMoveBatch(ticket);assert.deepEqual(result,{outcome:null,completedSteps:0,totalSteps:3,locked:false,reason:'request-budget'});
  assert.equal(sends,0);assert.equal(markers,0);assert.equal(engine.locked(),false);assert.equal(engine.diagnostic().budgetAdmission.allowed,false);
  await assert.rejects(engine.confirmNativeMoveBatch(ticket));
+});
+
+const {createNativeParentLookup}=require('./practiceNativeGroupClose');
+const {skipPracticeConfirmation,defaultConfirmations}=require('./practiceConfirmationPreferences');
+test('filled parent evidence survives price-only changes but not new topology, expiry or invalid provider evidence',async()=>{
+ const f=fixture(false,3),ids=[10,20,30];let at=sentAt,reads=0,invalid=false;
+ const parents=ids.map(id=>({id,accountId,contractId,status:2,type:2,side:0,size:1,fillVolume:1,filledPrice:3780}));
+ const cache=createNativeParentLookup({now:()=>at,load:async()=>{reads++;return parents.map(p=>({...p,fillVolume:invalid?0:1}));}});
+ const rows=await cache.lookup(f.original,ids);rows[0].status=3;
+ cache.observe(f.after);assert.equal((await cache.lookup(f.after,ids))[0].status,2);assert.equal(reads,1);
+ const changed={...f.after,positions:[{...f.after.positions[0],id:78}]};cache.observe(changed);await cache.lookup(changed,ids);assert.equal(reads,2);
+ at+=60001;invalid=true;await cache.lookup(changed,ids);await cache.lookup(changed,ids);assert.equal(reads,4);
+ invalid=false;await cache.lookup(changed,ids);cache.clear();await cache.lookup(changed,ids);assert.equal(reads,6);
+});
+test('native preview can use a recent exact book without provider checks, and saved Modify preference controls both review sizes',async()=>{
+ for(const moveQuantity of [1,3]){
+  const f=fixture(false,3);let reads=0,checks=0;
+  const engine=createPracticeExecution({read:async()=>{reads++;return f.original;},now:()=>sentAt,durable:true,nativePreviewBaseline:()=>f.original,confirmNativeMoveState:async c=>{checks++;return c;},getTrailMarketPrice:()=>3780,send:async()=>({success:true,errorCode:0})});
+  const a={...f.action,moveQuantity},ticket=await engine.previewNativeMove(a);
+  assert.equal(reads,0);assert.equal(checks,0);assert.equal(engine.requiresSafetyConfirmation(ticket),false);
+  assert.equal(engine.requiresSafetyConfirmation({...ticket}),true);
+  assert.equal(skipPracticeConfirmation(a,{...defaultConfirmations(),modify:false},engine.requiresSafetyConfirmation(ticket)),true);
+  assert.equal(skipPracticeConfirmation(a,defaultConfirmations(),engine.requiresSafetyConfirmation(ticket)),false);
+  for(const kind of ['nativeUnitEntry','nativeGroupClose','nativeTargetExit'])assert.equal(skipPracticeConfirmation({kind},{...defaultConfirmations(),modify:false},false),false);
+ }
 });
