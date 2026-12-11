@@ -2,6 +2,7 @@ const React=require('react');
 const {createContext,useContext,useState,useRef,useEffect,useMemo}=React;
 const {MAX_BYTES,createStaging,createFolderScanner}=require('../../utils/csvImportSandbox');
 const {adapters,analyze}=require('../../utils/topstepCsvAdapter');
+const {formatDateTimeEST,formatTimeEST}=require('../../utils/dateUtils');
 const Context=createContext(null);
 const initial=()=>({tradesAccount:'',feeMode:'unknown',fees:{}});
 const empty={records:[],history:[]};
@@ -31,7 +32,7 @@ function CsvSandboxProvider({children}){
    if(directory.queryPermission&&await directory.queryPermission({mode:'read'})!=='granted')throw Error('Folder permission is no longer granted. Select the folder again.');
    if(current!==folderEpoch.current||!alive.current)return;
    await scanner.current.scan(directory);
-   if(alive.current&&current===folderEpoch.current)setStatus('Monitoring · '+new Date().toLocaleTimeString());
+   if(alive.current&&current===folderEpoch.current)setStatus({kind:'monitoring',at:Date.now()});
   }catch(e){if(alive.current&&current===folderEpoch.current){setStatus(e.message||'Folder could not be read.');setEnabled(false);}}
  };
  useEffect(()=>{
@@ -77,7 +78,7 @@ function CsvSandboxPanel(){
   <div className="flex flex-wrap justify-between gap-2"><h2 className="text-lg font-semibold text-text-primary">CSV import · Development mode</h2><span className="rounded border border-warning/40 px-2 py-1 text-xs text-warning">Isolated test journal</span></div>
   <p className="text-sm text-text-secondary">Nothing here is sent to the server or added to your regular journal. Test data and folder access live in this browser tab until reload or close. Existing API imports are unaffected.</p>
   <div className="flex flex-wrap items-center gap-2"><button type="button" className={button} onClick={s.choose}>Choose import folder</button>{s.directory&&<><span className="text-sm">{s.directory.name} · Read only</span><button type="button" className={button} onClick={s.enabled?s.pause:s.resume}>{s.enabled?'Pause monitoring':'Resume monitoring'}</button>{s.enabled&&<button type="button" className={button} onClick={s.retry}>Rescan folder</button>}</>}</div>
-  <p role="status" className="text-xs text-text-secondary">{s.status||'Choose a folder or drop CSV files below. Monitoring continues while navigating RR.'}</p>
+  <p role="status" className="text-xs text-text-secondary">{s.status?.kind==='monitoring'?'Monitoring · '+formatTimeEST(s.status.at):s.status||'Choose a folder or drop CSV files below. Monitoring continues while navigating RR.'}</p>
   <div className={'rounded-xl border border-dashed p-5 text-center space-y-2 '+(drag?'border-accent':'border-border')} onDragOver={e=>{e.preventDefault();setDrag(true);}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);void s.add(e.dataTransfer.files);}}>
    <p className="font-medium">Drop TopstepX CSV files here</p><button type="button" disabled={s.busy} className={button} onClick={()=>input.current?.click()}>Select CSV files</button>
    <input ref={input} type="file" accept=".csv,text/csv" multiple hidden onChange={e=>{void s.add(e.target.files);e.target.value='';}}/>
@@ -101,13 +102,13 @@ function CsvSandboxPanel(){
    <h4 className="font-medium break-words">{r.account} · {r.contract}</h4>
    {r.match&&<p className={'text-xs '+(r.match.exact?'text-positive':'text-warning')}>{r.match.exact?'Exact execution group match':'Execution groups differ'} · {r.match.matched}/{r.match.trades} Trades · {r.match.orders} Orders groups</p>}
    <div className="grid md:grid-cols-2 gap-3">{[['Trades',r.trades],['Orders',r.orders]].map(([label,v])=>v&&<div key={label} className="rounded-lg bg-bg-input p-3 space-y-1 text-sm"><strong>{label}</strong><div className="flex justify-between"><span>Source rows</span><span>{v.rows}{v.filled!==null?' ('+v.filled+' filled)':''}</span></div><div className="flex justify-between"><span>Complete positions</span><span>{v.completed.length}</span></div><div className="flex justify-between"><span>Gross P/L</span><strong>{money(v.gross)}</strong></div><div className="flex justify-between"><span>Costs {label==='Orders'?'(configured)':''}</span><span>{money(v.cost)}</span></div><div className="flex justify-between"><span>Net P/L</span><strong>{money(v.net)}</strong></div>{label==='Trades'&&<p className="text-xs text-text-secondary">Reported fees: {money(v.reportedFees)} · commissions: {money(v.reportedCommissions)}</p>}{v.warning&&<p role="alert" className="text-xs text-warning">{v.warning} Remaining history not reconstructed.</p>}{v.open&&<p className="text-xs text-warning">Unclosed execution sequence.</p>}
-   <details className="text-xs"><summary className="cursor-pointer">Reconstructed positions</summary><div className="max-h-64 overflow-auto"><table className="w-full text-left"><thead><tr>{['Exit','Side','Qty','Gross','Net'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{v.completed.map((p,i)=><tr key={i} className="border-t border-border"><td>{new Date(p.exitTime).toLocaleString()}</td><td>{p.direction===1?'Long':'Short'}</td><td>{p.size}</td><td>{money(p.gross)}</td><td>{money(p.net)}</td></tr>)}</tbody></table></div></details></div>)}</div>
+   <details className="text-xs"><summary className="cursor-pointer">Reconstructed positions</summary><div className="max-h-64 overflow-auto"><table className="w-full text-left"><thead><tr>{['Exit','Side','Qty','Gross','Net'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{v.completed.map((p,i)=><tr key={i} className="border-t border-border"><td>{formatDateTimeEST(p.exitTime)}</td><td>{p.direction===1?'Long':'Short'}</td><td>{p.size}</td><td>{money(p.gross)}</td><td>{money(p.net)}</td></tr>)}</tbody></table></div></details></div>)}</div>
   </div>)}
  </section>
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-2">
   <h3 className="font-semibold">Import history</h3>
   {!snapshot.history.length&&<p className="text-sm text-text-secondary">No files processed.</p>}
-  {snapshot.history.map((h,i)=><div key={i} className="border-t border-border py-2 text-sm"><div className="flex flex-wrap justify-between gap-2"><strong className="break-all">{h.name}</strong><span className={h.status==='Imported'?'text-positive':'text-warning'}>{h.status}</span></div><p className="text-xs text-text-secondary">{new Date(h.at).toLocaleTimeString()} · {h.format||'Not imported'} · {h.added} new · {h.duplicates} duplicate</p>{h.error&&<p className="text-xs text-warning">{h.error}</p>}</div>)}
+  {snapshot.history.map((h,i)=><div key={i} className="border-t border-border py-2 text-sm"><div className="flex flex-wrap justify-between gap-2"><strong className="break-all">{h.name}</strong><span className={h.status==='Imported'?'text-positive':'text-warning'}>{h.status}</span></div><p className="text-xs text-text-secondary">{formatDateTimeEST(h.at)} · {h.format||'Not imported'} · {h.added} new · {h.duplicates} duplicate</p>{h.error&&<p className="text-xs text-warning">{h.error}</p>}</div>)}
  </section>
  </div>;
 }
