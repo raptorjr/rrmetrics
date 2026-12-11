@@ -1241,3 +1241,6 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 
 - Native Practice price amendments use a bounded exact-contract order query to retrieve complete parent/child evidence in fewer requests when timestamps and identities permit; existing exact matching and stable snapshots remain. Add copyable direct API request counts for rate-limit diagnosis. No change to mutation permission or recovery guarantees; provider behavior needs acceptance.
+
+
+- Practice native price-only confirmation rechecks filled parents before a fresh matching complete book; successful first verification compares two independent complete working books without duplicating their exact child evidence via another query. Unknown or terminal results retain exact read-only recovery and the durable submission lock.
