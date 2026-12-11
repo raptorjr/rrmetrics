@@ -23,7 +23,7 @@ trade.get('/api/getTrades', requiresLogin, async (c) => {
       WHERE t.user_id = ?`).all(user.id) as Array<{ id: string; broker: string | null }>;
     const providerByTradeId = new Map(tradeProviders.map(row => [row.id, row.broker]));
     for (const item of trades as any[]) {
-      item.provider = item.tradovateSource === 'tradezella' ? 'tradezella' : (providerByTradeId.get(item._id) || null);
+      item.provider = item.tradovateSource === 'csv-test' ? 'csv-test' : item.tradovateSource === 'tradezella' ? 'tradezella' : (providerByTradeId.get(item._id) || null);
     }
 
     // Build account → broker mapping from broker_connections
@@ -60,6 +60,7 @@ trade.get('/api/getTrades', requiresLogin, async (c) => {
       const tradeZellaAccounts = db.prepare(`SELECT DISTINCT account FROM trades
         WHERE user_id = ? AND tradovate_source = 'tradezella' AND account IS NOT NULL AND account != ''`).all(user.id) as any[];
       for (const row of tradeZellaAccounts) accountBrokers[row.account] = 'tradezella';
+      for (const t of trades) if(t.csvTestAccountId&&t.account) accountBrokers[t.account]='csv-test';
 
       // Step 2: For unmatched trade accounts, match by shared prefix with
       // a label-matched account (e.g. AFZEROEV... shares prefix with AFZEROQA...)
