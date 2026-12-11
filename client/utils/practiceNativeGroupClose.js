@@ -16,13 +16,16 @@ function validBody(c,b,route){
 // snapshot. Re-read every exact filled parent, then obtain a fresh complete
 // book. The final snapshot must match the original including timestamps.
 // No mutation is authorized by historical parent evidence alone.
-async function readVerifiedNativeCloseState(c,{lookup,lookupMany,read}){
- if(c.activeContract!==true)return null;
+async function verifyNativeMoveParents(c,{lookup,lookupMany}){
+ if(c.activeContract!==true)return false;
  const shape=candidate(c);
- if(!shape)return null;
+ if(!shape)return false;
  const parents=lookupMany?await lookupMany(shape.groups.map(g=>g.parentId)):await Promise.all(shape.groups.map(g=>lookup(g.parentId)));
- if(!shape.groups.every((g,i)=>parentMatches(parents[i],g,c,shape.position)))return null;
- const latest=await read();
+ return Array.isArray(parents)&&parents.length===shape.groups.length&&shape.groups.every((g,i)=>parentMatches(parents[i],g,c,shape.position));
+}
+async function readVerifiedNativeCloseState(c,options){
+ if(!await verifyNativeMoveParents(c,options))return null;
+ const latest=await options.read();
  return fingerprint(c)===fingerprint(latest)?latest:null;
 }
 async function verifyNativeClosePreflight(c,options){
@@ -152,4 +155,4 @@ function targetDiagnostic(ack,state,evidence){
  const exact=assessTarget(ack,state,evidence);
  return {nativeTargetExit:true,targetStatus:tp?.status??null,targetFillVolume:tp?.fillVolume??null,targetLimitMatches:tp?tp.limitPrice===b.limitPrice:null,targetLimitField:limitField,targetLimitRelation:limitRelation,targetLimitOffsetTicks:limitDelta,originalLimitOffsetTicks:offset(g?.target.limitPrice,b.limitPrice),targetFillOffsetTicks:fillDelta,targetLimitTickAligned:finite(tp?.limitPrice)?priceTicks(tp.limitPrice,c.tickSize)!==null:null,siblingStatus:sl?.status??null,siblingFillVolume:sl?.fillVolume??null,checks,verifiedGroups:exact?.survivingGroups??null,singlePairExitObserved:!!exact};
 }
-module.exports={nativeClose,candidate,validBody,verifyNativeClosePreflight,readVerifiedNativeCloseState,assess,nativeTarget,targetGroup,targetPriceValid,assessTarget,targetDiagnostic,MAX_EXIT_OFFSET_TICKS};
+module.exports={nativeClose,candidate,validBody,verifyNativeClosePreflight,readVerifiedNativeCloseState,verifyNativeMoveParents,assess,nativeTarget,targetGroup,targetPriceValid,assessTarget,targetDiagnostic,MAX_EXIT_OFFSET_TICKS};
