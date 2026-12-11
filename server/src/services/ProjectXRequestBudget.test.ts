@@ -1,0 +1,41 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createProjectXGeneralBudget,ProjectXBudgetError,projectXGeneralRoute} from './ProjectXRequestBudget';
+const URL='https://api.topstepx.com/api/';
+test('counts direct waves and server calls, defers background without starving mirror',()=>{
+ let at=1000;const b=createProjectXGeneralBudget(()=>at);
+ assert.equal(b.reportBrowser({'Order/modify':3,'Account/search':5}),true);
+ assert.equal(b.backgroundWaitMs(),20000);
+ assert.equal(b.reserve('background','Trade/search').allowed,false);
+ assert.equal(b.reserve('mirror','Account/search').allowed,true);
+ assert.equal(b.reserve('foreground','Contract/available').allowed,true);
+ assert.deepEqual(b.snapshot().bySource,{browser:8,mirror:1,foreground:1});
+ at+=20000;assert.equal(b.backgroundWaitMs(),0);
+ assert.equal(b.reserve('background','Trade/search').allowed,true);
+ assert.equal(b.snapshot().attempts,11);
+ at+=41000;assert.equal(b.snapshot().attempts,1);
+});
+test('general quotas share rolling counts and reserve mirror capacity',()=>{
+ let at=1000;const b=createProjectXGeneralBudget(()=>at);
+ for(let i=0;i<5;i++)assert.equal(b.reportBrowser({'Order/v2/query':32}),true);
+ assert.equal(b.snapshot().attempts,160);
+ assert.equal(b.reserve('foreground','Contract/available').allowed,false);
+ for(let i=0;i<10;i++)assert.equal(b.reserve('mirror','Account/search').allowed,true);
+ assert.equal(b.reserve('mirror','Account/search').allowed,false);
+ at+=61000;assert.equal(b.snapshot().attempts,0);assert.equal(b.reserve('mirror','Account/search').allowed,true);
+});
+test('invalid deltas never affect accounting; provider cooldown crosses sources but not history',async()=>{
+ let at=1000,calls=0;const b=createProjectXGeneralBudget(()=>at);
+ for(const counts of [{'unknown':1},{'Order/modify':0},{'Order/modify':33},{'Order/modify':20,'Account/search':20},{'Order/modify':1.5},null])assert.equal(b.reportBrowser(counts),false);
+ assert.equal(b.reportBrowser({}, {route:'unknown',retryAfterMs:60000}),false);assert.equal(b.snapshot().attempts,0);
+ const fetcher=(async(input)=>{calls++;return new Response('',String(input).endsWith('Account/search')?{status:429,headers:{'Retry-After':'90'}}:{status:200});}) as typeof fetch;
+ const mirror=b.wrap('mirror',fetcher),fg=b.wrap('foreground',fetcher);
+ assert.equal((await mirror(URL+'Account/search')).status,429);
+ await assert.rejects(fg(URL+'Contract/available'),e=>e instanceof ProjectXBudgetError&&e.source==='provider'&&e.retryAfterMs===90000);
+ assert.equal((await fg(URL+'History/retrieveBars')).status,200);assert.equal(calls,2);assert.equal(b.snapshot().attempts,1);
+ at+=90000;assert.equal(b.reportBrowser({}, {route:'Order/modify',retryAfterMs:60000}),true);
+ await assert.rejects(mirror(URL+'Account/search'),e=>e instanceof ProjectXBudgetError&&e.source==='provider');
+ assert.equal(b.snapshot().lastRateLimit?.source,'browser');
+ at+=60000;assert.equal((await fg(URL+'Contract/available')).status,200);
+ assert.equal(projectXGeneralRoute(URL+'History/retrieveBars'),null);assert.equal(projectXGeneralRoute(URL+'unrecognized'),'other');assert.equal(projectXGeneralRoute('https://example.com/Account/search'),null);
+});
