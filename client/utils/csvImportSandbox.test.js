@@ -144,7 +144,7 @@ test('mixed-format journal uses disjoint positions and exact matches once',()=>{
  assert.equal(r.positions.length,2);assert.deepEqual(r.positions.map(p=>p.source),['Both','Orders']);
  assert.deepEqual(r.positions.map(p=>p.executionKey),ids);
  assert.equal(r.positions[0].fees+r.positions[0].commissions,r.positions[0].cost);
- assert.equal(r.positions.reduce((sum,p)=>sum+p.net,0),114.4);
+ assert.ok(Math.abs(r.positions.reduce((sum,p)=>sum+p.net,0)-114.4)<1e-8);
 });
 test('conflicting overlapping positions and unknown costs are not published',()=>{
  const s=createStaging();
