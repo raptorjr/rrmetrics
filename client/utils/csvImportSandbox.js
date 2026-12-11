@@ -37,6 +37,7 @@ function createStaging(){
    }catch(e){const entry={name,at,status:'Needs review',error:e.message,added:0,duplicates:0};history.unshift(entry);return entry;}
    finally{if(history.length>100)history.length=100;}
   },
+  reject(name,error){const entry={name,at:Date.now(),status:'Needs review',error,added:0,duplicates:0};history.unshift(entry);if(history.length>100)history.length=100;return entry;},
   snapshot:()=>({records:[...data.values()],history:[...history]}),
   clear:()=>{data.clear();history.length=0;}
  };
