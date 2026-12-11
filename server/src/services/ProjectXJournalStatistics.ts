@@ -3,6 +3,8 @@
 import {createRequire} from 'node:module';
 import type {Db} from '../db/connection';
 import {reconstructProjectXPositions,type ProjectXTradeLeg,type ReconstructedPosition} from './ProjectXReconstruction';
+import {csvTestAudit} from './CsvTestJournal';
+import {planTopstepCsvApiReconciliation, type TopstepCsvAccountBinding} from './TopstepCsvApiReconciliation';
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
 import {matchLiveEntryDrawings} from '../db/live-drawing-evidence';
 import {matchLiveEntryStrategies} from '../db/live-strategy-evidence';
@@ -39,6 +41,22 @@ function readJournalAccount(db:Db,userId:string,connectionId:string,accountId:nu
  const missingCosts=active.some(l=>l.fees===null||l.commissions===null);
  return {...empty,legs,active,positions:reconstructed.positions,lastImportedAt:lastImportedAt||null,missingCosts,status:reconstructed.warnings.length?'incomplete' as const:'available' as const};
 }
+/** Inspect only this owner's saved CSV test account and local ProjectX mirror. */
+export function previewTopstepCsvApiReconciliation(
+ db:Db,owner:string,csvTestAccountId:string,binding:TopstepCsvAccountBinding,overrides:readonly string[]=[],now=Date.now(),
+){
+ const csv=csvTestAudit(db,owner,csvTestAccountId);
+ if(csv.sourceAccount!==binding.sourceAccount)throw Error('The saved CSV source account does not match the binding.');
+ const snapshot=readJournalAccount(db,owner,binding.connectionId,binding.accountId,overrides,now);
+ return {
+  status:snapshot.status,
+  csvIssues:csv.derived.issues,
+  plan:snapshot.legs?planTopstepCsvApiReconciliation(csv.derived.positions,binding,{
+   connectionId:binding.connectionId,accountId:binding.accountId,legs:snapshot.legs,reinstatedVoidedOrderKeys:new Set(overrides),
+  }):null,
+ };
+}
+
 export function readProjectXJournalStatistics(db:Db,userId:string,connectionId:string,accountId:number,overrides:readonly string[]=[],now=Date.now()){
  const {legs,active,positions:completed,...meta}=readJournalAccount(db,userId,connectionId,accountId,overrides,now);
  const day=meta.day;

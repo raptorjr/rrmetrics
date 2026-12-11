@@ -67,6 +67,9 @@ async function run() {
       return route.abort();
     });
     await page.goto(origin);
+    await page.getByRole('button', {name: 'Which Topstep CSV export should I use?'}).click();
+    await page.getByRole('note').getByText(/Use Trades for completed positions and reported costs/).waitFor();
+    await page.getByRole('button', {name: 'Open CSV test import'}).click();
     await page.getByRole('button', {name: 'Choose import folder'}).click();
     await page.getByText('Synthetic CSV folder · Read only').waitFor();
     const alerts = page.getByRole('alert');

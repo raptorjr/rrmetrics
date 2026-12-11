@@ -3,6 +3,7 @@ const {createContext,useContext,useState,useRef,useEffect,useMemo}=React;
 const {MAX_BYTES,createStaging,createFolderScanner}=require('../../utils/csvImportSandbox');
 const {adapters,analyze,discoverCostMarkets,resolveCostRates,reconcileTestPositions}=require('../../utils/topstepCsvAdapter');
 const {formatDateTimeEST,formatTimeEST}=require('../../utils/dateUtils');
+const InfoTooltip=require('../shared/InfoTooltip');
 const CsvTestJournalPanel=require('./CsvTestJournalPanel');
 const {restoreCsvFolder,rememberCsvFolder}=require('../../utils/csvFolderPermission');
 const Context=createContext(null);
@@ -182,4 +183,11 @@ function CsvSandboxPanel({triggerReload}){
  </details></section>
  </div>;
 }
-module.exports={CsvSandboxProvider,CsvSandboxPanel};
+function TopstepCsvImportEntry({onOpen}){
+ const guidance='Use Trades for completed positions and reported costs. Confirm which account it came from. Orders identifies the account and shows execution history. Import both for the same account and overlapping dates to cross-check positions and infer consistent costs. You can use either export on its own.';
+ return <div className="flex flex-wrap items-center gap-2">
+  <button type="button" className={button} onClick={onOpen}>Open CSV test import</button>
+  <InfoTooltip label="Which Topstep CSV export should I use?" text={guidance}/>
+ </div>;
+}
+module.exports={CsvSandboxProvider,CsvSandboxPanel,TopstepCsvImportEntry};

@@ -6,7 +6,7 @@ const { TAG_COLOR_PRESETS } = require('../../utils/tagConstants');
 const Icons = require('../shared/Icons');
 const { useBrokerConnection, TRADOVATE_BROKERS, BROKER_CONFIGS } = require('../../hooks/useBrokerConnection');
 const AccountManagementPanel = require('../settings/AccountManagementPanel');
-const {CsvSandboxPanel}=require('../settings/CsvSandbox');
+const {CsvSandboxPanel,TopstepCsvImportEntry}=require('../settings/CsvSandbox');
 const TradeZellaImportPage = require('./TradeZellaImportPage');
 const HistoricalFuturesProviderPanel = require('../settings/HistoricalFuturesProviderPanel');
 const ThemeSettings=require('../settings/ThemeSettings');
@@ -1116,6 +1116,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                         {brokerHeaderBadge(pxConnections)}
                       </div>
                       <div className="px-5 pb-5 border-t border-border pt-4 space-y-4">
+                        <TopstepCsvImportEntry onOpen={() => setActiveTab('csv-import')} />
                         {(
                           <>
                             {pxConnections.map(conn => (

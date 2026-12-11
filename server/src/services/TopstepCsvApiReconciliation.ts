@@ -13,7 +13,7 @@ type CsvPosition = {
  costSource: 'reported' | 'inferred' | 'configured';
 };
 
-type Binding = {
+export type TopstepCsvAccountBinding = {
  sourceAccount: string;
  connectionId: string;
  accountId: number;
@@ -60,7 +60,7 @@ function executionKey(legs: ProjectXTradeLeg[]) {
 // account. An absent API match does not establish that inserting CSV history is safe.
 export function planTopstepCsvApiReconciliation(
  csvPositions: readonly CsvPosition[],
- binding: Binding,
+ binding: TopstepCsvAccountBinding,
  api: ApiSnapshot,
 ) {
  if(api.accountId !== binding.accountId || api.connectionId !== binding.connectionId ||
