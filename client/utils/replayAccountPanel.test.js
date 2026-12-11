@@ -14,6 +14,6 @@ test('both persistent replay workspaces use the original grouped account selecto
  assert.match(header,/onClick=\{exit\}/);
  assert.match(header,/totals.balance-accountStart/);
  assert.match(header,/onClick=\{toggleFullscreen\}/);
- assert.match(multi,/setInterval\(\(\)=>\{if\(!closing.current&&readyNow\(\)&&!lock.current\)void saveRef.current\(false\);\},5000\)/);
+ assert.match(multi,/setInterval\(\(\)=>\{if\(visibleRef.current&&!closing.current&&readyNow\(\)&&!lock.current\)void saveRef.current\(false\);\},5000\)/);
  assert.match(multi,/if\(!await save\(true\)\)return;\s*await leaveFullscreen\(\);await onSwitchSession\(id\)/);
 });
