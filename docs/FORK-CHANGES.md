@@ -1,3 +1,8 @@
+## Import from Topstep settings
+
+- Open Settings → Topstep → Open CSV import. The first visit explains both exports. Import guide reopens it. The browser remembers a read-only folder per profile. Re-select folders saved before this change.
+- Confirm the source for Trades, then review the automatic preview and choose Import to journal. Each profile retains cost choices by source. Test accounts remain under Isolated test accounts.
+
 ## Topstep journal reconciliation
 
 - Normal CSV history has its own retained evidence, independent of disposable CSV TEST accounts. Journal writes recheck the preview and preserve the original trade ID when API fills arrive. Destructive Topstep cleanup is blocked for linked accounts.

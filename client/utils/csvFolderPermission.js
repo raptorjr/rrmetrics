@@ -15,6 +15,6 @@ function folderStore(mode,operation){
   };
  });
 }
-const restoreCsvFolder=()=>folderStore('readonly',store=>store.get('test-folder'));
-const rememberCsvFolder=handle=>folderStore('readwrite',store=>store.put(handle,'test-folder'));
+const restoreCsvFolder=profile=>folderStore('readonly',store=>store.get('topstep:'+profile));
+const rememberCsvFolder=(handle,profile)=>folderStore('readwrite',store=>store.put(handle,'topstep:'+profile));
 module.exports={restoreCsvFolder,rememberCsvFolder};

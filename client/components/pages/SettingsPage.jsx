@@ -415,6 +415,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
   const [editTagName, setEditTagName] = useState('');
   const [editTagColor, setEditTagColor] = useState('');
 
+  const [showTopstepCsv,setShowTopstepCsv]=useState(false);
   const [expandedBroker, setExpandedBroker] = useState(null);
   const providerConfigurationRef=useRef(null),requestedProviderScroll=useRef(null);
   useLayoutEffect(()=>{
@@ -896,7 +897,6 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
   const tabs = [
     { id: 'providers', label: 'Providers' },
     { id: 'accounts', label: 'Account Management' },
-    { id: 'csv-import', label: 'File imports' },
     { id: 'tags', label: 'Tags' },
     { id: 'preferences', label: 'Preferences' },
     { id: 'security', label: 'Security' },
@@ -1116,7 +1116,8 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                         {brokerHeaderBadge(pxConnections)}
                       </div>
                       <div className="px-5 pb-5 border-t border-border pt-4 space-y-4">
-                        <TopstepCsvImportEntry onOpen={() => setActiveTab('csv-import')} />
+                        <TopstepCsvImportEntry open={showTopstepCsv} onOpen={() => setShowTopstepCsv(value=>!value)} />
+                        {showTopstepCsv && <CsvSandboxPanel triggerReload={triggerReload}/>} 
                         {(
                           <>
                             {pxConnections.map(conn => (
@@ -1480,7 +1481,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
       )}
 
       {activeTab === 'accounts' && <AccountManagementPanel triggerReload={triggerReload} />}
-      {activeTab === 'csv-import' && <CsvSandboxPanel triggerReload={triggerReload}/>}
+
       {activeTab === 'security' && <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3"><h3 className="text-sm font-semibold">Passkeys and browser access</h3><p className="text-sm text-text-secondary">Protect RR Metrics with a passkey, manage registered credentials, or lock this browser. Live and Practice use the same verified session after enrollment.</p><a href="/device-access" className="inline-flex rounded-lg border border-border bg-bg-input px-3 py-2 text-sm font-medium">Manage device access</a></section>}
 
       {/* Tags tab */}

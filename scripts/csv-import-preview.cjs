@@ -48,6 +48,7 @@ async function run() {
       };
     }, {'orders.csv': orders(opening, partial, closing), 'trades.csv': trades});
     const origin = 'http://localhost:41735';
+    let acknowledged=false, savedSettings=null, writes=0;
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       const pathname = url.pathname;
@@ -59,6 +60,23 @@ async function run() {
         if (['/preview.css', '/previewBundle.js'].includes(pathname)) {
           return route.fulfill({path: path.join(output, pathname.slice(1))});
         }
+        if(pathname==='/api/csv/topstep')return route.fulfill({json:{profile:'fixture',acknowledged,accounts:savedSettings?[{name:account,...savedSettings}]:[]}});
+        if(pathname==='/api/csv/topstep/help'){
+          acknowledged=true;
+          return route.fulfill({json:{ok:true}});
+        }
+        if(['/api/csv/topstep/preview','/api/csv/topstep/import'].includes(pathname)){
+          const body=route.request().postDataJSON();
+          const settings={feeMode:body.feeMode,costs:body.costs};
+          const unresolved=body.feeMode==='unknown';
+          if(pathname.endsWith('/import')){
+            if(body.token!=='fixture-token'||body.sourceAccount!==account||body.profile!=='fixture'||body.records.length!==7)errors.push('Invalid journal request');
+            savedSettings=settings;writes++;
+          }
+          return route.fulfill({json:{settings,token:'fixture-token',display:account,accountId:44,scale:1,
+            positions:unresolved?0:2,reported:1,estimated:1,matched:1,added:1,warnings:[],
+            issues:unresolved?[{reason:'Trades fee interpretation required',contract:'MGCH5',count:1,action:'Choose whether reported fees include commissions.'}]:[]}});
+        }
         if (pathname === '/api/csv-test/accounts' && route.request().method() === 'GET') {
           return route.fulfill({json: {accounts: []}});
         }
@@ -69,7 +87,12 @@ async function run() {
     await page.goto(origin);
     await page.getByRole('button', {name: 'Which Topstep CSV export should I use?'}).click();
     await page.getByRole('note').getByText(/Use Trades for completed positions and reported costs/).waitFor();
-    await page.getByRole('button', {name: 'Open CSV test import'}).click();
+    const open=()=>page.getByRole('button',{name:'Open CSV import'}).click();
+    await open();
+    await page.getByRole('dialog',{name:'Import TopstepX history'}).waitFor();
+    await page.getByRole('button',{name:'Got it'}).click();
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    assert.equal(acknowledged,true);
     await page.getByRole('button', {name: 'Choose import folder'}).click();
     await page.getByText('Synthetic CSV folder · Read only').waitFor();
     const alerts = page.getByRole('alert');
@@ -97,12 +120,16 @@ async function run() {
     ));
     await page.getByText('7 source records · 2 journal-ready positions · Net P/L $134.00').waitFor();
     await page.getByText(/1 with reported costs · 1 with estimated costs/).waitFor();
+    assert.equal(writes,0);
+    await page.getByRole('button',{name:'Import to journal'}).click();
+    await page.getByText(/Saved .*1 new positions/).waitFor();
+    assert.equal(writes,1);
     await upload('invalid.csv', orders(order('bad', 50, 'Bid', 'Opening', 201, 0)));
     await alerts.getByText(/invalid.csv: Row 2: Invalid quantity.*select the corrected file/).waitFor();
     assert.equal(await alerts.count(), 1);
     assert.equal(await diagnostics.getAttribute('open'), null);
     await page.getByText('7 source records · 2 journal-ready positions · Net P/L $134.00').waitFor();
-    await page.getByRole('button', {name: 'Clear test preview'}).click();
+    await page.getByRole('button', {name: 'Clear preview'}).click();
     await upload('manual-trades.csv', trades);
     await alerts.getByText(/manual-trades.csv: .*Choose the Trades account above/).waitFor();
     await upload('still-invalid.csv', orders(order('bad', 50, 'Bid', 'Opening', 201, 0)));
@@ -111,10 +138,20 @@ async function run() {
     await page.getByRole('textbox', {name: 'Account name'}).fill(account);
     await page.getByRole('button', {name: 'Use account'}).click();
     await alerts.getByText(/manual-trades.csv: .*Choose the Trades account above/).waitFor({state: 'hidden'});
-    await page.getByText(/2 source records · 0 journal-ready positions/).waitFor();
+    await page.getByText(/2 source records · 1 journal-ready positions/).waitFor();
     assert.equal(await mapping.isEnabled(), false);
     assert.equal(await alerts.getByText(/still-invalid.csv: Row 2: Invalid quantity/).count(), 1);
     assert.equal(await diagnostics.getAttribute('open'), null);
+    await page.reload();
+    await open();
+    await page.getByRole('button',{name:'Choose import folder'}).waitFor();
+    assert.equal(await page.getByRole('dialog').count(),0);
+    assert.equal(await mapping.inputValue(),'');
+    await mapping.selectOption('known:'+account);
+    assert.equal(await page.locator('select').filter({hasText:'Fees already include commissions'}).inputValue(),'separate');
+    await page.getByRole('button',{name:'Import guide'}).click();
+    await page.getByRole('dialog').waitFor();
+    assert.equal(writes,1);
     assert.deepEqual(errors, []);
   } finally {
     try { await browser?.close(); }

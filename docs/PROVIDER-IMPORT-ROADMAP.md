@@ -1,6 +1,6 @@
 # Provider verification and improved file imports
 
-Status: initial isolated browser-only CSV development mode implemented; production journal import and other milestones remain unverified. Continue the existing replay, strategy and analytics roadmap; schedule the milestones below alongside it. Public release should accurately describe which integrations and capabilities are verified. See [PUBLIC-RELEASE-ROADMAP.md](PUBLIC-RELEASE-ROADMAP.md).
+Status: TopstepX journal import implemented on development. Historical milestones below describe earlier limitations. See the final sections for current operation and verification scope. Deployment and practical acceptance pending.
 
 ## Goals
 
@@ -111,3 +111,9 @@ The existing Topstep provider card now links to the isolated CSV test importer a
 ## Transactional journal integration (development, 2026-12-11)
 
 The authenticated Topstep preview and import routes reconcile retained normalized records separately from CSV TEST. The source must be the exact provider account name. A unique original broker name binds a CSV journal to the connection and physical account ID, including on later sync. Display aliases are excluded. One source per profile, USD only, 50,000 retained records per source. A changed identity, correction, ambiguous overlap or lost published position stops the transaction. Backfill the missing history before retrying. Raw API evidence and Live review fingerprints are unchanged. API-only statistics still use physical legs. Normal journal totals apply the connection multiplier once. Replaying sync uses the same matching and cost rules. Linked clear, setup reset and connection removal are refused to protect shared history. No automatic migration from test accounts. Deployment and real-world acceptance remain pending.
+
+## Provider panel and acceptance
+
+Open Topstep in provider settings and choose Open CSV import. Acknowledgment is per authenticated profile. Import guide reopens the explanation. Drop files or choose a read-only folder on HTTPS in Chromium. Handles are browser/profile specific and monitoring resumes manually. Select the exact account for Trades every new batch. Saved names are choices, never automatic assignments. Select a journal source when staging multiple accounts. The automatic server preview combines retained history and new rows. Check the destination and any warnings, then use Import to journal. Repeated imports are safe. Inspect Trading cost settings for unresolved assumptions and per-side overrides. Execution diagnostics, isolated test accounts and history are optional. Existing isolated accounts stay separate. Never submit private exports to CI.
+
+Practical check after owner deployment: use the native folder picker, pause and reopen, compare the destination and totals with the original statement, replay the same period and verify annotations. For an already synced account verify the exact provider name and account number before saving. A supported overlap should show API matches, not new positions. Normal sync should leave counts and notes unchanged. Do not clear a linked account to resolve a discrepancy.

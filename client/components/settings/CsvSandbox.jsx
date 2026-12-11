@@ -6,6 +6,14 @@ const {formatDateTimeEST,formatTimeEST}=require('../../utils/dateUtils');
 const InfoTooltip=require('../shared/InfoTooltip');
 const CsvTestJournalPanel=require('./CsvTestJournalPanel');
 const {restoreCsvFolder,rememberCsvFolder}=require('../../utils/csvFolderPermission');
+const {AppModal}=require('../shared/AppModal');
+const {authFetch}=require('../../helper');
+async function journal(path='',data){
+ const response=await authFetch('/api/csv/topstep'+path,{cache:'no-store',...(data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});
+ const result=await response.json();
+ if(!response.ok)throw Error(result.error||'Could not reach the journal. Retry the import.');
+ return result;
+}
 const Context=createContext(null);
 const initial=()=>({tradesAccount:'',feeMode:'unknown',costs:{}});
 const empty={records:[],history:[]};
@@ -13,6 +21,8 @@ const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-pr
 const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm text-text-primary';
 const money=v=>v==null?'Unknown':v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 function CsvSandboxProvider({children}){
+ const [requested,setRequested]=useState(false);
+ const [prefs,setPrefs]=useState(null),[prefsError,setPrefsError]=useState('');
  const store=useRef(null);if(!store.current)store.current=createStaging();
  const [snapshot,setSnapshot]=useState(empty),[config,setConfig]=useState(initial),configRef=useRef(config);
  const [directory,setDirectory]=useState(null),[enabled,setEnabled]=useState(false),[status,setStatus]=useState(''),[busy,setBusy]=useState(false);
@@ -50,16 +60,21 @@ function CsvSandboxProvider({children}){
  },[enabled,directory]);
  useEffect(()=>{
   alive.current=true;let active=true;
-  restoreCsvFolder().then(handle=>{if(active&&alive.current&&folderEpoch.current===0&&handle){setDirectory(handle);setStatus('Remembered folder. Configure the Trades account if needed, then resume monitoring.');}}).catch(()=>{});
+  if(requested)journal().then(data=>{
+   if(!active)return;
+   setPrefs(data);
+   configure({costs:Object.assign({},...data.accounts.map(a=>a.costs))});
+   return restoreCsvFolder(data.profile).then(handle=>{if(active&&alive.current&&!directory&&handle){setDirectory(handle);setStatus('Remembered folder. Configure the Trades account if needed, then resume monitoring.');}}).catch(()=>{});
+  }).catch(()=>{if(active)setPrefsError('Could not load Topstep preferences. Reload before importing.');});
   return()=>{active=false;alive.current=false;epoch.current++;folderEpoch.current++;scanner.current.reset();};
- },[]);
+ },[requested]);
  const choose=async()=>{
   if(typeof window.showDirectoryPicker!=='function'){setStatus('Folder selection requires a supported browser such as Chrome or Edge on HTTPS or localhost. Use manual upload instead.');return;}
   try{
    const handle=await window.showDirectoryPicker({mode:'read',id:'rr-csv-sandbox'});
    if(!alive.current)return;
    scanner.current.reset();folderEpoch.current++;setDirectory(handle);setEnabled(true);setStatus('Waiting for stable files…');
-   rememberCsvFolder(handle).catch(()=>{});
+   if(prefs)rememberCsvFolder(handle,prefs.profile).catch(()=>{});
   }catch(e){if(e.name!=='AbortError')setStatus('Folder access was not granted. Manual upload is available.');}
  };
  const retryManual=()=>{
@@ -92,7 +107,7 @@ function CsvSandboxProvider({children}){
    if(alive.current){setBusy(false);void retryManual();}
   }
  };
- const clear=()=>{manualWaiting.current.clear();epoch.current++;folderEpoch.current++;setEnabled(false);scanner.current.reset();store.current.clear();const next={...configRef.current,tradesAccount:'',feeMode:'unknown'};configRef.current=next;setConfig(next);publish();setStatus('Test preview cleared. Monitoring paused; choose an account before resuming. Saved journals are unchanged.');};
+ const clear=()=>{manualWaiting.current.clear();epoch.current++;folderEpoch.current++;setEnabled(false);scanner.current.reset();store.current.clear();const next={...configRef.current,tradesAccount:'',feeMode:'unknown'};configRef.current=next;setConfig(next);publish();setStatus('Preview cleared. Monitoring paused; choose an account before resuming. Saved journals are unchanged.');};
  const resume=async()=>{
   if(!directory)return;
   try{
@@ -102,12 +117,56 @@ function CsvSandboxProvider({children}){
  };
  const accounts=useMemo(()=>[...new Set(snapshot.records.filter(r=>r.format==='TopstepX Orders').map(r=>r.account))].sort(),[snapshot]);
  const results=useMemo(()=>analyze(snapshot.records,config),[snapshot,config]);
- return <Context.Provider value={{snapshot,config,configure,directory,enabled,status,busy,choose,add,clear,accounts,results,pause:()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');},resume,retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider>;
+ return <Context.Provider value={{setRequested,prefs,prefsError,setPrefs,snapshot,config,configure,directory,enabled,status,busy,choose,add,clear,accounts,results,pause:()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');},resume,retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider>;
 }
 function CsvSandboxPanel({triggerReload}){
  const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false),[manualDraft,setManualDraft]=useState('');
+ useEffect(()=>{s?.setRequested(true);},[]);
  if(!s)return null;
- const {snapshot,config,configure,results}=s;
+ const {snapshot,config,configure,results,prefs,prefsError,setPrefs}=s;
+ const [help,setHelp]=useState(false),[helpError,setHelpError]=useState('');
+ const [choice,setChoice]=useState(''),[preview,setPreview]=useState(null),[error,setError]=useState(''),[saved,setSaved]=useState(null),[saving,setSaving]=useState(false);
+ const names=useMemo(()=>[...new Set(snapshot.records.map(r=>r.account))],[snapshot.records]);
+ const source=names.length===1?names[0]:names.includes(choice)?choice:'';
+ const options=[...new Set([...s.accounts,...(prefs?.accounts||[]).map(a=>a.name)])];
+ const confirmAccount=tradesAccount=>{
+  const remembered=prefs.accounts.find(a=>a.name===tradesAccount);
+  configure({tradesAccount,feeMode:remembered?.feeMode??'unknown'});
+ };
+ const batch=useMemo(()=>source&&prefs?{sourceAccount:source,records:snapshot.records.filter(r=>r.account===source),
+  profile:prefs.profile,feeMode:config.tradesAccount===source?config.feeMode:'unknown',costs:config.costs}:null,[source,prefs,snapshot.records,config]);
+ useEffect(()=>{
+  let current=true;
+  setError('');setPreview(null);
+  if(!batch)return;
+  const timer=setTimeout(()=>journal('/preview',batch).then(result=>{
+   if(!current)return;
+   if(result.settings.feeMode!=='unknown'&&batch.feeMode==='unknown'&&source===config.tradesAccount){
+    configure({feeMode:result.settings.feeMode});return;
+   }
+   setPreview({batch,result});
+  }).catch(e=>{if(current)setError(e.message);}),250);
+  return ()=>{current=false;clearTimeout(timer);};
+ },[batch]);
+ const report=preview?.batch===batch?preview.result:null;
+ const save=async()=>{
+  if(!report||saving)return;
+  setSaving(true);setError('');
+  try{
+   const result=await journal('/import',{...batch,token:report.token});
+   setSaved(result);
+   setPrefs(old=>({...old,accounts:[...old.accounts.filter(a=>a.name!==source),{name:source,...result.settings}]}));
+   triggerReload?.();
+  }catch(e){setError(e.message);setPreview(null);}finally{setSaving(false);}
+ };
+ const dismiss=async()=>{
+  if(!prefs.acknowledged){
+   try{await journal('/help',{});setPrefs(old=>({...old,acknowledged:true}));}
+   catch{setHelpError('Could not remember this choice. Reload and try again.');return;}
+  }
+  setHelp(false);
+ };
+ if(!prefs)return <p role="status">{prefsError||'Loading Topstep settings…'}</p>;
  const combined=reconcileTestPositions(snapshot.records,config);
  const reported=combined.positions.filter(p=>p.costSource==='reported').length;
  const totalNet=combined.positions.reduce((n,p)=>n+p.net,0);
@@ -115,12 +174,23 @@ function CsvSandboxPanel({triggerReload}){
  const fileProblems=latestFiles.filter(h=>h.status!=='Imported');
  const markets=discoverCostMarkets(snapshot.records),rates=resolveCostRates(snapshot.records,config);
  const accountLocked=snapshot.records.some(r=>r.format==='TopstepX Trades');
- const useManual=manualAccount||(!s.accounts.includes(config.tradesAccount)&&!!config.tradesAccount);
+ const useManual=manualAccount||(!options.includes(config.tradesAccount)&&!!config.tradesAccount);
  const selectedAccount=useManual?'manual':config.tradesAccount?'known:'+config.tradesAccount:'';
  return <div className="space-y-4">
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
-  <div className="flex flex-wrap justify-between gap-2"><h2 className="text-lg font-semibold text-text-primary">CSV import · Development mode</h2><span className="rounded border border-warning/40 px-2 py-1 text-xs text-warning">Isolated test journal</span></div>
-  <p className="text-sm text-text-secondary">Preview data stays in this browser tab until you explicitly save it to a separate persistent CSV test account. Existing API imports are unaffected. The folder selection is remembered on this browser; resume monitoring after reopening.</p>
+  <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-semibold">TopstepX CSV</h2>
+   <button className={button} type="button" onClick={()=>setHelp(true)}>Import guide</button>
+  </div>
+  {(help||!prefs.acknowledged)&&<AppModal title="Import TopstepX history" onCancel={dismiss}>
+   <div className="space-y-3 text-sm">
+    <p><strong>Start with Trades</strong> for completed trades, gross P/L, fees and commissions. It has no account name or detailed order history. Confirm the exact Topstep account name before importing.</p>
+    <p><strong>Orders</strong> identifies the account and includes filled, cancelled and rejected orders. RR reconstructs positions from fills and estimates trading costs for net P/L.</p>
+    <p>For the first import, use both exports for the same account and dates if available. RR checks matching fills and learns consistent rates from Trades. Either file works alone. Overlapping imports reuse existing positions.</p>
+    <p>Use one account per folder. Folder access stays on this device. Resume monitoring after reopening and review the destination before saving.</p>
+    {helpError&&<p role="alert">{helpError}</p>}
+    <button type="button" className={button} onClick={dismiss}>Got it</button>
+   </div>
+  </AppModal>}
   <div className="flex flex-wrap items-center gap-2"><button type="button" className={button} onClick={s.choose}>Choose import folder</button>{s.directory&&<><span className="text-sm">{s.directory.name} · Read only</span><button type="button" className={button} onClick={s.enabled?s.pause:s.resume}>{s.enabled?'Pause monitoring':'Resume monitoring'}</button>{s.enabled&&<button type="button" className={button} onClick={s.retry}>Rescan folder</button>}</>}</div>
   <p role="status" className="text-xs text-text-secondary">{s.status?.kind==='monitoring'?'Monitoring · '+formatTimeEST(s.status.at):s.status||'Choose a folder or drop CSV files below. Monitoring continues while navigating RR.'}</p>
   <div className={'rounded-xl border border-dashed p-5 text-center space-y-2 '+(drag?'border-accent':'border-border')} onDragOver={e=>{e.preventDefault();setDrag(true);}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);void s.add(e.dataTransfer.files);}}>
@@ -129,16 +199,15 @@ function CsvSandboxPanel({triggerReload}){
   </div>
  </section>
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
-  <h3 className="font-semibold">TopstepX adapter</h3>
-  <p className="text-xs text-text-secondary">Recognizes Trades and Orders by their headers. Trades has no account field; configure the exact intended account before importing. Orders reads the account from each row. Timestamps use the offset in the file.</p>
-  <label className="block text-sm">Trades export account<select className={field} value={selectedAccount} disabled={accountLocked} onChange={e=>{const value=e.target.value;setManualAccount(value==='manual');setManualDraft('');configure({tradesAccount:value.startsWith('known:')?value.slice(6):''});}}><option value="">Select account</option>{s.accounts.map(a=><option key={a} value={'known:'+a}>{a}</option>)}<option value="manual">Enter account manually…</option></select></label>
-  {useManual&&<div className="flex flex-wrap items-end gap-2"><label className="block text-sm flex-1">Account name<input className={field} value={accountLocked?config.tradesAccount:manualDraft||config.tradesAccount} disabled={accountLocked} onChange={e=>setManualDraft(e.target.value)} placeholder="Exact account name"/></label>{!accountLocked&&<button type="button" className={button} disabled={!manualDraft.trim()||manualDraft.trim().length>250} onClick={()=>configure({tradesAccount:manualDraft.trim()})}>Use account</button>}</div>}
-  <p className="text-xs text-text-secondary">Select an account detected in Orders exports, or enter an account manually if you only have Trades exports. Account mapping locks after the first Trades import; clear test data to change it. Files waiting for an account are retried automatically after selection.</p>
-  <details className="space-y-3"><summary className="cursor-pointer text-sm font-medium">Trading cost settings{combined.issues.some(i=>/cost|fee/i.test(i.reason))?' · action needed':''}</summary>
+  <h3 className="font-semibold">Account and costs</h3>
+  <label className="block text-sm">Trades export account<select className={field} value={selectedAccount} disabled={accountLocked} onChange={e=>{const value=e.target.value;setManualAccount(value==='manual');setManualDraft('');confirmAccount(value.startsWith('known:')?value.slice(6):'');}}><option value="">Select account</option>{options.map(a=><option key={a} value={'known:'+a}>{a}</option>)}<option value="manual">Enter account manually…</option></select></label>
+  {useManual&&<div className="flex flex-wrap items-end gap-2"><label className="block text-sm flex-1">Account name<input className={field} value={accountLocked?config.tradesAccount:manualDraft||config.tradesAccount} disabled={accountLocked} onChange={e=>setManualDraft(e.target.value)} placeholder="Exact account name"/></label>{!accountLocked&&<button type="button" className={button} disabled={!manualDraft.trim()||manualDraft.trim().length>250} onClick={()=>confirmAccount(manualDraft.trim())}>Use account</button>}</div>}
+  <p className="text-xs text-text-secondary">Trades has no account name. Confirm the exact Topstep name to retry waiting files. Clear the preview to change accounts.</p>
+  <details className="space-y-3"><summary className="cursor-pointer text-sm font-medium">Trading cost settings{(report?.issues??combined.issues).some(i=>/cost|fee/i.test(i.reason))?' · action needed':''}</summary>
   <label className="block text-sm">Trades fee interpretation<select className={field} value={config.feeMode} onChange={e=>configure({feeMode:e.target.value})}><option value="unknown">Not verified — show gross P/L only</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select></label>
   <div className="space-y-2">
    <h4 className="text-sm font-medium">Trading costs by detected market</h4>
-   <p className="text-xs text-text-secondary">For Orders exports only. Rates in USD per contract per side are filled from consistent Trades rows when available; edit to override. Enter 0 for an explicitly zero cost. Reported Trades costs are not changed. Rates are isolated to the selected test account and market.</p>
+   <p className="text-xs text-text-secondary">For Orders exports only. Rates in USD per contract per side are filled from consistent Trades rows when available; edit to override. Enter 0 for an explicitly zero cost. Reported Trades costs are not changed. Rates are isolated to the selected account and market.</p>
    {!markets.length&&<p className="text-sm text-text-secondary">Import a file to discover its markets.</p>}
    {markets.map(m=>{
     const rate=config.costs[m.key]??{},resolved=rates.get(m.key),fee=resolved.fee.value,commission=resolved.commission.value;
@@ -161,13 +230,25 @@ function CsvSandboxPanel({triggerReload}){
   </div></details>
  </section>
  <section className="rounded-xl border border-border bg-bg-surface p-4 space-y-3">
-  <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Staged import</h3><button type="button" className={button} onClick={()=>{setManualAccount(false);setManualDraft('');s.clear();}}>Clear test preview</button></div>
+  <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Staged import</h3><button type="button" className={button} onClick={()=>{setManualAccount(false);setManualDraft('');s.clear();}}>Clear preview</button></div>
   <p className="text-sm text-text-primary">{snapshot.records.length} source records · {combined.positions.length} journal-ready positions{combined.positions.length>0?' · Net P/L $'+money(totalNet):''}</p>
   {combined.positions.length>0&&<p className="text-xs text-text-secondary">{reported} with reported costs · {combined.positions.length-reported} with estimated costs. Staged totals exclude saved history not present in this tab.</p>}
-  {combined.issues.length>0&&<div role="alert" className="space-y-2">{combined.issues.map((i,n)=><div key={n} className="text-sm text-warning"><strong>{i.account} · {i.contract}: {i.reason} ({i.count})</strong><p className="text-xs text-text-secondary">{i.action}</p></div>)}</div>}
+  {!batch&&combined.issues.length>0&&<div role="alert" className="space-y-2">{combined.issues.map((i,n)=><div key={n} className="text-sm text-warning"><strong>{i.account} · {i.contract}: {i.reason} ({i.count})</strong><p className="text-xs text-text-secondary">{i.action}</p></div>)}</div>}
   {fileProblems.length>0&&<div role="alert" className="space-y-1">{fileProblems.map(h=><p key={h.name} className="text-xs text-warning break-words">{h.name}: {h.error} {h.status==='Awaiting account'?'Choose the Trades account above.':'Check the original export, then rescan or select the corrected file.'}</p>)}</div>}
+  {names.length>1&&<label>Journal source<select className={field} value={source} onChange={e=>setChoice(e.target.value)}><option value="">Choose account</option>{names.map(n=><option key={n}>{n}</option>)}</select></label>}
+  {error&&<p role="alert" className="text-sm text-warning">{error} <button className={button} onClick={()=>configure({})}>Retry preview</button></p>}
+  {saved&&<p role="status" className="text-sm text-positive">Saved {saved.display} · {saved.added} new positions · {saved.matched} matched with API</p>}
+  {report&&<div className="space-y-2 text-sm">
+   <p><strong>{report.display}</strong> · {report.accountId?'Topstep #'+report.accountId:'CSV journal · links to the identical Topstep account name on future sync'}{report.scale!==1?' · ×'+report.scale:''}</p>
+   <p>Including saved history · {report.added} new · {report.matched} matched with API · {report.reported} reported / {report.estimated} estimated CSV costs</p>
+   {!!(report.issues.length||report.warnings.length)&&<div role="alert" className="text-warning">
+    {report.issues.map((issue,i)=><p key={i}>{issue.contract} · {issue.reason} ({issue.count}) — {issue.action}</p>)}
+    {report.warnings.map(w=><p key={w}>{w}</p>)}
+   </div>}
+   <button type="button" className={button} disabled={saving||!report.positions||s.busy} onClick={save}>{saving?'Saving…':'Import to journal'}</button>
+  </div>}
   <details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Execution diagnostics ({results.length} contract scopes)</summary>
-  {!results.length&&<p className="text-sm text-text-secondary">No accepted test records.</p>}
+  {!results.length&&<p className="text-sm text-text-secondary">No accepted records.</p>}
   {results.map(r=><div key={JSON.stringify([r.account,r.contract])} className="rounded-lg border border-border p-3 space-y-2">
    <h4 className="font-medium break-words">{r.account} · {r.contract}</h4>
    {r.match&&<p className={'text-xs '+(r.match.exact?'text-positive':'text-text-secondary')}>{r.match.exact?'Exact execution group match':'Different execution coverage'} · {r.match.matched}/{r.match.trades} Trades · {r.match.orders} Orders groups</p>}
@@ -175,7 +256,7 @@ function CsvSandboxPanel({triggerReload}){
    <details className="text-xs"><summary className="cursor-pointer">Reconstructed positions</summary><div className="max-h-64 overflow-auto"><table className="w-full text-left"><thead><tr>{['Exit','Side','Qty','Gross','Net'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{v.completed.map((p,i)=><tr key={i} className="border-t border-border"><td>{formatDateTimeEST(p.exitTime)}</td><td>{p.direction===1?'Long':'Short'}</td><td>{p.size}</td><td>{money(p.gross)}</td><td>{money(p.net)}</td></tr>)}</tbody></table></div></details></div>)}</div>
   </div>)}</details>
  </section>
- <CsvTestJournalPanel snapshot={snapshot} config={config} configure={configure} triggerReload={triggerReload}/>
+ <details><summary className="cursor-pointer text-sm">Isolated test accounts</summary><CsvTestJournalPanel snapshot={snapshot} config={config} configure={configure} triggerReload={triggerReload}/></details>
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-2">
   <details className="space-y-2"><summary className="cursor-pointer font-semibold">Import history ({snapshot.history.length})</summary>
   {!snapshot.history.length&&<p className="text-sm text-text-secondary">No files processed.</p>}
@@ -183,10 +264,10 @@ function CsvSandboxPanel({triggerReload}){
  </details></section>
  </div>;
 }
-function TopstepCsvImportEntry({onOpen}){
+function TopstepCsvImportEntry({onOpen,open}){
  const guidance='Use Trades for completed positions and reported costs. Confirm which account it came from. Orders identifies the account and shows execution history. Import both for the same account and overlapping dates to cross-check positions and infer consistent costs. You can use either export on its own.';
  return <div className="flex flex-wrap items-center gap-2">
-  <button type="button" className={button} onClick={onOpen}>Open CSV test import</button>
+  <button type="button" className={button} aria-expanded={!!open} onClick={onOpen}>{open?'Close CSV import':'Open CSV import'}</button>
   <InfoTooltip label="Which Topstep CSV export should I use?" text={guidance}/>
  </div>;
 }
