@@ -7,6 +7,7 @@ import * as brokerDb from '../db/broker-connections';
 import * as pxConnDb from '../db/projectx-connections';
 import { decrypt } from '../utils/crypto';
 import { ProjectXAPI } from '../services/ProjectXAPI';
+import {projectXGeneralBudget,ProjectXBudgetError,mirrorProjectXFetch,foregroundProjectXFetch,backgroundProjectXFetch} from '../services/ProjectXRequestBudget';
 import { MirrorError, readProjectXMirror, validMirrorTokenExpiry } from '../services/ProjectXAccountMirror';
 import {refreshManagementAnchors,publicManagementAnchor,MANAGEMENT_MAX_AGE,type ManagementAnchor} from '../services/ProjectXManagementAnchors';
 import {validateManagementObservation,saveLiveManagementObservation} from '../db/live-management-evidence';
@@ -341,7 +342,7 @@ live.post('/api/live/mirror',async c=>{
   const px=await pxConnDb.findByBrokerConnectionId(db,id);
   if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
   const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
-  const result=await readProjectXMirror(token,AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(60_000)]),fetch,Date.now,monitorIds(db,id),mirrorAccounts.get(id)?.historyAfter??null);
+  const result=await readProjectXMirror(token,AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(60_000)]),mirrorProjectXFetch,Date.now,monitorIds(db,id),mirrorAccounts.get(id)?.historyAfter??null);
   delay=result.minPollMs;
   if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access has been revoked.'},403);
   if(liveStoredTokenState(db,id,px.access_token)!=='current')return c.json({error:'Provider session changed; refresh account snapshot.'},409);
@@ -354,6 +355,7 @@ live.post('/api/live/mirror',async c=>{
   const {practiceEvidenceAccountIds:_practiceEvidenceAccountIds,...publicResult}=result;
   return c.json({...publicResult,accounts,managementAnchors:managementAnchors.map(publicManagementAnchor)});
  }catch(e){
+  if(e instanceof ProjectXBudgetError){delay=e.retryAfterMs;source=e.source;endpoint=e.source==='provider'?e.route:undefined;return limited(source==='provider'?'provider_rate_limited':'mirror_cooldown',delay,endpoint);}
   if(e instanceof MirrorError){
    if(e.status===429){delay=e.retryAfterMs??60_000;source='provider';endpoint=e.endpoint;return limited('provider_rate_limited',delay,endpoint);}
    if(e.status===401)return c.json({error:'Stored journal session rejected.'},401);
@@ -371,7 +373,7 @@ const archiveRejectedTokens=new Map<string,string>();
 // enrolled market, with the same Live history gate.
 let persistentArchiveRunning=false,archivePreferResearch=true;
 export async function pollPersistentProjectXArchive(db:Db,env:Env){
- if(persistentArchiveRunning||!readLiveAccessDigest())return;
+ if(persistentArchiveRunning||!readLiveAccessDigest()||projectXGeneralBudget.backgroundWaitMs()>0)return;
  const archive=existingProjectXArchive();if(!archive)return;
  persistentArchiveRunning=true;
  let admitted=false;
@@ -379,7 +381,7 @@ export async function pollPersistentProjectXArchive(db:Db,env:Env){
   const acquire=async(target:ArchiveTarget):Promise<ArchivePermit|null>=>{
     const {ownerId,connectionId:id}=target,at=Date.now(),digest=readLiveAccessDigest();
     const free=()=>!chartActive.has(id)&&(chartNext.get(id)??0)<=Date.now()&&!(mirrorNext.get(id)?.source==='provider'&&mirrorNext.get(id)!.until>Date.now());
-    if(admitted||!digest||!free()||!archiveCollectionEnabled(archive,ownerId,id))return null;
+    if(admitted||!digest||!free()||projectXGeneralBudget.backgroundWaitMs()>0||!archiveCollectionEnabled(archive,ownerId,id))return null;
     const connection=await brokerDb.findById(db,id),px=await pxConnDb.findByBrokerConnectionId(db,id);
     if(!connection||connection.owner!==ownerId||connection.broker!=='projectx'||!liveProviderEnabled(db,id)||!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at,at))return null;
     const fingerprint=createHash('sha256').update(px.access_token).digest('hex');
@@ -399,7 +401,7 @@ export async function pollPersistentProjectXArchive(db:Db,env:Env){
    };
   // A metadata refresh consumes this poll's single provider step. Only
   // enrolled roots can be followed; unrelated catalogue entries are ignored.
-  if(await discoverSelectedArchiveRoots(archive,acquire,(token,signal)=>readChartContracts(token,signal)))return;
+  if(await discoverSelectedArchiveRoots(archive,acquire,(token,signal)=>readChartContracts(token,signal,backgroundProjectXFetch)))return;
   if(await collectArchiveRollEvidence(archive,acquire,async(token,contractId,start,end,signal)=>{
     const native:NativeArchiveBatch[]=[];
     await readChartHistoryPage(token,contractId,{timeframe:'1d',before:end,dailyMode:'older'},signal,fetch,Date.now,undefined,start,b=>native.push(b));
@@ -415,7 +417,7 @@ export async function pollPersistentProjectXArchive(db:Db,env:Env){
   }
   // Alternate ordinary collection with research when both queues have
   // work, so a long research backfill cannot starve selected deliveries.
-  if(await collectInitialArchiveHistory(archive,acquire,readExactChartContract,async(token,contractId,start,end,signal)=>{
+  if(await collectInitialArchiveHistory(archive,acquire,(token,id,signal)=>readExactChartContract(token,id,signal,backgroundProjectXFetch),async(token,contractId,start,end,signal)=>{
    const native:NativeArchiveBatch[]=[];
    await readChartHistoryPage(token,contractId,{timeframe:'1d',before:end,dailyMode:'older'},signal,fetch,Date.now,undefined,start,b=>native.push(b));
    if(native.length!==1)throw Error('Invalid initial daily response.');return native[0];
@@ -571,7 +573,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
    return c.json(report);
   }
   const readAt=performance.now(),catalogueCached=!!cached&&now-cached.at<5*60_000;
-  const result=kind==='market-catalogue'?{contracts:catalogueCached&&cached?cached.contracts:await readChartContracts(token,signal,fetch,captureProvider)}:null;
+  const result=kind==='market-catalogue'?{contracts:catalogueCached&&cached?cached.contracts:await readChartContracts(token,signal,foregroundProjectXFetch,captureProvider)}:null;
   if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
   if(result){
    let registryStatus='not-refreshed';
@@ -643,6 +645,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
   }catch{archiveStatus='unavailable';}
   return c.json({...bars,...(representative&&!representativeMap?{representativeVersion:'exact',representativeStatus:'exact-only',nextBefore:null}:{}),archiveStatus,timing:timing('provider',barsReadAt)});
  }catch(e){
+  if(e instanceof ProjectXBudgetError){delay=e.retryAfterMs;return throttle(delay,e.source==='provider'?'provider_rate_limited':'mirror_cooldown');}
   if(e instanceof MirrorError){
    if(e.status===401)return c.json({error:'Stored journal session rejected.'},401);
    if(e.status===429){delay=Math.max(60000,e.retryAfterMs??60000);if(kind==='market-bars'||kind==='market-history-probe')chartHistoryBudget.backoff(delay);return throttle(delay,'provider_rate_limited');}
@@ -710,6 +713,17 @@ live.post('/api/live/market-events',async c=>{
 // relay an order, return the journal bearer, or grant access via cookie alone.
 const credentialRequests:number[]=[];
 let credentialIssuing=false;
+// Advisory counts only, on the existing authorized device grant. No order
+// forwarding, request payloads, credentials, or provider calls.
+live.post('/api/live/provider-traffic',async c=>{
+ if(!liveTradingExpiresAt(c)||!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'Trading authorization required.'},403);
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId;
+ if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Invalid traffic report.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
+ if(!liveTradingExpiresAt(c)||!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},403);
+ if(!projectXGeneralBudget.reportBrowser(body.counts,body.rateLimit??null))return c.json({error:'Invalid traffic report.'},400);
+ return c.json({budget:projectXGeneralBudget.snapshot()});
+});
 // Read-only authorization check, no provider calls or order forwarding.
 live.post('/api/live/trading-authorization',c=>{
  const tradingExpiresAt=liveTradingExpiresAt(c);
