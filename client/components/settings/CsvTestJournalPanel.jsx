@@ -50,7 +50,7 @@ function CsvTestJournalPanel({snapshot,config,configure,triggerReload}){
   <div className="flex flex-wrap items-end gap-2"><label className="block text-sm flex-1">Source account<select className={field} value={target} onChange={e=>setSelected(e.target.value)} disabled={sourceAccounts.length<=1||busy}><option value="">Select staged account</option>{sourceAccounts.map(a=><option key={a} value={a}>{a}</option>)}</select></label><button type="button" className={button} disabled={busy||!target} onClick={save}>Save to test journal</button></div>
   {error&&<p role="alert" className="text-sm text-negative">{error}</p>}
   {notice&&<p role="status" className="text-sm text-positive">{notice}</p>}
-  {report?.issues?.length>0&&<div className="rounded-lg border border-warning/40 p-3 space-y-1"><h4 className="text-sm font-medium text-warning">Import review required</h4>{report.issues.map((issue,i)=><p key={i} className="text-xs text-warning">{issue.contract} · {issue.reason} ({issue.count})</p>)}</div>}
+  {report?.issues?.length>0&&<div className="rounded-lg border border-warning/40 p-3 space-y-1"><h4 className="text-sm font-medium text-warning">Import review required</h4>{report.issues.map((issue,i)=><p key={i} className="text-xs text-warning">{issue.contract} · {issue.reason} ({issue.count}){issue.action?' — '+issue.action:''}</p>)}</div>}
   {!accounts.length&&<p className="text-xs text-text-secondary">No persistent test accounts yet.</p>}
   {accounts.map(a=><div key={a.id} className="rounded-lg border border-border p-3 space-y-2">
    <div className="flex flex-wrap justify-between gap-2"><strong className="text-sm break-all">{a.name}</strong><span className="text-xs text-text-secondary">{a.tradeCount} positions · {a.sourceRecords} source rows</span></div>
