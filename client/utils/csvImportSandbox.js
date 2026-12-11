@@ -13,7 +13,9 @@ function parseCsv(text){
 function recognize(text,adapters,config={}){
  const table=parseCsv(text),matches=adapters.filter(a=>a.detect(table.header));
  if(matches.length!==1)throw Error(matches.length?'Ambiguous CSV format.':'Unrecognized CSV format.');
- const adapter=matches[0],records=table.rows.map((r,i)=>{
+ const adapter=matches[0];
+ adapter.validateConfig?.(config);
+ const records=table.rows.map((r,i)=>{
   try{return adapter.normalize(r,config);}catch(e){throw Error('Row '+(i+2)+': '+e.message);}
  });
  return {format:adapter.id,records};
@@ -34,7 +36,7 @@ function createStaging(){
     if(data.size+incoming.size>MAX_ROWS)throw Error('Test journal row limit reached; clear test data before importing more.');
     for(const [key,r] of incoming)data.set(key,r);
     const entry={name,at,format,added:incoming.size,duplicates,status:'Imported'};history.unshift(entry);return entry;
-   }catch(e){const entry={name,at,status:'Needs review',error:e.message,added:0,duplicates:0};history.unshift(entry);return entry;}
+   }catch(e){const waiting=e.code==='account-required';const entry={name,at,status:waiting?'Awaiting account':'Needs review',code:waiting?e.code:undefined,error:e.message,added:0,duplicates:0};history.unshift(entry);return entry;}
    finally{if(history.length>100)history.length=100;}
   },
   reject(name,error){const entry={name,at:Date.now(),status:'Needs review',error,added:0,duplicates:0};history.unshift(entry);if(history.length>100)history.length=100;return entry;},
@@ -49,6 +51,7 @@ function createFolderScanner({read,accept,maxBytes=MAX_BYTES}){
  let observed=new Map(),done=new Map(),busy=false,generation=0;
  return {
   reset(){generation++;observed.clear();done.clear();},
+  retryWaiting(code){for(const [name,result] of done)if(result.code===code)done.delete(name);},
   async scan(directory){
    if(busy)return;busy=true;const epoch=generation;
    try{
@@ -59,12 +62,12 @@ function createFolderScanner({read,accept,maxBytes=MAX_BYTES}){
      const file=await handle.getFile(),signature=file.size+':'+file.lastModified;
      if(epoch!==generation)return;
      next.set(name,signature);
-     if(observed.get(name)!==signature||done.get(name)===signature)continue;
-     if(file.size>maxBytes){accept(name,null,'File exceeds 8 MB.');done.set(name,signature);continue;}
+     if(observed.get(name)!==signature||done.get(name)?.signature===signature)continue;
+     if(file.size>maxBytes){accept(name,null,'File exceeds 8 MB.');done.set(name,{signature});continue;}
      const content=await read(file),after=await handle.getFile();
      if(epoch!==generation)return;
      if(after.size+':'+after.lastModified!==signature){next.delete(name);continue;}
-     accept(name,content);done.set(name,signature);
+     const result=accept(name,content);done.set(name,{signature,code:result?.code});
     }
     if(epoch===generation){observed=next;for(const name of done.keys())if(!next.has(name))done.delete(name);}
    }finally{busy=false;}
