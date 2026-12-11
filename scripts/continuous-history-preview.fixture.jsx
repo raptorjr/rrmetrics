@@ -6,6 +6,8 @@ const {TradingWorkspaceHeader}=require('../client/components/shared/TradingWorks
 const ProviderConnectionSwitch=require('../client/components/pages/ProviderConnectionSwitch');
 const {ChartWidgetGrid}=require('@tradecanvas/chart/widget');
 const {createReplayPageLoader}=require('../client/utils/replayPageLoader');
+const PersistentMultiMarketWorkspace=require('../client/components/pages/PersistentMultiMarketWorkspace');
+const {ConfirmationProvider}=require('../client/components/shared/AppModal');
 require('../client/styles/globals.css');
 
 const contractId='CON.F.US.MGC.G27';
@@ -60,6 +62,21 @@ function VirtualDailyFixture(){
  </section>;
 }
 
+// Real V3 workspace with its ordinary visible/hidden lifetime; use an
+// isolated deterministic indexed historical source and mocked checkpoint.
+const navStart=Date.UTC(2026,0,5,15),navEnd=navStart+119*60000;
+const navSession={id:'navigation-fixture',accountName:'Fixture account',name:'Fixture backtest',mode:'backtest',sequence:1,startTime:new Date(navStart).toISOString(),endTime:new Date(navEnd).toISOString(),startingBalance:50000,revision:0,checkpoint:null,riskProfile:null};
+const navDatasets=[{instrument:'MNQ',source_symbol:'',data_kind:'ohlcv',timeframe:'1m',start_time:navSession.startTime,end_time:navSession.endTime}];
+function NavigationFixture({onExit}){
+ const [page,setPage]=React.useState('virtual'),[active,setActive]=React.useState(true);
+ return <ConfirmationProvider><div className="flex" data-navigation-fixture>
+  <nav className="w-40 shrink-0 flex flex-col gap-2 p-2">{['virtual','live','dashboard'].map(p=><button key={p} type="button" onClick={()=>setPage(p)}>{'Visit '+p}</button>)}<button type="button" onClick={onExit}>Close navigation fixture</button></nav>
+  <main className="flex-1 min-w-0">
+   {active&&<div hidden={page!=='virtual'} inert={page!=='virtual'?true:undefined} data-virtual-host><PersistentMultiMarketWorkspace visible={page==='virtual'} session={navSession} datasets={navDatasets} onExit={()=>setActive(false)}/></div>}
+   {page!=='virtual'?<p>{page==='live'?'Live page fixture':'Dashboard page fixture'}</p>:!active?<p>Session exited</p>:null}
+  </main>
+ </div></ConfirmationProvider>;
+}
 let savedDrawingFixtureLayout=null;
 function DrawingFixture(){
   const host=React.useRef(null);
@@ -120,13 +137,15 @@ function DrawingFixture(){
 function Fixture() {
   const [live,setLive]=React.useState(false),[virtualDaily,setVirtualDaily]=React.useState(false);
   const [provider,setProvider]=React.useState(false);
-  const [open, setOpen] = React.useState(false),[drawing,setDrawing]=React.useState(false);
+  const [open, setOpen] = React.useState(false),[drawing,setDrawing]=React.useState(false),[navigation,setNavigation]=React.useState(false);
   return <>
     <ProviderConnectionSwitch label="Fixture provider" active={provider} status={provider?'Connected':'Disconnected'} onToggle={async next=>setProvider(next)}/>
     <button type="button" onClick={() => {localStorage.setItem('tcw:tf-favorites',JSON.stringify(['1d']));setLive(true);}}>Open Live fixture</button>
     {live&&<LiveFixture/>}
     <button type="button" onClick={()=>{setLive(false);setVirtualDaily(v=>!v);}}>{virtualDaily?'Close Virtual daily fixture':'Open Virtual daily fixture'}</button>
     {virtualDaily&&<VirtualDailyFixture/>}
+    <button type="button" onClick={()=>{setLive(false);setVirtualDaily(false);setDrawing(false);setNavigation(true);}}>Open Virtual navigation fixture</button>
+    {navigation&&<NavigationFixture onExit={()=>setNavigation(false)}/>}
     <button type="button" onClick={()=>{setLive(false);setVirtualDaily(false);setDrawing(v=>!v);}}>{drawing?'Close drawing fixture':'Open drawing fixture'}</button>
     {drawing&&<DrawingFixture/>}
     <button type="button" onClick={() => setOpen(true)}>Open MGC preview</button>
