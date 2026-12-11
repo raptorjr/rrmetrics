@@ -50,7 +50,7 @@ function accountSettingsFromBody(value: unknown): AccountSetting[] | null {
 function existingRows(db: any, userId: string) {
   return db.prepare(
     `SELECT id, ticker, enter_time, exit_time, enter_price, exit_price, quantity, manual_pl, gross_pl, fees, commissions, account
-     FROM trades WHERE user_id = ?`,
+     FROM trades WHERE user_id = ? AND tradovate_source != 'csv-test'`,
   ).all(userId) as Array<{
     id: string; ticker: string; enter_time: string; exit_time: string;
     enter_price: number; exit_price: number; quantity: number; manual_pl: number | null;
@@ -107,7 +107,7 @@ tradezella.get('/api/tradezella/accounts', requiresLogin, async (c) => {
                AND t.tradovate_source != 'tradezella') AS linkedTrades
      FROM tradezella_accounts a WHERE a.user_id = ? ORDER BY a.source_account_name`,
   ).all(user.id);
-  const rrAccounts = db.prepare('SELECT DISTINCT account FROM trades WHERE user_id = ? AND account IS NOT NULL AND account != \'\' ORDER BY account').all(user.id).map((row: any) => row.account);
+  const rrAccounts = db.prepare('SELECT DISTINCT account FROM trades WHERE user_id = ? AND tradovate_source != \'csv-test\' AND account IS NOT NULL AND account != \'\' ORDER BY account').all(user.id).map((row: any) => row.account);
   return c.json({ accounts, rrAccounts });
 });
 
