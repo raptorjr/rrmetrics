@@ -75,3 +75,28 @@ test('unknown or rejected target attempt requires exact whole-account flat clean
  state={...f.original,positions:[],orders:[]};evidence=f.original.orders.map(o=>({...o,status:3}));
  await engine.reviewFlatRecovery();await engine.confirmFlatRecovery();assert.equal(engine.locked(),false);assert.equal(sends,0);
 });
+
+test('native target diagnostic distinguishes original, missing, fill-price and numeric limit evidence without changing reconciliation',()=>{
+ for(const short of [false,true]){
+  const f=fixture(short);
+  const row=f.evidence[1],old=f.original.orders.find(o=>o.id===row.id);
+  const diag=patch=>targetDiagnostic(f.ack,f.after,[f.evidence[0],patch,...f.evidence.slice(2)]);
+  const original=diag({...row,limitPrice:old.limitPrice});
+  assert.equal(original.targetLimitRelation,'original');
+  assert.equal(original.checks.targetFillWithinRequestedLimit,true);
+  assert.equal(original.checks.targetIdentity,true);
+  assert.equal(original.checks.siblingIdentity,true);
+  assert.equal(original.checks.survivingPairsUnchanged,true);
+  assert.equal(original.singlePairExitObserved,false);
+  assert.equal(diag({...row,limitPrice:null}).targetLimitField,'null');
+  const {limitPrice,...missing}=row;
+  assert.equal(diag(missing).targetLimitField,'absent');
+  assert.equal(diag({...row,limitPrice:row.filledPrice}).targetLimitRelation,'fill-price');
+  assert.equal(diag({...row,filledPrice:short?3781:3779}).checks.targetFillWithinRequestedLimit,false);
+  assert.equal(diag({...row,limitPrice:row.limitPrice+1e-10}).targetLimitRelation,'requested-tick-equivalent');
+  assert.equal(diag({...row,limitPrice:row.limitPrice+1e-10}).singlePairExitObserved,false);
+  const changed=targetDiagnostic(f.ack,{...f.after,orders:f.after.orders.map((o,i)=>i===0?{...o,stopPrice:o.stopPrice+.1}:o)},f.evidence);
+  assert.equal(changed.checks.survivingPairsUnchanged,false);
+  assert.equal(JSON.stringify(original).includes(String(old.limitPrice)),false);
+ }
+});

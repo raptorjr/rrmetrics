@@ -111,7 +111,22 @@ function targetDiagnostic(ack,state,evidence){
  if(!nativeTarget(ack))return {};
  const g=targetGroup(ack.context,ack.command.body);
  const tp=Array.isArray(evidence)?evidence.find(r=>r?.id===g?.target.id):null,sl=Array.isArray(evidence)?evidence.find(r=>r?.id===g?.stop.id):null;
+
+ // Diagnostics only. Never use these observations to authorize a send or
+ // relax the terminal limit equality rule. Copy no raw IDs, absolute
+ // prices, timestamps, provider text or credentials.
+ const c=ack.context,b=ack.command.body,shape=candidate(c);
+ const finite=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
+ const offset=(value,base)=>{
+  if(!finite(value)||!finite(base)||!finite(c.tickSize))return null;
+  const ticks=(value-base)/c.tickSize;
+  return Number.isFinite(ticks)&&Math.abs(ticks)<=100000?Math.round(ticks*1000000)/1000000:null;
+ };
+ const limitDelta=offset(tp?.limitPrice,b.limitPrice),fillDelta=offset(tp?.filledPrice,b.limitPrice);
+ const limitField=!tp?'no-row':!Object.hasOwn(tp,'limitPrice')?'absent':tp.limitPrice===null?'null':!finite(tp.limitPrice)?'invalid':'numeric';
+ const limitRelation=limitField!=='numeric'?limitField:tp.limitPrice===b.limitPrice?'requested-exact':limitDelta===0?'requested-tick-equivalent':tp.limitPrice===g?.target.limitPrice?'original':tp.limitPrice===tp.filledPrice?'fill-price':'other';
+ const checks={targetIdentity:!!g&&same(g.target,tp,c),targetRecent:!!tp&&recent(tp,ack),targetFillWithinRequestedLimit:fillDelta===null?null:shape?.position.type===1?tp.filledPrice>=b.limitPrice-1e-8:tp.filledPrice<=b.limitPrice+1e-8,siblingIdentity:!!g&&same(g.stop,sl,c),siblingRecent:!!sl&&recent(sl,ack),siblingPriceUnchanged:!!g&&!!sl&&samePrice(g.stop,sl),targetAbsentFromWorking:!!g&&!state.orders.some(o=>o.id===g.target.id),siblingAbsentFromWorking:!!g&&!state.orders.some(o=>o.id===g.stop.id),survivingPairsUnchanged:!!shape&&!!g&&Array.isArray(evidence)&&state.orders.length===2*(shape.groups.length-1)&&shape.groups.filter(x=>x.parentId!==g.parentId).every(x=>[x.target,x.stop].every(o=>active(o,state.orders.find(r=>r.id===o.id),c)&&active(o,evidence.find(r=>r?.id===o.id),c)))};
  const exact=assessTarget(ack,state,evidence);
- return {nativeTargetExit:true,targetStatus:tp?.status??null,targetFillVolume:tp?.fillVolume??null,targetLimitMatches:tp?tp.limitPrice===ack.command.body.limitPrice:null,siblingStatus:sl?.status??null,siblingFillVolume:sl?.fillVolume??null,verifiedGroups:exact?.survivingGroups??null,singlePairExitObserved:!!exact};
+ return {nativeTargetExit:true,targetStatus:tp?.status??null,targetFillVolume:tp?.fillVolume??null,targetLimitMatches:tp?tp.limitPrice===b.limitPrice:null,targetLimitField:limitField,targetLimitRelation:limitRelation,targetLimitOffsetTicks:limitDelta,originalLimitOffsetTicks:offset(g?.target.limitPrice,b.limitPrice),targetFillOffsetTicks:fillDelta,targetLimitTickAligned:finite(tp?.limitPrice)?priceTicks(tp.limitPrice,c.tickSize)!==null:null,siblingStatus:sl?.status??null,siblingFillVolume:sl?.fillVolume??null,checks,verifiedGroups:exact?.survivingGroups??null,singlePairExitObserved:!!exact};
 }
 module.exports={nativeClose,candidate,validBody,verifyNativeClosePreflight,assess,nativeTarget,targetGroup,targetPriceValid,assessTarget,targetDiagnostic,MAX_EXIT_OFFSET_TICKS};
