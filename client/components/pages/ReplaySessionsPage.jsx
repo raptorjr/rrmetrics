@@ -67,7 +67,7 @@ function SessionActions({session,disabled,onAction,onStatistics,onHistory}){
     </div>,document.body)}
   </>;
 }
-function ReplaySessionsPage({onStatistics}) {
+function ReplaySessionsPage({onStatistics,visible=true}) {
   const [sessions,setSessions] = useState([]), [datasets,setDatasets] = useState([]);
   const [active,setActive] = useState(null), [creating,setCreating] = useState(false), [busy,setBusy] = useState(true);
   const [error,setError] = useState(''), [filter,setFilter] = useState('all');
@@ -109,6 +109,13 @@ function ReplaySessionsPage({onStatistics}) {
       setSessions(a.sessions);setDatasets(b.datasets || []);setPracticeAvailability(c);
     } catch(e) {setError(e.message);} finally {setBusy(false);}
   };
+  // Refresh the list when revisiting it after importing data elsewhere,
+  // but never reload or replace an open replay session during navigation.
+  const wasVisible=useRef(visible);
+  useEffect(()=>{
+    if(visible&&!wasVisible.current&&!active&&!preview&&!history)void load();
+    wasVisible.current=visible;
+  },[visible]);
   useEffect(()=>{
     void load();void loadRiskProfiles();
     let cancelled=false;
@@ -205,18 +212,18 @@ function ReplaySessionsPage({onStatistics}) {
     if(session.sealed||session.status==='completed'||session.accountStatus==='depleted')throw Error('This session is read-only. Open its trade history from the session list.');
     setActive(await compatibleReplaySession(session));
   };
-  if(preview)return <MultiMarketPreviewWorkspace key={preview.id} session={preview} datasets={datasets} onExit={()=>setPreview(null)}/>;
-  if(active&&usePersistentMultiMarket(datasets,active))return <PersistentMultiMarketWorkspace key={active.id} session={active} datasets={datasets} sessions={sessions.filter(s=>s.mode===active.mode&&!s.sealed&&s.status!=='completed'&&s.accountStatus!=='depleted')} onSwitchSession={switchSession} onExit={()=>{setActive(null);void load();}}/>;
-  if(active) return <Workspace key={active.id} session={active} sessions={sessions.filter(s=>s.mode===active.mode&&!s.sealed&&s.status!=='completed'&&s.accountStatus!=='depleted')} onSwitchSession={switchSession} onExit={()=>{setActive(null);void load();}}/>;
-  if(history)return <div className="space-y-4">
+  if(preview)return <MultiMarketPreviewWorkspace visible={visible} key={preview.id} session={preview} datasets={datasets} onExit={()=>setPreview(null)}/>;
+  if(active&&usePersistentMultiMarket(datasets,active))return <PersistentMultiMarketWorkspace visible={visible} key={active.id} session={active} datasets={datasets} sessions={sessions.filter(s=>s.mode===active.mode&&!s.sealed&&s.status!=='completed'&&s.accountStatus!=='depleted')} onSwitchSession={switchSession} onExit={()=>{setActive(null);void load();}}/>;
+  if(active) return <Workspace visible={visible} key={active.id} session={active} sessions={sessions.filter(s=>s.mode===active.mode&&!s.sealed&&s.status!=='completed'&&s.accountStatus!=='depleted')} onSwitchSession={switchSession} onExit={()=>{setActive(null);void load();}}/>;
+  if(history)return <div className="space-y-4 p-6 lg:p-8">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold text-text-primary">{history.name} · Trade history</h2><p className="text-sm text-text-muted">{history.accountName} · Session {history.sequence} · Saved executions, read-only · Editable reviews{history.accountStatus==='depleted'?' · Capital exhausted':''}</p></div><button type="button" className={secondary} onClick={()=>{setHistory(null);void load();}}>← Virtual Trading</button></div>
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{[['Session starting balance',money(history.startingBalance)],['Saved balance',money(history.balance)],['Session realized P/L',money(history.realizedPnl)],['Completed trades',history.tradeCount]].map(([label,value])=><div key={label} className="rounded-xl border border-border bg-bg-surface p-3"><div className="text-xs text-text-secondary">{label}</div><div className="text-lg font-semibold text-text-primary tabular-nums">{value}</div></div>)}</div>
     <div className="rounded-xl border border-border bg-bg-surface p-3"><p className="text-xs text-text-secondary mb-3">Balance and realized P/L include partial exits on any still-open position. The history below contains only completed trades; unrealized P/L is excluded.</p><ReplayTradeHistory trades={history.trades} session={history} showMarket={[2,3].includes(history.checkpoint?.version)}/></div>
   </div>;
   const groups=groupReplaySessions(sessions,filter);
-  return <div className="space-y-4">
+  return <div className="space-y-4 p-6 lg:p-8">
     <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><h1 className="text-2xl font-bold text-text-primary">Virtual Trading</h1><button type="button" className="dashboard-tile-icon-button shrink-0" aria-label="About Virtual Trading" onClick={()=>{setWelcomeError('');setWelcome(true);}}>?</button></div><div className="flex flex-wrap gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>openCreate('backtest')}>+ Create backtest</button><button type="button" className={primary} disabled={busy} onClick={()=>openCreate('practice')}>+ Create account</button></div></div>
-    {welcome&&!creating&&!action&&!info&&<AppModal title="Welcome to Virtual Trading" onCancel={dismissWelcome} busy={welcomeBusy}>
+    {visible&&welcome&&!creating&&!action&&!info&&<AppModal title="Welcome to Virtual Trading" onCancel={dismissWelcome} busy={welcomeBusy}>
       <div className="space-y-4 text-sm text-text-secondary">
         <p className="italic">Practice. Refine. Evolve.</p>
         <p>Our goal is to help you develop as a trader, not just test a trading strategy.</p>
@@ -229,7 +236,7 @@ function ReplaySessionsPage({onStatistics}) {
     </AppModal>}
     {info&&<AppModal title="Historical data required" onCancel={()=>setInfo('')}><p className="text-sm text-text-secondary">{info}</p><div className="flex justify-end mt-4"><button type="button" autoFocus className={primary} onClick={()=>setInfo('')}>OK</button></div></AppModal>}
     {error&&<div role="alert" className="text-sm text-negative">{error}</div>}
-    {action&&<AppModal title={action.kind==='rename'?'Rename session':action.kind==='deleteAccount'?'Delete virtual account?':'Delete session?'} busy={actionBusy} onCancel={closeAction}><form onSubmit={confirmAction} className="space-y-4">
+    {visible&&action&&<AppModal title={action.kind==='rename'?'Rename session':action.kind==='deleteAccount'?'Delete virtual account?':'Delete session?'} busy={actionBusy} onCancel={closeAction}><form onSubmit={confirmAction} className="space-y-4">
       {action.kind==='rename'?<label className="block text-sm text-text-secondary">Session name<input autoFocus required maxLength={120} className={input+' mt-1'} value={renameName} disabled={actionBusy} onChange={e=>setRenameName(e.target.value)}/></label>:action.kind==='deleteAccount'?<div className="text-sm space-y-2"><p>Delete <strong className="break-words">{action.group.name}</strong>?</p><p className="text-text-secondary">This permanently removes this virtual account, all {action.group.sessionCount} sessions, {action.group.tradeCount} completed trades, positions, orders and saved charts. Imported market data and other accounts are not affected.</p></div>:<div className="text-sm space-y-2"><p>Delete <strong className="break-words">{action.session.name}</strong>?</p><p className="text-text-secondary">{action.session.sessionCount===1?'This is the only session. Its virtual account will also be deleted.':'Only the latest session can be deleted. The account will return to the preceding session’s saved balance and that session can be resumed.'} This permanently removes the selected session’s trades, orders, positions and chart state. Imported market data is unaffected.</p></div>}
       {actionError&&<p role="alert" className="text-sm text-negative">{actionError}</p>}
       <div className="flex justify-end gap-2"><button autoFocus={action.kind!=='rename'} type="button" className={secondary} disabled={actionBusy} onClick={closeAction}>Cancel</button><button type="submit" disabled={actionBusy||(action.kind==='rename'&&!renameName.trim())} className={action.kind==='rename'?primary:'bg-negative text-white rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-40'}>{actionBusy?'Working…':action.kind==='rename'?'Save':action.kind==='deleteAccount'?'Delete account':'Delete session'}</button></div>
