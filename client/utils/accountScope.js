@@ -4,7 +4,7 @@ const emptyReplay=()=>({accounts:[],trades:[],practicePeriods:[]});
 function filterAccountDomain(trades,mode,selected,accountBrokers={}){
   const domain=(trades||[]).filter(t=>mode==='backtesting'?t.domain==='backtesting':t.domain!=='backtesting');
   if(selected.includes(NO_ACCOUNTS))return [];
-  return selected.length?domain.filter(t=>selected.includes(getTradeAccountKey(t,accountBrokers))):domain;
+  return selected.length?domain.filter(t=>selected.includes(getTradeAccountKey(t,accountBrokers))):domain.filter(t=>t.tradovateSource!=='csv-test');
 }
 function filterReplayAccounts(accounts,selected){
   return (accounts||[]).filter(a=>!selected.includes(NO_ACCOUNTS)&&(!selected.length||selected.includes(a.key)));
