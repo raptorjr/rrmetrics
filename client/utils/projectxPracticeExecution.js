@@ -351,7 +351,12 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    const ticket=Object.freeze({nativeBatchMove:true,route:'Order/modify',body:Object.freeze({...plan.steps[0].body}),nativeUnitMove:true,protectedClose:true,
     moveQuantity:action.moveQuantity,exitKind:action.exitKind,previousPrice:action.previousPrice,newPrice:action.price,
     steps:Object.freeze(plan.steps.map(step=>Object.freeze({orderId:step.body.orderId,previousPrice:step.action.previousPrice,newPrice:step.action.price})))});
-   batchReview={ticket,plan,tickSize:context.tickSize,until:now()+PREVIEW_MS};
+   // Preserve the already reviewed first-step fingerprint and expiry.
+   // Confirmation still performs its own fresh whole-book and parent reads.
+   const first=plan.steps[0].action;
+   review(first,preparePracticeCommand(first,context),context);
+   batchReview={ticket,plan,tickSize:context.tickSize,until:pending.until,firstReview:pending};
+   pending=null;
    return ticket;
   }finally{busy=false;}
  }
@@ -359,22 +364,40 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   ready();const entry=batchReview;batchReview=null;pending=null;
   if(!entry||entry.ticket!==ticket||now()>=entry.until)fail('Practice confirmation expired.');
   const {plan,tickSize}=entry,totalSteps=plan.steps.length,until=now()+45000;
-  let completedSteps=0,reason=null;
+  let completedSteps=0,reason=null,baseline=null;
   // Called only inside one exclusive browser submission guard. Each
   // acknowledged step owns a normal durable record until verified.
   // Reload/disconnect stops the in-memory batch; it is never replayed.
   for(const step of plan.steps){
    try{
-    if(!active()||now()>=until||!nativeUnitMove.batchMarketValid(plan,getTrailMarketPrice?.(),tickSize))fail('Native batch expired or market changed.');
-    const reviewed=await preview({...step.action,marketPrice:getTrailMarketPrice?.()});
+    const mark=getTrailMarketPrice?.();
+    if(!active()||now()>=until||!nativeUnitMove.batchMarketValid(plan,mark,tickSize))fail('Native batch expired or market changed.');
+    // Do not repeat the complete preview network round trip for each step.
+    // First use the exact user-reviewed fingerprint; later use the previous
+    // step's independently verified second snapshot as the review baseline.
+    // Neither baseline grants send authority: confirmPracticeCommand still
+    // reads the current book, compares the fingerprint/command, checks every
+    // native parent, reads another stable book, and rechecks the live price.
+    let reviewed;
+    diagnostic=null;flatReview=null;
+    if(completedSteps===0){
+     pending={...entry.firstReview,action:{...entry.firstReview.action,marketPrice:mark}};
+     reviewed=pending.ticket;
+    }else{
+     if(nativeUnitMove.nativeMoveBook(baseline)?.key!==step.action.bookKey)fail('Native batch baseline changed.');
+     const action={...step.action,marketPrice:mark};
+     reviewed=review(action,preparePracticeCommand(action,baseline),baseline);
+    }
     if(canonical(reviewed.body)!==canonical(step.body)||now()>=until||!nativeUnitMove.batchMarketValid(plan,getTrailMarketPrice?.(),tickSize))fail('Native batch state or market changed.');
     await confirmPracticeCommand(reviewed,until);
     const verified=await reconcile({release:true});
     if(verified.outcome!=='native-unit-moved'||verified.locked){reason='unverified-step';break;}
     completedSteps++;
     if(nativeUnitMove.nativeMoveBook(verified.state)?.key!==step.afterKey){reason='book-changed';break;}
+    baseline=verified.state;
    }catch{reason=uncertain?'unverified-step':'preflight-stopped';break;}
   }
+  pending=null;
   const outcome=completedSteps===totalSteps&&!reason?'native-batch-moved':null;
   const report={...(diagnostic??{}),nativeUnitMove:true,nativeBatchMove:true,outcome,completedSteps,totalSteps,exactAmendmentVerified:!!outcome,batchStoppedReason:reason};
   diagnostic=report;
