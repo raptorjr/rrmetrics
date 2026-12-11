@@ -19,16 +19,17 @@ async function readNativeOrderSet({context,ids,parents=false,query,lookup,now=Da
 }
 // Only allowlisted endpoint counts and rate-limit status. Never record
 // request/response bodies, headers, credentials, IDs, or prices.
-function createPracticeRequestTrace(fetcher,now=Date.now){
+function createPracticeRequestTrace(fetcher,now=Date.now,observe){
  const records=[];let last429=null;
  const routes=new Set(['Auth/loginKey','Account/search','Contract/searchById','Order/v2/query','Order/searchOpen','Position/searchOpen','Order/searchById','Order/search','Trade/search','Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract']);
  const prune=at=>{while(records.length&&(records[0].at<=at-60000||records.length>1000))records.shift();};
  const fetch=async(url,options)=>{
   const at=now(),prefix='https://api.topstepx.com/api/',name=typeof url==='string'&&url.startsWith(prefix)?url.slice(prefix.length):'';
   if(!routes.has(name))return fetcher(url,options);
-  prune(at);records.push({at,route:name});prune(at);
+  const notify=(event,delay)=>{try{observe?.(name,event,delay);}catch{}};
+  prune(at);records.push({at,route:name});prune(at);notify('attempt');
   const response=await fetcher(url,options);
-  if(response?.status===429)last429={route:name,at:now()};
+  if(response?.status===429){last429={route:name,at:now()};const raw=response.headers?.get?.('Retry-After')??'',ms=/^\d+$/.test(raw.trim())?Number(raw)*1000:raw?Date.parse(raw)-now():0;notify('rate-limit',Math.max(60000,Math.min(86400000,Number.isFinite(ms)?Math.ceil(ms):0)));}
   return response;
  };
  const report=()=>{const at=now();prune(at);const byRoute={};for(const r of records)byRoute[r.route]=(byRoute[r.route]??0)+1;return {windowSeconds:60,attempts:records.length,byRoute,lastRateLimit:last429&&at>=last429.at&&at-last429.at<60000?last429.route:null};};
