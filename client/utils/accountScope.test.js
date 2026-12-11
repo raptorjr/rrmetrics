@@ -50,3 +50,11 @@ test('shared strategy and risk management catalogue navigation is account neutra
  for(const page of ['strategy','risk-management']){assert.equal(tradingPage(page),false);assert.equal(analyticsPage(page),false);}
  assert.equal(tradingPage('trades'),true);
 });
+
+test('CSV test accounts are explicit opt-in and cannot change default journal statistics',()=>{
+ const real={account:'Practice',manualPL:10,ticker:'MGC',quantity:1}, csv={...real,account:'[CSV TEST] Practice',manualPL:40,tradovateSource:'csv-test',csvTestAccountId:'test-account'};
+ assert.equal(getTradeAccountKey(csv),'csv-test::test-account');
+ assert.deepEqual(filterAccountDomain([real,csv],'trading',[]),[real]);
+ assert.deepEqual(filterAccountDomain([real,csv],'trading',['csv-test::test-account']),[csv]);
+ assert.deepEqual(filterAccountDomain([real,csv],'trading',['manual::Practice']),[real]);
+});
