@@ -1256,3 +1256,6 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 
 - Check observed API capacity before a confirmed multi-amendment native move, allowing conservative room for REST fallback. A known cooldown or insufficient observed capacity stops before any mutation and leaves the gesture single-use. Read-only recovery and single-order management are not restricted by this admission check.
+
+
+- Native Practice price-only movement uses recent exact book planning, reuses short-lived filled-parent evidence for unchanged topology, and verifies exact successful amendments with one complete fresh provider book. Saved Modify confirmation preference now applies to these bounded native moves; other native review requirements and unresolved-outcome recovery remain unchanged. Shared observed capacity reflects the cheaper fallback.
