@@ -211,3 +211,26 @@ test('batch rate-limit failure never retries or sends the next amendment',async(
   assert.equal(f.get().sends,sent);
  }
 });
+
+const {readNativeOrderSet,createPracticeRequestTrace}=require('./practiceNativeOrderReads');
+test('native bulk reads preserve exact identities and require complete scoped results',async()=>{
+ const f=fixture(false,3),c={...f.original,orders:f.original.orders.map(o=>({...o,creationTimestamp:new Date(sentAt-1000).toISOString()}))};
+ const parents=[10,20,30].map(id=>({id,accountId,contractId,status:2}));
+ for(const parentMode of [true,false]){
+  const rows=parentMode?parents:c.orders,ids=rows.map(r=>r.id);let queries=0,lookups=0;
+  const options={context:c,ids,parents:parentMode,now:()=>sentAt,lookup:async id=>{lookups++;return rows.find(r=>r.id===id);},query:async body=>{queries++;assert.equal(body.filter.accountId,accountId);assert.equal(body.filter.contractId,contractId);assert.deepEqual(body.filter.statuses,parentMode?[2]:undefined);assert.equal(body.includeTotalCount,true);return {orders:rows.slice().reverse(),totalCount:rows.length};}};
+  assert.deepEqual(await readNativeOrderSet(options),rows);assert.equal(queries,1);assert.equal(lookups,0);
+  assert.deepEqual(await readNativeOrderSet({...options,query:async()=>({orders:rows.slice(1),totalCount:rows.length})}),rows);assert.equal(lookups,ids.length);
+  await assert.rejects(readNativeOrderSet({...options,query:async()=>({orders:[...rows,{...rows[0]}],totalCount:rows.length+1})}));
+  await assert.rejects(readNativeOrderSet({...options,query:async()=>({orders:rows.map(r=>({...r,accountId:accountId+1})),totalCount:rows.length})}));
+  await assert.rejects(readNativeOrderSet({...options,query:async()=>{throw Error('HTTP 429');}}));assert.equal(lookups,ids.length);
+  assert.deepEqual(await readNativeOrderSet({...options,context:f.original}),rows);assert.equal(lookups,ids.length*2);assert.equal(queries,1);
+ }
+});
+test('direct request trace counts attempts by allowlisted route and expires without leaking bodies',async()=>{
+ let at=sentAt;const trace=createPracticeRequestTrace(async url=>{if(url.endsWith('Order/searchById'))throw Error('offline');return {status:url.endsWith('Account/search')?429:200};},()=>at);
+ const request=route=>trace.fetch('https://api.topstepx.com/api/'+route,{headers:{Authorization:'secret'},body:'secret account'});
+ await request('Account/search');await request('Order/modify');await assert.rejects(request('Order/searchById'));await request('unknown');
+ assert.deepEqual(trace.report(),{windowSeconds:60,attempts:3,byRoute:{'Account/search':1,'Order/modify':1,'Order/searchById':1},lastRateLimit:'Account/search'});
+ at+=60000;assert.deepEqual(trace.report(),{windowSeconds:60,attempts:0,byRoute:{},lastRateLimit:null});
+});
