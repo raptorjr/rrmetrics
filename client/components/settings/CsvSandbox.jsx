@@ -16,7 +16,7 @@ function CsvSandboxProvider({children}){
  const publish=()=>{if(alive.current)setSnapshot(store.current.snapshot());};
  const accept=(name,text,error)=>{
   if(!alive.current)return;
-  store.current.import(error?'':text,name,adapters,configRef.current);publish();
+  if(error)store.current.reject(name,error);else store.current.import(text,name,adapters,configRef.current);publish();
  };
  const scanner=useRef(null);if(!scanner.current)scanner.current=createFolderScanner({read:f=>f.text(),accept});
  const configure=changes=>{
