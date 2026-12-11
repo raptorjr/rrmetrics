@@ -3,7 +3,7 @@ import { generateId } from '../utils/id';
 import { createHash } from 'node:crypto';
 
 // Reuse the pure CSV reconstruction functions, not a separate implementation.
-const {reconcileTestPositions,configuredRate,costKey,costMarket,rootFor}=require('../../../client/utils/topstepCsvAdapter.js') as any;
+const {reconcileTestPositions,configuredRate,costKey,rootFor}=require('../../../client/utils/topstepCsvAdapter.js') as any;
 export const CSV_TEST_SOURCE='csv-test';
 const MAX_ROWS=50_000,MAX_PAYLOAD=32*1024*1024;
 type Row=Record<string,any>;
@@ -45,7 +45,7 @@ function cleanCosts(v:any,account:string,records:Row[]):Record<string,{fee:numbe
  return result;
 }
 export function listCsvTestAccounts(db:Db,user:string){
- return (db.prepare('SELECT id,source_name,display_name,fee_mode,costs_json,updated_at,records_json FROM csv_test_accounts WHERE user_id=? ORDER BY display_name').all(user) as Account[]).map(a=>({id:a.id,sourceAccount:a.source_name,name:a.display_name,feeMode:a.fee_mode,costs:JSON.parse(a.costs_json),updatedAt:a.updated_at,sourceRecords:JSON.parse(a.records_json).length,tradeCount:(db.prepare("SELECT COUNT(*) AS n FROM trades WHERE user_id=? AND tradovate_source='csv-test' AND projectx_trade_id=?").get(user,a.id) as {n:number}).n}));
+ return (db.prepare('SELECT id,source_name,display_name,fee_mode,costs_json,updated_at,records_json FROM csv_test_accounts WHERE user_id=? ORDER BY display_name').all(user) as Account[]).map(a=>({id:a.id,sourceAccount:a.source_name,name:a.display_name,feeMode:a.fee_mode,costs:JSON.parse(a.costs_json),updatedAt:a.updated_at,sourceRecords:JSON.parse(a.records_json).length,tradeCount:(db.prepare("SELECT COUNT(*) AS n FROM trades WHERE user_id=? AND tradovate_source='csv-test' AND csv_test_account_id=?").get(user,a.id) as {n:number}).n}));
 }
 export function saveCsvTestAccount(db:Db,user:string,body:any){
  if(!body||!cleanString(body.sourceAccount)||!['unknown','inclusive','separate'].includes(body.feeMode)||!Array.isArray(body.records)||body.records.length>MAX_ROWS||!body.records.length)throw Error('Select a source account and valid staged records.');
@@ -69,9 +69,9 @@ export function saveCsvTestAccount(db:Db,user:string,body:any){
   const {positions,issues}=reconcileTestPositions(all,{feeMode,costs}) as {positions:Row[];issues:Row[]};
   const now=new Date().toISOString();
   db.prepare('INSERT INTO csv_test_accounts (id,user_id,source_name,display_name,fee_mode,costs_json,records_json,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET fee_mode=excluded.fee_mode,costs_json=excluded.costs_json,records_json=excluded.records_json,updated_at=excluded.updated_at').run(id,user,account,name,feeMode,JSON.stringify(costs),JSON.stringify(all),now);
-  const old=db.prepare("SELECT id FROM trades WHERE user_id=? AND tradovate_source='csv-test' AND projectx_trade_id=?").all(user,id) as {id:string}[];
+  const old=db.prepare("SELECT id FROM trades WHERE user_id=? AND tradovate_source='csv-test' AND csv_test_account_id=?").all(user,id) as {id:string}[];
   const keep=new Set<string>();
-  const upsert=db.prepare("INSERT INTO trades (id,user_id,ticker,enter_time,exit_time,enter_price,exit_price,quantity,manual_pl,gross_pl,fees,commissions,currency_code,is_eval,account,tradovate_source,projectx_trade_id,created_date) VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'USD',0,?,'csv-test',?,?) ON CONFLICT(id) DO UPDATE SET ticker=excluded.ticker,enter_time=excluded.enter_time,exit_time=excluded.exit_time,enter_price=excluded.enter_price,exit_price=excluded.exit_price,quantity=excluded.quantity,manual_pl=excluded.manual_pl,gross_pl=excluded.gross_pl,fees=excluded.fees,commissions=excluded.commissions,account=excluded.account WHERE trades.user_id=excluded.user_id AND trades.tradovate_source='csv-test' AND trades.projectx_trade_id=excluded.projectx_trade_id");
+  const upsert=db.prepare("INSERT INTO trades (id,user_id,ticker,enter_time,exit_time,enter_price,exit_price,quantity,manual_pl,gross_pl,fees,commissions,currency_code,is_eval,account,tradovate_source,csv_test_account_id,created_date) VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'USD',0,?,'csv-test',?,?) ON CONFLICT(id) DO UPDATE SET ticker=excluded.ticker,enter_time=excluded.enter_time,exit_time=excluded.exit_time,enter_price=excluded.enter_price,exit_price=excluded.exit_price,quantity=excluded.quantity,manual_pl=excluded.manual_pl,gross_pl=excluded.gross_pl,fees=excluded.fees,commissions=excluded.commissions,account=excluded.account WHERE trades.user_id=excluded.user_id AND trades.tradovate_source='csv-test' AND trades.csv_test_account_id=excluded.csv_test_account_id");
   for(const p of positions){
    const tradeId=stableId(id,p);
    keep.add(tradeId);
@@ -80,16 +80,17 @@ export function saveCsvTestAccount(db:Db,user:string,body:any){
   }
   // Rebuilding only this account is intentional; same IDs retain annotations.
   // Never delete a broker trade or source record from a different account.
-  const remove=db.prepare("DELETE FROM trades WHERE id=? AND user_id=? AND tradovate_source='csv-test' AND projectx_trade_id=?");
+  const remove=db.prepare("DELETE FROM trades WHERE id=? AND user_id=? AND tradovate_source='csv-test' AND csv_test_account_id=?");
   let removed=0;for(const row of old)if(!keep.has(row.id))removed+=remove.run(row.id,user,id).changes;
   return {id,name,added,duplicates,sourceRecords:records.size,tradeCount:positions.length,removed,issues};
  })();
 }
-export function deleteCsvTestAccount(db:Db,user:string,id:string){
+export function deleteCsvTestAccount(db:Db,user:string,id:string,clearOnly=false){
  return db.transaction(()=>{
   if(!getAccount(db,user,id))throw Error('CSV test account not found.');
-  const removed=db.prepare("DELETE FROM trades WHERE user_id=? AND tradovate_source='csv-test' AND projectx_trade_id=?").run(user,id).changes;
-  db.prepare('DELETE FROM csv_test_accounts WHERE user_id=? AND id=?').run(user,id);
+  const removed=db.prepare("DELETE FROM trades WHERE user_id=? AND tradovate_source='csv-test' AND csv_test_account_id=?").run(user,id).changes;
+  if(clearOnly)db.prepare("UPDATE csv_test_accounts SET records_json='[]',updated_at=? WHERE user_id=? AND id=?").run(new Date().toISOString(),user,id);
+  else db.prepare('DELETE FROM csv_test_accounts WHERE user_id=? AND id=?').run(user,id);
   return {removed};
  })();
 }
@@ -97,6 +98,18 @@ export function csvTestAudit(db:Db,user:string,id:string){
  const a=getAccount(db,user,id);if(!a)throw Error('CSV test account not found.');
  const records=JSON.parse(a.records_json),costs=JSON.parse(a.costs_json);
  const derived=reconcileTestPositions(records,{feeMode:a.fee_mode,costs});
- const trades=db.prepare("SELECT ticker,enter_time,exit_time,enter_price,exit_price,quantity,manual_pl,gross_pl,fees,commissions,currency_code FROM trades WHERE user_id=? AND tradovate_source='csv-test' AND projectx_trade_id=? ORDER BY exit_time,id").all(user,id);
+ const trades=db.prepare("SELECT ticker,enter_time,exit_time,enter_price,exit_price,quantity,manual_pl,gross_pl,fees,commissions,currency_code FROM trades WHERE user_id=? AND tradovate_source='csv-test' AND csv_test_account_id=? ORDER BY exit_time,id").all(user,id);
  return {version:1,sourceAccount:a.source_name,feeMode:a.fee_mode,costs,records,derived,trades};
+}
+
+export function renameCsvTestAccount(db:Db,user:string,id:string,value:string){
+ const name=value.startsWith('[CSV TEST] ')?value:'[CSV TEST] '+value;
+ if(!cleanString(name,300))throw Error('Invalid test account name.');
+ return db.transaction(()=>{
+  if(!getAccount(db,user,id))throw Error('CSV test account not found.');
+  if(db.prepare('SELECT 1 FROM csv_test_accounts WHERE user_id=? AND display_name=? AND id!=?').get(user,name,id))throw Error('Test account name already in use.');
+  db.prepare('UPDATE csv_test_accounts SET display_name=? WHERE user_id=? AND id=?').run(name,user,id);
+  db.prepare("UPDATE trades SET account=? WHERE user_id=? AND tradovate_source='csv-test' AND csv_test_account_id=?").run(name,user,id);
+  return name;
+ })();
 }
