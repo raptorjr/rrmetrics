@@ -254,3 +254,43 @@ test('first native move reconciliation verifies two complete post-send books wit
   if(mode==='recovery-read'){const verified=await engine.reconcile({release:true});assert.equal(verified.outcome,'native-unit-moved');assert.equal(evidenceReads.length,1);assert.equal(clears,1);}
  }
 });
+
+const {createPracticeFastPreflight}=require('./practiceFastPreflight');
+const {captureNativeMoveWatermark,nativeMoveReceipt}=require('./practiceNativeMoveReceipt');
+function nativeView(c,at=sentAt,generation={},barrier=10,receipt=null){
+ const row={accountId:c.accountId,receivedAt:at,orderCoverage:'complete',orders:c.orders.map(o=>({...o,side:o.side===0?'Buy':'Sell'})),positions:c.positions.map(p=>({...p,side:p.type===1?'Long':'Short'}))};
+ return {mode:'websocket',userStream:'User WebSocket connected',stale:false,baselineReady:true,unsafe:false,generation,orderBarrier:barrier,getOrderReceipt:()=>receipt,snapshot:{accounts:c.accounts,accountReceivedAt:at,snapshots:[row]},diagnostics:{lastRelayAt:at,counts:{account:0,position:0},subscribedAccountCount:1,rejectedOrders:0,rejectedPositions:0,unrecognizedCount:0},orderConflicts:0,positionConflicts:0,orderRejected:0,positionRejected:0};
+}
+test('native fast preflight needs stable exact account-wide direct anchor and barriers',()=>{
+ const f=fixture(false,3);let at=sentAt,v=nativeView(f.original),base=v;
+ const fast=createPracticeFastPreflight({getView:()=>v,now:()=>at});
+ fast.capture(f.original,at,v,{...v,orderBarrier:11});assert.equal(fast.nativeCandidate(f.original,f.action),null);
+ fast.capture(f.original,at,v,v);const c=fast.nativeCandidate(f.original,f.action);assert.ok(c);assert.equal(c.valid(),true);
+ for(const patch of [{orderBarrier:11},{generation:{}},{stale:true},{diagnostics:{...v.diagnostics,counts:{account:0,position:1}}},{snapshot:nativeView(f.after).snapshot},{orderConflicts:1}]){v={...base,...patch};assert.equal(c.valid(),false);assert.equal(fast.nativeCandidate(f.original,f.action),null);}
+ v=base;at+=15001;assert.equal(c.valid(),false);
+});
+test('native stream proof requires exact post-send amended child and complete matching direct book',()=>{
+ const f=fixture(false,3),before=nativeView(f.original),w=captureNativeMoveWatermark(before,f.ack,sentAt);assert.ok(w);
+ const row=f.after.orders.find(o=>o.id===f.ack.orderId),r={id:row.id,accountId,contractId,status:row.status,seq:11,receivedAt:sentAt+100,updatedAt:sentAt,details:{...row,side:'Sell'}},at=sentAt+150;
+ const v=nativeView(f.after,at,before.generation,11,r);
+ assert.deepEqual(nativeMoveReceipt(v,w,f.ack,f.after,at),{status:'matched',receiptMs:100});
+ for(const patch of [{seq:10},{receivedAt:sentAt-1},{updatedAt:sentAt+1},{status:2},{id:999},{details:{...r.details,fillVolume:1}},{details:{...r.details,parentOrderId:999}},{details:{...r.details,limitPrice:row.limitPrice+1}}])assert.notEqual(nativeMoveReceipt({...v,getOrderReceipt:()=>({...r,...patch})},w,f.ack,f.after,at).status,'matched');
+ const missing={...r.details};delete missing.linkedOrderId;
+ assert.notEqual(nativeMoveReceipt({...v,getOrderReceipt:()=>({...r,details:missing})},w,f.ack,f.after,at).status,'matched');
+ for(const patch of [{generation:{}},{orderBarrier:12},{positionConflicts:1},{diagnostics:{...v.diagnostics,counts:{account:1,position:0}}},{snapshot:before.snapshot}])assert.notEqual(nativeMoveReceipt({...v,...patch},w,f.ack,f.after,at).status,'matched');
+ assert.notEqual(nativeMoveReceipt(v,w,f.ack,{...f.after,orders:f.after.orders.slice(1)},at).status,'matched');
+ assert.equal(captureNativeMoveWatermark({...before,orderConflicts:1},f.ack,sentAt),null);
+});
+test('native stream confirmation rechecks parent evidence and authorization; loss falls back before a single send',async()=>{
+ for(const mode of ['fast','lost','parent-rejected']){
+  const f=fixture();let state=f.original,valid=true,sends=0,parentReads=0,restConfirm=0,authCalls=0,postReads=0;
+  const engine=createPracticeExecution({read:async purpose=>{if(purpose==='reconcile')postReads++;return state;},now:()=>sentAt,durable:true,nativeSnapshotEvidence:true,verifyNativeClose:async()=>true,
+   confirmNativeMoveState:async()=>{restConfirm++;return state;},nativeFastPreflight:()=>({context:f.original,valid:()=>valid}),verifyNativeMoveParents:async()=>{parentReads++;return mode!=='parent-rejected';},authorizeMutation:async()=>{authCalls++;if(mode==='lost'&&authCalls===1)valid=false;return true;},getTrailMarketPrice:()=>3780,
+   verifyNativeMoveStream:()=>({status:mode==='fast'?'matched':'unavailable'}),send:async()=>{sends++;state=f.after;return {success:true,errorCode:0};}});
+  const ticket=await engine.previewNativeMove(f.action);
+  if(mode==='parent-rejected'){await assert.rejects(engine.confirmPracticeCommand(ticket));assert.equal(sends,0);assert.equal(restConfirm,0);continue;}
+  const result=await engine.confirmPracticeCommand(ticket);assert.equal(sends,1);assert.equal(parentReads,1);assert.equal(restConfirm,mode==='fast'?0:1);
+  if(mode==='fast')assert.equal(result.preflightSource,'websocket-anchored');
+  const verified=await engine.reconcile({release:true});assert.equal(verified.outcome,'native-unit-moved');assert.equal(verified.verificationSource,mode==='fast'?'stream+rest':'two-rest-books');assert.equal(postReads,mode==='fast'?1:2);
+ }
+});
