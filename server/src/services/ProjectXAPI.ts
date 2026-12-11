@@ -4,6 +4,8 @@
  * Docs: https://gateway.docs.projectx.com/docs/category/api-reference
  */
 
+import {backgroundProjectXFetch,foregroundProjectXFetch,ProjectXBudgetError,projectXGeneralRoute,projectXRetryDelay} from './ProjectXRequestBudget';
+
 const BASE_URL = 'https://api.topstepx.com/api';
 
 interface AuthResponse {
@@ -113,13 +115,19 @@ interface ContractByIdResponse {
 
 export class ProjectXAPI {
   private token: string | null = null;
+  constructor(private readonly priority:'foreground'|'background'='foreground'){}
+  private async request(url:string,init:RequestInit){
+    const response=await (this.priority==='background'?backgroundProjectXFetch:foregroundProjectXFetch)(url,init);
+    if(response.status===429)throw new ProjectXBudgetError('provider',projectXGeneralRoute(url)??'other',projectXRetryDelay(response.headers.get('Retry-After')));
+    return response;
+  }
 
   /**
    * Authenticate with the ProjectX API using username + API key.
    * Returns the session token (valid for 24 hours).
    */
   async authenticate(userName: string, apiKey: string, signal?: AbortSignal): Promise<string> {
-    const response = await fetch(`${BASE_URL}/Auth/loginKey`, {
+    const response = await this.request(`${BASE_URL}/Auth/loginKey`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', accept: 'text/plain' },
       body: JSON.stringify({ userName, apiKey }),
@@ -145,7 +153,7 @@ export class ProjectXAPI {
    * Returns a new token if the current one is still valid.
    */
   async validateToken(token: string): Promise<string> {
-    const response = await fetch(`${BASE_URL}/Auth/validate`, {
+    const response = await this.request(`${BASE_URL}/Auth/validate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -177,7 +185,7 @@ export class ProjectXAPI {
    * Fetch all active accounts for the authenticated user.
    */
   async getAccounts(token: string): Promise<AccountResponse['accounts']> {
-    const response = await fetch(`${BASE_URL}/Account/search`, {
+    const response = await this.request(`${BASE_URL}/Account/search`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -211,7 +219,7 @@ export class ProjectXAPI {
     const body: Record<string, unknown> = { accountId, startTimestamp };
     if (endTimestamp) body.endTimestamp = endTimestamp;
 
-    const response = await fetch(`${BASE_URL}/Trade/search`, {
+    const response = await this.request(`${BASE_URL}/Trade/search`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -246,7 +254,7 @@ export class ProjectXAPI {
     const body: Record<string, unknown> = { accountId, startTimestamp };
     if (endTimestamp) body.endTimestamp = endTimestamp;
 
-    const response = await fetch(`${BASE_URL}/Order/search`, {
+    const response = await this.request(`${BASE_URL}/Order/search`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -273,7 +281,7 @@ export class ProjectXAPI {
    * This is used as an independent check against reconstructed trade history.
    */
   async searchOpenPositions(token: string, accountId: number): Promise<OpenPosition[]> {
-    const response = await fetch(`${BASE_URL}/Position/searchOpen`, {
+    const response = await this.request(`${BASE_URL}/Position/searchOpen`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -300,7 +308,7 @@ export class ProjectXAPI {
    * contractId from trades looks like "CON.F.US.MNQ.Z25" — we search by the symbol portion.
    */
   async searchContract(token: string, contractId: string): Promise<Contract | null> {
-    const response = await fetch(`${BASE_URL}/Contract/searchById`, {
+    const response = await this.request(`${BASE_URL}/Contract/searchById`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
