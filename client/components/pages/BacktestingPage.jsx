@@ -647,4 +647,4 @@ const ManualJournalPage = ({onStatistics}) => {
 
 
 // ManualJournalPage is retained for possible future restoration.
-module.exports = ({onStatistics}) => <ReplaySessionsPage onStatistics={onStatistics}/>;
+module.exports = ({onStatistics,visible=true}) => <ReplaySessionsPage onStatistics={onStatistics} visible={visible}/>;
