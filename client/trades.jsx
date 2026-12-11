@@ -138,8 +138,11 @@ const App = () => {
   // Once opened, Live belongs to the lifetime of this RR browser tab,
   // not the currently selected journal page or account domain.
   const [liveVisited,setLiveVisited]=useState(currentPage==='live');
+  const [virtualVisited,setVirtualVisited]=useState(currentPage==='backtesting');
+  useEffect(()=>{if(currentPage==='backtesting')setVirtualVisited(true);},[currentPage]);
   const navigate=page=>{
     if(page==='live')setLiveVisited(true);
+    if(page==='backtesting')setVirtualVisited(true);
     if(tradingPage(page))scope.setMode('trading');
     setCurrentPage(page);
   };
@@ -487,7 +490,7 @@ const App = () => {
       case 'live':
         return null; // Stable Live host is rendered independently below.
       case 'backtesting':
-        return <BacktestingPage onStatistics={scope.ready?showStatistics:undefined} />;
+        return null; // Stable Virtual host is rendered independently below.
       case 'settings':
         return <SettingsPage onSyncComplete={triggerReload} onNavigate={navigate} appearance={appearance} displayPreferences={displayPreferences} tags={tags} triggerReload={triggerReload} />;
       case 'syncer':
@@ -518,7 +521,7 @@ const App = () => {
         pendingDeviceRequests={pendingDeviceRequests}
       />
       <main className="flex-1 min-w-0 min-h-screen transition-[margin] duration-200 max-lg:!ml-0" style={{ marginLeft: sidebarWidth, paddingRight: sidePanelOffset }}>
-        <div className={currentPage==='live'?'p-0':'p-6 lg:p-8'}>
+        <div className={['live','backtesting'].includes(currentPage)?'p-0':'p-6 lg:p-8'}>
           {syncNotification&&!dashboardSyncVisible && (
             <div role="status" style={toast?{bottom:112}:undefined} className={`fixed bottom-4 right-4 z-[95] pointer-events-none flex items-center gap-2 bg-bg-surface border rounded-lg px-4 py-3 text-sm shadow-xl max-w-[min(90vw,560px)] ${syncNotification.error?'border-negative/30 text-negative':'border-info/30 text-info'}`}>
               <Icons.RefreshCw className={`w-4 h-4 shrink-0 ${syncNotification.busy?'animate-spin':''}`} />
@@ -528,6 +531,7 @@ const App = () => {
           {scope.saveError&&<div role="alert" className="mb-3 text-sm text-negative">Account preferences could not be saved. <button className="underline" onClick={scope.retrySave}>Retry</button></div>}
           {displayPreferences.loading?<div role="status" className="p-6 text-sm text-text-secondary">Loading display preferences…</div>:<>{displayPreferences.error&&!displayPreferences.ready&&<div role="alert" className="mb-3 text-sm text-negative">{displayPreferences.error} <button type="button" className="underline" onClick={displayPreferences.retry}>Retry</button></div>}{renderPage()}</>}
           {liveVisited&&<div hidden={currentPage!=='live'||displayPreferences.loading}><LivePage visible={currentPage==='live'&&!displayPreferences.loading}/></div>}
+          {(virtualVisited||currentPage==='backtesting')&&<div data-virtual-host hidden={currentPage!=='backtesting'||displayPreferences.loading} inert={currentPage!=='backtesting'||displayPreferences.loading?true:undefined}><BacktestingPage visible={currentPage==='backtesting'&&!displayPreferences.loading} onStatistics={scope.ready?showStatistics:undefined}/></div>}
         </div>
       </main>
 
