@@ -1,6 +1,5 @@
 const React=require('react');
 const {useState,useRef,useEffect,useMemo}=React;
-const {createPortal}=require('react-dom');
 const {authFetch}=require('../../helper');
 const {PRESET_MAX,validPresets,choosePresets,loadTicketPreferences,saveTicketPreferences}=require('../../utils/orderTicketPreferences');
 const {useConfirm}=require('../shared/AppModal');
@@ -42,7 +41,7 @@ const fresh=hasCurrentActionMark;
 const unsafe=state=>state.books.some(b=>b.position||workingOrders(b).length);
 const context=(model,session)=>({profile:model.profile,session,events:model.risk.events,overridePending:model.overridePending});
 const empty=[];
-function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onSwitchSession}){
+function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onSwitchSession,visible=true}){
  const askConfirm=useConfirm(),saved=session.checkpoint;
  const actionTraceRef=useRef(null);if(!actionTraceRef.current)actionTraceRef.current=createReplayActionTrace();
  const actionTrace=actionTraceRef.current,actionSequence=useRef(0);
@@ -50,8 +49,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  useEffect(()=>{
   const update=()=>setFullscreen(document.fullscreenElement===workspaceRef.current);
   document.addEventListener('fullscreenchange',update);
-  const old=document.body.style.overflow;document.body.style.overflow='hidden';
-  return()=>{document.removeEventListener('fullscreenchange',update);document.body.style.overflow=old;};
+  return()=>document.removeEventListener('fullscreenchange',update);
  },[]);
  const leaveFullscreen=async()=>{if(document.fullscreenElement===workspaceRef.current)try{await document.exitFullscreen();}catch{}};
  const toggleFullscreen=async()=>{try{if(document.fullscreenElement===workspaceRef.current)await document.exitFullscreen();else await workspaceRef.current.requestFullscreen();}catch{setError('Fullscreen is not available in this browser.');}};
@@ -80,6 +78,11 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   return()=>{if(window.rrReplayPerformance===api){perf.stop();delete window.rrReplayPerformance;}};
  },[]);
  const setPlay=value=>{if(playingRef.current!==value)actionTrace.record(value?'replay.play':'replay.pause',{clock:modelRef.current?.state.clock,speed:modelRef.current?.ticket.speed});if(value)alignmentRequest.current++;playingRef.current=value;setPlaying(value);};
+ const visibleRef=useRef(visible);
+ React.useLayoutEffect(()=>{
+  visibleRef.current=visible;
+  if(!visible){alignmentRequest.current++;stopGoTo.current=true;seekDraftRef.current=null;setSeekDraft(null);setPlay(false);void leaveFullscreen();}
+ },[visible]);
  const arm=value=>{armedRef.current=value;setArmed(value);};
  const commit=next=>{modelRef.current=next;if(mounted.current)setModel(next);};
  const patch=changes=>{if(modelRef.current)commit({...modelRef.current,...changes});};
@@ -136,7 +139,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   const token={done:new Promise(resolve=>{release=resolve;})};lock.current=token;if(visible)setBusy(true);
   try{return await fn();}finally{if(lock.current===token){lock.current=null;release();if(visible&&mounted.current)setBusy(false);}}
  };
- const command=async(fn,diagnostic=null)=>{try{if(closing.current)throw Error('Saving and exiting.');return await exclusive(fn);}catch(e){traceAction('workspace.commandRejected',diagnostic?.key??modelRef.current?.activeKey,{attemptId:diagnostic?.attemptId,error:briefError(e)});if(mounted.current)setError(e.message);return false;}};
+ const command=async(fn,diagnostic=null)=>{try{if(!visibleRef.current||closing.current)throw Error('Replay is paused or saving and exiting.');return await exclusive(fn);}catch(e){traceAction('workspace.commandRejected',diagnostic?.key??modelRef.current?.activeKey,{attemptId:diagnostic?.attemptId,error:briefError(e)});if(mounted.current)setError(e.message);return false;}};
  const collect=(before,after)=>{
   // Replay frames usually only update market prices. Inspect the open
   // books and newly appended completed trades, never the full history.
@@ -180,7 +183,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  };
  const save=async(explicit=false)=>{if(lock.current)return false;const timing=perf.begin();try{return await exclusive(()=>saveInside(explicit),explicit);}catch(e){if(explicit||writer.current.conflict)setSaveError(e.message);return false;}finally{perf.end(timing,'checkpointSave');}};
  const saveRef=useRef(save);saveRef.current=save;
- useEffect(()=>{const timer=setInterval(()=>{if(!closing.current&&readyNow()&&!lock.current)void saveRef.current(false);},5000);return()=>clearInterval(timer);},[]);
+ useEffect(()=>{const timer=setInterval(()=>{if(visibleRef.current&&!closing.current&&readyNow()&&!lock.current)void saveRef.current(false);},5000);return()=>clearInterval(timer);},[]);
  const exit=async()=>{
   if(closing.current)return;
   closing.current=true;stopGoTo.current=true;setSavingExit(true);setPlay(false);
@@ -198,14 +201,14 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const tickRef=useRef(null);
  tickRef.current=async budget=>{
   perf.count('tickAttempts');
-  if(closing.current||lock.current||!playingRef.current){perf.count('lockOrPauseBlocked');return 0;}
+  if(!visibleRef.current||closing.current||lock.current||!playingRef.current){perf.count('lockOrPauseBlocked');return 0;}
   const initial=modelRef.current;
   if(!readyNow(initial)){perf.count(initial&&chartReadyRef.current&&!writer.current.conflict?'chartBlocked':'notReady');return 0;}
   if(done(initial)||initial.selectionDirty||initial.overridePending||noticeRef.current?.pause){perf.count('policyOrEndBlocked');return 0;}
   try{return await exclusive(async()=>{
    const batch=await advancePlaybackBatch(initial,budget,session,{
     notice:noticeRef.current,
-    canContinue:()=>mounted.current&&!closing.current&&playingRef.current&&modelRef.current===initial&&readyNow(initial),
+    canContinue:()=>mounted.current&&visibleRef.current&&!closing.current&&playingRef.current&&modelRef.current===initial&&readyNow(initial),
     onFrame:(before,after)=>{if(mounted.current)collect(before,after);},
    });
    if(!mounted.current||modelRef.current?.loaded!==initial.loaded)return 0;
@@ -367,7 +370,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  // routed here. New explicit navigation/play invalidates this request.
  const alignPausedMarket=async(expectedKey)=>{
   const request=++alignmentRequest.current;
-  const valid=()=>mounted.current&&!closing.current&&!playingRef.current&&alignmentRequest.current===request;
+  const valid=()=>mounted.current&&visibleRef.current&&!closing.current&&!playingRef.current&&alignmentRequest.current===request;
   if(lock.current)await lock.current.done;
   if(!valid())return;
   // Let the final playback render / symbol change reach the chart host.
@@ -428,7 +431,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const canAct=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&!capitalFailed(m.state,session)&&fresh(m.state,marketBook(m.state,key))&&!m.endedMarkets.includes(key);
  // The menu may be built from a briefly lagging displayed mark, but a
  // price-sensitive action must first acquire a verified current mark.
- const canRequest=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&!capitalFailed(m.state,session)&&!m.endedMarkets.includes(key)&&(fresh(m.state,marketBook(m.state,key))||(playingRef.current&&hasShortActionGap(m.state,marketBook(m.state,key))));
+ const canRequest=(key,m=modelRef.current)=>visibleRef.current&&readyNow(m)&&!done(m)&&!capitalFailed(m.state,session)&&!m.endedMarkets.includes(key)&&(fresh(m.state,marketBook(m.state,key))||(playingRef.current&&hasShortActionGap(m.state,marketBook(m.state,key))));
  const prepareAction=async(key,initial,attemptId)=>{
   const request=alignmentRequest.current;
   const valid=()=>mounted.current&&!closing.current&&alignmentRequest.current===request&&!noticeRef.current?.pause&&modelRef.current?.loaded===initial?.loaded&&modelRef.current?.activeKey===initial?.activeKey;
@@ -602,7 +605,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const canEdit=ready&&!finished&&!m?.selectionDirty&&!m?.overridePending;
  const displayCanChange=displayReady&&flat&&!m?.overridePending,displayCanEdit=displayReady&&!m?.selectionDirty&&!m?.overridePending;
  const managementAnswer=(conditionId,answer)=>{const now=modelRef.current,b=marketBook(now.state,now.activeKey);if(lock.current||!readyNow(now)||done(now)||!b?.position||!now.selection.strategy?.definition.conditions.some(c=>c.id===conditionId&&c.section==='management'))return;const old=now.management.filter(e=>e.tradeId===b.position.id&&e.conditionId===conditionId).at(-1);if((old?.answer??'unknown')===answer||now.management.length>=20000)return;patch({management:[...now.management,{tradeId:b.position.id,conditionId,answer,time:now.state.clock-1}]});};
- return createPortal(<div ref={workspaceRef} data-replay-workspace="true" className="fixed inset-0 z-[9999] bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
+ return <div ref={workspaceRef} data-replay-workspace="true" className="relative min-w-0 bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
   <TradingWorkspaceHeader left={<button type="button" disabled={savingExit||busy} onClick={exit} className="w-[7.5rem] max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40" title="Save &amp; exit">← {savingExit?'Saving…':'Save & exit'}</button>} account={<ReplayAccountPanel session={session} sessions={sessions} disabled={!ready||savingExit||!onSwitchSession} onSwitchSession={switchTo} startingBalance={accountStart} balance={totals?.balance} equity={totals?.equity} realized={totals?totals.balance-accountStart:null} unrealized={totals?.unrealized}/>} right={<><ReplayDiagnosticsButton getReport={getDebugReport}/><button type="button" onClick={toggleFullscreen} className="shrink-0 bg-bg-input border border-border rounded-lg px-2 py-1.5 text-sm" aria-label={fullscreen?'Exit fullscreen':'Fullscreen'} title={fullscreen?'Exit fullscreen':'Fullscreen'}>{fullscreen?'↙':'⛶'}</button></>}/>
   {saveError&&<div role="alert" className="shrink-0 px-3 py-2 text-xs text-negative">{saveError}</div>}
   {loadError?<div role="alert" className="p-6 text-negative text-sm">{loadError} <button className="underline" onClick={()=>setLoadRevision(v=>v+1)}>Retry</button></div>:!loaded?<div role="status" className="p-6 text-text-secondary">Loading historical markets…</div>:<>
@@ -618,7 +621,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
      </div>
      <div className="shrink-0 border-t border-border px-3 py-2 space-y-1">
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-       <ConcentrationControls controllerRef={concentrationRef} ready={chartReady&&!finished&&!writer.current.conflict} playing={playing} unsafe={!flat} onPause={()=>{if(unsafe(modelRef.current.state)||lock.current)return false;setPlay(false);return true;}}/>
+       <ConcentrationControls controllerRef={concentrationRef} ready={visible&&chartReady&&!finished&&!writer.current.conflict} playing={playing} unsafe={!flat} onPause={()=>{if(unsafe(modelRef.current.state)||lock.current)return false;setPlay(false);return true;}}/>
        <div className="flex flex-col items-center gap-1"><div className="flex gap-2">
         <button type="button" className="w-10 h-10 rounded-lg border border-border disabled:opacity-30" disabled={!canSeek||state.clock===loaded.merged.firstClock} onClick={jumpStart} title="Jump to beginning" aria-label="Jump to beginning">||◀</button>
         <button type="button" className="w-10 h-10 rounded-lg border border-border disabled:opacity-30" disabled={!canSeek||state.clock===loaded.merged.firstClock} onClick={previous} title="Previous candle on the active chart" aria-label="Previous candle">◀|</button>
@@ -648,8 +651,8 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
     </>}/>
    <TradingWorkspaceHistory title={'Trade history · '+state.trades.length+' closed'}><ReplayTradeHistory trades={state.trades} session={session} showMarket onReview={reviewTrade} reviewDisabled={!ready||!flat} reviewRefresh={reviewRefresh}/></TradingWorkspaceHistory>
   </>}
-  <ReplayRiskNotice notice={notice} onAcknowledge={()=>{noticeRef.current=null;setNotice(null);}} modalReady={!busy&&!review}/>
-  {review&&<ReplayTradeReview trade={review} session={session} queue={state.trades} onClose={()=>{setReview(null);setReviewRefresh(n=>n+1);}}/>}
- </div>,document.body);
+  <ReplayRiskNotice notice={notice} onAcknowledge={()=>{noticeRef.current=null;setNotice(null);}} modalReady={visible&&!busy&&!review}/>
+  {visible&&review&&<ReplayTradeReview trade={review} session={session} queue={state.trades} onClose={()=>{setReview(null);setReviewRefresh(n=>n+1);}}/>}
+ </div>;
 }
 module.exports=PersistentMultiMarketWorkspace;
