@@ -1,7 +1,11 @@
 // Memory-only provider authentication, shared between exact Practice scopes
 // on the same mounted workspace. Never store the long-lived API key or RR key.
 const {post}=require('./liveDiagnostics');
-function createPracticeBrowserAuth(connectionId,{fetcher=fetch,now=Date.now}={}){
+const {createPracticeTrafficReporter}=require('./practiceTrafficReporter');
+const {createPracticeRequestTrace}=require('./practiceNativeOrderReads');
+function createPracticeBrowserAuth(connectionId,{fetcher=fetch,now=Date.now,trackTraffic=false}={}){
+ const traffic=trackTraffic?createPracticeTrafficReporter(connectionId,{fetcher}):null;
+ const providerFetch=traffic?createPracticeRequestTrace(fetcher,now,traffic.record).fetch:fetcher;
  let token=null,expiresAt=0,generation=0;
  const has=()=>typeof token==='string'&&now()<expiresAt;
  const clear=()=>{generation++;token=null;expiresAt=0;};
@@ -20,7 +24,7 @@ function createPracticeBrowserAuth(connectionId,{fetcher=fetch,now=Date.now}={})
    credentials=await response.json();
    if(typeof credentials?.username!=='string'||!credentials.username||typeof credentials.apiKey!=='string'||!credentials.apiKey||!Number.isFinite(credentials.tradingExpiresAt)||credentials.tradingExpiresAt<=now()||credentials.tradingExpiresAt>now()+86400000||controller.signal.aborted||generation!==epoch)throw Error('Device login unavailable.');
    const deadline=credentials.tradingExpiresAt;
-   const auth=await post('Auth/loginKey',{userName:credentials.username,apiKey:credentials.apiKey},null,controller.signal,fetcher);
+   const auth=await post('Auth/loginKey',{userName:credentials.username,apiKey:credentials.apiKey},null,controller.signal,providerFetch);
    credentials=null;
    if(controller.signal.aborted||generation!==epoch||typeof auth.token!=='string'||!auth.token)throw Error('Device login unavailable.');
    if(now()>=deadline)throw Error('Device authorization expired.');
@@ -40,6 +44,6 @@ function createPracticeBrowserAuth(connectionId,{fetcher=fetch,now=Date.now}={})
    return true;
   }catch{return false;}
  }
- return Object.freeze({has,clear,get,authorize});
+ return Object.freeze({has,clear,get,authorize,...(traffic?{recordTraffic:traffic.record,readBudget:traffic.readBudget}:{})});
 }
 module.exports={createPracticeBrowserAuth};
