@@ -73,6 +73,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  const palette=replayPositionColors(colorPosition,mark,spec,colors);
  chart.setTradingConfig({lineButtons:editable&&!book?.nativeUnitAggregate?(practice?{...readOnlyButtons,cancel:true,close:book.orders.length===0||book.practiceProtectedClose===true}:executionButtons):readOnlyButtons,tagSide,pricePrecision:spec.decimals,
   positionColors:palette,
+  orderMergeAllowed:(source,destination,quantity)=>!!(editable&&book?.nativeUnitMoveEditable&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,Date.now()).ready&&book.nativeMergeAllowed?.(source,destination,quantity,mark)),
   orderColor:(order,price)=>{const ctx=exit(order,price);if(!ctx)return undefined;const delta=(ctx.currentPrice-ctx.entryPrice)*(ctx.side==='sell'?-1:1);return delta<0?palette.loss:delta>0?palette.profit:colors?.info||'#4c8dff';},
   positionLabel:ctx=>{
    const side=ctx.side==='buy'?'Long':'Short';

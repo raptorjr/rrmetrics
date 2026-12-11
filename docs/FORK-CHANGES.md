@@ -1227,3 +1227,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Add guarded single-contract native OCO chart split/drag experiment, using existing gesture and exact whole-book verification; reject coordinated multi-amendment plans before sending.
 
 - Improve native single-level merge drag with a two-tick same-side magnet and explicit preflight reasons; preserve all exact native verification rules. Fix locked aggregate boolean regression.
+
+- Replace independent post-drop tick magnet with shared TradeCanvas exact merge preview, combined quantity and host veto using Virtual allocation and Practice native single-amendment validators.

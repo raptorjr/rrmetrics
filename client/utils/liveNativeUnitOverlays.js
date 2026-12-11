@@ -3,7 +3,7 @@
 // execution must independently look up every parent and revalidate scope.
 const {groupShape}=require('./practiceNativeGroupInspector');
 const {normalizeBracket}=require('./dynamicPositionBrackets');
-const {nativeMoveBook}=require('./practiceNativeUnitMove');
+const {nativeMoveBook,planMove}=require('./practiceNativeUnitMove');
 const tickIndex=(p,t)=>Number.isFinite(p)&&p>0&&Number.isFinite(t)&&t>0&&Number.isSafeInteger(Math.round(p/t))&&Math.abs(p/t-Math.round(p/t))<=1e-6?Math.round(p/t):null;
 function aggregateNativeUnitOrders({book,snapshot,accountId,tickSize}){
  if(!book?.fresh||!snapshot||snapshot.accountId!==accountId||snapshot.orderCoverage!=='complete'||snapshot.error||!Array.isArray(snapshot.orders)||!Array.isArray(snapshot.positions)||!Number.isFinite(tickSize)||tickSize<=0)return null;
@@ -33,7 +33,15 @@ function aggregateNativeUnitOrders({book,snapshot,accountId,tickSize}){
   // IDs only in local presentation metadata; do not send to provider.
   orders.push({id:'rr-native-display:'+accountId+':'+book.contractId+':'+kind+':'+level.priceTicks+':'+nativeBook.key,side:side==='long'?'sell':'buy',type:kind==='target'?'limit':'stop',price:kind==='target'?rows[0].limitPrice:rows[0].stopPrice,quantity:level.quantity,draggable:false,quantityEditable:false,quantitySplitDraggable:false,meta:{nativeUnitAggregate:true,nativeRole:kind==='target'?'TP':'SL',nativeBookKey:nativeBook.key,providerStatus:1,fillVolume:0,memberIds:rows.map(o=>o.id).sort((a,b)=>a-b)}});
  }
- return {...book,nativeUnitAggregate:true,nativeTickSize:tickSize,practiceEditable:false,practiceProtectedClose:false,editable:false,orders};
+ // This closure is presentation-only. The same planner runs on the fresh
+ // direct account snapshot before review; neither the mirror nor a preview
+ // authorizes execution.
+ const mergeAllowed=(source,destination,quantity,marketPrice)=>{
+  const src=orders.find(o=>o.id===source?.id),dst=orders.find(o=>o.id===destination?.id);
+  if(!src||!dst||src.id===dst.id||src.meta.nativeRole!==dst.meta.nativeRole||source.price!==src.price||destination.price!==dst.price||source.quantity!==src.quantity||destination.quantity!==dst.quantity)return false;
+  return !!planMove(scope,{bookKey:nativeBook.key,positionId:shape.position.id,exitKind:src.meta.nativeRole==='TP'?'target':'stop',previousPrice:src.price,price:dst.price,quantity:src.quantity,moveQuantity:quantity,marketPrice}).body;
+ };
+ return {...book,nativeUnitAggregate:true,nativeTickSize:tickSize,nativeMergeAllowed:mergeAllowed,practiceEditable:false,practiceProtectedClose:false,editable:false,orders};
 }
 // Only the active Practice chart may opt into the guarded single-unit path.
 function enableNativeUnitDrag(book,enabled){
@@ -44,17 +52,8 @@ function nativeMoveIntent(book,payload,split){
  if(!book?.nativeUnitMoveEditable||!book.fresh||!payload)return null;
  const o=book.orders.find(o=>o.id===payload.orderId);
  if(!o?.meta?.nativeUnitAggregate||payload.previousPrice!==o.price||!Number.isFinite(payload.newPrice)||payload.newPrice<=0||payload.newPrice===o.price||split&&(payload.quantity!==o.quantity||!Number.isSafeInteger(payload.moveQuantity)||payload.moveQuantity<1||payload.moveQuantity>o.quantity))return null;
- const moveQuantity=split?payload.moveQuantity:o.quantity;
- let price=payload.newPrice;
- // Small merge magnet only when moving an entire one-contract level.
- // A split from a larger level keeps its precise requested destination.
- // Never auto-choose between equally near levels or snap to the source.
- // Final snapped price is shown in the mandatory review; no send here.
- if(o.quantity===1&&moveQuantity===1&&Number.isFinite(book.nativeTickSize)&&book.nativeTickSize>0){
-  const tick=book.nativeTickSize,drop=Math.round(price/tick);
-  const nearby=book.orders.filter(x=>x.id!==o.id&&x.meta?.nativeRole===o.meta.nativeRole).map(x=>({price:x.price,distance:Math.abs(Math.round(x.price/tick)-drop)})).filter(x=>x.distance<=2).sort((a,b)=>a.distance-b.distance);
-  if(nearby.length&&(nearby.length===1||nearby[0].distance<nearby[1].distance))price=nearby[0].price;
- }
- return {bookKey:o.meta.nativeBookKey,exitKind:o.meta.nativeRole==='TP'?'target':'stop',previousPrice:o.price,price,quantity:o.quantity,moveQuantity};
+ // TradeCanvas already resolved the visible merge destination. Never
+ // independently snap a released intent to a different existing price.
+ return {bookKey:o.meta.nativeBookKey,exitKind:o.meta.nativeRole==='TP'?'target':'stop',previousPrice:o.price,price:payload.newPrice,quantity:o.quantity,moveQuantity:split?payload.moveQuantity:o.quantity};
 }
 module.exports={aggregateNativeUnitOrders,enableNativeUnitDrag,nativeMoveIntent};

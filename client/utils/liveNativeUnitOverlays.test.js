@@ -47,14 +47,22 @@ test('only enabled current aggregate IDs accept exact drag intents; stale book a
  assert.ok(active.orders.every(o=>o.draggable&&o.quantitySplitDraggable&&!o.quantityEditable));
 });
 
-test('single-level merge drops within two ticks snap only to a unique existing same-side level',()=>{
- const {book,snapshot}=fixture(),active=enableNativeUnitDrag(aggregate(book,snapshot),true);
- const src=active.orders.find(o=>o.meta.nativeRole==='TP'&&o.quantity===1),dest=active.orders.find(o=>o.meta.nativeRole==='TP'&&o.quantity===2);
- const payload={orderId:src.id,previousPrice:src.price,newPrice:dest.price+.1};
- assert.equal(nativeMoveIntent(active,payload,false).price,dest.price);
- assert.equal(nativeMoveIntent(active,{...payload,newPrice:dest.price+.3},false).price,dest.price+.3);
- const split={orderId:dest.id,previousPrice:dest.price,newPrice:src.price+.1,quantity:2,moveQuantity:1};
- assert.equal(nativeMoveIntent(active,split,true).price,src.price+.1);
- const ambiguous={...active,orders:[...active.orders,{...dest,id:'other',price:dest.price+.2}]};
- assert.equal(nativeMoveIntent(ambiguous,payload,false).price,payload.newPrice);
+test('native merge preview uses the same direct planner and forwards the exact shown destination without an extra magnet',()=>{
+ for(const short of [false,true]){
+  const {book,snapshot,project}=fixture(short),active=enableNativeUnitDrag(aggregate(book,snapshot),true);
+  const src=active.orders.find(o=>o.meta.nativeRole==='TP'&&o.quantity===1),dest=active.orders.find(o=>o.meta.nativeRole==='TP'&&o.quantity===2);
+  assert.equal(active.nativeMergeAllowed(src,dest,1,3780),true);
+  assert.equal(active.nativeMergeAllowed(dest,src,2,3780),false);
+  assert.equal(active.nativeMergeAllowed(dest,src,1,3780),true);
+  assert.equal(active.nativeMergeAllowed(src,dest,1,3900),false);
+  assert.equal(active.nativeMergeAllowed(src,{...dest,price:dest.price+.1},1,3780),false);
+  assert.equal(active.nativeMergeAllowed(src,active.orders.find(o=>o.meta.nativeRole==='SL'),1,3780),false);
+  const payload={orderId:src.id,previousPrice:src.price,newPrice:dest.price+.1};
+  assert.equal(nativeMoveIntent(active,payload,false).price,payload.newPrice);
+  assert.equal(nativeMoveIntent(active,{...payload,newPrice:dest.price},false).price,dest.price);
+  // Existing book changes invalidate the old source/destination identities.
+  const changed={...snapshot,orders:snapshot.orders.map((o,i)=>i===0?{...o,stopPrice:o.stopPrice+(short?.1:-.1)}:o)};
+  const next=enableNativeUnitDrag(aggregate(project(changed),changed),true);
+  assert.equal(next.nativeMergeAllowed(src,dest,1,3780),false);
+ }
 });
