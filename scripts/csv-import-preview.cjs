@@ -99,6 +99,19 @@ async function run() {
     assert.equal(await alerts.count(), 1);
     assert.equal(await diagnostics.getAttribute('open'), null);
     await page.getByText('7 source records · 2 journal-ready positions · Net P/L $134.00').waitFor();
+    await page.getByRole('button', {name: 'Clear test preview'}).click();
+    await upload('manual-trades.csv', trades);
+    await alerts.getByText(/manual-trades.csv: .*Choose the Trades account above/).waitFor();
+    await upload('still-invalid.csv', orders(order('bad', 50, 'Bid', 'Opening', 201, 0)));
+    await alerts.getByText(/still-invalid.csv: Row 2: Invalid quantity/).waitFor();
+    await mapping.selectOption('manual');
+    await page.getByRole('textbox', {name: 'Account name'}).fill(account);
+    await page.getByRole('button', {name: 'Use account'}).click();
+    await alerts.getByText(/manual-trades.csv: .*Choose the Trades account above/).waitFor({state: 'hidden'});
+    await page.getByText(/2 source records · 0 journal-ready positions/).waitFor();
+    assert.equal(await mapping.isEnabled(), false);
+    assert.equal(await alerts.getByText(/still-invalid.csv: Row 2: Invalid quantity/).count(), 1);
+    assert.equal(await diagnostics.getAttribute('open'), null);
     assert.deepEqual(errors, []);
   } finally {
     try { await browser?.close(); }
