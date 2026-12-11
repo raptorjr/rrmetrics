@@ -1250,3 +1250,6 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 
 - Native fixed OCO price-only moves may reuse an exact recent direct book corroborated by a healthy unchanged User Hub, with fresh parent verification and pre-send authorization. An exact raw post-send event plus a complete matching REST book can replace a redundant second REST book; missing or inconsistent evidence uses the conservative existing REST path. No stream-only reconciliation or additional execution permissions.
+
+
+- Reuse a recent full native direct book only as a comparison starting point, and avoid repeated account/contract metadata calls in the immediately following read-only whole-book comparison. Initial and pre-send eligibility, exact native parent checks, verified post-send order/position state and historical recovery remain guarded.
