@@ -207,7 +207,7 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
  }
  const summary={net:Math.round(net*100)/100,name,accountId:target?.id??null,display:target?.display??name,scale,added,matched:matchedKeys.size,
   positions:rows.length,reported,estimated:rows.length-reported,issues,warnings:[...warnings],settings};
- return {summary,token:hash([prior?.updated_at,prior?.links_json,target?.connection,records,rows,summary]),matchedKeys,ids:Object.values(links).map(l=>l.id)};
+ return {summary,token:hash([prior?.settings_json,prior?.links_json,target?.connection,records,rows,summary]),matchedKeys,ids:Object.values(links).map(l=>l.id)};
 }
 
 export function importTopstep(db:Db,user:string,body:any,apply=false){
