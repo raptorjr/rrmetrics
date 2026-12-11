@@ -14,7 +14,7 @@ function confirmationKind(action){
   case 'place':return action.brackets!==undefined?null:action.positionId!==undefined?'scale':action.type==='market'?'market':['limit','stop'].includes(action.type)?'pending':null;
   case 'protectedAdd':case 'protectedReduce':case 'partialClose':return 'scale';
   case 'protectedClose':case 'close':return 'close';
-  case 'modify':return 'modify'; // The saved opt-out covers ordinary price and size changes; fresh validation still applies.
+  case 'modify':case 'nativeUnitMove':return 'modify'; // Exact native price-only moves use the same saved preference and dedicated guarded execution.
   case 'cancel':return action.expectedTrailDistance!==undefined?null:'cancel';
   case 'breakeven':return action.kind;
   default:return null;
