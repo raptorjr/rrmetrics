@@ -37,7 +37,7 @@ test('transient market freshness warning is only shown at a paused actionable fr
  assert.ok(source.includes('Selected market has reached its final eligible candle.'));
  assert.ok(source.includes('if(!canAct(key,m))m=await prepareAction(key,m,attemptId)'));
  assert.ok(source.includes('if(needsFresh&&!canAct(key,m))m=await prepareAction(key,m,attemptId)'));
- assert.ok(source.includes('const canRequest=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&!capitalFailed(m.state,session)&&!m.endedMarkets.includes(key)'));
+ assert.ok(source.includes('const canRequest=(key,m=modelRef.current)=>visibleRef.current&&readyNow(m)&&!done(m)&&!capitalFailed(m.state,session)&&!m.endedMarkets.includes(key)'));
 });
 
 test('manual pause and paused market changes request bounded forward alignment, not an implicit rewind',()=>{
@@ -95,4 +95,28 @@ test('automatic replay saves are silent on success but retain failure and partia
  assert.ok(source.includes('{saveError&&<div role="alert"'));
  assert.ok(source.includes('if(await save(true)){await leaveFullscreen();onExit();}'));
  assert.ok(source.includes("savingExit?'Saving…':'Save & exit'"));
+});
+
+
+test('Virtual workspace stays mounted independently of page selection and pauses while hidden',()=>{
+ const app=fs.readFileSync(path.join(__dirname,'../trades.jsx'),'utf8');
+ const legacy=fs.readFileSync(path.join(__dirname,'../components/pages/BacktestingReplayWorkspace.jsx'),'utf8');
+ const preview=fs.readFileSync(path.join(__dirname,'../components/pages/MultiMarketPreviewWorkspace.jsx'),'utf8');
+ const sessions=fs.readFileSync(path.join(__dirname,'../components/pages/ReplaySessionsPage.jsx'),'utf8');
+ assert.ok(app.includes("return null; // Stable Virtual host is rendered independently below."));
+ assert.ok(app.includes("(virtualVisited||currentPage==='backtesting')&&<div data-virtual-host hidden="));
+ assert.ok(app.includes("inert={currentPage!=='backtesting'||displayPreferences.loading?true:undefined}"));
+ for(const workspace of [source,legacy,preview]){
+  assert.ok(workspace.includes('visible=true'));
+  assert.ok(workspace.includes('visibleRef.current=visible'));
+  assert.ok(workspace.includes('data-replay-workspace="true" className="relative min-w-0'));
+  assert.ok(!workspace.includes('data-replay-workspace="true" className="fixed inset-0'));
+ }
+ assert.ok(sessions.includes('<PersistentMultiMarketWorkspace visible={visible} key={active.id}'));
+ assert.ok(sessions.includes('<Workspace visible={visible} key={active.id}'));
+ assert.ok(source.includes('stopGoTo.current=true;seekDraftRef.current=null;setSeekDraft(null);setPlay(false)'));
+ assert.ok(source.includes('canContinue:()=>mounted.current&&visibleRef.current'));
+ assert.ok(source.includes('if(visibleRef.current&&!closing.current&&readyNow()&&!lock.current)void saveRef.current(false)'));
+ assert.ok(legacy.includes('if(!visible){setIsPlaying(false)'));
+ assert.ok(preview.includes('if(!visible)setPlaying(false)'));
 });
