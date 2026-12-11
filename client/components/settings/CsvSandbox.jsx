@@ -4,6 +4,7 @@ const {MAX_BYTES,createStaging,createFolderScanner}=require('../../utils/csvImpo
 const {adapters,analyze,discoverCostMarkets,configuredRate}=require('../../utils/topstepCsvAdapter');
 const {formatDateTimeEST,formatTimeEST}=require('../../utils/dateUtils');
 const CsvTestJournalPanel=require('./CsvTestJournalPanel');
+const {restoreCsvFolder,rememberCsvFolder}=require('../../utils/csvFolderPermission');
 const Context=createContext(null);
 const initial=()=>({tradesAccount:'',feeMode:'unknown',costs:{}});
 const empty={records:[],history:[]};
@@ -45,13 +46,18 @@ function CsvSandboxProvider({children}){
   window.addEventListener('focus',focus);document.addEventListener('visibilitychange',focus);
   return()=>{clearInterval(timer);window.removeEventListener('focus',focus);document.removeEventListener('visibilitychange',focus);folderEpoch.current++;scanner.current.reset();};
  },[enabled,directory]);
- useEffect(()=>{alive.current=true;return()=>{alive.current=false;epoch.current++;folderEpoch.current++;scanner.current.reset();};},[]);
+ useEffect(()=>{
+  alive.current=true;let active=true;
+  restoreCsvFolder().then(handle=>{if(active&&alive.current&&folderEpoch.current===0&&handle){setDirectory(handle);setStatus('Remembered folder. Configure the Trades account if needed, then resume monitoring.');}}).catch(()=>{});
+  return()=>{active=false;alive.current=false;epoch.current++;folderEpoch.current++;scanner.current.reset();};
+ },[]);
  const choose=async()=>{
   if(typeof window.showDirectoryPicker!=='function'){setStatus('Folder selection requires a supported browser such as Chrome or Edge on HTTPS or localhost. Use manual upload instead.');return;}
   try{
    const handle=await window.showDirectoryPicker({mode:'read',id:'rr-csv-sandbox'});
    if(!alive.current)return;
    scanner.current.reset();folderEpoch.current++;setDirectory(handle);setEnabled(true);setStatus('Waiting for stable files…');
+   rememberCsvFolder(handle).catch(()=>{});
   }catch(e){if(e.name!=='AbortError')setStatus('Folder access was not granted. Manual upload is available.');}
  };
  const add=async files=>{
@@ -67,10 +73,17 @@ function CsvSandboxProvider({children}){
    }
   }finally{manualBusy.current=false;if(alive.current)setBusy(false);}
  };
- const clear=()=>{epoch.current++;folderEpoch.current++;setEnabled(false);scanner.current.reset();store.current.clear();publish();setStatus('Test data cleared. Monitoring paused.');};
+ const clear=()=>{epoch.current++;folderEpoch.current++;setEnabled(false);scanner.current.reset();store.current.clear();const next={...configRef.current,tradesAccount:'',feeMode:'unknown'};configRef.current=next;setConfig(next);publish();setStatus('Test preview cleared. Monitoring paused; choose an account before resuming. Saved journals are unchanged.');};
+ const resume=async()=>{
+  if(!directory)return;
+  try{
+   if(directory.requestPermission&&await directory.requestPermission({mode:'read'})!=='granted'){setStatus('Folder access was not granted. Select the folder again.');return;}
+   if(!alive.current)return;scanner.current.reset();setEnabled(true);
+  }catch{setStatus('Folder access could not be restored. Select the folder again.');}
+ };
  const accounts=useMemo(()=>[...new Set(snapshot.records.filter(r=>r.format==='TopstepX Orders').map(r=>r.account))].sort(),[snapshot]);
  const results=useMemo(()=>analyze(snapshot.records,config),[snapshot,config]);
- return <Context.Provider value={{snapshot,config,configure,directory,enabled,status,busy,choose,add,clear,accounts,results,pause:()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');},resume:()=>{scanner.current.reset();setEnabled(true);},retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider>;
+ return <Context.Provider value={{snapshot,config,configure,directory,enabled,status,busy,choose,add,clear,accounts,results,pause:()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');},resume,retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider>;
 }
 function CsvSandboxPanel({triggerReload}){
  const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false),[manualDraft,setManualDraft]=useState('');
@@ -83,7 +96,7 @@ function CsvSandboxPanel({triggerReload}){
  return <div className="space-y-4">
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
   <div className="flex flex-wrap justify-between gap-2"><h2 className="text-lg font-semibold text-text-primary">CSV import · Development mode</h2><span className="rounded border border-warning/40 px-2 py-1 text-xs text-warning">Isolated test journal</span></div>
-  <p className="text-sm text-text-secondary">Preview data stays in this browser tab until you explicitly save it to a separate persistent CSV test account. Existing API imports are unaffected.</p>
+  <p className="text-sm text-text-secondary">Preview data stays in this browser tab until you explicitly save it to a separate persistent CSV test account. Existing API imports are unaffected. The folder selection is remembered on this browser; resume monitoring after reopening.</p>
   <div className="flex flex-wrap items-center gap-2"><button type="button" className={button} onClick={s.choose}>Choose import folder</button>{s.directory&&<><span className="text-sm">{s.directory.name} · Read only</span><button type="button" className={button} onClick={s.enabled?s.pause:s.resume}>{s.enabled?'Pause monitoring':'Resume monitoring'}</button>{s.enabled&&<button type="button" className={button} onClick={s.retry}>Rescan folder</button>}</>}</div>
   <p role="status" className="text-xs text-text-secondary">{s.status?.kind==='monitoring'?'Monitoring · '+formatTimeEST(s.status.at):s.status||'Choose a folder or drop CSV files below. Monitoring continues while navigating RR.'}</p>
   <div className={'rounded-xl border border-dashed p-5 text-center space-y-2 '+(drag?'border-accent':'border-border')} onDragOver={e=>{e.preventDefault();setDrag(true);}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);void s.add(e.dataTransfer.files);}}>
@@ -118,7 +131,7 @@ function CsvSandboxPanel({triggerReload}){
   </div>
  </section>
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
-  <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Test journal · {snapshot.records.length} unique source records</h3><button type="button" className={button} onClick={s.clear}>Clear test data</button></div>
+  <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Test journal · {snapshot.records.length} unique source records</h3><button type="button" className={button} onClick={()=>{setManualAccount(false);setManualDraft('');s.clear();}}>Clear test preview</button></div>
   <p className="text-xs text-text-secondary">Formats are alternative views of the same activity, never added together. Unmatched or ambiguous execution sequences stop reconstruction for that scope. Counts and P/L cover reconstructed complete positions only.</p>
   {!results.length&&<p className="text-sm text-text-secondary">No accepted test records.</p>}
   {results.map(r=><div key={JSON.stringify([r.account,r.contract])} className="rounded-lg border border-border p-3 space-y-2">
