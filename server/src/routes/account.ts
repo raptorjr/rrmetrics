@@ -1,3 +1,4 @@
+import {listCsvTestAccounts,deleteCsvTestAccount,renameCsvTestAccount} from '../services/CsvTestJournal';
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import * as profilesDb from '../db/profiles';
@@ -174,7 +175,7 @@ account.get('/api/account/managed-accounts', requiresLogin, async (c) => {
   const user = c.get('user');
   const db = c.get('db');
   try {
-    const accounts: any[] = [];
+    const accounts: any[] = listCsvTestAccounts(db,user.id).map(a=>({id:'csv-test::'+a.id,provider:'CSV Test',kind:'csv-test',name:a.name,sourceName:a.sourceAccount,currencyCode:'USD',accountType:'other',importedTrades:a.tradeCount,rawExecutions:a.sourceRecords}));
     const tz = db.prepare(`SELECT source_account_name, display_name, currency_code, is_eval, match_account
       FROM tradezella_accounts WHERE user_id = ? ORDER BY source_account_name`).all(user.id) as any[];
     for (const row of tz) {
@@ -260,7 +261,10 @@ account.post('/api/account/managed-accounts/action', requiresLogin, async (c) =>
     if (action === 'rename') {
       const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
       if (!displayName || displayName.length > 100) return c.json({ error: 'A display name between 1 and 100 characters is required.' }, 400);
-      if (id.startsWith('tradezella::')) {
+      if (id.startsWith('csv-test::')) {
+        const name=renameCsvTestAccount(db,user.id,id.slice('csv-test::'.length),displayName);
+        return c.json({ok:true,action:'rename',displayName:name});
+      } else if (id.startsWith('tradezella::')) {
         const sourceName = id.slice('tradezella::'.length);
         const changed = db.prepare('UPDATE tradezella_accounts SET display_name = ? WHERE user_id = ? AND source_account_name = ?').run(displayName, user.id, sourceName).changes;
         if (!changed) return c.json({ error: 'TradeZella account not found.' }, 404);
@@ -289,6 +293,7 @@ account.post('/api/account/managed-accounts/action', requiresLogin, async (c) =>
       return c.json({ ok: true, action: 'rename', displayName });
     }
     const result = db.transaction(() => {
+      if(id.startsWith('csv-test::'))return {removedTrades:deleteCsvTestAccount(db,user.id,id.slice('csv-test::'.length),action==='clear').removed};
       if (id.startsWith('tradezella::')) {
         const sourceName = id.slice('tradezella::'.length);
         const rows = db.prepare(`SELECT DISTINCT t.id FROM tradezella_imported_trades m
