@@ -1,6 +1,5 @@
 const React=require('react');
 const {useState,useRef,useEffect,useMemo}=React;
-const {createPortal}=require('react-dom');
 const {authFetch}=require('../../helper');
 const {useConfirm}=require('../shared/AppModal');
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
@@ -16,14 +15,15 @@ const {MARKET_DRAFT,afterTicketSubmission}=require('../../utils/orderTicketDraft
 const money=n=>(n<0?'-$':'$')+Math.abs(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const control='rounded-lg bg-bg-input border border-border px-3 py-1.5 text-sm disabled:opacity-40';
 const fresh=(state,b)=>!!b?.lastBar&&b.lastBar.time+b.intervalSeconds===state.clock;
-function MultiMarketPreviewWorkspace({session,datasets,onExit}){
+function MultiMarketPreviewWorkspace({session,datasets,onExit,visible=true}){
  const askConfirm=useConfirm();
  const [loaded,setLoaded]=useState(null),[loadError,setLoadError]=useState(''),[loadRevision,setLoadRevision]=useState(0);
  const [state,setState]=useState(null),stateRef=useRef(null),indexRef=useRef(-1),[index,setIndex]=useState(-1);
  const [activeKey,setActiveKey]=useState(''),[chartReady,setChartReady]=useState(false),[playing,setPlaying]=useState(false),[speed,setSpeed]=useState(60);
  const [error,setError]=useState(''),[orderType,setOrderType]=useState('market'),[orderPrice,setOrderPrice]=useState('');
  const [quantity,setQuantity]=useState(1),[quantityPresets,setQuantityPresets]=useState([1,2,3,5,10]),[editingPresets,setEditingPresets]=useState(false),[presetDraft,setPresetDraft]=useState(['1','2','3','5','10']);
- const previousTicket=useRef(MARKET_DRAFT),exiting=useRef(false);
+ const previousTicket=useRef(MARKET_DRAFT),exiting=useRef(false),visibleRef=useRef(visible);
+ React.useLayoutEffect(()=>{visibleRef.current=visible;if(!visible)setPlaying(false);},[visible]);
  const commit=next=>{stateRef.current=next;setState(next);};
  const apply=result=>{if(result.error){setError(result.error);return false;}setError('');commit(result.state);return true;};
  useEffect(()=>{
@@ -51,7 +51,7 @@ function MultiMarketPreviewWorkspace({session,datasets,onExit}){
   finally{exiting.current=false;}
  };
  const nextFrame=()=>{
-  if(!loaded||!chartReady||exiting.current||indexRef.current>=loaded.frames.length-1)return false;
+  if(!visibleRef.current||!loaded||!chartReady||exiting.current||indexRef.current>=loaded.frames.length-1)return false;
   const f=loaded.frames[indexRef.current+1],result=advanceMarketFrame(stateRef.current,f.clock,f.events);
   if(result.error){setError(result.error);setPlaying(false);return false;}
   indexRef.current++;setIndex(indexRef.current);commit(result.state);
@@ -60,7 +60,7 @@ function MultiMarketPreviewWorkspace({session,datasets,onExit}){
   return true;
  };
  useEffect(()=>{
-  if(!playing||!loaded||!chartReady)return;
+  if(!visible||!playing||!loaded||!chartReady)return;
   let previous=performance.now(),carry=0;
   const timer=setInterval(()=>{
    const now=performance.now();carry+=Math.min(250,now-previous)*speed/1000;previous=now;
@@ -73,7 +73,7 @@ function MultiMarketPreviewWorkspace({session,datasets,onExit}){
    }
   },50);
   return()=>clearInterval(timer);
- },[playing,loaded,chartReady,speed]);
+ },[visible,playing,loaded,chartReady,speed]);
  const active=state&&marketBook(state,activeKey),market=loaded?.markets.find(m=>m.key===activeKey);
  const spec=INSTRUMENT_SPECS[active?.instrument]||INSTRUMENT_SPECS.MNQ;
  const price=active?.lastBar?.close||0,position=active?.position,pendingOrder=active?.pendingOrder;
@@ -147,7 +147,7 @@ function MultiMarketPreviewWorkspace({session,datasets,onExit}){
   savePresets:()=>{const values=presetDraft.map(Number);if(values.some(n=>!Number.isInteger(n)||n<1||n>100)){setError('Presets must be whole numbers between 1 and 100.');return;}setQuantityPresets(values);setEditingPresets(false);setError('');},
   openPosition,cancelPendingOrder:id=>cancel(activeKey,id),closeFromChart:id=>close(activeKey,id),moveToBreakeven:()=>breakeven(activeKey,position?.id),
   blocked:()=>!ready||ended||!fresh(state,active),closeDisabled:!ready||!fresh(state,active),compactPositions:true,marketLabel:market?.label};
- return createPortal(<div data-replay-workspace="true" className="fixed inset-0 z-[9999] bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
+ return <div data-replay-workspace="true" className="relative min-w-0 bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
   <header className="shrink-0 flex items-center gap-3 justify-between border-b border-border bg-bg-surface px-3 py-2">
    <button className={control} onClick={exit}>← Exit preview</button>
    <div className="min-w-0 overflow-x-auto"><div className="flex w-max mx-auto items-center gap-3 whitespace-nowrap text-xs rounded-lg border border-border bg-bg-input px-3 py-2"><strong className="text-sm">Multi-market preview</strong>{totals&&[['Starting',session.startingBalance],['Balance',totals.balance],['Equity',totals.equity],['Realized P/L',totals.realized],['Unrealized P/L',totals.unrealized]].map(([label,n])=><span key={label} className="text-text-secondary">{label} <strong className={label.includes('P/L')?(n<0?'text-negative':'text-positive'):'text-text-primary'}>{money(n)}</strong></span>)}</div></div>
@@ -179,6 +179,6 @@ function MultiMarketPreviewWorkspace({session,datasets,onExit}){
    <details className="shrink-0 max-h-[34vh] overflow-auto border-t border-border bg-bg-surface"><summary className="cursor-pointer px-3 py-2 text-sm">Trade history · {state.trades.length} closed</summary><ReplayTradeHistory trades={state.trades} session={{id:'multi-market-preview'}} reviewEnabled={false} showMarket={true}/></details>
   </>}
   <footer className="shrink-0 border-t border-border px-3 py-1.5 text-xs text-text-secondary">Historical preview · Temporary, not saved to account · No strategy/risk enforcement · Gross P/L before fees and slippage</footer>
- </div>,document.body);
+ </div>;
 }
 module.exports=MultiMarketPreviewWorkspace;
