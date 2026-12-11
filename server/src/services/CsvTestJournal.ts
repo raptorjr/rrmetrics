@@ -28,8 +28,8 @@ function validRecord(v:any,account:string):Row {
 const recordKey=(r:Row)=>JSON.stringify([r.format,r.id]);
 const stableId=(id:string,p:Row)=>'csvtest:'+createHash('sha256').update(JSON.stringify([id,p.contract,p.executionKey])).digest('hex');
 const getAccount=(db:Db,user:string,id:string)=>db.prepare('SELECT * FROM csv_test_accounts WHERE user_id=? AND id=?').get(user,id) as Account|undefined;
-function cleanCosts(v:any,account:string,records:Row[]):Record<string,{fee:number|null;commission:number|null}>{
- const result:Record<string,{fee:number|null;commission:number|null}>={};
+function cleanCosts(v:any,account:string,records:Row[]):Record<string,{fee?:number|null;commission?:number|null}>{
+ const result:Record<string,{fee?:number|null;commission?:number|null}>={};
  if(v==null)return result;
  if(typeof v!=='object'||Array.isArray(v))throw Error('Invalid costs.');
  // Only accept settings for instruments actually observed for this account.
@@ -40,7 +40,7 @@ function cleanCosts(v:any,account:string,records:Row[]):Record<string,{fee:numbe
   if(!rate||typeof rate!=='object')throw Error('Invalid cost configuration.');
   const fee=configuredRate(rate.fee),commission=configuredRate(rate.commission);
   if(fee!==null&&fee>1e6||commission!==null&&commission>1e6)throw Error('Invalid cost configuration.');
-  result[key]={fee,commission};
+  result[key]={...(Object.hasOwn(rate,'fee')?{fee}:{}),...(Object.hasOwn(rate,'commission')?{commission}:{})};
  }
  return result;
 }
