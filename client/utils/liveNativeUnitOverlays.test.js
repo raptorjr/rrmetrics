@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const {projectLiveAccountOverlays}=require('./liveAccountOverlays');
-const {aggregateNativeUnitOrders}=require('./liveNativeUnitOverlays');
+const {aggregateNativeUnitOrders,enableNativeUnitDrag,nativeMoveIntent}=require('./liveNativeUnitOverlays');
 const accountId=7,contractId='CON.F.US.MGC.G27',tickSize=.1;
 const markets=[{key:contractId,displaySymbol:'MGCG7'}];
 function fixture(short=false){
@@ -31,4 +31,18 @@ test('stale, incomplete, inconsistent, unlinked, off-tick and foreign exposure f
  for(const change of [{orderCoverage:'open-only'},{accountId:8},{error:'failed'},{orders:snapshot.orders.slice(1)},{orders:snapshot.orders.map(o=>({...o,linkedOrderId:null}))},{orders:snapshot.orders.map((o,i)=>i===0?{...o,stopPrice:3760.05}:o)},{orders:snapshot.orders.map((o,i)=>i===1?{...o,linkedOrderId:21}:o)},{orders:snapshot.orders.map((o,i)=>i===0?{...o,status:8}:o)},{orders:snapshot.orders.map((o,i)=>i===0?{...o,fillVolume:1}:o)},{orders:[...snapshot.orders,{...snapshot.orders[0],id:99,contractId:'OTHER'}]},{positions:[...snapshot.positions,{...snapshot.positions[0],id:88,contractId:'OTHER'}]}]){
   const next={...snapshot,...change};assert.equal(aggregate(project(next)??book,next),null);
  }
+});
+
+test('only enabled current aggregate IDs accept exact drag intents; stale book and changed quantities fail',()=>{
+ const {book,snapshot,project}=fixture();
+ const raw=aggregate(book,snapshot),active=enableNativeUnitDrag(raw,true),o=active.orders.find(o=>o.meta.nativeRole==='TP'&&o.quantity===2);
+ const payload={orderId:o.id,previousPrice:o.price,newPrice:o.price+1,quantity:2,moveQuantity:1};
+ assert.equal(nativeMoveIntent(raw,payload,true),null);
+ assert.equal(nativeMoveIntent(active,payload,true).moveQuantity,1);
+ assert.equal(nativeMoveIntent(active,payload,false).moveQuantity,2);
+ assert.equal(nativeMoveIntent(active,{...payload,quantity:3},true),null);
+ assert.equal(nativeMoveIntent(active,{...payload,previousPrice:o.price+.1},true),null);
+ const changed={...snapshot,orders:snapshot.orders.map((o,i)=>i===0?{...o,stopPrice:o.stopPrice-.1}:o)};
+ assert.equal(nativeMoveIntent(enableNativeUnitDrag(aggregate(project(changed),changed),true),payload,true),null);
+ assert.ok(active.orders.every(o=>o.draggable&&o.quantitySplitDraggable&&!o.quantityEditable));
 });

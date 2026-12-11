@@ -3,6 +3,7 @@
 // execution must independently look up every parent and revalidate scope.
 const {groupShape}=require('./practiceNativeGroupInspector');
 const {normalizeBracket}=require('./dynamicPositionBrackets');
+const {nativeMoveBook}=require('./practiceNativeUnitMove');
 const tickIndex=(p,t)=>Number.isFinite(p)&&p>0&&Number.isFinite(t)&&t>0&&Number.isSafeInteger(Math.round(p/t))&&Math.abs(p/t-Math.round(p/t))<=1e-6?Math.round(p/t):null;
 function aggregateNativeUnitOrders({book,snapshot,accountId,tickSize}){
  if(!book?.fresh||!snapshot||snapshot.accountId!==accountId||snapshot.orderCoverage!=='complete'||snapshot.error||!Array.isArray(snapshot.orders)||!Array.isArray(snapshot.positions)||!Number.isFinite(tickSize)||tickSize<=0)return null;
@@ -24,13 +25,25 @@ function aggregateNativeUnitOrders({book,snapshot,accountId,tickSize}){
  // The shared allocation model also rejects crossed/overlapping levels.
  let allocation;
  try{allocation=normalizeBracket({side,positionQuantity:shape.position.size,targets:[...levels.target].map(([priceTicks,rows])=>({priceTicks,quantity:rows.length})),stops:[...levels.stop].map(([priceTicks,rows])=>({priceTicks,quantity:rows.length}))});}catch{return null;}
+ const nativeBook=nativeMoveBook(scope);if(!nativeBook)return null;
  const orders=[];
  for(const [kind,entries] of [['target',allocation.targets],['stop',allocation.stops]])for(const level of entries){
   const rows=levels[kind].get(level.priceTicks);
   // Synthetic display identity, never a real broker order ID. Keep member
   // IDs only in local presentation metadata; do not send to provider.
-  orders.push({id:'rr-native-display:'+accountId+':'+book.contractId+':'+kind+':'+level.priceTicks,side:side==='long'?'sell':'buy',type:kind==='target'?'limit':'stop',price:kind==='target'?rows[0].limitPrice:rows[0].stopPrice,quantity:level.quantity,draggable:false,quantityEditable:false,quantitySplitDraggable:false,meta:{nativeUnitAggregate:true,nativeRole:kind==='target'?'TP':'SL',providerStatus:1,fillVolume:0,memberIds:rows.map(o=>o.id).sort((a,b)=>a-b)}});
+  orders.push({id:'rr-native-display:'+accountId+':'+book.contractId+':'+kind+':'+level.priceTicks+':'+nativeBook.key,side:side==='long'?'sell':'buy',type:kind==='target'?'limit':'stop',price:kind==='target'?rows[0].limitPrice:rows[0].stopPrice,quantity:level.quantity,draggable:false,quantityEditable:false,quantitySplitDraggable:false,meta:{nativeUnitAggregate:true,nativeRole:kind==='target'?'TP':'SL',nativeBookKey:nativeBook.key,providerStatus:1,fillVolume:0,memberIds:rows.map(o=>o.id).sort((a,b)=>a-b)}});
  }
  return {...book,nativeUnitAggregate:true,practiceEditable:false,practiceProtectedClose:false,editable:false,orders};
 }
-module.exports={aggregateNativeUnitOrders};
+// Only the active Practice chart may opt into the guarded single-unit path.
+function enableNativeUnitDrag(book,enabled){
+ if(!book?.nativeUnitAggregate||!enabled)return book;
+ return {...book,practiceEditable:true,nativeUnitMoveEditable:true,orders:book.orders.map(o=>({...o,draggable:true,quantitySplitDraggable:true}))};
+}
+function nativeMoveIntent(book,payload,split){
+ if(!book?.nativeUnitMoveEditable||!book.fresh||!payload)return null;
+ const o=book.orders.find(o=>o.id===payload.orderId);
+ if(!o?.meta?.nativeUnitAggregate||payload.previousPrice!==o.price||!Number.isFinite(payload.newPrice)||payload.newPrice<=0||payload.newPrice===o.price||split&&(payload.quantity!==o.quantity||!Number.isSafeInteger(payload.moveQuantity)||payload.moveQuantity<1||payload.moveQuantity>o.quantity))return null;
+ return {bookKey:o.meta.nativeBookKey,exitKind:o.meta.nativeRole==='TP'?'target':'stop',previousPrice:o.price,price:payload.newPrice,quantity:o.quantity,moveQuantity:split?payload.moveQuantity:o.quantity};
+}
+module.exports={aggregateNativeUnitOrders,enableNativeUnitDrag,nativeMoveIntent};

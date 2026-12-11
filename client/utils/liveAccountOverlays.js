@@ -59,8 +59,8 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  // No execution callback is wired here. The chart also has a host-side
  // execution guard independent of its own lock and button configuration.
  chart.setFeatures({trading:true});
- const practice=!!book?.practiceEditable&&!book.nativeUnitAggregate&&book.fresh&&series?.contract?.id===book.contractId;
- const editable=!book?.nativeUnitAggregate&&!!(book?.editable&&series?.status==='Connected'||practice&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,now).ready)&&!book.positions.some(p=>p.pausedReason);
+ const practice=!!book?.practiceEditable&&(!book.nativeUnitAggregate||book.nativeUnitMoveEditable)&&book.fresh&&series?.contract?.id===book.contractId;
+ const editable=(!book?.nativeUnitAggregate||book.nativeUnitMoveEditable)&&!!(book?.editable&&series?.status==='Connected'||practice&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,now).ready)&&!book.positions.some(p=>p.pausedReason);
  chart.setTradingLocked(!editable);
  const spec=liveMarketSpec(series?.contract);
  const mark=series?.status==='Connected'||livePriceReadiness(series,book?.contractId,now).ready?series.price:null;
@@ -71,7 +71,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  const exit=(order,price)=>!demoBook&&series?.contract?.id===book?.contractId?potentialExit(order,price,book,spec):null;
  const demoBook=book?.editable||book?.contractId?.startsWith('RR-DEMO:');
  const palette=replayPositionColors(colorPosition,mark,spec,colors);
- chart.setTradingConfig({lineButtons:editable?(practice?{...readOnlyButtons,cancel:true,close:book.orders.length===0||book.practiceProtectedClose===true}:executionButtons):readOnlyButtons,tagSide,pricePrecision:spec.decimals,
+ chart.setTradingConfig({lineButtons:editable&&!book?.nativeUnitAggregate?(practice?{...readOnlyButtons,cancel:true,close:book.orders.length===0||book.practiceProtectedClose===true}:executionButtons):readOnlyButtons,tagSide,pricePrecision:spec.decimals,
   positionColors:palette,
   orderColor:(order,price)=>{const ctx=exit(order,price);if(!ctx)return undefined;const delta=(ctx.currentPrice-ctx.entryPrice)*(ctx.side==='sell'?-1:1);return delta<0?palette.loss:delta>0?palette.profit:colors?.info||'#4c8dff';},
   positionLabel:ctx=>{
@@ -92,7 +92,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
   },
  });
  // Do not replace native lines on every quote.
- const orders=(book?.orders??[]).map(o=>({...o,draggable:editable&&!o.meta?.nativeUnitAggregate&&o.draggable&&(!practice||['limit','stop'].includes(o.type)),...(o.quantityEditable?{quantityEditable:editable&&practice&&!o.meta?.nativeUnitAggregate}: {}),...(o.meta?.nativeUnitAggregate?{quantityEditable:false,quantitySplitDraggable:false}:{})}));
+ const orders=(book?.orders??[]).map(o=>({...o,draggable:editable&&(!o.meta?.nativeUnitAggregate||book.nativeUnitMoveEditable)&&o.draggable&&(!practice||['limit','stop'].includes(o.type)),...(o.quantityEditable?{quantityEditable:editable&&practice&&!o.meta?.nativeUnitAggregate}: {}),...(o.meta?.nativeUnitAggregate?{quantityEditable:false,quantitySplitDraggable:!!(editable&&book.nativeUnitMoveEditable&&o.quantitySplitDraggable)}:{})}));
  const positions=(book?.positions??[]).map(p=>({...p,pointValue:finite(spec.pointValue)?spec.pointValue:1}));
  if(JSON.stringify(chart.getOrders?.())!==JSON.stringify(orders))chart.setOrders(orders);
  if(JSON.stringify(chart.getPositions?.())!==JSON.stringify(positions))chart.setPositions(positions);
