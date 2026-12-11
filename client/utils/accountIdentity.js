@@ -3,6 +3,7 @@ const NO_ACCOUNTS = '__rrmetrics_no_accounts__';
 const getTradeAccountKey = (trade, accountBrokers = {}) => {
   if (trade.domain === 'backtesting' && (trade.replayAccountId || trade.replaySessionId)) return 'replay::'+(trade.replayAccountId || trade.replaySessionId);
   const name = trade.account || 'Manual';
+  if(trade.tradovateSource==='csv-test'&&trade.csvTestAccountId)return 'csv-test::'+trade.csvTestAccountId;
 
   // ProjectX/Topstep trade IDs encode both the connection and exchange account ID.
   if (trade.projectxSource === 'projectx' && trade.projectxTradeId) {
@@ -27,7 +28,8 @@ const getTradeAccountEntries = (trades = [], accountBrokers = {}) => {
     const key = getTradeAccountKey(trade, accountBrokers);
     if (!entries.has(key)) {
       let provider = 'manual';
-      if (key.startsWith('projectx::')) provider = 'projectx';
+      if (key.startsWith('csv-test::')) provider = 'csv-test';
+      else if (key.startsWith('projectx::')) provider = 'projectx';
       else if (key.startsWith('tradezella::')) provider = 'tradezella';
       else if (trade.brokerConnectionId) provider = trade.provider || accountBrokers[name] || 'broker';
       entries.set(key, { key, name, provider });
