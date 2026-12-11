@@ -1,5 +1,6 @@
 // Read-only REST mirror. No login, session validation/renewal, market data,
 // order mutations or journal writes. Provider snapshots are not execution history.
+import {mirrorProjectXFetch,ProjectXBudgetError} from './ProjectXRequestBudget';
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
 import {projectLiveHistory} from './ProjectXLiveHistory';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
@@ -26,7 +27,7 @@ export function providerRetryDelay(header:string|null,now=Date.now()){
  const ms=/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-now:0;
  return Math.max(60_000,Math.min(86_400_000,Number.isFinite(ms)?Math.ceil(ms):0));
 }
-export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=fetch,now=Date.now,monitorIds:number[]|null=null,historyAfter?:number|null){
+export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=mirrorProjectXFetch,now=Date.now,monitorIds:number[]|null=null,historyAfter?:number|null){
  if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
  const read=async(route:Route,body:Row,field:string):Promise<Row[]>=>{
   if(!['Account/search','Position/searchOpen','Order/searchOpen','Order/v2/query','Trade/search'].includes(route))throw invalid();
@@ -76,7 +77,7 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
    });
    snapshots.push({accountId:a.id,positions,orders,orderCoverage:completeOrders?'complete':'open-only',receivedAt:now(),error:null});
   }catch(e){
-   if(e instanceof MirrorError&&(e.status===401||e.status===429))throw e;
+   if(e instanceof ProjectXBudgetError||e instanceof MirrorError&&(e.status===401||e.status===429))throw e;
    if(signal.aborted)throw new MirrorError(502,'Snapshot cancelled.');
    snapshots.push({accountId:a.id,positions:null,orders:null,receivedAt:null,error:'Account details unavailable.'});
   }
@@ -100,7 +101,7 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
    trades.sort((a,b)=>Date.parse(b.creationTimestamp)-Date.parse(a.creationTimestamp)||b.id-a.id);
    history={accountId,startAt,endAt,receivedAt:now(),trades:trades.slice(0,2000),error:null,truncated:trades.length>2000,grouped:projectLiveHistory(trades.slice(0,2000),trades.length>2000)};
   }catch(e){
-   if(e instanceof MirrorError&&(e.status===401||e.status===429))throw e;
+   if(e instanceof ProjectXBudgetError||e instanceof MirrorError&&(e.status===401||e.status===429))throw e;
    if(signal.aborted)throw new MirrorError(502,'Snapshot cancelled.');
    history={accountId,startAt,endAt,receivedAt:null,trades:null,error:'Execution history unavailable.',truncated:false};
   }
