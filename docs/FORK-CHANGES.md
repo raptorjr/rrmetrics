@@ -1238,3 +1238,6 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 
 - Native Practice multi-amendment moves reuse the original reviewed or previous independently verified snapshot as a comparison baseline, removing redundant repeat previews. Each native amendment retains fresh direct account/parent preflight and exact post-send verification; rate-limit or unknown results stop the batch without automatic replay. Provider rate-limit resolution remains unverified.
+
+
+- Native Practice price amendments use a bounded exact-contract order query to retrieve complete parent/child evidence in fewer requests when timestamps and identities permit; existing exact matching and stable snapshots remain. Add copyable direct API request counts for rate-limit diagnosis. No change to mutation permission or recovery guarantees; provider behavior needs acceptance.
