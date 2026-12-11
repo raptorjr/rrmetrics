@@ -134,7 +134,7 @@ function CsvSandboxPanel({triggerReload}){
       <div className="text-xs text-text-secondary">Total / side<div className="py-2 text-sm font-medium text-text-primary">{money(fee===null||commission===null?null:fee+commission)}</div></div>
       <div className="text-xs text-text-secondary">Round-trip / contract<div className="py-2 text-sm font-medium text-text-primary">{money(fee===null||commission===null?null:2*(fee+commission))}</div></div>
      </div>:<p className="text-xs text-text-secondary">Trades export reports costs; no estimated rates needed.</p>}
-     {m.hasOrders&&resolved.evidence&&(resolved.evidence.variableFee||resolved.evidence.variableCommission)&&<p className="text-xs text-text-secondary">Reported rates vary. Matching Trades retain actual costs; estimates for Orders-only history need an appropriate rate.</p>}
+     {m.hasOrders&&resolved.evidence&&(resolved.evidence.variableFee||resolved.evidence.variableCommission)&&<p className="text-xs text-text-secondary">Reported rates vary. Matching Trades retain actual costs. Orders-only positions can use consistent same-day UTC evidence; other dates need an appropriate rate.</p>}
      {m.hasOrders&&resolved.evidence&&config.feeMode==='unknown'&&<p className="text-xs text-text-secondary">Select the Trades fee interpretation to infer the fee rate.</p>}
      {m.hasOrders&&Object.keys(rate).length>0&&<button type="button" className={button} onClick={reset}>Use automatic rates</button>}
     </div>;
