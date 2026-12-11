@@ -343,3 +343,22 @@ test('native comparison read refreshes both complete books, never stale metadata
  truncate=true;await assert.rejects(readPracticeNativeBook(options));
  at+=15001;const before=calls.length;await assert.rejects(readPracticeNativeBook(options));assert.equal(calls.length,before);
 });
+
+const {nativeBatchCapacity}=require('./practiceNativeBatchCapacity');
+test('known request budget leaves room for all steps including conservative fallback',()=>{
+ const scope={steps:3,groups:3,direct:{attempts:80},shared:{attempts:100,providerCooldownMs:0}};
+ assert.deepEqual(nativeBatchCapacity(scope),{allowed:true,knownAttempts:100,estimatedRemaining:63,ceiling:180,scope:'shared-observed',reason:null});
+ assert.equal(nativeBatchCapacity({...scope,shared:{attempts:118}}).allowed,false);
+ assert.equal(nativeBatchCapacity({...scope,shared:{attempts:0,providerCooldownMs:60000}}).reason,'provider-cooldown');
+ assert.equal(nativeBatchCapacity({...scope,shared:null,direct:{attempts:120}}).allowed,false);
+ assert.equal(nativeBatchCapacity({...scope,direct:{attempts:1,lastRateLimit:'Order/modify'}}).reason,'provider-cooldown');
+});
+test('multi-amendment capacity denial happens before the first provider mutation or durable marker',async()=>{
+ const f=fixture(false,3);let sends=0,markers=0;
+ const engine=createPracticeExecution({read:async()=>f.original,now:()=>sentAt,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>3780,
+  admitNativeBatch:async scope=>nativeBatchCapacity({...scope,direct:{attempts:150}}),send:async()=>{sends++;return {success:true,errorCode:0};},beforeSend:()=>{markers++;}});
+ const ticket=await engine.previewNativeMove({...f.action,moveQuantity:3});
+ const result=await engine.confirmNativeMoveBatch(ticket);assert.deepEqual(result,{outcome:null,completedSteps:0,totalSteps:3,locked:false,reason:'request-budget'});
+ assert.equal(sends,0);assert.equal(markers,0);assert.equal(engine.locked(),false);assert.equal(engine.diagnostic().budgetAdmission.allowed,false);
+ await assert.rejects(engine.confirmNativeMoveBatch(ticket));
+});
