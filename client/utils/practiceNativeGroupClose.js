@@ -12,11 +12,11 @@ function validBody(c,b,route){
  const shape=candidate(c);
  return !!shape&&b.accountId===c.accountId&&b.contractId===c.contractId&&(route==='Position/closeContract'?Object.keys(b).length===2:route==='Position/partialCloseContract'&&Object.keys(b).length===3&&b.size===1&&shape.position.size>1);
 }
-async function verifyNativeClosePreflight(c,{lookup,read}){
+async function verifyNativeClosePreflight(c,{lookup,lookupMany,read}){
  if(c.activeContract!==true)return false;
  const shape=candidate(c);
  if(!shape)return false;
- const parents=await Promise.all(shape.groups.map(g=>lookup(g.parentId)));
+ const parents=lookupMany?await lookupMany(shape.groups.map(g=>g.parentId)):await Promise.all(shape.groups.map(g=>lookup(g.parentId)));
  if(!shape.groups.every((g,i)=>parentMatches(parents[i],g,c,shape.position)))return false;
  const latest=await read();
  return fingerprint(c)===fingerprint(latest);
