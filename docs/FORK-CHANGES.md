@@ -1,3 +1,7 @@
+## Compact CSV test imports
+
+- Staged reconciled summary replaces expanded diagnostic panels by default; execution breakdown, file history and cost settings are available on demand. Different source coverage is informational, actual reconciliation failures are grouped with recovery instructions. Reported historical costs remain authoritative; no averaging variable rates. Isolated test saves and existing data are unchanged.
+
 ## Protected Practice position sizing
 
 Normal market controls and chart close now support bounded protected position quantities within the existing 15-contract Practice limit, with explicit native bracket confirmation and exact provider reconciliation. Multi-contract provider acceptance remains pending; no reversals or unrelated account activity allowed.
