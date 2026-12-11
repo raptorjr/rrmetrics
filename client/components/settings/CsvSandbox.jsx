@@ -1,10 +1,10 @@
 const React=require('react');
 const {createContext,useContext,useState,useRef,useEffect,useMemo}=React;
 const {MAX_BYTES,createStaging,createFolderScanner}=require('../../utils/csvImportSandbox');
-const {adapters,analyze}=require('../../utils/topstepCsvAdapter');
+const {adapters,analyze,discoverCostMarkets,configuredRate}=require('../../utils/topstepCsvAdapter');
 const {formatDateTimeEST,formatTimeEST}=require('../../utils/dateUtils');
 const Context=createContext(null);
-const initial=()=>({tradesAccount:'',feeMode:'unknown',fees:{}});
+const initial=()=>({tradesAccount:'',feeMode:'unknown',costs:{}});
 const empty={records:[],history:[]};
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
 const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm text-text-primary';
@@ -73,6 +73,7 @@ function CsvSandboxPanel(){
  const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false);
  if(!s)return null;
  const {snapshot,config,configure,results}=s;
+ const markets=discoverCostMarkets(snapshot.records);
  const accountLocked=snapshot.records.some(r=>r.format==='TopstepX Trades');
  const useManual=manualAccount||(!s.accounts.includes(config.tradesAccount)&&!!config.tradesAccount);
  const selectedAccount=useManual?'manual':config.tradesAccount?'known:'+config.tradesAccount:'';
@@ -94,8 +95,24 @@ function CsvSandboxPanel(){
   {useManual&&<label className="block text-sm">Account name<input className={field} value={config.tradesAccount} disabled={accountLocked} onChange={e=>configure({tradesAccount:e.target.value})} placeholder="Exact account name"/></label>}
   <p className="text-xs text-text-secondary">Select an account detected in Orders exports, or enter an account manually if you only have Trades exports. Account mapping locks after the first Trades import; clear test data to change it. Retry folder scan or select the file again after configuring.</p>
   <label className="block text-sm">Trades fee interpretation<select className={field} value={config.feeMode} onChange={e=>configure({feeMode:e.target.value})}><option value="unknown">Not verified — show gross P/L only</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select></label>
-  <p className="text-xs text-text-secondary">Orders has no reported costs. Optional estimated total cost per contract per side (USD). These values affect only the isolated preview, not any API records.</p>
-  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{['MNQ','NQ','MGC','GC','MES','ES'].map(root=><label key={root} className="text-xs">{root}<input type="number" min="0" step="0.01" placeholder="Unknown" className={field} value={config.fees[root]??''} onChange={e=>configure({fees:{...config.fees,[root]:e.target.value}})}/></label>)}</div>
+  <div className="space-y-2">
+   <h4 className="text-sm font-medium">Trading costs by detected market</h4>
+   <p className="text-xs text-text-secondary">For Orders exports only. Enter fees and commissions in USD per contract per side. Enter 0 if a cost is explicitly zero; a blank means unknown. Reported Trades costs are not changed. Rates are isolated to the selected test account and market.</p>
+   {!markets.length&&<p className="text-sm text-text-secondary">Import a file to discover its markets.</p>}
+   {markets.map(m=>{
+    const rate=config.costs[m.key]??{},fee=configuredRate(rate.fee),commission=configuredRate(rate.commission);
+    const update=(field,value)=>configure({costs:{...config.costs,[m.key]:{...rate,[field]:value}}});
+    return <div key={m.key} className="rounded-lg border border-border p-3 space-y-2">
+     <div className="flex flex-wrap items-baseline gap-x-2"><strong className="text-sm">{m.market}</strong><span className="text-xs text-text-secondary break-all">{m.account} · {m.contracts.join(', ')}</span></div>
+     {m.hasOrders?<div className="grid grid-cols-2 md:grid-cols-4 gap-2 items-end">
+      <label className="text-xs">Fees / side<input type="number" min="0" step="0.01" placeholder="Unknown" className={field} value={rate.fee??''} onChange={e=>update('fee',e.target.value)}/></label>
+      <label className="text-xs">Commission / side<input type="number" min="0" step="0.01" placeholder="Unknown" className={field} value={rate.commission??''} onChange={e=>update('commission',e.target.value)}/></label>
+      <div className="text-xs text-text-secondary">Total / side<div className="py-2 text-sm font-medium text-text-primary">{money(fee===null||commission===null?null:fee+commission)}</div></div>
+      <div className="text-xs text-text-secondary">Round-trip / contract<div className="py-2 text-sm font-medium text-text-primary">{money(fee===null||commission===null?null:2*(fee+commission))}</div></div>
+     </div>:<p className="text-xs text-text-secondary">Trades export reports costs; no estimated rates needed.</p>}
+    </div>;
+   })}
+  </div>
  </section>
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
   <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Test journal · {snapshot.records.length} unique source records</h3><button type="button" className={button} onClick={s.clear}>Clear test data</button></div>
@@ -104,7 +121,7 @@ function CsvSandboxPanel(){
   {results.map(r=><div key={JSON.stringify([r.account,r.contract])} className="rounded-lg border border-border p-3 space-y-2">
    <h4 className="font-medium break-words">{r.account} · {r.contract}</h4>
    {r.match&&<p className={'text-xs '+(r.match.exact?'text-positive':'text-warning')}>{r.match.exact?'Exact execution group match':'Execution groups differ'} · {r.match.matched}/{r.match.trades} Trades · {r.match.orders} Orders groups</p>}
-   <div className="grid md:grid-cols-2 gap-3">{[['Trades',r.trades],['Orders',r.orders]].map(([label,v])=>v&&<div key={label} className="rounded-lg bg-bg-input p-3 space-y-1 text-sm"><strong>{label}</strong><div className="flex justify-between"><span>Source rows</span><span>{v.rows}{v.filled!==null?' ('+v.filled+' filled)':''}</span></div><div className="flex justify-between"><span>Complete positions</span><span>{v.completed.length}</span></div><div className="flex justify-between"><span>Gross P/L</span><strong>{money(v.gross)}</strong></div><div className="flex justify-between"><span>Costs {label==='Orders'?'(configured)':''}</span><span>{money(v.cost)}</span></div><div className="flex justify-between"><span>Net P/L</span><strong>{money(v.net)}</strong></div>{label==='Trades'&&<p className="text-xs text-text-secondary">Reported fees: {money(v.reportedFees)} · commissions: {money(v.reportedCommissions)}</p>}{v.warning&&<p role="alert" className="text-xs text-warning">{v.warning}{v.warningAt!==null?' at '+formatDateTimeEST(v.warningAt):''}. Remaining history not reconstructed.</p>}{v.open&&<p className="text-xs text-warning">Unclosed execution sequence.</p>}
+   <div className="grid md:grid-cols-2 gap-3">{[['Trades',r.trades],['Orders',r.orders]].map(([label,v])=>v&&<div key={label} className="rounded-lg bg-bg-input p-3 space-y-1 text-sm"><strong>{label}</strong><div className="flex justify-between"><span>Source rows</span><span>{v.rows}{v.filled!==null?' ('+v.filled+' filled)':''}</span></div><div className="flex justify-between"><span>Complete positions</span><span>{v.completed.length}</span></div><div className="flex justify-between"><span>Gross P/L</span><strong>{money(v.gross)}</strong></div><div className="flex justify-between"><span>Costs {label==='Orders'?'(configured)':''}</span><span>{money(v.cost)}</span></div>{label==='Orders'&&<><div className="flex justify-between"><span>Fees (configured)</span><span>{money(v.fees)}</span></div><div className="flex justify-between"><span>Commission (configured)</span><span>{money(v.commissions)}</span></div></>}<div className="flex justify-between"><span>Net P/L</span><strong>{money(v.net)}</strong></div>{label==='Trades'&&<p className="text-xs text-text-secondary">Reported fees: {money(v.reportedFees)} · commissions: {money(v.reportedCommissions)}</p>}{v.warning&&<p role="alert" className="text-xs text-warning">{v.warning}{v.warningAt!==null?' at '+formatDateTimeEST(v.warningAt):''}. Remaining history not reconstructed.</p>}{v.open&&<p className="text-xs text-warning">Unclosed execution sequence.</p>}
    <details className="text-xs"><summary className="cursor-pointer">Reconstructed positions</summary><div className="max-h-64 overflow-auto"><table className="w-full text-left"><thead><tr>{['Exit','Side','Qty','Gross','Net'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{v.completed.map((p,i)=><tr key={i} className="border-t border-border"><td>{formatDateTimeEST(p.exitTime)}</td><td>{p.direction===1?'Long':'Short'}</td><td>{p.size}</td><td>{money(p.gross)}</td><td>{money(p.net)}</td></tr>)}</tbody></table></div></details></div>)}</div>
   </div>)}
  </section>
