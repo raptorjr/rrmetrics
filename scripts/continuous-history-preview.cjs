@@ -42,6 +42,9 @@ async function verifyPreview() {
         high: Math.max(open, close) + 8, low: Math.min(open, close) - 6, volume: 1200 + day * 25 });
     }
     const requestedTimeframes=[];
+    const navStart=Date.UTC(2026,0,5,15),navEnd=navStart+119*60000,navSource='c'.repeat(64);
+    const navBars=Array.from({length:120},(_,i)=>({timestamp:navStart+i*60000,open:20000+i*.25,high:20000+i*.25+.5,low:20000+i*.25-.5,close:20000+i*.25,volume:10}));
+    let navRevision=0,navCheckpoint=null,navIndexReads=0;
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== 'http://preview.test') return route.abort();
@@ -52,6 +55,17 @@ async function verifyPreview() {
       if (['/preview.css', '/previewBundle.js'].includes(url.pathname)) {
         return route.fulfill({ path: path.join(output, url.pathname.slice(1)) });
       }
+      if(url.pathname==='/api/market-data/query'&&url.searchParams.get('instrument')==='MNQ'&&Date.parse(url.searchParams.get('replayStart')??url.searchParams.get('start'))===navStart){
+        if(url.searchParams.has('replayIndex')){navIndexReads++;return route.fulfill({json:{replaySource:navSource,totalBars:120,pages:[{firstIndex:0,count:120,startTime:new Date(navStart).toISOString(),endTime:new Date(navEnd).toISOString()}]}});}
+        return route.fulfill({json:{replaySource:navSource,bars:navBars.filter(b=>b.timestamp>=Date.parse(url.searchParams.get('start'))&&b.timestamp<=Date.parse(url.searchParams.get('end')))}});
+      }
+      if(url.pathname==='/api/backtesting/replay-sessions/navigation-fixture/checkpoint'){
+        const body=route.request().postDataJSON();assert.equal(body.revision,navRevision);
+        navCheckpoint=body.checkpoint;return route.fulfill({json:{revision:++navRevision}});
+      }
+      if(url.pathname==='/api/backtesting/order-ticket-preferences')return route.fulfill({json:{settings:{presets:[1,2,3,5,10]}}});
+      if(url.pathname==='/api/backtesting/concentration-settings')return route.fulfill({json:{profileKey:'fixture',settings:{...require('../client/utils/concentrationTimer').DEFAULT_SETTINGS,enabled:false}}});
+      if(url.pathname==='/api/strategies/published')return route.fulfill({json:{strategies:[]}});
       if (url.pathname.startsWith('/api/') && url.pathname !== '/api/live/market-continuous-preview') return route.fulfill({json:{}});
       assert.equal(url.pathname, '/api/live/market-continuous-preview');
       const request=route.request().postDataJSON(),tf=request.timeframe??'1d';
@@ -170,6 +184,52 @@ async function verifyPreview() {
     await page.getByRole('button',{name:'Previous Virtual bar'}).click();
     await virtualStrip.getByRole('button',{name:'MGC +2.00%',exact:true}).waitFor();
     await page.getByRole('button',{name:'Close Virtual daily fixture'}).click();
+    // Exercise the real persistent V3 engine, not a fake counter. Visiting
+    // Live/Dashboard must not destroy the chart or advance the paused clock.
+    await page.getByRole('button',{name:'Open Virtual navigation fixture'}).click();
+    const navigation=page.locator('[data-navigation-fixture]'),virtual= navigation.locator('[data-replay-workspace]'),navHost=navigation.locator('[data-virtual-host]');
+    await virtual.getByRole('button',{name:'Play replay',exact:true}).waitFor();
+    await page.waitForFunction(()=>{const b=document.querySelector('[data-navigation-fixture] [aria-label="Play replay"]');return b&&!b.disabled;});
+    await virtual.getByRole('button',{name:'BUY 1 @ MARKET',exact:true}).click();
+    await virtual.getByRole('button',{name:'Close MNQ position',exact:true}).waitFor();
+    await virtual.getByLabel('Order type',{exact:true}).selectOption('limit');
+    await virtual.getByLabel('Order price',{exact:true}).fill('19990');
+    await virtual.getByRole('button',{name:/^BUY 1 @ LIMIT/}).click();
+    const cancel=virtual.getByRole('button',{name:/^Cancel .*#/});
+    await cancel.waitFor();
+    const cancelLabel=await cancel.getAttribute('aria-label');
+    await virtual.locator('.tcw-grid-cell').first().evaluate(el=>window.virtualNavigationCell=el);
+    const indexReads=navIndexReads;
+    const time=()=>virtual.locator('span[aria-live="off"]').first().textContent();
+    const initial=await time();
+    await virtual.getByRole('button',{name:'Play replay',exact:true}).click();
+    await page.waitForFunction(before=>document.querySelector('[data-navigation-fixture] [data-replay-workspace] span[aria-live="off"]')?.textContent!==before,initial);
+    await navigation.getByRole('button',{name:'Visit live',exact:true}).click();
+    await navHost.waitFor({state:'hidden'});
+    await navigation.getByText('Live page fixture',{exact:true}).waitFor();
+    // Any execution frame already in flight may finish atomically.
+    await page.waitForTimeout(250);
+    const frozen=await time();
+    await page.waitForTimeout(1500);
+    assert.equal(await time(),frozen);
+    await navigation.getByRole('button',{name:'Visit dashboard',exact:true}).click();
+    await navigation.getByText('Dashboard page fixture',{exact:true}).waitFor();
+    await navigation.getByRole('button',{name:'Visit virtual',exact:true}).click();
+    await navHost.waitFor({state:'visible'});
+    await virtual.getByRole('button',{name:'Play replay',exact:true}).waitFor();
+    assert.equal(await time(),frozen);
+    assert.equal(await virtual.locator('.tcw-grid-cell').first().evaluate(el=>el===window.virtualNavigationCell),true);
+    assert.equal(navIndexReads,indexReads);
+    await virtual.getByRole('button',{name:'Close MNQ position',exact:true}).waitFor();
+    await virtual.getByRole('button',{name:cancelLabel,exact:true}).waitFor();
+    assert.equal(await virtual.getByLabel('Order type',{exact:true}).inputValue(),'limit');
+    await virtual.getByRole('button',{name:'Play replay',exact:true}).click();
+    await page.waitForFunction(before=>document.querySelector('[data-navigation-fixture] [data-replay-workspace] span[aria-live="off"]')?.textContent!==before,frozen);
+    await virtual.getByRole('button',{name:/Save & exit/}).click();
+    await navigation.getByText('Session exited',{exact:true}).waitFor();
+    assert.ok(navCheckpoint?.books[0].position&&navCheckpoint.books[0].pendingOrders.length===1);
+    await navigation.getByRole('button',{name:'Close navigation fixture'}).click();
+
     await page.getByRole('button',{name:'Open drawing fixture'}).click();
     await page.waitForFunction(()=>!!window.drawingFixture);
     // Real TradeCanvas widgets, actual render callback, no provider data.
