@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {parseCsv,recognize,createStaging,createFolderScanner}=require('./csvImportSandbox');
-const {adapters,analyze,timestamp,rootFor}=require('./topstepCsvAdapter');
+const {adapters,analyze,timestamp,rootFor,costKey,discoverCostMarkets,configuredRate}=require('./topstepCsvAdapter');
 // Synthetic rows modeled after the documented export schema; no actual account data.
 const th=['Id','ContractName','EnteredAt','ExitedAt','EntryPrice','ExitPrice','Fees','PnL','Size','Type','TradeDay','TradeDuration','Commissions'];
 const oh=['Id','AccountName','ContractName','Status','Type','Size','Side','CreatedAt','TradeDay','FilledAt','CancelledAt','TriggeredAt','StopPrice','LimitPrice','ExecutePrice','TriggeredPrice','PositionDisposition','CreationDisposition','RejectionReason','ExchangeOrderId','PlatformOrderId'];
@@ -9,7 +9,8 @@ const t=n=>'12/10/2026 10:00:'+String(n).padStart(2,'0')+' +01:00';
 const csv=(header,rows)=>'\uFEFF'+header.join(',')+'\r\n'+rows.map(r=>header.map(k=>'"'+String(r[k]??'').replaceAll('"','""')+'"').join(',')).join('\r\n');
 const trade=(id,entry,exit,ep,xp,size,direction='Long')=>({Id:id,ContractName:'MGCG7',EnteredAt:t(entry),ExitedAt:t(exit),EntryPrice:ep,ExitPrice:xp,Fees:1.4*size,PnL:(xp-ep)*10*size*(direction==='Long'?1:-1),Size:size,Type:direction,Commissions:.5*size});
 const order=(id,time,side,role,p,size,status='Filled')=>({Id:id,AccountName:'Test, "quoted" account',ContractName:'MGCG7',Status:status,Type:'Market',Size:size,Side:side,CreatedAt:t(time),FilledAt:status==='Filled'?t(time):'',ExecutePrice:status==='Filled'?p:'',PositionDisposition:role});
-const config={tradesAccount:'Test, "quoted" account',feeMode:'inclusive',fees:{MGC:'0.70'}};
+const account='Test, "quoted" account';
+const config={tradesAccount:account,feeMode:'inclusive',costs:{[costKey(account,'MGC')]:{fee:'0.45',commission:'0.25'}}};
 const tradeRows=[trade('t1',0,10,100,102,1),trade('t2',0,20,100,103,2),trade('t3',30,40,104,100,1,'Short')];
 const orderRows=[order('o1',0,'Bid','Opening',100,3),order('o2',10,'Ask','Closing',102,1),order('o3',20,'Ask','Closing',103,2),order('o4',30,'Ask','Opening',104,1),order('o5',40,'Bid','Closing',100,1),order('o6',50,'Bid','Undetermined',0,1,'Cancelled')];
 test('strict detection is based on schema, handles quoted fields and validates real offsets',()=>{
@@ -34,6 +35,7 @@ test('two exports reconcile without adding their positions or P/L; costs are exp
  assert.equal(r.trades.gross,120);assert.equal(r.orders.gross,120);
  assert.equal(r.orders.filled,5);assert.equal(r.orders.rows,6);
  assert.equal(r.trades.net,114.4);assert.equal(r.orders.net,114.4);
+ assert.equal(r.orders.fees,3.6);assert.equal(r.orders.commissions,2);assert.equal(r.orders.cost,5.6);
  const [unknown]=analyze(s.snapshot().records,{});
  assert.equal(unknown.trades.net,null);assert.equal(unknown.orders.net,null);
  assert.equal(analyze(s.snapshot().records,{feeMode:'separate'})[0].trades.net,112.4);
@@ -84,4 +86,30 @@ test('CSV import UI renders all timestamps through shared display helpers',()=>{
  assert.doesNotMatch(source,/\.toLocale(?:DateString|TimeString|String)\(\)/);
  assert.match(source,/formatTimeEST\(s\.status\.at\)/);
  for(const instant of ['p.exitTime','h.at','v.warningAt'])assert.ok(source.includes('formatDateTimeEST('+instant+')'));
+});
+
+test('market cost settings follow discovered account and instrument scopes only',()=>{
+ const s=createStaging();
+ assert.deepEqual(discoverCostMarkets([]),[]);
+ s.import(csv(th,tradeRows),'trades.csv',adapters,config);
+ assert.deepEqual(discoverCostMarkets(s.snapshot().records),[{key:costKey(account,'MGC'),account,market:'MGC',contracts:['MGCG7'],hasOrders:false}]);
+ s.import(csv(oh,[...orderRows,...orderRows.map(r=>({...r,AccountName:'Another account',ContractName:'MGCJ7'})),...orderRows.map(r=>({...r,ContractName:'MGCJ7',Id:r.Id+'j'})),...orderRows.map(r=>({...r,ContractName:'UNKNOWN',Id:r.Id+'u'}))]),'orders.csv',adapters,config);
+ const markets=discoverCostMarkets(s.snapshot().records);
+ assert.equal(markets.length,3);
+ const own=markets.find(m=>m.key===costKey(account,'MGC'));
+ assert.deepEqual(own.contracts,['MGCG7','MGCJ7']);assert.equal(own.hasOrders,true);
+ assert.equal(markets.find(m=>m.account==='Another account').market,'MGC');
+ const results=analyze(s.snapshot().records,config);
+ assert.equal(results.find(r=>r.account==='Another account').orders.cost,null);
+ assert.equal(results.find(r=>r.contract==='UNKNOWN').orders.gross,null);
+ assert.equal(results.find(r=>r.account===account&&r.contract==='MGCJ7').orders.cost,5.6);
+});
+test('each missing cost remains unknown, explicit zero is valid, actual Trades costs unchanged',()=>{
+ const s=createStaging();s.import(csv(th,tradeRows),'trades.csv',adapters,config);s.import(csv(oh,orderRows),'orders.csv',adapters,config);
+ const key=costKey(account,'MGC'),records=s.snapshot().records;
+ const result=rate=>analyze(records,{...config,costs:{[key]:rate}})[0];
+ let r=result({fee:'0.45',commission:''});
+ assert.equal(r.orders.fees,3.6);assert.equal(r.orders.commissions,null);assert.equal(r.orders.net,null);
+ r=result({fee:'0',commission:'0'});assert.equal(r.orders.cost,0);assert.equal(r.orders.net,120);assert.equal(r.trades.net,114.4);
+ for(const invalid of ['',null,undefined,'-1','abc','Infinity','0x10'])assert.equal(configuredRate(invalid),null);
 });
