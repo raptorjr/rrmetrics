@@ -1217,3 +1217,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Practice native target reconciliation recognizes the observed terminal limitPrice = filledPrice representation only for an exact fully filled TP respecting the reviewed limit, with valid tick-aligned prices, distinct original target and all existing native pair/coverage checks intact.
 
 - Add separately reviewed Practice-only single native OCO unit entry from flat or complete same-side native group book (maximum three groups), with durable exact parent/new pair and unchanged prior protection verification. No automated batching or Live enablement.
+
+- Correct native Auto OCO API bracket tick offsets to signed entry-relative distances while preserving positive UI input and historical unsigned recovery records.

@@ -354,7 +354,7 @@ test('management snapshot includes suspended children and refuses incomplete pag
 });
 test('explicit native OCO uses one entry command, tick distances and no independent exit requests',()=>{
  const action={...place,brackets:{mode:'auto-oco',stopTicks:12,targetTicks:24}};
- const command=preparePracticeCommand(action,context());assert.deepEqual(command.body.stopLossBracket,{ticks:12,type:4});assert.deepEqual(command.body.takeProfitBracket,{ticks:24,type:1});
+ const command=preparePracticeCommand(action,context());assert.deepEqual(command.body.stopLossBracket,{ticks:-12,type:4});assert.deepEqual(command.body.takeProfitBracket,{ticks:24,type:1});
  assert.throws(()=>preparePracticeCommand({...action,brackets:{...action.brackets,mode:'position'}},context()),/Auto OCO/);
  assert.throws(()=>preparePracticeCommand({...action,brackets:{...action.brackets,stopTicks:0}},context()),/Auto OCO/);
 });

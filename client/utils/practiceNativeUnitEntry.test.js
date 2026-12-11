@@ -25,7 +25,7 @@ function fixture(short=false,count=1){
 test('only explicit same-side native one-contract fixed bracket entries are authorized from a flat or complete bounded Practice book',()=>{
  for(const short of [false,true])for(const n of [0,1,2]){
   const f=fixture(short,n);
-  assert.deepEqual(f.command,{route:'Order/place',body:{accountId,contractId,type:2,side:short?1:0,size:1,limitPrice:null,stopPrice:null,trailPrice:null,customTag:f.added.parent.customTag,stopLossBracket:{type:4,ticks:200},takeProfitBracket:{type:1,ticks:200}},nativeUnitEntry:true});
+  assert.deepEqual(f.command,{route:'Order/place',body:{accountId,contractId,type:2,side:short?1:0,size:1,limitPrice:null,stopPrice:null,trailPrice:null,customTag:f.added.parent.customTag,stopLossBracket:{type:4,ticks:short?200:-200},takeProfitBracket:{type:1,ticks:short?-200:200}},nativeUnitEntry:true});
   assert.equal(validRecoveryRecord(f.ack,accountId,contractId,sentAt),true);
   for(const patch of [{quantity:2},{nativeBracketConfirmed:false},{type:'limit'},{positionId:78},{customTag:null},{brackets:{...f.action.brackets,stopKind:'trailing'}}])assert.throws(()=>preparePracticeCommand({...f.action,...patch},f.original));
   if(n){
@@ -80,4 +80,13 @@ test('uncertain native unit recovery never submits again and requires whole acco
  state={...f.original,positions:[],orders:[]};await assert.rejects(engine.reviewFlatRecovery());
  evidence={entry:f.added.parent,protection:f.original.orders.map(o=>({...o,status:3}))};
  await engine.reviewFlatRecovery();await engine.confirmFlatRecovery();assert.equal(engine.locked(),false);assert.equal(sends,0);
+});
+
+test('legacy unsigned rejected native unit record remains recoverable; new payload uses signed offsets',()=>{
+ for(const short of [false,true]){
+  const f=fixture(short,0),old={...f.command.body,stopLossBracket:{type:4,ticks:200},takeProfitBracket:{type:1,ticks:200}};
+  assert.equal(validRecoveryRecord({...f.ack,acknowledged:false,command:{...f.command,body:old}},accountId,contractId,sentAt),true);
+  assert.equal(validUnit(f.original,old,{allowLegacyUnsigned:false}),false);
+  assert.equal(validUnit(f.original,f.command.body,{allowLegacyUnsigned:false}),true);
+ }
 });

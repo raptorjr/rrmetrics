@@ -3,7 +3,7 @@
 const {post,secureOrigin}=require('./liveDiagnostics');
 const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
 const {distanceTicks,trailLevelTicks,trailingFacts,isTrailingMutation,isTrailingRow,trailDistanceReport,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');
-const {bracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat,bracketEntryPriceValid,nativeTrailingExit}=require('./practiceNativeBrackets');
+const {signedBracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat,bracketEntryPriceValid,nativeTrailingExit}=require('./practiceNativeBrackets');
 const {createPracticeFastPreflight,ordinaryFastAction}=require('./practiceFastPreflight');
 const {createNativeGroupInspector}=require('./practiceNativeGroupInspector');
 const nativeGroupClose=require('./practiceNativeGroupClose');
@@ -152,9 +152,9 @@ function preparePracticeCommand(action,context){
  const scopedOrders=scope(orders),scopedPositions=scope(positions);
  const target=(rows,orderId)=>{if(!id(orderId))fail('Invalid order identity.');const found=rows.filter(r=>r.id===orderId);if(found.length!==1)fail('Order no longer available.');return found[0];};
  if(action.kind==='nativeUnitEntry'){
-  const fields=bracketFields(action.brackets);
+  const fields=signedBracketFields(action.brackets,action.side==='buy'?0:action.side==='sell'?1:null);
   const body={accountId,contractId,type:2,side:action.side==='buy'?0:1,size:1,limitPrice:null,stopPrice:null,trailPrice:null,customTag:action.customTag,...fields};
-  if(activeContract!==true||action.nativeBracketConfirmed!==true||action.quantity!==1||action.type!=='market'||!['buy','sell'].includes(action.side)||!fields||!nativeUnitEntry.validUnit(context,body)||(positions.length?positions[0].id!==action.positionId:action.positionId!==undefined))fail('Native unit entry requires explicit Auto OCO confirmation, a flat or same-side complete native Practice book, fixed brackets and one contract.');
+  if(activeContract!==true||action.nativeBracketConfirmed!==true||action.quantity!==1||action.type!=='market'||!['buy','sell'].includes(action.side)||!fields||!nativeUnitEntry.validUnit(context,body,{allowLegacyUnsigned:false})||(positions.length?positions[0].id!==action.positionId:action.positionId!==undefined))fail('Native unit entry requires explicit Auto OCO confirmation, a flat or same-side complete native Practice book, fixed brackets and one contract.');
   return {route:'Order/place',body,nativeUnitEntry:true};
  }
  if(action.kind==='place'&&action.type==='trailing'){
@@ -180,7 +180,7 @@ function preparePracticeCommand(action,context){
   const price=type===2?null:checkedPrice(action.price,tickSize);
   const bracket={};
   if(action.brackets!==undefined){
-   const fields=bracketFields(action.brackets);
+   const fields=signedBracketFields(action.brackets,action.side==='buy'?0:action.side==='sell'?1:null);
    if(!fields||orders.length||positions.length)fail('Valid native Auto OCO stop and target distances required in a flat Practice account.');
    Object.assign(bracket,fields);
   }

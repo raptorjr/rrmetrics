@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {bracketFields,bracketChildrenMatch,bracketEntryPriceValid,nativeTrailingExit}=require('./practiceNativeBrackets');
+const {bracketFields,signedBracketFields,validBracketBody,bracketChildrenMatch,bracketEntryPriceValid,nativeTrailingExit}=require('./practiceNativeBrackets');
 const accountId=7,contractId='CON.F.US.MGC.G27',tickSize=.1;
 const body={accountId,contractId,type:1,side:0,size:2,limitPrice:3780,stopLossBracket:{ticks:10,type:4},takeProfitBracket:{ticks:20,type:1}};
 const parent={id:42,accountId,contractId,type:1,side:0,size:2,status:1,fillVolume:0};
@@ -35,4 +35,21 @@ test('active trail edit is allowed only with explicit complete native pair and m
  for(const patch of [{parentOrderId:null},{parentOrderId:99},{size:1},{fillVolume:1},{linkedOrderId:999},{status:8},{side:0}])assert.equal(nativeTrailingExit({...c,orders:[{...trail,...patch},tp]},43),false);
  assert.equal(nativeTrailingExit({...c,positions:[{...p,size:1}]},43),false);
  assert.equal(nativeTrailingExit({...c,orders:[trail,tp,{...tp,id:45}]},43),false);
+});
+
+test('wire offsets use entry direction, but legacy unsigned records remain read-compatible',()=>{
+ const draft={mode:'auto-oco',stopTicks:10,targetTicks:20};
+ assert.deepEqual(signedBracketFields(draft,0),{stopLossBracket:{ticks:-10,type:4},takeProfitBracket:{ticks:20,type:1}});
+ assert.deepEqual(signedBracketFields(draft,1),{stopLossBracket:{ticks:10,type:4},takeProfitBracket:{ticks:-20,type:1}});
+ assert.equal(signedBracketFields(draft,null),null);
+ assert.equal(validBracketBody(body),true);assert.equal(validBracketBody(body,{allowLegacyUnsigned:false}),false);
+ const signed={...body,...signedBracketFields(draft,0)};
+ assert.equal(validBracketBody(signed,{allowLegacyUnsigned:false}),true);assert.equal(match({body:signed}),true);
+ const short={...body,side:1,...signedBracketFields(draft,1)};
+ assert.equal(match({body:short,parent:{...parent,side:1},children:[{...stop,side:0,stopPrice:3781},{...target,side:0,limitPrice:3778}]}),true);
+ assert.equal(validBracketBody({...signed,stopLossBracket:{type:4,ticks:-1001}}),false);
+ assert.equal(validBracketBody({...signed,takeProfitBracket:{type:1,ticks:-20}}),false);
+ assert.equal(validBracketBody({...short,stopLossBracket:{type:4,ticks:-10}}),false);
+ const trail={...body,...signedBracketFields({...draft,stopKind:'trailing'},0)};
+ assert.equal(match({body:trail,children:[{...stop,type:5,trailPrice:1},target]}),true);
 });

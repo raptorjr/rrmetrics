@@ -8,8 +8,21 @@ function bracketFields(b){
  if(!b||b.mode!=='auto-oco'||!validTicks(b.stopTicks)||!validTicks(b.targetTicks)||!['fixed','trailing'].includes(b.stopKind??'fixed'))return null;
  return {stopLossBracket:{ticks:b.stopTicks,type:b.stopKind==='trailing'?5:4},takeProfitBracket:{ticks:b.targetTicks,type:1}};
 }
-function validBracketBody(b){
- return !!b&&[4,5].includes(b.stopLossBracket?.type)&&b.takeProfitBracket?.type===1&&validTicks(b.stopLossBracket.ticks)&&validTicks(b.takeProfitBracket.ticks);
+// UI uses positive distances. The provider expects signed offsets from
+// the entry: buy SL below / TP above, sell SL above / TP below.
+// Do not silently change the historical payload in a recovery record.
+function signedBracketFields(b,side){
+ const fields=bracketFields(b);
+ if(!fields||![0,1].includes(side))return null;
+ const direction=side===0?1:-1;
+ return {stopLossBracket:{...fields.stopLossBracket,ticks:-direction*fields.stopLossBracket.ticks},takeProfitBracket:{...fields.takeProfitBracket,ticks:direction*fields.takeProfitBracket.ticks}};
+}
+function validBracketBody(b,{allowLegacyUnsigned=true}={}){
+ if(!b||![0,1].includes(b.side)||![4,5].includes(b.stopLossBracket?.type)||b.takeProfitBracket?.type!==1)return false;
+ const stop=b.stopLossBracket.ticks,target=b.takeProfitBracket.ticks;
+ if(typeof stop!=='number'||typeof target!=='number'||!validTicks(Math.abs(stop))||!validTicks(Math.abs(target)))return false;
+ const direction=b.side===0?1:-1;
+ return Math.sign(stop)===-direction&&Math.sign(target)===direction||allowLegacyUnsigned&&stop>0&&target>0;
 }
 const bracketRequested=command=>command?.route==='Order/place'&&(command.body?.stopLossBracket!=null||command.body?.takeProfitBracket!=null);
 const near=(a,b,tick)=>positive(a)&&positive(b)&&Math.abs(a-b)<tick/100;
@@ -23,8 +36,9 @@ function bracketChildrenMatch({body,parent,children,tickSize}){
  const anchor=filled?parent.filledPrice:body.type===1?body.limitPrice:body.type===4?body.stopPrice:null;
  if(!positive(anchor))return false;
  const direction=body.side===0?1:-1;
- const stopMatches=stop.type===5?near(stop.trailPrice,body.stopLossBracket.ticks*tickSize,tickSize):near(stop.stopPrice,anchor-direction*body.stopLossBracket.ticks*tickSize,tickSize);
- return stopMatches&&near(target.limitPrice,anchor+direction*body.takeProfitBracket.ticks*tickSize,tickSize);
+ const stopDistance=Math.abs(body.stopLossBracket.ticks)*tickSize,targetDistance=Math.abs(body.takeProfitBracket.ticks)*tickSize;
+ const stopMatches=stop.type===5?near(stop.trailPrice,stopDistance,tickSize):near(stop.stopPrice,anchor-direction*stopDistance,tickSize);
+ return stopMatches&&near(target.limitPrice,anchor+direction*targetDistance,tickSize);
 }
 function bracketParentFlat(ack,state,row){
  const b=ack?.command?.body,c=ack?.context;
@@ -46,4 +60,4 @@ function nativeTrailingExit(context,orderId){
  if(!p||p.accountId!==accountId||p.contractId!==contractId||![1,2].includes(p.type)||!Number.isSafeInteger(p.size)||p.size<1||!positive(p.averagePrice)||!stop||stop.type!==5||!target||target.type!==1||!Number.isSafeInteger(stop.parentOrderId)||stop.parentOrderId<=0||target.parentOrderId!==stop.parentOrderId||!positive(stop.trailPrice)||!positive(target.limitPrice))return false;
  return orders.every(o=>o.accountId===accountId&&o.contractId===contractId&&o.size===p.size&&o.side===(p.type===1?1:0)&&[1,6].includes(o.status)&&o.fillVolume===0)&&stop.id!==target.id&&(stop.linkedOrderId==null||stop.linkedOrderId===target.id)&&(target.linkedOrderId==null||target.linkedOrderId===stop.id);
 }
-module.exports={nativeTrailingExit,bracketEntryPriceValid,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS,validTicks,bracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat};
+module.exports={nativeTrailingExit,bracketEntryPriceValid,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS,validTicks,bracketFields,signedBracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat};

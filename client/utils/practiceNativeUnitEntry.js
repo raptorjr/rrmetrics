@@ -10,8 +10,8 @@ const shape=c=>groupShape({...c,activeContract:true});
 const same=(a,b)=>!!b&&a.id===b.id&&a.accountId===b.accountId&&a.contractId===b.contractId&&a.type===b.type&&a.side===b.side&&a.size===b.size&&a.parentOrderId===b.parentOrderId&&(a.linkedOrderId??null)===(b.linkedOrderId??null);
 const sameActive=(a,b)=>same(a,b)&&[1,6].includes(b.status)&&b.fillVolume===0&&(a.limitPrice??null)===(b.limitPrice??null)&&(a.stopPrice??null)===(b.stopPrice??null)&&(a.trailPrice??null)===(b.trailPrice??null);
 const recent=(r,ack)=>Number.isFinite(Date.parse(r?.updateTimestamp))&&Date.parse(r.updateTimestamp)>=ack.sentAt-5000;
-function validUnit(c,b){
- if(!c||!b||b.accountId!==c.accountId||b.contractId!==c.contractId||b.type!==2||b.size!==1||![0,1].includes(b.side)||b.limitPrice!==null||b.stopPrice!==null||b.trailPrice!==null||!validBracketBody(b)||b.stopLossBracket.type!==4||typeof b.customTag!=='string'||!/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag))return false;
+function validUnit(c,b,{allowLegacyUnsigned=true}={}){
+ if(!c||!b||b.accountId!==c.accountId||b.contractId!==c.contractId||b.type!==2||b.size!==1||![0,1].includes(b.side)||b.limitPrice!==null||b.stopPrice!==null||b.trailPrice!==null||!validBracketBody(b,{allowLegacyUnsigned})||b.stopLossBracket.type!==4||typeof b.customTag!=='string'||!/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag))return false;
  const book=shape(c);
  return book.status==='flat'||book.status==='candidate'&&book.position.size<3&&positive(book.position.averagePrice)&&book.position.type===(b.side===0?1:2)&&book.groups.every(linked);
 }
