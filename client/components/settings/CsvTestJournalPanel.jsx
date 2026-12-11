@@ -13,7 +13,7 @@ async function request(url,options){
 }
 function CsvTestJournalPanel({snapshot,config,configure,triggerReload}){
  const [accounts,setAccounts]=useState([]),[selected,setSelected]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState(''),[report,setReport]=useState(null);
- const confirm=useConfirm();
+ const askConfirm=useConfirm();
  const sourceAccounts=[...new Set(snapshot.records.map(r=>r.account))].sort();
  const target=sourceAccounts.length===1?sourceAccounts[0]:sourceAccounts.includes(selected)?selected:'';
  const load=async()=>{const body=await request('/api/csv-test/accounts');setAccounts(body.accounts||[]);};
@@ -21,7 +21,7 @@ function CsvTestJournalPanel({snapshot,config,configure,triggerReload}){
  const save=async()=>{
   if(!target||busy)return;
   const saved=accounts.find(a=>a.sourceAccount===target);
-  if(!await confirm({title:'Save CSV test journal?',message:'Save the staged records for '+target+' into its separate CSV TEST account. This rebuilds only that account; existing broker imports are not changed. Test trades are excluded from the default All Accounts scope.',confirmLabel:'Save test account'}))return;
+  if(!await askConfirm({title:'Save CSV test journal?',message:'Save the staged records for '+target+' into its separate CSV TEST account. This rebuilds only that account; existing broker imports are not changed. Test trades are excluded from the default All Accounts scope.',confirmLabel:'Save test account'}))return;
   setBusy(true);setNotice('');setError('');setReport(null);
   try{
    const body=await request('/api/csv-test/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sourceAccount:target,feeMode:config.feeMode==='unknown'&&saved?saved.feeMode:config.feeMode,costs:config.costs,records:snapshot.records.filter(r=>r.account===target)})});
@@ -30,7 +30,7 @@ function CsvTestJournalPanel({snapshot,config,configure,triggerReload}){
   }catch(e){setError(e.message);}finally{setBusy(false);}
  };
  const remove=async a=>{
-  if(busy||!await confirm({title:'Delete CSV test account?',message:'Delete '+a.name+' and its saved CSV records and journal trades? Source CSV files and regular accounts remain unchanged.',danger:true,confirmLabel:'Delete test account'}))return;
+  if(busy||!await askConfirm({title:'Delete CSV test account?',message:'Delete '+a.name+' and its saved CSV records and journal trades? Source CSV files and regular accounts remain unchanged.',danger:true,confirmLabel:'Delete test account'}))return;
   setBusy(true);setError('');setNotice('');setReport(null);
   try{await request('/api/csv-test/accounts/'+encodeURIComponent(a.id),{method:'DELETE'});triggerReload?.();await load();setNotice('Test account deleted. Browser staging is unchanged.');}
   catch(e){setError(e.message);}finally{setBusy(false);}
