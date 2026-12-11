@@ -58,7 +58,8 @@ test('unknown instrument costs and ambiguous or unmatched execution history are 
  assert.equal(analyze(s.snapshot().records,config)[0].orders.gross,null);
  s.clear();
  s.import(csv(oh,[orderRows[0],{...orderRows[1],FilledAt:t(0)}]),'ambiguous.csv',adapters,config);
- assert.match(analyze(s.snapshot().records,config)[0].orders.warning,/Ambiguous/);
+ const ambiguous=analyze(s.snapshot().records,config)[0].orders;
+ assert.match(ambiguous.warning,/Ambiguous/);assert.equal(ambiguous.warningAt,timestamp(t(0)));
 });
 test('folder scanner waits for stable files, detects changes, skips temporary and nested entries and never writes',async()=>{
  let file={size:4,lastModified:1,text:async()=> 'test'};
@@ -76,4 +77,11 @@ test('folder scanner discards a file changed during read or reset',async()=>{
  const seen=[],scanner=createFolderScanner({read:async f=>{if(changed){changed=false;file={...file,lastModified:2};}return f.text();},accept:(...args)=>seen.push(args)});
  await scanner.scan(directory);await scanner.scan(directory);assert.equal(seen.length,0);
  await scanner.scan(directory);await scanner.scan(directory);assert.equal(seen.length,1);
+});
+
+test('CSV import UI renders all timestamps through shared display helpers',()=>{
+ const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/settings/CsvSandbox.jsx'),'utf8');
+ assert.doesNotMatch(source,/\.toLocale(?:DateString|TimeString|String)\(\)/);
+ assert.match(source,/formatTimeEST\(s\.status\.at\)/);
+ for(const instant of ['p.exitTime','h.at','v.warningAt'])assert.ok(source.includes('formatDateTimeEST('+instant+')'));
 });
