@@ -1235,3 +1235,6 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Experiment: quantize opted-in order dragging to valid market ticks and merge only at the same tick; retain floating overlap and host veto, no extra magnet.
 
 - Add Practice-only bounded sequential native price amendment planner for multi-unit chart drags and rank crossings; each intermediate preserves inverse-rank pairing and all native links, with exact durable per-step verification under one browser lock. Exact tick accepted.
+
+
+- Native Practice multi-amendment moves reuse the original reviewed or previous independently verified snapshot as a comparison baseline, removing redundant repeat previews. Each native amendment retains fresh direct account/parent preflight and exact post-send verification; rate-limit or unknown results stop the batch without automatic replay. Provider rate-limit resolution remains unverified.
