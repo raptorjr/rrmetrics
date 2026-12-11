@@ -148,7 +148,7 @@ test('history collection progress is separate from technical diagnostics and ref
 
 test('Practice acknowledgment hands off read-only verification without retrying the mutation',()=>{
  const ticket=read('../components/pages/PracticeEntryTicket.jsx');
- const submit=ticket.slice(ticket.indexOf('async function submit(){'),ticket.indexOf('async function inspectProtection(){'));
+ const submit=ticket.slice(ticket.indexOf('async function submit(){'),ticket.indexOf('async function inspectProtection('));
  assert.equal((submit.match(/s\.confirmPracticeCommand\(/g)||[]).length,1);
  assert.equal((submit.match(/s\.submitDirect\(/g)||[]).length,1);
  assert.equal((submit.match(/s\.reconcile\(/g)||[]).length,1);

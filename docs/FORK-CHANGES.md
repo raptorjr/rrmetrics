@@ -1205,3 +1205,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - V3 Virtual Trading dynamic position bracket candidate: quantity-tag press/number/drag, split/merge exits, farthest-opposite-first protective fills, and persisted allocation. Requires both SL and TP; no native Live provider changes. See Virtual Trading roadmap.
 
 - Practice read-only native OCO group feasibility inspector: exact filled-parent and sibling evidence, stable session-local aliases and previous-sample comparison of up to three one-contract fixed OCO groups. No new mutation permissions or Live Dynamic Brackets support.
+
+- Explicit Practice-only native OCO close experiment: dedicated one-contract partial close or full close of a bounded verified native group book, mandatory review, durable reconciliation of original children and remaining coverage, independent closing-trade evidence for partial close. Provider API behavior not yet accepted; no Live Dynamic Brackets support.

@@ -92,4 +92,4 @@ function createNativeGroupInspector({read,lookup,epoch=()=>0}){
   }catch(e){previous=null;throw e;}finally{busy=false;}
  };
 }
-module.exports={createNativeGroupInspector,groupShape};
+module.exports={createNativeGroupInspector,groupShape,parentMatches,fingerprint};
