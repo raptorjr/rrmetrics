@@ -1,6 +1,6 @@
 ## Compact CSV test imports
 
-- Staged reconciled summary replaces expanded diagnostic panels by default; execution breakdown, file history and cost settings are available on demand. Different source coverage is informational, actual reconciliation failures are grouped with recovery instructions. Reported historical costs remain authoritative; no averaging variable rates. Isolated test saves and existing data are unchanged.
+- Staged reconciled summary replaces expanded diagnostic panels by default; execution breakdown, file history and cost settings are available on demand. Different source coverage is informational, actual reconciliation failures are grouped with recovery instructions. Reported historical costs remain authoritative; no averaging variable rates. For Orders-only positions with varying rates, same-day consistent Trades evidence can supply an estimate; unresolved dates require matching Trades or an explicit rate. Isolated test saves and existing data are unchanged.
 
 ## Protected Practice position sizing
 
