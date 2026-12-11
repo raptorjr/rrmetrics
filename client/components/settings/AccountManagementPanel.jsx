@@ -60,8 +60,9 @@ const AccountManagementPanel = ({ triggerReload }) => {
       const response = await authFetch('/api/getTrades');
       const data = await response.json();
       if (!response.ok || data.error) throw new Error(data.error || 'Could not load trades for export.');
-      const accountNames = new Set(selected.flatMap(account => [account.name, account.sourceName].filter(Boolean).map(String)));
-      const rows = (data.trades || []).filter(trade => accountNames.has(String(trade.account || 'Manual')));
+      const testIds=new Set(selected.filter(account=>account.kind==='csv-test').map(account=>account.id.slice('csv-test::'.length)));
+      const accountNames = new Set(selected.filter(account=>account.kind!=='csv-test').flatMap(account => [account.name, account.sourceName].filter(Boolean).map(String)));
+      const rows = (data.trades || []).filter(trade => trade.tradovateSource==='csv-test'?testIds.has(trade.csvTestAccountId):accountNames.has(String(trade.account || 'Manual')));
       if (!rows.length) throw new Error('No trades were found for the selected accounts.');
       const headers = ['Account', 'Date', 'Ticker', 'Side', 'Quantity', 'Entry Price', 'Exit Price', 'Enter Time', 'Exit Time', 'Gross P/L', 'Fees', 'Commissions', 'Net P/L', 'Comments'];
       const quote = value => '"' + String(value ?? '').replace(/"/g, '""') + '"';
