@@ -21,6 +21,7 @@ const BROKER_ICONS = {
   webull: { icon: '/assets/img/webull.svg', label: 'Webull' },
   projectx: { icon: '/assets/img/topstep.png', label: 'Topstep' },
   tradezella: { icon: null, label: 'TradeZella' },
+  'csv-test': {icon:null,label:'CSV Test Accounts'},
   replay: { icon: null, label: 'Virtual accounts' },
 };
 
@@ -43,7 +44,9 @@ const AccountSwitcher = ({ trades, selectedAccounts, setSelectedAccounts, collap
 
   const isAllSelected = selectedAccounts.length === 0;
   const isNoneSelected = selectedAccounts.includes(NO_ACCOUNTS);
-  const selectedSet = new Set(isAllSelected ? accounts.map(account => account.key) : selectedAccounts.filter(a => a !== NO_ACCOUNTS));
+  const defaultKeys=accounts.filter(account=>account.provider!=='csv-test').map(account=>account.key);
+  const allLabel=accounts.some(account=>account.provider==='csv-test')?'All Accounts (no CSV tests)':'All Accounts';
+  const selectedSet = new Set(isAllSelected ? defaultKeys : selectedAccounts.filter(a => a !== NO_ACCOUNTS));
 
   const toggleAll = () => {
     setSelectedAccounts(isAllSelected ? [NO_ACCOUNTS] : []);
@@ -56,7 +59,7 @@ const AccountSwitcher = ({ trades, selectedAccounts, setSelectedAccounts, collap
 
   const toggleAccount = (account) => {
     setSelectedAccounts(prev => {
-      const next = new Set(prev.length === 0 ? accounts.map(item => item.key) : prev.filter(a => a !== NO_ACCOUNTS && accounts.some(account=>account.key===a)));
+      const next = new Set(prev.length === 0 ? defaultKeys : prev.filter(a => a !== NO_ACCOUNTS && accounts.some(account=>account.key===a)));
       if (next.has(account.key)) next.delete(account.key); else next.add(account.key);
       return next.size ? [...next] : [NO_ACCOUNTS];
     });
@@ -64,7 +67,7 @@ const AccountSwitcher = ({ trades, selectedAccounts, setSelectedAccounts, collap
 
   const toggleProvider = (providerAccounts) => {
     setSelectedAccounts(prev => {
-      const next = new Set(prev.length === 0 ? accounts.map(item => item.key) : prev.filter(a => a !== NO_ACCOUNTS && accounts.some(account=>account.key===a)));
+      const next = new Set(prev.length === 0 ? defaultKeys : prev.filter(a => a !== NO_ACCOUNTS && accounts.some(account=>account.key===a)));
       const allInGroupSelected = providerAccounts.every(account => next.has(account.key));
       if (allInGroupSelected) providerAccounts.forEach(account => next.delete(account.key));
       else providerAccounts.forEach(account => next.add(account.key));
@@ -74,7 +77,7 @@ const AccountSwitcher = ({ trades, selectedAccounts, setSelectedAccounts, collap
 
   const filteredGroups = groups.map(([key, list]) => [key, list.filter(account => !search || account.name.toLowerCase().includes(search.toLowerCase()))]).filter(([, list]) => list.length);
   const present=accounts.filter(account=>selectedSet.has(account.key));
-  const label = loading?'Loading…':isAllSelected ? 'All Accounts' : isNoneSelected||!present.length ? 'No Accounts' : present.length === 1 ? present[0].name : `${present.length} of ${accounts.length} accounts`;
+  const label = loading?'Loading…':isAllSelected ? allLabel : isNoneSelected||!present.length ? 'No Accounts' : present.length === 1 ? present[0].name : `${present.length} of ${accounts.length} accounts`;
 
   const modeLabel=accountMode==='backtesting'?'Virtual':'Trading';
 
@@ -96,7 +99,7 @@ const AccountSwitcher = ({ trades, selectedAccounts, setSelectedAccounts, collap
         <div className="max-h-[340px] overflow-y-auto p-1">
           <button disabled={loading||!onAccountModeChange} onClick={toggleAll} className={cn('flex items-center gap-2 w-full px-2 py-2 rounded text-sm text-left transition-colors hover:bg-bg-input', isAllSelected && 'bg-bg-input text-accent')}>
             <Avatar className="h-5 w-5 flex-shrink-0"><AvatarFallback className="text-[9px] font-bold bg-accent/15 text-accent">A</AvatarFallback></Avatar>
-            <span className="flex-1 truncate font-medium">All Accounts</span>
+            <span className="flex-1 truncate font-medium">{allLabel}</span>
             {isAllSelected && <Check className="w-3.5 h-3.5 text-accent flex-shrink-0" />}
           </button>
           <div className="h-px bg-border my-1" />
