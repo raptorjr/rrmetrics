@@ -76,6 +76,17 @@ function targetPriceValid(c,b,market){
  const distance=(c.positions[0].type===1?market-b.limitPrice:b.limitPrice-market)/c.tickSize;
  return distance>=1-1e-6&&distance<=MAX_EXIT_OFFSET_TICKS+1e-6;
 }
+// Practice acceptance: a filled native TP may expose its execution price
+// in limitPrice. Accept only the exact requested limit or this specific
+// terminal representation, with a tick-aligned fill respecting the original
+// reviewed price bound. An unchanged original TP is ambiguous (it could
+// have filled naturally), so it is not sufficient amendment evidence.
+function terminalTargetPriceMatches(row,original,requested,tick,positionType){
+ if(!row||!original||row.status!==2||row.fillVolume!==1)return false;
+ const fill=priceTicks(row.filledPrice,tick),limit=priceTicks(requested,tick),reported=priceTicks(row.limitPrice,tick);
+ if(fill===null||limit===null||reported===null||(positionType===1?fill<limit:positionType===2?fill>limit:true))return false;
+ return row.limitPrice===requested||row.limitPrice===row.filledPrice&&reported!==priceTicks(original.limitPrice,tick);
+}
 function assessTarget(ack,state,evidence,{cleanup=false}={}){
  if(!nativeTarget(ack))return null;
  const c=ack.context,b=ack.command.body,shape=candidate(c),chosen=targetGroup(c,b);
@@ -100,7 +111,7 @@ function assessTarget(ack,state,evidence,{cleanup=false}={}){
     if(o.type===4){
      if(row.status!==3||row.fillVolume!==0||!samePrice(o,row))return null;
     }else{
-     if(row.status!==2||row.fillVolume!==1||row.limitPrice!==b.limitPrice||typeof row.filledPrice!=='number'||!Number.isFinite(row.filledPrice)||row.filledPrice<=0||(shape.position.type===1?row.filledPrice<b.limitPrice-1e-8:row.filledPrice>b.limitPrice+1e-8))return null;
+     if(!terminalTargetPriceMatches(row,o,b.limitPrice,c.tickSize,shape.position.type))return null;
     }
    }
   }
@@ -112,8 +123,8 @@ function targetDiagnostic(ack,state,evidence){
  const g=targetGroup(ack.context,ack.command.body);
  const tp=Array.isArray(evidence)?evidence.find(r=>r?.id===g?.target.id):null,sl=Array.isArray(evidence)?evidence.find(r=>r?.id===g?.stop.id):null;
 
- // Diagnostics only. Never use these observations to authorize a send or
- // relax the terminal limit equality rule. Copy no raw IDs, absolute
+ // Diagnostics only. Never use these observations to authorize a send.
+ // Copy no raw IDs, absolute
  // prices, timestamps, provider text or credentials.
  const c=ack.context,b=ack.command.body,shape=candidate(c);
  const finite=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
@@ -125,7 +136,7 @@ function targetDiagnostic(ack,state,evidence){
  const limitDelta=offset(tp?.limitPrice,b.limitPrice),fillDelta=offset(tp?.filledPrice,b.limitPrice);
  const limitField=!tp?'no-row':!Object.hasOwn(tp,'limitPrice')?'absent':tp.limitPrice===null?'null':!finite(tp.limitPrice)?'invalid':'numeric';
  const limitRelation=limitField!=='numeric'?limitField:tp.limitPrice===b.limitPrice?'requested-exact':limitDelta===0?'requested-tick-equivalent':tp.limitPrice===g?.target.limitPrice?'original':tp.limitPrice===tp.filledPrice?'fill-price':'other';
- const checks={targetIdentity:!!g&&same(g.target,tp,c),targetRecent:!!tp&&recent(tp,ack),targetFillWithinRequestedLimit:fillDelta===null?null:shape?.position.type===1?tp.filledPrice>=b.limitPrice-1e-8:tp.filledPrice<=b.limitPrice+1e-8,siblingIdentity:!!g&&same(g.stop,sl,c),siblingRecent:!!sl&&recent(sl,ack),siblingPriceUnchanged:!!g&&!!sl&&samePrice(g.stop,sl),targetAbsentFromWorking:!!g&&!state.orders.some(o=>o.id===g.target.id),siblingAbsentFromWorking:!!g&&!state.orders.some(o=>o.id===g.stop.id),survivingPairsUnchanged:!!shape&&!!g&&Array.isArray(evidence)&&state.orders.length===2*(shape.groups.length-1)&&shape.groups.filter(x=>x.parentId!==g.parentId).every(x=>[x.target,x.stop].every(o=>active(o,state.orders.find(r=>r.id===o.id),c)&&active(o,evidence.find(r=>r?.id===o.id),c)))};
+ const checks={terminalTargetPriceAccepted:!!shape&&!!g&&terminalTargetPriceMatches(tp,g.target,b.limitPrice,c.tickSize,shape.position.type),targetIdentity:!!g&&same(g.target,tp,c),targetRecent:!!tp&&recent(tp,ack),targetFillWithinRequestedLimit:fillDelta===null?null:shape?.position.type===1?tp.filledPrice>=b.limitPrice-1e-8:tp.filledPrice<=b.limitPrice+1e-8,siblingIdentity:!!g&&same(g.stop,sl,c),siblingRecent:!!sl&&recent(sl,ack),siblingPriceUnchanged:!!g&&!!sl&&samePrice(g.stop,sl),targetAbsentFromWorking:!!g&&!state.orders.some(o=>o.id===g.target.id),siblingAbsentFromWorking:!!g&&!state.orders.some(o=>o.id===g.stop.id),survivingPairsUnchanged:!!shape&&!!g&&Array.isArray(evidence)&&state.orders.length===2*(shape.groups.length-1)&&shape.groups.filter(x=>x.parentId!==g.parentId).every(x=>[x.target,x.stop].every(o=>active(o,state.orders.find(r=>r.id===o.id),c)&&active(o,evidence.find(r=>r?.id===o.id),c)))};
  const exact=assessTarget(ack,state,evidence);
  return {nativeTargetExit:true,targetStatus:tp?.status??null,targetFillVolume:tp?.fillVolume??null,targetLimitMatches:tp?tp.limitPrice===b.limitPrice:null,targetLimitField:limitField,targetLimitRelation:limitRelation,targetLimitOffsetTicks:limitDelta,originalLimitOffsetTicks:offset(g?.target.limitPrice,b.limitPrice),targetFillOffsetTicks:fillDelta,targetLimitTickAligned:finite(tp?.limitPrice)?priceTicks(tp.limitPrice,c.tickSize)!==null:null,siblingStatus:sl?.status??null,siblingFillVolume:sl?.fillVolume??null,checks,verifiedGroups:exact?.survivingGroups??null,singlePairExitObserved:!!exact};
 }

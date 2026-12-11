@@ -1213,3 +1213,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Retire native per-entry dedicated full-close experiment following provider acceptance failure (four residual orders when flat). Add bounded Practice-only native target exit experiment with explicit reviewed limit, one price-only amendment, exact terminal pair and unchanged surviving group verification; no automatic order retry, no Live enablement.
 
 - Extend redacted native target reconciliation diagnostics to distinguish reported terminal limit, original limit and execution price using relative ticks and explicit identity/protection checks. No relaxation of mutation or reconciliation gates.
+
+- Practice native target reconciliation recognizes the observed terminal limitPrice = filledPrice representation only for an exact fully filled TP respecting the reviewed limit, with valid tick-aligned prices, distinct original target and all existing native pair/coverage checks intact.

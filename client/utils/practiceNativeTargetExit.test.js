@@ -42,7 +42,7 @@ test('native target fill and exact sibling cancellation are required, with every
   assert.deepEqual(assessTarget(f.ack,f.after,f.evidence),{survivingGroups:count-1,targetFilled:true,siblingCancelled:true});
   assert.equal(assessTarget(f.ack,f.original,f.evidence),null);
   assert.equal(assessTarget({...f.ack,acknowledged:false},f.after,f.evidence),null);
-  const variants=[{...f.evidence[1],limitPrice:3780},{...f.evidence[1],status:1,fillVolume:0},{...f.evidence[1],parentOrderId:99},{...f.evidence[1],filledPrice:short?3781:3779}];
+  const variants=[{...f.evidence[1],limitPrice:short?3780.1:3779.9},{...f.evidence[1],status:1,fillVolume:0},{...f.evidence[1],parentOrderId:99},{...f.evidence[1],filledPrice:short?3781:3779}];
   for(const row of variants)assert.equal(assessTarget(f.ack,f.after,[f.evidence[0],row,...f.evidence.slice(2)]),null);
   assert.equal(assessTarget(f.ack,f.after,[{...f.evidence[0],status:2,fillVolume:1},...f.evidence.slice(1)]),null);
   assert.equal(assessTarget(f.ack,{...f.after,orders:[...f.after.orders,f.original.orders[0]]},f.evidence),null);
@@ -76,7 +76,7 @@ test('unknown or rejected target attempt requires exact whole-account flat clean
  await engine.reviewFlatRecovery();await engine.confirmFlatRecovery();assert.equal(engine.locked(),false);assert.equal(sends,0);
 });
 
-test('native target diagnostic distinguishes original, missing, fill-price and numeric limit evidence without changing reconciliation',()=>{
+test('native target diagnostic distinguishes original, missing, fill-price and numeric limit evidence',()=>{
  for(const short of [false,true]){
   const f=fixture(short);
   const row=f.evidence[1],old=f.original.orders.find(o=>o.id===row.id);
@@ -91,12 +91,39 @@ test('native target diagnostic distinguishes original, missing, fill-price and n
   assert.equal(diag({...row,limitPrice:null}).targetLimitField,'null');
   const {limitPrice,...missing}=row;
   assert.equal(diag(missing).targetLimitField,'absent');
-  assert.equal(diag({...row,limitPrice:row.filledPrice}).targetLimitRelation,'fill-price');
+  const filled=diag({...row,limitPrice:row.filledPrice});
+  assert.equal(filled.targetLimitRelation,'fill-price');assert.equal(filled.checks.terminalTargetPriceAccepted,true);assert.equal(filled.singlePairExitObserved,true);
   assert.equal(diag({...row,filledPrice:short?3781:3779}).checks.targetFillWithinRequestedLimit,false);
   assert.equal(diag({...row,limitPrice:row.limitPrice+1e-10}).targetLimitRelation,'requested-tick-equivalent');
   assert.equal(diag({...row,limitPrice:row.limitPrice+1e-10}).singlePairExitObserved,false);
   const changed=targetDiagnostic(f.ack,{...f.after,orders:f.after.orders.map((o,i)=>i===0?{...o,stopPrice:o.stopPrice+.1}:o)},f.evidence);
   assert.equal(changed.checks.survivingPairsUnchanged,false);
   assert.equal(JSON.stringify(original).includes(String(old.limitPrice)),false);
+ }
+});
+
+test('observed terminal fill-price representation verifies only with the exact filled TP, matching native sibling, unchanged survivors and favorable tick-aligned execution',()=>{
+ for(const short of [false,true])for(const count of [1,2,3]){
+  const f=fixture(short,count),row=f.evidence[1],old=f.original.orders.find(o=>o.id===row.id);
+  const exec=Number((f.limit+(short?-.4:.4)).toFixed(1)),filled={...row,limitPrice:exec,filledPrice:exec};
+  const evidence=[f.evidence[0],filled,...f.evidence.slice(2)],check=(patch,state=f.after)=>assessTarget(f.ack,state,[f.evidence[0],{...filled,...patch},...f.evidence.slice(2)]);
+  assert.deepEqual(assessTarget(f.ack,f.after,evidence),{survivingGroups:count-1,targetFilled:true,siblingCancelled:true});
+  assert.equal(check({limitPrice:old.limitPrice,filledPrice:old.limitPrice}),null); // could be natural fill at original target
+  const worse=Number((f.limit+(short?.1:-.1)).toFixed(1));
+  assert.equal(check({limitPrice:worse,filledPrice:worse}),null);
+  assert.equal(check({limitPrice:f.limit,filledPrice:worse}),null);
+  assert.equal(check({limitPrice:exec+.025,filledPrice:exec+.025}),null);
+  assert.equal(check({limitPrice:null}),null);
+  assert.equal(check({limitPrice:old.limitPrice}),null);
+  assert.equal(check({limitPrice:exec+(short?-.1:.1)}),null);
+  assert.equal(check({status:1,fillVolume:0}),null);
+  assert.equal(check({parentOrderId:999}),null);
+  assert.equal(check({updateTimestamp:'2026-12-11T08:59:00Z'}),null);
+  assert.equal(assessTarget(f.ack,f.after,[{...evidence[0],status:2,fillVolume:1},...evidence.slice(1)]),null);
+  if(count>1){
+   assert.equal(assessTarget(f.ack,{...f.after,positions:[],orders:[]},evidence),null); // later external cleanup is not original success
+   const changed={...f.after,orders:f.after.orders.map((o,i)=>i===0?{...o,stopPrice:o.stopPrice+.1}:o)};
+   assert.equal(assessTarget(f.ack,changed,evidence),null);
+  }
  }
 });
