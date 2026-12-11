@@ -65,6 +65,8 @@ The project has a test command in `package.json`; do not repeat older documentat
 
 ### Unified Live and Virtual trading experience
 
+- User-confirmed 2026-12-11: build the ordinary successful execution path first. Prefer broker-authoritative state and bounded reusable evidence over repeatedly re-proving unchanged facts; use reconciliation and recovery for uncertainty. Preserve exact scope, native protection and durable no-replay guarantees. Do not impose redundant confirmations or speculative restrictions on ordinary validated gestures. Distinguish normal price-only changes from exposure-changing or ambiguous actions and measure actual request paths.
+
 - User-confirmed 2026-12-09: minimize differences between Live and Virtual trading workflows. Reuse shared trading components and controls, and add broadly applicable new features to both modes rather than building competing interfaces. Preserve distinct provider/simulation execution adapters, capability gates, data provenance, and safety restrictions. Practice-only direct device execution precedes any wider provider access.
 
 ### Virtual accounts and replay sessions
