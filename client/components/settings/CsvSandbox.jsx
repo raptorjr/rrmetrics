@@ -1,7 +1,7 @@
 const React=require('react');
 const {createContext,useContext,useState,useRef,useEffect,useMemo}=React;
 const {MAX_BYTES,createStaging,createFolderScanner}=require('../../utils/csvImportSandbox');
-const {adapters,analyze,discoverCostMarkets,configuredRate}=require('../../utils/topstepCsvAdapter');
+const {adapters,analyze,discoverCostMarkets,resolveCostRates}=require('../../utils/topstepCsvAdapter');
 const {formatDateTimeEST,formatTimeEST}=require('../../utils/dateUtils');
 const CsvTestJournalPanel=require('./CsvTestJournalPanel');
 const {restoreCsvFolder,rememberCsvFolder}=require('../../utils/csvFolderPermission');
@@ -89,7 +89,7 @@ function CsvSandboxPanel({triggerReload}){
  const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false),[manualDraft,setManualDraft]=useState('');
  if(!s)return null;
  const {snapshot,config,configure,results}=s;
- const markets=discoverCostMarkets(snapshot.records);
+ const markets=discoverCostMarkets(snapshot.records),rates=resolveCostRates(snapshot.records,config);
  const accountLocked=snapshot.records.some(r=>r.format==='TopstepX Trades');
  const useManual=manualAccount||(!s.accounts.includes(config.tradesAccount)&&!!config.tradesAccount);
  const selectedAccount=useManual?'manual':config.tradesAccount?'known:'+config.tradesAccount:'';
@@ -113,19 +113,24 @@ function CsvSandboxPanel({triggerReload}){
   <label className="block text-sm">Trades fee interpretation<select className={field} value={config.feeMode} onChange={e=>configure({feeMode:e.target.value})}><option value="unknown">Not verified — show gross P/L only</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select></label>
   <div className="space-y-2">
    <h4 className="text-sm font-medium">Trading costs by detected market</h4>
-   <p className="text-xs text-text-secondary">For Orders exports only. Enter fees and commissions in USD per contract per side. Enter 0 if a cost is explicitly zero; a blank means unknown. Reported Trades costs are not changed. Rates are isolated to the selected test account and market.</p>
+   <p className="text-xs text-text-secondary">For Orders exports only. Rates in USD per contract per side are filled from consistent Trades rows when available; edit to override. Enter 0 for an explicitly zero cost. Reported Trades costs are not changed. Rates are isolated to the selected test account and market.</p>
    {!markets.length&&<p className="text-sm text-text-secondary">Import a file to discover its markets.</p>}
    {markets.map(m=>{
-    const rate=config.costs[m.key]??{},fee=configuredRate(rate.fee),commission=configuredRate(rate.commission);
+    const rate=config.costs[m.key]??{},resolved=rates.get(m.key),fee=resolved.fee.value,commission=resolved.commission.value;
     const update=(field,value)=>configure({costs:{...config.costs,[m.key]:{...rate,[field]:value}}});
+    const reset=()=>{const costs={...config.costs};delete costs[m.key];configure({costs});};
+    const hint=field=>resolved[field].source==='inferred'?'Estimated from Trades':resolved[field].source==='manual'?'Manual override':'Unknown';
     return <div key={m.key} className="rounded-lg border border-border p-3 space-y-2">
      <div className="flex flex-wrap items-baseline gap-x-2"><strong className="text-sm">{m.market}</strong><span className="text-xs text-text-secondary break-all">{m.account} · {m.contracts.join(', ')}</span></div>
      {m.hasOrders?<div className="grid grid-cols-2 md:grid-cols-4 gap-2 items-end">
-      <label className="text-xs">Fees / side<input type="number" min="0" step="0.01" placeholder="Unknown" className={field} value={rate.fee??''} onChange={e=>update('fee',e.target.value)}/></label>
-      <label className="text-xs">Commission / side<input type="number" min="0" step="0.01" placeholder="Unknown" className={field} value={rate.commission??''} onChange={e=>update('commission',e.target.value)}/></label>
+      <label className="text-xs">Fees / side<input type="number" min="0" step="0.01" placeholder="Unknown" className={field} value={Object.hasOwn(rate,'fee')?(rate.fee??''):(fee??'')} onChange={e=>update('fee',e.target.value)}/><span className="text-xs text-text-secondary">{hint('fee')}</span></label>
+      <label className="text-xs">Commission / side<input type="number" min="0" step="0.01" placeholder="Unknown" className={field} value={Object.hasOwn(rate,'commission')?(rate.commission??''):(commission??'')} onChange={e=>update('commission',e.target.value)}/><span className="text-xs text-text-secondary">{hint('commission')}</span></label>
       <div className="text-xs text-text-secondary">Total / side<div className="py-2 text-sm font-medium text-text-primary">{money(fee===null||commission===null?null:fee+commission)}</div></div>
       <div className="text-xs text-text-secondary">Round-trip / contract<div className="py-2 text-sm font-medium text-text-primary">{money(fee===null||commission===null?null:2*(fee+commission))}</div></div>
      </div>:<p className="text-xs text-text-secondary">Trades export reports costs; no estimated rates needed.</p>}
+     {m.hasOrders&&resolved.evidence&&(resolved.evidence.variableFee||resolved.evidence.variableCommission)&&<p className="text-xs text-warning">Reported rates vary; enter an appropriate rate for Orders-only history.</p>}
+     {m.hasOrders&&resolved.evidence&&config.feeMode==='unknown'&&<p className="text-xs text-text-secondary">Select the Trades fee interpretation to infer the fee rate.</p>}
+     {m.hasOrders&&Object.keys(rate).length>0&&<button type="button" className={button} onClick={reset}>Use automatic rates</button>}
     </div>;
    })}
   </div>
