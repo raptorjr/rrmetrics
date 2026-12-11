@@ -1,0 +1,83 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {validUnit,verifyUnitPreflight,assessUnit,unitDiagnostic}=require('./practiceNativeUnitEntry');
+const {preparePracticeCommand,createPracticeExecution,validRecoveryRecord}=require('./projectxPracticeExecution');
+const accountId=17,contractId='CON.F.US.MGC.G27',tickSize=.1;
+const sentAt=Date.parse('2026-12-11T09:00:00Z'),stamp=new Date(sentAt).toISOString();
+const scope={accountId,contractId,tickSize,activeContract:true,accounts:[{id:accountId,name:'PRACTICE',canTrade:true,isVisible:true,simulated:true}]};
+function fixture(short=false,count=1){
+ const side=short?1:0,sign=short?-1:1;
+ const pairs=Array.from({length:count+1},(_,i)=>{
+  const parentId=10*(i+1),filledPrice=3780+i*sign;
+  const parent={accountId,contractId,id:parentId,customTag:'rrp-fixture-'+i,type:2,side,size:1,status:2,fillVolume:1,filledPrice,updateTimestamp:stamp};
+  const base={accountId,contractId,parentOrderId:parentId,side:1-side,size:1,status:1,fillVolume:0,updateTimestamp:stamp};
+  const stop={...base,id:parentId+1,type:4,stopPrice:filledPrice-sign*20,linkedOrderId:null};
+  const target={...base,id:parentId+2,type:1,limitPrice:filledPrice+sign*20,linkedOrderId:stop.id};
+  return {parent,stop,target};
+ });
+ const prior=pairs.slice(0,count),added=pairs[count];
+ const book=groups=>({...scope,positions:groups.length?[{accountId,contractId,id:77,type:short?2:1,size:groups.length,averagePrice:groups.reduce((n,g)=>n+g.parent.filledPrice,0)/groups.length}]:[],orders:groups.flatMap(g=>[g.stop,g.target])});
+ const original=book(prior),after=book(pairs);
+ const action={kind:'nativeUnitEntry',type:'market',quantity:1,side:short?'sell':'buy',...(count?{positionId:77}:{}),customTag:added.parent.customTag,brackets:{mode:'auto-oco',stopKind:'fixed',stopTicks:200,targetTicks:200},nativeBracketConfirmed:true};
+ const command=preparePracticeCommand(action,original),ack={command,context:original,sentAt,orderId:added.parent.id,acknowledged:true};
+ return {original,after,action,command,ack,prior,added,evidence:{entry:added.parent,protection:original.orders}};
+}
+test('only explicit same-side native one-contract fixed bracket entries are authorized from a flat or complete bounded Practice book',()=>{
+ for(const short of [false,true])for(const n of [0,1,2]){
+  const f=fixture(short,n);
+  assert.deepEqual(f.command,{route:'Order/place',body:{accountId,contractId,type:2,side:short?1:0,size:1,limitPrice:null,stopPrice:null,trailPrice:null,customTag:f.added.parent.customTag,stopLossBracket:{type:4,ticks:200},takeProfitBracket:{type:1,ticks:200}},nativeUnitEntry:true});
+  assert.equal(validRecoveryRecord(f.ack,accountId,contractId,sentAt),true);
+  for(const patch of [{quantity:2},{nativeBracketConfirmed:false},{type:'limit'},{positionId:78},{customTag:null},{brackets:{...f.action.brackets,stopKind:'trailing'}}])assert.throws(()=>preparePracticeCommand({...f.action,...patch},f.original));
+  if(n){
+   assert.throws(()=>preparePracticeCommand({...f.action,side:short?'buy':'sell'},f.original));
+   assert.throws(()=>preparePracticeCommand(f.action,{...f.original,orders:f.original.orders.slice(1)}));
+   assert.throws(()=>preparePracticeCommand(f.action,{...f.original,orders:f.original.orders.map(o=>({...o,linkedOrderId:null}))}));
+  }
+  assert.throws(()=>preparePracticeCommand(f.action,{...f.original,activeContract:false}));
+  assert.throws(()=>preparePracticeCommand(f.action,{...f.original,accounts:[{...scope.accounts[0],name:'XFA'}]}));
+  if(n===2)assert.throws(()=>preparePracticeCommand(f.action,f.after));
+ }
+});
+test('preflight requires exact original filled parents and unchanged whole account',async()=>{
+ for(const n of [0,1,2]){
+  const f=fixture(false,n),lookup=async id=>f.prior.find(g=>g.parent.id===id)?.parent;
+  assert.equal(await verifyUnitPreflight(f.original,{lookup,read:async()=>f.original}),true);
+  assert.equal(await verifyUnitPreflight(f.original,{lookup,read:async()=>f.after}),false);
+  if(n)assert.equal(await verifyUnitPreflight(f.original,{lookup:async id=>({...await lookup(id),fillVolume:0}),read:async()=>f.original}),false);
+ }
+});
+test('verified new unit requires exact parent and child distances, whole net and unchanged prior exits',()=>{
+ for(const short of [false,true])for(const n of [0,1,2]){
+  const f=fixture(short,n);
+  assert.deepEqual(assessUnit(f.ack,f.after,f.evidence),{groups:n+1,priorGroups:n,existingPairsUnchanged:true,newParentFilled:true,newNativePairVerified:true});
+  assert.equal(assessUnit(f.ack,f.original,f.evidence),null);
+  assert.equal(assessUnit({...f.ack,acknowledged:false},f.after,f.evidence),null);
+  for(const patch of [{customTag:'wrong'},{status:1,fillVolume:0},{id:999},{filledPrice:3789},{updateTimestamp:'2026-12-11T08:00:00Z'}])assert.equal(assessUnit(f.ack,f.after,{...f.evidence,entry:{...f.evidence.entry,...patch}}),null);
+  const changeOrder=(id,patch)=>({...f.after,orders:f.after.orders.map(o=>o.id===id?{...o,...patch}:o)});
+  assert.equal(assessUnit(f.ack,changeOrder(f.added.stop.id,{stopPrice:f.added.stop.stopPrice+.1}),f.evidence),null);
+  assert.equal(assessUnit(f.ack,changeOrder(f.added.target.id,{linkedOrderId:null}),f.evidence),null);
+  assert.equal(assessUnit(f.ack,{...f.after,positions:[{...f.after.positions[0],averagePrice:3900}]},f.evidence),null);
+  if(n){
+   assert.equal(assessUnit(f.ack,changeOrder(f.prior[0].target.id,{limitPrice:f.prior[0].target.limitPrice+.1}),f.evidence),null);
+   assert.equal(assessUnit(f.ack,f.after,{...f.evidence,protection:f.original.orders.map((o,i)=>i===0?{...o,fillVolume:1}:o)}),null);
+  }
+  const diag=unitDiagnostic(f.ack,f.after,f.evidence);assert.equal(diag.verifiedGroups,n+1);assert.equal(diag.newNativePairVerified,true);
+ }
+});
+test('guarded native unit submits once, withholds release until full new and prior pair evidence, never repeats',async()=>{
+ const f=fixture();let state=f.original,evidence={entry:null,protection:f.original.orders},sends=0,clears=0,lookups=0;
+ const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,makeTag:()=>f.action.customTag,verifyNativeUnit:async()=>{lookups++;return true;},getTrailMarketPrice:()=>3780,readNativeUnitEvidence:async()=>evidence,send:async(route,body)=>{sends++;assert.equal(route,'Order/place');assert.deepEqual(body,f.command.body);return {success:true,errorCode:0,orderId:f.ack.orderId};},onVerified:()=>clears++});
+ const ticket=await engine.preview(f.action);assert.equal(engine.requiresSafetyConfirmation(ticket),true);await engine.confirmPracticeCommand(ticket);assert.equal(lookups,2);
+ assert.equal((await engine.reconcile({release:true})).locked,true);assert.equal(sends,1);
+ state=f.after;evidence=f.evidence;const result=await engine.reconcile({release:true});
+ assert.equal(result.outcome,'native-unit-filled');assert.equal(result.locked,false);assert.equal(engine.diagnostic().newNativePairVerified,true);assert.equal(sends,1);assert.equal(clears,1);
+});
+test('uncertain native unit recovery never submits again and requires whole account flat and terminal exact prior children',async()=>{
+ const f=fixture();let state={...f.after,positions:[]},evidence=f.evidence,sends=0;
+ const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,recovery:{...f.ack,acknowledged:false},readNativeUnitEvidence:async()=>evidence,readOrderEvidence:async()=>f.added.parent,send:async()=>{sends++;}});
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ await assert.rejects(engine.reviewFlatRecovery());
+ state={...f.original,positions:[],orders:[]};await assert.rejects(engine.reviewFlatRecovery());
+ evidence={entry:f.added.parent,protection:f.original.orders.map(o=>({...o,status:3}))};
+ await engine.reviewFlatRecovery();await engine.confirmFlatRecovery();assert.equal(engine.locked(),false);assert.equal(sends,0);
+});
