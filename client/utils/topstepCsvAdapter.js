@@ -1,0 +1,106 @@
+// TopstepX export adapters: current observed Trades/Orders schemas only.
+const {INSTRUMENT_SPECS}=require('./backtestingReplay');
+const provider='topstepx';
+const requiredTrades=['Id','ContractName','EnteredAt','ExitedAt','EntryPrice','ExitPrice','Fees','PnL','Size','Type','Commissions'];
+const requiredOrders=['Id','AccountName','ContractName','Status','Type','Size','Side','CreatedAt','FilledAt','ExecutePrice','PositionDisposition'];
+const nonempty=(v,label)=>{if(typeof v!=='string'||!v.trim()||v.length>250)throw Error('Invalid '+label+'.');return v.trim();};
+const numeric=(v,label)=>{if(typeof v!=='string'||!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(v.trim())||!Number.isFinite(Number(v)))throw Error('Invalid '+label+'.');return Number(v);};
+const quantity=v=>{const n=numeric(v,'quantity');if(!Number.isSafeInteger(n)||n<=0)throw Error('Invalid quantity.');return n;};
+const price=v=>numeric(v,'price');
+function timestamp(v){
+ const m=/^(\d{1,2})\/(\d{1,2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2}):(\d{2})$/.exec(v??'');
+ if(!m)throw Error('Expected TSX date/time with explicit offset.');
+ const [,mo,d,y,h,min,s,sign,oh,om]=m;
+ const wall=Date.UTC(+y,+mo-1,+d,+h,+min,+s),date=new Date(wall);
+ if(date.getUTCFullYear()!==+y||date.getUTCMonth()!==+mo-1||date.getUTCDate()!==+d||date.getUTCHours()!==+h||date.getUTCMinutes()!==+min||date.getUTCSeconds()!==+s||+oh>14||+om>59||(+oh===14&&+om!==0))throw Error('Invalid timestamp.');
+ return wall-(sign==='+'?1:-1)*(+oh*60+ +om)*60000;
+}
+const contract=v=>nonempty(v,'contract');
+const base=(format,r,account)=>({provider,format,account,id:nonempty(r.Id,'record ID'),contract:contract(r.ContractName)});
+const trades={id:'TopstepX Trades',detect:h=>requiredTrades.every(k=>h.includes(k)),normalize(r,c){
+ const account=nonempty(c.tradesAccount,'Trades account (configure before importing)');
+ const direction=r.Type==='Long'?1:r.Type==='Short'?-1:0;
+ if(!direction)throw Error('Unsupported trade direction.');
+ const entryTime=timestamp(r.EnteredAt),exitTime=timestamp(r.ExitedAt);
+ if(exitTime<entryTime)throw Error('Exit precedes entry.');
+ return {...base(this.id,r,account),direction,entryTime,exitTime,entryPrice:price(r.EntryPrice),exitPrice:price(r.ExitPrice),size:quantity(r.Size),gross:numeric(r.PnL,'PnL'),fees:numeric(r.Fees,'fees'),commissions:numeric(r.Commissions,'commissions')};
+}};
+const orders={id:'TopstepX Orders',detect:h=>requiredOrders.every(k=>h.includes(k)),normalize(r){
+ const account=nonempty(r.AccountName,'account'),side=r.Side==='Bid'?1:r.Side==='Ask'?-1:0;
+ if(!side)throw Error('Unsupported order side.');
+ const status=r.Status;
+ if(!['Filled','Cancelled','Rejected','Working','Pending','Expired'].includes(status))throw Error('Unsupported order status.');
+ const filled=status==='Filled';
+ return {...base(this.id,r,account),side,status,type:nonempty(r.Type,'order type'),size:quantity(r.Size),createdAt:timestamp(r.CreatedAt),time:filled?timestamp(r.FilledAt):null,price:filled?price(r.ExecutePrice):null,disposition:r.PositionDisposition,stopPrice:r.StopPrice?price(r.StopPrice):null,limitPrice:r.LimitPrice?price(r.LimitPrice):null};
+}};
+const adapters=[trades,orders];
+function rootFor(contract){
+ const match=/^([A-Z]+)[FGHJKMNQUVXZ]\d{1,4}$/.exec(contract);
+ const root=Object.hasOwn(INSTRUMENT_SPECS,contract)?contract:match?.[1];
+ return root&&Object.hasOwn(INSTRUMENT_SPECS,root)?root:null;
+}
+const round=n=>Math.round(n*1e8)/1e8;
+function events(rows,kind){
+ const out=[];
+ for(const r of rows)if(kind===trades.id){
+  out.push({time:r.entryTime,side:r.direction,size:r.size,price:r.entryPrice,role:'Opening'},{time:r.exitTime,side:-r.direction,size:r.size,price:r.exitPrice,role:'Closing',gross:r.gross,fees:r.fees,commissions:r.commissions});
+ }else if(r.status==='Filled')out.push({time:r.time,side:r.side,size:r.size,price:r.price,role:r.disposition});
+ return out;
+}
+// Only exact same-direction simultaneous events may be coalesced. Same
+// second opening/closing order is not recoverable from these CSV timestamps.
+function reconstruct(rows,kind,config){
+ const byTime=new Map();
+ for(const e of events(rows,kind)){
+  const list=byTime.get(e.time)??[];list.push(e);byTime.set(e.time,list);
+ }
+ let position=null,warning='',completed=[];
+ const root=rootFor(rows[0].contract),spec=root?INSTRUMENT_SPECS[root]:null;
+ for(const [time,list] of [...byTime].sort((a,b)=>a[0]-b[0])){
+  if(list.some(e=>e.side!==list[0].side||e.role!==list[0].role)||!['Opening','Closing'].includes(list[0].role)){warning='Ambiguous execution sequence at '+new Date(time).toISOString();break;}
+  for(const e of list){
+   if(e.role==='Opening'){
+    if(!position)position={entryTime:time,direction:e.side,remaining:0,size:0,entryValue:0,exitValue:0,gross:0,fees:0,commissions:0};
+    if(position.direction!==e.side){warning='Conflicting opening direction.';break;}
+    position.remaining+=e.size;position.size+=e.size;position.entryValue+=e.size*e.price;
+   }else{
+    if(!position||position.direction===e.side||e.size>position.remaining){warning='Incomplete or unmatched closing execution.';break;}
+    position.remaining-=e.size;position.exitValue+=e.size*e.price;
+    if(kind===trades.id){position.gross+=e.gross;position.fees+=e.fees;position.commissions+=e.commissions;}
+    if(!position.remaining){
+     const p=position, gross=kind===trades.id?round(p.gross):spec?round((p.exitValue-p.entryValue)*p.direction*spec.pointValue):null;
+     const configured=config.fees?.[root],rate=typeof configured==='string'&&configured.trim()!==''?Number(configured):configured;
+     const cost=kind===trades.id?(config.feeMode==='separate'?p.fees+p.commissions:config.feeMode==='inclusive'?p.fees:null):Number.isFinite(rate)&&rate>=0?2*p.size*rate:null;
+     completed.push({entryTime:p.entryTime,exitTime:time,direction:p.direction,size:p.size,entryPrice:round(p.entryValue/p.size),exitPrice:round(p.exitValue/p.size),gross,cost:cost===null?null:round(cost),net:cost===null||gross===null?null:round(gross-cost),costSource:cost===null?'unknown':kind===trades.id?'reported':'configured',fees:kind===trades.id?round(p.fees):null,commissions:kind===trades.id?round(p.commissions):null});
+     position=null;
+    }
+   }
+  }
+  if(warning)break;
+ }
+ return {completed,warning,open:!!position};
+}
+function eventTotals(rows,kind){
+ const totals=new Map();
+ for(const e of events(rows,kind)){const key=JSON.stringify([e.time,e.side,e.price,e.role]);totals.set(key,(totals.get(key)??0)+e.size);}
+ return totals;
+}
+function analyze(records,config={}){
+ const scopes=new Map();
+ for(const r of records){
+  const key=JSON.stringify([r.account,r.contract]),scope=scopes.get(key)??{account:r.account,contract:r.contract,trades:[],orders:[]};
+  scope[r.format===trades.id?'trades':'orders'].push(r);scopes.set(key,scope);
+ }
+ return [...scopes.values()].map(s=>{
+  const summarize=(rows,kind)=>{
+   if(!rows.length)return null;
+   const result=reconstruct(rows,kind,config),p=result.completed;
+   const sum=k=>p.length&&p.every(x=>x[k]!==null)?round(p.reduce((n,x)=>n+x[k],0)):null;
+   return {...result,rows:rows.length,filled:kind===orders.id?rows.filter(r=>r.status==='Filled').length:null,gross:sum('gross'),cost:sum('cost'),net:sum('net'),reportedFees:kind===trades.id?round(rows.reduce((n,r)=>n+r.fees,0)):null,reportedCommissions:kind===trades.id?round(rows.reduce((n,r)=>n+r.commissions,0)):null};
+  };
+  const t=summarize(s.trades,trades.id),o=summarize(s.orders,orders.id),a=eventTotals(s.trades,trades.id),b=eventTotals(s.orders,orders.id);
+  const match=t&&o?{matched:[...a].filter(([k,v])=>b.get(k)===v).length,trades:a.size,orders:b.size,exact:a.size===b.size&&[...a].every(([k,v])=>b.get(k)===v)}:null;
+  return {account:s.account,contract:s.contract,trades:t,orders:o,match};
+ });
+}
+module.exports={adapters,analyze,timestamp,rootFor};
