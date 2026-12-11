@@ -955,9 +955,9 @@ async function sendPracticeMutation(route,body,token,signal,fetcher){
 // The caller must bind the device session to the selected
 // account/contract and invalidate it on workspace/connection changes.
 // isReady must synchronously check the current UI identity and feed gate.
-async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,accountId,contractId,secure,signal,isReady,isReadReady=isReady,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,getFastView,getTrailMarketPrice,allowChainedPending=false,isChain,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now}){
+async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,accountId,contractId,secure,signal,isReady,isReadReady=isReady,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,getFastView,getTrailMarketPrice,allowChainedPending=false,isChain,recovery=null,durable=false,includeSuspended=false,fetcher=fetch,now=Date.now,onProviderTraffic}){
  if(!secure||!id(accountId)||!contract(contractId)||typeof getDeviceToken!=='function'&&(!username||!apiKey)||!signal||typeof isReady!=='function'||signal.aborted)fail('Secure personal-device execution unavailable.');
- const traffic=createPracticeRequestTrace(fetcher,now);fetcher=traffic.fetch;
+ const traffic=createPracticeRequestTrace(fetcher,now,onProviderTraffic);fetcher=traffic.fetch;
  let token=typeof getDeviceToken==='function'?await getDeviceToken(): (await post('Auth/loginKey',{userName:username,apiKey},null,signal,fetcher)).token;
  username='';apiKey='';getDeviceToken=null;
  if(typeof token!=='string'||!token||signal.aborted)fail('Provider authentication unavailable.');
