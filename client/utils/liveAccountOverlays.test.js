@@ -156,3 +156,16 @@ test('native aggregate presentation keeps chart and every mutation control locke
  applyReadOnlyAccountOverlay(chart,book,series,'right',[],()=>'-1',undefined,now);
  assert.equal(capture.locked,true);assert.deepEqual(capture.config.lineButtons,readOnlyButtons);assert.equal(capture.orders[0].draggable,false);assert.equal(capture.orders[0].quantityEditable,false);assert.equal(capture.orders[0].quantitySplitDraggable,false);assert.equal(capture.config.orderDetailLabel(capture.orders[0],99),'TP · If exit -1');
 });
+
+test('native merge magnet is configured only for an editable matching contract, using its real tick size',()=>{
+ const capture={},chart={setFeatures(){},setTradingLocked:v=>capture.locked=v,setTradingConfig:v=>capture.config=v,setOrders(){},setPositions(){}};
+ const now=Date.parse('2026-12-09T16:00:00Z'),book={...project().bySymbol.MNQZ6,practiceEditable:true,nativeUnitAggregate:true,nativeUnitMoveEditable:true};
+ for(const tickSize of [.1,.25]){
+  const series={status:'Connected',price:101,market:{instrument:'MNQ'},contract:{id:'CON.MNQ',tickSize,tickValue:.5},livePriceObservation:{contractId:'CON.MNQ',price:101,receivedAt:now,observedAt:now}};
+  const apply=(b,s=series)=>applyReadOnlyAccountOverlay(chart,b,s,'left',[],()=>'',undefined,now);
+  apply(book);assert.equal(capture.config.orderMergeTickSize,tickSize);
+  apply({...book,nativeUnitMoveEditable:false});assert.equal(capture.config.orderMergeTickSize,undefined);
+  apply(book,{...series,contract:{...series.contract,id:'CON.MGC'}});assert.equal(capture.config.orderMergeTickSize,undefined);
+  apply(null);assert.equal(capture.config.orderMergeTickSize,undefined);
+ }
+});

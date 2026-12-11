@@ -1229,3 +1229,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Improve native single-level merge drag with a two-tick same-side magnet and explicit preflight reasons; preserve all exact native verification rules. Fix locked aggregate boolean regression.
 
 - Replace independent post-drop tick magnet with shared TradeCanvas exact merge preview, combined quantity and host veto using Virtual allocation and Practice native single-amendment validators.
+
+- Use a symmetric two-market-tick merge magnet for Virtual and Practice, independent of zoom, with temporary overlap of the moving label and ordinary collision layout after release.

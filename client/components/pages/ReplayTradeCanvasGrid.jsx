@@ -801,6 +801,7 @@ const ReplayTradeCanvasGrid = ({
       const colors=replayPositionColors(chartPosition,chartPrice,chartSpec,getAppliedTheme().palettes[desiredTheme()]);
       if(liveMode){chart.setFeatures({trading:true});chart.setTradingLocked(false);}
       chart.setTradingConfig({ lineButtons:dynamicOrders.length?{...executionButtons,addStops:false,cancel:false,removeStops:false}:executionButtons,pricePrecision: chartSpec.decimals, tagSide,
+        orderMergeTickSize:dynamicOrders.length?chartSpec.tickSize:undefined,
         orderMergeAllowed:dynamicOrders.length?((source,destination,quantity)=>source.meta?.rrDynamicBracket===true&&destination.meta?.rrDynamicBracket===true&&source.meta.kind===destination.meta.kind&&!moveBracketOrder(chartPosition,chartSpec,chartPrice,{orderId:source.id,quantity:source.quantity,previousPrice:source.price,newPrice:destination.price,moveQuantity:quantity}).error):undefined,
         orderColor:dynamicOrders.length?(order=>order.meta?.rrDynamicBracket?(order.label==='TP'?colors.profit:colors.loss):undefined):undefined,
         positionColors: colors,
