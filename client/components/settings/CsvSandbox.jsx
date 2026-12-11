@@ -1,0 +1,114 @@
+const React=require('react');
+const {createContext,useContext,useState,useRef,useEffect,useMemo}=React;
+const {MAX_BYTES,createStaging,createFolderScanner}=require('../../utils/csvImportSandbox');
+const {adapters,analyze}=require('../../utils/topstepCsvAdapter');
+const Context=createContext(null);
+const initial=()=>({tradesAccount:'',feeMode:'unknown',fees:{}});
+const empty={records:[],history:[]};
+const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
+const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm text-text-primary';
+const money=v=>v==null?'Unknown':v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+function CsvSandboxProvider({children}){
+ const store=useRef(null);if(!store.current)store.current=createStaging();
+ const [snapshot,setSnapshot]=useState(empty),[config,setConfig]=useState(initial),configRef=useRef(config);
+ const [directory,setDirectory]=useState(null),[enabled,setEnabled]=useState(false),[status,setStatus]=useState(''),[busy,setBusy]=useState(false);
+ const manualBusy=useRef(false),alive=useRef(true),epoch=useRef(0),folderEpoch=useRef(0);
+ const publish=()=>{if(alive.current)setSnapshot(store.current.snapshot());};
+ const accept=(name,text,error)=>{
+  if(!alive.current)return;
+  store.current.import(error?'':text,name,adapters,configRef.current);publish();
+ };
+ const scanner=useRef(null);if(!scanner.current)scanner.current=createFolderScanner({read:f=>f.text(),accept});
+ const configure=changes=>{
+  const next={...configRef.current,...changes};configRef.current=next;setConfig(next);
+  // Account identity is assigned at import, not retroactively modified.
+  // Explicit retry rescans a file that needed an account mapping.
+ };
+ const scan=async()=>{
+  if(!directory||!enabled)return;
+  const current=folderEpoch.current;
+  try{
+   if(directory.queryPermission&&await directory.queryPermission({mode:'read'})!=='granted')throw Error('Folder permission is no longer granted. Select the folder again.');
+   if(current!==folderEpoch.current||!alive.current)return;
+   await scanner.current.scan(directory);
+   if(alive.current&&current===folderEpoch.current)setStatus('Monitoring · '+new Date().toLocaleTimeString());
+  }catch(e){if(alive.current&&current===folderEpoch.current){setStatus(e.message||'Folder could not be read.');setEnabled(false);}}
+ };
+ useEffect(()=>{
+  if(!enabled||!directory)return;
+  void scan();
+  const timer=setInterval(()=>void scan(),5000),focus=()=>void scan();
+  window.addEventListener('focus',focus);document.addEventListener('visibilitychange',focus);
+  return()=>{clearInterval(timer);window.removeEventListener('focus',focus);document.removeEventListener('visibilitychange',focus);folderEpoch.current++;scanner.current.reset();};
+ },[enabled,directory]);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;epoch.current++;folderEpoch.current++;scanner.current.reset();};},[]);
+ const choose=async()=>{
+  if(typeof window.showDirectoryPicker!=='function'){setStatus('Folder selection requires a supported browser such as Chrome or Edge on HTTPS or localhost. Use manual upload instead.');return;}
+  try{
+   const handle=await window.showDirectoryPicker({mode:'read',id:'rr-csv-sandbox'});
+   if(!alive.current)return;
+   scanner.current.reset();folderEpoch.current++;setDirectory(handle);setEnabled(true);setStatus('Waiting for stable files…');
+  }catch(e){if(e.name!=='AbortError')setStatus('Folder access was not granted. Manual upload is available.');}
+ };
+ const add=async files=>{
+  if(manualBusy.current)return;manualBusy.current=true;setBusy(true);
+  const current=epoch.current;
+  try{
+   for(const file of Array.from(files)){
+    if(current!==epoch.current||!alive.current)return;
+    if(!file.name.toLowerCase().endsWith('.csv')){setStatus('Only CSV files are supported.');continue;}
+    if(file.size>MAX_BYTES){setStatus(file.name+': File exceeds 8 MB.');continue;}
+    try{const text=await file.text();if(current===epoch.current&&alive.current)accept(file.name,text);}
+    catch{if(alive.current)setStatus('Could not read '+file.name);}
+   }
+  }finally{manualBusy.current=false;if(alive.current)setBusy(false);}
+ };
+ const clear=()=>{epoch.current++;folderEpoch.current++;setEnabled(false);scanner.current.reset();store.current.clear();publish();setStatus('Test data cleared. Monitoring paused.');};
+ const accounts=useMemo(()=>[...new Set(snapshot.records.filter(r=>r.format==='TopstepX Orders').map(r=>r.account))].sort(),[snapshot]);
+ const results=useMemo(()=>analyze(snapshot.records,config),[snapshot,config]);
+ return <Context.Provider value={{snapshot,config,configure,directory,enabled,status,busy,choose,add,clear,accounts,results,pause:()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');},resume:()=>{scanner.current.reset();setEnabled(true);},retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider>;
+}
+function CsvSandboxPanel(){
+ const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false);
+ if(!s)return null;
+ const {snapshot,config,configure,results}=s;
+ return <div className="space-y-4">
+ <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
+  <div className="flex flex-wrap justify-between gap-2"><h2 className="text-lg font-semibold text-text-primary">CSV import · Development mode</h2><span className="rounded border border-warning/40 px-2 py-1 text-xs text-warning">Isolated test journal</span></div>
+  <p className="text-sm text-text-secondary">Nothing here is sent to the server or added to your regular journal. Test data and folder access live in this browser tab until reload or close. Existing API imports are unaffected.</p>
+  <div className="flex flex-wrap items-center gap-2"><button type="button" className={button} onClick={s.choose}>Choose import folder</button>{s.directory&&<><span className="text-sm">{s.directory.name} · Read only</span><button type="button" className={button} onClick={s.enabled?s.pause:s.resume}>{s.enabled?'Pause monitoring':'Resume monitoring'}</button>{s.enabled&&<button type="button" className={button} onClick={s.retry}>Rescan folder</button>}</>}</div>
+  <p role="status" className="text-xs text-text-secondary">{s.status||'Choose a folder or drop CSV files below. Monitoring continues while navigating RR.'}</p>
+  <div className={'rounded-xl border border-dashed p-5 text-center space-y-2 '+(drag?'border-accent':'border-border')} onDragOver={e=>{e.preventDefault();setDrag(true);}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);void s.add(e.dataTransfer.files);}}>
+   <p className="font-medium">Drop TopstepX CSV files here</p><button type="button" disabled={s.busy} className={button} onClick={()=>input.current?.click()}>Select CSV files</button>
+   <input ref={input} type="file" accept=".csv,text/csv" multiple hidden onChange={e=>{void s.add(e.target.files);e.target.value='';}}/>
+  </div>
+ </section>
+ <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
+  <h3 className="font-semibold">TopstepX adapter</h3>
+  <p className="text-xs text-text-secondary">Recognizes Trades and Orders by their headers. Trades has no account field; configure the exact intended account before importing. Orders reads the account from each row. Timestamps use the offset in the file.</p>
+  <label className="block text-sm">Trades export account<input className={field} value={config.tradesAccount} list="rr-csv-test-accounts" disabled={snapshot.records.some(r=>r.format==='TopstepX Trades')} onChange={e=>configure({tradesAccount:e.target.value})} placeholder="Exact account name"/></label>
+  <datalist id="rr-csv-test-accounts">{s.accounts.map(a=><option key={a} value={a}/>)}</datalist>
+  <p className="text-xs text-text-secondary">Import Orders first to discover account names if needed. Account mapping locks after the first Trades import; clear test data to change it. Retry folder scan or select the file again after configuring.</p>
+  <label className="block text-sm">Trades fee interpretation<select className={field} value={config.feeMode} onChange={e=>configure({feeMode:e.target.value})}><option value="unknown">Not verified — show gross P/L only</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select></label>
+  <p className="text-xs text-text-secondary">Orders has no reported costs. Optional estimated total cost per contract per side (USD). These values affect only the isolated preview, not any API records.</p>
+  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{['MNQ','NQ','MGC','GC','MES','ES'].map(root=><label key={root} className="text-xs">{root}<input type="number" min="0" step="0.01" placeholder="Unknown" className={field} value={config.fees[root]??''} onChange={e=>configure({fees:{...config.fees,[root]:e.target.value}})}/></label>)}</div>
+ </section>
+ <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
+  <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Test journal · {snapshot.records.length} unique source records</h3><button type="button" className={button} onClick={s.clear}>Clear test data</button></div>
+  <p className="text-xs text-text-secondary">Formats are alternative views of the same activity, never added together. Unmatched or ambiguous execution sequences stop reconstruction for that scope. Counts and P/L cover reconstructed complete positions only.</p>
+  {!results.length&&<p className="text-sm text-text-secondary">No accepted test records.</p>}
+  {results.map(r=><div key={JSON.stringify([r.account,r.contract])} className="rounded-lg border border-border p-3 space-y-2">
+   <h4 className="font-medium break-words">{r.account} · {r.contract}</h4>
+   {r.match&&<p className={'text-xs '+(r.match.exact?'text-positive':'text-warning')}>{r.match.exact?'Exact execution group match':'Execution groups differ'} · {r.match.matched}/{r.match.trades} Trades · {r.match.orders} Orders groups</p>}
+   <div className="grid md:grid-cols-2 gap-3">{[['Trades',r.trades],['Orders',r.orders]].map(([label,v])=>v&&<div key={label} className="rounded-lg bg-bg-input p-3 space-y-1 text-sm"><strong>{label}</strong><div className="flex justify-between"><span>Source rows</span><span>{v.rows}{v.filled!==null?' ('+v.filled+' filled)':''}</span></div><div className="flex justify-between"><span>Complete positions</span><span>{v.completed.length}</span></div><div className="flex justify-between"><span>Gross P/L</span><strong>{money(v.gross)}</strong></div><div className="flex justify-between"><span>Costs {label==='Orders'?'(configured)':''}</span><span>{money(v.cost)}</span></div><div className="flex justify-between"><span>Net P/L</span><strong>{money(v.net)}</strong></div>{label==='Trades'&&<p className="text-xs text-text-secondary">Reported fees: {money(v.reportedFees)} · commissions: {money(v.reportedCommissions)}</p>}{v.warning&&<p role="alert" className="text-xs text-warning">{v.warning} Remaining history not reconstructed.</p>}{v.open&&<p className="text-xs text-warning">Unclosed execution sequence.</p>}
+   <details className="text-xs"><summary className="cursor-pointer">Reconstructed positions</summary><div className="max-h-64 overflow-auto"><table className="w-full text-left"><thead><tr>{['Exit','Side','Qty','Gross','Net'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{v.completed.map((p,i)=><tr key={i} className="border-t border-border"><td>{new Date(p.exitTime).toLocaleString()}</td><td>{p.direction===1?'Long':'Short'}</td><td>{p.size}</td><td>{money(p.gross)}</td><td>{money(p.net)}</td></tr>)}</tbody></table></div></details></div>)}</div>
+  </div>)}
+ </section>
+ <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-2">
+  <h3 className="font-semibold">Import history</h3>
+  {!snapshot.history.length&&<p className="text-sm text-text-secondary">No files processed.</p>}
+  {snapshot.history.map((h,i)=><div key={i} className="border-t border-border py-2 text-sm"><div className="flex flex-wrap justify-between gap-2"><strong className="break-all">{h.name}</strong><span className={h.status==='Imported'?'text-positive':'text-warning'}>{h.status}</span></div><p className="text-xs text-text-secondary">{new Date(h.at).toLocaleTimeString()} · {h.format||'Not imported'} · {h.added} new · {h.duplicates} duplicate</p>{h.error&&<p className="text-xs text-warning">{h.error}</p>}</div>)}
+ </section>
+ </div>;
+}
+module.exports={CsvSandboxProvider,CsvSandboxPanel};
