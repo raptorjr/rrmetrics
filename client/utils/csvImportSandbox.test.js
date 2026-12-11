@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {parseCsv,recognize,createStaging,createFolderScanner}=require('./csvImportSandbox');
-const {adapters,analyze,timestamp,rootFor,costKey,discoverCostMarkets,configuredRate}=require('./topstepCsvAdapter');
+const {adapters,analyze,timestamp,rootFor,costKey,discoverCostMarkets,configuredRate,reconcileTestPositions}=require('./topstepCsvAdapter');
 // Synthetic rows modeled after the documented export schema; no actual account data.
 const th=['Id','ContractName','EnteredAt','ExitedAt','EntryPrice','ExitPrice','Fees','PnL','Size','Type','TradeDay','TradeDuration','Commissions'];
 const oh=['Id','AccountName','ContractName','Status','Type','Size','Side','CreatedAt','TradeDay','FilledAt','CancelledAt','TriggeredAt','StopPrice','LimitPrice','ExecutePrice','TriggeredPrice','PositionDisposition','CreationDisposition','RejectionReason','ExchangeOrderId','PlatformOrderId'];
@@ -129,4 +129,29 @@ test('selecting the account retries only monitored files awaiting that setting',
  assert.equal(store.snapshot().records.length,9);assert.equal(store.snapshot().history[0].status,'Imported');
  assert.equal(analyze(store.snapshot().records,settings)[0].match.exact,true);
  await scanner.scan(directory);assert.equal(reads.length,4);
+});
+
+test('mixed-format journal uses disjoint positions and exact matches once',()=>{
+ const s=createStaging();
+ s.import(csv(th,tradeRows.slice(0,2)),'first-period.csv',adapters,config);
+ s.import(csv(oh,orderRows.slice(3,5)),'second-period.csv',adapters,config);
+ let r=reconcileTestPositions(s.snapshot().records,config);
+ assert.equal(r.positions.length,2);assert.deepEqual(r.positions.map(p=>p.source),['Trades','Orders']);
+ assert.deepEqual(r.positions.map(p=>p.gross),[80,40]);
+ const ids=r.positions.map(p=>p.executionKey);
+ s.import(csv(oh,orderRows),'overlap.csv',adapters,config);
+ r=reconcileTestPositions(s.snapshot().records,config);
+ assert.equal(r.positions.length,2);assert.deepEqual(r.positions.map(p=>p.source),['Both','Orders']);
+ assert.deepEqual(r.positions.map(p=>p.executionKey),ids);
+ assert.equal(r.positions[0].fees+r.positions[0].commissions,r.positions[0].cost);
+ assert.equal(r.positions.reduce((sum,p)=>sum+p.net,0),114.4);
+});
+test('conflicting overlapping positions and unknown costs are not published',()=>{
+ const s=createStaging();
+ s.import(csv(th,tradeRows.slice(0,2)),'trades.csv',adapters,config);
+ s.import(csv(oh,[orderRows[0],{...orderRows[1],ExecutePrice:101},orderRows[2],...orderRows.slice(3,5)]),'orders.csv',adapters,config);
+ const result=reconcileTestPositions(s.snapshot().records,config);
+ assert.equal(result.positions.length,1);assert.equal(result.positions[0].source,'Orders');
+ assert.ok(result.issues.some(i=>i.reason.includes('Conflicting overlapping')));
+ assert.equal(reconcileTestPositions(s.snapshot().records,{}).positions.length,0);
 });
