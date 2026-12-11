@@ -5,6 +5,7 @@ import * as pxConnDb from '../db/projectx-connections';
 import * as tradesDb from '../db/trades';
 import { encrypt, decrypt } from '../utils/crypto';
 import { ProjectXAPI } from '../services/ProjectXAPI';
+import {ProjectXBudgetError,projectXGeneralBudget} from '../services/ProjectXRequestBudget';
 import { findFullyFilledVoidedOrderOverrides, mergeVoidedOrderOverrides, reconstructProjectXPositions } from '../services/ProjectXReconstruction';
 import { clearProjectXImport, reconcileProjectXHistory } from '../services/ProjectXSync';
 import { requiresLogin } from '../middleware/auth';
@@ -369,7 +370,11 @@ projectx.post(
         return c.json({ error: 'No accounts selected for sync' }, 400);
       }
 
-      const api = new ProjectXAPI();
+      // Import traffic yields to active trading. Do not start or commit
+      // partial history when the shared budget defers provider traffic.
+      const wait=projectXGeneralBudget.backgroundWait();
+      if(wait.retryAfterMs>0)throw new ProjectXBudgetError(wait.source,'Trade/search',wait.retryAfterMs);
+      const api = new ProjectXAPI('background');
       let token: string;
       try {
         token = await decrypt(pxConn.access_token, c.env.ENCRYPTION_KEY);
@@ -391,7 +396,8 @@ projectx.post(
             token_expires_at: expiresAt,
           });
         }
-      } catch {
+      } catch (error) {
+        if(error instanceof ProjectXBudgetError)throw error;
         return c.json(
           { error: 'ProjectX session expired. Please reconnect your account.', expired: true },
           401,
@@ -466,6 +472,7 @@ projectx.post(
           allOrders.push(...orderHistory);
           orderCheckSuccessfulAccountIds.add(accountId);
         } catch (error: any) {
+          if(error instanceof ProjectXBudgetError)throw error;
           // The normal trade import can still proceed safely without this
           // optional cross-check; anomalous voided legs remain quarantined.
           orderCheckErrors.push(`Account ${accountId}: ${error.message}`);
@@ -480,6 +487,7 @@ projectx.post(
             accountName: accountNameMap.get(accountId) || `ProjectX ${accountId}`,
           })));
         } catch (error: any) {
+          if(error instanceof ProjectXBudgetError)throw error;
           positionCheckErrors.push(`Account ${accountId}: ${error.message}`);
         }
       }
@@ -527,7 +535,8 @@ projectx.post(
           }
           const name = contract.name || contractId;
           contractNames[contractId] = name.replace(/[A-Z]\d+$/i, '').toUpperCase() || name.toUpperCase();
-        } catch {
+        } catch (error) {
+          if(error instanceof ProjectXBudgetError)throw error;
           contractNames[contractId] = contractId;
         }
       }));
@@ -599,6 +608,7 @@ projectx.post(
             : null,
       });
     } catch (err: any) {
+      if(err instanceof ProjectXBudgetError){c.header('Retry-After',String(Math.ceil(err.retryAfterMs/1000)));return c.json({error:err.message,code:err.source==='provider'?'provider_rate_limited':'projectx_budget_deferred',retryAfterMs:err.retryAfterMs},429);}
       console.error('ProjectX sync error:', err.message);
       return c.json({ error: `Sync failed: ${err.message}` }, 500);
     } finally {
