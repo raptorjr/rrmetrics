@@ -12,6 +12,33 @@ function validBody(c,b,route){
  const shape=candidate(c);
  return !!shape&&b.accountId===c.accountId&&b.contractId===c.contractId&&(route==='Position/closeContract'?Object.keys(b).length===2:route==='Position/partialCloseContract'&&Object.keys(b).length===3&&b.size===1&&shape.position.size>1);
 }
+// Filled entry evidence is historical, not a new order permission. Keep
+// only one exact native position/group topology per device session. Price
+// changes do not change that topology. A changed position, child identity,
+// link, or expired proof requires a new provider lookup. Every current
+// book still undergoes the normal complete native shape validation.
+const NATIVE_PARENT_PROOF_MS=60000;
+function nativeParentKey(c){
+ const shape=candidate(c);
+ if(!shape||c.activeContract!==true)return null;
+ const p=shape.position,child=o=>[o.id,o.type,o.side,o.size,o.parentOrderId,o.linkedOrderId??null];
+ return JSON.stringify([c.accountId,c.contractId,c.tickSize,p.id,p.type,p.size,p.averagePrice,shape.groups.map(g=>[g.parentId,child(g.stop),child(g.target)])]);
+}
+function createNativeParentLookup({load,now=Date.now}){
+ let proof=null;
+ const clear=()=>{proof=null;};
+ const observe=c=>{if(proof&&nativeParentKey(c)!==proof.key)clear();};
+ async function lookup(c,ids){
+  const key=nativeParentKey(c),shape=candidate(c),at=now();
+  if(!key||!Array.isArray(ids)||JSON.stringify(ids)!==JSON.stringify(shape.groups.map(g=>g.parentId))){clear();throw Error('Native parent identity changed.');}
+  if(proof&&proof.key===key&&at>=proof.at&&at-proof.at<=NATIVE_PARENT_PROOF_MS)return proof.rows.map(r=>({...r}));
+  clear();
+  const rows=await load(c,ids);
+  if(Array.isArray(rows)&&rows.length===ids.length&&shape.groups.every((g,i)=>parentMatches(rows[i],g,c,shape.position))&&now()>=at&&now()-at<=NATIVE_PARENT_PROOF_MS)proof={key,at,rows:rows.map(r=>({...r}))};
+  return rows;
+ }
+ return {lookup,observe,clear};
+}
 // The reviewed (or previous independently verified) book is the first
 // snapshot. Re-read every exact filled parent, then obtain a fresh complete
 // book. The final snapshot must match the original including timestamps.
@@ -155,4 +182,4 @@ function targetDiagnostic(ack,state,evidence){
  const exact=assessTarget(ack,state,evidence);
  return {nativeTargetExit:true,targetStatus:tp?.status??null,targetFillVolume:tp?.fillVolume??null,targetLimitMatches:tp?tp.limitPrice===b.limitPrice:null,targetLimitField:limitField,targetLimitRelation:limitRelation,targetLimitOffsetTicks:limitDelta,originalLimitOffsetTicks:offset(g?.target.limitPrice,b.limitPrice),targetFillOffsetTicks:fillDelta,targetLimitTickAligned:finite(tp?.limitPrice)?priceTicks(tp.limitPrice,c.tickSize)!==null:null,siblingStatus:sl?.status??null,siblingFillVolume:sl?.fillVolume??null,checks,verifiedGroups:exact?.survivingGroups??null,singlePairExitObserved:!!exact};
 }
-module.exports={nativeClose,candidate,validBody,verifyNativeClosePreflight,readVerifiedNativeCloseState,verifyNativeMoveParents,assess,nativeTarget,targetGroup,targetPriceValid,assessTarget,targetDiagnostic,MAX_EXIT_OFFSET_TICKS};
+module.exports={nativeClose,candidate,validBody,verifyNativeClosePreflight,readVerifiedNativeCloseState,verifyNativeMoveParents,createNativeParentLookup,assess,nativeTarget,targetGroup,targetPriceValid,assessTarget,targetDiagnostic,MAX_EXIT_OFFSET_TICKS};
