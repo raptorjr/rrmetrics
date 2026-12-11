@@ -3,7 +3,7 @@
 // no credentials/order payloads/identities, no extra provider traffic.
 const ROUTES=new Set(['Auth/loginKey','Account/search','Contract/searchById','Order/v2/query','Order/searchOpen','Position/searchOpen','Order/searchById','Order/search','Trade/search','Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract']);
 function createPracticeTrafficReporter(connectionId,{fetcher=fetch,schedule=queueMicrotask}={}){
- let counts={},rateLimit=null,scheduled=false;
+ let counts={},rateLimit=null,scheduled=false;const inflight=new Set();
  const send=async(body)=>{
   if(typeof connectionId!=='string'||!connectionId)return null;
   try{
@@ -13,7 +13,7 @@ function createPracticeTrafficReporter(connectionId,{fetcher=fetch,schedule=queu
  };
  const flush=()=>{
   scheduled=false;const body={counts,rateLimit};counts={};rateLimit=null;
-  if(Object.keys(body.counts).length||body.rateLimit)void send(body);
+  if(Object.keys(body.counts).length||body.rateLimit){const task=send(body);inflight.add(task);void task.finally(()=>inflight.delete(task));}
  };
  function record(route,event,delay){
   if(!ROUTES.has(route))return;
@@ -26,6 +26,13 @@ function createPracticeTrafficReporter(connectionId,{fetcher=fetch,schedule=queu
   }else return;
   if(!scheduled){scheduled=true;schedule(flush);}
  }
- return {record,readBudget:()=>send({counts:{},rateLimit:null})};
+ // Include already queued deltas before taking the shared snapshot for
+ // admission. Failed reports are not retried; local counts are independent.
+ async function readBudget(){
+  if(Object.keys(counts).length||rateLimit)flush();
+  await Promise.allSettled([...inflight]);
+  return send({counts:{},rateLimit:null});
+ }
+ return {record,readBudget};
 }
 module.exports={createPracticeTrafficReporter};
