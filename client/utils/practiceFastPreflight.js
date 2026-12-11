@@ -1,4 +1,5 @@
 const {comparePracticeStream}=require('./practiceStreamComparison');
+const {nativeMoveBook}=require('./practiceNativeUnitMove');
 const MAX_ANCHOR_MS=15000,MAX_BASELINE_MS=15000,MAX_RELAY_MS=10000,MAX_CONTRACT_MS=60000;
 function healthy(view){
  return !!view&&view.mode==='websocket'&&view.userStream==='User WebSocket connected'&&view.stale===false&&view.baselineReady===true&&view.unsafe===false&&view.generation!=null&&Number.isSafeInteger(view.diagnostics?.counts?.account)&&view.diagnostics.counts.account>=0&&Number.isSafeInteger(view.diagnostics.subscribedAccountCount)&&view.diagnostics.subscribedAccountCount>0;
@@ -43,7 +44,9 @@ function createPracticeFastPreflight({getView,now=Date.now}){
  function capture(context,start,before,after){
   clear();
   if(!healthy(before)||!healthy(after)||before.generation!==after.generation||before.diagnostics.counts.account!==after.diagnostics.counts.account||!Number.isFinite(start)||now()<start||now()-start>MAX_ANCHOR_MS)return;
-  anchor={context,start,generation:after.generation,accountEvents:after.diagnostics.counts.account};
+  const orderBarrier=after.orderBarrier,positionEvents=after.diagnostics.counts?.position;
+  const nativeStable=Number.isSafeInteger(orderBarrier)&&orderBarrier>=0&&before.orderBarrier===orderBarrier&&Number.isSafeInteger(positionEvents)&&positionEvents>=0&&before.diagnostics.counts?.position===positionEvents;
+  anchor={context,start,generation:after.generation,accountEvents:after.diagnostics.counts.account,orderBarrier,positionEvents,nativeStable};
  }
  function candidate(action){
   const a=anchor,view=getView?.(),at=now();
@@ -72,6 +75,18 @@ function createPracticeFastPreflight({getView,now=Date.now}){
   };
   return valid()?{context,valid,source}:null;
  }
- return {capture,clear,candidate,reason:()=>lastReason};
+ // For a reviewed native price-only move, reuse only a recent direct
+ // snapshot taken with an unchanged event barrier. Parent verification
+ // remains a fresh independent provider read in the execution engine.
+ function nativeCandidate(reviewed,action){
+  const a=anchor,book=a&&nativeMoveBook(a.context),original=nativeMoveBook(reviewed??{});
+  if(!a?.nativeStable||!book||!original||action?.kind!=='nativeUnitMove'||book.key!==original.key||book.key!==action.bookKey)return null;
+  const valid=()=>{
+   const v=getView?.(),at=now();
+   return anchor===a&&at>=a.start&&at-a.start<=MAX_ANCHOR_MS&&healthy(v)&&v.generation===a.generation&&v.diagnostics.counts.account===a.accountEvents&&v.diagnostics.counts?.position===a.positionEvents&&v.orderBarrier===a.orderBarrier&&matchingView(v,a.context,at);
+  };
+  return valid()?{context:a.context,valid,source:'native-direct'}:null;
+ }
+ return {capture,clear,candidate,nativeCandidate,reason:()=>lastReason};
 }
 module.exports={createPracticeFastPreflight,ordinaryFastAction,matchingView,MAX_ANCHOR_MS};
