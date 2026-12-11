@@ -133,12 +133,12 @@ test('crossing a rank preserves the opposite allocation through a verified two-s
  }
 });
 function batchFixture({count=3,mode='success'}={}){
- const f=fixture(false,count),action={...f.action,moveQuantity:count};let state=f.original,market=3780,at=sentAt,sends=0,clears=0,checks=0,lock=false,serial=0;
+ const f=fixture(false,count),action={...f.action,moveQuantity:count};let state=f.original,market=3780,at=sentAt,sends=0,clears=0,checks=0,reads=0,lock=false,serial=0;
  const data=new Map(),signal=new AbortController();
  const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
  const locks={request:async(_n,_o,fn)=>{if(lock)return fn(null);lock=true;try{return await fn({name:'fixture'});}finally{lock=false;}}};
  const guard=createPracticeSubmissionGuard({storage,locks,nonce:()=>String(++serial)}),other=createPracticeSubmissionGuard({storage,locks,nonce:()=>String(++serial)});
- const engine=createPracticeExecution({read:async()=>{if(lock)await assert.rejects(other.runNew(()=>assert.fail('interleaved browser send')));return state;},now:()=>at,durable:true,signal:signal.signal,
+ const engine=createPracticeExecution({read:async()=>{reads++;if(lock)await assert.rejects(other.runNew(()=>assert.fail('interleaved browser send')));if(mode==='rate-before'&&reads===2||mode==='rate-after'&&sends===1&&clears===0)throw Error('HTTP 429');return state;},now:()=>at,durable:true,signal:signal.signal,
   verifyNativeClose:async()=>{checks++;return true;},getTrailMarketPrice:()=>market,readProtectedCloseEvidence:async()=>state.orders,
   beforeSend:attempt=>guard.mark(attempt),onAcknowledged:attempt=>guard.updateRecord(attempt),onVerified:()=>{
    clears++;guard.clearVerified();
@@ -153,7 +153,7 @@ function batchFixture({count=3,mode='success'}={}){
    if(mode==='rejected'&&sends===2)return {success:false,errorCode:2};
    state=applyStep(state,body);return {success:true,errorCode:0};
   }});
- return {f,action,engine,guard,other,get:()=>({state,sends,clears,checks,market,at}),changeState:s=>{state=s;},advance:ms=>{at+=ms;}};
+ return {f,action,engine,guard,other,get:()=>({state,sends,clears,checks,reads,market,at}),changeState:s=>{state=s;},advance:ms=>{at+=ms;}};
 }
 test('one reviewed batch uses the existing durable interlock and verifies each child before the next',async()=>{
  const f=batchFixture(),ticket=await f.engine.previewNativeMove(f.action);
@@ -161,7 +161,7 @@ test('one reviewed batch uses the existing durable interlock and verifies each c
  assert.equal(f.get().sends,0);assert.equal(f.guard.blocked(),false);
  const result=await f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket));
  assert.deepEqual(result,{outcome:'native-batch-moved',completedSteps:3,totalSteps:3,locked:false,reason:null});
- assert.equal(f.get().sends,3);assert.equal(f.get().clears,3);assert.equal(f.get().checks,7);
+ assert.equal(f.get().sends,3);assert.equal(f.get().clears,3);assert.equal(f.get().checks,4);assert.equal(f.get().reads,10); // initial review, then one confirmation and two reconciliation reads per step
  assert.equal(f.guard.blocked(),false);assert.equal(f.engine.diagnostic().exactAmendmentVerified,true);
  await assert.rejects(f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket)));
  assert.equal(f.get().sends,3);
@@ -196,5 +196,18 @@ test('whole-batch review is single-use, exact snapshot bound and expires without
   if(mode==='expired')await assert.rejects(f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket)));
   else assert.equal((await f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket))).outcome,null);
   assert.equal(f.get().sends,0);assert.equal(f.guard.blocked(),false);
+ }
+});
+
+test('batch rate-limit failure never retries or sends the next amendment',async()=>{
+ for(const mode of ['rate-before','rate-after']){
+  const f=batchFixture({mode}),ticket=await f.engine.previewNativeMove(f.action);
+  const result=await f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket));
+  const sent=mode==='rate-after'?1:0;
+  assert.equal(result.outcome,null);assert.equal(result.completedSteps,0);assert.equal(f.get().sends,sent);assert.equal(f.get().clears,0);
+  assert.equal(result.locked,!!sent);assert.equal(f.guard.blocked(),!!sent);
+  if(sent)assert.equal(f.guard.recovery().record.orderId,ticket.steps[0].orderId);
+  await assert.rejects(f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket)));
+  assert.equal(f.get().sends,sent);
  }
 });
