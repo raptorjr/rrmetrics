@@ -1247,3 +1247,6 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 
 - Share observed non-history ProjectX API traffic counts and provider cooldown across Babylon account monitoring, journal imports, chart metadata and authorized direct Practice device reports. Automatic imports/archive collection defer during active trading; mirror retains higher priority. Diagnostic copy includes source/route counts. Best-effort reporting is not a global provider quota guarantee; history keeps its independent budget.
+
+
+- Native fixed OCO price-only moves may reuse an exact recent direct book corroborated by a healthy unchanged User Hub, with fresh parent verification and pre-send authorization. An exact raw post-send event plus a complete matching REST book can replace a redundant second REST book; missing or inconsistent evidence uses the conservative existing REST path. No stream-only reconciliation or additional execution permissions.
