@@ -1,0 +1,34 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');
+const {projectLiveAccountOverlays}=require('./liveAccountOverlays');
+const {aggregateNativeUnitOrders}=require('./liveNativeUnitOverlays');
+const accountId=7,contractId='CON.F.US.MGC.G27',tickSize=.1;
+const markets=[{key:contractId,displaySymbol:'MGCG7'}];
+function fixture(short=false){
+ const side=short?'Buy':'Sell';
+ const positions=[{id:77,contractId,side:short?'Short':'Long',size:3,averagePrice:3780}];
+ const orders=Array.from({length:3},(_,i)=>{const parentOrderId=10+i*10;return [{id:parentOrderId+1,contractId,parentOrderId,linkedOrderId:null,side,size:1,type:4,status:1,fillVolume:0,stopPrice:short?3800:3760},{id:parentOrderId+2,contractId,parentOrderId,linkedOrderId:parentOrderId+1,side,size:1,type:1,status:1,fillVolume:0,limitPrice:short?(i===2?3750:3760):(i===2?3810:3800)}];}).flat();
+ const snapshot={accountId,orderCoverage:'complete',positions,orders,error:null};
+ const project=s=>projectLiveAccountOverlays({active:true,paperActive:false,state:{selected:String(accountId),accounts:[{id:accountId}],snapshot:s,sync:'current',stream:'connected'},markets}).bySymbol.MGCG7;
+ return {snapshot,project,book:project(snapshot)};
+}
+const aggregate=(book,snapshot)=>aggregateNativeUnitOrders({book,snapshot,accountId,tickSize});
+test('native candidate book aggregates only exact same-price levels, retaining explicit member IDs and read-only state',()=>{
+ for(const short of [false,true]){
+  const {snapshot,book}=fixture(short);const result=aggregate({...book,practiceEditable:true},snapshot);
+  assert.equal(result.nativeUnitAggregate,true);assert.equal(result.practiceEditable,false);assert.equal(result.positions,book.positions);
+  assert.equal(result.orders.length,3);assert.equal(book.orders.length,6);assert.equal(snapshot.orders.length,6);
+  const stops=result.orders.filter(o=>o.meta.nativeRole==='SL'),targets=result.orders.filter(o=>o.meta.nativeRole==='TP');
+  assert.equal(stops.length,1);assert.equal(stops[0].quantity,3);assert.deepEqual(stops[0].meta.memberIds,[11,21,31]);assert.deepEqual(targets.map(o=>o.quantity).sort(),[1,2]);
+  assert.ok(result.orders.every(o=>o.id.startsWith('rr-native-display:')&&!o.draggable&&!o.quantityEditable&&!o.quantitySplitDraggable));
+  const shuffled={...snapshot,orders:snapshot.orders.slice().reverse()};
+  assert.deepEqual(aggregate(fixture(short).project(shuffled),shuffled).orders,result.orders);
+ }
+});
+test('stale, incomplete, inconsistent, unlinked, off-tick and foreign exposure fall back to original raw lines',()=>{
+ const {snapshot,book,project}=fixture();
+ assert.equal(aggregate({...book,fresh:false},snapshot),null);
+ assert.equal(aggregate({...book,positions:[{...book.positions[0],quantity:2}]},snapshot),null);
+ for(const change of [{orderCoverage:'open-only'},{accountId:8},{error:'failed'},{orders:snapshot.orders.slice(1)},{orders:snapshot.orders.map(o=>({...o,linkedOrderId:null}))},{orders:snapshot.orders.map((o,i)=>i===0?{...o,stopPrice:3760.05}:o)},{orders:snapshot.orders.map((o,i)=>i===1?{...o,linkedOrderId:21}:o)},{orders:snapshot.orders.map((o,i)=>i===0?{...o,status:8}:o)},{orders:snapshot.orders.map((o,i)=>i===0?{...o,fillVolume:1}:o)},{orders:[...snapshot.orders,{...snapshot.orders[0],id:99,contractId:'OTHER'}]},{positions:[...snapshot.positions,{...snapshot.positions[0],id:88,contractId:'OTHER'}]}]){
+  const next={...snapshot,...change};assert.equal(aggregate(project(next)??book,next),null);
+ }
+});

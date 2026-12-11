@@ -1219,3 +1219,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Add separately reviewed Practice-only single native OCO unit entry from flat or complete same-side native group book (maximum three groups), with durable exact parent/new pair and unchanged prior protection verification. No automated batching or Live enablement.
 
 - Correct native Auto OCO API bracket tick offsets to signed entry-relative distances while preserving positive UI input and historical unsigned recovery records.
+
+- Show read-only combined native OCO unit chart labels at equal tick prices for a complete matching Practice book; individual orders remain in the sidebar. No synthetic order ID can authorize a chart action. Fix signed-offset mock broker regression fixtures.

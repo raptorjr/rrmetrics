@@ -59,8 +59,8 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  // No execution callback is wired here. The chart also has a host-side
  // execution guard independent of its own lock and button configuration.
  chart.setFeatures({trading:true});
- const practice=!!book?.practiceEditable&&book.fresh&&series?.contract?.id===book.contractId;
- const editable=!!(book?.editable&&series?.status==='Connected'||practice&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,now).ready)&&!book.positions.some(p=>p.pausedReason);
+ const practice=!!book?.practiceEditable&&!book.nativeUnitAggregate&&book.fresh&&series?.contract?.id===book.contractId;
+ const editable=!book?.nativeUnitAggregate&&!!(book?.editable&&series?.status==='Connected'||practice&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,now).ready)&&!book.positions.some(p=>p.pausedReason);
  chart.setTradingLocked(!editable);
  const spec=liveMarketSpec(series?.contract);
  const mark=series?.status==='Connected'||livePriceReadiness(series,book?.contractId,now).ready?series.price:null;
@@ -87,12 +87,12 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
    if(order.meta?.providerStatus===7)return 'Cancelling';
    if(order.meta?.fillVolume>0)return 'Filled '+order.meta.fillVolume+' / '+order.quantity;
    const ctx=exit(order,price);
-   if(ctx){const amount=formatAmount(ctx,spec,labelUnits);if(amount){const role=order.type==='stop'?'SL':(ctx.currentPrice-ctx.entryPrice)*(ctx.side==='sell'?-1:1)>0?'TP':null;return (role?role+' · ':'')+'If exit '+amount;}}
+   if(ctx){const amount=formatAmount(ctx,spec,labelUnits);if(amount){const role=order.meta?.nativeRole??(order.type==='stop'?'SL':(ctx.currentPrice-ctx.entryPrice)*(ctx.side==='sell'?-1:1)>0?'TP':null);return (role?role+' · ':'')+'If exit '+amount;}}
    return order.type==='stopLimit'&&finite(order.stopPrice)?'Stop '+order.stopPrice.toFixed(spec.decimals):order.meta?.intent==='reduce'?'Reduce':'';
   },
  });
  // Do not replace native lines on every quote.
- const orders=(book?.orders??[]).map(o=>({...o,draggable:editable&&o.draggable&&(!practice||['limit','stop'].includes(o.type)),...(o.quantityEditable?{quantityEditable:editable&&practice}: {})}));
+ const orders=(book?.orders??[]).map(o=>({...o,draggable:editable&&!o.meta?.nativeUnitAggregate&&o.draggable&&(!practice||['limit','stop'].includes(o.type)),...(o.quantityEditable?{quantityEditable:editable&&practice&&!o.meta?.nativeUnitAggregate}: {}),...(o.meta?.nativeUnitAggregate?{quantityEditable:false,quantitySplitDraggable:false}:{})}));
  const positions=(book?.positions??[]).map(p=>({...p,pointValue:finite(spec.pointValue)?spec.pointValue:1}));
  if(JSON.stringify(chart.getOrders?.())!==JSON.stringify(orders))chart.setOrders(orders);
  if(JSON.stringify(chart.getPositions?.())!==JSON.stringify(positions))chart.setPositions(positions);

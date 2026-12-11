@@ -26,9 +26,10 @@ function fixture({reject=false}={}){
    history.set(42,p);
    if(reject){payload={success:false,errorCode:2,errorMessage:'Brackets cannot be used with Position Brackets. You must enable Auto OCO Brackets.',orderId:42};}
    else{
-    const filled=p.status===2,anchor=filled?p.filledPrice:b.limitPrice??b.stopPrice,sign=b.side===0?1:-1;
-    const sl=row(43,{type:b.stopLossBracket.type,side:1-b.side,size:b.size,parentOrderId:42,linkedOrderId:44,status:filled?1:8,...(b.stopLossBracket.type===5?{trailPrice:b.stopLossBracket.ticks*.1}:{stopPrice:anchor-sign*b.stopLossBracket.ticks*.1})});
-    const tp=row(44,{type:1,side:1-b.side,size:b.size,parentOrderId:42,linkedOrderId:43,status:filled?1:8,limitPrice:anchor+sign*b.takeProfitBracket.ticks*.1});
+    const filled=p.status===2,anchor=filled?p.filledPrice:b.limitPrice??b.stopPrice;
+    assert.equal(Math.sign(b.stopLossBracket.ticks),b.side===0?-1:1);assert.equal(Math.sign(b.takeProfitBracket.ticks),b.side===0?1:-1);
+    const sl=row(43,{type:b.stopLossBracket.type,side:1-b.side,size:b.size,parentOrderId:42,linkedOrderId:44,status:filled?1:8,...(b.stopLossBracket.type===5?{trailPrice:Math.abs(b.stopLossBracket.ticks)*.1}:{stopPrice:anchor+b.stopLossBracket.ticks*.1})});
+    const tp=row(44,{type:1,side:1-b.side,size:b.size,parentOrderId:42,linkedOrderId:43,status:filled?1:8,limitPrice:anchor+b.takeProfitBracket.ticks*.1});
     setOrders(filled?[sl,tp]:[p,sl,tp]);
     if(filled)positions=[{id:55,accountId,contractId,type:b.side===0?1:2,size:b.size,averagePrice:anchor}];
     payload={orderId:42};

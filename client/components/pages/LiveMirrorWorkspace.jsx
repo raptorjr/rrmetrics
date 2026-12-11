@@ -11,6 +11,7 @@ const {liveMarketSpec}=require('../../utils/liveMarketCatalogue');
 const {isStreamingMode}=require('../../utils/liveProviderConnections');
 
 const {projectLiveAccountOverlays}=require('../../utils/liveAccountOverlays');
+const {aggregateNativeUnitOrders}=require('../../utils/liveNativeUnitOverlays');
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const {authFetch}=require('../../helper');
 const {compatibleLiveLayout,selectLiveStartupMarket,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver}=require('../../utils/liveWorkspaceLayout');
@@ -180,13 +181,19 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const practiceProtectedClose=protectedCloseAvailable(position,orders);
  const accountBook=rows[0]?.available?rows[0].current:null;
  const resizeEligible=!!accountBook&&!stale&&accountBook.positions.length===0&&accountBook.orders.length===1&&accountBook.orders[0].parentOrderId==null&&accountBook.orders[0].linkedOrderId==null;
- const providerBooks=useMemo(()=>Object.fromEntries(Object.entries(overlays.bySymbol).map(([symbol,book])=>[symbol,practiceEditable&&book.contractId===activeMarket?.key?{...book,practiceEditable:true,practiceProtectedClose,orders:book.orders.map(o=>({...o,draggable:['limit','stop'].includes(o.type)&&[1,6].includes(o.meta?.providerStatus)&&!(o.meta?.fillVolume>0)&&!accountBook?.orders.some(child=>child.parentOrderId!=null&&'provider:'+account.id+':order:'+child.parentOrderId===o.id),quantityEditable:resizeEligible&&book.orders.length===1&&book.positions.length===0&&['limit','stop'].includes(o.type)&&[1,6].includes(o.meta?.providerStatus)&&o.meta?.fillVolume===0&&o.meta?.parentOrderId==null}))}:book])),[overlays,practiceEditable,practiceProtectedClose,activeMarket?.key,resizeEligible,accountBook,account?.id]);
- const chartAction=(name,payload,key)=>{const a=practiceActionRef.current;if(!practiceEditable||a?.contractId!==key||a.accountId!==account?.id)return;if(name==='modify')a.modify(payload?.orderId,payload?.newPrice??payload?.price,payload?.previousPrice);else if(name==='quantity')a.openQuantityEditor(payload);else if(name==='cancel')a.cancel(payload?.orderId);else if(name==='close')a.close(payload?.positionId);};
- const chartMenuItems=(context,key)=>{const a=practiceActionRef.current;if(!practiceEditable||a?.contractId!==key||a.accountId!==account?.id)return [];return a.chartMenuItems(context);};
+ const providerBooks=useMemo(()=>Object.fromEntries(Object.entries(overlays.bySymbol).map(([symbol,book])=>{
+  const market=chartData.markets.find(m=>m.key===book.contractId);
+  const grouped=practiceEnabled&&market?.contract?.id===book.contractId?aggregateNativeUnitOrders({book,snapshot:accountBook,accountId:account?.id,tickSize:market.contract.tickSize}):null;
+  if(grouped)return [symbol,grouped];
+  return [symbol,practiceEditable&&book.contractId===activeMarket?.key?{...book,practiceEditable:true,practiceProtectedClose,orders:book.orders.map(o=>({...o,draggable:['limit','stop'].includes(o.type)&&[1,6].includes(o.meta?.providerStatus)&&!(o.meta?.fillVolume>0)&&!accountBook?.orders.some(child=>child.parentOrderId!=null&&'provider:'+account.id+':order:'+child.parentOrderId===o.id),quantityEditable:resizeEligible&&book.orders.length===1&&book.positions.length===0&&['limit','stop'].includes(o.type)&&[1,6].includes(o.meta?.providerStatus)&&o.meta?.fillVolume===0&&o.meta?.parentOrderId==null}))}:book];
+ })),[overlays,practiceEnabled,practiceEditable,practiceProtectedClose,activeMarket?.key,resizeEligible,accountBook,account?.id,chartData.markets]);
+ const chartAction=(name,payload,key)=>{const a=practiceActionRef.current;if(!practiceEditable||a?.contractId!==key||a.accountId!==account?.id)return;if(Object.values(providerBooks).some(b=>b.contractId===key&&b.nativeUnitAggregate)||String(payload?.orderId??'').startsWith('rr-native-display:'))return;if(name==='modify')a.modify(payload?.orderId,payload?.newPrice??payload?.price,payload?.previousPrice);else if(name==='quantity')a.openQuantityEditor(payload);else if(name==='cancel')a.cancel(payload?.orderId);else if(name==='close')a.close(payload?.positionId);};
+ const chartMenuItems=(context,key)=>{const a=practiceActionRef.current;if(!practiceEditable||a?.contractId!==key||a.accountId!==account?.id)return [];if(Object.values(providerBooks).some(b=>b.contractId===key&&b.nativeUnitAggregate))return [];return a.chartMenuItems(context);};
  const accounts=(snapshot?.accounts??[]).filter(a=>a.monitored!==false);
  return <section data-live-workspace="true" className="flex flex-col overflow-hidden min-w-0 bg-bg-page text-text-primary" style={{height:'100dvh'}}>
   <TradingWorkspaceHeader left={left} account={<ReplayAccountPanel providerAccounts={accounts} providerGroup={group} providerGroups={accountGroups} selectedAccount={selectedKey??''} onSelectAccount={setSelected} disabled={locked||!accountGroups?.length} {...accountSummary} realizedLabel="Today P/L" currencyCode={account?.currencyCode??'USD'}/>} right={right}/>
   {notice}
+  {activeMarket&&Object.values(providerBooks).some(b=>b.contractId===activeMarket.key&&b.nativeUnitAggregate)&&<p role="status" className="shrink-0 px-3 py-1 text-xs text-text-secondary">Native OCO groups · combined chart labels (read-only). Manage individual orders in the Practice panel or TopstepX.</p>}
   {visible&&chartEnabled&&selectedKey&&(chartExecutionFailure===selectedKey||importedChartExecutions?.status==='incomplete')&&<p role="status" className="shrink-0 px-3 py-1 text-xs text-warning">Chart execution history may be incomplete · {chartExecutionFailure===selectedKey?'journal history refresh failed':'partial imported history'}.</p>}
   <TradingWorkspaceBody chart={<>
    {chartReady?<div className="relative flex flex-1 min-w-0 min-h-0" aria-busy={!gridReady}>
