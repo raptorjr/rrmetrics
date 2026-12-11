@@ -1,4 +1,5 @@
 // Explicit bounded MGC/MNQ investigations, not a general expired-contract API.
+import {foregroundProjectXFetch,ProjectXBudgetError} from './ProjectXRequestBudget';
 import {MirrorError,providerRetryDelay} from './ProjectXAccountMirror';
 const candidates=['Q26','V26','Z26','G27'].map(x=>'CON.F.US.MGC.'+x);
 const steps=['contract','1m','5m','1h','1d','roll-overlap','continuous-daily','continuous-hourly','continuous-roll-hourly','continuous-nov-hourly'] as const;
@@ -267,7 +268,7 @@ type IntradayProbe={contractId:string;step:string};
 export function validIntradayHistoricalProbe(v:unknown):v is IntradayProbe{
  return object(v)&&typeof v.step==='string'&&Object.hasOwn(intradayWindows,v.step)&&v.contractId===intradayWindows[v.step].contractId;
 }
-export async function readIntradayHistoricalProbe(token:string,probe:IntradayProbe,signal:AbortSignal,fetcher:typeof fetch=fetch){
+export async function readIntradayHistoricalProbe(token:string,probe:IntradayProbe,signal:AbortSignal,fetcher:typeof fetch=foregroundProjectXFetch){
  if(!validIntradayHistoricalProbe(probe))throw Error('Invalid intraday diagnostic step.');
  return readFixedHistoricalProbe(token,probe,signal,fetcher);
 }
@@ -305,11 +306,11 @@ function aggregate(bars:Bar[]):Bar|null{
  if(!bars.length)return null;
  return {time:bars[0].time,open:bars[0].open,high:Math.max(...bars.map(b=>b.high)),low:Math.min(...bars.map(b=>b.low)),close:bars[bars.length-1].close,volume:bars.reduce((n,b)=>n+b.volume,0)};
 }
-export async function readMgcHistoricalProbe(token:string,probe:Probe,signal:AbortSignal,fetcher:typeof fetch=fetch){
+export async function readMgcHistoricalProbe(token:string,probe:Probe,signal:AbortSignal,fetcher:typeof fetch=foregroundProjectXFetch){
  if(!validMgcHistoricalProbe(probe))throw Error('Invalid historical diagnostic step.');
  return readFixedHistoricalProbe(token,probe,signal,fetcher);
 }
-export async function readMnqHistoricalProbe(token:string,probe:MnqProbe,signal:AbortSignal,fetcher:typeof fetch=fetch){
+export async function readMnqHistoricalProbe(token:string,probe:MnqProbe,signal:AbortSignal,fetcher:typeof fetch=foregroundProjectXFetch){
  if(!validMnqHistoricalProbe(probe))throw Error('Invalid MNQ historical diagnostic step.');
  return readFixedHistoricalProbe(token,probe,signal,fetcher);
 }
@@ -327,7 +328,7 @@ async function readFixedHistoricalProbe(token:string,probe:Probe|MnqProbe|Intrad
  const result=(data:Row):Row=>({...base,...data,durationMs:Math.max(0,Math.round(performance.now()-started))});
  let response:Response;
  try{response=await fetcher('https://api.topstepx.com/api/'+(metadata?'Contract/searchById':'History/retrieveBars'),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(12000)]),redirect:'error'});}
- catch{if(signal.aborted)throw Error('Diagnostic cancelled.');return result({status:'transport-error'});}
+ catch(e){if(e instanceof ProjectXBudgetError)throw e;if(signal.aborted)throw Error('Diagnostic cancelled.');return result({status:'transport-error'});}
  if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.');
  if(response.status===429)throw new MirrorError(429,'Provider rate limit reached.',undefined,providerRetryDelay(response.headers.get('Retry-After')));
  if(!response.ok)return result({status:response.status===404?'http-not-found':'http-error',httpStatus:response.status});
