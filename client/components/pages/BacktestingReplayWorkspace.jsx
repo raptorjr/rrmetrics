@@ -224,7 +224,7 @@ const ReplayDateTimePicker = ({ value, onChange, min, max, dateFormat, timeForma
   );
 };
 
-const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, onExit}) => {
+const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, onExit, visible=true}) => {
   const askConfirm=useConfirm();
   const actionTraceRef=useRef(null);if(!actionTraceRef.current)actionTraceRef.current=createReplayActionTrace();
   const actionTrace=actionTraceRef.current;
@@ -270,8 +270,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   useEffect(()=>{
     const update=()=>setFullscreen(document.fullscreenElement===workspaceRef.current);
     document.addEventListener('fullscreenchange',update);
-    const old=document.body.style.overflow;document.body.style.overflow='hidden';
-    return()=>{document.removeEventListener('fullscreenchange',update);document.body.style.overflow=old;};
+    return()=>document.removeEventListener('fullscreenchange',update);
   },[]);
   const [ticker, setTicker] = useState('NQ');
   const [executionWindow,setExecutionWindow]=useState(()=>({offset:0,bars:[]}));
@@ -280,6 +279,11 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   const [pagedSource,setPagedSource]=useState(null);
   const [currentIndex, setCurrentIndex] = useState(80);
   const [isPlaying, setIsPlaying] = useState(false);
+  const visibleRef=useRef(visible);
+  React.useLayoutEffect(()=>{
+    visibleRef.current=visible;
+    if(!visible){setIsPlaying(false);if(document.fullscreenElement===workspaceRef.current)void document.exitFullscreen().catch(()=>{});}
+  },[visible]);
   const [speed, setSpeed] = useState(60);
   const [measuredRate,setMeasuredRate]=useState(null);
   const [quantity, setQuantity] = useState(1);
@@ -542,7 +546,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     if(chartReady&&!historicalLoading&&currentCandle&&positionRef.current&&!exitRef.current&&!conflictRef.current&&!seekingRef.current)liquidateAt(currentCandle);
   },[chartReady,historicalLoading,currentCandle?.time,position]);
   const advanceOne = useCallback(() => {
-    if (exitRef.current || conflictRef.current || strategyPromptRef.current || riskNoticeRef.current?.pause || reviewOpeningRef.current || !chartReady || exhaustedNow()) {setIsPlaying(false);return;}
+    if (!visibleRef.current || exitRef.current || conflictRef.current || strategyPromptRef.current || riskNoticeRef.current?.pause || reviewOpeningRef.current || !chartReady || exhaustedNow()) {setIsPlaying(false);return;}
     setLockedMarket(true);
     const nextIndex = currentIndexRef.current + 1;
     const nextBar = barAt(nextIndex);
@@ -572,7 +576,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   useEffect(() => { advanceOneRef.current = advanceOne; }, [advanceOne]);
 
   useEffect(() => {
-    if (!isPlaying) return undefined;
+    if (!visible||!isPlaying) return undefined;
     let last=performance.now(), carry=0;
     const meter=createReplayRateMeter(last,speed);
     const resetMeter=()=>meter.reset(performance.now(),speed);
@@ -580,7 +584,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     const report=cost=>{if(document.hidden)resetMeter();else{const sample=meter.observe(performance.now(),speed,cost);if(sample)setMeasuredRate(sample);}};
     const interval = setInterval(() => {
       const now=performance.now();
-      if(seekingRef.current||chartClockBlocked()||!barAt(currentIndexRef.current+1)){last=now;carry=0;report(0);return;}
+      if(!visibleRef.current||seekingRef.current||chartClockBlocked()||!barAt(currentIndexRef.current+1)){last=now;carry=0;report(0);return;}
       const step=replayStepBudget(now-last,carry,speed,timeframeSeconds(historicalTimeframe));last=now;carry=step.carry;
       const before=currentIndexRef.current;
       for(let i=0;i<step.count && !!barAt(currentIndexRef.current+1);i++) {
@@ -590,12 +594,12 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       report(Math.max(0,currentIndexRef.current-before)*timeframeSeconds(historicalTimeframe));
     },50);
     return () => {clearInterval(interval);document.removeEventListener('visibilitychange',resetMeter);};
-  }, [isPlaying, speed, historicalTimeframe]);
+  }, [visible,isPlaying, speed, historicalTimeframe]);
 
   // Forward-only jump. Run the exact same execution path while a position or
   // working order exists; when flat, no bar can create an execution by itself.
   const jumpToTime = async option => {
-    if(!chartReady||historicalLoading||seekingRef.current||exitRef.current||conflictRef.current||strategyPromptRef.current||reviewOpeningRef.current||riskNoticeRef.current?.pause||exhaustedNow())return;
+    if(!visibleRef.current||!chartReady||historicalLoading||seekingRef.current||exitRef.current||conflictRef.current||strategyPromptRef.current||reviewOpeningRef.current||riskNoticeRef.current?.pause||exhaustedNow())return;
     setIsPlaying(false);
     const loader=pageLoaderRef.current;
     const origin=barAt(currentIndexRef.current);
@@ -609,7 +613,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         let next=currentIndexRef.current+1;
         while(next<loader.totalBars){
           const page=await loader.readPageAt(next);
-          if(pageLoaderRef.current!==loader||exitRef.current||conflictRef.current)return;
+          if(!visibleRef.current||pageLoaderRef.current!==loader||exitRef.current||conflictRef.current)return;
           const bars=[origin,...page.bars.slice(next-page.firstIndex)];
           const found=nextGoToIndex(bars,0,option.time,option.timeZone);
           if(found>0){target=next+found-1;targetPage=page;break;}
@@ -624,7 +628,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         const next=currentIndexRef.current+1;
         if(loader&&!barAt(next)){
           const page=await loader.readPageAt(next);
-          if(pageLoaderRef.current!==loader||exitRef.current||conflictRef.current)return;
+          if(!visibleRef.current||pageLoaderRef.current!==loader||exitRef.current||conflictRef.current)return;
           // Keep the current candle accessible until advanceOne has moved.
           const previous=barAt(currentIndexRef.current);
           installWindow(next-1,[previous,...page.bars]);
@@ -634,7 +638,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         if(currentIndexRef.current===before)return;
         if(riskNoticeRef.current?.pause){setJumpRevision(v=>v+1);return;}
       }
-      if(exhaustedNow()||exitRef.current||conflictRef.current||riskNoticeRef.current?.pause)return;
+      if(!visibleRef.current||exhaustedNow()||exitRef.current||conflictRef.current||riskNoticeRef.current?.pause)return;
       if(loader&&!barAt(target))installWindow(targetPage.firstIndex,targetPage.bars);
       currentIndexRef.current=target;setCurrentIndex(target);setJumpRevision(v=>v+1);
     }catch(e){setBufferError(e.message||'Unable to load replay data.');}
@@ -642,7 +646,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   };
 
   const seekToIndex=async next=>{
-    if(!canSeek||historicalLoading||seekingRef.current||exitRef.current||conflictRef.current||strategyPromptRef.current||!Number.isSafeInteger(next)||next<0||next>=totalBarsRef.current)return;
+    if(!visibleRef.current||!canSeek||historicalLoading||seekingRef.current||exitRef.current||conflictRef.current||strategyPromptRef.current||!Number.isSafeInteger(next)||next<0||next>=totalBarsRef.current)return;
     setIsPlaying(false);
     const loader=pageLoaderRef.current;
     seekingRef.current=true;setHistoricalLoading(true);
@@ -651,10 +655,10 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       if(!barAt(next)){
         if(!loader)return;
         const page=await loader.readPageAt(next);
-        if(pageLoaderRef.current!==loader||exitRef.current||conflictRef.current||positionRef.current||pendingOrderRef.current||closedTradesRef.current.length)return;
+        if(!visibleRef.current||pageLoaderRef.current!==loader||exitRef.current||conflictRef.current||positionRef.current||pendingOrderRef.current||closedTradesRef.current.length)return;
         installWindow(page.firstIndex,page.bars);
       }
-      if(exitRef.current||conflictRef.current||positionRef.current||pendingOrderRef.current||closedTradesRef.current.length)return;
+      if(!visibleRef.current||exitRef.current||conflictRef.current||positionRef.current||pendingOrderRef.current||closedTradesRef.current.length)return;
       if(next>0)setLockedMarket(true);
       currentIndexRef.current=next;setCurrentIndex(next);setJumpRevision(v=>v+1);
     }catch(e){setBufferError(e.message||'Unable to load replay data.');}
@@ -885,7 +889,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
       quantity,quantityPresets,speed,speedMode:'time',orderType,orderPrice,position:positionRef.current,pendingOrder:pendingOrderRef.current,layout,...(riskEventsRef.current.length?{riskEvents:riskEventsRef.current}:{}),...(managementRef.current.length?{managementObservations:managementRef.current}:{}),...(strategySelectionRef.current.strategy?{strategyChecklist:{strategyId:strategySelectionRef.current.strategy.id,version:strategySelectionRef.current.strategy.version,...(strategySelectionRef.current.policy!=='fixed'?{policy:strategySelectionRef.current.policy}:{}),answers:strategySelectionRef.current.answers}}:strategyUnavailableRef.current&&saved?.strategyChecklist?{strategyChecklist:saved.strategyChecklist}:{})},trades:closedTradesRef.current};
   };
   const save=async({explicit=false}={})=>{
-    if(conflictRef.current)return false;
+    if(!visibleRef.current||conflictRef.current)return false;
     if(saveInFlight.current){await saveInFlight.current;if(conflictRef.current)return false;}
     let payload,key;
     try{
@@ -894,6 +898,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         await chartPendingRef.current('wait');
         if(conflictRef.current)return false;
       }
+      if(!visibleRef.current)return false;
       payload=snapshotRef.current?.();if(!payload){if(explicit)setSaveError('Could not save session: chart or replay data is not ready. Try Save & exit again.');return false;}key=JSON.stringify(payload);
     }
     catch(e){setSaveError('Could not capture session: '+e.message);return false;}
@@ -954,7 +959,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
   };
   useEffect(()=>{
     if(!chartReady||(!lockedMarket&&!strategySelection.strategy))return;
-    const timer=setInterval(()=>{if(!exitRef.current&&!conflictRef.current&&!saveInFlight.current)void saveRef.current();},5000);
+    const timer=setInterval(()=>{if(visibleRef.current&&!exitRef.current&&!conflictRef.current&&!saveInFlight.current)void saveRef.current();},5000);
     return()=>clearInterval(timer);
   },[chartReady,lockedMarket,strategySelection.strategy]);
   useEffect(()=>{
@@ -1012,8 +1017,8 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     try{if(document.fullscreenElement===workspaceRef.current)await document.exitFullscreen();else await workspaceRef.current.requestFullscreen();}
     catch{setError('Fullscreen is not available in this browser.');}
   };
-  return createPortal(
-    <div ref={workspaceRef} data-replay-workspace="true" className="fixed inset-0 z-[9999] bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
+  return (
+    <div ref={workspaceRef} data-replay-workspace="true" className="relative min-w-0 bg-bg-page text-text-primary flex flex-col overflow-hidden" style={{height:'100dvh'}}>
       <header className="shrink-0 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-bg-surface px-3 py-2">
         <div className="flex min-w-0 items-center gap-3">
           <button type="button" disabled={savingExit||historicalLoading} onClick={()=>void saveExit()} className="w-[7.5rem] max-w-full whitespace-nowrap overflow-hidden text-ellipsis rounded-lg border border-border bg-bg-input px-3 py-1.5 text-sm font-semibold disabled:opacity-40" title="Save & exit">← {savingExit?'Saving…':'Save & exit'}</button>
@@ -1073,7 +1078,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           </div>
           <div className="shrink-0 px-3 py-2 border-t border-border space-y-1">
             <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-              <ConcentrationControls controllerRef={concentrationRef} ready={chartReady&&!historicalLoading&&!savingExit&&!periodFinished&&!capitalExhausted&&!bufferError&&!conflictRef.current}
+              <ConcentrationControls controllerRef={concentrationRef} ready={visible&&chartReady&&!historicalLoading&&!savingExit&&!periodFinished&&!capitalExhausted&&!bufferError&&!conflictRef.current}
                 playing={isPlaying} unsafe={!!position||!!pendingOrder} onPause={()=>{
                   if(positionRef.current||pendingOrderRef.current||exitRef.current||conflictRef.current||seekingRef.current)return false;
                   setIsPlaying(false);return true;
@@ -1138,12 +1143,12 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         {showDetails && <ReplayTradeHistory trades={closedTrades} session={session} instrument={ticker} onReview={openTradeReview} reviewDisabled={reviewBusy||!!position||!!pendingOrder||historicalLoading||savingExit||!!notice?.pause} reviewRefresh={reviewTrade}/>}
       </div>
 
-      {reviewTrade&&<ReplayTradeReview trade={reviewTrade} session={session} queue={[...closedTrades].reverse()} observations={managementObservations} onClose={()=>setReviewTrade(null)}/>}
-      <ReplayRiskNotice notice={notice} onAcknowledge={acknowledgeRisk} modalReady={!riskBusy&&!historicalLoading&&!savingExit}/>
+      {visible&&reviewTrade&&<ReplayTradeReview trade={reviewTrade} session={session} queue={[...closedTrades].reverse()} observations={managementObservations} onClose={()=>setReviewTrade(null)}/>}
+      <ReplayRiskNotice notice={notice} onAcknowledge={acknowledgeRisk} modalReady={visible&&!riskBusy&&!historicalLoading&&!savingExit}/>
       <div className="shrink-0 px-3 py-1 text-xs text-text-secondary">
         <p>Simulated account · one completed trade per flat position · gross P/L before fees and slippage.</p>
       </div>
-    </div>, document.body
+    </div>
   );
 };
 
