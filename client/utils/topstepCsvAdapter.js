@@ -54,10 +54,10 @@ function reconstruct(rows,kind,config){
  for(const e of events(rows,kind)){
   const list=byTime.get(e.time)??[];list.push(e);byTime.set(e.time,list);
  }
- let position=null,warning='',completed=[];
+ let position=null,warning='',warningAt=null,completed=[];
  const root=rootFor(rows[0].contract),spec=root?INSTRUMENT_SPECS[root]:null;
  for(const [time,list] of [...byTime].sort((a,b)=>a[0]-b[0])){
-  if(list.some(e=>e.side!==list[0].side||e.role!==list[0].role)||!['Opening','Closing'].includes(list[0].role)){warning='Ambiguous execution sequence at '+new Date(time).toISOString();break;}
+  if(list.some(e=>e.side!==list[0].side||e.role!==list[0].role)||!['Opening','Closing'].includes(list[0].role)){warning='Ambiguous execution sequence';warningAt=time;break;}
   for(const e of list){
    if(e.role==='Opening'){
     if(!position)position={entryTime:time,direction:e.side,remaining:0,size:0,entryValue:0,exitValue:0,gross:0,fees:0,commissions:0};
@@ -78,7 +78,7 @@ function reconstruct(rows,kind,config){
   }
   if(warning)break;
  }
- return {completed,warning,open:!!position};
+ return {completed,warning,warningAt,open:!!position};
 }
 function eventTotals(rows,kind){
  const totals=new Map();
