@@ -531,7 +531,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
     }
    }
    if(isChain()&&!finalChainOutcome(ack,state,evidence,outcome))outcome=null;
-   diagnostic=ack?{...reconciliationDiagnostic(ack,state,outcome),...nativeGroupClose.targetDiagnostic(ack,state,evidence)}:null;
+   diagnostic=ack?{...reconciliationDiagnostic(ack,state,outcome),...nativeGroupClose.targetDiagnostic(ack,state,evidence),...(nativeGroupClose.nativeTarget(ack)?{requestedQuantity:1,singlePairExitObserved:outcome==='native-target-filled',verifiedGroups:outcome==='native-target-filled'?state.orders.length/2:null}:{})}:null;
    if(diagnostic&&isTrailingMutation(ack.command))diagnostic.trailingDistance=trailDistanceReport(ack,evidence);
    if(diagnostic&&observeReceipt){try{diagnostic.streamReceipt=observeReceipt(ack);}catch{}}
    // Persistently clear the owned marker before discarding the in-memory
