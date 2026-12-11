@@ -1,3 +1,9 @@
+## Topstep overlap and cost preview
+
+- The combined preview shows the journal net and counts reported and estimated costs after API comparison. Known provider names appear as choices without preselecting an account.
+- Overlapping Orders exports can advance a pending or working order to its terminal status. Older snapshots cannot reverse a fill, and conflicting terminal records still require review.
+- Complete API costs can resolve Orders-only history. Matching positions remain linked when later history has a gap. CSV-only journal quantity uses peak exposure.
+
 ## Import from Topstep settings
 
 - Open Settings → Topstep → Open CSV import. The first visit explains both exports. Import guide reopens it. The browser remembers a read-only folder per profile. Re-select folders saved before this change.

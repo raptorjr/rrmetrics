@@ -161,3 +161,62 @@ for(const first of ['csv','api']){
   }finally{db.close();}
  });
 }
+
+test('a later unmatched close cannot duplicate a completed CSV-first round trip',()=>{
+ const gap=leg(9,'45.000',1,300,1,5);
+ const result=plan(reported,{...api,legs:[...legs,gap]});
+ assert.equal(result.matches.length,1);
+ assert.equal(result.unresolved.length,0);
+});
+
+test('API cost evidence, missing components, copy scaling and profile settings',()=>{
+ const db=new Database(':memory:');
+ try{
+  db.pragma('foreign_keys=ON');
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  for(const id of ['owner','other'])db.prepare('INSERT INTO profiles(id,email,password_hash) VALUES(?,?,?)').run(id,id+'@example.invalid','fixture');
+  db.exec("INSERT INTO csv_provider_help VALUES('owner','topstepx')");
+  assert.equal(topstepPreferences(db,'owner').acknowledged,true);
+  assert.equal(topstepPreferences(db,'other').acknowledged,false);
+  const add=(id:string)=> {
+   db.prepare("INSERT INTO broker_connections(id,owner,broker) VALUES(?,'owner','projectx')").run(id);
+   db.prepare('INSERT INTO projectx_connections(id,broker_connection_id,account_settings,copytrade_config) VALUES(?,?,?,?)')
+    .run(id,id,JSON.stringify({44:{accountName:account}}),JSON.stringify({leadAccountId:44,multiplier:2}));
+  };
+  add('fixture');
+  const sync=(input:ProjectXTradeLeg[])=>reconcileProjectXHistory(db,'owner','fixture',input,new Map([[44,account]]),{},2,false,[44]);
+  const batch=(csv:string)=>({sourceAccount:account,records:recognize(csv,adapters,config).records,feeMode:'unknown'});
+  const preview=(csv:string)=>importTopstep(db,'owner',batch(csv));
+  const fills=orders(opening,partial,closing);
+  sync(legs);
+  assert.equal(preview(fills).positions,0);
+  const estimatedPreview=importTopstep(db,'owner',{...batch(fills),costs:config.costs});
+  assert.equal(estimatedPreview.estimated,1);
+  assert.equal(estimatedPreview.net,231);
+  sync(legs.map(l=>({...l,fees:0,commissions:0})));
+  assert.equal(importTopstep(db,'owner',{...batch(fills),costs:config.costs}).net,240);
+  sync(legs);
+  assert.equal(preview(trades).settings.feeMode,'unknown');
+  sync(legs.map(l=>({...l,fees:0.75,commissions:0.375})));
+  assert.equal(preview(trades).settings.feeMode,'separate');
+  assert.equal(preview(fills).net,231);
+  assert.deepEqual(preview(fills).issues,[]);
+  sync(legs.map(l=>({...l,fees:0.375,commissions:0.375})));
+  const checked=preview(trades);
+  assert.equal(checked.settings.feeMode,'inclusive');
+  assert.equal(checked.net,234);
+  importTopstep(db,'owner',{...batch(trades),token:checked.token},true);
+  assert.equal(topstepPreferences(db,'owner').accounts[0].feeMode,'inclusive');
+  sync([]);
+  assert.equal((db.prepare('SELECT manual_pl FROM trades').get() as any).manual_pl,234);
+  add('competing');
+  assert.throws(()=>preview(trades),/ambiguous/);
+ }finally{db.close();}
+});
+
+test('zero commissions make both fee interpretations equivalent',()=>{
+ const rows=recognize(trades,adapters,config).records.map((r:any)=>({...r,commissions:0}));
+ const result=reconcileTestPositions(rows,{feeMode:'unknown'});
+ assert.deepEqual(result.issues,[]);
+ assert.equal(result.positions[0].net,117);
+});

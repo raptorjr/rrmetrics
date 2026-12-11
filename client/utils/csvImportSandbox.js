@@ -30,10 +30,14 @@ function createStaging(){
     const {format,records}=recognize(text,adapters,config),incoming=new Map();let duplicates=0;
     for(const record of records){
      const key=recordKey(record),old=incoming.get(key)??data.get(key);
-     if(old){if(JSON.stringify(old)!==JSON.stringify(record))throw Error('Conflicting record identity; no rows imported from this file.');duplicates++;continue;}
+     if(old){
+      const resolved=JSON.stringify(old)===JSON.stringify(record)?old:adapters.find(a=>a.id===format)?.resolveUpdate?.(old,record);
+      if(!resolved)throw Error('Conflicting record identity; no rows imported from this file.');
+      if(resolved===old){duplicates++;continue;}
+     }
      incoming.set(key,record);
     }
-    if(data.size+incoming.size>MAX_ROWS)throw Error('Test journal row limit reached; clear test data before importing more.');
+    if(data.size+[...incoming.keys()].filter(key=>!data.has(key)).length>MAX_ROWS)throw Error('Row limit reached. Clear the preview before staging more files.');
     for(const [key,r] of incoming)data.set(key,r);
     const entry={name,at,format,added:incoming.size,duplicates,status:'Imported'};history.unshift(entry);return entry;
    }catch(e){const waiting=e.code==='account-required';const entry={name,at,status:waiting?'Awaiting account':'Needs review',code:waiting?e.code:undefined,error:e.message,added:0,duplicates:0};history.unshift(entry);return entry;}

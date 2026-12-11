@@ -128,7 +128,7 @@ function CsvSandboxPanel({triggerReload}){
  const [choice,setChoice]=useState(''),[preview,setPreview]=useState(null),[error,setError]=useState(''),[saved,setSaved]=useState(null),[saving,setSaving]=useState(false);
  const names=useMemo(()=>[...new Set(snapshot.records.map(r=>r.account))],[snapshot.records]);
  const source=names.length===1?names[0]:names.includes(choice)?choice:'';
- const options=[...new Set([...s.accounts,...(prefs?.accounts||[]).map(a=>a.name)])];
+ const options=[...new Set([...s.accounts,...(prefs?.providerAccounts||[]),...(prefs?.accounts||[]).map(a=>a.name)])];
  const confirmAccount=tradesAccount=>{
   const remembered=prefs.accounts.find(a=>a.name===tradesAccount);
   configure({tradesAccount,feeMode:remembered?.feeMode??'unknown'});
@@ -230,17 +230,17 @@ function CsvSandboxPanel({triggerReload}){
   </div></details>
  </section>
  <section className="rounded-xl border border-border bg-bg-surface p-4 space-y-3">
-  <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Staged import</h3><button type="button" className={button} onClick={()=>{setManualAccount(false);setManualDraft('');s.clear();}}>Clear preview</button></div>
+  <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Staged import</h3><button type="button" className={button} onClick={()=>{setManualAccount(false);setManualDraft('');setSaved(null);setChoice('');s.clear();}}>Clear preview</button></div>
   <p className="text-sm text-text-primary">{snapshot.records.length} source records · {combined.positions.length} journal-ready positions{combined.positions.length>0?' · Net P/L $'+money(totalNet):''}</p>
   {combined.positions.length>0&&<p className="text-xs text-text-secondary">{reported} with reported costs · {combined.positions.length-reported} with estimated costs. Staged totals exclude saved history not present in this tab.</p>}
   {!batch&&combined.issues.length>0&&<div role="alert" className="space-y-2">{combined.issues.map((i,n)=><div key={n} className="text-sm text-warning"><strong>{i.account} · {i.contract}: {i.reason} ({i.count})</strong><p className="text-xs text-text-secondary">{i.action}</p></div>)}</div>}
   {fileProblems.length>0&&<div role="alert" className="space-y-1">{fileProblems.map(h=><p key={h.name} className="text-xs text-warning break-words">{h.name}: {h.error} {h.status==='Awaiting account'?'Choose the Trades account above.':'Check the original export, then rescan or select the corrected file.'}</p>)}</div>}
   {names.length>1&&<label>Journal source<select className={field} value={source} onChange={e=>setChoice(e.target.value)}><option value="">Choose account</option>{names.map(n=><option key={n}>{n}</option>)}</select></label>}
   {error&&<p role="alert" className="text-sm text-warning">{error} <button className={button} onClick={()=>configure({})}>Retry preview</button></p>}
-  {saved&&<p role="status" className="text-sm text-positive">Saved {saved.display} · {saved.added} new positions · {saved.matched} matched with API</p>}
+  {saved&&saved.name===source&&<p role="status" className="text-sm text-positive">Saved {saved.display} · {saved.added} new positions · {saved.matched} matched with API</p>}
   {report&&<div className="space-y-2 text-sm">
    <p><strong>{report.display}</strong> · {report.accountId?'Topstep #'+report.accountId:'CSV journal · links to the identical Topstep account name on future sync'}{report.scale!==1?' · ×'+report.scale:''}</p>
-   <p>Including saved history · {report.added} new · {report.matched} matched with API · {report.reported} reported / {report.estimated} estimated CSV costs</p>
+   <p>Including saved history · {report.added} new · {report.matched} matched with API · {report.reported} reported / {report.estimated} estimated costs · Net P/L ${money(report.net)}</p>
    {!!(report.issues.length||report.warnings.length)&&<div role="alert" className="text-warning">
     {report.issues.map((issue,i)=><p key={i}>{issue.contract} · {issue.reason} ({issue.count}) — {issue.action}</p>)}
     {report.warnings.map(w=><p key={w}>{w}</p>)}

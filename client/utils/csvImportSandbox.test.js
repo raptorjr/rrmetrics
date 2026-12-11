@@ -229,3 +229,15 @@ test('changing historical rates use consistent same-day evidence only, while man
  assert.equal(result.positions.filter(p=>p.source==='Orders').length,1);
  assert.equal(result.issues.find(i=>i.reason==='Orders trading costs unavailable').count,2);
 });
+
+test('overlapping exports advance working orders once and reject conflicting terminal states',()=>{
+ const stage=createStaging();
+ const add=row=>stage.import(csv(oh,[row]),'orders.csv',adapters,config);
+ const working={...orderRows[0],Status:'Working',FilledAt:'',ExecutePrice:''};
+ add(working);
+ add(orderRows[0]);
+ add(working);
+ assert.equal(add({...working,Status:'Cancelled'}).status,'Needs review');
+ assert.equal(stage.snapshot().records.length,1);
+ assert.equal(stage.snapshot().records[0].status,'Filled');
+});

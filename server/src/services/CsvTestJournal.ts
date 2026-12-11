@@ -3,7 +3,7 @@ import { generateId } from '../utils/id';
 import { createHash } from 'node:crypto';
 
 // Reuse the pure CSV reconstruction functions, not a separate implementation.
-const {reconcileTestPositions,configuredRate,costKey,rootFor}=require('../../../client/utils/topstepCsvAdapter.js') as any;
+const {resolveOrderUpdate,reconcileTestPositions,configuredRate,costKey,rootFor}=require('../../../client/utils/topstepCsvAdapter.js') as any;
 export const CSV_TEST_SOURCE='csv-test';
 const MAX_ROWS=50_000,MAX_PAYLOAD=32*1024*1024;
 type Row=Record<string,any>;
@@ -60,7 +60,11 @@ export function saveCsvTestAccount(db:Db,user:string,body:any){
   let added=0,duplicates=0;
   for(const r of incoming){
    const key=recordKey(r),prior=records.get(key);
-   if(prior){if(JSON.stringify(prior)!==JSON.stringify(r))throw Error('Conflicting source record. Test journal unchanged.');duplicates++;continue;}
+   if(prior){
+    const resolved=JSON.stringify(prior)===JSON.stringify(r)?prior:resolveOrderUpdate(prior,r);
+    if(!resolved)throw Error('Conflicting source record. Test journal unchanged.');
+    if(resolved===prior){duplicates++;continue;}
+   }
    records.set(key,r);added++;
   }
   if(records.size>MAX_ROWS)throw Error('Test account row limit reached.');

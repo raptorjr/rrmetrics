@@ -6,19 +6,20 @@ import {reconstructProjectXPositions, type ProjectXTradeLeg} from './ProjectXRec
 import {planTopstepCsvApiReconciliation, type CsvPosition} from './TopstepCsvApiReconciliation';
 
 type RecordRow = Record<string,any>;
-type Position = CsvPosition & {ticker:string;direction:number;size:number;entryPrice:number;exitPrice:number};
+type Position = CsvPosition & {ticker:string;direction:number;size:number;peak:number;entryPrice:number;exitPrice:number};
 type Settings = {feeMode:string; costs:RecordRow};
 type Link = {id:string; api:string|null; cost:string};
 type Journal = {source_name:string;connection_id:string|null;account_id:number|null;records_json:string;settings_json:string;links_json:string};
 type Target = {connection:string;id:number;name:string;display:string;currency:string;eval:number;scale:number;overrides:Set<string>};
-const {reconcileTestPositions}=require('../../../client/utils/topstepCsvAdapter.js') as {
- reconcileTestPositions:(records:RecordRow[],config:Settings)=>{positions:Position[];issues:{reason:string;action:string;count:number;contract:string}[]}
+const {resolveOrderUpdate,reconcileTestPositions}=require('../../../client/utils/topstepCsvAdapter.js') as {
+ resolveOrderUpdate:(a:RecordRow,b:RecordRow)=>RecordRow|null;
+ reconcileTestPositions:(records:RecordRow[],config:Settings,unpricedOrders?:Position[])=>{positions:Position[];issues:{reason:string;action:string;count:number;contract:string}[]}
 };
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const read=(db:Db,user:string)=>db.prepare('SELECT * FROM topstep_csv_journals WHERE user_id=?').all(user) as Journal[];
 
 export function topstepPreferences(db:Db,user:string){
- return {profile:user,acknowledged:!!db.prepare("SELECT 1 FROM csv_provider_help WHERE user_id=? AND provider='topstepx'").get(user),
+ return {profile:user,providerAccounts:[...new Set(targets(db,user).map(t=>t.name))],acknowledged:!!db.prepare("SELECT 1 FROM csv_provider_help WHERE user_id=? AND provider='topstepx'").get(user),
   accounts:read(db,user).map(j=>({name:j.source_name,...JSON.parse(j.settings_json)}))};
 }
 
@@ -32,7 +33,7 @@ function targets(db:Db,user:string){
  for(const row of rows){
   const settings=JSON.parse(row.account_settings||'{}')||{};
   for(const [key,item] of Object.entries<RecordRow>(settings)){
-   if(!item.accountName||!Number.isSafeInteger(+key)||+key<=0)continue;
+   if(typeof item?.accountName!=='string'||!item.accountName||!Number.isSafeInteger(+key)||+key<=0)continue;
    result.push({connection:row.id,id:+key,name:item.accountName,display:item.displayName?.trim()||item.accountName,
     currency:(item.currencyCode||'USD').toUpperCase(),eval:item.type==='evaluation'?1:0,
     scale:JSON.parse(row.copytrade_config||'null')?.multiplier??1,overrides:new Set<string>(JSON.parse(row.reinstated_order_keys||'[]')||[])});
@@ -119,7 +120,21 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
   }
   if(votes.size===1)settings.feeMode=[...votes][0];
  }
- const {positions,issues}=reconcileTestPositions(records,settings);
+ const unpriced:Position[]=[];
+ const {positions,issues}=reconcileTestPositions(records,settings,unpriced);
+ const missing=new Map<string,number>();
+ const byTrade=new Map(legs.map(l=>[l.id,l]));
+ const incompleteCosts=new Set(legs.filter(l=>l.fees==null||l.commissions==null).map(l=>l.id));
+ // Orders alone carry no fee totals. Only a complete matching API round trip
+ // can supply both components without a configured or inferred rate.
+ for(const {p,match} of compare(unpriced)){
+  const position=match&&byKey.get(match.positionKey);
+  if(position&&position.tradeIds.every(id=>!incompleteCosts.has(id))){
+   positions.push({...p,fees:position.fees,commissions:position.commissions,costSource:'reported'});
+  }else missing.set(p.contract,(missing.get(p.contract)??0)+1);
+ }
+ for(const [contract,count] of missing)issues.push({contract,count,reason:'Missing Orders costs',
+  action:'Import matching Trades or set fees and commissions per side in Trading cost settings.'});
  const matchedKeys=new Set<string>();
  const warnings=new Set<string>();
  const upsert=db.prepare(`INSERT INTO trades(id,user_id,ticker,enter_time,exit_time,enter_price,exit_price,quantity,
@@ -134,16 +149,19 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
   (trades.projectx_source='projectx' AND trades.broker_connection_id=excluded.broker_connection_id))`);
  const rows:unknown[][]=[];
  const now=new Date().toISOString();
- let added=0,reported=0;
+ let added=0,reported=0,net=0;
  for(const {p,match,reason,voided} of compare(positions)){
   const key=hash([user,name,p.contract,p.executionKey]);
   const old=previous[key];
   const apiId=match&&target?'px:'+target.connection+':'+match.positionKey:null;
   const position=match?byKey.get(match.positionKey):undefined;
-  if(voided||reason==='overlap-disagrees'||reason==='ambiguous-overlap'||old?.api&&old.api!==apiId)
+  if(voided||reason==='overlap-disagrees'||reason==='ambiguous-overlap'||(old?.api&&old.api!==apiId&&reason!=='api-history-incomplete'))
    throw Error(p.contract+' '+new Date(p.entryTime).toISOString()+': conflicting or corrected executions. Check the account and backfill both histories before retrying. Journal unchanged.');
   if(reason==='api-history-incomplete'){
    warnings.add(p.contract+': incomplete API history. Sync complete executions and retry.');
+   if(old?.api||old&&api.positions.some(a=>delivery(a.contractId,Date.parse(a.enterTime))===delivery(p.contract,p.entryTime)&&
+      Date.parse(a.enterTime)<p.exitTime+1000&&Date.parse(a.exitTime)>=p.entryTime))
+    throw Error('Incomplete Topstep history overlaps a retained position. Run a full sync. Journal unchanged.');
    if(old)links[key]=old;
    continue;
   }
@@ -151,14 +169,30 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
   if(!old&&!apiId)added++;
   if(match)matchedKeys.add(match.positionKey);
   if(match?.costReview.length)warnings.add(p.contract+': API costs differ or are partial. API values retained. Compare the original statements.');
-  const fees=position?match!.historicalCosts.fees??position.fees:p.fees;
-  const commissions=position?match!.historicalCosts.commissions??position.commissions:p.commissions;
+  // Keep estimates on the journal side only. An explicit zero or even one
+  // reported leg prevents substituting a whole-position rate for that field.
+  let estimated=false;
+  const component=(field:'fees'|'commissions')=>{
+   if(!position){
+    if(p.costSource!=='reported')estimated=true;
+    return p[field];
+   }
+   const known=position.tradeIds.filter(id=>byTrade.get(id)?.[field]!=null).length;
+   if(known===0){
+    if(p.costSource!=='reported')estimated=true;
+    return p[field];
+   }
+   if(known!==position.tradeIds.length)warnings.add(p.contract+': partial API costs. Compare the reported totals with your statement.');
+   return position[field];
+  }
+  const fees=component('fees'),commissions=component('commissions');
   const gross=position?.grossPL??p.gross;
-  const cost=position?(Object.keys(match!.historicalCosts).length?'api+reported':'api'):p.costSource;
-  if(p.costSource==='reported')reported++;
+  const cost=estimated?p.costSource:position?(Object.keys(match!.historicalCosts).length?'api+reported':'api'):'reported';
+  if(!estimated)reported++;
+  net+=(gross-fees-commissions)*scale;
   links[key]={id,api:apiId,cost};
   rows.push([id,user,p.ticker,position?.enterTime??new Date(p.entryTime).toISOString(),position?.exitTime??new Date(p.exitTime).toISOString(),
-   position?.enterPrice??p.entryPrice,position?.exitPrice??p.exitPrice,(position?.quantity??p.direction*p.size)*scale,
+   position?.enterPrice??p.entryPrice,position?.exitPrice??p.exitPrice,(position?.quantity??p.direction*p.peak)*scale,
    (gross-fees-commissions)*scale,gross*scale,fees*scale,commissions*scale,target?.eval??0,target?.display??name,
    target?'projectx':'topstep-csv',apiId??(target?prefix+'csv:'+key:null),target?.connection??null]);
  }
@@ -171,9 +205,9 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
    links_json=excluded.links_json,updated_at=excluded.updated_at`)
    .run(user,name,target?.connection??null,target?.id??null,JSON.stringify(records),JSON.stringify(settings),JSON.stringify(links),now);
  }
- const summary={name,accountId:target?.id??null,display:target?.display??name,scale,added,matched:matchedKeys.size,
+ const summary={net:Math.round(net*100)/100,name,accountId:target?.id??null,display:target?.display??name,scale,added,matched:matchedKeys.size,
   positions:rows.length,reported,estimated:rows.length-reported,issues,warnings:[...warnings],settings};
- return {summary,token:hash([prior,records,rows,summary]),matchedKeys,ids:Object.values(links).map(l=>l.id)};
+ return {summary,token:hash([prior?.updated_at,prior?.links_json,target?.connection,records,rows,summary]),matchedKeys,ids:Object.values(links).map(l=>l.id)};
 }
 
 export function importTopstep(db:Db,user:string,body:any,apply=false){
@@ -187,9 +221,10 @@ export function importTopstep(db:Db,user:string,body:any,apply=false){
   const merged=new Map<string,RecordRow>();
   for(const item of [...JSON.parse(prior?.records_json??'[]'),...body.records]){
    const r=validRecord(item,name),key=JSON.stringify([r.format,r.id]);
-   if(merged.has(key)&&JSON.stringify(merged.get(key))!==JSON.stringify(r))
-    throw Error('Changed source record '+r.id+'. Check account and export dates. Journal unchanged.');
-   merged.set(key,r);
+   const old=merged.get(key);
+   const resolved=!old||JSON.stringify(old)===JSON.stringify(r)?r:resolveOrderUpdate(old,r);
+   if(!resolved)throw Error('Changed source record '+r.id+'. Check account and export dates. Journal unchanged.');
+   merged.set(key,resolved);
   }
   if(merged.size>50000)throw Error('Account exceeds the 50,000 record import limit.');
   const records=[...merged.values()];
@@ -216,6 +251,7 @@ export function syncTopstepCsv(db:Db,user:string,connection:string,legs:ProjectX
  const ids=new Set<string>(),matched=new Set<string>(),warnings:string[]=[];
  const journals=installed(db)?read(db,user):[];
  if(journals.length){
+  // Use current account settings for display, but never for matching by alias.
   const options=targets(db,user);
   for(const j of journals){
    if(j.connection_id&&j.connection_id!==connection&&!options.some(t=>t.connection===connection&&t.name===j.source_name))continue;

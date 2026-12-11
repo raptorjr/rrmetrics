@@ -73,7 +73,7 @@ async function run() {
             if(body.token!=='fixture-token'||body.sourceAccount!==account||body.profile!=='fixture'||body.records.length!==7)errors.push('Invalid journal request');
             savedSettings=settings;writes++;
           }
-          return route.fulfill({json:{settings,token:'fixture-token',display:account,accountId:44,scale:1,
+          return route.fulfill({json:{settings,name:account,net:134,token:'fixture-token',display:account,accountId:44,scale:1,
             positions:unresolved?0:2,reported:1,estimated:1,matched:1,added:1,warnings:[],
             issues:unresolved?[{reason:'Trades fee interpretation required',contract:'MGCH5',count:1,action:'Choose whether reported fees include commissions.'}]:[]}});
         }

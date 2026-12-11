@@ -346,6 +346,7 @@ account.post('/api/account/managed-accounts/action', requiresLogin, async (c) =>
         const owned = db.prepare('SELECT id FROM broker_connections WHERE id = ? AND owner = ?').get(connectionId, user.id);
         if (!owned) throw new Error('Broker account not found.');
         const managed = db.prepare('SELECT display_name FROM managed_accounts WHERE id = ? AND user_id = ?').get(id, user.id) as any;
+        if(hasCsvBinding(db,user.id,connectionId))throw Error(linkedMessage);
         const deleted = db.prepare('DELETE FROM trades WHERE user_id = ? AND broker_connection_id = ? AND account = ?')
           .run(user.id, connectionId, managed?.display_name || accountName).changes;
         if (action === 'delete') db.prepare('DELETE FROM managed_accounts WHERE id = ? AND user_id = ?')

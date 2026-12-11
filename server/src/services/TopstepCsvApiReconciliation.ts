@@ -89,7 +89,7 @@ export function planTopstepCsvApiReconciliation(
   const csvExecutionKey = csv.executionKey;
   const contractId = binding.contractIds.get(csv.contract);
   if(!contractId){unresolved.push({csvExecutionKey,reason:'contract-unmapped'});continue;}
-  if(unsafe.has(binding.accountId + ':' + contractId) || second(csv.exitTime) >= (openStart.get(contractId) ?? Infinity)){
+  if(second(csv.exitTime) >= (openStart.get(contractId) ?? Infinity)){
    unresolved.push({csvExecutionKey,reason:'api-history-incomplete'});continue;
   }
   const positions = apiByContract.get(contractId) ?? [];
@@ -98,7 +98,9 @@ export function planTopstepCsvApiReconciliation(
   offsets.set(contractId,offset);
   const position = positions[offset], next = positions[offset+1];
   if(!position || second(Date.parse(position.enterTime)) > second(csv.exitTime)){
-   unresolved.push({csvExecutionKey,reason:'no-api-evidence'});continue;
+   // Reconstruction emits only the safe prefix before the first warning.
+   // A later gap must not turn an already complete match into a second row.
+   unresolved.push({csvExecutionKey,reason:unsafe.has(binding.accountId + ':' + contractId)?'api-history-incomplete':'no-api-evidence'});continue;
   }
   if(next && second(Date.parse(next.enterTime)) <= second(csv.exitTime)){
    unresolved.push({csvExecutionKey,reason:'ambiguous-overlap'});continue;

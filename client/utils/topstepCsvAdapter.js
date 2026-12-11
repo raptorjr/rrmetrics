@@ -27,7 +27,14 @@ const trades={id:'TopstepX Trades',detect:h=>requiredTrades.every(k=>h.includes(
  if(exitTime<entryTime)throw Error('Exit precedes entry.');
  return {...base(this.id,r,account),direction,entryTime,exitTime,entryPrice:price(r.EntryPrice),exitPrice:price(r.ExitPrice),size:quantity(r.Size),gross:numeric(r.PnL,'PnL'),fees:numeric(r.Fees,'fees'),commissions:numeric(r.Commissions,'commissions')};
 }};
-const orders={id:'TopstepX Orders',detect:h=>requiredOrders.every(k=>h.includes(k)),normalize(r){
+// Older overlapping files cannot regress a terminal order to a working one.
+function resolveOrderUpdate(a,b){
+ if(a.format!=='TopstepX Orders'||['provider','format','id','account','contract','createdAt','side','type','size','stopPrice','limitPrice'].some(k=>a[k]!==b[k]))return null;
+ const rank=r=>r.status==='Pending'?0:r.status==='Working'?1:2;
+ if(rank(a)===rank(b))return null;
+ return rank(a)>rank(b)?a:b;
+}
+const orders={id:'TopstepX Orders',resolveUpdate:resolveOrderUpdate,detect:h=>requiredOrders.every(k=>h.includes(k)),normalize(r){
  const account=nonempty(r.AccountName,'account'),side=r.Side==='Bid'?1:r.Side==='Ask'?-1:0;
  if(!side)throw Error('Unsupported order side.');
  const status=r.Status;
@@ -155,10 +162,10 @@ function reconstruct(rows,kind,config,rates,dailyRates){
   }
   for(const e of list){
    if(e.role==='Opening'){
-    if(!position)position={entryTime:time,direction:e.side,remaining:0,size:0,entryValue:0,exitValue:0,gross:0,fees:0,commissions:0,eventGroups:new Map()};
+    if(!position)position={entryTime:time,direction:e.side,remaining:0,peak:0,size:0,entryValue:0,exitValue:0,gross:0,fees:0,commissions:0,eventGroups:new Map()};
     if(position.direction!==e.side){warning='Conflicting opening direction.';break;}
     addPositionEvent(position,e);
-    position.remaining+=e.size;position.size+=e.size;position.entryValue+=e.size*e.price;
+    position.remaining+=e.size;position.peak=Math.max(position.peak,position.remaining);position.size+=e.size;position.entryValue+=e.size*e.price;
    }else{
     if(!position||position.direction===e.side||e.size>position.remaining){warning='Incomplete or unmatched closing execution.';break;}
     addPositionEvent(position,e);
@@ -171,7 +178,7 @@ function reconstruct(rows,kind,config,rates,dailyRates){
      const fees=kind===trades.id?round(p.fees):feeRate===null?null:round(2*p.size*feeRate);
      const commissions=kind===trades.id?round(p.commissions):commissionRate===null?null:round(2*p.size*commissionRate);
      const cost=kind===trades.id?(config.feeMode==='separate'?fees+commissions:config.feeMode==='inclusive'||commissions===0?fees:null):fees===null||commissions===null?null:fees+commissions;
-     completed.push({entryTime:p.entryTime,exitTime:time,direction:p.direction,size:p.size,entryPrice:round(p.entryValue/p.size),exitPrice:round(p.exitValue/p.size),gross,executionKey:JSON.stringify([...p.eventGroups].sort((a,b)=>a[0].localeCompare(b[0]))),cost:cost===null?null:round(cost),net:cost===null||gross===null?null:round(gross-cost),costSource:cost===null?'unknown':kind===trades.id?'reported':resolved?.fee.source==='inferred'||resolved?.commission.source==='inferred'?'inferred':'configured',fees,commissions});
+     completed.push({entryTime:p.entryTime,exitTime:time,direction:p.direction,size:p.size,peak:p.peak,entryPrice:round(p.entryValue/p.size),exitPrice:round(p.exitValue/p.size),gross,executionKey:JSON.stringify([...p.eventGroups].sort((a,b)=>a[0].localeCompare(b[0]))),cost:cost===null?null:round(cost),net:cost===null||gross===null?null:round(gross-cost),costSource:cost===null?'unknown':kind===trades.id?'reported':resolved?.fee.source==='inferred'||resolved?.commission.source==='inferred'?'inferred':'configured',fees,commissions});
      position=null;
     }
    }
@@ -208,7 +215,7 @@ function analyze(records,config={}){
 // Each source reconstructs independently. Union disjoint completed positions;
 // prefer reported Trades costs only for exactly matching execution groups.
 // A mismatched overlapping interval is evidence of uncertainty, not an extra trade.
-function reconcileTestPositions(records,config={}){
+function reconcileTestPositions(records,config={},unpricedOrders=null){
  const positions=[],issues=[];
  for(const scope of analyze(records,config)){
   const grouped=new Map();
@@ -243,6 +250,10 @@ function reconcileTestPositions(records,config={}){
   for(const p of union){
    if(p.gross===null){report('Unknown instrument multiplier',1,'Import the matching Trades export with reported gross P/L.');continue;}
    if(p.net===null){
+    if(p.source==='Orders'&&unpricedOrders){
+     unpricedOrders.push({...p,account:scope.account,contract:scope.contract,ticker:rootFor(scope.contract)??scope.contract});
+     continue;
+    }
     if(p.source!=='Orders'&&(!config.feeMode||config.feeMode==='unknown'))report('Trades fee interpretation required',1,'Choose whether reported fees include commissions in Trading cost settings.');
     else report('Orders trading costs unavailable',1,'Import matching Trades, or configure the missing fee/commission rates in Trading cost settings. Use a matching historical rate; RR can infer consistent rates from Trades on the same UTC day.');
     continue;
@@ -259,4 +270,4 @@ function reconcileTestPositions(records,config={}){
  return {positions,issues};
 }
 
-module.exports={adapters,analyze,timestamp,rootFor,costKey,discoverCostMarkets,configuredRate,reconcileTestPositions,inferCostRates,resolveCostRates};
+module.exports={resolveOrderUpdate,adapters,analyze,timestamp,rootFor,costKey,discoverCostMarkets,configuredRate,reconcileTestPositions,inferCostRates,resolveCostRates};
