@@ -65,7 +65,7 @@ export function saveCsvTestAccount(db:Db,user:string,body:any){
   }
   if(records.size>MAX_ROWS)throw Error('Test account row limit reached.');
   const all=[...records.values()],costs={...JSON.parse(existing?.costs_json??'{}'),...cleanCosts(body.costs,account,all)};
-  const feeMode=body.feeMode;
+  const feeMode=body.feeMode==='unknown'&&existing?existing.fee_mode:body.feeMode;
   const {positions,issues}=reconcileTestPositions(all,{feeMode,costs}) as {positions:Row[];issues:Row[]};
   const now=new Date().toISOString();
   db.prepare('INSERT INTO csv_test_accounts (id,user_id,source_name,display_name,fee_mode,costs_json,records_json,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET fee_mode=excluded.fee_mode,costs_json=excluded.costs_json,records_json=excluded.records_json,updated_at=excluded.updated_at').run(id,user,account,name,feeMode,JSON.stringify(costs),JSON.stringify(all),now);
