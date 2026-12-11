@@ -19,17 +19,18 @@ function fixture(side=0){
  const flat={...original,positions:[],orders:[]};
  const evidencePartial=original.orders.map((o,i)=>i<2?{...o,status:3}:o),evidenceFull=original.orders.map(o=>({...o,status:3}));
  const action={kind:'nativeGroupReduce',positionId:77,quantity:1,nativeBracketConfirmed:true};
- const command=preparePracticeCommand(action,original);
+ // Historical partial-close record from the now-disabled experiment.
+ const command={route:'Position/partialCloseContract',body:{accountId,contractId,size:1},protectedClose:true,nativeGroupClose:true};
  const ack={command,context:original,sentAt,orderId:null,acknowledged:true};
  return {groups,original,partial,flat,evidencePartial,evidenceFull,action,command,ack};
 }
 test('only a confirmed bounded native book can issue a dedicated close command, never an opposite entry',()=>{
  for(const side of [0,1]){
   const f=fixture(side),{original,action,command}=f;
-  assert.deepEqual(command,{route:'Position/partialCloseContract',body:{accountId,contractId,size:1},protectedClose:true,nativeGroupClose:true});
+  assert.throws(()=>preparePracticeCommand(action,original),/partial close disabled/);
   assert.deepEqual(preparePracticeCommand({...action,kind:'nativeGroupClose'},original).body,{accountId,contractId});
-  for(const bad of [{...action,nativeBracketConfirmed:false},{...action,quantity:2},{...action,positionId:78}])assert.throws(()=>preparePracticeCommand(bad,original));
-  for(const state of [{...original,orders:original.orders.slice(1)},{...original,activeContract:false},{...original,accounts:[{...account,name:'XFA'}]},{...original,orders:[...original.orders,{...original.orders[0],id:999,contractId:'CON.F.US.MNQ.Z26'}]}])assert.throws(()=>preparePracticeCommand(action,state));
+  for(const bad of [{...action,kind:'nativeGroupClose',nativeBracketConfirmed:false},{...action,kind:'nativeGroupClose',positionId:78}])assert.throws(()=>preparePracticeCommand(bad,original));
+  for(const state of [{...original,orders:original.orders.slice(1)},{...original,activeContract:false},{...original,accounts:[{...account,name:'XFA'}]},{...original,orders:[...original.orders,{...original.orders[0],id:999,contractId:'CON.F.US.MNQ.Z26'}]}])assert.throws(()=>preparePracticeCommand({...action,kind:'nativeGroupClose'},state));
   assert.throws(()=>preparePracticeCommand({kind:'place',side:side===0?'sell':'buy',type:'market',quantity:1},original));
   assert.throws(()=>preparePracticeCommand({kind:'partialClose',positionId:77,quantity:1},original));
   assert.equal(validRecoveryRecord(f.ack,accountId,contractId,sentAt),true);
@@ -63,23 +64,32 @@ test('full close only verifies entire flat account and exact zero-fill cancelled
  assert.equal(assess(ack,f.flat,evidence),null);
  assert.deepEqual(assess({...ack,acknowledged:false},f.flat,evidence,{cleanup:true}),{survivingGroups:0,cancelledGroups:2});
 });
-test('existing guarded engine sends once, waits for exact reduction evidence, and never retries mutation',async()=>{
- const f=fixture();let state=f.original,sends=0,verified=0,trade=false,lookups=0;
- const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,verifyNativeClose:async()=>{lookups++;return true;},readProtectedCloseEvidence:async()=>f.evidencePartial,readReductionEvidence:async()=>trade,
-  send:async(route,body)=>{sends++;assert.equal(route,'Position/partialCloseContract');assert.deepEqual(body,{accountId,contractId,size:1});state=f.partial;return {success:true,errorCode:0};},onVerified:()=>verified++});
- const ticket=await engine.preview(f.action);
+test('old partial-close recovery stays locked when the provider leaves all four exits; no repeat submission',async()=>{
+ const f=fixture();let state={...f.partial,orders:f.original.orders},sends=0,verified=0;
+ const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,recovery:f.ack,readProtectedCloseEvidence:async()=>f.original.orders,readReductionEvidence:async()=>true,
+  send:async()=>{sends++;},onVerified:()=>verified++});
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ assert.equal(engine.diagnostic().currentQuantity,1);
+ assert.equal(engine.diagnostic().workingOrders,4);
+ assert.equal(sends,0);assert.equal(verified,0);
+});
+test('full close sends exactly once and verifies all original cancelled children',async()=>{
+ const f=fixture();let state=f.original,sends=0,verified=0,lookups=0;
+ const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,verifyNativeClose:async()=>{lookups++;return true;},readProtectedCloseEvidence:async()=>f.evidenceFull,
+  send:async(route,body)=>{sends++;assert.equal(route,'Position/closeContract');assert.deepEqual(body,{accountId,contractId});state=f.flat;return {success:true,errorCode:0};},onVerified:()=>verified++});
+ await assert.rejects(engine.preview(f.action),/partial close disabled/);
+ const ticket=await engine.preview({...f.action,kind:'nativeGroupClose'});
  assert.equal(engine.requiresSafetyConfirmation(ticket),true);
  await engine.confirmPracticeCommand(ticket);
  assert.equal(lookups,2);assert.equal(sends,1);
- assert.equal((await engine.reconcile({release:true})).locked,true);
- trade=true;const result=await engine.reconcile({release:true});
- assert.equal(result.outcome,'protected-reduced');assert.equal(result.locked,false);assert.equal(sends,1);assert.equal(verified,1);
+ const result=await engine.reconcile({release:true});
+ assert.equal(result.outcome,'protected-flat-confirmed');assert.equal(result.locked,false);assert.equal(sends,1);assert.equal(verified,1);
 });
 test('missing preflight or stale state denies send and recovery never replays a close',async()=>{
  const f=fixture();let state=f.original,sends=0,preflight=false;
  const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,verifyNativeClose:async()=>preflight,send:async()=>{sends++;}});
- await assert.rejects(engine.preview(f.action),/parent evidence/);
- preflight=true;const ticket=await engine.preview(f.action);preflight=false;
+ await assert.rejects(engine.preview({...f.action,kind:'nativeGroupClose'}),/parent evidence/);
+ preflight=true;const ticket=await engine.preview({...f.action,kind:'nativeGroupClose'});preflight=false;
  await assert.rejects(engine.confirmPracticeCommand(ticket),/parent evidence/);assert.equal(sends,0);
  state=f.flat;
  const recovered=createPracticeExecution({read:async()=>state,now:()=>sentAt,recovery:{...f.ack,acknowledged:false},durable:true,readProtectedCloseEvidence:async()=>f.evidenceFull,send:async()=>{sends++;}});

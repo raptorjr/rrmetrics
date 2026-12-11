@@ -1207,3 +1207,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Practice read-only native OCO group feasibility inspector: exact filled-parent and sibling evidence, stable session-local aliases and previous-sample comparison of up to three one-contract fixed OCO groups. No new mutation permissions or Live Dynamic Brackets support.
 
 - Explicit Practice-only native OCO close experiment: dedicated one-contract partial close or full close of a bounded verified native group book, mandatory review, durable reconciliation of original children and remaining coverage, independent closing-trade evidence for partial close. Provider API behavior not yet accepted; no Live Dynamic Brackets support.
+
+- Disabled new dedicated partial-close experiments for native per-entry OCO groups after Practice demonstrated excess working exits; retained previous attempt reconciliation and verified-flat recovery, and the separately gated full-close experiment.

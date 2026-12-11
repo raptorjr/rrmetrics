@@ -214,8 +214,11 @@ function preparePracticeCommand(action,context){
   if(activeContract!==true||!id(action.positionId)||action.nativeBracketConfirmed!==true||!size(action.quantity,contractId)||!protectedCloseCandidate(positions,orders)||positions[0].size+action.quantity>practiceQuantityCeiling(contractId)||positions[0].id!==action.positionId||positions[0].accountId!==accountId||positions[0].contractId!==contractId||typeof action.customTag!=='string'||!/^rrp-[a-zA-Z0-9-]{1,80}$/.test(action.customTag))fail('Protected-increase requires a confirmed full-size native bracket, bounded quantity and no other account orders or positions.');
   return {route:'Order/place',body:{accountId,contractId,type:2,side:positions[0].type===1?0:1,size:action.quantity,limitPrice:null,stopPrice:null,trailPrice:null,customTag:action.customTag},protectedClose:true};
  }
- if(action.kind==='nativeGroupReduce'||action.kind==='nativeGroupClose'){
-  const route=action.kind==='nativeGroupReduce'?'Position/partialCloseContract':'Position/closeContract',body={accountId,contractId,...(action.kind==='nativeGroupReduce'?{size:action.quantity}:{})};
+ // Practice acceptance disproved safe native group partial close: keep
+ // old records reconcilable, but never create a new such command.
+ if(action.kind==='nativeGroupReduce')fail('Native OCO partial close disabled: provider leaves excess working exits.');
+ if(action.kind==='nativeGroupClose'){
+  const route='Position/closeContract',body={accountId,contractId};
   if(activeContract!==true||action.nativeBracketConfirmed!==true||positions.length!==1||positions[0].id!==action.positionId||!nativeGroupClose.validBody(context,body,route))fail('Native OCO close experiment requires one complete verified 1–3 contract group book, explicit confirmation and no other account exposure.');
   return {route,body,protectedClose:true,nativeGroupClose:true};
  }
@@ -970,7 +973,7 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   streamReceipt:engine.streamReceipt,
   reviewFlatRecovery:()=>guard.runOwned(()=>engine.reviewFlatRecovery()),
   confirmFlatRecovery:()=>guard.runOwned(()=>engine.confirmFlatRecovery()),
-  preview:action=>{if(recovered||!management&&action?.type==='trailing'||!(management?['place','modify','modifyTrail','cancel','close','partialClose','breakeven','protectedClose','protectedReduce','protectedAdd','nativeGroupClose','nativeGroupReduce']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
+  preview:action=>{if(recovered||!management&&action?.type==='trailing'||!(management?['place','modify','modifyTrail','cancel','close','partialClose','breakeven','protectedClose','protectedReduce','protectedAdd','nativeGroupClose']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
   submitDirect,canContinue,
   requiresSafetyConfirmation:ticket=>!!recovered||guard.blocked()||engine.requiresSafetyConfirmation(ticket),
   confirmPracticeCommand:ticket=>{if(recovered||!(management?MUTATION_ROUTES.has(ticket?.route):ticket?.route==='Order/place'))fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmPracticeCommand(ticket));},
