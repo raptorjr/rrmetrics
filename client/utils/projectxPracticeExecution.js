@@ -306,10 +306,10 @@ function ordinaryPendingVerification(ack){
 }
 function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,readNativeUnitEvidence,verifyNativeUnit,verifyNativeClose,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,observeReceipt,getTrailMarketPrice,fastPreflight,fastPreflightStatus,continuationCandidate,isChain=()=>false,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
  if(typeof read!=='function'||typeof send!=='function')fail('Direct device adapter required.');
- let pending=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null,suspectAttempt=null;
+ let pending=null,batchReview=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null,suspectAttempt=null;
  const active=()=>!signal?.aborted;
  const ready=()=>{if(!active()||busy||uncertain)fail('Practice execution locked.');};
- function resetAttempt(){pending=null;diagnostic=null;flatReview=null;}
+ function resetAttempt(){pending=null;batchReview=null;diagnostic=null;flatReview=null;}
  function prepare(action,context){
   if(['place','protectedAdd','nativeUnitEntry'].includes(action.kind)&&makeTag)action={...action,customTag:makeTag()};
   const command=preparePracticeCommand(action,context);
@@ -333,20 +333,67 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    return review(prepared.action,prepared.command,context);
   }finally{busy=false;}
  }
- async function confirmPracticeCommand(ticket){
-  ready();const entry=pending;pending=null;
+ // This plan is reviewed once; it is not a provider payload. Each
+ // individual step still uses the existing direct preflight, durable
+ // marker, exact child verification and second whole-account snapshot.
+ async function previewNativeMove(action){
+  ready();busy=true;resetAttempt();
+  try{
+   const context=await read();
+   if(!active()||context.activeContract!==true||!practiceEligibility(context.accounts,context.accountId))fail(nativeUnitMove.MOVE_REJECTIONS.book);
+   const plan=nativeUnitMove.planBatchMove(context,action);
+   if(!plan.steps)fail(plan.reason);
+   if(await verifyNativeClose?.(context)!==true)fail(nativeUnitMove.MOVE_REJECTIONS.parents);
+   if(plan.steps.length===1){
+    const step=plan.steps[0].action,command=preparePracticeCommand(step,context);
+    return review(step,command,context);
+   }
+   const ticket=Object.freeze({nativeBatchMove:true,route:'Order/modify',body:Object.freeze({...plan.steps[0].body}),nativeUnitMove:true,protectedClose:true,
+    moveQuantity:action.moveQuantity,exitKind:action.exitKind,previousPrice:action.previousPrice,newPrice:action.price,
+    steps:Object.freeze(plan.steps.map(step=>Object.freeze({orderId:step.body.orderId,previousPrice:step.action.previousPrice,newPrice:step.action.price})))});
+   batchReview={ticket,plan,tickSize:context.tickSize,until:now()+PREVIEW_MS};
+   return ticket;
+  }finally{busy=false;}
+ }
+ async function confirmNativeMoveBatch(ticket){
+  ready();const entry=batchReview;batchReview=null;pending=null;
   if(!entry||entry.ticket!==ticket||now()>=entry.until)fail('Practice confirmation expired.');
+  const {plan,tickSize}=entry,totalSteps=plan.steps.length,until=now()+45000;
+  let completedSteps=0,reason=null;
+  // Called only inside one exclusive browser submission guard. Each
+  // acknowledged step owns a normal durable record until verified.
+  // Reload/disconnect stops the in-memory batch; it is never replayed.
+  for(const step of plan.steps){
+   try{
+    if(!active()||now()>=until||!nativeUnitMove.batchMarketValid(plan,getTrailMarketPrice?.(),tickSize))fail('Native batch expired or market changed.');
+    const reviewed=await preview({...step.action,marketPrice:getTrailMarketPrice?.()});
+    if(canonical(reviewed.body)!==canonical(step.body)||now()>=until||!nativeUnitMove.batchMarketValid(plan,getTrailMarketPrice?.(),tickSize))fail('Native batch state or market changed.');
+    await confirmPracticeCommand(reviewed,until);
+    const verified=await reconcile({release:true});
+    if(verified.outcome!=='native-unit-moved'||verified.locked){reason='unverified-step';break;}
+    completedSteps++;
+    if(nativeUnitMove.nativeMoveBook(verified.state)?.key!==step.afterKey){reason='book-changed';break;}
+   }catch{reason=uncertain?'unverified-step':'preflight-stopped';break;}
+  }
+  const outcome=completedSteps===totalSteps&&!reason?'native-batch-moved':null;
+  const report={...(diagnostic??{}),nativeUnitMove:true,nativeBatchMove:true,outcome,completedSteps,totalSteps,exactAmendmentVerified:!!outcome,batchStoppedReason:reason};
+  diagnostic=report;
+  return {outcome,completedSteps,totalSteps,locked:uncertain,reason};
+ }
+ async function confirmPracticeCommand(ticket,batchUntil=Infinity){
+  ready();const entry=pending;pending=null;
+  if(!entry||entry.ticket!==ticket||now()>=Math.min(entry.until,batchUntil))fail('Practice confirmation expired.');
   busy=true;
   try{
    const started=clock();
    const context=await read(),stateDone=clock();
-   if(!active()||now()>=entry.until)fail('Practice confirmation expired.');
+   if(!active()||now()>=Math.min(entry.until,batchUntil))fail('Practice confirmation expired.');
    const command=preparePracticeCommand(entry.action,context);
    try{observePreflight?.(context);}catch{}
    if(snapshotFingerprint(context)!==entry.fingerprint||canonical(command)!==canonical(ticket)||!entry.safetyReview&&requiresCancellationReview(entry.action,context))fail('Account or order state changed. Review again.');
    if((command.nativeGroupClose===true||command.nativeTargetExit===true||command.nativeUnitMove===true)&&await verifyNativeClose?.(context)!==true)fail('Native group parent evidence or account state changed. No order sent.');
    if(command.nativeUnitEntry===true&&await verifyNativeUnit?.(context)!==true)fail('Native unit parent evidence or account state changed. No order sent.');
-   return await sendValidated(command,context,entry.until,started,stateDone);
+   return await sendValidated(command,context,Math.min(entry.until,batchUntil),started,stateDone);
   }finally{busy=false;}
  }
  // The guard owns the exclusive submission lock for the entire direct path.
@@ -591,7 +638,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    onVerified?.();uncertain=false;ack=null;diagnostic=null;return true;
   }finally{busy=false;}
  }
- return {preview,submitDirect,canContinue,submitContinuation,canReadPendingVerification,readPendingVerification,currentVerification,commitPendingVerification,streamReceipt:()=>{try{return observeReceipt?.(ack)??null;}catch{return null;}},canRetryVerification:()=>ordinaryPendingVerification(ack)||ack?.acknowledged===true&&(bracketRequested(ack.command)||nativeGroupClose.nativeTarget(ack)||nativeUnitMove.nativeMove(ack)),requiresSafetyConfirmation:ticket=>!active()||!pending||pending.ticket!==ticket||now()>=pending.until||pending.safetyReview!==false,confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
+ return {preview,previewNativeMove,confirmNativeMoveBatch,submitDirect,canContinue,submitContinuation,canReadPendingVerification,readPendingVerification,currentVerification,commitPendingVerification,streamReceipt:()=>{try{return observeReceipt?.(ack)??null;}catch{return null;}},canRetryVerification:()=>ordinaryPendingVerification(ack)||ack?.acknowledged===true&&(bracketRequested(ack.command)||nativeGroupClose.nativeTarget(ack)||nativeUnitMove.nativeMove(ack)),requiresSafetyConfirmation:ticket=>!active()||!pending||pending.ticket!==ticket||now()>=pending.until||pending.safetyReview!==false,confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
 }
 
 const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
@@ -912,7 +959,7 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
   if(options?.nativeGroups===true)return {nativeGroups:await nativeInspector()};
   return summarizePracticeProtection(await read('reconcile'));
  };
- return {preview:engine.preview,submitDirect:engine.submitDirect,canContinue:engine.canContinue,submitContinuation:engine.submitContinuation,canReadPendingVerification:engine.canReadPendingVerification,readPendingVerification:engine.readPendingVerification,currentVerification:engine.currentVerification,commitPendingVerification:engine.commitPendingVerification,streamReceipt:engine.streamReceipt,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:engine.diagnostic,locked:()=>!token||signal.aborted||engine.locked()};
+ return {preview:engine.preview,previewNativeMove:engine.previewNativeMove,confirmNativeMoveBatch:engine.confirmNativeMoveBatch,submitDirect:engine.submitDirect,canContinue:engine.canContinue,submitContinuation:engine.submitContinuation,canReadPendingVerification:engine.canReadPendingVerification,readPendingVerification:engine.readPendingVerification,currentVerification:engine.currentVerification,commitPendingVerification:engine.commitPendingVerification,streamReceipt:engine.streamReceipt,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:engine.diagnostic,locked:()=>!token||signal.aborted||engine.locked()};
 }
 
 // First shared-ticket integration exposes only a read-only preview capability.
@@ -1030,6 +1077,8 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   reviewFlatRecovery:()=>guard.runOwned(()=>engine.reviewFlatRecovery()),
   confirmFlatRecovery:()=>guard.runOwned(()=>engine.confirmFlatRecovery()),
   preview:action=>{if(recovered||!management&&action?.type==='trailing'||!(management?['place','modify','modifyTrail','cancel','close','partialClose','breakeven','protectedClose','protectedReduce','protectedAdd','nativeTargetExit','nativeUnitEntry','nativeUnitMove']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
+  previewNativeMove:action=>{if(recovered||!management||action?.kind!=='nativeUnitMove'||guard.blocked())fail('Practice action unavailable.');return engine.previewNativeMove(action);},
+  confirmNativeMoveBatch:ticket=>{if(recovered||!management||ticket?.nativeBatchMove!==true)fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmNativeMoveBatch(ticket));},
   submitDirect,canContinue,
   requiresSafetyConfirmation:ticket=>!!recovered||guard.blocked()||engine.requiresSafetyConfirmation(ticket),
   confirmPracticeCommand:ticket=>{if(recovered||!(management?MUTATION_ROUTES.has(ticket?.route):ticket?.route==='Order/place'))fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmPracticeCommand(ticket));},

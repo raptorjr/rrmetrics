@@ -3,7 +3,7 @@
 // execution must independently look up every parent and revalidate scope.
 const {groupShape}=require('./practiceNativeGroupInspector');
 const {normalizeBracket}=require('./dynamicPositionBrackets');
-const {nativeMoveBook,planMove}=require('./practiceNativeUnitMove');
+const {nativeMoveBook,planBatchMove}=require('./practiceNativeUnitMove');
 const tickIndex=(p,t)=>Number.isFinite(p)&&p>0&&Number.isFinite(t)&&t>0&&Number.isSafeInteger(Math.round(p/t))&&Math.abs(p/t-Math.round(p/t))<=1e-6?Math.round(p/t):null;
 function aggregateNativeUnitOrders({book,snapshot,accountId,tickSize}){
  if(!book?.fresh||!snapshot||snapshot.accountId!==accountId||snapshot.orderCoverage!=='complete'||snapshot.error||!Array.isArray(snapshot.orders)||!Array.isArray(snapshot.positions)||!Number.isFinite(tickSize)||tickSize<=0)return null;
@@ -39,11 +39,11 @@ function aggregateNativeUnitOrders({book,snapshot,accountId,tickSize}){
  const mergeAllowed=(source,destination,quantity,marketPrice)=>{
   const src=orders.find(o=>o.id===source?.id),dst=orders.find(o=>o.id===destination?.id);
   if(!src||!dst||src.id===dst.id||src.meta.nativeRole!==dst.meta.nativeRole||source.price!==src.price||destination.price!==dst.price||source.quantity!==src.quantity||destination.quantity!==dst.quantity)return false;
-  return !!planMove(scope,{bookKey:nativeBook.key,positionId:shape.position.id,exitKind:src.meta.nativeRole==='TP'?'target':'stop',previousPrice:src.price,price:dst.price,quantity:src.quantity,moveQuantity:quantity,marketPrice}).body;
+  return !!planBatchMove(scope,{bookKey:nativeBook.key,positionId:shape.position.id,exitKind:src.meta.nativeRole==='TP'?'target':'stop',previousPrice:src.price,price:dst.price,quantity:src.quantity,moveQuantity:quantity,marketPrice}).steps;
  };
  return {...book,nativeUnitAggregate:true,nativeTickSize:tickSize,nativeMergeAllowed:mergeAllowed,practiceEditable:false,practiceProtectedClose:false,editable:false,orders};
 }
-// Only the active Practice chart may opt into the guarded single-unit path.
+// Only the active Practice chart may opt into guarded native moves.
 function enableNativeUnitDrag(book,enabled){
  if(!book?.nativeUnitAggregate||!enabled)return book;
  return {...book,practiceEditable:true,nativeUnitMoveEditable:true,orders:book.orders.map(o=>({...o,draggable:true,quantitySplitDraggable:true}))};

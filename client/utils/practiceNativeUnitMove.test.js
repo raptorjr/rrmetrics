@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {nativeMoveBook,selectMove,planMove,MOVE_REJECTIONS,validMove,movePriceValid,assessMove}=require('./practiceNativeUnitMove');
+const {nativeMoveBook,selectMove,planMove,planBatchMove,batchMarketValid,MOVE_REJECTIONS,validMove,movePriceValid,assessMove}=require('./practiceNativeUnitMove');
 const {preparePracticeCommand,createPracticeExecution,validRecoveryRecord}=require('./projectxPracticeExecution');
 const accountId=17,contractId='CON.F.US.MGC.G27',tickSize=.1;
 const sentAt=Date.parse('2026-12-11T09:00:00Z'),stamp=new Date(sentAt).toISOString();
@@ -79,5 +79,122 @@ test('two distinct targets can merge in either direction without changing either
   assert.equal(planMove(original,overshoot).reason,MOVE_REJECTIONS.pairing);
   assert.equal(planMove(original,{...overshoot,bookKey:'stale'}).reason,MOVE_REJECTIONS.book);
   assert.equal(planMove(original,{...overshoot,price:3780}).reason,MOVE_REJECTIONS.market);
+ }
+});
+
+const {desiredPairs}=require('./dynamicPositionBrackets');
+const {createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+function applyStep(context,body){
+ return {...context,orders:context.orders.map(o=>o.id===body.orderId?{...o,...(body.limitPrice!==undefined?{limitPrice:body.limitPrice}:{stopPrice:body.stopPrice})}:o)};
+}
+function pairKey(rows){return rows.map(g=>g.targetTicks+':'+g.stopTicks).sort();}
+test('bounded planner handles whole and partial multi-unit moves on either side without touching opposite prices or links',()=>{
+ for(const short of [false,true])for(const count of [2,3])for(const kind of ['target','stop'])for(const moveQuantity of [2,count]){
+  const f=fixture(short,count,kind),a={...f.action,moveQuantity},plan=planBatchMove(f.original,a);
+  assert.equal(plan.steps.length,moveQuantity);
+  assert.deepEqual(plan,planBatchMove(f.original,a));
+  let state=f.original;
+  for(const step of plan.steps){
+   assert.equal(step.action.bookKey,nativeMoveBook(state).key);
+   assert.equal(step.action.expectedOrderId,step.body.orderId);
+   assert.equal(step.action.moveQuantity,1);
+   assert.ok(validMove(state,step.body));
+   assert.ok(movePriceValid(state,step.body,3780));
+   const ack={...f.ack,context:state,command:preparePracticeCommand(step.action,state),orderId:step.body.orderId};
+   state=applyStep(state,step.body);
+   assert.equal(nativeMoveBook(state).key,step.afterKey);
+   assert.deepEqual(assessMove(ack,state,state.orders),{groups:count,moved:true});
+   assert.deepEqual(pairKey(nativeMoveBook(state).units),pairKey(desiredPairs(nativeMoveBook(state).allocation).flatMap(g=>Array.from({length:g.quantity},()=>g))));
+  }
+  assert.deepEqual(nativeMoveBook(state).allocation,plan.allocation);
+  assert.equal(state.orders.filter(o=>o[kind==='target'?'limitPrice':'stopPrice']===a.price).length,moveQuantity);
+  assert.deepEqual(state.orders.filter(o=>o.type===(kind==='target'?4:1)),f.original.orders.filter(o=>o.type===(kind==='target'?4:1)));
+  assert.deepEqual(state.orders.map(o=>[o.id,o.parentOrderId,o.linkedOrderId,o.size]),f.original.orders.map(o=>[o.id,o.parentOrderId,o.linkedOrderId,o.size]));
+  assert.equal(planBatchMove(f.original,{...a,bookKey:'old'}).steps,null);
+  assert.equal(planBatchMove(f.original,{...a,moveQuantity:count+1}).steps,null);
+  assert.equal(planBatchMove(f.original,{...a,price:3780}).steps,null);
+  assert.equal(batchMarketValid(plan,3780,tickSize),true);
+  assert.equal(batchMarketValid(plan,3900,tickSize),false);
+ }
+});
+test('crossing a rank preserves the opposite allocation through a verified two-step reassignment',()=>{
+ for(const short of [false,true])for(const kind of ['target','stop']){
+  const f=fixture(short,2,kind),dir=short?-1:1,field=kind==='target'?'limitPrice':'stopPrice',sign=kind==='target'?dir:-dir;
+  const original={...f.original,orders:f.original.orders.map(o=>o.id===12?{...o,limitPrice:3780+dir*16}:o.id===21?{...o,stopPrice:3780-dir*16}:o)};
+  // Move the near exit beyond the far exit. Native pair ranks require
+  // moving the other child as well, but not changing the opposite side.
+  const action={...f.action,bookKey:nativeMoveBook(original).key,previousPrice:3780+sign*16,price:3780+sign*25,quantity:1,moveQuantity:1};
+  assert.equal(selectMove(original,action),null);
+  const plan=planBatchMove(original,action);assert.equal(plan.steps.length,2);
+  let state=original;
+  for(const step of plan.steps){assert.ok(validMove(state,step.body));assert.ok(Object.hasOwn(step.body,field));state=applyStep(state,step.body);}
+  assert.deepEqual(nativeMoveBook(state).allocation,plan.allocation);
+  assert.deepEqual(state.orders.filter(o=>o.type===(kind==='target'?4:1)),original.orders.filter(o=>o.type===(kind==='target'?4:1)));
+ }
+});
+function batchFixture({count=3,mode='success'}={}){
+ const f=fixture(false,count),action={...f.action,moveQuantity:count};let state=f.original,market=3780,at=sentAt,sends=0,clears=0,checks=0,lock=false,serial=0;
+ const data=new Map(),signal=new AbortController();
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+ const locks={request:async(_n,_o,fn)=>{if(lock)return fn(null);lock=true;try{return await fn({name:'fixture'});}finally{lock=false;}}};
+ const guard=createPracticeSubmissionGuard({storage,locks,nonce:()=>String(++serial)}),other=createPracticeSubmissionGuard({storage,locks,nonce:()=>String(++serial)});
+ const engine=createPracticeExecution({read:async()=>{if(lock)await assert.rejects(other.runNew(()=>assert.fail('interleaved browser send')));return state;},now:()=>at,durable:true,signal:signal.signal,
+  verifyNativeClose:async()=>{checks++;return true;},getTrailMarketPrice:()=>market,readProtectedCloseEvidence:async()=>state.orders,
+  beforeSend:attempt=>guard.mark(attempt),onAcknowledged:attempt=>guard.updateRecord(attempt),onVerified:()=>{
+   clears++;guard.clearVerified();
+   if(clears===1&&mode==='market')market=3900;
+   if(clears===1&&mode==='disconnect')signal.abort();
+   if(clears===1&&mode==='external')state={...state,orders:state.orders.map(o=>o.id===11?{...o,stopPrice:o.stopPrice-.1}:o)};
+   if(clears===1&&mode==='expiry')at+=46000;
+  },
+  send:async(route,body)=>{
+   assert.equal(route,'Order/modify');assert.equal(guard.owns(),true);assert.ok(validMove(state,body));sends++;
+   if(mode==='uncertain'&&sends===2)return {success:true,errorCode:0};
+   if(mode==='rejected'&&sends===2)return {success:false,errorCode:2};
+   state=applyStep(state,body);return {success:true,errorCode:0};
+  }});
+ return {f,action,engine,guard,other,get:()=>({state,sends,clears,checks,market,at}),changeState:s=>{state=s;},advance:ms=>{at+=ms;}};
+}
+test('one reviewed batch uses the existing durable interlock and verifies each child before the next',async()=>{
+ const f=batchFixture(),ticket=await f.engine.previewNativeMove(f.action);
+ assert.equal(ticket.nativeBatchMove,true);assert.equal(ticket.steps.length,3);assert.equal(f.engine.requiresSafetyConfirmation(ticket),true);
+ assert.equal(f.get().sends,0);assert.equal(f.guard.blocked(),false);
+ const result=await f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket));
+ assert.deepEqual(result,{outcome:'native-batch-moved',completedSteps:3,totalSteps:3,locked:false,reason:null});
+ assert.equal(f.get().sends,3);assert.equal(f.get().clears,3);assert.equal(f.get().checks,7);
+ assert.equal(f.guard.blocked(),false);assert.equal(f.engine.diagnostic().exactAmendmentVerified,true);
+ await assert.rejects(f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket)));
+ assert.equal(f.get().sends,3);
+});
+test('batch stops at the first unverified or rejected request and retains its exact durable record',async()=>{
+ for(const mode of ['uncertain','rejected']){
+  const f=batchFixture({mode}),ticket=await f.engine.previewNativeMove(f.action);
+  const result=await f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket));
+  assert.equal(result.outcome,null);assert.equal(result.completedSteps,1);assert.equal(result.totalSteps,3);assert.equal(result.locked,true);assert.equal(result.reason,'unverified-step');
+  assert.equal(f.get().sends,2);assert.equal(f.get().clears,1);
+  const record=f.guard.recovery().record;assert.equal(validRecoveryRecord(record,accountId,contractId,sentAt),true);
+  assert.equal(record.orderId,ticket.steps[1].orderId);assert.equal(record.acknowledged,mode==='uncertain');
+  await assert.rejects(f.other.runNew(()=>assert.fail('replayed')));
+  await assert.rejects(f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket)));
+  assert.equal(f.get().sends,2);
+ }
+});
+test('batch never proceeds after market change, disconnect, external book change or expiry',async()=>{
+ for(const mode of ['market','disconnect','external','expiry']){
+  const f=batchFixture({mode}),ticket=await f.engine.previewNativeMove(f.action);
+  const result=await f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket));
+  assert.equal(result.outcome,null);assert.equal(result.completedSteps,1);assert.equal(result.totalSteps,3);
+  assert.equal(f.get().sends,1);assert.equal(f.get().clears,1);assert.equal(f.guard.blocked(),false);
+  assert.equal(f.engine.diagnostic().exactAmendmentVerified,false);
+ }
+});
+test('whole-batch review is single-use, exact snapshot bound and expires without sending',async()=>{
+ for(const mode of ['changed','expired']){
+  const f=batchFixture(),ticket=await f.engine.previewNativeMove(f.action);
+  if(mode==='changed')f.changeState({...f.f.original,orders:f.f.original.orders.map(o=>o.id===11?{...o,stopPrice:o.stopPrice-.1}:o)});
+  else f.advance(15000);
+  if(mode==='expired')await assert.rejects(f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket)));
+  else assert.equal((await f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket))).outcome,null);
+  assert.equal(f.get().sends,0);assert.equal(f.guard.blocked(),false);
  }
 });

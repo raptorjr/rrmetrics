@@ -1233,3 +1233,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Use a symmetric two-market-tick merge magnet for Virtual and Practice, independent of zoom, with temporary overlap of the moving label and ordinary collision layout after release.
 
 - Experiment: quantize opted-in order dragging to valid market ticks and merge only at the same tick; retain floating overlap and host veto, no extra magnet.
+
+- Add Practice-only bounded sequential native price amendment planner for multi-unit chart drags and rank crossings; each intermediate preserves inverse-rank pairing and all native links, with exact durable per-step verification under one browser lock. Exact tick accepted.

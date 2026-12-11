@@ -1,5 +1,5 @@
-// Single native child amendment only. Native pairs are never cancelled,
-// recreated or relinked. Multi-amendment plans remain disabled.
+// Native pairs are never cancelled, recreated or relinked. Each step
+// of a bounded multi-unit plan must preserve exact native rank pairing.
 const {candidate}=require('./practiceNativeGroupClose');
 const {normalizeBracket,moveExitQuantity,desiredPairs}=require('./dynamicPositionBrackets');
 const tickIndex=(p,t)=>Number.isFinite(p)&&p>0&&Number.isFinite(t)&&t>0&&Number.isSafeInteger(Math.round(p/t))&&Math.abs(p/t-Math.round(p/t))<=1e-6?Math.round(p/t):null;
@@ -42,10 +42,10 @@ function movePriceValid(c,b,mark){
 }
 const MOVE_REJECTIONS=Object.freeze({
  book:'Native OCO book changed or is incomplete. Wait for synchronized orders, then drag again. No order sent.',
- quantity:'Only one existing native contract may be moved at a time. No order sent.',
+ quantity:'Invalid quantity for this native OCO level. No order sent.',
  price:'Native exit price is unchanged or invalid. No order sent.',
  market:'Native exit levels must remain on the correct sides of the current market. No order sent.',
- pairing:'This move requires coordinated changes to multiple native OCO pairs. Merge at the exact existing level or move within the current rank. No order sent.',
+ pairing:'No bounded rank-preserving native amendment path is available for this move. No order sent.',
  parents:'Native group parent evidence or account state changed. No order sent.'
 });
 function planMove(c,a){
@@ -60,7 +60,7 @@ function planMove(c,a){
  if(!source||source.quantity!==a.quantity)return reject('book');
  let next;try{next=moveExitQuantity(book.allocation,{kind,fromTicks:from,toTicks:to,expectedQuantity:a.quantity,moveQuantity:1,markTicks:mark});}catch{return reject('market');}
  let validPair=false;
- for(const g of book.units.filter(g=>g[kind+'Ticks']===from)){
+ for(const g of book.units.filter(g=>g[kind+'Ticks']===from&&(a.expectedOrderId===undefined||g[kind].id===a.expectedOrderId))){
   const b={accountId:c.accountId,orderId:g[kind].id,[kind==='target'?'limitPrice':'stopPrice']:a.price};
   const plan=validMove(c,b);
   if(plan&&JSON.stringify(plan.next)===JSON.stringify(next)){
@@ -70,6 +70,61 @@ function planMove(c,a){
  return reject(validPair?'market':'pairing');
 }
 function selectMove(c,a){return planMove(c,a).body;}
+// Search only the moved side. The other side never changes, even to
+// rebalance ranks. Each intermediate step must satisfy validMove and the
+// exact existing single-amendment verifier. At most three native groups;
+// bounded breadth-first search chooses the shortest deterministic path.
+// No request, storage or execution permission is created by this planner.
+const MAX_MOVE_STEPS=3;
+function planBatchMove(c,a){
+ const reject=reason=>({steps:null,reason:MOVE_REJECTIONS[reason]});
+ const book=nativeMoveBook(c);
+ if(!book||a.bookKey!==book.key||a.positionId!==book.shape.position.id||!['target','stop'].includes(a.exitKind))return reject('book');
+ const kind=a.exitKind,levelKey=kind==='target'?'targets':'stops',field=kind==='target'?'limitPrice':'stopPrice';
+ const from=tickIndex(a.previousPrice,c.tickSize),to=tickIndex(a.price,c.tickSize);
+ if(from===null||to===null||from===to)return reject('price');
+ const source=book.allocation[levelKey].find(l=>l.priceTicks===from);
+ if(!source||source.quantity!==a.quantity)return reject('book');
+ if(!Number.isSafeInteger(a.moveQuantity)||a.moveQuantity<1||a.moveQuantity>source.quantity)return reject('quantity');
+ if(!Number.isFinite(a.marketPrice)||a.marketPrice<=0)return reject('market');
+ let next;try{next=moveExitQuantity(book.allocation,{kind,fromTicks:from,toTicks:to,expectedQuantity:a.quantity,moveQuantity:a.moveQuantity,markTicks:Math.round(a.marketPrice/c.tickSize)});}catch{return reject('market');}
+ const keyOf=x=>JSON.stringify(x);
+ const goal=keyOf(next);
+ const targets=next[levelKey].map(l=>l.priceTicks);
+ // Use exact original prices when a destination already exists; avoid
+ // binary artifacts in price fields used by exact provider verification.
+ const priceAt=ticks=>ticks===to?a.price:book.units.find(g=>g[kind+'Ticks']===ticks)?.[kind]?.[field];
+ const queue=[{context:c,book,steps:[]}],seen=new Set([book.key]);
+ for(let i=0;i<queue.length&&i<256;i++){
+  const node=queue[i];
+  if(node.steps.length>=MAX_MOVE_STEPS)continue;
+  const current=node.book;
+  for(const g of current.units.slice().sort((a,b)=>a[kind].id-b[kind].id)){
+   const oldPrice=g[kind][field],oldTicks=g[kind+'Ticks'];
+   for(const newTicks of targets){
+    if(oldTicks===newTicks)continue;
+    const price=priceAt(newTicks);
+    if(tickIndex(price,c.tickSize)!==newTicks)continue;
+    const step={kind:'nativeUnitMove',bookKey:current.key,positionId:current.shape.position.id,exitKind:kind,previousPrice:oldPrice,price,quantity:current.allocation[levelKey].find(l=>l.priceTicks===oldTicks).quantity,moveQuantity:1,marketPrice:a.marketPrice,expectedOrderId:g[kind].id};
+    const body=selectMove(node.context,step);
+    if(!body||body.orderId!==g[kind].id)continue;
+    const after={...node.context,orders:node.context.orders.map(o=>o.id===body.orderId?{...o,[field]:price}:o)};
+    const changed=nativeMoveBook(after);
+    if(!changed||seen.has(changed.key))continue;
+    seen.add(changed.key);
+    const steps=[...node.steps,{action:step,body,afterKey:changed.key}];
+    if(keyOf(changed.allocation)===goal)return {steps,reason:null,allocation:next};
+    queue.push({context:after,book:changed,steps});
+   }
+  }
+ }
+ return reject('pairing');
+}
+function batchMarketValid(plan,mark,tick){
+ if(!plan?.allocation||!Number.isFinite(mark)||mark<=0)return false;
+ const dir=plan.allocation.side==='long'?1:-1;
+ return plan.allocation.targets.every(l=>dir*(l.priceTicks*tick-mark)>1e-8)&&plan.allocation.stops.every(l=>dir*(l.priceTicks*tick-mark)<-1e-8);
+}
 function assessMove(ack,state,evidence,{cleanup=false}={}){
  if(!nativeMove(ack))return null;
  const c=ack.context,b=ack.command.body,plan=validMove(c,b);
@@ -91,4 +146,4 @@ function moveDiagnostic(ack,state,evidence){
  const result=assessMove(ack,state,evidence);
  return {nativeUnitMove:true,exactAmendmentVerified:!!result,verifiedGroups:result?.groups??null};
 }
-module.exports={nativeMove,nativeMoveBook,validMove,movePriceValid,selectMove,planMove,MOVE_REJECTIONS,assessMove,moveDiagnostic};
+module.exports={nativeMove,nativeMoveBook,validMove,movePriceValid,selectMove,planMove,planBatchMove,batchMarketValid,MAX_MOVE_STEPS,MOVE_REJECTIONS,assessMove,moveDiagnostic};

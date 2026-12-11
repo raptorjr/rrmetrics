@@ -52,7 +52,7 @@ test('native merge preview uses the same direct planner and forwards the exact s
   const {book,snapshot,project}=fixture(short),active=enableNativeUnitDrag(aggregate(book,snapshot),true);
   const src=active.orders.find(o=>o.meta.nativeRole==='TP'&&o.quantity===1),dest=active.orders.find(o=>o.meta.nativeRole==='TP'&&o.quantity===2);
   assert.equal(active.nativeMergeAllowed(src,dest,1,3780),true);
-  assert.equal(active.nativeMergeAllowed(dest,src,2,3780),false);
+  assert.equal(active.nativeMergeAllowed(dest,src,2,3780),true);
   assert.equal(active.nativeMergeAllowed(dest,src,1,3780),true);
   assert.equal(active.nativeMergeAllowed(src,dest,1,3900),false);
   assert.equal(active.nativeMergeAllowed(src,{...dest,price:dest.price+.1},1,3780),false);
