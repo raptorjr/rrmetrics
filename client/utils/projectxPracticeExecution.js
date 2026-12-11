@@ -5,6 +5,7 @@ const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
 const {distanceTicks,trailLevelTicks,trailingFacts,isTrailingMutation,isTrailingRow,trailDistanceReport,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');
 const {bracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat,bracketEntryPriceValid,nativeTrailingExit}=require('./practiceNativeBrackets');
 const {createPracticeFastPreflight,ordinaryFastAction}=require('./practiceFastPreflight');
+const {createNativeGroupInspector}=require('./practiceNativeGroupInspector');
 const {captureOrderWatermark,observeOrderReceipt,createContinuationCandidate}=require('./practiceStreamReceipt');
 const {MAX_CHAIN,MAX_CHAIN_AGE_MS,finalChainOutcome,flatChainRecovery}=require('./practicePendingChain');
 // Native bracket attestations keep the established two-snapshot workflow.
@@ -834,7 +835,15 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
  const engine=createPracticeExecution({read,signal,now,getTrailMarketPrice,authorizeMutation:authorizeMutation?async()=>{if(await authorizeMutation()!==true)return false;ready();return true;}:undefined,beforeSend:(attempt,proof)=>{fast?.clear();mutationEpoch++;const watermark=captureOrderWatermark(readView(),attempt);beforeSend?.(attempt,proof);receiptWatermark=watermark;},onAcknowledged,onVerified,makeTag,observePreflight,isChain,continuationCandidate:allowChainedPending&&fast?(ack,action)=>createContinuationCandidate(readView,receiptWatermark,ack,action,now):undefined,observeReceipt:ack=>observeOrderReceipt(readView(),receiptWatermark,ack,now()),fastPreflight:fast?action=>fast.candidate(action):undefined,fastPreflightStatus:fast?()=>fast.reason():undefined,recovery,durable,readProtectedCloseEvidence:async ack=>{ready('reconcile');const evidence=await readProtectedCloseEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},readReductionEvidence:async ack=>{ready('reconcile');const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
  // Read-only evidence stays scoped to the existing authenticated device.
  // It does not touch pending commands or the durable interlock.
- const inspectProtection=async()=>summarizePracticeProtection(await read('reconcile'));
+ const nativeInspector=createNativeGroupInspector({
+  read:async()=>{ready('reconcile');const state=await readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now,previouslyVerified:true,includeSuspended:true});ready('reconcile');return state;},
+  lookup:async orderId=>{ready('reconcile');const result=await post('Order/searchById',{accountId,orderId},token,signal,fetcher);ready('reconcile');return result.order;},
+  epoch:()=>mutationEpoch
+ });
+ const inspectProtection=async(options)=>{
+  if(options?.nativeGroups===true)return {nativeGroups:await nativeInspector()};
+  return summarizePracticeProtection(await read('reconcile'));
+ };
  return {preview:engine.preview,submitDirect:engine.submitDirect,canContinue:engine.canContinue,submitContinuation:engine.submitContinuation,canReadPendingVerification:engine.canReadPendingVerification,readPendingVerification:engine.readPendingVerification,currentVerification:engine.currentVerification,commitPendingVerification:engine.commitPendingVerification,streamReceipt:engine.streamReceipt,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:engine.diagnostic,locked:()=>!token||signal.aborted||engine.locked()};
 }
 

@@ -33,6 +33,7 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
  const [guard]=useState(browserPracticeGuard);
  const [,updateGuard]=useState(0);
  const [connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[ticket,setTicket]=useState(null),[result,setResult]=useState(''),[edit,setEdit]=useState(null),[showEvidence,setShowEvidence]=useState(false),[evidence,setEvidence]=useState(null),[reconcileDetails,setReconcileDetails]=useState(null),[flatReview,setFlatReview]=useState(false),[protectedReview,setProtectedReview]=useState(false);
+ const [nativeEvidenceMode,setNativeEvidenceMode]=useState(false);
  const maxQuantity=practiceQuantityCeiling(contractId);
  const [trailDraft,setTrailDraft]=useState(null),[trailWarning,setTrailWarning]=useState(''),[bracketDraft,setBracketDraft]=useState(null);
  const [orderType,setOrderType]=useState('market'),[orderPrice,setOrderPrice]=useState(''),[quantity,setQuantity]=useState(1);
@@ -238,12 +239,12 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
    if(active()){settlingRef.current=null;setSettling(false);setSettlingSlow(false);}
   }
  }
- async function inspectProtection(){
+ async function inspectProtection(nativeGroups=false){
   const s=session.current,c=controller.current;
   if(!s||!c||running.current||settlingRef.current||!readReady({accountId,contractId}))return;
-  running.current=true;setBusy(true);setError('');setEvidence(null);setShowEvidence(true);
+  running.current=true;setBusy(true);setError('');setEvidence(null);setShowEvidence(true);setNativeEvidenceMode(nativeGroups===true);
   try{
-   const next=await s.inspectProtection();
+   const next=await s.inspectProtection(nativeGroups===true?{nativeGroups:true}:undefined);
    if(controller.current===c&&!c.signal.aborted)setEvidence(next);
   }catch{if(controller.current===c&&!c.signal.aborted)setError('Read-only evidence unavailable. No order was sent.');}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
@@ -319,11 +320,11 @@ function PracticeEntryTicket({getPracticeFastView,streamComparisonView,confirmat
   }}>{edit.quantityOnly?<p className="text-xs text-text-secondary">{marketLabel} · Order #{edit.id} · Price {formatMarketPrice(edit.originalPrice,spec.decimals)} (unchanged)</p>:<label className="block text-xs">New order price<input type="number" step={spec.tickSize} required value={edit.price} onChange={e=>setEdit(old=>({...old,price:e.target.value}))} className={field}/></label>}
   {edit.resize&&<><div className="flex flex-wrap gap-2" aria-label="Contract quantity presets">{[...new Set([...quantityPresets,quantity,edit.originalQuantity])].filter(q=>Number.isSafeInteger(q)&&q>=1&&q<=maxQuantity).sort((a,b)=>a-b).map(q=><button key={q} type="button" aria-pressed={Number(edit.quantity)===q} className={button+(Number(edit.quantity)===q?" border-accent text-accent":"")} disabled={edit.quantityOnly&&(q===edit.originalQuantity||!marketReady||!continuationAllows('modify')||busy)} onClick={()=>edit.quantityOnly?applyQuantityEdit(q):setEdit(old=>({...old,quantity:String(q)}))}>{q}</button>)}</div><label className="block text-xs">Contracts<input type="number" min="1" max={maxQuantity} step="1" required value={edit.quantity} onChange={e=>setEdit(old=>({...old,quantity:e.target.value}))} className={field}/></label><p className="text-xs text-text-secondary">{edit.quantityOnly?'Choose a preset to apply, or enter a custom quantity. ':'Quantity changes are limited to a single unfilled, unlinked entry in a flat Practice account. '}{skipPracticeConfirmation({kind:'modify'},confirmationPreferences,false)?'Automatic verification is enabled.':'A confirmation will be shown before sending.'}</p></>}
   <div className="flex justify-end gap-2"><button type="button" className={button} onClick={()=>setEdit(null)}>Cancel</button><button type="submit" className={button} disabled={!marketReady||!continuationAllows('modify')||busy||Number(edit.quantity)===edit.originalQuantity&&Number(edit.price)===edit.originalPrice}>Apply</button></div></form></AppModal>}
-  {connected&&<button type="button" className={button} disabled={busy||settling||!ready||!!ticket||!!edit||showEvidence||!!protectedReview} onClick={inspectProtection}>Inspect provider order evidence</button>}
+  {connected&&<button type="button" className={button} disabled={busy||settling||!ready||!!ticket||!!edit||showEvidence||!!protectedReview} onClick={()=>inspectProtection(false)}>Inspect provider order evidence</button>}
   {showEvidence&&<AppModal title="Practice · read-only order evidence" busy={busy} onCancel={()=>setShowEvidence(false)}><div className="space-y-3 text-sm">
    <p className="text-xs text-text-secondary">{marketLabel} · Practice · read-only. No new login or order transmission.</p>
    {evidence?<PracticeProtectionEvidence evidence={evidence}/>:<p role="status">{busy?'Reading provider state…':error||'Evidence unavailable.'}</p>}
-   <div className="flex justify-end gap-2"><button type="button" className={button} disabled={busy||!ready} onClick={inspectProtection}>Refresh evidence</button><button type="button" className={button} disabled={busy} onClick={()=>setShowEvidence(false)}>Close</button></div>
+   <div className="flex flex-wrap justify-end gap-2"><button type="button" className={button} disabled={busy||!ready} onClick={()=>inspectProtection(!nativeEvidenceMode)}>{nativeEvidenceMode?'Basic order evidence':'Inspect native OCO groups'}</button><button type="button" className={button} disabled={busy||!ready} onClick={()=>inspectProtection(nativeEvidenceMode)}>Refresh evidence</button><button type="button" className={button} disabled={busy} onClick={()=>setShowEvidence(false)}>Close</button></div>
   </div></AppModal>}
   {result&&<p role="status" className="text-xs text-text-secondary">{result}</p>}
    {drawingWarning&&<p role="status" className="text-xs text-warning">{drawingWarning}</p>}

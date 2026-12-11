@@ -1273,3 +1273,31 @@ test('guarded browser adapter skips all four preflight calls only after an exact
  assert.deepEqual(await session.reconcile(),{outcome:'cancelled',locked:false});
  assert.equal(sends,3);assert.equal(auths,3);
 });
+
+test('native group inspection uses only exact scoped reads, no mutation or interlock release',async()=>{
+ const {createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
+ const data=new Map(),guard=createPracticeSubmissionGuard({storage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},locks:{request:async(_n,_o,fn)=>fn({})},nonce:()=> 'fixture'});
+ const parent={id:741,accountId,contractId,status:2,type:2,side:0,size:1,fillVolume:1,filledPrice:3780};
+ const base={accountId,contractId,status:1,side:1,size:1,fillVolume:0,parentOrderId:741};
+ const stop={...base,id:742,type:4,stopPrice:3770,linkedOrderId:743},target={...base,id:743,type:1,limitPrice:3790,linkedOrderId:742};
+ const calls=[];let positions=[{id:744,accountId,contractId,type:1,size:1,averagePrice:3780}],orders=[stop,target],scope=true;
+ const fetcher=async(url,options)=>{
+  const route=url.split('/api/')[1];calls.push(route);
+  const body=JSON.parse(options.body);
+  const response={'Auth/loginKey':{token:'fixture-secret'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Order/v2/query':{orders,totalCount:orders.length},'Position/searchOpen':{positions},'Order/searchById':{order:body.orderId===parent.id?parent:body.orderId===stop.id?{...stop,status:3}:{...target,status:2,fillVolume:1,filledPrice:3790}}}[route];
+  if(!response)throw Error('Unexpected endpoint '+route);
+  if(route==='Order/searchById')assert.equal(body.accountId,accountId);
+  return {ok:true,json:async()=>({success:true,errorCode:0,...response})};
+ };
+ const session=await createGuardedPracticeEntry({management:true,guard,username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>false,isReadReady:()=>scope,fetcher});
+ const first=await session.inspectProtection({nativeGroups:true});
+ assert.equal(first.nativeGroups.status,'complete-one-contract-groups');
+ orders=[];positions=[];
+ const second=await session.inspectProtection({nativeGroups:true});
+ assert.equal(second.nativeGroups.transition.singlePairExitObserved,true);
+ assert.equal(calls.filter(x=>x==='Auth/loginKey').length,1);
+ assert.equal(calls.filter(x=>x==='Order/searchById').length,3);
+ assert.ok(calls.every(x=>['Auth/loginKey','Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/searchById'].includes(x)));
+ assert.ok(!JSON.stringify(first).includes('fixture-secret'));
+ scope=false;await assert.rejects(session.inspectProtection({nativeGroups:true}),/not ready/);
+});
