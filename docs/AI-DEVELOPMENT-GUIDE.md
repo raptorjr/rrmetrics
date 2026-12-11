@@ -53,7 +53,7 @@ The project has a test command in `package.json`; do not repeat older documentat
 
 ### Provider verification and file import direction
 
-- Improving existing broker integrations, verifying their real capabilities, and providing reliable CSV alternatives (initially TopstepX) are approved backlog milestones. See [PROVIDER-IMPORT-ROADMAP.md](PROVIDER-IMPORT-ROADMAP.md) for evidence requirements, verification levels, import architecture and delivery order. Official provider documentation and actual anonymized exports take precedence; never use another journal's calculations as the source of truth. Keep API and file imports reconciled without corrupting existing histories. Shared server-side watched-folder import is planned; optional desktop companion later.
+- Improving existing broker integrations, verifying their real capabilities, and providing reliable CSV alternatives (initially TopstepX) are approved backlog milestones. See [PROVIDER-IMPORT-ROADMAP.md](PROVIDER-IMPORT-ROADMAP.md) for evidence requirements, verification levels, import architecture and delivery order. Official provider documentation and actual anonymized exports take precedence; never use another journal's calculations as the source of truth. Keep API and file imports reconciled without corrupting existing histories. Browser-based watched-folder import is the primary UX (supported Chromium on secure origins), with manual drag/drop, optional server-side watcher later. First TSX import development mode is browser-tab isolated and cannot write the journal. Shared ingestion supports provider adapters; generic CSV mapping with configured/derived missing fields is approved for later implementation.
 
 ### User experience across devices
 
