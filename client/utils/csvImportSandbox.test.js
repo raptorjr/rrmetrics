@@ -204,3 +204,28 @@ test('different coverage is not a reconciliation warning when periods are disjoi
  assert.equal(result.positions.length,2);
  assert.deepEqual(result.issues,[]);
 });
+
+test('changing historical rates use consistent same-day evidence only, while manual overrides win',()=>{
+ const s=createStaging();
+ s.import(csv(th,[tradeRows[0]]),'trade.csv',adapters,config);
+ s.import(csv(oh,orderRows.slice(3,5)),'orders.csv',adapters,config);
+ const records=s.snapshot().records,reported=records.find(r=>r.format==='TopstepX Trades'),fills=records.filter(r=>r.format==='TopstepX Orders');
+ const day=86400000;
+ const shiftTrade=(r,days,id,fees,commissions)=>({...r,id,entryTime:r.entryTime+days*day,exitTime:r.exitTime+days*day,fees,commissions});
+ const shiftOrders=(days)=>fills.map(r=>({...r,id:r.id+'-'+days,time:r.time+days*day,createdAt:r.createdAt+days*day}));
+ const all=[reported,shiftTrade(reported,1,'later',1.6,0),...fills,...shiftOrders(1),...shiftOrders(2)];
+ const settings={feeMode:'separate'};
+ let result=reconcileTestPositions(all,settings);
+ assert.deepEqual(result.positions.filter(p=>p.source==='Orders').map(p=>[p.fees,p.commissions,p.costSource]),[[1.4,0.5,'inferred'],[1.6,0,'inferred']]);
+ assert.equal(result.issues.length,1);
+ assert.equal(result.issues[0].reason,'Orders trading costs unavailable');
+ assert.equal(result.issues[0].count,1);
+ result=reconcileTestPositions(all,{...settings,costs:{[costKey(account,'MGC')]:{fee:0.9,commission:0.3}}});
+ assert.deepEqual(result.positions.filter(p=>p.source==='Orders').map(p=>[p.fees,p.commissions,p.costSource]),[[1.8,0.6,'configured'],[1.8,0.6,'configured'],[1.8,0.6,'configured']]);
+ assert.deepEqual(result.issues,[]);
+ const extra=shiftTrade(reported,0,'inconsistent',1.8,0.5);
+ extra.entryTime+=15000;extra.exitTime+=15000;
+ result=reconcileTestPositions([...all,extra],settings);
+ assert.equal(result.positions.filter(p=>p.source==='Orders').length,1);
+ assert.equal(result.issues.find(i=>i.reason==='Orders trading costs unavailable').count,2);
+});
