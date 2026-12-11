@@ -71,6 +71,10 @@ function events(rows,kind){
 }
 // Only exact same-direction simultaneous events may be coalesced. Same
 // second opening/closing order is not recoverable from these CSV timestamps.
+function addPositionEvent(position,e){
+ const key=JSON.stringify([e.time,e.side,e.price,e.role]);
+ position.eventGroups.set(key,(position.eventGroups.get(key)??0)+e.size);
+}
 function reconstruct(rows,kind,config){
  const byTime=new Map();
  for(const e of events(rows,kind)){
@@ -82,11 +86,13 @@ function reconstruct(rows,kind,config){
   if(list.some(e=>e.side!==list[0].side||e.role!==list[0].role)||!['Opening','Closing'].includes(list[0].role)){warning='Ambiguous execution sequence';warningAt=time;break;}
   for(const e of list){
    if(e.role==='Opening'){
-    if(!position)position={entryTime:time,direction:e.side,remaining:0,size:0,entryValue:0,exitValue:0,gross:0,fees:0,commissions:0};
+    if(!position)position={entryTime:time,direction:e.side,remaining:0,size:0,entryValue:0,exitValue:0,gross:0,fees:0,commissions:0,eventGroups:new Map()};
     if(position.direction!==e.side){warning='Conflicting opening direction.';break;}
+    addPositionEvent(position,e);
     position.remaining+=e.size;position.size+=e.size;position.entryValue+=e.size*e.price;
    }else{
     if(!position||position.direction===e.side||e.size>position.remaining){warning='Incomplete or unmatched closing execution.';break;}
+    addPositionEvent(position,e);
     position.remaining-=e.size;position.exitValue+=e.size*e.price;
     if(kind===trades.id){position.gross+=e.gross;position.fees+=e.fees;position.commissions+=e.commissions;}
     if(!position.remaining){
@@ -96,7 +102,7 @@ function reconstruct(rows,kind,config){
      const fees=kind===trades.id?round(p.fees):feeRate===null?null:round(2*p.size*feeRate);
      const commissions=kind===trades.id?round(p.commissions):commissionRate===null?null:round(2*p.size*commissionRate);
      const cost=kind===trades.id?(config.feeMode==='separate'?fees+commissions:config.feeMode==='inclusive'?fees:null):fees===null||commissions===null?null:fees+commissions;
-     completed.push({entryTime:p.entryTime,exitTime:time,direction:p.direction,size:p.size,entryPrice:round(p.entryValue/p.size),exitPrice:round(p.exitValue/p.size),gross,cost:cost===null?null:round(cost),net:cost===null||gross===null?null:round(gross-cost),costSource:cost===null?'unknown':kind===trades.id?'reported':'configured',fees,commissions});
+     completed.push({entryTime:p.entryTime,exitTime:time,direction:p.direction,size:p.size,entryPrice:round(p.entryValue/p.size),exitPrice:round(p.exitValue/p.size),gross,executionKey:JSON.stringify([...p.eventGroups].sort((a,b)=>a[0].localeCompare(b[0]))),cost:cost===null?null:round(cost),net:cost===null||gross===null?null:round(gross-cost),costSource:cost===null?'unknown':kind===trades.id?'reported':'configured',fees,commissions});
      position=null;
     }
    }
@@ -128,4 +134,47 @@ function analyze(records,config={}){
   return {account:s.account,contract:s.contract,trades:t,orders:o,match};
  });
 }
-module.exports={adapters,analyze,timestamp,rootFor,costKey,discoverCostMarkets,configuredRate};
+// Each source reconstructs independently. Union disjoint completed positions;
+// prefer reported Trades costs only for exactly matching execution groups.
+// A mismatched overlapping interval is evidence of uncertainty, not an extra trade.
+function reconcileTestPositions(records,config={}){
+ const positions=[],issues=[];
+ for(const scope of analyze(records,config)){
+  const report=(reason,count=1)=>issues.push({account:scope.account,contract:scope.contract,reason,count});
+  for(const [name,result] of [['Trades',scope.trades],['Orders',scope.orders]]){
+   if(result?.warning)report(name+': '+result.warning);
+   if(result?.open)report(name+': unclosed execution sequence');
+  }
+  const t=scope.trades?.completed??[],o=scope.orders?.completed??[],union=[];
+  let i=0,j=0;
+  while(i<t.length||j<o.length){
+   const a=t[i],b=o[j];
+   if(!b||(a&&a.exitTime<b.entryTime)){union.push({...a,source:'Trades'});i++;continue;}
+   if(!a||b.exitTime<a.entryTime){union.push({...b,source:'Orders'});j++;continue;}
+   if(a.executionKey===b.executionKey&&a.gross===b.gross){union.push({...a,source:'Both'});i++;j++;continue;}
+   // Consume the entire connected overlap, so a partial conflict cannot leak
+   // through as another complete position.
+   let end=Math.max(a.exitTime,b.exitTime);let count=0;
+   while(true){
+    let advanced=false;
+    while(i<t.length&&t[i].entryTime<=end){end=Math.max(end,t[i++].exitTime);count++;advanced=true;}
+    while(j<o.length&&o[j].entryTime<=end){end=Math.max(end,o[j++].exitTime);count++;advanced=true;}
+    if(!advanced)break;
+   }
+   report('Conflicting overlapping Trades/Orders positions',count);
+  }
+  for(const p of union){
+   if(p.net===null||p.gross===null){report('Missing gross P/L or cost configuration');continue;}
+   // Inclusive reported fees contain the commission component. Persist only
+   // the non-commission fee so the normal journal sums the two correctly.
+   const fees=p.source!=='Orders'&&config.feeMode==='inclusive'?round(p.fees-p.commissions):p.fees;
+   if(fees===null||p.commissions===null||fees<0||p.commissions<0||![p.net,p.gross,fees,p.commissions,p.entryPrice,p.exitPrice].every(Number.isFinite)){
+    report('Invalid or unresolved fee breakdown');continue;
+   }
+   positions.push({...p,fees,account:scope.account,contract:scope.contract,ticker:rootFor(scope.contract)??scope.contract});
+  }
+ }
+ return {positions,issues};
+}
+
+module.exports={adapters,analyze,timestamp,rootFor,costKey,discoverCostMarkets,configuredRate,reconcileTestPositions};
