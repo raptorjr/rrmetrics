@@ -172,7 +172,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const overlays=useMemo(()=>projectLiveAccountOverlays({active:!!account&&!stale,state:{selected,accounts:snapshot?.accounts??[],snapshot:rows[0]?.available?rows[0].current:null,sync:'current',stream:'idle',accountFresh:!stale},markets:chartData.markets}),[account,stale,selected,snapshot,chartData.markets]);
  const position=positions.length===1?positions[0]:null;
  const practiceActionRef=useRef(null),[practiceAccess,setPracticeAccess]=useState(null);
- const deviceAuth=useMemo(()=>createPracticeBrowserAuth(connectionId),[connectionId,locked,chartEnabled]);
+ const deviceAuth=useMemo(()=>createPracticeBrowserAuth(connectionId,{trackTraffic:true}),[connectionId,locked,chartEnabled]);
  React.useLayoutEffect(()=>()=>deviceAuth.clear(),[deviceAuth]);
  const practiceKey=JSON.stringify([connectionId,selectedKey,activeMarket?.key]);
  const practiceEnabled=!!(visible&&chartEnabled&&!locked&&account&&practiceProviderName(account.name)&&chartReady&&gridReady&&activeMarket);
