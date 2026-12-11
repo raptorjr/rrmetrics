@@ -17,13 +17,15 @@ function CsvSandboxProvider({children}){
  const publish=()=>{if(alive.current)setSnapshot(store.current.snapshot());};
  const accept=(name,text,error)=>{
   if(!alive.current)return;
-  if(error)store.current.reject(name,error);else store.current.import(text,name,adapters,configRef.current);publish();
+  const result=error?store.current.reject(name,error):store.current.import(text,name,adapters,configRef.current);publish();return result;
  };
  const scanner=useRef(null);if(!scanner.current)scanner.current=createFolderScanner({read:f=>f.text(),accept});
  const configure=changes=>{
-  const next={...configRef.current,...changes};configRef.current=next;setConfig(next);
-  // Account identity is assigned at import, not retroactively modified.
-  // Explicit retry rescans a file that needed an account mapping.
+  const previous=configRef.current,next={...previous,...changes};
+  if(store.current.snapshot().records.some(r=>r.format==='TopstepX Trades')&&next.tradesAccount!==previous.tradesAccount)return;
+  configRef.current=next;setConfig(next);
+  // Only a committed account mapping retries files awaiting that setting.
+  if(next.tradesAccount?.trim()&&next.tradesAccount!==previous.tradesAccount){scanner.current.retryWaiting('account-required');void scan();}
  };
  const scan=async()=>{
   if(!directory||!enabled)return;
@@ -70,7 +72,7 @@ function CsvSandboxProvider({children}){
  return <Context.Provider value={{snapshot,config,configure,directory,enabled,status,busy,choose,add,clear,accounts,results,pause:()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');},resume:()=>{scanner.current.reset();setEnabled(true);},retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider>;
 }
 function CsvSandboxPanel(){
- const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false);
+ const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false),[manualDraft,setManualDraft]=useState('');
  if(!s)return null;
  const {snapshot,config,configure,results}=s;
  const markets=discoverCostMarkets(snapshot.records);
@@ -91,9 +93,9 @@ function CsvSandboxPanel(){
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
   <h3 className="font-semibold">TopstepX adapter</h3>
   <p className="text-xs text-text-secondary">Recognizes Trades and Orders by their headers. Trades has no account field; configure the exact intended account before importing. Orders reads the account from each row. Timestamps use the offset in the file.</p>
-  <label className="block text-sm">Trades export account<select className={field} value={selectedAccount} disabled={accountLocked} onChange={e=>{const value=e.target.value;setManualAccount(value==='manual');configure({tradesAccount:value.startsWith('known:')?value.slice(6):''});}}><option value="">Select account</option>{s.accounts.map(a=><option key={a} value={'known:'+a}>{a}</option>)}<option value="manual">Enter account manually…</option></select></label>
-  {useManual&&<label className="block text-sm">Account name<input className={field} value={config.tradesAccount} disabled={accountLocked} onChange={e=>configure({tradesAccount:e.target.value})} placeholder="Exact account name"/></label>}
-  <p className="text-xs text-text-secondary">Select an account detected in Orders exports, or enter an account manually if you only have Trades exports. Account mapping locks after the first Trades import; clear test data to change it. Retry folder scan or select the file again after configuring.</p>
+  <label className="block text-sm">Trades export account<select className={field} value={selectedAccount} disabled={accountLocked} onChange={e=>{const value=e.target.value;setManualAccount(value==='manual');setManualDraft('');configure({tradesAccount:value.startsWith('known:')?value.slice(6):''});}}><option value="">Select account</option>{s.accounts.map(a=><option key={a} value={'known:'+a}>{a}</option>)}<option value="manual">Enter account manually…</option></select></label>
+  {useManual&&<div className="flex flex-wrap items-end gap-2"><label className="block text-sm flex-1">Account name<input className={field} value={accountLocked?config.tradesAccount:manualDraft||config.tradesAccount} disabled={accountLocked} onChange={e=>setManualDraft(e.target.value)} placeholder="Exact account name"/></label>{!accountLocked&&<button type="button" className={button} disabled={!manualDraft.trim()||manualDraft.trim().length>250} onClick={()=>configure({tradesAccount:manualDraft.trim()})}>Use account</button>}</div>}
+  <p className="text-xs text-text-secondary">Select an account detected in Orders exports, or enter an account manually if you only have Trades exports. Account mapping locks after the first Trades import; clear test data to change it. Monitored files awaiting an account are retried automatically after selection. For manually uploaded files, select the file again after configuring.</p>
   <label className="block text-sm">Trades fee interpretation<select className={field} value={config.feeMode} onChange={e=>configure({feeMode:e.target.value})}><option value="unknown">Not verified — show gross P/L only</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select></label>
   <div className="space-y-2">
    <h4 className="text-sm font-medium">Trading costs by detected market</h4>
