@@ -12,14 +12,21 @@ function validBody(c,b,route){
  const shape=candidate(c);
  return !!shape&&b.accountId===c.accountId&&b.contractId===c.contractId&&(route==='Position/closeContract'?Object.keys(b).length===2:route==='Position/partialCloseContract'&&Object.keys(b).length===3&&b.size===1&&shape.position.size>1);
 }
-async function verifyNativeClosePreflight(c,{lookup,lookupMany,read}){
- if(c.activeContract!==true)return false;
+// The reviewed (or previous independently verified) book is the first
+// snapshot. Re-read every exact filled parent, then obtain a fresh complete
+// book. The final snapshot must match the original including timestamps.
+// No mutation is authorized by historical parent evidence alone.
+async function readVerifiedNativeCloseState(c,{lookup,lookupMany,read}){
+ if(c.activeContract!==true)return null;
  const shape=candidate(c);
- if(!shape)return false;
+ if(!shape)return null;
  const parents=lookupMany?await lookupMany(shape.groups.map(g=>g.parentId)):await Promise.all(shape.groups.map(g=>lookup(g.parentId)));
- if(!shape.groups.every((g,i)=>parentMatches(parents[i],g,c,shape.position)))return false;
+ if(!shape.groups.every((g,i)=>parentMatches(parents[i],g,c,shape.position)))return null;
  const latest=await read();
- return fingerprint(c)===fingerprint(latest);
+ return fingerprint(c)===fingerprint(latest)?latest:null;
+}
+async function verifyNativeClosePreflight(c,options){
+ return !!await readVerifiedNativeCloseState(c,options);
 }
 const same=(o,r,c)=>!!r&&r.id===o.id&&r.accountId===c.accountId&&r.contractId===c.contractId&&r.type===o.type&&r.side===o.side&&r.size===o.size&&r.parentOrderId===o.parentOrderId&&(r.linkedOrderId??null)===(o.linkedOrderId??null);
 const samePrice=(a,b)=>(a.stopPrice??null)===(b.stopPrice??null)&&(a.limitPrice??null)===(b.limitPrice??null)&&(a.trailPrice??null)===(b.trailPrice??null);
@@ -145,4 +152,4 @@ function targetDiagnostic(ack,state,evidence){
  const exact=assessTarget(ack,state,evidence);
  return {nativeTargetExit:true,targetStatus:tp?.status??null,targetFillVolume:tp?.fillVolume??null,targetLimitMatches:tp?tp.limitPrice===b.limitPrice:null,targetLimitField:limitField,targetLimitRelation:limitRelation,targetLimitOffsetTicks:limitDelta,originalLimitOffsetTicks:offset(g?.target.limitPrice,b.limitPrice),targetFillOffsetTicks:fillDelta,targetLimitTickAligned:finite(tp?.limitPrice)?priceTicks(tp.limitPrice,c.tickSize)!==null:null,siblingStatus:sl?.status??null,siblingFillVolume:sl?.fillVolume??null,checks,verifiedGroups:exact?.survivingGroups??null,singlePairExitObserved:!!exact};
 }
-module.exports={nativeClose,candidate,validBody,verifyNativeClosePreflight,assess,nativeTarget,targetGroup,targetPriceValid,assessTarget,targetDiagnostic,MAX_EXIT_OFFSET_TICKS};
+module.exports={nativeClose,candidate,validBody,verifyNativeClosePreflight,readVerifiedNativeCloseState,assess,nativeTarget,targetGroup,targetPriceValid,assessTarget,targetDiagnostic,MAX_EXIT_OFFSET_TICKS};
