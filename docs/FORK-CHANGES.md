@@ -1253,3 +1253,6 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 
 - Reuse a recent full native direct book only as a comparison starting point, and avoid repeated account/contract metadata calls in the immediately following read-only whole-book comparison. Initial and pre-send eligibility, exact native parent checks, verified post-send order/position state and historical recovery remain guarded.
+
+
+- Check observed API capacity before a confirmed multi-amendment native move, allowing conservative room for REST fallback. A known cooldown or insufficient observed capacity stops before any mutation and leaves the gesture single-use. Read-only recovery and single-order management are not restricted by this admission check.
