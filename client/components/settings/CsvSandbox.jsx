@@ -1,7 +1,7 @@
 const React=require('react');
 const {createContext,useContext,useState,useRef,useEffect,useMemo}=React;
 const {MAX_BYTES,createStaging,createFolderScanner}=require('../../utils/csvImportSandbox');
-const {adapters,analyze,discoverCostMarkets,resolveCostRates}=require('../../utils/topstepCsvAdapter');
+const {adapters,analyze,discoverCostMarkets,resolveCostRates,reconcileTestPositions}=require('../../utils/topstepCsvAdapter');
 const {formatDateTimeEST,formatTimeEST}=require('../../utils/dateUtils');
 const CsvTestJournalPanel=require('./CsvTestJournalPanel');
 const {restoreCsvFolder,rememberCsvFolder}=require('../../utils/csvFolderPermission');
@@ -89,6 +89,11 @@ function CsvSandboxPanel({triggerReload}){
  const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false),[manualDraft,setManualDraft]=useState('');
  if(!s)return null;
  const {snapshot,config,configure,results}=s;
+ const combined=reconcileTestPositions(snapshot.records,config);
+ const reported=combined.positions.filter(p=>p.costSource==='reported').length;
+ const totalNet=combined.positions.reduce((n,p)=>n+p.net,0);
+ const latestFiles=[...new Map([...snapshot.history].reverse().map(h=>[h.name,h])).values()];
+ const fileProblems=latestFiles.filter(h=>h.status!=='Imported');
  const markets=discoverCostMarkets(snapshot.records),rates=resolveCostRates(snapshot.records,config);
  const accountLocked=snapshot.records.some(r=>r.format==='TopstepX Trades');
  const useManual=manualAccount||(!s.accounts.includes(config.tradesAccount)&&!!config.tradesAccount);
@@ -110,6 +115,7 @@ function CsvSandboxPanel({triggerReload}){
   <label className="block text-sm">Trades export account<select className={field} value={selectedAccount} disabled={accountLocked} onChange={e=>{const value=e.target.value;setManualAccount(value==='manual');setManualDraft('');configure({tradesAccount:value.startsWith('known:')?value.slice(6):''});}}><option value="">Select account</option>{s.accounts.map(a=><option key={a} value={'known:'+a}>{a}</option>)}<option value="manual">Enter account manually…</option></select></label>
   {useManual&&<div className="flex flex-wrap items-end gap-2"><label className="block text-sm flex-1">Account name<input className={field} value={accountLocked?config.tradesAccount:manualDraft||config.tradesAccount} disabled={accountLocked} onChange={e=>setManualDraft(e.target.value)} placeholder="Exact account name"/></label>{!accountLocked&&<button type="button" className={button} disabled={!manualDraft.trim()||manualDraft.trim().length>250} onClick={()=>configure({tradesAccount:manualDraft.trim()})}>Use account</button>}</div>}
   <p className="text-xs text-text-secondary">Select an account detected in Orders exports, or enter an account manually if you only have Trades exports. Account mapping locks after the first Trades import; clear test data to change it. Monitored files awaiting an account are retried automatically after selection. For manually uploaded files, select the file again after configuring.</p>
+  <details className="space-y-3"><summary className="cursor-pointer text-sm font-medium">Trading cost settings{combined.issues.some(i=>/cost|fee/i.test(i.reason))?' · action needed':''}</summary>
   <label className="block text-sm">Trades fee interpretation<select className={field} value={config.feeMode} onChange={e=>configure({feeMode:e.target.value})}><option value="unknown">Not verified — show gross P/L only</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select></label>
   <div className="space-y-2">
    <h4 className="text-sm font-medium">Trading costs by detected market</h4>
@@ -128,30 +134,34 @@ function CsvSandboxPanel({triggerReload}){
       <div className="text-xs text-text-secondary">Total / side<div className="py-2 text-sm font-medium text-text-primary">{money(fee===null||commission===null?null:fee+commission)}</div></div>
       <div className="text-xs text-text-secondary">Round-trip / contract<div className="py-2 text-sm font-medium text-text-primary">{money(fee===null||commission===null?null:2*(fee+commission))}</div></div>
      </div>:<p className="text-xs text-text-secondary">Trades export reports costs; no estimated rates needed.</p>}
-     {m.hasOrders&&resolved.evidence&&(resolved.evidence.variableFee||resolved.evidence.variableCommission)&&<p className="text-xs text-warning">Reported rates vary; enter an appropriate rate for Orders-only history.</p>}
+     {m.hasOrders&&resolved.evidence&&(resolved.evidence.variableFee||resolved.evidence.variableCommission)&&<p className="text-xs text-text-secondary">Reported rates vary. Matching Trades retain actual costs; estimates for Orders-only history need an appropriate rate.</p>}
      {m.hasOrders&&resolved.evidence&&config.feeMode==='unknown'&&<p className="text-xs text-text-secondary">Select the Trades fee interpretation to infer the fee rate.</p>}
      {m.hasOrders&&Object.keys(rate).length>0&&<button type="button" className={button} onClick={reset}>Use automatic rates</button>}
     </div>;
    })}
-  </div>
+  </div></details>
  </section>
- <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
-  <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Test journal · {snapshot.records.length} unique source records</h3><button type="button" className={button} onClick={()=>{setManualAccount(false);setManualDraft('');s.clear();}}>Clear test preview</button></div>
-  <p className="text-xs text-text-secondary">Formats are alternative views of the same activity, never added together. Unmatched or ambiguous execution sequences stop reconstruction for that scope. Counts and P/L cover reconstructed complete positions only.</p>
+ <section className="rounded-xl border border-border bg-bg-surface p-4 space-y-3">
+  <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Staged import</h3><button type="button" className={button} onClick={()=>{setManualAccount(false);setManualDraft('');s.clear();}}>Clear test preview</button></div>
+  <p className="text-sm text-text-primary">{snapshot.records.length} source records · {combined.positions.length} journal-ready positions{combined.positions.length>0?' · Net P/L $'+money(totalNet):''}</p>
+  {combined.positions.length>0&&<p className="text-xs text-text-secondary">{reported} with reported costs · {combined.positions.length-reported} with estimated costs. Staged totals exclude saved history not present in this tab.</p>}
+  {combined.issues.length>0&&<div role="alert" className="space-y-2">{combined.issues.map((i,n)=><div key={n} className="text-sm text-warning"><strong>{i.account} · {i.contract}: {i.reason} ({i.count})</strong><p className="text-xs text-text-secondary">{i.action}</p></div>)}</div>}
+  {fileProblems.length>0&&<div role="alert" className="space-y-1">{fileProblems.map(h=><p key={h.name} className="text-xs text-warning break-words">{h.name}: {h.error} {h.status==='Awaiting account'?'Choose the Trades account above.':'Check the original export, then rescan or select the corrected file.'}</p>)}</div>}
+  <details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Execution diagnostics ({results.length} contract scopes)</summary>
   {!results.length&&<p className="text-sm text-text-secondary">No accepted test records.</p>}
   {results.map(r=><div key={JSON.stringify([r.account,r.contract])} className="rounded-lg border border-border p-3 space-y-2">
    <h4 className="font-medium break-words">{r.account} · {r.contract}</h4>
-   {r.match&&<p className={'text-xs '+(r.match.exact?'text-positive':'text-warning')}>{r.match.exact?'Exact execution group match':'Execution groups differ'} · {r.match.matched}/{r.match.trades} Trades · {r.match.orders} Orders groups</p>}
+   {r.match&&<p className={'text-xs '+(r.match.exact?'text-positive':'text-text-secondary')}>{r.match.exact?'Exact execution group match':'Different execution coverage'} · {r.match.matched}/{r.match.trades} Trades · {r.match.orders} Orders groups</p>}
    <div className="grid md:grid-cols-2 gap-3">{[['Trades',r.trades],['Orders',r.orders]].map(([label,v])=>v&&<div key={label} className="rounded-lg bg-bg-input p-3 space-y-1 text-sm"><strong>{label}</strong><div className="flex justify-between"><span>Source rows</span><span>{v.rows}{v.filled!==null?' ('+v.filled+' filled)':''}</span></div><div className="flex justify-between"><span>Complete positions</span><span>{v.completed.length}</span></div><div className="flex justify-between"><span>Gross P/L</span><strong>{money(v.gross)}</strong></div><div className="flex justify-between"><span>Costs {label==='Orders'?'(estimated)':''}</span><span>{money(v.cost)}</span></div>{label==='Orders'&&<><div className="flex justify-between"><span>Fees (estimated)</span><span>{money(v.fees)}</span></div><div className="flex justify-between"><span>Commission (estimated)</span><span>{money(v.commissions)}</span></div></>}<div className="flex justify-between"><span>Net P/L</span><strong>{money(v.net)}</strong></div>{label==='Trades'&&<p className="text-xs text-text-secondary">Reported fees: {money(v.reportedFees)} · commissions: {money(v.reportedCommissions)}</p>}{v.warning&&<p role="alert" className="text-xs text-warning">{v.warning}{v.warningAt!==null?' at '+formatDateTimeEST(v.warningAt):''}. Remaining history not reconstructed.</p>}{v.open&&<p className="text-xs text-warning">Unclosed execution sequence.</p>}
    <details className="text-xs"><summary className="cursor-pointer">Reconstructed positions</summary><div className="max-h-64 overflow-auto"><table className="w-full text-left"><thead><tr>{['Exit','Side','Qty','Gross','Net'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{v.completed.map((p,i)=><tr key={i} className="border-t border-border"><td>{formatDateTimeEST(p.exitTime)}</td><td>{p.direction===1?'Long':'Short'}</td><td>{p.size}</td><td>{money(p.gross)}</td><td>{money(p.net)}</td></tr>)}</tbody></table></div></details></div>)}</div>
-  </div>)}
+  </div>)}</details>
  </section>
  <CsvTestJournalPanel snapshot={snapshot} config={config} configure={configure} triggerReload={triggerReload}/>
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-2">
-  <h3 className="font-semibold">Import history</h3>
+  <details className="space-y-2"><summary className="cursor-pointer font-semibold">Import history ({snapshot.history.length})</summary>
   {!snapshot.history.length&&<p className="text-sm text-text-secondary">No files processed.</p>}
   {snapshot.history.map((h,i)=><div key={i} className="border-t border-border py-2 text-sm"><div className="flex flex-wrap justify-between gap-2"><strong className="break-all">{h.name}</strong><span className={h.status==='Imported'?'text-positive':'text-warning'}>{h.status}</span></div><p className="text-xs text-text-secondary">{formatDateTimeEST(h.at)} · {h.format||'Not imported'} · {h.added} new · {h.duplicates} duplicate</p>{h.error&&<p className="text-xs text-warning">{h.error}</p>}</div>)}
- </section>
+ </details></section>
  </div>;
 }
 module.exports={CsvSandboxProvider,CsvSandboxPanel};
