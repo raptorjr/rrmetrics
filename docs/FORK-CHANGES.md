@@ -1263,3 +1263,6 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 - Virtual Trading now uses RR's normal sidebar-aware page layout. Switching pages pauses the historical clock and keeps the current workspace mounted; return without reloading the session, charts, open positions or working orders. Save & exit and explicit fullscreen remain available. Timed checkpoint capture resumes when the workspace is visible.
 - Fix native confirmation lookup for an absent ticket and align two older assertions with the newly approved Modify confirmation preference; prior normal-path CI had failed on these three tests, not the request-count fixtures.
+
+
+- Add isolated Settings → File imports development mode, shared CSV validation/staging and local browser folder polling, TSX Trades and Orders adapters, separate reconstructed summaries with explicit account mapping and configurable costs. All test data stays in the tab; no production journal or API writes. Generic mappings and production reconciliation remain pending.
