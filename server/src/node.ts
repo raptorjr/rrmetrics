@@ -9,6 +9,7 @@ import * as pxConnDb from './db/projectx-connections';
 import {runProjectXArchiveCompaction} from './services/ProjectXArchiveParquet';
 import {pollPersistentProjectXArchive} from './routes/live';
 import {scheduleProjectXArchivePoll} from './services/ProjectXArchivePolicy';
+import {projectXGeneralBudget} from './services/ProjectXRequestBudget';
 import { createScheduledProjectXSyncRequest } from './services/scheduled-projectx-request';
 
 const BROKER_REFRESH_INTERVAL_MS = 60 * 60 * 1000; // hourly
@@ -65,6 +66,8 @@ const main = async () => {
       if (autoSyncInProgress.has(id)) continue;
       if (connection.auto_sync_next_at && new Date(connection.auto_sync_next_at).getTime() > Date.now()) continue;
 
+      // Retain the due time; resume naturally at the next quiet scheduler poll.
+      if(projectXGeneralBudget.backgroundWaitMs()>0)continue;
       autoSyncInProgress.add(id);
       const attemptedAt = new Date().toISOString();
       const controller = new AbortController();
@@ -90,6 +93,10 @@ const main = async () => {
           timeoutPromise,
         ]);
         const result = await response.json() as Record<string, any>;
+        if(response.status===429&&['projectx_budget_deferred','provider_rate_limited'].includes(result.code)&&Number.isFinite(result.retryAfterMs)){
+          await pxConnDb.updateByBrokerConnectionId(db,id,{auto_sync_started_at:null,auto_sync_next_at:new Date(Date.now()+Math.max(15000,Math.min(86400000,result.retryAfterMs))).toISOString(),auto_sync_last_error:result.code==='provider_rate_limited'?'Topstep API rate limit; automatic sync deferred.':null});
+          continue;
+        }
         await pxConnDb.updateByBrokerConnectionId(db, id, {
           auto_sync_started_at: null,
           auto_sync_next_at: new Date(Date.now() + intervalMs).toISOString(),
