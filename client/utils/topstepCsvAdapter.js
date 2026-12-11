@@ -64,11 +64,11 @@ function configuredRate(value){
 const round=n=>Math.round(n*1e8)/1e8;
 // Derive a reusable rate only if every reported row agrees on the per-side
 // cost. Never extrapolate an average across changing schedules or accounts.
-function inferCostRates(records,feeMode){
+function inferCostRates(records,feeMode,keyFor=r=>costKey(r.account,costMarket(r.contract))){
  const rates=new Map();
  for(const r of records){
   if(r.format!==trades.id)continue;
-  const key=costKey(r.account,costMarket(r.contract));
+  const key=keyFor(r);
   const rate=rates.get(key)??{fee:undefined,commission:undefined,rows:0,variableFee:false,variableCommission:false};
   const sides=2*r.size;
   const fee=feeMode==='separate'?r.fees/sides:feeMode==='inclusive'?(r.fees-r.commissions)/sides:null;
@@ -94,6 +94,28 @@ function resolveCostRates(records,config={}){
   return [m.key,{fee:effectiveCostRate(manual,evidence,'fee'),commission:effectiveCostRate(manual,evidence,'commission'),evidence}];
  }));
 }
+// When history shows changing rates, use only consistent evidence from the
+// position's UTC day. A reported round trip crossing midnight cannot establish
+// either individual day's rates. Never guess a schedule for uncovered dates.
+const utcDay=time=>Math.floor(time/86400000);
+const dayCostKey=(account,market,day)=>JSON.stringify([account,market,day]);
+function inferDailyCostRates(records,feeMode){
+ return inferCostRates(records.filter(r=>r.format===trades.id&&utcDay(r.entryTime)===utcDay(r.exitTime)),feeMode,
+  r=>dayCostKey(r.account,costMarket(r.contract),utcDay(r.entryTime)));
+}
+function positionCostRates(rows,position,exitTime,rates,dailyRates){
+ const account=rows[0].account,market=costMarket(rows[0].contract);
+ const resolved=rates.get(costKey(account,market));
+ if(!resolved||utcDay(position.entryTime)!==utcDay(exitTime))return resolved;
+ const daily=dailyRates.get(dayCostKey(account,market,utcDay(exitTime)));
+ if(!daily)return resolved;
+ const resolve=(field,variable)=>{
+  const current=resolved[field];
+  return current.source==='unknown'&&resolved.evidence?.[variable]
+   ?effectiveCostRate(null,daily,field):current;
+ };
+ return {...resolved,fee:resolve('fee','variableFee'),commission:resolve('commission','variableCommission')};
+}
 function events(rows,kind){
  const out=[];
  for(const r of rows)if(kind===trades.id){
@@ -107,7 +129,7 @@ function addPositionEvent(position,e){
  const key=JSON.stringify([e.time,e.side,e.price,e.role]);
  position.eventGroups.set(key,(position.eventGroups.get(key)??0)+e.size);
 }
-function reconstruct(rows,kind,config,rates){
+function reconstruct(rows,kind,config,rates,dailyRates){
  const byTime=new Map();
  for(const e of events(rows,kind)){
   const list=byTime.get(e.time)??[];list.push(e);byTime.set(e.time,list);
@@ -129,7 +151,7 @@ function reconstruct(rows,kind,config,rates){
     if(kind===trades.id){position.gross+=e.gross;position.fees+=e.fees;position.commissions+=e.commissions;}
     if(!position.remaining){
      const p=position, gross=kind===trades.id?round(p.gross):spec?round((p.exitValue-p.entryValue)*p.direction*spec.pointValue):null;
-     const resolved=rates.get(costKey(rows[0].account,costMarket(rows[0].contract)));
+     const resolved=positionCostRates(rows,p,time,rates,dailyRates);
      const feeRate=resolved?.fee.value??null,commissionRate=resolved?.commission.value??null;
      const fees=kind===trades.id?round(p.fees):feeRate===null?null:round(2*p.size*feeRate);
      const commissions=kind===trades.id?round(p.commissions):commissionRate===null?null:round(2*p.size*commissionRate);
@@ -149,7 +171,7 @@ function eventTotals(rows,kind){
  return totals;
 }
 function analyze(records,config={}){
- const rates=resolveCostRates(records,config),scopes=new Map();
+ const rates=resolveCostRates(records,config),dailyRates=inferDailyCostRates(records,config.feeMode),scopes=new Map();
  for(const r of records){
   const key=JSON.stringify([r.account,r.contract]),scope=scopes.get(key)??{account:r.account,contract:r.contract,trades:[],orders:[]};
   scope[r.format===trades.id?'trades':'orders'].push(r);scopes.set(key,scope);
@@ -157,7 +179,7 @@ function analyze(records,config={}){
  return [...scopes.values()].map(s=>{
   const summarize=(rows,kind)=>{
    if(!rows.length)return null;
-   const result=reconstruct(rows,kind,config,rates),p=result.completed;
+   const result=reconstruct(rows,kind,config,rates,dailyRates),p=result.completed;
    const sum=k=>p.length&&p.every(x=>x[k]!==null)?round(p.reduce((n,x)=>n+x[k],0)):null;
    return {...result,rows:rows.length,filled:kind===orders.id?rows.filter(r=>r.status==='Filled').length:null,gross:sum('gross'),cost:sum('cost'),net:sum('net'),fees:sum('fees'),commissions:sum('commissions'),reportedFees:kind===trades.id?round(rows.reduce((n,r)=>n+r.fees,0)):null,reportedCommissions:kind===trades.id?round(rows.reduce((n,r)=>n+r.commissions,0)):null};
   };
@@ -204,7 +226,7 @@ function reconcileTestPositions(records,config={}){
    if(p.gross===null){report('Unknown instrument multiplier',1,'Import the matching Trades export with reported gross P/L.');continue;}
    if(p.net===null){
     if(p.source!=='Orders'&&(!config.feeMode||config.feeMode==='unknown'))report('Trades fee interpretation required',1,'Choose whether reported fees include commissions in Trading cost settings.');
-    else report('Orders trading costs unavailable',1,'Import matching Trades, or configure the missing fee/commission rates in Trading cost settings. Historical rates can differ.');
+    else report('Orders trading costs unavailable',1,'Import matching Trades, or configure the missing fee/commission rates in Trading cost settings. Use a matching historical rate; RR can infer consistent rates from Trades on the same UTC day.');
     continue;
    }
    // Inclusive reported fees contain the commission component. Persist only
