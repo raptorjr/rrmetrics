@@ -32,6 +32,8 @@ export function getDb(): Db {
   if (!tradeColumns.has('fees')) db.exec('ALTER TABLE trades ADD COLUMN fees REAL NOT NULL DEFAULT 0');
   if (!tradeColumns.has('commissions')) db.exec('ALTER TABLE trades ADD COLUMN commissions REAL NOT NULL DEFAULT 0');
   if (!tradeColumns.has('currency_code')) db.exec("ALTER TABLE trades ADD COLUMN currency_code TEXT NOT NULL DEFAULT 'USD'");
+  if (!tradeColumns.has('csv_test_account_id')) db.exec('ALTER TABLE trades ADD COLUMN csv_test_account_id TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_csv_test_trades ON trades(user_id,csv_test_account_id) WHERE csv_test_account_id IS NOT NULL');
 
   const projectxColumns = new Set((db.prepare('PRAGMA table_info(projectx_connections)').all() as Array<{ name: string }>).map(column => column.name));
   if (!projectxColumns.has('account_settings')) db.exec('ALTER TABLE projectx_connections ADD COLUMN account_settings TEXT');
