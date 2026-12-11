@@ -294,3 +294,52 @@ test('native stream confirmation rechecks parent evidence and authorization; los
   const verified=await engine.reconcile({release:true});assert.equal(verified.outcome,'native-unit-moved');assert.equal(verified.verificationSource,mode==='fast'?'stream+rest':'two-rest-books');assert.equal(postReads,mode==='fast'?1:2);
  }
 });
+
+const {createPracticeDeviceExecution,readPracticeNativeBook}=require('./projectxPracticeExecution');
+function nativeDeviceFixture({stream=false}={}){
+ const f=fixture(false,3);let at=sentAt,barrier=10,receipt=null;const generation={},calls=[];
+ let state={...f.original,orders:f.original.orders.map(o=>({...o,creationTimestamp:new Date(sentAt-1000).toISOString()}))};
+ const parents=[10,20,30].map(id=>({id,accountId,contractId,status:2,type:2,side:0,size:1,fillVolume:1,filledPrice:3780}));
+ const fetcher=async(url,options)=>{
+  const route=url.split('/api/')[1],body=JSON.parse(options.body);calls.push(route);let data;
+  if(route==='Account/search')data={accounts:state.accounts};
+  else if(route==='Contract/searchById')data={contract:{id:contractId,activeContract:true,tickSize}};
+  else if(route==='Position/searchOpen')data={positions:state.positions};
+  else if(route==='Order/v2/query'){
+   const rows=body.filter.statuses?.length===1&&body.filter.statuses[0]===2?parents:state.orders;
+   data={orders:rows,totalCount:rows.length};
+  }else if(route==='Order/modify'){
+   assert.ok(validMove(state,body));at+=10;
+   state={...state,orders:state.orders.map(o=>o.id===body.orderId?{...o,...(body.limitPrice!==undefined?{limitPrice:body.limitPrice}:{stopPrice:body.stopPrice}),updateTimestamp:new Date(at).toISOString()}:o)};
+   const row=state.orders.find(o=>o.id===body.orderId);receipt={id:row.id,accountId,contractId,status:row.status,seq:++barrier,receivedAt:at,updatedAt:at,details:{...row,side:'Sell'}};data={};
+  }else if(route==='Order/searchById')data={order:[...parents,...state.orders].find(o=>o.id===body.orderId)};
+  else assert.fail('Unexpected request '+route);
+  return {ok:true,status:200,json:async()=>({success:true,errorCode:0,...data})};
+ };
+ const connect=()=>createPracticeDeviceExecution({getDeviceToken:async()=>'fixture-token',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,durable:true,includeSuspended:true,now:()=>at,fetcher,getTrailMarketPrice:()=>3780,...(stream?{getFastView:()=>nativeView(state,at,generation,barrier,receipt)}:{})});
+ return {connect,calls,get:()=>state,advance:ms=>{at+=ms;}};
+}
+test('integrated direct transport moves three native exits repeatedly within measured request counts',async()=>{
+ for(const stream of [true,false]){
+  const f=nativeDeviceFixture({stream}),session=await f.connect();assert.equal(f.calls.length,4);
+  const repeats=stream?5:3;
+  for(let i=0;i<repeats;i++){
+   const state=f.get(),from=i%2===0?3800:3805,to=i%2===0?3805:3800;
+   const action={kind:'nativeUnitMove',bookKey:nativeMoveBook(state).key,positionId:77,exitKind:'target',previousPrice:from,price:to,quantity:3,moveQuantity:3,marketPrice:3780};
+   const start=f.calls.length,ticket=await session.previewNativeMove(action),result=await session.confirmNativeMoveBatch(ticket);
+   assert.equal(result.outcome,'native-batch-moved');assert.equal(result.completedSteps,3);assert.equal(session.locked(),false);
+   const calls=f.calls.slice(start);assert.equal(calls.filter(r=>r==='Order/modify').length,3);assert.equal(calls.length,stream?23:41);assert.equal(calls.includes('Order/searchById'),false);
+   assert.equal(session.diagnostic().streamPreflightSteps,stream?3:0);assert.equal(session.diagnostic().streamVerifiedSteps,stream?3:0);
+   assert.equal(f.get().orders.filter(o=>o.type===1).every(o=>o.limitPrice===to),true);assert.equal(f.get().positions[0].size,3);
+  }
+  assert.equal(f.calls.length,4+repeats*(stream?23:41));
+ }
+});
+test('native comparison read refreshes both complete books, never stale metadata or truncated rows',async()=>{
+ const f=fixture(false,3),calls=[];let at=sentAt,truncate=false;
+ const fetcher=async url=>{const route=url.split('/api/')[1];calls.push(route);return {ok:true,status:200,json:async()=>({success:true,errorCode:0,...(route==='Order/v2/query'?{orders:f.original.orders,totalCount:f.original.orders.length+(truncate?1:0)}:{positions:f.original.positions})})};};
+ const options={token:'fixture',baseline:f.original,startedAt:sentAt,signal:new AbortController().signal,fetcher,now:()=>at};
+ assert.deepEqual(await readPracticeNativeBook(options),f.original);assert.deepEqual(calls,['Order/v2/query','Position/searchOpen']);
+ truncate=true;await assert.rejects(readPracticeNativeBook(options));
+ at+=15001;const before=calls.length;await assert.rejects(readPracticeNativeBook(options));assert.equal(calls.length,before);
+});
