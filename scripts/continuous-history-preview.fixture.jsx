@@ -155,12 +155,32 @@ ChartWidgetGrid.prototype.getWidgets=function(...args){
   const grid=this;
   window.scannerChart=()=>grid.getWidgets()[0]?.getChart();
  }
+ if(document.querySelector('[data-mobile-persistence-fixture]')&&widgets[0]?.getSymbol()==='MGC'){const grid=this;window.mobilePersistenceWidget=()=>grid.getWidgets()[0];}
  return widgets;
 };
 
+
+const LiveMirrorWorkspace=require('../client/components/pages/LiveMirrorWorkspace');
+function MobilePersistenceFixture(){
+ const request=React.useCallback(async(action,body)=>{
+  const receivedAt=Date.now(),end=Math.floor(receivedAt/60000)*60;
+  if(action==='market-catalogue')return {contracts:[{id:contractId,name:'MGC',description:'Micro Gold fixture',tickSize:.1,tickValue:1,activeContract:true}]};
+  if(action==='market-bars'){
+   if(body.history){
+    const {timeframe,before,representative}=body.history,step=Number(timeframe.slice(0,-1))*(timeframe.endsWith('h')?3600:timeframe.endsWith('d')?86400:60);
+    const boundary=Math.floor((before/1000-1)/step)*step;
+    return {contractId,timeframe,before,receivedAt,bars:Array.from({length:60},(_,i)=>candle(boundary-(59-i)*step,3800+i/10)),searchedFrom:(boundary-59*step)*1000,nextBefore:null,...(representative?{representativeVersion:'exact',representativeStatus:'exact-only'}:{})};
+   }
+   return {contractId,receivedAt,requestedEndAt:receivedAt,bars:Array.from({length:120},(_,i)=>candle(end-(120-i)*60,3800+i/10))};
+  }
+  throw Error('Fixture does not support '+action);
+ },[]);
+ return <ConfirmationProvider><div data-mobile-persistence-fixture><LiveMirrorWorkspace mobile visible chartEnabled locked={false} connectionId="scanner-fixture" requestMarket={request} accountGroups={[]} selected="" selectedKey="" snapshot={null} left={<button>Connections fixture</button>} right={<button>Settings fixture</button>}/></div></ConfirmationProvider>;
+}
+
 function Fixture() {
   const [live,setLive]=React.useState(false),[virtualDaily,setVirtualDaily]=React.useState(false);
-  const [provider,setProvider]=React.useState(false),[scanner,setScanner]=React.useState(false);
+  const [provider,setProvider]=React.useState(false),[scanner,setScanner]=React.useState(false),[mobilePersistence,setMobilePersistence]=React.useState(false);
   const [open, setOpen] = React.useState(false),[drawing,setDrawing]=React.useState(false),[navigation,setNavigation]=React.useState(false);
   return <>
     <ProviderConnectionSwitch label="Fixture provider" active={provider} status={provider?'Connected':'Disconnected'} onToggle={async next=>setProvider(next)}/>
@@ -174,6 +194,8 @@ function Fixture() {
     {drawing&&<DrawingFixture/>}
     <button type="button" onClick={()=>{setLive(false);setDrawing(false);setVirtualDaily(false);setScanner(v=>!v);}}>{scanner?'Close scanner chart fixture':'Open scanner chart fixture'}</button>
     {scanner&&<ScannerChartFixture/>}
+    <button type="button" onClick={()=>{setScanner(false);setLive(false);setMobilePersistence(v=>!v);}}>{mobilePersistence?'Close mobile persistence fixture':'Open mobile persistence fixture'}</button>
+    {mobilePersistence&&<MobilePersistenceFixture/>}
     <button type="button" onClick={() => setOpen(true)}>Open MGC preview</button>
     {open && <ContinuousHistoryPreview connectionId={1}
       market={{ contractId: 'CON.F.US.MGC.G27', marketKey: 'F.US.MGC' }}

@@ -48,7 +48,7 @@ async function verifyPreview() {
     const navBars=Array.from({length:120},(_,i)=>({timestamp:navStart+i*60000,open:20000+i*.25,high:20000+i*.25+.5,low:20000+i*.25-.5,close:20000+i*.25,volume:10}));
     let navRevision=0,navCheckpoint=null,navIndexReads=0;
     const scanner={liveEnabled:true,schedulerStarted:true,devices:1,sources:[{id:'scanner-fixture',enabled:true,monitoringEnabled:true,contracts:[{contract_id:'CON.F.US.MGC.G27',name:'MGC'}]}],alerts:[]};
-    let scannerRequests=[],sharedDrawings={revision:0,drawings:[]};
+    let scannerRequests=[],sharedDrawings={revision:0,drawings:[]},mobileLayout=null;
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== 'http://preview.test') return route.abort();
@@ -70,6 +70,10 @@ async function verifyPreview() {
       if(url.pathname==='/api/backtesting/order-ticket-preferences')return route.fulfill({json:{settings:{presets:[1,2,3,5,10]}}});
       if(url.pathname==='/api/backtesting/concentration-settings')return route.fulfill({json:{profileKey:'fixture',settings:{...require('../client/utils/concentrationTimer').DEFAULT_SETTINGS,enabled:false}}});
       if(url.pathname==='/api/strategies/published')return route.fulfill({json:{strategies:[]}});
+      if(url.pathname==='/api/backtesting/live-layout/provider-mobile'){
+        if(route.request().method()==='PUT'){mobileLayout=route.request().postDataJSON();assert.equal(mobileLayout.layout,'1x1');assert.equal(mobileLayout.cells.length,1);assert.deepEqual(mobileLayout.rrDrawings,{});assert.deepEqual(mobileLayout.cells[0].chart.drawings,[]);}
+        return route.fulfill({json:{layout:mobileLayout}});
+      }
       if(url.pathname.startsWith('/api/backtesting/live-drawings/')){
         const body=route.request().postDataJSON();assert.equal(body.sourceId,'scanner-fixture');assert.equal(body.contractId,'CON.F.US.MGC.G27');
         if(url.pathname.endsWith('/write')){
@@ -402,6 +406,27 @@ async function verifyPreview() {
     for(let i=0;i<100&&scanner.alerts[0].status!=='paused';i++)await page.waitForTimeout(50);
     assert.equal(scanner.alerts[0].status,'paused');assert.equal(scanner.alerts[0].drawing_id,null);
     assert.equal(scannerRequests.filter(r=>r.action==='create').length,1);
+    await page.getByRole('button',{name:'Close scanner chart fixture'}).click();
+    await page.getByRole('button',{name:'Open mobile persistence fixture'}).click();
+    const mobileWorkspace=page.locator('[data-mobile-persistence-fixture]');
+    await mobileWorkspace.locator('[aria-busy="false"] [data-rr-compact-chart]').waitFor();
+    await page.waitForFunction(()=>window.mobilePersistenceWidget?.()?.getChart().getData().length>0);
+    await page.evaluate(async()=>{
+      const widget=window.mobilePersistenceWidget(),chart=widget.getChart();
+      await widget.setTimeframe('5m');
+      chart.addIndicator('ema');
+      widget.setIndicatorLegendCollapsed(true);
+    });
+    for(let i=0;i<160&&!((mobileLayout?.cells[0]?.timeframe==='5m')&&mobileLayout.cells[0].indicatorLegendCollapsed===true&&mobileLayout.cells[0].chart.indicators.some(d=>d.id==='ema'));i++)await page.waitForTimeout(50);
+    assert.equal(mobileLayout?.cells[0]?.timeframe,'5m');
+    assert.equal(mobileLayout.cells[0].indicatorLegendCollapsed,true);
+    assert.ok(mobileLayout.cells[0].chart.indicators.some(d=>d.id==='ema'));
+    await page.getByRole('button',{name:'Close mobile persistence fixture'}).click();
+    await page.evaluate(()=>{delete window.mobilePersistenceWidget;});
+    await page.getByRole('button',{name:'Open mobile persistence fixture'}).click();
+    await mobileWorkspace.locator('[aria-busy="false"] [data-rr-compact-chart]').waitFor();
+    await page.waitForFunction(()=>{const w=window.mobilePersistenceWidget?.();return w&&w.getTimeframe()==='5m'&&w.isIndicatorLegendCollapsed()&&w.getChart().getActiveIndicators().some(i=>i.id==='ema');});
+    await page.getByRole('button',{name:'Close mobile persistence fixture'}).click();
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
