@@ -1,3 +1,7 @@
+## Native Level Scanner persistence (internal)
+
+- Add owner-scoped SQLite definitions and one-shot crossing events, atomic trigger and event persistence, pause/rearm, edit resets and restart-safe baselines. No provider, push or UI integration yet.
+
 ## Native Level Scanner foundation (internal)
 
 - Added a provider-independent one-shot crossing evaluator and fixture regressions for exact delivery/source isolation, equality, duplicate and out-of-order events, reconnects and gaps. No new market connections, notifications or user-visible controls yet; persistent alerts and integration remain next.

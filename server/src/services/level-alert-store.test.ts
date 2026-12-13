@@ -1,0 +1,76 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {LevelAlertStore} from './level-alert-store';
+import type {LevelTrade,AlertMarket} from './level-alert-engine';
+const market:AlertMarket={provider:'projectx',sourceId:'fixture',contractId:'delivery-A'};
+const d={name:'Gold high',market,direction:'above' as const,level:100};
+const tick=(sequence:number,price:number,m=market):LevelTrade=>({market:m,epoch:'fixture-epoch',sequence,ms:1000+sequence,price});
+function fixture(){const db=new Database(':memory:');db.pragma('foreign_keys=ON');db.exec("CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('owner'),('other')");return {db,store:new LevelAlertStore(db)};}
+test('one crossing persisted with immutable evidence and one-shot status; new store never replays it',()=>{
+ const {db,store}=fixture();try{
+ const id=store.create('owner',d)!;
+ assert.equal(store.recordTrades('owner',market,[tick(1,99),tick(2,100)],1234).length,1);
+ assert.equal(store.list('owner')[0].status,'triggered');
+ assert.equal(store.recordTrades('owner',market,[tick(3,99),tick(4,101)]).length,0);
+ const reopened=new LevelAlertStore(db);
+ assert.equal(reopened.events('owner',id)[0].price,100);
+ assert.equal(reopened.events('owner',id)[0].recorded_at,1234);
+ assert.equal(reopened.recordTrades('owner',market,[tick(5,99),tick(6,101)]).length,0);
+ assert.ok(reopened.setArmed('owner',id,true));
+ assert.equal(reopened.recordTrades('owner',market,[tick(7,99),tick(8,101)]).length,1);
+ assert.equal(reopened.events('owner',id).length,2);
+ }finally{db.close();}
+});
+test('restart, explicit continuity break, edits and duplicate arm never use an invalid baseline',()=>{
+ const {db,store}=fixture();try{
+ const id=store.create('owner',d)!;
+ store.recordTrades('owner',market,[tick(1,99)]);
+ const restarted=new LevelAlertStore(db);
+ assert.equal(restarted.recordTrades('owner',market,[tick(2,101)]).length,0);
+ restarted.recordTrades('owner',market,[tick(3,99)]);
+ restarted.breakContinuity('owner',market);
+ assert.equal(restarted.recordTrades('owner',market,[tick(4,101)]).length,0);
+ restarted.recordTrades('owner',market,[tick(5,99)]);
+ assert.ok(restarted.setArmed('owner',id,true));
+ assert.equal(restarted.recordTrades('owner',market,[tick(6,101)]).length,1);
+ assert.ok(restarted.edit('owner',id,{...d,level:110}));
+ assert.equal(restarted.list('owner')[0].status,'paused');
+ assert.equal(restarted.recordTrades('owner',market,[tick(7,109),tick(8,111)]).length,0);
+ assert.ok(restarted.setArmed('owner',id,true));
+ assert.equal(restarted.recordTrades('owner',market,[tick(9,111)]).length,0);
+ assert.equal(restarted.events('owner',id)[0].level,100);
+ }finally{db.close();}
+});
+test('owner and delivery isolation, validation, deletion and cascading evidence cleanup',()=>{
+ const {db,store}=fixture();try{
+ assert.equal(store.create('owner',{...d,level:NaN}),null);
+ assert.equal(store.create('owner',{...d,name:''}),null);
+ const id=store.create('owner',d)!;
+ assert.equal(store.edit('other',id,d),false);
+ assert.equal(store.setArmed('other',id,false),false);
+ assert.equal(store.remove('other',id),false);
+ const other={...market,contractId:'delivery-B'};
+ assert.equal(store.recordTrades('other',market,[tick(1,99),tick(2,101)]).length,0);
+ assert.equal(store.recordTrades('owner',other,[tick(1,99,other),tick(2,101,other)]).length,0);
+ store.recordTrades('owner',market,[tick(1,99)]);
+ assert.equal(store.recordTrades('owner',market,[tick(2,101,other)]).length,0);
+ assert.equal(store.recordTrades('owner',market,[tick(3,101)]).length,0);
+ assert.equal(store.recordTrades('owner',market,[tick(4,99),tick(5,101)]).length,1);
+ assert.equal(store.events('other',id).length,0);
+ assert.ok(store.remove('owner',id));
+ assert.equal((db.prepare('SELECT count(*) AS n FROM rr_level_alert_events').get() as {n:number}).n,0);
+ }finally{db.close();}
+});
+test('failed event write rolls back alert state and drops the affected baseline',()=>{
+ const {db,store}=fixture();try{
+ store.create('owner',d);
+ store.recordTrades('owner',market,[tick(1,99)]);
+ db.exec("CREATE TRIGGER reject_event BEFORE INSERT ON rr_level_alert_events BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+ assert.throws(()=>store.recordTrades('owner',market,[tick(2,101)]),/fixture/);
+ assert.equal(store.list('owner')[0].status,'armed');
+ db.exec('DROP TRIGGER reject_event');
+ assert.equal(store.recordTrades('owner',market,[tick(3,101)]).length,0);
+ assert.equal(store.recordTrades('owner',market,[tick(4,99),tick(5,101)]).length,1);
+ }finally{db.close();}
+});
