@@ -457,3 +457,6 @@ Live ChartGrid now uses a host-owned bell action when one supported price-pane h
 
 ### Chart alert browser acceptance
 Extend isolated Chromium chart preview with actual RR Grid, public TradeCanvas drawing API and intercepted scanner endpoints: select line, create from drawing price, change price, reopen at phone viewport and restore exact UUID, delete and pause. Creation retry is idempotent for the exact same scoped definition. No real provider or live market. Browser acceptance pending CI; physical touch gestures still need acceptance.
+
+### Shared Live drawings (storage stage)
+Owner confirmed normal drawing data should be shared between phone/desktop/browser independent of chart layout, with original trade evidence immutable. Add server-owned exact-delivery drawing sets, revision-checked writes and one-time conservative legacy initialization. Preserve old layout; only seed unambiguous saved symbols under a single known provider connection. Keep scanner-owned UUID lines separate to avoid duplicate records. UI integration and scanner fixture correction pending; do not promote intermediate commit.

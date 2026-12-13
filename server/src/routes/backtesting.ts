@@ -1,4 +1,5 @@
 import { listReplayReviews, writeReplayReview } from '../db/replay-reviews';
+import {readSharedLiveDrawings,writeSharedLiveDrawings} from '../db/live-shared-drawings';
 import {readReplayDrawingSnapshots} from '../db/replay-drawing-snapshots';
 import { readConcentrationSettings, saveConcentrationSettings, validateConcentrationSettings } from '../db/concentration-settings';
 import { Hono } from 'hono';
@@ -89,6 +90,26 @@ backtesting.put('/api/backtesting/live-layout/:kind',requiresLogin,async(c)=>{
   saveReplayChartSettings(db,owner,{...current,liveLayouts:{...current.liveLayouts,[kind]:layout}});
   return c.json({layout});
  }catch{return c.json({error:'Could not save Live layout.'},500);}
+});
+
+// Ordinary Live drawings are durable across browsers, separate from layouts
+// and immutable entry evidence. Only known owner-scoped exact deliveries.
+backtesting.post('/api/backtesting/live-drawings/:action',requiresLogin,async c=>{
+ let body:any;try{const raw=await c.req.text();if(raw.length>210000)return c.json({error:'Drawing set too large.'},400);body=JSON.parse(raw);}catch{return c.json({error:'Invalid drawing request.'},400);}
+ if(!body||typeof body!=='object'||Array.isArray(body))return c.json({error:'Invalid drawing request.'},400);
+ try{
+  const db=c.get('db'),owner=c.get('user').id,{sourceId,contractId}=body;
+  if(c.req.param('action')==='read'){
+   const value=readSharedLiveDrawings(db,owner,sourceId,contractId);
+   return value?c.json(value):c.json({error:'Unknown market source.'},404);
+  }
+  if(c.req.param('action')==='write'){
+   const result=writeSharedLiveDrawings(db,owner,sourceId,contractId,body.revision,body.drawings);
+   if(!result)return c.json({error:'Invalid market or drawing set.'},400);
+   return result.conflict?c.json({...result.value,error:'Drawings changed in another browser.'},409):c.json(result.value);
+  }
+  return c.json({error:'Unknown drawing action.'},404);
+ }catch{return c.json({error:'Could not synchronize drawings.'},500);}
 });
 
 // One user-wide market list, independent of contract month, account and chart layout.
