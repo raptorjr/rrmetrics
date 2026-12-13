@@ -11,7 +11,6 @@ const {AppModal,useConfirm}=require('../shared/AppModal');
 const {createFrozenDemo,fillDemoOrder,submitDemoBracket,scenarios,STARTING_BALANCE}=require('../../utils/frozenDemo');
 const {marketBook,submitMarketReplayOrder,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,moveMarketBracketOrder,closeMarketReplayPosition,multiMarketTotals}=require('../../utils/multiMarketReplay');
 const {INSTRUMENT_SPECS,calculateTradePnl,replayOrderMenu,seedReplayOrderPrice,replayBreakevenPrice,canMoveToBreakeven,snapReplayPrice}=require('../../utils/backtestingReplay');
-const {chartBracketOrders}=require('../../utils/replayDynamicBrackets');
 const control='rounded-lg bg-bg-input border border-border px-3 py-2 text-sm disabled:opacity-40';
 const field=control+' w-full min-w-0';
 function FrozenDemoWorkspace({mobile=false}){
@@ -55,6 +54,7 @@ function FrozenDemoWorkspace({mobile=false}){
    <ChartGrid key={revision} mobile={mobile} freshLayout ticker={fixture.markets[0].displaySymbol} executionMarket={fixture.markets[0]} markets={fixture.markets} marketSeries={fixture.series} marketBooks={books} onMarketFocus={focus} fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={fixture.markets[0].availableTimeframes} baseCandles={fixture.sources[0].bars} replayTime={state.clock} spec={spec} currentPrice={price} onReady={setReady} onRestoreError={setError} position={position} closedTrades={state.trades} chartMenuItems={menu} onOrderModify={({orderId,newPrice},key)=>move(key,orderId,newPrice)} onOrderQuantityDrag={(intent,key)=>split(key,intent)} onOrderCancel={({orderId},key)=>cancel(key,orderId)} onPositionModify={({positionId,stopLoss,takeProfit},key)=>protect(key,positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={({positionId},key)=>close(key,positionId)}/>
    {!ready&&<p role="status" className="absolute bottom-2 left-3 bg-bg-page px-2 py-1 text-xs">{error||'Loading demo chart…'}</p>}
   </div>} sidebar={<>
+   <p className="px-2 text-xs text-text-secondary">{market.label} · Frozen price <strong className="text-text-primary tabular-nums">{price.toFixed(spec.decimals)}</strong></p>
    <TradingOrderPanel {...ticket}/>
    <button type="button" className={control} disabled={!ready||!!position||book.pendingOrders.length>0} onClick={()=>setBracket({key:activeKey,direction:'long',quantity,stop:'40',target:'60'})}>Bracket order…</button>
    <OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel}/>

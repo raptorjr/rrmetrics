@@ -1,5 +1,5 @@
 // In-memory synthetic market fixture. No provider, API, storage or timer.
-const {INSTRUMENT_SPECS,createDemoCandles,snapReplayPrice,applyReplayFill}=require('./backtestingReplay');
+const {INSTRUMENT_SPECS,createDemoCandles,snapReplayPrice}=require('./backtestingReplay');
 const {createMultiMarketReplay,advanceMarketFrame,marketBook,submitMarketReplayOrder,changeMarketProtection,moveMarketBracketOrder}=require('./multiMarketReplay');
 const {applyQueuedFill,reconcileWorkingOrders}=require('./replayOrderQueue');
 const {chartBracketOrders}=require('./replayDynamicBrackets');

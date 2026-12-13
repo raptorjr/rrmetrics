@@ -111,6 +111,35 @@ async function main() {
     await phone.locator('[data-live-workspace]').waitFor();
     assert.equal(await phone.locator('[data-mobile-trading]').count(),0);
     assert.deepEqual(phoneErrors,[]);
+    // Demo uses the same authenticated page but does not initialize a Live
+    // adapter or issue broker mutations. Reject all Live requests explicitly.
+    const liveRequests=[];
+    await phone.route('**/api/live/**',route=>{liveRequests.push(new URL(route.request().url()).pathname);return route.abort();});
+    await phone.setViewportSize({width:393,height:852});
+    await phone.goto(origin+'/trades?tab=demo');
+    const demo=phone.locator('[data-demo-trading]');
+    await demo.waitFor();
+    await demo.getByText('Simulation · Frozen synthetic prices · No broker orders',{exact:true}).waitFor();
+    const buy=demo.getByRole('button',{name:/^BUY 1 @ MARKET/});
+    await buy.waitFor();
+    await phone.waitForFunction(()=>[...document.querySelectorAll('[data-demo-trading] button')].some(b=>b.textContent.trim().startsWith('BUY 1 @ MARKET')&&!b.disabled));
+    await buy.click();
+    await demo.getByRole('button',{name:'Manage SL/TP · MNQ DEMO',exact:true}).waitFor();
+    const pos=demo.locator('[data-rr-mobile-section="positions"]');
+    assert.match(await pos.innerText(),/Long × 1/);
+    await demo.getByRole('button',{name:'Close position',exact:true}).click();
+    await pos.getByText('No open positions',{exact:true}).waitFor();
+    await demo.getByLabel('Scenario').selectOption('pending');
+    await phone.getByRole('button',{name:'Reset demo',exact:true}).click();
+    await phone.waitForFunction(()=>[...document.querySelectorAll('[data-demo-trading] button')].some(b=>b.textContent.trim()==='Simulate fill'&&!b.disabled));
+    assert.equal(await demo.getByRole('button',{name:'Simulate fill',exact:true}).count(),2);
+    await demo.getByRole('button',{name:'Simulate fill',exact:true}).first().click();
+    await pos.getByText('Long × 1',{exact:true}).waitFor();
+    assert.equal(await demo.getByRole('button',{name:'Simulate fill',exact:true}).count(),1);
+    assert.equal(await demo.getByRole('button',{name:'Modify',exact:true}).count(),1);
+    assert.equal(await demo.getByRole('navigation',{name:'Mobile trading navigation'}).count(),1);
+    assert.deepEqual(liveRequests,[]);
+    assert.deepEqual(phoneErrors,[]);
     await phone.close();
     const cookies=await ctx.cookies();
     const session=cookies.find(c=>c.name==='__Host-rr_device');
