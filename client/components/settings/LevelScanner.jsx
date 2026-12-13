@@ -14,7 +14,7 @@ const emptyDraft={id:null,sourceId:'',contractId:'',name:'',direction:'above',le
 const formatTime=value=>Number.isFinite(value)?new Date(value).toLocaleString():'—';
 const states={disabled:'Monitoring off',idle:'Waiting for armed alerts',connecting:'Connecting',listening:'Subscribed to market feed',retry:'Feed unavailable · retry scheduled',unavailable:'Feed unavailable'};
 function LevelScanner({initialSourceId='',initialContractId='',onNotifications}){
- const confirm=useConfirm(),busyRef=useRef(false),refreshRef=useRef(null),mounted=useRef(false);
+ const askConfirm=useConfirm(),busyRef=useRef(false),refreshRef=useRef(null),mounted=useRef(false);
  const [data,setData]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[draft,setDraft]=useState(null),[history,setHistory]=useState(null);
  useEffect(()=>{
   mounted.current=true;
@@ -47,10 +47,10 @@ function LevelScanner({initialSourceId='',initialContractId='',onNotifications})
   run(async()=>{await mutate(draft.id?'edit':'create',{id:draft.id,sourceId:draft.sourceId,contractId:draft.contractId,name:draft.name.trim(),direction:draft.direction,level:Number(draft.level)});setDraft(null);setHistory(null);});
  };
  const toggle=s=>run(async()=>{
-  if(!s.monitoringEnabled&&!await confirm({title:'Enable background monitoring?',message:'RR Metrics will maintain a read-only market subscription while alerts are armed, even when the browser is closed. Enabled notification devices receive crossings. No orders will be placed.',confirmLabel:'Enable monitoring'}))return;
+  if(!s.monitoringEnabled&&!await askConfirm({title:'Enable background monitoring?',message:'RR Metrics will maintain a read-only market subscription while alerts are armed, even when the browser is closed. Enabled notification devices receive crossings. No orders will be placed.',confirmLabel:'Enable monitoring'}))return;
   await mutate(s.monitoringEnabled?'disable':'enable',{sourceId:s.id,confirm:true});
  });
- const remove=a=>run(async()=>{if(!await confirm({title:'Delete alert?',message:'This removes the alert and its trigger history.',confirmLabel:'Delete',danger:true}))return;await mutate('remove',{id:a.id});if(history?.id===a.id)setHistory(null);if(draft?.id===a.id)setDraft(null);});
+ const remove=a=>run(async()=>{if(!await askConfirm({title:'Delete alert?',message:'This removes the alert and its trigger history.',confirmLabel:'Delete',danger:true}))return;await mutate('remove',{id:a.id});if(history?.id===a.id)setHistory(null);if(draft?.id===a.id)setDraft(null);});
  const showHistory=a=>run(async()=>{const value=await request('events',{id:a.id});setHistory({id:a.id,name:a.name,events:value.events});});
  return <section className="space-y-3 min-w-0" data-level-scanner>
   <p className="text-sm text-text-secondary">Watch price levels on the server and receive a notification when a trade reaches or crosses a level. Alerts trigger once; rearm to watch again. No orders are submitted.</p>
