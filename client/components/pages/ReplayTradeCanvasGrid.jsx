@@ -60,6 +60,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
   }
 };
 
+const MobileChartControls=require('../shared/MobileChartControls');
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false, mobile=false,
   marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, practiceProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
@@ -149,6 +150,7 @@ const ReplayTradeCanvasGrid = ({
   const pendingLiveViewsRef=useRef(new Map());
   const restoreStartedRef=useRef(false),restoringViewsRef=useRef(!!restoreLayout);
   const [gridRevision,setGridRevision]=useState(0);
+  const [mobileExpanded,setMobileExpanded]=useState(false);
   useEffect(()=>{gridRef.current?.setCrosshairSyncMode?.(appliedCrosshairSync);},[appliedCrosshairSync]);
   const [chartTheme,setChartTheme]=useState(()=>readChartTheme());
   const themeRef=useRef(chartTheme), expectedThemeRef=useRef(null);
@@ -530,7 +532,7 @@ const ReplayTradeCanvasGrid = ({
           if(change==='settingsCommitted')sharedIndicators.commit(chart,instanceId);
           else if(change==='settingsCancelled')sharedIndicators.schedule(chart);
         });
-        chart.on('timeframeChange',()=>{traceWidget(widget,'chart.timeframeChange');if(liveRef.current.pagedMode){void syncShared().catch(reportHistoryError);setGridRevision(v=>v+1);}else if(nativeHistoryEnabled){void syncData(widget,true);setGridRevision(v=>v+1);}});
+        chart.on('timeframeChange',()=>{if(mobile)setGridRevision(v=>v+1);traceWidget(widget,'chart.timeframeChange');if(liveRef.current.pagedMode){void syncShared().catch(reportHistoryError);setGridRevision(v=>v+1);}else if(nativeHistoryEnabled){void syncData(widget,true);setGridRevision(v=>v+1);}});
         chart.on('visibleRangeChange',event=>{
           if(!nativeHistoryEnabled||!restoredRef.current||widgetStateRef.current.get(widget)?.loading)return;
           const {from,to}=event.payload;
@@ -871,6 +873,8 @@ const ReplayTradeCanvasGrid = ({
   }));
   const historySlot=historyWidgets[Math.min(activeChart,historyWidgets.length-1)]?.getSlot('statusBar.right');
   const historyDetails=historySummary.issues.map(p=>'Chart '+p.pane+' · '+p.symbol+' '+p.timeframe+': '+p.details.join('; ')).join('\n');
+  const mobileWidget=mobile?marketWidgets[Math.min(activeChart,marketWidgets.length-1)]:null;
+  const mobileIntervals=mobileWidget?.getChart().getFeatures().timeframes||[];
   return (
     <>
       {/* Shared toolbar/status bar leave the widget's feature-scoped root. Keep replay-only visibility rules on the workspace. */}
@@ -903,7 +907,8 @@ const ReplayTradeCanvasGrid = ({
           animation: rr-replay-sync-reveal 750ms step-end both;
         }
       `}</style>
-      <div className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
+      {mobile&&<MobileChartControls widget={mobileWidget} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} historyWarning={historySummary.issues.length?historySummary.label+' — '+historyDetails:''} revision={gridRevision}/>}
+      <div data-rr-compact-chart={mobile&&!mobileExpanded?'true':undefined} data-rr-mobile-live={mobile&&liveMode?'true':undefined} className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
       {marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
       {historySlot&&historySummary.issues.length>0&&createPortal(
         <span className="relative inline-flex items-center group" data-rr-history-status>

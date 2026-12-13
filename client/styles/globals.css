@@ -990,3 +990,34 @@
 .rr-mobile-period button { flex:1; font-size:13px; border-radius:.35rem; }
 .rr-mobile-period [aria-pressed="true"] { background:rgb(var(--accent)); color:rgb(var(--accent-text)); }
 @media (orientation:landscape) { .rr-mobile-chart { height:max(260px,65dvh); } }
+
+/* Mobile chart chrome: original widgets remain mounted and accessible via
+   More. The compact view only changes the space reserved for their controls. */
+[data-rr-compact-chart] .tcw-grid-active-toolbar,
+[data-rr-compact-chart] .tcw-grid-shared-drawing-tools,
+[data-rr-compact-chart] .tcw-sidebar,
+[data-rr-compact-chart] .tcw-sidebar-fab,
+[data-rr-compact-chart] .tcw-nav,
+[data-rr-compact-chart]:not([data-rr-mobile-live]) .tcw-grid-shared-statusbar,
+[data-rr-compact-chart] .tcw-statusbar .tcw-range-bar,
+[data-rr-compact-chart] .tcw-statusbar [data-tcw-part~="statusBar.clock"],
+[data-rr-compact-chart] .tcw-statusbar [data-tcw-part~="statusBar.goToDate"] {display:none!important}
+.rr-mobile-chart-controls{display:flex;align-items:center;gap:2px;flex:none;min-width:0;padding:2px 6px;border-bottom:1px solid var(--border);background:var(--bg-surface);color:var(--text-primary)}
+.rr-mobile-chart-controls button{display:flex;align-items:center;justify-content:center;flex:none;min-width:40px;height:40px;border-radius:6px;color:var(--text-secondary);touch-action:manipulation}
+.rr-mobile-chart-controls button[aria-pressed="true"],.rr-mobile-chart-controls button[aria-expanded="true"]{background:var(--accent);color:var(--accent-text)}
+.rr-mobile-chart-controls button:disabled{opacity:.4}
+.rr-mobile-chart-controls .rr-mobile-chart-symbol{display:block;min-width:0;flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:600;padding:0 4px;color:var(--text-primary)}
+.rr-mobile-chart-controls .rr-mobile-chart-tf{gap:2px;color:var(--accent);font-weight:600;padding:0 5px}
+.rr-mobile-chart-tf svg,.rr-mobile-tool-picker svg{width:13px;height:13px}
+.rr-mobile-chart-controls .rr-mobile-tool-picker{min-width:24px;width:24px;margin-left:-5px}
+.rr-mobile-drawing{-webkit-touch-callout:none;user-select:none;touch-action:none!important}
+.rr-mobile-chart-status{font-size:11px;padding:3px 8px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}
+.rr-mobile-tf-grid,.rr-mobile-favorite-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.rr-mobile-tf-grid button,.rr-mobile-favorite-grid button,.rr-mobile-tool-list button,.rr-mobile-picker-action{min-height:44px;border:1px solid var(--border);border-radius:7px;background:var(--bg-input);padding:6px 9px;font-size:14px;color:var(--text-primary)}
+.rr-mobile-tf-grid button[aria-pressed="true"],.rr-mobile-favorite-grid button[aria-pressed="true"],.rr-mobile-tool-list button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.rr-mobile-favorite-grid button{display:flex;align-items:center;justify-content:space-between}
+.rr-mobile-favorite-grid button[aria-pressed="true"] svg{fill:currentColor}
+.rr-mobile-favorite-grid svg{width:15px;height:15px}
+.rr-mobile-tool-list{display:grid;grid-template-columns:1fr;gap:5px}
+.rr-mobile-tool-list button,.rr-mobile-picker-action{display:flex;align-items:center;gap:9px;text-align:left}
+.rr-mobile-picker-action{width:100%;margin-top:10px;justify-content:center}

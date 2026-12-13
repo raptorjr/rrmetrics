@@ -372,3 +372,6 @@ Same RR Metrics origin, authentication, database and Live/Virtual execution comp
 
 ### Frozen interface demo (2026-12-13)
 Owner requested weekend interface testing without market updates or orders. Use deterministic synthetic OHLC history and existing queue-mode multi-market replay engine in an isolated browser-only account, never live credential/broker adapters or saved virtual sessions. Demo opens in separate tab so Live is not stopped. Real chart and order components shared, explicit frozen simulation label and resettable scenarios, manually fill working orders without advancing time. Chart preferences retain existing shared behavior; no journal writes. This is not live provider parity. Shared instructions 238adb0. Add browser acceptance before promoting.
+
+### Compact phone chart controls
+Owner requested icon-based last drawing tool (tap repeat, hold picker), timeframe quick selector and editable mobile favourites, with other chart functions available on demand. Use pinned TradeCanvas public widget/chart APIs, keep native toolbars mounted and temporarily restore them via More. Mobile preferences separate from desktop. Preserve connection/market/history warnings, chart and order intent guards. Shared revision 238adb0. Test frozen demo with phone-sized Chromium; no broker calls. Actual iOS touch acceptance remains owner task.
