@@ -14,8 +14,13 @@ function NotificationSettings(){
  const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
  const standalone=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
  const supported=window.isSecureContext&&('Notification'in window)&&('PushManager'in window||!!window.pushManager)&&('serviceWorker'in navigator)&&(!ios||standalone);
- const [name,setName]=useState(ios?'iPhone / iPad':/Android/i.test(navigator.userAgent)?'Android phone':'Browser');
- const load=async()=>{const result=await request('status',{endpoint:subscription.current?.endpoint});setData(result);return result;};
+ const suggestedName=ios?'iPhone / iPad':/Android/i.test(navigator.userAgent)?'Android phone':'Browser';
+ const [name,setName]=useState(suggestedName),[clock,setClock]=useState(Date.now),[offset,setOffset]=useState(0);
+ const load=async(initial=false)=>{const result=await request('status',{endpoint:subscription.current?.endpoint});const now=Date.now();setClock(now);setOffset(Number.isFinite(result.serverNow)?result.serverNow-now:0);setData(result);
+  if(initial){const saved=result.devices.find(d=>d.id===result.currentId);if(saved)setName(saved.name);}
+  return result;};
+ useEffect(()=>{const timer=setInterval(()=>setClock(Date.now()),1000);return()=>clearInterval(timer);},[]);
+ const secondsLeft=d=>Math.max(0,Math.ceil(((d.retryAt??0)-clock-offset)/1000));
  useEffect(()=>{
   let alive=true;
   (async()=>{
@@ -27,7 +32,7 @@ function NotificationSettings(){
      if(!alive)return;
      manager.current=window.pushManager||active.pushManager;subscription.current=await manager.current.getSubscription();
     }
-    if(alive){await load();if(alive)setReady(!!manager.current);}
+    if(alive){await load(true);if(alive)setReady(!!manager.current);}
    }catch(e){if(alive)setError(e.message||'Notification setup unavailable.');}
   })();
   return()=>{alive=false;};
@@ -45,7 +50,7 @@ function NotificationSettings(){
   const expected=keyBytes(data.publicKey);
   if(s){const existing=new Uint8Array(s.options.applicationServerKey||[]);if(existing.length!==expected.length||existing.some((v,i)=>v!==expected[i]))throw Error('This browser has a subscription for a different server key. Remove its notification permission in browser settings, then retry.');}
   else{s=await manager.current.subscribe({userVisibleOnly:true,applicationServerKey:expected});subscription.current=s;}
-  await request('register',{name,subscription:s.toJSON()});await load();setMessage('Device registered. Send a test notification to check delivery.');
+  await request('register',{name,subscription:s.toJSON()});await load(true);setMessage(data.currentId?'Device refreshed. Your saved name and test history are preserved.':'Device registered. Send a test notification to check delivery.');
  });
  const remove=id=>run(async()=>{
   if(!await askConfirm({title:'Remove notification device?',message:'RR Metrics will stop sending notifications to this subscription.',confirmLabel:'Remove',danger:true}))return;
@@ -53,11 +58,12 @@ function NotificationSettings(){
   if(data.currentId===id&&subscription.current){await subscription.current.unsubscribe().catch(()=>{});subscription.current=null;}
   await load();
  });
- const sendTest=id=>run(async()=>{const r=await request('test',{id});await load();
+ const sendTest=id=>run(async()=>{const r=await request('test',{id});const latest=await load();const device=latest.devices.find(d=>d.id===id);const detail=device?.lastDetail?' ('+device.lastDetail+')':'';
   if(r.status==='accepted')setMessage('Push service accepted the test. Check the device notification center; receipt is not guaranteed.');
   else if(r.status==='expired')setError('Subscription expired. Remove this device and enable notifications again on it.');
-  else if(r.status==='rate-limited')setError('Test rate limited. Try again later.');
-  else setError('Test not accepted. Check device registration and server network access.');
+  else if(r.status==='rate-limited')setMessage('RR test cooldown is active. The button shows when you can test again.');
+  else if(r.status==='provider-rate-limited')setError('Push service requested a retry delay'+detail+'.');
+  else setError('Test not accepted'+detail+'.');
  });
  return <section className="space-y-3 min-w-0">
   <p className="text-sm text-text-secondary">Receive RR notifications even when the app is closed. Device registration requires a trusted HTTPS address and a signed-in passkey. No market monitoring is enabled yet.</p>
@@ -68,7 +74,7 @@ function NotificationSettings(){
   <h4 className="font-semibold text-sm">Registered devices</h4>
   {!data&&!error&&<p role="status" className="text-xs text-text-secondary">Loading notification settings…</p>}
   {data&&!data.devices.length&&<p className="text-sm text-text-secondary">No registered devices.</p>}
-  {data?.devices.map(d=><div className="rounded-lg border border-border p-3 space-y-2" key={d.id}><div className="flex flex-wrap items-center gap-2"><strong className="text-sm break-all">{d.name}</strong>{data.currentId===d.id&&<span className="text-xs text-accent">This device</span>}<span className="ml-auto text-xs text-text-secondary">{d.enabled?'Enabled':'Disabled'}</span></div>{d.lastStatus&&<p className="text-xs text-text-secondary">Last test: {d.lastStatus==='accepted'?'accepted by push service':d.lastStatus}</p>}<div className="flex flex-wrap gap-2"><button className={btn} disabled={busy||!d.enabled} onClick={()=>sendTest(d.id)}>Send test</button><button className={btn} disabled={busy} onClick={()=>run(async()=>{await request('enable',{id:d.id,enabled:!d.enabled});await load();})}>{d.enabled?'Disable':'Enable'}</button><button className={btn+' text-negative'} disabled={busy} onClick={()=>remove(d.id)}>Remove</button></div></div>)}
+  {data?.devices.map(d=><div className="rounded-lg border border-border p-3 space-y-2" key={d.id}><div className="flex flex-wrap items-center gap-2"><strong className="text-sm break-all">{d.name}</strong>{data.currentId===d.id&&<span className="text-xs text-accent">This device</span>}<span className="ml-auto text-xs text-text-secondary">{d.enabled?'Enabled':'Disabled'}</span></div>{d.lastStatus&&<p className="text-xs text-text-secondary">Last test: {d.lastStatus==='accepted'?'accepted by push service':d.lastStatus}{d.lastDetail?' · '+d.lastDetail:''}</p>}<div className="flex flex-wrap gap-2"><button className={btn} disabled={busy||!d.enabled||secondsLeft(d)>0} onClick={()=>sendTest(d.id)}>{secondsLeft(d)>0?'Send test ('+secondsLeft(d)+'s)':'Send test'}</button><button className={btn} disabled={busy} onClick={()=>run(async()=>{await request('enable',{id:d.id,enabled:!d.enabled});await load();})}>{d.enabled?'Disable':'Enable'}</button><button className={btn+' text-negative'} disabled={busy} onClick={()=>remove(d.id)}>Remove</button></div></div>)}
  </section>;
 }
 module.exports=NotificationSettings;

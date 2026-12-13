@@ -8,6 +8,10 @@ const library=createRequire(process.cwd()+'/package.json')('web-push') as {
  generateVAPIDKeys():Keys;
  generateRequestDetails(s:Subscription,payload:string,options:object):{endpoint:string;headers:Record<string,string>;body:Buffer;method:string};
 };
+// VAPID subject is a public operator/project contact, not the web app
+// origin. Apple's push service rejects some private-domain subjects.
+export const PUSH_CONTACT='https://github.com/raptorjr/rrmetrics';
+const TEST_COOLDOWN_MS=15000;
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 const decode=(value:unknown,len:number):Buffer|null=>{
  if(typeof value!=='string'||! /^[A-Za-z0-9_-]+$/.test(value)||value.length>100)return null;
@@ -32,9 +36,33 @@ export function normalizeSubscription(value:unknown):Subscription|null{
  try{const ecdh=createECDH('prime256v1');ecdh.generateKeys();ecdh.computeSecret(point);}catch{return null;}
  return {endpoint,keys:{p256dh:point.toString('base64url'),auth:auth.toString('base64url')}};
 }
-type DeviceRow={id:string;owner:string;credential_id:string;origin:string;endpoint_hash:string;secret:string;name:string;enabled:number;created_at:number;last_attempt:number|null;last_status:string|null};
-type PublicDevice={id:string;name:string;enabled:boolean;createdAt:number;lastAttempt:number|null;lastStatus:string|null};
-const publicRow=(r:DeviceRow):PublicDevice=>({id:r.id,name:r.name,enabled:!!r.enabled,createdAt:r.created_at,lastAttempt:r.last_attempt,lastStatus:r.last_status});
+const knownReasons=new Set(['BadJwtToken','BadAuthorization','BadTtl','BadWebPushTopic','BadWebPushSubscription','BadWebPushRequest','BadContentEncoding','BadVapidPublicKey','BadPayload','PayloadTooLarge','MissingTtl','MissingAuthorization','Forbidden','Unregistered','TooManyRequests','ServiceUnavailable','BadDeviceToken','ExpiredToken','BadTopic']);
+async function pushReason(response:Response):Promise<string|null>{
+ // Only recognized protocol error codes are retained, never arbitrary
+ // response bodies, endpoints, keys, JWTs or other provider text.
+ const reader=response.body?.getReader();if(!reader)return null;
+ try{
+  const chunks:Uint8Array[]=[];let length=0;
+  for(;;){const {done,value}=await reader.read();if(done)break;
+   length+=value.byteLength;if(length>4096)return null;chunks.push(value);}
+  const reason=JSON.parse(Buffer.concat(chunks).toString('utf8'))?.reason;
+  return typeof reason==='string'&&knownReasons.has(reason)?reason:null;
+ }catch{return null;}finally{await reader.cancel().catch(()=>{});}
+}
+function retryDelay(response:Response,now:number){
+ const header=response.headers.get('Retry-After');const seconds=header&&/^\d+$/.test(header)?Number(header)*1000:header?Date.parse(header)-now:0;
+ return Math.max(60000,Math.min(86400000,Number.isFinite(seconds)?seconds:0));
+}
+function networkDetail(error:unknown){
+ const e=error as {name?:string;code?:string;cause?:{code?:string}}|null;
+ const code=e?.cause?.code??e?.code;
+ if(e?.name==='TimeoutError'||e?.name==='AbortError')return 'Connection timed out';
+ if(typeof code==='string'&&['ENOTFOUND','EAI_AGAIN','ECONNREFUSED','ECONNRESET','ETIMEDOUT','ENETUNREACH','EHOSTUNREACH','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE','SELF_SIGNED_CERT_IN_CHAIN','ERR_TLS_CERT_ALTNAME_INVALID'].includes(code))return 'Network error: '+code;
+ return 'Connection to push service failed';
+}
+type DeviceRow={id:string;owner:string;credential_id:string;origin:string;endpoint_hash:string;secret:string;name:string;enabled:number;created_at:number;last_attempt:number|null;last_status:string|null;last_detail:string|null;retry_at:number|null};
+type PublicDevice={id:string;name:string;enabled:boolean;createdAt:number;lastAttempt:number|null;lastStatus:string|null;lastDetail:string|null;retryAt:number|null};
+const publicRow=(r:DeviceRow):PublicDevice=>({id:r.id,name:r.name,enabled:!!r.enabled,createdAt:r.created_at,lastAttempt:r.last_attempt,lastStatus:r.last_status,lastDetail:r.last_detail,retryAt:r.retry_at??(r.last_attempt===null?null:r.last_attempt+TEST_COOLDOWN_MS)});
 export class PushStore{
  constructor(private db:Db,private encryptionKey:string){
   db.exec(`CREATE TABLE IF NOT EXISTS rr_push_keys (
@@ -46,9 +74,12 @@ export class PushStore{
     credential_id TEXT NOT NULL REFERENCES device_auth_credentials(id) ON DELETE CASCADE,
     origin TEXT NOT NULL, endpoint_hash TEXT NOT NULL UNIQUE, secret TEXT NOT NULL,
     name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL,
-    last_attempt INTEGER, last_status TEXT
+    last_attempt INTEGER, last_status TEXT, last_detail TEXT, retry_at INTEGER
   );
   CREATE INDEX IF NOT EXISTS rr_push_devices_owner ON rr_push_devices(owner);`);
+  const columns=new Set((db.prepare('PRAGMA table_info(rr_push_devices)').all() as {name:string}[]).map(r=>r.name));
+  if(!columns.has('last_detail'))db.exec('ALTER TABLE rr_push_devices ADD COLUMN last_detail TEXT');
+  if(!columns.has('retry_at'))db.exec('ALTER TABLE rr_push_devices ADD COLUMN retry_at INTEGER');
  }
  async keys(owner:string):Promise<Keys>{
   const read=()=>this.db.prepare('SELECT public_key,private_secret FROM rr_push_keys WHERE owner=?').get(owner) as {public_key:string;private_secret:string}|undefined;
@@ -63,7 +94,7 @@ export class PushStore{
  }
  list(owner:string,origin:string,endpoint?:unknown){
   const rows=this.rows(owner,origin),current=pushEndpoint(endpoint);
-  return {devices:rows.map(publicRow),currentId:current?rows.find(r=>r.endpoint_hash===hash(current))?.id??null:null};
+  return {serverNow:Date.now(),devices:rows.map(publicRow),currentId:current?rows.find(r=>r.endpoint_hash===hash(current))?.id??null:null};
  }
  async register(owner:string,credential:string,origin:string,name:unknown,value:unknown,authorized:()=>boolean){
   const s=normalizeSubscription(value);
@@ -73,7 +104,7 @@ export class PushStore{
    if(!authorized()||!this.db.prepare('SELECT 1 FROM device_auth_credentials WHERE owner=? AND id=? AND origin=?').get(owner,credential,origin))return null;
    const old=this.db.prepare('SELECT * FROM rr_push_devices WHERE endpoint_hash=?').get(h) as DeviceRow|undefined;
    if(old&&(old.owner!==owner||old.origin!==origin))return null;
-   if(old){this.db.prepare('UPDATE rr_push_devices SET credential_id=?,secret=?,name=?,enabled=1,last_status=NULL WHERE id=?').run(credential,secret,name.trim(),old.id);return old.id;}
+   if(old){this.db.prepare('UPDATE rr_push_devices SET credential_id=?,secret=?,name=? WHERE id=?').run(credential,secret,name.trim(),old.id);return old.id;}
    if(this.rows(owner,origin).length>=20)return null;
    const id=randomUUID();
    this.db.prepare('INSERT INTO rr_push_devices(id,owner,credential_id,origin,endpoint_hash,secret,name,created_at) VALUES (?,?,?,?,?,?,?,?)').run(id,owner,credential,origin,h,secret,name.trim(),Date.now());return id;
@@ -84,26 +115,32 @@ export class PushStore{
  async test(owner:string,origin:string,id:string,authorized:()=>boolean,send:typeof fetch=fetch,now=Date.now()){
   const row=this.rows(owner,origin).find(r=>r.id===id);
   if(!row||!row.enabled)return 'unavailable';
-  if(row.last_attempt!==null&&now-row.last_attempt<15000)return 'rate-limited';
+  if((row.retry_at??(row.last_attempt===null?0:row.last_attempt+TEST_COOLDOWN_MS))>now)return 'rate-limited';
   const s=normalizeSubscription(JSON.parse(await decrypt(row.secret,this.encryptionKey)));
   if(!s)return 'unavailable';
   const k=await this.keys(owner);
   if(!authorized())return 'unavailable';
   // Revalidate the subscription and credential after asynchronous crypto.
-  const claimed=this.db.prepare(`UPDATE rr_push_devices SET last_attempt=?,last_status='sending'
-    WHERE id=? AND owner=? AND origin=? AND enabled=1 AND secret=? AND (last_attempt IS NULL OR last_attempt<=?)
-    AND EXISTS(SELECT 1 FROM device_auth_credentials c WHERE c.id=rr_push_devices.credential_id AND c.owner=rr_push_devices.owner AND c.origin=rr_push_devices.origin)`).run(now,id,owner,origin,row.secret,now-15000);
+  const claimed=this.db.prepare(`UPDATE rr_push_devices SET last_attempt=?,retry_at=?,last_status='sending',last_detail=NULL
+    WHERE id=? AND owner=? AND origin=? AND enabled=1 AND secret=? AND COALESCE(retry_at,last_attempt+15000,0)<=?
+    AND EXISTS(SELECT 1 FROM device_auth_credentials c WHERE c.id=rr_push_devices.credential_id AND c.owner=rr_push_devices.owner AND c.origin=rr_push_devices.origin)`).run(now,now+TEST_COOLDOWN_MS,id,owner,origin,row.secret,now);
   if(!claimed.changes)return 'unavailable';
-  let status='failed';
+  let status='failed',detail='Could not prepare encrypted push request',retryAt=now+TEST_COOLDOWN_MS;
   try{
    const payload=JSON.stringify({web_push:8030,notification:{title:'RR Metrics',body:'Test notification — your device can receive RR alerts.',navigate:origin+'/trades?tab=settings&settings=notifications'}});
-   const req=library.generateRequestDetails(s,payload,{TTL:120,urgency:'high',contentEncoding:'aes128gcm',vapidDetails:{subject:origin,publicKey:k.publicKey,privateKey:k.privateKey}});
+   const req=library.generateRequestDetails(s,payload,{TTL:120,urgency:'high',contentEncoding:'aes128gcm',vapidDetails:{subject:PUSH_CONTACT,publicKey:k.publicKey,privateKey:k.privateKey}});
    if(req.endpoint!==s.endpoint||!pushEndpoint(req.endpoint))throw Error('Invalid endpoint');
-   const response=await send(req.endpoint,{method:'POST',headers:req.headers,body:new Uint8Array(req.body),redirect:'error',signal:AbortSignal.timeout(10000)});
-   status=response.ok?'accepted':response.status===404||response.status===410?'expired':response.status===429?'rate-limited':'failed';
-   await response.body?.cancel().catch(()=>{});
-  }catch{/* No endpoint, keys or provider response text in logs. */}
-  this.db.prepare("UPDATE rr_push_devices SET last_status=?,enabled=CASE WHEN ?='expired' THEN 0 ELSE enabled END WHERE id=? AND owner=? AND origin=? AND secret=? AND last_attempt=?").run(status,status,id,owner,origin,row.secret,now);
+   detail='Connection to push service failed';
+   try{
+    const response=await send(req.endpoint,{method:'POST',headers:req.headers,body:new Uint8Array(req.body),redirect:'error',signal:AbortSignal.timeout(10000)});
+    status=response.ok?'accepted':response.status===404||response.status===410?'expired':response.status===429?'provider-rate-limited':'failed';
+    if(status==='provider-rate-limited')retryAt=now+retryDelay(response,now);
+    const reason=response.ok?null:await pushReason(response);
+    detail='HTTP '+response.status+(reason?' · '+reason:'');
+    await response.body?.cancel().catch(()=>{});
+   }catch(error){detail=networkDetail(error);}
+  }catch{/* Do not expose crypto or provider error text. */}
+  this.db.prepare("UPDATE rr_push_devices SET last_status=?,last_detail=?,retry_at=?,enabled=CASE WHEN ?='expired' THEN 0 ELSE enabled END WHERE id=? AND owner=? AND origin=? AND last_attempt=?").run(status,detail,retryAt,status,id,owner,origin,now);
   return status;
  }
 }
