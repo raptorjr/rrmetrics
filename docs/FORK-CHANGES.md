@@ -1,3 +1,7 @@
+## Native Level Scanner foundation (internal)
+
+- Added a provider-independent one-shot crossing evaluator and fixture regressions for exact delivery/source isolation, equality, duplicate and out-of-order events, reconnects and gaps. No new market connections, notifications or user-visible controls yet; persistent alerts and integration remain next.
+
 ## Notification click destination
 
 - Owner confirmed physical iPhone test notification delivery after the VAPID contact correction, but tapping it opened desktop-style Settings. Both the declarative push payload and online-only service worker now target `/trades?tab=live`; responsive layout remains automatic on mobile and desktop. No provider connection, authentication or subscription change. Test declarative target, worker fallback/focus and phone browser route; actual iOS click acceptance remains pending.
