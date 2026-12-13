@@ -1,3 +1,7 @@
+## Shared market hub foundation (internal)
+
+- Add a provider-neutral subscription coordinator with bounded shared contract subscriptions, independent consumers, authorization, validated trade fanout and continuity boundaries. Mock coverage includes scanner persistence without a browser. Live provider integration is not activated yet.
+
 ## Native Level Scanner persistence (internal)
 
 - Add owner-scoped SQLite definitions and one-shot crossing events, atomic trigger and event persistence, pause/rearm, edit resets and restart-safe baselines. No provider, push or UI integration yet.

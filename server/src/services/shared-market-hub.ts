@@ -1,0 +1,144 @@
+import {randomUUID} from 'node:crypto';
+import type {AlertMarket,LevelTrade} from './level-alert-engine';
+
+export type MarketScope=Readonly<{owner:string;provider:string;identity:string;sourceId:string}>;
+type Tick=Readonly<{ms:number;price:number;volume:number}>;
+type Quote=Readonly<{ms:number;price:number;previousClose?:number}>;
+export type AdapterEvent=
+ | {kind:'data';contractId:string;trades:readonly Tick[];quote?:Quote}
+ | {kind:'gap';contractId?:string}
+ | {kind:'ended'};
+export type MarketNotice=
+ | {kind:'data';market:AlertMarket;trades:readonly (LevelTrade & {volume:number})[];quote?:Quote}
+ | {kind:'gap';market:AlertMarket}
+ | {kind:'ended'};
+export interface MarketTransport{
+ // Resolve only after the exact requested set is acknowledged. An adapter
+ // unable to modify subscriptions must fail explicitly, never silently
+ // open a second provider connection.
+ setContracts(ids:readonly string[]):Promise<void>;
+ close():void;
+}
+export interface MarketAdapter{
+ readonly provider:string;
+ readonly maxContracts:number;
+ // Identity and sourceId must be resolved by the authenticated provider
+ // integration, never accepted as trusted browser strings.
+ authorized(scope:MarketScope):boolean;
+ open(scope:MarketScope,signal:AbortSignal,emit:(event:AdapterEvent)=>void):Promise<MarketTransport>;
+}
+type Consumer={ids:Set<string>;authorized:()=>boolean;notice:(event:MarketNotice)=>void};
+type Entry={
+ scope:MarketScope;adapter:MarketAdapter;controller:AbortController;
+ consumers:Set<Consumer>;transport?:MarketTransport;active:Set<string>;
+ epochs:Map<string,{id:string;sequence:number}>;accepting:boolean;stopping:boolean;
+ tail:Promise<boolean>;
+};
+export type MarketLease={ready:Promise<boolean>;release:()=>void};
+const validId=(s:string)=>typeof s==='string'&&s.length>0&&s.length<=128;
+const finiteTick=(t:Tick)=>!!t&&Number.isSafeInteger(t.ms)&&t.ms>=0&&Number.isFinite(t.price)&&Number.isFinite(t.volume)&&t.volume>=0;
+const finiteQuote=(q:Quote)=>!!q&&Number.isSafeInteger(q.ms)&&q.ms>=0&&Number.isFinite(q.price)&&(q.previousClose===undefined||Number.isFinite(q.previousClose));
+const allowed=(fn:()=>boolean)=>{try{return fn()===true;}catch{return false;}};
+const market=(scope:MarketScope,contractId:string):AlertMarket=>({provider:scope.provider,sourceId:scope.sourceId,contractId});
+
+// One process-owned registry, keyed by provider + canonical provider identity.
+// An identity already owned by a different local owner/source is rejected.
+// No credentials, socket implementation or automatic reconnect in this layer.
+export class SharedMarketHub{
+ private entries=new Map<string,Entry>();
+ private key(scope:MarketScope){return JSON.stringify([scope.provider,scope.identity]);}
+ private desired(e:Entry){return new Set([...e.consumers].flatMap(c=>[...c.ids]));}
+ private remove(e:Entry,c:Consumer){
+  if(!e.consumers.delete(c))return;
+  if(!e.consumers.size)this.stop(e);else if(!e.stopping)this.schedule(e);
+ }
+ private deliver(e:Entry,c:Consumer,event:MarketNotice){
+  if(!e.consumers.has(c))return;
+  if(!allowed(c.authorized)){this.remove(e,c);return;}
+  try{c.notice(event);}catch{this.remove(e,c);}
+ }
+ private gap(e:Entry,id:string){
+  e.epochs.delete(id);
+  for(const c of [...e.consumers])if(c.ids.has(id))this.deliver(e,c,{kind:'gap',market:market(e.scope,id)});
+ }
+ private stop(e:Entry){
+  if(e.stopping)return;
+  e.stopping=true;e.accepting=false;e.controller.abort();e.epochs.clear();e.active.clear();
+  try{e.transport?.close();}catch{/* Fail closed. */}
+  for(const c of [...e.consumers])this.deliver(e,c,{kind:'ended'});
+  e.consumers.clear();
+  // Keep the identity reserved until an in-flight open/update has settled.
+  // Otherwise a rapid stop/start could open overlapping provider sockets.
+  void e.tail.then(()=>{if(this.entries.get(this.key(e.scope))===e)this.entries.delete(this.key(e.scope));});
+ }
+ private authorized(e:Entry){return allowed(()=>e.adapter.authorized(e.scope));}
+ private receive(e:Entry,event:AdapterEvent){
+  if(e.stopping)return;
+  if(!this.authorized(e)||event.kind==='ended'){this.stop(e);return;}
+  if(event.kind==='gap'){
+   if(event.contractId===undefined){for(const id of e.active)this.gap(e,id);}
+   else if(e.active.has(event.contractId))this.gap(e,event.contractId);
+   return;
+  }
+  if(!e.accepting||!e.active.has(event.contractId))return;
+  const id=event.contractId;
+  if(event.trades.length>10000||!event.trades.every(finiteTick)||(event.quote!==undefined&&!finiteQuote(event.quote))){this.gap(e,id);return;}
+  if(!event.trades.length&&!event.quote)return;
+  const epoch=e.epochs.get(id)??{id:randomUUID(),sequence:0};
+  e.epochs.set(id,epoch);
+  const m=market(e.scope,id);
+  const trades=event.trades.map(t=>Object.freeze({...t,market:Object.freeze({...m}),epoch:epoch.id,sequence:++epoch.sequence}));
+  const notice:MarketNotice=Object.freeze({kind:'data',market:Object.freeze(m),trades:Object.freeze(trades),...(event.quote?{quote:Object.freeze({...event.quote})}:{})});
+  for(const c of [...e.consumers])if(c.ids.has(id))this.deliver(e,c,notice);
+ }
+ private schedule(e:Entry):Promise<boolean>{
+  const next=e.tail.then(async()=>{
+   if(e.stopping)return false;
+   for(const c of [...e.consumers])if(!allowed(c.authorized))this.remove(e,c);
+   if(e.stopping||!this.authorized(e)){this.stop(e);return false;}
+   const ids=this.desired(e);
+   if(e.transport&&ids.size===e.active.size&&[...ids].every(id=>e.active.has(id)))return true;
+   // Reconfiguration is a known continuity break. Do not infer crossings
+   // from data delivered before subscriptions are acknowledged.
+   e.accepting=false;
+   for(const id of e.active)this.gap(e,id);
+   if(e.stopping)return false;
+   if(!e.transport){
+    const transport=await e.adapter.open(e.scope,e.controller.signal,event=>this.receive(e,event));
+    if(e.stopping){transport.close();return false;}
+    e.transport=transport;
+   }
+   if(!this.authorized(e)){this.stop(e);return false;}
+   await e.transport.setContracts([...ids].sort());
+   if(e.stopping||!this.authorized(e)){this.stop(e);return false;}
+   e.active=ids;e.accepting=true;return true;
+  }).catch(()=>{this.stop(e);return false;});
+  e.tail=next;return next;
+ }
+ subscribe(scope:MarketScope,adapter:MarketAdapter,ids:readonly string[],authorized:()=>boolean,notice:(event:MarketNotice)=>void):MarketLease|null{
+  if(!validId(scope.owner)||!validId(scope.provider)||!validId(scope.identity)||!validId(scope.sourceId)||adapter.provider!==scope.provider||
+    !Number.isSafeInteger(adapter.maxContracts)||adapter.maxContracts<1||adapter.maxContracts>1000||
+    !ids.length||ids.length>adapter.maxContracts||!ids.every(validId)||new Set(ids).size!==ids.length||
+    !allowed(authorized)||!allowed(()=>adapter.authorized(scope)))return null;
+  const key=this.key(scope);let e=this.entries.get(key);
+  if(e&&(e.stopping||e.scope.owner!==scope.owner||e.scope.sourceId!==scope.sourceId||e.adapter!==adapter))return null;
+  if(!e){
+   if(this.entries.size>=64)return null;
+   e={scope:Object.freeze({...scope}),adapter,controller:new AbortController(),consumers:new Set(),active:new Set(),epochs:new Map(),accepting:false,stopping:false,tail:Promise.resolve(true)};
+   this.entries.set(key,e);
+  }
+  if(e.consumers.size>=64||new Set([...this.desired(e),...ids]).size>adapter.maxContracts)return null;
+  const entry=e,c:Consumer={ids:new Set(ids),authorized,notice};
+  entry.consumers.add(c);
+  return {ready:this.schedule(entry).then(ok=>ok&&entry.consumers.has(c)),release:()=>this.remove(entry,c)};
+ }
+ // Call from the owner process's existing session/token lifecycle (including
+ // idle feeds), rather than rely on a market tick to notice revocation.
+ sweep(){
+  for(const e of this.entries.values()){
+   if(!this.authorized(e)){this.stop(e);continue;}
+   for(const c of [...e.consumers])if(!allowed(c.authorized))this.remove(e,c);
+  }
+ }
+ close(){for(const e of this.entries.values())this.stop(e);}
+}
