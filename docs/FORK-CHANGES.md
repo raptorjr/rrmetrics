@@ -1,3 +1,8 @@
+## Mobile trading companion — initial layout
+
+- Narrow screens or coarse-pointer handhelds start in Live; `?view=desktop&tab=live` opens the existing desktop layout. Explicit tabs and OAuth callbacks are preserved. One mounted TradeCanvas chart and the existing order ticket, position management, imported history and statistics, with bottom section navigation and compact history cards.
+- No change to order authorization, Practice-only restrictions, data sources or provider limits. Positions remain scoped to the current chart market. Phone chart geometry starts independently and does not overwrite the desktop saved layout. Mobile browser/provider acceptance is required before relying on it for trading.
+
 ## Topstep overlap and cost preview
 
 - The combined preview shows the journal net and counts reported and estimated costs after API comparison. Known provider names appear as choices without preselecting an account.

@@ -61,7 +61,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 };
 
 const ReplayTradeCanvasGrid = ({
-  ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false,
+  ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false, mobile=false,
   marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, practiceProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
   fullHeight, captureRef, drawingSnapshotRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, chartLoadDiagnostics, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
@@ -420,7 +420,7 @@ const ReplayTradeCanvasGrid = ({
     drawingBankRef.current=Object.assign(Object.create(null),layout.rrDrawings);
     return layout;
   };
-  const layoutChoices = [
+  const layoutChoices = mobile?['1x1']:[
     '1x1',
     '1x2', '2x1',
     '1x3', '3x1', '1+2', '2+1', '1/2', '2/1',
@@ -479,7 +479,7 @@ const ReplayTradeCanvasGrid = ({
       bar: false,
       layouts: false,
       sharedToolbar: true,
-      layoutPickerInToolbar: true,
+      layoutPickerInToolbar: !mobile,
       symbolSyncInToolbar: true,
       sharedDrawingTools: true,
       sharedDrawingToolsStorageKey: 'rr:shared-drawing-controls:v1',

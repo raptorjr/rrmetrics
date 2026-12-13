@@ -963,3 +963,30 @@
   --tcw-accent-line: rgb(var(--rr-light-accent) / .55);
   --tcw-hover-bg: rgb(var(--rr-light-text-primary) / .08);
 }
+
+/* Mobile Live is a presentation of the existing execution workspace, not a
+   second trading engine. Keep one mounted chart and one ticket. */
+[data-mobile-trading] { padding-top:env(safe-area-inset-top); }
+[data-mobile-trading] .rr-mobile-header { grid-template-columns:minmax(0,1fr) auto; gap:.5rem; padding:.5rem .75rem; }
+[data-mobile-trading] .rr-mobile-header > :nth-child(2) { grid-column:1/-1; grid-row:2; overflow:visible; }
+[data-mobile-trading] .rr-mobile-header > :last-child { grid-column:2; grid-row:1; }
+[data-mobile-trading] [data-rr-market-strip-slot] { max-width:none; }
+.rr-mobile-account { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.4rem .75rem; }
+.rr-mobile-account select { grid-column:1/-1; min-height:44px; width:100%; font-size:16px; }
+.rr-mobile-account > [aria-hidden] { display:none; }
+.rr-mobile-account > div:not([aria-hidden]) { min-width:0; overflow-wrap:anywhere; }
+.rr-mobile-account > div:not([aria-hidden]) > span { display:block; margin:0; }
+.rr-mobile-scroll { flex:1; min-height:0; min-width:0; overflow:auto; overscroll-behavior-y:contain; }
+.rr-mobile-body { min-width:0; display:flex; flex-direction:column; }
+.rr-mobile-chart { height:clamp(280px,43dvh,470px); flex:none; }
+.rr-mobile-ticket { display:flex; flex-direction:column; gap:.5rem; padding:.5rem; min-width:0; }
+.rr-mobile-ticket button:not([role="switch"]), .rr-mobile-history button, .rr-mobile-period button { min-height:44px; }
+.rr-mobile-ticket input:not([type="checkbox"]), .rr-mobile-ticket select { font-size:16px; min-height:44px; }
+.rr-mobile-stats { min-width:0; }
+.rr-mobile-nav { display:flex; flex:none; align-items:stretch; background:rgb(var(--bg-surface)); border-top:1px solid rgb(var(--border)); padding:.25rem .25rem calc(.25rem + env(safe-area-inset-bottom)); }
+.rr-mobile-nav button,.rr-mobile-nav a { min-width:0; flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:.15rem; padding:.25rem; min-height:48px; font-size:12px; color:rgb(var(--text-secondary)); }
+.rr-mobile-nav [aria-current] { color:rgb(var(--accent)); font-weight:600; }
+.rr-mobile-period { display:flex; gap:.25rem; padding:.25rem; background:rgb(var(--bg-input)); border-radius:.5rem; }
+.rr-mobile-period button { flex:1; font-size:13px; border-radius:.35rem; }
+.rr-mobile-period [aria-pressed="true"] { background:rgb(var(--accent)); color:rgb(var(--accent-text)); }
+@media (orientation:landscape) { .rr-mobile-chart { height:max(260px,65dvh); } }

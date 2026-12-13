@@ -5,7 +5,7 @@ const money=n=>Number.isFinite(n)?(n<0?'-$':'$')+Math.abs(n).toLocaleString(unde
 function OpenTradingPositions({positions,orders=[],onClose,onCancel,manageProvider=false,compactMarkDetails=false,liveMarks=false,readOnly=false,available=true,staleSnapshot=false}){
  const total=positions.every(p=>Number.isFinite(p.unrealizedPnl))?positions.reduce((sum,p)=>sum+p.unrealizedPnl,0):null;
  const color=n=>n==null?'text-text-secondary':n<0?'text-negative':'text-positive';
- return <section className="rounded-lg border border-border bg-bg-surface p-3 text-xs space-y-2">
+ return <section data-rr-mobile-section="positions" className="rounded-lg border border-border bg-bg-surface p-3 text-xs space-y-2">
   <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold flex items-center gap-1">Open positions <span className="text-xs text-text-secondary font-normal">{available?positions.length:'—'}</span>{compactMarkDetails&&!readOnly&&<InfoTooltip label="About open-position prices" text="Unrealized P/L uses each market's last completed price. When a market has no current candle, its last price is retained. Hover over a position's P/L to see its price availability. Closing a position still requires an eligible execution candle."/>}</h3>{positions.length>0&&<strong className={color(total)+' tabular-nums'}>{money(total)}</strong>}</div>
   {!available?<p className="text-text-secondary">Account snapshot unavailable.</p>:!positions.length&&<p className="text-text-secondary">No open positions</p>}
   {staleSnapshot&&<p className="text-xs text-warning">Last known snapshot · not current.</p>}

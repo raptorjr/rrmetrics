@@ -10,7 +10,7 @@ const money=n=>(n<0?'-$':'$')+Math.abs(n).toLocaleString(undefined,{minimumFract
 const {formatMarketPrice,tradePriceDecimals}=require('../../utils/marketPriceFormat');
 const PAGE_SIZE=25;
 const control='rounded border border-border px-2 py-1 text-text-primary disabled:opacity-40';
-function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,reviewRefresh,reviewEnabled=true,onProviderReview,showMarket=false,providerMode=false,currencyCode='USD',providerPage=null,groupByTradingDate=false,instrument}) {
+function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,reviewRefresh,reviewEnabled=true,onProviderReview,showMarket=false,providerMode=false,currencyCode='USD',providerPage=null,groupByTradingDate=false,instrument,compact=false}) {
   const price=(n,trade)=>formatMarketPrice(n,tradePriceDecimals(trade,session,instrument));
   const time=n=>providerMode?formatDateTimeEST(n*1000):practiceTimeLabel(n,session);
   const amount=n=>providerMode&&currencyCode!=='USD'?n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currencyCode:money(n);
@@ -37,7 +37,11 @@ function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,review
     {reviewEnabled&&<div className="flex items-center justify-between flex-wrap gap-2 text-xs text-text-secondary"><span>{reviewed===null?'Review status unavailable':reviewed+' / '+rows.length+' reviewed'}</span><label className="flex items-center gap-1"><input type="checkbox" disabled={!reviews} checked={onlyPending} onChange={e=>{setOnlyPending(e.target.checked);setPage(0);setExpanded(null);}}/>Pending reviews only</label></div>}
     {reviewError&&<p role="alert" className="text-xs text-negative">{reviewError}</p>}
     <p className="text-xs text-text-secondary">Completed round trips · newest first · {getDisplayTimeZone()} · {providerMode?'Net P/L after reported fees and commissions.':'P/L before fees and slippage.'} Expand a trade to inspect every execution.</p>
-    <div className="overflow-x-auto"><table className="w-full min-w-[870px] text-xs text-left tabular-nums">
+    {compact?<div className="space-y-2">{pageRows.map((trade,index)=><React.Fragment key={trade.id}>
+      {dateMarkers[index]&&<p className="text-xs text-text-secondary pt-2">{historyDateLabel(dateMarkers[index])}</p>}
+      <details className="border border-border rounded-lg bg-bg-input p-3"><summary className="cursor-pointer list-none flex justify-between items-start gap-3"><span className="min-w-0"><strong className="block text-sm">{trade.instrument||'—'} · {trade.direction.toUpperCase()} × {trade.quantity}</strong><span className="text-xs text-text-secondary">{time(trade.exitTime)}</span></span><strong className={'shrink-0 '+(trade.pnl>0?'text-positive':trade.pnl<0?'text-negative':'text-text-primary')}>{amount(trade.pnl)}</strong></summary>
+      <div className="mt-3 space-y-2 text-xs"><p>Entry: {price(trade.entryPrice,trade)} · {time(trade.entryTime)}</p><p>Exit: {price(trade.exitPrice,trade)} · {time(trade.exitTime)}</p>{providerMode&&<p>Gross {amount(trade.grossPL)} · Fees {amount(trade.fees)} · Commission {amount(trade.commissions)}</p>}<p className="font-semibold">Executions · {trade.fills.length}</p>{trade.fills.map((fill,i)=><p key={i}>{time(fill.time)} · {replayFillSide(fill)} {fill.quantity} @ {price(fill.price,trade)}</p>)}</div></details>
+    </React.Fragment>)}</div>:<div className="overflow-x-auto"><table className="w-full min-w-[870px] text-xs text-left tabular-nums">
       <thead><tr className="border-b border-border text-text-secondary">{['',...(showMarket?['Market']:[]),'Side','Entry time','Exit time','Avg entry','Avg exit','Total qty',...(providerMode?['Gross P/L','Fees','Commission','Net P/L']:['P/L','R','Exit reason']),...(hasReview?['Review']:[])].map((label,i)=><th key={i} scope="col" className="p-2">{label}</th>)}</tr></thead>
       <tbody>{pageRows.map((trade,index)=><React.Fragment key={trade.id}>
         {dateMarkers[index]&&<tr><td colSpan={columnCount} className="px-2 py-2"><div className="flex items-center gap-2"><span aria-hidden="true" className="flex-1 border-t border-border"/><span className="shrink-0 rounded-sm bg-text-secondary text-bg-page px-2 py-0.5 text-[11px] font-medium whitespace-nowrap" title="Trading date · 18:00 New York rollover">{historyDateLabel(dateMarkers[index])}</span><span aria-hidden="true" className="flex-1 border-t border-border"/></div></td></tr>}
@@ -57,7 +61,7 @@ function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,review
           {!providerMode&&<ReplayStrategyEvidence fills={trade.fills} session={session}/>}
         </td></tr>}
       </React.Fragment>)}</tbody>
-    </table></div>
+    </table></div>}
     {!filtered.length&&<p className="text-xs text-text-secondary">No pending reviews.</p>}
     {reviewEnabled&&review&&<ReplayTradeReview trade={review} session={session} queue={filtered} onClose={()=>setReview(null)}/>}
     {pages>1&&<div className="flex items-center justify-end gap-2 text-xs text-text-secondary"><span>{current*PAGE_SIZE+1}–{Math.min((current+1)*PAGE_SIZE,total)} of {total}</span><button type="button" className={control} disabled={current===0} onClick={()=>changePage(current-1)}>Previous</button><button type="button" className={control} disabled={current===pages-1} onClick={()=>changePage(current+1)}>Next</button></div>}

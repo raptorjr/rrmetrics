@@ -47,13 +47,11 @@ const DotGrid = require('./components/shared/DotGrid');
 const OnboardingFlow = require('./components/OnboardingFlow');
 const { useThemeFavicon } = require('./components/shared/LogoIcon');
 
+const {mobileTradingView,initialTradingPage}=require('./utils/mobileTrading');
 const App = () => {
-  const [currentPage, setCurrentPage] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('tv_code') || params.get('tv_error') || params.get('webull_code') || params.get('wb_error')) return 'settings';
-    if (params.get('tab')) return params.get('tab');
-    return 'dashboard';
-  });
+  const [mobileView]=useState(()=>mobileTradingView(window.location.search,window.matchMedia('(max-width: 767px), (max-width: 1024px) and (pointer: coarse)').matches));
+  const [currentPage, setCurrentPage] = useState(()=>initialTradingPage(window.location.search,mobileView));
+  const mobileLive=mobileView&&currentPage==='live';
   const [pendingDeviceRequests,setPendingDeviceRequests]=useState(0);
   // A remote passkey revocation or fixed session expiry also locks an open
   // tab, including pages whose data reads do not use authFetch.
@@ -508,7 +506,7 @@ const App = () => {
     <SidePanelContext.Provider value={setSidePanelOffset}>
     <DotGrid />
     <div className="flex min-h-screen relative z-[1]">
-      <Sidebar
+      {!mobileLive&&<Sidebar
         currentPage={currentPage}
         onNavigate={navigate}
         onCollapsedChange={setSidebarCollapsed}
@@ -520,8 +518,8 @@ const App = () => {
         replayAccounts={scope.replay.accounts} accountLoading={!scope.ready||isBacktesting&&scope.replayLoading}
         accountBrokers={accountBrokers}
         pendingDeviceRequests={pendingDeviceRequests}
-      />
-      <main className="flex-1 min-w-0 min-h-screen transition-[margin] duration-200 max-lg:!ml-0" style={{ marginLeft: sidebarWidth, paddingRight: sidePanelOffset }}>
+      />}
+      <main className="flex-1 min-w-0 min-h-screen transition-[margin] duration-200 max-lg:!ml-0" style={{ marginLeft: mobileLive?0:sidebarWidth, paddingRight: mobileLive?0:sidePanelOffset }}>
         <div className={['live','backtesting'].includes(currentPage)?'p-0':'p-6 lg:p-8'}>
           {syncNotification&&!dashboardSyncVisible && (
             <div role="status" style={toast?{bottom:112}:undefined} className={`fixed bottom-4 right-4 z-[95] pointer-events-none flex items-center gap-2 bg-bg-surface border rounded-lg px-4 py-3 text-sm shadow-xl max-w-[min(90vw,560px)] ${syncNotification.error?'border-negative/30 text-negative':'border-info/30 text-info'}`}>
@@ -531,7 +529,7 @@ const App = () => {
           )}
           {scope.saveError&&<div role="alert" className="mb-3 text-sm text-negative">Account preferences could not be saved. <button className="underline" onClick={scope.retrySave}>Retry</button></div>}
           {displayPreferences.loading?<div role="status" className="p-6 text-sm text-text-secondary">Loading display preferences…</div>:<>{displayPreferences.error&&!displayPreferences.ready&&<div role="alert" className="mb-3 text-sm text-negative">{displayPreferences.error} <button type="button" className="underline" onClick={displayPreferences.retry}>Retry</button></div>}{renderPage()}</>}
-          {liveVisited&&<div hidden={currentPage!=='live'||displayPreferences.loading}><LivePage visible={currentPage==='live'&&!displayPreferences.loading}/></div>}
+          {liveVisited&&<div hidden={currentPage!=='live'||displayPreferences.loading}><LivePage visible={currentPage==='live'&&!displayPreferences.loading} mobile={mobileView}/></div>}
           {(virtualVisited||currentPage==='backtesting')&&<div data-virtual-host hidden={currentPage!=='backtesting'||displayPreferences.loading} inert={currentPage!=='backtesting'||displayPreferences.loading?true:undefined}><BacktestingPage visible={currentPage==='backtesting'&&!displayPreferences.loading} onStatistics={scope.ready?showStatistics:undefined}/></div>}
         </div>
       </main>
