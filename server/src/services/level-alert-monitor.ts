@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {Db} from '../db/connection';
 import {DeviceAuthStore} from './device-auth-store';
-import type {LevelAlertStore} from './level-alert-store';
+import type {LevelAlertStore,AlertEvent} from './level-alert-store';
 import type {MarketNotice,MarketLease} from './shared-market-hub';
 
 export type MonitorGrant={owner:string;provider:string;source_id:string;credential_id:string;origin:string;generation:string;created_at:number};
@@ -65,7 +65,7 @@ export class BackgroundAlertMonitor{
  private polling=false;
  private closed=false;
  constructor(private grants:MonitorGrantStore,private alerts:LevelAlertStore,private origin:()=>string|null,
-  private resolve:MonitorResolver,private now=Date.now,private retryMs=60000){}
+  private resolve:MonitorResolver,private now=Date.now,private retryMs=60000,private onCrossing?:(grant:MonitorGrant,event:AlertEvent)=>void){}
  private key(g:MonitorGrant){return JSON.stringify([g.owner,g.provider,g.source_id]);}
  private reset(g:MonitorGrant,ids:readonly string[]){
   for(const contractId of ids)this.alerts.breakContinuity(g.owner,{provider:g.provider,sourceId:g.source_id,contractId});
@@ -114,7 +114,7 @@ export class BackgroundAlertMonitor{
       if(!authorized())return;
       if(n.market.provider!==grant.provider||n.market.sourceId!==grant.source_id||!ids.includes(n.market.contractId))return;
       if(n.kind==='gap')this.alerts.breakContinuity(grant.owner,n.market);
-      else this.alerts.recordTrades(grant.owner,n.market,n.trades,this.now());
+      else this.alerts.recordTrades(grant.owner,n.market,n.trades,this.now(),event=>this.onCrossing?.(grant,event));
      });
      if(!lease){this.retry(grant);continue;}
      entry={grant,version:source.version,ids,lease,ended,authorized};this.running.set(key,entry);

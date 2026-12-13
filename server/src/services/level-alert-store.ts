@@ -7,7 +7,7 @@ import {armLevel,evaluateLevel,type AlertMarket,type LevelRule,type LevelState,t
 // Use one process-owned instance; never persist a price baseline across restart.
 type Definition=LevelRule & {name:string};
 type AlertRow={id:string;owner:string;name:string;provider:string;source_id:string;contract_id:string;direction:LevelRule['direction'];level:number;generation:number;status:'armed'|'triggered'|'paused';created_at:number};
-type AlertEvent={id:string;alert_id:string;generation:number;name:string;provider:string;source_id:string;contract_id:string;direction:LevelRule['direction'];level:number;price:number;trade_ms:number;recorded_at:number};
+export type AlertEvent={id:string;alert_id:string;generation:number;name:string;provider:string;source_id:string;contract_id:string;direction:LevelRule['direction'];level:number;price:number;trade_ms:number;recorded_at:number};
 const validText=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length>0&&v.length<=max&&v.trim()===v&&!/[\x00-\x1f\x7f]/.test(v);
 const marketValid=(m:AlertMarket)=>!!m&&validText(m.provider,64)&&validText(m.sourceId,128)&&validText(m.contractId,128);
 const sameMarket=(m:AlertMarket,n:AlertMarket)=>m.provider===n.provider&&m.sourceId===n.sourceId&&m.contractId===n.contractId;
@@ -69,7 +69,7 @@ export class LevelAlertStore{
  // The caller provides an ordered validated batch from one exact market.
  // No per-tick writes: persist only a crossing and its one-shot state atomically.
  // If a DB write fails, discard affected baselines rather than bridge a gap.
- recordTrades(owner:string,market:AlertMarket,trades:readonly LevelTrade[],now=Date.now()):AlertEvent[]{
+ recordTrades(owner:string,market:AlertMarket,trades:readonly LevelTrade[],now=Date.now(),onCrossing?:(event:AlertEvent)=>void):AlertEvent[]{
   if(!marketValid(market)||trades.length>10000||trades.some(t=>!sameMarket(market,t.market))){
    this.breakContinuity(owner,market);return [];
   }
@@ -89,6 +89,7 @@ export class LevelAlertStore{
       const changed=this.db.prepare("UPDATE rr_level_alerts SET status='triggered' WHERE id=? AND owner=? AND generation=? AND status='armed'").run(r.id,owner,r.generation).changes;
       if(changed!==1)throw Error('Alert changed during evaluation');
       this.db.prepare('INSERT INTO rr_level_alert_events(id,alert_id,generation,name,provider,source_id,contract_id,direction,level,price,trade_ms,recorded_at) VALUES (@id,@alert_id,@generation,@name,@provider,@source_id,@contract_id,@direction,@level,@price,@trade_ms,@recorded_at)').run(event);
+      onCrossing?.(event);
       fired.push(event);break;
      }
      updates.set(r.id,{generation:r.generation,state,owner,market});

@@ -1,3 +1,7 @@
+## Durable scanner Web Push delivery (internal)
+
+- Record alert recipient snapshots atomically with crossing evidence; reuse encrypted Web Push, track per-device outcome, enforce freshness and avoid automatic replay of uncertain attempts. Runtime integration and configuration interface remain pending.
+
 ## Background alert monitoring lifecycle (internal)
 
 - Persist explicit source/passkey/origin consent and reconcile armed alerts to independent background leases. Tests use mocked sources; scheduler and UI not activated until real notification delivery is connected.

@@ -17,6 +17,9 @@ const TEST_COOLDOWN_MS=15000;
 export function testPushPayload(origin:string){
  return {web_push:8030,notification:{title:'RR Metrics',body:'Test notification — your device can receive RR alerts.',navigate:new URL('/trades?tab=live',origin).href}};
 }
+export function levelPushPayload(origin:string,event:{name:string;contract_id:string;direction:'above'|'below';level:number;price:number}){
+ return {web_push:8030,notification:{title:('RR Metrics · '+event.name).slice(0,120),body:(event.contract_id+' · '+(event.direction==='above'?'Reached or crossed above ':'Reached or crossed below ')+event.level+' · Trade '+event.price).slice(0,300),navigate:new URL('/trades?tab=live',origin).href}};
+}
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 const decode=(value:unknown,len:number):Buffer|null=>{
  if(typeof value!=='string'||! /^[A-Za-z0-9_-]+$/.test(value)||value.length>100)return null;
@@ -118,6 +121,16 @@ export class PushStore{
  remove(owner:string,origin:string,id:string){return this.db.prepare('DELETE FROM rr_push_devices WHERE owner=? AND origin=? AND id=?').run(owner,origin,id).changes===1;}
  setEnabled(owner:string,origin:string,id:string,enabled:boolean){return this.db.prepare('UPDATE rr_push_devices SET enabled=? WHERE owner=? AND origin=? AND id=?').run(+enabled,owner,origin,id).changes===1;}
  async test(owner:string,origin:string,id:string,authorized:()=>boolean,send:typeof fetch=fetch,now=Date.now()){
+  return this.deliver(owner,origin,id,authorized,testPushPayload(origin),120,send,now);
+ }
+ // Internal caller only: payload content comes from durable crossing evidence,
+ // never a caller-supplied URL. Reuse the test transport's crypto and cooldown.
+ async alert(owner:string,origin:string,id:string,event:{name:string;contract_id:string;direction:'above'|'below';level:number;price:number},expiresAt:number,authorized:()=>boolean,send:typeof fetch=fetch,now=Date.now(),clock=Date.now){
+  const ttl=Math.floor((expiresAt-clock())/1000);
+  if(ttl<1)return 'unavailable';
+  return this.deliver(owner,origin,id,()=>authorized()&&expiresAt-clock()>=1000,levelPushPayload(origin,event),Math.min(120,ttl),send,now);
+ }
+ private async deliver(owner:string,origin:string,id:string,authorized:()=>boolean,pushPayload:ReturnType<typeof testPushPayload>,ttl:number,send:typeof fetch,now:number){
   const row=this.rows(owner,origin).find(r=>r.id===id);
   if(!row||!row.enabled)return 'unavailable';
   if((row.retry_at??(row.last_attempt===null?0:row.last_attempt+TEST_COOLDOWN_MS))>now)return 'rate-limited';
@@ -132,8 +145,8 @@ export class PushStore{
   if(!claimed.changes)return 'unavailable';
   let status='failed',detail='Could not prepare encrypted push request',retryAt=now+TEST_COOLDOWN_MS;
   try{
-   const payload=JSON.stringify(testPushPayload(origin));
-   const req=library.generateRequestDetails(s,payload,{TTL:120,urgency:'high',contentEncoding:'aes128gcm',vapidDetails:{subject:PUSH_CONTACT,publicKey:k.publicKey,privateKey:k.privateKey}});
+   const payload=JSON.stringify(pushPayload);
+   const req=library.generateRequestDetails(s,payload,{TTL:ttl,urgency:'high',contentEncoding:'aes128gcm',vapidDetails:{subject:PUSH_CONTACT,publicKey:k.publicKey,privateKey:k.privateKey}});
    if(req.endpoint!==s.endpoint||!pushEndpoint(req.endpoint))throw Error('Invalid endpoint');
    detail='Connection to push service failed';
    try{
