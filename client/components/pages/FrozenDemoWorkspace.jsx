@@ -14,7 +14,7 @@ const {INSTRUMENT_SPECS,calculateTradePnl,replayOrderMenu,seedReplayOrderPrice,r
 const control='rounded-lg bg-bg-input border border-border px-3 py-2 text-sm disabled:opacity-40';
 const field=control+' w-full min-w-0';
 function FrozenDemoWorkspace({mobile=false}){
- const confirm=useConfirm(),scrollRef=useRef(null);
+ const askConfirm=useConfirm(),scrollRef=useRef(null);
  const [fixture,setFixture]=useState(()=>createFrozenDemo()),[state,setState]=useState(()=>fixture.state);
  const stateRef=useRef(state),[scenario,setScenario]=useState('flat'),[revision,setRevision]=useState(0);
  const [activeKey,setActiveKey]=useState(fixture.markets[0].key),[ready,setReady]=useState(false),[error,setError]=useState('');
@@ -32,7 +32,7 @@ function FrozenDemoWorkspace({mobile=false}){
  const split=(key,intent)=>run(key,s=>moveMarketBracketOrder(s,key,intent));
  const focus=key=>{if(key===activeKey||!fixture.markets.some(m=>m.key===key))return;setActiveKey(key);setOrderType('market');setOrderPrice('');setError('');};
  const reset=async next=>{
-  if(!await confirm({title:'Reset demo?',message:'Discard this temporary demo account and load the selected scenario?',confirmLabel:'Reset demo'}))return;
+  if(!await askConfirm({title:'Reset demo?',message:'Discard this temporary demo account and load the selected scenario?',confirmLabel:'Reset demo'}))return;
   const f=createFrozenDemo(next);setReady(false);setFixture(f);stateRef.current=f.state;setState(f.state);setScenario(next);setActiveKey(f.markets[0].key);setOrderType('market');setOrderPrice('');setQuantity(1);setEdit(null);setBracket(null);setError('');setRevision(n=>n+1);
  };
  const breakeven=(key,id)=>{const b=marketBook(stateRef.current,key),sp=INSTRUMENT_SPECS[b.instrument];if(b.position?.id===id&&canMoveToBreakeven(b.position,b.lastBar.close,sp))protect(key,id,{stopPrice:replayBreakevenPrice(b.position,sp)});};
