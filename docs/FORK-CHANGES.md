@@ -1,3 +1,7 @@
+## TopstepX shared market adapter (internal)
+
+- Add read-only ProjectX adapter and bounded chart consumer buffer for the common hub; documented unsubscribe methods, exact delivery filtering, terminal state handling and mock tests. Existing production route remains unchanged until integration.
+
 ## Shared market hub foundation (internal)
 
 - Add a provider-neutral subscription coordinator with bounded shared contract subscriptions, independent consumers, authorization, validated trade fanout and continuity boundaries. Mock coverage includes scanner persistence without a browser. Live provider integration is not activated yet.

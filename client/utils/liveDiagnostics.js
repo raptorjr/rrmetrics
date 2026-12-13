@@ -7,7 +7,7 @@ const RS='\x1e';
 const {decodeMarketEvent}=require('./projectxMarketEvents');
 const STEPS=['Browser REST preflight','Authentication','Account retrieval','Contract discovery','User WebSocket','User subscription','Market WebSocket','Quote subscription','Live quotes','Live trades'];
 const ROUTES=new Set(['Auth/loginKey','Account/search','Contract/search','Contract/searchById','History/retrieveBars','Position/searchOpen','Order/searchOpen','Order/search','Order/searchById','Order/v2/query','Trade/search']);
-const METHODS={user:new Set(['SubscribeAccounts','SubscribeOrders','SubscribePositions','SubscribeTrades']),market:new Set(['SubscribeContractQuotes','SubscribeContractTrades'])};
+const METHODS={user:new Set(['SubscribeAccounts','SubscribeOrders','SubscribePositions','SubscribeTrades']),market:new Set(['SubscribeContractQuotes','SubscribeContractTrades','UnsubscribeContractQuotes','UnsubscribeContractTrades'])};
 class DiagnosticError extends Error {}
 const fault=(message,code=null,retryAfterMs=null)=>Object.assign(new DiagnosticError(message),{code,retryAfterMs});
 const safeHubFailure=error=>error instanceof DiagnosticError&&['market-replaced','rate-limited','session-revoked'].includes(error.code)?{code:error.code,...(error.code==='rate-limited'?{retryAfterMs:error.retryAfterMs}: {})}:null;
