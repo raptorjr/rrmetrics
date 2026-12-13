@@ -375,3 +375,6 @@ Owner requested weekend interface testing without market updates or orders. Use 
 
 ### Compact phone chart controls
 Owner requested icon-based last drawing tool (tap repeat, hold picker), timeframe quick selector and editable mobile favourites, with other chart functions available on demand. Use pinned TradeCanvas public widget/chart APIs, keep native toolbars mounted and temporarily restore them via More. Mobile preferences separate from desktop. Preserve connection/market/history warnings, chart and order intent guards. Shared revision 238adb0. Test frozen demo with phone-sized Chromium; no broker calls. Actual iOS touch acceptance remains owner task.
+
+### Mobile favourites refinement
+Owner accepted compact chart layout and requested long press on timeframe for direct favourites editing, no edit or Close buttons in the quick timeframe popup, and configurable drawing-tool quick picker. Reuse pinned native tool catalogue and runtime descriptor/whitelist checks; keep independent browser-local last used tool and favourites. Tap outside quick dialogs to dismiss without triggering chart actions; native AppModal backdrop dismissal is opt-in only. Preserve desktop and trading guards. Shared revision 238adb0.

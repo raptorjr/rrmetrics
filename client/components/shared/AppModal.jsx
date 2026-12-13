@@ -4,14 +4,15 @@ const {useLayoutEffect,useRef,useId,useContext,useState,useCallback,useEffect}=R
 
 // A native dialog gives us modal focus trapping, Escape handling and the top
 // layer (including replay fullscreen), but every visible element is app-owned.
-function AppModal({title,children,onCancel,busy=false,wide=false,workspace=false}){
-  const ref=useRef(null),titleId=useId();
+function AppModal({title,children,onCancel,busy=false,wide=false,workspace=false,dismissOnBackdrop=false}){
+  const ref=useRef(null),titleId=useId(),backdropDown=useRef(false);
+  const outside=e=>{const r=e.currentTarget.getBoundingClientRect();return e.target===e.currentTarget&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom);};
   useLayoutEffect(()=>{
     const dialog=ref.current,previous=document.activeElement;
     dialog.showModal();
     return ()=>{if(dialog.open)dialog.close();if(previous?.isConnected)previous.focus?.();};
   },[]);
-  return createPortal(<dialog ref={ref} aria-labelledby={titleId} onCancel={e=>{e.preventDefault();if(!busy)onCancel?.();}}
+  return createPortal(<dialog ref={ref} aria-labelledby={titleId} onCancel={e=>{e.preventDefault();if(!busy)onCancel?.();}} onPointerDown={e=>{backdropDown.current=outside(e);}} onClick={e=>{if(dismissOnBackdrop&&!busy&&backdropDown.current&&outside(e))onCancel?.();backdropDown.current=false;}}
     style={{position:'fixed',inset:0,margin:'auto',height:workspace?'calc(100dvh - 2rem)':'fit-content'}}
     className={'max-w-[calc(100%-2rem)] rounded-xl border border-border bg-bg-surface text-text-primary shadow-xl p-5 backdrop:bg-black/60 '+(workspace?'w-[1600px] max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden':'max-h-[90dvh] overflow-y-auto '+(wide?'w-[680px]':'w-[440px]'))}>
     <h3 id={titleId} className="text-lg font-semibold mb-3 shrink-0">{title}</h3>{children}

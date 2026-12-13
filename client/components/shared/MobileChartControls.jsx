@@ -1,7 +1,7 @@
 const React=require('react');
 const {useState,useEffect,useRef}=React;
 const {AppModal}=require('./AppModal');
-const {KEY,TOOLS,readMobileChartPreferences,availableFavorites,toggleFavorite}=require('../../utils/mobileChartControls');
+const {KEY,readMobileChartPreferences,availableFavorites,toggleFavorite,availableToolFavorites,toggleToolFavorite,supportedToolGroups,toolName}=require('../../utils/mobileChartControls');
 const iconPaths={
  horizontalLine:<><path d="M3 12h18"/><circle cx="12" cy="12" r="2"/></>,
  trendLine:<><path d="m4 19 16-14"/><circle cx="4" cy="19" r="2"/><circle cx="20" cy="5" r="2"/></>,
@@ -22,12 +22,27 @@ const iconPaths={
  generic:<><path d="m4 16 12-12 4 4L8 20l-5 1zM13 7l4 4"/></>
 };
 function ToolIcon({name}){return <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{iconPaths[name]||iconPaths.generic}</svg>;}
+// Independent gesture state for each button. A long press never also executes
+// its tap action; a new pointer down clears any suppressed synthetic click.
+function useHoldAction(onTap,onHold){
+ const state=useRef({timer:null,suppress:false,x:0,y:0,pointer:null});
+ const stop=()=>{clearTimeout(state.current.timer);state.current.timer=null;};
+ useEffect(()=>()=>stop(),[]);
+ return {
+  onPointerDown:e=>{if(e.button!==0||!e.isPrimary)return;stop();state.current={timer:null,suppress:false,x:e.clientX,y:e.clientY,pointer:e.pointerId};state.current.timer=setTimeout(()=>{state.current.timer=null;state.current.suppress=true;onHold();},480);},
+  onPointerMove:e=>{if(e.pointerId===state.current.pointer&&state.current.timer!==null&&Math.hypot(e.clientX-state.current.x,e.clientY-state.current.y)>10){stop();state.current.suppress=true;}},
+  onPointerUp:stop,
+  onPointerLeave:()=>{if(state.current.timer!==null){stop();state.current.suppress=true;}},
+  onPointerCancel:()=>{stop();state.current.suppress=true;},
+  onContextMenu:e=>{e.preventDefault();stop();if(!state.current.suppress){state.current.suppress=true;onHold();}},
+  onClick:e=>{if(state.current.suppress&&e.detail!==0){state.current.suppress=false;return;}state.current.suppress=false;onTap();},
+  onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();stop();onHold();}}
+ };
+}
 function MobileChartControls({widget,allowed,expanded,setExpanded,historyWarning=''}){
  const [prefs,setPrefs]=useState(()=>{try{return readMobileChartPreferences(localStorage.getItem(KEY));}catch{return readMobileChartPreferences();}});
  const [dialog,setDialog]=useState(null),[active,setActive]=useState(null),[changing,setChanging]=useState(false),[error,setError]=useState('');
- const press=useRef({timer:null,long:false,x:0,y:0}),busy=useRef(false);
- const cancelTimer=()=>{clearTimeout(press.current.timer);press.current.timer=null;};
- useEffect(()=>()=>cancelTimer(),[]);
+ const busy=useRef(false),[toolSearch,setToolSearch]=useState('');
  useEffect(()=>{try{localStorage.setItem(KEY,JSON.stringify(prefs));}catch{}},[prefs]);
  useEffect(()=>{
   if(!widget){setActive(null);return;}
@@ -38,8 +53,11 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,historyWarning
   const onMode=()=>sync();chart.on('toolModeChange',onMode);
   return()=>{unsub();chart.off('toolModeChange',onMode);};
  },[widget]);
- const tf=widget?.getTimeframe()||'—',toolLabel=TOOLS.find(([id])=>id===prefs.tool)?.[1]||widget?.getChart().getDrawingToolDescriptor(prefs.tool)?.name||prefs.tool;
+ const tf=widget?.getTimeframe()||'—',toolLabel=toolName(prefs.tool);
  const favorites=availableFavorites(prefs,allowed);
+ const toolGroups=supportedToolGroups(widget?.getChart()),allowedTools=toolGroups.flatMap(g=>g.tools.map(([id])=>id)),favoriteTools=availableToolFavorites(prefs,allowedTools);
+ const filteredGroups=toolGroups.map(g=>({...g,tools:g.tools.filter(([id,label])=>!toolSearch.trim()||(g.label+' '+label+' '+toolName(id)).toLowerCase().includes(toolSearch.trim().toLowerCase()))})).filter(g=>g.tools.length);
+
  const selectTool=id=>{
   if(!widget)return;const chart=widget.getChart();
   chart.setDrawingTool(null);chart.setEraserMode(false);chart.setZoomAreaMode(false);
@@ -52,7 +70,8 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,historyWarning
   setActive(next);if(next)setPrefs(p=>({...p,tool:next}));
   setDialog(null);
  };
- const tapTool=()=>{if(press.current.long){press.current.long=false;return;}selectTool(active?null:prefs.tool);};
+ const toolGesture=useHoldAction(()=>selectTool(active?null:allowedTools.includes(prefs.tool)?prefs.tool:favoriteTools[0]||null),()=>setDialog('tools'));
+ const tfGesture=useHoldAction(()=>{setError('');setDialog('tf');},()=>{setError('');setDialog('favorites');});
  const chooseTf=async value=>{
   if(!widget||busy.current||!allowed.includes(value))return;
   busy.current=true;setChanging(true);setError('');
@@ -61,31 +80,31 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,historyWarning
  return <>
   <div className="rr-mobile-chart-controls" role="toolbar" aria-label="Mobile chart controls" data-chart-timeframe={tf} data-active-tool={active||''}>
    <button type="button" className="rr-mobile-chart-symbol" title="Market and chart options" aria-label="Market and chart options" disabled={!widget} onClick={()=>setExpanded(v=>!v)}>{widget?.getSymbol()||'Chart'}</button>
-   <button type="button" className="rr-mobile-chart-tf" aria-label={'Timeframe · '+tf} disabled={!widget||changing} onClick={()=>{setError('');setDialog('tf');}}>{tf}<ToolIcon name="chevron"/></button>
+   <button type="button" className="rr-mobile-chart-tf" aria-label={'Timeframe · '+tf} title="Tap to select · Hold to edit favourites" aria-haspopup="dialog" aria-description="Hold or press Down Arrow to edit favourites." disabled={!widget||changing} {...tfGesture}>{tf}<ToolIcon name="chevron"/></button>
    <button type="button" className="rr-mobile-drawing" aria-label={'Last drawing tool · '+toolLabel} aria-pressed={!!active} disabled={!widget} title={toolLabel+' · Hold to choose tool'}
-    onPointerDown={e=>{if(e.button!==0)return;cancelTimer();press.current={timer:null,long:false,x:e.clientX,y:e.clientY};press.current.timer=setTimeout(()=>{press.current.long=true;setDialog('tools');},480);}}
-    onPointerMove={e=>{if(Math.hypot(e.clientX-press.current.x,e.clientY-press.current.y)>10)cancelTimer();}}
-    onPointerUp={cancelTimer} onPointerCancel={cancelTimer} onPointerLeave={cancelTimer}
-    onContextMenu={e=>{e.preventDefault();cancelTimer();press.current.long=true;setDialog('tools');}}
-    onClick={tapTool} onKeyDown={e=>{if(e.key==='ArrowDown'){e.preventDefault();setDialog('tools');}}}><ToolIcon name={prefs.tool}/></button>
+    aria-haspopup="dialog" aria-description="Hold or press Down Arrow to choose a favourite tool." {...toolGesture}><ToolIcon name={prefs.tool}/></button>
    <button type="button" aria-label="Choose drawing tool" title="Choose drawing tool" className="rr-mobile-tool-picker" disabled={!widget} onClick={()=>setDialog('tools')}><ToolIcon name="chevron"/></button>
    <button type="button" aria-label="More chart options" title="More chart options" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}><ToolIcon name={expanded?'close':'more'}/></button>
   </div>
   {historyWarning&&!expanded&&<div role="status" className="rr-mobile-chart-status" title={historyWarning}>{historyWarning}</div>}
-  {dialog==='tf'&&<AppModal title="Timeframe" onCancel={()=>{if(!changing)setDialog(null);}} busy={changing}>
+  {dialog==='tf'&&<AppModal title="Timeframe" onCancel={()=>{if(!changing)setDialog(null);}} busy={changing} dismissOnBackdrop>
    <div className="rr-mobile-tf-grid">{favorites.map(value=><button key={value} type="button" aria-pressed={value===tf} disabled={changing} onClick={()=>void chooseTf(value)}>{value}</button>)}</div>
-   <button type="button" className="rr-mobile-picker-action" onClick={()=>setDialog('favorites')}><ToolIcon name="star"/> Edit favourites / all timeframes</button>
    {changing&&<p role="status">Changing timeframe…</p>}{error&&<p role="alert">{error}</p>}
-   <button type="button" className="rr-mobile-picker-action" disabled={changing} onClick={()=>setDialog(null)}>Close</button>
   </AppModal>}
-  {dialog==='favorites'&&<AppModal title="Timeframe favourites" onCancel={()=>setDialog(null)}>
+  {dialog==='favorites'&&<AppModal title="Timeframe favourites" onCancel={()=>setDialog(null)} dismissOnBackdrop>
    <p className="text-xs text-text-secondary mb-2">Choose the timeframes shown in the quick picker. At least one stays selected. These favourites are separate from desktop.</p>
    <div className="rr-mobile-favorite-grid">{allowed.map(value=><button key={value} type="button" aria-label={'Favourite '+value} aria-pressed={favorites.includes(value)} onClick={()=>setPrefs(p=>toggleFavorite(p,value,allowed))}><span>{value}</span><ToolIcon name="star"/></button>)}</div>
-   <button type="button" className="rr-mobile-picker-action" onClick={()=>setDialog('tf')}>Done</button>
+   <button type="button" className="rr-mobile-picker-action" onClick={()=>setDialog(null)}>Done</button>
   </AppModal>}
-  {dialog==='tools'&&<AppModal title="Drawing tools" onCancel={()=>setDialog(null)}>
-   <div className="rr-mobile-tool-list"><button type="button" onClick={()=>selectTool(null)}><ToolIcon name="cursor"/> Cursor / cancel drawing</button>{TOOLS.filter(([id])=>id==='eraser'||widget?.getChart().getDrawingToolDescriptor(id)).map(([id,label])=><button type="button" key={id} aria-pressed={prefs.tool===id} onClick={()=>selectTool(id)}><ToolIcon name={id}/>{label}</button>)}</div>
-   <button type="button" className="rr-mobile-picker-action" onClick={()=>{setDialog(null);setExpanded(true);}}>All native drawing tools and chart options</button>
+  {dialog==='tools'&&<AppModal title="Drawing tools" onCancel={()=>setDialog(null)} dismissOnBackdrop>
+   <div className="rr-mobile-tool-list"><button type="button" onClick={()=>selectTool(null)}><ToolIcon name="cursor"/> Cursor / cancel drawing</button>{favoriteTools.map(id=><button type="button" key={id} aria-pressed={prefs.tool===id} onClick={()=>selectTool(id)}><ToolIcon name={id}/>{toolName(id)}</button>)}</div>
+   <button type="button" className="rr-mobile-picker-action" onClick={()=>{setToolSearch('');setDialog('toolFavorites');}}><ToolIcon name="star"/> Edit favourite tools</button>
+  </AppModal>}
+  {dialog==='toolFavorites'&&<AppModal title="Favourite drawing tools" onCancel={()=>setDialog('tools')} dismissOnBackdrop>
+   <p className="text-xs text-text-secondary mb-2">Star the tools you want in the quick picker. At least one stays selected; the last used tool is remembered independently.</p>
+   <input className="rr-mobile-tool-search" type="search" placeholder="Find a drawing tool" aria-label="Find a drawing tool" value={toolSearch} onChange={e=>setToolSearch(e.target.value)}/>
+   <div className="rr-mobile-tool-catalogue">{filteredGroups.map(g=><section key={g.label}><h4>{g.label}</h4><div className="rr-mobile-tool-list">{g.tools.map(([id])=><button type="button" key={id} className="rr-mobile-tool-favorite" aria-label={'Favourite tool '+toolName(id)} aria-pressed={favoriteTools.includes(id)} onClick={()=>setPrefs(p=>toggleToolFavorite(p,id,allowedTools))}><ToolIcon name={id}/><span>{toolName(id)}</span><ToolIcon name="star"/></button>)}</div></section>)}{!filteredGroups.length&&<p className="text-xs text-text-secondary">No matching tools.</p>}</div>
+   <button type="button" className="rr-mobile-picker-action" onClick={()=>setDialog('tools')}>Done</button>
   </AppModal>}
  </>;
 }

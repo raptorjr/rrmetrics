@@ -1021,3 +1021,11 @@
 .rr-mobile-tool-list{display:grid;grid-template-columns:1fr;gap:5px}
 .rr-mobile-tool-list button,.rr-mobile-picker-action{display:flex;align-items:center;gap:9px;text-align:left}
 .rr-mobile-picker-action{width:100%;margin-top:10px;justify-content:center}
+
+.rr-mobile-chart-tf{-webkit-touch-callout:none;user-select:none;touch-action:none!important}
+.rr-mobile-tool-search{width:100%;border:1px solid rgb(var(--border));border-radius:7px;background:rgb(var(--bg-input));color:rgb(var(--text-primary));font-size:16px;min-height:44px;padding:8px 10px;margin-bottom:8px}
+.rr-mobile-tool-catalogue{max-height:50dvh;overflow-y:auto;overscroll-behavior:contain}
+.rr-mobile-tool-catalogue h4{font-size:12px;font-weight:600;color:rgb(var(--text-secondary));margin:10px 0 5px}
+.rr-mobile-tool-favorite span{flex:1}
+.rr-mobile-tool-favorite svg{flex:none}
+.rr-mobile-tool-favorite[aria-pressed="true"] svg:last-child{fill:currentColor}

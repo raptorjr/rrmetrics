@@ -1,3 +1,7 @@
+## Mobile favourites refinement
+
+- Tap the current timeframe to show only favourite intervals; hold it (or Down Arrow) to edit favourites directly. The selection popup has no edit/close button; selecting an interval or tapping outside dismisses it. Hold the last drawing icon or tap its chevron to show favourite drawing tools. Star editor includes all 76 native tools supported by the pinned chart, plus eraser, grouped and searchable; the cursor remains available independently. Keep at least one favourite and remember the last used tool independently. Existing device-local preferences migrate automatically; desktop unaffected. More still restores native toolbars. Browser tests exercise long-press suppression, outside dismissal, changed favourites and stored preferences. iOS touch acceptance remains manual.
+
 ## Compact mobile chart controls
 
 - Phone Live and frozen Demo hide the native toolbar, drawing sidebar, range shortcuts and chart navigation by default. Compact symbol, timeframe, last drawing icon, small accessible picker chevron and ellipsis remain. Tap last tool to activate/cancel; hold to open quick drawing picker. More restores native toolbar/sidebar so indicators, settings, market selection, less common drawings and chart actions remain reachable. Native live connection/market status is retained, and history warnings remain visible. Phone timeframe favourites are device-local, filtered to supported intervals and separate from desktop. Desktop layout unchanged. Mobile browser touch acceptance remains necessary.
