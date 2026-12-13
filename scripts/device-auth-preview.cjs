@@ -168,6 +168,9 @@ async function main() {
     await scrollToSection('stats');
     await scrollToSection('trade');
     assert.equal(await phone.locator('.rr-mobile-scroll').evaluate(root=>root.scrollTop),0);
+    // Notification click destination selects Live instead of desktop Settings.
+    await phone.goto(origin+'/trades?tab=live');
+    await mobileRoot.waitFor();
     // Explicit desktop URL remains a supported escape for troubleshooting.
     await phone.goto(origin+'/trades?view=desktop&tab=live');
     await phone.locator('[data-live-workspace]').waitFor();

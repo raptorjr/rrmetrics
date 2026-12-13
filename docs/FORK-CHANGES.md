@@ -1,3 +1,7 @@
+## Notification click destination
+
+- Owner confirmed physical iPhone test notification delivery after the VAPID contact correction, but tapping it opened desktop-style Settings. Both the declarative push payload and online-only service worker now target `/trades?tab=live`; responsive layout remains automatic on mobile and desktop. No provider connection, authentication or subscription change. Test declarative target, worker fallback/focus and phone browser route; actual iOS click acceptance remains pending.
+
 ## Notification device names and real push diagnostics
 
 - Owner reported personal device name replaced by the suggested name on reopening and refresh, and no actual iPhone notification. Restore name from the saved endpoint's device record; preserve enabled state and last test evidence when refreshing the same subscription. Use the public RR project URL as VAPID contact instead of the private app origin (Apple private-domain subject rejection is a documented community observation, not yet confirmed in this installation). Keep notification click target private and original subscription/VAPID key pair unchanged. Persist sanitized HTTP status, recognized Apple protocol reason or bounded network diagnosis, distinguish local 15s test cooldown from provider 429, honor Retry-After (bounded 24h) with at least 60s provider cooldown; show disabled countdown. Additive lazy migration retains devices. Tests decode generated VAPID JWT, exercise failures and name retention on reopen; real push remains owner acceptance.

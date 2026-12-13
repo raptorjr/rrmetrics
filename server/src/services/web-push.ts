@@ -12,6 +12,11 @@ const library=createRequire(process.cwd()+'/package.json')('web-push') as {
 // origin. Apple's push service rejects some private-domain subjects.
 export const PUSH_CONTACT='https://github.com/raptorjr/rrmetrics';
 const TEST_COOLDOWN_MS=15000;
+// Test notifications open the same Live workspace on phone and desktop;
+// the receiving browser chooses its own responsive presentation.
+export function testPushPayload(origin:string){
+ return {web_push:8030,notification:{title:'RR Metrics',body:'Test notification — your device can receive RR alerts.',navigate:new URL('/trades?tab=live',origin).href}};
+}
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 const decode=(value:unknown,len:number):Buffer|null=>{
  if(typeof value!=='string'||! /^[A-Za-z0-9_-]+$/.test(value)||value.length>100)return null;
@@ -127,7 +132,7 @@ export class PushStore{
   if(!claimed.changes)return 'unavailable';
   let status='failed',detail='Could not prepare encrypted push request',retryAt=now+TEST_COOLDOWN_MS;
   try{
-   const payload=JSON.stringify({web_push:8030,notification:{title:'RR Metrics',body:'Test notification — your device can receive RR alerts.',navigate:origin+'/trades?tab=settings&settings=notifications'}});
+   const payload=JSON.stringify(testPushPayload(origin));
    const req=library.generateRequestDetails(s,payload,{TTL:120,urgency:'high',contentEncoding:'aes128gcm',vapidDetails:{subject:PUSH_CONTACT,publicKey:k.publicKey,privateKey:k.privateKey}});
    if(req.endpoint!==s.endpoint||!pushEndpoint(req.endpoint))throw Error('Invalid endpoint');
    detail='Connection to push service failed';

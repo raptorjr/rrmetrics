@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createECDH,randomBytes} from 'node:crypto';
 import Database from 'better-sqlite3';
 import {DeviceAuthStore} from './device-auth-store';
-import {PushStore,normalizeSubscription,pushEndpoint,PUSH_CONTACT} from './web-push';
+import {PushStore,normalizeSubscription,pushEndpoint,PUSH_CONTACT,testPushPayload} from './web-push';
 const origin='https://rr.example',secret='b'.repeat(64);
 function subscription(endpoint='https://fcm.googleapis.com/fcm/send/fixture'){
  const e=createECDH('prime256v1');e.generateKeys();
@@ -58,4 +58,10 @@ test('persistent encrypted keys, credential-bound registrations, scoped test del
  auth.revokeCredential('owner','phone');
  assert.deepEqual(store.list('owner',origin).devices,[]);
  }finally{db.close();}
+});
+
+test('declarative test push opens the responsive Live workspace at the private origin',()=>{
+ const payload=testPushPayload('https://rr.babylon.home:8443');
+ assert.equal(payload.web_push,8030);
+ assert.equal(payload.notification.navigate,'https://rr.babylon.home:8443/trades?tab=live');
 });

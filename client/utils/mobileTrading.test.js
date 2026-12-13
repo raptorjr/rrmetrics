@@ -19,3 +19,7 @@ test('only known iPhone landscape rotation relaxes the non-camera safe inset',()
  assert.equal(mobileCameraSide({...iphone,legacyAngle:0,screenAngle:90,screenType:'landscape-primary'}),null);
  assert.equal(mobileCameraSide({userAgent:'Android',legacyAngle:90}),null);
 });
+test('notification destination selects Live while retaining automatic mobile/desktop presentation',()=>{
+ const query='?tab=live';
+ for(const narrow of [true,false]){assert.equal(mobileTradingView(query,narrow),narrow);assert.equal(initialTradingPage(query,mobileTradingView(query,narrow)),'live');}
+});
