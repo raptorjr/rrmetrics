@@ -6,7 +6,7 @@ const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
-const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,MobileTradingNavigation}=require('../shared/TradingWorkspaceLayout');
+const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,useMobileCameraSide}=require('../shared/TradingWorkspaceLayout');
 const {AppModal,useConfirm}=require('../shared/AppModal');
 const {createFrozenDemo,fillDemoOrder,submitDemoBracket,scenarios,STARTING_BALANCE}=require('../../utils/frozenDemo');
 const {marketBook,submitMarketReplayOrder,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,moveMarketBracketOrder,closeMarketReplayPosition,multiMarketTotals}=require('../../utils/multiMarketReplay');
@@ -14,7 +14,7 @@ const {INSTRUMENT_SPECS,calculateTradePnl,replayOrderMenu,seedReplayOrderPrice,r
 const control='rounded-lg bg-bg-input border border-border px-3 py-2 text-sm disabled:opacity-40';
 const field=control+' w-full min-w-0';
 function FrozenDemoWorkspace({mobile=false}){
- const askConfirm=useConfirm(),scrollRef=useRef(null);
+ const askConfirm=useConfirm(),cameraSide=useMobileCameraSide(mobile);
  const [fixture,setFixture]=useState(()=>createFrozenDemo()),[state,setState]=useState(()=>fixture.state);
  const stateRef=useRef(state),[scenario,setScenario]=useState('flat'),[revision,setRevision]=useState(0);
  const [activeKey,setActiveKey]=useState(fixture.markets[0].key),[ready,setReady]=useState(false),[error,setError]=useState('');
@@ -46,10 +46,10 @@ function FrozenDemoWorkspace({mobile=false}){
  const positions=state.books.filter(b=>b.position).map(b=>({...b.position,marketKey:b.key,label:b.instrument+' DEMO',unrealizedPnl:calculateTradePnl(b.position,b.lastBar.close,INSTRUMENT_SPECS[b.instrument].pointValue),closeDisabled:!ready}));
  const orders=state.books.flatMap(b=>b.pendingOrders.map(o=>({...o,label:b.instrument+' DEMO',cancelDisabled:!ready})));
  const ticket={orderType,orderPrice,spec,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice:price,historicalLoading:!ready,compactPositions:true,marketLabel:market.label,error,unrealizedPnl:position?calculateTradePnl(position,price,spec.pointValue):0,realizedOpenPnl:position?.realizedPnl??0,changeOrderType:type=>{setOrderType(type);setOrderPrice(seedReplayOrderPrice(type,price,spec));setError('');},setOrderPrice,setError,resetOrderPrice:()=>setOrderPrice(seedReplayOrderPrice(orderType,price,spec)),adjustQuantity:n=>setQuantity(q=>Math.max(1,Math.min(100,q+n))),setQuantity,setPresetDraft,setEditingPresets,savePresets:()=>{const p=presetDraft.map(Number);if(p.some(n=>!Number.isInteger(n)||n<1||n>100)){setError('Use whole quantities from 1 to 100.');return;}setQuantityPresets(p);setEditingPresets(false);},openPosition:(direction,opts={})=>submit(activeKey,{direction,type:opts.type??orderType,quantity:Number(opts.quantity??quantity),price:opts.price??orderPrice}),closeFromChart:id=>close(activeKey,id),moveToBreakeven:()=>breakeven(activeKey,position?.id),blocked:()=>!ready,closeDisabled:!ready};
- return <section data-live-workspace="true" data-demo-trading="true" data-mobile-trading={mobile?'true':undefined} className="flex flex-col overflow-hidden min-w-0 bg-bg-page text-text-primary" style={{height:'100dvh'}}>
+ return <section data-live-workspace="true" data-demo-trading="true" data-mobile-trading={mobile?'true':undefined} data-rr-camera-side={mobile?cameraSide:undefined} className="flex flex-col overflow-hidden min-w-0 bg-bg-page text-text-primary" style={{height:'100dvh'}}>
   <TradingWorkspaceHeader mobile={mobile} left={<a className={control+' block'} href="/trades?tab=live">Exit demo</a>} account={<ReplayAccountPanel compact={mobile} providerAccounts={[{id:'demo',name:'DEMO · simulated account'}]} selectedAccount="demo" disabled {...totals} startingBalance={STARTING_BALANCE} realizedLabel="Today P/L"/>} right={<span className="text-xs font-semibold text-warning">DEMO</span>}/>
   <div className="rr-mobile-demo-notice shrink-0 px-3 py-2 bg-bg-input border-b border-border text-xs"><p className="font-semibold text-warning">Simulation · Frozen synthetic prices · No broker orders</p></div>
-  <div ref={scrollRef} className={mobile?'rr-mobile-scroll':'contents'}>
+  <div className={mobile?'rr-mobile-scroll':'contents'}>
   <div className="rr-mobile-demo-scenario shrink-0 px-3 py-2 bg-bg-input border-b border-border text-xs"><div className="flex flex-wrap items-center gap-2"><label className="min-w-0 flex-1">Scenario <select className={field} value={scenario} onChange={e=>void reset(e.target.value)}>{scenarios.map(([id,label])=><option value={id} key={id}>{label}</option>)}</select></label><button type="button" className={control} onClick={()=>void reset(scenario)}>Reset</button></div></div>
   <TradingWorkspaceBody mobile={mobile} chart={<div className={"relative flex flex-1 min-w-0 min-h-0"+(mobile?" flex-col":"")}>
    <ChartGrid key={revision} mobile={mobile} freshLayout ticker={fixture.markets[0].displaySymbol} executionMarket={fixture.markets[0]} markets={fixture.markets} marketSeries={fixture.series} marketBooks={books} onMarketFocus={focus} fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={fixture.markets[0].availableTimeframes} baseCandles={fixture.sources[0].bars} replayTime={state.clock} spec={spec} currentPrice={price} onReady={setReady} onRestoreError={setError} position={position} closedTrades={state.trades} chartMenuItems={menu} onOrderModify={({orderId,newPrice},key)=>move(key,orderId,newPrice)} onOrderQuantityDrag={(intent,key)=>split(key,intent)} onOrderCancel={({orderId},key)=>cancel(key,orderId)} onPositionModify={({positionId,stopLoss,takeProfit},key)=>protect(key,positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={({positionId},key)=>close(key,positionId)}/>
@@ -68,7 +68,6 @@ function FrozenDemoWorkspace({mobile=false}){
   </>}/>
   <TradingWorkspaceHistory mobile={mobile} title={'Demo history · '+state.trades.length+' closed'}><div className="p-3"><ReplayTradeHistory compact={mobile} trades={state.trades} session={{id:'demo'}} reviewEnabled={false} showMarket/></div></TradingWorkspaceHistory>
   </div>
-  {mobile&&<MobileTradingNavigation scrollRef={scrollRef}/>}
   {edit&&<AppModal title={edit.kind==='order'?'Modify demo order':'Manage demo protection'} onCancel={()=>setEdit(null)}><form className="space-y-3" onSubmit={e=>{e.preventDefault();const ok=edit.kind==='order'?move(edit.key,edit.id,Number(edit.price)):protect(edit.key,edit.id,{stopPrice:edit.stop===''?null:Number(edit.stop),targetPrice:edit.target===''?null:Number(edit.target)});if(ok)setEdit(null);}}>
    {edit.kind==='order'?<label>Price<input className={field} type="number" step="any" required value={edit.price} onChange={e=>setEdit({...edit,price:e.target.value})}/></label>:<><label>Stop loss<input className={field} type="number" step="any" value={edit.stop} onChange={e=>setEdit({...edit,stop:e.target.value})}/></label><label>Take profit<input className={field} type="number" step="any" value={edit.target} onChange={e=>setEdit({...edit,target:e.target.value})}/></label><p className="text-xs text-text-secondary">Blank removes the level. Replacing a level may merge split exits.</p></>}
    {error&&<p role="alert" className="text-negative text-xs">{error}</p>}<div className="flex justify-end gap-2"><button type="button" className={control} onClick={()=>setEdit(null)}>Cancel</button><button className={control} type="submit">Apply</button></div></form></AppModal>}

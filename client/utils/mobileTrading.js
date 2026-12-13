@@ -12,4 +12,15 @@ function initialTradingPage(search,mobile){
  return params.get('tab')||(mobile?'live':'dashboard');
 }
 const mobileSections=['trade','positions','history','stats'];
-module.exports={mobileTradingView,initialTradingPage,mobileSections};
+// iPhone's portrait camera is at the top. Legacy Safari orientation is
+// +90 when turned left (camera left), -90 when turned right (camera right).
+// Prefer it on iPhone; modern ScreenOrientation uses 90/270. Do not infer
+// from viewport dimensions alone. Unknown devices retain both safe insets.
+function mobileCameraSide({userAgent='',legacyAngle,screenAngle,screenType}={}){
+ if(!/iPhone|iPod/i.test(userAgent))return null;
+ const angle=typeof legacyAngle==='number'?legacyAngle:typeof screenType==='string'&&screenType.startsWith('landscape')?screenAngle:null;
+ if(angle===90)return 'left';
+ if(angle===-90||angle===270)return 'right';
+ return null;
+}
+module.exports={mobileTradingView,initialTradingPage,mobileSections,mobileCameraSide};

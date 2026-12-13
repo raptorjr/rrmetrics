@@ -86,14 +86,19 @@ async function main() {
       return route.fulfill({response,json:data});
     });
     await phone.goto(origin+'/trades');
-    const nav=phone.getByRole('navigation',{name:'Mobile trading navigation'});
-    await nav.waitFor();
+    const mobileRoot=phone.locator('[data-live-workspace][data-mobile-trading]');
+    await mobileRoot.waitFor();
+    assert.equal(await phone.getByRole('navigation',{name:'Mobile trading navigation'}).count(),0);
+    const scrollToSection=async id=>phone.locator('.rr-mobile-scroll').evaluate((root,id)=>{
+      const el=root.querySelector('[data-rr-mobile-section="'+id+'"]');
+      if(!el)throw Error('Missing mobile section '+id);
+      root.scrollTo({top:id==='trade'?0:root.scrollTop+el.getBoundingClientRect().top-root.getBoundingClientRect().top,behavior:'instant'});
+    },id);
     assert.equal(await phone.locator('[data-live-workspace][data-mobile-trading]').count(),1);
     assert.equal(await phone.getByRole('button',{name:'Toggle menu'}).count(),0);
     assert.equal(await phone.getByLabel('Provider account').count(),1);
     for(const [label,section] of [['Positions','positions'],['History','history'],['Stats','stats'],['Trade','trade']]){
-      await nav.getByRole('button',{name:label,exact:true}).click();
-      assert.equal(await nav.getByRole('button',{name:label,exact:true}).getAttribute('aria-current'),'location');
+      await scrollToSection(section);
       await phone.locator('[data-rr-mobile-section="'+section+'"]').waitFor({state:'visible'});
       const scrolled=await phone.locator('.rr-mobile-scroll').evaluate((root,id)=>{
         const rect=root.getBoundingClientRect(),target=root.querySelector('[data-rr-mobile-section="'+id+'"]').getBoundingClientRect();
@@ -106,15 +111,14 @@ async function main() {
     assert.equal(overflow,false);
     await phone.setViewportSize({width:852,height:393});
     assert.equal(await phone.locator('[data-mobile-trading]').count(),1,'Rotation must not remount into desktop');
-    assert.equal(await nav.getByRole('link',{name:'Desktop'}).count(),0);
-    assert.equal(await nav.getByRole('button').count(),4);
+    assert.equal(await phone.getByRole('navigation',{name:'Mobile trading navigation'}).count(),0);
     const landscapeLive=await phone.locator('.rr-mobile-scroll').evaluate(root=>{
       const chart=root.querySelector('.rr-mobile-chart').getBoundingClientRect(),ticket=root.querySelector('.rr-mobile-ticket').getBoundingClientRect(),r=root.getBoundingClientRect();
       return {chartHeight:chart.height,chartWidth:chart.width,rootHeight:r.height,sideBySide:ticket.left>=chart.right-1,visible:chart.top>=r.top-1&&chart.bottom<=r.bottom+1};
     });
     assert.ok(landscapeLive.sideBySide&&landscapeLive.visible&&landscapeLive.chartHeight>=landscapeLive.rootHeight-2&&landscapeLive.chartHeight>=210,JSON.stringify(landscapeLive));
-    await nav.getByRole('button',{name:'Stats',exact:true}).click();
-    await nav.getByRole('button',{name:'Trade',exact:true}).click();
+    await scrollToSection('stats');
+    await scrollToSection('trade');
     assert.equal(await phone.locator('.rr-mobile-scroll').evaluate(root=>root.scrollTop),0);
     // Explicit desktop URL remains a supported escape for troubleshooting.
     await phone.goto(origin+'/trades?view=desktop&tab=live');
@@ -224,11 +228,16 @@ async function main() {
     assert.match(await pos.innerText(),/Long × 1/);
     // Landscape must retain the mounted chart, timeframe, and position while
     // scrolling the independent right column. Test both common phone sizes.
-    const mobileNav=demo.getByRole('navigation',{name:'Mobile trading navigation'});
+    assert.equal(await demo.getByRole('navigation',{name:'Mobile trading navigation'}).count(),0);
     await compact.evaluate(el=>el.dataset.rotationProbe='same-chart');
+    await phone.evaluate(()=>{
+      Object.defineProperty(navigator,'userAgent',{configurable:true,value:'Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X)'});
+      Object.defineProperty(window,'orientation',{configurable:true,writable:true,value:90});
+      window.dispatchEvent(new Event('orientationchange'));
+    });
     for(const [width,height] of [[852,393],[667,320]]){
       await phone.setViewportSize({width,height});
-      await mobileNav.getByRole('button',{name:'Trade',exact:true}).click();
+      await scrollToSection('trade');
       const layout=await demo.locator('.rr-mobile-scroll').evaluate(root=>{
         const r=root.getBoundingClientRect(),chart=root.querySelector('.rr-mobile-chart').getBoundingClientRect(),ticket=root.querySelector('.rr-mobile-ticket').getBoundingClientRect(),scenario=root.querySelector('.rr-mobile-demo-scenario').getBoundingClientRect(),host=root.querySelector('[data-rr-compact-chart]').getBoundingClientRect();
         return {chartHeight:chart.height,rootHeight:r.height,hostHeight:host.height,sideBySide:ticket.left>=chart.right-1&&scenario.left>=chart.right-1,visible:chart.top>=r.top-1&&chart.bottom<=r.bottom+1,scrollWidth:root.scrollWidth,clientWidth:root.clientWidth};
@@ -236,17 +245,35 @@ async function main() {
       assert.ok(layout.sideBySide&&layout.visible&&layout.chartHeight>=layout.rootHeight-2&&layout.hostHeight>=120&&layout.scrollWidth<=layout.clientWidth+1,JSON.stringify({width,height,...layout}));
       assert.equal(await compact.getAttribute('data-rotation-probe'),'same-chart');
       assert.equal(await chartControls.getAttribute('data-chart-timeframe'),'5m');
-      await mobileNav.getByRole('button',{name:'Positions',exact:true}).click();
+      // Emulate symmetric iOS safe insets in Chromium; both orientations
+      // must protect the camera side and reduce only the opposite inset.
+      await demo.evaluate(el=>{el.style.setProperty('--rr-safe-left','59px');el.style.setProperty('--rr-safe-right','59px');});
+      for(const [angle,side,left,right] of [[90,'left','59px','16px'],[-90,'right','16px','59px'],[0,null,'59px','59px']]){
+        await phone.evaluate(angle=>{window.orientation=angle;window.dispatchEvent(new Event('orientationchange'));},angle);
+        await phone.waitForFunction(({side,left,right})=>{
+          const el=document.querySelector('[data-demo-trading]'),style=getComputedStyle(el);
+          return el.getAttribute('data-rr-camera-side')===side&&style.paddingLeft===left&&style.paddingRight===right;
+        },{side,left,right});
+      }
+      await phone.evaluate(()=>{window.orientation=90;window.dispatchEvent(new Event('orientationchange'));});
+      await demo.evaluate(el=>{el.style.removeProperty('--rr-safe-left');el.style.removeProperty('--rr-safe-right');});
+      const ticketRect=await demo.locator('.rr-mobile-ticket').boundingBox();
+      const scrollRect=await demo.locator('.rr-mobile-scroll').boundingBox();
+      await phone.mouse.move(ticketRect.x+ticketRect.width/2,scrollRect.y+scrollRect.height/2);
+      await phone.mouse.wheel(0,180);
+      await phone.waitForFunction(()=>document.querySelector('.rr-mobile-scroll').scrollTop>0);
+      await scrollToSection('positions');
       const visible=await demo.locator('.rr-mobile-scroll').evaluate(root=>{
         const r=root.getBoundingClientRect(),c=root.querySelector('.rr-mobile-chart').getBoundingClientRect(),p=root.querySelector('[data-rr-mobile-section="positions"]').getBoundingClientRect();
         return c.top>=r.top-1&&c.bottom<=r.bottom+1&&p.bottom>r.top&&p.top<r.bottom;
       });
       assert.ok(visible,'Chart and positions should remain visible together');
       assert.match(await pos.innerText(),/Long × 1/);
-      await mobileNav.getByRole('button',{name:'History',exact:true}).click();
-      await mobileNav.getByRole('button',{name:'Trade',exact:true}).click();
+      await scrollToSection('history');
+      await scrollToSection('trade');
       assert.equal(await demo.locator('.rr-mobile-scroll').evaluate(root=>root.scrollTop),0);
     }
+    await phone.evaluate(()=>{window.orientation=0;window.dispatchEvent(new Event('orientationchange'));});
     await phone.setViewportSize({width:393,height:852});
     assert.equal(await compact.getAttribute('data-rotation-probe'),'same-chart');
     assert.equal(await chartControls.getAttribute('data-chart-timeframe'),'5m');
@@ -261,8 +288,7 @@ async function main() {
     await pos.getByText('Long × 1',{exact:true}).waitFor();
     assert.equal(await demo.getByRole('button',{name:'Simulate fill',exact:true}).count(),1);
     assert.equal(await demo.getByRole('button',{name:'Modify',exact:true}).count(),1);
-    assert.equal(await demo.getByRole('navigation',{name:'Mobile trading navigation'}).count(),1);
-    assert.equal(await demo.getByRole('navigation',{name:'Mobile trading navigation'}).getByRole('link',{name:'Desktop'}).count(),0);
+    assert.equal(await demo.getByRole('navigation',{name:'Mobile trading navigation'}).count(),0);
     const savedMobile=await phone.evaluate(()=>JSON.parse(localStorage.getItem('rr:mobile-chart-controls:v1')));
     assert.ok(savedMobile.favoriteTools.includes('anchoredVWAP'));
     assert.ok(!savedMobile.favoriteTools.includes('horizontalLine'));

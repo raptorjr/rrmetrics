@@ -15,20 +15,20 @@ function TradingWorkspaceHistory({title,children,mobile=false}){
   <div id={id} hidden={!open} className="min-h-0 overflow-auto">{children}</div>
  </section>;
 }
-const Icons=require('./Icons');
-const {mobileSections}=require('../../utils/mobileTrading');
-function MobileTradingNavigation({scrollRef}){
- const [active,setActive]=React.useState('trade');
- const labels={trade:['Trade',Icons.BarChart],positions:['Positions',Icons.Briefcase],history:['History',Icons.List],stats:['Stats',Icons.BarChart]};
- const jump=id=>{
-  const root=scrollRef.current,el=root?.querySelector('[data-rr-mobile-section="'+id+'"]');
-  if(!el)return;
-  // In landscape the chart is sticky, so its visible bounding box does not
-  // represent the top of the scrollable ticket. Trade returns to row one.
-  const top=id==='trade'&&getComputedStyle(root).display==='grid'?0:root.scrollTop+el.getBoundingClientRect().top-root.getBoundingClientRect().top;
-  root.scrollTo({top,behavior:'instant'});
-  setActive(id);
- };
- return <nav className="rr-mobile-nav" aria-label="Mobile trading navigation">{mobileSections.map(id=>{const [label,Icon]=labels[id];return <button key={id} type="button" aria-current={active===id?'location':undefined} onClick={()=>jump(id)}><Icon className="w-5 h-5"/><span>{label}</span></button>;})}</nav>;
+const {mobileCameraSide}=require('../../utils/mobileTrading');
+function useMobileCameraSide(mobile){
+ const read=()=>mobile?mobileCameraSide({userAgent:navigator.userAgent,legacyAngle:window.orientation,screenAngle:window.screen?.orientation?.angle,screenType:window.screen?.orientation?.type}):null;
+ const [side,setSide]=React.useState(read);
+ React.useLayoutEffect(()=>{
+  if(!mobile){setSide(null);return;}
+  const update=()=>setSide(read());
+  update();
+  window.addEventListener('orientationchange',update);
+  window.addEventListener('resize',update);
+  const orientation=window.screen?.orientation;
+  orientation?.addEventListener?.('change',update);
+  return()=>{window.removeEventListener('orientationchange',update);window.removeEventListener('resize',update);orientation?.removeEventListener?.('change',update);};
+ },[mobile]);
+ return side;
 }
-module.exports={TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,MobileTradingNavigation};
+module.exports={TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,useMobileCameraSide};

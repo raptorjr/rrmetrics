@@ -966,7 +966,12 @@
 
 /* Mobile Live is a presentation of the existing execution workspace, not a
    second trading engine. Keep one mounted chart and one ticket. */
-[data-mobile-trading] { padding-top:env(safe-area-inset-top); }
+[data-mobile-trading] {
+  --rr-safe-left:env(safe-area-inset-left,0px);
+  --rr-safe-right:env(safe-area-inset-right,0px);
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
 [data-mobile-trading] .rr-mobile-header { grid-template-columns:minmax(0,1fr) auto; gap:.5rem; padding:.5rem .75rem; }
 [data-mobile-trading] .rr-mobile-header > :nth-child(2) { grid-column:1/-1; grid-row:2; overflow:visible; }
 [data-mobile-trading] .rr-mobile-header > :last-child { grid-column:2; grid-row:1; }
@@ -983,19 +988,21 @@
 .rr-mobile-ticket button:not([role="switch"]), .rr-mobile-history button, .rr-mobile-period button { min-height:44px; }
 .rr-mobile-ticket input:not([type="checkbox"]), .rr-mobile-ticket select { font-size:16px; min-height:44px; }
 .rr-mobile-stats { min-width:0; }
-.rr-mobile-nav { display:flex; flex:none; align-items:stretch; background:rgb(var(--bg-surface)); border-top:1px solid rgb(var(--border)); padding:.25rem .25rem calc(.25rem + env(safe-area-inset-bottom)); }
-.rr-mobile-nav button { min-width:0; flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:.15rem; padding:.25rem; min-height:48px; font-size:12px; color:rgb(var(--text-secondary)); }
-.rr-mobile-nav [aria-current] { color:rgb(var(--accent)); font-weight:600; }
 .rr-mobile-period { display:flex; gap:.25rem; padding:.25rem; background:rgb(var(--bg-input)); border-radius:.5rem; }
 .rr-mobile-period button { flex:1; font-size:13px; border-radius:.35rem; }
 .rr-mobile-period [aria-pressed="true"] { background:rgb(var(--accent)); color:rgb(var(--accent-text)); }
 /* A short, wide phone is not a rotated portrait stack. The account row
    remains visible, and the chart occupies the entire available height on
-   the left. The right column scrolls within the same navigation scrollport.
+   the left. The right column scrolls within the same scrollport.
    Size-container units measure the actual space after headers, warnings,
-   safe areas and navigation rather than guessing Safari's viewport height. */
+   and safe areas rather than guessing Safari's viewport height. */
 @media (orientation:landscape) and (min-width:600px) {
-  [data-mobile-trading] { padding-left:env(safe-area-inset-left); padding-right:env(safe-area-inset-right); }
+  [data-mobile-trading] { padding-left:var(--rr-safe-left); padding-right:var(--rr-safe-right); }
+  /* iOS can reserve the camera inset on both sides. Only relax the
+     confirmed non-camera side; keep 16px for rounded corners when an
+     inset exists, and retain the full physical bottom safe area. */
+  [data-mobile-trading][data-rr-camera-side="left"] { padding-right:min(var(--rr-safe-right),16px); }
+  [data-mobile-trading][data-rr-camera-side="right"] { padding-left:min(var(--rr-safe-left),16px); }
   [data-mobile-trading] .rr-mobile-header { grid-template-columns:auto minmax(0,1fr) auto; gap:.375rem; padding:.25rem .5rem; }
   [data-mobile-trading] .rr-mobile-header > :first-child { max-width:38vw; gap:.375rem; }
   [data-mobile-trading] .rr-mobile-header > :nth-child(2) { grid-column:2; grid-row:1; overflow:hidden; }
@@ -1012,8 +1019,6 @@
   .rr-mobile-demo-scenario { grid-column:2; grid-row:1; min-width:0; }
   .rr-mobile-ticket { grid-column:2; grid-row:2; overflow:visible; padding:.375rem; min-width:0; }
   .rr-mobile-history { grid-column:2; grid-row:3; min-width:0; overflow-wrap:anywhere; }
-  .rr-mobile-nav { padding-top:0; }
-  .rr-mobile-nav button { flex-direction:row; gap:.35rem; min-height:44px; }
   [data-mobile-trading] .rr-mobile-demo-notice { padding:.125rem .5rem; }
   [data-mobile-trading] .rr-mobile-demo-scenario { padding:.375rem; }
 }

@@ -15,7 +15,7 @@ const {aggregateNativeUnitOrders,enableNativeUnitDrag,nativeMoveIntent}=require(
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const {authFetch}=require('../../helper');
 const {compatibleLiveLayout,selectLiveStartupMarket,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver}=require('../../utils/liveWorkspaceLayout');
-const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,MobileTradingNavigation}=require('../shared/TradingWorkspaceLayout');
+const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,useMobileCameraSide}=require('../shared/TradingWorkspaceLayout');
 const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const PracticeEntryTicket=require('./PracticeEntryTicket');
@@ -39,7 +39,7 @@ const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3'
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
 function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,requestChartExecutions,visible,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',streamComparisonView,getPracticeFastView,readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails,mobile=false}){
- const mobileScroll=useRef(null);
+ const cameraSide=useMobileCameraSide(mobile);
  const [marketByAccount,setMarketByAccount]=useState({});
  const [confirmationState,setConfirmationState]=useState(null);
  const [reviewSelection,setReviewSelection]=useState(null),[historyRefresh,setHistoryRefresh]=useState(0);
@@ -193,13 +193,13 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const chartAction=(name,payload,key)=>{const a=practiceActionRef.current;if(!practiceEditable||a?.contractId!==key||a.accountId!==account?.id)return;const grouped=Object.values(providerBooks).find(b=>b.contractId===key&&b.nativeUnitAggregate);if(grouped){if(name==='modify'||name==='split'){const intent=nativeMoveIntent(grouped,payload,name==='split');if(intent)a.nativeMove(intent);}return;}if(String(payload?.orderId??'').startsWith('rr-native-display:'))return;if(name==='modify')a.modify(payload?.orderId,payload?.newPrice??payload?.price,payload?.previousPrice);else if(name==='quantity')a.openQuantityEditor(payload);else if(name==='cancel')a.cancel(payload?.orderId);else if(name==='close')a.close(payload?.positionId);};
  const chartMenuItems=(context,key)=>{const a=practiceActionRef.current;if(!practiceEditable||a?.contractId!==key||a.accountId!==account?.id)return [];if(Object.values(providerBooks).some(b=>b.contractId===key&&b.nativeUnitAggregate))return [];return a.chartMenuItems(context);};
  const accounts=(snapshot?.accounts??[]).filter(a=>a.monitored!==false);
- return <section data-live-workspace="true" data-mobile-trading={mobile?'true':undefined} className="flex flex-col overflow-hidden min-w-0 bg-bg-page text-text-primary" style={{height:'100dvh'}}>
+ return <section data-live-workspace="true" data-mobile-trading={mobile?'true':undefined} data-rr-camera-side={mobile?cameraSide:undefined} className="flex flex-col overflow-hidden min-w-0 bg-bg-page text-text-primary" style={{height:'100dvh'}}>
   <TradingWorkspaceHeader mobile={mobile} left={left} account={<ReplayAccountPanel compact={mobile} providerAccounts={accounts} providerGroup={group} providerGroups={accountGroups} selectedAccount={selectedKey??''} onSelectAccount={setSelected} disabled={locked||!accountGroups?.length} {...accountSummary} realizedLabel="Today P/L" currencyCode={account?.currencyCode??'USD'}/>} right={right}/>
   {notice}
   <div className="shrink-0 flex justify-end px-3 py-1 text-xs"><a className="text-accent underline" href="/trades?tab=demo" target="_blank" rel="noopener noreferrer">Open demo</a></div>
   {activeMarket&&Object.values(providerBooks).some(b=>b.contractId===activeMarket.key&&b.nativeUnitAggregate)&&<p role="status" className="shrink-0 px-3 py-1 text-xs text-text-secondary">Native OCO groups · hold quantity and drag to split; type the number to move more. Release on the combined Merge preview to join a level. Multiple native amendments are sequential and verified individually. Chart exits cannot be cancelled from combined labels.</p>}
   {visible&&chartEnabled&&selectedKey&&(chartExecutionFailure===selectedKey||importedChartExecutions?.status==='incomplete')&&<p role="status" className="shrink-0 px-3 py-1 text-xs text-warning">Chart execution history may be incomplete · {chartExecutionFailure===selectedKey?'journal history refresh failed':'partial imported history'}.</p>}
-  <div ref={mobileScroll} className={mobile?'rr-mobile-scroll':'contents'}>
+  <div className={mobile?'rr-mobile-scroll':'contents'}>
   <TradingWorkspaceBody mobile={mobile} chart={<>
    {chartReady?<div className="relative flex flex-1 min-w-0 min-h-0" aria-busy={!gridReady}>
     <div inert={!gridReady} className={"relative flex flex-1 min-w-0 min-h-0"+(mobile?" flex-col":"")+(!gridReady?" opacity-0 pointer-events-none":"")}>
@@ -240,7 +240,6 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
    </div>
   </div>{reviewTrade&&<LiveTradeReview key={connectionId+':'+account.id+':'+reviewTrade.id} trade={reviewTrade} connectionId={connectionId} accountId={account.id} onSaved={()=>setHistoryRefresh(n=>n+1)} onClose={()=>setReviewSelection(null)}/>}</TradingWorkspaceHistory>
   </div>
-  {mobile&&<MobileTradingNavigation scrollRef={mobileScroll}/>}
  </section>;
 }
 module.exports=LiveMirrorWorkspace;
