@@ -128,6 +128,9 @@ async function main() {
     await chartControls.waitFor();
     assert.equal(await compact.locator('.tcw-grid-active-toolbar').isVisible(),false);
     assert.equal(await compact.locator('.tcw-grid-shared-drawing-tools').isVisible(),false);
+    const controlsBox=await chartControls.boundingBox(),hostBox=await compact.boundingBox();
+    assert.ok(hostBox.y>=controlsBox.y+controlsBox.height-1,'Chart must sit below controls');
+    assert.ok(hostBox.width>=controlsBox.width-2,'Chart fills available width');
     await chartControls.getByRole('button',{name:/^Timeframe/}).click();
     await phone.getByRole('dialog',{name:'Timeframe',exact:true}).getByRole('button',{name:'5m',exact:true}).click();
     await phone.waitForFunction(()=>document.querySelector('.rr-mobile-chart-controls')?.dataset.chartTimeframe==='5m');

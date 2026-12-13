@@ -22,7 +22,7 @@ const iconPaths={
  generic:<><path d="m4 16 12-12 4 4L8 20l-5 1zM13 7l4 4"/></>
 };
 function ToolIcon({name}){return <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{iconPaths[name]||iconPaths.generic}</svg>;}
-function MobileChartControls({widget,allowed,expanded,setExpanded,historyWarning='',liveStatus='',revision}){
+function MobileChartControls({widget,allowed,expanded,setExpanded,historyWarning=''}){
  const [prefs,setPrefs]=useState(()=>{try{return readMobileChartPreferences(localStorage.getItem(KEY));}catch{return readMobileChartPreferences();}});
  const [dialog,setDialog]=useState(null),[active,setActive]=useState(null),[changing,setChanging]=useState(false),[error,setError]=useState('');
  const press=useRef({timer:null,long:false,x:0,y:0}),busy=useRef(false);
@@ -60,7 +60,7 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,historyWarning
  };
  return <>
   <div className="rr-mobile-chart-controls" role="toolbar" aria-label="Mobile chart controls" data-chart-timeframe={tf} data-active-tool={active||''}>
-   <button type="button" className="rr-mobile-chart-symbol" title="Market and chart options" aria-label="Market and chart options" onClick={()=>setExpanded(v=>!v)}>{widget?.getSymbol()||'Chart'}</button>
+   <button type="button" className="rr-mobile-chart-symbol" title="Market and chart options" aria-label="Market and chart options" disabled={!widget} onClick={()=>setExpanded(v=>!v)}>{widget?.getSymbol()||'Chart'}</button>
    <button type="button" className="rr-mobile-chart-tf" aria-label={'Timeframe · '+tf} disabled={!widget||changing} onClick={()=>{setError('');setDialog('tf');}}>{tf}<ToolIcon name="chevron"/></button>
    <button type="button" className="rr-mobile-drawing" aria-label={'Last drawing tool · '+toolLabel} aria-pressed={!!active} disabled={!widget} title={toolLabel+' · Hold to choose tool'}
     onPointerDown={e=>{if(e.button!==0)return;cancelTimer();press.current={timer:null,long:false,x:e.clientX,y:e.clientY};press.current.timer=setTimeout(()=>{press.current.long=true;setDialog('tools');},480);}}
@@ -71,7 +71,7 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,historyWarning
    <button type="button" aria-label="Choose drawing tool" title="Choose drawing tool" className="rr-mobile-tool-picker" disabled={!widget} onClick={()=>setDialog('tools')}><ToolIcon name="chevron"/></button>
    <button type="button" aria-label="More chart options" title="More chart options" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}><ToolIcon name={expanded?'close':'more'}/></button>
   </div>
-  {(historyWarning||liveStatus)&&!expanded&&<div role="status" className="rr-mobile-chart-status" title={historyWarning}>{[liveStatus,historyWarning].filter(Boolean).join(' · ')}</div>}
+  {historyWarning&&!expanded&&<div role="status" className="rr-mobile-chart-status" title={historyWarning}>{historyWarning}</div>}
   {dialog==='tf'&&<AppModal title="Timeframe" onCancel={()=>{if(!changing)setDialog(null);}} busy={changing}>
    <div className="rr-mobile-tf-grid">{favorites.map(value=><button key={value} type="button" aria-pressed={value===tf} disabled={changing} onClick={()=>void chooseTf(value)}>{value}</button>)}</div>
    <button type="button" className="rr-mobile-picker-action" onClick={()=>setDialog('favorites')}><ToolIcon name="star"/> Edit favourites / all timeframes</button>
