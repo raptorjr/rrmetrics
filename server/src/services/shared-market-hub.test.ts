@@ -83,3 +83,15 @@ test('adapter failure terminates all consumers without reconnecting automaticall
  const l=h.subscribe(scope,adapter,['A'],()=>true,n=>events.push(n))!;
  assert.equal(await l.ready,false);assert.deepEqual(events,[{kind:'ended'}]);assert.equal(closed,1);await flush();
 });
+
+test('reattaching a scanner to a chart-owned stream explicitly breaks its old baseline',async()=>{
+ const h=new SharedMarketHub(),f=fake(),events:MarketNotice[]=[];
+ const chart=h.subscribe(scope,f.adapter,['A'],()=>true,()=>{})!;assert.ok(await chart.ready);
+ const a=h.subscribe(scope,f.adapter,['A'],()=>true,n=>events.push(n))!;assert.ok(await a.ready);
+ f.send(data('A',99));a.release();await flush();
+ const b=h.subscribe(scope,f.adapter,['A'],()=>true,n=>events.push(n))!;assert.ok(await b.ready);
+ f.send(data('A',101));
+ assert.deepEqual(events.map(n=>n.kind),['gap','data','gap','data']);
+ assert.equal(f.opened(),1);assert.deepEqual(f.sets,[['A']]);
+ b.release();chart.release();await flush();
+});

@@ -130,6 +130,9 @@ export class SharedMarketHub{
   if(e.consumers.size>=64||new Set([...this.desired(e),...ids]).size>adapter.maxContracts)return null;
   const entry=e,c:Consumer={ids:new Set(ids),authorized,notice};
   entry.consumers.add(c);
+  // A fresh lease joining an existing stream cannot inherit its own older
+  // baseline, even if no trades occurred while that consumer was detached.
+  for(const id of c.ids)if(entry.active.has(id))this.deliver(entry,c,{kind:'gap',market:market(entry.scope,id)});
   return {ready:this.schedule(entry).then(ok=>ok&&entry.consumers.has(c)),release:()=>this.remove(entry,c)};
  }
  // Call from the owner process's existing session/token lifecycle (including
