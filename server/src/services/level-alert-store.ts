@@ -40,7 +40,12 @@ export class LevelAlertStore{
  create(owner:string,d:Definition,now=Date.now()):string|null{
   if(!valid(d))return null;
   return this.db.transaction(()=>{
-   if(this.list(owner).length>=100||d.drawing&&this.db.prepare('SELECT 1 FROM rr_level_alert_drawings WHERE drawing_id=?').get(d.drawing.id))return null;
+   if(d.drawing){
+    const existing=this.list(owner).find(a=>a.drawing_id===d.drawing!.id);
+    if(existing)return existing.provider===d.market.provider&&existing.source_id===d.market.sourceId&&existing.contract_id===d.market.contractId&&existing.level===d.level&&existing.direction===d.direction&&existing.name===d.name&&existing.drawing_type===d.drawing.type&&existing.drawing_time===d.drawing.time?existing.id:null;
+    if(this.db.prepare('SELECT 1 FROM rr_level_alert_drawings WHERE drawing_id=?').get(d.drawing.id))return null;
+   }
+   if(this.list(owner).length>=100)return null;
    const id=randomUUID();
    this.db.prepare("INSERT INTO rr_level_alerts(id,owner,name,provider,source_id,contract_id,direction,level,status,created_at) VALUES (?,?,?,?,?,?,?,?,'armed',?)").run(id,owner,d.name,d.market.provider,d.market.sourceId,d.market.contractId,d.direction,d.level,now);
    if(d.drawing)this.db.prepare('INSERT INTO rr_level_alert_drawings VALUES (?,?,?,?)').run(id,d.drawing.id,d.drawing.type,d.drawing.time);

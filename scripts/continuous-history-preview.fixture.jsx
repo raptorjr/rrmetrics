@@ -134,9 +134,31 @@ function DrawingFixture(){
   return <div ref={host} data-drawing-fixture style={{width:'100%',height:500}}/>;
 }
 
+
+function ScannerChartFixture(){
+ const bars=React.useMemo(()=>Array.from({length:60},(_,i)=>candle(cutoff+i*60,3800+i/10)),[]);
+ const series=React.useMemo(()=>({MGC:{candles:bars,baseTimeframe:'1m',price:bars.at(-1).close,status:'Connected'}}),[bars]);
+ return <section data-scanner-chart-fixture data-live-workspace="true" className="relative flex flex-col" style={{height:500}}>
+  <Grid liveMode fullHeight chartAlertSourceId="scanner-fixture" chartAlertsVisible onManageChartAlerts={()=>{}} ticker="MGC" executionMarket={market} markets={[market]}
+    marketSeries={series} baseCandles={bars} baseTimeframe="1m" timeframe="1m" availableTimeframes={market.availableTimeframes}
+    replayTime={cutoff+3600} spec={{tickSize:.1,pointValue:10}} currentPrice={bars.at(-1).close}/>
+ </section>;
+}
+// Fixture-only introspection of the actual Grid, without a production
+// debug endpoint. The test drives the public drawing API and selection event.
+const originalGetWidgets=ChartWidgetGrid.prototype.getWidgets;
+ChartWidgetGrid.prototype.getWidgets=function(...args){
+ const widgets=originalGetWidgets.apply(this,args);
+ if(document.querySelector('[data-scanner-chart-fixture]')&&widgets[0]?.getSymbol()==='MGC'){
+  const grid=this;
+  window.scannerChart=()=>grid.getWidgets()[0]?.getChart();
+ }
+ return widgets;
+};
+
 function Fixture() {
   const [live,setLive]=React.useState(false),[virtualDaily,setVirtualDaily]=React.useState(false);
-  const [provider,setProvider]=React.useState(false);
+  const [provider,setProvider]=React.useState(false),[scanner,setScanner]=React.useState(false);
   const [open, setOpen] = React.useState(false),[drawing,setDrawing]=React.useState(false),[navigation,setNavigation]=React.useState(false);
   return <>
     <ProviderConnectionSwitch label="Fixture provider" active={provider} status={provider?'Connected':'Disconnected'} onToggle={async next=>setProvider(next)}/>
@@ -148,6 +170,8 @@ function Fixture() {
     {navigation&&<NavigationFixture onExit={()=>setNavigation(false)}/>}
     <button type="button" onClick={()=>{setLive(false);setVirtualDaily(false);setDrawing(v=>!v);}}>{drawing?'Close drawing fixture':'Open drawing fixture'}</button>
     {drawing&&<DrawingFixture/>}
+    <button type="button" onClick={()=>{setLive(false);setDrawing(false);setVirtualDaily(false);setScanner(v=>!v);}}>{scanner?'Close scanner chart fixture':'Open scanner chart fixture'}</button>
+    {scanner&&<ScannerChartFixture/>}
     <button type="button" onClick={() => setOpen(true)}>Open MGC preview</button>
     {open && <ContinuousHistoryPreview connectionId={1}
       market={{ contractId: 'CON.F.US.MGC.G27', marketKey: 'F.US.MGC' }}

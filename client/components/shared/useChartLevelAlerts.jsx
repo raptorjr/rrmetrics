@@ -41,7 +41,7 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
  };
  const sync=()=>{
   const c=config.current;
-  if(!c.sourceId||!c.visible||!c.ready.current||!latest.current||pending.current||failed.current||pointer.current||draftRef.current||document.querySelector('dialog[open],.tcw-dialog:not([hidden])'))return;
+  if(!c.sourceId||!c.visible||!c.ready.current||!latest.current||pending.current||failed.current||pointer.current||draftRef.current||document.querySelector('dialog[open]')||[...document.querySelectorAll('.tcw-dialog')].some(el=>el.getClientRects().length>0))return;
   for(const w of c.gridRef.current?.getWidgets()||[]){
    if(!c.canRead(w))continue;
    const key=c.marketFor(w.getSymbol())?.key;
@@ -59,7 +59,7 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
   const row=linkedRows(latest.current,c.sourceId,contractId).find(a=>a.drawing_id===id);
   if(!row)return;
   const d=levelDrawing(widget.getChart().getDrawings().find(d=>d.id===id));
-  if(kind!=='drawingRemove'&&(!d||d.level===row.level&&d.time===row.drawing_time))return;
+  if(kind!=='drawingRemove'&&(!d||!pending.current&&d.level===row.level&&d.time===row.drawing_time))return;
   const body={sourceId:c.sourceId,contractId,drawingId:id,removed:kind==='drawingRemove',...(d?{level:d.level,time:d.time}:{})};
   // The chart emits update at completed drags and on drawing editor changes.
   // Serialize the actual event, never infer deletion from layout restoration.

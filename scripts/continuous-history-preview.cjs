@@ -29,6 +29,8 @@ async function verifyPreview() {
       : {});
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = [];
+    // HTTP-intercepted fixture only; production requires trusted HTTPS.
+    await page.addInitScript(()=>{if(!crypto.randomUUID)crypto.randomUUID=()=> '12345678-1234-4234-9234-123456789abc';});
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => {
       if (message.type() === 'error') errors.push(message.text());
@@ -45,6 +47,8 @@ async function verifyPreview() {
     const navStart=Date.UTC(2026,0,5,15),navEnd=navStart+119*60000,navSource='c'.repeat(64);
     const navBars=Array.from({length:120},(_,i)=>({timestamp:navStart+i*60000,open:20000+i*.25,high:20000+i*.25+.5,low:20000+i*.25-.5,close:20000+i*.25,volume:10}));
     let navRevision=0,navCheckpoint=null,navIndexReads=0;
+    const scanner={liveEnabled:true,schedulerStarted:true,devices:1,sources:[{id:'scanner-fixture',enabled:true,monitoringEnabled:true,contracts:[{contract_id:'CON.F.US.MGC.G27',name:'MGC'}]}],alerts:[]};
+    let scannerRequests=[];
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== 'http://preview.test') return route.abort();
@@ -66,6 +70,19 @@ async function verifyPreview() {
       if(url.pathname==='/api/backtesting/order-ticket-preferences')return route.fulfill({json:{settings:{presets:[1,2,3,5,10]}}});
       if(url.pathname==='/api/backtesting/concentration-settings')return route.fulfill({json:{profileKey:'fixture',settings:{...require('../client/utils/concentrationTimer').DEFAULT_SETTINGS,enabled:false}}});
       if(url.pathname==='/api/strategies/published')return route.fulfill({json:{strategies:[]}});
+      if(url.pathname.startsWith('/api/level-alerts/')){
+        const action=url.pathname.split('/').at(-1),body=route.request().postDataJSON();
+        if(action!=='status')scannerRequests.push({action,body});
+        if(action==='create'){
+          assert.equal(body.sourceId,'scanner-fixture');assert.equal(body.contractId,'CON.F.US.MGC.G27');
+          scanner.alerts.push({id:'fixture-alert',source_id:body.sourceId,contract_id:body.contractId,drawing_id:body.drawing.id,drawing_type:body.drawing.type,drawing_time:body.drawing.time,level:body.level,name:body.name,direction:body.direction,status:'armed'});
+        }else if(action==='drawing-change'){
+          const a=scanner.alerts.find(a=>a.drawing_id===body.drawingId);assert.ok(a);
+          if(body.removed){a.drawing_id=null;a.status='paused';}
+          else{a.level=body.level;a.drawing_time=body.time;}
+        }else assert.equal(action,'status');
+        return route.fulfill({json:scanner});
+      }
       if (url.pathname.startsWith('/api/') && url.pathname !== '/api/live/market-continuous-preview') return route.fulfill({json:{}});
       assert.equal(url.pathname, '/api/live/market-continuous-preview');
       const request=route.request().postDataJSON(),tf=request.timeframe??'1d';
@@ -338,6 +355,38 @@ async function verifyPreview() {
     await grip.dblclick();
     assert.equal(await draw.locator('.tcw-sel-toolbar--docked:not([hidden])').count(),0);
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rr:shared-drawing-controls:v1:selection-toolbar'))),null);
+    await page.getByRole('button',{name:'Close drawing fixture'}).click();
+    await page.setViewportSize({width:1280,height:900});
+    await page.getByRole('button',{name:'Open scanner chart fixture'}).click();
+    await page.waitForFunction(()=>window.scannerChart?.()?.getData().length>=60);
+    await page.evaluate(()=>{
+      const chart=window.scannerChart(),id=chart.addDrawing({type:'horizontalLine',anchors:[{time:chart.getData()[30].time,price:3820}]});
+      if(!chart.selectDrawing(id))throw Error('Cannot select scanner fixture line');
+    });
+    const bell=page.getByRole('button',{name:'Set price alert on drawing'});
+    await bell.waitFor();
+    await page.waitForFunction(()=>{const b=document.querySelector('[aria-label="Set price alert on drawing"]');return b&&!b.disabled;});
+    await bell.click();
+    const createAlert=page.getByRole('dialog',{name:'Price alert from drawing'});
+    await createAlert.getByLabel('Alert name').fill('Chart fixture');
+    await createAlert.getByRole('button',{name:'Create alert',exact:true}).click();
+    await createAlert.waitFor({state:'detached'});
+    await page.waitForFunction(()=>window.scannerChart().getDrawings().some(d=>d.id.startsWith('rr-level-')));
+    assert.equal(scanner.alerts.length,1);assert.equal(scanner.alerts[0].level,3820);
+    const link=scanner.alerts[0].drawing_id;
+    await page.evaluate(id=>{const chart=window.scannerChart(),d=chart.getDrawings().find(x=>x.id===id);chart.updateDrawing(id,{anchors:[{...d.anchors[0],price:3821}]});},link);
+    await page.waitForFunction(()=>window.scannerChart().getDrawings().some(d=>d.anchors[0].price===3821));
+    for(let i=0;i<100&&scanner.alerts[0].level!==3821;i++)await page.waitForTimeout(50);
+    assert.equal(scanner.alerts[0].level,3821);
+    await page.getByRole('button',{name:'Close scanner chart fixture'}).click();
+    await page.evaluate(()=>{delete window.scannerChart;});
+    await page.setViewportSize({width:393,height:852});
+    await page.getByRole('button',{name:'Open scanner chart fixture'}).click();
+    await page.waitForFunction(id=>window.scannerChart?.()?.getDrawings().some(d=>d.id===id&&d.anchors[0].price===3821),link);
+    await page.evaluate(id=>window.scannerChart().removeDrawing(id),link);
+    for(let i=0;i<100&&scanner.alerts[0].status!=='paused';i++)await page.waitForTimeout(50);
+    assert.equal(scanner.alerts[0].status,'paused');assert.equal(scanner.alerts[0].drawing_id,null);
+    assert.equal(scannerRequests.filter(r=>r.action==='create').length,1);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

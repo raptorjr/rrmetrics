@@ -79,7 +79,7 @@ test('chart links persist exact scope, move without old baseline, and detach on 
  const {db,store}=fixture();try{
  const drawing={id:'rr-level-12345678-1234-1234-1234-123456789abc',type:'horizontalRay' as const,time:1700000000};
  const id=store.create('owner',{...d,drawing})!;
- assert.ok(id);assert.equal(store.create('owner',{...d,drawing}),null);
+ assert.ok(id);assert.equal(store.create('owner',{...d,drawing}),id);assert.equal(store.create('owner',{...d,drawing,level:200}),null);
  assert.equal(new LevelAlertStore(db).list('owner')[0].drawing_id,drawing.id);
  assert.equal(store.edit('owner',id,{...d,level:200}),false);
  store.recordTrades('owner',market,[tick(1,99)]);
