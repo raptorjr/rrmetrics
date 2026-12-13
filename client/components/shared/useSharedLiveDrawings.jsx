@@ -51,16 +51,17 @@ function useSharedLiveDrawings({sourceId,visible,gridRef,ready,marketFor,remembe
  };
  const read=async s=>{
   if(s.reading||s.writing||s.pending&&s.server||s.conflict)return;
+  const prior=s.server;
   s.reading=true;changed();
   try{
    const {value}=await request('read',{sourceId:s.source,contractId:s.contract});
    // A local edit before the initial load must never replace an unseen
    // server set. Retain it and require an explicit resolution.
-   if(s.pending&&!s.server){s.conflict=true;s.error='Drawings were edited before synchronization finished. Choose which version to keep.';}
+   if(s.pending&&(!prior||prior.revision!==value.revision)){s.conflict=true;s.error='Drawings changed while synchronizing. Your edits are retained locally; choose which version to keep.';}
    else s.error='';
    s.server=value;
   }catch(e){s.error=e.message||'Could not load shared drawings.';}
-  finally{s.reading=false;apply(s);changed();}
+  finally{s.reading=false;apply(s);changed();if(s.pending&&!s.conflict&&!s.error)void flush(s);}
  };
  const capture=w=>{
   const c=config.current;if(applyRef.current||!c.visible||!c.sourceId||!c.ready.current||!c.canRead(w))return;
@@ -84,7 +85,7 @@ function useSharedLiveDrawings({sourceId,visible,gridRef,ready,marketFor,remembe
  useEffect(()=>{
   mounted.current=true;
   if(!sourceId||!visible)return()=>{mounted.current=false;};
-  const down=()=>{pointer.current=true;},up=()=>{pointer.current=false;tick();};
+  const down=()=>{pointer.current=true;},up=()=>{pointer.current=false;queueMicrotask(tick);};
   window.addEventListener('pointerdown',down,true);window.addEventListener('pointerup',up,true);window.addEventListener('pointercancel',up,true);
   const timer=setInterval(()=>{
    const c=config.current;if(!c.visible)return;
@@ -100,6 +101,18 @@ function useSharedLiveDrawings({sourceId,visible,gridRef,ready,marketFor,remembe
  const ui=visible&&sourceId&&(issue||loading)?<div className="shrink-0 border-b border-border px-2 py-1 text-xs text-warning" role="status">
   {issue?<><span>{issue.error}</span>{issue.conflict?<><button type="button" className="ml-2 underline" onClick={()=>{issue.pending=null;issue.conflict=false;issue.error='';apply(issue);changed();}}>Use shared drawings</button><button type="button" className="ml-2 underline" onClick={()=>{issue.conflict=false;void flush(issue);}}>Keep my drawings</button></>:<button type="button" className="ml-2 underline" onClick={()=>{issue.error='';if(issue.pending&&issue.server)void flush(issue);else void read(issue);}}>Retry</button>}</>:<>Synchronizing chart drawings…</>}
  </div>:null;
- return {event:(w,kind,id)=>{if(!isLinkedId(id))capture(w);},converted:capture,ui,ready:w=>{const c=config.current,key=c.marketFor(w?.getSymbol())?.key;return !c.sourceId||!c.visible||!!(key&&get(c.sourceId,key).server&&!get(c.sourceId,key).error);}};
+ const stateFor=w=>{const c=config.current,key=w&&c.marketFor(w.getSymbol())?.key;return c.sourceId&&key?get(c.sourceId,key):null;};
+ const settled=s=>!!(s?.server&&!s.pending&&!s.writing&&!s.error&&!s.conflict);
+ return {event:(w,kind,id)=>{if(!isLinkedId(id))capture(w);},ui,
+  ready:w=>settled(stateFor(w)),
+  linkDefinition:(w,id)=>{const s=stateFor(w);return settled(s)&&s.server.drawings.some(d=>d.id===id)?{originalDrawingId:id,revision:s.server.revision}:null;},
+  converted:(w,value)=>{
+   const s=stateFor(w);if(!s||!acceptSharedDrawingResponse(value))return;
+   // Conversion was committed atomically on the server. A concurrent local
+   // edit must not be overwritten; keep its draft and surface the conflict.
+   if(s.pending){s.conflict=true;s.error='Drawings changed during alert creation. Choose which version to keep.';}
+   s.server=value;apply(s);changed();
+  }
+ };
 }
 module.exports=useSharedLiveDrawings;

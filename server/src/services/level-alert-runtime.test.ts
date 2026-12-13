@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {readSharedLiveDrawings,writeSharedLiveDrawings} from '../db/live-shared-drawings';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {Hono} from 'hono';
@@ -11,7 +12,7 @@ import type {MarketNotice} from './shared-market-hub';
 const site={origin:'https://rr.example',rpId:'rr.example'},owner='owner',secret='b'.repeat(64);
 test('authenticated scanner API defaults off, validates exact markets, and delivers a simulated crossing',async()=>{
  const db=new Database(':memory:');db.pragma('foreign_keys=ON');
- db.exec("CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('owner'),('other'); CREATE TABLE broker_connections(id TEXT PRIMARY KEY,owner TEXT,broker TEXT,label TEXT,created_at TEXT); INSERT INTO broker_connections VALUES ('one','owner','projectx','Topstep','2026-01-01'),('other-source','other','projectx','Other','2026-01-01'); CREATE TABLE projectx_connections(broker_connection_id TEXT PRIMARY KEY); INSERT INTO projectx_connections VALUES ('one'),('other-source'); CREATE TABLE live_provider_settings(broker_connection_id TEXT PRIMARY KEY,enabled INTEGER); CREATE TABLE projectx_market_contracts(broker_connection_id TEXT,contract_id TEXT,name TEXT,tick_size REAL,last_active INTEGER); INSERT INTO projectx_market_contracts VALUES ('one','A','Gold',0.1,1),('other-source','B','Other',0.1,1),('one','OLD','Expired',0.1,0)");
+ db.exec("CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('owner'),('other'); CREATE TABLE broker_connections(id TEXT PRIMARY KEY,owner TEXT,broker TEXT,label TEXT,created_at TEXT); INSERT INTO broker_connections VALUES ('one','owner','projectx','Topstep','2026-01-01'),('other-source','other','projectx','Other','2026-01-01'); CREATE TABLE projectx_connections(broker_connection_id TEXT PRIMARY KEY); INSERT INTO projectx_connections VALUES ('one'),('other-source'); CREATE TABLE live_provider_settings(broker_connection_id TEXT PRIMARY KEY,enabled INTEGER); CREATE TABLE replay_chart_settings(user_id TEXT PRIMARY KEY,settings_json TEXT); CREATE TABLE projectx_market_contracts(broker_connection_id TEXT,contract_id TEXT,name TEXT,tick_size REAL,last_active INTEGER); INSERT INTO projectx_market_contracts VALUES ('one','A','Gold',0.1,1),('other-source','B','Other',0.1,1),('one','OLD','Expired',0.1,0)");
  const auth=deviceStore(db),session=auth.registerVerifiedAndIssueSession(owner,{id:'phone',name:'Phone',publicKey:Uint8Array.of(1),counter:0,...site});
  let sink:(n:MarketNotice)=>void=()=>{},opens=0,sends=0,live=true;
  const runtime=new LevelAlertRuntime(db,secret,()=>site.origin,()=>live,async(_g,ids)=>({version:'fixture',contracts:ids,authorized:()=>live,acquire:(_ids,allowed,notice)=>{opens++;sink=n=>{if(allowed())notice(n);};return {ready:Promise.resolve(true),release:()=>{}};}}),Date.now,async()=>{sends++;return new Response(null,{status:201});});
@@ -39,6 +40,15 @@ test('authenticated scanner API defaults off, validates exact markets, and deliv
  const id=runtime.alerts.list(owner)[0].id,event=runtime.alerts.events(owner,id)[0];
  assert.equal(runtime.delivery.list(owner,event.id)[0].status,'accepted');
  assert.equal((await post('events',{id})).status,200);
+ const original={id:'tc_drawing_1',type:'horizontalLine',anchors:[{price:110,time:1700000000000}]};
+ assert.ok(writeSharedLiveDrawings(db,owner,'one','A',0,[original]));
+ const linked={...definition,level:110,name:'Linked',drawing:{id:'rr-level-12345678-1234-4234-9234-123456789abc',type:'horizontalLine',time:1700000000000},shared:{originalDrawingId:original.id,revision:1}};
+ assert.equal((await post('create',{...linked,shared:{...linked.shared,revision:0}})).status,409);
+ assert.equal(readSharedLiveDrawings(db,owner,'one','A')?.drawings.length,1);
+ assert.equal((await post('create',linked)).status,200);
+ assert.deepEqual(readSharedLiveDrawings(db,owner,'one','A')?.drawings,[]);
+ assert.equal((await post('create',linked)).status,200);
+ assert.equal(runtime.alerts.list(owner).filter(a=>a.drawing_id===linked.drawing.id).length,1);
  live=false;assert.equal((await post('arm',{id})).status,403);assert.equal((await post('disable',{sourceId:'one'})).status,200);
  }finally{runtime.close();db.close();}
 });

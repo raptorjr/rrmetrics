@@ -83,13 +83,15 @@ async function verifyPreview() {
         if(action!=='status')scannerRequests.push({action,body});
         if(action==='create'){
           assert.equal(body.sourceId,'scanner-fixture');assert.equal(body.contractId,'CON.F.US.MGC.G27');
+          assert.equal(body.shared.revision,sharedDrawings.revision);assert.ok(sharedDrawings.drawings.some(d=>d.id===body.shared.originalDrawingId));
+          sharedDrawings={revision:sharedDrawings.revision+1,drawings:sharedDrawings.drawings.filter(d=>d.id!==body.shared.originalDrawingId)};
           scanner.alerts.push({id:'fixture-alert',source_id:body.sourceId,contract_id:body.contractId,drawing_id:body.drawing.id,drawing_type:body.drawing.type,drawing_time:body.drawing.time,level:body.level,name:body.name,direction:body.direction,status:'armed'});
         }else if(action==='drawing-change'){
           const a=scanner.alerts.find(a=>a.drawing_id===body.drawingId);assert.ok(a);
           if(body.removed){a.drawing_id=null;a.status='paused';}
           else{a.level=body.level;a.drawing_time=body.time;}
         }else assert.equal(action,'status');
-        return route.fulfill({json:scanner});
+        return route.fulfill({json:action==='create'?{...scanner,sharedDrawings}:scanner});
       }
       if (url.pathname.startsWith('/api/') && url.pathname !== '/api/live/market-continuous-preview') return route.fulfill({json:{}});
       assert.equal(url.pathname, '/api/live/market-continuous-preview');

@@ -1,4 +1,5 @@
 import {Hono} from 'hono';
+import {readSharedLiveDrawings,writeSharedLiveDrawings} from '../db/live-shared-drawings';
 import {getCookie} from 'hono/cookie';
 import type {Env,AuthContext} from '../bindings';
 import {configuredDeviceSite,DEVICE_COOKIE,readDeviceSession} from '../middleware/device-auth';
@@ -64,6 +65,27 @@ export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDev
     // Limit the independent scanner contract set to the provider capacity.
     const distinct=new Set(runtime.alerts.list(owner).filter(a=>(action!=='edit'||a.id!==body.id)&&a.source_id===sourceId&&a.status==='armed').map(a=>a.contract_id));distinct.add(contractId);
     if(distinct.size>12)return c.json({error:'Market subscription limit reached.'},409);
+    if(body.drawing!==undefined){
+     const shared=body.shared;
+     if(!shared||!text(shared.originalDrawingId,200)||!Number.isSafeInteger(shared.revision)||shared.revision<0)return c.json({error:'A saved shared drawing is required.'},400);
+     const result=db.transaction(()=>{
+      const current=readSharedLiveDrawings(db,owner,sourceId,contractId);
+      if(!current)return null;
+      const existing=runtime.alerts.list(owner).find(a=>a.drawing_id===body.drawing.id);
+      // Retry of a successful but unacknowledged conversion: never delete
+      // an ordinary drawing again, even if its ID has been reused.
+      if(existing)return runtime.alerts.create(owner,d)?current:null;
+      if(current.revision!==shared.revision)return null;
+      const original=current.drawings.find(x=>x.id===shared.originalDrawingId);
+      if(!original||original.type!==body.drawing.type||original.paneId!=null||original.anchors?.length!==1||original.anchors[0]?.price!==level||original.anchors[0]?.time!==body.drawing.time)return null;
+      if(!runtime.alerts.create(owner,d))return null;
+      const saved=writeSharedLiveDrawings(db,owner,sourceId,contractId,current.revision,current.drawings.filter(x=>x.id!==original.id));
+      if(!saved||saved.conflict)throw Error('Drawing conversion conflict');
+      return saved.value;
+     })();
+     if(!result)return c.json({error:'Shared drawing changed or alert unavailable. Refresh and select the line again.'},409);
+     return c.json({...runtime.status(owner,site.origin),sharedDrawings:result});
+    }
     const ok=action==='create'?runtime.alerts.create(owner,d):text(body.id,128)&&runtime.alerts.edit(owner,body.id,d);
     if(!ok)return c.json({error:'Alert unavailable or alert limit reached.'},409);
     return status();

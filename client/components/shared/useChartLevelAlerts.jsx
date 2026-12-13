@@ -8,10 +8,10 @@ const request=async(action,body={},signal)=>{
  const value=await r.json();if(!r.ok)throw Error(value.error||'Scanner request failed.');return value;
 };
 const btn='rounded-md border border-border bg-bg-input px-3 py-2 text-sm disabled:opacity-40';
-function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,canRead,revision,active,onManage,onConverted,sharedReady}){
+function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,canRead,revision,active,onManage,onConverted,sharedReady,sharedDefinition}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[selectionRevision,redraw]=useState(0);
  const latest=useRef(null),pending=useRef(0),serial=useRef(Promise.resolve()),reading=useRef(null),failed=useRef(null),live=useRef(false),pointer=useRef(false),draftRef=useRef(null),config=useRef(null);
- config.current={sourceId,visible,gridRef,ready,marketFor,remember,canRead,onManage,onConverted,sharedReady};
+ config.current={sourceId,visible,gridRef,ready,marketFor,remember,canRead,onManage,onConverted,sharedReady,sharedDefinition};
  draftRef.current=draft;
  const publish=value=>{latest.current=value;if(live.current)setData(value);};
  useEffect(()=>{
@@ -81,16 +81,18 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
   if(!draft||busy||!draft.name.trim())return;
   const c=config.current,old=draft.widget.getChart().getDrawings().find(d=>d.id===draft.d.id),current=levelDrawing(old);
   if(!c.canRead(draft.widget)||draft.widget.getSymbol()!==draft.symbol||!current||current.level!==draft.d.level||current.time!==draft.d.time){setError('The selected drawing changed. Select it again.');setDraft(null);return;}
+  const shared=c.sharedDefinition?.(draft.widget,current.id);
+  if(!shared){setError('The drawing has not finished synchronizing. Retry when it is saved.');return;}
   const id='rr-level-'+crypto.randomUUID();
-  const body={sourceId,contractId:draft.key,name:draft.name.trim(),direction:draft.direction,level:current.level,drawing:{id,type:current.type,time:current.time}};
-  void mutate('create',body,()=>{
+  const body={sourceId,contractId:draft.key,name:draft.name.trim(),direction:draft.direction,level:current.level,drawing:{id,type:current.type,time:current.time},shared};
+  void mutate('create',body,value=>{
    for(const peer of c.gridRef.current?.getWidgets()||[]){
     if(peer.getSymbol()!==draft.symbol)continue;
     const ch=peer.getChart(),all=ch.getDrawings();
     if(all.some(d=>d.id===current.id))ch.setDrawings(all.map(d=>d.id===current.id?{...d,id}:d));
     c.remember(peer,peer.getSymbol());
    }
-   if(c.gridRef.current?.getWidgets().includes(draft.widget))c.onConverted?.(draft.widget);
+   if(c.gridRef.current?.getWidgets().includes(draft.widget))c.onConverted?.(draft.widget,value.sharedDrawings);
    if(live.current)setDraft(null);
   });
  };
