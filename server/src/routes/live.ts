@@ -15,9 +15,8 @@ import {validateLiveEntryStrategy,saveLiveEntryStrategy} from '../db/live-strate
 import {validateLiveEntryDrawing,saveLiveEntryDrawing} from '../db/live-drawing-evidence';
 import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions,readProjectXJournalDrawingEvidence,accessProjectXJournalReview,projectXJournalReviewSummaries} from '../services/ProjectXJournalStatistics';
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents,createUserRelayWake } from '../services/ProjectXUserMirror';
-import {createProjectXMarketAdapter,createProjectXNoticeBuffer,projectXSharedMarketHub} from '../services/ProjectXSharedMarketAdapter';
-import type {MarketLease} from '../services/shared-market-hub';
-import type {HubTerminal} from '../services/ProjectXServerHub';
+import {createProjectXNoticeBuffer} from '../services/ProjectXSharedMarketAdapter';
+import {projectXMarketSessions,marketConnectionKey,expireLiveProviderToken,liveStoredTokenState,liveStoredTokenCurrent,type ProjectXMarketLease} from '../services/ProjectXMarketSessions';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
 import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
 import {projectXMarketKey,observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,inspectMnqRegistry,registerSampleVerifiedMnqMap,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
@@ -253,24 +252,6 @@ live.post('/api/live/mirror-settings',async c=>{
 // WebSockets are an explicit read-only test mode. Never open either hub
 // for REST connections or silently re-authenticate on a stream failure.
 const userStreamActive=new Set<string>(),marketStreamActive=new Set<string>();
-const marketConnectionCooldown=new Map<string,number>();
-// Conditional invalidation cannot expire a newer token installed by the
-// existing journal authentication path while the old hub was closing.
-function expireLiveProviderToken(db:Db,id:string,encryptedToken:string){
- db.prepare('UPDATE projectx_connections SET token_expires_at=? WHERE broker_connection_id=? AND access_token=?').run(new Date(0).toISOString(),id,encryptedToken);
-}
-function liveStoredTokenState(db:Db,id:string,encryptedToken:string){
- const row=db.prepare('SELECT access_token,token_expires_at FROM projectx_connections WHERE broker_connection_id=?').get(id) as {access_token:string;token_expires_at:string}|undefined;
- if(!row?.access_token||!validMirrorTokenExpiry(row.token_expires_at))return 'expired';
- return row.access_token===encryptedToken?'current':'renewed';
-}
-const liveStoredTokenCurrent=(db:Db,id:string,encryptedToken:string)=>liveStoredTokenState(db,id,encryptedToken)==='current';
-function marketConnectionKey(username:string){return createHash('sha256').update(username.trim().toLowerCase()).digest('hex');}
-function marketCooldown(key:string){return Math.max(0,(marketConnectionCooldown.get(key)??0)-Date.now());}
-function setMarketCooldown(key:string,ms:number){
- for(const [id,until] of marketConnectionCooldown)if(until<=Date.now())marketConnectionCooldown.delete(id);
- marketConnectionCooldown.set(key,Date.now()+Math.max(60000,Math.min(86400000,ms)));
-}
 live.post('/api/live/mirror-events',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId;
  if(body?.transport!=='websocket'||typeof id!=='string'||!id||id.length>128)return c.json({error:'Explicit WebSocket mode required.'},400);
@@ -667,11 +648,11 @@ live.post('/api/live/market-events',async c=>{
  if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired.'},401);
  if(typeof px.username!=='string'||!px.username.trim())return c.json({error:'Stored provider identity unavailable.'},401);
  const marketKey=marketConnectionKey(px.username);
- const limited=()=>{const retryAfterMs=marketCooldown(marketKey);c.header('Retry-After',String(Math.ceil(retryAfterMs/1000)));return c.json({error:'Market Hub connection limit reached.',retryAfterMs},429);};
- if(marketCooldown(marketKey)>0)return limited();
+ const limited=()=>{const retryAfterMs=projectXMarketSessions.cooldown(marketKey);c.header('Retry-After',String(Math.ceil(retryAfterMs/1000)));return c.json({error:'Market Hub connection limit reached.',retryAfterMs},429);};
+ if(projectXMarketSessions.cooldown(marketKey)>0)return limited();
  if(marketStreamActive.has(marketKey))return c.json({error:'A Market stream is already open for this provider user.'},409);
  const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
- if(marketCooldown(marketKey)>0)return limited();
+ if(projectXMarketSessions.cooldown(marketKey)>0)return limited();
  if(marketStreamActive.has(marketKey))return c.json({error:'A Market stream is already open for this provider user.'},409);
  const accessAuthorized=()=>liveRequestAuthorized(c)&&liveProviderEnabled(db,id);
  const authorized=()=>accessAuthorized()&&liveStoredTokenCurrent(db,id,px.access_token!);
@@ -680,32 +661,24 @@ live.post('/api/live/market-events',async c=>{
  c.header('X-Accel-Buffering','no');
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createProjectXNoticeBuffer();
-  const scope={owner:user.id,provider:'projectx',identity:marketKey,sourceId:id};
-  let terminal:HubTerminal|null=null,reason='Provider stream ended';
-  // Provider authorization is independent of the browser lease. Browser
-  // access still gates every event and the existing SSE endpoint.
-  const providerAuthorized=()=>liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,px.access_token!);
-  const adapter=createProjectXMarketAdapter({scope,token,authorized:providerAuthorized,onEnd:end=>{
-   terminal=end.terminal;reason=end.reason;
-   if(terminal?.code==='session-revoked')expireLiveProviderToken(db,id,px.access_token!);
-   if(terminal?.code==='rate-limited')setMarketCooldown(marketKey,terminal.retryAfterMs??60000);
-  }});
-  let lease:MarketLease|null=null;
+  let reason='Provider stream ended';
+  let lease:ProjectXMarketLease|null=null;
   const send=async(status:string,detail?:string,retryAfterMs?:number)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(detail?{reason:detail}:{}),...(retryAfterMs!==undefined?{retryAfterMs}:{})})});};
   stream.onAbort(()=>{controller.abort();lease?.release();});
   const finish=async()=>{
    if(controller.signal.aborted)return;
-   const code=terminal?.code;
+   const ending=lease?.end();
+   const code=ending?.terminal?.code;
    if(accessAuthorized()&&liveStoredTokenState(db,id,px.access_token!)==='renewed')return send('disconnected','Stored provider session renewed');
    if(code==='session-revoked'||!authorized())return send('revoked','Provider session revoked');
    if(code==='market-replaced')return send('replaced','Market data replaced');
-   if(code==='rate-limited')return send('rate-limited','Market Hub connection limit reached',marketCooldown(marketKey));
-   return send('disconnected',events.failed()?'Market event buffer overflow or continuity lost':reason);
+   if(code==='rate-limited')return send('rate-limited','Market Hub connection limit reached',projectXMarketSessions.cooldown(marketKey));
+   return send('disconnected',events.failed()?'Market event buffer overflow or continuity lost':ending?.reason??reason);
   };
   try{
    await send('connecting');
    if(controller.signal.aborted||!authorized())return;
-   lease=projectXSharedMarketHub.subscribe(scope,adapter,ids,()=>!controller.signal.aborted&&authorized(),events.notice);
+   lease=projectXMarketSessions.acquire({db,owner:user.id,sourceId:id,username:px.username,encryptedToken:px.access_token!,token},ids,()=>!controller.signal.aborted&&authorized(),events.notice);
    if(!lease){reason='Market subscription unavailable';await finish();return;}
    if(await lease.ready&&!events.ended()&&authorized()&&!events.failed()){
     await send('connected');let last=Date.now();

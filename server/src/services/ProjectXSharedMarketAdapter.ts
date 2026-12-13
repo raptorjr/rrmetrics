@@ -1,8 +1,7 @@
 import {createRequire} from 'node:module';
 import {openProjectXServerHub,type HubTerminal} from './ProjectXServerHub';
 import {liveHubTerminal,liveStreamFailure} from './LiveStreamDiagnostics';
-import {SharedMarketHub,type MarketAdapter,type MarketScope,type MarketNotice} from './shared-market-hub';
-export const projectXSharedMarketHub=new SharedMarketHub();
+import type {MarketAdapter,MarketScope,MarketNotice} from './shared-market-hub';
 const require=createRequire(import.meta.url);
 type Tick={ms:number;price:number;volume:number};
 type Quote={ms:number;price:number;previousClose?:number};
@@ -77,12 +76,13 @@ export function createProjectXMarketAdapter(options:{
 // rather than letting a chart silently bridge lost trades.
 export function createProjectXNoticeBuffer(max=10000){
  const pending=new Map<string,{contractId:string;trades:Tick[];quote:Quote|null}>();
- let count=0,overflow=false,gap=false,ended=false;
+ let count=0,overflow=false,gap=false,ended=false,started=false;
  const clear=()=>{pending.clear();count=0;};
  return {notice(n:MarketNotice){
   if(overflow||gap||ended)return;
   if(n.kind==='ended'){ended=true;clear();return;}
-  if(n.kind==='gap'){gap=true;clear();return;}
+  if(n.kind==='gap'){if(started){gap=true;clear();}return;}
+  started=true;
   if(count+n.trades.length>max){overflow=true;clear();return;}
   const id=n.market.contractId,item=pending.get(id)??{contractId:id,trades:[],quote:null};
   for(const {ms,price,volume} of n.trades)item.trades.push({ms,price,volume});

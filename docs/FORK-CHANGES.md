@@ -1,3 +1,7 @@
+## Shared ProjectX provider sessions
+
+- Stable process-owned provider session registry shared by future background monitoring and the existing chart relay. Preserve token ownership, expiry, replacement/cooldown and separate consumer authorization. No background monitoring enabled yet.
+
 ## Shared hub Live market relay
 
 - Route the existing authenticated TopstepX chart market stream through the new backend hub, preserving explicit streaming mode, provider authorization, rate limits and SSE response shape. Scanner not enabled yet; live feed acceptance pending.
