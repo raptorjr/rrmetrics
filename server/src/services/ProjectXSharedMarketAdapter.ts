@@ -1,7 +1,8 @@
 import {createRequire} from 'node:module';
 import {openProjectXServerHub,type HubTerminal} from './ProjectXServerHub';
 import {liveHubTerminal,liveStreamFailure} from './LiveStreamDiagnostics';
-import type {MarketAdapter,MarketScope,AdapterEvent,MarketNotice} from './shared-market-hub';
+import {SharedMarketHub,type MarketAdapter,type MarketScope,type MarketNotice} from './shared-market-hub';
+export const projectXSharedMarketHub=new SharedMarketHub();
 const require=createRequire(import.meta.url);
 type Tick={ms:number;price:number;volume:number};
 type Quote={ms:number;price:number;previousClose?:number};

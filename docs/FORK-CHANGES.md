@@ -1,3 +1,7 @@
+## Shared hub Live market relay
+
+- Route the existing authenticated TopstepX chart market stream through the new backend hub, preserving explicit streaming mode, provider authorization, rate limits and SSE response shape. Scanner not enabled yet; live feed acceptance pending.
+
 ## TopstepX shared market adapter (internal)
 
 - Add read-only ProjectX adapter and bounded chart consumer buffer for the common hub; documented unsubscribe methods, exact delivery filtering, terminal state handling and mock tests. Existing production route remains unchanged until integration.

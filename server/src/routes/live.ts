@@ -15,7 +15,9 @@ import {validateLiveEntryStrategy,saveLiveEntryStrategy} from '../db/live-strate
 import {validateLiveEntryDrawing,saveLiveEntryDrawing} from '../db/live-drawing-evidence';
 import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions,readProjectXJournalDrawingEvidence,accessProjectXJournalReview,projectXJournalReviewSummaries} from '../services/ProjectXJournalStatistics';
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents,createUserRelayWake } from '../services/ProjectXUserMirror';
-import {connectMarketMirror,createMarketMirrorEvents} from '../services/ProjectXMarketMirror';
+import {createProjectXMarketAdapter,createProjectXNoticeBuffer,projectXSharedMarketHub} from '../services/ProjectXSharedMarketAdapter';
+import type {MarketLease} from '../services/shared-market-hub';
+import type {HubTerminal} from '../services/ProjectXServerHub';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
 import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
 import {projectXMarketKey,observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,inspectMnqRegistry,registerSampleVerifiedMnqMap,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
@@ -677,35 +679,46 @@ live.post('/api/live/market-events',async c=>{
  marketStreamActive.add(marketKey);
  c.header('X-Accel-Buffering','no');
  return streamSSE(c,async stream=>{
-  const controller=new AbortController(),events=createMarketMirrorEvents(ids);
-  let hub:Awaited<ReturnType<typeof connectMarketMirror>>|undefined;
-  const send=async(status:string,reason?:string,retryAfterMs?:number)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(reason?{reason}:{}),...(retryAfterMs!==undefined?{retryAfterMs}:{})})});};
-  const event=(target:string,args:unknown)=>{events.event(target,args);if(target==='GatewayLogout')expireLiveProviderToken(db,id,px.access_token!);};
-  stream.onAbort(()=>{controller.abort();hub?.close();});
-  const finish=async(error?:unknown)=>{
-   const terminal=liveHubTerminal(error)??hub?.terminal?.();
-   if(events.revoked()||terminal?.code==='session-revoked')expireLiveProviderToken(db,id,px.access_token!);
-   hub?.close();
+  const controller=new AbortController(),events=createProjectXNoticeBuffer();
+  const scope={owner:user.id,provider:'projectx',identity:marketKey,sourceId:id};
+  let terminal:HubTerminal|null=null,reason='Provider stream ended';
+  // Provider authorization is independent of the browser lease. Browser
+  // access still gates every event and the existing SSE endpoint.
+  const providerAuthorized=()=>liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,px.access_token!);
+  const adapter=createProjectXMarketAdapter({scope,token,authorized:providerAuthorized,onEnd:end=>{
+   terminal=end.terminal;reason=end.reason;
+   if(terminal?.code==='session-revoked')expireLiveProviderToken(db,id,px.access_token!);
    if(terminal?.code==='rate-limited')setMarketCooldown(marketKey,terminal.retryAfterMs??60000);
+  }});
+  let lease:MarketLease|null=null;
+  const send=async(status:string,detail?:string,retryAfterMs?:number)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(detail?{reason:detail}:{}),...(retryAfterMs!==undefined?{retryAfterMs}:{})})});};
+  stream.onAbort(()=>{controller.abort();lease?.release();});
+  const finish=async()=>{
    if(controller.signal.aborted)return;
+   const code=terminal?.code;
    if(accessAuthorized()&&liveStoredTokenState(db,id,px.access_token!)==='renewed')return send('disconnected','Stored provider session renewed');
-   if(events.revoked()||terminal?.code==='session-revoked'||!authorized())return send('revoked','Provider session revoked');
-   if(events.replaced()||terminal?.code==='market-replaced')return send('replaced','Market data replaced');
-   if(terminal?.code==='rate-limited')return send('rate-limited','Market Hub connection limit reached',marketCooldown(marketKey));
-   return send('disconnected',events.failed()?'Market event buffer overflow or invalid trade payload':error?liveStreamFailure(error):hub?.failureReason?.()??'Provider stream ended');
+   if(code==='session-revoked'||!authorized())return send('revoked','Provider session revoked');
+   if(code==='market-replaced')return send('replaced','Market data replaced');
+   if(code==='rate-limited')return send('rate-limited','Market Hub connection limit reached',marketCooldown(marketKey));
+   return send('disconnected',events.failed()?'Market event buffer overflow or continuity lost':reason);
   };
   try{
    await send('connecting');
-   hub=await connectMarketMirror(token,ids,controller.signal,event);
-   if(hub.isOpen()&&authorized()&&!events.failed())await send('connected');let last=Date.now();
-   while(!controller.signal.aborted&&hub.isOpen()&&authorized()&&!events.failed()){
-    await stream.sleep(200);if(controller.signal.aborted||!hub.isOpen()||!authorized()||events.failed())break;
-    const batch=events.drain();
-    if(batch.events.length||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:'connected',...batch})});last=Date.now();}
+   if(controller.signal.aborted||!authorized())return;
+   lease=projectXSharedMarketHub.subscribe(scope,adapter,ids,()=>!controller.signal.aborted&&authorized(),events.notice);
+   if(!lease){reason='Market subscription unavailable';await finish();return;}
+   if(await lease.ready&&!events.ended()&&authorized()&&!events.failed()){
+    await send('connected');let last=Date.now();
+    while(!controller.signal.aborted&&authorized()&&!events.ended()&&!events.failed()){
+     await stream.sleep(200);
+     if(controller.signal.aborted||!authorized()||events.ended()||events.failed())break;
+     const batch=events.drain();
+     if(batch.events.length||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:'connected',...batch})});last=Date.now();}
+    }
    }
    await finish();
-  }catch(error){await finish(error).catch(()=>{});}
-  finally{controller.abort();hub?.close();marketStreamActive.delete(marketKey);}
+  }catch(error){reason=liveStreamFailure(error);await finish().catch(()=>{});}
+  finally{controller.abort();lease?.release();marketStreamActive.delete(marketKey);}
  });
 });
 
