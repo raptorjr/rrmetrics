@@ -538,7 +538,7 @@ const ReplayTradeCanvasGrid = ({
           const {from,to}=event.payload;
           if(Number.isFinite(from)&&Number.isFinite(to)&&from<=Math.max(100,to-from))nativePage(widget,true);
         });
-        // New charts start with native Volume. Restoring a saved indicator
+        // New charts start with RR's managed Volume indicator. Restoring a saved indicator
         // list replaces this default, including an intentional removal.
         chart.addIndicator(VOLUME_ID);
         addReplayTradingSettingsButton(widget, () => openSettingsRef.current());
@@ -875,6 +875,11 @@ const ReplayTradeCanvasGrid = ({
   const historyDetails=historySummary.issues.map(p=>'Chart '+p.pane+' · '+p.symbol+' '+p.timeframe+': '+p.details.join('; ')).join('\n');
   const mobileWidget=mobile?marketWidgets[Math.min(activeChart,marketWidgets.length-1)]:null;
   const mobileIntervals=mobileWidget?.getChart().getFeatures().timeframes||[];
+  const openMobileIndicators=()=>{
+    const trigger=hostRef.current?.querySelector('.tcw-grid-active-toolbar button[data-role="indicators"]');
+    if(!mobileWidget||!trigger||trigger.disabled||!mobileWidget.isFeatureOn('toolbar.indicators'))return false;
+    trigger.click();return true;
+  };
   return (
     <>
       {/* Shared toolbar/status bar leave the widget's feature-scoped root. Keep replay-only visibility rules on the workspace. */}
@@ -907,7 +912,7 @@ const ReplayTradeCanvasGrid = ({
           animation: rr-replay-sync-reveal 750ms step-end both;
         }
       `}</style>
-      {mobile&&<MobileChartControls widget={mobileWidget} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} historyWarning={historySummary.issues.length?historySummary.label+' — '+historyDetails:''} revision={gridRevision}/>}
+      {mobile&&<MobileChartControls widget={mobileWidget} onOpenIndicators={openMobileIndicators} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} historyWarning={historySummary.issues.length?historySummary.label+' — '+historyDetails:''} revision={gridRevision}/>}
       <div data-rr-compact-chart={mobile&&!mobileExpanded?'true':undefined} data-rr-mobile-live={mobile&&liveMode?'true':undefined} className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
       {marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
       {historySlot&&historySummary.issues.length>0&&createPortal(

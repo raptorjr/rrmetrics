@@ -378,3 +378,6 @@ Owner requested icon-based last drawing tool (tap repeat, hold picker), timefram
 
 ### Mobile favourites refinement
 Owner accepted compact chart layout and requested long press on timeframe for direct favourites editing, no edit or Close buttons in the quick timeframe popup, and configurable drawing-tool quick picker. Reuse pinned native tool catalogue and runtime descriptor/whitelist checks; keep independent browser-local last used tool and favourites. Tap outside quick dialogs to dismiss without triggering chart actions; native AppModal backdrop dismissal is opt-in only. Preserve desktop and trading guards. Shared revision 238adb0.
+
+### Mobile indicator shortcut
+Owner requested direct indicator access from the compact phone toolbar and confirmed the desire for all custom RR indicators including Sessions. Both phone workspaces use ReplayTradeCanvasGrid with the existing RR volume and session plugins; built-in volume remains disabled, existing defaults unchanged. Invoke the pinned widget's native indicator toolbar trigger (modal uses workspace overlay, not hidden anchor), not a duplicated catalogue or private widget methods. Native picker automatically enumerates registered indicators. Shared revision 238adb0. Browser verification uses frozen demo; iPhone visual acceptance remains manual.

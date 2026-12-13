@@ -1,3 +1,7 @@
+## Mobile indicator shortcut
+
+- Add a single icon to the compact mobile chart toolbar that opens the existing TradeCanvas indicator picker without revealing the full toolbar. The catalogue, search, favourites, templates and indicator settings use the existing widget. The RR Volume (overlay and pane) and Sessions plugins are registered through the shared chart grid, with legacy built-in volume disabled; future registered RR indicators appear automatically. Desktop unchanged. Phone browser fixture verifies RR Volume, Sessions (add) and EMA through the compact shortcut.
+
 ## Mobile favourites refinement
 
 - Tap the current timeframe to show only favourite intervals; hold it (or Down Arrow) to edit favourites directly. The selection popup has no edit/close button; selecting an interval or tapping outside dismisses it. Hold the last drawing icon or tap its chevron to show favourite drawing tools. Star editor includes all 76 native tools supported by the pinned chart, plus eraser, grouped and searchable; the cursor remains available independently. Keep at least one favourite and remember the last used tool independently. Existing device-local preferences migrate automatically; desktop unaffected. More still restores native toolbars. Browser tests exercise long-press suppression, outside dismissal, changed favourites and stored preferences. iOS touch acceptance remains manual.
