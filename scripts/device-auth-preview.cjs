@@ -261,7 +261,8 @@ async function main() {
       const scrollRect=await demo.locator('.rr-mobile-scroll').boundingBox();
       await phone.mouse.move(ticketRect.x+ticketRect.width/2,scrollRect.y+scrollRect.height/2);
       await phone.mouse.wheel(0,180);
-      await phone.waitForFunction(()=>document.querySelector('.rr-mobile-scroll').scrollTop>0);
+      for(let attempt=0;attempt<30&&!(await phone.locator('.rr-mobile-scroll').evaluate(root=>root.scrollTop>0));attempt++)await new Promise(resolve=>setTimeout(resolve,50));
+      assert.ok(await phone.locator('.rr-mobile-scroll').evaluate(root=>root.scrollTop>0),'Wheel should scroll right panel');
       await scrollToSection('positions');
       const visible=await demo.locator('.rr-mobile-scroll').evaluate(root=>{
         const r=root.getBoundingClientRect(),c=root.querySelector('.rr-mobile-chart').getBoundingClientRect(),p=root.querySelector('[data-rr-mobile-section="positions"]').getBoundingClientRect();

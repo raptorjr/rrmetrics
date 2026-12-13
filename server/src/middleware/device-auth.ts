@@ -20,7 +20,7 @@ export function deviceStore(db: AuthContext['db']): DeviceAuthStore {
 
 // No wildcard public API/static directory exemptions. All private data,
 // screenshots and generated application assets pass the same gate.
-const publicGet = new Set(['/device-access', '/assets/deviceAccessBundle.js', '/assets/deviceAccess.css', '/assets/img/logo.svg', '/api/health']);
+const publicGet = new Set(['/device-access', '/assets/deviceAccessBundle.js', '/assets/deviceAccess.css', '/assets/img/logo.svg', '/sw.js', '/manifest.json', '/assets/img/icon-192.png', '/assets/img/icon-512.png', '/api/health']);
 const publicPost = new Set(['/api/device/status', '/api/device/register/options', '/api/device/register/verify',
   '/api/device/login/options', '/api/device/login/verify',
   '/api/device/request/create', '/api/device/request/cancel', '/api/device/request/enroll/options', '/api/device/request/enroll/verify']);

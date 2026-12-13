@@ -10,6 +10,7 @@ const {CsvSandboxPanel,TopstepCsvImportEntry}=require('../settings/CsvSandbox');
 const TradeZellaImportPage = require('./TradeZellaImportPage');
 const HistoricalFuturesProviderPanel = require('../settings/HistoricalFuturesProviderPanel');
 const ThemeSettings=require('../settings/ThemeSettings');
+const NotificationSettings=require('../settings/NotificationSettings');
 const {providerCategories}=require('../../utils/providerCategories');
 
 const TIME_ZONE_OPTIONS = (() => {
@@ -373,7 +374,7 @@ const RobinhoodBrokerSection = ({ hook, expandedBroker, toggleBroker, brokerHead
 
 const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferences, tags, triggerReload }) => {
   const askConfirm=useConfirm();
-  const [activeTab, setActiveTab] = useState('providers');
+  const [activeTab, setActiveTab] = useState(()=>new URLSearchParams(location.search).get('settings')==='notifications'?'notifications':'providers');
   const [providerFilter,setProviderFilter]=useState('All');
   const [message, setMessage] = useState(null);
   const {timeFormat,dateFormat,timeZone}=displayPreferences.settings;
@@ -900,6 +901,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
     { id: 'tags', label: 'Tags' },
     { id: 'preferences', label: 'Preferences' },
     { id: 'security', label: 'Security' },
+    { id: 'notifications', label: 'Notifications' },
   ];
 
   const toggleBroker = (id) => {
@@ -955,7 +957,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 bg-bg-input rounded-lg p-1 w-fit">
+      <div className="flex flex-wrap gap-1 bg-bg-input rounded-lg p-1 w-fit">
         {tabs.map(tab => (
           <button
             key={tab.id}
@@ -1482,6 +1484,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
 
       {activeTab === 'accounts' && <AccountManagementPanel triggerReload={triggerReload} />}
 
+      {activeTab === 'notifications' && <NotificationSettings/>}
       {activeTab === 'security' && <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3"><h3 className="text-sm font-semibold">Passkeys and browser access</h3><p className="text-sm text-text-secondary">Protect RR Metrics with a passkey, manage registered credentials, or lock this browser. Live and Practice use the same verified session after enrollment.</p><a href="/device-access" className="inline-flex rounded-lg border border-border bg-bg-input px-3 py-2 text-sm font-medium">Manage device access</a></section>}
 
       {/* Tags tab */}

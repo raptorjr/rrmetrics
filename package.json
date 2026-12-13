@@ -44,7 +44,8 @@
     "lucide-react": "^1.6.0",
     "papaparse": "^5.5.3",
     "tailwind-merge": "^3.5.0",
-    "ws": "8.23.1"
+    "ws": "8.23.1",
+    "web-push": "3.6.7"
   },
   "devDependencies": {
     "@babel/core": "^7.28.5",

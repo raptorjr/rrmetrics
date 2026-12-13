@@ -1,3 +1,4 @@
+const {AppModal}=require('../shared/AppModal');
 const React=require('react');
 const {useState,useEffect,useRef,useMemo}=React;
 const {formatDateTimeEST}=require('../../utils/dateUtils');
@@ -15,6 +16,7 @@ const {aggregateNativeUnitOrders,enableNativeUnitDrag,nativeMoveIntent}=require(
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const {authFetch}=require('../../helper');
 const {compatibleLiveLayout,selectLiveStartupMarket,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver}=require('../../utils/liveWorkspaceLayout');
+const NotificationSettings=require('../settings/NotificationSettings');
 const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,useMobileCameraSide}=require('../shared/TradingWorkspaceLayout');
 const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
@@ -39,7 +41,7 @@ const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3'
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
 function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,requestChartExecutions,visible,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,right,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',streamComparisonView,getPracticeFastView,readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails,mobile=false}){
- const cameraSide=useMobileCameraSide(mobile);
+ const cameraSide=useMobileCameraSide(mobile),[notificationsOpen,setNotificationsOpen]=useState(false);
  const [marketByAccount,setMarketByAccount]=useState({});
  const [confirmationState,setConfirmationState]=useState(null);
  const [reviewSelection,setReviewSelection]=useState(null),[historyRefresh,setHistoryRefresh]=useState(0);
@@ -196,7 +198,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  return <section data-live-workspace="true" data-mobile-trading={mobile?'true':undefined} data-rr-camera-side={mobile?cameraSide:undefined} className="flex flex-col overflow-hidden min-w-0 bg-bg-page text-text-primary" style={{height:'100dvh'}}>
   <TradingWorkspaceHeader mobile={mobile} left={left} account={<ReplayAccountPanel compact={mobile} providerAccounts={accounts} providerGroup={group} providerGroups={accountGroups} selectedAccount={selectedKey??''} onSelectAccount={setSelected} disabled={locked||!accountGroups?.length} {...accountSummary} realizedLabel="Today P/L" currencyCode={account?.currencyCode??'USD'}/>} right={right}/>
   {notice}
-  <div className="shrink-0 flex justify-end px-3 py-1 text-xs"><a className="text-accent underline" href="/trades?tab=demo" target="_blank" rel="noopener noreferrer">Open demo</a></div>
+  <div className="shrink-0 flex justify-end gap-3 px-3 py-1 text-xs">{!locked&&<button type="button" className="text-accent underline" onClick={()=>setNotificationsOpen(true)}>Notifications</button>}<a className="text-accent underline" href="/trades?tab=demo" target="_blank" rel="noopener noreferrer">Open demo</a></div>
   {activeMarket&&Object.values(providerBooks).some(b=>b.contractId===activeMarket.key&&b.nativeUnitAggregate)&&<p role="status" className="shrink-0 px-3 py-1 text-xs text-text-secondary">Native OCO groups · hold quantity and drag to split; type the number to move more. Release on the combined Merge preview to join a level. Multiple native amendments are sequential and verified individually. Chart exits cannot be cancelled from combined labels.</p>}
   {visible&&chartEnabled&&selectedKey&&(chartExecutionFailure===selectedKey||importedChartExecutions?.status==='incomplete')&&<p role="status" className="shrink-0 px-3 py-1 text-xs text-warning">Chart execution history may be incomplete · {chartExecutionFailure===selectedKey?'journal history refresh failed':'partial imported history'}.</p>}
   <div className={mobile?'rr-mobile-scroll':'contents'}>
@@ -240,6 +242,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
    </div>
   </div>{reviewTrade&&<LiveTradeReview key={connectionId+':'+account.id+':'+reviewTrade.id} trade={reviewTrade} connectionId={connectionId} accountId={account.id} onSaved={()=>setHistoryRefresh(n=>n+1)} onClose={()=>setReviewSelection(null)}/>}</TradingWorkspaceHistory>
   </div>
+  {notificationsOpen&&<AppModal title="Notifications" onCancel={()=>setNotificationsOpen(false)}><NotificationSettings/><button type="button" className="mt-3 w-full rounded-lg border border-border p-2 text-sm" onClick={()=>setNotificationsOpen(false)}>Close</button></AppModal>}
  </section>;
 }
 module.exports=LiveMirrorWorkspace;
