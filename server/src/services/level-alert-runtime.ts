@@ -42,11 +42,11 @@ export class LevelAlertRuntime{
   return this.sourceEnabled(owner,'projectx',sourceId)&&!!this.db.prepare('SELECT 1 FROM projectx_market_contracts WHERE broker_connection_id=? AND contract_id=? AND last_active=1').get(sourceId,contractId);
  }
  private resolve:MonitorResolver=async(g,desired)=>{
-  if(!this.liveEnabled()||g.provider!=='projectx'||!this.sourceEnabled(g.owner,g.provider,g.source_id)||desired.length>12||!desired.every(id=>this.validContract(g.owner,g.source_id,id)))return null;
+  if(!this.liveEnabled()||g.provider!=='projectx'||!this.sourceEnabled(g.owner,g.provider,g.source_id)||!this.push.list(g.owner,g.origin).devices.some(d=>d.enabled)||desired.length>12||!desired.every(id=>this.validContract(g.owner,g.source_id,id)))return null;
   const row=this.db.prepare('SELECT username,access_token,token_expires_at FROM projectx_connections WHERE broker_connection_id=?').get(g.source_id) as TokenRow|undefined;
   if(!row||typeof row.username!=='string'||!row.username.trim()||!row.access_token||!validMirrorTokenExpiry(row.token_expires_at)||projectXMarketSessions.cooldown(marketConnectionKey(row.username))>0)return null;
   const token=await decrypt(row.access_token,this.encryptionKey);
-  const authorized=()=>this.liveEnabled()&&this.sourceEnabled(g.owner,g.provider,g.source_id)&&liveStoredTokenCurrent(this.db,g.source_id,row.access_token)&&desired.every(id=>this.validContract(g.owner,g.source_id,id));
+  const authorized=()=>this.liveEnabled()&&this.sourceEnabled(g.owner,g.provider,g.source_id)&&liveStoredTokenCurrent(this.db,g.source_id,row.access_token)&&this.push.list(g.owner,g.origin).devices.some(d=>d.enabled)&&desired.every(id=>this.validContract(g.owner,g.source_id,id));
   if(!authorized())return null;
   return {version:createHash('sha256').update(row.access_token).digest('hex'),contracts:desired,authorized,
    acquire:(ids,allowed,notice)=>{
@@ -66,7 +66,7 @@ export class LevelAlertRuntime{
  close(){if(this.timer)clearInterval(this.timer);this.timer=null;this.monitor.close();}
  status(owner:string,origin:string){
   const grants=this.grants.list(origin).filter(g=>g.owner===owner);
-  return {liveEnabled:this.liveEnabled(),schedulerStarted:this.started,sources:this.sources(owner).map(s=>({...s,monitoringEnabled:grants.some(g=>g.provider===s.provider&&g.source_id===s.id),contracts:this.contracts(owner,s.id)})),
+  return {liveEnabled:this.liveEnabled(),schedulerStarted:this.started,sources:this.sources(owner).map(s=>{const g=grants.find(g=>g.provider===s.provider&&g.source_id===s.id);return {...s,monitoringEnabled:!!g,contracts:this.contracts(owner,s.id),...(g?this.monitor.status(g):{monitorState:'disabled',lastTradeAt:null})};}),
    devices:this.push.list(owner,origin).devices.filter(d=>d.enabled).length,
    alerts:this.alerts.list(owner).map(({owner:_owner,...a})=>a)};
  }

@@ -1,3 +1,7 @@
+## Level Scanner interface
+
+- Shared desktop/mobile Live dialog for source consent, alert configuration, monitoring state and trigger history; notification setup shortcut and responsive controls. No live-market acceptance yet.
+
 ## Level Scanner runtime and API
 
 - Start default-off scanner runtime; authenticated passkey API for alert definitions, explicit provider monitoring permission and delivery evidence. Mock end-to-end fixture, no real provider or phone acceptance yet. UI remains next.

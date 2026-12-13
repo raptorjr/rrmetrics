@@ -46,6 +46,8 @@ export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDev
     const alert=runtime.alerts.list(owner).find(a=>a.id===body.id);
     if(!alert)return c.json({error:'Alert not found.'},404);
     if(!runtime.validContract(owner,alert.source_id,alert.contract_id))return c.json({error:'The exact market delivery is unavailable.'},409);
+    const ids=new Set(runtime.alerts.list(owner).filter(a=>a.source_id===alert.source_id&&a.status==='armed').map(a=>a.contract_id));ids.add(alert.contract_id);
+    if(ids.size>12)return c.json({error:'Market subscription limit reached.'},409);
     runtime.alerts.setArmed(owner,alert.id,true);return status();
    }
    if(action==='create'||action==='edit'){
@@ -53,7 +55,7 @@ export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDev
     if(!text(sourceId,128)||!text(contractId,128)||!text(name,80)||!['above','below'].includes(direction)||typeof level!=='number'||!Number.isFinite(level)||!runtime.validContract(owner,sourceId,contractId))return c.json({error:'Select a known active contract and valid level.'},400);
     const d={name,market:{provider:'projectx',sourceId,contractId},direction,level};
     // Limit the independent scanner contract set to the provider capacity.
-    const distinct=new Set(runtime.alerts.list(owner).filter(a=>a.id!==body.id&&a.source_id===sourceId&&a.status==='armed').map(a=>a.contract_id));distinct.add(contractId);
+    const distinct=new Set(runtime.alerts.list(owner).filter(a=>(action!=='edit'||a.id!==body.id)&&a.source_id===sourceId&&a.status==='armed').map(a=>a.contract_id));distinct.add(contractId);
     if(distinct.size>12)return c.json({error:'Market subscription limit reached.'},409);
     const ok=action==='create'?runtime.alerts.create(owner,d):text(body.id,128)&&runtime.alerts.edit(owner,body.id,d);
     if(!ok)return c.json({error:'Alert unavailable or alert limit reached.'},409);

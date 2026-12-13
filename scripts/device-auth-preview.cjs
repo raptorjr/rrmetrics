@@ -143,6 +143,15 @@ async function main() {
     await phone.getByRole('dialog',{name:'Remove notification device?'}).getByRole('button',{name:'Remove',exact:true}).click();
     await notifications.getByText('No registered devices.',{exact:true}).waitFor();
     await notifications.getByRole('button',{name:'Close',exact:true}).click();
+    // Real scanner API and built responsive UI, no provider configured in this fixture.
+    await phone.getByRole('button',{name:'Level Scanner',exact:true}).click();
+    const scanner=phone.getByRole('dialog',{name:'Level Scanner',exact:true});
+    await scanner.getByText('No supported Live providers configured.',{exact:true}).waitFor();
+    await scanner.getByText('No alerts yet.',{exact:true}).waitFor();
+    assert.equal(await scanner.getByRole('button',{name:'New alert',exact:true}).isDisabled(),true);
+    await scanner.getByRole('button',{name:'Manage notifications',exact:true}).click();
+    await notifications.getByText('No registered devices.',{exact:true}).waitFor();
+    await notifications.getByRole('button',{name:'Close',exact:true}).click();
     const deniedPush=await outside.request.post(origin+'/api/notifications/status',{headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},data:{}});
     assert.equal(deniedPush.status(),401);
     for(const [label,section] of [['Positions','positions'],['History','history'],['Stats','stats'],['Trade','trade']]){

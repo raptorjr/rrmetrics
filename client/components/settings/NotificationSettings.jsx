@@ -66,7 +66,7 @@ function NotificationSettings(){
   else setError('Test not accepted'+detail+'.');
  });
  return <section className="space-y-3 min-w-0">
-  <p className="text-sm text-text-secondary">Receive RR notifications even when the app is closed. Device registration requires a trusted HTTPS address and a signed-in passkey. No market monitoring is enabled yet.</p>
+  <p className="text-sm text-text-secondary">Receive RR notifications even when the app is closed. Device registration requires a trusted HTTPS address and a signed-in passkey. Enable background price monitoring separately in the Level Scanner.</p>
   {ios&&!standalone&&<p className="rounded border border-border p-3 text-sm text-warning">On iPhone or iPad, add RR Metrics to your Home Screen using Safari’s Share menu, then open the installed app and return here.</p>}
   {!supported&&!ios&&<p className="text-sm text-warning">This browser or connection does not support Web Push. Use a supported browser over trusted HTTPS.</p>}
   {supported&&<div className="border border-border rounded-lg p-3 space-y-2"><label className="block text-xs text-text-secondary">Device name<input aria-label="Device name" maxLength={64} className="block w-full mt-1 rounded border border-border bg-bg-input p-2 text-base text-text-primary" value={name} onChange={e=>setName(e.target.value)}/></label><button type="button" className={btn+' w-full'} disabled={busy||!ready||!data||!name.trim()} onClick={register}>{data?.currentId?'Refresh this device':'Enable notifications on this device'}</button></div>}

@@ -57,7 +57,7 @@ export interface MonitorSource{
  acquire:(ids:readonly string[],authorized:()=>boolean,notice:(n:MarketNotice)=>void)=>MonitorLease|null;
 }
 export type MonitorResolver=(grant:MonitorGrant,desired:readonly string[])=>Promise<MonitorSource|null>;
-type Running={grant:MonitorGrant;version:string;ids:string[];lease:MonitorLease;ended:boolean;authorized:()=>boolean;};
+type Running={grant:MonitorGrant;version:string;ids:string[];lease:MonitorLease;ended:boolean;ready:boolean;lastTradeAt:number|null;authorized:()=>boolean;};
 
 export class BackgroundAlertMonitor{
  private running=new Map<string,Running>();
@@ -66,6 +66,13 @@ export class BackgroundAlertMonitor{
  private closed=false;
  constructor(private grants:MonitorGrantStore,private alerts:LevelAlertStore,private origin:()=>string|null,
   private resolve:MonitorResolver,private now=Date.now,private retryMs=60000,private onCrossing?:(grant:MonitorGrant,event:AlertEvent)=>void){}
+ status(g:MonitorGrant){
+  const key=this.key(g),r=this.running.get(key),retry=this.retries.get(key);
+  if(r&&r.grant.generation===g.generation&&r.authorized()&&!r.ended)return {monitorState:r.ready?'listening':'connecting',lastTradeAt:r.lastTradeAt};
+  if(retry?.generation===g.generation&&retry.at>this.now())return {monitorState:'retry',lastTradeAt:null};
+  const armed=this.alerts.list(g.owner).some(a=>a.status==='armed'&&a.provider===g.provider&&a.source_id===g.source_id);
+  return {monitorState:armed?'unavailable':'idle',lastTradeAt:null};
+ }
  private key(g:MonitorGrant){return JSON.stringify([g.owner,g.provider,g.source_id]);}
  private reset(g:MonitorGrant,ids:readonly string[]){
   for(const contractId of ids)this.alerts.breakContinuity(g.owner,{provider:g.provider,sourceId:g.source_id,contractId});
@@ -114,13 +121,13 @@ export class BackgroundAlertMonitor{
       if(!authorized())return;
       if(n.market.provider!==grant.provider||n.market.sourceId!==grant.source_id||!ids.includes(n.market.contractId))return;
       if(n.kind==='gap')this.alerts.breakContinuity(grant.owner,n.market);
-      else this.alerts.recordTrades(grant.owner,n.market,n.trades,this.now(),event=>this.onCrossing?.(grant,event));
+      else {if(entry&&n.trades.length)entry.lastTradeAt=n.trades[n.trades.length-1].ms;this.alerts.recordTrades(grant.owner,n.market,n.trades,this.now(),event=>this.onCrossing?.(grant,event));}
      });
      if(!lease){this.retry(grant);continue;}
-     entry={grant,version:source.version,ids,lease,ended,authorized};this.running.set(key,entry);
+     entry={grant,version:source.version,ids,lease,ended,ready:false,lastTradeAt:null,authorized};this.running.set(key,entry);
      // Do not hold the scheduler behind multiple provider acknowledgement
      // timeouts. The lease owns its opening lifecycle and can be cancelled.
-     void lease.ready.then(ok=>{if(this.running.get(key)!==entry)return;if(!ok){entry!.ended=true;this.reset(grant,ids);}}).catch(()=>{if(this.running.get(key)===entry)entry!.ended=true;});
+     void lease.ready.then(ok=>{if(this.running.get(key)!==entry)return;if(!ok){entry!.ended=true;this.reset(grant,ids);}else entry!.ready=true;}).catch(()=>{if(this.running.get(key)===entry)entry!.ended=true;});
     }catch{this.reset(grant,desired);this.retry(grant);}
    }
   }finally{this.polling=false;}
