@@ -72,6 +72,46 @@ async function main() {
       localStorage.setItem('rrmetrics_time_format','12h');
       localStorage.setItem('rrmetrics_time_zone','America/New_York');
     },prefs);
+    // Open a phone-sized page using the real built application and its
+    // existing authenticated session. No provider credentials in this fixture.
+    const phone=await ctx.newPage();
+    await phone.setViewportSize({width:393,height:852});
+    const phoneErrors=[];phone.on('pageerror',e=>phoneErrors.push(e.message));
+    // Skip first-run onboarding only for this layout check, retain the actual
+    // profile response and all other authenticated routes.
+    await phone.route('**/api/account',async route=>{
+      if(route.request().method()!=='GET')return route.continue();
+      const response=await route.fetch();
+      const data=await response.json();if(data.account)data.account.onboardingCompleted=true;
+      return route.fulfill({response,json:data});
+    });
+    await phone.goto(origin+'/trades');
+    const nav=phone.getByRole('navigation',{name:'Mobile trading navigation'});
+    await nav.waitFor();
+    assert.equal(await phone.locator('[data-live-workspace][data-mobile-trading]').count(),1);
+    assert.equal(await phone.getByRole('button',{name:'Toggle menu'}).count(),0);
+    assert.equal(await phone.getByLabel('Provider account').count(),1);
+    for(const [label,section] of [['Positions','positions'],['History','history'],['Stats','stats'],['Trade','trade']]){
+      await nav.getByRole('button',{name:label,exact:true}).click();
+      assert.equal(await nav.getByRole('button',{name:label,exact:true}).getAttribute('aria-current'),'location');
+      await phone.locator('[data-rr-mobile-section="'+section+'"]').waitFor({state:'visible'});
+      const scrolled=await phone.locator('.rr-mobile-scroll').evaluate((root,id)=>{
+        const rect=root.getBoundingClientRect(),target=root.querySelector('[data-rr-mobile-section="'+id+'"]').getBoundingClientRect();
+        return target.bottom>rect.top&&target.top<rect.bottom;
+      },section);
+      assert.ok(scrolled,'Section not in viewport: '+section);
+    }
+    assert.ok(await phone.getByLabel('Order type',{exact:true}).isDisabled());
+    const overflow=await phone.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
+    assert.equal(overflow,false);
+    await phone.setViewportSize({width:852,height:393});
+    assert.equal(await phone.locator('[data-mobile-trading]').count(),1,'Rotation must not remount into desktop');
+    await nav.getByRole('link',{name:'Desktop'}).click();
+    await phone.waitForURL(origin+'/trades?view=desktop&tab=live');
+    await phone.locator('[data-live-workspace]').waitFor();
+    assert.equal(await phone.locator('[data-mobile-trading]').count(),0);
+    assert.deepEqual(phoneErrors,[]);
+    await phone.close();
     const cookies=await ctx.cookies();
     const session=cookies.find(c=>c.name==='__Host-rr_device');
     assert.ok(session?.httpOnly&&session.secure&&session.path==='/'&&session.sameSite==='Lax');
