@@ -9,7 +9,7 @@ const request=async(action,body={})=>{
 };
 const keyBytes=value=>Uint8Array.from(atob(value.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(value.length/4)*4,'=')),c=>c.charCodeAt(0));
 function NotificationSettings(){
- const confirm=useConfirm(),manager=useRef(null),subscription=useRef(null),busyRef=useRef(false);
+ const askConfirm=useConfirm(),manager=useRef(null),subscription=useRef(null),busyRef=useRef(false);
  const [data,setData]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[ready,setReady]=useState(false);
  const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
  const standalone=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
@@ -48,7 +48,7 @@ function NotificationSettings(){
   await request('register',{name,subscription:s.toJSON()});await load();setMessage('Device registered. Send a test notification to check delivery.');
  });
  const remove=id=>run(async()=>{
-  if(!await confirm({title:'Remove notification device?',message:'RR Metrics will stop sending notifications to this subscription.',confirmLabel:'Remove',danger:true}))return;
+  if(!await askConfirm({title:'Remove notification device?',message:'RR Metrics will stop sending notifications to this subscription.',confirmLabel:'Remove',danger:true}))return;
   const r=await request('remove',{id});if(!r.removed)throw Error('Device no longer registered.');
   if(data.currentId===id&&subscription.current){await subscription.current.unsubscribe().catch(()=>{});subscription.current=null;}
   await load();
