@@ -23,7 +23,10 @@ function MobileTradingNavigation({scrollRef}){
  const jump=id=>{
   const root=scrollRef.current,el=root?.querySelector('[data-rr-mobile-section="'+id+'"]');
   if(!el)return;
-  root.scrollTo({top:root.scrollTop+el.getBoundingClientRect().top-root.getBoundingClientRect().top,behavior:'instant'});
+  // In landscape the chart is sticky, so its visible bounding box does not
+  // represent the top of the scrollable ticket. Trade returns to row one.
+  const top=id==='trade'&&getComputedStyle(root).display==='grid'?0:root.scrollTop+el.getBoundingClientRect().top-root.getBoundingClientRect().top;
+  root.scrollTo({top,behavior:'instant'});
   setActive(id);
  };
  return <nav className="rr-mobile-nav" aria-label="Mobile trading navigation">{mobileSections.map(id=>{const [label,Icon]=labels[id];return <button key={id} type="button" aria-current={active===id?'location':undefined} onClick={()=>jump(id)}><Icon className="w-5 h-5"/><span>{label}</span></button>;})}</nav>;

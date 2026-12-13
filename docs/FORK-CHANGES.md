@@ -1,3 +1,7 @@
+## Phone landscape workspace
+
+- Mobile Live and Demo switch to a side-by-side layout in landscape at widths of 600px or more. Compact account row, chart using the measured remaining scrollport height on the left, and scrolling order entry, positions, stats and history on the right. Trade resets the right scroll position. Demo simulation warning stays visible; scenario controls join the scrollable area (including portrait), and become the first right-column panel in landscape. Existing chart/ticket instances, account selection, orders and safety restrictions remain mounted on rotation. Desktop and portrait chart layout unchanged. Chromium fixture checks 852×393 and 667×320 geometry, right-column navigation, timeframe/position and chart DOM continuity; actual iOS safe area and Safari visual checks remain manual.
+
 ## Mobile indicator management
 
 - The compact chart indicator icon opens active indicators, with an individual remove button and Add indicators entry to the existing native catalogue. Uses actual chart instance IDs; removing one of multiple copies does not remove others or change shared defaults. Tap outside to dismiss; existing on-chart indicator properties remain available. Removed the Desktop shortcut from both mobile Live and Demo navigation (four sections remain); explicit desktop URL and normal desktop layout unchanged. Phone browser acceptance exercises removal of initial RR Volume, Sessions and two EMA instances, plus native catalogue access.

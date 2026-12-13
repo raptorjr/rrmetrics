@@ -989,7 +989,38 @@
 .rr-mobile-period { display:flex; gap:.25rem; padding:.25rem; background:rgb(var(--bg-input)); border-radius:.5rem; }
 .rr-mobile-period button { flex:1; font-size:13px; border-radius:.35rem; }
 .rr-mobile-period [aria-pressed="true"] { background:rgb(var(--accent)); color:rgb(var(--accent-text)); }
-@media (orientation:landscape) { .rr-mobile-chart { height:max(260px,65dvh); } }
+/* A short, wide phone is not a rotated portrait stack. The account row
+   remains visible, and the chart occupies the entire available height on
+   the left. The right column scrolls within the same navigation scrollport.
+   Size-container units measure the actual space after headers, warnings,
+   safe areas and navigation rather than guessing Safari's viewport height. */
+@media (orientation:landscape) and (min-width:600px) {
+  [data-mobile-trading] { padding-left:env(safe-area-inset-left); padding-right:env(safe-area-inset-right); }
+  [data-mobile-trading] .rr-mobile-header { grid-template-columns:auto minmax(0,1fr) auto; gap:.375rem; padding:.25rem .5rem; }
+  [data-mobile-trading] .rr-mobile-header > :first-child { max-width:38vw; gap:.375rem; }
+  [data-mobile-trading] .rr-mobile-header > :nth-child(2) { grid-column:2; grid-row:1; overflow:hidden; }
+  [data-mobile-trading] .rr-mobile-header > :last-child { grid-column:3; grid-row:1; }
+  [data-mobile-trading] [data-rr-market-strip-slot] { max-width:13vw; }
+  [data-mobile-trading] .rr-mobile-account { grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr)); align-items:center; gap:.25rem .5rem; padding:.25rem .5rem; font-size:11px; }
+  [data-mobile-trading] .rr-mobile-account select { grid-column:auto; min-width:0; min-height:40px; padding:.25rem; font-size:14px; }
+  [data-mobile-trading] .rr-mobile-account > div:not([aria-hidden]) > span { white-space:nowrap; font-size:10px; }
+  [data-mobile-trading] .rr-mobile-account strong { white-space:nowrap; font-size:11px; }
+  [data-mobile-trading] .rr-mobile-account > div:not([aria-hidden]) { overflow-x:auto; }
+  .rr-mobile-scroll { display:grid; grid-template-columns:minmax(0,1fr) clamp(250px,36%,340px); grid-template-rows:auto auto auto; align-content:start; container-type:size; }
+  .rr-mobile-body { display:contents; }
+  .rr-mobile-chart { grid-column:1; grid-row:1/4; align-self:start; position:sticky; top:0; height:calc(100dvh - 110px); height:100cqh; min-height:0; border-right:1px solid rgb(var(--border)); }
+  .rr-mobile-demo-scenario { grid-column:2; grid-row:1; min-width:0; }
+  .rr-mobile-ticket { grid-column:2; grid-row:2; overflow:visible; padding:.375rem; min-width:0; }
+  .rr-mobile-history { grid-column:2; grid-row:3; min-width:0; overflow-wrap:anywhere; }
+  .rr-mobile-nav { padding-top:0; }
+  .rr-mobile-nav button { flex-direction:row; gap:.35rem; min-height:44px; }
+  [data-mobile-trading] .rr-mobile-demo-notice { padding:.125rem .5rem; }
+  [data-mobile-trading] .rr-mobile-demo-scenario { padding:.375rem; }
+}
+@media (orientation:landscape) and (min-width:600px) and (max-width:740px) {
+  [data-mobile-trading] [data-rr-market-strip-slot] { display:none; }
+  [data-mobile-trading] .rr-mobile-account { gap:.2rem .3rem; }
+}
 
 /* Mobile chart chrome: original widgets remain mounted and accessible via
    More. The compact view only changes the space reserved for their controls. */
