@@ -62,6 +62,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 
 const MobileChartControls=require('../shared/MobileChartControls');
 const useChartLevelAlerts=require('../shared/useChartLevelAlerts');
+const useSharedLiveDrawings=require('../shared/useSharedLiveDrawings');
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false, mobile=false,
   marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, practiceProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
@@ -185,7 +186,11 @@ const ReplayTradeCanvasGrid = ({
       ? {candles:live.baseCandles,baseTimeframe:live.baseTimeframe,loader:live.pagedSource}
       : cacheRef.current.get(symbol);
   };
-  const drawingAlerts=useChartLevelAlerts({sourceId:chartAlertSourceId,visible:chartAlertsVisible,gridRef,ready:restoredRef,marketFor,remember:(w,s)=>{drawingBankRef.current[s]=JSON.parse(JSON.stringify(w.getChart().getDrawings()));},canRead:w=>!!w&&gridRef.current?.getWidgets().includes(w)&&restoredRef.current&&widgetStateRef.current.get(w)?.symbol===w.getSymbol()&&!widgetStateRef.current.get(w)?.loading,revision:gridRevision,active:activeChart,onManage:onManageChartAlerts});
+  const readDrawingChart=w=>!!w&&gridRef.current?.getWidgets().includes(w)&&restoredRef.current&&widgetStateRef.current.get(w)?.symbol===w.getSymbol()&&!widgetStateRef.current.get(w)?.loading;
+  const rememberSharedDrawing=(w,s)=>{drawingBankRef.current[s]=JSON.parse(JSON.stringify(w.getChart().getDrawings()));};
+  const sharedDrawings=useSharedLiveDrawings({sourceId:chartAlertSourceId,visible:chartAlertsVisible,gridRef,ready:restoredRef,marketFor,remember:rememberSharedDrawing,canRead:readDrawingChart,revision:gridRevision});
+  const sharedDrawingsRef=useRef(sharedDrawings);sharedDrawingsRef.current=sharedDrawings;
+  const drawingAlerts=useChartLevelAlerts({sourceId:chartAlertSourceId,visible:chartAlertsVisible,gridRef,ready:restoredRef,marketFor,remember:(w,s)=>{drawingBankRef.current[s]=JSON.parse(JSON.stringify(w.getChart().getDrawings()));},canRead:w=>!!w&&gridRef.current?.getWidgets().includes(w)&&restoredRef.current&&widgetStateRef.current.get(w)?.symbol===w.getSymbol()&&!widgetStateRef.current.get(w)?.loading,revision:gridRevision,active:activeChart,onManage:onManageChartAlerts,onConverted:w=>sharedDrawingsRef.current.converted(w),sharedReady:w=>sharedDrawingsRef.current.ready(w)});
   const drawingAlertsRef=useRef(drawingAlerts);drawingAlertsRef.current=drawingAlerts;
   const nativeHistoryRef=useRef(null);
   if(!nativeHistoryRef.current)nativeHistoryRef.current=createLiveNativeHistory((...args)=>interactionRef.current.loadLiveHistory(...args),()=>{if(mountedRef.current)setGridRevision(v=>v+1);},Date.now,symbol=>verifiedHolidayScenario(marketFor(symbol)?.key),chartLoadDiagnostics);
@@ -572,6 +577,7 @@ const ReplayTradeCanvasGrid = ({
           traceWidget(widget,'chart.'+event);
           if(restoredRef.current&&!widgetStateRef.current.get(widget)?.loading)rememberDrawings(widget,widget.getSymbol());
           drawingAlertsRef.current.event(widget,event,e.payload?.id);
+          sharedDrawingsRef.current.event(widget,event,e.payload?.id);
         });
         if(!liveRef.current.pagedMode)syncData(widget,true);
         setGridRevision(value => value + 1);
@@ -917,6 +923,7 @@ const ReplayTradeCanvasGrid = ({
           animation: rr-replay-sync-reveal 750ms step-end both;
         }
       `}</style>
+      {sharedDrawings.ui}
       {drawingAlerts.ui}
       {mobile&&<MobileChartControls widget={mobileWidget} onOpenIndicators={openMobileIndicators} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} historyWarning={historySummary.issues.length?historySummary.label+' — '+historyDetails:''} revision={gridRevision}/>}
       <div data-rr-compact-chart={mobile&&!mobileExpanded?'true':undefined} data-rr-mobile-live={mobile&&liveMode?'true':undefined} className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />

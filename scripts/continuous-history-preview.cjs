@@ -48,7 +48,7 @@ async function verifyPreview() {
     const navBars=Array.from({length:120},(_,i)=>({timestamp:navStart+i*60000,open:20000+i*.25,high:20000+i*.25+.5,low:20000+i*.25-.5,close:20000+i*.25,volume:10}));
     let navRevision=0,navCheckpoint=null,navIndexReads=0;
     const scanner={liveEnabled:true,schedulerStarted:true,devices:1,sources:[{id:'scanner-fixture',enabled:true,monitoringEnabled:true,contracts:[{contract_id:'CON.F.US.MGC.G27',name:'MGC'}]}],alerts:[]};
-    let scannerRequests=[];
+    let scannerRequests=[],sharedDrawings={revision:0,drawings:[]};
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== 'http://preview.test') return route.abort();
@@ -70,6 +70,14 @@ async function verifyPreview() {
       if(url.pathname==='/api/backtesting/order-ticket-preferences')return route.fulfill({json:{settings:{presets:[1,2,3,5,10]}}});
       if(url.pathname==='/api/backtesting/concentration-settings')return route.fulfill({json:{profileKey:'fixture',settings:{...require('../client/utils/concentrationTimer').DEFAULT_SETTINGS,enabled:false}}});
       if(url.pathname==='/api/strategies/published')return route.fulfill({json:{strategies:[]}});
+      if(url.pathname.startsWith('/api/backtesting/live-drawings/')){
+        const body=route.request().postDataJSON();assert.equal(body.sourceId,'scanner-fixture');assert.equal(body.contractId,'CON.F.US.MGC.G27');
+        if(url.pathname.endsWith('/write')){
+         if(body.revision!==sharedDrawings.revision)return route.fulfill({status:409,json:{...sharedDrawings,error:'Conflict'}});
+         sharedDrawings={revision:sharedDrawings.revision+1,drawings:body.drawings};
+        }
+        return route.fulfill({json:sharedDrawings});
+      }
       if(url.pathname.startsWith('/api/level-alerts/')){
         const action=url.pathname.split('/').at(-1),body=route.request().postDataJSON();
         if(action!=='status')scannerRequests.push({action,body});
@@ -358,9 +366,10 @@ async function verifyPreview() {
     await page.getByRole('button',{name:'Close drawing fixture'}).click();
     await page.setViewportSize({width:1280,height:900});
     await page.getByRole('button',{name:'Open scanner chart fixture'}).click();
-    await page.waitForFunction(()=>window.scannerChart?.()?.getData().length>=60);
+    await page.locator('[data-scanner-ready="true"]').waitFor().catch(async e=>{throw Error(e.message+'; restore error: '+await page.evaluate(()=>window.scannerRestoreError)+'; page errors: '+errors.join('; '));});
+    await page.waitForFunction(()=>window.scannerChart?.()?.getData().length>0);
     await page.evaluate(()=>{
-      const chart=window.scannerChart(),id=chart.addDrawing({type:'horizontalLine',anchors:[{time:chart.getData()[30].time,price:3820}]});
+      const chart=window.scannerChart(),id=chart.addDrawing({type:'horizontalLine',anchors:[{time:chart.getData().at(-1).time,price:3820}]});
       if(!chart.selectDrawing(id))throw Error('Cannot select scanner fixture line');
     });
     const bell=page.getByRole('button',{name:'Set price alert on drawing'});

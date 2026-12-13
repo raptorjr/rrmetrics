@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 import {validSharedLiveDrawings,readSharedLiveDrawings,writeSharedLiveDrawings} from './live-shared-drawings';
 test('ordinary live drawings use exact owner/source/contract revisions and never overwrite a competing edit',()=>{
  const db=new Database(':memory:');db.pragma('foreign_keys=ON');
- db.exec("CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('owner'),('other'); CREATE TABLE broker_connections(id TEXT PRIMARY KEY,owner TEXT,broker TEXT); INSERT INTO broker_connections VALUES ('one','owner','projectx'); CREATE TABLE projectx_market_contracts(broker_connection_id TEXT,contract_id TEXT,name TEXT); INSERT INTO projectx_market_contracts VALUES ('one','A','A1'),('one','B','B1');");
+ db.exec("CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('owner'),('other'); CREATE TABLE broker_connections(id TEXT PRIMARY KEY,owner TEXT,broker TEXT); INSERT INTO broker_connections VALUES ('one','owner','projectx'); CREATE TABLE replay_chart_settings(user_id TEXT PRIMARY KEY,settings_json TEXT); CREATE TABLE projectx_market_contracts(broker_connection_id TEXT,contract_id TEXT,name TEXT); INSERT INTO projectx_market_contracts VALUES ('one','A','A1'),('one','B','B1');");
  // Bypass legacy preference lookup in this isolated schema by using two
  // sources; the production migration has its own settings storage.
  db.exec("INSERT INTO broker_connections VALUES ('two','owner','projectx');");

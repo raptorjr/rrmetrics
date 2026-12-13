@@ -1,3 +1,7 @@
+## Shared Live drawings
+
+- Share ordinary Live drawing sets by exact market source and delivery across phone and desktop, with revision conflict protection and preserved legacy data. Independent layouts and original trade snapshots remain separate.
+
 ## Chart-linked Level Scanner
 
 - Persistent links follow explicit drawing moves/deletion; trigger history preserved. Select a horizontal line/ray in Live and use Set alert; linked drawings restore from the server across devices.

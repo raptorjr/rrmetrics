@@ -136,10 +136,11 @@ function DrawingFixture(){
 
 
 function ScannerChartFixture(){
+ const [ready,setReady]=React.useState(false);
  const bars=React.useMemo(()=>Array.from({length:60},(_,i)=>candle(cutoff+i*60,3800+i/10)),[]);
  const series=React.useMemo(()=>({MGC:{candles:bars,baseTimeframe:'1m',price:bars.at(-1).close,status:'Connected'}}),[bars]);
- return <section data-scanner-chart-fixture data-live-workspace="true" className="relative flex flex-col" style={{height:500}}>
-  <Grid liveMode fullHeight chartAlertSourceId="scanner-fixture" chartAlertsVisible onManageChartAlerts={()=>{}} ticker="MGC" executionMarket={market} markets={[market]}
+ return <section data-scanner-chart-fixture data-scanner-ready={ready?'true':'false'} data-live-workspace="true" className="relative flex flex-col" style={{height:500}}>
+  <Grid liveMode fullHeight onReady={setReady} onRestoreError={message=>{window.scannerRestoreError=message;}} chartAlertSourceId="scanner-fixture" chartAlertsVisible onManageChartAlerts={()=>{}} ticker="MGC" executionMarket={market} markets={[market]}
     marketSeries={series} baseCandles={bars} baseTimeframe="1m" timeframe="1m" availableTimeframes={market.availableTimeframes}
     replayTime={cutoff+3600} spec={{tickSize:.1,pointValue:10}} currentPrice={bars.at(-1).close}/>
  </section>;

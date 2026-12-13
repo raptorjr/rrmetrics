@@ -12,7 +12,8 @@ function init(db:Db){
   owner TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
   source_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
   contract_id TEXT NOT NULL,revision INTEGER NOT NULL,drawings_json TEXT NOT NULL,
-  PRIMARY KEY(owner,source_id,contract_id));`);
+  PRIMARY KEY(owner,source_id,contract_id));
+ CREATE TABLE IF NOT EXISTS rr_live_legacy_drawings(owner TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,bank_json TEXT NOT NULL);`);
 }
 function authorized(db:Db,owner:string,source:unknown,contract:unknown){
  return validKey(source)&&validKey(contract)&&!!db.prepare("SELECT 1 FROM broker_connections b JOIN projectx_market_contracts c ON c.broker_connection_id=b.id WHERE b.id=? AND b.owner=? AND b.broker='projectx' AND c.contract_id=?").get(source,owner,contract);
@@ -33,7 +34,9 @@ export function readSharedLiveDrawings(db:Db,owner:string,source:string,contract
     // Legacy layouts were not scoped to a connection. Only migrate if exactly
   // one provider connection is owned; otherwise avoid guessing provenance.
   const sources=db.prepare("SELECT id FROM broker_connections WHERE owner=? AND broker='projectx'").all(owner);
-  const bank=sources.length===1?readReplayChartSettings(db,owner)?.liveLayouts?.provider?.rrDrawings??{}:{};
+  let preserved=db.prepare('SELECT bank_json FROM rr_live_legacy_drawings WHERE owner=?').get(owner) as {bank_json:string}|undefined;
+  if(!preserved){const old=readReplayChartSettings(db,owner)?.liveLayouts?.provider?.rrDrawings??{};preserved={bank_json:JSON.stringify(old)};db.prepare('INSERT INTO rr_live_legacy_drawings VALUES (?,?)').run(owner,preserved.bank_json);}
+  const bank=JSON.parse(preserved.bank_json);
   const legacy=sources.length===1?(bank[row.name+' ['+contract+']']??(names.length===1?bank[row.name]:undefined)):undefined;
   const ordinary=Array.isArray(legacy)?legacy.filter(d=>d&&typeof d.id==='string'&&!d.id.startsWith('rr-level-')):[];
   // Preserve the old layout untouched, even if it contains unsupported data.

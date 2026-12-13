@@ -8,10 +8,10 @@ const request=async(action,body={},signal)=>{
  const value=await r.json();if(!r.ok)throw Error(value.error||'Scanner request failed.');return value;
 };
 const btn='rounded-md border border-border bg-bg-input px-3 py-2 text-sm disabled:opacity-40';
-function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,canRead,revision,active,onManage}){
+function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,canRead,revision,active,onManage,onConverted,sharedReady}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[selectionRevision,redraw]=useState(0);
  const latest=useRef(null),pending=useRef(0),serial=useRef(Promise.resolve()),reading=useRef(null),failed=useRef(null),live=useRef(false),pointer=useRef(false),draftRef=useRef(null),config=useRef(null);
- config.current={sourceId,visible,gridRef,ready,marketFor,remember,canRead,onManage};
+ config.current={sourceId,visible,gridRef,ready,marketFor,remember,canRead,onManage,onConverted,sharedReady};
  draftRef.current=draft;
  const publish=value=>{latest.current=value;if(live.current)setData(value);};
  useEffect(()=>{
@@ -72,7 +72,7 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
  const linked=d&&linkedRows(data,sourceId,key).find(a=>a.drawing_id===d.id);
  const source=data?.sources?.find(s=>s.id===sourceId);
  const start=()=>{
-  if(!d||linked||!key||busy||!source||!data?.liveEnabled||!source.contracts?.some(c=>c.contract_id===key))return;
+  if(!d||linked||!key||busy||!sharedReady?.(w)||!source||!data?.liveEnabled||!source.contracts?.some(c=>c.contract_id===key))return;
   const bars=chart.getData?.()||[],price=bars[bars.length-1]?.close;
   setDraft({widget:w,symbol:w.getSymbol(),key,d,name:(d.name||'Price level '+d.level).slice(0,80),direction:Number.isFinite(price)&&price>d.level?'below':'above'});
  };
@@ -90,11 +90,12 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
     if(all.some(d=>d.id===current.id))ch.setDrawings(all.map(d=>d.id===current.id?{...d,id}:d));
     c.remember(peer,peer.getSymbol());
    }
+   if(c.gridRef.current?.getWidgets().includes(draft.widget))c.onConverted?.(draft.widget);
    if(live.current)setDraft(null);
   });
  };
  const ui=sourceId&&visible?<>{(d||error)&&<div className="shrink-0 flex flex-wrap gap-2 items-center px-2 py-1 border-b border-border bg-bg-surface text-xs">
-  {d&&<><span className="text-text-secondary">{d.type==='horizontalRay'?'Horizontal ray':'Horizontal line'} · {d.level}</span>{linked?<button className={btn} onClick={onManage} aria-label="Manage drawing alert">Alert · {linked.status}</button>:<button type="button" className={btn} disabled={busy||!source?.enabled||!data?.liveEnabled||!source.contracts?.some(c=>c.contract_id===key)} onClick={start} aria-label="Set price alert on drawing"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="inline mr-1"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg>Set alert</button>}</>}
+  {d&&<><span className="text-text-secondary">{d.type==='horizontalRay'?'Horizontal ray':'Horizontal line'} · {d.level}</span>{linked?<button className={btn} onClick={onManage} aria-label="Manage drawing alert">Alert · {linked.status}</button>:<button type="button" className={btn} disabled={busy||!sharedReady?.(w)||!source?.enabled||!data?.liveEnabled||!source.contracts?.some(c=>c.contract_id===key)} onClick={start} aria-label="Set price alert on drawing"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="inline mr-1"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg>Set alert</button>}</>}
   {error&&<span role="alert" className="text-warning break-words">{error}</span>}{failed.current&&<button className={btn} disabled={busy} onClick={()=>{const f=failed.current;if(f)void mutate(f.action,f.body,f.after);}}>Retry alert change</button>}
  </div>}
  {draft&&<AppModal title="Price alert from drawing" busy={busy} onCancel={()=>setDraft(null)}><form className="space-y-3" onSubmit={create}>
