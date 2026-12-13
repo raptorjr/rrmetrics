@@ -394,6 +394,10 @@ async function verifyPreview() {
     await page.setViewportSize({width:393,height:852});
     await page.getByRole('button',{name:'Open scanner chart fixture'}).click();
     await page.waitForFunction(id=>window.scannerChart?.()?.getDrawings().some(d=>d.id===id&&d.anchors[0].price===3821),link);
+    const symbol=page.locator('[data-scanner-chart-fixture] .rr-mobile-chart-symbol');
+    await symbol.locator('[data-mobile-daily-change]').waitFor();
+    const geometry=await symbol.evaluate(el=>{const n=el.querySelector('.rr-mobile-symbol-name'),p=el.querySelector('[data-mobile-daily-change]'),r=el.getBoundingClientRect();return {symbol:n.textContent,percent:p.textContent,fits:p.getBoundingClientRect().right<=r.right+1};});
+    assert.equal(geometry.symbol,'MGC');assert.equal(geometry.fits,true);assert.ok(geometry.percent==='—'||geometry.percent==='+0.26%');
     await page.evaluate(id=>window.scannerChart().removeDrawing(id),link);
     for(let i=0;i<100&&scanner.alerts[0].status!=='paused';i++)await page.waitForTimeout(50);
     assert.equal(scanner.alerts[0].status,'paused');assert.equal(scanner.alerts[0].drawing_id,null);

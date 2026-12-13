@@ -1,6 +1,7 @@
 const React=require('react');
 // Shared Virtual/Live workspace geometry. Hosts own lifecycle and data.
-function TradingWorkspaceHeader({left,account,right,mobile=false}){
+function TradingWorkspaceHeader({left,account,right,mobile=false,accountSelector}){
+ if(mobile&&accountSelector)return <header className="rr-live-mobile-header shrink-0 border-b border-border bg-bg-surface"><div data-live-header-connections>{left}</div><div data-live-header-selector>{accountSelector}</div><div data-live-header-settings>{right}</div><div data-live-header-summary>{account}</div></header>;
  return <header className={(mobile?"rr-mobile-header ":"")+"shrink-0 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-bg-surface px-3 py-2"}><div className="flex min-w-0 items-center gap-3"><div className="shrink-0">{left}</div><div className="min-w-0 max-w-[40vw] overflow-x-auto empty:hidden" data-rr-market-strip-slot/></div>{account}<div className="flex min-w-0 justify-end items-center gap-2">{right}</div></header>;
 }
 function TradingWorkspaceBody({chart,sidebar,mobile=false}){

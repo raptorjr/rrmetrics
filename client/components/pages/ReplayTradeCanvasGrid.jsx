@@ -74,7 +74,7 @@ const ReplayTradeCanvasGrid = ({
   baseTimeframe,
   position, closedTrades=[],
   pendingOrder,
-  onActiveChartChange, onGoTo, jumpRevision=0, chartAlertSourceId=null, chartAlertsVisible=false, onManageChartAlerts,
+  onActiveChartChange, onGoTo, jumpRevision=0, compactLiveHeader=false, chartAlertSourceId=null, chartAlertsVisible=false, onManageChartAlerts,
   onPracticeConfirmations, spec, currentPrice, chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderQuantityDrag, onOrderCancel, onPositionModify, onPositionClose,
 }) => {
   const interactionRef = useRef(null);
@@ -925,9 +925,9 @@ const ReplayTradeCanvasGrid = ({
       `}</style>
       {sharedDrawings.ui}
       {drawingAlerts.ui}
-      {mobile&&<MobileChartControls widget={mobileWidget} onOpenIndicators={openMobileIndicators} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} historyWarning={historySummary.issues.length?historySummary.label+' — '+historyDetails:''} revision={gridRevision}/>}
+      {mobile&&<MobileChartControls showDailyChange={compactLiveHeader} dailyChange={marketDailyRows.find(row=>row.active)?.change??null} widget={mobileWidget} onOpenIndicators={openMobileIndicators} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} historyWarning={historySummary.issues.length?historySummary.label+' — '+historyDetails:''} revision={gridRevision}/>}
       <div data-rr-compact-chart={mobile&&!mobileExpanded?'true':undefined} data-rr-mobile-live={mobile&&liveMode?'true':undefined} className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
-      {marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
+      {!compactLiveHeader&&marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
       {historySlot&&historySummary.issues.length>0&&createPortal(
         <span className="relative inline-flex items-center group" data-rr-history-status>
           <button type="button" className="text-warning text-xs whitespace-nowrap focus-visible:outline focus-visible:outline-1" aria-label={historySummary.label+' — '+historyDetails} title={historyDetails}>

@@ -1,3 +1,7 @@
+## Mobile Live space recovery
+
+- Compact two-row portrait header, plug-icon Connections, gear menu for secondary actions, daily percentage beside the chart symbol. Preserve single-row landscape and desktop layouts.
+
 ## Shared Live drawings
 
 - Share ordinary Live drawing sets by exact market source and delivery across phone and desktop, with revision conflict protection and preserved legacy data. Independent layouts and original trade snapshots remain separate.

@@ -97,6 +97,13 @@ async function main() {
     assert.equal(await phone.locator('[data-live-workspace][data-mobile-trading]').count(),1);
     assert.equal(await phone.getByRole('button',{name:'Toggle menu'}).count(),0);
     assert.equal(await phone.getByLabel('Provider account').count(),1);
+    const compactHeader=phone.locator('.rr-live-mobile-header');
+    const headerGeometry=await compactHeader.evaluate(el=>{const b=k=>el.querySelector('[data-live-header-'+k+']').getBoundingClientRect(),c=b('connections'),a=b('selector'),g=b('settings'),s=b('summary');return {aligned:Math.abs(c.top-a.top)<2&&Math.abs(a.top-g.top)<2&&c.right<=a.left&&a.right<=g.left,below:s.top>=a.bottom,fields:el.querySelectorAll('.rr-live-account-summary>div').length,overflow:el.scrollWidth>el.clientWidth+1};});
+    assert.deepEqual(headerGeometry,{aligned:true,below:true,fields:3,overflow:false});
+    assert.equal(await phone.getByRole('button',{name:'Notifications',exact:true}).count(),0);
+    assert.equal(await phone.getByRole('button',{name:'Level Scanner',exact:true}).count(),0);
+    assert.equal(await phone.getByRole('link',{name:'Open demo',exact:true}).count(),0);
+    const openLiveAction=async name=>{await phone.getByRole('button',{name:'Live settings',exact:true}).click();const menu=phone.getByRole('dialog',{name:'Live settings'});await menu.getByRole('link',{name:'Open demo',exact:true}).waitFor();await menu.getByRole('button',{name:'Monitored accounts',exact:true}).waitFor();await menu.getByRole('button',{name,exact:true}).click();};
     // Stub only browser subscription provisioning; use the real service
     // worker registration, built UI, authenticated API, encryption and DB.
     // The fixture server intercepts exactly this synthetic endpoint.
@@ -113,7 +120,7 @@ async function main() {
         return s;
       };
     },mockSubscription);
-    await phone.getByRole('button',{name:'Notifications',exact:true}).click();
+    await openLiveAction('Notifications');
     const notifications=phone.getByRole('dialog',{name:'Notifications',exact:true});
     await notifications.getByText('No registered devices.',{exact:true}).waitFor();
     assert.equal(await phone.evaluate(()=>window.rrFixtureSubscribeCount),0,'Must not subscribe before user gesture');
@@ -123,7 +130,7 @@ async function main() {
     await notifications.getByText('This device',{exact:true}).waitFor();
     assert.equal(await phone.evaluate(()=>window.rrFixtureSubscribeCount),1);
     await notifications.getByRole('button',{name:'Close',exact:true}).click();
-    await phone.getByRole('button',{name:'Notifications',exact:true}).click();
+    await openLiveAction('Notifications');
     await notifications.getByRole('button',{name:'Refresh this device',exact:true}).waitFor();
     assert.equal(await notifications.getByLabel('Device name').inputValue(),'Fixture phone');
     await notifications.getByRole('button',{name:'Refresh this device',exact:true}).click();
@@ -149,7 +156,7 @@ async function main() {
       fixtureDb.prepare("INSERT INTO projectx_connections(id,broker_connection_id) VALUES (?,?)").run('scanner-fixture-px','scanner-fixture');
       fixtureDb.prepare("INSERT INTO projectx_market_contracts(broker_connection_id,contract_id,market_key,name,tick_size,last_active,first_seen_ms,last_seen_ms,observation_source) VALUES (?,?,?,?,?,1,?,?,'catalogue')").run('scanner-fixture','CON.F.US.MGC.G27','CON.F.US.MGC','Micro Gold',0.1,Date.now(),Date.now());
       await notifications.getByRole('button',{name:'Close',exact:true}).click();
-      await phone.getByRole('button',{name:'Level Scanner',exact:true}).click();
+      await openLiveAction('Level Scanner');
       const configuredScanner=phone.getByRole('dialog',{name:'Level Scanner',exact:true});
       await configuredScanner.getByText('Scanner fixture',{exact:true}).waitFor();
       await configuredScanner.getByRole('button',{name:'Enable monitoring',exact:true}).click();
@@ -163,7 +170,7 @@ async function main() {
       await alert.getByText('Armed',{exact:true}).waitFor();
       assert.equal((await post(phone,'level-alerts/status')).data.alerts[0].level,100.1);
       await configuredScanner.getByRole('button',{name:'Close',exact:true}).click();
-      await phone.getByRole('button',{name:'Level Scanner',exact:true}).click();
+      await openLiveAction('Level Scanner');
       await alert.getByText('Armed',{exact:true}).waitFor();
       await alert.getByRole('button',{name:'Pause',exact:true}).click();
       await alert.getByText('Paused',{exact:true}).waitFor();
@@ -188,14 +195,14 @@ async function main() {
       fixtureDb.prepare("DELETE FROM broker_connections WHERE id='scanner-fixture'").run();
       fixtureDb.close();
     }
-    await phone.getByRole('button',{name:'Notifications',exact:true}).click();
+    await openLiveAction('Notifications');
     await notifications.getByText('Fixture phone',{exact:true}).waitFor();
     await notifications.getByRole('button',{name:'Remove',exact:true}).click();
     await phone.getByRole('dialog',{name:'Remove notification device?'}).getByRole('button',{name:'Remove',exact:true}).click();
     await notifications.getByText('No registered devices.',{exact:true}).waitFor();
     await notifications.getByRole('button',{name:'Close',exact:true}).click();
     // Real scanner API and built responsive UI, no provider configured in this fixture.
-    await phone.getByRole('button',{name:'Level Scanner',exact:true}).click();
+    await openLiveAction('Level Scanner');
     const scanner=phone.getByRole('dialog',{name:'Level Scanner',exact:true});
     await scanner.getByText('No supported Live providers configured.',{exact:true}).waitFor();
     await scanner.getByText('No alerts yet.',{exact:true}).waitFor();
@@ -219,6 +226,7 @@ async function main() {
     assert.equal(overflow,false);
     await phone.setViewportSize({width:852,height:393});
     assert.equal(await phone.locator('[data-mobile-trading]').count(),1,'Rotation must not remount into desktop');
+    const oneRow=await compactHeader.evaluate(el=>{const a=el.querySelector('[data-live-header-selector]').getBoundingClientRect(),s=el.querySelector('[data-live-header-summary]').getBoundingClientRect(),g=el.querySelector('[data-live-header-settings]').getBoundingClientRect();return Math.abs((a.top+a.bottom)-(s.top+s.bottom))<3&&a.right<=s.left&&s.right<=g.left;});assert.ok(oneRow,'Landscape account summary stays on header row');
     assert.equal(await phone.getByRole('navigation',{name:'Mobile trading navigation'}).count(),0);
     const landscapeLive=await phone.locator('.rr-mobile-scroll').evaluate(root=>{
       const chart=root.querySelector('.rr-mobile-chart').getBoundingClientRect(),ticket=root.querySelector('.rr-mobile-ticket').getBoundingClientRect(),r=root.getBoundingClientRect();
