@@ -40,6 +40,7 @@ const StrategyPage = require('./components/pages/StrategyPage');
 const RiskManagementPage = require('./components/pages/RiskManagementPage');
 const BacktestingPage = require('./components/pages/BacktestingPage');
 const LivePage = require('./components/pages/LivePage');
+const FrozenDemoWorkspace=require('./components/pages/FrozenDemoWorkspace');
 const VirtualDashboardPage=require('./components/pages/VirtualDashboardPage');
 const TradeSyncerPage = require('./components/pages/TradeSyncerPage');
 const TradeZellaImportPage = require('./components/pages/TradeZellaImportPage');
@@ -51,7 +52,7 @@ const {mobileTradingView,initialTradingPage}=require('./utils/mobileTrading');
 const App = () => {
   const [mobileView]=useState(()=>mobileTradingView(window.location.search,window.matchMedia('(max-width: 767px), (max-width: 1024px) and (pointer: coarse)').matches));
   const [currentPage, setCurrentPage] = useState(()=>initialTradingPage(window.location.search,mobileView));
-  const mobileLive=mobileView&&currentPage==='live';
+  const mobileLive=mobileView&&['live','demo'].includes(currentPage);
   const [pendingDeviceRequests,setPendingDeviceRequests]=useState(0);
   // A remote passkey revocation or fixed session expiry also locks an open
   // tab, including pages whose data reads do not use authFetch.
@@ -486,6 +487,7 @@ const App = () => {
         return <RiskManagementPage />;
       case 'premarket':
         return <PreMarketPage trades={filteredTrades} />;
+      case 'demo': return <FrozenDemoWorkspace mobile={mobileView}/>;
       case 'live':
         return null; // Stable Live host is rendered independently below.
       case 'backtesting':
@@ -520,7 +522,7 @@ const App = () => {
         pendingDeviceRequests={pendingDeviceRequests}
       />}
       <main className="flex-1 min-w-0 min-h-screen transition-[margin] duration-200 max-lg:!ml-0" style={{ marginLeft: mobileLive?0:sidebarWidth, paddingRight: mobileLive?0:sidePanelOffset }}>
-        <div className={['live','backtesting'].includes(currentPage)?'p-0':'p-6 lg:p-8'}>
+        <div className={['live','backtesting','demo'].includes(currentPage)?'p-0':'p-6 lg:p-8'}>
           {syncNotification&&!dashboardSyncVisible && (
             <div role="status" style={toast?{bottom:112}:undefined} className={`fixed bottom-4 right-4 z-[95] pointer-events-none flex items-center gap-2 bg-bg-surface border rounded-lg px-4 py-3 text-sm shadow-xl max-w-[min(90vw,560px)] ${syncNotification.error?'border-negative/30 text-negative':'border-info/30 text-info'}`}>
               <Icons.RefreshCw className={`w-4 h-4 shrink-0 ${syncNotification.busy?'animate-spin':''}`} />

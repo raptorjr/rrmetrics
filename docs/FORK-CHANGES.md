@@ -1,3 +1,7 @@
+## Frozen trading demo
+
+- Live → Open demo opens a separate browser tab at `/trades?tab=demo` on desktop and phone. Synthetic deterministic MNQ/MGC/MES history and an in-memory account; no real market data or broker execution. Same shared chart, ticket, positions, statistics, history and mobile navigation. Five resettable scenarios; market fills at fixed mark, pending orders only fill via explicit Simulate fill at trigger price; market brackets, scale, close, cancel, price changes and split bracket chart gestures. Ordinary chart preference controls still use existing shared preferences. Reload discards demo account; journal and real accounts untouched. This is Virtual execution semantics, not a provider-equivalent execution/reconciliation test. Trailing and native provider-specific cases remain outside this first demo.
+
 ## Mobile trading companion — initial layout
 
 - Narrow screens or coarse-pointer handhelds start in Live; `?view=desktop&tab=live` opens the existing desktop layout. Explicit tabs and OAuth callbacks are preserved. One mounted TradeCanvas chart and the existing order ticket, position management, imported history and statistics, with bottom section navigation and compact history cards.
