@@ -68,10 +68,10 @@ export class BackgroundAlertMonitor{
   private resolve:MonitorResolver,private now=Date.now,private retryMs=60000,private onCrossing?:(grant:MonitorGrant,event:AlertEvent)=>void){}
  status(g:MonitorGrant){
   const key=this.key(g),r=this.running.get(key),retry=this.retries.get(key);
-  if(r&&r.grant.generation===g.generation&&r.authorized()&&!r.ended)return {monitorState:r.ready?'listening':'connecting',lastTradeAt:r.lastTradeAt};
-  if(retry?.generation===g.generation&&retry.at>this.now())return {monitorState:'retry',lastTradeAt:null};
+  if(r&&r.grant.generation===g.generation&&r.authorized()&&!r.ended)return {monitorState:r.ready?'listening':'connecting',lastTradeAt:r.lastTradeAt,subscribedContracts:r.ready?[...r.ids]:[]};
+  if(retry?.generation===g.generation&&retry.at>this.now())return {monitorState:'retry',lastTradeAt:null,subscribedContracts:[]};
   const armed=this.alerts.list(g.owner).some(a=>a.status==='armed'&&a.provider===g.provider&&a.source_id===g.source_id);
-  return {monitorState:armed?'unavailable':'idle',lastTradeAt:null};
+  return {monitorState:armed?'unavailable':'idle',lastTradeAt:null,subscribedContracts:[]};
  }
  private key(g:MonitorGrant){return JSON.stringify([g.owner,g.provider,g.source_id]);}
  private reset(g:MonitorGrant,ids:readonly string[]){

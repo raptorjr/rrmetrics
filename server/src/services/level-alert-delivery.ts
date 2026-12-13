@@ -41,7 +41,7 @@ export class LevelAlertDelivery{
   this.db.prepare("UPDATE rr_level_alert_delivery SET status='unknown',detail='Interrupted delivery; outcome unknown' WHERE status='sending'").run();
  }
  list(owner:string,eventId:string){
-  return this.db.prepare('SELECT device_id,status,attempts,detail FROM rr_level_alert_delivery WHERE owner=? AND event_id=? ORDER BY device_id').all(owner,eventId) as Pick<Delivery,'device_id'|'status'|'attempts'|'detail'>[];
+  return this.db.prepare('SELECT d.device_id,d.status,d.attempts,d.detail,p.name AS deviceName FROM rr_level_alert_delivery d JOIN rr_push_devices p ON p.id=d.device_id AND p.owner=d.owner AND p.origin=d.origin WHERE d.owner=? AND d.event_id=? ORDER BY d.device_id').all(owner,eventId) as (Pick<Delivery,'device_id'|'status'|'attempts'|'detail'>&{deviceName:string})[];
  }
  private authorized(w:Work){
   return this.origin()===w.origin&&this.grantAuthorized({owner:w.owner,provider:w.provider,source_id:w.source_id,origin:w.origin,generation:w.grant_generation})&&

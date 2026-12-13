@@ -66,7 +66,7 @@ export class LevelAlertRuntime{
  close(){if(this.timer)clearInterval(this.timer);this.timer=null;this.monitor.close();}
  status(owner:string,origin:string){
   const grants=this.grants.list(origin).filter(g=>g.owner===owner);
-  return {liveEnabled:this.liveEnabled(),schedulerStarted:this.started,sources:this.sources(owner).map(s=>{const g=grants.find(g=>g.provider===s.provider&&g.source_id===s.id);return {...s,monitoringEnabled:!!g,contracts:this.contracts(owner,s.id),...(g?this.monitor.status(g):{monitorState:'disabled',lastTradeAt:null})};}),
+  return {liveEnabled:this.liveEnabled(),schedulerStarted:this.started,sources:this.sources(owner).map(s=>{const g=grants.find(g=>g.provider===s.provider&&g.source_id===s.id);return {...s,monitoringEnabled:!!g,contracts:this.contracts(owner,s.id),...(g?this.monitor.status(g):{monitorState:'disabled',lastTradeAt:null,subscribedContracts:[]})};}),
    devices:this.push.list(owner,origin).devices.filter(d=>d.enabled).length,
    alerts:this.alerts.list(owner).map(({owner:_owner,...a})=>a)};
  }

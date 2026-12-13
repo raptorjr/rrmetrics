@@ -12,7 +12,7 @@ const request=async(action,body={},signal)=>{
 };
 const emptyDraft={id:null,sourceId:'',contractId:'',name:'',direction:'above',level:''};
 const formatTime=value=>Number.isFinite(value)?new Date(value).toLocaleString():'—';
-const states={disabled:'Monitoring off',idle:'Waiting for armed alerts',connecting:'Connecting',listening:'Subscribed · waiting for market trades',retry:'Feed unavailable · retry scheduled',unavailable:'Feed unavailable'};
+const states={disabled:'Monitoring off',idle:'Waiting for armed alerts',connecting:'Connecting',listening:'Subscribed to market feed',retry:'Feed unavailable · retry scheduled',unavailable:'Feed unavailable'};
 function LevelScanner({initialSourceId='',initialContractId='',onNotifications}){
  const confirm=useConfirm(),busyRef=useRef(false),refreshRef=useRef(null),mounted=useRef(false);
  const [data,setData]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[draft,setDraft]=useState(null),[history,setHistory]=useState(null);
@@ -84,7 +84,7 @@ function LevelScanner({initialSourceId='',initialContractId='',onNotifications})
    {data.alerts.map(a=>{const s=sources.find(s=>s.id===a.source_id),c=s?.contracts.find(c=>c.contract_id===a.contract_id);return <div key={a.id} className={panel} data-level-alert={a.id}>
     <div className="flex flex-wrap items-start justify-between gap-2"><strong className="text-sm break-words">{a.name}</strong><span className={'text-xs '+(a.status==='triggered'?'text-positive':'text-text-secondary')}>{a.status==='armed'?'Armed':a.status==='paused'?'Paused':'Triggered'}</span></div>
     <p className="text-sm break-words">{c?.name||a.contract_id} · {a.direction==='above'?'Above':'Below'} {a.level}</p><p className="text-xs text-text-secondary">{s?.label||a.provider} · {a.contract_id}</p>
-    {a.status==='armed'&&(!s?.monitoringEnabled||s?.monitorState!=='listening'||!data.devices||!c)&&<p className="text-xs text-warning">Armed rule, not currently confirmed monitoring this contract.</p>}
+    {a.status==='armed'&&(!s?.monitoringEnabled||s?.monitorState!=='listening'||!s?.subscribedContracts?.includes(a.contract_id)||!data.devices||!c)&&<p className="text-xs text-warning">Armed rule, not currently confirmed monitoring this contract.</p>}
     <div className="flex flex-wrap gap-2"><button className={btn} disabled={busy||a.status!=='armed'&&(!data.liveEnabled||!c)} onClick={()=>run(()=>mutate(a.status==='armed'?'pause':'arm',{id:a.id}))}>{a.status==='armed'?'Pause':'Rearm'}</button><button className={btn} disabled={busy||!data.liveEnabled} onClick={()=>edit(a)}>Edit</button><button className={btn} disabled={busy} onClick={()=>showHistory(a)}>History</button><button className={btn+' text-negative'} disabled={busy} onClick={()=>remove(a)}>Delete</button></div>
    </div>;})}
    {history&&<div className={panel}><div className="flex flex-wrap justify-between gap-2 items-center"><h4 className="text-sm font-semibold break-words">{history.name} · Trigger history</h4><button className={btn} onClick={()=>setHistory(null)}>Hide history</button></div>

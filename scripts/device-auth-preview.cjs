@@ -139,6 +139,57 @@ async function main() {
     assert.equal(await notifications.getByRole('button',{name:/^Send test/}).isDisabled(),true);
     await notifications.getByRole('button',{name:'Enable',exact:true}).click();
     await notifications.getByText('Enabled',{exact:true}).waitFor();
+    // Seed an exact synthetic delivery into this isolated temporary DB only.
+    // No token, key, scheduler or real provider socket is involved.
+    const Database=require('better-sqlite3'),fixtureDb=new Database(path.join(dir,'rrmetrics.db'));
+    fixtureDb.pragma('foreign_keys = ON');fixtureDb.pragma('busy_timeout = 5000');
+    try{
+      const owner=fixtureDb.prepare('SELECT id FROM profiles ORDER BY created_at LIMIT 1').get().id;
+      fixtureDb.prepare("INSERT INTO broker_connections(id,owner,broker,label) VALUES (?,?,'projectx','Scanner fixture')").run('scanner-fixture',owner);
+      fixtureDb.prepare("INSERT INTO projectx_connections(id,broker_connection_id) VALUES (?,?)").run('scanner-fixture-px','scanner-fixture');
+      fixtureDb.prepare("INSERT INTO projectx_market_contracts(broker_connection_id,contract_id,market_key,name,tick_size,last_active,first_seen_ms,last_seen_ms,observation_source) VALUES (?,?,?,?,?,1,?,?,'catalogue')").run('scanner-fixture','CON.F.US.MGC.G27','CON.F.US.MGC','Micro Gold',0.1,Date.now(),Date.now());
+      await notifications.getByRole('button',{name:'Close',exact:true}).click();
+      await phone.getByRole('button',{name:'Level Scanner',exact:true}).click();
+      const configuredScanner=phone.getByRole('dialog',{name:'Level Scanner',exact:true});
+      await configuredScanner.getByText('Scanner fixture',{exact:true}).waitFor();
+      await configuredScanner.getByRole('button',{name:'Enable monitoring',exact:true}).click();
+      await phone.getByRole('dialog',{name:'Enable background monitoring?'}).getByRole('button',{name:'Enable monitoring',exact:true}).click();
+      await configuredScanner.getByRole('button',{name:'Disable monitoring',exact:true}).waitFor();
+      await configuredScanner.getByRole('button',{name:'New alert',exact:true}).click();
+      await configuredScanner.getByLabel('Alert name').fill('Fixture gold high');
+      await configuredScanner.getByLabel('Price level').fill('100.1');
+      await configuredScanner.getByRole('button',{name:'Create alert',exact:true}).click();
+      let alert=configuredScanner.locator('[data-level-alert]').filter({hasText:'Fixture gold high'});
+      await alert.getByText('Armed',{exact:true}).waitFor();
+      assert.equal((await post(phone,'level-alerts/status')).data.alerts[0].level,100.1);
+      await configuredScanner.getByRole('button',{name:'Close',exact:true}).click();
+      await phone.getByRole('button',{name:'Level Scanner',exact:true}).click();
+      await alert.getByText('Armed',{exact:true}).waitFor();
+      await alert.getByRole('button',{name:'Pause',exact:true}).click();
+      await alert.getByText('Paused',{exact:true}).waitFor();
+      await alert.getByRole('button',{name:'Rearm',exact:true}).click();
+      await alert.getByText('Armed',{exact:true}).waitFor();
+      await alert.getByRole('button',{name:'Edit',exact:true}).click();
+      await configuredScanner.getByLabel('Price level').fill('101.2');
+      await configuredScanner.getByRole('button',{name:'Save changes',exact:true}).click();
+      await alert.getByText('Paused',{exact:true}).waitFor();
+      assert.equal((await post(phone,'level-alerts/status')).data.alerts[0].level,101.2);
+      await alert.getByRole('button',{name:'History',exact:true}).click();
+      await configuredScanner.getByText('No triggers recorded.',{exact:true}).waitFor();
+      await alert.getByRole('button',{name:'Delete',exact:true}).click();
+      await phone.getByRole('dialog',{name:'Delete alert?'}).getByRole('button',{name:'Delete',exact:true}).click();
+      await configuredScanner.getByText('No alerts yet.',{exact:true}).waitFor();
+      await configuredScanner.getByRole('button',{name:'Disable monitoring',exact:true}).click();
+      await configuredScanner.getByRole('button',{name:'Enable monitoring',exact:true}).waitFor();
+      assert.equal((await post(phone,'level-alerts/status')).data.sources[0].monitoringEnabled,false);
+      assert.equal(await configuredScanner.evaluate(el=>el.scrollWidth<=el.clientWidth+2),true,'Scanner dialog must fit phone viewport');
+      await configuredScanner.getByRole('button',{name:'Close',exact:true}).click();
+    }finally{
+      fixtureDb.prepare("DELETE FROM broker_connections WHERE id='scanner-fixture'").run();
+      fixtureDb.close();
+    }
+    await phone.getByRole('button',{name:'Notifications',exact:true}).click();
+    await notifications.getByText('Fixture phone',{exact:true}).waitFor();
     await notifications.getByRole('button',{name:'Remove',exact:true}).click();
     await phone.getByRole('dialog',{name:'Remove notification device?'}).getByRole('button',{name:'Remove',exact:true}).click();
     await notifications.getByText('No registered devices.',{exact:true}).waitFor();
