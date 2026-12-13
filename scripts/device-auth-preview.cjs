@@ -168,13 +168,22 @@ async function main() {
     await scrollToSection('stats');
     await scrollToSection('trade');
     assert.equal(await phone.locator('.rr-mobile-scroll').evaluate(root=>root.scrollTop),0);
-    // Notification click destination selects Live instead of desktop Settings.
+    // A resized desktop Chromium page has a fine pointer even at phone
+    // dimensions. Emulate touch for the landscape cold-start assertion.
+    const touch=await ctx.newCDPSession(phone);
+    await touch.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
+    assert.equal(await phone.evaluate(()=>matchMedia('(pointer: coarse)').matches),true);
     await phone.goto(origin+'/trades?tab=live');
     await mobileRoot.waitFor();
-    // Explicit desktop URL remains a supported escape for troubleshooting.
+    await phone.setViewportSize({width:393,height:852});
+    await phone.goto(origin+'/trades?tab=live');
+    await mobileRoot.waitFor();
+    // Explicit desktop URL remains a supported escape even on touch screens.
     await phone.goto(origin+'/trades?view=desktop&tab=live');
     await phone.locator('[data-live-workspace]').waitFor();
     assert.equal(await phone.locator('[data-mobile-trading]').count(),0);
+    await touch.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+    await touch.detach();
     assert.deepEqual(phoneErrors,[]);
     // Demo uses the same authenticated page but does not initialize a Live
     // adapter or issue broker mutations. Reject all Live requests explicitly.
