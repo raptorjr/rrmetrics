@@ -50,7 +50,7 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicato
  useEffect(()=>{
   if(!widget){setActiveIndicators([]);return;}
   const chart=widget.getChart();
-  const sync=()=>setActiveIndicators(chart.getActiveIndicators().map(ind=>({id:ind.id,instanceId:ind.instanceId,name:ind.descriptor?.name||ind.id,period:ind.params?.period})));
+  const sync=()=>setActiveIndicators(chart.getActiveIndicators().map(ind=>({id:ind.id,instanceId:ind.instanceId,name:ind.descriptor?.name||ind.id,period:ind.params?.showAverage===false?undefined:ind.params?.period})));
   sync();
   for(const event of ['indicatorAdd','indicatorRemove','indicatorChange','historyChange'])chart.on(event,sync);
   return()=>{for(const event of ['indicatorAdd','indicatorRemove','indicatorChange','historyChange'])chart.off(event,sync);};
