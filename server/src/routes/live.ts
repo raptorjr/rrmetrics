@@ -647,7 +647,8 @@ live.post('/api/live/market-events',async c=>{
  const px=await pxConnDb.findByBrokerConnectionId(db,id);
  if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired.'},401);
  if(typeof px.username!=='string'||!px.username.trim())return c.json({error:'Stored provider identity unavailable.'},401);
- const marketKey=marketConnectionKey(px.username);
+ const username=px.username;
+ const marketKey=marketConnectionKey(username);
  const limited=()=>{const retryAfterMs=projectXMarketSessions.cooldown(marketKey);c.header('Retry-After',String(Math.ceil(retryAfterMs/1000)));return c.json({error:'Market Hub connection limit reached.',retryAfterMs},429);};
  if(projectXMarketSessions.cooldown(marketKey)>0)return limited();
  if(marketStreamActive.has(marketKey))return c.json({error:'A Market stream is already open for this provider user.'},409);
@@ -678,7 +679,7 @@ live.post('/api/live/market-events',async c=>{
   try{
    await send('connecting');
    if(controller.signal.aborted||!authorized())return;
-   lease=projectXMarketSessions.acquire({db,owner:user.id,sourceId:id,username:px.username,encryptedToken:px.access_token!,token},ids,()=>!controller.signal.aborted&&authorized(),events.notice);
+   lease=projectXMarketSessions.acquire({db,owner:user.id,sourceId:id,username,encryptedToken:px.access_token!,token},ids,()=>!controller.signal.aborted&&authorized(),events.notice);
    if(!lease){reason='Market subscription unavailable';await finish();return;}
    if(await lease.ready&&!events.ended()&&authorized()&&!events.failed()){
     await send('connected');let last=Date.now();
