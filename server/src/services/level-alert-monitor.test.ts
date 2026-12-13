@@ -6,7 +6,7 @@ import {LevelAlertStore} from './level-alert-store';
 import {MonitorGrantStore,BackgroundAlertMonitor,type MonitorResolver} from './level-alert-monitor';
 import type {MarketNotice} from './shared-market-hub';
 const origin='https://rr.example',market={provider:'projectx',sourceId:'one',contractId:'A'};
-function fixture(){
+function fixture(onCrossing?:ConstructorParameters<typeof BackgroundAlertMonitor>[6]){
  const db=new Database(':memory:');db.pragma('foreign_keys=ON');
  db.exec("CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('owner'),('other'); CREATE TABLE broker_connections(id TEXT PRIMARY KEY,owner TEXT,broker TEXT); INSERT INTO broker_connections VALUES ('one','owner','projectx');");
  const devices=new DeviceAuthStore(db);
@@ -18,9 +18,9 @@ function fixture(){
  const resolve:MonitorResolver=async(_grant,desired)=>({version:'fixture',contracts:desired,authorized:()=>authorized,acquire:(_ids,allowed,notice)=>{
   subscribed++;sink=n=>{if(allowed())notice(n);};return {ready:Promise.resolve(true),release:()=>{released++;},replaced:()=>replaced};
  }});
- const monitor=new BackgroundAlertMonitor(grants,alerts,()=>currentOrigin,resolve,()=>now);
+ const monitor=new BackgroundAlertMonitor(grants,alerts,()=>currentOrigin,resolve,()=>now,60000,onCrossing);
  return {db,devices,grants,alerts,id,monitor,enable:()=>grants.enable('owner','projectx','one','device',origin),subscribed:()=>subscribed,released:()=>released,
-  tick:(sequence:number,price:number)=>sink({kind:'data',market,trades:[{market,epoch:'e',sequence,ms:sequence,price,volume:1}]}),
+  tick:(sequence:number,price:number,ms=now)=>sink({kind:'data',market,trades:[{market,epoch:'e',sequence,ms,price,volume:1}]}),
   end:()=>sink({kind:'ended'}),replace:()=>{replaced=true;},changeOrigin:()=>{currentOrigin='https://other.example';},revokeProvider:()=>{authorized=false;},advance:()=>{now+=60001;}};
 }
 test('default off; persisted explicit grant can monitor without browser and stops after one-shot crossing',async()=>{
@@ -53,5 +53,32 @@ test('trusted origin change disables monitoring and invalidates outstanding even
  const f=fixture();try{
  f.enable();await f.monitor.poll();f.tick(1,99);f.changeOrigin();f.tick(2,101);await f.monitor.poll();
  assert.equal(f.released(),1);assert.equal(f.alerts.events('owner',f.id).length,0);
+ }finally{f.monitor.close();f.db.close();}
+});
+
+test('failed crossing persistence marks the lease unavailable and retries without a stale baseline',async()=>{
+ let fail=true;
+ const f=fixture(()=>{if(fail)throw Error('fixture write failed');});
+ try{
+ f.enable();await f.monitor.poll();const grant=f.grants.list(origin)[0];
+ f.tick(1,99);f.tick(2,100);
+ assert.equal(f.alerts.events('owner',f.id).length,0);
+ assert.notEqual(f.monitor.status(grant).monitorState,'listening');
+ await f.monitor.poll();assert.equal(f.released(),1);
+ assert.equal(f.monitor.status(grant).monitorState,'retry');
+ fail=false;f.advance();await f.monitor.poll();assert.equal(f.subscribed(),2);
+ f.tick(3,101);assert.equal(f.alerts.events('owner',f.id).length,0);
+ f.tick(4,99);f.tick(5,100);assert.equal(f.alerts.events('owner',f.id).length,1);
+ }finally{f.monitor.close();f.db.close();}
+});
+test('stale and future trade timestamps cannot cause a crossing or bridge a baseline',async()=>{
+ const f=fixture();
+ try{
+ f.enable();await f.monitor.poll();
+ f.tick(1,99);f.tick(2,101,-120000);f.tick(3,101);
+ assert.equal(f.alerts.events('owner',f.id).length,0);
+ f.tick(4,99);f.tick(5,101,40000);f.tick(6,101);
+ assert.equal(f.alerts.events('owner',f.id).length,0);
+ f.tick(7,99);f.tick(8,100);assert.equal(f.alerts.events('owner',f.id).length,1);
  }finally{f.monitor.close();f.db.close();}
 });

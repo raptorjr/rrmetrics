@@ -442,3 +442,7 @@ Add shared desktop/mobile Level Scanner modal beside Notifications in the existi
 
 ### Scanner browser CRUD acceptance and exact subscription status
 Expand the existing real HTTPS/virtual passkey Chromium fixture with temporary SQLite-only ProjectX connection and exact delivery (no token/API key, no scheduler/provider requests). Exercise source enable/disable, create, close/reopen persistence, pause/rearm, edit, history, deletion and mobile overflow; delete fixture provider before later checks. Expose acknowledged subscription contract IDs separately from source-level status so an armed alert on a new delivery is not shown as confirmed monitored prematurely. Delivery history resolves current recipient name with owner/origin scoping. Previous backend runtime CI all green (49157897011). New browser fixture and UI checks pending CI.
+
+
+### Scanner failure-state and freshness guard
+Correct nonblocking confirmation-hook naming flagged by the existing static browser-dialog test; retain the test unchanged. Monitoring now fails closed on crossing persistence errors, reports unavailable/retry instead of a silently detached listening consumer, and clears baselines across late (>120s) or implausibly future (>30s) trade timestamps. Tests cover transaction failure, retry and stale/replayed trades. These conservative freshness bounds are an initial implementation policy; validate real provider timestamps on Babylon before live acceptance. Shared revision 238adb0. Latest UI acceptance pending CI.

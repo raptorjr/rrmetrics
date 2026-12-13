@@ -115,13 +115,31 @@ export class BackgroundAlertMonitor{
      if(!ids.length||JSON.stringify(ids)!==JSON.stringify(desired)){this.retry(grant);continue;}
      this.reset(grant,ids);
      let ended=false,entry:Running|undefined;
-     const authorized=()=>!this.closed&&this.grants.current(grant,this.origin())&&source.authorized();
+     const authorized=()=>!this.closed&&!ended&&this.grants.current(grant,this.origin())&&source.authorized();
      const lease=source.acquire(ids,authorized,n=>{
       if(n.kind==='ended'){ended=true;if(entry)entry.ended=true;this.reset(grant,ids);return;}
       if(!authorized())return;
       if(n.market.provider!==grant.provider||n.market.sourceId!==grant.source_id||!ids.includes(n.market.contractId))return;
       if(n.kind==='gap')this.alerts.breakContinuity(grant.owner,n.market);
-      else {if(entry&&n.trades.length)entry.lastTradeAt=n.trades[n.trades.length-1].ms;this.alerts.recordTrades(grant.owner,n.market,n.trades,this.now(),event=>this.onCrossing?.(grant,event));}
+      else {
+       const now=this.now();
+       // A replayed/late trade must not establish a crossing in a real-time
+       // scanner. Retain only the contiguous fresh suffix, clearing any
+       // previous baseline across a stale or implausibly future timestamp.
+       let start=0;
+       for(let i=0;i<n.trades.length;i++)if(n.trades[i].ms<now-120000||n.trades[i].ms>now+30000)start=i+1;
+       if(start)this.alerts.breakContinuity(grant.owner,n.market);
+       const fresh=n.trades.slice(start);
+       if(!fresh.length)return;
+       try{
+        this.alerts.recordTrades(grant.owner,n.market,fresh,now,event=>this.onCrossing?.(grant,event));
+        if(entry)entry.lastTradeAt=fresh[fresh.length-1].ms;
+       }catch{
+        // Do not let hub callback isolation silently remove this consumer
+        // while its status remains listening. Reconcile with bounded retry.
+        ended=true;if(entry)entry.ended=true;this.reset(grant,ids);
+       }
+      }
      });
      if(!lease){this.retry(grant);continue;}
      entry={grant,version:source.version,ids,lease,ended,ready:false,lastTradeAt:null,authorized};this.running.set(key,entry);
