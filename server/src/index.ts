@@ -6,6 +6,7 @@ import { authMiddleware } from './middleware/auth';
 import { deviceAuthMiddleware } from './middleware/device-auth';
 import deviceRoutes from './routes/device-auth';
 import notificationRoutes from './routes/notifications';
+import levelAlertRoutes from './routes/level-alerts';
 import uploadRoutes from './routes/uploads';
 import accountRoutes from './routes/account';
 import tradeRoutes from './routes/trade';
@@ -46,6 +47,7 @@ app.get('/api/health', (c) => c.json({ status: 'ok' }));
 // API routes (must be before page routes to take precedence)
 app.route('/', deviceRoutes);
 app.route('/', notificationRoutes);
+app.route('/', levelAlertRoutes);
 app.route('/', uploadRoutes);
 app.route('/', accountRoutes);
 app.route('/', tradeRoutes);

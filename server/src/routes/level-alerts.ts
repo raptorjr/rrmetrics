@@ -1,0 +1,67 @@
+import {Hono} from 'hono';
+import {getCookie} from 'hono/cookie';
+import type {Env,AuthContext} from '../bindings';
+import {configuredDeviceSite,DEVICE_COOKIE,readDeviceSession} from '../middleware/device-auth';
+import {matchesDeviceOrigin} from '../services/device-passkeys';
+import {readLiveAccessDigest} from '../services/live-access';
+import {levelAlertRuntime} from '../services/level-alert-runtime';
+import type {DeviceSite} from '../services/device-auth-store';
+const text=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length>0&&v.length<=max&&v.trim()===v&&!/[\x00-\x1f\x7f]/.test(v);
+export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDeviceSite,liveEnabled=()=>!!readLiveAccessDigest(),runtimeFor=levelAlertRuntime){
+ const app=new Hono<{Bindings:Env;Variables:AuthContext}>();
+ app.post('/api/level-alerts/:action',async c=>{
+  const site=siteFor(),db=c.get('db'),owner=c.get('user').id,token=getCookie(c,DEVICE_COOKIE);
+  if(!site||!matchesDeviceOrigin(site,c.req.header('Origin'),c.req.header('Host'),c.req.header('Sec-Fetch-Site')))return c.json({error:'Use the configured trusted HTTPS address.'},403);
+  const current=()=>readDeviceSession(db,owner,token,c.req.header('Host'),site);
+  const session=current();if(!session)return c.json({error:'Passkey login required.'},403);
+  if(!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'JSON required.'},400);
+  const raw=await c.req.text();if(raw.length>12000)return c.json({error:'Request too large.'},400);
+  let body;try{body=JSON.parse(raw);}catch{return c.json({error:'Invalid request.'},400);}
+  if(!body||typeof body!=='object'||Array.isArray(body))return c.json({error:'Invalid request.'},400);
+  if(current()?.credentialId!==session.credentialId)return c.json({error:'Session ended.'},403);
+  try{
+   const runtime=runtimeFor(db,c.env.ENCRYPTION_KEY),action=c.req.param('action');
+   const status=()=>c.json(runtime.status(owner,site.origin));
+   if(action==='status')return status();
+   if(action==='events'){
+    if(!text(body.id,128)||!runtime.alerts.list(owner).some(a=>a.id===body.id))return c.json({error:'Alert not found.'},404);
+    return c.json({events:runtime.alerts.events(owner,body.id).map(e=>({...e,deliveries:runtime.delivery.list(owner,e.id)}))});
+   }
+   if(action==='disable'){
+    if(!text(body.sourceId,128))return c.json({error:'Invalid source.'},400);
+    runtime.grants.disable(owner,'projectx',body.sourceId);return status();
+   }
+   if(action==='remove'||action==='pause'){
+    if(!text(body.id,128)||!(action==='remove'?runtime.alerts.remove(owner,body.id):runtime.alerts.setArmed(owner,body.id,false)))return c.json({error:'Alert not found.'},404);
+    return status();
+   }
+   if(!liveEnabled())return c.json({error:'Live access is disabled.'},403);
+   if(action==='enable'){
+    if(body.confirm!==true||!text(body.sourceId,128)||!runtime.sourceEnabled(owner,'projectx',body.sourceId))return c.json({error:'Select and explicitly enable a valid market source.'},400);
+    if(!runtime.push.list(owner,site.origin).devices.some(d=>d.enabled))return c.json({error:'Enable notifications on at least one device first.'},409);
+    if(!runtime.grants.enable(owner,'projectx',body.sourceId,session.credentialId,site.origin))return c.json({error:'Monitoring authorization unavailable.'},409);
+    return status();
+   }
+   if(action==='arm'){
+    const alert=runtime.alerts.list(owner).find(a=>a.id===body.id);
+    if(!alert)return c.json({error:'Alert not found.'},404);
+    if(!runtime.validContract(owner,alert.source_id,alert.contract_id))return c.json({error:'The exact market delivery is unavailable.'},409);
+    runtime.alerts.setArmed(owner,alert.id,true);return status();
+   }
+   if(action==='create'||action==='edit'){
+    const {sourceId,contractId,name,direction,level}=body;
+    if(!text(sourceId,128)||!text(contractId,128)||!text(name,80)||!['above','below'].includes(direction)||typeof level!=='number'||!Number.isFinite(level)||!runtime.validContract(owner,sourceId,contractId))return c.json({error:'Select a known active contract and valid level.'},400);
+    const d={name,market:{provider:'projectx',sourceId,contractId},direction,level};
+    // Limit the independent scanner contract set to the provider capacity.
+    const distinct=new Set(runtime.alerts.list(owner).filter(a=>a.id!==body.id&&a.source_id===sourceId&&a.status==='armed').map(a=>a.contract_id));distinct.add(contractId);
+    if(distinct.size>12)return c.json({error:'Market subscription limit reached.'},409);
+    const ok=action==='create'?runtime.alerts.create(owner,d):text(body.id,128)&&runtime.alerts.edit(owner,body.id,d);
+    if(!ok)return c.json({error:'Alert unavailable or alert limit reached.'},409);
+    return status();
+   }
+   return c.json({error:'Unknown alert action.'},404);
+  }catch{return c.json({error:'Level Scanner service unavailable.'},500);}
+ });
+ return app;
+}
+export default createLevelAlertRoutes();

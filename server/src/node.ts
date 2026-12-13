@@ -11,6 +11,7 @@ import {pollPersistentProjectXArchive} from './routes/live';
 import {scheduleProjectXArchivePoll} from './services/ProjectXArchivePolicy';
 import {projectXGeneralBudget} from './services/ProjectXRequestBudget';
 import { createScheduledProjectXSyncRequest } from './services/scheduled-projectx-request';
+import {levelAlertRuntime} from './services/level-alert-runtime';
 
 const BROKER_REFRESH_INTERVAL_MS = 60 * 60 * 1000; // hourly
 const PROJECTX_AUTO_SYNC_POLL_INTERVAL_MS = 15 * 1000;
@@ -31,6 +32,7 @@ const main = async () => {
 
   const env = getEnv();
   const port = getPort();
+  levelAlertRuntime(getDb(),env.ENCRYPTION_KEY).start();
 
   serve({
     fetch: (request) => app.fetch(request, env),

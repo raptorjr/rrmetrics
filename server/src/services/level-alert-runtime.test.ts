@@ -1,0 +1,44 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {Hono} from 'hono';
+import {createECDH,randomBytes} from 'node:crypto';
+import {deviceStore,DEVICE_COOKIE,createDeviceGate} from '../middleware/device-auth';
+import {createLevelAlertRoutes} from '../routes/level-alerts';
+import {LevelAlertRuntime} from './level-alert-runtime';
+import type {Env,AuthContext} from '../bindings';
+import type {MarketNotice} from './shared-market-hub';
+const site={origin:'https://rr.example',rpId:'rr.example'},owner='owner',secret='b'.repeat(64);
+test('authenticated scanner API defaults off, validates exact markets, and delivers a simulated crossing',async()=>{
+ const db=new Database(':memory:');db.pragma('foreign_keys=ON');
+ db.exec("CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('owner'),('other'); CREATE TABLE broker_connections(id TEXT PRIMARY KEY,owner TEXT,broker TEXT,label TEXT,created_at TEXT); INSERT INTO broker_connections VALUES ('one','owner','projectx','Topstep','2026-01-01'),('other-source','other','projectx','Other','2026-01-01'); CREATE TABLE projectx_connections(broker_connection_id TEXT PRIMARY KEY); INSERT INTO projectx_connections VALUES ('one'),('other-source'); CREATE TABLE live_provider_settings(broker_connection_id TEXT PRIMARY KEY,enabled INTEGER); CREATE TABLE projectx_market_contracts(broker_connection_id TEXT,contract_id TEXT,name TEXT,tick_size REAL,last_active INTEGER); INSERT INTO projectx_market_contracts VALUES ('one','A','Gold',0.1,1),('other-source','B','Other',0.1,1),('one','OLD','Expired',0.1,0)");
+ const auth=deviceStore(db),session=auth.registerVerifiedAndIssueSession(owner,{id:'phone',name:'Phone',publicKey:Uint8Array.of(1),counter:0,...site});
+ let sink:(n:MarketNotice)=>void=()=>{},opens=0,sends=0,live=true;
+ const runtime=new LevelAlertRuntime(db,secret,()=>site.origin,()=>live,async(_g,ids)=>({version:'fixture',contracts:ids,authorized:()=>live,acquire:(_ids,allowed,notice)=>{opens++;sink=n=>{if(allowed())notice(n);};return {ready:Promise.resolve(true),release:()=>{}};}}),Date.now,async()=>{sends++;return new Response(null,{status:201});});
+ const app=new Hono<{Bindings:Env;Variables:AuthContext}>();
+ app.use('*',async(c,next)=>{c.set('db',db);c.set('user',{id:owner,email:'fixture@example.com'});await next();});
+ app.use('*',createDeviceGate(()=>site));app.route('/',createLevelAlertRoutes(()=>site,()=>live,()=>runtime));
+ const post=(action:string,body:unknown={},cookie=true,origin=site.origin)=>app.request(site.origin+'/api/level-alerts/'+action,{method:'POST',headers:{Host:site.rpId,Origin:origin,'Sec-Fetch-Site':'same-origin','Content-Type':'application/json',...(cookie?{Cookie:DEVICE_COOKIE+'='+session.token}:{})},body:JSON.stringify(body)},{APP_URL:site.origin,ENCRYPTION_KEY:secret});
+ try{
+ assert.equal((await post('status',{},false)).status,401);
+ assert.equal((await post('status',{},true,'https://evil.example')).status,403);
+ const definition={sourceId:'one',contractId:'A',name:'Gold high',direction:'above',level:100};
+ assert.equal((await post('create',{...definition,contractId:'OLD'})).status,400);
+ assert.equal((await post('create',{...definition,sourceId:'other-source',contractId:'B'})).status,400);
+ assert.equal((await post('create',definition)).status,200);
+ await runtime.pollOnce();assert.equal(opens,0);
+ assert.equal((await post('enable',{sourceId:'one',confirm:true})).status,409);
+ const ec=createECDH('prime256v1');ec.generateKeys();
+ assert.ok(await runtime.push.register(owner,'phone',site.origin,'Phone',{endpoint:'https://fcm.googleapis.com/fcm/send/fixture',keys:{p256dh:ec.getPublicKey().toString('base64url'),auth:randomBytes(16).toString('base64url')}},()=>true));
+ assert.equal((await post('enable',{sourceId:'one'})).status,400);
+ assert.equal((await post('enable',{sourceId:'one',confirm:true})).status,200);
+ await runtime.pollOnce();assert.equal(opens,1);
+ const market={provider:'projectx',sourceId:'one',contractId:'A'};
+ sink({kind:'data',market,trades:[{market,epoch:'fixture',sequence:1,ms:Date.now(),price:99,volume:1},{market,epoch:'fixture',sequence:2,ms:Date.now(),price:101,volume:1}]});
+ await runtime.pollOnce();assert.equal(sends,1);
+ const id=runtime.alerts.list(owner)[0].id,event=runtime.alerts.events(owner,id)[0];
+ assert.equal(runtime.delivery.list(owner,event.id)[0].status,'accepted');
+ assert.equal((await post('events',{id})).status,200);
+ live=false;assert.equal((await post('arm',{id})).status,403);assert.equal((await post('disable',{sourceId:'one'})).status,200);
+ }finally{runtime.close();db.close();}
+});

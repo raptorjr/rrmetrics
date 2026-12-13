@@ -1,3 +1,7 @@
+## Level Scanner runtime and API
+
+- Start default-off scanner runtime; authenticated passkey API for alert definitions, explicit provider monitoring permission and delivery evidence. Mock end-to-end fixture, no real provider or phone acceptance yet. UI remains next.
+
 ## Durable scanner Web Push delivery (internal)
 
 - Record alert recipient snapshots atomically with crossing evidence; reuse encrypted Web Push, track per-device outcome, enforce freshness and avoid automatic replay of uncertain attempts. Runtime integration and configuration interface remain pending.

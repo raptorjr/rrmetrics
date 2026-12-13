@@ -39,7 +39,7 @@ export class MonitorGrantStore{
    JOIN broker_connections b ON b.id=g.source_id AND b.owner=g.owner AND b.broker=g.provider
    WHERE g.origin=? ORDER BY g.created_at LIMIT 64`).all(origin) as MonitorGrant[];
  }
- current(g:MonitorGrant,origin:string|null):boolean{
+ current(g:Pick<MonitorGrant,'owner'|'provider'|'source_id'|'origin'|'generation'>,origin:string|null):boolean{
   if(origin!==g.origin)return false;
   return !!this.db.prepare(`SELECT 1 FROM rr_level_monitor_grants g
    JOIN device_auth_credentials c ON c.id=g.credential_id AND c.owner=g.owner AND c.origin=g.origin
