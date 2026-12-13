@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
-const { createHash } = require('node:crypto');
+const { createHash,createECDH,randomBytes } = require('node:crypto');
 const { chromium } = require('playwright');
 
 async function fixturePort(child) {
@@ -97,6 +97,45 @@ async function main() {
     assert.equal(await phone.locator('[data-live-workspace][data-mobile-trading]').count(),1);
     assert.equal(await phone.getByRole('button',{name:'Toggle menu'}).count(),0);
     assert.equal(await phone.getByLabel('Provider account').count(),1);
+    // Stub only browser subscription provisioning; use the real service
+    // worker registration, built UI, authenticated API, encryption and DB.
+    // The fixture server intercepts exactly this synthetic endpoint.
+    const pushKey=createECDH('prime256v1');pushKey.generateKeys();
+    const mockSubscription={endpoint:'https://fcm.googleapis.com/fcm/send/rr-notification-fixture',keys:{p256dh:pushKey.getPublicKey().toString('base64url'),auth:randomBytes(16).toString('base64url')}};
+    await phone.evaluate(value=>{
+      let s=null;
+      window.rrFixtureSubscribeCount=0;
+      PushManager.prototype.getSubscription=async()=>s;
+      PushManager.prototype.subscribe=async options=>{
+        window.rrFixtureSubscribeCount++;
+        if(!options.userVisibleOnly||options.applicationServerKey.byteLength!==65)throw Error('Invalid push options');
+        s={endpoint:value.endpoint,options,toJSON:()=>value,unsubscribe:async()=>{s=null;return true;}};
+        return s;
+      };
+    },mockSubscription);
+    await phone.getByRole('button',{name:'Notifications',exact:true}).click();
+    const notifications=phone.getByRole('dialog',{name:'Notifications',exact:true});
+    await notifications.getByText('No registered devices.',{exact:true}).waitFor();
+    assert.equal(await phone.evaluate(()=>window.rrFixtureSubscribeCount),0,'Must not subscribe before user gesture');
+    await notifications.getByLabel('Device name').fill('Fixture phone');
+    await notifications.getByRole('button',{name:'Enable notifications on this device',exact:true}).click();
+    await notifications.getByText('Fixture phone',{exact:true}).waitFor();
+    await notifications.getByText('This device',{exact:true}).waitFor();
+    assert.equal(await phone.evaluate(()=>window.rrFixtureSubscribeCount),1);
+    await notifications.getByRole('button',{name:'Send test',exact:true}).click();
+    await notifications.getByText(/Push service accepted the test/).waitFor();
+    assert.equal(await phone.evaluate(async()=>!!(await navigator.serviceWorker.getRegistration('/'))),true);
+    await notifications.getByRole('button',{name:'Disable',exact:true}).click();
+    await notifications.getByText('Disabled',{exact:true}).waitFor();
+    assert.equal(await notifications.getByRole('button',{name:'Send test',exact:true}).isDisabled(),true);
+    await notifications.getByRole('button',{name:'Enable',exact:true}).click();
+    await notifications.getByText('Enabled',{exact:true}).waitFor();
+    await notifications.getByRole('button',{name:'Remove',exact:true}).click();
+    await phone.getByRole('dialog',{name:'Remove notification device?'}).getByRole('button',{name:'Remove',exact:true}).click();
+    await notifications.getByText('No registered devices.',{exact:true}).waitFor();
+    await notifications.getByRole('button',{name:'Close',exact:true}).click();
+    const deniedPush=await outside.request.post(origin+'/api/notifications/status',{headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},data:{}});
+    assert.equal(deniedPush.status(),401);
     for(const [label,section] of [['Positions','positions'],['History','history'],['Stats','stats'],['Trade','trade']]){
       await scrollToSection(section);
       await phone.locator('[data-rr-mobile-section="'+section+'"]').waitFor({state:'visible'});

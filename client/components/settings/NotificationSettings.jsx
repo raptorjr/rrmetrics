@@ -55,7 +55,7 @@ function NotificationSettings(){
  });
  const sendTest=id=>run(async()=>{const r=await request('test',{id});await load();
   if(r.status==='accepted')setMessage('Push service accepted the test. Check the device notification center; receipt is not guaranteed.');
-  else if(r.status==='expired')setError('Subscription expired. Register this device again.');
+  else if(r.status==='expired')setError('Subscription expired. Remove this device and enable notifications again on it.');
   else if(r.status==='rate-limited')setError('Test rate limited. Try again later.');
   else setError('Test not accepted. Check device registration and server network access.');
  });

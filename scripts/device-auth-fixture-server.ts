@@ -12,6 +12,17 @@ if (!process.env.RR_AUTH_FIXTURE_DIR || process.env.DATA_DIR !== process.env.RR_
 ensureDataDirs();
 initDb();
 const env = getEnv();
+// The only outbound push in this isolated fixture targets an invented
+// subscription. Never send it to a real external push provider.
+const originalFetch=globalThis.fetch;
+globalThis.fetch=async (input,init)=>{
+  if(input==='https://fcm.googleapis.com/fcm/send/rr-notification-fixture'){
+    const headers=new Headers(init?.headers);
+    if(init?.method!=='POST'||init.redirect!=='error'||headers.get('content-encoding')!=='aes128gcm'||!headers.get('authorization')||!init.body)throw Error('Invalid fixture push request');
+    return new Response(null,{status:201});
+  }
+  return originalFetch(input,init);
+};
 serve({
   fetch: request => app.fetch(request, env),
   hostname: '127.0.0.1', port: 0,
