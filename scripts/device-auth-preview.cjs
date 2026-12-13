@@ -106,8 +106,10 @@ async function main() {
     assert.equal(overflow,false);
     await phone.setViewportSize({width:852,height:393});
     assert.equal(await phone.locator('[data-mobile-trading]').count(),1,'Rotation must not remount into desktop');
-    await nav.getByRole('link',{name:'Desktop'}).click();
-    await phone.waitForURL(origin+'/trades?view=desktop&tab=live');
+    assert.equal(await nav.getByRole('link',{name:'Desktop'}).count(),0);
+    assert.equal(await nav.getByRole('button').count(),4);
+    // Explicit desktop URL remains a supported escape for troubleshooting.
+    await phone.goto(origin+'/trades?view=desktop&tab=live');
     await phone.locator('[data-live-workspace]').waitFor();
     assert.equal(await phone.locator('[data-mobile-trading]').count(),0);
     assert.deepEqual(phoneErrors,[]);
@@ -176,6 +178,11 @@ async function main() {
     await compact.waitFor();
     assert.equal(await compact.locator('.tcw-grid-active-toolbar').isVisible(),false);
     await chartControls.getByRole('button',{name:'Indicators',exact:true}).click();
+    const manager=phone.getByRole('dialog',{name:'Indicators on chart'});
+    await manager.waitFor();
+    await manager.getByRole('button',{name:'Remove Volume',exact:true}).click();
+    await manager.getByText('No active indicators.',{exact:true}).waitFor();
+    await manager.getByRole('button',{name:'Add indicators',exact:true}).click();
     const indicators=phone.locator('.tcw-ip[role="dialog"]');
     await indicators.waitFor();
     assert.equal(await compact.locator('.tcw-grid-active-toolbar').isVisible(),false);
@@ -186,9 +193,22 @@ async function main() {
     await indicatorSearch.fill('Sessions');
     await indicators.locator('button.tcw-ip-add[data-ind="rr-sessions"]').click();
     await indicatorSearch.fill('EMA');
-    await indicators.locator('button.tcw-ip-add[data-ind="ema"]').waitFor();
+    await indicators.locator('button.tcw-ip-add[data-ind="ema"]').click();
+    await indicators.locator('button.tcw-ip-add[data-ind="ema"]').click();
     await indicators.locator('.tcw-modal-close').click();
     await indicators.waitFor({state:'hidden'});
+    await chartControls.getByRole('button',{name:'Indicators',exact:true}).click();
+    await manager.waitFor();
+    assert.equal(await manager.locator('[data-indicator-id="rr-volume"]').count(),0);
+    assert.equal(await manager.locator('[data-indicator-id="ema"]').count(),2);
+    await manager.getByRole('button',{name:'Remove Sessions',exact:true}).click();
+    assert.equal(await manager.locator('[data-indicator-id="rr-sessions"]').count(),0);
+    await manager.locator('[data-indicator-id="ema"]').first().getByRole('button',{name:/^Remove/}).click();
+    assert.equal(await manager.locator('[data-indicator-id="ema"]').count(),1);
+    await manager.locator('[data-indicator-id="ema"]').getByRole('button',{name:/^Remove/}).click();
+    await manager.getByText('No active indicators.',{exact:true}).waitFor();
+    await phone.mouse.click(3,3);
+    await manager.waitFor({state:'hidden'});
     assert.equal(await compact.locator('.tcw-grid-active-toolbar').isVisible(),false);
     await buy.click();
     await demo.getByRole('button',{name:'Manage SL/TP · MNQ DEMO',exact:true}).waitFor();
@@ -205,6 +225,7 @@ async function main() {
     assert.equal(await demo.getByRole('button',{name:'Simulate fill',exact:true}).count(),1);
     assert.equal(await demo.getByRole('button',{name:'Modify',exact:true}).count(),1);
     assert.equal(await demo.getByRole('navigation',{name:'Mobile trading navigation'}).count(),1);
+    assert.equal(await demo.getByRole('navigation',{name:'Mobile trading navigation'}).getByRole('link',{name:'Desktop'}).count(),0);
     const savedMobile=await phone.evaluate(()=>JSON.parse(localStorage.getItem('rr:mobile-chart-controls:v1')));
     assert.ok(savedMobile.favoriteTools.includes('anchoredVWAP'));
     assert.ok(!savedMobile.favoriteTools.includes('horizontalLine'));

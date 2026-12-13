@@ -1,3 +1,7 @@
+## Mobile indicator management
+
+- The compact chart indicator icon opens active indicators, with an individual remove button and Add indicators entry to the existing native catalogue. Uses actual chart instance IDs; removing one of multiple copies does not remove others or change shared defaults. Tap outside to dismiss; existing on-chart indicator properties remain available. Removed the Desktop shortcut from both mobile Live and Demo navigation (four sections remain); explicit desktop URL and normal desktop layout unchanged. Phone browser acceptance exercises removal of initial RR Volume, Sessions and two EMA instances, plus native catalogue access.
+
 ## Mobile indicator shortcut
 
 - Add a single icon to the compact mobile chart toolbar that opens the existing TradeCanvas indicator picker without revealing the full toolbar. The catalogue, search, favourites, templates and indicator settings use the existing widget. The RR Volume (overlay and pane) and Sessions plugins are registered through the shared chart grid, with legacy built-in volume disabled; future registered RR indicators appear automatically. Desktop unchanged. Phone browser fixture verifies RR Volume, Sessions (add) and EMA through the compact shortcut.

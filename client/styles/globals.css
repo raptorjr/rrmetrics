@@ -984,7 +984,7 @@
 .rr-mobile-ticket input:not([type="checkbox"]), .rr-mobile-ticket select { font-size:16px; min-height:44px; }
 .rr-mobile-stats { min-width:0; }
 .rr-mobile-nav { display:flex; flex:none; align-items:stretch; background:rgb(var(--bg-surface)); border-top:1px solid rgb(var(--border)); padding:.25rem .25rem calc(.25rem + env(safe-area-inset-bottom)); }
-.rr-mobile-nav button,.rr-mobile-nav a { min-width:0; flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:.15rem; padding:.25rem; min-height:48px; font-size:12px; color:rgb(var(--text-secondary)); }
+.rr-mobile-nav button { min-width:0; flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:.15rem; padding:.25rem; min-height:48px; font-size:12px; color:rgb(var(--text-secondary)); }
 .rr-mobile-nav [aria-current] { color:rgb(var(--accent)); font-weight:600; }
 .rr-mobile-period { display:flex; gap:.25rem; padding:.25rem; background:rgb(var(--bg-input)); border-radius:.5rem; }
 .rr-mobile-period button { flex:1; font-size:13px; border-radius:.35rem; }
@@ -1029,3 +1029,9 @@
 .rr-mobile-tool-favorite span{flex:1}
 .rr-mobile-tool-favorite svg{flex:none}
 .rr-mobile-tool-favorite[aria-pressed="true"] svg:last-child{fill:currentColor}
+
+.rr-mobile-active-indicators{display:flex;flex-direction:column;gap:6px;max-height:50dvh;overflow-y:auto}
+.rr-mobile-active-indicator{display:flex;align-items:center;justify-content:space-between;min-height:44px;gap:8px;padding:2px 4px 2px 10px;border:1px solid rgb(var(--border));border-radius:7px;background:rgb(var(--bg-input));font-size:14px}
+.rr-mobile-active-indicator span{min-width:0;overflow-wrap:anywhere}
+.rr-mobile-active-indicator button{flex:none;width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:rgb(var(--negative));border-radius:6px;touch-action:manipulation}
+.rr-mobile-active-indicator button:active{background:rgb(var(--negative)/.12)}

@@ -17,7 +17,7 @@ function TradingWorkspaceHistory({title,children,mobile=false}){
 }
 const Icons=require('./Icons');
 const {mobileSections}=require('../../utils/mobileTrading');
-function MobileTradingNavigation({scrollRef,desktopHref='/trades?view=desktop&tab=live'}){
+function MobileTradingNavigation({scrollRef}){
  const [active,setActive]=React.useState('trade');
  const labels={trade:['Trade',Icons.BarChart],positions:['Positions',Icons.Briefcase],history:['History',Icons.List],stats:['Stats',Icons.BarChart]};
  const jump=id=>{
@@ -26,6 +26,6 @@ function MobileTradingNavigation({scrollRef,desktopHref='/trades?view=desktop&ta
   root.scrollTo({top:root.scrollTop+el.getBoundingClientRect().top-root.getBoundingClientRect().top,behavior:'instant'});
   setActive(id);
  };
- return <nav className="rr-mobile-nav" aria-label="Mobile trading navigation">{mobileSections.map(id=>{const [label,Icon]=labels[id];return <button key={id} type="button" aria-current={active===id?'location':undefined} onClick={()=>jump(id)}><Icon className="w-5 h-5"/><span>{label}</span></button>;})}<a href={desktopHref} title="Reload into desktop layout">Desktop</a></nav>;
+ return <nav className="rr-mobile-nav" aria-label="Mobile trading navigation">{mobileSections.map(id=>{const [label,Icon]=labels[id];return <button key={id} type="button" aria-current={active===id?'location':undefined} onClick={()=>jump(id)}><Icon className="w-5 h-5"/><span>{label}</span></button>;})}</nav>;
 }
 module.exports={TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,MobileTradingNavigation};

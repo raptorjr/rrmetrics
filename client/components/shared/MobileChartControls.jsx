@@ -18,6 +18,8 @@ const iconPaths={
  indicators:<><path d="M3 19h18M5 15l4-6 5 4 5-8M6 5v2m-1-1h2"/><path d="M5 19v-3m4 3v-2m5 2v-3m5 3v-8"/></>,
  more:<><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></>,
  star:<path d="m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.6-4.5 6.4-.9z"/>,
+ trash:<><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></>,
+ plus:<path d="M12 5v14M5 12h14"/>,
  close:<path d="m6 6 12 12M18 6 6 18"/>,
  chevron:<path d="m7 10 5 5 5-5"/>,
  generic:<><path d="m4 16 12-12 4 4L8 20l-5 1zM13 7l4 4"/></>
@@ -44,6 +46,27 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicato
  const [prefs,setPrefs]=useState(()=>{try{return readMobileChartPreferences(localStorage.getItem(KEY));}catch{return readMobileChartPreferences();}});
  const [dialog,setDialog]=useState(null),[active,setActive]=useState(null),[changing,setChanging]=useState(false),[error,setError]=useState('');
  const busy=useRef(false),[toolSearch,setToolSearch]=useState(''),[indicatorError,setIndicatorError]=useState('');
+ const [activeIndicators,setActiveIndicators]=useState([]);
+ useEffect(()=>{
+  if(!widget){setActiveIndicators([]);return;}
+  const chart=widget.getChart();
+  const sync=()=>setActiveIndicators(chart.getActiveIndicators().map(ind=>({id:ind.id,instanceId:ind.instanceId,name:ind.descriptor?.name||ind.id,period:ind.params?.period})));
+  sync();
+  for(const event of ['indicatorAdd','indicatorRemove','indicatorChange','historyChange'])chart.on(event,sync);
+  return()=>{for(const event of ['indicatorAdd','indicatorRemove','indicatorChange','historyChange'])chart.off(event,sync);};
+ },[widget]);
+ // Unmount our modal before opening the native catalogue. This lets the
+ // original picker own focus, templates and indicator creation as before.
+ useEffect(()=>{
+  if(dialog!=='openIndicators')return;
+  setDialog(null);
+  setIndicatorError(onOpenIndicators?.()?'':'Indicator picker unavailable. Try More chart options.');
+ },[dialog,onOpenIndicators]);
+ const removeIndicator=instanceId=>{
+  if(!widget)return;
+  const chart=widget.getChart();
+  if(chart.getActiveIndicators().some(ind=>ind.instanceId===instanceId))chart.removeIndicator(instanceId);
+ };
  useEffect(()=>{try{localStorage.setItem(KEY,JSON.stringify(prefs));}catch{}},[prefs]);
  useEffect(()=>{
   if(!widget){setActive(null);return;}
@@ -85,11 +108,20 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicato
    <button type="button" className="rr-mobile-drawing" aria-label={'Last drawing tool · '+toolLabel} aria-pressed={!!active} disabled={!widget} title={toolLabel+' · Hold to choose tool'}
     aria-haspopup="dialog" aria-description="Hold or press Down Arrow to choose a favourite tool." {...toolGesture}><ToolIcon name={prefs.tool}/></button>
    <button type="button" aria-label="Choose drawing tool" title="Choose drawing tool" className="rr-mobile-tool-picker" disabled={!widget} onClick={()=>setDialog('tools')}><ToolIcon name="chevron"/></button>
-   <button type="button" aria-label="Indicators" title="Add indicators" aria-haspopup="dialog" disabled={!widget||!widget.isFeatureOn('toolbar.indicators')} onClick={e=>{e.currentTarget.focus();setIndicatorError(onOpenIndicators?.()?'':'Indicator picker unavailable. Try More chart options.');}}><ToolIcon name="indicators"/></button>
+   <button type="button" aria-label="Indicators" title="Manage indicators" aria-haspopup="dialog" disabled={!widget||!widget.isFeatureOn('toolbar.indicators')} onClick={()=>{setIndicatorError('');setDialog('manageIndicators');}}><ToolIcon name="indicators"/></button>
    <button type="button" aria-label="More chart options" title="More chart options" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}><ToolIcon name={expanded?'close':'more'}/></button>
   </div>
   {indicatorError&&<div role="alert" className="rr-mobile-chart-status">{indicatorError}</div>}
   {historyWarning&&!expanded&&<div role="status" className="rr-mobile-chart-status" title={historyWarning}>{historyWarning}</div>}
+  {dialog==='manageIndicators'&&<AppModal title="Indicators on chart" onCancel={()=>setDialog(null)} dismissOnBackdrop>
+   <div className="rr-mobile-active-indicators">{activeIndicators.length?activeIndicators.map(ind=>{
+    const duplicate=activeIndicators.filter(x=>x.id===ind.id).length>1;
+    const number=duplicate?' #'+(activeIndicators.filter(x=>x.id===ind.id).findIndex(x=>x.instanceId===ind.instanceId)+1):'';
+    const label=ind.name+(ind.period!=null?' ('+ind.period+')':'')+number;
+    return <div className="rr-mobile-active-indicator" key={ind.instanceId} data-indicator-instance={ind.instanceId} data-indicator-id={ind.id}><span>{label}</span><button type="button" aria-label={'Remove '+label} title={'Remove '+label} onClick={()=>removeIndicator(ind.instanceId)}><ToolIcon name="trash"/></button></div>;
+   }):<p className="text-sm text-text-secondary">No active indicators.</p>}</div>
+   <button type="button" className="rr-mobile-picker-action" onClick={()=>setDialog('openIndicators')}><ToolIcon name="plus"/> Add indicators</button>
+  </AppModal>}
   {dialog==='tf'&&<AppModal title="Timeframe" onCancel={()=>{if(!changing)setDialog(null);}} busy={changing} dismissOnBackdrop>
    <div className="rr-mobile-tf-grid">{favorites.map(value=><button key={value} type="button" aria-pressed={value===tf} disabled={changing} onClick={()=>void chooseTf(value)}>{value}</button>)}</div>
    {changing&&<p role="status">Changing timeframe…</p>}{error&&<p role="alert">{error}</p>}
