@@ -22,7 +22,9 @@ test('normal Live has trusted access, independent provider connections and expli
 test('Live and Virtual use the same workspace geometry and shared ticket/account/position components',()=>{
  const virtual=read('../components/pages/PersistentMultiMarketWorkspace.jsx'),live=read('../components/pages/LiveMirrorWorkspace.jsx'),ticket=read('../components/shared/TradingOrderPanel.jsx'),positions=read('../components/shared/OpenTradingPositions.jsx');
  for(const code of [virtual,live])for(const tag of ['TradingWorkspaceHeader','TradingWorkspaceBody','TradingWorkspaceHistory','ReplayAccountPanel','TradingOrderPanel','OpenTradingPositions'])assert.ok(code.includes('<'+tag),tag);
- assert.match(live,/<ReplayAccountPanel [^>]*providerAccounts=\{accounts\}/);
+ assert.match(live,/const accountProps=\{[^\n]*providerAccounts:accounts/);
+ assert.match(live,/<ReplayAccountPanel \{\.\.\.accountProps\} part="selector"\/>/);
+ assert.match(live,/<ReplayAccountPanel \{\.\.\.accountProps\} part=\{mobile\?"summary":"all"\}\/>/);
  assert.match(live,/<TradingOrderPanel readOnly/);
  assert.match(live,/<OpenTradingPositions positions=\{positions\} orders=\{orders\} readOnly/);
  assert.match(live,/mirrorMarketRows\(view,focused\?\.id,chartReady&&activeMarket\?spec\.decimals:marketDecimals\(focused\?\.id\?\?focused\?\.root\)\)/);
