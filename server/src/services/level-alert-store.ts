@@ -5,13 +5,15 @@ import {armLevel,evaluateLevel,type AlertMarket,type LevelRule,type LevelState,t
 // Internal persistence and evaluation only. The future authenticated API must
 // resolve sourceId and contractId against the owner's authorized market source.
 // Use one process-owned instance; never persist a price baseline across restart.
-type Definition=LevelRule & {name:string};
-type AlertRow={id:string;owner:string;name:string;provider:string;source_id:string;contract_id:string;direction:LevelRule['direction'];level:number;generation:number;status:'armed'|'triggered'|'paused';created_at:number};
+type DrawingLink={id:string;type:'horizontalLine'|'horizontalRay';time:number};
+type Definition=LevelRule & {name:string;drawing?:DrawingLink};
+type AlertRow={id:string;owner:string;name:string;provider:string;source_id:string;contract_id:string;direction:LevelRule['direction'];level:number;generation:number;status:'armed'|'triggered'|'paused';created_at:number;drawing_id:string|null;drawing_type:DrawingLink['type']|null;drawing_time:number|null};
 export type AlertEvent={id:string;alert_id:string;generation:number;name:string;provider:string;source_id:string;contract_id:string;direction:LevelRule['direction'];level:number;price:number;trade_ms:number;recorded_at:number};
 const validText=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length>0&&v.length<=max&&v.trim()===v&&!/[\x00-\x1f\x7f]/.test(v);
 const marketValid=(m:AlertMarket)=>!!m&&validText(m.provider,64)&&validText(m.sourceId,128)&&validText(m.contractId,128);
 const sameMarket=(m:AlertMarket,n:AlertMarket)=>m.provider===n.provider&&m.sourceId===n.sourceId&&m.contractId===n.contractId;
-const valid=(d:Definition)=>!!d&&marketValid(d.market)&&validText(d.name,80)&&['above','below'].includes(d.direction)&&Number.isFinite(d.level);
+const validDrawing=(d:DrawingLink)=>!!d&&/^rr-level-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(d.id)&&['horizontalLine','horizontalRay'].includes(d.type)&&Number.isFinite(d.time)&&d.time>=0;
+const valid=(d:Definition)=>!!d&&marketValid(d.market)&&validText(d.name,80)&&['above','below'].includes(d.direction)&&Number.isFinite(d.level)&&(d.drawing===undefined||validDrawing(d.drawing));
 const rule=(r:AlertRow):LevelRule=>({market:{provider:r.provider,sourceId:r.source_id,contractId:r.contract_id},direction:r.direction,level:r.level});
 
 export class LevelAlertStore{
@@ -28,28 +30,50 @@ export class LevelAlertStore{
     id TEXT PRIMARY KEY,alert_id TEXT NOT NULL REFERENCES rr_level_alerts(id) ON DELETE CASCADE,
     generation INTEGER NOT NULL,name TEXT NOT NULL,provider TEXT NOT NULL,source_id TEXT NOT NULL,contract_id TEXT NOT NULL,
     direction TEXT NOT NULL,level REAL NOT NULL,price REAL NOT NULL,trade_ms INTEGER NOT NULL,recorded_at INTEGER NOT NULL,
-    UNIQUE(alert_id,generation));`);
+    UNIQUE(alert_id,generation));
+   CREATE TABLE IF NOT EXISTS rr_level_alert_drawings(alert_id TEXT PRIMARY KEY REFERENCES rr_level_alerts(id) ON DELETE CASCADE,drawing_id TEXT NOT NULL UNIQUE,drawing_type TEXT NOT NULL CHECK(drawing_type IN ('horizontalLine','horizontalRay')),drawing_time REAL NOT NULL);`);
  }
- list(owner:string):AlertRow[]{return this.db.prepare('SELECT * FROM rr_level_alerts WHERE owner=? ORDER BY created_at,id').all(owner) as AlertRow[];}
+ list(owner:string):AlertRow[]{return this.db.prepare('SELECT a.*,d.drawing_id,d.drawing_type,d.drawing_time FROM rr_level_alerts a LEFT JOIN rr_level_alert_drawings d ON d.alert_id=a.id WHERE a.owner=? ORDER BY a.created_at,a.id').all(owner) as AlertRow[];}
  events(owner:string,id:string):AlertEvent[]{
   return this.db.prepare('SELECT e.* FROM rr_level_alert_events e JOIN rr_level_alerts a ON a.id=e.alert_id WHERE a.owner=? AND a.id=? ORDER BY e.generation DESC LIMIT 100').all(owner,id) as AlertEvent[];
  }
  create(owner:string,d:Definition,now=Date.now()):string|null{
   if(!valid(d))return null;
   return this.db.transaction(()=>{
-   if(this.list(owner).length>=100)return null;
+   if(this.list(owner).length>=100||d.drawing&&this.db.prepare('SELECT 1 FROM rr_level_alert_drawings WHERE drawing_id=?').get(d.drawing.id))return null;
    const id=randomUUID();
    this.db.prepare("INSERT INTO rr_level_alerts(id,owner,name,provider,source_id,contract_id,direction,level,status,created_at) VALUES (?,?,?,?,?,?,?,?,'armed',?)").run(id,owner,d.name,d.market.provider,d.market.sourceId,d.market.contractId,d.direction,d.level,now);
+   if(d.drawing)this.db.prepare('INSERT INTO rr_level_alert_drawings VALUES (?,?,?,?)').run(id,d.drawing.id,d.drawing.type,d.drawing.time);
    return id;
   })();
  }
  // Edits pause the rule until explicitly armed, so a changed rule cannot
  // trigger using evidence from its earlier definition.
  edit(owner:string,id:string,d:Definition):boolean{
-  if(!valid(d))return false;
+  if(!valid(d)||this.list(owner).some(a=>a.id===id&&a.drawing_id))return false;
   const ok=this.db.prepare("UPDATE rr_level_alerts SET name=?,provider=?,source_id=?,contract_id=?,direction=?,level=?,generation=generation+1,status='paused' WHERE owner=? AND id=?").run(d.name,d.market.provider,d.market.sourceId,d.market.contractId,d.direction,d.level,owner,id).changes===1;
   if(ok)this.baselines.delete(id);
   return ok;
+ }
+ // Only explicit drawing events may change a linked level. Scope the
+ // link to the exact owner/provider/delivery, preserve history, and reset
+ // continuity when moving an armed rule. Removing a drawing pauses and
+ // detaches its alert; a previously triggered rule is never silently rearmed.
+ changeDrawing(owner:string,market:AlertMarket,id:string,next:{level:number;time:number}|null):boolean{
+  if(!marketValid(market)||!validText(id,128)||next&&(!Number.isFinite(next.level)||!Number.isFinite(next.time)||next.time<0))return false;
+  return this.db.transaction(()=>{
+   const a=this.list(owner).find(a=>a.drawing_id===id&&a.provider===market.provider&&a.source_id===market.sourceId&&a.contract_id===market.contractId);
+   if(!a)return false;
+   if(!next){
+    this.db.prepare("UPDATE rr_level_alerts SET status='paused',generation=generation+1 WHERE id=?").run(a.id);
+    this.db.prepare('DELETE FROM rr_level_alert_drawings WHERE alert_id=?').run(a.id);
+   }else{
+    if(a.level===next.level&&a.drawing_time===next.time)return true;
+    this.db.prepare("UPDATE rr_level_alerts SET level=?,generation=generation+1,status=CASE WHEN status='armed' THEN 'armed' ELSE 'paused' END WHERE id=?").run(next.level,a.id);
+    this.db.prepare('UPDATE rr_level_alert_drawings SET drawing_time=? WHERE alert_id=?').run(next.time,a.id);
+   }
+   this.baselines.delete(a.id);return true;
+  })();
  }
  setArmed(owner:string,id:string,armed:boolean):boolean{
   // Repeated arm of an already armed rule is idempotent; no baseline reset.

@@ -446,3 +446,7 @@ Expand the existing real HTTPS/virtual passkey Chromium fixture with temporary S
 
 ### Scanner failure-state and freshness guard
 Correct nonblocking confirmation-hook naming flagged by the existing static browser-dialog test; retain the test unchanged. Monitoring now fails closed on crossing persistence errors, reports unavailable/retry instead of a silently detached listening consumer, and clears baselines across late (>120s) or implausibly future (>30s) trade timestamps. Tests cover transaction failure, retry and stale/replayed trades. These conservative freshness bounds are an initial implementation policy; validate real provider timestamps on Babylon before live acceptance. Shared revision 238adb0. Latest UI acceptance pending CI.
+
+
+### Native chart-linked scanner rules (stage 1)
+Additive SQLite link stores exact drawing identity, tool and anchor time with alert scope; moves reset evidence and preserve armed state only when previously armed, deletion detaches and pauses while retaining trigger history. Manager price editing is disabled on linked rules. API accepts explicit drawing changes scoped to the owner/provider/exact delivery. Chart interaction integration follows; do not publish this intermediate commit alone. Shared revision daf2d94.

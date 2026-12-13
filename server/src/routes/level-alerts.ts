@@ -35,6 +35,12 @@ export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDev
     if(!text(body.id,128)||!(action==='remove'?runtime.alerts.remove(owner,body.id):runtime.alerts.setArmed(owner,body.id,false)))return c.json({error:'Alert not found.'},404);
     return status();
    }
+   if(action==='drawing-change'){
+    const {sourceId,contractId,drawingId,removed,level,time}=body;
+    if(!text(sourceId,128)||!text(contractId,128)||!text(drawingId,128)||typeof removed!=='boolean'||(!removed&&(!liveEnabled()||!runtime.validContract(owner,sourceId,contractId)||typeof level!=='number'||!Number.isFinite(level)||typeof time!=='number'||!Number.isFinite(time))))return c.json({error:'Invalid drawing change.'},400);
+    if(!runtime.alerts.changeDrawing(owner,{provider:'projectx',sourceId,contractId},drawingId,removed?null:{level,time}))return c.json({error:'Linked drawing not found.'},409);
+    return status();
+   }
    if(!liveEnabled())return c.json({error:'Live access is disabled.'},403);
    if(action==='enable'){
     if(body.confirm!==true||!text(body.sourceId,128)||!runtime.sourceEnabled(owner,'projectx',body.sourceId))return c.json({error:'Select and explicitly enable a valid market source.'},400);
@@ -53,7 +59,8 @@ export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDev
    if(action==='create'||action==='edit'){
     const {sourceId,contractId,name,direction,level}=body;
     if(!text(sourceId,128)||!text(contractId,128)||!text(name,80)||!['above','below'].includes(direction)||typeof level!=='number'||!Number.isFinite(level)||!runtime.validContract(owner,sourceId,contractId))return c.json({error:'Select a known active contract and valid level.'},400);
-    const d={name,market:{provider:'projectx',sourceId,contractId},direction,level};
+    if(body.drawing!==undefined&&(action!=='create'||!body.drawing||typeof body.drawing!=='object'||Array.isArray(body.drawing)))return c.json({error:'Invalid drawing link.'},400);
+    const d={name,market:{provider:'projectx',sourceId,contractId},direction,level,...(body.drawing===undefined?{}:{drawing:body.drawing})};
     // Limit the independent scanner contract set to the provider capacity.
     const distinct=new Set(runtime.alerts.list(owner).filter(a=>(action!=='edit'||a.id!==body.id)&&a.source_id===sourceId&&a.status==='armed').map(a=>a.contract_id));distinct.add(contractId);
     if(distinct.size>12)return c.json({error:'Market subscription limit reached.'},409);

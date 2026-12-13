@@ -1,3 +1,7 @@
+## Chart-linked Level Scanner
+
+- Persistent links follow explicit drawing moves/deletion; trigger history preserved. UI integration in progress.
+
 ## Level Scanner interface
 
 - Shared desktop/mobile Live dialog for source consent, alert configuration, monitoring state and trigger history; notification setup shortcut and responsive controls. No live-market acceptance yet.

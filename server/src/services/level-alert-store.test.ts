@@ -74,3 +74,25 @@ test('failed event write rolls back alert state and drops the affected baseline'
  assert.equal(store.recordTrades('owner',market,[tick(4,99),tick(5,101)]).length,1);
  }finally{db.close();}
 });
+
+test('chart links persist exact scope, move without old baseline, and detach on removal',()=>{
+ const {db,store}=fixture();try{
+ const drawing={id:'rr-level-12345678-1234-1234-1234-123456789abc',type:'horizontalRay' as const,time:1700000000};
+ const id=store.create('owner',{...d,drawing})!;
+ assert.ok(id);assert.equal(store.create('owner',{...d,drawing}),null);
+ assert.equal(new LevelAlertStore(db).list('owner')[0].drawing_id,drawing.id);
+ assert.equal(store.edit('owner',id,{...d,level:200}),false);
+ store.recordTrades('owner',market,[tick(1,99)]);
+ assert.equal(store.changeDrawing('other',market,drawing.id,{level:101,time:drawing.time}),false);
+ assert.equal(store.changeDrawing('owner',{...market,contractId:'other'},drawing.id,null),false);
+ assert.ok(store.changeDrawing('owner',market,drawing.id,{level:101,time:drawing.time+60}));
+ assert.equal(store.list('owner')[0].status,'armed');
+ assert.equal(store.recordTrades('owner',market,[tick(2,102)]).length,0);
+ assert.equal(store.recordTrades('owner',market,[tick(3,100),tick(4,102)]).length,1);
+ assert.ok(store.changeDrawing('owner',market,drawing.id,{level:103,time:drawing.time}));
+ assert.equal(store.list('owner')[0].status,'paused');
+ assert.ok(store.changeDrawing('owner',market,drawing.id,null));
+ assert.equal(store.list('owner')[0].drawing_id,null);
+ assert.equal(store.events('owner',id).length,1);
+ }finally{db.close();}
+});
