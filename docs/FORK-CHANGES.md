@@ -1,6 +1,6 @@
 ## Chart-linked Level Scanner
 
-- Persistent links follow explicit drawing moves/deletion; trigger history preserved. UI integration in progress.
+- Persistent links follow explicit drawing moves/deletion; trigger history preserved. Select a horizontal line/ray in Live and use Set alert; linked drawings restore from the server across devices.
 
 ## Level Scanner interface
 
