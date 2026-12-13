@@ -1,0 +1,129 @@
+import {randomUUID} from 'node:crypto';
+import type {Db} from '../db/connection';
+import {DeviceAuthStore} from './device-auth-store';
+import type {LevelAlertStore} from './level-alert-store';
+import type {MarketNotice,MarketLease} from './shared-market-hub';
+
+export type MonitorGrant={owner:string;provider:string;source_id:string;credential_id:string;origin:string;generation:string;created_at:number};
+// The grant is a read-only, explicitly enabled background permission, not a
+// browser session or trading authorization. Revoking its enrolling credential
+// deletes it through the foreign key. A changed trusted origin invalidates it.
+export class MonitorGrantStore{
+ constructor(private db:Db){
+  new DeviceAuthStore(db);
+  db.exec(`CREATE TABLE IF NOT EXISTS rr_level_monitor_grants(
+   owner TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+   provider TEXT NOT NULL,source_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
+   credential_id TEXT NOT NULL REFERENCES device_auth_credentials(id) ON DELETE CASCADE,
+   origin TEXT NOT NULL,generation TEXT NOT NULL,created_at INTEGER NOT NULL,
+   PRIMARY KEY(owner,provider,source_id));`);
+ }
+ enable(owner:string,provider:string,sourceId:string,credentialId:string,origin:string,now=Date.now()):boolean{
+  return this.db.transaction(()=>{
+   if(!this.db.prepare("SELECT 1 FROM broker_connections WHERE id=? AND owner=? AND broker=?").get(sourceId,owner,provider)||
+      !this.db.prepare("SELECT 1 FROM device_auth_credentials WHERE id=? AND owner=? AND origin=?").get(credentialId,owner,origin))return false;
+   this.db.prepare(`INSERT INTO rr_level_monitor_grants VALUES (?,?,?,?,?,?,?)
+    ON CONFLICT(owner,provider,source_id) DO UPDATE SET credential_id=excluded.credential_id,origin=excluded.origin,generation=excluded.generation,created_at=excluded.created_at`).run(owner,provider,sourceId,credentialId,origin,randomUUID(),now);
+   return true;
+  })();
+ }
+ disable(owner:string,provider:string,sourceId:string):boolean{
+  return this.db.prepare('DELETE FROM rr_level_monitor_grants WHERE owner=? AND provider=? AND source_id=?').run(owner,provider,sourceId).changes===1;
+ }
+ revokeGrant(g:MonitorGrant):boolean{
+  return this.db.prepare('DELETE FROM rr_level_monitor_grants WHERE owner=? AND provider=? AND source_id=? AND generation=?').run(g.owner,g.provider,g.source_id,g.generation).changes===1;
+ }
+ list(origin:string):MonitorGrant[]{
+  return this.db.prepare(`SELECT g.* FROM rr_level_monitor_grants g
+   JOIN device_auth_credentials c ON c.id=g.credential_id AND c.owner=g.owner AND c.origin=g.origin
+   JOIN broker_connections b ON b.id=g.source_id AND b.owner=g.owner AND b.broker=g.provider
+   WHERE g.origin=? ORDER BY g.created_at LIMIT 64`).all(origin) as MonitorGrant[];
+ }
+ current(g:MonitorGrant,origin:string|null):boolean{
+  if(origin!==g.origin)return false;
+  return !!this.db.prepare(`SELECT 1 FROM rr_level_monitor_grants g
+   JOIN device_auth_credentials c ON c.id=g.credential_id AND c.owner=g.owner AND c.origin=g.origin
+   JOIN broker_connections b ON b.id=g.source_id AND b.owner=g.owner AND b.broker=g.provider
+   WHERE g.owner=? AND g.provider=? AND g.source_id=? AND g.generation=? AND g.origin=?`).get(g.owner,g.provider,g.source_id,g.generation,origin);
+ }
+}
+// Provider-specific source resolution checks entitlement, current token and
+// exact contract validity. No provider login or order API belongs here.
+export type MonitorLease=MarketLease & {replaced?:()=>boolean};
+export interface MonitorSource{
+ version:string;
+ contracts:readonly string[];
+ authorized:()=>boolean;
+ acquire:(ids:readonly string[],authorized:()=>boolean,notice:(n:MarketNotice)=>void)=>MonitorLease|null;
+}
+export type MonitorResolver=(grant:MonitorGrant,desired:readonly string[])=>Promise<MonitorSource|null>;
+type Running={grant:MonitorGrant;version:string;ids:string[];lease:MonitorLease;ended:boolean;authorized:()=>boolean;};
+
+export class BackgroundAlertMonitor{
+ private running=new Map<string,Running>();
+ private retries=new Map<string,{generation:string;at:number}>();
+ private polling=false;
+ private closed=false;
+ constructor(private grants:MonitorGrantStore,private alerts:LevelAlertStore,private origin:()=>string|null,
+  private resolve:MonitorResolver,private now=Date.now,private retryMs=60000){}
+ private key(g:MonitorGrant){return JSON.stringify([g.owner,g.provider,g.source_id]);}
+ private reset(g:MonitorGrant,ids:readonly string[]){
+  for(const contractId of ids)this.alerts.breakContinuity(g.owner,{provider:g.provider,sourceId:g.source_id,contractId});
+ }
+ private stop(key:string,r:Running){
+  this.running.delete(key);r.lease.release();this.reset(r.grant,r.ids);
+ }
+ private retry(g:MonitorGrant){this.retries.set(this.key(g),{generation:g.generation,at:this.now()+this.retryMs});}
+ async poll(){
+  if(this.polling||this.closed)return;
+  this.polling=true;
+  try{
+   const origin=this.origin(),grants=origin?this.grants.list(origin):[],keys=new Set(grants.map(g=>this.key(g)));
+   for(const key of this.retries.keys())if(!keys.has(key))this.retries.delete(key);
+   for(const [key,r] of this.running){
+    if(!keys.has(key)||!r.authorized()||r.ended){
+     if(r.lease.replaced?.())this.grants.revokeGrant(r.grant);
+     this.stop(key,r);
+     if(keys.has(key))this.retry(r.grant);
+    }
+   }
+   for(const grant of grants){
+    if(this.closed||!this.grants.current(grant,this.origin()))continue;
+    const key=this.key(grant),retry=this.retries.get(key);
+    if(retry?.generation===grant.generation&&retry.at>this.now())continue;
+    const desired=[...new Set(this.alerts.list(grant.owner).filter(a=>a.status==='armed'&&a.provider===grant.provider&&a.source_id===grant.source_id).map(a=>a.contract_id))].sort();
+    const previous=this.running.get(key);
+    if(!desired.length){if(previous)this.stop(key,previous);continue;}
+    // Existing valid lease with unchanged rules needs no resolver or
+    // asynchronous crypto on every scheduler poll.
+    if(previous&&previous.grant.generation===grant.generation&&previous.authorized()&&
+      JSON.stringify(previous.ids)===JSON.stringify(desired))continue;
+    if(previous)this.stop(key,previous);
+    try{
+     const source=await this.resolve(grant,desired);
+     if(this.closed||!this.grants.current(grant,this.origin()))continue;
+     if(!source||!source.authorized()){this.retry(grant);continue;}
+     const ids=[...new Set(source.contracts)].sort();
+     // Do not silently monitor a subset or substitute another delivery.
+     if(!ids.length||JSON.stringify(ids)!==JSON.stringify(desired)){this.retry(grant);continue;}
+     this.reset(grant,ids);
+     let ended=false,entry:Running|undefined;
+     const authorized=()=>!this.closed&&this.grants.current(grant,this.origin())&&source.authorized();
+     const lease=source.acquire(ids,authorized,n=>{
+      if(n.kind==='ended'){ended=true;if(entry)entry.ended=true;this.reset(grant,ids);return;}
+      if(!authorized())return;
+      if(n.market.provider!==grant.provider||n.market.sourceId!==grant.source_id||!ids.includes(n.market.contractId))return;
+      if(n.kind==='gap')this.alerts.breakContinuity(grant.owner,n.market);
+      else this.alerts.recordTrades(grant.owner,n.market,n.trades,this.now());
+     });
+     if(!lease){this.retry(grant);continue;}
+     entry={grant,version:source.version,ids,lease,ended,authorized};this.running.set(key,entry);
+     // Do not hold the scheduler behind multiple provider acknowledgement
+     // timeouts. The lease owns its opening lifecycle and can be cancelled.
+     void lease.ready.then(ok=>{if(this.running.get(key)!==entry)return;if(!ok){entry!.ended=true;this.reset(grant,ids);}}).catch(()=>{if(this.running.get(key)===entry)entry!.ended=true;});
+    }catch{this.reset(grant,desired);this.retry(grant);}
+   }
+  }finally{this.polling=false;}
+ }
+ close(){this.closed=true;for(const [key,r] of this.running)this.stop(key,r);this.retries.clear();}
+}

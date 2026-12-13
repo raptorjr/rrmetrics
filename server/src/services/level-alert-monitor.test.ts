@@ -1,0 +1,57 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {DeviceAuthStore} from './device-auth-store';
+import {LevelAlertStore} from './level-alert-store';
+import {MonitorGrantStore,BackgroundAlertMonitor,type MonitorResolver} from './level-alert-monitor';
+import type {MarketNotice} from './shared-market-hub';
+const origin='https://rr.example',market={provider:'projectx',sourceId:'one',contractId:'A'};
+function fixture(){
+ const db=new Database(':memory:');db.pragma('foreign_keys=ON');
+ db.exec("CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('owner'),('other'); CREATE TABLE broker_connections(id TEXT PRIMARY KEY,owner TEXT,broker TEXT); INSERT INTO broker_connections VALUES ('one','owner','projectx');");
+ const devices=new DeviceAuthStore(db);
+ devices.registerVerified('owner',{id:'device',name:'phone',origin,rpId:'rr.example',publicKey:Uint8Array.from([1]),counter:0});
+ const grants=new MonitorGrantStore(db),alerts=new LevelAlertStore(db);
+ const id=alerts.create('owner',{market,name:'High',direction:'above',level:100})!;
+ let subscribed=0,released=0,authorized=true,replaced=false,currentOrigin:string|null=origin,now=1000;
+ let sink:(n:MarketNotice)=>void=()=>{};
+ const resolve:MonitorResolver=async(_grant,desired)=>({version:'fixture',contracts:desired,authorized:()=>authorized,acquire:(_ids,allowed,notice)=>{
+  subscribed++;sink=n=>{if(allowed())notice(n);};return {ready:Promise.resolve(true),release:()=>{released++;},replaced:()=>replaced};
+ }});
+ const monitor=new BackgroundAlertMonitor(grants,alerts,()=>currentOrigin,resolve,()=>now);
+ return {db,devices,grants,alerts,id,monitor,enable:()=>grants.enable('owner','projectx','one','device',origin),subscribed:()=>subscribed,released:()=>released,
+  tick:(sequence:number,price:number)=>sink({kind:'data',market,trades:[{market,epoch:'e',sequence,ms:sequence,price,volume:1}]}),
+  end:()=>sink({kind:'ended'}),replace:()=>{replaced=true;},changeOrigin:()=>{currentOrigin='https://other.example';},revokeProvider:()=>{authorized=false;},advance:()=>{now+=60001;}};
+}
+test('default off; persisted explicit grant can monitor without browser and stops after one-shot crossing',async()=>{
+ const f=fixture();try{
+ await f.monitor.poll();assert.equal(f.subscribed(),0);
+ assert.ok(f.enable());assert.equal(new MonitorGrantStore(f.db).list(origin).length,1);
+ await f.monitor.poll();assert.equal(f.subscribed(),1);
+ f.tick(1,99);f.tick(2,100);assert.equal(f.alerts.events('owner',f.id).length,1);
+ await f.monitor.poll();assert.equal(f.released(),1);
+ }finally{f.monitor.close();f.db.close();}
+});
+test('grant checks owner and credential, revocation stops feed and clears baseline',async()=>{
+ const f=fixture();try{
+ assert.equal(f.grants.enable('other','projectx','one','device',origin),false);
+ assert.equal(f.grants.enable('owner','projectx','one','device','https://wrong.example'),false);
+ assert.ok(f.enable());await f.monitor.poll();f.tick(1,99);
+ f.devices.revokeCredential('owner','device');f.tick(2,101);
+ assert.equal(f.alerts.events('owner',f.id).length,0);
+ await f.monitor.poll();assert.equal(f.released(),1);assert.deepEqual(f.grants.list(origin),[]);
+ }finally{f.monitor.close();f.db.close();}
+});
+test('replacement revokes the grant rather than fighting the provider for its session',async()=>{
+ const f=fixture();try{
+ f.enable();await f.monitor.poll();f.replace();f.end();await f.monitor.poll();
+ assert.equal(f.released(),1);assert.deepEqual(f.grants.list(origin),[]);
+ f.advance();await f.monitor.poll();assert.equal(f.subscribed(),1);
+ }finally{f.monitor.close();f.db.close();}
+});
+test('trusted origin change disables monitoring and invalidates outstanding events',async()=>{
+ const f=fixture();try{
+ f.enable();await f.monitor.poll();f.tick(1,99);f.changeOrigin();f.tick(2,101);await f.monitor.poll();
+ assert.equal(f.released(),1);assert.equal(f.alerts.events('owner',f.id).length,0);
+ }finally{f.monitor.close();f.db.close();}
+});

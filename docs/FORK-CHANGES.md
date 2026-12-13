@@ -1,3 +1,7 @@
+## Background alert monitoring lifecycle (internal)
+
+- Persist explicit source/passkey/origin consent and reconcile armed alerts to independent background leases. Tests use mocked sources; scheduler and UI not activated until real notification delivery is connected.
+
 ## Shared ProjectX provider sessions
 
 - Stable process-owned provider session registry shared by future background monitoring and the existing chart relay. Preserve token ownership, expiry, replacement/cooldown and separate consumer authorization. No background monitoring enabled yet.
