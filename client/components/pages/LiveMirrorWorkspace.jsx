@@ -15,7 +15,7 @@ const {projectLiveAccountOverlays}=require('../../utils/liveAccountOverlays');
 const {aggregateNativeUnitOrders,enableNativeUnitDrag,nativeMoveIntent}=require('../../utils/liveNativeUnitOverlays');
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const {authFetch}=require('../../helper');
-const {compatibleLiveLayout,selectLiveStartupMarket,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver}=require('../../utils/liveWorkspaceLayout');
+const {compatibleLiveLayout,selectLiveStartupMarket,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver,mobileLiveLayout}=require('../../utils/liveWorkspaceLayout');
 const NotificationSettings=require('../settings/NotificationSettings');
 const LevelScanner=require('../settings/LevelScanner');
 const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,useMobileCameraSide}=require('../shared/TradingWorkspaceLayout');
@@ -54,34 +54,40 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const [chartData,setChartData]=useState({markets:[],series:{}}),[chartStatus,setChartStatus]=useState('Charts disconnected'),[chartFocus,setChartFocus]=useState(null),[chartRevision,setChartRevision]=useState(0);
  const chartLoadDiagnostics=useMemo(()=>createChartLoadDiagnostics(),[chartEnabled,connectionId,chartRevision,transport]);
  const layoutRequestRef=useRef(Promise.resolve(null)),sourceRef=useRef(null),captureRef=useRef(null),drawingSnapshotRef=useRef(null),drawingDiagnosticsRef=useRef(null),dailyCandleDiagnosticsRef=useRef(null),holidayDiagnosticsRef=useRef(null),dailySessionDiagnosticsRef=useRef(null),saveRef=useRef(null),saverRef=useRef(null),mountedRef=useRef(true);
- if(!saverRef.current)saverRef.current=createLiveLayoutSaver(value=>saveLiveWorkspaceLayout(authFetch,'provider',value));
+ const layoutKind=mobile?'provider-mobile':'provider';
+ if(!saverRef.current||saverRef.current.kind!==layoutKind)saverRef.current=Object.assign(createLiveLayoutSaver(value=>saveLiveWorkspaceLayout(authFetch,layoutKind,value)),{kind:layoutKind});
  const [layout,setLayout]=useState(undefined),[layoutSaving,setLayoutSaving]=useState(false),[layoutError,setLayoutError]=useState(''),[layoutLoaded,setLayoutLoaded]=useState(false),[gridReady,setGridReady]=useState(false);
  useEffect(()=>{
   setLayout(undefined);setLayoutLoaded(false);setGridReady(false);setLayoutError('');layoutRequestRef.current=Promise.resolve(null);if(!chartEnabled)return;
-  if(mobile){setLayout(null);setLayoutLoaded(true);return;}
-  const controller=new AbortController(),finish=chartLoadDiagnostics.start('saved layout read');layoutRequestRef.current=loadLiveWorkspaceLayout(authFetch,'provider',controller.signal).then(value=>{if(!controller.signal.aborted){finish({outcome:'ok',saved:!!value,cellCount:value?.cells?.length??0});saverRef.current.seed(value);setLayout(value);setLayoutLoaded(true);return value;}return null;}).catch(e=>{if(!controller.signal.aborted){finish({outcome:'failed'});setLayout(null);setLayoutError(e.message||'Could not load layout.');}return null;});
+  const controller=new AbortController(),finish=chartLoadDiagnostics.start('saved layout read');layoutRequestRef.current=loadLiveWorkspaceLayout(authFetch,layoutKind,controller.signal).then(value=>{if(!controller.signal.aborted){finish({outcome:'ok',saved:!!value,cellCount:value?.cells?.length??0});saverRef.current.seed(value);setLayout(value);setLayoutLoaded(true);return value;}return null;}).catch(e=>{if(!controller.signal.aborted){finish({outcome:'failed'});setLayout(null);setLayoutError(e.message||'Could not load layout.');}return null;});
   return()=>{controller.abort();finish({outcome:'cancelled'});};
  },[chartEnabled,connectionId,chartRevision,chartLoadDiagnostics,mobile]);
  useEffect(()=>{mountedRef.current=true;return()=>{mountedRef.current=false;};},[]);
+ const preferenceSaveTimer=useRef(null),latestLayoutSave=useRef(null);
+ useEffect(()=>()=>clearTimeout(preferenceSaveTimer.current),[]);
+ const schedulePreferenceSave=()=>{clearTimeout(preferenceSaveTimer.current);preferenceSaveTimer.current=setTimeout(()=>void latestLayoutSave.current?.(),250);};
  const saveLayout=async(manual=false,replaceIncompatible=false)=>{
-  if(mobile)return;
   if(saveRef.current){if(!manual)return;await saveRef.current;}
   if(!layoutLoaded||!gridReady||!captureRef.current)return;
   // Do not silently replace an older saved layout when its contracts are unavailable.
   if(!replaceIncompatible&&layout&&!compatibleLiveLayout(layout,chartData.markets))return;
   let value;try{value=captureRef.current();}catch(e){if(manual)setLayoutError(e.message||'Chart layout is not ready.');return;}
   if(!value)return;
+  if(mobile)value=mobileLiveLayout(value);
+  if(!value)return;
   if(manual)setLayoutSaving(true);
   const task=saverRef.current.save(value).then(()=>{if(mountedRef.current)setLayoutError('');}).catch(e=>{if(mountedRef.current)setLayoutError(e.message||'Could not save layout.');});
   saveRef.current=task;
   try{await task;}finally{if(saveRef.current===task)saveRef.current=null;if(manual&&mountedRef.current)setLayoutSaving(false);}
  };
+ latestLayoutSave.current=saveLayout;
  useEffect(()=>{
-  if(mobile||!layoutLoaded||!gridReady||!chartEnabled)return;
-  const timer=setInterval(()=>void saveLayout(),4000);
-  const onHide=()=>{if(document.visibilityState==='hidden')void saveLayout();};
-  document.addEventListener('visibilitychange',onHide);
-  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',onHide);};
+  if(!layoutLoaded||!gridReady||!chartEnabled)return;
+  const timer=setInterval(()=>void saveLayout(),mobile?1000:4000);
+  const onHide=()=>{if(document.visibilityState==='hidden')void saveLayout(true);};
+  const onPageHide=()=>{void saveLayout(true);};
+  document.addEventListener('visibilitychange',onHide);window.addEventListener('pagehide',onPageHide);
+  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',onHide);window.removeEventListener('pagehide',onPageHide);};
  },[layoutLoaded,gridReady,chartEnabled,layout,chartData.markets,mobile]);
  useEffect(()=>{
   if(!flushLayoutRef)return;
@@ -208,7 +214,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
   <TradingWorkspaceBody mobile={mobile} chart={<>
    {chartReady?<div className="relative flex flex-1 min-w-0 min-h-0" aria-busy={!gridReady}>
     <div inert={!gridReady} className={"relative flex flex-1 min-w-0 min-h-0"+(mobile?" flex-col":"")+(!gridReady?" opacity-0 pointer-events-none":"")}>
-    <ChartGrid mobile={mobile} compactLiveHeader={mobile} chartAlertSourceId={connectionId} chartAlertsVisible={visible&&gridReady&&!locked} onManageChartAlerts={()=>setScannerOpen(true)} key={connectionId+':'+chartRevision} onPracticeConfirmations={value=>setConfirmationState({connectionId,chartRevision,value})} liveMode hostStatus hostStatusAt={sessionClock} ticker={primary.displaySymbol} executionMarket={primary} markets={chartData.markets} marketSeries={chartData.series} providerOverlays={providerBooks} practiceProviderMode={practiceEditable} chartMenuItems={chartMenuItems} onOrderModify={(p,k)=>chartAction('modify',p,k)} onOrderQuantityClick={(p,k)=>chartAction('quantity',p,k)} onOrderQuantityDrag={(p,k)=>chartAction('split',p,k)} onOrderCancel={(p,k)=>chartAction('cancel',p,k)} onPositionClose={(p,k)=>chartAction('close',p,k)} providerExecutionHistory={providerExecutionHistory} providerExecutionScope={historyScope} providerExecutionDay={historyDay}
+    <ChartGrid mobile={mobile} compactLiveHeader={mobile} onLayoutPreferenceChange={mobile?schedulePreferenceSave:undefined} chartAlertSourceId={connectionId} chartAlertsVisible={visible&&gridReady&&!locked} onManageChartAlerts={()=>setScannerOpen(true)} key={connectionId+':'+chartRevision} onPracticeConfirmations={value=>setConfirmationState({connectionId,chartRevision,value})} liveMode hostStatus hostStatusAt={sessionClock} ticker={primary.displaySymbol} executionMarket={primary} markets={chartData.markets} marketSeries={chartData.series} providerOverlays={providerBooks} practiceProviderMode={practiceEditable} chartMenuItems={chartMenuItems} onOrderModify={(p,k)=>chartAction('modify',p,k)} onOrderQuantityClick={(p,k)=>chartAction('quantity',p,k)} onOrderQuantityDrag={(p,k)=>chartAction('split',p,k)} onOrderCancel={(p,k)=>chartAction('cancel',p,k)} onPositionClose={(p,k)=>chartAction('close',p,k)} providerExecutionHistory={providerExecutionHistory} providerExecutionScope={historyScope} providerExecutionDay={historyDay}
      captureRef={captureRef} drawingSnapshotRef={drawingSnapshotRef} drawingDiagnosticsRef={drawingDiagnosticsRef} dailyCandleDiagnosticsRef={dailyCandleDiagnosticsRef} holidayDiagnosticsRef={holidayDiagnosticsRef} dailySessionDiagnosticsRef={dailySessionDiagnosticsRef} chartLoadDiagnostics={chartLoadDiagnostics} restoreLayout={compatibleLiveLayout(layout,chartData.markets)} loadLiveSeries={symbol=>sourceRef.current?.load(symbol)} loadLiveHistory={(...args)=>sourceRef.current?.readHistoricalPage(...args)} loadRepresentativeArchive={symbol=>sourceRef.current?.readRepresentativeArchive(symbol)} onLiveSymbols={symbols=>sourceRef.current?.setVisible(symbols)} onMarketFocus={setChartFocus}
      fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={primary.availableTimeframes} baseCandles={chartData.series[primary.displaySymbol].candles} replayTime={Math.floor(Date.now()/1000)} spec={liveMarketSpec(primary.contract)} currentPrice={currentSeries?.price} onReady={setGridReady} onRestoreError={message=>{setGridReady(false);setLayoutError(message);}}/>
     </div>

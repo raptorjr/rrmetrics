@@ -71,7 +71,8 @@ function validateSharedIndicatorPreferences(input: unknown): SharedIndicatorPref
 
 // Separate visual-only layout per connection class. Never persist provider
 // account IDs, credentials, orders, positions, price histories or execution state.
-export type LiveLayoutKind='demo'|'provider';
+export type LiveLayoutKind='demo'|'provider'|'provider-mobile';
+export const liveLayoutKind=(v:unknown):v is LiveLayoutKind=>v==='demo'||v==='provider'||v==='provider-mobile';
 export interface LiveWorkspaceLayout { v:1;kind:'grid';layout:string;active:number;sync:Record<string,boolean>;rrMultiSymbol:true;rrDrawings:Record<string,unknown>;rrContextSources:Record<string,never>;cells:Record<string,unknown>[] }
 // Allow only the bounded visual fields of a host viewport. Never restore
 // arbitrary nested state (including credentials, orders or historical bars).
@@ -90,6 +91,7 @@ function cleanLiveViewAnchor(value:unknown):Record<string,unknown>|null{
 }
 export function validateLiveWorkspaceLayout(input:unknown,kind:LiveLayoutKind):LiveWorkspaceLayout|null{
  if(!object(input)||input.v!==1||input.kind!=='grid'||!['1x1','1x2','2x1','1x3','3x1','1+2','2+1','1/2','2/1','2x2','1x4','4x1','1+3','1/3'].includes(String(input.layout))||!Array.isArray(input.cells)||!input.cells.length||input.cells.length>12||!Number.isSafeInteger(input.active)||Number(input.active)<0||Number(input.active)>=input.cells.length)return null;
+ if(kind==='provider-mobile'&&(input.layout!=='1x1'||input.cells.length!==1||input.active!==0))return null;
  const symbol=(s:unknown):s is string=>typeof s==='string'&&(kind==='demo'?/^DEMO (MNQ|MGC|ES|NQ|GC|MES)$/:/^[A-Z0-9][A-Z0-9._-]{0,79}(?: \[[A-Z0-9][A-Z0-9._-]{0,127}\])?$/i).test(s);
  // Bound nested content and reject executable/prototype/credential fields.
  const forbidden=new Set(['__proto__','constructor','prototype','orders','positions','alerts','token','apiKey','accountId','bars','candles','trades','executions','data','hostReplayView','rrLiveViewAnchor']);
@@ -108,16 +110,26 @@ export function validateLiveWorkspaceLayout(input:unknown,kind:LiveLayoutKind):L
    const chart=object(c.chart)?clean(c.chart) as Record<string,unknown>:null;
    if(chart&&object(c.chart)){
     chart.symbol=c.symbol;chart.timeframe=c.timeframe;chart.orders=[];chart.positions=[];chart.alerts=[];
+    if(kind==='provider-mobile')chart.drawings=[];
     const view=cleanLiveView(c.chart.hostReplayView),anchor=cleanLiveViewAnchor(c.chart.rrLiveViewAnchor);
     if(view){chart.hostReplayView=view;if(anchor)chart.rrLiveViewAnchor=anchor;}
    }
    return {v:1,symbol:c.symbol,timeframe:c.timeframe,scaleMode:typeof c.scaleMode==='string'?c.scaleMode:'normal',invertScale:c.invertScale===true,settings:object(c.settings)?clean(c.settings):{},...(typeof c.indicatorLegendCollapsed==='boolean'?{indicatorLegendCollapsed:c.indicatorLegendCollapsed}:{}),chart};
   });
   const sync:Record<string,boolean>=object(input.sync)?Object.fromEntries(Object.entries(input.sync).filter(([k,v])=>['symbol','interval','drawings','crosshair','time','replay','dateRange'].includes(k)&&typeof v==='boolean')) as Record<string,boolean>:{};
-  const rrDrawings=object(input.rrDrawings)?Object.fromEntries(Object.entries(input.rrDrawings).filter(([k,v])=>symbol(k)&&Array.isArray(v)).map(([k,v])=>[k,clean(v)])):{};
+  const rrDrawings=kind!=='provider-mobile'&&object(input.rrDrawings)?Object.fromEntries(Object.entries(input.rrDrawings).filter(([k,v])=>symbol(k)&&Array.isArray(v)).map(([k,v])=>[k,clean(v)])):{};
   const result={v:1 as const,kind:'grid' as const,layout:String(input.layout),active:Number(input.active),sync:{...sync,symbol:sync.symbol===true,interval:false,drawings:true,replay:false},rrMultiSymbol:true as const,rrDrawings,rrContextSources:{},cells};
   return JSON.stringify(result).length<=500000?result:null;
  }catch{return null;}
+}
+// A phone's first layout inherits the desktop's active visual setup, not its
+// geometry, market drawings or viewport. The phone then saves independently.
+export function initialMobileLiveLayout(desktop:LiveWorkspaceLayout|undefined):LiveWorkspaceLayout|null{
+ if(!desktop?.cells.length)return null;
+ const cell=desktop.cells[desktop.active]??desktop.cells[0];
+ const chart=object(cell.chart)?{...cell.chart,drawings:[]}:null;
+ if(chart){delete (chart as Record<string,unknown>).hostReplayView;delete (chart as Record<string,unknown>).rrLiveViewAnchor;}
+ return validateLiveWorkspaceLayout({...desktop,layout:'1x1',active:0,rrDrawings:{},cells:[{...cell,chart}]},'provider-mobile');
 }
 // Preferences identify the market, never a dated delivery or a display alias.
 export const marketFavoriteKey = (key: unknown): key is string => typeof key === 'string' && /^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(key);
@@ -235,9 +247,9 @@ export function validateReplayChartSettings(input: unknown): ReplayChartSettings
     result.marketFavorites=favorites;
   }
   if(value.liveLayouts!==undefined){
-    if(!object(value.liveLayouts)||Object.keys(value.liveLayouts).some(k=>k!=='demo'&&k!=='provider'))return null;
+    if(!object(value.liveLayouts)||Object.keys(value.liveLayouts).some(k=>!liveLayoutKind(k)))return null;
     result.liveLayouts={};
-    for(const kind of ['demo','provider'] as const){if(value.liveLayouts[kind]!==undefined){const layout=validateLiveWorkspaceLayout(value.liveLayouts[kind],kind);if(!layout)return null;result.liveLayouts[kind]=layout;}}
+    for(const kind of ['demo','provider','provider-mobile'] as const){if(value.liveLayouts[kind]!==undefined){const layout=validateLiveWorkspaceLayout(value.liveLayouts[kind],kind);if(!layout)return null;result.liveLayouts[kind]=layout;}}
   }
   return result;
 }

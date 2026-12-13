@@ -74,7 +74,7 @@ const ReplayTradeCanvasGrid = ({
   baseTimeframe,
   position, closedTrades=[],
   pendingOrder,
-  onActiveChartChange, onGoTo, jumpRevision=0, compactLiveHeader=false, chartAlertSourceId=null, chartAlertsVisible=false, onManageChartAlerts,
+  onActiveChartChange, onGoTo, onLayoutPreferenceChange, jumpRevision=0, compactLiveHeader=false, chartAlertSourceId=null, chartAlertsVisible=false, onManageChartAlerts,
   onPracticeConfirmations, spec, currentPrice, chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderQuantityDrag, onOrderCancel, onPositionModify, onPositionClose,
 }) => {
   const interactionRef = useRef(null);
@@ -140,6 +140,8 @@ const ReplayTradeCanvasGrid = ({
   };
   const gridRef = useRef(null);
   const sharedIndicatorsRef=useRef(null);
+  const layoutPreferenceRef=useRef(onLayoutPreferenceChange);layoutPreferenceRef.current=onLayoutPreferenceChange;
+  const notifyLayoutPreference=()=>{if(restoredRef.current)layoutPreferenceRef.current?.();};
   const [sharedIndicatorError,setSharedIndicatorError]=useState('');
   const [marketFavoriteError,setMarketFavoriteError]=useState('');
   const appliedExecutionsRef=useRef(new WeakMap());
@@ -497,7 +499,7 @@ const ReplayTradeCanvasGrid = ({
       sync: { symbol: false, interval: false, crosshair: true, time: false, drawings: true, replay: false },
       onChartSymbolChange: (widget,symbol)=>{
         traceWidget(widget,'chart.symbolChange',{symbol});
-        applySymbol(widget,symbol);
+        applySymbol(widget,symbol);notifyLayoutPreference();
         if(gridRef.current?.getWidgets()[activeChartRef.current]===widget)interactionRef.current.onMarketFocus?.(marketFor(symbol)?.key);
       },
       onChartUnpark: widget=>{
@@ -533,14 +535,17 @@ const ReplayTradeCanvasGrid = ({
         chart.setHostReplayViewport(true);
         chart.setTimeFormatter(replayChartTimeFormatter(practiceSession,()=>widget.getTimeframe()));
         chart.setLegend({showVolume:false});
-        chart.on('indicatorAdd',()=>sharedIndicators.schedule(chart));
+        chart.on('indicatorAdd',()=>{sharedIndicators.schedule(chart);notifyLayoutPreference();});
+        chart.on('indicatorRemove',notifyLayoutPreference);
+        widget.onIndicatorLegendCollapseChange?.(notifyLayoutPreference);
+        widget.onSettingsChange?.(notifyLayoutPreference);
         chart.on('historyChange',()=>sharedIndicators.schedule(chart));
         chart.on('indicatorChange',event=>{
           const {instanceId,change}=event.payload;
-          if(change==='settingsCommitted')sharedIndicators.commit(chart,instanceId);
+          if(change==='settingsCommitted'){sharedIndicators.commit(chart,instanceId);notifyLayoutPreference();}
           else if(change==='settingsCancelled')sharedIndicators.schedule(chart);
         });
-        chart.on('timeframeChange',()=>{if(mobile)setGridRevision(v=>v+1);traceWidget(widget,'chart.timeframeChange');if(liveRef.current.pagedMode){void syncShared().catch(reportHistoryError);setGridRevision(v=>v+1);}else if(nativeHistoryEnabled){void syncData(widget,true);setGridRevision(v=>v+1);}});
+        chart.on('timeframeChange',()=>{notifyLayoutPreference();if(mobile)setGridRevision(v=>v+1);traceWidget(widget,'chart.timeframeChange');if(liveRef.current.pagedMode){void syncShared().catch(reportHistoryError);setGridRevision(v=>v+1);}else if(nativeHistoryEnabled){void syncData(widget,true);setGridRevision(v=>v+1);}});
         chart.on('visibleRangeChange',event=>{
           if(!nativeHistoryEnabled||!restoredRef.current||widgetStateRef.current.get(widget)?.loading)return;
           const {from,to}=event.payload;

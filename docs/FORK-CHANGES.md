@@ -1,3 +1,7 @@
+## Mobile Live chart persistence
+
+- Restore and automatically save a separate profile-backed single-chart phone layout; inherit the active desktop chart initially and preserve desktop geometry. Shared drawings remain independent.
+
 ## Mobile Live space recovery
 
 - Compact two-row portrait header, plug-icon Connections, gear menu for secondary actions, daily percentage beside the chart symbol. Preserve single-row landscape and desktop layouts.

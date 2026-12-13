@@ -40,3 +40,14 @@ test('startup prefers an exact saved symbol, skips unused MNQ and falls back for
  assert.equal(selectLiveStartupMarket([mnq,mgc],null),mnq);
  assert.equal(selectLiveStartupMarket([],null),undefined);
 });
+
+ test('mobile layout keeps active chart visual state and never duplicates shared drawings',()=>{
+ const {mobileLiveLayout}=require('./liveWorkspaceLayout');
+ const a={symbol:'MNQ',timeframe:'1m',chart:{drawings:[{id:'x'}]}},b={symbol:'MGC',timeframe:'15m',indicatorLegendCollapsed:true,chart:{indicators:[{id:'ema'}],drawings:[{id:'y'}],hostReplayView:{offset:20}}};
+ const mobile=mobileLiveLayout({layout:'1x2',active:1,cells:[a,b],rrDrawings:{MNQ:a.chart.drawings}});
+ assert.equal(mobile.layout,'1x1');assert.equal(mobile.active,0);assert.equal(mobile.cells.length,1);assert.equal(mobile.cells[0].timeframe,'15m');assert.equal(mobile.cells[0].indicatorLegendCollapsed,true);assert.deepEqual(mobile.cells[0].chart.indicators,[{id:'ema'}]);assert.deepEqual(mobile.cells[0].chart.drawings,[]);assert.deepEqual(mobile.rrDrawings,{});assert.equal(b.chart.drawings.length,1);
+ });
+ test('mobile Live uses profile persistence instead of skipping load/save',()=>{
+ const fs=require('node:fs'),path=require('node:path'),source=fs.readFileSync(path.join(__dirname,'../components/pages/LiveMirrorWorkspace.jsx'),'utf8');
+ assert.match(source,/layoutKind=mobile\?'provider-mobile':'provider'/);assert.match(source,/loadLiveWorkspaceLayout\(authFetch,layoutKind/);assert.match(source,/saveLiveWorkspaceLayout\(authFetch,layoutKind/);assert.doesNotMatch(source,/if\(mobile\)return;|if\(mobile\)\{setLayout\(null\)/);
+ });

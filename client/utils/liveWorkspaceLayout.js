@@ -14,13 +14,21 @@ function selectLiveStartupMarket(markets,layout){
  const first=saved?.cells[0]?.symbol;
  return markets.find(m=>m.displaySymbol===first)||markets.find(m=>m.instrument==='MNQ'&&m.contract.activeContract)||markets.find(m=>m.contract.activeContract)||markets[0];
 }
+// Only mobile presentation state belongs in the phone layout. Drawings
+// remain server-authoritative through the exact-contract drawing service.
+function mobileLiveLayout(layout){
+ if(!layout?.cells?.length)return null;
+ const cell=layout.cells[layout.active]??layout.cells[0];
+ return {...layout,layout:'1x1',active:0,rrDrawings:{},rrContextSources:{},cells:[{...cell,chart:cell.chart?{...cell.chart,drawings:[]}:null}]};
+}
 async function loadLiveWorkspaceLayout(request,kind,signal){
  const r=await request('/api/backtesting/live-layout/'+kind,{signal}),d=await r.json();
  if(!r.ok)throw Error(d.error||'Could not load Live layout.');
  return d.layout??null;
 }
 async function saveLiveWorkspaceLayout(request,kind,layout){
- const r=await request('/api/backtesting/live-layout/'+kind,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(layout)}),d=await r.json();
+ const body=JSON.stringify(layout);
+ const r=await request('/api/backtesting/live-layout/'+kind,{method:'PUT',headers:{'Content-Type':'application/json'},body,...(kind==='provider-mobile'&&new TextEncoder().encode(body).length<60000?{keepalive:true}:{})}),d=await r.json();
  if(!r.ok)throw Error(d.error||'Could not save Live layout.');
  return d.layout;
 }
@@ -40,4 +48,4 @@ function createLiveLayoutSaver(write){
   }
  };
 }
-module.exports={compatibleLiveLayout,selectLiveStartupMarket,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver};
+module.exports={mobileLiveLayout,compatibleLiveLayout,selectLiveStartupMarket,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver};

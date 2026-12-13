@@ -178,5 +178,19 @@ test('replay chart preferences persist per profile, validate requests and surviv
     // optional fields must never be interpreted as true.
     assert.equal((await saveLayout(desktop,'provider',{...paneLayout,cells:[{...cell,indicatorLegendCollapsed:false},{...cell,indicatorLegendCollapsed:true},{...cell,indicatorLegendCollapsed:'true'}]})).status,200);
     assert.deepEqual(collapse(await (await laptop.request(liveUrl+'provider')).json()),[false,true,undefined]);
+    // A new phone inherits a single active chart, but never its drawings.
+    const firstMobile=await (await laptop.request(liveUrl+'provider-mobile')).json() as any;
+    assert.equal(firstMobile.layout.layout,'1x1');assert.equal(firstMobile.layout.cells.length,1);
+    assert.deepEqual(firstMobile.layout.cells[0].chart.drawings,[]);
+    assert.equal((await saveLayout(laptop,'provider-mobile',paneLayout)).status,400);
+    const mobile={...firstMobile.layout,cells:[{...firstMobile.layout.cells[0],timeframe:'15m',indicatorLegendCollapsed:true,chart:{...firstMobile.layout.cells[0].chart,indicators:[{id:'ema',instanceId:'ema-mobile',params:{period:21}}],drawings:[{id:'not-in-layout'}]}}]};
+    assert.equal((await saveLayout(laptop,'provider-mobile',mobile)).status,200);
+    const reopened=await (await desktop.request(liveUrl+'provider-mobile')).json() as any;
+    assert.equal(reopened.layout.cells[0].timeframe,'15m');assert.equal(reopened.layout.cells[0].indicatorLegendCollapsed,true);
+    assert.equal(reopened.layout.cells[0].chart.indicators[0].params.period,21);assert.deepEqual(reopened.layout.cells[0].chart.drawings,[]);
+    assert.deepEqual(collapse(await (await desktop.request(liveUrl+'provider')).json()),[false,true,undefined]);
+    assert.deepEqual(await (await other.request(liveUrl+'provider-mobile')).json(),{layout:null});
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
+    assert.deepEqual(await (await laptop.request(liveUrl+'provider-mobile')).json(),reopened);
   } finally { db.close(); }
 });
