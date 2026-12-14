@@ -680,7 +680,7 @@ async function verifyPreview() {
     await historyDialog.getByRole('button',{name:'Close'}).click();
     assert.equal(await historyDialog.count(),0);
     await mobileNotice.waitFor({state:'visible'});
-    await page.getByRole('button',{name:'Close Live fixture'}).click();
+    // Opening the persistence fixture unmounts the Live fixture.
     await page.getByRole('button',{name:'Open mobile persistence fixture'}).click();
     const mobileWorkspace=page.locator('[data-mobile-persistence-fixture]');
     await mobileWorkspace.locator('[aria-busy="false"] [data-rr-compact-chart]').waitFor();
