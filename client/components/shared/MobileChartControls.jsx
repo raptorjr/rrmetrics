@@ -17,6 +17,7 @@ const iconPaths={
  eraser:<><path d="m3 15 9-10 9 8-6 7H8zM8 11l9 8M15 20h7"/></>,
  cursor:<><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="4"/></>,
  indicators:<><path d="M3 19h18M5 15l4-6 5 4 5-8M6 5v2m-1-1h2"/><path d="M5 19v-3m4 3v-2m5 2v-3m5 3v-8"/></>,
+ bell:<><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></>,
  more:<><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></>,
  star:<path d="m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.6-4.5 6.4-.9z"/>,
  trash:<><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></>,
@@ -43,11 +44,12 @@ function useHoldAction(onTap,onHold){
   onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();stop();onHold();}}
  };
 }
-function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicators,showDailyChange=false,dailyChange=null}){
+function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicators,onOpenMarket,onOpenNotifications,notificationsEnabled=false,showDailyChange=false,dailyChange=null}){
  const [prefs,setPrefs]=useState(()=>{try{return readMobileChartPreferences(localStorage.getItem(KEY));}catch{return readMobileChartPreferences();}});
  const [dialog,setDialog]=useState(null),[active,setActive]=useState(null),[changing,setChanging]=useState(false),[error,setError]=useState('');
  const busy=useRef(false),[toolSearch,setToolSearch]=useState(''),[indicatorError,setIndicatorError]=useState('');
  const [activeIndicators,setActiveIndicators]=useState([]);
+ const [marketError,setMarketError]=useState('');
  useEffect(()=>{
   if(!widget){setActiveIndicators([]);return;}
   const chart=widget.getChart();
@@ -61,7 +63,7 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicato
  useEffect(()=>{
   if(dialog!=='openIndicators')return;
   setDialog(null);
-  setIndicatorError(onOpenIndicators?.()?'':'Indicator picker unavailable. Try More chart options.');
+  setIndicatorError(onOpenIndicators?.()?'':'Indicator picker unavailable. Try the full chart toolbar.');
  },[dialog,onOpenIndicators]);
  const removeIndicator=instanceId=>{
   if(!widget)return;
@@ -104,15 +106,16 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicato
  };
  return <>
   <div className="rr-mobile-chart-controls" role="toolbar" aria-label="Mobile chart controls" data-chart-timeframe={tf} data-active-tool={active||''}>
-   <button type="button" className="rr-mobile-chart-symbol" title="Market and chart options" aria-label="Market and chart options" disabled={!widget} onClick={()=>setExpanded(v=>!v)}><span className="rr-mobile-symbol-name">{widget?.getSymbol()||'Chart'}</span>{showDailyChange&&widget&&<span data-mobile-daily-change className={'rr-mobile-daily-change '+(!dailyChange||dailyChange.stale?'text-text-secondary':dailyChange.percent>0?'text-positive':dailyChange.percent<0?'text-negative':'text-text-secondary')} title={dailyChange?(dailyChange.stale?'Last known · ':'')+dailyChange.source:'Daily change unavailable · prior session reference or current price missing'}>{dailyChange?(dailyChange.percent>0?'+':'')+dailyChange.percent.toFixed(2)+'%':'—'}</span>}</button>
+   <button type="button" className="rr-mobile-chart-symbol" title="Select market" aria-label="Select market" aria-haspopup="dialog" disabled={!widget||!onOpenMarket} onClick={()=>setMarketError(onOpenMarket?.()?'':'Market selector unavailable.')}><span className="rr-mobile-symbol-name">{widget?.getSymbol()||'Chart'}</span>{showDailyChange&&widget&&<span data-mobile-daily-change className={'rr-mobile-daily-change '+(!dailyChange||dailyChange.stale?'text-text-secondary':dailyChange.percent>0?'text-positive':dailyChange.percent<0?'text-negative':'text-text-secondary')} title={dailyChange?(dailyChange.stale?'Last known · ':'')+dailyChange.source:'Daily change unavailable · prior session reference or current price missing'}>{dailyChange?(dailyChange.percent>0?'+':'')+dailyChange.percent.toFixed(2)+'%':'—'}</span>}</button>
    <button type="button" className="rr-mobile-chart-tf" aria-label={'Timeframe · '+tf} title="Tap to select · Hold to edit favourites" aria-haspopup="dialog" aria-description="Hold or press Down Arrow to edit favourites." disabled={!widget||changing} {...tfGesture}>{tf}<ToolIcon name="chevron"/></button>
    <button type="button" className="rr-mobile-drawing" aria-label={'Last drawing tool · '+toolLabel} aria-pressed={!!active} disabled={!widget} title={toolLabel+' · Hold to choose tool'}
     aria-haspopup="dialog" aria-description="Hold or press Down Arrow to choose a favourite tool." {...toolGesture}><ToolIcon name={prefs.tool}/></button>
    <button type="button" aria-label="Choose drawing tool" title="Choose drawing tool" className="rr-mobile-tool-picker" disabled={!widget} onClick={()=>setDialog('tools')}><ToolIcon name="chevron"/></button>
    <button type="button" aria-label="Indicators" title="Manage indicators" aria-haspopup="dialog" disabled={!widget||!widget.isFeatureOn('toolbar.indicators')} onClick={()=>{setIndicatorError('');setDialog('manageIndicators');}}><ToolIcon name="indicators"/></button>
-   <button type="button" aria-label="More chart options" title="More chart options" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}><ToolIcon name={expanded?'close':'more'}/></button>
+   {onOpenNotifications?<button type="button" aria-label="Price notifications" title="Price notifications" aria-haspopup="dialog" disabled={!widget||!notificationsEnabled} onClick={onOpenNotifications}><ToolIcon name="bell"/></button>:<button type="button" aria-label="More chart options" title="More chart options" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}><ToolIcon name={expanded?'close':'more'}/></button>}
   </div>
   {indicatorError&&<div role="alert" className="rr-mobile-chart-status">{indicatorError}</div>}
+  {marketError&&<div role="alert" className="rr-mobile-chart-status">{marketError}</div>}
   {dialog==='manageIndicators'&&<AppModal title="Indicators on chart" onCancel={()=>setDialog(null)} dismissOnBackdrop>
    <div className="rr-mobile-active-indicators">{activeIndicators.length?activeIndicators.map(ind=>{
     const duplicate=activeIndicators.filter(x=>x.id===ind.id).length>1;

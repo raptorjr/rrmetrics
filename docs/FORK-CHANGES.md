@@ -1466,3 +1466,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 
 - Add isolated Settings → File imports development mode, shared CSV validation/staging and local browser folder polling, TSX Trades and Orders adapters, separate reconstructed summaries with explicit account mapping and configurable costs. All test data stays in the tab; no production journal or API writes. Generic mappings and production reconciliation remain pending.
+
+- Mobile Live: the compact chart toolbar now has a Price notifications bell (same chart notifications as desktop); the market symbol opens the existing market selector directly. The Live settings gear contains a Chart options / Hide chart options toggle for the full native chart toolbar. Desktop and non-Live toolbar access remain intact. Mobile notification timeframe favourites follow the phone chart preferences.

@@ -75,7 +75,7 @@ const ReplayTradeCanvasGrid = ({
   baseTimeframe,
   position, closedTrades=[],
   pendingOrder,
-  onActiveChartChange, onGoTo, onLayoutPreferenceChange, jumpRevision=0, compactLiveHeader=false, chartAlertSourceId=null, chartAlertsVisible=false, showChartAlertControls=false, onManageChartAlerts,
+  onActiveChartChange, onGoTo, onLayoutPreferenceChange, jumpRevision=0, compactLiveHeader=false, mobileToolbarExpanded, chartAlertSourceId=null, chartAlertsVisible=false, showChartAlertControls=false, onManageChartAlerts,
   onPracticeConfirmations, spec, currentPrice, chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderQuantityDrag, onOrderCancel, onPositionModify, onPositionClose,
 }) => {
   const interactionRef = useRef(null);
@@ -156,7 +156,9 @@ const ReplayTradeCanvasGrid = ({
   const pendingLiveViewsRef=useRef(new Map());
   const restoreStartedRef=useRef(false),restoringViewsRef=useRef(!!restoreLayout);
   const [gridRevision,setGridRevision]=useState(0);
-  const [mobileExpanded,setMobileExpanded]=useState(false);
+  const [localMobileExpanded,setMobileExpanded]=useState(false);
+  const mobileExpanded=mobileToolbarExpanded??localMobileExpanded;
+  const mobileHostNotifications=mobile&&liveMode&&!!chartAlertSourceId&&mobileToolbarExpanded!==undefined;
   useEffect(()=>{gridRef.current?.setCrosshairSyncMode?.(appliedCrosshairSync);},[appliedCrosshairSync]);
   const [chartTheme,setChartTheme]=useState(()=>readChartTheme());
   const themeRef=useRef(chartTheme), expectedThemeRef=useRef(null);
@@ -466,8 +468,8 @@ const ReplayTradeCanvasGrid = ({
     // Replay owns the clock and navigation. Native range shortcuts can also
     // change chart intervals, and the live-feed indicators use wall time.
     // Keep the useful price scale switches and chart settings (time zone).
-    const desktopNotifications=liveMode&&!mobile&&!!chartAlertSourceId;
-    const replayWidgetFeatures={...workspaceChartFeatures(liveMode,!!practiceSession?.mask?.hideDates,hostStatus),...(desktopNotifications?{alerts:false}:{})};
+    const hostNotifications=liveMode&&!!chartAlertSourceId&&(!mobile||mobileToolbarExpanded!==undefined);
+    const replayWidgetFeatures={...workspaceChartFeatures(liveMode,!!practiceSession?.mask?.hideDates,hostStatus),...(hostNotifications?{alerts:false}:{})};
     const cells = [{
       symbol: executionSymbol, symbols: catalogueSymbols(markets),
       ...intervalOptions,
@@ -486,7 +488,7 @@ const ReplayTradeCanvasGrid = ({
       // Apply replay restrictions to every future chart, not just cells[0].
       widget: {
         plugins:customChartPlugins,
-        ...(desktopNotifications?{onAlertsToolbarClick:widget=>drawingAlertsRef.current.openNotifications(widget)}:{}),
+        ...(hostNotifications?{onAlertsToolbarClick:widget=>drawingAlertsRef.current.openNotifications(widget,mobile)}:{}),
         symbol: executionSymbol, symbols: catalogueSymbols(markets), ...intervalOptions, theme: desiredChartTheme(), ui: 'modern', ...tradingOptions, resampleTimeframes: !liveRef.current.pagedMode&&!nativeHistoryEnabled,
         features: replayWidgetFeatures,
       },
@@ -900,6 +902,11 @@ const ReplayTradeCanvasGrid = ({
   const historyDetails=historySummary.issues.map(p=>'Chart '+p.pane+' · '+p.symbol+' '+p.timeframe+': '+p.details.join('; ')).join('\n');
   const mobileWidget=mobile?marketWidgets[Math.min(activeChart,marketWidgets.length-1)]:null;
   const mobileIntervals=mobileWidget?.getChart().getFeatures().timeframes||[];
+  const openMobileMarket=()=>{
+    const trigger=hostRef.current?.querySelector('.tcw-grid-active-toolbar button[data-role="symbol"]');
+    if(!mobileWidget||!trigger||trigger.disabled||!mobileWidget.isFeatureOn('symbolSearch'))return false;
+    trigger.click();return true;
+  };
   const openMobileIndicators=()=>{
     const trigger=hostRef.current?.querySelector('.tcw-grid-active-toolbar button[data-role="indicators"]');
     if(!mobileWidget||!trigger||trigger.disabled||!mobileWidget.isFeatureOn('toolbar.indicators'))return false;
@@ -939,7 +946,7 @@ const ReplayTradeCanvasGrid = ({
       `}</style>
       {sharedDrawings.ui}
       {drawingAlerts.ui}
-      {mobile&&<MobileChartControls showDailyChange={compactLiveHeader} dailyChange={marketDailyRows.find(row=>row.active)?.change??null} widget={mobileWidget} onOpenIndicators={openMobileIndicators} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} revision={gridRevision}/>}
+      {mobile&&<MobileChartControls showDailyChange={compactLiveHeader} dailyChange={marketDailyRows.find(row=>row.active)?.change??null} widget={mobileWidget} onOpenIndicators={openMobileIndicators} onOpenMarket={openMobileMarket} onOpenNotifications={mobileHostNotifications?()=>drawingAlerts.openNotifications(mobileWidget,true):undefined} notificationsEnabled={chartAlertsVisible} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} revision={gridRevision}/>}
       <div data-rr-compact-chart={mobile&&!mobileExpanded?'true':undefined} data-rr-mobile-live={mobile&&liveMode?'true':undefined} className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
       {!compactLiveHeader&&marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
       {historySlot&&historySummary.issues.length>0&&createPortal(

@@ -3,6 +3,7 @@ const {useState,useRef,useEffect}=React;
 const {authFetch}=require('../../helper');
 const {AppModal}=require('./AppModal');
 const ChartNotificationList=require('./ChartNotificationList');
+const {KEY:mobilePrefsKey,readMobileChartPreferences,availableFavorites}=require('../../utils/mobileChartControls');
 const {guardDrawingGesture}=require('../../utils/drawingGestureGuard');
 const {isLinkedId,levelDrawing,linkedRows,reconcileLinkedDrawings}=require('../../utils/chartLevelAlerts');
 const request=async(action,body={},signal)=>{
@@ -43,7 +44,7 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
   return serial.current.finally(()=>{pending.current--;if(live.current)setBusy(pending.current>0);});
  };
  const retry=()=>{const f=failed.current;if(f)void mutate(f.action,f.body,f.after);};
- const openNotifications=widget=>{
+ const openNotifications=(widget,mobile=false)=>{
   const c=config.current;
   if(!c.visible||!c.sourceId||!widget||!c.gridRef.current?.getWidgets().includes(widget))return;
   const market=c.marketFor(widget.getSymbol()),chart=widget.getChart(),ids=chart.getSelectedDrawingIds();
@@ -54,6 +55,7 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
   const features=chart.getFeatures(),allowed=features.timeframes||[];
   let pins=features.defaultTimeframeFavorites||[];
   try{const raw=localStorage.getItem('tcw:tf-favorites');if(raw!==null){const saved=JSON.parse(raw);if(Array.isArray(saved))pins=saved;}}catch{}
+  if(mobile){try{pins=availableFavorites(readMobileChartPreferences(localStorage.getItem(mobilePrefsKey)),allowed);}catch{pins=availableFavorites(readMobileChartPreferences(),allowed);}}
   const favorites=allowed.filter(tf=>pins.includes(tf)&&/^[1-9][0-9]{0,3}[smhdwM]$/.test(tf));
   attempted.current=null;setHighlight(null);
   setNotificationContext({widget,symbol:widget.getSymbol(),sourceId:c.sourceId,contractId:market?.key,marketLabel:market?.displaySymbol||market?.instrument||widget.getSymbol(),timeframe:widget.getTimeframe(),favorites,selected});
