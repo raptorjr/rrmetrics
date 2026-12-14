@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import {SharedRefresh} from '../services/shared-refresh';
+import {practiceReservation} from '../db/practice-reservation';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
 import {streamSSE} from 'hono/streaming';
 import {liveStreamFailure,liveHubTerminal} from '../services/LiveStreamDiagnostics';
@@ -741,6 +742,21 @@ live.post('/api/live/provider-traffic',async c=>{
  if(!liveTradingExpiresAt(c)||!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},403);
  if(!projectXGeneralBudget.reportBrowser(body.counts,body.rateLimit??null))return c.json({error:'Invalid traffic report.'},400);
  return c.json({budget:projectXGeneralBudget.snapshot()});
+});
+// Cooperative cross-device execution coordination. This route never calls
+// TopstepX or returns order authority, credentials or the reservation nonce.
+live.post('/api/live/practice-reservation',async c=>{
+ if(!liveTradingExpiresAt(c)||!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'Trading authorization required.'},403);
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId;
+ if(typeof id!=='string'||!id||id.length>128||!['reserve','release','status'].includes(body?.action)||!Number.isSafeInteger(body.accountId)||body.accountId<=0||typeof body.contractId!=='string'||!body.contractId||body.contractId.length>128||typeof body.nonce!=='string'||!body.nonce||body.nonce.length>128)return c.json({error:'Invalid reservation request.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id),px=await pxConnDb.findByBrokerConnectionId(db,id);
+ if(!liveTradingExpiresAt(c)||!connection||connection.owner!==user.id||connection.broker!=='projectx'||typeof px?.username!=='string'||!px.username.trim())return c.json({error:'Live connection unavailable.'},403);
+ const known=mirrorAccounts.get(id);
+ const eligible=liveProviderEnabled(db,id)&&!!known&&known.owner===user.id&&Date.now()-known.at<=120000&&known.monitored.includes(body.accountId)&&known.practiceEvidenceAccountIds.includes(body.accountId);
+ try{
+  const result=practiceReservation(db,{owner:user.id,identity:marketConnectionKey(px.username),sourceId:id,accountId:body.accountId,contractId:body.contractId,nonce:body.nonce},body.action,Date.now(),eligible);
+  return c.json(result,result.ok?200:409);
+ }catch{return c.json({error:'Shared execution reservation unavailable.'},503);}
 });
 // Read-only authorization check, no provider calls or order forwarding.
 live.post('/api/live/trading-authorization',c=>{

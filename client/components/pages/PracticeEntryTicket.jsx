@@ -5,7 +5,8 @@ const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const {AppModal}=require('../shared/AppModal');
 const PracticeProtectionEvidence=require('../shared/PracticeProtectionEvidence');
 const {createGuardedPracticeEntry,validRecoveryRecord,safeMutationDiagnostic,secureOrigin,practiceQuantityCeiling}=require('../../utils/projectxPracticeExecution');
-const {browserPracticeGuard,KEY}=require('../../utils/practiceSubmissionGuard');
+const {KEY}=require('../../utils/practiceSubmissionGuard');
+const {browserCoordinatedPracticeGuard}=require('../../utils/coordinatedPracticeGuard');
 const {practiceMarketReadiness}=require('../../utils/practiceMarketReadiness');
 const {protectedControlCandidate,protectedMarketAction,protectedCloseAvailable,protectedReviewKey}=require('../../utils/practiceProtectedControls');
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
@@ -31,7 +32,9 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
  const [fastEnabled,setFastEnabled]=useState(true),fastEnabledRef=useRef(true);
  const [settling,setSettling]=useState(false),[settlingSlow,setSettlingSlow]=useState(false),settlingRef=useRef(null);
  const [latency,setLatency]=useState(null),[drawingWarning,setDrawingWarning]=useState(''),[strategyWarning,setStrategyWarning]=useState('');
- const [guard]=useState(browserPracticeGuard);
+ const [guard]=useState(()=>browserCoordinatedPracticeGuard({connectionId,accountId,contractId}));
+ const [reservation,setReservation]=useState(null);
+ useEffect(()=>{let alive=true;const poll=()=>guard.status().then(value=>{if(alive)setReservation(value);}).catch(()=>{if(alive)setReservation(null);});void poll();const timer=setInterval(poll,2000);return()=>{alive=false;clearInterval(timer);};},[guard]);
  const [,updateGuard]=useState(0);
  const [connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[ticket,setTicket]=useState(null),[result,setResult]=useState(''),[edit,setEdit]=useState(null),[showEvidence,setShowEvidence]=useState(false),[evidence,setEvidence]=useState(null),[reconcileDetails,setReconcileDetails]=useState(null),[flatReview,setFlatReview]=useState(false),[protectedReview,setProtectedReview]=useState(false);
  const [nativeEvidenceMode,setNativeEvidenceMode]=useState(false);
@@ -85,7 +88,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
  const changeOrderType=type=>{if(!ticketPrefsReady)return;setOrderType(type);saveDraft({orderType:type});setError('');if(type!=='market'&&!orderPrice)resetOrderPrice();};
  const continuationReady=settling&&!settlingSlow&&!busy&&blocked&&!!session.current?.canContinue?.()&&(skipPracticeConfirmation({kind:'modify'},confirmationPreferences,false)||skipPracticeConfirmation({kind:'cancel'},confirmationPreferences,false));
  const continuationAllows=kind=>!blocked&&!settling||continuationReady&&skipPracticeConfirmation({kind},confirmationPreferences,false);
- const unavailable=!ticketPrefsReady||!connected||!deviceAuth?.has()||session.current?.recoveryOnly||!marketReady||busy||settling||blocked||!!ticket||showEvidence||protectedReview||trailDraft||bracketDraft;
+ const unavailable=!!(reservation?.busy&&!reservation.owned)||!ticketPrefsReady||!connected||!deviceAuth?.has()||session.current?.recoveryOnly||!marketReady||busy||settling||blocked||!!ticket||showEvidence||protectedReview||trailDraft||bracketDraft;
  async function previewAction(action){
   const s=session.current,c=controller.current;
   if(!s||!c||running.current||!isReady({accountId,contractId})||ticket||edit&&action.kind!=='modify'||protectedReview&&action.kind!==protectedReview.kind)return;
@@ -290,6 +293,9 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
  const changeQuantity=value=>{if(!ticketPrefsReady||!Number.isSafeInteger(value)||value<1||value>maxQuantity||value===quantityRef.current)return;quantityRef.current=value;setQuantity(value);saveDraft({quantity:value});};
  const savePresets=async()=>{const values=presetDraft.map(Number);if(!validPresets(values)){setError('Presets must be five whole numbers from 1 to '+PRESET_MAX+'.');return;}if(presetSaveRef.current||!ticketPrefsReady)return;presetSaveRef.current=true;setSavingPresets(true);try{const saved=await saveTicketPreferences(authFetch,{presets:values});if(prefsAlive.current){setQuantityPresets(saved.presets);setEditingPresets(false);setError('');setTicketPrefsError('');}}catch{if(prefsAlive.current)setError('Could not save shared presets. Previous presets retained; retry.');}finally{presetSaveRef.current=false;if(prefsAlive.current)setSavingPresets(false);}};
  return <>
+  {reservation?.busy&&!reservation.owned&&<p role="status" className="text-xs text-warning">Another device has an active or unresolved RR order operation. Charts remain live.</p>}
+  {reservation?.canRetryRelease&&reservation.owned&&!busy&&!settling&&!blocked&&<p role="status" className="text-xs text-warning">Shared reservation awaiting release. <button type="button" className="underline" onClick={()=>void guard.retryRelease().then(()=>guard.status()).then(setReservation).catch(e=>setError(e.message))}>Retry release</button></p>}
+  {reservation?.localReservation&&!reservation.sameScope&&<p role="status" className="text-xs text-warning">Reopen the earlier account and market to resolve its execution reservation.</p>}
   {(!mobile||!connected||session.current?.recoveryOnly&&!blocked)&&<div className="flex items-center justify-between gap-2 text-xs px-1">
    {(!mobile||!connected)&&<span className="text-text-secondary">{connected?'Practice execution connected':'Practice device execution'}</span>}
    {connected&&session.current?.recoveryOnly&&!blocked?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Resume trading</button>:!connected&&!busy&&error?<button type="button" className={button} disabled={!secure||!(blocked?recoverable:ready)} onClick={()=>{autoBindAttempt.current=true;void connect();}}>Retry connection</button>:!connected&&busy?<span className="text-text-secondary">Connecting…</span>:null}
