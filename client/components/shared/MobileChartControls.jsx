@@ -1,6 +1,7 @@
 const React=require('react');
 const {useState,useEffect,useRef}=React;
 const {AppModal}=require('./AppModal');
+const TimeframeQuickPicker=require('./TimeframeQuickPicker');
 const {KEY,readMobileChartPreferences,availableFavorites,toggleFavorite,availableToolFavorites,toggleToolFavorite,supportedToolGroups,toolName}=require('../../utils/mobileChartControls');
 const iconPaths={
  horizontalLine:<><path d="M3 12h18"/><circle cx="12" cy="12" r="2"/></>,
@@ -122,10 +123,7 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicato
    }):<p className="text-sm text-text-secondary">No active indicators.</p>}</div>
    <button type="button" className="rr-mobile-picker-action" onClick={()=>setDialog('openIndicators')}><ToolIcon name="plus"/> Add indicators</button>
   </AppModal>}
-  {dialog==='tf'&&<AppModal title="Timeframe" onCancel={()=>{if(!changing)setDialog(null);}} busy={changing} dismissOnBackdrop>
-   <div className="rr-mobile-tf-grid">{favorites.map(value=><button key={value} type="button" aria-pressed={value===tf} disabled={changing} onClick={()=>void chooseTf(value)}>{value}</button>)}</div>
-   {changing&&<p role="status">Changing timeframe…</p>}{error&&<p role="alert">{error}</p>}
-  </AppModal>}
+  {dialog==='tf'&&<TimeframeQuickPicker favorites={favorites} value={tf} onCancel={()=>{if(!changing)setDialog(null);}} busy={changing} error={error} onSelect={value=>void chooseTf(value)}/>}
   {dialog==='favorites'&&<AppModal title="Timeframe favourites" onCancel={()=>setDialog(null)} dismissOnBackdrop>
    <p className="text-xs text-text-secondary mb-2">Choose the timeframes shown in the quick picker. At least one stays selected. These favourites are separate from desktop.</p>
    <div className="rr-mobile-favorite-grid">{allowed.map(value=><button key={value} type="button" aria-label={'Favourite '+value} aria-pressed={favorites.includes(value)} onClick={()=>setPrefs(p=>toggleFavorite(p,value,allowed))}><span>{value}</span><ToolIcon name="star"/></button>)}</div>

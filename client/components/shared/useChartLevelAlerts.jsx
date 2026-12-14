@@ -48,8 +48,15 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
   if(!c.visible||!c.sourceId||!widget||!c.gridRef.current?.getWidgets().includes(widget))return;
   const market=c.marketFor(widget.getSymbol()),chart=widget.getChart(),ids=chart.getSelectedDrawingIds();
   const selected=c.canRead(widget)&&ids.length===1?levelDrawing(chart.getDrawings().find(d=>d.id===ids[0])):null;
+  // Desktop and phone have independent favourite lists. Read the desktop
+  // chart's existing persisted pins, filtered by its allowed intervals.
+  // Preserve an existing non-favourite alert timeframe until explicitly edited.
+  const features=chart.getFeatures(),allowed=features.timeframes||[];
+  let pins=features.defaultTimeframeFavorites||[];
+  try{const raw=localStorage.getItem('tcw:tf-favorites');if(raw!==null){const saved=JSON.parse(raw);if(Array.isArray(saved))pins=saved;}}catch{}
+  const favorites=allowed.filter(tf=>pins.includes(tf)&&/^[1-9][0-9]{0,3}[smhdwM]$/.test(tf));
   attempted.current=null;setHighlight(null);
-  setNotificationContext({widget,symbol:widget.getSymbol(),sourceId:c.sourceId,contractId:market?.key,marketLabel:market?.displaySymbol||market?.instrument||widget.getSymbol(),timeframe:widget.getTimeframe(),selected});
+  setNotificationContext({widget,symbol:widget.getSymbol(),sourceId:c.sourceId,contractId:market?.key,marketLabel:market?.displaySymbol||market?.instrument||widget.getSymbol(),timeframe:widget.getTimeframe(),favorites,selected});
  };
  useEffect(()=>{if(!visible||notificationContext&&notificationContext.sourceId!==sourceId){setNotificationContext(null);setHighlight(null);attempted.current=null;}},[visible,sourceId,notificationContext]);
  const matchSelected=(value,ctx)=>value?.alerts?.find(a=>a.source_id===ctx.sourceId&&a.contract_id===ctx.contractId&&(a.attached_drawing_id===ctx.selected?.id||a.drawing_id===ctx.selected?.id));
@@ -125,7 +132,7 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
   });
  };
  const notificationUi=notificationContext&&sourceId&&visible?<ChartNotificationList context={notificationContext} data={data} highlight={highlight} busy={busy} error={error} waiting={!!notificationContext.selected&&!busy&&!error&&attempted.current!==notificationContext} onRetry={failed.current?retry:null}
- onClose={()=>setNotificationContext(null)} onManage={onManage?()=>{setNotificationContext(null);onManage();}:null}
+ onClose={()=>setNotificationContext(null)} onManage={onManage||null}
  onCreate={(body,done)=>void mutate('create-touch',body,done)}
  onEdit={(draft,body,done)=>void mutate(draft.legacy?'edit':'edit-touch',{...body,id:draft.id,...(draft.legacy?{direction:draft.direction}:{})},done)}
  onRemove={a=>{

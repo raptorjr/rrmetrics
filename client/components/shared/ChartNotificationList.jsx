@@ -1,6 +1,7 @@
 const React=require('react');
 const {useState,useEffect,useRef}=React;
 const {AppModal}=require('./AppModal');
+const TimeframeQuickPicker=require('./TimeframeQuickPicker');
 const {marketRoot,marketDecimals,formatMarketPrice}=require('../../utils/marketPriceFormat');
 const button='rounded-md border border-border bg-bg-input px-3 py-1.5 text-sm disabled:opacity-40';
 const icon='p-1.5 rounded hover:bg-bg-input focus-visible:outline focus-visible:outline-1 disabled:opacity-40';
@@ -14,10 +15,13 @@ function Icon({type}){
  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{type==='edit'?<><path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></>:<><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></>}</svg>;
 }
 function ChartNotificationList({context,data,highlight,busy,error,waiting,onRetry,onClose,onCreate,onEdit,onRemove,onArm,onPause,onManage}){
- const [draft,setDraft]=useState(null);
+ const [draft,setDraft]=useState(null),[timeframeOpen,setTimeframeOpen]=useState(false);
  const highlightRef=useRef(null);
  useEffect(()=>{highlightRef.current?.scrollIntoView({block:'nearest'});},[highlight]);
  const sources=data?.sources||[],rows=data?.alerts||[];
+ // The acknowledged server list is authoritative. Keep the draft if a
+ // delete fails, but close it on confirmed removal (including another device).
+ useEffect(()=>{if(data&&draft?.id&&!data.alerts?.some(a=>a.id===draft.id)){setDraft(null);setTimeframeOpen(false);}},[data,draft?.id]);
  const source=sources.find(s=>s.id===draft?.sourceId),contracts=source?.contracts||[];
  const change=p=>setDraft(d=>({...d,...p}));
  const begin=()=>{
@@ -33,7 +37,7 @@ function ChartNotificationList({context,data,highlight,busy,error,waiting,onRetr
   const done=()=>setDraft(null);
   if(draft.id)onEdit(draft,body,done);else onCreate(body,done);
  };
- return <AppModal title="Price notifications" onCancel={onClose} busy={busy} dismissOnBackdrop>
+ return <><AppModal title="Price notifications" onCancel={onClose} busy={busy} dismissOnBackdrop>
   <div className="space-y-3" data-chart-notifications>
    {!data&&<p role="status" className="text-xs text-text-secondary">Loading notifications…</p>}
    {waiting&&<p role="status" className="text-xs text-text-secondary">Saving selected drawing before creating its notification…</p>}
@@ -63,7 +67,7 @@ function ChartNotificationList({context,data,highlight,busy,error,waiting,onRetr
     <h4 className="text-sm font-semibold">{draft.id?'Edit notification':'Add manual level'}</h4>
     {!draft.linked&&<><label className={label}>Market source<select className={input} value={draft.sourceId} onChange={e=>{const s=sources.find(s=>s.id===e.target.value);change({sourceId:e.target.value,contractId:s?.contracts?.[0]?.contract_id||''});}}>{sources.filter(s=>s.enabled).map(s=><option key={s.id} value={s.id}>{s.label||s.provider||s.id}</option>)}</select></label>
     <label className={label}>Market<select className={input} value={draft.contractId} onChange={e=>change({contractId:e.target.value})}>{contracts.map(c=><option key={c.contract_id} value={c.contract_id}>{marketLabel({contract_id:c.contract_id},c)} · {c.name}</option>)}</select></label></>}
-    <div className="grid grid-cols-2 gap-2"><label className={label}>Price level<input className={input} required type="number" step="any" value={draft.level} disabled={draft.linked} onChange={e=>change({level:e.target.value})}/></label><label className={label}>Timeframe<input className={input} required pattern="[1-9][0-9]{0,3}[smhdwM]" value={draft.timeframe} disabled={draft.legacy} onChange={e=>change({timeframe:e.target.value})}/></label></div>
+    <div className="grid grid-cols-2 gap-2"><label className={label}>Price level<input className={input} required type="number" step="any" value={draft.level} disabled={draft.linked} onChange={e=>change({level:e.target.value})}/></label><div className={label}><span>Timeframe</span><button type="button" className={input+' flex items-center justify-between text-left'} aria-label="Timeframe" aria-haspopup="dialog" disabled={busy||draft.legacy} onClick={()=>setTimeframeOpen(true)}><span>{draft.timeframe}</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button></div></div>
     {draft.linked&&<p className="text-xs text-text-secondary">Move the chart drawing to change its price.</p>}
     {draft.legacy&&<p className="text-xs text-text-secondary">Existing directional notification. Its original condition is retained.</p>}
     <div className="flex flex-wrap gap-2">
@@ -75,6 +79,8 @@ function ChartNotificationList({context,data,highlight,busy,error,waiting,onRetr
    {!draft&&<button type="button" className={button+' w-full'} disabled={busy||!data?.liveEnabled||!sources.some(s=>s.enabled&&s.contracts?.length)} onClick={begin}>+ Add manual level</button>}
    <div className="flex justify-between gap-2"><button type="button" className="text-xs text-accent underline disabled:opacity-40" disabled={busy||!onManage} onClick={onManage}>Monitoring settings</button><button type="button" className={button} disabled={busy} onClick={onClose}>Close</button></div>
   </div>
- </AppModal>;
+ </AppModal>
+ {timeframeOpen&&draft&&!draft.legacy&&<TimeframeQuickPicker favorites={context.favorites||[]} value={draft.timeframe} onCancel={()=>setTimeframeOpen(false)} onSelect={value=>{change({timeframe:value});setTimeframeOpen(false);}}/>}
+ </>;
 }
 module.exports=ChartNotificationList;

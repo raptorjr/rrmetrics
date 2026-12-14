@@ -1,3 +1,7 @@
+## Notification list refinements
+
+- Close the edit form once its notification disappears from the confirmed server list. Monitoring settings opens above the notification list, preserving the draft and highlight on Close or Escape. Reuse the mobile timeframe quick-picker style for notification editing and manual entry, showing only the desktop chart's favourite timeframes; selecting one never changes the chart interval.
+
 ## Startup recovery
 
 - Display a self-contained startup screen before the main bundle loads; distinguish bundle load failure, initialization failure, render failure, and slow startup with safe diagnostic codes. Offer reload, dashboard and device access without resetting local data. Start React when the DOM is ready, not after all resources load; contain React render failures outside the application. Device access also shows a reload option if its bundle fails. No authentication or push registration changes.

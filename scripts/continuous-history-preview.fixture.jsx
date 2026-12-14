@@ -7,7 +7,8 @@ const ProviderConnectionSwitch=require('../client/components/pages/ProviderConne
 const {ChartWidgetGrid}=require('@tradecanvas/chart/widget');
 const {createReplayPageLoader}=require('../client/utils/replayPageLoader');
 const PersistentMultiMarketWorkspace=require('../client/components/pages/PersistentMultiMarketWorkspace');
-const {ConfirmationProvider}=require('../client/components/shared/AppModal');
+const {ConfirmationProvider,AppModal}=require('../client/components/shared/AppModal');
+const LevelScanner=require('../client/components/settings/LevelScanner');
 require('../client/styles/globals.css');
 
 const contractId='CON.F.US.MGC.G27';
@@ -137,13 +138,14 @@ function DrawingFixture(){
 
 function ScannerChartFixture(){
  const mobile=window.innerWidth<=600;
- const [ready,setReady]=React.useState(false);
+ const [ready,setReady]=React.useState(false),[scannerOpen,setScannerOpen]=React.useState(false);
  const bars=React.useMemo(()=>Array.from({length:60},(_,i)=>candle(cutoff+i*60,3800+i/10)),[]);
  const series=React.useMemo(()=>({MGC:{candles:bars,baseTimeframe:'1m',price:3810,status:'Connected',receivedAt:Date.now(),sessionQuote:{ms:Math.floor(Date.now()/1000)*1000,price:3810,previousClose:3800}}}),[bars]);
  return <section data-scanner-chart-fixture data-scanner-ready={ready?'true':'false'} data-live-workspace="true" className="relative flex flex-col" style={{height:500}}>
-  <Grid mobile={mobile} compactLiveHeader={mobile} liveMode fullHeight onReady={setReady} onRestoreError={message=>{window.scannerRestoreError=message;}} chartAlertSourceId="scanner-fixture" chartAlertsVisible showChartAlertControls={window.innerWidth===1280} onManageChartAlerts={()=>{}} ticker="MGC" executionMarket={market} markets={[market]}
+  <Grid mobile={mobile} compactLiveHeader={mobile} liveMode fullHeight onReady={setReady} onRestoreError={message=>{window.scannerRestoreError=message;}} chartAlertSourceId="scanner-fixture" chartAlertsVisible showChartAlertControls={window.innerWidth===1280} onManageChartAlerts={()=>setScannerOpen(true)} ticker="MGC" executionMarket={market} markets={[market]}
     marketSeries={series} baseCandles={bars} baseTimeframe="1m" timeframe="1m" availableTimeframes={market.availableTimeframes}
     replayTime={cutoff+3600} spec={{tickSize:.1,pointValue:10}} currentPrice={bars.at(-1).close}/>
+  {scannerOpen&&<AppModal title="Level Scanner" wide onCancel={()=>setScannerOpen(false)}><LevelScanner initialSourceId="scanner-fixture" initialContractId={market.key}/><button type="button" onClick={()=>setScannerOpen(false)}>Close</button></AppModal>}
  </section>;
 }
 // Fixture-only introspection of the actual Grid, without a production
