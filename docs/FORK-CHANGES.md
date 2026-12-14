@@ -1,3 +1,7 @@
+## Compact mobile chart history notices
+
+- Remove the duplicate history message above the mobile chart. The existing status-bar notice opens a themed dialog with all affected charts and current history details. Blocking chart loading and failure labels remain visible.
+
 ## Mobile chart gesture and indicator readouts
 
 - Turn off candle-information pinning on mobile without changing drawing gestures or desktop Alt-click. Keep indicator values visible and up to date, including the latest ATR in a collapsed pane. Cancel abandoned foreground account reads safely on app return.

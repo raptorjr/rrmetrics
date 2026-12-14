@@ -61,6 +61,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 };
 
 const MobileChartControls=require('../shared/MobileChartControls');
+const {AppModal}=require('../shared/AppModal');
 const useChartLevelAlerts=require('../shared/useChartLevelAlerts');
 const useSharedLiveDrawings=require('../shared/useSharedLiveDrawings');
 const ReplayTradeCanvasGrid = ({
@@ -83,6 +84,7 @@ const ReplayTradeCanvasGrid = ({
   const goToRef = useRef(null);
   const settingsRef = useRef(null);
   const [labelUnits, setLabelUnits] = useState(['currency']);
+  const [historyDetailsOpen,setHistoryDetailsOpen]=useState(false);
   const [tagSide,setTagSide]=useState('right'),savedTagSideRef=useRef('right');
   const [crosshairSync,setCrosshairSync]=useState('time'),savedCrosshairSync=useRef('time');
   const [appliedCrosshairSync,setAppliedCrosshairSync]=useState('time');
@@ -937,16 +939,20 @@ const ReplayTradeCanvasGrid = ({
       `}</style>
       {sharedDrawings.ui}
       {drawingAlerts.ui}
-      {mobile&&<MobileChartControls showDailyChange={compactLiveHeader} dailyChange={marketDailyRows.find(row=>row.active)?.change??null} widget={mobileWidget} onOpenIndicators={openMobileIndicators} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} historyWarning={historySummary.issues.length?historySummary.label+' — '+historyDetails:''} revision={gridRevision}/>}
+      {mobile&&<MobileChartControls showDailyChange={compactLiveHeader} dailyChange={marketDailyRows.find(row=>row.active)?.change??null} widget={mobileWidget} onOpenIndicators={openMobileIndicators} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} revision={gridRevision}/>}
       <div data-rr-compact-chart={mobile&&!mobileExpanded?'true':undefined} data-rr-mobile-live={mobile&&liveMode?'true':undefined} className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
       {!compactLiveHeader&&marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
       {historySlot&&historySummary.issues.length>0&&createPortal(
         <span className="relative inline-flex items-center group" data-rr-history-status>
-          <button type="button" className="text-warning text-xs whitespace-nowrap focus-visible:outline focus-visible:outline-1" aria-label={historySummary.label+' — '+historyDetails} title={historyDetails}>
+          <button type="button" className="text-warning text-xs whitespace-nowrap focus-visible:outline focus-visible:outline-1" aria-haspopup="dialog" aria-label={historySummary.label+' — '+historyDetails} title={mobile?undefined:historyDetails} onClick={()=>setHistoryDetailsOpen(true)}>
             {historySummary.label}
           </button>
-          <span role="tooltip" className="hidden group-hover:block group-focus-within:block absolute right-0 bottom-full mb-2 z-50 w-72 max-w-[80vw] whitespace-pre-line rounded-md border border-border bg-bg-surface p-2 text-xs text-text-primary shadow-lg pointer-events-none">{historyDetails}</span>
+          {!mobile&&<span role="tooltip" className="hidden group-hover:block group-focus-within:block absolute right-0 bottom-full mb-2 z-50 w-72 max-w-[80vw] whitespace-pre-line rounded-md border border-border bg-bg-surface p-2 text-xs text-text-primary shadow-lg pointer-events-none">{historyDetails}</span>}
         </span>,historySlot,'history-status')}
+      {historyDetailsOpen&&<AppModal title={historySummary.issues.length?historySummary.label:'Chart history'} onCancel={()=>setHistoryDetailsOpen(false)} dismissOnBackdrop>
+        <p className="text-sm text-text-secondary whitespace-pre-line break-words">{historyDetails||'No current history issues.'}</p>
+        <div className="flex justify-end mt-4"><button type="button" autoFocus className="rounded-lg border border-border bg-bg-input px-4 py-2 text-sm text-text-primary" onClick={()=>setHistoryDetailsOpen(false)}>Close</button></div>
+      </AppModal>}
       {gridRef.current?.getWidgets().map((widget,index)=>{
         const state=widgetStateRef.current.get(widget),cell=hostRef.current?.querySelectorAll('.tcw-grid-cell')[index];
         const series=cacheRef.current.get(widget.getSymbol());

@@ -43,7 +43,7 @@ function useHoldAction(onTap,onHold){
   onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();stop();onHold();}}
  };
 }
-function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicators,historyWarning='',showDailyChange=false,dailyChange=null}){
+function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicators,showDailyChange=false,dailyChange=null}){
  const [prefs,setPrefs]=useState(()=>{try{return readMobileChartPreferences(localStorage.getItem(KEY));}catch{return readMobileChartPreferences();}});
  const [dialog,setDialog]=useState(null),[active,setActive]=useState(null),[changing,setChanging]=useState(false),[error,setError]=useState('');
  const busy=useRef(false),[toolSearch,setToolSearch]=useState(''),[indicatorError,setIndicatorError]=useState('');
@@ -113,7 +113,6 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicato
    <button type="button" aria-label="More chart options" title="More chart options" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}><ToolIcon name={expanded?'close':'more'}/></button>
   </div>
   {indicatorError&&<div role="alert" className="rr-mobile-chart-status">{indicatorError}</div>}
-  {historyWarning&&!expanded&&<div role="status" className="rr-mobile-chart-status" title={historyWarning}>{historyWarning}</div>}
   {dialog==='manageIndicators'&&<AppModal title="Indicators on chart" onCancel={()=>setDialog(null)} dismissOnBackdrop>
    <div className="rr-mobile-active-indicators">{activeIndicators.length?activeIndicators.map(ind=>{
     const duplicate=activeIndicators.filter(x=>x.id===ind.id).length>1;

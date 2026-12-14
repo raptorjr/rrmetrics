@@ -21,12 +21,13 @@ const archived=Array.from({length:120},(_,i)=>({
   adjustmentTicks:i<50?100:0,sourceContractId:i<50?'CON.F.US.MGC.Z26':contractId
 }));
 function LiveFixture(){
+  const mobile=window.innerWidth<=600;
   const series=React.useMemo(()=>({MGC:{candles:[current],baseTimeframe:'1m',price:3810,status:'Connected',receivedAt:Date.now(),sessionQuote:{ms:Date.now(),price:3810,previousClose:3800}}}),[]);
   const diagnostics=React.useRef(null);
   window.liveFixtureChart=()=>diagnostics.current?.().charts[0];
   return <section data-live-workspace="true" className="relative flex flex-col" style={{height:500}}>
     <TradingWorkspaceHeader liveDesktop left={<button type="button">Connections fixture</button>} account={<div data-fixture-account>Account fixture</div>}/>
-    <Grid liveMode hostStatus fullHeight dailyCandleDiagnosticsRef={diagnostics} ticker="MGC" executionMarket={market} markets={[market]}
+    <Grid liveMode hostStatus mobile={mobile} fullHeight dailyCandleDiagnosticsRef={diagnostics} ticker="MGC" executionMarket={market} markets={[market]}
       marketSeries={series} baseCandles={[current]} baseTimeframe="1m" timeframe="1d"
       availableTimeframes={market.availableTimeframes} replayTime={cutoff+3600}
       spec={{tickSize:0.1,pointValue:10}} currentPrice={current.close}
