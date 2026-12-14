@@ -1,3 +1,7 @@
+## Live percentage timestamp stability
+
+- Evaluate daily-change references against the full millisecond browser clock rather than a rounded-down second. Retain a usable previous-close reference when an implausibly future-dated update arrives. No additional provider calls or execution-price changes.
+
 ## Desktop Live header refinement
 
 - Move desktop scanner/notification/demo links into the settings gear, remove redundant connected execution text, reserve the daily percentage width and keep account header independent of market strip changes. Hold recent verified daily values during brief missing data, visibly stale.

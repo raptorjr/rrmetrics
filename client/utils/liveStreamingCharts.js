@@ -137,9 +137,9 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   for(const event of batch.events){
    const ch=c.byContract.get(event.contractId);if(!ch)continue;
    ch.receivedAt=now();ch.dirty=true;
-   if(event.referenceQuote)ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.referenceQuote);
+   if(event.referenceQuote)ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.referenceQuote,ch.receivedAt);
    if(event.quote){
-    ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.quote);
+    ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.quote,ch.receivedAt);
     if(!ch.quote||event.quote.ms>=ch.quote.ms)ch.quote=event.quote;
    }
    let newestTrade=null;

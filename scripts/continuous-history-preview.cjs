@@ -183,8 +183,8 @@ async function verifyPreview() {
     const stableBefore=await percentCell.boundingBox();
     // DOM-only width regression: missing/negative/positive text must not
     // change the percentage slot width or move the centered account.
-    const geometry=await percentCell.evaluate(el=>{const old=el.textContent,account=document.querySelector('[data-fixture-account]'),positions=[];for(const value of ['—','-12.34%','+0.01%']){el.textContent=value;positions.push([el.getBoundingClientRect().width,account.getBoundingClientRect().x]);}el.textContent=old;return positions;});
-    assert.ok(geometry.every(([width,x])=>Math.abs(width-stableBefore.width)<1&&Math.abs(x-account.x)<1));
+    const headerGeometry=await percentCell.evaluate(el=>{const old=el.textContent,account=document.querySelector('[data-fixture-account]'),positions=[];for(const value of ['—','-12.34%','+0.01%']){el.textContent=value;positions.push([el.getBoundingClientRect().width,account.getBoundingClientRect().x]);}el.textContent=old;return positions;});
+    assert.ok(headerGeometry.every(([width,x])=>Math.abs(width-stableBefore.width)<1&&Math.abs(x-account.x)<1));
     assert.equal(await page.getByRole('checkbox',{name:/Representative continuous history/}).count(),0);
     const providerSwitch=page.getByRole('switch',{name:'Connect Fixture provider'});
     assert.equal(await providerSwitch.getAttribute('aria-checked'),'false');

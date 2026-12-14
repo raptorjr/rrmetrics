@@ -146,3 +146,26 @@ test('same-session live percentage does not flash unavailable on transient incom
  assert.equal(stableLiveDailyDisplay(first.record,{market:{...exact,key:'other'},series,change:null,at:at+5}).change,null);
  assert.equal(stableLiveDailyDisplay(first.record,{market:exact,series,change:null,at:ts('2026-12-09T23:01:00Z')}).change,null);
 });
+
+test('subsecond live updates do not alternate with unavailable at a rounded clock boundary',()=>{
+ const exact={...market,key:'CON.F.US.MGC.G27'};
+ let reference=null,observation=null;
+ for(const offset of [100,900,1100,1900,2100,2900]){
+  const nowMs=at*1000+offset,quote={ms:nowMs+500,price:103+offset/1000,previousClose:100};
+  reference=retainSessionQuote(reference,quote,nowMs);
+  observation=retainMarketObservation(observation,quote,null,nowMs);
+  const series={status:'Connected',sessionQuote:reference,dailyChangeObservation:observation};
+  const change=marketDailyChange({market:exact,series,live:true,at:Math.floor(nowMs/1000),nowMs});
+  assert.ok(change,'valid session reference at offset '+offset);
+  assert.equal(change.current,quote.price);assert.equal(change.baseline,100);
+ }
+ // Invalid future reference must not overwrite an existing session baseline.
+ const nowMs=at*1000+3000;
+ assert.equal(retainSessionQuote(reference,{ms:nowMs+5000,price:999,previousClose:800},nowMs),reference);
+ const sparse={ms:nowMs,price:105};
+ observation=retainMarketObservation(observation,sparse,null,nowMs);
+ const series={status:'Connected',sessionQuote:reference,dailyChangeObservation:observation};
+ assert.equal(marketDailyChange({market:exact,series,live:true,at:Math.floor(nowMs/1000),nowMs}).percent,5);
+ const rollover=ts('2026-12-09T23:01:00Z');
+ assert.equal(marketDailyChange({market:exact,series:{...series,dailyChangeObservation:{ms:rollover*1000,receivedAt:rollover*1000,price:105}},live:true,at:rollover}),null);
+});

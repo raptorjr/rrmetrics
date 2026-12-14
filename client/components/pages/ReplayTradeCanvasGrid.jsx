@@ -878,11 +878,12 @@ const ReplayTradeCanvasGrid = ({
   const pagedDaily=useReplayMarketDailyChanges(marketDailyInputs,replayTime,!liveMode,masked);
   const liveDailyDisplayRef=useRef(new Map());
   const marketDailyRows=marketDailyInputs.map(({symbol,index,market,series,active})=>{
-    const at=liveMode?Math.floor(Date.now()/1000):replayTime;
+    const nowMs=liveMode?Date.now():replayTime*1000;
+    const at=liveMode?Math.floor(nowMs/1000):replayTime;
     let change=!liveMode&&series?.loader?.readBarAtOrBefore
       ?pagedDaily.get(symbol)??null
-      :marketDailyChange({market,series,live:liveMode,at});
-    if(liveMode){const key=JSON.stringify([chartAlertSourceId,market?.key,symbol]),result=stableLiveDailyDisplay(liveDailyDisplayRef.current.get(key),{market,series,change,at});if(result.record)liveDailyDisplayRef.current.set(key,result.record);else liveDailyDisplayRef.current.delete(key);change=result.change;}
+      :marketDailyChange({market,series,live:liveMode,at,nowMs});
+    if(liveMode){const key=JSON.stringify([chartAlertSourceId,market?.key,symbol]),result=stableLiveDailyDisplay(liveDailyDisplayRef.current.get(key),{market,series,change,at,nowMs});if(result.record)liveDailyDisplayRef.current.set(key,result.record);else liveDailyDisplayRef.current.delete(key);change=result.change;}
     return {symbol,index,change:!liveMode&&masked&&change?{...change,source:'Prior regular session close · shifted practice prices'}:change,active};
   });
   if(liveDailyDisplayRef.current.size>32){const keys=new Set(marketDailyInputs.map(({market,symbol})=>JSON.stringify([chartAlertSourceId,market?.key,symbol])));for(const key of liveDailyDisplayRef.current.keys())if(!keys.has(key))liveDailyDisplayRef.current.delete(key);}

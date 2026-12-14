@@ -14,8 +14,10 @@ function atOrBefore(bars,time){
  return lo?bars[lo-1]:null;
 }
 // A sparse price quote must not erase the last complete reference quote.
-function retainSessionQuote(previous,incoming){
- if(!incoming||!Number.isFinite(incoming.ms)||!valid(incoming.previousClose))return previous??null;
+function retainSessionQuote(previous,incoming,receivedAt){
+ // A reference is session metadata, but a future-dated quote must not
+ // displace an already usable reference. Use the actual receipt clock.
+ if(!incoming||!Number.isFinite(incoming.ms)||!valid(incoming.previousClose)||Number.isFinite(receivedAt)&&incoming.ms>receivedAt+1000)return previous??null;
  return !previous||incoming.ms>=previous.ms?incoming:previous;
 }
 // Keep the last actual market observation independent of candle reloading.
@@ -32,13 +34,13 @@ function restoreMarketDailyState(prior,contractId){
 // A provider previous close is session data, not a streaming price. Keep it
 // for the observed regular session only. Unknown schedules retain the short
 // freshness window rather than assuming a session boundary.
-function providerBaseline(root,quote,at){
- if(!quote||!Number.isFinite(quote.ms)||quote.ms>at*1000+1000||!valid(quote.previousClose))return null;
- const session=regularDailySession(root,at*1000);
+function providerBaseline(root,quote,nowMs){
+ if(!quote||!Number.isFinite(quote.ms)||quote.ms>nowMs+1000||!valid(quote.previousClose))return null;
+ const session=regularDailySession(root,nowMs);
  if(session)return quote.ms>=session.start*1000&&quote.ms<session.end*1000?quote.previousClose:null;
- return at*1000-quote.ms<=15000?quote.previousClose:null;
+ return nowMs-quote.ms<=15000?quote.previousClose:null;
 }
-function marketDailyChange({market,series,live,at}){
+function marketDailyChange({market,series,live,at,nowMs=at*1000}){
  if(!market||!series||!Number.isSafeInteger(at)||at<=0)return null;
  const bars=series.candles??[],step=timeframeSeconds(series.baseTimeframe);
  let current,baseline,source,stale=false;
@@ -52,12 +54,12 @@ function marketDailyChange({market,series,live,at}){
   // subscription restart; a REST seed cannot masquerade as a new tick.
   const receivedAt=Object.hasOwn(series,'dailyChangeObservation')?observation?.receivedAt:series.receivedAt;
   stale=series.status==='WebSocket · waiting for market data'||!!observation&&(series.status==='Connecting WebSocket market stream'||series.dailyChangeRecovering===true);
-  if((!fresh&&!stale)||!Number.isFinite(receivedAt)||at*1000-receivedAt>60000||receivedAt>at*1000+1000)return null;
-  if(observation&&at*1000-receivedAt>15000)stale=true;
+  if((!fresh&&!stale)||!Number.isFinite(receivedAt)||nowMs-receivedAt>60000||receivedAt>nowMs+1000)return null;
+  if(observation&&nowMs-receivedAt>15000)stale=true;
   // The display may retain a recent verified percentage, never an execution
   // price. Clear it at the session boundary or when observation age expires.
   current=Object.hasOwn(series,'dailyChangeObservation')?observation?.price:series.price;
-  baseline=providerBaseline(market.instrument,quote,at);
+  baseline=providerBaseline(market.instrument,quote,nowMs);
   // Live must match the provider's daily-change reference. A regular
   // session closing candle is not necessarily the provider's previous
   // settlement/close. Never publish a provisional percentage during
@@ -131,14 +133,14 @@ function selectReplayDailyChange(record,target){
 // UI-only memory: retain the last verified same-contract/session percentage
 // during a temporary missing observation or reference. Never extend the
 // original observation age, never use this record for execution.
-function stableLiveDailyDisplay(previous,{market,series,change,at}){
- const session=regularDailySession(market?.instrument,at*1000);
+function stableLiveDailyDisplay(previous,{market,series,change,at,nowMs=at*1000}){
+ const session=regularDailySession(market?.instrument,nowMs);
  const key=market?.key,scope=key&&session?key+'|'+session.label:null;
  const receivedAt=series?.dailyChangeObservation?.receivedAt??series?.receivedAt;
  if(change){return {change,record:scope&&Number.isFinite(receivedAt)?{scope,receivedAt,change}:null};}
  const status=series?.status??'';
  const recovering=!series||status==='Connected'||status==='REST candles'||status==='WebSocket · waiting for market data'||status==='Connecting WebSocket market stream'||series?.dailyChangeRecovering===true||/initial volume provisional|first candle partial|initial candle unverified/i.test(status);
- if(!scope||previous?.scope!==scope||!recovering||/revoked|reconnect manually|authentication|unauthorized|overflow/i.test(status)||at*1000-previous.receivedAt>60000||previous.receivedAt>at*1000+1000)return {change:null,record:null};
+ if(!scope||previous?.scope!==scope||!recovering||/revoked|reconnect manually|authentication|unauthorized|overflow/i.test(status)||nowMs-previous.receivedAt>60000||previous.receivedAt>nowMs+1000)return {change:null,record:null};
  return {change:{...previous.change,stale:true},record:previous};
 }
 module.exports={stableLiveDailyDisplay,marketDailyChange,retainSessionQuote,retainMarketObservation,restoreMarketDailyState,pagedReplayDailyChange,replayDailyChangeContext,sameReplayDailyContext,selectReplayDailyChange};
