@@ -470,7 +470,13 @@ async function verifyPreview() {
       const x=(Math.max(plot.x,anchor.x)+plot.x+plot.width)/2,y=anchor.y;
       if(!Number.isFinite(x)||!Number.isFinite(y)||x<anchor.x+10||y<plot.y||y>plot.y+plot.height)throw Error('ray anchor outside usable plot');
       window.rayDragEvents=[];
-      chart.on('drawingUpdate',event=>window.rayDragEvents.push(event.id));
+      chart.on('drawingUpdate',event=>window.rayDragEvents.push(event.payload?.id));
+      // Record native gesture state and any drawing replacement. Do not
+      // dispatch synthetic events or change chart state during the gesture.
+      window.rayDragState=()=>{
+        const c=window.scannerChart(),m=c.drawingManager;
+        return {dragging:m.isDragging(),selected:m.getSelectedDrawingIds(),tool:m.getActiveTool(),drawing:c.getDrawings().find(d=>d.id===id),events:[...window.rayDragEvents]};
+      };
       // InteractionManager explicitly accepts the chart container itself
       // OR one of its canvases (the render layers may ignore pointer events).
       const hit=document.elementFromPoint(host.left+x,host.top+y);
@@ -479,14 +485,21 @@ async function verifyPreview() {
     },ordinaryRay);
     assert.ok(point.surface,'mouse must hit chart interaction surface: '+JSON.stringify(point));
     await page.mouse.move(point.x,point.y);
+    const beforeDrag=await page.evaluate(()=>window.rayDragState());
     await page.mouse.down();
+    const pressedDrag=await page.evaluate(()=>window.rayDragState());
     await page.mouse.move(point.x,point.y+point.dy,{steps:10});
+    const duringDrag=await page.evaluate(()=>window.rayDragState());
     await page.mouse.up();
+    const releasedDrag=await page.evaluate(()=>window.rayDragState());
+    const gesture={point,beforeDrag,pressedDrag,duringDrag,releasedDrag};
+    assert.ok(pressedDrag.dragging,'native mouse press must start drag: '+JSON.stringify(gesture));
+    assert.notEqual(duringDrag.drawing?.anchors[0].price,originalRay.anchors[0].price,'native ray must move before release: '+JSON.stringify(gesture));
     for(let i=0;i<100&&sharedDrawings.drawings.find(d=>d.id===ordinaryRay)?.anchors[0].price===originalRay.anchors[0].price;i++)await page.waitForTimeout(50);
     const movedRay=sharedDrawings.drawings.find(d=>d.id===ordinaryRay);
     const dragEvidence=await page.evaluate(id=>({drawing:window.scannerChart().getDrawings().find(d=>d.id===id),events:window.rayDragEvents}),ordinaryRay);
-    assert.ok(dragEvidence.events.includes(ordinaryRay),'native drag must emit drawingUpdate: '+JSON.stringify({point,dragEvidence,originalRay}));
-    assert.ok(movedRay&&movedRay.anchors[0].price!==originalRay.anchors[0].price,'mouse drag must write the new ray price: '+JSON.stringify({point,dragEvidence,originalRay,movedRay}));
+    assert.ok(dragEvidence.events.includes(ordinaryRay),'native drag must emit drawingUpdate: '+JSON.stringify({gesture,dragEvidence,originalRay}));
+    assert.ok(movedRay&&movedRay.anchors[0].price!==originalRay.anchors[0].price,'mouse drag must write the new ray price: '+JSON.stringify({gesture,dragEvidence,originalRay,movedRay}));
     await page.waitForTimeout(3400);
     assert.equal(await page.evaluate(id=>window.scannerChart().getDrawings().find(d=>d.id===id).anchors[0].price,ordinaryRay),movedRay.anchors[0].price,'a later shared refresh must not snap the ray back');
     await page.getByRole('button',{name:'Close scanner chart fixture'}).click();
