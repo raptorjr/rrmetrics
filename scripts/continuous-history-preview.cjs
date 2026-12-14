@@ -726,6 +726,8 @@ async function verifyPreview() {
     await page.waitForFunction(()=>{const w=window.mobilePersistenceWidget?.();return w&&w.getTimeframe()==='5m'&&w.isIndicatorLegendCollapsed()&&w.getChart().getActiveIndicators().some(i=>i.id==='ema');});
     await page.getByRole('button',{name:'Close mobile persistence fixture'}).click();
     assert.deepEqual(errors, []);
+    await page.close();
+    await require('./atr-legend-preview.cjs')(browser, output);
   } finally {
     await browser?.close();
     await rm(output, { recursive: true, force: true });

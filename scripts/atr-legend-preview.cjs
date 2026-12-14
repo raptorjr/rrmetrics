@@ -1,0 +1,107 @@
+// Exercise the real Live workspace with the preview bundle and a memory-only profile.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs/promises');
+
+module.exports = async function checkAtr(browser, output) {
+  for (const phone of [false, true]) {
+    const mode = phone ? 'phone' : 'desktop';
+    const page = await browser.newPage({
+      viewport: phone ? { width: 393, height: 852 } : { width: 1440, height: 900 },
+      hasTouch: phone, isMobile: phone,
+    });
+    page.setDefaultTimeout(9000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+    await page.addInitScript(() => { if (!crypto.randomUUID) crypto.randomUUID = () => '12345678-1234-4234-9234-123456789abc'; });
+    let layout;
+    await page.route('**/*', route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== 'http://preview.test') return route.abort();
+      if (url.pathname === '/') return route.fulfill({ contentType: 'text/html',
+        body: '<!doctype html><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><link rel="stylesheet" href="/preview.css"><div id="root"></div><script src="/previewBundle.js"></script>' });
+      if (['/preview.css', '/previewBundle.js'].includes(url.pathname)) return route.fulfill({path:path.join(output,url.pathname.slice(1))});
+      if (url.pathname === '/api/backtesting/live-layout/' + (phone ? 'provider-mobile' : 'provider')) {
+        if (req.method() === 'PUT') layout = req.postDataJSON();
+        return route.fulfill({json:{layout:layout ?? null}});
+      }
+      if (url.pathname.includes('/live-drawings/')) return route.fulfill({json:{revision:0,drawings:[]}});
+      if (url.pathname.includes('/level-alerts/')) return route.fulfill({json:{alerts:[],sources:[]}});
+      return route.fulfill({json:{}});
+    });
+    const ready = () => page.waitForFunction(() => window.mobilePersistenceWidget?.()?.getChart().getData().length > 20);
+    const row = page.locator('.tcw-ind-legend-row--pane').filter({hasText:'ATR'}).first();
+    const values = row.locator('.tcw-ind-legend-values');
+    const dir = process.env.RR_ATR_SCREENSHOTS || output;
+    await fs.mkdir(dir, {recursive:true});
+    const capture = async (name, expected) => {
+      await page.waitForFunction(text => {
+        const el = [...document.querySelectorAll('.tcw-ind-legend-row--pane')].find(r => r.querySelector('.tcw-ind-legend-name')?.textContent === 'ATR');
+        return el?.querySelector('.tcw-ind-legend-values')?.textContent === text;
+      }, expected);
+      const label = await row.locator('.tcw-ind-legend-name').boundingBox();
+      const pathName = path.join(dir, mode + '-' + name + '.png');
+      await page.screenshot({path:pathName,clip:{x:label.x-2,y:label.y-3,width:150,height:24}});
+      assert.ok(await values.isVisible(), mode + ' ' + name + ' hidden');
+      // Compare actual pixels against the same layout with only the numbers transparent.
+      const clip = await values.boundingBox();
+      const image = await page.screenshot({clip});
+      await values.evaluate(el => { el.style.opacity = '0'; });
+      const blank = await page.screenshot({clip});
+      await values.evaluate(el => { el.style.removeProperty('opacity'); });
+      assert.ok(!image.equals(blank), mode + ' ' + name + ' not painted');
+      console.log('ATR', mode, name, expected);
+    };
+    try {
+      await page.goto('http://preview.test/?atr=' + mode);
+      await ready();
+      await page.evaluate(() => {
+        const w = window.mobilePersistenceWidget(), chart = w.getChart();
+        const id = chart.addIndicator('atr', {period:14});
+        chart.setPaneCollapsed(id,true);
+        w.setIndicatorLegendCollapsed(true);
+      });
+      await capture('initial','2.1');
+      for (let i=0; i<120 && !layout?.cells[0].chart.indicators.some(i=>i.id==='atr'); i++) await page.waitForTimeout(75);
+      assert.ok(layout?.cells[0].chart.indicators.some(i=>i.id==='atr'), mode + ' layout save');
+      await page.reload();
+      await ready();
+      await capture('restored','2.1');
+      assert.ok(await page.evaluate(() => {
+        const c = window.mobilePersistenceWidget().getChart();
+        return c.isPaneCollapsed(c.getActiveIndicators().find(i=>i.id==='atr').instanceId);
+      }));
+      const cdp = await page.context().newCDPSession(page);
+      for (const state of ['collapsed','expanded']) {
+        if (state === 'expanded') await page.evaluate(() => {
+          const c = window.mobilePersistenceWidget().getChart();
+          c.setPaneCollapsed(c.getActiveIndicators().find(i=>i.id==='atr').instanceId,false);
+        });
+        const latest = await page.evaluate(() => {
+          const c = window.mobilePersistenceWidget().getChart(), b = c.getData().at(-1);
+          c.updateLastBar({...b,high:b.high+14});
+          return c.formatPrice(c.getIndicatorOutput(c.getActiveIndicators().find(i=>i.id==='atr').instanceId).series.at(-1).value);
+        });
+        assert.equal(latest, state === 'collapsed' ? '3.1' : '4.1');
+        await capture(state + '-tick',latest);
+        const b = await page.locator('.tcw-chart-container').first().boundingBox();
+        const x = Math.round(b.x + b.width * .55), y = Math.round(b.y + b.height * .33);
+        if (phone) await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+        else await page.mouse.move(x,y);
+        await capture(state + '-history',latest + '(2.1)');
+        if (phone) await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        else await page.mouse.move(1,1);
+        await capture(state + '-released',latest);
+      }
+      await page.evaluate(() => window.mobilePersistenceWidget().setTimeframe('5m'));
+      await page.waitForFunction(() => window.mobilePersistenceWidget().getTimeframe()==='5m');
+      await capture('5m','2.1');
+      assert.deepEqual(errors,[]);
+    } catch (error) {
+      console.error(mode, errors, await row.textContent({timeout:1000}).catch(()=>null));
+      await page.screenshot({path:path.join(dir,mode+'-failure.png')});
+      throw error;
+    } finally { await page.close(); }
+  }
+};

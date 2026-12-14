@@ -165,7 +165,8 @@ ChartWidgetGrid.prototype.getWidgets=function(...args){
 
 
 const LiveMirrorWorkspace=require('../client/components/pages/LiveMirrorWorkspace');
-function MobilePersistenceFixture(){
+function MobilePersistenceFixture({mobile=true,shortRange=false}){
+ const sampleBar=(time,open)=>shortRange?{time,open:3800,high:3802.1,low:3800,close:3801,volume:10}:candle(time,open);
  const request=React.useCallback(async(action,body)=>{
   const receivedAt=Date.now(),end=Math.floor(receivedAt/60000)*60;
   if(action==='market-catalogue')return {contracts:[{id:contractId,name:'MGC',description:'Micro Gold fixture',tickSize:.1,tickValue:1,activeContract:true}]};
@@ -173,13 +174,13 @@ function MobilePersistenceFixture(){
    if(body.history){
     const {timeframe,before,representative}=body.history,step=Number(timeframe.slice(0,-1))*(timeframe.endsWith('h')?3600:timeframe.endsWith('d')?86400:60);
     const boundary=Math.floor((before/1000-1)/step)*step;
-    return {contractId,timeframe,before,receivedAt,bars:Array.from({length:60},(_,i)=>candle(boundary-(59-i)*step,3800+i/10)),searchedFrom:(boundary-59*step)*1000,nextBefore:null,...(representative?{representativeVersion:'exact',representativeStatus:'exact-only'}:{})};
+    return {contractId,timeframe,before,receivedAt,bars:Array.from({length:60},(_,i)=>sampleBar(boundary-(59-i)*step,3800+i/10)),searchedFrom:(boundary-59*step)*1000,nextBefore:null,...(representative?{representativeVersion:'exact',representativeStatus:'exact-only'}:{})};
    }
-   return {contractId,receivedAt,requestedEndAt:receivedAt,bars:Array.from({length:120},(_,i)=>candle(end-(120-i)*60,3800+i/10))};
+   return {contractId,receivedAt,requestedEndAt:receivedAt,bars:Array.from({length:120},(_,i)=>sampleBar(end-(120-i)*60,3800+i/10))};
   }
   throw Error('Fixture does not support '+action);
  },[]);
- return <ConfirmationProvider><div data-mobile-persistence-fixture><LiveMirrorWorkspace mobile visible chartEnabled locked={false} connectionId="scanner-fixture" requestMarket={request} accountGroups={[]} selected="" selectedKey="" snapshot={null} left={<button>Connections fixture</button>} right={<button>Settings fixture</button>}/></div></ConfirmationProvider>;
+ return <ConfirmationProvider><div data-mobile-persistence-fixture style={shortRange?{height:"100dvh",display:"flex",flexDirection:"column"}:undefined}><LiveMirrorWorkspace mobile={mobile} visible chartEnabled locked={false} connectionId="scanner-fixture" requestMarket={request} accountGroups={[]} selected="" selectedKey="" snapshot={null} left={<button>Connections fixture</button>} right={<button>Settings fixture</button>}/></div></ConfirmationProvider>;
 }
 
 function Fixture() {
@@ -207,4 +208,7 @@ function Fixture() {
   </>;
 }
 
-createRoot(document.getElementById('root')).render(<Fixture />);
+const atrMode=new URLSearchParams(location.search).get('atr');
+createRoot(document.getElementById('root')).render(atrMode
+  ? <MobilePersistenceFixture mobile={atrMode==='phone'} shortRange />
+  : <Fixture />);

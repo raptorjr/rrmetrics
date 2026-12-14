@@ -45,8 +45,18 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/rr-preview" --no-audit --no-fund playwright@1.52.0
           CHROMIUM_PATH="$(command -v google-chrome)" \
+          RR_ATR_SCREENSHOTS="$RUNNER_TEMP/rr-atr" \
           PREVIEW_SCREENSHOT="$RUNNER_TEMP/mgc-preview.png" \
           NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/continuous-history-preview.cjs
+
+      - name: Upload synthetic ATR screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rr-atr
+          path: ${{ runner.temp }}/rr-atr/
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Test passkey enrollment and app lock in Chromium
         run: |

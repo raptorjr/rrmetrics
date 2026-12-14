@@ -1,3 +1,7 @@
+## Short ATR readings on desktop and mobile
+
+- Keep short readings such as 2.1 visible in collapsed and expanded panes. Only the parenthesized historical reading disappears after mouse exit or touch release. TradeCanvas 824be2d checks for actual overflow before hiding a narrow value. Instrument formatting and calculation periods are unchanged.
+
 ## Compact mobile chart history notices and ATR
 
 - Show ATR's current price-distance value without the calculation period in the chart legend; keep the period in indicator settings and the object list. Historical crosshair readings remain in parentheses.
