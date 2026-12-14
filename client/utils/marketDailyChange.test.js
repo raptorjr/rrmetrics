@@ -160,7 +160,7 @@ test('subsecond live updates do not alternate with unavailable at a rounded cloc
   assert.equal(change.current,quote.price);assert.equal(change.baseline,100);
  }
  // Invalid future reference must not overwrite an existing session baseline.
- const nowMs=at*1000+3000;
+ const nowMs=at*1000+4000;
  assert.equal(retainSessionQuote(reference,{ms:nowMs+5000,price:999,previousClose:800},nowMs),reference);
  const sparse={ms:nowMs,price:105};
  observation=retainMarketObservation(observation,sparse,null,nowMs);
