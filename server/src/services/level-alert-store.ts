@@ -82,16 +82,15 @@ export class LevelAlertStore{
  }
  // Only explicit drawing events may change a linked level. Scope the
  // link to the exact owner/provider/delivery, preserve history, and reset
- // continuity when moving an armed rule. Removing a drawing pauses and
- // detaches its alert; a previously triggered rule is never silently rearmed.
+ // continuity when moving an armed rule. Explicit drawing deletion removes
+ // the notification; a previously triggered rule is never silently rearmed.
  changeDrawing(owner:string,market:AlertMarket,id:string,next:{level:number;time:number}|null):boolean{
   if(!marketValid(market)||!validText(id,128)||next&&(!Number.isFinite(next.level)||!Number.isFinite(next.time)||next.time<0))return false;
   return this.db.transaction(()=>{
    const a=this.list(owner).find(a=>a.drawing_id===id&&a.provider===market.provider&&a.source_id===market.sourceId&&a.contract_id===market.contractId);
    if(!a)return false;
    if(!next){
-    this.db.prepare("UPDATE rr_level_alerts SET status='paused',generation=generation+1 WHERE id=?").run(a.id);
-    this.db.prepare('DELETE FROM rr_level_alert_drawings WHERE alert_id=?').run(a.id);
+    this.db.prepare('DELETE FROM rr_level_alerts WHERE owner=? AND id=?').run(owner,a.id);
    }else{
     if(a.level===next.level&&a.drawing_time===next.time)return true;
     this.db.prepare("UPDATE rr_level_alerts SET level=?,generation=generation+1,status=CASE WHEN status='armed' THEN 'armed' ELSE 'paused' END WHERE id=?").run(next.level,a.id);

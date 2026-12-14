@@ -1,3 +1,7 @@
+## Compact desktop price notifications
+
+- Reuse the chart toolbar bell for the application-owned notification list. Create a touch notification from the selected horizontal drawing and highlight its row; existing notifications are highlighted without duplication. Show market price, originating timeframe, status, edit/delete, and manual level entry. Keep ordinary drawing identity/style and exact-contract scope. Existing directional notifications retain their condition. Desktop first; mobile chart toolbar adaptation deferred.
+
 ## Touch notifications (backend foundation)
 
 - Add two-direction one-shot touch evaluation, persisted creation timeframe and independent shared-drawing attachments. Exact observed trades trigger even without a prior baseline; discontinuous feeds never infer crossing. Ordinary drawing updates and deletions atomically update/remove attached alerts; removing the alert does not alter the drawing. Existing directional rules are preserved. UI integration is pending.

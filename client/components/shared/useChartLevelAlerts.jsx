@@ -2,6 +2,7 @@ const React=require('react');
 const {useState,useRef,useEffect}=React;
 const {authFetch}=require('../../helper');
 const {AppModal}=require('./AppModal');
+const ChartNotificationList=require('./ChartNotificationList');
 const {guardDrawingGesture}=require('../../utils/drawingGestureGuard');
 const {isLinkedId,levelDrawing,linkedRows,reconcileLinkedDrawings}=require('../../utils/chartLevelAlerts');
 const request=async(action,body={},signal)=>{
@@ -11,6 +12,8 @@ const request=async(action,body={},signal)=>{
 const btn='rounded-md border border-border bg-bg-input px-3 py-2 text-sm disabled:opacity-40';
 function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,canRead,revision,active,onManage,onConverted,sharedReady,sharedDefinition,showControls=false}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[selectionRevision,redraw]=useState(0);
+ const [notificationContext,setNotificationContext]=useState(null),[highlight,setHighlight]=useState(null);
+ const attempted=useRef(null);
  const latest=useRef(null),mutationRevision=useRef(0),pending=useRef(0),serial=useRef(Promise.resolve()),reading=useRef(null),failed=useRef(null),live=useRef(false),pointer=useRef(false),draftRef=useRef(null),config=useRef(null);
  config.current={sourceId,visible,gridRef,ready,marketFor,remember,canRead,onManage,onConverted,sharedReady,sharedDefinition};
  draftRef.current=draft;
@@ -39,6 +42,32 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
   serial.current=work.catch(e=>{failed.current={action,body,after};if(live.current)setError((e.message||'Scanner change failed.')+' The server may still be monitoring the previous level. Retry the change.');});
   return serial.current.finally(()=>{pending.current--;if(live.current)setBusy(pending.current>0);});
  };
+ const retry=()=>{const f=failed.current;if(f)void mutate(f.action,f.body,f.after);};
+ const openNotifications=widget=>{
+  const c=config.current;
+  if(!c.visible||!c.sourceId||!widget||!c.gridRef.current?.getWidgets().includes(widget))return;
+  const market=c.marketFor(widget.getSymbol()),chart=widget.getChart(),ids=chart.getSelectedDrawingIds();
+  const selected=c.canRead(widget)&&ids.length===1?levelDrawing(chart.getDrawings().find(d=>d.id===ids[0])):null;
+  attempted.current=null;setHighlight(null);
+  setNotificationContext({widget,symbol:widget.getSymbol(),sourceId:c.sourceId,contractId:market?.key,marketLabel:market?.displaySymbol||market?.instrument||widget.getSymbol(),timeframe:widget.getTimeframe(),selected});
+ };
+ useEffect(()=>{if(!visible||notificationContext&&notificationContext.sourceId!==sourceId){setNotificationContext(null);setHighlight(null);attempted.current=null;}},[visible,sourceId,notificationContext]);
+ const matchSelected=(value,ctx)=>value?.alerts?.find(a=>a.source_id===ctx.sourceId&&a.contract_id===ctx.contractId&&(a.attached_drawing_id===ctx.selected?.id||a.drawing_id===ctx.selected?.id));
+ useEffect(()=>{
+  const ctx=notificationContext,c=config.current;
+  if(!ctx?.selected||!data||attempted.current===ctx||busy||failed.current||!visible||ctx.sourceId!==c.sourceId)return;
+  const existing=matchSelected(data,ctx);
+  if(existing){attempted.current=ctx;setHighlight(existing.id);return;}
+  if(isLinkedId(ctx.selected.id)){attempted.current=ctx;return;}
+  if(!data.liveEnabled||!data.sources?.some(s=>s.id===ctx.sourceId&&s.enabled&&s.contracts?.some(x=>x.contract_id===ctx.contractId))){attempted.current=ctx;setError('Selected market is unavailable for notifications.');return;}
+  if(!c.canRead(ctx.widget)||ctx.widget.getSymbol()!==ctx.symbol){attempted.current=ctx;setError('Selected chart changed. Open notifications again.');return;}
+  const current=levelDrawing(ctx.widget.getChart().getDrawings().find(d=>d.id===ctx.selected.id));
+  if(!current||current.level!==ctx.selected.level||current.time!==ctx.selected.time){attempted.current=ctx;setError('Selected drawing changed. Open notifications again.');return;}
+  const shared=c.sharedDefinition?.(ctx.widget,current.id);
+  if(!shared)return; // wait for the revision-checked shared save
+  attempted.current=ctx;
+  void mutate('create-touch',{sourceId:ctx.sourceId,contractId:ctx.contractId,name:(current.name||ctx.marketLabel+' @ '+current.level).slice(0,80),level:current.level,timeframe:ctx.timeframe,attachment:{id:current.id,revision:shared.revision}},value=>{const row=matchSelected(value,ctx);if(row&&live.current)setHighlight(row.id);});
+ },[notificationContext,data,busy,revision,visible,selectionRevision]);
  const sync=()=>{
   const c=config.current;
   if(!c.sourceId||!c.visible||!c.ready.current||!latest.current||pending.current||failed.current||pointer.current||draftRef.current||document.querySelector('dialog[open]')||[...document.querySelectorAll('.tcw-dialog')].some(el=>el.getClientRects().length>0))return;
@@ -95,7 +124,18 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
    if(live.current)setDraft(null);
   });
  };
- const ui=sourceId&&visible?<>{(d||error)&&<div className={showControls?'shrink-0 flex flex-wrap gap-2 items-center px-2 py-1 border-b border-border bg-bg-surface text-xs':'absolute top-14 left-2 z-30 max-w-[min(30rem,90%)] flex flex-wrap gap-2 items-center p-2 rounded border border-border bg-bg-surface text-xs shadow'}>
+ const notificationUi=notificationContext&&sourceId&&visible?<ChartNotificationList context={notificationContext} data={data} highlight={highlight} busy={busy} error={error} waiting={!!notificationContext.selected&&!busy&&!error&&attempted.current!==notificationContext} onRetry={failed.current?retry:null}
+ onClose={()=>setNotificationContext(null)} onManage={onManage?()=>{setNotificationContext(null);onManage();}:null}
+ onCreate={(body,done)=>void mutate('create-touch',body,done)}
+ onEdit={(draft,body,done)=>void mutate(draft.legacy?'edit':'edit-touch',{...body,id:draft.id,...(draft.legacy?{direction:draft.direction}:{})},done)}
+ onRemove={a=>{
+  const c=config.current;
+  const peer=c.gridRef.current?.getWidgets().find(w=>c.canRead(w)&&c.marketFor(w.getSymbol())?.key===a.contract_id&&a.source_id===c.sourceId);
+  const drawing=a.drawing_id&&peer?.getChart().getDrawings().find(d=>d.id===a.drawing_id);
+  void mutate('remove',{id:a.id,...(drawing?{drawing}: {})},()=>setHighlight(v=>v===a.id?null:v));
+ }}
+ onArm={(id,done)=>void mutate('arm',{id},done)} onPause={(id,done)=>void mutate('pause',{id},done)}/>:null;
+ const ui=sourceId&&visible?<>{notificationUi}{(d||error&&!notificationContext)&&<div className={showControls?'shrink-0 flex flex-wrap gap-2 items-center px-2 py-1 border-b border-border bg-bg-surface text-xs':'absolute top-14 left-2 z-30 max-w-[min(30rem,90%)] flex flex-wrap gap-2 items-center p-2 rounded border border-border bg-bg-surface text-xs shadow'}>
   {d&&<><span className="text-text-secondary">{d.type==='horizontalRay'?'Horizontal ray':'Horizontal line'} · {d.level}</span>{linked?<button className={btn} onClick={onManage} aria-label="Manage drawing alert">Alert · {linked.status}</button>:<button type="button" className={btn} disabled={busy||!sharedReady?.(w)||!source?.enabled||!data?.liveEnabled||!source.contracts?.some(c=>c.contract_id===key)} onClick={start} aria-label="Set price alert on drawing"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="inline mr-1"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg>Set alert</button>}</>}
   {error&&<span role="alert" className="text-warning break-words">{error}</span>}{failed.current&&<button className={btn} disabled={busy} onClick={()=>{const f=failed.current;if(f)void mutate(f.action,f.body,f.after);}}>Retry alert change</button>}
  </div>}
@@ -108,6 +148,6 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
  <div className="flex gap-2"><button type="submit" className="rounded-md bg-accent text-accent-text p-2 text-sm" disabled={busy||!!failed.current}>Create alert</button><button type="button" className={btn} disabled={busy} onClick={()=>setDraft(null)}>Cancel</button></div>
  </form></AppModal>}
  </>:null;
- return {event,selection:()=>{if(showControls)redraw(v=>v+1);},ui};
+ return {event,openNotifications,selection:()=>{if(showControls)redraw(v=>v+1);},ui};
 }
 module.exports=useChartLevelAlerts;

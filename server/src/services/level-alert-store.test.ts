@@ -75,7 +75,7 @@ test('failed event write rolls back alert state and drops the affected baseline'
  }finally{db.close();}
 });
 
-test('chart links persist exact scope, move without old baseline, and detach on removal',()=>{
+test('legacy chart links persist exact scope, move without old baseline, and delete on removal',()=>{
  const {db,store}=fixture();try{
  const drawing={id:'rr-level-12345678-1234-1234-1234-123456789abc',type:'horizontalRay' as const,time:1700000000};
  const id=store.create('owner',{...d,drawing})!;
@@ -92,7 +92,7 @@ test('chart links persist exact scope, move without old baseline, and detach on 
  assert.ok(store.changeDrawing('owner',market,drawing.id,{level:103,time:drawing.time}));
  assert.equal(store.list('owner')[0].status,'paused');
  assert.ok(store.changeDrawing('owner',market,drawing.id,null));
- assert.equal(store.list('owner')[0].drawing_id,null);
- assert.equal(store.events('owner',id).length,1);
+ assert.equal(store.list('owner').some(a=>a.id===id),false);
+ assert.equal(store.events('owner',id).length,0);
  }finally{db.close();}
 });

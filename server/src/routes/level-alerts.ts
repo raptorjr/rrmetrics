@@ -1,4 +1,5 @@
 import {Hono} from 'hono';
+import {randomUUID} from 'node:crypto';
 import {readSharedLiveDrawings,writeSharedLiveDrawings} from '../db/live-shared-drawings';
 import {getCookie} from 'hono/cookie';
 import type {Env,AuthContext} from '../bindings';
@@ -34,7 +35,26 @@ export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDev
     runtime.grants.disable(owner,'projectx',body.sourceId);return status();
    }
    if(action==='remove'||action==='pause'){
-    if(!text(body.id,128)||!(action==='remove'?runtime.alerts.remove(owner,body.id):runtime.alerts.setArmed(owner,body.id,false)))return c.json({error:'Alert not found.'},404);
+    if(!text(body.id,128))return c.json({error:'Alert not found.'},404);
+    const a=runtime.alerts.list(owner).find(a=>a.id===body.id);
+    if(!a)return c.json({error:'Alert not found.'},404);
+    if(action==='remove'&&a.drawing_id){
+     // Legacy managed drawings were not independent. Materialize an
+     // ordinary copy before unlinking, retaining the actual chart style
+     // when available, otherwise the existing reconstruction appearance.
+     const preserved=db.transaction(()=>{
+      const current=readSharedLiveDrawings(db,owner,a.source_id,a.contract_id);
+      if(!current)return false;
+      const original=body.drawing;
+      const styleMatches=original?.id===a.drawing_id&&original.type===a.drawing_type&&original.paneId==null&&original.anchors?.length===1&&original.anchors[0]?.price===a.level&&original.anchors[0]?.time===a.drawing_time;
+      const drawing={...(styleMatches?original:{type:a.drawing_type,anchors:[{price:a.level,time:a.drawing_time}],style:{color:'#d5a648',lineWidth:1,lineStyle:'dashed'},visible:true,locked:false,name:a.name}),id:'detached-'+randomUUID()};
+      const saved=writeSharedLiveDrawings(db,owner,a.source_id,a.contract_id,current.revision,[...current.drawings,drawing]);
+      if(!saved||saved.conflict)return false;
+      if(!runtime.alerts.remove(owner,a.id))throw Error('Alert disappeared');
+      return true;
+     })();
+     if(!preserved)return c.json({error:'Could not preserve the linked drawing. Notification was not removed.'},409);
+    }else if(!(action==='remove'?runtime.alerts.remove(owner,body.id):runtime.alerts.setArmed(owner,body.id,false)))return c.json({error:'Alert not found.'},404);
     return status();
    }
    if(action==='drawing-change'){

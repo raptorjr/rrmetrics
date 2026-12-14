@@ -464,7 +464,8 @@ const ReplayTradeCanvasGrid = ({
     // Replay owns the clock and navigation. Native range shortcuts can also
     // change chart intervals, and the live-feed indicators use wall time.
     // Keep the useful price scale switches and chart settings (time zone).
-    const replayWidgetFeatures=workspaceChartFeatures(liveMode,!!practiceSession?.mask?.hideDates,hostStatus);
+    const desktopNotifications=liveMode&&!mobile&&!!chartAlertSourceId;
+    const replayWidgetFeatures={...workspaceChartFeatures(liveMode,!!practiceSession?.mask?.hideDates,hostStatus),...(desktopNotifications?{alerts:false}:{})};
     const cells = [{
       symbol: executionSymbol, symbols: catalogueSymbols(markets),
       ...intervalOptions,
@@ -483,6 +484,7 @@ const ReplayTradeCanvasGrid = ({
       // Apply replay restrictions to every future chart, not just cells[0].
       widget: {
         plugins:customChartPlugins,
+        ...(desktopNotifications?{onAlertsToolbarClick:widget=>drawingAlertsRef.current.openNotifications(widget)}:{}),
         symbol: executionSymbol, symbols: catalogueSymbols(markets), ...intervalOptions, theme: desiredChartTheme(), ui: 'modern', ...tradingOptions, resampleTimeframes: !liveRef.current.pagedMode&&!nativeHistoryEnabled,
         features: replayWidgetFeatures,
       },

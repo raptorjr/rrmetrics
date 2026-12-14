@@ -72,6 +72,11 @@ test('authenticated scanner API defaults off, validates exact markets, and deliv
  assert.equal(runtime.alerts.list(owner).find(a=>a.attached_drawing_id===ordinary.id)?.level,112);
  assert.ok(writeSharedLiveDrawings(db,owner,'one','A',movedSaved.revision,[]));
  assert.equal(runtime.alerts.list(owner).some(a=>a.attached_drawing_id===ordinary.id),false);
+ const oldLinked=runtime.alerts.list(owner).find(a=>a.drawing_id===linked.drawing.id)!;
+ assert.equal((await post('remove',{id:oldLinked.id})).status,200);
+ const retained=readSharedLiveDrawings(db,owner,'one','A')!.drawings;
+ assert.equal(retained.length,1);assert.equal(retained[0].anchors[0].price,110);
+ assert.equal(runtime.alerts.list(owner).some(a=>a.id===oldLinked.id),false);
  live=false;assert.equal((await post('arm',{id})).status,403);assert.equal((await post('disable',{sourceId:'one'})).status,200);
  }finally{runtime.close();db.close();}
 });
