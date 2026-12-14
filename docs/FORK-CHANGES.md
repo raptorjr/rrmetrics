@@ -1,3 +1,7 @@
+## Shared Live statistics and history period
+
+- Remove the duplicate mobile trade-history period selector. The existing Live statistics Today/Month/Account selection controls statistics, imported trade history and chart execution scope; changing it resets history pagination. Desktop behaviour is unchanged.
+
 ## Live percentage timestamp stability
 
 - Evaluate daily-change references against the full millisecond browser clock rather than a rounded-down second. Retain a usable previous-close reference when an implausibly future-dated update arrives. No additional provider calls or execution-price changes.

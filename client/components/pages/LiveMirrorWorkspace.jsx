@@ -235,7 +235,6 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
    <div className={mobile?'rr-mobile-stats':'contents'} data-rr-mobile-section="stats"><ReplayStatisticsPanel key={'stats:'+selectedKey} monitorOnly period={historyScope} onPeriodChange={choosePeriod} liveRealized={risk.day===replayTradingDay(sessionClock/1000)?risk.net:null} liveTodayStats={risk.day===replayTradingDay(sessionClock/1000)?todayStats:null} liveJournalStats={journalStatistics} liveJournalStatus={journalStatisticsStatus} replayTime={sessionClock/1000}/></div>
   </>}/>
   <TradingWorkspaceHistory mobile={mobile} title={historyTitle}><div className="p-3 space-y-2">
-   {mobile&&<div className="rr-mobile-period" role="group" aria-label="History period">{['today','month','account'].map(value=><button type="button" key={value} aria-pressed={historyScope===value} onClick={()=>choosePeriod(value)}>{periodLabel(value)}</button>)}</div>}
    <div className="flex flex-wrap gap-2 justify-between items-center">
     <span className="text-xs text-text-secondary" title="This table shows stored executions; new trades appear here after import. Chart markers combine available imported history and recent provider executions, using the chart execution settings. Trading day rolls at 18:00 New York time.">{historyLabel}{history?.lastImportedAt?' · '+formatDateTimeEST(history.lastImportedAt):''}</span>
    </div>

@@ -221,6 +221,18 @@ async function main() {
       },section);
       assert.ok(scrolled,'Section not in viewport: '+section);
     }
+    // One period control drives both Live statistics and the history title.
+    await scrollToSection('stats');
+    const statisticsPeriod=mobileRoot.getByRole('group',{name:'Statistics period',exact:true});
+    const historySection=mobileRoot.locator('[data-rr-mobile-section="history"]');
+    assert.equal(await statisticsPeriod.count(),1);
+    assert.equal(await historySection.getByRole('group',{name:'History period',exact:true}).count(),0);
+    for(const period of ['Month','Account','Today']){
+      await statisticsPeriod.getByRole('button',{name:period,exact:true}).click();
+      assert.equal(await statisticsPeriod.getByRole('button',{name:period,exact:true}).getAttribute('aria-pressed'),'true');
+      await historySection.getByRole('heading',{name:new RegExp('^Trade history · '+period)}).waitFor();
+    }
+    await scrollToSection('trade');
     assert.ok(await phone.getByLabel('Order type',{exact:true}).isDisabled());
     const overflow=await phone.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
     assert.equal(overflow,false);
@@ -250,6 +262,8 @@ async function main() {
     await phone.goto(origin+'/trades?view=desktop&tab=live');
     await phone.locator('[data-live-workspace]').waitFor();
     await phone.locator('.rr-live-desktop-header').waitFor();
+    assert.equal(await phone.locator('[data-live-workspace]').getByRole('group',{name:'Statistics period',exact:true}).count(),1);
+    assert.equal(await phone.locator('[data-live-workspace]').getByRole('group',{name:'History period',exact:true}).count(),0);
     assert.equal(await phone.getByRole('button',{name:'Level Scanner',exact:true}).count(),0);
     assert.equal(await phone.getByRole('button',{name:'Notifications',exact:true}).count(),0);
     assert.equal(await phone.getByRole('link',{name:'Open demo',exact:true}).count(),0);
