@@ -51,9 +51,11 @@ function marketDailyChange({market,series,live,at}){
   // Only an existing, timestamped stream observation may bridge a
   // subscription restart; a REST seed cannot masquerade as a new tick.
   const receivedAt=Object.hasOwn(series,'dailyChangeObservation')?observation?.receivedAt:series.receivedAt;
-  stale=series.status==='WebSocket · waiting for market data'||series.status==='Connecting WebSocket market stream'&&!!observation;
+  stale=series.status==='WebSocket · waiting for market data'||!!observation&&(series.status==='Connecting WebSocket market stream'||series.dailyChangeRecovering===true);
   if((!fresh&&!stale)||!Number.isFinite(receivedAt)||at*1000-receivedAt>60000||receivedAt>at*1000+1000)return null;
   if(observation&&at*1000-receivedAt>15000)stale=true;
+  // The display may retain a recent verified percentage, never an execution
+  // price. Clear it at the session boundary or when observation age expires.
   current=Object.hasOwn(series,'dailyChangeObservation')?observation?.price:series.price;
   baseline=providerBaseline(market.instrument,quote,at);
   // Live must match the provider's daily-change reference. A regular

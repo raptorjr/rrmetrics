@@ -118,3 +118,14 @@ test('final completed regular-session candle retains its session reference at th
  const loader={readBarAtOrBefore:async t=>closingBars.filter(b=>b.time<=t).at(-1)??null};
  assert.equal((await pagedReplayDailyChange({...args,series:{...args.series,loader}})).percent,5);
 });
+
+test('daily percentage remains visibly stale through bounded relay recovery, not terminal failure or rollover',()=>{
+ const exact={...market,key:'CON.F.US.MGC.G27'},observation={ms:at*1000,price:103,receivedAt:at*1000};
+ const series={market:exact,status:'WebSocket disconnected — history unavailable · retrying in 5s',dailyChangeRecovering:true,dailyChangeObservation:observation,sessionQuote:{ms:(at-3600)*1000,previousClose:100},receivedAt:at*1000};
+ assert.deepEqual(marketDailyChange({market:exact,series,live:true,at:at+5}),{current:103,baseline:100,points:3,percent:3,source:'Provider previous close',stale:true});
+ assert.equal(marketDailyChange({market:exact,series,live:true,at:at+61}),null);
+ assert.equal(marketDailyChange({market:exact,series:{...series,status:'Provider session revoked',dailyChangeRecovering:false},live:true,at:at+5}),null);
+ const resumed={...series,status:'Connected',dailyChangeRecovering:false,dailyChangeObservation:{...observation,ms:(at+6)*1000,receivedAt:(at+6)*1000,price:104}};
+ assert.equal(marketDailyChange({market:exact,series:resumed,live:true,at:at+6}).percent,4);
+ assert.equal(marketDailyChange({market:exact,series:resumed,live:true,at:at+6}).stale,undefined);
+});

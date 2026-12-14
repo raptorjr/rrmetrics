@@ -51,7 +51,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
  const selectedMarkets=()=>markets.filter(m=>visible.includes(m.displaySymbol));
  const closed=()=>allScheduledClosed(selectedMarkets(),now());
  function halt(){if(cycle){cycle.controller.abort();clearInterval(cycle.timer);cycle=null;}}
- function mark(status){streamed=Object.fromEntries(Object.entries({...history,...streamed}).map(([symbol,item])=>[symbol,{...item,status,livePriceObservation:null}]));publish();onStatus(status);}
+ function mark(status,recovering=false){streamed=Object.fromEntries(Object.entries({...history,...streamed}).map(([symbol,item])=>[symbol,{...item,status,dailyChangeRecovering:recovering,livePriceObservation:null}]));publish();onStatus(status);}
  function stop(){if(stopped)return;stopped=true;clearTimeout(restartTimer);clearTimeout(closureTimer);halt();rest.stop();signal.removeEventListener('abort',stop);}
  signal.addEventListener('abort',stop,{once:true});
  function fail(c,status){if(!current(c))return;mark(status);halt();}
@@ -66,7 +66,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   const delay=recovery.next(kind,retryAfterMs);
   if(delay===null){mark(status+' · reconnect manually');return;}
   if(closed()&&kind!=='rate-limited'){waitForOpen();return;}
-  mark(status+' · retrying in '+Math.ceil(delay/1000)+'s');
+  mark(status+' · retrying in '+Math.ceil(delay/1000)+'s',true);
   restartTimer=setTimeout(()=>void connect(),delay);
  }
  function interrupted(c,status){if(!current(c))return;if(closed())waitForOpen();else retryStream(c,'network',status);}
@@ -167,7 +167,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   const controller=new AbortController(),channels=new Map(),byContract=new Map();
   for(const symbol of symbols){const m=markets.find(m=>m.displaySymbol===symbol),ch={series:null,cutoff:0,buffer:[],quote:null,...restoreMarketDailyState(streamed[symbol],m.key),lastTrade:null,livePriceObservation:null,receivedAt:0,dirty:true,barsDirty:true,corrected:false,correcting:false,attempts:0,retryAt:0};channels.set(symbol,ch);byContract.set(m.key,ch);}
   const c={controller,channels,byContract,initializing:false,timer:null,connectedAt:now(),lastRelayAt:now(),relayConnected:false};cycle=c;
-  mark('Connecting WebSocket market stream');
+  mark('Connecting WebSocket market stream',true);
   c.timer=setInterval(()=>{
    if(closed()&&[...c.channels.values()].every(ch=>!ch.correcting&&now()-ch.receivedAt>15000)){waitForOpen();return;}
    // The server sends a heartbeat even for quiet markets. A silent SSE
@@ -180,7 +180,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
    if(current(c))interrupted(c,'WebSocket disconnected — event relay ended');
   }catch(error){
    if(!current(c))return;
-   if(error.status===409&&!retry){halt();mark('Connecting WebSocket market stream');restartTimer=setTimeout(()=>void connect(true),Math.max(1500,recovery.remaining()));return;}
+   if(error.status===409&&!retry){halt();mark('Connecting WebSocket market stream',true);restartTimer=setTimeout(()=>void connect(true),Math.max(1500,recovery.remaining()));return;}
    if(error.status===401||error.status===403){revoke(c);return;}
    if(error.status===429){retryStream(c,'rate-limited','Market Hub connection limit reached',error.retryAfterMs);return;}
    if(error.status===404){fail(c,'WebSocket disconnected — stored session unavailable');return;}
@@ -191,7 +191,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   clearTimeout(restartTimer);clearTimeout(closureTimer);if(!started||!alive()||revoked)return;
   if(manual)recovery.manual();
   halt();if(recovery.paused())return;
-  const delay=Math.max(750,recovery.remaining());mark(delay>750?'Market stream waiting for retry':'Connecting WebSocket market stream');
+  const delay=Math.max(750,recovery.remaining());mark(delay>750?'Market stream waiting for retry':'Connecting WebSocket market stream',true);
   restartTimer=setTimeout(()=>void connect(),delay);
  }
  function setVisible(symbols){

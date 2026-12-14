@@ -1,3 +1,7 @@
+## Multi-device snapshot refresh and daily percentage
+
+- Join an in-progress account refresh instead of rejecting a second authorized browser. Keep a recent verified percentage during bounded stream recovery without representing stale values as live.
+
 ## Mobile refinement and shared Live relay
 
 - Remove redundant mobile status text, prioritize Auto in compact native chart status bar, allow multiple authorized browser consumers of the shared Market Hub and reuse recent account snapshots during local refresh cooldown.
