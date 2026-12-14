@@ -1,4 +1,6 @@
-## Compact mobile chart history notices
+## Compact mobile chart history notices and ATR
+
+- Show ATR's current price-distance value without the calculation period in the chart legend; keep the period in indicator settings and the object list. Historical crosshair readings remain in parentheses.
 
 - Remove the duplicate history message above the mobile chart. The existing status-bar notice opens a themed dialog with all affected charts and current history details. Blocking chart loading and failure labels remain visible.
 

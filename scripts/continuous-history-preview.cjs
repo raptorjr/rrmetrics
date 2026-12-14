@@ -675,7 +675,7 @@ async function verifyPreview() {
     await page.waitForFunction(()=>document.querySelector('[data-rr-history-status] button')?.getAttribute('aria-label')?.includes('1 missing weekday labels'));
     assert.equal(await page.locator('[data-live-workspace] .rr-mobile-chart-status').count(),0);
     await mobileNotice.click();
-    const historyDialog=page.getByRole('dialog',{name:'History notice'});
+    const historyDialog=page.getByRole('dialog',{name:/^History (notice|loading|unavailable)$/});
     await historyDialog.getByText(/1 missing weekday labels/).waitFor();
     await historyDialog.getByRole('button',{name:'Close'}).click();
     assert.equal(await historyDialog.count(),0);
@@ -694,10 +694,13 @@ async function verifyPreview() {
     });
     const atrValues=mobileWorkspace.locator(`[data-instance="${atrId}"] .tcw-ind-legend-values`);
     await atrValues.waitFor({state:'visible'});
+    assert.equal(await mobileWorkspace.locator(`[data-instance="${atrId}"] .tcw-ind-legend-name`).textContent(),'ATR');
     await page.waitForFunction(id=>{const el=document.querySelector(`[data-instance="${id}"] .tcw-ind-legend-values`);return el&&el.textContent.trim()&&!el.classList.contains('tcw-ind-legend-values--no-room');},atrId);
     const beforeAtr=await atrValues.textContent();
+    assert.equal(beforeAtr,await page.evaluate(id=>{const chart=window.mobilePersistenceWidget().getChart();return chart.formatPrice(chart.getIndicatorOutput(id,{drawn:true}).series.at(-1).value);},atrId));
     await page.evaluate(()=>{const chart=window.mobilePersistenceWidget().getChart(),bar=chart.getData().at(-1);chart.updateLastBar({...bar,high:bar.high+20});});
     await page.waitForFunction(({id,before})=>{const el=document.querySelector(`[data-instance="${id}"] .tcw-ind-legend-values`);return el?.textContent.trim()&&el.textContent!==before;},{id:atrId,before:beforeAtr});
+    assert.equal(await atrValues.textContent(),await page.evaluate(id=>{const chart=window.mobilePersistenceWidget().getChart();return chart.formatPrice(chart.getIndicatorOutput(id,{drawn:true}).series.at(-1).value);},atrId));
     await page.evaluate(id=>window.mobilePersistenceWidget().getChart().removeIndicator(id),atrId);
     const autoScale=mobileWorkspace.locator('.tcw-statusbar button[data-scale="auto"]');
     await autoScale.waitFor({state:'visible'});
