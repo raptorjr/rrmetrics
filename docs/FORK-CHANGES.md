@@ -1473,3 +1473,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 ### 2026-12-14 — Compact Sessions labels
 - On a price plot up to 480 CSS px wide, the Sessions indicator can use the space beside the genuinely folded indicator legend, rather than reserving its full height across the entire plot. Labels that would overlap the toggle stay below it; expanded legends, wide charts, session time calculations, and drawing clearance are unchanged. TradeCanvas preview `b295a8a` exposes the measured folded toggle; regression tests cover expanded, folded, overlapping, absent and wide states. Physical phone acceptance pending.
+
+- Added a real Live-workspace Chromium regression using a deterministic Sessions label and the native indicator toggle on desktop and phone. Capture actual Canvas text coordinates and screenshots for expand/fold/re-expand. Initial RR CI started before the exact preview packages were published and stopped at HTTP 404; the library preview has since published successfully. Release remains gated on fresh CI.

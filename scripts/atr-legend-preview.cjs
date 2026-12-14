@@ -97,6 +97,53 @@ module.exports = async function checkAtr(browser, output) {
       await page.evaluate(() => window.mobilePersistenceWidget().setTimeframe('5m'));
       await page.waitForFunction(() => window.mobilePersistenceWidget().getTimeframe()==='5m');
       await capture('5m','2.1');
+      // Use the actual custom Sessions canvas render and real indicator toggle,
+      // not a calculated position in isolation. Fixed one-day fixture data.
+      await page.evaluate(() => {
+        const w=window.mobilePersistenceWidget(), c=w.getChart();
+        const start=Date.UTC(2026,0,5,9);
+        const bars=Array.from({length:48},(_,i)=>({time:start+i*300000,open:3800,high:3802,low:3799,close:3801,volume:10}));
+        c.setData(bars);c.setVisibleRange(bars[0].time,bars.at(-1).time);
+        const original=CanvasRenderingContext2D.prototype.fillText;
+        window.rrSessionDraws=[];
+        CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...args){
+          if(text==='S-test') {
+            window.rrSessionDraws.push({x,y});
+            if(window.rrSessionDraws.length>100)window.rrSessionDraws.shift();
+          }
+          return original.call(this,text,x,y,...args);
+        };
+        c.addIndicator('rr-sessions',{asiaEnabled:false,londonEnabled:false,newYorkEnabled:false,custom1Enabled:true,custom1Name:'S-test',custom1Start:'00:00',custom1End:'24:00',weekdaysOnly:false});
+        c.addIndicator('ema',{period:14});
+        w.setIndicatorLegendCollapsed(false);
+      });
+      const toggle=page.locator('.tcw-ind-legend-toggle').first();
+      await toggle.waitFor({state:'visible'});
+      const sessionPosition=async folded=>{
+        const sample=await page.waitForFunction(({folded,phone})=>{
+          const c=window.mobilePersistenceWidget().getChart(),stack=document.querySelector('.tcw-ind-legend');
+          if(!stack||stack.classList.contains('tcw-ind-legend--collapsed')!==folded)return false;
+          const plot=c.getPlotRect(),bottom=c.getLegendBottom(),draw=window.rrSessionDraws.at(-1);
+          if(!draw||!stack.offsetHeight)return false;
+          const right=stack.offsetLeft+stack.offsetWidth;
+          if(folded&&phone&&draw.x<=right+25)return false;
+          const expected=bottom+6+((folded&&phone)?0:1+stack.offsetHeight);
+          if(Math.abs(draw.y-expected)>2)return false;
+          return {x:draw.x,y:draw.y,expected,plotWidth:plot.width,stackHeight:stack.offsetHeight};
+        },{folded,phone});
+        const result=await sample.jsonValue();
+        await page.screenshot({path:path.join(dir,mode+'-sessions-'+(folded?'folded':'expanded')+'.png')});
+        console.log('Sessions',mode,folded?'folded':'expanded',result);
+        return result;
+      };
+      const expanded=await sessionPosition(false);
+      await page.evaluate(()=>{window.rrSessionDraws.length=0;});
+      if(phone) await toggle.tap(); else await toggle.click();
+      const folded=await sessionPosition(true);
+      assert.ok(folded.y<expanded.y,mode+' folding moves the session label up');
+      await page.evaluate(()=>{window.rrSessionDraws.length=0;});
+      if(phone) await toggle.tap(); else await toggle.click();
+      await sessionPosition(false);
       assert.deepEqual(errors,[]);
     } catch (error) {
       console.error(mode, errors, await row.textContent({timeout:1000}).catch(()=>null));
