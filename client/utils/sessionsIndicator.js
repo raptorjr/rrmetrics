@@ -183,16 +183,27 @@ const sessionsIndicator={
   }
   if(output.meta.showLabels){
    ctx.globalAlpha=1;ctx.font='11px sans-serif';ctx.textAlign='center';ctx.textBaseline='top';
-   const labelTop=Math.max(y,Number.isFinite(context?.legendBottom)?context.legendBottom:y)+6;
-   const occupied=[-Infinity,-Infinity,-Infinity];
+   const fullTop=Math.max(y,Number.isFinite(context?.legendBottom)?context.legendBottom:y)+6;
+   const folded=viewport.chartRect.width<=480?context?.foldedLegend:null;
+   const occupied=[[],[],[]];
    for(const r of [...all].sort((a,b)=>a.x0-b.x0||a.x1-b.x1)){
     if(!plotVisible(style,r.session.key+'Background')&&!plotVisible(style,r.session.key+'Boundary'))continue;
     const w=ctx.measureText(r.session.name).width+8;if(r.x1-r.x0<w)continue;
     const x=(r.x0+r.x1)/2,lo=x-w/2,hi=x+w/2;
-    const row=occupied.findIndex(end=>end<=lo);
-    if(row<0||labelTop+row*14+12>y+height)continue;
-    occupied[row]=hi;ctx.fillStyle=plotColor(style,r.session.colorIndex+1);
-    ctx.fillText(r.session.name,x,labelTop+row*14);
+    // Only use the higher baseline when the complete label clears the folded toggle.
+    // Keep the measured expanded clearance, and avoid collisions between staggered labels.
+    const top=folded&&Number.isFinite(folded.right)&&Number.isFinite(folded.top)&&lo>=folded.right+4?Math.max(y,folded.top)+6:fullTop;
+    let row=-1;
+    for(let i=0;i<occupied.length;i++){
+     const ty=top+i*14;
+     if(ty+12>y+height)continue;
+     if(occupied.flat().some(b=>lo<b.hi&&hi>b.lo&&ty<b.y+14&&ty+14>b.y))continue;
+     row=i;break;
+    }
+    if(row<0)continue;
+    const ty=top+row*14;
+    occupied[row].push({lo,hi,y:ty});ctx.fillStyle=plotColor(style,r.session.colorIndex+1);
+    ctx.fillText(r.session.name,x,ty);
    }
   }
   ctx.restore();

@@ -243,6 +243,7 @@ test('pinned TradeCanvas supports host-driven native countdown',()=>{
 test('pinned TradeCanvas exposes measured legend clearance to overlay indicators',()=>{
  const {IndicatorEngine}=require('@tradecanvas/core');
  assert.equal(typeof IndicatorEngine.prototype.setLegendBottomReader,'function');
+ assert.equal(typeof IndicatorEngine.prototype.setFoldedLegendReader,'function');
 });
 
 

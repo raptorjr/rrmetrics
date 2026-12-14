@@ -88,3 +88,20 @@ test('changing display zone immediately moves the same saved session, without ch
  assert.equal(rect('UTC').x,68);assert.equal(rect('Europe/Stockholm').x,48);assert.equal(rect(120).x,28);assert.equal(rect('UTC').x,68);
  assert.equal(out.meta.sessions[0].start,600);
 });
+
+test('phone session labels move beside a folded toggle, not over it; expanded and desktop clearance unchanged',()=>{
+ const origin=ts('2026-01-05T09:00:00Z'),out=sessionsIndicator.calculate([],{params:{asiaEnabled:false,londonEnabled:false,newYorkEnabled:false,custom1Enabled:true,custom1Start:'09:30',custom1End:'12:00'}});
+ const calls=[];
+ const ctx=new Proxy({measureText:()=>({width:20})},{get:(target,key)=>target[key]??((...args)=>calls.push([key,...args])),set:(target,key,value)=>{target[key]=value;return true;}});
+ const style=sessionsIndicator.descriptor.defaultStyle;
+ const draw=(width,context)=>{
+  calls.length=0;
+  sessionsIndicator.render(ctx,out,vp(Array.from({length:5},(_,i)=>origin+i*hour),0,width),style,{displayTimeZone:'UTC',...context});
+  return calls.find(c=>c[0]==='fillText')?.[3];
+ };
+ assert.equal(draw(100,{legendBottom:95}),101,'expanded list');
+ assert.equal(draw(100,{legendBottom:65,foldedLegend:{top:35,right:20}}),41,'beside collapsed toggle');
+ assert.equal(draw(100,{legendBottom:65,foldedLegend:{top:35,right:35}}),71,'overlapping toggle');
+ assert.equal(draw(600,{legendBottom:65,foldedLegend:{top:35,right:20}}),71,'desktop unchanged');
+ assert.equal(draw(100,{legendBottom:35}),41,'no stack');
+});
