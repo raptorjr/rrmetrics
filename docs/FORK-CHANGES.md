@@ -1484,3 +1484,6 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 ### 2026-12-14 — Mobile Live account selector alignment
 - Owner's iPhone showed the native account select visually shorter than its 44px connection/settings neighbours despite min-height. Keep the native select interaction, suppress native decoration, paint the shared theme border/background and add a pointer-transparent chevron. All three controls use 44px portrait / 40px landscape geometry without increasing header height. Desktop and replay selectors unchanged. Browser regression measures actual control edges, height, border, radius, background and appearance in both orientations; physical iPhone acceptance pending. Shared revision 17778fe.
+
+### 2026-12-14 — Deliberate mobile drawing movement
+- Enable TradeCanvas touchDrawingHold in mobile Live/Virtual chart workspaces. A quick swipe from a drawing pans instead of moving it; hold 500ms then drag to move/resize, tap to select, stationary hold and release for the context menu. Pinch and cancellation before activation never grab the drawing. Mouse, new drawing tools, eraser, trading line priority and order submission unchanged. Exact preview d98fdf0. Core touch tests and real mobile workspace Chromium gesture regression added; physical iPhone acceptance pending. Shared revision 17778fe.

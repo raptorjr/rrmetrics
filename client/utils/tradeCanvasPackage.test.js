@@ -268,3 +268,15 @@ test('installed TradeCanvas package supports the per-order quantity click intent
  assert.deepEqual(tag.grab,{kind:'order',orderId:'o1'});
  assert.equal(renderer.tags([{...order,quantityEditable:false}],viewport,{enabled:true},null)[0].cells[0].action,undefined);
 });
+
+test('drawing hold is enabled for mobile workspaces only, independently of native trading',()=>{
+ const {hostTradingOptions}=require('./workspaceChartFeatures');
+ const {InteractionManager}=require('@tradecanvas/core');
+ const intervals={defaults:['1m'],menu:['1m']};
+ for(const mobile of [false,true]){
+  const f=hostTradingOptions(undefined,()=>'',intervals,mobile).chartOptions.features;
+  assert.equal(f.touchDrawingHold,mobile);
+  assert.equal(f.trading,true);
+ }
+ assert.equal(typeof InteractionManager.prototype.setTouchDrawingHold,'function');
+});

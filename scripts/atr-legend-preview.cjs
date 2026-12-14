@@ -144,6 +144,48 @@ module.exports = async function checkAtr(browser, output) {
       await page.evaluate(()=>{window.rrSessionDraws.length=0;});
       if(phone) await toggle.tap(); else await toggle.click();
       await sessionPosition(false);
+      assert.equal(await page.evaluate(()=>window.mobilePersistenceWidget().getChart().getFeatures().touchDrawingHold),phone);
+      if(phone){
+        // Native browser touch events over a real drawing, not simulated
+        // manager calls. Keep the line away from overlay headers and axes.
+        const point=await page.evaluate(()=>{
+          const w=window.mobilePersistenceWidget(),c=w.getChart();
+          w.setIndicatorLegendCollapsed(true);
+          c.setDrawingMagnetMode('off');
+          const bars=c.getData(),bar=bars[Math.floor(bars.length/3)];
+          const id=c.addDrawing({type:'horizontalLine',anchors:[{time:bar.time,price:3800.5}]});
+          const vp={...c.viewport.getState(),data:c.getDisplayData()},plot=vp.chartRect;
+          const p=c.drawingManager.anchorPoint('horizontalLine',c.getDrawings().find(d=>d.id===id).anchors[0],vp);
+          const host=c.container.getBoundingClientRect(),x=plot.x+plot.width*.55,y=p.y;
+          const hit=document.elementFromPoint(host.left+x,host.top+y);
+          window.rrHoldState=()=>({anchors:c.getDrawings().find(d=>d.id===id)?.anchors,dragging:c.drawingManager.isDragging(),offset:c.viewport.getState().offset});
+          window.rrHoldEvents=[];c.on('drawingUpdate',e=>window.rrHoldEvents.push(e.payload?.id));
+          return {id,x:host.left+x,y:host.top+y,dy:y<plot.y+plot.height/2?40:-40,surface:hit===c.container||hit instanceof HTMLCanvasElement&&c.container.contains(hit)};
+        });
+        assert.ok(point.surface,'touch must reach the drawing surface: '+JSON.stringify(point));
+        const original=await page.evaluate(()=>window.rrHoldState());
+        const send=(type,x,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
+        await send('touchStart',point.x,point.y);
+        assert.equal(await page.evaluate(()=>window.rrHoldState().dragging),false);
+        await send('touchMove',point.x+45,point.y);
+        await send('touchEnd');
+        const swiped=await page.evaluate(()=>window.rrHoldState());
+        assert.deepEqual(swiped.anchors,original.anchors,'quick swipe must not move drawing');
+        assert.notEqual(swiped.offset,original.offset,'quick swipe must pan chart');
+        assert.deepEqual(await page.evaluate(()=>window.rrHoldEvents),[]);
+        // The horizontal line is still under the same screen y; a new hold
+        // stops pan momentum and explicitly arms it.
+        await send('touchStart',point.x,point.y);
+        await page.waitForFunction(()=>window.rrHoldState().dragging);
+        await send('touchMove',point.x,point.y+point.dy);
+        await send('touchEnd');
+        const moved=await page.evaluate(()=>window.rrHoldState());
+        assert.notDeepEqual(moved.anchors,original.anchors,'held drag must move drawing');
+        assert.equal(moved.dragging,false);
+        assert.ok(await page.evaluate(id=>window.rrHoldEvents.includes(id),point.id),'held drag must commit drawing update');
+        await page.screenshot({path:path.join(dir,'phone-drawing-hold.png')});
+        console.log('Touch drawing hold: quick swipe pans, held drag commits');
+      }
       assert.deepEqual(errors,[]);
     } catch (error) {
       console.error(mode, errors, await row.textContent({timeout:1000}).catch(()=>null));
