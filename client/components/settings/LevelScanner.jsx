@@ -10,7 +10,7 @@ const request=async(action,body={},signal)=>{
  const r=await authFetch('/api/level-alerts/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
  const value=await r.json();if(!r.ok)throw Error(value.error||'Level Scanner request failed.');return value;
 };
-const emptyDraft={id:null,sourceId:'',contractId:'',name:'',direction:'above',level:''};
+const emptyDraft={id:null,sourceId:'',contractId:'',name:'',direction:'above',condition:'touch',timeframe:'1m',level:''};
 const formatTime=value=>Number.isFinite(value)?new Date(value).toLocaleString():'—';
 const states={disabled:'Monitoring off',idle:'Waiting for armed alerts',connecting:'Connecting',listening:'Subscribed to market feed',retry:'Feed unavailable · retry scheduled',unavailable:'Feed unavailable'};
 function LevelScanner({initialSourceId='',initialContractId='',onNotifications}){
@@ -44,7 +44,7 @@ function LevelScanner({initialSourceId='',initialContractId='',onNotifications})
  const edit=a=>{setDraft({id:a.id,sourceId:a.source_id,contractId:a.contract_id,name:a.name,direction:a.direction,level:String(a.level),condition:a.condition,timeframe:a.timeframe});};
  const submit=e=>{
   e.preventDefault();if(!draft||!draft.name.trim()||!draft.level.trim()||!Number.isFinite(Number(draft.level)))return;
-  run(async()=>{await mutate(draft.condition==='touch'?'edit-touch':draft.id?'edit':'create',{id:draft.id,sourceId:draft.sourceId,contractId:draft.contractId,name:draft.name.trim(),direction:draft.direction,level:Number(draft.level),timeframe:draft.timeframe});setDraft(null);setHistory(null);});
+  run(async()=>{await mutate(draft.condition==='touch'?(draft.id?'edit-touch':'create-touch'):draft.id?'edit':'create',{id:draft.id,sourceId:draft.sourceId,contractId:draft.contractId,name:draft.name.trim(),direction:draft.direction,level:Number(draft.level),timeframe:draft.timeframe});setDraft(null);setHistory(null);});
  };
  const toggle=s=>run(async()=>{
   if(!s.monitoringEnabled&&!await askConfirm({title:'Enable background monitoring?',message:'RR Metrics will maintain a read-only market subscription while alerts are armed, even when the browser is closed. Enabled notification devices receive crossings. No orders will be placed.',confirmLabel:'Enable monitoring'}))return;
@@ -76,8 +76,8 @@ function LevelScanner({initialSourceId='',initialContractId='',onNotifications})
     <label className={label}>Alert name<input className={input} required maxLength={80} value={draft.name} onChange={e=>change({name:e.target.value})}/></label>
     <label className={label}>Market source<select className={input} value={draft.sourceId} required onChange={e=>{const s=sources.find(s=>s.id===e.target.value);change({sourceId:e.target.value,contractId:s?.contracts[0]?.contract_id||''});}}><option value="">Select source</option>{sources.filter(s=>s.enabled).map(s=><option key={s.id} value={s.id}>{s.label||s.provider}</option>)}</select></label>
     <label className={label}>Contract<select className={input} value={draft.contractId} required onChange={e=>change({contractId:e.target.value})}><option value="">Select contract</option>{contracts.map(c=><option key={c.contract_id} value={c.contract_id}>{c.name} · {c.contract_id}</option>)}</select></label>
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2"><label className={label}>Direction<select className={input} disabled={draft.condition==='touch'} value={draft.direction} onChange={e=>change({direction:e.target.value})}><option value="above">Cross above</option><option value="below">Cross below</option></select></label><label className={label}>Price level<input className={input} type="number" step="any" inputMode="decimal" required value={draft.level} onChange={e=>change({level:e.target.value})}/></label></div>
-    <p className="text-xs text-text-secondary">Exact futures delivery; levels are not automatically moved to the next contract. {draft.id?'Saving pauses the alert until you rearm it.':'The first valid trade establishes a baseline.'}</p>
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">{draft.condition==='touch'?<label className={label}>Timeframe<input className={input} required pattern="[1-9][0-9]{0,3}[smhdwM]" value={draft.timeframe} onChange={e=>change({timeframe:e.target.value})}/></label>:<label className={label}>Direction<select className={input} value={draft.direction} onChange={e=>change({direction:e.target.value})}><option value="above">Cross above</option><option value="below">Cross below</option></select></label>}<label className={label}>Price level<input className={input} type="number" step="any" inputMode="decimal" required value={draft.level} onChange={e=>change({level:e.target.value})}/></label></div>
+    <p className="text-xs text-text-secondary">Exact futures delivery; levels are not automatically moved to the next contract. {draft.condition==='touch'?'Touch triggers once from either direction. Saving arms the notification.':draft.id?'Saving pauses the alert until you rearm it.':'The first valid trade establishes a baseline.'}</p>
     <div className="flex flex-wrap gap-2"><button type="submit" className="min-h-[44px] rounded-lg bg-accent text-accent-text px-4 py-2 text-sm font-semibold disabled:opacity-40" disabled={busy||!draft.contractId||!draft.name.trim()||!draft.level.trim()}>{draft.id?'Save changes':'Create alert'}</button><button type="button" className={btn} disabled={busy} onClick={()=>setDraft(null)}>Cancel</button></div>
    </form>}
    {!data.alerts.length&&<p className="text-sm text-text-secondary">No alerts yet.</p>}

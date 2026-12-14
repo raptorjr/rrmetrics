@@ -47,8 +47,8 @@ async function verifyPreview() {
     const navStart=Date.UTC(2026,0,5,15),navEnd=navStart+119*60000,navSource='c'.repeat(64);
     const navBars=Array.from({length:120},(_,i)=>({timestamp:navStart+i*60000,open:20000+i*.25,high:20000+i*.25+.5,low:20000+i*.25-.5,close:20000+i*.25,volume:10}));
     let navRevision=0,navCheckpoint=null,navIndexReads=0;
-    const scanner={liveEnabled:true,schedulerStarted:true,devices:1,sources:[{id:'scanner-fixture',enabled:true,monitoringEnabled:true,contracts:[{contract_id:'CON.F.US.MGC.G27',name:'MGC'}]}],alerts:[]};
-    let scannerRequests=[],sharedDrawings={revision:0,drawings:[]},mobileLayout=null;
+    const scanner={liveEnabled:true,schedulerStarted:true,devices:1,sources:[{id:'scanner-fixture',enabled:true,monitoringEnabled:true,monitorState:'listening',subscribedContracts:['CON.F.US.MGC.G27'],contracts:[{contract_id:'CON.F.US.MGC.G27',name:'MGC',tick_size:.1}]}],alerts:[]};
+    let scannerRequests=[],sharedDrawings={revision:0,drawings:[]},mobileLayout=null,touchSequence=0;
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== 'http://preview.test') return route.abort();
@@ -79,6 +79,8 @@ async function verifyPreview() {
         if(url.pathname.endsWith('/write')){
          if(body.revision!==sharedDrawings.revision)return route.fulfill({status:409,json:{...sharedDrawings,error:'Conflict'}});
          sharedDrawings={revision:sharedDrawings.revision+1,drawings:body.drawings};
+         scanner.alerts=scanner.alerts.filter(a=>!a.attached_drawing_id||body.drawings.some(d=>d.id===a.attached_drawing_id));
+         for(const a of scanner.alerts)if(a.attached_drawing_id)a.level=body.drawings.find(d=>d.id===a.attached_drawing_id).anchors[0].price;
         }
         return route.fulfill({json:sharedDrawings});
       }
@@ -90,9 +92,23 @@ async function verifyPreview() {
           assert.equal(body.shared.revision,sharedDrawings.revision);assert.ok(sharedDrawings.drawings.some(d=>d.id===body.shared.originalDrawingId));
           sharedDrawings={revision:sharedDrawings.revision+1,drawings:sharedDrawings.drawings.filter(d=>d.id!==body.shared.originalDrawingId)};
           scanner.alerts.push({id:'fixture-alert',source_id:body.sourceId,contract_id:body.contractId,drawing_id:body.drawing.id,drawing_type:body.drawing.type,drawing_time:body.drawing.time,level:body.level,name:body.name,direction:body.direction,status:'armed'});
+        }else if(action==='create-touch'){
+          if(body.attachment){
+            assert.equal(body.attachment.revision,sharedDrawings.revision);
+            assert.ok(sharedDrawings.drawings.some(d=>d.id===body.attachment.id&&d.anchors[0].price===body.level));
+          }
+          if(!body.attachment||!scanner.alerts.some(a=>a.attached_drawing_id===body.attachment.id)){
+            scanner.alerts.push({id:'touch-'+(++touchSequence),source_id:body.sourceId,contract_id:body.contractId,attached_drawing_id:body.attachment?.id||null,drawing_id:null,level:body.level,name:body.name,timeframe:body.timeframe,condition:'touch',status:'armed'});
+          }
+        }else if(action==='edit-touch'){
+          const a=scanner.alerts.find(a=>a.id===body.id);assert.ok(a);
+          if(a.attached_drawing_id)assert.equal(a.level,body.level);
+          Object.assign(a,{level:body.level,timeframe:body.timeframe,status:'armed'});
+        }else if(action==='remove'){
+          scanner.alerts=scanner.alerts.filter(a=>a.id!==body.id);
         }else if(action==='drawing-change'){
           const a=scanner.alerts.find(a=>a.drawing_id===body.drawingId);assert.ok(a);
-          if(body.removed){a.drawing_id=null;a.status='paused';}
+          if(body.removed){scanner.alerts=scanner.alerts.filter(x=>x.id!==a.id);}
           else{a.level=body.level;a.drawing_time=body.time;}
         }else assert.equal(action,'status');
         return route.fulfill({json:action==='create'?{...scanner,sharedDrawings}:scanner});
@@ -506,6 +522,68 @@ async function verifyPreview() {
     assert.ok(movedRay&&movedRay.anchors[0].price!==originalRay.anchors[0].price,'mouse drag must write the new ray price: '+JSON.stringify({gesture,dragEvidence,originalRay,movedRay}));
     await page.waitForTimeout(3400);
     assert.equal(await page.evaluate(id=>window.scannerChart().getDrawings().find(d=>d.id===id).anchors[0].price,ordinaryRay),movedRay.anchors[0].price,'a later shared refresh must not snap the ray back');
+    {
+      // Production desktop bell and independent drawing lifetime.
+      const toolbarBell=hiddenFixture.locator('[data-role="alerts"]');
+      const openNotifications=async()=>{
+        if(await toolbarBell.isVisible())await toolbarBell.click();
+        else{
+          await hiddenFixture.locator('.tcw-grid-active-toolbar .tcw-toolbar-more').click();
+          await page.getByRole('menuitemcheckbox',{name:'Price alerts',exact:true}).click();
+        }
+        await page.getByRole('dialog',{name:'Price notifications',exact:true}).waitFor();
+      };
+      const notificationDialog=page.getByRole('dialog',{name:'Price notifications',exact:true});
+      const closeNotifications=()=>notificationDialog.getByRole('button',{name:'Close',exact:true}).click();
+      const highlightedRow=()=>notificationDialog.locator('[data-highlighted="true"]');
+      await page.evaluate(id=>window.scannerChart().selectDrawing(id),ordinaryRay);
+      const beforeBell=await hiddenFixture.boundingBox();
+      await openNotifications();
+      await highlightedRow().waitFor();
+      assert.equal(scanner.alerts.filter(a=>a.attached_drawing_id===ordinaryRay).length,1);
+      assert.equal(scanner.alerts.find(a=>a.attached_drawing_id===ordinaryRay).timeframe,'1m');
+      assert.equal(await highlightedRow().getByText('1m',{exact:true}).count(),1);
+      assert.deepEqual(await hiddenFixture.boundingBox(),beforeBell);
+      assert.deepEqual(sharedDrawings.drawings.find(d=>d.id===ordinaryRay),movedRay);
+      await closeNotifications();
+      await page.evaluate(id=>window.scannerChart().selectDrawing(id),ordinaryRay);
+      await openNotifications();
+      await highlightedRow().waitFor();
+      assert.equal(scannerRequests.filter(r=>r.action==='create-touch').length,1);
+      await highlightedRow().getByRole('button',{name:/^Edit /}).click();
+      await notificationDialog.getByLabel('Timeframe',{exact:true}).fill('15m');
+      await notificationDialog.getByRole('button',{name:'Save',exact:true}).click();
+      await highlightedRow().getByText('15m',{exact:true}).waitFor();
+      await highlightedRow().getByRole('button',{name:/^Delete /}).click();
+      await highlightedRow().waitFor({state:'detached'});
+      assert.equal(scanner.alerts.some(a=>a.attached_drawing_id===ordinaryRay),false);
+      assert.deepEqual(sharedDrawings.drawings.find(d=>d.id===ordinaryRay),movedRay);
+      assert.equal(await page.evaluate(id=>window.scannerChart().getDrawings().find(d=>d.id===id).anchors[0].price,ordinaryRay),movedRay.anchors[0].price);
+      await notificationDialog.getByRole('button',{name:'+ Add manual level',exact:true}).click();
+      await notificationDialog.getByLabel('Price level',{exact:true}).fill('3700');
+      await notificationDialog.getByRole('button',{name:'Add level',exact:true}).click();
+      const manualRow=notificationDialog.locator('[data-notification-id]').filter({hasText:/MGC @ 3,?700\.0/});
+      await manualRow.waitFor();
+      assert.equal(scanner.alerts.find(a=>a.level===3700)?.condition,'touch');
+      assert.equal(scanner.alerts.find(a=>a.level===3700)?.timeframe,'1m');
+      await manualRow.getByRole('button',{name:/^Delete /}).click();
+      await manualRow.waitFor({state:'detached'});
+      await closeNotifications();
+      const deletedLine=await page.evaluate(()=>{
+        const c=window.scannerChart(),id=c.addDrawing({type:'horizontalLine',anchors:[{time:c.getData().at(-1).time,price:3799}]});
+        c.selectDrawing(id);return id;
+      });
+      for(let i=0;i<100&&!sharedDrawings.drawings.some(d=>d.id===deletedLine);i++)await page.waitForTimeout(50);
+      await page.evaluate(id=>window.scannerChart().selectDrawing(id),deletedLine);
+      await openNotifications();
+      await highlightedRow().waitFor();
+      assert.ok(scanner.alerts.some(a=>a.attached_drawing_id===deletedLine));
+      await closeNotifications();
+      await page.evaluate(id=>window.scannerChart().removeDrawing(id),deletedLine);
+      for(let i=0;i<100&&scanner.alerts.some(a=>a.attached_drawing_id===deletedLine);i++)await page.waitForTimeout(50);
+      assert.equal(scanner.alerts.some(a=>a.attached_drawing_id===deletedLine),false);
+      assert.equal(sharedDrawings.drawings.some(d=>d.id===deletedLine),false);
+    }
     await page.getByRole('button',{name:'Close scanner chart fixture'}).click();
     await page.evaluate(()=>{delete window.scannerChart;});
     await page.setViewportSize({width:393,height:852});
@@ -519,8 +597,8 @@ async function verifyPreview() {
     const geometry=await symbol.evaluate(el=>{const n=el.querySelector('.rr-mobile-symbol-name'),p=el.querySelector('[data-mobile-daily-change]'),r=el.getBoundingClientRect();return {symbol:n.textContent,percent:p.textContent,fits:p.getBoundingClientRect().right<=r.right+1};});
     assert.equal(geometry.symbol,'MGC');assert.equal(geometry.fits,true);assert.ok(geometry.percent==='—'||geometry.percent==='+0.26%');
     await page.evaluate(id=>window.scannerChart().removeDrawing(id),link);
-    for(let i=0;i<100&&scanner.alerts[0].status!=='paused';i++)await page.waitForTimeout(50);
-    assert.equal(scanner.alerts[0].status,'paused');assert.equal(scanner.alerts[0].drawing_id,null);
+    for(let i=0;i<100&&scanner.alerts.some(a=>a.drawing_id===link);i++)await page.waitForTimeout(50);
+    assert.equal(scanner.alerts.some(a=>a.drawing_id===link),false);
     assert.equal(scannerRequests.filter(r=>r.action==='create').length,1);
     await page.getByRole('button',{name:'Close scanner chart fixture'}).click();
     await page.getByRole('button',{name:'Open mobile persistence fixture'}).click();

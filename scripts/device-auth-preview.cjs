@@ -179,8 +179,9 @@ async function main() {
       await alert.getByRole('button',{name:'Edit',exact:true}).click();
       await configuredScanner.getByLabel('Price level').fill('101.2');
       await configuredScanner.getByRole('button',{name:'Save changes',exact:true}).click();
-      await alert.getByText('Paused',{exact:true}).waitFor();
-      assert.equal((await post(phone,'level-alerts/status')).data.alerts[0].level,101.2);
+      await alert.getByText('Armed',{exact:true}).waitFor();
+      const editedTouch=(await post(phone,'level-alerts/status')).data.alerts[0];
+      assert.equal(editedTouch.level,101.2);assert.equal(editedTouch.condition,'touch');assert.equal(editedTouch.timeframe,'1m');
       await alert.getByRole('button',{name:'History',exact:true}).click();
       await configuredScanner.getByText('No triggers recorded.',{exact:true}).waitFor();
       await alert.getByRole('button',{name:'Delete',exact:true}).click();

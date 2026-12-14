@@ -127,6 +127,8 @@ export class LevelAlertStore{
   try{
    this.db.transaction(()=>{
     const rows=this.db.prepare("SELECT * FROM rr_level_alerts WHERE owner=? AND provider=? AND source_id=? AND contract_id=? AND status='armed'").all(owner,market.provider,market.sourceId,market.contractId) as AlertRow[];
+    const active=new Set(rows.map(r=>r.id));
+    for(const [id,b] of this.baselines)if(b.owner===owner&&sameMarket(b.market,market)&&!active.has(id))this.baselines.delete(id);
     for(const r of rows){
      const previous=this.baselines.get(r.id);
      let state=previous?.generation===r.generation?previous.state:armLevel();
