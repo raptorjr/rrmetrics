@@ -50,3 +50,14 @@ test('market relay carries structured replacement and rate limiting without raw 
  assert.deepEqual(seen,frames);
  await assert.rejects(readMarketEvents(null,'fixture',['A'],new AbortController().signal,()=>{},async()=>new Response(JSON.stringify({retryAfterMs:120000}),{status:429})),e=>e.status===429&&e.retryAfterMs===120000);
 });
+
+test('reference quote is validated separately from the actual market tick',async()=>{
+ const {readMarketEvents}=require('./liveMirrorEvents'),referenceQuote={ms:100,price:100,previousClose:98};
+ const event={contractId:'A',trades:[{ms:200,price:101,volume:1}],quote:null,referenceQuote};
+ const frame={status:'connected',revoked:false,overflow:false,events:[event]};
+ const fetchFrame=async data=>new Response('data: '+JSON.stringify(data)+'\n\n',{headers:{'Content-Type':'text/event-stream'}});
+ const seen=[];
+ await readMarketEvents(null,'fixture',['A'],new AbortController().signal,b=>seen.push(b),()=>fetchFrame(frame));
+ assert.deepEqual(seen,[frame]);
+ await assert.rejects(readMarketEvents(null,'fixture',['A'],new AbortController().signal,()=>{},()=>fetchFrame({...frame,events:[{...event,referenceQuote:{...referenceQuote,previousClose:-1}}]})),/Invalid event relay batch/);
+});

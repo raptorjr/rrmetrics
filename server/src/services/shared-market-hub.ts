@@ -5,11 +5,11 @@ export type MarketScope=Readonly<{owner:string;provider:string;identity:string;s
 type Tick=Readonly<{ms:number;price:number;volume:number}>;
 type Quote=Readonly<{ms:number;price:number;previousClose?:number}>;
 export type AdapterEvent=
- | {kind:'data';contractId:string;trades:readonly Tick[];quote?:Quote}
+ | {kind:'data';contractId:string;trades:readonly Tick[];quote?:Quote;referenceQuote?:Quote}
  | {kind:'gap';contractId?:string}
  | {kind:'ended'};
 export type MarketNotice=
- | {kind:'data';market:AlertMarket;trades:readonly (LevelTrade & {volume:number})[];quote?:Quote}
+ | {kind:'data';market:AlertMarket;trades:readonly (LevelTrade & {volume:number})[];quote?:Quote;referenceQuote?:Quote}
  | {kind:'gap';market:AlertMarket}
  | {kind:'ended'};
 export interface MarketTransport{
@@ -31,7 +31,7 @@ type Consumer={ids:Set<string>;authorized:()=>boolean;notice:(event:MarketNotice
 type Entry={
  scope:MarketScope;adapter:MarketAdapter;controller:AbortController;
  consumers:Set<Consumer>;transport?:MarketTransport;active:Set<string>;
- epochs:Map<string,{id:string;sequence:number}>;accepting:boolean;stopping:boolean;
+ epochs:Map<string,{id:string;sequence:number}>;references:Map<string,Quote>;accepting:boolean;stopping:boolean;
  tail:Promise<boolean>;
 };
 export type MarketLease={ready:Promise<boolean>;release:()=>void};
@@ -58,12 +58,12 @@ export class SharedMarketHub{
   try{c.notice(event);}catch{this.remove(e,c);}
  }
  private gap(e:Entry,id:string){
-  e.epochs.delete(id);
+  e.epochs.delete(id);e.references.delete(id);
   for(const c of [...e.consumers])if(c.ids.has(id))this.deliver(e,c,{kind:'gap',market:market(e.scope,id)});
  }
  private stop(e:Entry){
   if(e.stopping)return;
-  e.stopping=true;e.accepting=false;e.controller.abort();e.epochs.clear();e.active.clear();
+  e.stopping=true;e.accepting=false;e.controller.abort();e.epochs.clear();e.references.clear();e.active.clear();
   try{e.transport?.close();}catch{/* Fail closed. */}
   for(const c of [...e.consumers])this.deliver(e,c,{kind:'ended'});
   e.consumers.clear();
@@ -82,13 +82,22 @@ export class SharedMarketHub{
   }
   if(!e.accepting||!e.active.has(event.contractId))return;
   const id=event.contractId;
-  if(event.trades.length>10000||!event.trades.every(finiteTick)||(event.quote!==undefined&&!finiteQuote(event.quote))){this.gap(e,id);return;}
+  if(event.trades.length>10000||!event.trades.every(finiteTick)||(event.quote!==undefined&&!finiteQuote(event.quote))||(event.referenceQuote!==undefined&&(!finiteQuote(event.referenceQuote)||!(event.referenceQuote.previousClose!>0)))){this.gap(e,id);return;}
   if(!event.trades.length&&!event.quote)return;
   const epoch=e.epochs.get(id)??{id:randomUUID(),sequence:0};
   e.epochs.set(id,epoch);
   const m=market(e.scope,id);
   const trades=event.trades.map(t=>Object.freeze({...t,market:Object.freeze({...m}),epoch:epoch.id,sequence:++epoch.sequence}));
-  const notice:MarketNotice=Object.freeze({kind:'data',market:Object.freeze(m),trades:Object.freeze(trades),...(event.quote?{quote:Object.freeze({...event.quote})}:{})});
+  // Keep the last complete previous-close observation at its ORIGINAL
+  // timestamp, separate from the latest price. A late reader sees it with
+  // its next genuine trade/quote, never as a replayed tick or order price.
+  const prior=e.references.get(id);
+  let reference=prior;
+  for(const q of [event.referenceQuote,event.quote]){
+   if(q&&q.previousClose!==undefined&&q.previousClose>0&&(!reference||q.ms>=reference.ms))reference=Object.freeze({...q});
+  }
+  if(reference)e.references.set(id,reference);
+  const notice:MarketNotice=Object.freeze({kind:'data',market:Object.freeze(m),trades:Object.freeze(trades),...(event.quote?{quote:Object.freeze({...event.quote})}:{}),...(reference?{referenceQuote:reference}:{})});
   for(const c of [...e.consumers])if(c.ids.has(id))this.deliver(e,c,notice);
  }
  private schedule(e:Entry):Promise<boolean>{
@@ -126,7 +135,7 @@ export class SharedMarketHub{
   if(e&&(e.stopping||e.scope.owner!==scope.owner||e.scope.sourceId!==scope.sourceId||e.adapter!==adapter))return null;
   if(!e){
    if(this.entries.size>=64)return null;
-   e={scope:Object.freeze({...scope}),adapter,controller:new AbortController(),consumers:new Set(),active:new Set(),epochs:new Map(),accepting:false,stopping:false,tail:Promise.resolve(true)};
+   e={scope:Object.freeze({...scope}),adapter,controller:new AbortController(),consumers:new Set(),active:new Set(),epochs:new Map(),references:new Map(),accepting:false,stopping:false,tail:Promise.resolve(true)};
    this.entries.set(key,e);
   }
   if(e.consumers.size>=64||new Set([...this.desired(e),...ids]).size>adapter.maxContracts)return null;

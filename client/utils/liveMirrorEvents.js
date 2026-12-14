@@ -37,7 +37,7 @@ const tick=t=>t&&Number.isFinite(t.ms)&&Number.isFinite(t.price)&&Number.isFinit
 const quote=q=>q===null||q&&Number.isFinite(q.ms)&&Number.isFinite(q.price)&&(q.previousClose===undefined||Number.isFinite(q.previousClose)&&q.previousClose>0);
 function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fetch){
  const allowed=new Set(contractIds);
- return readLiveEvents('market-events',key,{connectionId,contractIds},signal,onBatch,b=>typeof b.revoked==='boolean'&&typeof b.overflow==='boolean'&&(b.replaced===undefined||typeof b.replaced==='boolean')&&(b.status!=='rate-limited'||Number.isFinite(b.retryAfterMs)&&b.retryAfterMs>0&&b.retryAfterMs<=86400000)&&Array.isArray(b.events)&&b.events.length<=12&&b.events.every(e=>allowed.has(e?.contractId)&&Array.isArray(e.trades)&&e.trades.length<=10000&&e.trades.every(tick)&&quote(e.quote)),fetcher);
+ return readLiveEvents('market-events',key,{connectionId,contractIds},signal,onBatch,b=>typeof b.revoked==='boolean'&&typeof b.overflow==='boolean'&&(b.replaced===undefined||typeof b.replaced==='boolean')&&(b.status!=='rate-limited'||Number.isFinite(b.retryAfterMs)&&b.retryAfterMs>0&&b.retryAfterMs<=86400000)&&Array.isArray(b.events)&&b.events.length<=12&&b.events.every(e=>allowed.has(e?.contractId)&&Array.isArray(e.trades)&&e.trades.length<=10000&&e.trades.every(tick)&&quote(e.quote)&&(e.referenceQuote===undefined||e.referenceQuote!==null&&quote(e.referenceQuote)&&Number.isFinite(e.referenceQuote.previousClose)&&e.referenceQuote.previousClose>0)),fetcher);
 }
 function mergeStreamTrades(previous,incoming,allowed,max=1000){
  const map=new Map(previous.filter(t=>allowed.has(t.accountId)).map(t=>[t.accountId+':'+t.id,t]));

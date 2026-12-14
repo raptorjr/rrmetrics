@@ -60,3 +60,21 @@ test('SSE consumer strips local continuity metadata and discards on gap or overf
  b.notice(notice);b.notice(notice);assert.equal(b.failed(),true);assert.deepEqual(b.drain().events,[]);
  const c=createProjectXNoticeBuffer();c.notice(notice);c.notice({kind:'gap',market});assert.equal(c.failed(),true);assert.deepEqual(c.drain().events,[]);
 });
+
+test('complete reference survives newer sparse quotes and is available to a later browser without replaying price or trades',async()=>{
+ const hub=new SharedMarketHub(),f=fixture(),phone=createProjectXNoticeBuffer(),desktop=createProjectXNoticeBuffer();
+ const a=hub.subscribe(scope,f.adapter,['A'],()=>true,phone.notice)!;assert.ok(await a.ready);
+ const ms=Date.parse(timestamp),later=new Date(ms+1000).toISOString();
+ f.send('GatewayQuote',['A',[{timestamp,lastPrice:100,change:2},{timestamp:later,lastPrice:101}]]);
+ const first=phone.drain().events[0];
+ assert.deepEqual(first.quote,{ms:ms+1000,price:101});
+ assert.deepEqual(first.referenceQuote,{ms,price:100,previousClose:98});
+ const b=hub.subscribe(scope,f.adapter,['A'],()=>true,desktop.notice)!;assert.ok(await b.ready);
+ assert.deepEqual(desktop.drain().events,[],'No old prices/trades are replayed on joining');
+ f.send('GatewayTrade',['A',{timestamp:new Date(ms+2000).toISOString(),price:102,volume:1}]);
+ const next=desktop.drain().events[0];
+ assert.equal(next.quote,null);assert.deepEqual(next.trades,[{ms:ms+2000,price:102,volume:1}]);
+ assert.deepEqual(next.referenceQuote,first.referenceQuote);
+ assert.deepEqual(phone.drain().events[0],next);
+ b.release();a.release();await flush();
+});

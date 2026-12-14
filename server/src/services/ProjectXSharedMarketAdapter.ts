@@ -33,9 +33,12 @@ export function createProjectXMarketAdapter(options:{
    if(!Array.isArray(args)||typeof args[0]!=='string'||!current.has(args[0])||!['GatewayTrade','GatewayQuote'].includes(target))return;
    const contractId=args[0],d=decode(target,args,contractId);
    if(d.invalidTrades||d.trades.length>10000){end(null,'Market event buffer overflow or invalid trade payload');return;}
-   let quote:Quote|undefined;
-   for(const q of d.quotes)if(!quote||q.ms>=quote.ms)quote=q;
-   if(d.trades.length||quote)emit({kind:'data',contractId,trades:d.trades,...(quote?{quote}:{})});
+   let quote:Quote|undefined,referenceQuote:Quote|undefined;
+   for(const q of d.quotes){
+    if(!quote||q.ms>=quote.ms)quote=q;
+    if(q.previousClose!==undefined&&q.previousClose>0&&(!referenceQuote||q.ms>=referenceQuote.ms))referenceQuote=q;
+   }
+   if(d.trades.length||quote)emit({kind:'data',contractId,trades:d.trades,...(quote?{quote}:{}),...(referenceQuote?{referenceQuote}:{})});
   };
   try{
    signal.addEventListener('abort',close,{once:true});
@@ -75,7 +78,7 @@ export function createProjectXMarketAdapter(options:{
 // are exposed to the chart. Overflow or a known gap terminates the consumer
 // rather than letting a chart silently bridge lost trades.
 export function createProjectXNoticeBuffer(max=10000){
- const pending=new Map<string,{contractId:string;trades:Tick[];quote:Quote|null}>();
+ const pending=new Map<string,{contractId:string;trades:Tick[];quote:Quote|null;referenceQuote?:Quote}>();
  let count=0,overflow=false,gap=false,ended=false,started=false;
  const clear=()=>{pending.clear();count=0;};
  return {notice(n:MarketNotice){
@@ -88,6 +91,7 @@ export function createProjectXNoticeBuffer(max=10000){
   for(const {ms,price,volume} of n.trades)item.trades.push({ms,price,volume});
   count+=n.trades.length;
   if(n.quote&&(!item.quote||n.quote.ms>=item.quote.ms))item.quote=n.quote;
+  if(n.referenceQuote&&(!item.referenceQuote||n.referenceQuote.ms>=item.referenceQuote.ms))item.referenceQuote=n.referenceQuote;
   pending.set(id,item);
  },drain(){const result={events:[...pending.values()],overflow,revoked:false,replaced:false};clear();return result;},
  failed:()=>overflow||gap,ended:()=>ended};
