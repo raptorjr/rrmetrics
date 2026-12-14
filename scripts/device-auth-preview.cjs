@@ -316,6 +316,10 @@ async function main() {
     const liveRequests=[];
     await phone.route('**/api/live/**',route=>{liveRequests.push(new URL(route.request().url()).pathname);return route.abort();});
     await phone.setViewportSize({width:393,height:852});
+    await phone.evaluate(()=>{
+      localStorage.setItem('tcw:tf-favorites',JSON.stringify(['1m','5m','15m','1h','4h','1d']));
+      localStorage.setItem('rr:mobile-chart-controls:v1',JSON.stringify({favorites:['1m','5m','1h','1d']}));
+    });
     await phone.goto(origin+'/trades?tab=demo');
     const demo=phone.locator('[data-demo-trading]');
     await demo.waitFor();
@@ -335,6 +339,8 @@ async function main() {
     await tfButton.click();
     const tfPicker=phone.getByRole('dialog',{name:'Timeframe',exact:true});
     assert.equal(await tfPicker.getByRole('button',{name:/Edit|Close/}).count(),0);
+    for(const tf of ['1m','5m','15m','1h','4h','1d'])await tfPicker.getByRole('button',{name:tf,exact:true}).waitFor();
+    assert.equal(await tfPicker.getByRole('button',{name:'30m',exact:true}).count(),0);
     await tfPicker.getByRole('button',{name:'5m',exact:true}).click();
     await phone.waitForFunction(()=>document.querySelector('.rr-mobile-chart-controls')?.dataset.chartTimeframe==='5m');
     await tfButton.click({delay:650});
@@ -347,6 +353,22 @@ async function main() {
     await tfButton.click();
     await tfPicker.waitFor();
     assert.equal(await tfPicker.getByRole('button',{name:'15m',exact:true}).count(),0);
+    await phone.mouse.click(3,3);
+    await tfPicker.waitFor({state:'hidden'});
+    // Verify the compact edit in the full chart menu, and the reverse path.
+    await chartControls.getByRole('button',{name:'More chart options'}).click();
+    const fullToolbar=demo.locator('.tcw-grid-active-toolbar');
+    await fullToolbar.waitFor({state:'visible'});
+    await fullToolbar.locator('.tcw-tf-more').click();
+    const nativeStar=phone.locator('[data-tf-star="15m"]:visible').first();
+    await nativeStar.waitFor();
+    assert.equal(await nativeStar.getAttribute('aria-pressed'),'false');
+    await nativeStar.click();
+    assert.equal(await nativeStar.getAttribute('aria-pressed'),'true');
+    await phone.mouse.click(3,3);
+    await chartControls.getByRole('button',{name:'More chart options'}).click();
+    await tfButton.click();
+    await tfPicker.getByRole('button',{name:'15m',exact:true}).waitFor();
     await phone.mouse.click(3,3);
     await tfPicker.waitFor({state:'hidden'});
     const draw=chartControls.getByRole('button',{name:/^Last drawing tool/});
@@ -479,7 +501,8 @@ async function main() {
     const savedMobile=await phone.evaluate(()=>JSON.parse(localStorage.getItem('rr:mobile-chart-controls:v1')));
     assert.ok(savedMobile.favoriteTools.includes('anchoredVWAP'));
     assert.ok(!savedMobile.favoriteTools.includes('horizontalLine'));
-    assert.ok(!savedMobile.favorites.includes('15m'));
+    assert.ok(!Object.hasOwn(savedMobile,'favorites'));
+    assert.ok(await phone.evaluate(()=>JSON.parse(localStorage.getItem('tcw:tf-favorites')).includes('15m')));
     assert.equal(savedMobile.tool,'trendLine');
     assert.deepEqual(liveRequests,[]);
     assert.deepEqual(phoneErrors,[]);

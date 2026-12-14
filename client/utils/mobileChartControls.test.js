@@ -1,18 +1,24 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const {readMobileChartPreferences,availableFavorites,toggleFavorite,availableToolFavorites,toggleToolFavorite,supportedToolGroups,TOOLS,TOOL_GROUPS}=require('./mobileChartControls');
-test('mobile preferences default safely, independent of desktop keys',()=>{
- assert.deepEqual(readMobileChartPreferences('invalid'),{favorites:['1m','5m','15m','30m','1h'],favoriteTools:TOOLS.map(([id])=>id),tool:'horizontalLine'});
- assert.deepEqual(readMobileChartPreferences({favorites:['1m','bad','1m'],tool:'rectangle'}),{favorites:['1m'],favoriteTools:TOOLS.map(([id])=>id),tool:'rectangle'});
+const {readMobileChartPreferences,widgetTimeframeFavorites,toggleWidgetTimeframeFavorite,availableToolFavorites,toggleToolFavorite,supportedToolGroups,TOOLS,TOOL_GROUPS}=require('./mobileChartControls');
+test('old mobile timeframe preferences are ignored without losing drawing preferences',()=>{
+ assert.deepEqual(readMobileChartPreferences('invalid'),{favoriteTools:TOOLS.map(([id])=>id),tool:'horizontalLine'});
+ assert.deepEqual(readMobileChartPreferences({favorites:['1m','bad','1m'],tool:'rectangle'}),{favoriteTools:TOOLS.map(([id])=>id),tool:'rectangle'});
 });
-test('favourites only show supported timeframes, retain other markets, never leave picker empty',()=>{
- let p=readMobileChartPreferences({favorites:['1m','5m'],tool:'ray'});
- assert.deepEqual(availableFavorites(p,['5m','15m']),['5m']);
- assert.equal(toggleFavorite(p,'5m',['5m','15m']),p);
- p=toggleFavorite(p,'15m',['5m','15m']);
- p=toggleFavorite(p,'5m',['5m','15m']);
- assert.deepEqual(p.favorites,['1m','15m']);
- assert.deepEqual(availableFavorites(p,['1h','4h']),['1h','4h']);
- assert.deepEqual(availableFavorites(p,[]),[]);
+test('phone picker reads current native pins, edits the same list, and filters only unsupported intervals',()=>{
+ const allowed=['1m','3m','5m','15m','30m','1h','2h','4h','1d'];
+ let pins=['1m','5m','15m','1h','4h','1d','1w'];
+ const widget={getTimeframeFavorites:()=>pins.slice(),setTimeframeFavorite:(tf,on)=>{pins=on?[...pins,tf]:pins.filter(x=>x!==tf);}};
+ assert.deepEqual(widgetTimeframeFavorites(widget,allowed),['1m','5m','15m','1h','4h','1d']);
+ pins=pins.filter(tf=>tf!=='15m');
+ assert.deepEqual(widgetTimeframeFavorites(widget,allowed),['1m','5m','1h','4h','1d']);
+ assert.equal(toggleWidgetTimeframeFavorite(widget,'15m',allowed),true);
+ assert.ok(pins.includes('15m'));
+ assert.equal(toggleWidgetTimeframeFavorite(widget,'1w',allowed),false);
+ assert.ok(pins.includes('1w'));
+ pins=['1m'];assert.equal(toggleWidgetTimeframeFavorite(widget,'1m',allowed),false);
+ assert.deepEqual(widgetTimeframeFavorites(widget,[]),[]);
+ assert.deepEqual(widgetTimeframeFavorites(null,allowed),[]);
+ pins=[];assert.deepEqual(widgetTimeframeFavorites(widget,allowed),[]);
 });
 test('tool favourites migrate safely, reject duplicates and unknown IDs, and retain the last used tool independently',()=>{
  const p=readMobileChartPreferences({favorites:['5m'],favoriteTools:['rectangle','rectangle','bad','anchoredVWAP'],tool:'trendLine'});

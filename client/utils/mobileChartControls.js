@@ -1,6 +1,5 @@
-// Phone-only preferences; never write the desktop widget's favourites.
+// Phone-only drawing preferences. Timeframe pins belong to the native chart widget.
 const KEY='rr:mobile-chart-controls:v1';
-const DEFAULTS=['1m','5m','15m','30m','1h'];
 const TOOLS=[['horizontalLine','Horizontal line'],['trendLine','Trend line'],['ray','Ray'],['horizontalRay','Horizontal ray'],['rectangle','Rectangle'],['fibRetracement','Fib retracement'],['verticalLine','Vertical line'],['measure','Measure'],['priceRange','Price range'],['text','Text'],['eraser','Eraser']];
 // Catalogue matches the pinned TradeCanvas 076a2b9 widgetConfig. Runtime
 // availability is still checked against the actual chart descriptors.
@@ -354,22 +353,20 @@ const DEFAULT_TOOLS=TOOLS.map(([id])=>id);
 const validInterval=x=>typeof x==='string'&&/^[1-9]\d{0,4}[smhdwM]$/.test(x);
 function readMobileChartPreferences(raw){
  let p;try{p=typeof raw==='string'?JSON.parse(raw):raw;}catch{}
- const favorites=Array.isArray(p?.favorites)?[...new Set(p.favorites.filter(validInterval))].slice(0,30):[];
  const favoriteTools=Array.isArray(p?.favoriteTools)?[...new Set(p.favoriteTools.filter(id=>TOOL_IDS.has(id)))]:[];
- return {favorites:favorites.length?favorites:DEFAULTS.slice(),favoriteTools:favoriteTools.length?favoriteTools:DEFAULT_TOOLS.slice(),tool:typeof p?.tool==='string'&&/^[a-zA-Z][a-zA-Z0-9]{0,63}$/.test(p.tool)?p.tool:'horizontalLine'};
+ return {favoriteTools:favoriteTools.length?favoriteTools:DEFAULT_TOOLS.slice(),tool:typeof p?.tool==='string'&&/^[a-zA-Z][a-zA-Z0-9]{0,63}$/.test(p.tool)?p.tool:'horizontalLine'};
 }
-function availableFavorites(preferences,allowed){
- const available=[...new Set((allowed||[]).filter(validInterval))];
- const favorites=available.filter(x=>preferences.favorites.includes(x));
- return favorites.length?favorites:available.slice(0,5);
+// Read on every picker opening from the same live widget that owns the stars.
+function widgetTimeframeFavorites(widget,allowed){
+ const pins=new Set(widget?.getTimeframeFavorites()||[]);
+ return [...new Set((allowed||[]).filter(tf=>validInterval(tf)&&pins.has(tf)))];
 }
-function toggleFavorite(p,tf,allowed){
- if(!allowed.includes(tf))return p;
- const current=availableFavorites(p,allowed);
- if(current.includes(tf)&&current.length===1)return p;
- const favorites=current.includes(tf)?current.filter(x=>x!==tf):[...current,tf];
- // Keep selected favourites for markets with different resolutions.
- return {...p,favorites:[...new Set([...p.favorites.filter(x=>!allowed.includes(x)),...favorites])].slice(0,30)};
+function toggleWidgetTimeframeFavorite(widget,tf,allowed){
+ if(!widget||!allowed.includes(tf)||!validInterval(tf))return false;
+ const current=widgetTimeframeFavorites(widget,allowed);
+ if(current.includes(tf)&&current.length===1)return false;
+ widget.setTimeframeFavorite(tf,!current.includes(tf));
+ return true;
 }
 function availableToolFavorites(p,allowed){
  const ids=new Set(allowed);
@@ -390,4 +387,4 @@ function supportedToolGroups(chart){
  return TOOL_GROUPS.map(g=>({...g,tools:g.tools.filter(([id])=>id==='eraser'||((!whitelist?.length||whitelist.includes(id))&&chart.getDrawingToolDescriptor(id)))})).filter(g=>g.tools.length);
 }
 function toolName(id){return TOOLS.find(([key])=>key===id)?.[1]||TOOL_GROUPS.flatMap(g=>g.tools).find(([key])=>key===id)?.[1]||id;}
-module.exports={KEY,TOOLS,TOOL_GROUPS,readMobileChartPreferences,availableFavorites,toggleFavorite,availableToolFavorites,toggleToolFavorite,supportedToolGroups,toolName};
+module.exports={KEY,TOOLS,TOOL_GROUPS,readMobileChartPreferences,widgetTimeframeFavorites,toggleWidgetTimeframeFavorite,availableToolFavorites,toggleToolFavorite,supportedToolGroups,toolName};

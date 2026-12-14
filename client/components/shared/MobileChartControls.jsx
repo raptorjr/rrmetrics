@@ -2,7 +2,7 @@ const React=require('react');
 const {useState,useEffect,useRef}=React;
 const {AppModal}=require('./AppModal');
 const TimeframeQuickPicker=require('./TimeframeQuickPicker');
-const {KEY,readMobileChartPreferences,availableFavorites,toggleFavorite,availableToolFavorites,toggleToolFavorite,supportedToolGroups,toolName}=require('../../utils/mobileChartControls');
+const {KEY,readMobileChartPreferences,widgetTimeframeFavorites,toggleWidgetTimeframeFavorite,availableToolFavorites,toggleToolFavorite,supportedToolGroups,toolName}=require('../../utils/mobileChartControls');
 const iconPaths={
  horizontalLine:<><path d="M3 12h18"/><circle cx="12" cy="12" r="2"/></>,
  trendLine:<><path d="m4 19 16-14"/><circle cx="4" cy="19" r="2"/><circle cx="20" cy="5" r="2"/></>,
@@ -50,6 +50,7 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicato
  const busy=useRef(false),[toolSearch,setToolSearch]=useState(''),[indicatorError,setIndicatorError]=useState('');
  const [activeIndicators,setActiveIndicators]=useState([]);
  const [marketError,setMarketError]=useState('');
+ const [,refreshFavorites]=useState(0);
  useEffect(()=>{
   if(!widget){setActiveIndicators([]);return;}
   const chart=widget.getChart();
@@ -81,7 +82,7 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicato
   return()=>{unsub();chart.off('toolModeChange',onMode);};
  },[widget]);
  const tf=widget?.getTimeframe()||'—',toolLabel=toolName(prefs.tool);
- const favorites=availableFavorites(prefs,allowed);
+ const favorites=widgetTimeframeFavorites(widget,allowed);
  const toolGroups=supportedToolGroups(widget?.getChart()),allowedTools=toolGroups.flatMap(g=>g.tools.map(([id])=>id)),favoriteTools=availableToolFavorites(prefs,allowedTools);
  const filteredGroups=toolGroups.map(g=>({...g,tools:g.tools.filter(([id,label])=>!toolSearch.trim()||(g.label+' '+label+' '+toolName(id)).toLowerCase().includes(toolSearch.trim().toLowerCase()))})).filter(g=>g.tools.length);
 
@@ -125,10 +126,10 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicato
    }):<p className="text-sm text-text-secondary">No active indicators.</p>}</div>
    <button type="button" className="rr-mobile-picker-action" onClick={()=>setDialog('openIndicators')}><ToolIcon name="plus"/> Add indicators</button>
   </AppModal>}
-  {dialog==='tf'&&<TimeframeQuickPicker favorites={favorites} value={tf} onCancel={()=>{if(!changing)setDialog(null);}} busy={changing} error={error} onSelect={value=>void chooseTf(value)}/>}
+  {dialog==='tf'&&<TimeframeQuickPicker favorites={favorites} value={tf} onCancel={()=>{if(!changing)setDialog(null);}} busy={changing} error={error} emptyMessage="No favourite timeframes. Hold the timeframe button to edit favourites." onSelect={value=>void chooseTf(value)}/>}
   {dialog==='favorites'&&<AppModal title="Timeframe favourites" onCancel={()=>setDialog(null)} dismissOnBackdrop>
-   <p className="text-xs text-text-secondary mb-2">Choose the timeframes shown in the quick picker. At least one stays selected. These favourites are separate from desktop.</p>
-   <div className="rr-mobile-favorite-grid">{allowed.map(value=><button key={value} type="button" aria-label={'Favourite '+value} aria-pressed={favorites.includes(value)} onClick={()=>setPrefs(p=>toggleFavorite(p,value,allowed))}><span>{value}</span><ToolIcon name="star"/></button>)}</div>
+   <p className="text-xs text-text-secondary mb-2">Choose the timeframes shown in both chart selectors on this device. At least one stays selected.</p>
+   <div className="rr-mobile-favorite-grid">{allowed.map(value=><button key={value} type="button" aria-label={'Favourite '+value} aria-pressed={favorites.includes(value)} onClick={()=>{if(toggleWidgetTimeframeFavorite(widget,value,allowed))refreshFavorites(v=>v+1);}}><span>{value}</span><ToolIcon name="star"/></button>)}</div>
    <button type="button" className="rr-mobile-picker-action" onClick={()=>setDialog(null)}>Done</button>
   </AppModal>}
   {dialog==='tools'&&<AppModal title="Drawing tools" onCancel={()=>setDialog(null)} dismissOnBackdrop>

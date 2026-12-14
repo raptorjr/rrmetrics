@@ -3,7 +3,7 @@ const {useState,useRef,useEffect}=React;
 const {authFetch}=require('../../helper');
 const {AppModal}=require('./AppModal');
 const ChartNotificationList=require('./ChartNotificationList');
-const {KEY:mobilePrefsKey,readMobileChartPreferences,availableFavorites}=require('../../utils/mobileChartControls');
+const {widgetTimeframeFavorites}=require('../../utils/mobileChartControls');
 const {guardDrawingGesture}=require('../../utils/drawingGestureGuard');
 const {isLinkedId,levelDrawing,linkedRows,reconcileLinkedDrawings}=require('../../utils/chartLevelAlerts');
 const request=async(action,body={},signal)=>{
@@ -49,13 +49,13 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
   if(!c.visible||!c.sourceId||!widget||!c.gridRef.current?.getWidgets().includes(widget))return;
   const market=c.marketFor(widget.getSymbol()),chart=widget.getChart(),ids=chart.getSelectedDrawingIds();
   const selected=c.canRead(widget)&&ids.length===1?levelDrawing(chart.getDrawings().find(d=>d.id===ids[0])):null;
-  // Desktop and phone have independent favourite lists. Read the desktop
-  // chart's existing persisted pins, filtered by its allowed intervals.
+  // The phone's quick picker and native menu use the same live widget pins.
+  // Keep the existing desktop saved-pin behaviour.
   // Preserve an existing non-favourite alert timeframe until explicitly edited.
   const features=chart.getFeatures(),allowed=features.timeframes||[];
   let pins=features.defaultTimeframeFavorites||[];
   try{const raw=localStorage.getItem('tcw:tf-favorites');if(raw!==null){const saved=JSON.parse(raw);if(Array.isArray(saved))pins=saved;}}catch{}
-  if(mobile){try{pins=availableFavorites(readMobileChartPreferences(localStorage.getItem(mobilePrefsKey)),allowed);}catch{pins=availableFavorites(readMobileChartPreferences(),allowed);}}
+  if(mobile)pins=widgetTimeframeFavorites(widget,allowed);
   const favorites=allowed.filter(tf=>pins.includes(tf)&&/^[1-9][0-9]{0,3}[smhdwM]$/.test(tf));
   attempted.current=null;setHighlight(null);
   setNotificationContext({widget,symbol:widget.getSymbol(),sourceId:c.sourceId,contractId:market?.key,marketLabel:market?.displaySymbol||market?.instrument||widget.getSymbol(),timeframe:widget.getTimeframe(),favorites,selected});
