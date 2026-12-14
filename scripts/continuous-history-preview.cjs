@@ -409,13 +409,18 @@ async function verifyPreview() {
     // A real mouse gesture, not updateDrawing(), reproduces the missing
     // library event. Drag an ordinary horizontal ray and let the shared
     // server read run again; the new coordinates must survive.
+    await page.locator('[data-scanner-ready="true"]').waitFor();
+    await page.evaluate(async()=>{await window.scannerWidget().setTimeframe('1m');});
+    await page.waitForFunction(()=>window.scannerChart?.()?.getData().length>=25);
+    await hiddenFixture.scrollIntoViewIfNeeded();
     const ordinaryRay=await page.evaluate(()=>{
-      const chart=window.scannerChart(),bars=chart.getData(),bar=bars.at(-25);
+      const chart=window.scannerChart(),bars=chart.getData(),bar=bars[Math.floor(bars.length/2)];
       return chart.addDrawing({type:'horizontalRay',anchors:[{time:bar.time,price:bar.close}],style:{color:'#f3db3c'}});
     });
     for(let i=0;i<100&&!sharedDrawings.drawings.some(d=>d.id===ordinaryRay);i++)await page.waitForTimeout(50);
     const originalRay=sharedDrawings.drawings.find(d=>d.id===ordinaryRay);
     assert.ok(originalRay,'ordinary ray persisted before gesture');
+    await page.waitForFunction(id=>{const r=window.scannerChart().getDrawingRect(id);return r&&r.width>40;},ordinaryRay);
     const point=await page.evaluate(id=>{
       const chart=window.scannerChart(),rect=chart.getDrawingRect(id),plot=chart.getPlotRect(),host=chart.container.getBoundingClientRect();
       if(!rect||rect.width<40)throw Error('ray is not visible for drag');

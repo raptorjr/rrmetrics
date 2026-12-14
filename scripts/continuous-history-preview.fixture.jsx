@@ -153,7 +153,8 @@ ChartWidgetGrid.prototype.getWidgets=function(...args){
  const widgets=originalGetWidgets.apply(this,args);
  if(document.querySelector('[data-scanner-chart-fixture]')&&widgets[0]?.getSymbol()==='MGC'){
   const grid=this;
-  window.scannerChart=()=>grid.getWidgets()[0]?.getChart();
+  window.scannerWidget=()=>grid.getWidgets()[0];
+  window.scannerChart=()=>window.scannerWidget()?.getChart();
  }
  if(document.querySelector('[data-mobile-persistence-fixture]')&&widgets[0]?.getSymbol()==='MGC'){const grid=this;window.mobilePersistenceWidget=()=>grid.getWidgets()[0];}
  return widgets;
