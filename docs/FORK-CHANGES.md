@@ -1,3 +1,7 @@
+## Execution-triggered journal import (first stage)
+
+- Validated Topstep account execution events can wake the existing backend journal importer before its normal due time. Durable coalesced wake-ups retain new events during an import, respect existing automatic-sync selection and provider budgets, and reuse canonical reconciliation. Existing periodic imports remain enabled; no additional provider connection or order action is introduced.
+
 ## Inline price notification controls
 
 - Edit timeframe directly via the favourites picker and manual prices directly in their row. Market identity is fixed after creation. One arm/disarm icon per row; triggered notifications can be rearmed. Edits do not change armed state. Linked prices remain drawing-owned and trigger conditions are read-only until more conditions are supported.

@@ -21,6 +21,7 @@ import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents,createUser
 import {createProjectXNoticeBuffer} from '../services/ProjectXSharedMarketAdapter';
 import {projectXMarketSessions,marketConnectionKey,expireLiveProviderToken,liveStoredTokenState,liveStoredTokenCurrent,type ProjectXMarketLease} from '../services/ProjectXMarketSessions';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
+import {recordImportWake} from '../services/ProjectXImportWake';
 import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
 import {projectXMarketKey,observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,inspectMnqRegistry,registerSampleVerifiedMnqMap,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
 import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe,validIntradayHistoricalProbe,readIntradayHistoricalProbe} from '../services/ProjectXHistoricalProbe';
@@ -284,7 +285,7 @@ live.post('/api/live/mirror-events',async c=>{
   stream.onAbort(()=>{controller.abort();lease?.release();});
   try{
    await send('connecting');
-   lease=projectXUserSessions.acquire({key:userHubKey,owner:user.id,sourceId:id,version:px.access_token!,token,accounts:known.monitored,providerAuthorized},()=>!controller.signal.aborted&&authorized()&&providerAuthorized(),event);
+   lease=projectXUserSessions.acquire({key:userHubKey,owner:user.id,sourceId:id,version:px.access_token!,token,accounts:known.monitored,providerAuthorized,observe:(target,args)=>recordImportWake(db,ownerId,id,encryptedToken,known.monitored,target,args)},()=>!controller.signal.aborted&&authorized()&&providerAuthorized(),event);
    if(!lease){await send('disconnected','User subscription unavailable');return;}
    hub=await lease.ready;
    if(!events.revoked()&&authorized()&&hub.isOpen())await send('connected');let last=Date.now(),lastUnknown=0;

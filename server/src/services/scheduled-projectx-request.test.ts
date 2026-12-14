@@ -34,3 +34,9 @@ test('scheduled request preserves abort propagation', () => {
   controller.abort();
   assert.equal(request.signal.aborted, true);
 });
+
+test('internal recovery can request full reconciliation without a new endpoint',async()=>{
+ const request=createScheduledProjectXSyncRequest('fixture',undefined,{fullHistory:true});
+ assert.ok(consumeScheduledProjectXSyncRequest(request));
+ assert.deepEqual(await request.json(),{connectionId:'fixture',fullHistory:true});
+});

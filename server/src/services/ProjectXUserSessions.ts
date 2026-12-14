@@ -1,6 +1,6 @@
 import {connectUserMirror} from './ProjectXUserMirror';
 type Hub=Awaited<ReturnType<typeof connectUserMirror>>;
-type Input={key:string;owner:string;sourceId:string;version:string;token:string;accounts:number[];providerAuthorized:()=>boolean};
+type Input={key:string;owner:string;sourceId:string;version:string;token:string;accounts:number[];providerAuthorized:()=>boolean;observe?:(target:string,args:unknown)=>void};
 type Consumer={authorized:()=>boolean;event:(target:string,args:unknown)=>void};
 type Entry={input:Input;accountsKey:string;controller:AbortController;consumers:Set<Consumer>;ready:Promise<Hub>;hub?:Hub;stopping:boolean};
 const allowed=(fn:()=>boolean)=>{try{return fn()===true;}catch{return false;}};
@@ -25,6 +25,9 @@ export class SharedProjectXUserSessions{
    this.entries.set(input.key,entry);
    entry.ready=Promise.resolve().then(()=>this.connect(input.token,input.accounts,entry.controller.signal,(target,args)=>{
     if(entry.stopping||!allowed(input.providerAuthorized)){this.stop(entry);return;}
+    // One internal observer per hub, independent of the number of SSE readers.
+    // A persistence failure must never disrupt live account/order display.
+    try{entry.input.observe?.(target,args);}catch{console.error('[ProjectX import] Could not record execution wake-up; scheduled sync retained.');}
     for(const c of [...entry.consumers]){
      if(!allowed(c.authorized)){entry.consumers.delete(c);continue;}
      try{c.event(target,args);}catch{entry.consumers.delete(c);}

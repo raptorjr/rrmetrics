@@ -20,3 +20,15 @@ test('one User Hub supplies independent authorized browser consumers',async()=>{
  y.release();assert.equal(closes,1);
  sessions.close();
 });
+
+test('internal observer sees each provider event once even with multiple clients',async()=>{
+ let emit:(target:string,args:unknown)=>void=()=>{},observed=0,readers=0;
+ const connect:typeof connectUserMirror=async(_token,_ids,_signal,event)=>{emit=event;return {invoke:async()=>{},close:()=>{},isOpen:()=>true};};
+ const sessions=new SharedProjectXUserSessions(connect);
+ const input={key:'provider',owner:'owner',sourceId:'one',version:'fixture',token:'fixture',accounts:[7],providerAuthorized:()=>true,observe:()=>{observed++;}};
+ const a=sessions.acquire(input,()=>true,()=>{readers++;})!,b=sessions.acquire(input,()=>true,()=>{readers++;})!;
+ await a.ready;await b.ready;
+ emit('GatewayUserTrade',[]);assert.equal(observed,1);assert.equal(readers,2);
+ a.release();emit('GatewayUserTrade',[]);assert.equal(observed,2);assert.equal(readers,3);
+ b.release();sessions.close();
+});

@@ -12,6 +12,7 @@ import {scheduleProjectXArchivePoll} from './services/ProjectXArchivePolicy';
 import {projectXGeneralBudget} from './services/ProjectXRequestBudget';
 import { createScheduledProjectXSyncRequest } from './services/scheduled-projectx-request';
 import {levelAlertRuntime} from './services/level-alert-runtime';
+import {readImportWake,decideImportWake,acknowledgeImportWake} from './services/ProjectXImportWake';
 
 const BROKER_REFRESH_INTERVAL_MS = 60 * 60 * 1000; // hourly
 const PROJECTX_AUTO_SYNC_POLL_INTERVAL_MS = 15 * 1000;
@@ -66,7 +67,8 @@ const main = async () => {
       }
 
       if (autoSyncInProgress.has(id)) continue;
-      if (connection.auto_sync_next_at && new Date(connection.auto_sync_next_at).getTime() > Date.now()) continue;
+      const wake=decideImportWake(connection,readImportWake(db,id));
+      if(!wake.due)continue;
 
       // Retain the due time; resume naturally at the next quiet scheduler poll.
       if(projectXGeneralBudget.backgroundWaitMs()>0)continue;
@@ -91,7 +93,7 @@ const main = async () => {
         });
 
         const response = await Promise.race([
-          app.fetch(createScheduledProjectXSyncRequest(id, controller.signal), env),
+          app.fetch(createScheduledProjectXSyncRequest(id, controller.signal,{fullHistory:wake.fullHistory}), env),
           timeoutPromise,
         ]);
         const result = await response.json() as Record<string, any>;
@@ -103,8 +105,10 @@ const main = async () => {
           auto_sync_started_at: null,
           auto_sync_next_at: new Date(Date.now() + intervalMs).toISOString(),
           auto_sync_last_error: response.ok ? null : (result.error || `Sync failed (HTTP ${response.status})`),
-          auto_sync_last_result: result,
+          auto_sync_last_result: {...result,trigger:wake.trigger},
         });
+        // Never acknowledge a newer execution or an unsuccessful attempt.
+        if(response.ok&&wake.generation!==null&&!result.partial)acknowledgeImportWake(db,id,wake.generation);
       } catch (error: any) {
         const errorMessage = error?.message || String(error);
         await pxConnDb.updateByBrokerConnectionId(db, id, {

@@ -323,6 +323,16 @@ CREATE INDEX IF NOT EXISTS idx_projectx_connections_expiry
   ON projectx_connections(token_expires_at)
   WHERE api_key IS NOT NULL;
 
+-- One durable, bounded wake-up per source. The journal remains REST-authoritative.
+CREATE TABLE IF NOT EXISTS projectx_import_wake (
+  source_id TEXT PRIMARY KEY REFERENCES broker_connections(id) ON DELETE CASCADE,
+  generation INTEGER NOT NULL,
+  pending INTEGER NOT NULL,
+  due_ms INTEGER NOT NULL,
+  earliest_trade_ms INTEGER NOT NULL,
+  last_signature TEXT NOT NULL
+);
+
 -- ─── webull_connections ─────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS webull_connections (
   id                   TEXT PRIMARY KEY,                  -- uuid
