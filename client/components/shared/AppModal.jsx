@@ -4,12 +4,15 @@ const {useLayoutEffect,useRef,useId,useContext,useState,useCallback,useEffect}=R
 
 // A native dialog gives us modal focus trapping, Escape handling and the top
 // layer (including replay fullscreen), but every visible element is app-owned.
-function AppModal({title,children,onCancel,busy=false,wide=false,workspace=false,dismissOnBackdrop=false}){
+function AppModal({title,children,onCancel,busy=false,wide=false,workspace=false,dismissOnBackdrop=false,initialFocusSelector}){
   const ref=useRef(null),titleId=useId(),backdropDown=useRef(false);
   const outside=e=>{const r=e.currentTarget.getBoundingClientRect();return e.target===e.currentTarget&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom);};
   useLayoutEffect(()=>{
     const dialog=ref.current,previous=document.activeElement;
     dialog.showModal();
+    // React's autoFocus runs before the closed native dialog is focusable.
+    // An opt-in target must receive focus after showModal, not before it.
+    if(initialFocusSelector)dialog.querySelector(initialFocusSelector)?.focus({preventScroll:true});
     return ()=>{if(dialog.open)dialog.close();if(previous?.isConnected)previous.focus?.();};
   },[]);
   return createPortal(<dialog ref={ref} aria-modal="true" aria-labelledby={titleId} onCancel={e=>{e.preventDefault();if(!busy)onCancel?.();}} onPointerDown={e=>{backdropDown.current=outside(e);}} onClick={e=>{if(dismissOnBackdrop&&!busy&&backdropDown.current&&outside(e))onCancel?.();backdropDown.current=false;}}
