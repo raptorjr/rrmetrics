@@ -50,3 +50,11 @@ test('trusted cookie request does not put the unlock key in JavaScript storage o
  });
  assert.deepEqual(result.connections,[]);
 });
+
+test('shared account snapshot permits the server remaining cooldown, not a new fast polling interval',async()=>{
+ const payload={accounts:[],snapshots:[],accountReceivedAt:123,nextPollMs:1000,minPollMs:1000,sharedSnapshot:true};
+ const send=async()=>({ok:true,json:async()=>payload});
+ assert.equal((await liveRequest('mirror',null,{},undefined,send)).nextPollMs,1000);
+ payload.nextPollMs=999;await assert.rejects(liveRequest('mirror',null,{},undefined,send),/Invalid mirror response/);
+ payload.nextPollMs=1000;payload.sharedSnapshot=false;await assert.rejects(liveRequest('mirror',null,{},undefined,send),/Invalid mirror response/);
+});

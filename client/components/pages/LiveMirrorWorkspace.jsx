@@ -41,7 +41,7 @@ const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimum
 const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3';
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
-function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,requestChartExecutions,visible,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',streamComparisonView,getPracticeFastView,readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails,onMonitorSettings,monitorSettingsDisabled,mobile=false}){
+function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,requestChartExecutions,visible,resumeRevision=0,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',streamComparisonView,getPracticeFastView,readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails,onMonitorSettings,monitorSettingsDisabled,mobile=false}){
  const cameraSide=useMobileCameraSide(mobile),[notificationsOpen,setNotificationsOpen]=useState(false),[scannerOpen,setScannerOpen]=useState(false),[liveSettingsOpen,setLiveSettingsOpen]=useState(false);
  const [marketByAccount,setMarketByAccount]=useState({});
  const [confirmationState,setConfirmationState]=useState(null);
@@ -121,7 +121,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
   };
   void load();
   return()=>{controller.abort();clearTimeout(timer);};
- },[visible,chartEnabled,selectedKey,selected,requestChartExecutions]);
+ },[visible,chartEnabled,selectedKey,selected,requestChartExecutions,resumeRevision]);
  const providerExecutionHistory=useMemo(()=>projectLiveExecutionHistory(mergeLiveExecutionHistory(importedChartExecutions,chartEnabled?rows[0]?.history:null,account?.id),chartEnabled?account?.id:null,chartData.markets),[importedChartExecutions,chartEnabled,rows[0]?.history,account?.id,chartData.markets]);
  const {trades:liveTrades}=useMemo(()=>liveHistoryRows(rows[0]?.history,chartData.markets),[rows[0]?.history,chartData.markets]);
  const primary=selectLiveStartupMarket(chartData.markets,layout);
@@ -165,7 +165,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
   };
   void load();
   return()=>{controller.abort();clearTimeout(timer);};
- },[visible,chartEnabled,selectedKey,selected,historyScope,historyPage,historyOtherPage,historyKey,requestJournalHistory,historyRefresh]);
+ },[visible,chartEnabled,selectedKey,selected,historyScope,historyPage,historyOtherPage,historyKey,requestJournalHistory,historyRefresh,resumeRevision]);
  useEffect(()=>{if(!chartEnabled){setHistoryResult(null);setHistoryFailure(null);}},[chartEnabled]);
  useEffect(()=>{setHistoryResult(old=>old?.accountKey===selectedKey?old:null);setHistoryFailure(null);},[selectedKey]);
  const journalRows=useMemo(()=>liveHistoryRows(history,chartData.markets),[history,chartData.markets]);

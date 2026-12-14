@@ -984,6 +984,9 @@
 .rr-mobile-scroll { flex:1; min-height:0; min-width:0; overflow:auto; overscroll-behavior-y:contain; }
 .rr-mobile-body { min-width:0; display:flex; flex-direction:column; }
 .rr-mobile-chart { height:clamp(280px,43dvh,470px); flex:none; }
+@media (orientation:portrait) {
+  [data-live-workspace][data-mobile-trading] .rr-mobile-chart { height:clamp(320px,49dvh,530px); }
+}
 .rr-mobile-ticket { display:flex; flex-direction:column; gap:.5rem; padding:.5rem; min-width:0; }
 .rr-mobile-ticket button:not([role="switch"]), .rr-mobile-history button, .rr-mobile-period button { min-height:44px; }
 .rr-mobile-ticket input:not([type="checkbox"]), .rr-mobile-ticket select { font-size:16px; min-height:44px; }

@@ -1,3 +1,7 @@
+## Mobile Live foreground recovery and chart space
+
+- Accept the server's valid shared-account cooldown response. Refresh account and journal views when returning from another app, keeping trading blocked until fresh account data is available. Increase portrait Live chart height from 43 to 49% of viewport; keep landscape unchanged.
+
 ## Optional independent execution-driven imports
 
 - Topstep automatic sync can opt in to a backend-owned read-only User Hub. Validated executions wake the existing importer; exact pending evidence must appear in REST history. Healthy caught-up streams replace frequent polling with hourly integrity checks, while unavailable or uncertain streams retain configured fallback. No automatic activation or broker order changes.
