@@ -196,7 +196,7 @@ function Fixture() {
     <button type="button" onClick={()=>{setLive(false);setVirtualDaily(false);setDrawing(v=>!v);}}>{drawing?'Close drawing fixture':'Open drawing fixture'}</button>
     {drawing&&<DrawingFixture/>}
     <button type="button" onClick={()=>{setLive(false);setDrawing(false);setVirtualDaily(false);setScanner(v=>!v);}}>{scanner?'Close scanner chart fixture':'Open scanner chart fixture'}</button>
-    {scanner&&<ScannerChartFixture/>}
+    {scanner&&<ConfirmationProvider><ScannerChartFixture/></ConfirmationProvider>}
     <button type="button" onClick={()=>{setScanner(false);setLive(false);setMobilePersistence(v=>!v);}}>{mobilePersistence?'Close mobile persistence fixture':'Open mobile persistence fixture'}</button>
     {mobilePersistence&&<MobilePersistenceFixture/>}
     <button type="button" onClick={() => setOpen(true)}>Open MGC preview</button>
