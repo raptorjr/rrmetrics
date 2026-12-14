@@ -406,11 +406,37 @@ async function verifyPreview() {
     assert.equal(await page.getByRole('button',{name:'Manage drawing alert'}).count(),0);
     assert.equal(await page.getByRole('button',{name:'Set price alert on drawing'}).count(),0);
     assert.deepEqual(await hiddenFixture.boundingBox(),beforeSelection);
+    // A real mouse gesture, not updateDrawing(), reproduces the missing
+    // library event. Drag an ordinary horizontal ray and let the shared
+    // server read run again; the new coordinates must survive.
+    const ordinaryRay=await page.evaluate(()=>{
+      const chart=window.scannerChart(),bars=chart.getData(),bar=bars.at(-25);
+      return chart.addDrawing({type:'horizontalRay',anchors:[{time:bar.time,price:bar.close}],style:{color:'#f3db3c'}});
+    });
+    for(let i=0;i<100&&!sharedDrawings.drawings.some(d=>d.id===ordinaryRay);i++)await page.waitForTimeout(50);
+    const originalRay=sharedDrawings.drawings.find(d=>d.id===ordinaryRay);
+    assert.ok(originalRay,'ordinary ray persisted before gesture');
+    const point=await page.evaluate(id=>{
+      const chart=window.scannerChart(),rect=chart.getDrawingRect(id),plot=chart.getPlotRect(),host=chart.container.getBoundingClientRect();
+      if(!rect||rect.width<40)throw Error('ray is not visible for drag');
+      const y=rect.y+rect.height/2;
+      return {x:host.left+rect.x+rect.width*.4,y:host.top+y,dy:y<plot.y+plot.height/2?35:-35};
+    },ordinaryRay);
+    await page.mouse.move(point.x,point.y);
+    await page.mouse.down();
+    await page.mouse.move(point.x,point.y+point.dy,{steps:10});
+    await page.mouse.up();
+    for(let i=0;i<100&&sharedDrawings.drawings.find(d=>d.id===ordinaryRay)?.anchors[0].price===originalRay.anchors[0].price;i++)await page.waitForTimeout(50);
+    const movedRay=sharedDrawings.drawings.find(d=>d.id===ordinaryRay);
+    assert.ok(movedRay&&movedRay.anchors[0].price!==originalRay.anchors[0].price,'mouse drag must write the new ray price');
+    await page.waitForTimeout(3400);
+    assert.equal(await page.evaluate(id=>window.scannerChart().getDrawings().find(d=>d.id===id).anchors[0].price,ordinaryRay),movedRay.anchors[0].price,'a later shared refresh must not snap the ray back');
     await page.getByRole('button',{name:'Close scanner chart fixture'}).click();
     await page.evaluate(()=>{delete window.scannerChart;});
     await page.setViewportSize({width:393,height:852});
     await page.getByRole('button',{name:'Open scanner chart fixture'}).click();
     await page.waitForFunction(id=>window.scannerChart?.()?.getDrawings().some(d=>d.id===id&&d.anchors[0].price===3821),link);
+    await page.waitForFunction(({id,price})=>window.scannerChart().getDrawings().some(d=>d.id===id&&d.anchors[0].price===price),{id:ordinaryRay,price:movedRay.anchors[0].price});
     await page.evaluate(id=>window.scannerChart().selectDrawing(id),link);
     assert.equal(await page.getByRole('button',{name:'Manage drawing alert'}).count(),0);
     const symbol=page.locator('[data-scanner-chart-fixture] .rr-mobile-chart-symbol');

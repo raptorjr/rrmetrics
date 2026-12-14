@@ -1,3 +1,7 @@
+## Drawing drag synchronization fix
+
+- Use TradeCanvas preview `b5b8266` which emits the final drawing update when a native drag completes, allowing shared drawings and existing linked scanner alerts to persist their moved coordinates. Keep chart alert controls hidden.
+
 ## Multi-device snapshot refresh and daily percentage
 
 - Join an in-progress account refresh instead of rejecting a second authorized browser. Keep a recent verified percentage during bounded stream recovery without representing stale values as live.
