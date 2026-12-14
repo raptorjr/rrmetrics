@@ -44,6 +44,7 @@ Append one row per observed gesture. Use stable local aliases for orders and par
 | --- | --- | --- |
 | 2026-12-14 P0 · Oslo | Operator submitted, modified and cancelled. Observer matched both interfaces and refreshed provider evidence. | Passed ordinary lifecycle only. |
 | 2026-12-14 F · local | 47 focused Node tests passed including new two- and three-unit 429 cases between steps and after the second send. | Fixture evidence only. No new provider action. |
+| 2026-12-14 A0 · 20:25 Oslo · installed build unknown | Auto OCO mode confirmed. MGCG27 long ×2. TopstepX fills P1 3685.1 (20:25:42), P2 3684.8 (20:25:53). P1 TP 3695.1 / SL 3675.1, P2 TP 3694.8 / SL 3674.8. RR and provider child IDs matched. Inspector confirmed two filled parents, two one-sided linked pairs ±100 ticks, four open sells of one, zero child fills. | Baseline passed. Whole-level move pending. UI-01 observed RR labels fixed Limit and Stop Market children with “Trail distance” ±10.0. Investigate display mapping separately. |
 
 ## Source and backlog
 
