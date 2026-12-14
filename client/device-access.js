@@ -149,6 +149,8 @@ function renderRequests() {
 }
 async function refresh() {
   status = await request('status'); render();
+  document.documentElement.dataset.rrAccessReady='true';
+  show('retry',false);
 }
 async function perform(operation) {
   if (busy) return;
@@ -218,6 +220,7 @@ setInterval(poll,3000);
 window.addEventListener('focus',poll);
 refresh().catch(() => {
   el('status').textContent = 'Passkey access is unavailable at this address.';
+  show('retry',true);
   error('Use the configured trusted HTTPS address. If passkeys have not been enabled, you can return to the journal; otherwise restore the server’s RR_DEVICE_ORIGIN setting.');
   // The server gate, not this link, determines whether the journal is accessible.
   show('continue', true);

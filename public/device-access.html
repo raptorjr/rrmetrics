@@ -6,13 +6,22 @@
   <title>Device access · RR Metrics</title>
   <link rel="icon" href="/assets/img/logo.svg">
   <link rel="stylesheet" href="/assets/deviceAccess.css">
-  <script src="/assets/deviceAccessBundle.js" defer></script>
+  <script>
+    window.addEventListener('error',function(event){
+      if(event.target!==document.getElementById('rr-access-bundle')&&event.target!==window)return;
+      if(document.documentElement.dataset.rrAccessReady==='true')return;
+      var status=document.getElementById('device-status'),error=document.getElementById('device-error'),retry=document.getElementById('device-retry');
+      if(status&&error&&retry){status.textContent='Device access could not start.';error.textContent='Could not load the access screen (RR-BOOT-ACCESS). Reload to try again.';error.hidden=false;retry.hidden=false;}
+    },true);
+  </script>
+  <script id="rr-access-bundle" src="/assets/deviceAccessBundle.js" defer></script>
 </head>
 <body>
   <main class="device-card">
     <header><img src="/assets/img/logo.svg" alt="" width="42" height="42"><div><h1>RR Metrics</h1><p>Device access</p></div></header>
     <p id="device-status" role="status">Checking access…</p>
     <p id="device-error" role="alert" hidden></p>
+    <a id="device-retry" href="/device-access" hidden>Reload device access</a>
     <section id="device-login" hidden>
       <h2>Unlock RR Metrics</h2>
       <p>Use Windows Hello, Face ID or another registered passkey. The session also unlocks Live and Practice trading where enabled.</p>

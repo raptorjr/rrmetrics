@@ -1,3 +1,7 @@
+## Startup recovery
+
+- Display a self-contained startup screen before the main bundle loads; distinguish bundle load failure, initialization failure, render failure, and slow startup with safe diagnostic codes. Offer reload, dashboard and device access without resetting local data. Start React when the DOM is ready, not after all resources load; contain React render failures outside the application. Device access also shows a reload option if its bundle fails. No authentication or push registration changes.
+
 ## Compact desktop price notifications
 
 - Reuse the chart toolbar bell for the application-owned notification list. Create a touch notification from the selected horizontal drawing and highlight its row; existing notifications are highlighted without duplication. Show market price, originating timeframe, status, edit/delete, and manual level entry. Keep ordinary drawing identity/style and exact-contract scope. Existing directional notifications retain their condition. Desktop first; mobile chart toolbar adaptation deferred.

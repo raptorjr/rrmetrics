@@ -12,13 +12,71 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <script>document.documentElement.setAttribute('data-theme',localStorage.getItem('theme')||'dark')</script>
+  <script>try{document.documentElement.setAttribute('data-theme',localStorage.getItem('theme')==='light'?'light':'dark')}catch(e){document.documentElement.setAttribute('data-theme','dark')}</script>
+  <style>
+    html{background:#101419;color:#e7ebf0}html[data-theme="light"]{background:#f5f7fa;color:#202733}
+    #rr-startup{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:20px;background:#101419;color:#e7ebf0;font:15px/1.5 system-ui,sans-serif;box-sizing:border-box;overflow:auto}
+    html[data-theme="light"] #rr-startup{background:#f5f7fa;color:#202733}
+    #rr-startup[hidden],#rr-startup-actions[hidden]{display:none!important}
+    #rr-startup-card{width:100%;max-width:420px;border:1px solid #697584;border-radius:12px;padding:24px;box-sizing:border-box}
+    #rr-startup h1{font-size:21px;margin:0 0 12px}#rr-startup p{margin:8px 0}
+    #rr-startup-actions a{display:inline-block;margin:10px 10px 0 0;padding:8px 12px;border:1px solid currentColor;border-radius:6px;color:inherit;text-decoration:none}
+    #rr-startup-actions small{display:block;margin-top:12px}
+  </style>
 </head>
 <body>
-  <section id="app">
-
+  <section id="rr-startup" aria-label="RR Metrics startup">
+    <div id="rr-startup-card">
+      <h1>RR Metrics</h1>
+      <p id="rr-startup-message" role="status" aria-live="polite">Starting RR Metrics…</p>
+      <div id="rr-startup-actions" hidden>
+        <p>If you have open orders or positions, check them in TopstepX. Reloading does not cancel orders.</p>
+        <a href="/trades" id="rr-startup-reload">Reload</a>
+        <a href="/trades?view=desktop&amp;tab=dashboard">Open dashboard</a>
+        <a href="/device-access">Device access</a>
+        <small>These options do not delete saved settings, passkeys or notification subscriptions.</small>
+      </div>
+      <noscript><p>JavaScript is disabled. Enable it and <a href="/trades" style="color:inherit">reload RR Metrics</a>.</p></noscript>
+    </div>
   </section>
-
-  <script src="/assets/appBundle.js"></script>
+  <section id="app"></section>
+  <script>
+    (function(){
+      var shell=document.getElementById('rr-startup'),message=document.getElementById('rr-startup-message'),actions=document.getElementById('rr-startup-actions'),app=document.getElementById('app');
+      var state='loading',timer=null;
+      var messages={
+        'RR-BOOT-ASSET':'The application files could not be loaded.',
+        'RR-BOOT-SCRIPT':'The application could not initialize.',
+        'RR-BOOT-RENDER':'The application encountered a screen error.',
+        'RR-BOOT-TIMEOUT':'RR Metrics is taking longer than expected to start.'
+      };
+      function show(code,fatal){
+        if(state==='failed'||(!fatal&&state==='ready'))return;
+        if(fatal){state='failed';clearTimeout(timer);app.style.display='none';}
+        shell.hidden=false;actions.hidden=false;
+        message.setAttribute('role',fatal?'alert':'status');
+        message.textContent=messages[code]+' ('+code+')';
+        shell.setAttribute('data-startup-code',code);
+      }
+      function ready(){
+        if(state==='failed')return;
+        state='ready';clearTimeout(timer);shell.hidden=true;
+      }
+      function onError(event){
+        if(state!=='loading')return;
+        if(event.target===document.getElementById('rr-app-bundle'))show('RR-BOOT-ASSET',true);
+        else if(event.target===window)show('RR-BOOT-SCRIPT',true);
+      }
+      window.addEventListener('error',onError,true);
+      // Rejections may come from optional background work. Only a failed
+      // render or a bundle error is fatal; the watchdog covers a stalled boot.
+      window.rrStartup={ready:ready,fail:function(){show('RR-BOOT-RENDER',true);}};
+      timer=setTimeout(function(){show('RR-BOOT-TIMEOUT',false);},20000);
+      document.getElementById('rr-startup-reload').addEventListener('click',function(event){
+        event.preventDefault();window.location.reload();
+      });
+    })();
+  </script>
+  <script id="rr-app-bundle" src="/assets/appBundle.js" defer></script>
 </body>
 </html>

@@ -563,13 +563,28 @@ const App = () => {
   );
 };
 
+// Keep the recovery screen outside the React tree. A failing render must
+// not leave trading controls visible or require clearing browser storage.
+class StartupBoundary extends React.Component {
+  constructor(props){super(props);this.state={failed:false};}
+  static getDerivedStateFromError(){return {failed:true};}
+  componentDidCatch(){window.rrStartup?.fail();}
+  componentDidMount(){if(!this.state.failed)window.rrStartup?.ready();}
+  render(){return this.state.failed?null:this.props.children;}
+}
+
 const init = () => {
-  // Clean up any leftover OAuth hash fragments from the URL.
-  if (window.location.hash) {
-    window.history.replaceState(null, '', window.location.pathname);
-  }
-  const root = createRoot(document.getElementById('app'));
-  root.render(<ConfirmationProvider><CsvSandboxProvider><App /></CsvSandboxProvider></ConfirmationProvider>);
+  try{
+    // Clean up any leftover OAuth hash fragments from the URL.
+    if (window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname+window.location.search);
+    }
+    const root = createRoot(document.getElementById('app'));
+    root.render(<StartupBoundary><ConfirmationProvider><CsvSandboxProvider><App /></CsvSandboxProvider></ConfirmationProvider></StartupBoundary>);
+  }catch(e){window.rrStartup?.fail();}
 };
 
-window.onload = init;
+// The bundle is deferred. Do not wait for fonts, images or window.load,
+// which may be delayed indefinitely in a suspended or slow mobile PWA.
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});
+else init();
