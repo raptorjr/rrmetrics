@@ -168,6 +168,9 @@ async function verifyPreview() {
     assert.deepEqual(requestedTimeframes,['1d','1d','1h','2h','4h','1d']);
     assert.deepEqual(errors, []);
     await dialog.getByRole('button', { name: 'Close' }).click();
+    // The prior 840px viewport tests the responsive history modal, not the
+    // full desktop header. At narrower widths the market slot scrolls.
+    await page.setViewportSize({width:1440,height:900});
     await page.getByRole('button', { name: 'Open Live fixture' }).click();
     const liveStatus = page.locator('[data-live-workspace] [data-rr-history-status]');
     const marketStrip=page.locator('[data-rr-market-daily-strip]');
@@ -185,6 +188,10 @@ async function verifyPreview() {
     // change the percentage slot width or move the centered account.
     const headerGeometry=await percentCell.evaluate(el=>{const old=el.textContent,account=document.querySelector('[data-fixture-account]'),positions=[];for(const value of ['—','-12.34%','+0.01%']){el.textContent=value;positions.push([el.getBoundingClientRect().width,account.getBoundingClientRect().x]);}el.textContent=old;return positions;});
     assert.ok(headerGeometry.every(([width,x])=>Math.abs(width-stableBefore.width)<1&&Math.abs(x-account.x)<1));
+    await page.setViewportSize({width:840,height:650});
+    const narrowSlot=await page.locator('[data-rr-market-strip-slot]').boundingBox(),narrowAccount=await page.locator('[data-fixture-account]').boundingBox();
+    assert.ok(narrowSlot.x+narrowSlot.width<=narrowAccount.x+1,'Scrollable market slot must not overlap account at narrow width');
+    await page.setViewportSize({width:1440,height:900});
     assert.equal(await page.getByRole('checkbox',{name:/Representative continuous history/}).count(),0);
     const providerSwitch=page.getByRole('switch',{name:'Connect Fixture provider'});
     assert.equal(await providerSwitch.getAttribute('aria-checked'),'false');
