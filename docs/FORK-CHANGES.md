@@ -1,3 +1,7 @@
+## Mobile refinement and shared Live relay
+
+- Remove redundant mobile status text, prioritize Auto in compact native chart status bar, allow multiple authorized browser consumers of the shared Market Hub and reuse recent account snapshots during local refresh cooldown.
+
 ## Mobile Live chart persistence
 
 - Restore and automatically save a separate profile-backed single-chart phone layout; inherit the active desktop chart initially and preserve desktop geometry. Shared drawings remain independent.

@@ -1098,3 +1098,9 @@
  .rr-live-account-selector select{min-height:40px;font-size:14px}
  .rr-live-header-icon{width:40px;height:40px}
 }
+
+/* Reserve the compact phone status bar for essential connection state and Auto.
+   More chart options restores the remaining native scale controls. */
+[data-rr-compact-chart][data-rr-mobile-live] .tcw-status-scale-btn:not([data-scale="auto"]){display:none!important}
+[data-rr-compact-chart][data-rr-mobile-live] .tcw-status-scale{flex-shrink:0}
+[data-rr-compact-chart][data-rr-mobile-live] .tcw-status-scale-btn[data-scale="auto"]{min-width:36px;min-height:28px;touch-action:manipulation}

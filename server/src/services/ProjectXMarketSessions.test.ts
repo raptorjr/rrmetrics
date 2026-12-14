@@ -58,3 +58,13 @@ test('disabled provider and expired token refuse background or browser leases',a
  assert.equal(f.opened(),0);
  }finally{f.sessions.close();f.db.close();}
 });
+
+test('two browser consumers and scanner receive the same market feed; one browser disconnect does not close it',async()=>{
+ const f=fixture();try{
+ const phone=f.sessions.acquire(f.input,['A'],()=>true,()=>{})!;assert.ok(await phone.ready);
+ const desktop=f.sessions.acquire(f.input,['A'],()=>true,()=>{})!;assert.ok(await desktop.ready);
+ const scanner=f.sessions.acquire(f.input,['A'],()=>true,()=>{})!;assert.ok(await scanner.ready);
+ assert.equal(f.opened(),1);desktop.release();await flush();assert.equal(f.closed(),0);
+ phone.release();await flush();assert.equal(f.closed(),0);scanner.release();await flush();assert.equal(f.closed(),1);
+ }finally{f.sessions.close();f.db.close();}
+});

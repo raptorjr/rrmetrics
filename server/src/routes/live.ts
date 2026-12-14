@@ -105,6 +105,9 @@ live.post('/api/live/selection',async c=>{
 // Share the existing journal token inside Babylon only. Explicitly refuse
 // expiry/rejection rather than calling Auth/loginKey or Auth/validate.
 const mirrorActive=new Set<string>(),mirrorNext=new Map<string,{until:number;source:'local'|'provider';endpoint?:string}>();
+// Short-lived authoritative successful snapshots, reusable by authorized
+// browsers during the same provider refresh interval. Never renew their age.
+const mirrorResponses=new Map<string,{owner:string;token:string;monitorKey:string;at:number;until:number;response:Record<string,unknown>}>();
 const mirrorAccounts=new Map<string,{owner:string;ids:number[];monitored:number[];practiceEvidenceAccountIds:number[];managementAnchors:ManagementAnchor[];at:number;historyAfter:number|null}>();
 // Local database only; deliberately independent of provider rate limits.
 live.post('/api/live/journal-statistics',async c=>{
@@ -251,7 +254,7 @@ live.post('/api/live/mirror-settings',async c=>{
 });
 // WebSockets are an explicit read-only test mode. Never open either hub
 // for REST connections or silently re-authenticate on a stream failure.
-const userStreamActive=new Set<string>(),marketStreamActive=new Set<string>();
+const userStreamActive=new Set<string>();
 live.post('/api/live/mirror-events',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId;
  if(body?.transport!=='websocket'||typeof id!=='string'||!id||id.length>128)return c.json({error:'Explicit WebSocket mode required.'},400);
@@ -312,11 +315,16 @@ live.post('/api/live/mirror',async c=>{
  const now=Date.now();
  for(const [key,entry] of mirrorNext)if(entry.until<=now&&!mirrorActive.has(key))mirrorNext.delete(key);
  for(const [key,value] of mirrorAccounts)if(now-value.at>120_000)mirrorAccounts.delete(key);
+ for(const [key,value] of mirrorResponses)if(value.until<=now)mirrorResponses.delete(key);
  const limited=(code:'mirror_busy'|'mirror_cooldown'|'provider_rate_limited',retryAfterMs:number,endpoint?:string)=>{
   c.header('Retry-After',String(Math.ceil(retryAfterMs/1000)));
   return c.json({error:code==='provider_rate_limited'?'Topstep rate limit reached.':'Mirror refresh waiting.',code,retryAfterMs,...(endpoint?{endpoint}:{})},429);
  };
  const cooldown=mirrorNext.get(id);
+ const cached=mirrorResponses.get(id);
+ if(cached&&cached.owner===user.id&&cached.until>now&&cooldown?.source!=='provider'&&cached.monitorKey===JSON.stringify(monitorIds(db,id))&&liveRequestAuthorized(c)&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,cached.token)){
+  return c.json({...cached.response,sharedSnapshot:true,nextPollMs:Math.max(1000,cached.until-now),minPollMs:Math.max(1000,cached.until-now)});
+ }
  if(mirrorActive.has(id))return limited('mirror_busy',2000);
  if(cooldown&&cooldown.until>now)return limited(cooldown.source==='provider'?'provider_rate_limited':'mirror_cooldown',cooldown.until-now,cooldown.endpoint);
  mirrorActive.add(id);
@@ -325,7 +333,8 @@ live.post('/api/live/mirror',async c=>{
   const px=await pxConnDb.findByBrokerConnectionId(db,id);
   if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
   const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
-  const result=await readProjectXMirror(token,AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(60_000)]),mirrorProjectXFetch,Date.now,monitorIds(db,id),mirrorAccounts.get(id)?.historyAfter??null);
+  const monitored=monitorIds(db,id),monitorKey=JSON.stringify(monitored);
+  const result=await readProjectXMirror(token,AbortSignal.timeout(60_000),mirrorProjectXFetch,Date.now,monitored,mirrorAccounts.get(id)?.historyAfter??null);
   delay=result.minPollMs;
   if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access has been revoked.'},403);
   if(liveStoredTokenState(db,id,px.access_token)!=='current')return c.json({error:'Provider session changed; refresh account snapshot.'},409);
@@ -336,7 +345,10 @@ live.post('/api/live/mirror',async c=>{
    return {...a,practiceEligible:result.practiceEvidenceAccountIds.includes(a.id),displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
   });
   const {practiceEvidenceAccountIds:_practiceEvidenceAccountIds,...publicResult}=result;
-  return c.json({...publicResult,accounts,managementAnchors:managementAnchors.map(publicManagementAnchor)});
+  const response={...publicResult,accounts,managementAnchors:managementAnchors.map(publicManagementAnchor)};
+  if(mirrorResponses.size>=128&&!mirrorResponses.has(id))mirrorResponses.delete(mirrorResponses.keys().next().value!);
+  mirrorResponses.set(id,{owner:user.id,token:px.access_token,monitorKey,at:Date.now(),until:Date.now()+delay,response});
+  return c.json(response);
  }catch(e){
   if(e instanceof ProjectXBudgetError){delay=e.retryAfterMs;source=e.source;endpoint=e.source==='provider'?e.route:undefined;return limited(source==='provider'?'provider_rate_limited':'mirror_cooldown',delay,endpoint);}
   if(e instanceof MirrorError){
@@ -651,14 +663,11 @@ live.post('/api/live/market-events',async c=>{
  const marketKey=marketConnectionKey(username);
  const limited=()=>{const retryAfterMs=projectXMarketSessions.cooldown(marketKey);c.header('Retry-After',String(Math.ceil(retryAfterMs/1000)));return c.json({error:'Market Hub connection limit reached.',retryAfterMs},429);};
  if(projectXMarketSessions.cooldown(marketKey)>0)return limited();
- if(marketStreamActive.has(marketKey))return c.json({error:'A Market stream is already open for this provider user.'},409);
  const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
  if(projectXMarketSessions.cooldown(marketKey)>0)return limited();
- if(marketStreamActive.has(marketKey))return c.json({error:'A Market stream is already open for this provider user.'},409);
  const accessAuthorized=()=>liveRequestAuthorized(c)&&liveProviderEnabled(db,id);
  const authorized=()=>accessAuthorized()&&liveStoredTokenCurrent(db,id,px.access_token!);
  if(!authorized())return c.json({error:'Live access unavailable.'},403);
- marketStreamActive.add(marketKey);
  c.header('X-Accel-Buffering','no');
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createProjectXNoticeBuffer();
@@ -692,7 +701,7 @@ live.post('/api/live/market-events',async c=>{
    }
    await finish();
   }catch(error){reason=liveStreamFailure(error);await finish().catch(()=>{});}
-  finally{controller.abort();lease?.release();marketStreamActive.delete(marketKey);}
+  finally{controller.abort();lease?.release();}
  });
 });
 
