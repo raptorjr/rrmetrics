@@ -249,6 +249,15 @@ async function main() {
     // Explicit desktop URL remains a supported escape even on touch screens.
     await phone.goto(origin+'/trades?view=desktop&tab=live');
     await phone.locator('[data-live-workspace]').waitFor();
+    await phone.locator('.rr-live-desktop-header').waitFor();
+    assert.equal(await phone.getByRole('button',{name:'Level Scanner',exact:true}).count(),0);
+    assert.equal(await phone.getByRole('button',{name:'Notifications',exact:true}).count(),0);
+    assert.equal(await phone.getByRole('link',{name:'Open demo',exact:true}).count(),0);
+    await phone.getByRole('button',{name:'Live settings',exact:true}).click();
+    const desktopGear=phone.getByRole('dialog',{name:'Live settings',exact:true});
+    await desktopGear.getByRole('link',{name:'Open demo',exact:true}).waitFor();
+    await desktopGear.getByRole('button',{name:'Monitored accounts',exact:true}).waitFor();
+    await desktopGear.getByRole('button',{name:'Close',exact:true}).click();
     assert.equal(await phone.locator('[data-mobile-trading]').count(),0);
     await touch.send('Emulation.setTouchEmulationEnabled',{enabled:false});
     await touch.detach();

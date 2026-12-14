@@ -8,7 +8,7 @@ const {restoreReplayGridViews,syncReplayJumpViews,resolveLiveView,captureLiveGri
 const {liveChartUpdate,replaceLiveChartSeries}=require('../../utils/liveChartUpdates');
 const {liveChartStatus,liveCandleNotice,liveCountdownTimeframe}=require('../../utils/liveChartStatus');
 const {liveHistoryWarnings}=require('../../utils/liveHistoryWarnings');
-const {marketDailyChange}=require('../../utils/marketDailyChange');
+const {marketDailyChange,stableLiveDailyDisplay}=require('../../utils/marketDailyChange');
 const MarketDailyStrip=require('../shared/MarketDailyStrip');
 const useReplayMarketDailyChanges=require('../shared/useReplayMarketDailyChanges');
 const {captureDrawingDiagnostics}=require('../../utils/liveDrawingDiagnostics');
@@ -876,12 +876,16 @@ const ReplayTradeCanvasGrid = ({
   }));
   const masked=!!practiceSession?.mask?.shiftPrices;
   const pagedDaily=useReplayMarketDailyChanges(marketDailyInputs,replayTime,!liveMode,masked);
+  const liveDailyDisplayRef=useRef(new Map());
   const marketDailyRows=marketDailyInputs.map(({symbol,index,market,series,active})=>{
-    const change=!liveMode&&series?.loader?.readBarAtOrBefore
+    const at=liveMode?Math.floor(Date.now()/1000):replayTime;
+    let change=!liveMode&&series?.loader?.readBarAtOrBefore
       ?pagedDaily.get(symbol)??null
-      :marketDailyChange({market,series,live:liveMode,at:liveMode?Math.floor(Date.now()/1000):replayTime});
+      :marketDailyChange({market,series,live:liveMode,at});
+    if(liveMode){const key=JSON.stringify([chartAlertSourceId,market?.key,symbol]),result=stableLiveDailyDisplay(liveDailyDisplayRef.current.get(key),{market,series,change,at});if(result.record)liveDailyDisplayRef.current.set(key,result.record);else liveDailyDisplayRef.current.delete(key);change=result.change;}
     return {symbol,index,change:!liveMode&&masked&&change?{...change,source:'Prior regular session close · shifted practice prices'}:change,active};
   });
+  if(liveDailyDisplayRef.current.size>32){const keys=new Set(marketDailyInputs.map(({market,symbol})=>JSON.stringify([chartAlertSourceId,market?.key,symbol])));for(const key of liveDailyDisplayRef.current.keys())if(!keys.has(key))liveDailyDisplayRef.current.delete(key);}
   const historyWidgets=liveMode&&hostStatus?marketWidgets:[];
   const historySummary=liveHistoryWarnings(historyWidgets.map((widget,index)=>{
     const symbol=widget.getSymbol(),timeframe=widget.getTimeframe();

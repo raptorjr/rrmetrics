@@ -1,3 +1,7 @@
+## Desktop Live header refinement
+
+- Move desktop scanner/notification/demo links into the settings gear, remove redundant connected execution text, reserve the daily percentage width and keep account header independent of market strip changes. Hold recent verified daily values during brief missing data, visibly stale.
+
 ## Drawing drag synchronization fix
 
 - Use TradeCanvas preview `b5b8266` which emits the final drawing update when a native drag completes, allowing shared drawings and existing linked scanner alerts to persist their moved coordinates. Keep chart alert controls hidden.

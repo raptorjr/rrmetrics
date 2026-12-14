@@ -1107,3 +1107,9 @@
 [data-rr-compact-chart][data-rr-mobile-live] .tcw-status-market{min-width:0;overflow:hidden;text-overflow:ellipsis}
 [data-rr-compact-chart][data-rr-mobile-live] .tcw-status-host{min-width:0;overflow:hidden;text-overflow:ellipsis}
 [data-rr-compact-chart][data-rr-mobile-live] .tcw-status-scale-btn[data-scale="auto"]{min-width:36px;min-height:28px;touch-action:manipulation}
+
+/* Keep the Live account group centered independently of its changing market strip. */
+.rr-live-desktop-header{grid-template-columns:minmax(0,1fr) minmax(0,55%) minmax(0,1fr)}
+.rr-live-desktop-gear{width:34px;height:34px}
+[data-rr-daily-percent],.rr-mobile-daily-change{display:inline-block;width:9ch;flex:none;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rr-mobile-daily-change{width:7.5ch}

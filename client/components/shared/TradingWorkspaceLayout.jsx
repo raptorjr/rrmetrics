@@ -1,8 +1,8 @@
 const React=require('react');
 // Shared Virtual/Live workspace geometry. Hosts own lifecycle and data.
-function TradingWorkspaceHeader({left,account,right,mobile=false,accountSelector}){
+function TradingWorkspaceHeader({left,account,right,mobile=false,accountSelector,liveDesktop=false}){
  if(mobile&&accountSelector)return <header className="rr-live-mobile-header shrink-0 border-b border-border bg-bg-surface"><div data-live-header-connections>{left}</div><div data-live-header-selector>{accountSelector}</div><div data-live-header-settings>{right}</div><div data-live-header-summary>{account}</div></header>;
- return <header className={(mobile?"rr-mobile-header ":"")+"shrink-0 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-bg-surface px-3 py-2"}><div className="flex min-w-0 items-center gap-3"><div className="shrink-0">{left}</div><div className="min-w-0 max-w-[40vw] overflow-x-auto empty:hidden" data-rr-market-strip-slot/></div>{account}<div className="flex min-w-0 justify-end items-center gap-2">{right}</div></header>;
+ return <header className={(mobile?"rr-mobile-header ":liveDesktop?"rr-live-desktop-header ":"")+"shrink-0 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-bg-surface px-3 py-2"}><div className="flex min-w-0 items-center gap-3"><div className="shrink-0">{left}</div><div className="min-w-0 max-w-[40vw] overflow-x-auto empty:hidden" data-rr-market-strip-slot/></div>{account}<div className="flex min-w-0 justify-end items-center gap-2">{right}</div></header>;
 }
 function TradingWorkspaceBody({chart,sidebar,mobile=false}){
  return <div className={mobile?"rr-mobile-body":"flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_300px] gap-1 overflow-auto"}><div data-rr-mobile-section="trade" className={(mobile?"rr-mobile-chart ":"min-h-[320px] lg:min-h-0 ")+"relative flex flex-col min-w-0 overflow-hidden bg-bg-surface"}>{chart}</div><aside className={mobile?"rr-mobile-ticket":"min-h-0 overflow-y-auto flex flex-col gap-2 p-1 bg-bg-page"}>{sidebar}</aside></div>;

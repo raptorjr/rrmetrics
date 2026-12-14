@@ -129,3 +129,20 @@ test('daily percentage remains visibly stale through bounded relay recovery, not
  assert.equal(marketDailyChange({market:exact,series:resumed,live:true,at:at+6}).percent,4);
  assert.equal(marketDailyChange({market:exact,series:resumed,live:true,at:at+6}).stale,undefined);
 });
+
+test('same-session live percentage does not flash unavailable on transient incomplete series, but never refreshes stale age',()=>{
+ const {stableLiveDailyDisplay}=require('./marketDailyChange');
+ const exact={...market,key:'CON.F.US.MGC.G27'},series={status:'Connected',receivedAt:at*1000,price:103,sessionQuote:{ms:at*1000,previousClose:100}};
+ const change=marketDailyChange({market:exact,series,live:true,at});
+ const first=stableLiveDailyDisplay(null,{market:exact,series,change,at});assert.equal(first.change.percent,3);
+ for(const status of ['Connected','REST candles','Connecting WebSocket market stream','WebSocket · waiting for market data']){
+  const next=stableLiveDailyDisplay(first.record,{market:exact,series:{status},change:null,at:at+5});
+  assert.equal(next.change.percent,3);assert.equal(next.change.stale,true);assert.equal(next.record,first.record);
+ }
+ for(const status of ['Provider session revoked','WebSocket disconnected · reconnect manually','Disconnected']){
+  assert.equal(stableLiveDailyDisplay(first.record,{market:exact,series:{status},change:null,at:at+5}).change,null);
+ }
+ assert.equal(stableLiveDailyDisplay(first.record,{market:exact,series:{status:'Connected'},change:null,at:at+61}).change,null);
+ assert.equal(stableLiveDailyDisplay(first.record,{market:{...exact,key:'other'},series,change:null,at:at+5}).change,null);
+ assert.equal(stableLiveDailyDisplay(first.record,{market:exact,series,change:null,at:ts('2026-12-09T23:01:00Z')}).change,null);
+});

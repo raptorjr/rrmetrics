@@ -24,7 +24,7 @@ function LiveFixture(){
   const diagnostics=React.useRef(null);
   window.liveFixtureChart=()=>diagnostics.current?.().charts[0];
   return <section data-live-workspace="true" className="relative flex flex-col" style={{height:500}}>
-    <TradingWorkspaceHeader left={<button type="button">Connections fixture</button>} account={<div data-fixture-account>Account fixture</div>}/>
+    <TradingWorkspaceHeader liveDesktop left={<button type="button">Connections fixture</button>} account={<div data-fixture-account>Account fixture</div>}/>
     <Grid liveMode hostStatus fullHeight dailyCandleDiagnosticsRef={diagnostics} ticker="MGC" executionMarket={market} markets={[market]}
       marketSeries={series} baseCandles={[current]} baseTimeframe="1m" timeframe="1d"
       availableTimeframes={market.availableTimeframes} replayTime={cutoff+3600}

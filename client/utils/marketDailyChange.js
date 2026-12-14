@@ -128,4 +128,17 @@ function sameReplayDailyContext(a,b){
 function selectReplayDailyChange(record,target){
  return sameReplayDailyContext(record?.context,target)&&record.context.at<=target.at?record.change:null;
 }
-module.exports={marketDailyChange,retainSessionQuote,retainMarketObservation,restoreMarketDailyState,pagedReplayDailyChange,replayDailyChangeContext,sameReplayDailyContext,selectReplayDailyChange};
+// UI-only memory: retain the last verified same-contract/session percentage
+// during a temporary missing observation or reference. Never extend the
+// original observation age, never use this record for execution.
+function stableLiveDailyDisplay(previous,{market,series,change,at}){
+ const session=regularDailySession(market?.instrument,at*1000);
+ const key=market?.key,scope=key&&session?key+'|'+session.label:null;
+ const receivedAt=series?.dailyChangeObservation?.receivedAt??series?.receivedAt;
+ if(change){return {change,record:scope&&Number.isFinite(receivedAt)?{scope,receivedAt,change}:null};}
+ const status=series?.status??'';
+ const recovering=!series||status==='Connected'||status==='REST candles'||status==='WebSocket · waiting for market data'||status==='Connecting WebSocket market stream'||series?.dailyChangeRecovering===true||/initial volume provisional|first candle partial|initial candle unverified/i.test(status);
+ if(!scope||previous?.scope!==scope||!recovering||/revoked|reconnect manually|authentication|unauthorized|overflow/i.test(status)||at*1000-previous.receivedAt>60000||previous.receivedAt>at*1000+1000)return {change:null,record:null};
+ return {change:{...previous.change,stale:true},record:previous};
+}
+module.exports={stableLiveDailyDisplay,marketDailyChange,retainSessionQuote,retainMarketObservation,restoreMarketDailyState,pagedReplayDailyChange,replayDailyChangeContext,sameReplayDailyContext,selectReplayDailyChange};

@@ -179,6 +179,12 @@ async function verifyPreview() {
     const strip=await marketStrip.boundingBox(),account=await page.locator('[data-fixture-account]').boundingBox();
     assert.ok(connections.x+connections.width<=strip.x&&strip.x+strip.width<=account.x,'Market strip must be between connections and account');
     assert.ok(Math.abs(connections.y+connections.height/2-strip.y-strip.height/2)<2&&Math.abs(account.y+account.height/2-strip.y-strip.height/2)<2,'Header groups must be vertically aligned');
+    const percentCell=marketStrip.locator('[data-rr-daily-percent]');
+    const stableBefore=await percentCell.boundingBox();
+    // DOM-only width regression: missing/negative/positive text must not
+    // change the percentage slot width or move the centered account.
+    const geometry=await percentCell.evaluate(el=>{const old=el.textContent,account=document.querySelector('[data-fixture-account]'),positions=[];for(const value of ['—','-12.34%','+0.01%']){el.textContent=value;positions.push([el.getBoundingClientRect().width,account.getBoundingClientRect().x]);}el.textContent=old;return positions;});
+    assert.ok(geometry.every(([width,x])=>Math.abs(width-stableBefore.width)<1&&Math.abs(x-account.x)<1));
     assert.equal(await page.getByRole('checkbox',{name:/Representative continuous history/}).count(),0);
     const providerSwitch=page.getByRole('switch',{name:'Connect Fixture provider'});
     assert.equal(await providerSwitch.getAttribute('aria-checked'),'false');
@@ -415,12 +421,13 @@ async function verifyPreview() {
     await hiddenFixture.scrollIntoViewIfNeeded();
     const ordinaryRay=await page.evaluate(()=>{
       const chart=window.scannerChart(),bars=chart.getData(),bar=bars[Math.floor(bars.length/2)];
+      chart.setAutoScale(true);chart.setVisibleRange(bars[0].time,bars.at(-1).time);
       return chart.addDrawing({type:'horizontalRay',anchors:[{time:bar.time,price:bar.close}],style:{color:'#f3db3c'}});
     });
     for(let i=0;i<100&&!sharedDrawings.drawings.some(d=>d.id===ordinaryRay);i++)await page.waitForTimeout(50);
     const originalRay=sharedDrawings.drawings.find(d=>d.id===ordinaryRay);
     assert.ok(originalRay,'ordinary ray persisted before gesture');
-    await page.waitForFunction(id=>{const r=window.scannerChart().getDrawingRect(id);return r&&r.width>40;},ordinaryRay);
+    await page.waitForFunction(id=>{const r=window.scannerChart().getDrawingRect(id);return r&&r.width>40;},ordinaryRay).catch(async e=>{throw Error(e.message+'; ray viewport '+JSON.stringify(await page.evaluate(id=>{const c=window.scannerChart();return {drawing:c.getDrawings().find(d=>d.id===id),plot:c.getPlotRect(),rect:c.getDrawingRect(id),visible:c.viewport.getState().visibleRange,priceRange:c.viewport.getState().priceRange,first:c.getData()[0],last:c.getData().at(-1)};},ordinaryRay)));});
     const point=await page.evaluate(id=>{
       const chart=window.scannerChart(),rect=chart.getDrawingRect(id),plot=chart.getPlotRect(),host=chart.container.getBoundingClientRect();
       if(!rect||rect.width<40)throw Error('ray is not visible for drag');

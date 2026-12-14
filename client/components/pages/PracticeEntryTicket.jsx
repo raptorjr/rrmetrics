@@ -296,8 +296,8 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
   {reservation?.busy&&!reservation.owned&&<p role="status" className="text-xs text-warning">Another device has an active or unresolved RR order operation. Charts remain live.</p>}
   {reservation?.canRetryRelease&&reservation.owned&&!busy&&!settling&&!blocked&&<p role="status" className="text-xs text-warning">Shared reservation awaiting release. <button type="button" className="underline" onClick={()=>void guard.retryRelease().then(()=>guard.status()).then(setReservation).catch(e=>setError(e.message))}>Retry release</button></p>}
   {reservation?.localReservation&&!reservation.sameScope&&<p role="status" className="text-xs text-warning">Reopen the earlier account and market to resolve its execution reservation.</p>}
-  {(!mobile||!connected||session.current?.recoveryOnly&&!blocked)&&<div className="flex items-center justify-between gap-2 text-xs px-1">
-   {(!mobile||!connected)&&<span className="text-text-secondary">{connected?'Practice execution connected':'Practice device execution'}</span>}
+  {(!connected||session.current?.recoveryOnly&&!blocked)&&<div className="flex items-center justify-between gap-2 text-xs px-1">
+   {!connected&&<span className="text-text-secondary">Practice device execution</span>}
    {connected&&session.current?.recoveryOnly&&!blocked?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Resume trading</button>:!connected&&!busy&&error?<button type="button" className={button} disabled={!secure||!(blocked?recoverable:ready)} onClick={()=>{autoBindAttempt.current=true;void connect();}}>Retry connection</button>:!connected&&busy?<span className="text-text-secondary">Connecting…</span>:null}
   </div>}
   {!connected&&!busy&&!blocked&&!ready&&<p role="status" className="text-xs text-text-secondary">Connect unavailable · waiting for synchronized account data.</p>}
