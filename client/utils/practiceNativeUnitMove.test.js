@@ -138,7 +138,8 @@ function batchFixture({count=3,mode='success'}={}){
  const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
  const locks={request:async(_n,_o,fn)=>{if(lock)return fn(null);lock=true;try{return await fn({name:'fixture'});}finally{lock=false;}}};
  const guard=createPracticeSubmissionGuard({storage,locks,nonce:()=>String(++serial)}),other=createPracticeSubmissionGuard({storage,locks,nonce:()=>String(++serial)});
- const engine=createPracticeExecution({read:async()=>{reads++;if(lock)await assert.rejects(other.runNew(()=>assert.fail('interleaved browser send')));if(mode==='rate-before'&&reads===2||mode==='rate-after'&&sends===1&&clears===0)throw Error('HTTP 429');return state;},now:()=>at,durable:true,signal:signal.signal,
+ const engine=createPracticeExecution({read:async()=>{reads++;if(lock)await assert.rejects(other.runNew(()=>assert.fail('interleaved browser send')));if(mode==='rate-before'&&reads===2||mode==='rate-after'&&sends===1&&clears===0||
+   mode==='rate-between'&&clears===1&&sends===1||mode==='rate-second-read'&&clears===1&&sends===2)throw Error('HTTP 429');return state;},now:()=>at,durable:true,signal:signal.signal,
   verifyNativeClose:async()=>{checks++;return true;},getTrailMarketPrice:()=>market,readProtectedCloseEvidence:async()=>state.orders,
   beforeSend:attempt=>guard.mark(attempt),onAcknowledged:attempt=>guard.updateRecord(attempt),onVerified:()=>{
    clears++;guard.clearVerified();
@@ -385,5 +386,24 @@ test('native preview can use a recent exact book without provider checks, and sa
   assert.equal(skipPracticeConfirmation(a,{...defaultConfirmations(),modify:false},engine.requiresSafetyConfirmation(ticket)),true);
   assert.equal(skipPracticeConfirmation(a,defaultConfirmations(),engine.requiresSafetyConfirmation(ticket)),false);
   for(const kind of ['nativeUnitEntry','nativeGroupClose','nativeTargetExit'])assert.equal(skipPracticeConfirmation({kind},{...defaultConfirmations(),modify:false},false),false);
+ }
+});
+
+test('429 after one verified amendment preserves progress and locks only an unresolved send',async()=>{
+ for(const count of [2,3])for(const mode of ['rate-between','rate-second-read']){
+  const f=batchFixture({mode,count}),ticket=await f.engine.previewNativeMove(f.action);
+  const result=await f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket));
+  const unresolved=mode==='rate-second-read',sent=unresolved?2:1;
+  assert.deepEqual(result,{outcome:null,completedSteps:1,totalSteps:count,locked:unresolved,
+   reason:unresolved?'unverified-step':'preflight-stopped'});
+  assert.equal(f.get().clears,1);
+  assert.equal(f.guard.blocked(),unresolved);
+  assert.equal(f.engine.diagnostic().exactAmendmentVerified,false);
+  if(unresolved)assert.equal(f.guard.recovery().record.orderId,ticket.steps[1].orderId);
+  const expected=ticket.steps.slice(0,sent).reduce((state,step)=>
+   applyStep(state,{orderId:step.orderId,limitPrice:step.newPrice}),f.f.original);
+  assert.deepEqual(f.get().state,expected);
+  await assert.rejects(f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket)));
+  assert.equal(f.get().sends,sent);
  }
 });
