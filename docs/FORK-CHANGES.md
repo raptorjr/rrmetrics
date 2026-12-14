@@ -1,3 +1,7 @@
+## Consistent Level Scanner timestamps
+
+- Use RR's shared date/time formatter for the last trade and trigger history timestamps, respecting the saved date format, clock format and display time zone.
+
 ## Notification list refinements
 
 - Close the edit form once its notification disappears from the confirmed server list. Monitoring settings opens above the notification list, preserving the draft and highlight on Close or Escape. Reuse the mobile timeframe quick-picker style for notification editing and manual entry, showing only the desktop chart's favourite timeframes; selecting one never changes the chart interval.

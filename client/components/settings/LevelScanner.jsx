@@ -2,6 +2,7 @@ const React=require('react');
 const {useState,useEffect,useRef}=React;
 const {authFetch}=require('../../helper');
 const {useConfirm}=require('../shared/AppModal');
+const {formatDateTimeEST}=require('../../utils/dateUtils');
 const btn='rounded-lg border border-border bg-bg-input px-3 py-2 text-sm min-h-[44px] disabled:opacity-40';
 const input='block w-full min-w-0 mt-1 rounded-lg border border-border bg-bg-input px-3 py-2 text-base text-text-primary';
 const label='block text-xs text-text-secondary min-w-0';
@@ -11,7 +12,7 @@ const request=async(action,body={},signal)=>{
  const value=await r.json();if(!r.ok)throw Error(value.error||'Level Scanner request failed.');return value;
 };
 const emptyDraft={id:null,sourceId:'',contractId:'',name:'',direction:'above',condition:'touch',timeframe:'1m',level:''};
-const formatTime=value=>Number.isFinite(value)?new Date(value).toLocaleString():'—';
+const formatTime=value=>Number.isFinite(value)?formatDateTimeEST(value):'—';
 const states={disabled:'Monitoring off',idle:'Waiting for armed alerts',connecting:'Connecting',listening:'Subscribed to market feed',retry:'Feed unavailable · retry scheduled',unavailable:'Feed unavailable'};
 function LevelScanner({initialSourceId='',initialContractId='',onNotifications}){
  const askConfirm=useConfirm(),busyRef=useRef(false),refreshRef=useRef(null),mounted=useRef(false);

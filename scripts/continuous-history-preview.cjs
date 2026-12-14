@@ -47,7 +47,7 @@ async function verifyPreview() {
     const navStart=Date.UTC(2026,0,5,15),navEnd=navStart+119*60000,navSource='c'.repeat(64);
     const navBars=Array.from({length:120},(_,i)=>({timestamp:navStart+i*60000,open:20000+i*.25,high:20000+i*.25+.5,low:20000+i*.25-.5,close:20000+i*.25,volume:10}));
     let navRevision=0,navCheckpoint=null,navIndexReads=0;
-    const scanner={liveEnabled:true,schedulerStarted:true,devices:1,sources:[{id:'scanner-fixture',enabled:true,monitoringEnabled:true,monitorState:'listening',subscribedContracts:['CON.F.US.MGC.G27'],contracts:[{contract_id:'CON.F.US.MGC.G27',name:'MGC',tick_size:.1}]}],alerts:[]};
+    const scanner={liveEnabled:true,schedulerStarted:true,devices:1,sources:[{id:'scanner-fixture',enabled:true,monitoringEnabled:true,monitorState:'listening',lastTradeAt:Date.UTC(2026,10,9,23,30),subscribedContracts:['CON.F.US.MGC.G27'],contracts:[{contract_id:'CON.F.US.MGC.G27',name:'MGC',tick_size:.1}]}],alerts:[]};
     let scannerRequests=[],sharedDrawings={revision:0,drawings:[]},mobileLayout=null,touchSequence=0;
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
@@ -104,6 +104,9 @@ async function verifyPreview() {
           const a=scanner.alerts.find(a=>a.id===body.id);assert.ok(a);
           if(a.attached_drawing_id)assert.equal(a.level,body.level);
           Object.assign(a,{level:body.level,timeframe:body.timeframe,status:'armed'});
+        }else if(action==='events'){
+          assert.ok(scanner.alerts.some(a=>a.id===body.id));
+          return route.fulfill({json:{events:[{id:'fixture-event',trade_ms:Date.UTC(2026,10,9,23,45),contract_id:'CON.F.US.MGC.G27',price:3800,level:3800,deliveries:[]}]}});
         }else if(action==='remove'){
           scanner.alerts=scanner.alerts.filter(a=>a.id!==body.id);
         }else if(action==='drawing-change'){
@@ -562,16 +565,29 @@ async function verifyPreview() {
       await timeframePicker.getByRole('button',{name:'15m',exact:true}).click();
       await timeframePicker.waitFor({state:'detached'});
       assert.equal(await page.evaluate(()=>window.scannerWidget().getTimeframe()),'1m');
+      // Both scanner timestamp displays must use RR preferences rather than
+      // the browser locale or local clock (the chosen instant crosses midnight).
+      const previousDatePreferences=await page.evaluate(()=>{
+        const keys=['rrmetrics_date_format','rrmetrics_time_format','rrmetrics_time_zone'];
+        const previous=keys.map(key=>[key,localStorage.getItem(key)]);
+        for(const [key,value] of keys.map((key,i)=>[key,['dmy-dot','24h','Europe/Oslo'][i]]))localStorage.setItem(key,value);
+        return previous;
+      });
       // Opening settings must preserve the list, edit draft and selection.
       await notificationDialog.getByRole('button',{name:'Monitoring settings',exact:true}).click();
       const monitoringDialog=page.getByRole('dialog',{name:'Level Scanner',exact:true});
       await monitoringDialog.locator('[data-level-scanner]').waitFor();
+      await monitoringDialog.getByText('Subscribed to market feed · Last trade 10.11.2026 00:30',{exact:true}).waitFor();
+      await monitoringDialog.locator('[data-level-alert]').first().getByRole('button',{name:'History',exact:true}).click();
+      await monitoringDialog.getByText('10.11.2026 00:45 · CON.F.US.MGC.G27',{exact:true}).waitFor();
       await monitoringDialog.getByRole('button',{name:'Close',exact:true}).click();
       await monitoringDialog.waitFor({state:'detached'});
       await notificationDialog.getByRole('heading',{name:'Edit notification',exact:true}).waitFor();
       assert.equal(await notificationDialog.getByRole('button',{name:'Timeframe',exact:true}).innerText(),'15m');
       await notificationDialog.getByRole('button',{name:'Monitoring settings',exact:true}).click();
       await monitoringDialog.waitFor();
+      await monitoringDialog.getByText('Subscribed to market feed · Last trade 10.11.2026 00:30',{exact:true}).waitFor();
+      await page.evaluate(previous=>{for(const [key,value] of previous){if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,value);}},previousDatePreferences);
       assert.equal(await monitoringDialog.evaluate(el=>el.contains(document.activeElement)||el===document.activeElement),true,'focus must belong to top modal');
       assert.equal(await monitoringDialog.getAttribute('aria-modal'),'true');
       await page.keyboard.press('Escape');
