@@ -13,6 +13,7 @@ import { requiresLogin } from '../middleware/auth';
 import { getDb } from '../db/connection';
 import {liveProviderEnabled,setLiveProviderEnabled} from '../db/live-preferences';
 import {backgroundProjectXImports} from '../services/ProjectXBackgroundImport';
+import {readImportWake} from '../services/ProjectXImportWake';
 
 type HonoEnv = {
   Bindings: Env;
@@ -152,6 +153,7 @@ projectx.get(
           lastSyncTime: bc.last_sync_time,
           autoSyncEnabled: pxConn?.auto_sync_enabled || false,
           autoSyncEventsEnabled: !!pxConn?.auto_sync_events_enabled,
+          autoSyncEventPending: !!pxConn?.auto_sync_events_enabled&&!!readImportWake(serviceClient,bc.id)?.pending,
           autoSyncEventState: pxConn?.auto_sync_events_enabled?backgroundProjectXImports(serviceClient,c.env.ENCRYPTION_KEY).status(bc.id):'disabled',
           autoSyncIntervalMinutes: pxConn?.auto_sync_interval_minutes || 5,
           autoSyncNextAt: pxConn?.auto_sync_next_at || null,
@@ -347,10 +349,11 @@ projectx.post(
     const user = c.get('user');
     const db = c.get('db');
     const body = await c.req.json();
-    const { connectionId, fullHistory: forceFullHistory, forceIncremental } = body as {
+    const { connectionId, fullHistory: forceFullHistory, forceIncremental,eventTriggered } = body as {
       connectionId?: string;
       fullHistory?: boolean;
       forceIncremental?: boolean;
+      eventTriggered?: boolean;
     };
 
     if (!connectionId) {
@@ -388,7 +391,7 @@ projectx.post(
           pxConn.token_expires_at &&
           new Date(pxConn.token_expires_at) < new Date()
         ) {
-          if (!pxConn.username || !pxConn.api_key) {
+          if (eventTriggered===true||!pxConn.username || !pxConn.api_key) {
             return c.json(
               { error: 'ProjectX session expired. Please reconnect your account.', expired: true },
               401,

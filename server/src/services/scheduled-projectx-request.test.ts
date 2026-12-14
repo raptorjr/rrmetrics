@@ -40,3 +40,9 @@ test('internal recovery can request full reconciliation without a new endpoint',
  assert.ok(consumeScheduledProjectXSyncRequest(request));
  assert.deepEqual(await request.json(),{connectionId:'fixture',fullHistory:true});
 });
+
+test('event-triggered imports can refuse credential renewal',async()=>{
+ const request=createScheduledProjectXSyncRequest('fixture',undefined,{eventTriggered:true});
+ assert.ok(consumeScheduledProjectXSyncRequest(request));
+ assert.deepEqual(await request.json(),{connectionId:'fixture',eventTriggered:true});
+});

@@ -97,7 +97,7 @@ const main = async () => {
         });
 
         const response = await Promise.race([
-          app.fetch(createScheduledProjectXSyncRequest(id, controller.signal,{fullHistory:wake.fullHistory}), env),
+          app.fetch(createScheduledProjectXSyncRequest(id, controller.signal,{fullHistory:wake.fullHistory,eventTriggered:wake.trigger==='execution'}), env),
           timeoutPromise,
         ]);
         const result = await response.json() as Record<string, any>;
@@ -114,7 +114,7 @@ const main = async () => {
         // Never acknowledge a newer execution or an unsuccessful attempt.
         if(wake.generation!==null){
           const confirmed=response.ok&&!result.partial&&confirmImportWake(db,id,wake.generation,result.fullReconciliationCompleted===true);
-          if(!confirmed)deferImportWake(db,id,wake.generation,Date.now()+intervalMs);
+          if(!confirmed)deferImportWake(db,id,wake.generation,Date.now()+intervalMs,response.ok&&result.fullReconciliationCompleted===true);
         }
       } catch (error: any) {
         const errorMessage = error?.message || String(error);
@@ -131,7 +131,12 @@ const main = async () => {
     }
   };
 
-  const pollAutoSync = () => runAutoSync().catch(err => console.error('[Topstep Auto Sync] scheduler run failed:', err));
+  let autoSyncPollRunning=false;
+  const pollAutoSync = async()=>{
+    if(autoSyncPollRunning)return;autoSyncPollRunning=true;
+    try{await runAutoSync();}catch(err){console.error('[Topstep Auto Sync] scheduler run failed:',err);}
+    finally{autoSyncPollRunning=false;}
+  };
   pollAutoSync();
   setInterval(pollAutoSync, PROJECTX_AUTO_SYNC_POLL_INTERVAL_MS);
 

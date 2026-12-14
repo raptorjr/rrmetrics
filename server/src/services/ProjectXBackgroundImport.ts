@@ -17,6 +17,8 @@ export class ProjectXBackgroundImport{
  private entries=new Map<string,Entry>();
  private retry=new Map<string,number>();
  private busy=false;
+ private seen=new Set<string>();
+ private stopped=false;
  constructor(private db:Db,private key:string,private sessions=projectXUserSessions,
   private liveEnabled=()=>!!readLiveAccessDigest(),private decode=decrypt,private now=Date.now){}
  private row(id:string){return this.db.prepare(query+' AND b.id=?').get(id) as Row|undefined;}
@@ -31,12 +33,19 @@ export class ProjectXBackgroundImport{
  }
  healthy(id:string){return this.status(id)==='listening';}
  async poll(){
-  if(this.busy)return;this.busy=true;
+  if(this.busy||this.stopped)return;this.busy=true;
   try{
    const now=this.now();
    const rows=this.db.prepare(query+' ORDER BY b.id LIMIT 64').all() as Row[];
    const desired=new Set(rows.map(r=>r.id));
-   for(const [id,e] of this.entries)if(!desired.has(id)||!e.authorized()||e.listening&&!e.lease.current())this.drop(id,e);
+   for(const id of this.seen)if(!desired.has(id))this.seen.delete(id);
+   // Record the pre-restart coverage boundary before a fallback import
+   // can advance last_sync_time, even if the stored token is expired.
+   for(const r of rows)if(!this.seen.has(r.id)){recordImportGap(this.db,r.id,Date.parse(r.last_sync_time??''),now);this.seen.add(r.id);}
+   for(const [id,e] of this.entries)if(!desired.has(id)||!e.authorized()||e.listening&&!e.lease.current()){
+    if(desired.has(id)&&e.listening)recordImportGap(this.db,id,Date.parse(this.row(id)?.last_sync_time??''),now);
+    this.drop(id,e);
+   }
    for(const [id,at] of this.retry)if(!desired.has(id)||at<=now)this.retry.delete(id);
    for(const r of rows){
     const accounts=scope(r);
@@ -50,7 +59,7 @@ export class ProjectXBackgroundImport{
     let entry:Entry|undefined;
     try{
      const token=await this.decode(version,this.key);
-     if(!authorized())continue;
+     if(this.stopped||!authorized())continue;
      const lease=this.sessions.acquire({key:identity,owner:r.owner,sourceId:r.id,version,token,accounts,providerAuthorized,
       observe:(target,args)=>recordImportWake(this.db,r.owner,r.id,version,accounts,target,args,this.now())},authorized,(target,args)=>{
        if(target==='GatewayLogout'){expireLiveProviderToken(this.db,r.id,version);return;}
@@ -70,14 +79,14 @@ export class ProjectXBackgroundImport{
       if(this.entries.get(r.id)!==owned)return;
       if(!authorized()||!lease.current()){this.drop(r.id,owned);return;}
       // Catch up after every connection/restart before reducing polling.
-      recordImportGap(this.db,r.id,Date.parse(this.row(r.id)?.last_sync_time??''),this.now());
+      if(!this.stopped)recordImportGap(this.db,r.id,Date.parse(r.last_sync_time??''),this.now());
       owned.listening=true;
      }).catch(()=>this.drop(r.id,owned));
     }catch{if(entry)this.drop(r.id,entry);else this.retry.set(r.id,this.now()+60000);}
    }
   }finally{this.busy=false;}
  }
- close(){for(const [id,e] of this.entries)this.drop(id,e);this.retry.clear();}
+ close(){this.stopped=true;for(const [id,e] of this.entries)this.drop(id,e);this.retry.clear();this.seen.clear();}
 }
 let runtime:ProjectXBackgroundImport|undefined;
 export function backgroundProjectXImports(db:Db,key:string){return runtime??=new ProjectXBackgroundImport(db,key);}

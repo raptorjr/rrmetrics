@@ -4,11 +4,11 @@
 const scheduledRequests = new WeakSet<Request>();
 const syncUrl = 'http://localhost/api/projectx/sync';
 
-export function createScheduledProjectXSyncRequest(connectionId: string, signal?: AbortSignal, options?: {fullHistory?:boolean}): Request {
+export function createScheduledProjectXSyncRequest(connectionId: string, signal?: AbortSignal, options?: {fullHistory?:boolean;eventTriggered?:boolean}): Request {
   const request = new Request(syncUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ connectionId, ...(options?.fullHistory?{fullHistory:true}:{}) }),
+    body: JSON.stringify({ connectionId, ...(options?.fullHistory?{fullHistory:true}:{}), ...(options?.eventTriggered?{eventTriggered:true}:{}) }),
     signal,
   });
   scheduledRequests.add(request);

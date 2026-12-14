@@ -331,7 +331,8 @@ CREATE TABLE IF NOT EXISTS projectx_import_wake (
   pending INTEGER NOT NULL,
   due_ms INTEGER NOT NULL,
   earliest_trade_ms INTEGER NOT NULL,
-  last_signature TEXT NOT NULL
+  last_signature TEXT NOT NULL,
+  full_retry_after_ms INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS projectx_import_evidence (
   source_id TEXT NOT NULL REFERENCES projectx_import_wake(source_id) ON DELETE CASCADE,
