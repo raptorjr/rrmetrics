@@ -395,9 +395,24 @@ async function verifyPreview() {
     assert.equal(scanner.alerts[0].level,3821);
     await page.getByRole('button',{name:'Close scanner chart fixture'}).click();
     await page.evaluate(()=>{delete window.scannerChart;});
+    // Production default: no selection panel, no chart resize when a line
+    // is selected; existing linked alerts still synchronize.
+    await page.setViewportSize({width:1290,height:900});
+    await page.getByRole('button',{name:'Open scanner chart fixture'}).click();
+    await page.waitForFunction(id=>window.scannerChart?.()?.getDrawings().some(d=>d.id===id&&d.anchors[0].price===3821),link);
+    const hiddenFixture=page.locator('[data-scanner-chart-fixture] .tcw-grid');
+    const beforeSelection=await hiddenFixture.boundingBox();
+    await page.evaluate(id=>window.scannerChart().selectDrawing(id),link);
+    assert.equal(await page.getByRole('button',{name:'Manage drawing alert'}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Set price alert on drawing'}).count(),0);
+    assert.deepEqual(await hiddenFixture.boundingBox(),beforeSelection);
+    await page.getByRole('button',{name:'Close scanner chart fixture'}).click();
+    await page.evaluate(()=>{delete window.scannerChart;});
     await page.setViewportSize({width:393,height:852});
     await page.getByRole('button',{name:'Open scanner chart fixture'}).click();
     await page.waitForFunction(id=>window.scannerChart?.()?.getDrawings().some(d=>d.id===id&&d.anchors[0].price===3821),link);
+    await page.evaluate(id=>window.scannerChart().selectDrawing(id),link);
+    assert.equal(await page.getByRole('button',{name:'Manage drawing alert'}).count(),0);
     const symbol=page.locator('[data-scanner-chart-fixture] .rr-mobile-chart-symbol');
     await symbol.locator('[data-mobile-daily-change]').waitFor();
     const geometry=await symbol.evaluate(el=>{const n=el.querySelector('.rr-mobile-symbol-name'),p=el.querySelector('[data-mobile-daily-change]'),r=el.getBoundingClientRect();return {symbol:n.textContent,percent:p.textContent,fits:p.getBoundingClientRect().right<=r.right+1};});

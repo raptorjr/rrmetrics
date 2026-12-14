@@ -3,6 +3,7 @@ const ordinaryDrawings=drawings=>drawings.filter(d=>!isLinkedId(d.id));
 const snapshot=drawings=>JSON.parse(JSON.stringify(ordinaryDrawings(drawings)));
 const fingerprint=value=>JSON.stringify(value);
 function mergeSharedDrawings(current,ordinary){
+ if(fingerprint(ordinaryDrawings(current))===fingerprint(ordinary))return current;
  const linked=current.filter(d=>isLinkedId(d.id));
  // The scanner remains authoritative for its managed lines.
  const next=[...ordinary,...linked];

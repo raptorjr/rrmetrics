@@ -2,15 +2,16 @@ const React=require('react');
 const {useState,useRef,useEffect}=React;
 const {authFetch}=require('../../helper');
 const {AppModal}=require('./AppModal');
+const {guardDrawingGesture}=require('../../utils/drawingGestureGuard');
 const {isLinkedId,levelDrawing,linkedRows,reconcileLinkedDrawings}=require('../../utils/chartLevelAlerts');
 const request=async(action,body={},signal)=>{
  const r=await authFetch('/api/level-alerts/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
  const value=await r.json();if(!r.ok)throw Error(value.error||'Scanner request failed.');return value;
 };
 const btn='rounded-md border border-border bg-bg-input px-3 py-2 text-sm disabled:opacity-40';
-function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,canRead,revision,active,onManage,onConverted,sharedReady,sharedDefinition}){
+function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,canRead,revision,active,onManage,onConverted,sharedReady,sharedDefinition,showControls=false}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[selectionRevision,redraw]=useState(0);
- const latest=useRef(null),pending=useRef(0),serial=useRef(Promise.resolve()),reading=useRef(null),failed=useRef(null),live=useRef(false),pointer=useRef(false),draftRef=useRef(null),config=useRef(null);
+ const latest=useRef(null),mutationRevision=useRef(0),pending=useRef(0),serial=useRef(Promise.resolve()),reading=useRef(null),failed=useRef(null),live=useRef(false),pointer=useRef(false),draftRef=useRef(null),config=useRef(null);
  config.current={sourceId,visible,gridRef,ready,marketFor,remember,canRead,onManage,onConverted,sharedReady,sharedDefinition};
  draftRef.current=draft;
  const publish=value=>{latest.current=value;if(live.current)setData(value);};
@@ -19,18 +20,17 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
   live.current=true;const controller=new AbortController();
   const refresh=async()=>{
    if(pending.current||reading.current||failed.current)return;
-   reading.current=controller;
-   try{const value=await request('status',{},controller.signal);if(!controller.signal.aborted&&!pending.current&&!failed.current)publish(value);}
+   reading.current=controller;const readRevision=mutationRevision.current;
+   try{const value=await request('status',{},controller.signal);if(!controller.signal.aborted&&readRevision===mutationRevision.current&&!pending.current&&!failed.current)publish(value);}
    catch(e){if(!controller.signal.aborted&&live.current)setError(e.message||'Cannot read scanner status.');}
    finally{if(reading.current===controller)reading.current=null;}
   };
   refresh();const timer=setInterval(refresh,3000);
-  const down=()=>{pointer.current=true;},up=()=>{pointer.current=false;redraw(v=>v+1);};
-  window.addEventListener('pointerdown',down,true);window.addEventListener('pointerup',up,true);window.addEventListener('pointercancel',up,true);
-  return()=>{live.current=false;controller.abort();reading.current=null;clearInterval(timer);window.removeEventListener('pointerdown',down,true);window.removeEventListener('pointerup',up,true);window.removeEventListener('pointercancel',up,true);pointer.current=false;};
+  const stopGesture=guardDrawingGesture(window,pointer,()=>redraw(v=>v+1));
+  return()=>{live.current=false;controller.abort();reading.current=null;clearInterval(timer);stopGesture();};
  },[sourceId,visible]);
  const mutate=(action,body,after)=>{
-  pending.current++;setBusy(true);setError('');
+  mutationRevision.current++;pending.current++;setBusy(true);setError('');
   const work=serial.current.then(async()=>{
    const value=await request(action,body);
    if(after)after(value);
@@ -53,8 +53,7 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
  useEffect(sync,[data,revision,selectionRevision,busy,sourceId,visible,draft]);
  const event=(widget,kind,id)=>{
   const c=config.current;if(!c.sourceId||!c.visible||!c.ready.current||!c.canRead(widget))return;
-  redraw(v=>v+1);
-  if(!isLinkedId(id)||kind==='drawingCreate')return;
+  if(!isLinkedId(id)||kind==='drawingCreate'){if(showControls)redraw(v=>v+1);return;}
   const contractId=c.marketFor(widget.getSymbol())?.key;
   const row=linkedRows(latest.current,c.sourceId,contractId).find(a=>a.drawing_id===id);
   if(!row)return;
@@ -68,7 +67,7 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
  const w=gridRef.current?.getWidgets()[active],key=w&&marketFor(w.getSymbol())?.key;
  const chart=w&&canRead(w)?w.getChart():null;
  const selected=chart?.getSelectedDrawingIds?.()||[];
- const d=selected.length===1?levelDrawing(chart.getDrawings().find(d=>d.id===selected[0])):null;
+ const d=showControls&&selected.length===1?levelDrawing(chart.getDrawings().find(d=>d.id===selected[0])):null;
  const linked=d&&linkedRows(data,sourceId,key).find(a=>a.drawing_id===d.id);
  const source=data?.sources?.find(s=>s.id===sourceId);
  const start=()=>{
@@ -96,11 +95,11 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
    if(live.current)setDraft(null);
   });
  };
- const ui=sourceId&&visible?<>{(d||error)&&<div className="shrink-0 flex flex-wrap gap-2 items-center px-2 py-1 border-b border-border bg-bg-surface text-xs">
+ const ui=sourceId&&visible?<>{(d||error)&&<div className={showControls?'shrink-0 flex flex-wrap gap-2 items-center px-2 py-1 border-b border-border bg-bg-surface text-xs':'absolute top-14 left-2 z-30 max-w-[min(30rem,90%)] flex flex-wrap gap-2 items-center p-2 rounded border border-border bg-bg-surface text-xs shadow'}>
   {d&&<><span className="text-text-secondary">{d.type==='horizontalRay'?'Horizontal ray':'Horizontal line'} · {d.level}</span>{linked?<button className={btn} onClick={onManage} aria-label="Manage drawing alert">Alert · {linked.status}</button>:<button type="button" className={btn} disabled={busy||!sharedReady?.(w)||!source?.enabled||!data?.liveEnabled||!source.contracts?.some(c=>c.contract_id===key)} onClick={start} aria-label="Set price alert on drawing"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="inline mr-1"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg>Set alert</button>}</>}
   {error&&<span role="alert" className="text-warning break-words">{error}</span>}{failed.current&&<button className={btn} disabled={busy} onClick={()=>{const f=failed.current;if(f)void mutate(f.action,f.body,f.after);}}>Retry alert change</button>}
  </div>}
- {draft&&<AppModal title="Price alert from drawing" busy={busy} onCancel={()=>setDraft(null)}><form className="space-y-3" onSubmit={create}>
+ {showControls&&draft&&<AppModal title="Price alert from drawing" busy={busy} onCancel={()=>setDraft(null)}><form className="space-y-3" onSubmit={create}>
  <p className="text-sm text-text-secondary">{draft.key} · {draft.d.level}</p>
  <label className="block text-xs text-text-secondary">Alert name<input className="block w-full rounded-md border border-border bg-bg-input p-2 text-base text-text-primary" maxLength={80} required value={draft.name} onChange={e=>setDraft(v=>({...v,name:e.target.value}))}/></label>
  <label className="block text-xs text-text-secondary">Direction<select className="block w-full rounded-md border border-border bg-bg-input p-2 text-base text-text-primary" value={draft.direction} onChange={e=>setDraft(v=>({...v,direction:e.target.value}))}><option value="above">Cross above</option><option value="below">Cross below</option></select></label>
@@ -109,6 +108,6 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
  <div className="flex gap-2"><button type="submit" className="rounded-md bg-accent text-accent-text p-2 text-sm" disabled={busy||!!failed.current}>Create alert</button><button type="button" className={btn} disabled={busy} onClick={()=>setDraft(null)}>Cancel</button></div>
  </form></AppModal>}
  </>:null;
- return {event,selection:()=>redraw(v=>v+1),ui};
+ return {event,selection:()=>{if(showControls)redraw(v=>v+1);},ui};
 }
 module.exports=useChartLevelAlerts;

@@ -3,6 +3,7 @@ const {useEffect,useRef,useState}=React;
 const {authFetch}=require('../../helper');
 const {snapshot,fingerprint,mergeSharedDrawings,acceptSharedDrawingResponse}=require('../../utils/sharedLiveDrawings');
 const {isLinkedId}=require('../../utils/chartLevelAlerts');
+const {guardDrawingGesture}=require('../../utils/drawingGestureGuard');
 async function request(action,body){
  const r=await authFetch('/api/backtesting/live-drawings/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  const value=await r.json();
@@ -85,15 +86,14 @@ function useSharedLiveDrawings({sourceId,visible,gridRef,ready,marketFor,remembe
  useEffect(()=>{
   mounted.current=true;
   if(!sourceId||!visible)return()=>{mounted.current=false;};
-  const down=()=>{pointer.current=true;},up=()=>{pointer.current=false;queueMicrotask(tick);};
-  window.addEventListener('pointerdown',down,true);window.addEventListener('pointerup',up,true);window.addEventListener('pointercancel',up,true);
+  const stopGesture=guardDrawingGesture(window,pointer,tick);
   const timer=setInterval(()=>{
    const c=config.current;if(!c.visible)return;
    for(const s of states.current.values())if(peers(s).length&&!s.pending&&!s.error&&!pointer.current)void read(s);
    tick();
   },3000);
   tick();
-  return()=>{mounted.current=false;clearInterval(timer);window.removeEventListener('pointerdown',down,true);window.removeEventListener('pointerup',up,true);window.removeEventListener('pointercancel',up,true);pointer.current=false;};
+  return()=>{mounted.current=false;clearInterval(timer);stopGesture();};
  },[sourceId,visible]);
  useEffect(tick,[sourceId,visible,revision]);
  const active=[...states.current.values()].filter(s=>s.source===sourceId&&peers(s).length);

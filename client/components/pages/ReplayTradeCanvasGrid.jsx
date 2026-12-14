@@ -74,7 +74,7 @@ const ReplayTradeCanvasGrid = ({
   baseTimeframe,
   position, closedTrades=[],
   pendingOrder,
-  onActiveChartChange, onGoTo, onLayoutPreferenceChange, jumpRevision=0, compactLiveHeader=false, chartAlertSourceId=null, chartAlertsVisible=false, onManageChartAlerts,
+  onActiveChartChange, onGoTo, onLayoutPreferenceChange, jumpRevision=0, compactLiveHeader=false, chartAlertSourceId=null, chartAlertsVisible=false, showChartAlertControls=false, onManageChartAlerts,
   onPracticeConfirmations, spec, currentPrice, chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderQuantityDrag, onOrderCancel, onPositionModify, onPositionClose,
 }) => {
   const interactionRef = useRef(null);
@@ -192,7 +192,7 @@ const ReplayTradeCanvasGrid = ({
   const rememberSharedDrawing=(w,s)=>{drawingBankRef.current[s]=JSON.parse(JSON.stringify(w.getChart().getDrawings()));};
   const sharedDrawings=useSharedLiveDrawings({sourceId:chartAlertSourceId,visible:chartAlertsVisible,gridRef,ready:restoredRef,marketFor,remember:rememberSharedDrawing,canRead:readDrawingChart,revision:gridRevision});
   const sharedDrawingsRef=useRef(sharedDrawings);sharedDrawingsRef.current=sharedDrawings;
-  const drawingAlerts=useChartLevelAlerts({sourceId:chartAlertSourceId,visible:chartAlertsVisible,gridRef,ready:restoredRef,marketFor,remember:(w,s)=>{drawingBankRef.current[s]=JSON.parse(JSON.stringify(w.getChart().getDrawings()));},canRead:w=>!!w&&gridRef.current?.getWidgets().includes(w)&&restoredRef.current&&widgetStateRef.current.get(w)?.symbol===w.getSymbol()&&!widgetStateRef.current.get(w)?.loading,revision:gridRevision,active:activeChart,onManage:onManageChartAlerts,onConverted:(w,value)=>sharedDrawingsRef.current.converted(w,value),sharedReady:w=>sharedDrawingsRef.current.ready(w),sharedDefinition:(w,id)=>sharedDrawingsRef.current.linkDefinition(w,id)});
+  const drawingAlerts=useChartLevelAlerts({sourceId:chartAlertSourceId,visible:chartAlertsVisible,gridRef,ready:restoredRef,marketFor,remember:(w,s)=>{drawingBankRef.current[s]=JSON.parse(JSON.stringify(w.getChart().getDrawings()));},canRead:w=>!!w&&gridRef.current?.getWidgets().includes(w)&&restoredRef.current&&widgetStateRef.current.get(w)?.symbol===w.getSymbol()&&!widgetStateRef.current.get(w)?.loading,revision:gridRevision,active:activeChart,showControls:showChartAlertControls,onManage:onManageChartAlerts,onConverted:(w,value)=>sharedDrawingsRef.current.converted(w,value),sharedReady:w=>sharedDrawingsRef.current.ready(w),sharedDefinition:(w,id)=>sharedDrawingsRef.current.linkDefinition(w,id)});
   const drawingAlertsRef=useRef(drawingAlerts);drawingAlertsRef.current=drawingAlerts;
   const nativeHistoryRef=useRef(null);
   if(!nativeHistoryRef.current)nativeHistoryRef.current=createLiveNativeHistory((...args)=>interactionRef.current.loadLiveHistory(...args),()=>{if(mountedRef.current)setGridRevision(v=>v+1);},Date.now,symbol=>verifiedHolidayScenario(marketFor(symbol)?.key),chartLoadDiagnostics);
