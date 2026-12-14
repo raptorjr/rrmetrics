@@ -471,9 +471,13 @@ async function verifyPreview() {
       if(!Number.isFinite(x)||!Number.isFinite(y)||x<anchor.x+10||y<plot.y||y>plot.y+plot.height)throw Error('ray anchor outside usable plot');
       window.rayDragEvents=[];
       chart.on('drawingUpdate',event=>window.rayDragEvents.push(event.id));
-      return {x:host.left+x,y:host.top+y,dy:y<plot.y+plot.height/2?35:-35,anchor,plot,hit:document.elementFromPoint(host.left+x,host.top+y)?.tagName};
+      // InteractionManager explicitly accepts the chart container itself
+      // OR one of its canvases (the render layers may ignore pointer events).
+      const hit=document.elementFromPoint(host.left+x,host.top+y);
+      const surface=hit===chart.container||hit instanceof HTMLCanvasElement&&chart.container.contains(hit);
+      return {x:host.left+x,y:host.top+y,dy:y<plot.y+plot.height/2?35:-35,anchor,plot,surface,hit:hit?.tagName,hitClass:hit?.className,containerClass:chart.container.className};
     },ordinaryRay);
-    assert.equal(point.hit,'CANVAS','mouse must hit chart canvas: '+JSON.stringify(point));
+    assert.ok(point.surface,'mouse must hit chart interaction surface: '+JSON.stringify(point));
     await page.mouse.move(point.x,point.y);
     await page.mouse.down();
     await page.mouse.move(point.x,point.y+point.dy,{steps:10});
