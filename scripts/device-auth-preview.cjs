@@ -352,6 +352,14 @@ async function main() {
     await tfEditor.getByRole('button',{name:'Done',exact:true}).click();
     await tfButton.click();
     await tfPicker.waitFor();
+    // Reopening with a non-first current interval must focus that interval,
+    // not make the first button look like a second selection.
+    assert.equal(await tfPicker.getByRole('button',{name:'5m',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await tfPicker.getByRole('button',{name:'1m',exact:true}).getAttribute('aria-pressed'),'false');
+    await phone.waitForFunction(()=>document.activeElement?.textContent.trim()==='5m'&&document.activeElement?.closest('dialog')?.open);
+    await phone.keyboard.press('Tab');
+    assert.notEqual(await phone.evaluate(()=>document.activeElement?.textContent.trim()),'5m');
+    assert.equal(await tfPicker.getByRole('button',{name:'5m',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(await tfPicker.getByRole('button',{name:'15m',exact:true}).count(),0);
     await phone.mouse.click(3,3);
     await tfPicker.waitFor({state:'hidden'});

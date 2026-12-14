@@ -1478,3 +1478,6 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 ### 2026-12-14 — Shared native timeframe favourites on phone
 - Fix divergence between the compact quick picker, hold-to-edit dialog, full native timeframe menu and mobile chart notification picker. All read the actual widget's native favourites; compact edits update native stars, and native changes appear on reopening the compact picker. Existing native pins are authoritative; obsolete mobile timeframe preferences are discarded without losing drawing favourites or the last tool. Device-local scope unchanged; cross-device sync not introduced. Unsupported intervals are filtered. Exact TradeCanvas preview `8dde778`; regression reproduces the reported six native pins with a stale four-pin mobile preference and exercises edits in both directions. Physical phone acceptance pending.
+
+### 2026-12-14 — Timeframe picker initial focus
+- Owner's iPhone showed the first timeframe with the native dialog focus ring while another timeframe was selected. Focus the selected enabled timeframe when opening the shared quick picker, preserving native keyboard navigation, selection semantics and focus restoration. No interval, favourites or trading changes. Phone Chromium regression checks non-first selected interval and keyboard navigation; physical iPhone acceptance pending.
