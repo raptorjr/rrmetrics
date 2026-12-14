@@ -16,6 +16,7 @@ module.exports = async function checkAtr(browser, output) {
     page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
     await page.addInitScript(() => { if (!crypto.randomUUID) crypto.randomUUID = () => '12345678-1234-4234-9234-123456789abc'; });
     let layout;
+    const drawingBooks=new Map();
     await page.route('**/*', route => {
       const req = route.request(), url = new URL(req.url());
       if (url.origin !== 'http://preview.test') return route.abort();
@@ -26,7 +27,17 @@ module.exports = async function checkAtr(browser, output) {
         if (req.method() === 'PUT') layout = req.postDataJSON();
         return route.fulfill({json:{layout:layout ?? null}});
       }
-      if (url.pathname.includes('/live-drawings/')) return route.fulfill({json:{revision:0,drawings:[]}});
+      if (url.pathname.includes('/live-drawings/')) {
+        const body=req.postDataJSON();
+        const key=JSON.stringify([body.sourceId,body.contractId]);
+        let book=drawingBooks.get(key)??{revision:0,drawings:[]};
+        if(url.pathname.endsWith('/write')){
+          if(body.revision!==book.revision)return route.fulfill({status:409,json:{...book,error:'Conflict'}});
+          book={revision:book.revision+1,drawings:body.drawings};
+          drawingBooks.set(key,book);
+        }
+        return route.fulfill({json:book});
+      }
       if (url.pathname.includes('/level-alerts/')) return route.fulfill({json:{alerts:[],sources:[]}});
       return route.fulfill({json:{}});
     });
@@ -163,7 +174,11 @@ module.exports = async function checkAtr(browser, output) {
           return {id,x:host.left+x,y:host.top+y,dy:y<plot.y+plot.height/2?40:-40,surface:hit===c.container||hit instanceof HTMLCanvasElement&&c.container.contains(hit)};
         });
         assert.ok(point.surface,'touch must reach the drawing surface: '+JSON.stringify(point));
+        // Wait for the fixture's authoritative shared drawing write before testing.
+        for(let i=0;i<100&&![...drawingBooks.values()].some(b=>b.drawings.some(d=>d.id===point.id));i++)await page.waitForTimeout(50);
+        assert.ok([...drawingBooks.values()].some(b=>b.drawings.some(d=>d.id===point.id)),'drawing persisted before gesture');
         const original=await page.evaluate(()=>window.rrHoldState());
+        assert.ok(original.anchors?.length,'drawing still present before swipe');
         const send=(type,x,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
         await send('touchStart',point.x,point.y);
         assert.equal(await page.evaluate(()=>window.rrHoldState().dragging),false);
@@ -183,6 +198,8 @@ module.exports = async function checkAtr(browser, output) {
         assert.notDeepEqual(moved.anchors,original.anchors,'held drag must move drawing');
         assert.equal(moved.dragging,false);
         assert.ok(await page.evaluate(id=>window.rrHoldEvents.includes(id),point.id),'held drag must commit drawing update');
+        for(let i=0;i<100&&![...drawingBooks.values()].some(b=>b.drawings.some(d=>d.id===point.id&&d.anchors[0].price===moved.anchors[0].price));i++)await page.waitForTimeout(50);
+        assert.ok([...drawingBooks.values()].some(b=>b.drawings.some(d=>d.id===point.id&&d.anchors[0].price===moved.anchors[0].price)),'held drag persisted to shared drawing book');
         await page.screenshot({path:path.join(dir,'phone-drawing-hold.png')});
         console.log('Touch drawing hold: quick swipe pans, held drag commits');
       }
