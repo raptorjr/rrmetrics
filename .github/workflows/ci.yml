@@ -68,3 +68,18 @@ jobs:
         with:
           name: mgc-preview
           path: ${{ runner.temp }}/mgc-preview.png
+
+      - name: Test notification row interactions in Chromium
+        run: |
+          CHROMIUM_PATH="$(command -v google-chrome)" \
+          RR_BROWSER_DIAGNOSTICS="$RUNNER_TEMP/rr-notification-diagnostics" \
+          NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/notification-preview.cjs
+
+      - name: Upload synthetic notification diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rr-notification-diagnostics
+          path: ${{ runner.temp }}/rr-notification-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 1

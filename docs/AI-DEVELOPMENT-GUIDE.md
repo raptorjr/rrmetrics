@@ -531,3 +531,7 @@ Owner reported the recurring browser-default date/time format bug in Level Scann
 
 ### Inline notification controls (2026-12-14)
 Owner requested direct row editing rather than a separate edit form, favourites picker on TF, one arm/disarm play/pause icon, immutable market and inline price editing. Replace edit form with direct controls, keep manual creation form. Decision: manual price is editable in row; linked price remains chart-owned/read-only until atomic linked price editing is designed, so no divergence. Touch only; condition displayed read-only, future picker when more triggers supported. Backend update-row accepts one field, preserves scope/status; TF metadata does not reset touch continuity, manual price resets generation/baseline without arming. Legacy directional conditions retained. Existing scanner editor market immutable, touch edits preserve status. Unit/API and Chromium coverage for toggle, TF, manual price, delete during inline edit and unchanged chart, retain monitoring popup and timestamp regressions. Shared revision 6b29fb0. Full CI pending.
+
+## Browser regression checks
+
+Use the existing fixture-based Chromium CI and extend it for reproducible UI bugs. See [Browser regression testing](BROWSER-REGRESSION-TESTING.md) for scope, diagnostics and safety boundaries.
