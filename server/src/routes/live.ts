@@ -14,6 +14,7 @@ import {validateManagementObservation,saveLiveManagementObservation} from '../db
 import {validateLiveEntryStrategy,saveLiveEntryStrategy} from '../db/live-strategy-evidence';
 import {validateLiveEntryDrawing,saveLiveEntryDrawing} from '../db/live-drawing-evidence';
 import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions,readProjectXJournalDrawingEvidence,accessProjectXJournalReview,projectXJournalReviewSummaries} from '../services/ProjectXJournalStatistics';
+import {projectXUserSessions} from '../services/ProjectXUserSessions';
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents,createUserRelayWake } from '../services/ProjectXUserMirror';
 import {createProjectXNoticeBuffer} from '../services/ProjectXSharedMarketAdapter';
 import {projectXMarketSessions,marketConnectionKey,expireLiveProviderToken,liveStoredTokenState,liveStoredTokenCurrent,type ProjectXMarketLease} from '../services/ProjectXMarketSessions';
@@ -254,7 +255,6 @@ live.post('/api/live/mirror-settings',async c=>{
 });
 // WebSockets are an explicit read-only test mode. Never open either hub
 // for REST connections or silently re-authenticate on a stream failure.
-const userStreamActive=new Set<string>();
 live.post('/api/live/mirror-events',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId;
  if(body?.transport!=='websocket'||typeof id!=='string'||!id||id.length>128)return c.json({error:'Explicit WebSocket mode required.'},400);
@@ -264,29 +264,31 @@ live.post('/api/live/mirror-events',async c=>{
  if(!known||known.owner!==user.id||Date.now()-known.at>120000)return c.json({error:'Read an account snapshot before streaming.'},409);
  const px=await pxConnDb.findByBrokerConnectionId(db,id);
  if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired.'},401);
- if(userStreamActive.has(id))return c.json({error:'A User stream is already open for this provider.'},409);
  const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
- if(userStreamActive.has(id))return c.json({error:'A User stream is already open for this provider.'},409);
+ if(typeof px.username!=='string'||!px.username.trim())return c.json({error:'Stored provider identity unavailable.'},401);
+ const userHubKey=marketConnectionKey(px.username),ownerId=user.id,encryptedToken=px.access_token,accountsKey=JSON.stringify([...known.monitored].sort((a,b)=>a-b));
+ const providerAuthorized=()=>{const owner=db.prepare('SELECT owner FROM broker_connections WHERE id=? AND broker=\'projectx\'').get(id) as {owner:string}|undefined;const p=db.prepare('SELECT username FROM projectx_connections WHERE broker_connection_id=?').get(id) as {username:string}|undefined;const current=mirrorAccounts.get(id);return owner?.owner===ownerId&&typeof p?.username==='string'&&marketConnectionKey(p.username)===userHubKey&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,encryptedToken)&&!!current&&JSON.stringify([...current.monitored].sort((a,b)=>a-b))===accountsKey;};
  const accessAuthorized=()=>liveRequestAuthorized(c)&&liveProviderEnabled(db,id);
  const authorized=()=>accessAuthorized()&&liveStoredTokenCurrent(db,id,px.access_token!);
  if(!authorized())return c.json({error:'Live access unavailable.'},403);
- userStreamActive.add(id);
  c.header('X-Accel-Buffering','no');
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createUserMirrorEvents(known.monitored),wake=createUserRelayWake(controller.signal);
-  let hub:Awaited<ReturnType<typeof connectUserMirror>>|undefined;
+  let hub:Awaited<ReturnType<typeof connectUserMirror>>|undefined,lease:ReturnType<typeof projectXUserSessions.acquire>=null;
   const send=async(status:string,reason?:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(reason?{reason}:{})})});};
   const event=(target:string,args:unknown)=>{events.event(target,args);if(target==='GatewayLogout')expireLiveProviderToken(db,id,px.access_token!);wake.notify();};
-  stream.onAbort(()=>{controller.abort();hub?.close();});
+  stream.onAbort(()=>{controller.abort();lease?.release();});
   try{
    await send('connecting');
-   hub=await connectUserMirror(token,known.monitored,controller.signal,event);
+   lease=projectXUserSessions.acquire({key:userHubKey,owner:user.id,sourceId:id,version:px.access_token!,token,accounts:known.monitored,providerAuthorized},()=>!controller.signal.aborted&&authorized()&&providerAuthorized(),event);
+   if(!lease){await send('disconnected','User subscription unavailable');return;}
+   hub=await lease.ready;
    if(!events.revoked()&&authorized()&&hub.isOpen())await send('connected');let last=Date.now(),lastUnknown=0;
-   while(!controller.signal.aborted&&hub.isOpen()&&authorized()&&!events.revoked()){
+   while(!controller.signal.aborted&&hub.isOpen()&&authorized()&&providerAuthorized()&&!events.revoked()){
     await wake.wait(250);
     // Keep idle authorization checks; coalesce a burst to at most 40 frames/s.
     const spacing=25-(Date.now()-last);if(spacing>0)await stream.sleep(spacing);
-    if(controller.signal.aborted||!hub.isOpen()||!authorized()||events.revoked())break;
+    if(controller.signal.aborted||!hub.isOpen()||!authorized()||!providerAuthorized()||events.revoked())break;
     const batch=events.drain();
     if(batch.dirty||batch.revoked||batch.diagnostics.unrecognizedCount!==lastUnknown||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:batch.revoked?'revoked':'connected',...batch})});last=Date.now();lastUnknown=batch.diagnostics.unrecognizedCount;}
    }
@@ -302,7 +304,7 @@ live.post('/api/live/mirror-events',async c=>{
     await send(renewed?'disconnected':events.revoked()||terminal?.code==='session-revoked'||!authorized()?'revoked':'disconnected',renewed?'Stored provider session renewed':liveStreamFailure(error)).catch(()=>{});
    }
   }
-  finally{controller.abort();hub?.close();userStreamActive.delete(id);}
+  finally{controller.abort();lease?.release();}
  });
 });
 
