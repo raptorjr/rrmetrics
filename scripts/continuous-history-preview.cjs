@@ -453,6 +453,9 @@ async function verifyPreview() {
     await hiddenFixture.scrollIntoViewIfNeeded();
     const ordinaryRay=await page.evaluate(()=>{
       const chart=window.scannerChart(),bars=chart.getData(),bar=bars[Math.floor(bars.length/2)];
+      // This test verifies persistence of a free drag, not magnet snapping.
+      // Earlier drawing-control tests deliberately persist a magnet setting.
+      chart.setDrawingMagnetMode('off');
       chart.setAutoScale(true);chart.setVisibleRange(bars[0].time,bars.at(-1).time);
       return chart.addDrawing({type:'horizontalRay',anchors:[{time:bar.time,price:bar.close}],style:{color:'#f3db3c'}});
     });
@@ -481,9 +484,10 @@ async function verifyPreview() {
       // OR one of its canvases (the render layers may ignore pointer events).
       const hit=document.elementFromPoint(host.left+x,host.top+y);
       const surface=hit===chart.container||hit instanceof HTMLCanvasElement&&chart.container.contains(hit);
-      return {x:host.left+x,y:host.top+y,dy:y<plot.y+plot.height/2?35:-35,anchor,plot,surface,hit:hit?.tagName,hitClass:hit?.className,containerClass:chart.container.className};
+      return {x:host.left+x,y:host.top+y,dy:y<plot.y+plot.height/2?100:-100,anchor,plot,magnet:chart.getDrawingMagnetMode(),surface,hit:hit?.tagName,hitClass:hit?.className,containerClass:chart.container.className};
     },ordinaryRay);
     assert.ok(point.surface,'mouse must hit chart interaction surface: '+JSON.stringify(point));
+    assert.equal(point.magnet,'off','free-drag fixture must not snap to OHLC');
     await page.mouse.move(point.x,point.y);
     const beforeDrag=await page.evaluate(()=>window.rayDragState());
     await page.mouse.down();
