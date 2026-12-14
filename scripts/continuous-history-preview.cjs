@@ -572,6 +572,8 @@ async function verifyPreview() {
       assert.equal(await notificationDialog.getByRole('button',{name:'Timeframe',exact:true}).innerText(),'15m');
       await notificationDialog.getByRole('button',{name:'Monitoring settings',exact:true}).click();
       await monitoringDialog.waitFor();
+      assert.equal(await monitoringDialog.evaluate(el=>el.contains(document.activeElement)||el===document.activeElement),true,'focus must belong to top modal');
+      assert.equal(await monitoringDialog.getAttribute('aria-modal'),'true');
       await page.keyboard.press('Escape');
       await monitoringDialog.waitFor({state:'detached'});
       await highlightedRow().waitFor();

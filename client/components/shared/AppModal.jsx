@@ -12,7 +12,7 @@ function AppModal({title,children,onCancel,busy=false,wide=false,workspace=false
     dialog.showModal();
     return ()=>{if(dialog.open)dialog.close();if(previous?.isConnected)previous.focus?.();};
   },[]);
-  return createPortal(<dialog ref={ref} aria-labelledby={titleId} onCancel={e=>{e.preventDefault();if(!busy)onCancel?.();}} onPointerDown={e=>{backdropDown.current=outside(e);}} onClick={e=>{if(dismissOnBackdrop&&!busy&&backdropDown.current&&outside(e))onCancel?.();backdropDown.current=false;}}
+  return createPortal(<dialog ref={ref} aria-modal="true" aria-labelledby={titleId} onCancel={e=>{e.preventDefault();if(!busy)onCancel?.();}} onPointerDown={e=>{backdropDown.current=outside(e);}} onClick={e=>{if(dismissOnBackdrop&&!busy&&backdropDown.current&&outside(e))onCancel?.();backdropDown.current=false;}}
     style={{position:'fixed',inset:0,margin:'auto',height:workspace?'calc(100dvh - 2rem)':'fit-content'}}
     className={'max-w-[calc(100%-2rem)] rounded-xl border border-border bg-bg-surface text-text-primary shadow-xl p-5 backdrop:bg-black/60 '+(workspace?'w-[1600px] max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden':'max-h-[90dvh] overflow-y-auto '+(wide?'w-[680px]':'w-[440px]'))}>
     <h3 id={titleId} className="text-lg font-semibold mb-3 shrink-0">{title}</h3>{children}
