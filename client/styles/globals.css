@@ -1076,14 +1076,18 @@
 .rr-mobile-active-indicator button:active{background:rgb(var(--negative)/.12)}
 
 /* Compact provider Live header; demo and desktop retain their own geometry. */
-.rr-live-mobile-header{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:4px 8px;padding:4px 8px}
+.rr-live-mobile-header{--rr-live-control-height:44px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:4px 8px;padding:4px 8px}
 .rr-live-mobile-header>[data-live-header-connections]{grid-column:1;grid-row:1;min-width:0}
 .rr-live-mobile-header>[data-live-header-selector]{grid-column:2;grid-row:1;min-width:0}
 .rr-live-mobile-header>[data-live-header-settings]{grid-column:3;grid-row:1}
 .rr-live-mobile-header>[data-live-header-summary]{grid-column:1/-1;grid-row:2;min-width:0}
-.rr-live-header-icon{position:relative;display:flex;align-items:center;justify-content:center;width:44px;height:44px;border:1px solid rgb(var(--border));border-radius:8px;background:rgb(var(--bg-input));color:rgb(var(--text-primary));touch-action:manipulation}
+.rr-live-header-icon{position:relative;display:flex;align-items:center;justify-content:center;width:var(--rr-live-control-height,44px);height:var(--rr-live-control-height,44px);border:1px solid rgb(var(--border));border-radius:8px;background:rgb(var(--bg-input));color:rgb(var(--text-primary));touch-action:manipulation}
 .rr-live-connection-dot{position:absolute;right:5px;top:5px;width:7px;height:7px;border-radius:50%;background:rgb(var(--positive))}
-.rr-live-account-selector select{width:100%;max-width:100%;min-width:0;min-height:44px;overflow:hidden;text-overflow:ellipsis;border:1px solid rgb(var(--border));border-radius:8px;font-size:16px}
+/* iOS native select decoration can paint a shorter control despite min-height.
+   Keep the native picker interaction, but paint the field at the exact toolbar height. */
+.rr-live-account-selector{position:relative;min-width:0}
+.rr-live-account-selector select{display:block;-webkit-appearance:none;appearance:none;box-sizing:border-box;width:100%;max-width:100%;min-width:0;height:var(--rr-live-control-height,44px);min-height:var(--rr-live-control-height,44px);margin:0;padding:0 30px 0 8px;overflow:hidden;text-overflow:ellipsis;border:1px solid rgb(var(--border));border-radius:8px;background:rgb(var(--bg-input));color:rgb(var(--text-primary));font-size:16px;touch-action:manipulation}
+.rr-live-account-selector::after{content:"";position:absolute;right:12px;top:50%;width:8px;height:8px;border-right:2px solid rgb(var(--text-secondary));border-bottom:2px solid rgb(var(--text-secondary));transform:translateY(-75%) rotate(45deg);pointer-events:none}
 .rr-live-account-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center;padding:2px 4px;font-size:12px;line-height:1.25}
 .rr-live-account-summary>div{min-width:0}
 .rr-live-account-summary>div>span{display:block;margin:0;font-size:10px;white-space:nowrap}
@@ -1095,10 +1099,10 @@
 .rr-mobile-symbol-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rr-mobile-daily-change{flex:none;white-space:nowrap;font-size:11px;font-weight:500;font-variant-numeric:tabular-nums}
 @media (orientation:landscape) and (min-width:600px){
- .rr-live-mobile-header{grid-template-columns:auto minmax(0,1fr) minmax(0,1.7fr) auto;gap:6px;padding:3px 8px}
+ .rr-live-mobile-header{--rr-live-control-height:40px;grid-template-columns:auto minmax(0,1fr) minmax(0,1.7fr) auto;gap:6px;padding:3px 8px}
  .rr-live-mobile-header>[data-live-header-summary]{grid-column:3;grid-row:1}
  .rr-live-mobile-header>[data-live-header-settings]{grid-column:4;grid-row:1}
- .rr-live-account-selector select{min-height:40px;font-size:14px}
+ .rr-live-account-selector select{font-size:14px}
  .rr-live-header-icon{width:40px;height:40px}
 }
 

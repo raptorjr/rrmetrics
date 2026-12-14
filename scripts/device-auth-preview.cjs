@@ -134,6 +134,21 @@ async function main() {
     const compactHeader=phone.locator('.rr-live-mobile-header');
     const headerGeometry=await compactHeader.evaluate(el=>{const b=k=>el.querySelector('[data-live-header-'+k+']').getBoundingClientRect(),c=b('connections'),a=b('selector'),g=b('settings'),s=b('summary');return {aligned:Math.abs(c.top-a.top)<2&&Math.abs(a.top-g.top)<2&&c.right<=a.left&&a.right<=g.left,below:s.top>=a.bottom,fields:el.querySelectorAll('.rr-live-account-summary>div').length,overflow:el.scrollWidth>el.clientWidth+1};});
     assert.deepEqual(headerGeometry,{aligned:true,below:true,fields:3,overflow:false});
+    // Measure the painted controls themselves, not merely their grid wrappers.
+    const checkAccountControlGeometry=async height=>{
+      const geometry=await compactHeader.evaluate(el=>{
+        const nodes=[el.querySelector('[data-live-header-connections] button'),el.querySelector('[data-live-header-selector] select'),el.querySelector('[data-live-header-settings] button')];
+        return nodes.map(node=>{const r=node.getBoundingClientRect(),s=getComputedStyle(node);return {top:r.top,bottom:r.bottom,height:r.height,radius:s.borderTopLeftRadius,border:s.borderTopWidth,background:s.backgroundColor,appearance:s.appearance};});
+      });
+      assert.equal(geometry.length,3);
+      for(const g of geometry){
+        assert.ok(Math.abs(g.height-height)<1,JSON.stringify(geometry));
+        assert.ok(Math.abs(g.top-geometry[0].top)<1&&Math.abs(g.bottom-geometry[0].bottom)<1,JSON.stringify(geometry));
+        assert.equal(g.radius,geometry[0].radius);assert.equal(g.border,geometry[0].border);assert.equal(g.background,geometry[0].background);
+      }
+      assert.equal(geometry[1].appearance,'none');
+    };
+    await checkAccountControlGeometry(44);
     assert.equal(await phone.getByRole('button',{name:'Notifications',exact:true}).count(),0);
     assert.equal(await phone.getByRole('button',{name:'Level Scanner',exact:true}).count(),0);
     assert.equal(await phone.getByRole('link',{name:'Open demo',exact:true}).count(),0);
@@ -274,6 +289,7 @@ async function main() {
     await phone.setViewportSize({width:852,height:393});
     assert.equal(await phone.locator('[data-mobile-trading]').count(),1,'Rotation must not remount into desktop');
     const oneRow=await compactHeader.evaluate(el=>{const a=el.querySelector('[data-live-header-selector]').getBoundingClientRect(),s=el.querySelector('[data-live-header-summary]').getBoundingClientRect(),g=el.querySelector('[data-live-header-settings]').getBoundingClientRect();return Math.abs((a.top+a.bottom)-(s.top+s.bottom))<3&&a.right<=s.left&&s.right<=g.left;});assert.ok(oneRow,'Landscape account summary stays on header row');
+    await checkAccountControlGeometry(40);
     assert.equal(await phone.getByRole('navigation',{name:'Mobile trading navigation'}).count(),0);
     const landscapeLive=await phone.locator('.rr-mobile-scroll').evaluate(root=>{
       const chart=root.querySelector('.rr-mobile-chart').getBoundingClientRect(),ticket=root.querySelector('.rr-mobile-ticket').getBoundingClientRect(),r=root.getBoundingClientRect();

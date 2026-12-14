@@ -1481,3 +1481,6 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 ### 2026-12-14 — Timeframe picker initial focus
 - Owner's iPhone showed the first timeframe with the native dialog focus ring while another timeframe was selected. Focus the selected enabled timeframe when opening the shared quick picker, preserving native keyboard navigation, selection semantics and focus restoration. No interval, favourites or trading changes. Phone Chromium regression checks non-first selected interval and keyboard navigation; physical iPhone acceptance pending.
+
+### 2026-12-14 — Mobile Live account selector alignment
+- Owner's iPhone showed the native account select visually shorter than its 44px connection/settings neighbours despite min-height. Keep the native select interaction, suppress native decoration, paint the shared theme border/background and add a pointer-transparent chevron. All three controls use 44px portrait / 40px landscape geometry without increasing header height. Desktop and replay selectors unchanged. Browser regression measures actual control edges, height, border, radius, background and appearance in both orientations; physical iPhone acceptance pending. Shared revision 17778fe.
