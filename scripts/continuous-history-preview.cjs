@@ -347,16 +347,41 @@ async function verifyPreview() {
     assert.equal(await selectionToolbar.count(),1);
     const grip=selectionToolbar.locator('.tcw-sel-grip');
     const gap=draw.locator('.tcw-grid-active-toolbar .tcw-toolbar-spacer');
+    // Wait for the resize and selection-toolbar entrance animation to settle
+    // before starting the real pointer gesture. Measure the exact spacer
+    // parent used by TradeCanvas dockBox(), not another toolbar row.
+    await grip.hover();
+    await page.waitForFunction(()=>{
+      const root=document.querySelector('[data-drawing-fixture]');
+      const grip=root?.querySelector('.tcw-sel-toolbar:not([hidden]) .tcw-sel-grip');
+      const spacer=root?.querySelector('.tcw-grid-active-toolbar .tcw-toolbar-spacer');
+      const toolbar=grip?.parentElement;
+      if(!grip||!spacer||!toolbar)return false;
+      const g=grip.getBoundingClientRect(),r=spacer.parentElement.getBoundingClientRect();
+      return document.elementFromPoint(g.x+g.width/2,g.y+g.height/2)===grip &&
+        spacer.getBoundingClientRect().width>=toolbar.offsetWidth+16 &&
+        r.height>=toolbar.offsetHeight &&
+        toolbar.getAnimations().every(animation=>animation.playState!=='running');
+    });
     const g=await grip.boundingBox();
     const space=await gap.boundingBox();
-    const row=await draw.locator('.tcw-grid-active-toolbar .tcw-toolbar').boundingBox();
+    const row=await gap.locator('..').boundingBox();
     const toolbar=await selectionToolbar.boundingBox();
     assert.ok(g&&space&&row&&toolbar&&space.width>toolbar.width,'fixture needs room to dock');
     await page.mouse.move(g.x+g.width/2,g.y+g.height/2);
     await page.mouse.down();
     await page.mouse.move(space.x+space.width/2,row.y+row.height/2,{steps:8});
     await page.mouse.up();
-    await draw.locator('.tcw-sel-toolbar--docked:not([hidden])').waitFor();
+    await draw.locator('.tcw-sel-toolbar--docked:not([hidden])').waitFor().catch(async error=>{
+      const state=await page.evaluate(()=>{
+        const root=document.querySelector('[data-drawing-fixture]');
+        const toolbar=root?.querySelector('.tcw-sel-toolbar:not([hidden])');
+        const spacer=root?.querySelector('.tcw-grid-active-toolbar .tcw-toolbar-spacer');
+        const bounds=el=>el?.getBoundingClientRect().toJSON();
+        return {placement:localStorage.getItem('rr:shared-drawing-controls:v1:selection-toolbar'),toolbar:bounds(toolbar),spacer:bounds(spacer),row:bounds(spacer?.parentElement),className:toolbar?.className};
+      });
+      throw Error(error.message+'; dock geometry: '+JSON.stringify({before:{g,space,row,toolbar},after:state}));
+    });
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rr:shared-drawing-controls:v1:selection-toolbar')).mode),'dock');
     const slideTo=async x=>{
       const handle=await grip.boundingBox();
