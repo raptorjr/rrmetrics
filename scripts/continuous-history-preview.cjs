@@ -411,6 +411,13 @@ async function verifyPreview() {
     const mobileWorkspace=page.locator('[data-mobile-persistence-fixture]');
     await mobileWorkspace.locator('[aria-busy="false"] [data-rr-compact-chart]').waitFor();
     await page.waitForFunction(()=>window.mobilePersistenceWidget?.()?.getChart().getData().length>0);
+    const autoScale=mobileWorkspace.locator('.tcw-statusbar button[data-scale="auto"]');
+    await autoScale.waitFor({state:'visible'});
+    const beforeAuto=await page.evaluate(()=>window.mobilePersistenceWidget().getChart().isAutoScale());
+    await autoScale.click();
+    await page.waitForFunction(before=>window.mobilePersistenceWidget().getChart().isAutoScale()!==before,beforeAuto);
+    await autoScale.click();
+    await page.waitForFunction(before=>window.mobilePersistenceWidget().getChart().isAutoScale()===before,beforeAuto);
     await page.evaluate(async()=>{
       const widget=window.mobilePersistenceWidget(),chart=widget.getChart();
       await widget.setTimeframe('5m');

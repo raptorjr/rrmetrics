@@ -1102,5 +1102,8 @@
 /* Reserve the compact phone status bar for essential connection state and Auto.
    More chart options restores the remaining native scale controls. */
 [data-rr-compact-chart][data-rr-mobile-live] .tcw-status-scale-btn:not([data-scale="auto"]){display:none!important}
-[data-rr-compact-chart][data-rr-mobile-live] .tcw-status-scale{flex-shrink:0}
+[data-rr-compact-chart][data-rr-mobile-live] .tcw-status-scale{display:flex!important;flex-shrink:0}
+[data-rr-compact-chart][data-rr-mobile-live] .tcw-status-right{gap:6px;max-width:100%;min-width:0}
+[data-rr-compact-chart][data-rr-mobile-live] .tcw-status-market{min-width:0;overflow:hidden;text-overflow:ellipsis}
+[data-rr-compact-chart][data-rr-mobile-live] .tcw-status-host{min-width:0;overflow:hidden;text-overflow:ellipsis}
 [data-rr-compact-chart][data-rr-mobile-live] .tcw-status-scale-btn[data-scale="auto"]{min-width:36px;min-height:28px;touch-action:manipulation}

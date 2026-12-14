@@ -98,10 +98,12 @@ export class SharedMarketHub{
    if(e.stopping||!this.authorized(e)){this.stop(e);return false;}
    const ids=this.desired(e);
    if(e.transport&&ids.size===e.active.size&&[...ids].every(id=>e.active.has(id)))return true;
-   // Reconfiguration is a known continuity break. Do not infer crossings
-   // from data delivered before subscriptions are acknowledged.
-   e.accepting=false;
-   for(const id of e.active)this.gap(e,id);
+   // Existing exact subscriptions are not changed by the adapter when other
+   // contracts join/leave. Keep their data flowing during the per-contract
+   // subscribe/unsubscribe calls; never accept a newly added delivery until
+   // its acknowledgement, and reset removed delivery continuity.
+   for(const id of [...e.active])if(!ids.has(id)){this.gap(e,id);e.active.delete(id);}
+   e.accepting=!!e.transport&&e.active.size>0;
    if(e.stopping)return false;
    if(!e.transport){
     const transport=await e.adapter.open(e.scope,e.controller.signal,event=>this.receive(e,event));

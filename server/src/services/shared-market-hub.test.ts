@@ -33,7 +33,7 @@ test('union of requested contracts is bounded and market batches are scoped to e
  assert.equal(f.opened(),1);assert.deepEqual(f.sets,[['A'],['A','B']]);
  assert.equal(h.subscribe(scope,f.adapter,['C'],()=>true,()=>{}),null);
  f.send(data('B',100));f.send(data('C',200));assert.equal(a.filter(n=>n.kind==='data').length,0);assert.equal(b.filter(n=>n.kind==='data').length,1);
- assert.equal(a[0].kind,'gap');
+ assert.equal(a.length,0,'Adding B must not interrupt A');
  y.release();await flush();assert.deepEqual(f.sets.at(-1),['A']);x.release();await flush();
 });
 test('provider isolation, canonical identity conflict and revocation do not expose data',async()=>{
@@ -94,4 +94,13 @@ test('reattaching a scanner to a chart-owned stream explicitly breaks its old ba
  assert.deepEqual(events.map(n=>n.kind),['gap','data','gap','data']);
  assert.equal(f.opened(),1);assert.deepEqual(f.sets,[['A']]);
  b.release();chart.release();await flush();
+});
+
+test('adding and removing a different browser market does not interrupt the existing chart or scanner',async()=>{
+ const h=new SharedMarketHub(),events:MarketNotice[]=[];let emit:(e:AdapterEvent)=>void=()=>{},ack:()=>void=()=>{},sets=0;
+ const adapter:MarketAdapter={provider:'fixture',maxContracts:2,authorized:()=>true,open:async(_s,_signal,fn)=>{emit=fn;return {setContracts:async()=>{if(++sets===2)await new Promise<void>(resolve=>{ack=resolve;});},close:()=>{}};}};
+ const a=h.subscribe(scope,adapter,['A'],()=>true,n=>events.push(n))!;assert.ok(await a.ready);emit(data('A',99));
+ const b=h.subscribe(scope,adapter,['B'],()=>true,()=>{})!;await flush();emit(data('A',100));emit(data('B',50));ack();assert.ok(await b.ready);
+ b.release();await flush();emit(data('A',101));assert.deepEqual(events.map(n=>n.kind),['data','data','data']);
+ assert.deepEqual(events.flatMap(n=>n.kind==='data'?n.trades.map(t=>t.sequence):[]),[1,2,3]);a.release();await flush();
 });
