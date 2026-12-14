@@ -700,11 +700,11 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
     });
   };
 
-  const handlePxAutoSyncChange = async (connectionId, enabled, intervalMinutes) => {
+  const handlePxAutoSyncChange = async (connectionId, enabled, intervalMinutes, eventDriven) => {
     try {
       const response = await authFetch('/api/projectx/auto-sync', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ connectionId, enabled, intervalMinutes }),
+        body: JSON.stringify({ connectionId, enabled, intervalMinutes, ...(eventDriven!==undefined?{eventDriven}:{}) }),
       });
       const data = await response.json();
       if (!response.ok || data.error) throw new Error(data.error || 'Could not update automatic sync');
@@ -1182,7 +1182,14 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                                       {[1, 5, 10, 15, 30].map(minutes => <option key={minutes} value={minutes}>{minutes} min</option>)}
                                     </select>
                                   </div>
-                                  <p className="text-[11px] text-text-muted">{conn.autoSyncEnabled ? (conn.autoSyncStartedAt ? 'Automatic sync: Syncing…' : conn.autoSyncNextAt ? `Next automatic sync: ${relativeTime(conn.autoSyncNextAt)}` : 'Automatic sync is enabled') : 'Off — sync manually using Sync Now'}</p>
+                                  <label className="flex items-center gap-2 text-xs text-text-primary">
+                                    <input type="checkbox" checked={!!conn.autoSyncEventsEnabled} disabled={!conn.autoSyncEnabled||!conn.configured||conn.expired}
+                                      onChange={e=>handlePxAutoSyncChange(conn.connectionId,true,conn.autoSyncIntervalMinutes||5,e.target.checked)}
+                                      className="w-4 h-4 rounded border-border text-accent focus:ring-accent"/>
+                                    Import on live executions
+                                  </label>
+                                  {conn.autoSyncEnabled&&conn.autoSyncEventsEnabled&&<p className="text-[11px] text-text-muted">Background User Hub: {conn.autoSyncEventState==='listening'?'Connected · execution-driven, hourly integrity check when caught up':conn.autoSyncEventState==='connecting'?'Connecting · polling fallback':'Unavailable · polling fallback'}. The interval above is the fallback.</p>}
+                                  <p className="text-[11px] text-text-muted">{conn.autoSyncEnabled ? (conn.autoSyncStartedAt ? 'Automatic sync: Syncing…' : conn.autoSyncEventsEnabled&&conn.autoSyncEventState==='listening'?'Automatic sync: waiting for executions or reconciliation':conn.autoSyncNextAt ? `Next automatic sync: ${relativeTime(conn.autoSyncNextAt)}` : 'Automatic sync is enabled') : 'Off — sync manually using Sync Now'}</p>
                                   {conn.autoSyncLastError && <p className="text-[11px] text-negative">Last automatic sync error: {conn.autoSyncLastError}</p>}
                                   {conn.autoSyncLastAttemptAt && <p className="text-[11px] text-text-muted">Last automatic attempt: {relativeTime(conn.autoSyncLastAttemptAt)}</p>}
                                   <p className="text-[11px] text-text-muted">Last complete-history import: {conn.lastFullSyncTime ? relativeTime(conn.lastFullSyncTime) : 'Not yet completed'}</p>

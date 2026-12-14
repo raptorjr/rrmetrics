@@ -22,6 +22,7 @@ function rowFromDb(row: any): ProjectXConnectionRow {
     reinstated_order_keys: parseJson<string[]>(row.reinstated_order_keys),
     copytrade_config: parseJson<{ leadAccountId: number; multiplier: number }>(row.copytrade_config),
     auto_sync_enabled: !!row.auto_sync_enabled,
+    auto_sync_events_enabled: !!row.auto_sync_events_enabled,
     full_sync_enabled: !!row.full_sync_enabled,
     setup_completed: !!row.setup_completed,
     auto_sync_last_result: parseJson<Record<string, any>>(row.auto_sync_last_result),
@@ -74,7 +75,7 @@ export async function create(
 export async function updateByBrokerConnectionId(
   db: Db,
   brokerConnectionId: string,
-  updates: Partial<Pick<ProjectXConnectionRow, 'username' | 'api_key' | 'access_token' | 'token_expires_at' | 'selected_accounts' | 'account_settings' | 'last_full_sync_time' | 'reinstated_order_keys' | 'copytrade_config' | 'auto_sync_enabled' | 'auto_sync_interval_minutes' | 'auto_sync_next_at' | 'auto_sync_started_at' | 'auto_sync_last_attempt_at' | 'auto_sync_last_error' | 'auto_sync_last_result'>> & { full_sync_enabled?: boolean; setup_completed?: boolean },
+  updates: Partial<Pick<ProjectXConnectionRow, 'username' | 'api_key' | 'access_token' | 'token_expires_at' | 'selected_accounts' | 'account_settings' | 'last_full_sync_time' | 'reinstated_order_keys' | 'copytrade_config' | 'auto_sync_enabled' | 'auto_sync_events_enabled' | 'auto_sync_interval_minutes' | 'auto_sync_next_at' | 'auto_sync_started_at' | 'auto_sync_last_attempt_at' | 'auto_sync_last_error' | 'auto_sync_last_result'>> & { full_sync_enabled?: boolean; setup_completed?: boolean },
 ): Promise<void> {
   const columns: string[] = [];
   const values: unknown[] = [];
@@ -111,6 +112,7 @@ export async function updateByBrokerConnectionId(
   }
 
   if (updates.auto_sync_enabled !== undefined) { columns.push('auto_sync_enabled = ?'); values.push(updates.auto_sync_enabled ? 1 : 0); }
+  if (updates.auto_sync_events_enabled !== undefined) { columns.push('auto_sync_events_enabled = ?'); values.push(updates.auto_sync_events_enabled ? 1 : 0); }
   if (updates.auto_sync_interval_minutes !== undefined) { columns.push('auto_sync_interval_minutes = ?'); values.push(updates.auto_sync_interval_minutes); }
   if (updates.auto_sync_next_at !== undefined) { columns.push('auto_sync_next_at = ?'); values.push(updates.auto_sync_next_at); }
   if (updates.auto_sync_started_at !== undefined) { columns.push('auto_sync_started_at = ?'); values.push(updates.auto_sync_started_at); }

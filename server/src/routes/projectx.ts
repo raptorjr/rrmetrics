@@ -12,6 +12,7 @@ import { clearProjectXImport, reconcileProjectXHistory } from '../services/Proje
 import { requiresLogin } from '../middleware/auth';
 import { getDb } from '../db/connection';
 import {liveProviderEnabled,setLiveProviderEnabled} from '../db/live-preferences';
+import {backgroundProjectXImports} from '../services/ProjectXBackgroundImport';
 
 type HonoEnv = {
   Bindings: Env;
@@ -150,6 +151,8 @@ projectx.get(
           copytradeConfig: pxConn?.copytrade_config || null,
           lastSyncTime: bc.last_sync_time,
           autoSyncEnabled: pxConn?.auto_sync_enabled || false,
+          autoSyncEventsEnabled: !!pxConn?.auto_sync_events_enabled,
+          autoSyncEventState: pxConn?.auto_sync_events_enabled?backgroundProjectXImports(serviceClient,c.env.ENCRYPTION_KEY).status(bc.id):'disabled',
           autoSyncIntervalMinutes: pxConn?.auto_sync_interval_minutes || 5,
           autoSyncNextAt: pxConn?.auto_sync_next_at || null,
           autoSyncStartedAt: pxConn?.auto_sync_started_at || null,
@@ -317,7 +320,8 @@ projectx.post('/api/projectx/reset-setup', requiresLogin, async (c) => {
 projectx.post('/api/projectx/auto-sync', requiresLogin, async (c) => {
   const user = c.get('user');
   const body = await c.req.json();
-  const { connectionId, enabled, intervalMinutes } = body as { connectionId?: string; enabled?: boolean; intervalMinutes?: number };
+  const { connectionId, enabled, intervalMinutes, eventDriven } = body as { connectionId?: string; enabled?: boolean; intervalMinutes?: number; eventDriven?: boolean };
+  if(eventDriven!==undefined&&typeof eventDriven!=='boolean')return c.json({error:'Invalid event import mode'},400);
   if (!connectionId || typeof enabled !== 'boolean') return c.json({ error: 'Missing connectionId or enabled' }, 400);
   const interval = intervalMinutes ?? 5;
   if (![1, 5, 10, 15, 30].includes(interval)) return c.json({ error: 'Interval must be 1, 5, 10, 15, or 30 minutes' }, 400);
@@ -327,7 +331,7 @@ projectx.post('/api/projectx/auto-sync', requiresLogin, async (c) => {
   const pxConn = await pxConnDb.findByBrokerConnectionId(db, connectionId);
   if (!pxConn?.access_token) return c.json({ error: 'Topstep is not connected' }, 400);
   const nextAt = enabled ? new Date(Date.now() + interval * 60_000).toISOString() : null;
-  await pxConnDb.updateByBrokerConnectionId(db, connectionId, { auto_sync_enabled: enabled, auto_sync_interval_minutes: interval, auto_sync_next_at: nextAt, auto_sync_last_error: null });
+  await pxConnDb.updateByBrokerConnectionId(db, connectionId, { auto_sync_enabled: enabled, ...(eventDriven!==undefined?{auto_sync_events_enabled:eventDriven}:{}), auto_sync_interval_minutes: interval, auto_sync_next_at: nextAt, auto_sync_last_error: null });
   return c.json({ message: enabled ? 'Automatic sync enabled' : 'Automatic sync disabled', nextAt });
 });
 

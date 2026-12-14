@@ -32,3 +32,19 @@ test('internal observer sees each provider event once even with multiple clients
  a.release();emit('GatewayUserTrade',[]);assert.equal(observed,2);assert.equal(readers,3);
  b.release();sessions.close();
 });
+
+test('background import shares a broader interactive hub, and Live can reclaim a background-only incompatible scope',async()=>{
+ let opens=0,closes=0;
+ const connect:typeof connectUserMirror=async()=>{opens++;let open=true;return {invoke:async()=>{},close:()=>{if(open)closes++;open=false;},isOpen:()=>open};};
+ const sessions=new SharedProjectXUserSessions(connect);
+ const input={key:'provider',owner:'owner',sourceId:'one',version:'fixture',token:'fixture',accounts:[7,8],providerAuthorized:()=>true};
+ const live=sessions.acquire(input,()=>true,()=>{})!;await live.ready;
+ const background=sessions.acquire({...input,accounts:[7]},()=>true,()=>{},true)!;await background.ready;
+ assert.equal(opens,1);live.release();assert.equal(background.current(),true);assert.equal(closes,0);
+ assert.equal(sessions.acquire({...input,accounts:[9]},()=>true,()=>{}),null);
+ assert.equal(background.current(),false);assert.equal(closes,1);
+ await new Promise(resolve=>setImmediate(resolve));
+ const replacement=sessions.acquire({...input,accounts:[9]},()=>true,()=>{})!;await replacement.ready;
+ assert.equal(opens,2);assert.equal(sessions.acquire({...input,accounts:[7]},()=>true,()=>{},true),null);
+ background.release();replacement.release();sessions.close();
+});

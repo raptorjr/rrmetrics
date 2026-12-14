@@ -12,7 +12,8 @@ import {scheduleProjectXArchivePoll} from './services/ProjectXArchivePolicy';
 import {projectXGeneralBudget} from './services/ProjectXRequestBudget';
 import { createScheduledProjectXSyncRequest } from './services/scheduled-projectx-request';
 import {levelAlertRuntime} from './services/level-alert-runtime';
-import {readImportWake,decideImportWake,acknowledgeImportWake} from './services/ProjectXImportWake';
+import {readImportWake,decideImportWake,confirmImportWake,deferImportWake} from './services/ProjectXImportWake';
+import {backgroundProjectXImports} from './services/ProjectXBackgroundImport';
 
 const BROKER_REFRESH_INTERVAL_MS = 60 * 60 * 1000; // hourly
 const PROJECTX_AUTO_SYNC_POLL_INTERVAL_MS = 15 * 1000;
@@ -34,6 +35,9 @@ const main = async () => {
   const env = getEnv();
   const port = getPort();
   levelAlertRuntime(getDb(),env.ENCRYPTION_KEY).start();
+  const importStreams=backgroundProjectXImports(getDb(),env.ENCRYPTION_KEY);
+  const pollImportStreams=()=>void importStreams.poll().catch(()=>console.error('[ProjectX import] Background stream check failed.'));
+  pollImportStreams();setInterval(pollImportStreams,15000);
 
   serve({
     fetch: (request) => app.fetch(request, env),
@@ -67,7 +71,7 @@ const main = async () => {
       }
 
       if (autoSyncInProgress.has(id)) continue;
-      const wake=decideImportWake(connection,readImportWake(db,id));
+      const wake=decideImportWake(connection,readImportWake(db,id),Date.now(),importStreams.healthy(id));
       if(!wake.due)continue;
 
       // Retain the due time; resume naturally at the next quiet scheduler poll.
@@ -108,7 +112,10 @@ const main = async () => {
           auto_sync_last_result: {...result,trigger:wake.trigger},
         });
         // Never acknowledge a newer execution or an unsuccessful attempt.
-        if(response.ok&&wake.generation!==null&&!result.partial)acknowledgeImportWake(db,id,wake.generation);
+        if(wake.generation!==null){
+          const confirmed=response.ok&&!result.partial&&confirmImportWake(db,id,wake.generation,result.fullReconciliationCompleted===true);
+          if(!confirmed)deferImportWake(db,id,wake.generation,Date.now()+intervalMs);
+        }
       } catch (error: any) {
         const errorMessage = error?.message || String(error);
         await pxConnDb.updateByBrokerConnectionId(db, id, {

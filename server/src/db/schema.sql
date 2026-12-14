@@ -311,6 +311,7 @@ CREATE TABLE IF NOT EXISTS projectx_connections (
   reinstated_order_keys TEXT,                             -- JSON string[] of broker-verified accountId:orderId keys
   copytrade_config     TEXT,                              -- JSON { leadAccountId, multiplier }
   auto_sync_enabled    INTEGER NOT NULL DEFAULT 0,
+  auto_sync_events_enabled INTEGER NOT NULL DEFAULT 0,
   auto_sync_interval_minutes INTEGER NOT NULL DEFAULT 5,
   auto_sync_next_at    TEXT,
   auto_sync_last_attempt_at TEXT,
@@ -331,6 +332,13 @@ CREATE TABLE IF NOT EXISTS projectx_import_wake (
   due_ms INTEGER NOT NULL,
   earliest_trade_ms INTEGER NOT NULL,
   last_signature TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS projectx_import_evidence (
+  source_id TEXT NOT NULL REFERENCES projectx_import_wake(source_id) ON DELETE CASCADE,
+  account_id INTEGER NOT NULL,
+  trade_id INTEGER NOT NULL,
+  signature TEXT NOT NULL,
+  PRIMARY KEY(source_id,account_id,trade_id)
 );
 
 -- ─── webull_connections ─────────────────────────────────────────────────────

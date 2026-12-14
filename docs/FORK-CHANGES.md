@@ -1,3 +1,7 @@
+## Optional independent execution-driven imports
+
+- Topstep automatic sync can opt in to a backend-owned read-only User Hub. Validated executions wake the existing importer; exact pending evidence must appear in REST history. Healthy caught-up streams replace frequent polling with hourly integrity checks, while unavailable or uncertain streams retain configured fallback. No automatic activation or broker order changes.
+
 ## Execution-triggered journal import (first stage)
 
 - Validated Topstep account execution events can wake the existing backend journal importer before its normal due time. Durable coalesced wake-ups retain new events during an import, respect existing automatic-sync selection and provider budgets, and reuse canonical reconciliation. Existing periodic imports remain enabled; no additional provider connection or order action is introduced.
