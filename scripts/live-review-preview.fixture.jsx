@@ -35,4 +35,20 @@ function Fixture(){
  const [summary,setSummary]=React.useState(trade.reviewSummary),[opened,setOpened]=React.useState(null),[virtualOpen,setVirtualOpen]=React.useState(false);
  return <ConfirmationProvider><button type="button" onClick={()=>setVirtualOpen(true)}>Open Virtual review</button>{virtualOpen&&<ReplayTradeReview trade={virtual} session={session} onClose={()=>setVirtualOpen(false)}/>}<ReplayTradeHistory trades={[{...trade,reviewSummary:summary}]} session={{id:'provider-fixture'}} providerMode reviewEnabled={false} showMarket onProviderReview={setOpened}/>{opened&&<LiveTradeReview trade={opened} connectionId="fixture" accountId={7} onClose={()=>setOpened(null)} onSaved={r=>setSummary(s=>({...s,revision:r.revision,completed:r.completed}))}/>}</ConfirmationProvider>;
 }
-createRoot(document.getElementById('root')).render(<Fixture/>);
+const ReplayAccountPanel=require('../client/components/shared/ReplayAccountPanel');
+const {liveAccountSummary}=require('../client/utils/liveAccountStatistics');
+const {mirrorView}=require('../client/utils/liveMirrorView');
+function AccountFixture(){
+ const [price,setPrice]=React.useState(3685.2);
+ const account=React.useMemo(()=>({id:7,balance:1000,name:'Fixture'}),[]);
+ const view=React.useMemo(()=>mirrorView({accounts:[account],snapshots:[{accountId:7,orders:[],
+  positions:[{id:1,accountId:7,contractId:marketKey,side:'Long',size:1,averagePrice:3683.7}]}]},'7'),[account]);
+ const at=Date.now();
+ const series={MGCZ6:{contract:{id:marketKey,tickSize:.1,tickValue:1},
+  livePriceObservation:{contractId:marketKey,price,receivedAt:at,observedAt:at}}};
+ const summary=liveAccountSummary(account,view,true,null,series,at);
+ return <><button onClick={()=>setPrice(3685.8)}>Next trade</button>
+  <ReplayAccountPanel providerAccounts={[account]} selectedAccount="7" {...summary}/>
+  <ReplayAccountPanel providerAccounts={[account]} compact part="summary" {...summary}/></>;
+}
+createRoot(document.getElementById('root')).render(location.search==='?pnl'?<AccountFixture/>:<Fixture/>);

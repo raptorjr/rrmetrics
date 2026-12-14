@@ -39,7 +39,8 @@ async function run(){
     const price=manual.getByRole('button',{name:/Edit price MGC/});
     await price.waitFor();
     await dialog.getByRole('button',{name:'+ Add manual level',exact:true}).click();
-    const marketSelect=dialog.getByLabel('Market',{exact:true});
+    const marketSelect=dialog.getByRole('combobox',{name:'Market',exact:true});
+    await marketSelect.locator('option').first().waitFor({state:'attached'});
     assert.deepEqual(await marketSelect.locator('option').allTextContents(),['MGCZ6 · Micro Gold','MNQH27 · Micro Nasdaq','ZZH27 · Provider instrument']);
     await marketSelect.selectOption({label:'MNQH27 · Micro Nasdaq'});
     assert.equal(await marketSelect.inputValue(),'CON.F.US.MNQ.H27');

@@ -52,6 +52,21 @@ async function run(){
    }
    errors.push('Unexpected request: '+url.pathname);return route.fulfill({status:404,json:{}});
   });
+  await page.goto('http://preview.test/?pnl');
+  const bars=page.locator('[data-replay-account-group]');
+  await bars.nth(1).waitFor();
+  const checkPnl=async expected=>{
+   for(const panel of await bars.all()){
+    const value=panel.getByText('Unrealized P/L',{exact:true}).locator('..').locator('strong');
+    await value.filter({hasText:expected}).waitFor();
+    assert.equal(await value.innerText(),expected);
+   }
+  };
+  assert.equal(await bars.count(),2);
+  await checkPnl('$15.00');
+  await page.getByRole('button',{name:'Next trade'}).click();
+  await checkPnl('$21.00');
+  console.log('PNL-01: desktop and compact account bars updated on a price change.');
   await page.goto('http://preview.test/');
   await page.getByRole('button',{name:'Review',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Live trade review'}),decision=dialog.getByRole('combobox',{name:'Review decision'});
