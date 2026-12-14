@@ -49,6 +49,29 @@ test('authenticated scanner API defaults off, validates exact markets, and deliv
  assert.deepEqual(readSharedLiveDrawings(db,owner,'one','A')?.drawings,[]);
  assert.equal((await post('create',linked)).status,200);
  assert.equal(runtime.alerts.list(owner).filter(a=>a.drawing_id===linked.drawing.id).length,1);
+ // Touch attachments never replace ordinary drawings; deduplicate by
+ // exact source, contract and drawing ID, preserve the creation timeframe.
+ const ordinary={...original,id:'touch-line',style:{color:'#123456',lineWidth:2}};
+ const saved=readSharedLiveDrawings(db,owner,'one','A')!;
+ const added=writeSharedLiveDrawings(db,owner,'one','A',saved.revision,[ordinary])!.value;
+ const touch={sourceId:'one',contractId:'A',name:'Touch gold',level:110,timeframe:'15m',attachment:{id:ordinary.id,revision:added.revision}};
+ assert.equal((await post('create-touch',{...touch,timeframe:'invalid'})).status,400);
+ assert.equal((await post('create-touch',{...touch,attachment:{...touch.attachment,revision:0}})).status,409);
+ assert.equal((await post('create-touch',touch)).status,200);
+ assert.equal((await post('create-touch',{...touch,timeframe:'1h'})).status,200);
+ const attached=runtime.alerts.list(owner).filter(a=>a.attached_drawing_id===ordinary.id);
+ assert.equal(attached.length,1);assert.equal(attached[0].timeframe,'15m');assert.equal(attached[0].condition,'touch');
+ assert.deepEqual(readSharedLiveDrawings(db,owner,'one','A'),added);
+ assert.equal((await post('remove',{id:attached[0].id})).status,200);
+ assert.deepEqual(readSharedLiveDrawings(db,owner,'one','A'),added);
+ assert.equal((await post('create-touch',touch)).status,200);
+ const moved={...ordinary,anchors:[{...ordinary.anchors[0],price:112}]};
+ assert.equal(writeSharedLiveDrawings(db,owner,'one','A',0,[])?.conflict,true);
+ assert.equal(runtime.alerts.list(owner).find(a=>a.attached_drawing_id===ordinary.id)?.level,110);
+ const movedSaved=writeSharedLiveDrawings(db,owner,'one','A',added.revision,[moved])!.value;
+ assert.equal(runtime.alerts.list(owner).find(a=>a.attached_drawing_id===ordinary.id)?.level,112);
+ assert.ok(writeSharedLiveDrawings(db,owner,'one','A',movedSaved.revision,[]));
+ assert.equal(runtime.alerts.list(owner).some(a=>a.attached_drawing_id===ordinary.id),false);
  live=false;assert.equal((await post('arm',{id})).status,403);assert.equal((await post('disable',{sourceId:'one'})).status,200);
  }finally{runtime.close();db.close();}
 });

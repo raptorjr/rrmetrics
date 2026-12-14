@@ -17,8 +17,8 @@ const TEST_COOLDOWN_MS=15000;
 export function testPushPayload(origin:string){
  return {web_push:8030,notification:{title:'RR Metrics',body:'Test notification — your device can receive RR alerts.',navigate:new URL('/trades?tab=live',origin).href}};
 }
-export function levelPushPayload(origin:string,event:{name:string;contract_id:string;direction:'above'|'below';level:number;price:number}){
- return {web_push:8030,notification:{title:('RR Metrics · '+event.name).slice(0,120),body:(event.contract_id+' · '+(event.direction==='above'?'Reached or crossed above ':'Reached or crossed below ')+event.level+' · Trade '+event.price).slice(0,300),navigate:new URL('/trades?tab=live',origin).href}};
+export function levelPushPayload(origin:string,event:{name:string;contract_id:string;direction:'above'|'below';level:number;price:number;condition?:'cross'|'touch'}){
+ return {web_push:8030,notification:{title:('RR Metrics · '+event.name).slice(0,120),body:(event.contract_id+' · '+(event.condition==='touch'?'Touched or crossed ':event.direction==='above'?'Reached or crossed above ':'Reached or crossed below ')+event.level+' · Trade '+event.price).slice(0,300),navigate:new URL('/trades?tab=live',origin).href}};
 }
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 const decode=(value:unknown,len:number):Buffer|null=>{
@@ -125,7 +125,7 @@ export class PushStore{
  }
  // Internal caller only: payload content comes from durable crossing evidence,
  // never a caller-supplied URL. Reuse the test transport's crypto and cooldown.
- async alert(owner:string,origin:string,id:string,event:{name:string;contract_id:string;direction:'above'|'below';level:number;price:number},expiresAt:number,authorized:()=>boolean,send:typeof fetch=fetch,now=Date.now(),clock=Date.now){
+ async alert(owner:string,origin:string,id:string,event:{name:string;contract_id:string;direction:'above'|'below';level:number;price:number;condition?:'cross'|'touch'},expiresAt:number,authorized:()=>boolean,send:typeof fetch=fetch,now=Date.now(),clock=Date.now){
   const ttl=Math.floor((expiresAt-clock())/1000);
   if(ttl<1)return 'unavailable';
   return this.deliver(owner,origin,id,()=>authorized()&&expiresAt-clock()>=1000,levelPushPayload(origin,event),Math.min(120,ttl),send,now);

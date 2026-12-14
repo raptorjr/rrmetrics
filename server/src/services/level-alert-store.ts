@@ -6,15 +6,16 @@ import {armLevel,evaluateLevel,type AlertMarket,type LevelRule,type LevelState,t
 // resolve sourceId and contractId against the owner's authorized market source.
 // Use one process-owned instance; never persist a price baseline across restart.
 type DrawingLink={id:string;type:'horizontalLine'|'horizontalRay';time:number};
-type Definition=LevelRule & {name:string;drawing?:DrawingLink};
-type AlertRow={id:string;owner:string;name:string;provider:string;source_id:string;contract_id:string;direction:LevelRule['direction'];level:number;generation:number;status:'armed'|'triggered'|'paused';created_at:number;drawing_id:string|null;drawing_type:DrawingLink['type']|null;drawing_time:number|null};
-export type AlertEvent={id:string;alert_id:string;generation:number;name:string;provider:string;source_id:string;contract_id:string;direction:LevelRule['direction'];level:number;price:number;trade_ms:number;recorded_at:number};
+type Definition=LevelRule & {name:string;drawing?:DrawingLink;timeframe?:string;attachedDrawingId?:string};
+type AlertRow={id:string;owner:string;name:string;provider:string;source_id:string;contract_id:string;direction:LevelRule['direction'];level:number;generation:number;status:'armed'|'triggered'|'paused';created_at:number;condition:'touch'|'cross';timeframe:string|null;attached_drawing_id:string|null;drawing_id:string|null;drawing_type:DrawingLink['type']|null;drawing_time:number|null};
+export type AlertEvent={id:string;alert_id:string;generation:number;name:string;provider:string;source_id:string;contract_id:string;direction:LevelRule['direction'];level:number;price:number;trade_ms:number;recorded_at:number;condition?:'touch'|'cross'};
 const validText=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length>0&&v.length<=max&&v.trim()===v&&!/[\x00-\x1f\x7f]/.test(v);
 const marketValid=(m:AlertMarket)=>!!m&&validText(m.provider,64)&&validText(m.sourceId,128)&&validText(m.contractId,128);
 const sameMarket=(m:AlertMarket,n:AlertMarket)=>m.provider===n.provider&&m.sourceId===n.sourceId&&m.contractId===n.contractId;
 const validDrawing=(d:DrawingLink)=>!!d&&/^rr-level-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(d.id)&&['horizontalLine','horizontalRay'].includes(d.type)&&Number.isFinite(d.time)&&d.time>=0;
-const valid=(d:Definition)=>!!d&&marketValid(d.market)&&validText(d.name,80)&&['above','below'].includes(d.direction)&&Number.isFinite(d.level)&&(d.drawing===undefined||validDrawing(d.drawing));
-const rule=(r:AlertRow):LevelRule=>({market:{provider:r.provider,sourceId:r.source_id,contractId:r.contract_id},direction:r.direction,level:r.level});
+export const validAlertTimeframe=(v:unknown):v is string=>typeof v==='string'&&/^(?:[1-9][0-9]{0,3})(?:s|m|h|d|w|M)$/.test(v);
+const valid=(d:Definition)=>!!d&&marketValid(d.market)&&validText(d.name,80)&&['above','below'].includes(d.direction)&&Number.isFinite(d.level)&&(d.drawing===undefined||validDrawing(d.drawing))&&(d.condition===undefined||d.condition==='cross'||d.condition==='touch')&&(d.timeframe===undefined||validAlertTimeframe(d.timeframe))&&(d.condition!=='touch'||validAlertTimeframe(d.timeframe))&&(d.attachedDrawingId===undefined||d.condition==='touch'&&!d.drawing&&validText(d.attachedDrawingId,128)&&!d.attachedDrawingId.startsWith('rr-level-'));
+const rule=(r:AlertRow):LevelRule=>({market:{provider:r.provider,sourceId:r.source_id,contractId:r.contract_id},direction:r.direction,level:r.level,condition:r.condition});
 
 export class LevelAlertStore{
  private baselines=new Map<string,{generation:number;state:LevelState;owner:string;market:AlertMarket}>();
@@ -32,6 +33,14 @@ export class LevelAlertStore{
     direction TEXT NOT NULL,level REAL NOT NULL,price REAL NOT NULL,trade_ms INTEGER NOT NULL,recorded_at INTEGER NOT NULL,
     UNIQUE(alert_id,generation));
    CREATE TABLE IF NOT EXISTS rr_level_alert_drawings(alert_id TEXT PRIMARY KEY REFERENCES rr_level_alerts(id) ON DELETE CASCADE,drawing_id TEXT NOT NULL UNIQUE,drawing_type TEXT NOT NULL CHECK(drawing_type IN ('horizontalLine','horizontalRay')),drawing_time REAL NOT NULL);`);
+  // Additive migrations preserve legacy directional rules and evidence.
+  const columns=(table:string)=>(db.prepare('PRAGMA table_info('+table+')').all() as {name:string}[]).map(c=>c.name);
+  const existing=columns('rr_level_alerts');
+  if(!existing.includes('condition'))db.exec("ALTER TABLE rr_level_alerts ADD COLUMN condition TEXT NOT NULL DEFAULT 'cross' CHECK(condition IN ('cross','touch'))");
+  if(!existing.includes('timeframe'))db.exec('ALTER TABLE rr_level_alerts ADD COLUMN timeframe TEXT');
+  if(!existing.includes('attached_drawing_id'))db.exec('ALTER TABLE rr_level_alerts ADD COLUMN attached_drawing_id TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS rr_level_alert_attachment ON rr_level_alerts(owner,provider,source_id,contract_id,attached_drawing_id) WHERE attached_drawing_id IS NOT NULL');
+  if(!columns('rr_level_alert_events').includes('condition'))db.exec("ALTER TABLE rr_level_alert_events ADD COLUMN condition TEXT NOT NULL DEFAULT 'cross' CHECK(condition IN ('cross','touch'))");
  }
  list(owner:string):AlertRow[]{return this.db.prepare('SELECT a.*,d.drawing_id,d.drawing_type,d.drawing_time FROM rr_level_alerts a LEFT JOIN rr_level_alert_drawings d ON d.alert_id=a.id WHERE a.owner=? ORDER BY a.created_at,a.id').all(owner) as AlertRow[];}
  events(owner:string,id:string):AlertEvent[]{
@@ -45,9 +54,13 @@ export class LevelAlertStore{
     if(existing)return existing.provider===d.market.provider&&existing.source_id===d.market.sourceId&&existing.contract_id===d.market.contractId&&existing.level===d.level&&existing.direction===d.direction&&existing.name===d.name&&existing.drawing_type===d.drawing.type&&existing.drawing_time===d.drawing.time?existing.id:null;
     if(this.db.prepare('SELECT 1 FROM rr_level_alert_drawings WHERE drawing_id=?').get(d.drawing.id))return null;
    }
+   if(d.attachedDrawingId){
+    const existing=this.list(owner).find(a=>a.attached_drawing_id===d.attachedDrawingId&&a.provider===d.market.provider&&a.source_id===d.market.sourceId&&a.contract_id===d.market.contractId);
+    if(existing)return existing.id; // preserve original timeframe and condition on reopening
+   }
    if(this.list(owner).length>=100)return null;
    const id=randomUUID();
-   this.db.prepare("INSERT INTO rr_level_alerts(id,owner,name,provider,source_id,contract_id,direction,level,status,created_at) VALUES (?,?,?,?,?,?,?,?,'armed',?)").run(id,owner,d.name,d.market.provider,d.market.sourceId,d.market.contractId,d.direction,d.level,now);
+   this.db.prepare("INSERT INTO rr_level_alerts(id,owner,name,provider,source_id,contract_id,direction,level,status,created_at,condition,timeframe,attached_drawing_id) VALUES (?,?,?,?,?,?,?,?,'armed',?,?,?,?)").run(id,owner,d.name,d.market.provider,d.market.sourceId,d.market.contractId,d.direction,d.level,now,d.condition??'cross',d.timeframe??null,d.attachedDrawingId??null);
    if(d.drawing)this.db.prepare('INSERT INTO rr_level_alert_drawings VALUES (?,?,?,?)').run(id,d.drawing.id,d.drawing.type,d.drawing.time);
    return id;
   })();
@@ -55,7 +68,14 @@ export class LevelAlertStore{
  // Edits pause the rule until explicitly armed, so a changed rule cannot
  // trigger using evidence from its earlier definition.
  edit(owner:string,id:string,d:Definition):boolean{
-  if(!valid(d)||this.list(owner).some(a=>a.id===id&&a.drawing_id))return false;
+  const prior=this.list(owner).find(a=>a.id===id);
+  if(!valid(d)||!prior||prior.drawing_id||prior.condition==='touch'&&d.condition!=='touch'||d.condition==='touch'&&prior.condition!=='touch')return false;
+  if(prior.attached_drawing_id&&(!sameMarket(d.market,rule(prior).market)||d.level!==prior.level))return false;
+  if(d.condition==='touch'){
+   const ok=this.db.prepare("UPDATE rr_level_alerts SET name=?,provider=?,source_id=?,contract_id=?,level=?,timeframe=?,generation=generation+1,status='armed' WHERE owner=? AND id=?").run(d.name,d.market.provider,d.market.sourceId,d.market.contractId,d.level,d.timeframe,owner,id).changes===1;
+   if(ok)this.baselines.delete(id);
+   return ok;
+  }
   const ok=this.db.prepare("UPDATE rr_level_alerts SET name=?,provider=?,source_id=?,contract_id=?,direction=?,level=?,generation=generation+1,status='paused' WHERE owner=? AND id=?").run(d.name,d.market.provider,d.market.sourceId,d.market.contractId,d.direction,d.level,owner,id).changes===1;
   if(ok)this.baselines.delete(id);
   return ok;
@@ -114,10 +134,10 @@ export class LevelAlertStore{
      for(const t of trades){
       const result=evaluateLevel(rule(r),state,t);state=result.state;
       if(!result.crossed)continue;
-      const event:AlertEvent={id:randomUUID(),alert_id:r.id,generation:r.generation,name:r.name,provider:r.provider,source_id:r.source_id,contract_id:r.contract_id,direction:r.direction,level:r.level,price:t.price,trade_ms:t.ms,recorded_at:now};
+      const event:AlertEvent={id:randomUUID(),alert_id:r.id,generation:r.generation,name:r.name,provider:r.provider,source_id:r.source_id,contract_id:r.contract_id,direction:r.direction,level:r.level,price:t.price,trade_ms:t.ms,recorded_at:now,condition:r.condition};
       const changed=this.db.prepare("UPDATE rr_level_alerts SET status='triggered' WHERE id=? AND owner=? AND generation=? AND status='armed'").run(r.id,owner,r.generation).changes;
       if(changed!==1)throw Error('Alert changed during evaluation');
-      this.db.prepare('INSERT INTO rr_level_alert_events(id,alert_id,generation,name,provider,source_id,contract_id,direction,level,price,trade_ms,recorded_at) VALUES (@id,@alert_id,@generation,@name,@provider,@source_id,@contract_id,@direction,@level,@price,@trade_ms,@recorded_at)').run(event);
+      this.db.prepare('INSERT INTO rr_level_alert_events(id,alert_id,generation,name,provider,source_id,contract_id,direction,level,price,trade_ms,recorded_at,condition) VALUES (@id,@alert_id,@generation,@name,@provider,@source_id,@contract_id,@direction,@level,@price,@trade_ms,@recorded_at,@condition)').run(event);
       onCrossing?.(event);
       fired.push(event);break;
      }

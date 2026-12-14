@@ -50,3 +50,15 @@ test('touching an already reached level does not count as another crossing',()=>
  assert.equal(evaluateLevel(rule,a.state,trade(2,100)).crossed,false);
  assert.equal(evaluateLevel(rule,a.state,trade(2,101)).crossed,false);
 });
+
+test('touch fires from either side, at exact first trade, and never infers a gap crossing',()=>{
+ const touch:LevelRule={...rule,condition:'touch'};
+ for(const [before,after] of [[99,100],[101,100],[99,101],[101,99]]){
+  const first=evaluateLevel(touch,armLevel(),trade(1,before));assert.equal(first.crossed,false);
+  const next=evaluateLevel(touch,first.state,trade(2,after));assert.equal(next.crossed,true);
+  assert.equal(evaluateLevel(touch,next.state,trade(3,100)).crossed,false);
+ }
+ assert.equal(evaluateLevel(touch,armLevel(),trade(1,100)).crossed,true);
+ const first=evaluateLevel(touch,armLevel(),trade(1,99));
+ assert.equal(evaluateLevel(touch,first.state,trade(3,101)).crossed,false);
+});

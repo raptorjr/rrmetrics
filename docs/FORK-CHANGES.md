@@ -1,3 +1,7 @@
+## Touch notifications (backend foundation)
+
+- Add two-direction one-shot touch evaluation, persisted creation timeframe and independent shared-drawing attachments. Exact observed trades trigger even without a prior baseline; discontinuous feeds never infer crossing. Ordinary drawing updates and deletions atomically update/remove attached alerts; removing the alert does not alter the drawing. Existing directional rules are preserved. UI integration is pending.
+
 ## Shared Live statistics and history period
 
 - Remove the duplicate mobile trade-history period selector. The existing Live statistics Today/Month/Account selection controls statistics, imported trade history and chart execution scope; changing it resets history pagination. Desktop behaviour is unchanged.

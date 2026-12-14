@@ -6,6 +6,7 @@ import {configuredDeviceSite,DEVICE_COOKIE,readDeviceSession} from '../middlewar
 import {matchesDeviceOrigin} from '../services/device-passkeys';
 import {readLiveAccessDigest} from '../services/live-access';
 import {levelAlertRuntime} from '../services/level-alert-runtime';
+import {validAlertTimeframe} from '../services/level-alert-store';
 import type {DeviceSite} from '../services/device-auth-store';
 const text=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length>0&&v.length<=max&&v.trim()===v&&!/[\x00-\x1f\x7f]/.test(v);
 export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDeviceSite,liveEnabled=()=>!!readLiveAccessDigest(),runtimeFor=levelAlertRuntime){
@@ -56,6 +57,34 @@ export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDev
     const ids=new Set(runtime.alerts.list(owner).filter(a=>a.source_id===alert.source_id&&a.status==='armed').map(a=>a.contract_id));ids.add(alert.contract_id);
     if(ids.size>12)return c.json({error:'Market subscription limit reached.'},409);
     runtime.alerts.setArmed(owner,alert.id,true);return status();
+   }
+   // New touch-only notifications attach to the ordinary shared drawing;
+   // the drawing stays exactly as saved and is never rekeyed or converted.
+   if(action==='create-touch'||action==='edit-touch'){
+    const {sourceId,contractId,name,level,timeframe,attachment}=body;
+    if(!text(sourceId,128)||!text(contractId,128)||!text(name,80)||typeof level!=='number'||!Number.isFinite(level)||!validAlertTimeframe(timeframe)||!runtime.validContract(owner,sourceId,contractId))return c.json({error:'Select a known market, timeframe and valid level.'},400);
+    const prior=action==='edit-touch'?runtime.alerts.list(owner).find(a=>a.id===body.id):null;
+    if(action==='edit-touch'&&(!prior||prior.condition!=='touch'||attachment!==undefined))return c.json({error:'Notification not found.'},404);
+    const distinct=new Set(runtime.alerts.list(owner).filter(a=>a.id!==prior?.id&&a.source_id===sourceId&&a.status==='armed').map(a=>a.contract_id));distinct.add(contractId);
+    if(distinct.size>12)return c.json({error:'Market subscription limit reached.'},409);
+    const definition={name,market:{provider:'projectx',sourceId,contractId},direction:'above' as const,condition:'touch' as const,timeframe,level};
+    if(attachment!==undefined){
+     if(action!=='create-touch'||!attachment||!text(attachment.id,128)||attachment.id.startsWith('rr-level-')||!Number.isSafeInteger(attachment.revision)||attachment.revision<0)return c.json({error:'Invalid saved drawing attachment.'},400);
+     const result=db.transaction(()=>{
+      const current=readSharedLiveDrawings(db,owner,sourceId,contractId);
+      const d=current?.drawings.find(x=>x.id===attachment.id);
+      if(!current||!d||!['horizontalLine','horizontalRay'].includes(d.type)||d.paneId!=null||d.anchors?.length!==1||d.anchors[0]?.price!==level||!Number.isFinite(d.anchors[0]?.time))return null;
+      const existing=runtime.alerts.list(owner).find(a=>a.source_id===sourceId&&a.contract_id===contractId&&a.attached_drawing_id===attachment.id);
+      if(existing)return existing.id;
+      if(current.revision!==attachment.revision)return null;
+      return runtime.alerts.create(owner,{...definition,attachedDrawingId:attachment.id});
+     })();
+     if(!result)return c.json({error:'Shared drawing changed. Wait for synchronization and retry.'},409);
+     return status();
+    }
+    const ok=action==='create-touch'?runtime.alerts.create(owner,definition):runtime.alerts.edit(owner,body.id,definition);
+    if(!ok)return c.json({error:'Notification unavailable or limit reached.'},409);
+    return status();
    }
    if(action==='create'||action==='edit'){
     const {sourceId,contractId,name,direction,level}=body;

@@ -1,6 +1,6 @@
 // Pure provider-independent crossing evaluator. No broker, clock, database or push calls.
 export type AlertMarket = Readonly<{provider:string;sourceId:string;contractId:string}>;
-export type LevelRule = Readonly<{market:AlertMarket;direction:'above'|'below';level:number}>;
+export type LevelRule = Readonly<{market:AlertMarket;direction:'above'|'below';level:number;condition?:'touch'|'cross'}>;
 // The adapter must supply a unique continuity epoch after a disconnect, replacement,
 // overflow, invalid trade or other known discontinuity. Sequence is per exact market,
 // contiguous within an epoch, and advances for every validated trade, not quotes or
@@ -24,9 +24,11 @@ export function evaluateLevel(rule:LevelRule,state:LevelState,trade:LevelTrade):
  // Duplicate or older events cannot rewind a continuous baseline.
  if(last&&last.epoch===trade.epoch&&trade.sequence<=last.sequence)return {state,crossed:false};
  const contiguous=last!==null&&last.epoch===trade.epoch&&trade.sequence===last.sequence+1&&trade.ms>=last.ms;
- const crossed=contiguous&&(rule.direction==='above'
-  ?last.price<rule.level&&trade.price>=rule.level
-  :last.price>rule.level&&trade.price<=rule.level);
+ // An actual trade at the exact level is sufficient for a touch, even
+ // when no earlier continuous baseline exists. Gaps never imply crossings.
+ const up=contiguous&&last.price<rule.level&&trade.price>=rule.level;
+ const down=contiguous&&last.price>rule.level&&trade.price<=rule.level;
+ const crossed=rule.condition==='touch'?trade.price===rule.level||up||down:rule.direction==='above'?up:down;
  const {epoch,sequence,ms,price}=trade;
  return {state:{last:{epoch,sequence,ms,price},triggered:crossed},crossed};
 }

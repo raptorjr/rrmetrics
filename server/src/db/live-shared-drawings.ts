@@ -54,6 +54,22 @@ export function writeSharedLiveDrawings(db:Db,owner:string,source:string,contrac
   if(JSON.stringify(current.drawings)===json)return {conflict:false,value:current};
   if(current.revision!==revision)return {conflict:true,value:current};
   db.prepare('UPDATE rr_live_shared_drawings SET revision=revision+1,drawings_json=? WHERE owner=? AND source_id=? AND contract_id=? AND revision=?').run(json,owner,source,contract,revision);
+  // A revision-checked ordinary drawing save is the authoritative edit/
+  // removal event for attached touch notifications. Never infer deletion
+  // from chart layout, symbol switching or a rejected stale write.
+  const table=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rr_level_alerts'").get();
+  if(table&&(db.prepare('PRAGMA table_info(rr_level_alerts)').all() as {name:string}[]).some(c=>c.name==='attached_drawing_id')){
+   const attached=db.prepare("SELECT id,attached_drawing_id,level FROM rr_level_alerts WHERE owner=? AND provider='projectx' AND source_id=? AND contract_id=? AND attached_drawing_id IS NOT NULL").all(owner,source,contract) as {id:string;attached_drawing_id:string;level:number}[];
+   const next=new Map(drawings.map(d=>[d.id,d]));
+   for(const a of attached){
+    const d=next.get(a.attached_drawing_id);
+    if(!d||!['horizontalLine','horizontalRay'].includes(d.type)||d.paneId!=null||d.anchors?.length!==1||!Number.isFinite(d.anchors[0]?.price)){
+     db.prepare('DELETE FROM rr_level_alerts WHERE owner=? AND id=?').run(owner,a.id);
+    }else if(d.anchors[0].price!==a.level){
+     db.prepare("UPDATE rr_level_alerts SET level=?,generation=generation+1,status=CASE WHEN status='armed' THEN 'armed' ELSE 'paused' END WHERE owner=? AND id=?").run(d.anchors[0].price,owner,a.id);
+    }
+   }
+  }
   return {conflict:false,value:{revision:revision+1,drawings}};
  })();
 }
