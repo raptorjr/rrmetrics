@@ -1,3 +1,7 @@
+## Mobile chart gesture and indicator readouts
+
+- Turn off candle-information pinning on mobile without changing drawing gestures or desktop Alt-click. Keep indicator values visible and up to date, including the latest ATR in a collapsed pane. Cancel abandoned foreground account reads safely on app return.
+
 ## Mobile Live foreground recovery and chart space
 
 - Accept the server's valid shared-account cooldown response. Refresh account and journal views when returning from another app, keeping trading blocked until fresh account data is available. Increase portrait Live chart height from 43 to 49% of viewport; keep landscape unchanged.

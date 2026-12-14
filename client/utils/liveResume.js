@@ -7,6 +7,7 @@ function resumeMirrorSession(session,now){
  session.resumeGeneration=(session.resumeGeneration||0)+1;
  session.stream?.abort();session.stream=null;session.streamKey=null;
  session.fast=null;
+ session.mirrorRead?.abort();
  session.orderProjection.reset();session.positionProjection.reset();
  return Math.max(now,session.earliest||0);
 }

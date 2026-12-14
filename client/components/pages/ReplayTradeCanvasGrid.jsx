@@ -459,7 +459,7 @@ const ReplayTradeCanvasGrid = ({
     // TradingManager and pointer handlers must be enabled at construction,
     // even if Live is initially read-only. Only RR's active session may
     // populate overlays or handle intents; the native widget broker is off.
-    const tradingOptions = hostTradingOptions(hostRef.current.closest('[data-replay-workspace], [data-live-workspace]') || undefined,replayChartTimeFormatter(practiceSession),intervals);
+    const tradingOptions = hostTradingOptions(hostRef.current.closest('[data-replay-workspace], [data-live-workspace]') || undefined,replayChartTimeFormatter(practiceSession),intervals,mobile);
     const intervalOptions={timeframes:intervals.menu, timeframe:intervals.initial};
     // Replay owns the clock and navigation. Native range shortcuts can also
     // change chart intervals, and the live-feed indicators use wall time.

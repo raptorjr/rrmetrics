@@ -466,6 +466,7 @@ async function verifyPreview() {
     await page.evaluate(()=>localStorage.setItem('tcw:tf-favorites',JSON.stringify(['1m','15m','1h'])));
     await page.getByRole('button',{name:'Open scanner chart fixture'}).click();
     await page.waitForFunction(id=>window.scannerChart?.()?.getDrawings().some(d=>d.id===id&&d.anchors[0].price===3821),link);
+    assert.equal(await page.evaluate(()=>window.scannerChart().getFeatures().pinnedTooltip),true);
     const hiddenFixture=page.locator('[data-scanner-chart-fixture] .tcw-grid');
     const beforeSelection=await hiddenFixture.boundingBox();
     await page.evaluate(id=>window.scannerChart().selectDrawing(id),link);
@@ -668,7 +669,21 @@ async function verifyPreview() {
     await page.getByRole('button',{name:'Open mobile persistence fixture'}).click();
     const mobileWorkspace=page.locator('[data-mobile-persistence-fixture]');
     await mobileWorkspace.locator('[aria-busy="false"] [data-rr-compact-chart]').waitFor();
-    await page.waitForFunction(()=>window.mobilePersistenceWidget?.()?.getChart().getData().length>0);
+    await page.waitForFunction(()=>window.mobilePersistenceWidget?.()?.getChart().getData().length>20);
+    const chartHeight=await mobileWorkspace.locator('.rr-mobile-chart').evaluate(el=>el.getBoundingClientRect().height);
+    assert.ok(Math.abs(chartHeight-852*.49)<3,`Portrait chart height: ${chartHeight}`);
+    const atrId=await page.evaluate(()=>{
+      const chart=window.mobilePersistenceWidget().getChart();
+      if(chart.getFeatures().pinnedTooltip!==false)throw Error('Mobile candle pinning must be disabled');
+      const id=chart.addIndicator('atr',{period:14});chart.setPaneCollapsed(id,true);chart.setCrosshairPosition(null);return id;
+    });
+    const atrValues=mobileWorkspace.locator(`[data-instance="${atrId}"] .tcw-ind-legend-values`);
+    await atrValues.waitFor({state:'visible'});
+    await page.waitForFunction(id=>{const el=document.querySelector(`[data-instance="${id}"] .tcw-ind-legend-values`);return el&&el.textContent.trim()&&!el.classList.contains('tcw-ind-legend-values--no-room');},atrId);
+    const beforeAtr=await atrValues.textContent();
+    await page.evaluate(()=>{const chart=window.mobilePersistenceWidget().getChart(),bar=chart.getData().at(-1);chart.updateLastBar({...bar,high:bar.high+20});});
+    await page.waitForFunction(({id,before})=>{const el=document.querySelector(`[data-instance="${id}"] .tcw-ind-legend-values`);return el?.textContent.trim()&&el.textContent!==before;},{id:atrId,before:beforeAtr});
+    await page.evaluate(id=>window.mobilePersistenceWidget().getChart().removeIndicator(id),atrId);
     const autoScale=mobileWorkspace.locator('.tcw-statusbar button[data-scale="auto"]');
     await autoScale.waitFor({state:'visible'});
     const beforeAuto=await page.evaluate(()=>window.mobilePersistenceWidget().getChart().isAutoScale());

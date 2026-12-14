@@ -105,7 +105,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  },[visible,connectionId,selected,selectedKey,currentSession,resumeRevision]);
  useEffect(()=>{onActivity(active);},[active,onActivity]);
  const patch=(s,change)=>{if(sessions.current.get(s.id)!==s)return;setStates(old=>sessions.current.get(s.id)===s?{...old,[s.id]:{...old[s.id],...(typeof change==='function'?change(old[s.id]):change)}}:old);};
- function cancelSession(s){clearTimeout(s.timer);s.stream?.abort();s.controller.abort();}
+ function cancelSession(s){clearTimeout(s.timer);s.stream?.abort();s.mirrorRead?.abort();s.controller.abort();}
  const stopProvider=useCallback((id,message='')=>{
   const s=sessions.current.get(id);if(s){sessions.current.delete(id);cancelSession(s);}
   setStates(old=>{const next={...old};delete next[id];return next;});
@@ -244,8 +244,10 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   let delay=30000;
   const orderBarrier=s.orderProjection.barrier(),positionBarrier=s.positionProjection.barrier(),health=s.fast?.connected?s.fast:null;
   const baselineStartedAt=Date.now(),baselineAccountEvents=health?.diagnostics?.counts?.account,resumeGeneration=s.resumeGeneration||0;
+  const readController=new AbortController();s.mirrorRead=readController;
+  const timeout=setTimeout(()=>readController.abort(),65000);
   try{
-   const data=await liveRequest('mirror',null,{connectionId:s.id},s.controller.signal);
+   const data=await liveRequest('mirror',null,{connectionId:s.id},readController.signal);
    if(sessions.current.get(s.id)!==s)return;
    // A response started before foreground recovery cannot restore freshness.
    if((s.resumeGeneration||0)!==resumeGeneration){delay=3000;return;}
@@ -261,6 +263,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
    delay=data.nextPollMs+250;s.earliest=Date.now()+Math.max(3000,data.minPollMs??data.nextPollMs)+250;
   }catch(e){
    if(sessions.current.get(s.id)!==s)return;
+   if((s.resumeGeneration||0)!==resumeGeneration){delay=3000;return;}
    if(e.status===403){forgetAccess();setError(e.message);return;}
    if([401,404].includes(e.status)){stopProvider(s.id,e.message);setError(e.message);return;}
    if(e.status===429)delay=(e.retryAfterMs??60000)+500;
@@ -268,6 +271,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
    patch(s,{error:e.message,stale:true,status:e.status===429?'Waiting for retry':'Unavailable',retryAt:e.status===429?Date.now()+delay:null});
    s.earliest=Date.now()+delay;
   }finally{
+   clearTimeout(timeout);if(s.mirrorRead===readController)s.mirrorRead=null;
    s.running=false;
    if(sessions.current.get(s.id)===s){patch(s,{busy:false});schedule(s,s.dirty?Math.max(Date.now(),s.earliest):Date.now()+delay);}
   }
