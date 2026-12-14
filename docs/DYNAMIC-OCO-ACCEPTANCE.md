@@ -55,6 +55,15 @@ Append one row per observed gesture. Use stable local aliases for orders and par
 | 2026-12-14 D0 · Oslo · installed build unknown | MGCG27 long ×3, six open exits. Only P1 TP moved 3700.4 → 3697.1 (−33 ticks), still linked to farthest stop 3670.7. P2/P3 targets 3700.4 and stops 3672.9/3673.7. RR exact amendment, TopstepX IDs and inspector agree. | Three-way split selected correct pair. No fill or sibling cancellation tested yet. |
 | 2026-12-14 D1 attempt 1 · Oslo | RR displayed native exit market-side guard and explicitly reported no order sent. TopstepX and RR still long ×3 with six original working exits, P1 TP 3697.1 and SL 3670.7 open. | No fill or cancellation. Blocked before transmission. Interaction path unconfirmed. D1 pending. |
 | 2026-12-14 D1 attempt 2 · Oslo · installed build unknown | MGCG27 P1 amended target filled 3685.8, paired farthest SL 3670.7 explicitly OCO Cancelled in TopstepX. Long 3→2 avg displayed 3684.3, exits 6→4. P2/P3 original IDs intact, TPs 3700.4 and stops 3672.9/3673.7. Inspector confirmed only P1 removed. Initial ack snapshot 3/6 statuses 1/1, subsequent read-only Verify order outcome returned native-target-filled 2/4 statuses 2/3. No resend. | Passed amended partial exit after rearrangement and delayed recovery. Natural fill without RR still separate. |
+| 2026-12-14 D2 · Oslo · installed build unknown | P2 TP limit 3685.6 filled at 3685.8. TopstepX explicitly OCO cancelled P2 SL 3672.9. RR verified 2→1, exits 4→2, statuses 2/3. Both tabs matched remaining P3 long ×1 at 3683.7, TP 3700.4 and SL 3673.7. | Amended partial exit passed. Intermediate split unobserved. Final exit pending. |
+
+## PNL-01 · live unrealized P/L and equity
+
+On Dec 14 at 20:41:58 and 20:42:12 Oslo time, RR chart and ticket matched TopstepX last prices 3685.2 and 3685.8 on the remaining MGCG27 long from 3683.7. TopstepX showed +$15 then +$21. RR showed dashes in both the account and position views. RR correctly observed the position reduction and updated realized P/L.
+
+The account summary explicitly returned null whenever positions existed. The market row also supplied a null placeholder. React rendered those inputs correctly. The display now uses existing fresh exact-contract WebSocket observations and contract tick values. No new requests, account invalidations, execution changes or timer. Missing marks, including unsubscribed deliveries and REST-only candle views, cannot supply a live total. Reject stale account data, expired marks and unsupported currencies. Flat synchronized accounts still show zero.
+
+Regression in [liveAccountStatistics.test.js](../client/utils/liveAccountStatistics.test.js) exercises the market source with an unchanged account, both event types, sign changes, stale and revoked marks, multiple contracts, and unchanged request count. Workspace wiring is checked separately. Provider reproduction confirmed before fix. After installation compare two moving prices on the same position, verify equity follows balance plus unrealized P/L, then verify flat zero. No need to keep an open position for deployment.
 
 ## Source and backlog
 
@@ -62,7 +71,7 @@ Append one row per observed gesture. Use stable local aliases for orders and par
 - Focused suites in [client/utils](../client/utils/) — practiceNativeUnitEntry, practiceNativeUnitMove, practiceNativeTargetExit, coordinatedPracticeGuard and liveNativeUnitOverlays. Full CI remains a separate check.
 - **SYNC-01 · backlog, cause unknown.** Background RR showed stale account values and paused entry. Foreground data recovered. Capture visibility, data age, connection events and request status before inferring throttling. Keep the stale-data block.
 
-- **PL-01 · observed during C1.** RR account bar displayed dashes for unrealized P/L and equity while TopstepX unrealized changed from −$4 to +$17 to +$11. Investigate valuation source and quote freshness separately from SYNC-01.
+- **PNL-01 · originally PL-01, observed during C1.** RR account bar displayed dashes for unrealized P/L and equity while TopstepX unrealized changed from −$4 to +$17 to +$11. See the diagnosis below. Separate from SYNC-01.
 - **UI-02 · C1.** Three identical Test TP labels at a common price do not distinguish siblings. Use a separate target for attributable exit evidence. Normal reduction needs deterministic selection.
 
 - **UI-03 · D1.** During the recovery lock, RR claimed six protection orders “currently working” from the previous snapshot while the live list and TopstepX showed four. Label the snapshot explicitly and retain the interlock until the exact outcome verifies.

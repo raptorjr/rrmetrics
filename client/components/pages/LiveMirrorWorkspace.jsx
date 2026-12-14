@@ -34,7 +34,7 @@ const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const LiveTradeReview=require('../shared/LiveTradeReview');
 const {liveHistoryRows,friendlyContract}=require('../../utils/liveTradeHistory');
 const {projectLiveExecutionHistory,mergeLiveExecutionHistory}=require('../../utils/liveChartExecutions');
-const {liveTodayStatistics,liveAccountSummary}=require('../../utils/liveAccountStatistics');
+const {liveTodayStatistics,liveAccountSummary,livePositionPnl}=require('../../utils/liveAccountStatistics');
 const {replayTradingDay}=require('../../utils/replayDailyStats');
 const {formatMarketPrice,marketDecimals}=require('../../utils/marketPriceFormat');
 const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+currency:'—';
@@ -137,10 +137,19 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const advisory=advisories?.[selected]??emptyAdvisory();
  const risk=liveAdvisoryRisk(advisory.profile,account,stale?null:rows[0]?.history,snapshot?.accountReceivedAt,Math.max(30000,(snapshot?.nextPollMs??10000)*(snapshot?.accounts?.length??1)*2+15000));
  const ready=!stale&&!!account&&!!rows[0]?.available;
- const accountSummary=liveAccountSummary(account,view,ready,risk);
+ // Revalue on chart publications, even when the account snapshot is unchanged.
+ // The existing session clock also re-renders the workspace as marks expire.
+ const markSeries=ready&&visible&&chartEnabled&&!locked?chartData.series:null;
+ const markTime=Date.now();
+ const accountSummary=liveAccountSummary(account,view,ready,risk,markSeries,markTime);
  const todayStats=liveTodayStatistics(risk,rows[0]?.history,liveTrades);
  const spec=chartReady&&activeMarket?liveMarketSpec(activeMarket.contract):INSTRUMENT_SPECS[focused?.root]??INSTRUMENT_SPECS.MNQ;
- const {positions,orders}=mirrorMarketRows(view,focused?.id,chartReady&&activeMarket?spec.decimals:marketDecimals(focused?.id??focused?.root));
+ const {positions:positionRows,orders}=mirrorMarketRows(view,focused?.id,chartReady&&activeMarket?spec.decimals:marketDecimals(focused?.id??focused?.root));
+ const positions=positionRows.map(row=>{
+  const raw=view.positions.find(p=>p.key===row.id);
+  const unrealizedPnl=raw&&markSeries?livePositionPnl(account,raw,markSeries,markTime):null;
+  return {...row,unrealizedPnl,stale:unrealizedPnl===null};
+ });
  const currentSeries=activeMarket?chartData.series[activeMarket.displaySymbol]:null;
  const archiveProgress=activeMarket?chartData.archives?.[activeMarket.displaySymbol]:null;
  const [sessionClock,setSessionClock]=useState(Date.now);
