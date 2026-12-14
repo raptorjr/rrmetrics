@@ -1,6 +1,6 @@
 # Dynamic OCO acceptance
 
-Updated 2026-12-14 · Practice only · **Hold normal release**. Next run **A**. Source reviewed at `8d6ea63`, shared Babylon guide `17778fe`. Record the actual installed build separately for each run. The repository head alone does not identify the running client.
+Updated 2026-12-14 · Practice only · **Hold normal release**. Next run **B**. Source reviewed at `8d6ea63`, shared Babylon guide `17778fe`. Record the actual installed build separately for each run. The repository head alone does not identify the running client.
 
 The [Live roadmap](LIVE-TRADING-ROADMAP.md) contains the original December 10 design and December 11 observations. This ledger tracks what remains. A passing fixture proves the tested code path only. A provider pass requires matching TopstepX and RR evidence for the stated scope. Preserve prior passes unless a dependency changes or contradictory evidence appears.
 
@@ -11,7 +11,7 @@ The [Live roadmap](LIVE-TRADING-ROADMAP.md) contains the original December 10 de
 | P0 | Ordinary pending limit | Available | Outside this run | Passed Dec 14, one Micro Gold buy 3680.0 → 3675.2 → trader cancelled, same ID, no fill, flat and empty. Exclude from OCO proof. |
 | P1 | Fixed one-contract Auto OCO units | Experimental, one at a time, cap three | Entry, signed offsets and preflight | Dec 11 long add after 2ae9d00 and two shorts after 66d624d. Two distinct groups with four children. Reuse as setup. |
 | P2 | Combined labels, single TP/SL splits, exact-tick merge | Implemented for eligible books | Overlay and move tests | Dec 11 TP exact amendment, SL visual evidence, Practice merge with four exits and two verified groups. Preserve one-tick separation. No standalone repeat. |
-| A | Whole level, two units | Sequential price amendments | Planner, batch guard, receipt and capacity | A1 grouped TP passed in Practice. Grouped SL pending. |
+| A | Whole level, two units | Sequential price amendments | Planner, batch guard, receipt and capacity | A1 and A2 passed on a two-unit long. Both grouped moves verified 2/2. |
 | B | Cross one rank with distinct opposite prices | Bounded planner | Both directions and both exit types | Verify actual two-step reassignment and inverse pairing. A simple split or merge cannot prove this. |
 | C | Three units and request headroom | Up to three steps, observed budget and short-lived parent proof | Transport counts, cooldown, stale proof, partial completion | Last documented failure after e2781e2 stopped at 1/3 with mirror HTTP 429. Exact source of traffic unknown. Require clean 3/3 on current build. |
 | D | Provider fill and sibling cancellation | Native linked pairs | Entry, target and evidence checks | Dec 11 long TP then SL consumed only their respective groups. Check after rearrangement, opposite direction, and broker operation without RR intervention. |
@@ -46,6 +46,7 @@ Append one row per observed gesture. Use stable local aliases for orders and par
 | 2026-12-14 F · local | 47 focused Node tests passed including new two- and three-unit 429 cases between steps and after the second send. | Fixture evidence only. No new provider action. |
 | 2026-12-14 A0 · 20:25 Oslo · installed build unknown | Auto OCO mode confirmed. MGCG27 long ×2. TopstepX fills P1 3685.1 (20:25:42), P2 3684.8 (20:25:53). P1 TP 3695.1 / SL 3675.1, P2 TP 3694.8 / SL 3674.8. RR and provider child IDs matched. Inspector confirmed two filled parents, two one-sided linked pairs ±100 ticks, four open sells of one, zero child fills. | Baseline passed. Whole-level move pending. UI-01 observed RR labels fixed Limit and Stop Market children with “Trail distance” ±10.0. Investigate display mapping separately. |
 | 2026-12-14 A1 · Oslo · installed build unknown | MGCG27 long ×2, displayed average 3685.0 unchanged. Operator merged then moved TP. RR reported exact 2/2. TopstepX and RR showed original P1 and P2 targets both open at 3695.8 (+7/+10 ticks from A0), original stops 3675.1 and 3674.8 (zero change), four sells ×1. Inspector confirmed both parents and pairs, unchanged child identities, no group or position change. | Grouped TP passed. Intermediate merge price unobserved. Grouped SL pending. |
+| 2026-12-14 A2 · Oslo · installed build unknown | MGCG27 long ×2, displayed average 3685.0 unchanged. Operator merged then moved SL. RR confirmed exact 2/2. TopstepX and RR showed both original stops open at 3672.9 (P1 −22 ticks, P2 −19 ticks from A1), both original targets unchanged at 3695.8. Inspector confirmed both pairs, identical child IDs, no position or group change. | Grouped SL passed. Intermediate merge price unobserved. Four open exits. UI-01 still shows original offsets after price changes. |
 
 ## Source and backlog
 
