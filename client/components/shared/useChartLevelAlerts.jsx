@@ -134,7 +134,7 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
  const notificationUi=notificationContext&&sourceId&&visible?<ChartNotificationList context={notificationContext} data={data} highlight={highlight} busy={busy} error={error} waiting={!!notificationContext.selected&&!busy&&!error&&attempted.current!==notificationContext} onRetry={failed.current?retry:null}
  onClose={()=>setNotificationContext(null)} onManage={onManage||null}
  onCreate={(body,done)=>void mutate('create-touch',body,done)}
- onEdit={(draft,body,done)=>void mutate(draft.legacy?'edit':'edit-touch',{...body,id:draft.id,...(draft.legacy?{direction:draft.direction}:{})},done)}
+ onEdit={(id,patch,done)=>void mutate('update-row',{id,...patch},done)}
  onRemove={a=>{
   const c=config.current;
   const peer=c.gridRef.current?.getWidgets().find(w=>c.canRead(w)&&c.marketFor(w.getSymbol())?.key===a.contract_id&&a.source_id===c.sourceId);

@@ -78,6 +78,18 @@ export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDev
     if(ids.size>12)return c.json({error:'Market subscription limit reached.'},409);
     runtime.alerts.setArmed(owner,alert.id,true);return status();
    }
+   if(action==='update-row'){
+    if(!text(body.id,128))return c.json({error:'Notification not found.'},404);
+    const a=runtime.alerts.list(owner).find(a=>a.id===body.id);
+    if(!a)return c.json({error:'Notification not found.'},404);
+    if(!runtime.validContract(owner,a.source_id,a.contract_id))return c.json({error:'The exact market delivery is unavailable.'},409);
+    // Accept exactly one field. The saved market, condition and armed
+    // state cannot be modified through a row edit.
+    const keys=Object.keys(body);
+    const patch=keys.length===2&&validAlertTimeframe(body.timeframe)?{timeframe:body.timeframe}:keys.length===2&&typeof body.level==='number'&&Number.isFinite(body.level)?{level:body.level}:null;
+    if(!patch||!runtime.alerts.updateRow(owner,a.id,patch))return c.json({error:'This notification field cannot be changed.'},400);
+    return status();
+   }
    // New touch-only notifications attach to the ordinary shared drawing;
    // the drawing stays exactly as saved and is never rekeyed or converted.
    if(action==='create-touch'||action==='edit-touch'){

@@ -62,6 +62,13 @@ test('authenticated scanner API defaults off, validates exact markets, and deliv
  const attached=runtime.alerts.list(owner).filter(a=>a.attached_drawing_id===ordinary.id);
  assert.equal(attached.length,1);assert.equal(attached[0].timeframe,'15m');assert.equal(attached[0].condition,'touch');
  assert.deepEqual(readSharedLiveDrawings(db,owner,'one','A'),added);
+ assert.equal((await post('update-row',{id:attached[0].id,level:120})).status,400);
+ assert.equal((await post('update-row',{id:attached[0].id,timeframe:'1h',contractId:'B'})).status,400);
+ assert.equal((await post('pause',{id:attached[0].id})).status,200);
+ assert.equal((await post('update-row',{id:attached[0].id,timeframe:'1h'})).status,200);
+ assert.equal(runtime.alerts.list(owner).find(a=>a.id===attached[0].id)?.timeframe,'1h');
+ assert.equal(runtime.alerts.list(owner).find(a=>a.id===attached[0].id)?.status,'paused');
+ assert.deepEqual(readSharedLiveDrawings(db,owner,'one','A'),added);
  assert.equal((await post('remove',{id:attached[0].id})).status,200);
  assert.deepEqual(readSharedLiveDrawings(db,owner,'one','A'),added);
  assert.equal((await post('create-touch',touch)).status,200);

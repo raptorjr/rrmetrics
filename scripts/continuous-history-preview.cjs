@@ -100,10 +100,16 @@ async function verifyPreview() {
           if(!body.attachment||!scanner.alerts.some(a=>a.attached_drawing_id===body.attachment.id)){
             scanner.alerts.push({id:'touch-'+(++touchSequence),source_id:body.sourceId,contract_id:body.contractId,attached_drawing_id:body.attachment?.id||null,drawing_id:null,level:body.level,name:body.name,timeframe:body.timeframe,condition:'touch',status:'armed'});
           }
+        }else if(action==='update-row'){
+          const a=scanner.alerts.find(a=>a.id===body.id);assert.ok(a);assert.equal(Object.keys(body).length,2);
+          if(body.timeframe!==undefined)a.timeframe=body.timeframe;
+          else{assert.ok(!a.attached_drawing_id&&!a.drawing_id);a.level=body.level;}
+        }else if(action==='pause'||action==='arm'){
+          const a=scanner.alerts.find(a=>a.id===body.id);assert.ok(a);a.status=action==='arm'?'armed':'paused';
         }else if(action==='edit-touch'){
           const a=scanner.alerts.find(a=>a.id===body.id);assert.ok(a);
           if(a.attached_drawing_id)assert.equal(a.level,body.level);
-          Object.assign(a,{level:body.level,timeframe:body.timeframe,status:'armed'});
+          Object.assign(a,{level:body.level,timeframe:body.timeframe});
         }else if(action==='events'){
           assert.ok(scanner.alerts.some(a=>a.id===body.id));
           return route.fulfill({json:{events:[{id:'fixture-event',trade_ms:Date.UTC(2026,10,9,23,45),contract_id:'CON.F.US.MGC.G27',price:3800,level:3800,deliveries:[]}]}});
@@ -556,14 +562,18 @@ async function verifyPreview() {
       await openNotifications();
       await highlightedRow().waitFor();
       assert.equal(scannerRequests.filter(r=>r.action==='create-touch').length,1);
-      await highlightedRow().getByRole('button',{name:/^Edit /}).click();
+      assert.equal(await highlightedRow().getByRole('button',{name:/^Edit price /}).count(),0);
+      await highlightedRow().getByRole('button',{name:/^Disarm /}).click();
+      await highlightedRow().getByText('Disarmed',{exact:true}).waitFor();
       const timeframePicker=page.getByRole('dialog',{name:'Timeframe',exact:true});
-      await notificationDialog.getByRole('button',{name:'Timeframe',exact:true}).click();
+      await highlightedRow().getByRole('button',{name:/^Timeframe /}).click();
       await timeframePicker.waitFor();
       assert.deepEqual(await timeframePicker.locator('.rr-mobile-tf-grid button').allTextContents(),['1m','15m','1h']);
       assert.equal(await timeframePicker.getByRole('button',{name:'1m',exact:true}).getAttribute('aria-pressed'),'true');
       await timeframePicker.getByRole('button',{name:'15m',exact:true}).click();
       await timeframePicker.waitFor({state:'detached'});
+      await highlightedRow().getByText('15m',{exact:true}).waitFor();
+      assert.equal(scanner.alerts.find(a=>a.attached_drawing_id===ordinaryRay).status,'paused');
       assert.equal(await page.evaluate(()=>window.scannerWidget().getTimeframe()),'1m');
       // Both scanner timestamp displays must use RR preferences rather than
       // the browser locale or local clock (the chosen instant crosses midnight).
@@ -573,7 +583,7 @@ async function verifyPreview() {
         for(const [key,value] of keys.map((key,i)=>[key,['dmy-dot','24h','Europe/Oslo'][i]]))localStorage.setItem(key,value);
         return previous;
       });
-      // Opening settings must preserve the list, edit draft and selection.
+      // Opening settings must preserve the list and selection.
       await notificationDialog.getByRole('button',{name:'Monitoring settings',exact:true}).click();
       const monitoringDialog=page.getByRole('dialog',{name:'Level Scanner',exact:true});
       await monitoringDialog.locator('[data-level-scanner]').waitFor();
@@ -582,8 +592,7 @@ async function verifyPreview() {
       await monitoringDialog.getByText('10.11.2026 00:45 · CON.F.US.MGC.G27',{exact:true}).waitFor();
       await monitoringDialog.getByRole('button',{name:'Close',exact:true}).click();
       await monitoringDialog.waitFor({state:'detached'});
-      await notificationDialog.getByRole('heading',{name:'Edit notification',exact:true}).waitFor();
-      assert.equal(await notificationDialog.getByRole('button',{name:'Timeframe',exact:true}).innerText(),'15m');
+      await highlightedRow().getByText('15m',{exact:true}).waitFor();
       await notificationDialog.getByRole('button',{name:'Monitoring settings',exact:true}).click();
       await monitoringDialog.waitFor();
       await monitoringDialog.getByText('Subscribed to market feed · Last trade 10.11.2026 00:30',{exact:true}).waitFor();
@@ -594,25 +603,35 @@ async function verifyPreview() {
       await monitoringDialog.waitFor({state:'detached'});
       await highlightedRow().waitFor();
       assert.equal(scannerRequests.filter(r=>r.action==='create-touch').length,1);
-      await notificationDialog.getByRole('button',{name:'Save',exact:true}).click();
-      await highlightedRow().getByText('15m',{exact:true}).waitFor();
-      await highlightedRow().getByRole('button',{name:/^Edit /}).click();
-      await notificationDialog.getByRole('heading',{name:'Edit notification',exact:true}).waitFor();
+      await highlightedRow().getByRole('button',{name:/^Arm /}).click();
+      await highlightedRow().getByText('Armed',{exact:true}).waitFor();
       await highlightedRow().getByRole('button',{name:/^Delete /}).click();
       await highlightedRow().waitFor({state:'detached'});
-      await notificationDialog.getByRole('heading',{name:'Edit notification',exact:true}).waitFor({state:'detached'});
       assert.equal(scanner.alerts.some(a=>a.attached_drawing_id===ordinaryRay),false);
       assert.deepEqual(sharedDrawings.drawings.find(d=>d.id===ordinaryRay),movedRay);
       assert.equal(await page.evaluate(id=>window.scannerChart().getDrawings().find(d=>d.id===id).anchors[0].price,ordinaryRay),movedRay.anchors[0].price);
       await notificationDialog.getByRole('button',{name:'+ Add manual level',exact:true}).click();
       await notificationDialog.getByLabel('Price level',{exact:true}).fill('3700');
       await notificationDialog.getByRole('button',{name:'Add level',exact:true}).click();
-      const manualRow=notificationDialog.locator('[data-notification-id]').filter({hasText:/MGC @ 3,?700\.0/});
+      const manualRow=notificationDialog.locator('[data-notification-id]').filter({hasText:/MGC @\s*3,?700\.0/});
       await manualRow.waitFor();
       assert.equal(scanner.alerts.find(a=>a.level===3700)?.condition,'touch');
       assert.equal(scanner.alerts.find(a=>a.level===3700)?.timeframe,'1m');
-      await manualRow.getByRole('button',{name:/^Delete /}).click();
-      await manualRow.waitFor({state:'detached'});
+      const manualId=scanner.alerts.find(a=>a.level===3700).id;
+      const manual=notificationDialog.locator('[data-notification-id="'+manualId+'"]');
+      await manual.getByRole('button',{name:/^Disarm /}).click();
+      await manual.getByText('Disarmed',{exact:true}).waitFor();
+      await manual.getByRole('button',{name:/^Edit price /}).click();
+      await manual.getByLabel('Price level',{exact:true}).fill('3701.2');
+      await manual.getByRole('button',{name:'Save price',exact:true}).click();
+      await manual.getByRole('button',{name:/^Edit price .*3,?701\.2/}).waitFor();
+      assert.equal(scanner.alerts.find(a=>a.id===manualId).status,'paused');
+      assert.equal(scanner.alerts.find(a=>a.id===manualId).contract_id,'CON.F.US.MGC.G27');
+      await manual.getByRole('button',{name:/^Edit price /}).click();
+      await manual.getByLabel('Price level',{exact:true}).fill('3702');
+      await manual.getByRole('button',{name:/^Delete /}).click();
+      await manual.waitFor({state:'detached'});
+      assert.equal(await notificationDialog.getByLabel('Price level',{exact:true}).count(),0);
       await closeNotifications();
       const deletedLine=await page.evaluate(()=>{
         const c=window.scannerChart(),id=c.addDrawing({type:'horizontalLine',anchors:[{time:c.getData().at(-1).time,price:3799}]});

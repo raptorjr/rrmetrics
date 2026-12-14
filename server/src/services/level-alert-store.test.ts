@@ -96,3 +96,32 @@ test('legacy chart links persist exact scope, move without old baseline, and del
  assert.equal(store.events('owner',id).length,0);
  }finally{db.close();}
 });
+
+test('inline notification fields preserve identity and arming state, with drawing ownership enforced',()=>{
+ const {db,store}=fixture();try{
+ const touch={...d,condition:'touch' as const,timeframe:'1m'};
+ const id=store.create('owner',touch)!;
+ const linked=store.create('owner',{...touch,attachedDrawingId:'line'})!;
+ assert.equal(store.updateRow('other',id,{timeframe:'5m'}),false);
+ assert.equal(store.updateRow('owner',id,{timeframe:'invalid'}),false);
+ assert.equal(store.updateRow('owner',linked,{level:200}),false);
+ assert.ok(store.updateRow('owner',linked,{timeframe:'5m'}));
+ assert.equal(store.list('owner').find(a=>a.id===linked)?.level,100);
+ store.recordTrades('owner',market,[tick(1,99)]);
+ assert.ok(store.updateRow('owner',id,{timeframe:'15m'}));
+ assert.equal(store.recordTrades('owner',market,[tick(2,101)]).length,2,'timeframe-only metadata must not break a touch');
+ assert.ok(store.updateRow('owner',id,{level:110}));
+ assert.equal(store.list('owner').find(a=>a.id===id)?.status,'triggered');
+ assert.equal(store.events('owner',id).length,1);
+ assert.ok(store.setArmed('owner',id,false));
+ assert.ok(store.updateRow('owner',id,{timeframe:'1h'}));
+ assert.equal(store.list('owner').find(a=>a.id===id)?.status,'paused');
+ assert.equal(store.edit('owner',id,{...touch,market:{...market,contractId:'other'}}),false);
+ assert.ok(store.edit('owner',id,{...touch,level:110}));
+ assert.equal(store.list('owner').find(a=>a.id===id)?.status,'paused');
+ assert.ok(store.setArmed('owner',id,true));
+ assert.ok(store.updateRow('owner',id,{level:111}));
+ assert.equal(store.list('owner').find(a=>a.id===id)?.status,'armed');
+ assert.equal(store.recordTrades('owner',market,[tick(3,112)]).length,0);
+ }finally{db.close();}
+});

@@ -70,13 +70,31 @@ export class LevelAlertStore{
  edit(owner:string,id:string,d:Definition):boolean{
   const prior=this.list(owner).find(a=>a.id===id);
   if(!valid(d)||!prior||prior.drawing_id||prior.condition==='touch'&&d.condition!=='touch'||d.condition==='touch'&&prior.condition!=='touch')return false;
-  if(prior.attached_drawing_id&&(!sameMarket(d.market,rule(prior).market)||d.level!==prior.level))return false;
+  if(!sameMarket(d.market,rule(prior).market)||prior.attached_drawing_id&&d.level!==prior.level)return false;
   if(d.condition==='touch'){
-   const ok=this.db.prepare("UPDATE rr_level_alerts SET name=?,provider=?,source_id=?,contract_id=?,level=?,timeframe=?,generation=generation+1,status='armed' WHERE owner=? AND id=?").run(d.name,d.market.provider,d.market.sourceId,d.market.contractId,d.level,d.timeframe,owner,id).changes===1;
+   const ok=this.db.prepare("UPDATE rr_level_alerts SET name=?,provider=?,source_id=?,contract_id=?,level=?,timeframe=?,generation=generation+1 WHERE owner=? AND id=?").run(d.name,d.market.provider,d.market.sourceId,d.market.contractId,d.level,d.timeframe,owner,id).changes===1;
    if(ok)this.baselines.delete(id);
    return ok;
   }
   const ok=this.db.prepare("UPDATE rr_level_alerts SET name=?,provider=?,source_id=?,contract_id=?,direction=?,level=?,generation=generation+1,status='paused' WHERE owner=? AND id=?").run(d.name,d.market.provider,d.market.sourceId,d.market.contractId,d.direction,d.level,owner,id).changes===1;
+  if(ok)this.baselines.delete(id);
+  return ok;
+ }
+ // Inline edits change exactly one field of an existing notification.
+ // No client-supplied market or status; an edit never arms a rule.
+ updateRow(owner:string,id:string,patch:{timeframe:string}|{level:number}):boolean{
+  const a=this.list(owner).find(r=>r.id===id);
+  if(!a)return false;
+  if('timeframe' in patch){
+   if(a.condition!=='touch'||!validAlertTimeframe(patch.timeframe))return false;
+   if(a.timeframe===patch.timeframe)return true;
+   // Touch does not depend on timeframe, so preserve continuity and
+   // generation; the metadata change must not suppress an imminent touch.
+   return this.db.prepare('UPDATE rr_level_alerts SET timeframe=? WHERE owner=? AND id=?').run(patch.timeframe,owner,id).changes===1;
+  }
+  if(a.drawing_id||a.attached_drawing_id||!Number.isFinite(patch.level))return false;
+  if(a.level===patch.level)return true;
+  const ok=this.db.prepare('UPDATE rr_level_alerts SET level=?,generation=generation+1 WHERE owner=? AND id=?').run(patch.level,owner,id).changes===1;
   if(ok)this.baselines.delete(id);
   return ok;
  }

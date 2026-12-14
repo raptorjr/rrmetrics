@@ -1,3 +1,7 @@
+## Inline price notification controls
+
+- Edit timeframe directly via the favourites picker and manual prices directly in their row. Market identity is fixed after creation. One arm/disarm icon per row; triggered notifications can be rearmed. Edits do not change armed state. Linked prices remain drawing-owned and trigger conditions are read-only until more conditions are supported.
+
 ## Consistent Level Scanner timestamps
 
 - Use RR's shared date/time formatter for the last trade and trigger history timestamps, respecting the saved date format, clock format and display time zone.
