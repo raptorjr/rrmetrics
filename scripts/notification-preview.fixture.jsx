@@ -8,7 +8,7 @@ const initial=[
  {id:'manual',source_id:'fixture',contract_id:contract,level:4000,status:'armed',condition:'touch',timeframe:'1m'},
  {id:'linked',source_id:'fixture',contract_id:contract,level:4001,status:'armed',condition:'touch',timeframe:'5m',attached_drawing_id:'fixture-line'},
 ];
-const sources=[{id:'fixture',enabled:true,monitoringEnabled:true,monitorState:'listening',subscribedContracts:[contract],contracts:[{contract_id:contract,name:'Synthetic MGC',tick_size:0.1}]}];
+const sources=[{id:'fixture',enabled:true,monitoringEnabled:true,monitorState:'listening',subscribedContracts:[contract],contracts:[{contract_id:contract,name:'MGCZ6',tick_size:0.1},{contract_id:'CON.F.US.MNQ.H27',name:'MNQH27',tick_size:0.25},{contract_id:'CON.F.US.ZZ.H27',name:'Provider instrument',tick_size:1}]}];
 window.fixtureCalls=[];
 function Fixture(){
  const [alerts,setAlerts]=React.useState(initial),[open,setOpen]=React.useState(true);
@@ -18,6 +18,7 @@ function Fixture(){
   context={{sourceId:'fixture',contractId:contract,timeframe:'1m',favorites:['1m','5m','15m']}}
   data={{sources,alerts,liveEnabled:true,schedulerStarted:true,devices:1}}
   onClose={()=>setOpen(false)}
+  onCreate={(body,done)=>{window.fixtureCalls.push({action:'create',body});done?.();}}
   onEdit={(id,patch,done)=>{record('edit',id,patch);update(id,patch);done?.();}}
   onRemove={a=>{record('remove',a.id);setAlerts(rows=>rows.filter(x=>x.id!==a.id));}}
   onArm={id=>{record('arm',id);update(id,{status:'armed'});}}

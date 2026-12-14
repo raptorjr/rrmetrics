@@ -38,6 +38,14 @@ async function run(){
     const linked=dialog.locator('[data-notification-id="linked"]');
     const price=manual.getByRole('button',{name:/Edit price MGC/});
     await price.waitFor();
+    await dialog.getByRole('button',{name:'+ Add manual level',exact:true}).click();
+    const marketSelect=dialog.getByLabel('Market',{exact:true});
+    assert.deepEqual(await marketSelect.locator('option').allTextContents(),['MGCZ6 · Micro Gold','MNQH27 · Micro Nasdaq','ZZH27 · Provider instrument']);
+    await marketSelect.selectOption({label:'MNQH27 · Micro Nasdaq'});
+    assert.equal(await marketSelect.inputValue(),'CON.F.US.MNQ.H27');
+    await dialog.getByLabel('Price level',{exact:true}).fill('21000.25');
+    await dialog.getByRole('button',{name:'Add level',exact:true}).click();
+    await marketSelect.waitFor({state:'detached'});
     assert.equal(await price.innerText(),'4,000.0');
     assert.equal(await linked.getByRole('button',{name:/Edit price/}).count(),0);
     await manual.getByRole('button',{name:/Timeframe MGC/}).click();
@@ -72,6 +80,7 @@ async function run(){
     await linked.waitFor();
     assert.equal(await manual.count(),0);
     assert.deepEqual(await page.evaluate(()=>window.fixtureCalls),[
+     {action:'create',body:{sourceId:'fixture',contractId:'CON.F.US.MNQ.H27',name:'MNQ @ 21,000.25',level:21000.25,timeframe:'1m'}},
      {action:'edit',id:'manual',patch:{timeframe:'15m'}},
      {action:'edit',id:'manual',patch:{level:4002.3}},
      {action:'disarm',id:'manual'},{action:'arm',id:'manual'},
@@ -79,7 +88,7 @@ async function run(){
     ]);
     assert.deepEqual(errors,[]);
     if(diagnostics){
-     await writeFile(path.join(diagnostics,name+'-result.json'),JSON.stringify({status:'passed',browser:browser.version(),viewport,checks:'price precision, linked price, timeframe, arm/disarm, cancellation, deletion, reopen'},null,2));
+     await writeFile(path.join(diagnostics,name+'-result.json'),JSON.stringify({status:'passed',browser:browser.version(),viewport,checks:'friendly market options, exact delivery creation, price precision, linked price, timeframe, arm/disarm, cancellation, deletion, reopen'},null,2));
      await context.tracing.stop();
     }
     console.log('PASS notification component '+name+' Chrome '+browser.version());

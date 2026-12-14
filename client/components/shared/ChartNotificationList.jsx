@@ -3,6 +3,7 @@ const {useState,useEffect,useRef}=React;
 const {AppModal}=require('./AppModal');
 const TimeframeQuickPicker=require('./TimeframeQuickPicker');
 const {marketRoot,marketDecimals,formatMarketPrice}=require('../../utils/marketPriceFormat');
+const {marketOptionLabel}=require('../../utils/marketNames');
 const button='rounded-md border border-border bg-bg-input px-3 py-1.5 text-sm disabled:opacity-40';
 const icon='shrink-0 p-1.5 rounded hover:bg-bg-input focus-visible:outline focus-visible:outline-1 disabled:opacity-40';
 const cell='rounded px-1 py-1 tabular-nums hover:bg-bg-input focus-visible:outline focus-visible:outline-1 disabled:opacity-50';
@@ -93,7 +94,7 @@ function ChartNotificationList({context,data,highlight,busy,error,waiting,onRetr
    {draft&&<form className="border border-border rounded-md p-3 space-y-2" onSubmit={submit}>
     <h4 className="text-sm font-semibold">Add manual level</h4>
     <label className={label}>Market source<select className={input} value={draft.sourceId} onChange={e=>{const s=sources.find(s=>s.id===e.target.value);change({sourceId:e.target.value,contractId:s?.contracts?.[0]?.contract_id||''});}}>{sources.filter(s=>s.enabled).map(s=><option key={s.id} value={s.id}>{s.label||s.provider||s.id}</option>)}</select></label>
-    <label className={label}>Market<select className={input} value={draft.contractId} onChange={e=>change({contractId:e.target.value})}>{contracts.map(c=><option key={c.contract_id} value={c.contract_id}>{marketLabel({contract_id:c.contract_id},c)} · {c.name}</option>)}</select></label>
+    <label className={label}>Market<select className={input} value={draft.contractId} onChange={e=>change({contractId:e.target.value})}>{contracts.map(c=><option key={c.contract_id} value={c.contract_id}>{marketOptionLabel(c)}</option>)}</select></label>
     <div className="grid grid-cols-2 gap-2"><label className={label}>Price level<input className={input} required type="number" step="any" value={draft.level} onChange={e=>change({level:e.target.value})}/></label><div className={label}><span>Timeframe</span><button type="button" className={input+' text-left'} aria-label="Timeframe" aria-haspopup="dialog" disabled={busy} onClick={()=>setPicker({manual:true})}>{draft.timeframe}</button></div></div>
     <div className="flex gap-2"><button type="submit" disabled={busy||!data?.liveEnabled||!draft.contractId} className={button}>Add level</button><button className={button} type="button" disabled={busy} onClick={()=>setDraft(null)}>Cancel</button></div>
    </form>}
