@@ -160,7 +160,7 @@ test('Practice acknowledgment hands off read-only verification without retrying 
  assert.ok(submit.indexOf('await s.confirmPracticeCommand')<submit.indexOf('void settleAcknowledged'));
  assert.ok(submit.includes("verifyAcknowledgedInBackground({reconcile:()=>s.reconcile(),"));
  assert.ok(submit.includes("canRetry:()=>s.canRetryVerification()&&!s.requestReport?.()?.lastRateLimit,"));
- assert.ok(submit.includes("continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active})"));
+ assert.ok(submit.includes("continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active,wake:task.wake})"));
  assert.match(submit,/Verification unavailable/);
 });
 
@@ -246,3 +246,10 @@ test('account synchronization notice uses the existing chart status slot without
  assert.match(grid,/aria-label=\{accountNotice\}/);
  assert.match(workspace,/staleSnapshot=\{stale\}/);
 });
+
+ test('owned acknowledged target reconciliation can read through stale mirror without relaxing mutation readiness',()=>{
+  const p=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/PracticeEntryTicket.jsx'),'utf8');
+  assert.ok(p.includes('practiceMarketReadiness(s.ready,s.series,s.instrument,s.contractId).ready'));
+  assert.ok(p.includes('return guard.owns()&&record?.acknowledged===true&&record.command?.nativeTargetExit===true&&validRecoveryRecord(record,identity.accountId,identity.contractId)'));
+  assert.ok(p.includes('if(settlingRef.current){settlingRef.current.wake?.notify();return;}'));
+ });

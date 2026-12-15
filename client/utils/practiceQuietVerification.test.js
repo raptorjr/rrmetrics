@@ -55,3 +55,24 @@ test('late native target mirror change requests one exact read-only reconciliati
   for(const patch of [{fresh:false},{accountId:8},{record:{...record,acknowledged:false}},{position:{providerId:77,marketKey:contractId,quantity:count,direction:type===1?'long':'short'}},{orders:[...orders,{providerId:1,marketKey:contractId}]},{orders:[...orders,{providerId:99,marketKey:contractId}]}])assert.equal(nativeTargetMirrorWake({...a,...patch}),null);
  }
 });
+
+test('mirror update interrupts waiting and queues one additional exact read, without concurrent work',async()=>{
+ const {createVerificationWake}=require('./practiceQuietVerification');
+ let callbacks=[],reads=0;const wake=createVerificationWake({setTimer:fn=>{callbacks.push(fn);return fn;},clearTimer:fn=>{callbacks=callbacks.filter(x=>x!==fn);}});
+ const run=verifyAcknowledgedInBackground({reconcile:async()=>++reads===3?{outcome:'native-target-filled',locked:false}:{outcome:null,locked:true},canRetry:()=>true,continuePending:()=>true,wake});
+ // Let the initial read settle and advance the 150ms retry.
+ for(let i=0;i<5;i++)await Promise.resolve();assert.equal(callbacks.length,1);callbacks[0]();
+ for(let i=0;i<5;i++)await Promise.resolve();assert.equal(reads,2);assert.equal(callbacks.length,1);
+ assert.equal(wake.notify(),true);assert.equal(wake.notify(),false);
+ assert.deepEqual(await run,{attempts:3,outcome:'native-target-filled',problem:null});assert.equal(callbacks.length,0);wake.dispose();
+});
+test('queued matching mirror update after two read failures gets one bounded authoritative check and redacted failure reasons',async()=>{
+ const {createVerificationWake}=require('./practiceQuietVerification');
+ let reads=0;const wake=createVerificationWake({setTimer:fn=>{queueMicrotask(fn);return 1;},clearTimer:()=>{}});
+ const result=await verifyAcknowledgedInBackground({reconcile:async()=>{
+  reads++;if(reads===2)wake.notify();if(reads<=2)throw Object.assign(Error(reads===1?'HTTP 503':'secret-token-example'),{providerReadRoute:'Order/v2/query',verificationStage:'order-evidence'});
+  return {outcome:'native-target-filled',locked:false};
+ },canRetry:()=>true,continuePending:()=>false,wake});
+ assert.equal(result.outcome,'native-target-filled');assert.equal(reads,3);assert.deepEqual(result.failures,[{attempt:1,stage:'order-evidence',reason:'http',route:'Order/v2/query',httpStatus:503},{attempt:2,stage:'order-evidence',reason:'unknown',route:'Order/v2/query'}]);
+ assert.ok(!JSON.stringify(result).includes('secret-token-example'));wake.dispose();
+});

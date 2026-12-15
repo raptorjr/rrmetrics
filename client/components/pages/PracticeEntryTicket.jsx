@@ -12,7 +12,7 @@ const {protectedControlCandidate,protectedMarketAction,protectedCloseAvailable,p
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
 const {formatMarketPrice}=require('../../utils/marketPriceFormat');
 const {comparePracticeStream}=require('../../utils/practiceStreamComparison');
-const {verifyAcknowledgedInBackground,nativeTargetMirrorWake}=require('../../utils/practiceQuietVerification');
+const {verifyAcknowledgedInBackground,nativeTargetMirrorWake,createVerificationWake}=require('../../utils/practiceQuietVerification');
 const {skipPracticeConfirmation}=require('../../utils/practiceConfirmationPreferences');
 const {trailLevelTicks,distanceTicks}=require('../../utils/practiceTrailingStop');
 const {bracketFields,bracketRequested,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS}=require('../../utils/practiceNativeBrackets');
@@ -70,7 +70,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
  const saveDraft=changes=>{void saveTicketPreferences(authFetch,{instrument,draft:changes}).catch(()=>{if(prefsAlive.current)setTicketPrefsError('Could not save order preferences. Your current selection is still usable.');});};
  const secure=secureOrigin(window.location,window.isSecureContext)&&window.location.protocol==='https:';
  useLayoutEffect(()=>{scope.current={accountId,contractId,ready,series,instrument,confirmationPreferences,strategySelection,onStrategyRecorded};},[accountId,contractId,ready,series,instrument,confirmationPreferences,strategySelection,onStrategyRecorded]);
- useLayoutEffect(()=>()=>{scope.current=null;controller.current?.abort();controller.current=null;session.current=null;},[]);
+ useLayoutEffect(()=>()=>{scope.current=null;controller.current?.abort();settlingRef.current?.wake?.dispose();controller.current=null;session.current=null;},[]);
  useEffect(()=>{
   const changed=e=>{if(e.key===KEY||e.key===null)updateGuard(n=>n+1);};
   window.addEventListener('storage',changed);return()=>window.removeEventListener('storage',changed);
@@ -82,7 +82,11 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
  const unresolved=blocked&&recovery?.record?{action:recovery.record.command?.route??null,acknowledged:recovery.record.acknowledged===true,protectedClose:recovery.record.command?.protectedClose===true,providerResult:safeMutationDiagnostic(recovery.record.providerResult)}:null;
  const verification=unresolved?{...unresolved,details:reconcileDetails?.action===unresolved.action?reconcileDetails:null}:null;
  const flatRecoverable=bracketRequested(recovery?.record?.command)||recovery?.record?.command?.body?.type===5||recovery?.record?.context?.orders?.some(o=>o.id===recovery.record.orderId&&o.type===5)||unresolved?.protectedClose===true||unresolved?.action==='Order/modify'||!!recovery?.records&&unresolved?.action==='Order/cancel'||unresolved?.action==='Position/partialCloseContract'&&unresolved.acknowledged;
- const readReady=identity=>{const s=scope.current;return !!s&&deviceAuth?.has()&&s.ready&&s.accountId===identity.accountId&&s.contractId===identity.contractId;};
+ // An owned, acknowledged native target may need direct read-only
+ // reconciliation precisely when the presentation mirror is stale. The
+ // engine still checks fresh provider Practice eligibility and exact book;
+ // this exception cannot pass isReady or authorize a mutation.
+ const readReady=identity=>{const s=scope.current;if(!s||!deviceAuth?.has()||s.accountId!==identity.accountId||s.contractId!==identity.contractId)return false;if(s.ready)return true;const record=guard.recovery()?.record;return guard.owns()&&record?.acknowledged===true&&record.command?.nativeTargetExit===true&&validRecoveryRecord(record,identity.accountId,identity.contractId);};
  function disconnect(){
   if(running.current||settlingRef.current||guard.owns())return;
   controller.current?.abort();controller.current=null;session.current=null;autoBindAttempt.current=false;fastEnabledRef.current=true;setFastEnabled(true);setConnected(false);setBusy(false);setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setProtectedReview(false);setNativeCloseReview(null);setNativeUnitDraft(null);setTrailDraft(null);setBracketDraft(null);setTrailWarning('');setReconcileDetails(null);setError('');setResult('');setLatency(null);previewDuration.current=null;
@@ -249,7 +253,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
     setLatency(measured);
     // Foreground returns at acknowledgment. Provider state drives the chart;
     // the durable marker still protects subsequent sends until verification.
-    const task={controller:c,gestureStarted};settlingRef.current=task;setSettling(true);
+    const task={controller:c,gestureStarted,wake:selectedTicket?.nativeTargetExit===true?createVerificationWake():null};settlingRef.current=task;setSettling(true);
     void settleAcknowledged(s,c,task,measured,captureStarted);
    }
   }catch{
@@ -261,10 +265,10 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
   const verifyAt=performance.now();
   const slow=setTimeout(()=>{if(active())setSettlingSlow(true);},1200);
   try{
-   const verified=await verifyAcknowledgedInBackground({reconcile:()=>s.reconcile(),canRetry:()=>s.canRetryVerification()&&!s.requestReport?.()?.lastRateLimit,continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active});
+   const verified=await verifyAcknowledgedInBackground({reconcile:()=>s.reconcile(),canRetry:()=>s.canRetryVerification()&&!s.requestReport?.()?.lastRateLimit,continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active,wake:task.wake});
    if(!active())return;
    setReconcileDetails(s.diagnostic());
-   setLatency({...measured,verificationMs:Math.round(performance.now()-verifyAt),actionToVerificationMs:Math.round(performance.now()-captureStarted),verificationAttempts:verified.attempts,verificationOutcome:verified.outcome??null,...(task.gestureStarted!==null?{gestureToVerificationMs:Math.round(performance.now()-task.gestureStarted),nativeTargetPendingReason:s.diagnostic()?.targetPendingReason??null}:{}),trailingDistance:s.diagnostic()?.trailingDistance??null,streamReceiptAtVerification:s.diagnostic()?.streamReceipt??null});
+   setLatency({...measured,verificationMs:Math.round(performance.now()-verifyAt),actionToVerificationMs:Math.round(performance.now()-captureStarted),verificationAttempts:verified.attempts,verificationOutcome:verified.outcome??null,...(verified.failures?{verificationReadFailures:verified.failures}:{}),...(task.gestureStarted!==null?{gestureToVerificationMs:Math.round(performance.now()-task.gestureStarted),nativeTargetPendingReason:s.diagnostic()?.targetPendingReason??null}:{}),trailingDistance:s.diagnostic()?.trailingDistance??null,streamReceiptAtVerification:s.diagnostic()?.streamReceipt??null});
    if(verified.problem)setError(verified.problem);
    if(s.diagnostic()?.nativeGroupClose&&verified.outcome)setResult('Native OCO close verified · '+s.diagnostic().verifiedGroups+' surviving groups.');
    if(s.diagnostic()?.nativeGroupClose&&!verified.outcome)setError('Native OCO close unresolved. Check position and every remaining order in TopstepX immediately; do not repeat.');
@@ -281,7 +285,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
   }catch{
    if(active())setError('Verification unavailable. Check TopstepX; do not repeat the action.');
   }finally{
-   clearTimeout(slow);
+   clearTimeout(slow);task.wake?.dispose();
    if(active()){settlingRef.current=null;setSettling(false);setSettlingSlow(false);}
   }
  }
@@ -323,7 +327,11 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
  const lastNativeMirrorWake=useRef(null);
  const nativeMirrorWake=nativeTargetMirrorWake({record:recovery?.record,accountId,contractId,position,orders,fresh:ready&&accountAvailable&&!staleSnapshot});
  useEffect(()=>{
-  if(!nativeMirrorWake||lastNativeMirrorWake.current===nativeMirrorWake||!blocked||busy||settling||!connected||running.current||settlingRef.current||!session.current?.canReconcile()||session.current.requestReport?.()?.lastRateLimit||!readReady({accountId,contractId}))return;
+  if(!nativeMirrorWake||lastNativeMirrorWake.current===nativeMirrorWake||!blocked||!connected||!session.current?.canReconcile()||session.current.requestReport?.()?.lastRateLimit||!readReady({accountId,contractId}))return;
+  // Wake the existing read worker instead of waiting for its backoff timer.
+  // Only that worker may reconcile; no concurrent provider request.
+  if(settlingRef.current){settlingRef.current.wake?.notify();return;}
+  if(busy||settling||running.current)return;
   lastNativeMirrorWake.current=nativeMirrorWake;
   void reconcile();
  },[nativeMirrorWake,blocked,busy,settling,connected,ready,accountId,contractId]);

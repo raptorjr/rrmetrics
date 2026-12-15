@@ -28,3 +28,9 @@ test('pending placement and terminal cancellation require exact separate receipt
  assert.equal(observeOrderReceipt({...live,getOrderReceipt:()=>terminal},watermark,cancelled,now+250).status,'matched');
  assert.equal(observeOrderReceipt({...live,getOrderReceipt:()=>({...terminal,details:null})},watermark,cancelled,now+250).status,'incomplete event fields');
 });
+
+test('native target does not report an unavailable ordinary receipt as evidence of a missing event',()=>{
+ const target={...ack,command:{...ack.command,nativeTargetExit:true,protectedClose:true}};
+ assert.deepEqual(observeOrderReceipt(live,null,target,now+250),{status:'native target receipt not evaluated'});
+ assert.deepEqual(observeOrderReceipt(live,watermark,target,now+250),{status:'native target receipt not evaluated'});
+});

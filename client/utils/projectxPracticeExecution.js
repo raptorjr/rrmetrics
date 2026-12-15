@@ -611,7 +611,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
  // released when the caller explicitly requests release.
  async function reconcile({release=false}={}){
   if(!active()||busy)fail('Practice execution locked.');
-  busy=true;pending=null;
+  busy=true;pending=null;let verificationStage='order-evidence';
   try{
    const evidenceRead=()=>nativeUnitEntry.nativeUnit(ack)?readNativeUnitEvidence?.(ack):protectedCloseAttempt(ack)?readProtectedCloseEvidence?.(ack):ack&&readOrderEvidence&&(ack.orderId!==null||ack.command.body.customTag)?readOrderEvidence(ack):null;
    let evidence,state,nativeFirstBook=false,nativeVerificationSource=null,nativeStreamProof=null;
@@ -646,8 +646,9 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
     }
    }else{
     evidence=await evidenceRead();
-    state=await read('reconcile');
+    verificationStage='account-snapshot';state=await read('reconcile');
    }
+   verificationStage='validation';
    if(!active()||!practiceEligibility(state?.accounts,state?.accountId)||!contract(state.contractId)||!Array.isArray(state.orders)||!Array.isArray(state.positions))fail('Practice reconciliation unavailable.');
    let outcome=ack?reconciledOutcome(ack,state,evidence):null;
    if(outcome==='native-unit-filled'){
@@ -670,7 +671,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
     }
    }
    if(outcome==='native-target-filled'){
-    const confirmed=await read('reconcile');
+    verificationStage='terminal-confirmation';const confirmed=await read('reconcile');
     if(!active()||!practiceEligibility(confirmed.accounts,ack.context.accountId)||!nativeGroupClose.assessTarget(ack,confirmed,evidence)||snapshotFingerprint(confirmed)!==snapshotFingerprint(state))outcome=null;
     state=confirmed;
    }
@@ -707,9 +708,9 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    if(diagnostic&&observeReceipt){try{diagnostic.streamReceipt=observeReceipt(ack);}catch{}}
    // Persistently clear the owned marker before discarding the in-memory
    // evidence. If storage clearing fails, keep the attempt reconcilable.
-   if(release===true&&outcome){onVerified?.();uncertain=false;ack=null;}
+   if(release===true&&outcome){verificationStage='release';onVerified?.();uncertain=false;ack=null;}
    return {state,locked:uncertain,outcome,...(nativeVerificationSource?{verificationSource:nativeVerificationSource}:{})};
-  }finally{busy=false;}
+  }catch(error){if(nativeGroupClose.nativeTarget(ack)&&error instanceof Error&&Object.isExtensible(error))error.verificationStage=verificationStage;throw error;}finally{busy=false;}
  }
  // Explicit recovery is not proof of the old action. Only an acknowledged
  // partial close or an exact terminal modification target may be retired

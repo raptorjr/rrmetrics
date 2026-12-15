@@ -9,6 +9,7 @@ function captureOrderWatermark(view,attempt){
 }
 function observeOrderReceipt(view,watermark,ack,now=Date.now()){
  const report=(status,receipt=null)=>({status,...(receipt&&Number.isFinite(receipt.receivedAt)?{receiptMs:Math.max(0,receipt.receivedAt-ack.sentAt)}:{})});
+ if(ack?.acknowledged===true&&ack.command?.nativeTargetExit===true)return report('native target receipt not evaluated');
  if(!ack?.acknowledged||!watermark)return report('unavailable');
  const c=ack.context,b=ack.command?.body,route=ack.command?.route;
  if(!c||!b||c.positions.length||ack.command.protectedClose||b.stopLossBracket||b.takeProfitBracket||!Number.isSafeInteger(ack.orderId)||ack.orderId<=0)return report('unsupported action');

@@ -39,7 +39,7 @@ async function post(route,body,token,signal,fetcher=fetch,probe=false){
   try{data=await res.json();}catch{throw fault('Invalid JSON response');}
   if(data?.success!==true||data.errorCode!==0)throw fault('Provider rejected request'+(Number.isInteger(data?.errorCode)?' (code '+data.errorCode+')':''));
   return data;
- }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
+ }catch(error){if(error instanceof DiagnosticError)error.providerReadRoute=route;throw error;}finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
 }
 function parseFrames(text){
  if(typeof text!=='string'||text.length>2_000_000||!text.endsWith(RS))throw fault('Invalid SignalR text frame');

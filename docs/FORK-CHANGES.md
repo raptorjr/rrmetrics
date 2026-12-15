@@ -1544,3 +1544,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Use fresh account mirror evidence of a late native TP reduction to wake the existing read-only exact verifier once per unresolved attempt. Record verified short chart reduction and remaining latency issue in E-CHART-05.
 
 - Native TP exits reuse bounded historical parent proof and exact comparison reads; use complete bulk child evidence when available, tolerate known read-only amendment propagation, expose gesture/late verification timing and collapse verbose target diagnostics. E-CHART-06.
+
+- Native TP verification can wake on matching mirror transition while waiting, retain sanitized read-failure reasons and specific stream completeness reasons, and perform owned read-only reconciliation through transient stale mirror state. E-CHART-07.

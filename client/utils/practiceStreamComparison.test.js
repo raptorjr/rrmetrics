@@ -20,3 +20,10 @@ test('unavailable, incomplete and stale stream state is never counted as matchin
  assert.equal(comparePracticeStream({...view,diagnostics:{...view.diagnostics,rejectedPositions:1}},context,now).status,'stream incomplete');
  assert.equal(comparePracticeStream(view,{...context,accountId:8},now).status,'stream stale');
 });
+
+test('incomplete stream reports specific reasons without making any unsafe book eligible',()=>{
+ const missing={...view,diagnostics:{...view.diagnostics,rejectedPositions:undefined},orderRejected:2};
+ assert.deepEqual(comparePracticeStream(missing,context,now).reasons,['provider-position-rejections-unknown','projection-order-rejections']);
+ const changed={...row,orders:[{...row.orders[0],fillVolume:null}]};delete changed.orders[0].linkedOrderId;
+ assert.deepEqual(comparePracticeStream({...view,snapshot:{snapshots:[changed]}},context,now).reasons,['order-link-fields','order-fill-volume']);
+});
