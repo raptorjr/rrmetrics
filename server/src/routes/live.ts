@@ -710,8 +710,9 @@ live.post('/api/live/market-events',async c=>{
   const controller=new AbortController(),events=createProjectXNoticeBuffer(10000,continuity);
   let reason='Provider stream ended';
   let lease:ProjectXMarketSnapshotLease|null=null,viewLease:ReturnType<typeof chartViewLeases.attach>=null;
-  let transportDetached=false;
-  const detach=()=>{transportDetached=true;controller.abort();if(viewLease){viewLease.detach();events.drain();}else lease?.release();};
+  // A browser relay can fail or overflow while the source itself remains
+  // healthy. Preserve the already-acknowledged chart lease, not its backlog.
+  const detach=()=>{controller.abort();if(viewLease){viewLease.detach();events.drain();}else lease?.release();};
   const send=async(status:string,detail?:string,retryAfterMs?:number)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(detail?{reason:detail}:{}),...(retryAfterMs!==undefined?{retryAfterMs}:{})})});};
   stream.onAbort(detach);
   const finish=async()=>{
@@ -735,7 +736,7 @@ live.post('/api/live/market-events',async c=>{
     lease=viewLease?.lease??null;
    }else lease=acquire(()=>!controller.signal.aborted&&authorized(),events.notice);
    if(!lease){reason='Market subscription unavailable';await finish();return;}
-   if(await lease.ready&&!events.ended()&&authorized()&&!events.failed()){
+   if(await lease.ready&&!controller.signal.aborted&&!events.ended()&&authorized()&&!events.failed()){
     const baseline=events.initial(ids,lease.snapshot);
     await stream.writeSSE({data:JSON.stringify({status:'connected',...baseline})});let last=Date.now();
     while(!controller.signal.aborted&&authorized()&&!events.ended()&&!events.failed()){
@@ -747,7 +748,7 @@ live.post('/api/live/market-events',async c=>{
    }
    await finish();
   }catch(error){reason=liveStreamFailure(error);await finish().catch(()=>{});}
-  finally{controller.abort();if(viewLease){if(transportDetached&&!events.failed()&&!events.ended())viewLease.detach();else viewLease.close();}else lease?.release();}
+  finally{detach();}
  });
 });
 

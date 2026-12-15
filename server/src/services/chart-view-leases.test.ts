@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {ChartViewLeases,validChartView} from './chart-view-leases';
-import {SharedMarketHub,type AdapterEvent,type MarketScope,type MarketAdapter} from './shared-market-hub';
+import {SharedMarketHub,type AdapterEvent,type MarketScope,type MarketAdapter,type MarketNotice} from './shared-market-hub';
+import {createProjectXNoticeBuffer} from './ProjectXSharedMarketAdapter';
 const scope={owner:'owner',sourceId:'source'},market:MarketScope={...scope,provider:'fixture',identity:'identity'};
 const phone='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',desktop='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const flush=()=>new Promise<void>(resolve=>setImmediate(resolve));
@@ -11,10 +12,10 @@ function fixture(){
  const adapter:MarketAdapter={provider:'fixture',maxContracts:12,authorized:()=>true,async open(_scope,_signal,fn){
   opened++;emit=fn;return {setContracts:async ids=>{sets.push([...ids]);},close:()=>{closed++;}};
  }};
- const attach=(id:string,revision:number,ids:string[],access=()=>true,retain=()=>true)=>views.attach(scope,{id,revision},access,retain,(allowed,notice)=>{
+ const attach=(id:string,revision:number,ids:string[],access=()=>true,retain=()=>true,notice:(n:MarketNotice)=>void=()=>{})=>views.attach(scope,{id,revision},access,retain,(allowed,notice)=>{
   const lease=hub.subscribe(market,adapter,ids,allowed,notice);
   return lease?{...lease,end:()=>null}:null;
- },()=>{},()=>{});
+ },notice,()=>{});
  const send=(ms:number,contractId:string,price:number)=>{now=ms;emit({kind:'data',contractId,trades:[{ms,price,volume:1}]});};
  return {hub,views,attach,send,sets,opened:()=>opened,closed:()=>closed,advance:(ms:number)=>{now+=ms;}};
 }
@@ -62,5 +63,22 @@ test('provider termination never opens a replacement while all views are detache
   const a=f.attach(phone,1,['MGC'])!;assert.ok(await a.lease.ready);a.detach();
   f.hub.close();await flush();f.views.sweep();
   assert.equal(f.opened(),1);assert.equal(f.closed(),1);
+ }finally{f.hub.close();await flush();}
+});
+
+test('overflow in a suspended browser relay does not discard the healthy source cache',async()=>{
+ const f=fixture();try{
+  const buffer=createProjectXNoticeBuffer(1,true);
+  const a=f.attach(phone,1,['MGC'],()=>true,()=>true,buffer.notice)!;
+  assert.ok(await a.lease.ready);
+  f.send(125000,'MGC',100);f.send(125001,'MGC',101);
+  assert.equal(buffer.failed(),true);
+  // A terminal relay frame releases its reader, not the source demand.
+  a.detach();buffer.drain();await flush();
+  f.send(185000,'MGC',102);
+  const b=f.attach(phone,2,['MGC'])!;assert.ok(await b.lease.ready);
+  assert.equal(f.opened(),1);assert.equal(f.closed(),0);
+  assert.deepEqual(b.lease.snapshot('MGC')?.bars.map(bar=>[bar.close,bar.volume]),[[101,2],[102,1]]);
+  b.close();await flush();assert.equal(f.closed(),1);
  }finally{f.hub.close();await flush();}
 });

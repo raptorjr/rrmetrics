@@ -83,7 +83,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
  signal.addEventListener('abort',stop,{once:true});
  function fail(c,status){if(!current(c))return;mark(status);halt();}
  function waitForOpen(){
-  halt();clearTimeout(closureTimer);mark('Market closed · waiting for scheduled reopening');
+  halt();release();clearTimeout(closureTimer);mark('Market closed · waiting for scheduled reopening');
   const check=()=>{if(!alive())return;if(closed())closureTimer=setTimeout(check,15000);else void connect();};
   closureTimer=setTimeout(check,15000);
  }
@@ -161,7 +161,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
   if(batch.revoked||batch.status==='revoked'){revoke(c);return;}
   if(batch.replaced||batch.status==='replaced'){retryStream(c,'replaced','Market data replaced by another API session');return;}
   if(batch.status==='rate-limited'){retryStream(c,'rate-limited','Market Hub connection limit reached',batch.retryAfterMs);return;}
-  if(batch.overflow){fail(c,'WebSocket disconnected — '+streamReason(batch.reason));return;}
+  if(batch.overflow){interrupted(c,'WebSocket disconnected — '+streamReason(batch.reason));return;}
   if(batch.status==='disconnected'){interrupted(c,'WebSocket disconnected — '+streamReason(batch.reason));return;}
   const initial=batch.status==='connected'&&!c.relayConnected;
   if(initial){
