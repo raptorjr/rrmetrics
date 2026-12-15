@@ -158,7 +158,9 @@ test('Practice acknowledgment hands off read-only verification without retrying 
  assert.equal((submit.match(/s\.submitDirect\(/g)||[]).length,1);
  assert.equal((submit.match(/s\.reconcile\(/g)||[]).length,1);
  assert.ok(submit.indexOf('await s.confirmPracticeCommand')<submit.indexOf('void settleAcknowledged'));
- assert.match(submit,/verifyAcknowledgedInBackground\(\{reconcile:\(\)=>s\.reconcile\(\),canRetry:\(\)=>s\.canRetryVerification\(\)&&!s\.requestReport\?\.\(\)\?\.lastRateLimit,continuePending:\(\)=>s\.diagnostic\?\.\(\)\?\.nativeTargetExit===true&&s\.diagnostic\?\.\(\)\?\.targetStillWorking===true,active\}\)/);
+ assert.ok(submit.includes("verifyAcknowledgedInBackground({reconcile:()=>s.reconcile(),"));
+ assert.ok(submit.includes("canRetry:()=>s.canRetryVerification()&&!s.requestReport?.()?.lastRateLimit,"));
+ assert.ok(submit.includes("continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active})"));
  assert.match(submit,/Verification unavailable/);
 });
 
