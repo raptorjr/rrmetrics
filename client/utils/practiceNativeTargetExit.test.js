@@ -273,14 +273,20 @@ test('whole close waits for late terminal evidence without resending the first a
 test('whole close waits locally for exact delayed terminal receipt, then verifies before another send',async()=>{
  const {nativeCloseRequest,nativeCloseState}=require('./practiceNormalNativeEntry');
  const f=fixture(true,2);let state=f.original,evidence=f.original.orders,sends=0,clears=0,reads=0,waits=0,clock=sentAt,pending=null,receipt=false;
+ const {nativeTargetReceiptWake}=require('./practiceQuietVerification');
  const finish=body=>{const prior=state,target=prior.orders.find(o=>o.id===body.orderId),parent=target.parentOrderId;
   state={...state,positions:prior.positions[0].size>1?[{...prior.positions[0],size:prior.positions[0].size-1}]:[],orders:prior.orders.filter(o=>o.parentOrderId!==parent)};
   // Terminal timestamps must describe the current simulated execution, not the initial book.
   evidence=prior.orders.map(o=>o.id===target.id?{...o,status:2,limitPrice:body.limitPrice,filledPrice:3780,fillVolume:1,updateTimestamp:new Date(clock).toISOString()}:o.parentOrderId===parent?{...o,status:3,updateTimestamp:new Date(clock).toISOString()}:o);
  };
- const engine=createPracticeExecution({read:async()=>state,now:()=>clock,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>3780,readProtectedCloseEvidence:async()=>{reads++;return evidence;},closeTerminalReceipt:()=>receipt?'exact-terminal-pair':null,closeReadDelay:async ms=>{clock+=ms;if(ms===100){assert.equal(sends,1);assert.equal(clears,0);assert.equal(reads,2);if(++waits===66){finish(pending);receipt=true;}}},send:async(route,body)=>{assert.equal(route,'Order/modify');assert.equal(sends,clears);sends++;if(sends===1)pending=body;else finish(body);return {success:true,errorCode:0};},onVerified:()=>clears++});
+ const engine=createPracticeExecution({read:async()=>state,now:()=>clock,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>3780,readProtectedCloseEvidence:async()=>{reads++;return evidence;},closeTerminalReceipt:ack=>nativeTargetReceiptWake({record:ack,accountId,contractId,now:clock,view:{mode:'websocket',userStream:'User WebSocket connected',getOrderReceipt:(_,id)=>{
+  if(!receipt)return null;const row=evidence.find(o=>o.id===id&&[2,3].includes(o.status));if(!row)return null;
+  // TP arrives first; only a matching sibling cancellation can wake the read.
+  if(row.status===3&&waits<67)return null;
+  return {id:row.id,accountId,contractId,status:row.status,updatedAt:clock,receivedAt:clock,details:{...row,side:row.side===0?'Buy':'Sell'}};
+ }}}),closeReadDelay:async ms=>{clock+=ms;if(ms===100){assert.equal(sends,1);assert.equal(clears,0);assert.equal(reads,2);if(++waits===66){finish(pending);receipt=true;}}},send:async(route,body)=>{assert.equal(route,'Order/modify');assert.equal(sends,clears);sends++;if(sends===1)pending=body;else finish(body);return {success:true,errorCode:0};},onVerified:()=>clears++});
  const result=await engine.closeNativePosition(nativeCloseRequest(nativeCloseState(state,3780)));
- assert.equal(result.outcome,'native-position-closed');assert.equal(sends,2);assert.equal(clears,2);assert.equal(waits,66);assert.equal(reads,4);
+ assert.equal(result.outcome,'native-position-closed');assert.equal(sends,2);assert.equal(clears,2);assert.equal(waits,67);assert.equal(reads,4);
 });
 test('whole close never sends a second amendment when receipt never arrives',async()=>{
  const {nativeCloseRequest,nativeCloseState}=require('./practiceNormalNativeEntry');
