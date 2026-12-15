@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import backtesting from '../routes/backtesting';
-import { readReplayChartSettings, validateReplayChartSettings } from '../db/replay-chart-settings';
+import { readReplayChartSettings, validateReplayChartSettings, patchOrderTicketPreferences } from '../db/replay-chart-settings';
 
 test('replay chart preferences persist per profile, validate requests and survive schema initialization', async () => {
   const db = new Database(':memory:');
@@ -193,4 +193,16 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
     assert.deepEqual(await (await laptop.request(liveUrl+'provider-mobile')).json(),reopened);
   } finally { db.close(); }
+});
+
+test('native entry preferences persist per profile and instrument without saving authorization',()=>{
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run('native-profile','native@example.test','','2026-01-01');
+  const nativeEntry={enabled:true,stopTicks:20,targetTicks:40};
+  assert.deepEqual(patchOrderTicketPreferences(db,'native-profile',{instrument:'MGC',draft:{nativeEntry}})?.live?.MGC?.nativeEntry,nativeEntry);
+  assert.deepEqual(patchOrderTicketPreferences(db,'native-profile',{instrument:'MGC',draft:{quantity:1}})?.live?.MGC,{nativeEntry,quantity:1});
+  for(const invalid of [{...nativeEntry,confirmed:true},{...nativeEntry,stopTicks:0},{...nativeEntry,targetTicks:1001}])assert.equal(patchOrderTicketPreferences(db,'native-profile',{instrument:'MGC',draft:{nativeEntry:invalid}}),null);
+  assert.deepEqual(readReplayChartSettings(db,'native-profile')?.orderTicketPreferences?.live?.MGC?.nativeEntry,nativeEntry);
+ }finally{db.close();}
 });

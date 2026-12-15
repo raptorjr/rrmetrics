@@ -86,11 +86,11 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
  const unresolved=blocked&&recovery?.record?{action:recovery.record.command?.route??null,acknowledged:recovery.record.acknowledged===true,protectedClose:recovery.record.command?.protectedClose===true,providerResult:safeMutationDiagnostic(recovery.record.providerResult)}:null;
  const verification=unresolved?{...unresolved,details:reconcileDetails?.action===unresolved.action?reconcileDetails:null}:null;
  const flatRecoverable=bracketRequested(recovery?.record?.command)||recovery?.record?.command?.body?.type===5||recovery?.record?.context?.orders?.some(o=>o.id===recovery.record.orderId&&o.type===5)||unresolved?.protectedClose===true||unresolved?.action==='Order/modify'||!!recovery?.records&&unresolved?.action==='Order/cancel'||unresolved?.action==='Position/partialCloseContract'&&unresolved.acknowledged;
- // An owned, acknowledged native target may need direct read-only
+ // An owned, acknowledged native entry or target may need direct read-only
  // reconciliation precisely when the presentation mirror is stale. The
  // engine still checks fresh provider Practice eligibility and exact book;
  // this exception cannot pass isReady or authorize a mutation.
- const readReady=identity=>{const s=scope.current;if(!s||!deviceAuth?.has()||s.accountId!==identity.accountId||s.contractId!==identity.contractId)return false;if(s.ready)return true;const record=guard.recovery()?.record;return guard.owns()&&record?.acknowledged===true&&record.command?.nativeTargetExit===true&&validRecoveryRecord(record,identity.accountId,identity.contractId);};
+ const readReady=identity=>{const s=scope.current;if(!s||!deviceAuth?.has()||s.accountId!==identity.accountId||s.contractId!==identity.contractId)return false;if(s.ready)return true;const record=guard.recovery()?.record;return guard.owns()&&record?.acknowledged===true&&(record.command?.nativeTargetExit===true||record.command?.nativeUnitEntry===true)&&validRecoveryRecord(record,identity.accountId,identity.contractId);};
  function disconnect(){
   if(running.current||settlingRef.current||guard.owns())return;
   controller.current?.abort();controller.current=null;session.current=null;autoBindAttempt.current=false;fastEnabledRef.current=true;setFastEnabled(true);setConnected(false);setBusy(false);setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setProtectedReview(false);setNativeCloseReview(null);setNativeUnitDraft(null);setTrailDraft(null);setBracketDraft(null);setTrailWarning('');setReconcileDetails(null);setError('');setResult('');setLatency(null);previewDuration.current=null;

@@ -250,6 +250,8 @@ test('account synchronization notice uses the existing chart status slot without
  test('owned acknowledged target reconciliation can read through stale mirror without relaxing mutation readiness',()=>{
   const p=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/PracticeEntryTicket.jsx'),'utf8');
   assert.ok(p.includes('practiceMarketReadiness(s.ready,s.series,s.instrument,s.contractId).ready'));
-  assert.ok(p.includes('return guard.owns()&&record?.acknowledged===true&&record.command?.nativeTargetExit===true&&validRecoveryRecord(record,identity.accountId,identity.contractId)'));
+  assert.ok(p.includes('return guard.owns()&&record?.acknowledged===true&&(record.command?.nativeTargetExit===true||record.command?.nativeUnitEntry===true)&&validRecoveryRecord(record,identity.accountId,identity.contractId)'));
   assert.ok(p.includes('if(settlingRef.current){settlingRef.current.wake?.notify();return;}'));
  });
+
+test('normal native entry is mapped before ordinary placement and invalid protected drafts cannot fall through',()=>{const ticket=read('../components/pages/PracticeEntryTicket.jsx');assert.ok(ticket.includes('if(nativeEnabled){const action=nativeEntryAction(draftState,draft);if(action)void previewAction(action);return;}'));assert.ok(ticket.includes('nativeEntry:nativeConfig,nativeEntryConfirmed'));});
