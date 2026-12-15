@@ -27,6 +27,7 @@ export class LiveAccountDemand{
  }
  release(scope:Scope,device:string){this.grants.delete(this.key(scope,device));}
  releaseDevice(owner:string,device:string){for(const [k,g] of this.grants)if(g.owner===owner&&g.device===device)this.grants.delete(k);}
+ has(scope:Scope,device:string){const g=this.grants.get(this.key(scope,device));return !!g&&this.current(g);}
  active(scope:Scope,websocket=false){return [...this.grants.values()].some(g=>g.owner===scope.owner&&g.sourceId===scope.sourceId&&(!websocket||g.websocket)&&this.current(g));}
  revision(scope:Scope){return this.revisions.get(this.source(scope))??0;}
  invalidate(scope:Scope){

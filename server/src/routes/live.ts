@@ -516,10 +516,11 @@ live.post('/api/live/mirror',async c=>{
   if(passkeyLiveEnabled(c)){
    const accessRevision=accountAccessRevision(),site=configuredDeviceSite(),store=liveAccountDemandStore(db);
    if(accessRevision&&site){const d:StoredAccountDemand={...demandScope,device,identity,accessRevision,expiresAt,websocket:body.transport==='websocket'};
-    if(store.sessionValid(d,site,now)&&store.save(d))managed=retainStoredAccountDemand(db,c.env.ENCRYPTION_KEY,d);
+    if(store.sessionValid(d,site,now)&&(store.matches(d)||(body.enroll===true&&body.baseline!==true&&store.save(d))))managed=retainStoredAccountDemand(db,c.env.ENCRYPTION_KEY,d);
    }
-  }else managed=accountDemand.retain(demandScope,device,expiresAt,retainAuthorized,body.transport==='websocket',()=>refreshManagedAccount(db,c.env.ENCRYPTION_KEY,owner,id));
+  }else if(accountDemand.has(demandScope,device)||(body.enroll===true&&body.baseline!==true))managed=accountDemand.retain(demandScope,device,expiresAt,retainAuthorized,body.transport==='websocket',()=>refreshManagedAccount(db,c.env.ENCRYPTION_KEY,owner,id));
  }
+ if(body.managed===true&&!managed&&body.enroll!==true)return c.json({error:'Account monitoring authorization unavailable.'},409);
  const cooldown=mirrorNext.get(id),cached=mirrorResponses.get(id);
  const matching=!!cached&&cached.owner===owner&&cached.token===encryptedToken&&cached.monitorKey===monitorKey;
  const managedResponse=(response:Record<string,unknown>,current:boolean,independent=false)=>{

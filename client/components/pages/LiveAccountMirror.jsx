@@ -318,7 +318,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   const readController=new AbortController();s.mirrorRead=readController;
   const timeout=setTimeout(()=>readController.abort(),65000);
   try{
-   let data=await liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode,knownVersion:s.managedVersion},readController.signal);
+   let data=await liveRequest('mirror',null,{connectionId:s.id,managed:true,enroll:!s.managed,transport:s.mode,knownVersion:s.managedVersion},readController.signal);
    if(sessions.current.get(s.id)!==s)return;
    // A response started before foreground recovery cannot restore freshness.
    if((s.resumeGeneration||0)!==resumeGeneration){delay=s.managed?0:3000;return;}
