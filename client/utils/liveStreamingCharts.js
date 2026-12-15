@@ -98,7 +98,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
   restartTimer=setTimeout(()=>void connect(),delay);
  }
  function interrupted(c,status){if(!current(c))return;if(closed())waitForOpen();else retryStream(c,'network',status);}
- function revoke(c,error){if(!current(c))return;revoked=true;clearTimeout(restartTimer);clearTimeout(closureTimer);fail(c,error?.deviceAuthRequired?'Browser verification required':'Provider session unavailable');onRevoked?.(error);}
+ function revoke(c,error){if(!current(c))return;revoked=true;clearTimeout(restartTimer);clearTimeout(closureTimer);fail(c,error?.deviceAuthRequired?'Browser verification required':'Provider session revoked — authenticate before reconnecting');onRevoked?.(error);}
  async function reconcile(c,symbol,ch){
   if(!current(c)||ch.correcting||ch.corrected||ch.attempts>=3||now()<ch.retryAt)return;
   ch.correcting=true;ch.attempts++;
