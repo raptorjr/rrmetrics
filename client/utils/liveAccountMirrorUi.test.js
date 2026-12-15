@@ -9,7 +9,7 @@ test('normal Live has trusted access, independent provider connections and expli
  const access=read('liveAccess.js');
  assert.match(mirror,/await readLiveConnections\(controller.signal\)/);
  assert.match(mirror,/await readLiveConnections\(\)/);
- assert.match(access,/await liveRequest\('connections',null,\{\},controller.signal,fetcher\)/);
+ assert.ok(access.includes("boundedRead('connections',signal,timeoutMs,child=>liveRequest('connections',null,{},child,fetcher))"));
  assert.ok(mirror.includes("liveRequest('mirror',null,{connectionId:s.id,managed:true,enroll:!s.managed,transport:s.mode,knownVersion:s.managedVersion}"));
  assert.ok(mirror.includes("liveRequest('selection',null,value)"));
  assert.ok(mirror.includes("if(s.mode!=='websocket'"));

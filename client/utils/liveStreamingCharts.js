@@ -17,8 +17,8 @@ function createMarketReconnectPolicy(now=Date.now){
    if(kind==='replaced'){
     if(replacementAt!==null&&at-replacementAt<120000){paused='replaced';return null;}
     replacementAt=at;
-   }else if(++failures>3){paused='transient';return null;}
-   const delay=kind==='rate-limited'?Math.max(60000,Math.min(86400000,Number.isFinite(retryAfterMs)?retryAfterMs:60000)):kind==='replaced'?2000:[2000,5000,15000][Math.min(failures-1,2)];
+   }else failures=Math.min(4,failures+1);
+   const delay=kind==='rate-limited'?Math.max(60000,Math.min(86400000,Number.isFinite(retryAfterMs)?retryAfterMs:60000)):kind==='replaced'?2000:[2000,5000,15000,60000][failures-1];
    blockedUntil=Math.max(blockedUntil,at+delay);
    return blockedUntil-at;
   },

@@ -21,10 +21,25 @@ function mobileLiveLayout(layout){
  const cell=layout.cells[layout.active]??layout.cells[0];
  return {...layout,layout:'1x1',active:0,rrDrawings:{},rrContextSources:{},cells:[{...cell,chart:cell.chart?{...cell.chart,drawings:[]}:null}]};
 }
-async function loadLiveWorkspaceLayout(request,kind,signal){
- const r=await request('/api/backtesting/live-layout/'+kind,{signal}),d=await r.json();
- if(!r.ok)throw Error(d.error||'Could not load Live layout.');
- return d.layout??null;
+const {boundedRead,retryDelay,waitForRetry}=require('./recovery');
+async function loadLiveWorkspaceLayout(request,kind,signal,onRetry){
+ let failures=0;
+ while(!signal?.aborted){
+  try{
+   return await boundedRead('layout',signal,12000,async child=>{
+    const r=await request('/api/backtesting/live-layout/'+kind,{signal:child});
+    if(!r.ok)throw Object.assign(Error('Saved chart layout unavailable (HTTP '+r.status+').'),{status:r.status});
+    const data=await r.json();
+    if(!Object.hasOwn(data,'layout'))throw Error('Incomplete chart layout response.');
+    return data.layout;
+   });
+  }catch(e){
+   const delay=retryDelay(failures++,e);
+   if(signal?.aborted||!onRetry||delay===null)throw e;
+   onRetry();await waitForRetry(signal,delay);
+  }
+ }
+ return null;
 }
 async function saveLiveWorkspaceLayout(request,kind,layout){
  const body=JSON.stringify(layout);

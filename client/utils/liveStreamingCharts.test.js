@@ -30,7 +30,8 @@ test('market reconnect policy allows one replacement then pauses a competing API
  now+=120000;assert.equal(policy.next('network'),2000);
  now+=2000;assert.equal(policy.next('network'),5000);
  now+=5000;assert.equal(policy.next('network'),15000);
- now+=15000;assert.equal(policy.next('network'),null);assert.equal(policy.paused(),true);
+ now+=15000;assert.equal(policy.next('network'),60000);assert.equal(policy.paused(),false);
+ policy.resume();assert.equal(policy.remaining(),60000);now+=60000;
  policy.resume();assert.equal(policy.paused(),false);assert.equal(policy.next('network'),2000);
 });
 
@@ -161,4 +162,17 @@ test('fresh baseline refuses another epoch, uncovered prefix and obsolete snapsh
  assert.equal(recoverObservedBaseline(item,{...snapshot,candidateFromMs:180000}),null);
  assert.equal(recoverObservedBaseline(item,{...snapshot,capturedAtMs:124999}),null);
  assert.equal(recoverObservedBaseline(item,{...snapshot,invalid:true}),null);
+});
+
+for(const seconds of [30,300,600,1800,14400,43200])test('resume '+seconds+'s with overlapping complete and forming OHLCV',()=>{
+ const {recoverObservedSeries}=require('./liveStreamingCharts');
+ const start=180000;
+ const bar=i=>({time:start/1000+i*60,open:i+1,high:i+5,low:i,close:i+2,volume:i+10});
+ const prior={candles:[bar(-1),{...bar(0),volume:1}],continuity:{epoch:'A',sequence:4,fromMs:start,corrected:true}};
+ const bars=Array.from({length:1+Math.floor(seconds/60)},(_,i)=>bar(i));
+ const snapshot={epoch:'A',sequence:5+bars.length,candidateFromMs:start,invalid:false,bars};
+ const ch=recoverObservedSeries(prior,snapshot);
+ assert.deepEqual(ch.series.snapshot(),[bar(-1),...bars]);
+ assert.equal(recoverObservedSeries(prior,{...snapshot,epoch:'other-market'}),null);
+ assert.equal(recoverObservedSeries(prior,{...snapshot,candidateFromMs:start+60000}),null);
 });

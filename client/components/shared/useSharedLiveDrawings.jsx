@@ -5,8 +5,13 @@ const {snapshot,fingerprint,mergeSharedDrawings,acceptSharedDrawingResponse}=req
 const {isLinkedId}=require('../../utils/chartLevelAlerts');
 const {guardDrawingGesture}=require('../../utils/drawingGestureGuard');
 const {drawingReadEligible,recordDrawingReadFailure,clearDrawingReadFailure}=require('../../utils/chartReadRecovery');
-async function request(action,body){
- const r=await authFetch('/api/backtesting/live-drawings/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+const {boundedRead}=require('../../utils/recovery');
+const request=(action,body={},signal)=>action==='read'
+ ?boundedRead('drawings',signal,10000,child=>send(action,body,child))
+ :send(action,body,signal);
+async function send(action,body,signal){
+ const r=await authFetch('/api/backtesting/live-drawings/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
+ if(action==='read'&&!r.ok)throw Object.assign(Error('Drawing read unavailable.'),{status:r.status});
  const value=await r.json();
  if(r.status===409&&acceptSharedDrawingResponse(value))return {conflict:true,value};
  if(!r.ok||!acceptSharedDrawingResponse(value)){const error=Error(value?.error||'Drawing synchronization failed.');error.status=r.status;throw error;}

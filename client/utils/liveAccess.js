@@ -1,6 +1,15 @@
 // Same-origin. Unlock exchanges the key for an HttpOnly trusted-device proof.
 const {secureOrigin}=require('./liveDiagnostics');
-async function liveRequest(action,key,body={},signal,fetcher=fetch){
+const {boundedRead}=require('./recovery');
+function liveRequest(action,key,body={},signal,fetcher=fetch){
+ // Never wrap a mutation or retry an ambiguous provider operation.
+ if(['journal-statistics','journal-history','journal-chart-executions','market-bars','market-catalogue','market-archive-range','market-continuous-preview','mirror'].includes(action)){
+  const ms=action.startsWith('journal-')?15000:action==='mirror'&&body.managed&&!body.baseline&&!body.enroll?10000:65000;
+  return boundedRead(action==='mirror'&&body.baseline?'baseline':action,signal,ms,child=>request(action,key,body,child,fetcher));
+ }
+ return request(action,key,body,signal,fetcher);
+}
+async function request(action,key,body={},signal,fetcher=fetch){
  if(!['connections','session','mirror','mirror-disconnect','mirror-settings','market-catalogue','market-bars','market-history-probe','market-archive-step','market-archive-range','market-continuous-preview','market-intraday-coverage','market-registry','selection','journal-statistics','journal-history','journal-chart-executions','lock'].includes(action))throw Error('Invalid Live access operation');
  if(key!=null&&!/^[a-f0-9]{64}$/.test(key||''))throw Error('Enter your RR Live access key');
  let response;
@@ -33,10 +42,6 @@ async function liveRequest(action,key,body={},signal,fetcher=fetch){
 // Bound local connection verification independently of a suspended transport.
 // A timeout is an ordinary network failure, never an authentication denial.
 async function readLiveConnections(signal,fetcher=fetch,timeoutMs=15000){
- const controller=new AbortController(),abort=()=>controller.abort();
- if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
- const timer=setTimeout(abort,timeoutMs);
- try{return await liveRequest('connections',null,{},controller.signal,fetcher);}
- finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
+ return boundedRead('connections',signal,timeoutMs,child=>liveRequest('connections',null,{},child,fetcher));
 }
 module.exports={liveRequest,readLiveConnections};

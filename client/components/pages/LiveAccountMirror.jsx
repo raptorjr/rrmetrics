@@ -1,5 +1,6 @@
 const React=require('react');
 const {useState,useRef,useEffect,useCallback,useMemo}=React;
+const {record,retryDelay}=require('../../utils/recovery');
 const {liveRequest,readLiveConnections}=require('../../utils/liveAccess');
 const {observeLiveResume,resumeMirrorSession,markMirrorStale,accountDisplayRecovered}=require('../../utils/liveResume');
 const {browserLiveConnectionIntent,providerResumeReady}=require('../../utils/liveConnectionIntent');
@@ -92,15 +93,16 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  const journal=journalState?.key===selectedKey&&journalState?.session===currentSession?journalState:null;
  useEffect(()=>{
   if(!visible||!selectedKey||!currentSession)return;
-  const controller=new AbortController();let timer;
+  const controller=new AbortController();let timer,failures=0,delay=30000;
   const valid=()=>!controller.signal.aborted&&sessions.current.get(connectionId)===currentSession;
   setJournalState({key:selectedKey,session:currentSession,data:null,status:'loading'});
   const load=async()=>{
    try{
     const data=await liveRequest('journal-statistics',null,{connectionId,accountId:Number(selected)},controller.signal);
+    failures=0;delay=30000;
     if(valid())setJournalState({key:selectedKey,session:currentSession,data,status:'ready'});
-   }catch{if(valid())setJournalState({key:selectedKey,session:currentSession,data:null,status:'error'});}
-   finally{if(valid())timer=setTimeout(load,30000);}
+   }catch(e){delay=require('../../utils/recovery').retryDelay(failures++,e)??30000;if(valid())setJournalState({key:selectedKey,session:currentSession,data:null,status:'error'});}
+   finally{if(valid())timer=setTimeout(load,delay);}
   };
   void load();
   return()=>{controller.abort();clearTimeout(timer);};
@@ -169,7 +171,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  };
  useEffect(()=>{if(!https||!connections||!Number.isFinite(tradingExpiresAt))return;const timer=setTimeout(()=>{if(intentRef.current?.scope){verificationRequired();return;}forgetAccess();setError('Browser authorization expired. Unlock again.');},Math.max(0,tradingExpiresAt-Date.now()));return()=>clearTimeout(timer);},[https,connections,tradingExpiresAt]);
  const refreshConnections=async()=>{
-  if(lockingRef.current||checkingConnections.current)return;
+  if(lockingRef.current||checkingConnections.current||!intentRef.current)return;
   const generation=accessGeneration.current,check={};checkingConnections.current=check;
   try{
    const r=await readLiveConnections();
@@ -186,7 +188,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
    }
    if(!pausedProviders.current.size)setError(old=>old==='Could not reach Babylon for Live access'||old==='Reconnecting to Babylon…'?'':old);
    if(recovered){setResumeRevision(n=>n+1);for(const s of sessions.current.values())if(s.fastStale)invalidate(s);}
-  }catch(e){if(generation!==accessGeneration.current)return;if(e.deviceAuthRequired){verificationRequired();return;}if(e.status===403||e.status===401)forgetAccess();else accessRetryPending.current=true;setError(e.message);}
+  }catch(e){if(generation!==accessGeneration.current)return;if(e.deviceAuthRequired){verificationRequired();return;}if(e.status===403||e.status===401){forgetAccess();setError(e.message);}else{accessRetryPending.current=true;setError('Reconnecting to Babylon…');}}
   finally{if(checkingConnections.current===check)checkingConnections.current=null;}
  };
  useEffect(()=>{if(visible&&connections)void refreshConnections();else if(!visible){setShowConnections(false);setMonitorEditing(false);}},[visible]);
@@ -241,7 +243,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
     if(!valid())return;
     if(!data.sharedSnapshot&&data.managedSnapshot===true&&data.managedCurrent===true&&!health.unsafe&&data.accountReceivedAt>=(s.snapshot?.accountReceivedAt??0)){
      s.snapshot=mergeMirrorSnapshot(s.snapshot,data);s.orderProjection.reconcile(s.snapshot,orderBarrier);s.positionProjection.reconcile(s.snapshot,positionBarrier);
-     s.fastStale=false;health.baselineReady=true;health.baselinePollStartedAt=startedAt;health.baselineAccountEvents=health.diagnostics?.counts?.account===accountEvents?accountEvents:null;
+     record('fast-baseline');s.fastStale=false;health.baselineReady=true;health.baselinePollStartedAt=startedAt;health.baselineAccountEvents=health.diagnostics?.counts?.account===accountEvents?accountEvents:null;
     }
    }catch{if(!valid())return;/* direct device preflight remains available */}
    if(valid())await new Promise(resolve=>setTimeout(resolve,1000));
@@ -250,7 +252,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  function startUserStream(s,data){
   if(s.mode!=='websocket'||sessions.current.get(s.id)!==s)return;
   const ids=data.accounts.filter(a=>a.monitored!==false).map(a=>a.id).sort((a,b)=>a-b).join(',');
-  if(s.streamKey===ids)return;
+  if(s.streamKey===ids||s.streamLimitedUntil>Date.now())return;
   s.stream?.abort();s.fast=null;s.streamKey=ids;s.orderProjection.reset();s.positionProjection.reset();
   patch(s,{snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});
   const controller=new AbortController();s.stream=controller;
@@ -300,8 +302,8 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
    // Continue REST account snapshots while the User Hub recovers. Rebuild
    // event projections from fresh snapshots, never replay old order events.
    if(connectedAt!==null&&Date.now()-connectedAt>=60000)failures=0;
-   if(++failures>3){patch(s,{userStream:'User stream disconnected · reconnect provider manually'});return;}
-   const delay=Math.max(retryAfter,[2000,5000,15000][failures-1]);
+   const delay=Math.max(retryAfter,[2000,5000,15000,60000][Math.min(failures++,3)]);
+   if(retryAfter)s.streamLimitedUntil=Date.now()+retryAfter;
    patch(s,{userStream:'User stream disconnected · retrying in '+Math.ceil(delay/1000)+'s',userDiagnostics:null});
    const retryTimer=setTimeout(()=>{controller.signal.removeEventListener('abort',cancelRetry);if(valid()){s.orderProjection.reset();s.positionProjection.reset();void run();}},delay);
    const cancelRetry=()=>clearTimeout(retryTimer);
@@ -339,6 +341,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
    if(serverCurrent)s.displayStale=false;
    if(s.managed&&!serverCurrent){s.fastStale=true;if(s.fast)s.fast.baselineReady=false;}
    const accountStale=s.managed?!serverCurrent:s.fastStale===true;
+   s.readFailures=0;if(!accountStale)record('account-current');
    // Server-current data enables ordinary device binding only. Shared
    // evidence never establishes this browser's fast execution barrier.
    if(data.sharedSnapshot&&health&&(!s.managed||!sameShared))health.baselineReady=false;if(!data.sharedSnapshot&&health&&s.fast===health&&health.connected&&!health.unsafe){health.baselineReady=true;health.baselineAccountEvents=health.diagnostics?.counts?.account===baselineAccountEvents?baselineAccountEvents:null;health.baselinePollStartedAt=baselineStartedAt;}
@@ -351,7 +354,8 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
    if(e.deviceAuthRequired){verificationRequired();return;}
    if(e.status===403||e.status===404){markMirrorStale(s);if(s.fast)s.fast.baselineReady=false;patch(s,{stale:true,displayStale:true,status:'Verifying connection'});void refreshConnections();return;}
    if(e.status===401){pauseProvider(s.id,'Provider session unavailable — waiting for journal authentication');return;}
-   if(e.status===429)delay=(e.retryAfterMs??60000)+500;
+   if(e.status===429){delay=(e.retryAfterMs??60000)+500;s.limitedUntil=Date.now()+delay;}
+   else if(s.managed){delay=retryDelay(s.readFailures||0,e)??30000;s.readFailures=(s.readFailures||0)+1;}
    markMirrorStale(s);if(s.fast)s.fast.baselineReady=false;
    patch(s,{error:e.message,stale:true,displayStale:true,status:e.status===429?'Waiting for retry':'Unavailable',retryAt:e.status===429?Date.now()+delay:null});
    s.earliest=Date.now()+delay;

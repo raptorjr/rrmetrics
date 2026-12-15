@@ -4,7 +4,14 @@ function streamReason(value){
  const allowed=['Cancelled','Connection closed','Subscription unavailable','Subscription acknowledgement timed out','Subscription send failed','WebSocket could not be opened','WebSocket handshake timed out','SignalR handshake send failed','WebSocket network or origin failure','SignalR handshake rejected','User stream heartbeat timed out','WebSocket ping failed','Provider rejected subscription','Provider closed SignalR connection','Invalid SignalR message','Unexpected diagnostic failure (details withheld)','Provider stream ended','Market data replaced','Market Hub connection limit reached','Provider session revoked','Provider session rejected','Stored provider session renewed','Market event buffer overflow or invalid trade payload','Invalid event relay.','Invalid event relay batch.','Event relay frame exceeds limit.'];
  return allowed.includes(value)||/^WebSocket closed \(code \d{1,5}\)$/.test(value)||/^WebSocket stream unavailable \(HTTP \d{3}\)$/.test(value)?value:'Provider stream unavailable (details withheld)';
 }
-async function readLiveEvents(action,key,body,signal,onBatch,validate,fetcher=fetch){
+const {boundedRead,record}=require('./recovery');
+function readLiveEvents(action,key,body,signal,onBatch,validate,fetcher=fetch){
+ return boundedRead(action,signal,120000,(child,arm)=>consume(action,key,body,child,batch=>{
+  if(batch.status==='connected'){arm(35000);record(action,'connected');}
+  onBatch(batch);
+ },validate,fetcher));
+}
+async function consume(action,key,body,signal,onBatch,validate,fetcher){
  if(!['mirror-events','market-events'].includes(action)||key!=null&&!/^[a-f0-9]{64}$/.test(key||''))throw Error('Live access required.');
  const response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-RR-Live-Key':key}:{})},body:JSON.stringify({...body,transport:'websocket'}),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});
  if(!response.ok){const e=Error('WebSocket stream unavailable (HTTP '+response.status+')');e.status=response.status;e.deviceAuthRequired=response.status===401&&response.headers?.get('X-RR-Device-Auth')==='required';if(response.status===429){let data;try{data=await response.json();}catch{}const retry=data?.retryAfterMs;e.retryAfterMs=Number.isFinite(retry)&&retry>0&&retry<=86400000?Math.max(60000,retry):require('./liveDiagnostics').hubRetryAfter(response.headers.get('Retry-After'));}throw e;}
@@ -28,7 +35,7 @@ async function readLiveEvents(action,key,body,signal,onBatch,validate,fetcher=fe
     if(!signal.aborted)onBatch(batch);
    }
   }
- }finally{signal.removeEventListener('abort',abort);await reader.cancel().catch(()=>{});reader.releaseLock();}
+ }finally{signal.removeEventListener('abort',abort);abort();reader.releaseLock();}
 }
 function readMirrorEvents(key,connectionId,signal,onBatch,fetcher=fetch){
  return readLiveEvents('mirror-events',key,{connectionId},signal,onBatch,b=>Array.isArray(b.trades)&&typeof b.dirty==='boolean'&&(b.orders===undefined||Array.isArray(b.orders)&&b.orders.length<=1000)&&(b.positions===undefined||Array.isArray(b.positions)&&b.positions.length<=1000),fetcher);

@@ -69,3 +69,7 @@ Owner reported 5s account freshness plus 5–10s trading readiness delay on fore
 ## RESUME-05 — chart accessory read recovery (2026-12-15)
 
 Owner screenshots show a generic iOS `Load failed` message above a moving chart and separately beside a Retry link; the account values remain visible. Source inspection identified matching independent UI paths: `useSharedLiveDrawings` stops its polling after any read error, and `useChartLevelAlerts` publishes recovered status but never clears its previous read error. The exact installed SHA and endpoint trace are not yet established. Recover failed drawing reads on visible demand with bounded retry intervals, retain local drafts and compare server revisions before any pending edit is flushed, keep conflicting or failed writes explicit, and separate scanner status read warnings from action errors so a successful current read clears only the former. No trade requests, provider session changes, new polling routes or permissions. Tests cover the retry gate, retained drafts, terminal access failures and mutation-generation isolation; physical iOS acceptance and release CI remain required.
+
+## RESUME-06 · coordinated recovery
+
+See [mobile acceptance and diagnostics](MOBILE-RECOVERY.md) for deadlines, heartbeat recovery, evidence and physical acceptance. RESUME-05 remains necessary for draft and action error isolation.

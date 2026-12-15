@@ -1,0 +1,85 @@
+// Read-side lifecycle only. No credentials, identifiers, payloads or raw errors.
+const components=new Set(['connections','mirror','baseline','market-bars','market-catalogue','market-archive-range','market-continuous-preview','journal-statistics','journal-history','journal-chart-executions','layout','drawings','alerts','mirror-events','market-events','foreground','account-current','fast-baseline']);
+const trace=[];
+let generation=0,wokeAt=0;
+function record(component,result='ok',elapsed=0){
+ if(!components.has(component)||!['ok','timeout','unavailable','denied','limited','wake','connected'].includes(result))return;
+ const ms=n=>Number.isFinite(n)?Math.min(86400000,Math.max(0,Math.round(n))):0;
+ const entry={generation,component,result,durationMs:ms(elapsed),sinceWakeMs:wokeAt?ms(Date.now()-wokeAt):null};
+ // Keep the first success per recovery and every transition, not every poll.
+ if(trace.findLast(e=>e.component===component&&e.generation===generation)?.result===result)return;
+ trace.push(entry);if(trace.length>64)trace.shift();
+}
+function recoveryTrace(){return trace.map(e=>({...e}));}
+if(typeof window!=='undefined')window.rrRecoveryTrace=recoveryTrace;
+
+// Abort is best effort. Release the caller even when WebKit never settles
+// fetch/json/read/cancel. A late completion cannot publish through this race.
+async function boundedRead(component,parent,ms,work){
+ const controller=new AbortController(),started=Date.now();
+ let timer,rejectWait,finished=false;
+ const interrupt=new Promise((_,reject)=>{rejectWait=reject;});
+ function stop(timeout){
+  if(finished)return;
+  finished=true;
+  const error=Error(timeout?'Babylon read timed out.':'Read cancelled.');
+  error.code=timeout?'RR_TIMEOUT':'RR_CANCELLED';
+  rejectWait(error);controller.abort();
+ }
+ const cancel=()=>stop(false);
+ const arm=delay=>{if(!finished){clearTimeout(timer);timer=setTimeout(()=>stop(true),delay);}};
+ if(parent?.aborted)cancel();
+ else{parent?.addEventListener('abort',cancel,{once:true});arm(ms);}
+ try{
+  const data=await Promise.race([interrupt,finished?interrupt:work(controller.signal,arm)]);
+  record(component,'ok',Date.now()-started);return data;
+ }catch(e){
+  if(!parent?.aborted)record(component,e?.code==='RR_TIMEOUT'?'timeout':[401,403].includes(e?.status)?'denied':e?.status===429?'limited':'unavailable',Date.now()-started);
+  throw e;
+ }finally{finished=true;clearTimeout(timer);parent?.removeEventListener('abort',cancel);}
+}
+
+// One clock and one set of listeners per document. Never infer provider
+// health from the OS online flag. Explicit loss/recovery beats debounce.
+const observers=new WeakMap();
+function observeLiveResume(doc,win,onResume,clock=Date.now){
+ let state=observers.get(doc);
+ if(!state){
+  const clients=new Set();
+  let hidden=doc.visibilityState==='hidden',offline=false,last=-Infinity,tick=clock();
+  function wake(force=false){
+   const now=clock();tick=now;
+   if(doc.visibilityState==='hidden'||(!force&&now>=last&&now-last<500))return;
+   last=now;hidden=false;generation++;wokeAt=Date.now();record('foreground','wake');
+   for(const client of [...clients])client();
+  }
+  const hide=()=>{hidden=true;};
+  const visibility=()=>{if(doc.visibilityState==='hidden')hide();else if(hidden)wake(true);};
+  const check=()=>{const now=clock();if(doc.visibilityState!=='hidden'&&(hidden||now-tick>=15000||now<tick))wake();tick=now;};
+  const events=[[doc,'visibilitychange',visibility],[doc,'freeze',hide],[doc,'resume',visibility],
+   [win,'pagehide',hide],[win,'pageshow',e=>{if(e.persisted||hidden)wake();}],
+   [win,'offline',()=>{offline=true;}],[win,'online',()=>{wake(offline);offline=false;}],[win,'focus',check]];
+  const timer=setInterval(check,5000);timer.unref?.();
+  for(const [target,event,fn] of events)target.addEventListener(event,fn);
+  state={clients,dispose(){
+   clearInterval(timer);
+   for(const [target,event,fn] of events)target.removeEventListener(event,fn);
+   observers.delete(doc);
+  }};
+  observers.set(doc,state);
+ }
+ state.clients.add(onResume);
+ return()=>{if(state.clients.delete(onResume)&&!state.clients.size)state.dispose();};
+}
+function retryDelay(failures,error){
+ if([400,401,403,404,409,422].includes(error?.status))return null;
+ return Math.max([2000,5000,15000,30000][Math.min(failures,3)],error?.retryAfterMs||0,error?.status===429?60000:0);
+}
+function waitForRetry(signal,ms){
+ return new Promise(resolve=>{
+  const timer=setTimeout(done,ms);
+  function done(){clearTimeout(timer);signal.removeEventListener('abort',done);resolve();}
+  if(signal.aborted)done();else signal.addEventListener('abort',done,{once:true});
+ });
+}
+module.exports={retryDelay,waitForRetry,boundedRead,observeLiveResume,recoveryTrace,record};

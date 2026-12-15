@@ -7,8 +7,13 @@ const {widgetTimeframeFavorites}=require('../../utils/mobileChartControls');
 const {guardDrawingGesture}=require('../../utils/drawingGestureGuard');
 const {chartStatusReadCurrent}=require('../../utils/chartReadRecovery');
 const {isLinkedId,levelDrawing,linkedRows,reconcileLinkedDrawings}=require('../../utils/chartLevelAlerts');
-const request=async(action,body={},signal)=>{
+const {boundedRead}=require('../../utils/recovery');
+const request=(action,body={},signal)=>action==='status'
+ ?boundedRead('alerts',signal,10000,child=>send(action,body,child))
+ :send(action,body,signal);
+async function send(action,body,signal){
  const r=await authFetch('/api/level-alerts/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
+ if(action==='status'&&!r.ok)throw Object.assign(Error('Alert read unavailable.'),{status:r.status});
  const value=await r.json();if(!r.ok)throw Error(value.error||'Scanner request failed.');return value;
 };
 const btn='rounded-md border border-border bg-bg-input px-3 py-2 text-sm disabled:opacity-40';
@@ -24,12 +29,17 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
  useEffect(()=>{
   if(!sourceId||!visible)return;
   live.current=true;const controller=new AbortController();
+  let retryAt=0,failures=0;
   const refresh=async()=>{
-   if(pending.current||reading.current||failed.current)return;
+   if(Date.now()<retryAt||pending.current||reading.current||failed.current)return;
    reading.current=controller;const readRevision=mutationRevision.current;
    const current=()=>chartStatusReadCurrent({aborted:controller.signal.aborted,live:live.current,readRevision,revision:mutationRevision.current,pending:pending.current,failed:failed.current});
-   try{const value=await request('status',{},controller.signal);if(current()){publish(value);setReadError('');}}
-   catch{if(current())setReadError('Price alert status unavailable · retrying automatically.');}
+   try{const value=await request('status',{},controller.signal);if(current()){failures=0;publish(value);setReadError('');}}
+   catch(e){if(current()){
+    const delay=require('../../utils/recovery').retryDelay(failures++,e);
+    retryAt=delay===null?Infinity:Date.now()+delay;
+    setReadError(delay===null?'Price alert status unavailable · check access.':'Price alert status unavailable · retrying automatically.');
+   }}
    finally{if(reading.current===controller)reading.current=null;}
   };
   refresh();const timer=setInterval(refresh,3000);

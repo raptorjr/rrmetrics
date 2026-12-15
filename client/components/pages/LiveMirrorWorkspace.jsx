@@ -61,7 +61,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const [layout,setLayout]=useState(undefined),[layoutSaving,setLayoutSaving]=useState(false),[layoutError,setLayoutError]=useState(''),[layoutLoaded,setLayoutLoaded]=useState(false),[gridReady,setGridReady]=useState(false);
  useEffect(()=>{
   setLayout(undefined);setLayoutLoaded(false);setGridReady(false);setLayoutError('');layoutRequestRef.current=Promise.resolve(null);if(!chartEnabled)return;
-  const controller=new AbortController(),finish=chartLoadDiagnostics.start('saved layout read');layoutRequestRef.current=loadLiveWorkspaceLayout(authFetch,layoutKind,controller.signal).then(value=>{if(!controller.signal.aborted){finish({outcome:'ok',saved:!!value,cellCount:value?.cells?.length??0});saverRef.current.seed(value);setLayout(value);setLayoutLoaded(true);return value;}return null;}).catch(e=>{if(!controller.signal.aborted){finish({outcome:'failed'});setLayout(null);setLayoutError(e.message||'Could not load layout.');}return null;});
+  const controller=new AbortController(),finish=chartLoadDiagnostics.start('saved layout read');layoutRequestRef.current=loadLiveWorkspaceLayout(authFetch,layoutKind,controller.signal,()=>setLayoutError("Saved chart layout unavailable · retrying automatically.")).then(value=>{if(!controller.signal.aborted){setLayoutError("");finish({outcome:'ok',saved:!!value,cellCount:value?.cells?.length??0});saverRef.current.seed(value);setLayout(value);setLayoutLoaded(true);return value;}return null;}).catch(e=>{if(!controller.signal.aborted){finish({outcome:'failed'});setLayout(null);setLayoutError(e.message||'Could not load layout.');}return null;});
   return()=>{controller.abort();finish({outcome:'cancelled'});};
  },[chartEnabled,connectionId,chartRevision,chartLoadDiagnostics,mobile]);
  useEffect(()=>{mountedRef.current=true;return()=>{mountedRef.current=false;};},[]);
@@ -117,13 +117,14 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
   // The error notice still discloses a failed refresh; never use another account's data.
   setChartExecutionResult(old=>chartEnabled&&old?.key===selectedKey?old:null);setChartExecutionFailure(null);
   if(!visible||!chartEnabled||!selectedKey||!requestChartExecutions)return;
-  const controller=new AbortController();let timer;
+  const controller=new AbortController();let timer,failures=0,delay=60000;
   const load=async()=>{
    try{
     const data=await requestChartExecutions({accountId:Number(selected)},controller.signal);
+    failures=0;delay=60000;
     if(!controller.signal.aborted){setChartExecutionResult({key:selectedKey,data});setChartExecutionFailure(null);}
-   }catch{if(!controller.signal.aborted)setChartExecutionFailure(selectedKey);}
-   finally{if(!controller.signal.aborted)timer=setTimeout(load,60000);}
+   }catch(e){delay=require('../../utils/recovery').retryDelay(failures++,e)??60000;if(!controller.signal.aborted)setChartExecutionFailure(selectedKey);}
+   finally{if(!controller.signal.aborted)timer=setTimeout(load,delay);}
   };
   void load();
   return()=>{controller.abort();clearTimeout(timer);};
@@ -174,13 +175,14 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const periodLabel=scope=>scope[0].toUpperCase()+scope.slice(1);
  useEffect(()=>{
   if(!visible||!chartEnabled||!selectedKey||!requestJournalHistory)return;
-  const controller=new AbortController();let timer;
+  const controller=new AbortController();let timer,failures=0,delay=30000;
   const load=async()=>{
    try{
     const data=await requestJournalHistory({accountId:Number(selected),scope:historyScope,page:historyPage,otherPage:historyOtherPage},controller.signal);
+    failures=0;delay=30000;
     if(!controller.signal.aborted){setHistoryResult({key:historyKey,accountKey:selectedKey,data});setHistoryFailure(null);}
-   }catch{if(!controller.signal.aborted)setHistoryFailure(historyKey);}
-   finally{if(!controller.signal.aborted)timer=setTimeout(load,30000);}
+   }catch(e){delay=require('../../utils/recovery').retryDelay(failures++,e)??30000;if(!controller.signal.aborted)setHistoryFailure(historyKey);}
+   finally{if(!controller.signal.aborted)timer=setTimeout(load,delay);}
   };
   void load();
   return()=>{controller.abort();clearTimeout(timer);};
@@ -239,7 +241,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
     </div>
     {!gridReady&&<div className="absolute inset-0 z-40 flex items-center justify-center bg-bg-page p-6 text-center"><div role="status" className="space-y-2 text-sm text-text-secondary">{layoutError?<><p>{layoutError}</p><button type="button" className="underline" onClick={()=>setChartRevision(n=>n+1)}>Retry chart layout</button></>:<><div className="mx-auto h-6 w-6 animate-spin rounded-full border-2 border-accent border-t-transparent"/><p>{layout?"Restoring chart layout…":"Loading charts…"}</p></>}</div></div>}
    </div>:<>
-    <div className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center p-6 text-center"><div className="space-y-2"><p className="text-sm font-semibold text-text-secondary">{locked?'Unlock Live':chartStatus}</p>{!locked&&chartEnabled&&<button type="button" className="text-xs underline" onClick={()=>setChartRevision(n=>n+1)}>Retry charts</button>}</div></div>
+    <div className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center p-6 text-center"><div className="space-y-2"><p className="text-sm font-semibold text-text-secondary">{locked?'Unlock Live':layoutError||chartStatus}</p>{!locked&&chartEnabled&&<button type="button" className="text-xs underline" onClick={()=>setChartRevision(n=>n+1)}>Retry charts</button>}</div></div>
    </>}
    {chartReady&&gridReady&&(layoutError||(layout&&!compatibleLiveLayout(layout,chartData.markets))||/disconnected|unavailable|revoked|failed/i.test(chartStatus))&&<div role="status" className="shrink-0 border-t border-border px-3 py-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-warning">
     {/disconnected|unavailable|revoked|failed/i.test(chartStatus)&&<><span>Market data unavailable</span>{isStreamingMode(transport)&&<button type="button" className="underline" onClick={()=>sourceRef.current?.reconnect?.()}>Reconnect charts</button>}</>}

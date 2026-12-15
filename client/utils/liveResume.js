@@ -22,16 +22,8 @@ function resumeMirrorSession(session,now){
  session.orderProjection.reset();session.positionProjection.reset();
  // A managed request is only a local cache read. The server owns provider
  // cooldowns; never make a returning browser wait for the old client timer.
- if(session.managed){session.earliest=now;return now;}
+ if(session.managed){session.earliest=Math.max(now,session.limitedUntil||0);return session.earliest;}
  return Math.max(now,session.earliest||0);
 }
-function observeLiveResume(doc,win,onResume){
- let hidden=doc.visibilityState==='hidden',last=-Infinity;
- const notify=()=>{const now=Date.now();if(now-last<500)return;last=now;onResume();};
- const visibility=()=>{if(doc.visibilityState==='hidden'){hidden=true;return;}if(hidden){hidden=false;notify();}};
- const pageShow=e=>{if(e.persisted&&doc.visibilityState!=='hidden'){hidden=false;notify();}};
- const online=()=>{if(doc.visibilityState!=='hidden')notify();};
- doc.addEventListener('visibilitychange',visibility);win.addEventListener('pageshow',pageShow);win.addEventListener('online',online);
- return()=>{doc.removeEventListener('visibilitychange',visibility);win.removeEventListener('pageshow',pageShow);win.removeEventListener('online',online);};
-}
+const {observeLiveResume}=require('./recovery');
 module.exports={resumeMirrorSession,observeLiveResume,markMirrorStale,accountDisplayRecovered};
