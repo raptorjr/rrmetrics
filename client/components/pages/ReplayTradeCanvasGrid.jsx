@@ -66,7 +66,7 @@ const useChartLevelAlerts=require('../shared/useChartLevelAlerts');
 const useSharedLiveDrawings=require('../shared/useSharedLiveDrawings');
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false, mobile=false,
-  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, demoProviderMode=false, practiceProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
+  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, accountNotice=null, demoProviderMode=false, practiceProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
   fullHeight, captureRef, drawingSnapshotRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, chartLoadDiagnostics, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -85,6 +85,7 @@ const ReplayTradeCanvasGrid = ({
   const settingsRef = useRef(null);
   const [labelUnits, setLabelUnits] = useState(['currency']);
   const [historyDetailsOpen,setHistoryDetailsOpen]=useState(false);
+  const [accountNoticeDetails,setAccountNoticeDetails]=useState(null);
   const [tagSide,setTagSide]=useState('right'),savedTagSideRef=useRef('right');
   const [crosshairSync,setCrosshairSync]=useState('time'),savedCrosshairSync=useRef('time');
   const [appliedCrosshairSync,setAppliedCrosshairSync]=useState('time');
@@ -956,6 +957,16 @@ const ReplayTradeCanvasGrid = ({
           </button>
           {!mobile&&<span role="tooltip" className="hidden group-hover:block group-focus-within:block absolute right-0 bottom-full mb-2 z-50 w-72 max-w-[80vw] whitespace-pre-line rounded-md border border-border bg-bg-surface p-2 text-xs text-text-primary shadow-lg pointer-events-none">{historyDetails}</span>}
         </span>,historySlot,'history-status')}
+      {historySlot&&accountNotice&&createPortal(
+        <span role="status" className="inline-flex items-center shrink-0 whitespace-nowrap" data-rr-account-status>
+          <button type="button" className="text-warning text-xs whitespace-nowrap focus-visible:outline focus-visible:outline-1" aria-haspopup="dialog" aria-label={accountNotice} title={mobile?undefined:accountNotice} onClick={()=>setAccountNoticeDetails(accountNotice)}>
+            {mobile?'Account sync':'Account sync · trading paused'}
+          </button>
+        </span>,historySlot,'account-status')}
+      {accountNoticeDetails&&<AppModal title="Account synchronization" onCancel={()=>setAccountNoticeDetails(null)} dismissOnBackdrop>
+        <p className="text-sm text-text-secondary break-words">{accountNotice??'Account synchronization restored.'}</p>
+        <div className="flex justify-end mt-4"><button type="button" autoFocus className="rounded-lg border border-border bg-bg-input px-4 py-2 text-sm text-text-primary" onClick={()=>setAccountNoticeDetails(null)}>Close</button></div>
+      </AppModal>}
       {historyDetailsOpen&&<AppModal title={historySummary.issues.length?historySummary.label:'Chart history'} onCancel={()=>setHistoryDetailsOpen(false)} dismissOnBackdrop>
         <p className="text-sm text-text-secondary whitespace-pre-line break-words">{historyDetails||'No current history issues.'}</p>
         <div className="flex justify-end mt-4"><button type="button" autoFocus className="rounded-lg border border-border bg-bg-input px-4 py-2 text-sm text-text-primary" onClick={()=>setHistoryDetailsOpen(false)}>Close</button></div>

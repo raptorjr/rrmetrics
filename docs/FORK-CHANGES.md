@@ -1512,3 +1512,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Live account continuity first batch: Babylon retains authorized read-only account demand, schedules shared REST snapshots independently of clients, retains the already-connected User Hub and delivers warm scoped account/history data locally. Existing direct device authorization, independent fast preflight and provider limits remain binding.
 
 - Persist revocable read-only account monitoring demand for the existing passkey session and automatically rebuild the shared account source after server restart or User Hub interruption without provider login, respecting the original session expiry, scope and cooldowns.
+
+- Live account synchronization notices use the existing chart status bar before market status, with compact mobile text and accessible details. The fallback warning remains visible before the chart is ready; trading gates and actionable connection errors are unchanged. Routine foreground verification no longer inserts a row above a ready chart.

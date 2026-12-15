@@ -228,3 +228,18 @@ test('managed account cache readiness is separate from the independent fast trad
  assert.ok(mirror.includes("liveRequest('mirror-disconnect',null,{connectionId:c.id})"));
  assert.ok(routes.includes('if(managed&&matching&&cached){return managedResponse'));
 });
+
+
+test('account synchronization notice uses the existing chart status slot without inserting a row above ready charts',()=>{
+ const mirror=read('../components/pages/LiveAccountMirror.jsx'),workspace=read('../components/pages/LiveMirrorWorkspace.jsx'),grid=read('../components/pages/ReplayTradeCanvasGrid.jsx');
+ assert.match(mirror,/accountNotice=\{snapshot&&current\?\.stale/);
+ assert.doesNotMatch(mirror,/notice=\{<>[^\n]*current\?\.stale/);
+ assert.match(workspace,/accountNotice&&\(!chartReady\|\|!gridReady\)/);
+ assert.match(workspace,/accountNotice=\{accountNotice\}/);
+ assert.match(grid,/getSlot\('statusBar.right'\)/);
+ assert.match(grid,/historySlot&&accountNotice&&createPortal\(/);
+ assert.match(grid,/historySlot,'account-status'/);
+ assert.match(grid,/mobile\?'Account sync':'Account sync · trading paused'/);
+ assert.match(grid,/aria-label=\{accountNotice\}/);
+ assert.match(workspace,/staleSnapshot=\{stale\}/);
+});
