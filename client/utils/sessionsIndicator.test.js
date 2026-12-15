@@ -77,7 +77,7 @@ test('background rectangles, clear vertical lines and measured top labels use na
  assert.deepEqual(sessionsIndicator.backgroundRects(out,v,{...style,plots:{custom1Background:{visible:false}}},{displayTimeZone:'UTC'}),[]);
  assert.equal(sessionsIndicator.update([],{},out),out);
  const grid=fs.readFileSync(path.join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
- assert.ok(grid.includes('widget: {\n        plugins:customChartPlugins,'));
+ assert.ok(grid.includes('widget: {\n        plugins:liveMode?[...customChartPlugins,')&&grid.includes(']:customChartPlugins,'));
 });
 
 test('changing display zone immediately moves the same saved session, without changing settings',()=>{

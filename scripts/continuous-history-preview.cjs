@@ -800,7 +800,7 @@ async function verifyPreview() {
       }
       calendarCalls++;
       const url=new URL(route.request().url()),start=Number(url.searchParams.get('start')),end=Number(url.searchParams.get('end'));
-      if(start<Date.UTC(2026,0,1))return route.fulfill({json:{events:[{id:'historic-news',scheduledMs:Date.UTC(2025,10,2)+60000,title:'Historic fixture CPI',currency:'USD',impact:'high',category:'Inflation',source:'archive'}].filter(e=>e.scheduledMs>=start&&e.scheduledMs<end),status:calendarStatus,feedEnabled:false}});
+      if(start<Date.UTC(2026,0,1))return route.fulfill({json:{events:[{id:'historic-news',scheduledMs:Date.UTC(2025,10,2)+60000,title:'Historic fixture CPI',currency:'USD',impact:'high',category:'Inflation',source:'archive'},{id:'upcoming-news',scheduledMs:Date.UTC(2025,10,2)+75*60000,title:'Upcoming fixture release',currency:'USD',impact:'medium',category:'Employment',source:'weekly'}].filter(e=>e.scheduledMs>=start&&e.scheduledMs<end),status:calendarStatus,feedEnabled:false}});
       return route.fulfill({json:{events:[{id:'a',scheduledMs:Date.now(),title:'Fixture CPI',currency:'USD',impact:'high',category:'Inflation',actual:'1%',source:'archive'},{id:'b',scheduledMs:Date.now(),title:'Fixture PMI',currency:'USD',impact:'medium',category:'Business Surveys',source:'weekly'}],status:calendarStatus,feedEnabled:false}});
     });
     await page.goto('http://preview.test/?calendar');
@@ -846,6 +846,12 @@ async function verifyPreview() {
     });
     await page.waitForFunction(()=>window.scannerChart().getMarks().some(m=>m.id==='rr-news:historic-news'));
     assert.equal(await page.evaluate(()=>window.scannerChart().getMarks().find(m=>m.id==='rr-news:historic-news').color),'#e8505b');
+    assert.equal(await page.evaluate(()=>window.scannerChart().getMarks().find(m=>m.id==='rr-news:historic-news').shape),'folder');
+    const futureTime=Date.UTC(2025,10,2)+75*60000;
+    await page.evaluate(time=>{const c=window.scannerChart(),bars=c.getData();c.setVisibleRange(bars[0].time,time+5*60000);},futureTime);
+    await page.waitForFunction(()=>window.scannerChart().getMarks().some(m=>m.id==='rr-news:upcoming-news'));
+    const futureEvidence=await page.evaluate(time=>{const c=window.scannerChart(),vs=c.viewport.getState(),badge=c.chartMarkManager.badges(vs).find(b=>b.marks.some(m=>m.id==='rr-news:upcoming-news'));const last=c.getData().at(-1);return {last:last.time,visible:c.getVisibleTimeRange(true),future:badge?.marks.find(m=>m.id==='rr-news:upcoming-news')?.time,x:badge?.x,lastX:(c.getData().length-1)*(vs.barWidth+vs.barSpacing)-vs.offset+vs.chartRect.x+vs.barWidth/2};},futureTime);
+    assert.ok(futureEvidence.last<futureTime&&futureEvidence.future===futureTime&&futureEvidence.x>futureEvidence.lastX,JSON.stringify(futureEvidence));
     await page.evaluate(id=>window.scannerChart().setIndicatorVisible(id,false),newsId);
     await page.waitForFunction(()=>!window.scannerChart().getMarks().some(m=>m.id.startsWith('rr-news:')));
     await page.evaluate(id=>{const c=window.scannerChart();c.setIndicatorVisible(id,true);c.setIndicatorIntervals(id,{minutes:false});},newsId);

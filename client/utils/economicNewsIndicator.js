@@ -20,11 +20,12 @@ function monthRanges(from,to){
  return ranges.length>MAX_MONTHS?null:ranges;
 }
 function newsRange(chart,tf){
- const visible=chart.getVisibleTimeRange(),bars=chart.getData(),step=timeframeSeconds(tf)*1000;
+ const visible=chart.getVisibleTimeRange(true),bars=chart.getData(),step=timeframeSeconds(tf)*1000;
  if(!visible||!bars.length||!step||!chart.isTimeAligned())return null;
- // Only bars that exist in the displayed series. No speculative placement
- // of a future release on the last candle.
- const from=Math.max(bars[0].time,visible.from-step),to=Math.min(bars.at(-1).time+step,visible.to+step);
+ // Use the library's extrapolated visible slots, not a wall-clock guess.
+ // The marker manager clips off-screen marks and maps future slots using
+ // exactly the same time scale as existing drawings.
+ const from=Math.max(bars[0].time,visible.from-step),to=visible.to+step;
  return Number.isFinite(from)&&Number.isFinite(to)&&from<to?{from,to}:null;
 }
 function eventMarks(events,range,style={}){
@@ -32,7 +33,7 @@ function eventMarks(events,range,style={}){
  return rows.map(event=>{
   const idx=impacts.indexOf(event.impact);
   const text=[formatDateTimeEST(event.scheduledMs),event.impact,event.category,...[['Previous',event.previous],['Forecast',event.forecast],['Actual',event.actual]].filter(([,v])=>v!=null).map(([k,v])=>k+': '+v)].join(' · ');
-  return {id:PREFIX+event.id,time:event.scheduledMs,kind:'news',label:'N',title:event.currency+' · '+event.title,text,color:style.colors?.[idx]||colors[idx]};
+  return {id:PREFIX+event.id,time:event.scheduledMs,kind:'news',shape:'folder',priority:impacts.length-idx,future:true,title:event.currency+' · '+event.title,text,color:style.colors?.[idx]||colors[idx]};
  });
 }
 // One bounded cache per Live grid, shared by all charts. Requests read only
@@ -44,7 +45,7 @@ function createEconomicNewsHost({request,getWidgets,onNotice,onOpen,now=Date.now
   const key=JSON.stringify(marks);
   const existing=chart.getMarks();
   const own=existing.filter(m=>m.id.startsWith(PREFIX));
-  if(applied.get(chart)===key&&own.length===marks.length&&own.every((m,i)=>m.id===marks[i].id&&m.time===marks[i].time&&m.color===marks[i].color&&m.text===marks[i].text))return;
+  if(applied.get(chart)===key&&own.length===marks.length&&own.every((m,i)=>m.id===marks[i].id&&m.time===marks[i].time&&m.color===marks[i].color&&m.text===marks[i].text&&m.shape===marks[i].shape&&m.priority===marks[i].priority&&m.future===marks[i].future))return;
   const other=existing.filter(m=>!m.id.startsWith(PREFIX));
   chart.setMarks([...other,...marks.slice(0,Math.max(0,MAX_MARKS-other.length))]);applied.set(chart,key);
  }
