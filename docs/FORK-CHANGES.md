@@ -1536,3 +1536,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Correct native fixed bracket price labels (only actual trailing orders show a trail distance), and distinguish a recovery record's last observed protection count from current broker state. See UI-01/UI-03 and the E-CHART checkpoint in DYNAMIC-OCO-ACCEPTANCE.md.
 
 - Practice chart TP crossing now expresses an exit intent independent of drag distance; derive a bounded execution limit for explicit confirmation without sending the raw drop price. See E-CHART-02. No wider trading permissions.
+
+- Remove both chart-specific TP-crossing confirmation dialogs per owner instruction; the explicit one-contract Practice chart drop uses the existing exact-ticket guarded submission and reconciliation. Manual diagnostic review and unrelated confirmation preferences remain unchanged.

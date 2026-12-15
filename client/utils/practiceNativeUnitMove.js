@@ -101,7 +101,7 @@ function planChartTargetExit(c,a){
  if(!groups.length)return reject('pairing');
  // A chart drop across the market is an exit gesture, not permission
  // to transmit an arbitrary distant limit. Derive an exact bounded
- // limit for the separate mandatory review. The confirmed body stays
+ // limit for the guarded submission. The prepared body stays
  // immutable and the send-time market check is unchanged.
  let limit=a.price;
  if(gesture){
@@ -117,6 +117,14 @@ function planChartTargetExit(c,a){
  const body={accountId:c.accountId,orderId:groups[0].target.id,limitPrice:limit};
  if(!targetPriceValid(c,body,a.marketPrice))return reject('price');
  return {body,reason:null};
+}
+// Called only by the explicit user chart-release handler after the
+// existing engine has prepared its exact ticket. Never call submitDirect:
+// native target exits must use the existing guarded confirmation engine.
+// The engine checks ticket identity, fresh native parents, book and mark.
+async function executeChartTargetRelease(action,ticket,{active,execute}){
+ if(action?.kind!=='nativeTargetExit'||action.exitKind!=='target'||action.moveQuantity!==1||action.nativeBracketConfirmed!==true||typeof action.bookKey!=='string'||!Number.isFinite(action.dragPrice)||action.dragPrice<=0||!Number.isFinite(action.dragMarketPrice)||action.dragMarketPrice<=0||ticket?.nativeTargetExit!==true||ticket.protectedClose!==true||ticket.route!=='Order/modify'||!Number.isFinite(ticket.body?.limitPrice)||ticket.body.limitPrice<=0||!active())throw Error(CHART_TARGET_REJECTIONS.book);
+ return execute(ticket);
 }
 // Search only the moved side. The other side never changes, even to
 // rebalance ranks. Each intermediate step must satisfy validMove and the
@@ -194,4 +202,4 @@ function moveDiagnostic(ack,state,evidence){
  const result=assessMove(ack,state,evidence);
  return {nativeUnitMove:true,exactAmendmentVerified:!!result,verifiedGroups:result?.groups??null};
 }
-module.exports={nativeMove,nativeMoveBook,validMove,movePriceValid,selectMove,planMove,planBatchMove,batchMarketValid,MAX_MOVE_STEPS,MOVE_REJECTIONS,chartTargetExitRequested,planChartTargetExit,CHART_TARGET_REJECTIONS,assessMove,moveDiagnostic};
+module.exports={nativeMove,nativeMoveBook,validMove,movePriceValid,selectMove,planMove,planBatchMove,batchMarketValid,MAX_MOVE_STEPS,MOVE_REJECTIONS,chartTargetExitRequested,planChartTargetExit,executeChartTargetRelease,CHART_TARGET_REJECTIONS,assessMove,moveDiagnostic};

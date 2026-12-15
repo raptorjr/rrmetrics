@@ -479,3 +479,27 @@ test('distant chart exit never sends the drop price or silently reprices the con
  mark=3778;await assert.rejects(engine.confirmPracticeCommand(reviewed),/market changed/);assert.equal(sends,0);
  mark=3780;await engine.confirmPracticeCommand(await engine.preview(a));assert.equal(sends,1);
 });
+
+
+test('explicit chart release executes the prepared native target ticket without a popup and never uses the generic direct submit',async()=>{
+ const {executeChartTargetRelease}=require('./practiceNativeUnitMove');
+ for(const short of [false,true]){
+  const f=fixture(short),dir=short?-1:1;
+  const a={...f.action,kind:'nativeTargetExit',nativeBracketConfirmed:true,dragPrice:3780-dir*500,dragMarketPrice:3780};
+  let sends=0,active=true,mark=3780,authorizations=0,records=0;
+  const engine=createPracticeExecution({read:async()=>f.original,now:()=>sentAt,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>mark,authorizeMutation:async()=>{authorizations++;return true;},beforeSend:()=>{records++;},send:async(route,body)=>{sends++;assert.equal(route,'Order/modify');assert.equal(body.limitPrice,3780-dir);return {success:true,errorCode:0};}});
+  const options={active:()=>active,execute:ticket=>engine.confirmPracticeCommand(ticket)};
+  const reviewed=await engine.preview(a);
+  for(const changed of [{kind:'modify'},{moveQuantity:2},{dragPrice:undefined},{nativeBracketConfirmed:false}]){
+   await assert.rejects(executeChartTargetRelease({...a,...changed},reviewed,options));
+  }
+  await assert.rejects(executeChartTargetRelease(a,{...reviewed,nativeTargetExit:false},options));
+  active=false;await assert.rejects(executeChartTargetRelease(a,reviewed,options));assert.equal(sends,0);
+  active=true;mark=3780-dir*2;
+  await assert.rejects(executeChartTargetRelease(a,reviewed,options),/market changed/);assert.equal(sends,0);assert.equal(records,0);
+  mark=3780;
+  const next=await engine.preview(a);
+  await executeChartTargetRelease(a,next,options);assert.equal(sends,1);assert.equal(records,1);assert.ok(authorizations>=1);
+  await assert.rejects(executeChartTargetRelease(a,next,options));assert.equal(sends,1);
+ }
+});
