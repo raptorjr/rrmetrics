@@ -37,7 +37,7 @@ import {collectInitialArchiveHistory} from '../services/ProjectXInitialHistory';
 import {collectArchiveHourlyHistory,collectArchiveCandidateMinutes} from '../services/ProjectXArchiveHourly';
 import {readArchiveDailyValidation} from '../services/ProjectXArchiveDailyValidation';
 import {readRepresentativeDailyPreview,readRepresentativeHourlyPreview,readRepresentativeIntradayCoverage,readRepresentativeIntradayMap,readRepresentativeIntradayPage,type RepresentativeIntradayMap} from '../services/ProjectXRepresentativeHistory';
-import {createHash} from 'node:crypto';
+import {createHash,createHmac} from 'node:crypto';
 import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,PROJECTX_PARQUET_DIR} from '../services/ProjectXArchiveParquet';
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,issueTrustedLiveSession,LIVE_TRUST_SECONDS,issueTradingLiveSession,tradingLiveExpiry,LIVE_TRADING_SECONDS } from '../services/live-access';
@@ -72,7 +72,13 @@ live.post('/api/live/connections', async c => {
     const result = [];
     for (const connection of connections) {
       const px = await pxConnDb.findByBrokerConnectionId(db, connection.id);
-      if (px?.username && px.api_key && liveProviderEnabled(db,connection.id)) result.push({ id: connection.id, label: connection.label || 'TopstepX',provider:'projectx',sessionAvailable:!!px.access_token&&validMirrorTokenExpiry(px.token_expires_at) });
+      if (px?.username && px.api_key && liveProviderEnabled(db,connection.id)) {
+        const sessionAvailable=!!px.access_token&&validMirrorTokenExpiry(px.token_expires_at);
+        // A non-authorizing revision lets the browser wait for genuinely new
+        // stored session evidence, not repeatedly try a rejected token.
+        const sessionVersion=sessionAvailable?createHmac('sha256',c.env.ENCRYPTION_KEY).update(JSON.stringify(['rr-live-provider-revision',connection.id,px.access_token])).digest('hex'):null;
+        result.push({id:connection.id,label:connection.label||'TopstepX',provider:'projectx',sessionAvailable,sessionVersion});
+      }
     }
     const digest=readLiveAccessDigest();
     const https=c.req.header('Origin')?.startsWith('https:')===true&&c.req.header('Sec-Fetch-Site')==='same-origin';

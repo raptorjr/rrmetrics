@@ -173,7 +173,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
    visible=[primary.displaySymbol];publish();
    await load(primary.displaySymbol);
    if(alive()){if(archiveEnabled)archive.start();onStatus(polling?'REST candles · no tick stream':'REST history ready');if(polling)timer=setTimeout(tick,Math.max(REST_POLL_MS,nextAt-now()));}
-  }catch(e){if(alive()){onStatus(e.message);if(polling&&markets.length)timer=setTimeout(tick,Math.max(REST_POLL_MS,nextAt-now()));}}
+  }catch(e){if(alive()){onStatus(e.message);if(polling&&markets.length)timer=setTimeout(tick,Math.max(REST_POLL_MS,nextAt-now()));}return {error:e};}
  }
  function stop(){stopped=true;clearTimeout(timer);archive.stop();}
  signal.addEventListener('abort',stop,{once:true});

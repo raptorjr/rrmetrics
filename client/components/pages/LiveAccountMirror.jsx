@@ -2,7 +2,7 @@ const React=require('react');
 const {useState,useRef,useEffect,useCallback,useMemo}=React;
 const {liveRequest}=require('../../utils/liveAccess');
 const {observeLiveResume,resumeMirrorSession}=require('../../utils/liveResume');
-const {browserLiveConnectionIntent}=require('../../utils/liveConnectionIntent');
+const {browserLiveConnectionIntent,providerResumeReady}=require('../../utils/liveConnectionIntent');
 const {runMgcRegistrySetup,runMnqRegistrySetup}=require('../../utils/liveHistoricalProbe');
 const {secureOrigin}=require('../../utils/liveDiagnostics');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
@@ -23,7 +23,7 @@ const button='rounded-md border border-border px-3 py-2 text-sm disabled:opacity
 function LiveAccountMirror({visible,onActivity,mobile=false}){
  const secure=secureOrigin(window.location,window.isSecureContext),https=window.location.protocol==='https:';
  const input=useRef(null),sessions=useRef(new Map()),unlockingRef=useRef(null),menuRef=useRef(null),selectionQueue=useRef(Promise.resolve()),selectionRevision=useRef(0),accessGeneration=useRef(0),flushLayoutRef=useRef(null),chartActionsRef=useRef(null);
- const intentRef=useRef(null),restoredScope=useRef(null),pausedProviders=useRef(new Map());
+ const intentRef=useRef(null),restoredScope=useRef(null),pausedProviders=useRef(new Map()),providerVersions=useRef(new Map()),checkingConnections=useRef(null),lockingRef=useRef(false);
  const [chartDetails,setChartDetails]=useState(null);
  const [userCopyStatus,setUserCopyStatus]=useState('');
  const [dailyCopyStatus,setDailyCopyStatus]=useState(''),[chartLoadCopyStatus,setChartLoadCopyStatus]=useState('');
@@ -118,12 +118,14 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  const verificationRequired=()=>{forgetAccess();window.location.replace('/device-access');};
  const acceptConnections=r=>{
   const scope=r.deviceAuthenticated===true&&typeof r.resumeScope==='string'?r.resumeScope:null;
+  if(intentRef.current&&intentRef.current.scope!==scope){stopAll();pausedProviders.current.clear();restoredScope.current=null;accessGeneration.current++;selectionRevision.current++;}
   if(intentRef.current?.scope!==scope)intentRef.current={scope,store:browserLiveConnectionIntent(scope)};
+  providerVersions.current=new Map(r.connections.map(c=>[c.id,c.sessionVersion??null]));
   setTradingExpiresAt(r.tradingExpiresAt??null);setConnections(r.connections);
  };
  const pauseProvider=(id,message)=>{
   const s=sessions.current.get(id);if(!s)return;
-  pausedProviders.current.set(id,s.mode);stopProvider(id,message);setError(message);
+  pausedProviders.current.set(id,{mode:s.mode,version:providerVersions.current.get(id)??null});stopProvider(id,message);setError(message);
  };
  useEffect(()=>{
   if(!secure){setRestoring(false);return;}
@@ -157,22 +159,33 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   finally{if(unlockingRef.current===c){unlockingRef.current=null;setUnlocking(false);}}
  };
  const lock=async()=>{
-  await flushLayoutRef.current?.();
-  intentRef.current?.store.clear();pausedProviders.current.clear();stopAll();setError('');
-  try{const result=await liveRequest('lock',null);forgetAccess();setRemembered(null);if(result?.signedOut)window.location.replace('/device-access');}
-  catch(e){if(e.status===403)forgetAccess();else setError('Could not lock this browser. '+e.message);}
+  if(lockingRef.current)return;lockingRef.current=true;accessGeneration.current++;
+  try{
+   await flushLayoutRef.current?.();
+   intentRef.current?.store.clear();pausedProviders.current.clear();stopAll();setError('');
+   const result=await liveRequest('lock',null);forgetAccess();setRemembered(null);if(result?.signedOut)window.location.replace('/device-access');
+  }catch(e){if(e.deviceAuthRequired){verificationRequired();return;}if(e.status===403)forgetAccess();else setError('Could not lock this browser. '+e.message);}
+  finally{lockingRef.current=false;}
  };
- useEffect(()=>{if(!https||!connections||!Number.isFinite(tradingExpiresAt))return;const timer=setTimeout(()=>{forgetAccess();setError('Browser authorization expired. Unlock again.');},Math.max(0,tradingExpiresAt-Date.now()));return()=>clearTimeout(timer);},[https,connections,tradingExpiresAt]);
+ useEffect(()=>{if(!https||!connections||!Number.isFinite(tradingExpiresAt))return;const timer=setTimeout(()=>{if(intentRef.current?.scope){verificationRequired();return;}forgetAccess();setError('Browser authorization expired. Unlock again.');},Math.max(0,tradingExpiresAt-Date.now()));return()=>clearTimeout(timer);},[https,connections,tradingExpiresAt]);
  const refreshConnections=async()=>{
-  const generation=accessGeneration.current;
+  if(lockingRef.current||checkingConnections.current)return;
+  const generation=accessGeneration.current,check={};checkingConnections.current=check;
   try{
    const r=await liveRequest('connections',null);
    if(generation!==accessGeneration.current)return;
    if(https&&!(Number.isFinite(r.tradingExpiresAt)&&r.tradingExpiresAt>Date.now())){forgetAccess();setError('Browser authorization expired. Unlock again.');return;}
    acceptConnections(r);
    for(const id of sessions.current.keys())if(!r.connections.some(c=>c.id===id)){intentRef.current?.store.disconnect(id);stopProvider(id,'Live availability disabled');}
-   for(const [id,mode] of pausedProviders.current){const c=r.connections.find(c=>c.id===id);if(!c){pausedProviders.current.delete(id);intentRef.current?.store.disconnect(id);}else if(c.sessionAvailable===true){pausedProviders.current.delete(id);start(id,mode,r.connections);}}
+   for(const [id,paused] of pausedProviders.current){
+    const c=r.connections.find(c=>c.id===id);
+    if(!c){pausedProviders.current.delete(id);intentRef.current?.store.disconnect(id);setProviderMessages(old=>({...old,[id]:'Live availability disabled'}));}
+    else if(providerResumeReady(paused,c)){pausedProviders.current.delete(id);start(id,paused.mode,r.connections);}
+    else if(c.sessionAvailable===false)paused.version=null;
+   }
+   if(!pausedProviders.current.size)setError(old=>old==='Could not reach Babylon for Live access'||old==='Reconnecting to Babylon…'?'':old);
   }catch(e){if(generation!==accessGeneration.current)return;if(e.deviceAuthRequired){verificationRequired();return;}if(e.status===403||e.status===401)forgetAccess();setError(e.message);}
+  finally{if(checkingConnections.current===check)checkingConnections.current=null;}
  };
  useEffect(()=>{if(visible&&connections)void refreshConnections();else if(!visible){setShowConnections(false);setMonitorEditing(false);}},[visible]);
  // Restore explicit connection intent only after fresh server authorization,
@@ -182,8 +195,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   restoredScope.current=intentRef.current.scope;
   for(const p of intentRef.current.store.restore(connections)){
    const c=connections.find(c=>c.id===p.id);
-   if(c?.sessionAvailable===false){pausedProviders.current.set(p.id,p.mode);setProviderMessages(old=>({...old,[p.id]:'Waiting for a valid stored provider session'}));}
-   else start(p.id,p.mode,connections);
+   start(p.id,p.mode,connections);
   }
  },[visible,connections]);
  // Only local authorization checks while waiting for the journal to renew
@@ -257,9 +269,9 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
     health.connected=false;health.baselineReady=false;
     if(!valid())return;
     if(e.deviceAuthRequired){verificationRequired();return;}
-    if(e.status===403){s.fastStale=true;patch(s,{stale:true});void refreshConnections();return;}
+    if(e.status===403){s.streamKey=null;s.fastStale=true;patch(s,{stale:true,userStream:'Verifying connection'});void refreshConnections();invalidate(s);return;}
     if(e.status===401){pauseProvider(s.id,'Provider session unavailable — waiting for journal authentication');return;}
-    if(e.status===404){void refreshConnections();return;}
+    if(e.status===404){s.streamKey=null;void refreshConnections();invalidate(s);return;}
     if(e.status===409){s.streamKey=null;invalidate(s);return;}
     if(e.status===429)retryAfter=Math.max(60000,e.retryAfterMs??60000);
     s.orderProjection.reset();s.positionProjection.reset();patch(s,{userStream:'User stream unavailable · '+streamReason(e.message),snapshot:s.snapshot,orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});
@@ -317,8 +329,11 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   }
  }
  function start(id,mode='websocket',available=connections){
-  if(sessions.current.has(id)||!secure||!available?.some(c=>c.id===id)||!(mode==='rest'||isStreamingMode(mode)))return;
-  intentRef.current?.store.connect(id,mode);pausedProviders.current.delete(id);
+  const connection=available?.find(c=>c.id===id);
+  if(lockingRef.current||sessions.current.has(id)||!secure||!connection||!(mode==='rest'||isStreamingMode(mode)))return;
+  intentRef.current?.store.connect(id,mode);
+  if(connection.sessionAvailable===false){pausedProviders.current.set(id,{mode,version:null});setProviderMessages(old=>({...old,[id]:'Waiting for a valid stored provider session'}));setError('Provider session unavailable — waiting for journal authentication');return;}
+  pausedProviders.current.delete(id);
   const s={id,mode,controller:new AbortController(),timer:null,running:false,next:0,earliest:0,dirty:false,snapshot:null,stream:null,streamKey:null,orderProjection:createOrderProjection(),positionProjection:createPositionProjection()};
   sessions.current.set(id,s);
   setStates(old=>({...old,[id]:{mode,snapshot:null,status:'Connecting',busy:true,stale:false,advisories:{},userStream:mode==='websocket'?'Waiting for account snapshot':null,marketStream:isStreamingMode(mode)?'Waiting for charts':null}}));

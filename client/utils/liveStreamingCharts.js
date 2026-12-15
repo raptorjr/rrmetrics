@@ -9,23 +9,24 @@ const MINUTE=60000,MAX_BUFFER=50000;
 // A brief transport failure can recover; a second replacement in a short
 // period indicates a competing API client. Never fight it indefinitely.
 function createMarketReconnectPolicy(now=Date.now){
- let replacementAt=null,failures=0,blockedUntil=0,paused=false;
+ let replacementAt=null,failures=0,blockedUntil=0,paused=null;
  return {
   next(kind,retryAfterMs){
    const at=now();
    if(paused)return null;
    if(kind==='replaced'){
-    if(replacementAt!==null&&at-replacementAt<120000){paused=true;return null;}
+    if(replacementAt!==null&&at-replacementAt<120000){paused='replaced';return null;}
     replacementAt=at;
-   }else if(++failures>3){paused=true;return null;}
+   }else if(++failures>3){paused='transient';return null;}
    const delay=kind==='rate-limited'?Math.max(60000,Math.min(86400000,Number.isFinite(retryAfterMs)?retryAfterMs:60000)):kind==='replaced'?2000:[2000,5000,15000][Math.min(failures-1,2)];
    blockedUntil=Math.max(blockedUntil,at+delay);
    return blockedUntil-at;
   },
   remaining:()=>Math.max(0,blockedUntil-now()),
-  paused:()=>paused,
+  paused:()=>paused!==null,
   stable:()=>{failures=0;},
-  manual:()=>{paused=false;replacementAt=null;failures=0;}
+  resume:()=>{if(paused==='transient'){paused=null;failures=0;}},
+  manual:()=>{paused=null;replacementAt=null;failures=0;}
  };
 }
 function latestStreamPrice(quote,trade,fallback){
@@ -69,7 +70,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
  const viewId=typeof globalThis.crypto?.randomUUID==='function'?globalThis.crypto.randomUUID():null;let revision=0;
  const nextView=()=>viewId?{id:viewId,revision:++revision}:undefined;
  const release=()=>{if(viewId&&revision>0)void releaseView?.(nextView());};
- let markets=[],history={},streamed={},archives={},visible=[],started=false,stopped=false,cycle=null,restartTimer=null,closureTimer=null,revoked=false;
+ let markets=[],history={},streamed={},archives={},visible=[],started=false,stopped=false,cycle=null,restartTimer=null,closureTimer=null,revoked=false,startupTimer=null,starting=false,startupFailures=0,startupLayout=null;
  const recovery=createMarketReconnectPolicy(now);
  const alive=()=>!stopped&&!signal.aborted;
  const publish=()=>{if(alive())onChange({markets,series:{...history,...streamed},archives});};
@@ -79,7 +80,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
  const closed=()=>allScheduledClosed(selectedMarkets(),now());
  function halt(){if(cycle){cycle.controller.abort();clearInterval(cycle.timer);cycle=null;}}
  function mark(status,recovering=false){streamed=Object.fromEntries(Object.entries({...history,...streamed}).map(([symbol,item])=>[symbol,{...item,status,dailyChangeRecovering:recovering,livePriceObservation:null}]));publish();onStatus(status);}
- function stop(){if(stopped)return;stopped=true;clearTimeout(restartTimer);clearTimeout(closureTimer);halt();release();rest.stop();signal.removeEventListener('abort',stop);}
+ function stop(){if(stopped)return;stopped=true;clearTimeout(restartTimer);clearTimeout(closureTimer);clearTimeout(startupTimer);halt();release();rest.stop();signal.removeEventListener('abort',stop);}
  signal.addEventListener('abort',stop,{once:true});
  function fail(c,status){if(!current(c))return;mark(status);halt();}
  function waitForOpen(){
@@ -249,14 +250,24 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
   if(next.join('\x00')===visible.join('\x00'))return;
   visible=next;rest.setVisible(next);schedule();if(!next.length)release();
  }
- async function start(initialLayout=null){
-  await rest.start(initialLayout);if(!alive())return;
-  started=true;
-  if(!visible.length){const primary=Object.keys(history)[0]??require('./liveWorkspaceLayout').selectLiveStartupMarket(markets,await Promise.resolve(initialLayout).catch(()=>null))?.displaySymbol;if(primary)visible=[primary];}
-  if(!alive())return;
-  rest.setVisible(visible);schedule();
+ async function start(initialLayout=startupLayout){
+  if(!alive()||revoked||starting||started)return;
+  clearTimeout(startupTimer);starting=true;startupLayout=initialLayout;
+  try{
+   const result=await rest.start(initialLayout);if(!alive())return;
+   if([401,403,404].includes(result?.error?.status)){revoked=true;onRevoked?.();return;}
+   if(!markets.length){
+    const delay=Math.max([2000,5000,15000,30000][Math.min(startupFailures++,3)],result?.error?.retryAfterMs??0);
+    startupTimer=setTimeout(()=>void start(),delay);return;
+   }
+   started=true;
+   if(!visible.length){const primary=Object.keys(history)[0]??require('./liveWorkspaceLayout').selectLiveStartupMarket(markets,await Promise.resolve(initialLayout).catch(()=>null))?.displaySymbol;if(primary)visible=[primary];}
+   if(!alive())return;
+   rest.setVisible(visible);schedule();
+  }finally{starting=false;}
  }
+ function resume(){if(!started){void start();return;}recovery.resume();schedule(false);}
  function load(symbol){return Promise.resolve(streamed[symbol]??history[symbol]??rest.load(symbol));}
- return {start,load,setVisible,stop,resume:()=>schedule(false),reconnect:()=>schedule(true),readHistoricalPage:rest.readHistoricalPage,readRepresentativeArchive:rest.readRepresentativeArchive};
+ return {start,load,setVisible,stop,resume,reconnect:()=>{if(!started){void start();return;}schedule(true);},readHistoricalPage:rest.readHistoricalPage,readRepresentativeArchive:rest.readRepresentativeArchive};
 }
 module.exports={createStreamingChartSource,latestStreamPrice,initializeStreamSeries,createMarketReconnectPolicy,recoverObservedSeries,applyObservedUpdate};

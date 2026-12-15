@@ -21,4 +21,6 @@ function createLiveConnectionIntent(storage,scope){
  };
 }
 function browserLiveConnectionIntent(scope){let storage;try{storage=globalThis.localStorage;}catch{}return createLiveConnectionIntent(storage,scope);}
-module.exports={createLiveConnectionIntent,browserLiveConnectionIntent};
+// No provider retry until authoritative local evidence shows renewal.
+function providerResumeReady(paused,connection){return connection?.sessionAvailable===true&&scopeValid(connection.sessionVersion)&&connection.sessionVersion!==paused.version;}
+module.exports={createLiveConnectionIntent,browserLiveConnectionIntent,providerResumeReady};

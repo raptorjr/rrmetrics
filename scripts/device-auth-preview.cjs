@@ -327,6 +327,41 @@ async function main() {
     await touch.send('Emulation.setTouchEmulationEnabled',{enabled:false});
     await touch.detach();
     assert.deepEqual(phoneErrors,[]);
+    // Recreate the actual authenticated Live component, not just its storage helper.
+    // Only the read-only local connection list is real; all provider paths are
+    // synthetic or aborted. No provider token or network call is involved.
+    let resumeMirrorReads=0,failConnectionList=false;
+    const resumeRoute=async route=>{
+      const path=new URL(route.request().url()).pathname;
+      if(path==='/api/live/connections'){
+        if(failConnectionList){failConnectionList=false;return route.abort();}
+        const response=await route.fetch(),data=await response.json();
+        assert.equal(response.status(),200);assert.match(data.resumeScope,/^[a-f0-9]{64}$/);
+        return route.fulfill({response,json:{...data,connections:[{id:'resume-fixture',label:'Resume fixture',provider:'projectx',sessionAvailable:true,sessionVersion:'a'.repeat(64)}]}});
+      }
+      if(path==='/api/live/mirror')resumeMirrorReads++;
+      return route.fulfill({status:502,contentType:'application/json',body:'{}'});
+    };
+    await phone.route('**/api/live/**',resumeRoute);
+    await phone.setViewportSize({width:393,height:852});
+    await phone.goto(origin+'/trades?tab=live');
+    await phone.getByRole('button',{name:'Connections',exact:true}).click();
+    const resumeSwitch=phone.getByRole('switch',{name:'Connect Resume fixture'});
+    await resumeSwitch.waitFor();await resumeSwitch.click();
+    await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="true"]').waitFor();
+    const readsBefore=resumeMirrorReads;
+    failConnectionList=true;await phone.reload();
+    // The failed first local verification retries automatically, then restores
+    // the prior request without another toggle or provider login.
+    await phone.getByRole('button',{name:'Connections',exact:true}).click({timeout:20000});
+    await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="true"]').waitFor({timeout:20000});
+    assert.ok(resumeMirrorReads>readsBefore,'Reload must initiate a fresh mirror automatically');
+    await resumeSwitch.click();
+    await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="false"]').waitFor();
+    await phone.reload();await phone.getByRole('button',{name:'Connections',exact:true}).click({timeout:20000});
+    await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="false"]').waitFor();
+    await phone.unroute('**/api/live/**',resumeRoute);
+    assert.deepEqual(phoneErrors,[]);
     // Demo uses the same authenticated page but does not initialize a Live
     // adapter or issue broker mutations. Reject all Live requests explicitly.
     const liveRequests=[];

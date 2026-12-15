@@ -24,12 +24,14 @@ test('market reconnect policy allows one replacement then pauses a competing API
  const policy=createMarketReconnectPolicy(()=>now);
  assert.equal(policy.next('replaced'),2000);now+=3000;
  assert.equal(policy.next('replaced'),null);assert.equal(policy.paused(),true);
+ policy.resume();assert.equal(policy.paused(),true); // never fight another API client
  policy.manual();assert.equal(policy.next('rate-limited',120000),120000);
  policy.manual();assert.equal(policy.remaining(),120000);
  now+=120000;assert.equal(policy.next('network'),2000);
  now+=2000;assert.equal(policy.next('network'),5000);
  now+=5000;assert.equal(policy.next('network'),15000);
  now+=15000;assert.equal(policy.next('network'),null);assert.equal(policy.paused(),true);
+ policy.resume();assert.equal(policy.paused(),false);assert.equal(policy.next('network'),2000);
 });
 
 test('market source replaces its relay, resubscribes to the same contracts, and stops on logout', {timeout:9000}, async()=>{

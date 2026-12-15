@@ -20,3 +20,12 @@ test('storage unavailable, corrupt, or unknown mode fails safely without grantin
  const blocked=createLiveConnectionIntent({getItem(){throw Error('blocked');},setItem(){throw Error('blocked');}},scope);
  blocked.connect('provider','websocket');assert.deepEqual(blocked.restore([{id:'provider'}]),[]);
 });
+
+test('paused provider recovers only on newly available stored-token evidence, never same rejected revision',()=>{
+ const {providerResumeReady}=require('./liveConnectionIntent'),version='b'.repeat(64),prior={mode:'websocket',version};
+ assert.equal(providerResumeReady(prior,{sessionAvailable:true,sessionVersion:version}),false);
+ assert.equal(providerResumeReady(prior,{sessionAvailable:false,sessionVersion:'c'.repeat(64)}),false);
+ assert.equal(providerResumeReady(prior,{sessionAvailable:true,sessionVersion:'c'.repeat(64)}),true);
+ assert.equal(providerResumeReady({mode:'websocket',version:null},{sessionAvailable:true,sessionVersion:version}),true);
+ assert.equal(providerResumeReady(prior,{sessionAvailable:true}),false);
+});
