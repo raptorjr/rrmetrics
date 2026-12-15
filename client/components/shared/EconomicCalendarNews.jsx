@@ -28,9 +28,9 @@ function NewsFolder({events,onOpen,day,className=''}){
  if(!events?.length)return null;
  return <button type="button" data-rr-news-folder className={'inline-flex gap-0.5 items-center shrink-0 text-[10px] text-text-secondary rounded hover:bg-bg-surface focus-visible:outline focus-visible:outline-1 '+className} aria-label={events.length+' economic events on '+day} title={events.length+' economic events'} onClick={e=>{e.stopPropagation();onOpen(day);}}><FolderIcon impact={strongestImpact(events)}/>{events.length}</button>;
 }
-function NewsDayDialog({events,onClose}){
+function NewsDayDialog({events,onClose,chart=false}){
  return <AppModal title="Economic events" onCancel={onClose} wide dismissOnBackdrop>
-  <p className="text-xs text-text-secondary mb-3">Grouped by the journal's New York date; release times use your display preferences. Categories are inferred from event titles.</p>
+  <p className="text-xs text-text-secondary mb-3">{chart?'Release times use your display preferences. Nearby chart events are grouped.':'Grouped by the journal\'s New York date; release times use your display preferences.'} Categories are inferred from event titles.</p>
   {events.length?events.map(event=><div key={event.id} className="border-b border-border py-2 space-y-1">
    <div className="flex gap-2 items-center text-sm font-medium"><FolderIcon impact={event.impact}/><span>{event.currency} · {event.title}</span></div>
    <div className="text-xs text-text-secondary">{formatDateTimeEST(event.scheduledMs)} · {event.impact} · {event.category}</div>

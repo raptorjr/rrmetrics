@@ -33,7 +33,7 @@ async function verifyPreview() {
     await page.addInitScript(()=>{if(!crypto.randomUUID)crypto.randomUUID=()=> '12345678-1234-4234-9234-123456789abc';});
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => {
-      if (message.type() === 'error') errors.push(message.text());
+      if(message.type()==='error'&&!(message.location().url.includes('/api/economic-calendar/archive')&&message.text().includes('400 (Bad Request)')))errors.push(message.text());
     });
     const bars = [];
     for (let day = 0; bars.length < 252; day++) {

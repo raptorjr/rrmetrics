@@ -25,6 +25,8 @@ const { ChartWidgetGrid } = require('@tradecanvas/chart/widget');
 const {customChartPlugins:sessionPlugins}=require('../../utils/sessionsIndicator');
 const {VOLUME_ID,volumeChartPlugins,migrateVolumeLayout,markManagedVolumeLayout}=require('../../utils/volumeIndicator');
 const customChartPlugins=[...sessionPlugins,...volumeChartPlugins];
+const {economicNewsIndicator,createEconomicNewsHost}=require('../../utils/economicNewsIndicator');
+const {NewsDayDialog}=require('../shared/EconomicCalendarNews');
 const {createSharedIndicatorPreferences}=require('../../utils/sharedIndicatorPreferences');
 const {createMarketFavoriteHost}=require('../../utils/marketFavorites');
 const {workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution}=require('../../utils/workspaceChartFeatures');
@@ -148,6 +150,7 @@ const ReplayTradeCanvasGrid = ({
   const layoutPreferenceRef=useRef(onLayoutPreferenceChange);layoutPreferenceRef.current=onLayoutPreferenceChange;
   const notifyLayoutPreference=()=>{if(restoredRef.current)layoutPreferenceRef.current?.();};
   const [sharedIndicatorError,setSharedIndicatorError]=useState('');
+  const [economicNewsNotice,setEconomicNewsNotice]=useState(''),[economicNewsDetails,setEconomicNewsDetails]=useState(null);
   const [marketFavoriteError,setMarketFavoriteError]=useState('');
   const appliedExecutionsRef=useRef(new WeakMap());
   const traceOverlayRef=useRef(new WeakMap()),traceWidgetIds=useRef(new WeakMap()),nextTraceWidgetId=useRef(0);
@@ -452,6 +455,10 @@ const ReplayTradeCanvasGrid = ({
     contextAbortRef.current=new AbortController();
     const sharedIndicators=createSharedIndicatorPreferences({request:authFetch,getCharts:()=>gridRef.current?.getWidgets().map(w=>w.getChart())??[],onError:setSharedIndicatorError});
     sharedIndicatorsRef.current=sharedIndicators;
+    const newsHost=liveMode?createEconomicNewsHost({request:authFetch,getWidgets:()=>gridRef.current?.getWidgets()??[],onNotice:setEconomicNewsNotice,onOpen:setEconomicNewsDetails}):null;
+    const newsTick=newsHost?setInterval(()=>{if(document.visibilityState==='visible'&&hostRef.current?.getClientRects().length)newsHost.schedule();},1000):null;
+    const resumeNews=()=>{if(document.visibilityState==='visible')newsHost?.invalidate();};
+    if(newsHost)document.addEventListener('visibilitychange',resumeNews);
     const marketFavorites=createMarketFavoriteHost({request:authFetch,getMarkets:()=>liveRef.current.markets,onError:()=>{if(mountedRef.current)setMarketFavoriteError('Could not synchronize market favourites. Reopen the selector to retry.');}});
     const history=new SharedChartHistory(()=>{
       if(!mountedRef.current||historyRef.current!==history)return;
@@ -490,7 +497,7 @@ const ReplayTradeCanvasGrid = ({
       cells,
       // Apply replay restrictions to every future chart, not just cells[0].
       widget: {
-        plugins:customChartPlugins,
+        plugins:liveMode?[...customChartPlugins,{kind:'indicator',plugin:economicNewsIndicator}]:customChartPlugins,
         ...(hostNotifications?{onAlertsToolbarClick:widget=>drawingAlertsRef.current.openNotifications(widget,mobile)}:{}),
         symbol: executionSymbol, symbols: catalogueSymbols(markets), ...intervalOptions, theme: desiredChartTheme(), ui: 'modern', ...tradingOptions, resampleTimeframes: !liveRef.current.pagedMode&&!nativeHistoryEnabled,
         features: replayWidgetFeatures,
@@ -544,6 +551,11 @@ const ReplayTradeCanvasGrid = ({
         chart.setHostReplayViewport(true);
         chart.setTimeFormatter(replayChartTimeFormatter(practiceSession,()=>widget.getTimeframe()));
         chart.setLegend({showVolume:false});
+        if(newsHost){
+          for(const event of ['indicatorAdd','indicatorRemove','indicatorChange','visibleRangeChange','timeframeChange','historyChange'])chart.on(event,()=>newsHost.schedule());
+          chart.on('markClick',event=>newsHost.click(event.payload.marks??[]));
+          newsHost.schedule();
+        }
         chart.on('indicatorAdd',()=>{sharedIndicators.schedule(chart);notifyLayoutPreference();});
         chart.on('indicatorRemove',notifyLayoutPreference);
         widget.onIndicatorLegendCollapseChange?.(notifyLayoutPreference);
@@ -678,6 +690,7 @@ const ReplayTradeCanvasGrid = ({
       themeObserver.disconnect();appObserver.disconnect();
       if(liveMode){viewHost.removeEventListener('pointerdown',cancelPendingView,true);viewHost.removeEventListener('wheel',cancelPendingView,true);pendingLiveViewsRef.current.clear();}
       sharedIndicators.dispose();sharedIndicatorsRef.current=null;
+      if(newsHost){clearInterval(newsTick);document.removeEventListener('visibilitychange',resumeNews);newsHost.dispose();}
       if(captureRef)captureRef.current=null;
       if(drawingSnapshotRef)drawingSnapshotRef.current=null;
       if(drawingDiagnosticsRef)drawingDiagnosticsRef.current=null;
@@ -958,7 +971,7 @@ const ReplayTradeCanvasGrid = ({
       {mobile&&<MobileChartControls showDailyChange={compactLiveHeader} dailyChange={marketDailyRows.find(row=>row.active)?.change??null} widget={mobileWidget} onOpenIndicators={openMobileIndicators} onOpenMarket={openMobileMarket} onOpenNotifications={mobileHostNotifications?()=>drawingAlerts.openNotifications(mobileWidget,true):undefined} notificationsEnabled={chartAlertsVisible} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} revision={gridRevision}/>}
       <div data-rr-compact-chart={mobile&&!mobileExpanded?'true':undefined} data-rr-mobile-live={mobile&&liveMode?'true':undefined} className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
       {!compactLiveHeader&&marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
-      {historySlot&&(historySummary.issues.length>0||accountNotice||sessionRows.length>0)&&createPortal(
+      {historySlot&&(historySummary.issues.length>0||accountNotice||sessionRows.length>0||economicNewsNotice)&&createPortal(
         <span data-rr-live-status-group className="inline-flex items-center shrink-0" style={{gap:'inherit'}}>
         {historySummary.issues.length>0&&<span className="relative inline-flex items-center group" data-rr-history-status>
           <button type="button" className="text-warning text-xs whitespace-nowrap focus-visible:outline focus-visible:outline-1" aria-haspopup="dialog" aria-label={historySummary.label+' — '+historyDetails} title={mobile?undefined:historyDetails} onClick={()=>setHistoryDetailsOpen(true)}>
@@ -971,8 +984,10 @@ const ReplayTradeCanvasGrid = ({
             {mobile?'Account sync':'Account sync · trading paused'}
           </button>
         </span>}
+        {economicNewsNotice&&<span role="status" title={economicNewsNotice} className="text-xs text-warning whitespace-nowrap">{mobile?'News · '+(economicNewsNotice.includes('loading')?'Loading':economicNewsNotice.includes('zoom')?'Zoom in':'Stale'):economicNewsNotice}</span>}
         {sessionRows.length>0&&<LiveSessionIndicators rows={sessionRows} mobile={mobile}/>}
         </span>,historySlot,'live-status-group')}
+      {economicNewsDetails&&<NewsDayDialog events={economicNewsDetails} chart onClose={()=>setEconomicNewsDetails(null)}/>}
       {accountNoticeDetails&&<AppModal title="Account synchronization" onCancel={()=>setAccountNoticeDetails(null)} dismissOnBackdrop>
         <p className="text-sm text-text-secondary break-words">{accountNotice??'Account synchronization restored.'}</p>
         <div className="flex justify-end mt-4"><button type="button" autoFocus className="rounded-lg border border-border bg-bg-input px-4 py-2 text-sm text-text-primary" onClick={()=>setAccountNoticeDetails(null)}>Close</button></div>
