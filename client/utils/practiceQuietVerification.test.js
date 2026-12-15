@@ -24,3 +24,18 @@ test('read-only network failure is bounded and surfaces unresolved verification'
  let calls=0;const result=await verifyAcknowledgedInBackground({reconcile:async()=>{calls++;throw Error('network');},canRetry:()=>true,delay:async()=>{}});
  assert.equal(calls,2);assert.equal(result.attempts,2);assert.match(result.problem,/unavailable/);
 });
+
+
+test('acknowledged native target still working can verify after a delayed fill without a second mutation',async()=>{
+ let calls=0,elapsed=0;
+ const result=await verifyAcknowledgedInBackground({reconcile:async()=>{calls++;return elapsed>=25000?{outcome:'native-target-filled',locked:false}:{outcome:null,locked:true};},canRetry:()=>true,continuePending:()=>true,delay:async ms=>{elapsed+=ms;}});
+ assert.deepEqual(result,{attempts:6,outcome:'native-target-filled',problem:null});assert.equal(calls,6);assert.equal(elapsed,35150);
+});
+test('extended observation stops on changed protection, read failure, scope disposal, or retry denial',async()=>{
+ for(const reason of ['changed','error','disposed','budget']){
+  let calls=0,delays=0,alive=true,eligible=true,pending=true;
+  const result=await verifyAcknowledgedInBackground({reconcile:async()=>{calls++;if(calls===3&&reason==='error')throw Error('network');return {outcome:null,locked:true};},canRetry:()=>eligible,continuePending:()=>pending,active:()=>alive,delay:async()=>{if(++delays===2){if(reason==='changed')pending=false;if(reason==='disposed')alive=false;if(reason==='budget')eligible=false;}}});
+  assert.equal(calls,reason==='error'?3:2);assert.equal(delays,2);
+  if(reason==='disposed')assert.equal(result.aborted,true);else assert.ok(result.problem);
+ }
+});

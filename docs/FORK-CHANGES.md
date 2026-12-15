@@ -1538,3 +1538,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Practice chart TP crossing now expresses an exit intent independent of drag distance; derive a bounded execution limit for explicit confirmation without sending the raw drop price. See E-CHART-02. No wider trading permissions.
 
 - Remove both chart-specific TP-crossing confirmation dialogs per owner instruction; the explicit one-contract Practice chart drop uses the existing exact-ticket guarded submission and reconciliation. Manual diagnostic review and unrelated confirmation preferences remain unchanged.
+
+- Extend bounded read-only verification of an acknowledged still-working native TP when exact original protection is intact; keep the durable interlock and terminal checks, stop on discrepancy or throttling. See E-CHART-04.

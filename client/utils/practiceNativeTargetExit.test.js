@@ -215,3 +215,21 @@ test('chart quantity split followed by final target drag: long and short verify 
   assert.deepEqual(state.positions,[]);assert.deepEqual(state.orders,[]);
  }
 });
+
+
+test('only an exact still-working protected native amendment qualifies for extended read-only observation',()=>{
+ const {pendingTarget}=require('./practiceNativeGroupClose');
+ for(const short of [false,true]){
+  const f=fixture(short),working={...f.original,orders:f.original.orders.map(o=>o.id===12?{...o,limitPrice:f.limit}:o)};
+  assert.equal(pendingTarget(f.ack,f.original,f.original.orders),true);
+  assert.equal(pendingTarget(f.ack,working,working.orders),true);
+  assert.equal(targetDiagnostic(f.ack,working,working.orders).targetStillWorking,true);
+  assert.equal(pendingTarget(f.ack,working,f.original.orders),false);
+  assert.equal(pendingTarget(f.ack,f.after,f.evidence),false);
+  assert.equal(pendingTarget({...f.ack,acknowledged:false},working,working.orders),false);
+  assert.equal(pendingTarget(f.ack,{...working,activeContract:false},working.orders),false);
+  assert.equal(pendingTarget(f.ack,{...working,orders:working.orders.slice(1)},working.orders),false);
+  assert.equal(pendingTarget(f.ack,working,working.orders.map(o=>o.id===11?{...o,status:3}:o)),false);
+  assert.equal(pendingTarget(f.ack,working,working.orders.map(o=>o.id===21?{...o,stopPrice:o.stopPrice+.1}:o)),false);
+ }
+});

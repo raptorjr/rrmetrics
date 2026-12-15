@@ -1,6 +1,6 @@
 // One acknowledged attempt; never send a mutation here.
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function verifyAcknowledgedInBackground({reconcile,canRetry,active=()=>true,delay=wait}){
+async function verifyAcknowledgedInBackground({reconcile,canRetry,continuePending,active=()=>true,delay=wait}){
  let attempts=0,last=null,error=false;
  const read=async()=>{attempts++;try{last=await reconcile();error=false;}catch{last=null;error=true;}};
  if(!active())return {aborted:true,attempts};
@@ -9,6 +9,15 @@ async function verifyAcknowledgedInBackground({reconcile,canRetry,active=()=>tru
  if((error||!last?.outcome||last.locked)&&canRetry?.()===true){
   await delay(150);
   if(!active())return {aborted:true,attempts};
+  await read();
+ }
+ // Only callers with exact acknowledged, still-working protection
+ // evidence may extend observation. Bound the extra traffic; never
+ // continue after a read error or a changed/unknown account book.
+ for(const ms of [2000,6000,12000,15000]){
+  if(!active()||error||last?.outcome&&!last.locked||canRetry?.()!==true||continuePending?.()!==true)break;
+  await delay(ms);
+  if(!active()||canRetry?.()!==true||continuePending?.()!==true)break;
   await read();
  }
  if(!active())return {aborted:true,attempts};
