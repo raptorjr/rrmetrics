@@ -45,7 +45,9 @@ import { passkeyLiveEnabled,liveRequestAuthorized,liveTradingExpiresAt,revokePas
 import { DEVICE_COOKIE,readDeviceSession } from '../middleware/device-auth';
 import {chartViewLeases,validChartView} from '../services/chart-view-leases';
 import {WarmChartBaselines} from '../services/warm-chart-baselines';
-const warmChartBaselines=new WarmChartBaselines();
+import {recentLiveHistory} from '../services/recent-live-history';
+const warmChartBaselines=new WarmChartBaselines(recentLiveHistory);
+const recentCheckpoints=new Map<string,number>();let lastRecentPrune=0;
 
 const live = new Hono<{ Bindings: Env; Variables: AuthContext }>();
 const TRUST_COOKIE='rr_live_trusted';
@@ -442,6 +444,33 @@ export async function pollPersistentProjectXArchive(db:Db,env:Env){
      backoff:ms=>{chartHistoryBudget.backoff(ms);chartNext.set(id,Date.now()+ms);},
      rejectToken:()=>{archiveRejectedTokens.set(id,fingerprint);}};
    };
+  // Chart continuity maintenance is scoped to existing authorized views,
+  // including detached ones. It shares this poll's single provider admission.
+  const at=Date.now();
+  for(const [key,until] of recentCheckpoints)if(until<=at)recentCheckpoints.delete(key);
+  if(at-lastRecentPrune>=3600000){try{recentLiveHistory().prune(at);lastRecentPrune=at;}catch{/* retry local maintenance next poll */}}
+  for(const chart of chartViewLeases.activeCharts()){
+   const {owner,sourceId:id,contractId}=chart,key=JSON.stringify([owner,id,contractId]);
+   if(recentCheckpoints.has(key))continue;
+   recentCheckpoints.set(key,at+60000);
+   const px=await pxConnDb.findByBrokerConnectionId(db,id);
+   if(!chart.authorized()||!px?.access_token||typeof px.username!=='string'||!liveStoredTokenCurrent(db,id,px.access_token))continue;
+   const identity=marketConnectionKey(px.username),scope={owner,sourceId:id,contractId,version:px.access_token,identity},snapshot=chart.snapshot();
+   if(!snapshot||snapshot.invalid)continue;
+   try{recentLiveHistory().checkpoint({owner,sourceId:id,contractId,identity},snapshot,Date.now());}catch{/* never block provider delivery */}
+   const plan=warmChartBaselines.planRepair(scope,snapshot,Date.now(),true);
+   if(!plan)continue;
+   const permit=await acquire({ownerId:owner,connectionId:id,contractId});if(!permit)continue;
+   try{
+    if(!chart.authorized()||!await permit.authorized())continue;
+    const signal=AbortSignal.timeout(15000),batch=await readArchiveIntradayBatch(permit.token,contractId,'1m',plan.start,plan.end,signal,backgroundProjectXFetch);
+    if(!signal.aborted&&chart.authorized()&&await permit.authorized()&&warmChartBaselines.commitRepair(scope,plan,batch,Date.now())){
+     try{recordArchiveBatch(archive,owner,id,contractId,batch);}catch{/* recent prefix is independently durable */}
+    }
+   }catch(error){if(error instanceof MirrorError&&error.status===429)permit.backoff(Math.max(60000,error.retryAfterMs??60000));else if(error instanceof MirrorError&&error.status===401)permit.rejectToken();}
+   finally{permit.release();}
+   if(admitted)return;
+  }
   // A metadata refresh consumes this poll's single provider step. Only
   // enrolled roots can be followed; unrelated catalogue entries are ignored.
   if(await discoverSelectedArchiveRoots(archive,acquire,(token,signal)=>readChartContracts(token,signal,backgroundProjectXFetch)))return;
@@ -589,9 +618,9 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
  if(kind==='market-bars'&&body.warm===true&&body.initial===true&&body.history===undefined&&body.completedMinute===undefined&&typeof body.contractId==='string'&&chartCatalogues.get(id)?.contracts.some(x=>x.id===body.contractId)){
   const px=await pxConnDb.findByBrokerConnectionId(db,id);
   if(px?.access_token&&typeof px.username==='string'&&liveRequestAuthorized(c)&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,px.access_token)){
-   const scope={owner:user.id,sourceId:id,contractId:body.contractId,version:px.access_token};
+   const scope={owner:user.id,sourceId:id,contractId:body.contractId,version:px.access_token,identity:marketConnectionKey(px.username)};
    const snapshot=projectXMarketSessions.snapshot({db,owner:user.id,sourceId:id,username:px.username,encryptedToken:px.access_token},body.contractId);
-   const ready=warmChartBaselines.read(scope,snapshot);
+   const ready=warmChartBaselines.read(scope,snapshot)??warmChartBaselines.readCompleted(scope,Date.now());
    if(ready)return c.json({...ready,timing:timing('cache',performance.now())});
   }
  }
@@ -674,6 +703,21 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
   const captureNative=(batch:NativeArchiveBatch)=>native.push(batch);
   const readNativeArchive:NativeArchiveRead=(contract,timeframe,before,limit)=>readHybridArchivedCandles(getProjectXArchive(),PROJECTX_PARQUET_DIR,user.id,id,contract,timeframe,before,limit);
   const readArchive:NativeArchiveRead=(...args)=>readArchiveWithAggregation(readNativeArchive,...args);
+  // On a real gap/restart, reuse the durable native prefix and fetch only
+  // its missing completed window. Keep the ordinary cold fallback when
+  // coverage is absent or too old for a single bounded request.
+  const recentScope=typeof px.username==='string'&&px.username.trim()?{owner:user.id,sourceId:id,contractId:body.contractId,version:px.access_token,identity:marketConnectionKey(px.username)}:null;
+  const repair=body.warm===true&&body.initial===true&&body.history===undefined&&body.completedMinute===undefined&&recentScope?warmChartBaselines.planRepair(recentScope,null,Date.now()):null;
+  if(repair&&recentScope){
+   const batch=await readArchiveIntradayBatch(token,body.contractId,'1m',repair.start,repair.end,signal,foregroundProjectXFetch);
+   if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id)||liveStoredTokenState(db,id,px.access_token)!=='current'||signal.aborted)return c.json({error:'Live access changed; refresh chart.'},409);
+   if(!warmChartBaselines.commitRepair(recentScope,repair,batch,Date.now()))return c.json({error:'Chart gap repair incomplete; retry.'},409);
+   try{const archive=getProjectXArchive();if(selectArchiveDelivery(archive,user.id,id,cached!.contracts.find(x=>x.id===body.contractId)!))recordArchiveBatch(archive,user.id,id,body.contractId,batch);}catch{/* local prefix remains available */}
+   const snapshot=projectXMarketSessions.snapshot({db,owner:user.id,sourceId:id,username:px.username!,encryptedToken:px.access_token},body.contractId);
+   const ready=warmChartBaselines.read(recentScope,snapshot)??warmChartBaselines.readCompleted(recentScope,repair.end);
+   if(ready)return c.json({...ready,timing:timing('provider',barsReadAt)});
+   return c.json({error:'Chart gap repair incomplete; retry.'},409);
+  }
   const bars=representativeMap?await readRepresentativeIntradayPage(representativeMap,body.history,async(contract,page,start)=>{
    try{return await readChartHistoryPage(token,contract,page,signal,fetch,Date.now,captureProvider,start,captureNative,readArchive);}
    catch(error){
@@ -698,7 +742,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
     archiveStatus='saved';
    }
   }catch{archiveStatus='unavailable';}
-  if(body.history===undefined&&'requestedEndAt' in bars)warmChartBaselines.remember({owner:user.id,sourceId:id,contractId:body.contractId,version:px.access_token},bars,archiveStatus,body.initial,body.completedMinute);
+  if(body.history===undefined&&'requestedEndAt' in bars&&recentScope)warmChartBaselines.remember(recentScope,bars,archiveStatus,body.initial,body.completedMinute);
   return c.json({...bars,...(representative&&!representativeMap?{representativeVersion:'exact',representativeStatus:'exact-only',nextBefore:null}:{}),archiveStatus,timing:timing('provider',barsReadAt)});
  }catch(e){
   if(e instanceof ProjectXBudgetError){delay=e.retryAfterMs;return throttle(delay,e.source==='provider'?'provider_rate_limited':'mirror_cooldown');}
@@ -775,7 +819,7 @@ live.post('/api/live/market-events',async c=>{
    if(validChartView(view)){
     // Retain only the already-open lease of a revocable passkey session.
     // Legacy readers still work, but never outlive their transport.
-    viewLease=chartViewLeases.attach({owner:user.id,sourceId:id},view,authorized,()=>passkeyLiveEnabled(c),acquire,events.notice,()=>controller.abort());
+    viewLease=chartViewLeases.attach({owner:user.id,sourceId:id},view,authorized,()=>passkeyLiveEnabled(c),acquire,events.notice,()=>controller.abort(),ids);
     lease=viewLease?.lease??null;
    }else lease=acquire(()=>!controller.signal.aborted&&authorized(),events.notice);
    if(!lease){reason='Market subscription unavailable';await finish();return;}

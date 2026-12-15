@@ -12,7 +12,7 @@ export function validChartView(value:unknown):value is ChartView{
 const permitted=(fn:()=>boolean)=>{try{return fn()===true;}catch{return false;}};
 type Scope={owner:string;sourceId:string};
 type Acquire=(authorized:()=>boolean,notice:(n:MarketNotice)=>void)=>ProjectXMarketSnapshotLease|null;
-type Entry={revision:number;lease:ProjectXMarketSnapshotLease;authorized:()=>boolean;cancel:()=>void;attached:boolean;ready:boolean;ended:boolean;released:boolean;until:number};
+type Entry={revision:number;scope:Scope;ids:readonly string[];lease:ProjectXMarketSnapshotLease;authorized:()=>boolean;cancel:()=>void;attached:boolean;ready:boolean;ended:boolean;released:boolean;until:number};
 type Slot={revision:number;until:number;entry?:Entry};
 export class ChartViewLeases{
  private slots=new Map<string,Slot>();
@@ -34,7 +34,7 @@ export class ChartViewLeases{
    if(!slot.entry&&slot.until<=now)this.slots.delete(key);
   }
  }
- attach(scope:Scope,view:ChartView,access:()=>boolean,retain:()=>boolean,acquire:Acquire,notice:(n:MarketNotice)=>void,cancel:()=>void){
+ attach(scope:Scope,view:ChartView,access:()=>boolean,retain:()=>boolean,acquire:Acquire,notice:(n:MarketNotice)=>void,cancel:()=>void,ids:readonly string[]=[]){
   this.sweep();
   const key=this.key(scope,view),old=this.slots.get(key);
   if(old&&view.revision<=old.revision||!old&&this.slots.size>=128||!permitted(access))return null;
@@ -52,7 +52,7 @@ export class ChartViewLeases{
   // contracts and their epochs without opening another provider socket.
   if(old?.entry)this.drop(old.entry);
   if(!lease)return null;
-  const e:Entry={revision:view.revision,lease,authorized,cancel,attached:true,ready:false,ended,released:false,until:0};
+  const e:Entry={revision:view.revision,scope:{...scope},ids:[...ids],lease,authorized,cancel,attached:true,ready:false,ended,released:false,until:0};
   entry=e;slot.entry=e;
   const close=()=>{
    if(slot.entry===e){slot.entry=undefined;slot.until=this.tombstoneUntil();}
@@ -66,6 +66,16 @@ export class ChartViewLeases{
    e.attached=false;e.until=this.now()+this.graceMs;
   };
   return {lease,detach,close};
+ }
+ // Maintenance may read existing authorized chart sources, never acquire one.
+ activeCharts(){
+  this.sweep();
+  const unique=new Map<string,{owner:string;sourceId:string;contractId:string;authorized:()=>boolean;snapshot:()=>ReturnType<ProjectXMarketSnapshotLease['snapshot']>}>();
+  for(const slot of this.slots.values()){
+   const e=slot.entry;if(!e||!e.ready||!e.authorized())continue;
+   for(const contractId of e.ids){const key=JSON.stringify([e.scope.owner,e.scope.sourceId,contractId]);unique.set(key,{...e.scope,contractId,authorized:()=>!e.released&&e.authorized(),snapshot:()=>e.authorized()&&!e.released?e.lease.snapshot(contractId):null});}
+  }
+  return [...unique.values()];
  }
  release(scope:Scope,view:ChartView){
   this.sweep();
