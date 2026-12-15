@@ -6,7 +6,10 @@ test('normal Live has trusted access, independent provider connections and expli
  const page=read('../components/pages/LivePage.jsx'),mirror=read('../components/pages/LiveAccountMirror.jsx'),routes=read('../../server/src/routes/live.ts');
  assert.match(page,/return <LiveAccountMirror [^>]*visible=\{visible\}/);
  assert.doesNotMatch(page,/<LiveChartWorkspace/);
- assert.ok(mirror.includes("liveRequest('connections',null"));
+ const access=read('liveAccess.js');
+ assert.match(mirror,/await readLiveConnections\(controller.signal\)/);
+ assert.match(mirror,/await readLiveConnections\(\)/);
+ assert.match(access,/await liveRequest\('connections',null,\{\},controller.signal,fetcher\)/);
  assert.ok(mirror.includes("liveRequest('mirror',null,{connectionId:s.id}"));
  assert.ok(mirror.includes("liveRequest('selection',null,value)"));
  assert.ok(mirror.includes("if(s.mode!=='websocket'"));
