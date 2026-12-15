@@ -13,7 +13,7 @@ const {protectedControlCandidate,protectedMarketAction,protectedCloseAvailable,p
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
 const {formatMarketPrice}=require('../../utils/marketPriceFormat');
 const {comparePracticeStream}=require('../../utils/practiceStreamComparison');
-const {verifyAcknowledgedInBackground,nativeTargetMirrorWake,createVerificationWake}=require('../../utils/practiceQuietVerification');
+const {verifyAcknowledgedInBackground,nativeTargetMirrorWake,nativeTargetReceiptWake,createVerificationWake}=require('../../utils/practiceQuietVerification');
 const {skipPracticeConfirmation}=require('../../utils/practiceConfirmationPreferences');
 const {trailLevelTicks,distanceTicks}=require('../../utils/practiceTrailingStop');
 const {bracketFields,bracketRequested,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS}=require('../../utils/practiceNativeBrackets');
@@ -255,6 +255,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
     if(ack.reviewTicket){previewDuration.current=Math.round(performance.now()-at);setSettling(false);setResult('');setTicket(ack.reviewTicket);return;}
     const measured={drawingCaptureMs,previewMs:previewDuration.current,direct:!!directAction,preflightSource:ack.preflightSource??'rest',...(ack.fastAnchorSource?{fastAnchorSource:ack.fastAnchorSource}:{}),...(ack.fastFallbackReason?{fastFallbackReason:ack.fastFallbackReason}:{}),...ack.timings,actionToAckMs:Math.round(performance.now()-captureStarted),...(gestureStarted!==null?{gestureToAckMs:Math.round(performance.now()-gestureStarted)}:{}),streamComparison:streamReport.current,streamReceiptAtAck:s.streamReceipt?.()??null};
     tradingTrace.record('ack',{operation,...measured,source:measured.preflightSource,acknowledged:ack.acknowledged===true});
+    for(const report of [measured.streamComparison?.atAction,measured.streamComparison?.afterPreflight])if(report)tradingTrace.record('stream-comparison',{operation,status:report.status,ageMs:report.ageMs,relayAgeMs:report.relayAgeMs,reasons:report.reasons});
     const observationAtAck=scope.current?.series?.livePriceObservation;tradingTrace.record('market',{operation,marketPrice:scope.current?.series?.price,sourceMs:observationAtAck?.observedAt,marketAgeMs:observationAtAck?Math.max(Date.now()-observationAtAck.receivedAt,Date.now()-observationAtAck.observedAt):undefined});setLatency(measured);
     // Foreground returns at acknowledgment. Provider state drives the chart;
     // the durable marker still protects subsequent sends until verification.
@@ -273,7 +274,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
   try{
    const verified=await verifyAcknowledgedInBackground({reconcile:()=>s.reconcile(),canRetry:()=>s.canRetryVerification()&&!s.requestReport?.()?.lastRateLimit,continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active,wake:task.wake,operation:task.operation});
    if(!active())return;
-   tradingTrace.record('verify-end',{operation:task.operation,...s.diagnostic(),outcome:verified.outcome,verificationAttempts:verified.attempts,verificationMs:performance.now()-verifyAt});
+   tradingTrace.record('verify-end',{operation:task.operation,...s.diagnostic(),reason:s.diagnostic()?.targetPendingReason,outcome:verified.outcome,verificationAttempts:verified.attempts,verificationMs:performance.now()-verifyAt});
    setReconcileDetails(s.diagnostic());
    setLatency({...measured,verificationMs:Math.round(performance.now()-verifyAt),actionToVerificationMs:Math.round(performance.now()-captureStarted),verificationAttempts:verified.attempts,verificationOutcome:verified.outcome??null,...(verified.failures?{verificationReadFailures:verified.failures}:{}),...(task.gestureStarted!==null?{gestureToVerificationMs:Math.round(performance.now()-task.gestureStarted),nativeTargetPendingReason:s.diagnostic()?.targetPendingReason??null}:{}),trailingDistance:s.diagnostic()?.trailingDistance??null,streamReceiptAtVerification:s.diagnostic()?.streamReceipt??null});
    if(verified.problem)setError(verified.problem);
@@ -331,7 +332,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
  }
  // Mirror-driven wake, at most once per exact unresolved attempt in
  // this mounted scope. Reconcile remains authoritative and read-only.
- const lastNativeMirrorWake=useRef(null);
+ const lastNativeMirrorWake=useRef(null),lastNativeReceiptWake=useRef(null);
  const nativeMirrorWake=nativeTargetMirrorWake({record:recovery?.record,accountId,contractId,position,orders,fresh:ready&&accountAvailable&&!staleSnapshot});
  useEffect(()=>{
   if(!nativeMirrorWake||lastNativeMirrorWake.current===nativeMirrorWake||!blocked||!connected||!session.current?.canReconcile()||session.current.requestReport?.()?.lastRateLimit||!readReady({accountId,contractId}))return;
@@ -342,6 +343,19 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
   lastNativeMirrorWake.current=nativeMirrorWake;
   tradingTrace.record('mirror-wake',{operation:traceOperation.current});void reconcile();
  },[nativeMirrorWake,blocked,busy,settling,connected,ready,accountId,contractId]);
+ // The exact terminal events arrive before the managed account display is
+ // refreshed. Use them solely to schedule one existing read-only check.
+ useEffect(()=>{
+  if(!blocked||!connected||!session.current?.canReconcile()||session.current.requestReport?.()?.lastRateLimit||!readReady({accountId,contractId}))return;
+  const key=nativeTargetReceiptWake({record:guard.recovery()?.record,accountId,contractId,view:getPracticeFastView?.()});
+  if(!key||lastNativeReceiptWake.current===key)return;
+  if(settlingRef.current){
+   if(settlingRef.current.wake?.notify()){lastNativeReceiptWake.current=key;tradingTrace.record('receipt-wake',{operation:traceOperation.current});}
+   return;
+  }
+  if(busy||settling||running.current)return;
+  lastNativeReceiptWake.current=key;tradingTrace.record('receipt-wake',{operation:traceOperation.current});void reconcile();
+ },[streamComparisonView?.diagnostics?.lastRelayAt,blocked,busy,settling,connected,ready,accountId,contractId,getPracticeFastView]);
  const changeQuantity=value=>{if(!ticketPrefsReady||!Number.isSafeInteger(value)||value<1||value>maxQuantity||value===quantityRef.current)return;quantityRef.current=value;setQuantity(value);saveDraft({quantity:value});};
  const savePresets=async()=>{const values=presetDraft.map(Number);if(!validPresets(values)){setError('Presets must be five whole numbers from 1 to '+PRESET_MAX+'.');return;}if(presetSaveRef.current||!ticketPrefsReady)return;presetSaveRef.current=true;setSavingPresets(true);try{const saved=await saveTicketPreferences(authFetch,{presets:values});if(prefsAlive.current){setQuantityPresets(saved.presets);setEditingPresets(false);setError('');setTicketPrefsError('');}}catch{if(prefsAlive.current)setError('Could not save shared presets. Previous presets retained; retry.');}finally{presetSaveRef.current=false;if(prefsAlive.current)setSavingPresets(false);}};
  return <>

@@ -79,4 +79,23 @@ function nativeTargetMirrorWake({record,accountId,contractId,position,orders,fre
  if(orders.length!==survivorIds.length||new Set(orders.map(o=>o.providerId)).size!==orders.length||!orders.every(o=>o.marketKey===contractId&&survivorIds.includes(o.providerId)))return null;
  return JSON.stringify([accountId,contractId,record.sentAt,target.id]);
 }
-module.exports={verifyAcknowledgedInBackground,nativeTargetMirrorWake,createVerificationWake,verificationFailure};
+// The projected/displayed account book can remain stale for several seconds
+// after the exact terminal User Hub events arrive. Those receipts may wake
+// one authoritative read even when the stream is incomplete. They never
+// establish a verified outcome or authorize a provider mutation.
+function nativeTargetReceiptWake({record,accountId,contractId,view,now=Date.now()}){
+ const c=record?.context,b=record?.command?.body;
+ if(record?.acknowledged!==true||record.command.nativeTargetExit!==true||record.command.protectedClose!==true||record.command.route!=='Order/modify'||!c||c.accountId!==accountId||c.contractId!==contractId||!Number.isFinite(record.sentAt)||now<record.sentAt||now-record.sentAt>60000||!Array.isArray(c.orders)||!Array.isArray(c.positions)||c.positions.length!==1||view?.mode!=='websocket'||view.userStream!=='User WebSocket connected'||typeof view.getOrderReceipt!=='function')return null;
+ const tp=c.orders.find(o=>o.id===b?.orderId&&o.id===record.orderId&&o.type===1&&o.size===1);
+ if(!tp)return null;
+ const siblings=c.orders.filter(o=>o.type===4&&o.size===1&&o.parentOrderId===tp.parentOrderId&&(o.linkedOrderId===tp.id||tp.linkedOrderId===o.id));
+ if(siblings.length!==1)return null;
+ const sl=siblings[0];
+ const matches=(old,status,fill)=>{
+  const x=view.getOrderReceipt(accountId,old.id),f=x?.details;
+  return !!x&&x.accountId===accountId&&x.contractId===contractId&&x.id===old.id&&x.status===status&&Number.isFinite(x.receivedAt)&&x.receivedAt>=record.sentAt&&x.receivedAt<=now&&Number.isFinite(x.updatedAt)&&x.updatedAt>=record.sentAt-5000&&x.updatedAt<=now+5000&&!!f&&f.type===old.type&&f.side===(old.side===0?'Buy':'Sell')&&f.size===1&&f.fillVolume===fill&&f.parentOrderId===old.parentOrderId&&(f.linkedOrderId===undefined||(f.linkedOrderId??null)===(old.linkedOrderId??null));
+ };
+ if(!matches(tp,2,1)||!matches(sl,3,0))return null;
+ return JSON.stringify([accountId,contractId,record.sentAt,tp.id]);
+}
+module.exports={verifyAcknowledgedInBackground,nativeTargetMirrorWake,nativeTargetReceiptWake,createVerificationWake,verificationFailure};

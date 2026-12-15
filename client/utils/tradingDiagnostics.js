@@ -8,13 +8,14 @@ const BOOL=['chartRelease','ready','blocked','busy','settling','connected','mark
 const WORDS={
  action:KINDS,route:ROUTES,outcome:OUTCOMES,
  status:new Set(['connecting','connected','disconnected','revoked','ok','error','timeout','unavailable','denied','limited','wake','matched','different','stream incomplete','stream stale','stream unavailable','native target receipt not evaluated']),
- reason:new Set(['http','scope-not-ready','timeout','network','cancelled','invalid-json','provider-rejected','native-query-validation','child-evidence-unavailable','incomplete-open-book','account-unavailable','reservation','execution-locked','unknown','working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','target-not-known-working']),
+ reason:new Set(['http','scope-not-ready','timeout','network','cancelled','invalid-json','provider-rejected','native-query-validation','child-evidence-unavailable','incomplete-open-book','account-unavailable','reservation','execution-locked','unknown','working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','target-not-known-working','unacknowledged']),
  stage:new Set(['order-evidence','account-snapshot','terminal-confirmation','validation','release','reservation-or-read']),
  source:new Set(['rest','websocket-anchored','websocket-chain']),
  side:new Set(['Buy','Sell','Long','Short','buy','sell','long','short']),
  component:new Set(['ticket-preferences','entry-controls','chart-series','preferences','journal-status','trades','device','connections','mirror','baseline','market-bars','market-catalogue','market-archive-range','market-continuous-preview','journal-statistics','journal-history','journal-chart-executions','layout','drawings','alerts','mirror-events','market-events','foreground','account-current','fast-baseline'])
 };
-const EVENTS=new Set(['action','preview-start','preview-end','preview-error','submit-start','ack','submit-error','verify-start','verify-end','verify-failure','verify-wait','mirror-wake','late-verify-start','late-verify-end','controls','request-start','request-end','request-error','user-batch','order-event','position-event','market','recovery','recording-start','recording-stop']);
+const SAFE_REASONS=new Set(['argumentShape','ambiguousEnvelope','id','accountId','accountScope','contractId','updateTimestamp','status','size','type','side','limitPrice','stopPrice','trailPrice','filledPrice','fillVolume','fillVolumeRange','requiredPrice','parentOrderId','linkedOrderId','account-snapshot-unavailable','order-coverage','book-missing','provider-order-rejections','provider-position-rejections','unrecognized-events','order-conflicts','position-conflicts','projection-order-rejections','projection-position-rejections','provider-order-rejections-unknown','provider-position-rejections-unknown','unrecognized-events-unknown','order-conflicts-unknown','position-conflicts-unknown','projection-order-rejections-unknown','projection-position-rejections-unknown','order-identity','order-link-fields','order-fill-volume','position-identity']);
+const EVENTS=new Set(['action','preview-start','preview-end','preview-error','submit-start','ack','submit-error','verify-start','verify-end','verify-failure','verify-wait','mirror-wake','receipt-wake','stream-comparison','order-rejection','late-verify-start','late-verify-end','controls','request-start','request-end','request-error','user-batch','order-event','position-event','market','recovery','recording-start','recording-stop']);
 function createTradingRecorder({wall=Date.now,mono=()=>typeof performance!=='undefined'?performance.now():Date.now(),preLimit=1200,max=10000,preMs=180000,maxMs=1800000}={}){
  const origin=mono(),startedAt=wall();let seq=0,op=0,request=0,ring=[],capture=null,frozen=null,dropped=0;
  const aliases=new Map();let aliasSeq=0;
@@ -23,6 +24,7 @@ function createTradingRecorder({wall=Date.now,mono=()=>typeof performance!=='und
   const data={};for(const k of NUM){const v=fields?.[k];if(typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1e15)data[k]=Math.round(v*1000000)/1000000;}
   for(const k of BOOL)if(typeof fields?.[k]==='boolean')data[k]=fields[k];
   for(const [k,allowed] of Object.entries(WORDS))if(allowed.has(fields?.[k]))data[k]=fields[k];
+  if(Array.isArray(fields?.reasons))data.reasons=fields.reasons.filter(v=>SAFE_REASONS.has(v)).slice(0,24);
   for(const k of ['order','parent','linked','position']){const a=alias(fields?.[k]);if(a!==undefined)data[k]=a;}
   return data;
  }

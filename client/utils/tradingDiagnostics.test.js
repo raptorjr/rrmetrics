@@ -12,3 +12,8 @@ test('normalized relay envelopes preserve terminal lifecycle and position remova
  recordUserBatchRows(r,{orders:[{id:987654321,accountId:9999999,status:1,updatedAt:100,order:{id:987654321,type:1,side:'Sell',size:1,fillVolume:0,parentOrderId:8888888,linkedOrderId:7777777,limitPrice:3780}},{id:987654321,status:2,updatedAt:200,order:null,terminalDetails:{type:1,side:'Sell',size:1,fillVolume:1,limitPrice:3779}}],positions:[{id:6666666,createdAt:100,position:{side:'Long',size:2,averagePrice:3780}},{id:6666666,createdAt:100,position:null}]});
  const [a,b,c,d]=r.report().events;assert.equal(a.order,b.order);assert.equal(a.statusCode,1);assert.equal(b.fillVolume,1);assert.equal(b.terminal,true);assert.equal(c.size,2);assert.equal(d.position,c.position);assert.equal(d.size,0);assert.ok(!/987654321|9999999|8888888|7777777|6666666/.test(JSON.stringify(r.report())));
 });
+
+test('diagnostic reasons are allowlisted, never arbitrary provider text',()=>{
+ const r=createTradingRecorder();r.record('order-rejection',{reasons:['ambiguousEnvelope','status','private-account-token'],rejectedOrders:2});r.record('stream-comparison',{status:'stream incomplete',reasons:['provider-order-rejections','order-link-fields','secret']});r.record('verify-end',{reason:'target-not-known-working'});
+ const [a,b,c]=r.report().events;assert.deepEqual(a.reasons,['ambiguousEnvelope','status']);assert.deepEqual(b.reasons,['provider-order-rejections','order-link-fields']);assert.equal(c.reason,'target-not-known-working');
+});

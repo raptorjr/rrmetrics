@@ -76,3 +76,18 @@ test('queued matching mirror update after two read failures gets one bounded aut
  assert.equal(result.outcome,'native-target-filled');assert.equal(reads,3);assert.deepEqual(result.failures,[{attempt:1,stage:'order-evidence',reason:'http',route:'Order/v2/query',httpStatus:503},{attempt:2,stage:'order-evidence',reason:'unknown',route:'Order/v2/query'}]);
  assert.ok(!JSON.stringify(result).includes('secret-token-example'));wake.dispose();
 });
+
+test('terminal TP and sibling receipts wake only an acknowledged scoped read even with an incomplete stale mirror',()=>{
+ const {nativeTargetReceiptWake}=require('./practiceQuietVerification');
+ const accountId=7,contractId='CON.F.US.MGC.G27',sentAt=100000,now=103000;
+ const tp={id:12,type:1,side:0,size:1,parentOrderId:10,linkedOrderId:11};
+ const sl={id:11,type:4,side:0,size:1,parentOrderId:10,linkedOrderId:null};
+ const record={sentAt,acknowledged:true,orderId:12,command:{route:'Order/modify',nativeTargetExit:true,protectedClose:true,body:{orderId:12}},context:{accountId,contractId,positions:[{id:1,size:1,type:2}],orders:[tp,sl]}};
+ const receipt=(old,status,fill)=>({id:old.id,accountId,contractId,status,updatedAt:sentAt+200,receivedAt:sentAt+2700,details:{...old,side:'Buy',fillVolume:fill}});
+ const rows=[receipt(tp,2,1),receipt(sl,3,0)],view={mode:'websocket',userStream:'User WebSocket connected',stale:true,unsafe:true,baselineReady:false,getOrderReceipt:(_,id)=>rows.find(x=>x.id===id)};
+ const args={record,accountId,contractId,view,now};assert.ok(nativeTargetReceiptWake(args));
+ for(const patch of [{accountId:8},{now:sentAt-1},{now:sentAt+60001},{record:{...record,acknowledged:false}},{view:{...view,userStream:'disconnected'}},{view:{...view,getOrderReceipt:(_,id)=>id===12?rows[0]:null}}])assert.equal(nativeTargetReceiptWake({...args,...patch}),null);
+ for(const edit of [{status:1},{receivedAt:sentAt-1},{contractId:'OTHER'},{details:{...rows[1].details,fillVolume:1}},{details:{...rows[1].details,parentOrderId:20}}]){
+  assert.equal(nativeTargetReceiptWake({...args,view:{...view,getOrderReceipt:(_,id)=>id===12?rows[0]:{...rows[1],...edit}}}),null);
+ }
+});
