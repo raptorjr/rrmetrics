@@ -347,15 +347,16 @@ async function main() {
     await phone.goto(origin+'/trades?tab=live');
     await phone.getByRole('button',{name:'Connections',exact:true}).click();
     const resumeSwitch=phone.getByRole('switch',{name:'Connect Resume fixture'});
-    await resumeSwitch.waitFor();await resumeSwitch.click();
+    await resumeSwitch.waitFor();
+    await Promise.all([phone.waitForRequest(req=>new URL(req.url()).pathname==='/api/live/mirror'),resumeSwitch.click()]);
     await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="true"]').waitFor();
-    const readsBefore=resumeMirrorReads;
-    failConnectionList=true;await phone.reload();
+    failConnectionList=true;
+    await Promise.all([phone.waitForRequest(req=>new URL(req.url()).pathname==='/api/live/mirror',{timeout:20000}),phone.reload()]);
     // The failed first local verification retries automatically, then restores
     // the prior request without another toggle or provider login.
     await phone.getByRole('button',{name:'Connections',exact:true}).click({timeout:20000});
     await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="true"]').waitFor({timeout:20000});
-    assert.ok(resumeMirrorReads>readsBefore,'Reload must initiate a fresh mirror automatically');
+    assert.ok(resumeMirrorReads>=2,'Reload must initiate a fresh mirror automatically');
     await resumeSwitch.click();
     await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="false"]').waitFor();
     await phone.reload();await phone.getByRole('button',{name:'Connections',exact:true}).click({timeout:20000});

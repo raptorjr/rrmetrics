@@ -18,7 +18,7 @@ async function read(token:string,route:Route,body:Row,field:string,signal:AbortS
  if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
  const started=performance.now();
  const response=await fetcher('https://api.topstepx.com/api/'+route,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(12000)]),redirect:'error'});
- if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.');
+ if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.',undefined,undefined,response.status);
  if(response.status===429)throw new MirrorError(429,'Provider rate limit reached.',route,providerRetryDelay(response.headers.get('Retry-After')));
  if(!response.ok)throw invalid();
  const data:unknown=await response.json();
@@ -42,7 +42,7 @@ export async function readChartContracts(token:string,signal:AbortSignal,fetcher
 export async function readExactChartContract(token:string,contractId:string,signal:AbortSignal,fetcher:typeof fetch=foregroundProjectXFetch):Promise<import('./ProjectXInitialHistory').ExactLookup>{
  if(!token||!text(contractId,128))throw invalid();
  const response=await fetcher('https://api.topstepx.com/api/Contract/searchById',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify({contractId}),signal:AbortSignal.any([signal,AbortSignal.timeout(12000)]),redirect:'error'});
- if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.');
+ if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.',undefined,undefined,response.status);
  if(response.status===429)throw new MirrorError(429,'Provider rate limit reached.',undefined,providerRetryDelay(response.headers.get('Retry-After')));
  if(response.status===404)return {status:'not-found'};
  if(!response.ok)throw invalid();

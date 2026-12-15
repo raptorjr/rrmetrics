@@ -1,6 +1,6 @@
 const React=require('react');
 const {useState,useRef,useEffect,useCallback,useMemo}=React;
-const {liveRequest}=require('../../utils/liveAccess');
+const {liveRequest,readLiveConnections}=require('../../utils/liveAccess');
 const {observeLiveResume,resumeMirrorSession}=require('../../utils/liveResume');
 const {browserLiveConnectionIntent,providerResumeReady}=require('../../utils/liveConnectionIntent');
 const {runMgcRegistrySetup,runMnqRegistrySetup}=require('../../utils/liveHistoricalProbe');
@@ -132,7 +132,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   const controller=new AbortController();let timer,failures=0;
   const restore=async()=>{
    try{
-    const result=await liveRequest('connections',null,{},controller.signal);
+    const result=await readLiveConnections(controller.signal);
     if(controller.signal.aborted)return;
     if(https&&!(Number.isFinite(result.tradingExpiresAt)&&result.tradingExpiresAt>Date.now())){setRestoring(false);return;}
     acceptConnections(result);setRemembered(result.selection??null);setError('');setRestoring(false);
@@ -161,7 +161,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  const lock=async()=>{
   if(lockingRef.current)return;lockingRef.current=true;accessGeneration.current++;
   try{
-   await flushLayoutRef.current?.();
+   try{await flushLayoutRef.current?.();}catch{/* Lock takes priority over layout saving. */}
    intentRef.current?.store.clear();pausedProviders.current.clear();stopAll();setError('');
    const result=await liveRequest('lock',null);forgetAccess();setRemembered(null);if(result?.signedOut)window.location.replace('/device-access');
   }catch(e){if(e.deviceAuthRequired){verificationRequired();return;}if(e.status===403)forgetAccess();else setError('Could not lock this browser. '+e.message);}
@@ -172,7 +172,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   if(lockingRef.current||checkingConnections.current)return;
   const generation=accessGeneration.current,check={};checkingConnections.current=check;
   try{
-   const r=await liveRequest('connections',null);
+   const r=await readLiveConnections();
    if(generation!==accessGeneration.current)return;
    if(https&&!(Number.isFinite(r.tradingExpiresAt)&&r.tradingExpiresAt>Date.now())){forgetAccess();setError('Browser authorization expired. Unlock again.');return;}
    acceptConnections(r);
@@ -193,10 +193,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  useEffect(()=>{
   if(!visible||!connections||!intentRef.current?.scope||restoredScope.current===intentRef.current.scope)return;
   restoredScope.current=intentRef.current.scope;
-  for(const p of intentRef.current.store.restore(connections)){
-   const c=connections.find(c=>c.id===p.id);
-   start(p.id,p.mode,connections);
-  }
+  for(const p of intentRef.current.store.restore(connections))start(p.id,p.mode,connections);
  },[visible,connections]);
  // Only local authorization checks while waiting for the journal to renew
  // its token. Do not repeatedly contact or log in to the provider.
@@ -357,7 +354,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  const onChartStatus=useCallback(value=>setStates(old=>old[connectionId]&&old[connectionId].marketStream!==value?{...old,[connectionId]:{...old[connectionId],marketStream:value}}:old),[connectionId]);
  const readMarketStream=useCallback((ids,signal,onBatch,view)=>readMarketEvents(null,connectionId,ids,signal,onBatch,fetch,{continuity:true,view}),[connectionId]);
  const releaseMarketStream=useCallback(view=>releaseMarketView(connectionId,view),[connectionId]);
- const onStreamRevoked=useCallback(()=>{pauseProvider(connectionId,'Provider session unavailable — waiting for journal authentication');},[connectionId,stopProvider]);
+ const onStreamRevoked=useCallback(error=>{if(error?.deviceAuthRequired){verificationRequired();return;}pauseProvider(connectionId,'Provider session unavailable — waiting for journal authentication');void refreshConnections();},[connectionId,stopProvider]);
  const refresh=()=>{const s=sessions.current.get(connectionId);if(s)invalidate(s);};
  const getPracticeFastView=useCallback(()=>{
   const s=sessions.current.get(connectionId),h=s?.fast;

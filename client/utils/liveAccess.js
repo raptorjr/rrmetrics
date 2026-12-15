@@ -29,4 +29,13 @@ async function liveRequest(action,key,body={},signal,fetcher=fetch){
  if(action==='journal-chart-executions'&&(data?.connectionId!==body.connectionId||data?.accountId!==body.accountId||!['available','incomplete','unimported'].includes(data?.status)||!Array.isArray(data?.trades)||data.trades.length>100000||!Array.isArray(data?.grouped?.positions)))throw Error('Invalid chart execution history response');
  return data;
 }
-module.exports={liveRequest};
+// Bound local connection verification independently of a suspended transport.
+// A timeout is an ordinary network failure, never an authentication denial.
+async function readLiveConnections(signal,fetcher=fetch,timeoutMs=15000){
+ const controller=new AbortController(),abort=()=>controller.abort();
+ if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
+ const timer=setTimeout(abort,timeoutMs);
+ try{return await liveRequest('connections',null,{},controller.signal,fetcher);}
+ finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
+}
+module.exports={liveRequest,readLiveConnections};

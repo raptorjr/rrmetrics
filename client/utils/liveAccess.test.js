@@ -64,3 +64,8 @@ test('expired browser passkey session is distinguished from rejected stored prov
  await assert.rejects(req({'X-RR-Device-Auth':'required'}),e=>e.deviceAuthRequired===true&&e.status===401);
  await assert.rejects(req({}),e=>e.deviceAuthRequired===false&&e.status===401);
 });
+
+test('a suspended connection verification times out without being classified as authentication failure',async()=>{
+ const {readLiveConnections}=require('./liveAccess');
+ await assert.rejects(readLiveConnections(undefined,(_url,{signal})=>new Promise((resolve,reject)=>{signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});}),10),e=>e.status===undefined&&!e.deviceAuthRequired);
+});

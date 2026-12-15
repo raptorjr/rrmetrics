@@ -381,7 +381,7 @@ live.post('/api/live/mirror',async c=>{
     if(e.status===429){delay=e.retryAfterMs??60_000;source='provider';endpoint=e.endpoint;return {status:429,code:'provider_rate_limited',retryAfterMs:delay,endpoint};}
     if(e.status===401){
      if(liveStoredTokenState(db,id,encryptedToken)==='renewed')return {status:409,error:'Stored provider session renewed; refresh again.'};
-     expireLiveProviderToken(db,id,encryptedToken);
+     if(e.providerStatus===401)expireLiveProviderToken(db,id,encryptedToken);
      return {status:401,error:'Stored journal session rejected.'};
     }
    }
@@ -692,7 +692,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
   if(e instanceof MirrorError){
    if(e.status===401){
     if(attemptedToken&&liveStoredTokenState(db,id,attemptedToken)==='renewed')return c.json({error:'Stored provider session renewed; refresh chart.'},409);
-    if(attemptedToken)expireLiveProviderToken(db,id,attemptedToken);
+    if(attemptedToken&&e.providerStatus===401)expireLiveProviderToken(db,id,attemptedToken);
     return c.json({error:'Stored journal session rejected.'},401);
    }
    if(e.status===429){delay=Math.max(60000,e.retryAfterMs??60000);if(kind==='market-bars'||kind==='market-history-probe')chartHistoryBudget.backoff(delay);return throttle(delay,'provider_rate_limited');}

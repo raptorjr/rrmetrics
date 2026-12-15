@@ -8,7 +8,7 @@ const BASE='https://api.topstepx.com/api/';
 type Route='Account/search'|'Position/searchOpen'|'Order/searchOpen'|'Order/v2/query'|'Trade/search'|'Contract/available'|'History/retrieveBars';
 type Row=Record<string,unknown>;
 export class MirrorError extends Error {
- constructor(public readonly status:401|429|502, message:string,public readonly endpoint?:Route,public readonly retryAfterMs?:number){super(message);}
+ constructor(public readonly status:401|429|502, message:string,public readonly endpoint?:Route,public readonly retryAfterMs?:number,public readonly providerStatus?:401|403){super(message);}
 }
 const object=(v:unknown):v is Row=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const id=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0;
@@ -32,7 +32,7 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
  const read=async(route:Route,body:Row,field:string):Promise<Row[]>=>{
   if(!['Account/search','Position/searchOpen','Order/searchOpen','Order/v2/query','Trade/search'].includes(route))throw invalid();
   const response=await fetcher(BASE+route,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(10_000)]),redirect:'error'});
-  if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.');
+  if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.',route,undefined,response.status);
   if(response.status===429)throw new MirrorError(429,'Provider rate limit reached.',route,providerRetryDelay(response.headers.get('Retry-After'),now()));
   if(!response.ok)throw new MirrorError(502,'Provider snapshot unavailable.');
   const result:unknown=await response.json();

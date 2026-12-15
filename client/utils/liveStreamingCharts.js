@@ -25,7 +25,7 @@ function createMarketReconnectPolicy(now=Date.now){
   remaining:()=>Math.max(0,blockedUntil-now()),
   paused:()=>paused!==null,
   stable:()=>{failures=0;},
-  resume:()=>{if(paused==='transient'){paused=null;failures=0;}},
+  resume:()=>{if(paused!=='replaced'){paused=null;failures=0;}},
   manual:()=>{paused=null;replacementAt=null;failures=0;}
  };
 }
@@ -98,7 +98,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
   restartTimer=setTimeout(()=>void connect(),delay);
  }
  function interrupted(c,status){if(!current(c))return;if(closed())waitForOpen();else retryStream(c,'network',status);}
- function revoke(c){if(!current(c))return;revoked=true;clearTimeout(restartTimer);clearTimeout(closureTimer);fail(c,'Provider session revoked — authenticate before reconnecting');onRevoked?.();}
+ function revoke(c,error){if(!current(c))return;revoked=true;clearTimeout(restartTimer);clearTimeout(closureTimer);fail(c,error?.deviceAuthRequired?'Browser verification required':'Provider session unavailable');onRevoked?.(error);}
  async function reconcile(c,symbol,ch){
   if(!current(c)||ch.correcting||ch.corrected||ch.attempts>=3||now()<ch.retryAt)return;
   ch.correcting=true;ch.attempts++;
@@ -109,7 +109,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
    else if(!ch.series.snapshot().some(b=>b.time*1000===ch.cutoff)&&ch.attempts===3)ch.corrected=true;
   }catch(e){
    if(!current(c))return;
-   if(e.status===401||e.status===403){revoke(c);return;}
+   if(e.status===401||e.status===403){revoke(c,e);return;}
    if(e.status===404){ch.attempts=3;}else ch.retryAt=now()+Math.max(10000,e.retryAfterMs??0);
   }finally{if(current(c)){ch.correcting=false;ch.retryAt=Math.max(ch.retryAt,now()+10000);ch.dirty=true;update(c);}}
  }
@@ -151,7 +151,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
    update(c);
   }catch(error){
    if(!current(c))return;
-   if(error.status===401||error.status===403){revoke(c);return;}
+   if(error.status===401||error.status===403){revoke(c,error);return;}
    if(error.status===404){fail(c,'WebSocket disconnected — history unavailable');return;}
    retryStream(c,error.status===429?'rate-limited':'network','WebSocket disconnected — history unavailable',error.retryAfterMs);
   }
@@ -232,7 +232,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
   }catch(error){
    if(!current(c))return;
    if(error.status===409&&!retry){halt();mark('Connecting WebSocket market stream',true);restartTimer=setTimeout(()=>void connect(true),Math.max(1500,recovery.remaining()));return;}
-   if(error.status===401||error.status===403){revoke(c);return;}
+   if(error.status===401||error.status===403){revoke(c,error);return;}
    if(error.status===429){retryStream(c,'rate-limited','Market Hub connection limit reached',error.retryAfterMs);return;}
    if(error.status===404){fail(c,'WebSocket disconnected — stored session unavailable');return;}
    interrupted(c,'WebSocket disconnected — '+streamReason(error.message));
@@ -255,7 +255,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
   clearTimeout(startupTimer);starting=true;startupLayout=initialLayout;
   try{
    const result=await rest.start(initialLayout);if(!alive())return;
-   if([401,403,404].includes(result?.error?.status)){revoked=true;onRevoked?.();return;}
+   if([401,403,404].includes(result?.error?.status)){revoked=true;onRevoked?.(result.error);return;}
    if(!markets.length){
     const delay=Math.max([2000,5000,15000,30000][Math.min(startupFailures++,3)],result?.error?.retryAfterMs??0);
     startupTimer=setTimeout(()=>void start(),delay);return;
