@@ -42,9 +42,8 @@ import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,issueTrustedLiveSession,LIVE_TRUST_SECONDS,issueTradingLiveSession,tradingLiveExpiry,LIVE_TRADING_SECONDS } from '../services/live-access';
 import { passkeyLiveEnabled,liveRequestAuthorized,liveTradingExpiresAt,revokePasskeyLiveSession } from '../services/device-live-access';
-import { DEVICE_COOKIE,configuredDeviceSite,readDeviceSession } from '../middleware/device-auth';
-import {matchesDeviceOrigin} from '../services/device-passkeys';
-import {backgroundMarketContinuity,validContinuityContracts} from '../services/ProjectXBackgroundMarketContinuity';
+import { DEVICE_COOKIE } from '../middleware/device-auth';
+import {chartViewLeases,validChartView} from '../services/chart-view-leases';
 
 const live = new Hono<{ Bindings: Env; Variables: AuthContext }>();
 const TRUST_COOKIE='rr_live_trusted';
@@ -285,7 +284,7 @@ live.post('/api/live/mirror-events',async c=>{
   let hub:Awaited<ReturnType<typeof connectUserMirror>>|undefined,lease:ReturnType<typeof projectXUserSessions.acquire>=null;
   const send=async(status:string,reason?:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(reason?{reason}:{})})});};
   const event=(target:string,args:unknown)=>{events.event(target,args);if(target==='GatewayLogout')expireLiveProviderToken(db,id,px.access_token!);wake.notify();};
-  stream.onAbort(()=>{controller.abort();lease?.release();});
+  stream.onAbort(detach);
   try{
    await send('connecting');
    lease=projectXUserSessions.acquire({key:userHubKey,owner:user.id,sourceId:id,version:px.access_token!,token,accounts:known.monitored,providerAuthorized,observe:(target,args)=>recordImportWake(db,ownerId,id,encryptedToken,known.monitored,target,args)},()=>!controller.signal.aborted&&authorized()&&providerAuthorized(),event);
@@ -676,28 +675,20 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
  }finally{chartActive.delete(id);chartNext.set(id,Date.now()+delay);}
 });
 
-// A separate durable read-only grant; never infer background permission from
-// chart visibility, archive enrolment, a Live key, or an existing alert grant.
-live.post('/api/live/market-continuity',async c=>{
- const site=configuredDeviceSite(),db=c.get('db'),owner=c.get('user').id;
- if(!site||!matchesDeviceOrigin(site,c.req.header('Origin'),c.req.header('Host'),c.req.header('Sec-Fetch-Site'))||!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'Trusted passkey session required.'},403);
- const current=()=>readDeviceSession(db,owner,getCookie(c,DEVICE_COOKIE),c.req.header('Host'),site);
- const session=current();if(!session)return c.json({error:'Passkey login required.'},403);
- const body=await c.req.json().catch(()=>null),id=body?.connectionId;
- if(typeof id!=='string'||!id||id.length>128||body.contractIds!==undefined&&(!validContinuityContracts(body.contractIds)||body.confirm!==true))return c.json({error:'Invalid background market selection.'},400);
- const connection=await brokerDb.findById(db,id);
+// Explicit chart stop, scoped to the authenticated owner and opaque view.
+live.post('/api/live/market-view-release',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId,view=body?.view;
+ if(typeof id!=='string'||!id||id.length>128||!validChartView(view))return c.json({error:'Invalid chart view.'},400);
+ const db=c.get('db'),owner=c.get('user').id,connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==owner||connection.broker!=='projectx')return c.json({error:'Live connection unavailable.'},404);
- if(current()?.credentialId!==session.credentialId)return c.json({error:'Session ended.'},403);
- try{
-  const runtime=backgroundMarketContinuity(db,c.env.ENCRYPTION_KEY);
-  if(body.contractIds!==undefined&&!runtime.set(owner,id,session.credentialId,site.origin,body.contractIds))return c.json({error:'Background market selection unavailable.'},409);
-  return c.json(runtime.status(owner,id));
- }catch{return c.json({error:'Background market status unavailable.'},500);}
+ if(!liveRequestAuthorized(c))return c.json({error:'Live access unavailable.'},403);
+ chartViewLeases.release({owner,sourceId:id},view);
+ return c.json({released:true});
 });
 live.post('/api/live/market-events',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,ids=body?.contractIds;
- const continuity=body?.continuity===1;
- if((body?.continuity!==undefined&&!continuity)||body?.transport!=='websocket'||typeof id!=='string'||!id||id.length>128||!Array.isArray(ids)||!ids.length||ids.length>12||!ids.every(x=>typeof x==='string'&&x.length>0&&x.length<=128)||new Set(ids).size!==ids.length)return c.json({error:'Invalid explicit market subscription.'},400);
+ const continuity=body?.continuity===1,view=body?.view;
+ if((view!==undefined&&(!continuity||!validChartView(view)))||(body?.continuity!==undefined&&!continuity)||body?.transport!=='websocket'||typeof id!=='string'||!id||id.length>128||!Array.isArray(ids)||!ids.length||ids.length>12||!ids.every(x=>typeof x==='string'&&x.length>0&&x.length<=128)||new Set(ids).size!==ids.length)return c.json({error:'Invalid explicit market subscription.'},400);
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
  const catalogue=chartCatalogues.get(id);
@@ -718,7 +709,9 @@ live.post('/api/live/market-events',async c=>{
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createProjectXNoticeBuffer(10000,continuity);
   let reason='Provider stream ended';
-  let lease:ProjectXMarketSnapshotLease|null=null;
+  let lease:ProjectXMarketSnapshotLease|null=null,viewLease:ReturnType<typeof chartViewLeases.attach>=null;
+  let transportDetached=false;
+  const detach=()=>{transportDetached=true;controller.abort();if(viewLease){viewLease.detach();events.drain();}else lease?.release();};
   const send=async(status:string,detail?:string,retryAfterMs?:number)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(detail?{reason:detail}:{}),...(retryAfterMs!==undefined?{retryAfterMs}:{})})});};
   stream.onAbort(()=>{controller.abort();lease?.release();});
   const finish=async()=>{
@@ -734,7 +727,13 @@ live.post('/api/live/market-events',async c=>{
   try{
    await send('connecting');
    if(controller.signal.aborted||!authorized())return;
-   lease=projectXMarketSessions.acquire({db,owner:user.id,sourceId:id,username,encryptedToken:px.access_token!,token},ids,()=>!controller.signal.aborted&&authorized(),events.notice);
+   const acquire=(allowed:()=>boolean,notice:Parameters<typeof projectXMarketSessions.acquire>[3])=>projectXMarketSessions.acquire({db,owner:user.id,sourceId:id,username,encryptedToken:px.access_token!,token},ids,allowed,notice);
+   if(validChartView(view)){
+    // Retain only the already-open lease of a revocable passkey session.
+    // Legacy readers still work, but never outlive their transport.
+    viewLease=chartViewLeases.attach({owner:user.id,sourceId:id},view,authorized,()=>passkeyLiveEnabled(c),acquire,events.notice,()=>controller.abort());
+    lease=viewLease?.lease??null;
+   }else lease=acquire(()=>!controller.signal.aborted&&authorized(),events.notice);
    if(!lease){reason='Market subscription unavailable';await finish();return;}
    if(await lease.ready&&!events.ended()&&authorized()&&!events.failed()){
     const baseline=events.initial(ids,lease.snapshot);
@@ -748,7 +747,7 @@ live.post('/api/live/market-events',async c=>{
    }
    await finish();
   }catch(error){reason=liveStreamFailure(error);await finish().catch(()=>{});}
-  finally{controller.abort();lease?.release();}
+  finally{controller.abort();if(viewLease){if(transportDetached&&!events.failed()&&!events.ended())viewLease.detach();else viewLease.close();}else lease?.release();}
  });
 });
 

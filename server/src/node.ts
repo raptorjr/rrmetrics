@@ -14,7 +14,7 @@ import { createScheduledProjectXSyncRequest } from './services/scheduled-project
 import {levelAlertRuntime} from './services/level-alert-runtime';
 import {readImportWake,decideImportWake,confirmImportWake,deferImportWake} from './services/ProjectXImportWake';
 import {backgroundProjectXImports} from './services/ProjectXBackgroundImport';
-import {backgroundMarketContinuity} from './services/ProjectXBackgroundMarketContinuity';
+import {chartViewLeases} from './services/chart-view-leases';
 
 const BROKER_REFRESH_INTERVAL_MS = 60 * 60 * 1000; // hourly
 const PROJECTX_AUTO_SYNC_POLL_INTERVAL_MS = 15 * 1000;
@@ -39,9 +39,7 @@ const main = async () => {
   const importStreams=backgroundProjectXImports(getDb(),env.ENCRYPTION_KEY);
   const pollImportStreams=()=>void importStreams.poll().catch(()=>console.error('[ProjectX import] Background stream check failed.'));
   pollImportStreams();setInterval(pollImportStreams,15000);
-  const chartContinuity=backgroundMarketContinuity(getDb(),env.ENCRYPTION_KEY);
-  const pollChartContinuity=()=>void chartContinuity.poll().catch(()=>console.error('[Chart continuity] Background stream check failed.'));
-  pollChartContinuity();setInterval(pollChartContinuity,5000);
+  setInterval(()=>chartViewLeases.sweep(),5000).unref();
 
   serve({
     fetch: (request) => app.fetch(request, env),

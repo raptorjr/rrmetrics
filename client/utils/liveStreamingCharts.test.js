@@ -92,7 +92,7 @@ test('same-epoch local recovery replaces complete and forming observed candles w
 test('foreground resume recovers a same-epoch forming candle with no extra provider history read', {timeout:10000},async()=>{
  const {createStreamingChartSource}=require('./liveStreamingCharts');
  const controller=new AbortController(),start=Date.parse('2026-12-09T16:00:00Z'),id='CON.F.US.MGC.G27',contract={id,name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true},epoch='same-epoch';
- let now=start+5000,historyReads=0,cycles=0,latest,send;
+ let now=start+5000,historyReads=0,cycles=0,latest,send;const views=[],releases=[];
  const bar=(at,price,volume=1)=>({time:at/1000,open:price,high:price,low:price,close:price,volume});
  const snapshot=(sequence,bars)=>({epoch,sequence,observedSinceMs:start,candidateFromMs:start+60000,invalid:false,bars});
  const batch=(sequence,at,price,volume)=>({status:'connected',events:[{contractId:id,trades:[{ms:at,price,volume:1,epoch,sequence}],quote:null}],updates:[{contractId:id,update:{epoch,sequence,invalid:false,bars:[bar(Math.floor(at/60000)*60000,price,volume)]}}]});
@@ -100,8 +100,8 @@ test('foreground resume recovers a same-epoch forming candle with no extra provi
   if(action==='market-catalogue')return {contracts:[contract]};
   historyReads++;
   return {contractId:id,receivedAt:now,requestedEndAt:now,bars:body.completedMinute!==undefined?[bar(body.completedMinute,100)]:[bar(start-60000,99),bar(start,100)]};
- },readEvents:async(_ids,signal,accept)=>{
-  cycles++;send=accept;
+ },releaseView:view=>releases.push(view),readEvents:async(_ids,signal,accept,view)=>{
+  cycles++;send=accept;views.push(view);
   const s=cycles===1?snapshot(0,[]):snapshot(3,[bar(start+60000,101),bar(start+120000,102),bar(start+180000,103,3)]);
   accept({status:'connected',continuity:1,snapshots:[{contractId:id,snapshot:s}],events:[]});
   await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
@@ -119,5 +119,7 @@ test('foreground resume recovers a same-epoch forming candle with no extra provi
   assert.deepEqual(latest.candles.slice(-3).map(b=>[b.close,b.volume]),[[101,1],[102,1],[103,3]]);
   now+=1000;send(batch(4,now,104,4));await wait(()=>latest.candles.at(-1)?.close===104);
   assert.equal(latest.candles.at(-1).volume,4);assert.equal(latest.livePriceObservation.price,104);assert.equal(historyReads,before);
+  if(views[0]){assert.equal(views[0].id,views[1].id);assert.equal(views[1].revision,views[0].revision+1);assert.deepEqual(releases,[]);}
  }finally{controller.abort();}
+ if(views[0])assert.deepEqual(releases,[{id:views[0].id,revision:views[1].revision+1}]);
 });

@@ -41,7 +41,7 @@ const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimum
 const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3';
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
-function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,requestChartExecutions,visible,resumeRevision=0,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',streamComparisonView,getPracticeFastView,readMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails,onMonitorSettings,monitorSettingsDisabled,mobile=false}){
+function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,requestChartExecutions,visible,resumeRevision=0,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',streamComparisonView,getPracticeFastView,readMarketStream,releaseMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails,onMonitorSettings,monitorSettingsDisabled,mobile=false}){
  const cameraSide=useMobileCameraSide(mobile),[notificationsOpen,setNotificationsOpen]=useState(false),[scannerOpen,setScannerOpen]=useState(false),[liveSettingsOpen,setLiveSettingsOpen]=useState(false);
  const [mobileToolbarExpanded,setMobileToolbarExpanded]=useState(false);
  const [marketByAccount,setMarketByAccount]=useState({});
@@ -99,11 +99,11 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  useEffect(()=>{
   setChartData({markets:[],series:{}});setChartFocus(null);
   if(!chartEnabled){setChartStatus('Charts disconnected');return;}
-  const controller=new AbortController(),create=isStreamingMode(transport)?createStreamingChartSource:createRestChartSource,source=create({request:requestMarket,signal:controller.signal,onChange:setChartData,onStatus:setChartStatus,readEvents:readMarketStream,onRevoked:onStreamRevoked,diagnostics:chartLoadDiagnostics});
+  const controller=new AbortController(),create=isStreamingMode(transport)?createStreamingChartSource:createRestChartSource,source=create({request:requestMarket,signal:controller.signal,onChange:setChartData,onStatus:setChartStatus,readEvents:readMarketStream,releaseView:releaseMarketStream,onRevoked:onStreamRevoked,diagnostics:chartLoadDiagnostics});
   chartLoadDiagnostics.mark('chart source start',{transport});
   sourceRef.current=source;void source.start(layoutRequestRef.current);
   return()=>{controller.abort();source.stop();if(sourceRef.current===source)sourceRef.current=null;};
- },[chartEnabled,connectionId,requestMarket,chartRevision,transport,readMarketStream,onStreamRevoked,chartLoadDiagnostics]);
+ },[chartEnabled,connectionId,requestMarket,chartRevision,transport,readMarketStream,releaseMarketStream,onStreamRevoked,chartLoadDiagnostics]);
  const lastChartResume=useRef(resumeRevision);
  useEffect(()=>{if(lastChartResume.current===resumeRevision)return;lastChartResume.current=resumeRevision;if(chartEnabled&&visible)sourceRef.current?.resume?.();},[resumeRevision,chartEnabled,visible]);
  useEffect(()=>{onChartStatus?.(chartStatus);},[chartStatus,onChartStatus]);

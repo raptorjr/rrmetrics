@@ -49,7 +49,7 @@ function validMinuteSnapshot(s){
  let previous=-1;
  return s.bars.every(b=>{const ms=b?.time*1000;if(!minuteMs(ms)||ms<=previous||ms<s.retainedFromMs||ms>s.capturedAtMs||![b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite)||b.volume<0||b.high<Math.max(b.open,b.close,b.low)||b.low>Math.min(b.open,b.close,b.high))return false;previous=ms;return true;});
 }
-function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fetch,{continuity=false}={}){
+function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fetch,{continuity=false,view}={}){
  const allowed=new Set(contractIds);let baselineSeen=false;
  const validContinuity=b=>{
   if(!continuity)return true;
@@ -69,7 +69,11 @@ function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fe
   }else if(b.updates!==undefined)return false;
   return true;
  };
- return readLiveEvents('market-events',key,{connectionId,contractIds,...(continuity?{continuity:1}:{})},signal,onBatch,b=>typeof b.revoked==='boolean'&&typeof b.overflow==='boolean'&&(b.replaced===undefined||typeof b.replaced==='boolean')&&(b.status!=='rate-limited'||Number.isFinite(b.retryAfterMs)&&b.retryAfterMs>0&&b.retryAfterMs<=86400000)&&Array.isArray(b.events)&&b.events.length<=12&&b.events.every(e=>allowed.has(e?.contractId)&&Array.isArray(e.trades)&&e.trades.length<=10000&&e.trades.every(tick)&&quote(e.quote)&&(e.referenceQuote===undefined||e.referenceQuote!==null&&quote(e.referenceQuote)&&Number.isFinite(e.referenceQuote.previousClose)&&e.referenceQuote.previousClose>0))&&validContinuity(b),fetcher);
+ return readLiveEvents('market-events',key,{connectionId,contractIds,...(continuity?{continuity:1,...(view?{view}:{})}:{})},signal,onBatch,b=>typeof b.revoked==='boolean'&&typeof b.overflow==='boolean'&&(b.replaced===undefined||typeof b.replaced==='boolean')&&(b.status!=='rate-limited'||Number.isFinite(b.retryAfterMs)&&b.retryAfterMs>0&&b.retryAfterMs<=86400000)&&Array.isArray(b.events)&&b.events.length<=12&&b.events.every(e=>allowed.has(e?.contractId)&&Array.isArray(e.trades)&&e.trades.length<=10000&&e.trades.every(tick)&&quote(e.quote)&&(e.referenceQuote===undefined||e.referenceQuote!==null&&quote(e.referenceQuote)&&Number.isFinite(e.referenceQuote.previousClose)&&e.referenceQuote.previousClose>0))&&validContinuity(b),fetcher);
+}
+// Best effort explicit release; a lost request is bounded by server grace.
+function releaseMarketView(connectionId,view,fetcher=fetch){
+ return fetcher('/api/live/market-view-release',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId,view}),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',keepalive:true}).catch(()=>{});
 }
 function mergeStreamTrades(previous,incoming,allowed,max=1000){
  const map=new Map(previous.filter(t=>allowed.has(t.accountId)).map(t=>[t.accountId+':'+t.id,t]));
@@ -113,4 +117,4 @@ function userStreamDiagnostics(previous,batch,receivedAt=Date.now()){
  if(previous&&(batch.count<previous.count||eventKinds.some(k=>d.counts[k]<previous.counts[k])))return previous;
  return {count:batch.count,counts:Object.fromEntries(eventKinds.map(k=>[k,d.counts[k]])),lastEventKind:d.lastEventKind,lastEventAt:batch.lastEventAt,lastEventReceivedAt:batch.count>(previous?.count??0)?receivedAt:previous?.lastEventReceivedAt??null,lastRelayAt:receivedAt,unrecognizedCount:d.unrecognizedCount,subscribedAccountCount:d.subscribedAccountCount,rejectedTrades:batch.rejectedTrades,rejectedOrders:nonnegative(batch.rejectedOrders)?batch.rejectedOrders:null,...(nonnegative(batch.rejectedPositions)?{rejectedPositions:batch.rejectedPositions}:{}),orderRejectionSamples:sanitizeOrderRejections(batch.orderRejectionSamples)};
 }
-module.exports={readMirrorEvents,readMarketEvents,mergeStreamTrades,streamReason,userStreamDiagnostics};
+module.exports={readMirrorEvents,readMarketEvents,releaseMarketView,mergeStreamTrades,streamReason,userStreamDiagnostics};

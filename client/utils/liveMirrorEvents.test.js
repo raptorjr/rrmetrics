@@ -83,3 +83,16 @@ test('versioned market relay validates baseline, sequenced continuation and exac
   [base,base]
  ])await assert.rejects(read(bad),/Invalid event relay batch/);
 });
+
+test('automatic chart view identity and release are scoped same-origin requests',async()=>{
+ const {readMarketEvents,releaseMarketView}=require('./liveMirrorEvents'),view={id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',revision:1};
+ await readMarketEvents(null,'fixture',['MGC'],new AbortController().signal,()=>{},async(url,options)=>{
+  assert.equal(url,'/api/live/market-events');assert.deepEqual(JSON.parse(options.body),{connectionId:'fixture',contractIds:['MGC'],continuity:1,view,transport:'websocket'});
+  return new Response('data: '+JSON.stringify({status:'connected',revoked:false,overflow:false,events:[],continuity:1,snapshots:[{contractId:'MGC',snapshot:null}]})+'\n\n',{headers:{'Content-Type':'text/event-stream'}});
+ },{continuity:true,view});
+ await releaseMarketView('fixture',{...view,revision:2},async(url,options)=>{
+  assert.equal(url,'/api/live/market-view-release');assert.equal(options.keepalive,true);assert.equal(options.credentials,'same-origin');
+  assert.deepEqual(JSON.parse(options.body),{connectionId:'fixture',view:{...view,revision:2}});
+  return new Response('{}');
+ });
+});

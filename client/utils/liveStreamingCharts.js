@@ -65,7 +65,10 @@ function applyObservedUpdate(channel,update,trades){
  for(const b of update.bars)if(b.time*1000>=channel.cutoff&&!channel.series.reconcile(b))return false;
  channel.sequence=sequence;return true;
 }
-function createStreamingChartSource({request,readEvents,signal,onChange,onStatus,onRevoked,now=Date.now,diagnostics=null}){
+function createStreamingChartSource({request,readEvents,releaseView,signal,onChange,onStatus,onRevoked,now=Date.now,diagnostics=null}){
+ const viewId=typeof globalThis.crypto?.randomUUID==='function'?globalThis.crypto.randomUUID():null;let revision=0;
+ const nextView=()=>viewId?{id:viewId,revision:++revision}:undefined;
+ const release=()=>{if(viewId&&revision>0)void releaseView?.(nextView());};
  let markets=[],history={},streamed={},archives={},visible=[],started=false,stopped=false,cycle=null,restartTimer=null,closureTimer=null,revoked=false;
  const recovery=createMarketReconnectPolicy(now);
  const alive=()=>!stopped&&!signal.aborted;
@@ -76,7 +79,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
  const closed=()=>allScheduledClosed(selectedMarkets(),now());
  function halt(){if(cycle){cycle.controller.abort();clearInterval(cycle.timer);cycle=null;}}
  function mark(status,recovering=false){streamed=Object.fromEntries(Object.entries({...history,...streamed}).map(([symbol,item])=>[symbol,{...item,status,dailyChangeRecovering:recovering,livePriceObservation:null}]));publish();onStatus(status);}
- function stop(){if(stopped)return;stopped=true;clearTimeout(restartTimer);clearTimeout(closureTimer);halt();rest.stop();signal.removeEventListener('abort',stop);}
+ function stop(){if(stopped)return;stopped=true;clearTimeout(restartTimer);clearTimeout(closureTimer);halt();release();rest.stop();signal.removeEventListener('abort',stop);}
  signal.addEventListener('abort',stop,{once:true});
  function fail(c,status){if(!current(c))return;mark(status);halt();}
  function waitForOpen(){
@@ -223,7 +226,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
    update(c);
   },250);
   try{
-   await readEvents([...byContract.keys()],controller.signal,b=>accept(c,b));
+   await readEvents([...byContract.keys()],controller.signal,b=>accept(c,b),nextView());
    if(current(c))interrupted(c,'WebSocket disconnected — event relay ended');
   }catch(error){
    if(!current(c))return;
@@ -244,7 +247,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
  function setVisible(symbols){
   const next=[...new Set(symbols)].sort();
   if(next.join('\x00')===visible.join('\x00'))return;
-  visible=next;rest.setVisible(next);schedule();
+  visible=next;rest.setVisible(next);schedule();if(!next.length)release();
  }
  async function start(initialLayout=null){
   await rest.start(initialLayout);if(!alive())return;

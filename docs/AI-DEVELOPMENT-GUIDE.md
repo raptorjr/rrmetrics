@@ -592,3 +592,7 @@ Opt Live into versioned market relay, add compact authoritative observed candle 
 ### 2026-12-15 — RESUME-01 background market grant and integration acceptance
 
 Default-off, device-bound per-source selection of up to six exact active deliveries via Connections → Background chart data, shared process-owned Market Hub lease, no new auth/order authority, replacement revokes grant. Fixture tests retain server history with every browser detached and check same-epoch resume, forming candle and zero extra provider reads. Full CI and physical iPhone/Practice verification required. No automatic rollover; longer/unverified gaps fall back to history. Shared revision 17778fe.
+
+### 2026-12-15 — Owner correction: seamless chart continuity
+
+Supersede the previous manual background market grant. Live chart demand automatically retains only each view's exact subscribed deliveries across transient transport loss; shared hub combines devices, changes demand when charts change, and releases explicit stops or expired/revoked views. Initial grace 120 minutes, bounded by existing passkey/session/token authorization; no independent background subscription, login or unattended reconnect. No settings or six-market selection. Existing dormant grant data left untouched. Tests cover phone-only gold, desktop three-market union, reattachment, market switching, stale revisions, stop, revocation and expiry. CI pending; physical iPhone acceptance still required. Shared revision 17778fe.
