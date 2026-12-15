@@ -276,8 +276,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
      if(batch.orderOverflow||batch.positionOverflow||!Array.isArray(batch.orders)||!Array.isArray(batch.positions)||!diagnostics||diagnostics.lastRelayAt!==receivedAt||diagnostics.rejectedOrders!==0||diagnostics.rejectedPositions!==0||diagnostics.unrecognizedCount!==0||diagnostics.rejectedTrades!==0||batch.truncated)health.unsafe=true;
      health.diagnostics=diagnostics;
      tradingTrace.record('user-batch',{status:batch.status,orderCount:batch.orders?.length,positionCount:batch.positions?.length,tradeCount:batch.trades?.length,rejectedOrders:batch.rejectedOrders,rejectedPositions:batch.rejectedPositions,orderOverflow:batch.orderOverflow,positionOverflow:batch.positionOverflow,dirty:batch.dirty,unsafe:health.unsafe,baselineReady:health.baselineReady,eventAgeMs:Number.isFinite(batch.lastEventAt)?receivedAt-batch.lastEventAt:undefined});
-     for(const o of (batch.orders??[]).slice(0,100))tradingTrace.record('order-event',{order:o.id,parent:o.parentOrderId,linked:o.linkedOrderId,statusCode:o.status,type:o.type,side:o.side,size:o.size,fillVolume:o.fillVolume,sourceMs:o.updatedAt});
-     for(const p of (batch.positions??[]).slice(0,100))tradingTrace.record('position-event',{position:p.id,side:p.side,size:p.size,sourceMs:p.updatedAt});
+     tradingTrace.recordUserBatchRows(tradingTrace,batch);
       patch(s,old=>({userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · '+streamReason(batch.reason),userDiagnostics:userStreamDiagnostics(old.userDiagnostics,batch,receivedAt)}));
      if(batch.status==='connected'&&Array.isArray(batch.orders)&&!batch.orderOverflow){
       if(!s.orderProjection.apply(s.snapshot,batch.orders,receivedAt)){health.unsafe=true;s.orderProjection.reset();}

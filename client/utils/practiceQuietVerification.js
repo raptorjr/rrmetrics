@@ -32,15 +32,15 @@ function verificationFailure(error,attempt){
  const reason=http?'http':m==='Practice execution not ready.'?'scope-not-ready':m==='REST request timed out'?'timeout':m.startsWith('Browser network request blocked or failed')?'network':m==='Cancelled'?'cancelled':m==='Invalid JSON response'?'invalid-json':m.startsWith('Provider rejected request')?'provider-rejected':m.startsWith('Native order query')?'native-query-validation':m==='Protected close evidence unavailable.'?'child-evidence-unavailable':m==='Complete working and suspended order state unavailable.'?'incomplete-open-book':m==='Practice account unavailable.'?'account-unavailable':m.includes('reservation')||m.startsWith('Another device')?'reservation':m==='Practice execution locked.'?'execution-locked':'unknown';
  return {attempt,stage,reason,...(route?{route}:{}),...(http?{httpStatus:Number(http[1])}:{})};
 }
-async function verifyAcknowledgedInBackground({reconcile,canRetry,continuePending,active=()=>true,delay=wait,wake}){
+async function verifyAcknowledgedInBackground({reconcile,canRetry,continuePending,active=()=>true,delay=wait,wake,operation}){
  let attempts=0,last=null,error=false;const failures=[];
  const details=()=>failures.length?{failures:[...failures]}:{};
- const read=async()=>{attempts++;tradingTrace.record('verify-start',{attempt:attempts});try{last=await reconcile();error=false;tradingTrace.record('verify-end',{attempt:attempts,outcome:last?.outcome,locked:last?.locked});}catch(e){last=null;error=true;const failure=verificationFailure(e,attempts);failures.push(failure);tradingTrace.record('verify-failure',{...failure,statusCode:failure.httpStatus});}};
+ const read=async()=>{attempts++;tradingTrace.record('verify-start',{operation,attempt:attempts});try{last=await reconcile();error=false;tradingTrace.record('verify-end',{operation,attempt:attempts,outcome:last?.outcome,locked:last?.locked});}catch(e){last=null;error=true;const failure=verificationFailure(e,attempts);failures.push(failure);tradingTrace.record('verify-failure',{operation,...failure,statusCode:failure.httpStatus});}};
  if(!active())return {aborted:true,attempts};
  await read();
  if(!active())return {aborted:true,attempts};
  if((error||!last?.outcome||last.locked)&&canRetry?.()===true){
-  tradingTrace.record('verify-wait',{delayMs:150});await (wake?.delay??delay)(150);
+  tradingTrace.record('verify-wait',{operation,delayMs:150});await (wake?.delay??delay)(150);
   if(!active())return {aborted:true,attempts};
   if(canRetry?.()===true)await read();
  }
@@ -49,7 +49,7 @@ async function verifyAcknowledgedInBackground({reconcile,canRetry,continuePendin
  // continue after a read error or a changed/unknown account book.
  for(const ms of [2000,6000,12000,15000]){
   if(!active()||error||last?.outcome&&!last.locked||canRetry?.()!==true||continuePending?.()!==true)break;
-  tradingTrace.record('verify-wait',{delayMs:ms});await (wake?.delay??delay)(ms);
+  tradingTrace.record('verify-wait',{operation,delayMs:ms});await (wake?.delay??delay)(ms);
   if(!active()||canRetry?.()!==true||continuePending?.()!==true)break;
   await read();
  }

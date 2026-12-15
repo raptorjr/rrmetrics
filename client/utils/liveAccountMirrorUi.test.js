@@ -160,7 +160,7 @@ test('Practice acknowledgment hands off read-only verification without retrying 
  assert.ok(submit.indexOf('await s.confirmPracticeCommand')<submit.indexOf('void settleAcknowledged'));
  assert.ok(submit.includes("verifyAcknowledgedInBackground({reconcile:()=>s.reconcile(),"));
  assert.ok(submit.includes("canRetry:()=>s.canRetryVerification()&&!s.requestReport?.()?.lastRateLimit,"));
- assert.ok(submit.includes("continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active,wake:task.wake})"));
+ assert.ok(submit.includes("continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active,wake:task.wake,operation:task.operation})"));
  assert.match(submit,/Verification unavailable/);
 });
 

@@ -6,3 +6,9 @@ test('recording retains prehistory, chronology, aliases and a frozen bounded exp
  const report=r.report();assert.equal(report.recording,false);assert.equal(report.events.length,5);assert.equal(report.events[0].order,report.events[3].order);assert.equal(report.events[4].outcome,'native-target-filled');assert.ok(report.dropped>0);assert.ok(!/987654321|87654321|7777777|secret|do-not-copy/.test(JSON.stringify(report)));assert.deepEqual(report.events.map(e=>e.seq),[1,2,3,4,5]);r.start();assert.equal(r.status().recording,true);
 });
 test('ring expires old events and only accepts fixed vocabulary',()=>{let at=100000;const r=createTradingRecorder({wall:()=>at,mono:()=>at,preMs:10});r.record('action',{action:'place'});at+=20;r.record('secret-event',{action:'place'});r.record('request-end',{route:'https://private',statusCode:200});assert.equal(r.report().events.length,1);assert.equal(r.report().events[0].route,undefined);});
+
+test('normalized relay envelopes preserve terminal lifecycle and position removal while omitting real identifiers',()=>{
+ const {recordUserBatchRows}=require('./tradingDiagnostics');const r=createTradingRecorder();
+ recordUserBatchRows(r,{orders:[{id:987654321,accountId:9999999,status:1,updatedAt:100,order:{id:987654321,type:1,side:'Sell',size:1,fillVolume:0,parentOrderId:8888888,linkedOrderId:7777777,limitPrice:3780}},{id:987654321,status:2,updatedAt:200,order:null,terminalDetails:{type:1,side:'Sell',size:1,fillVolume:1,limitPrice:3779}}],positions:[{id:6666666,createdAt:100,position:{side:'Long',size:2,averagePrice:3780}},{id:6666666,createdAt:100,position:null}]});
+ const [a,b,c,d]=r.report().events;assert.equal(a.order,b.order);assert.equal(a.statusCode,1);assert.equal(b.fillVolume,1);assert.equal(b.terminal,true);assert.equal(c.size,2);assert.equal(d.position,c.position);assert.equal(d.size,0);assert.ok(!/987654321|9999999|8888888|7777777|6666666/.test(JSON.stringify(r.report())));
+});

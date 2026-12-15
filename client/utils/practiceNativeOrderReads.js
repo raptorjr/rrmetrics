@@ -20,7 +20,7 @@ async function readNativeOrderSet({context,ids,parents=false,query,lookup,now=Da
 }
 // Only allowlisted endpoint counts and rate-limit status. Never record
 // request/response bodies, headers, credentials, IDs, or prices.
-function createPracticeRequestTrace(fetcher,now=Date.now,observe){
+function createPracticeRequestTrace(fetcher,now=Date.now,observe,getOperation){
  const records=[];let last429=null;
  const routes=new Set(['Auth/loginKey','Account/search','Contract/searchById','Order/v2/query','Order/searchOpen','Position/searchOpen','Order/searchById','Order/search','Trade/search','Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract']);
  const prune=at=>{while(records.length&&(records[0].at<=at-60000||records.length>1000))records.shift();};
@@ -29,9 +29,9 @@ function createPracticeRequestTrace(fetcher,now=Date.now,observe){
   if(!routes.has(name))return fetcher(url,options);
   const notify=(event,delay)=>{try{observe?.(name,event,delay);}catch{}};
   prune(at);records.push({at,route:name});prune(at);notify('attempt');
-  const request=tradingTrace.nextRequest();tradingTrace.record('request-start',{request,route:name});
-  let response;try{response=await fetcher(url,options);}catch(error){tradingTrace.record('request-error',{request,route:name,durationMs:now()-at});throw error;}
-  tradingTrace.record('request-end',{request,route:name,durationMs:now()-at,statusCode:response?.status,success:response?.ok});
+  const request=tradingTrace.nextRequest();let operation;try{operation=getOperation?.();}catch{}tradingTrace.record('request-start',{request,operation,route:name});
+  let response;try{response=await fetcher(url,options);}catch(error){tradingTrace.record('request-error',{request,operation,route:name,durationMs:now()-at});throw error;}
+  tradingTrace.record('request-end',{request,operation,route:name,durationMs:now()-at,statusCode:response?.status,success:response?.ok});
   if(response?.status===429){last429={route:name,at:now()};const raw=response.headers?.get?.('Retry-After')??'',ms=/^\d+$/.test(raw.trim())?Number(raw)*1000:raw?Date.parse(raw)-now():0;notify('rate-limit',Math.max(60000,Math.min(86400000,Number.isFinite(ms)?Math.ceil(ms):0)));}
   return response;
  };

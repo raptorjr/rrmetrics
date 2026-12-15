@@ -3,8 +3,8 @@
 const ROUTES=new Set(['Auth/loginKey','Account/search','Contract/searchById','Order/v2/query','Order/searchOpen','Position/searchOpen','Order/searchById','Order/search','Trade/search','Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract']);
 const KINDS=new Set(['place','modify','modifyTrail','cancel','close','partialClose','breakeven','protectedAdd','protectedReduce','protectedClose','nativeGroupClose','nativeGroupReduce','nativeTargetExit','nativeUnitEntry','nativeUnitMove']);
 const OUTCOMES=new Set(['working','modified','cancelled','filled','flat-confirmed','partially-filled-working','partially-filled-terminal','protected-reduced','protected-increased','protected-flat-confirmed','native-target-filled','native-unit-filled','native-unit-moved','native-batch-moved','rejected','expired','reduced','cancelled-with-linked-orders']);
-const NUM=['durationMs','request','operation','quantity','size','type','statusCode','fillVolume','orderCount','positionCount','tradeCount','rejectedOrders','rejectedPositions','orderConflicts','positionConflicts','orderRejected','positionRejected','eventAgeMs','relayAgeMs','ageMs','previewMs','stateMs','authorizationMs','providerMs','totalMs','actionToAckMs','gestureToAckMs','verificationMs','gestureToVerificationMs','verificationAttempts','previousQuantity','currentQuantity','verifiedGroups','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','targetFillOffsetTicks','originalLimitOffsetTicks','attempt','delayMs','marketAgeMs','marketPrice','bid','ask','sourceMs','generation'];
-const BOOL=['chartRelease','ready','blocked','busy','settling','connected','marketReady','stale','available','acknowledged','locked','targetStillWorking','singlePairExitObserved','orderOverflow','positionOverflow','unsafe','baselineReady','dirty','success','fresh'];
+const NUM=['durationMs','request','operation','quantity','size','type','statusCode','fillVolume','orderCount','positionCount','tradeCount','rejectedOrders','rejectedPositions','orderConflicts','positionConflicts','orderRejected','positionRejected','eventAgeMs','relayAgeMs','ageMs','previewMs','stateMs','authorizationMs','providerMs','totalMs','actionToAckMs','gestureToAckMs','verificationMs','gestureToVerificationMs','verificationAttempts','previousQuantity','currentQuantity','verifiedGroups','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','targetFillOffsetTicks','originalLimitOffsetTicks','attempt','delayMs','marketAgeMs','marketPrice','bid','ask','sourceMs','generation','receivedAt','limitPrice','stopPrice','filledPrice','averagePrice'];
+const BOOL=['chartRelease','ready','blocked','busy','settling','connected','marketReady','stale','available','acknowledged','locked','targetStillWorking','singlePairExitObserved','orderOverflow','positionOverflow','unsafe','baselineReady','dirty','success','fresh','terminal','detailPresent'];
 const WORDS={
  action:KINDS,route:ROUTES,outcome:OUTCOMES,
  status:new Set(['connecting','connected','disconnected','revoked','ok','error','timeout','unavailable','denied','limited','wake','matched','different','stream incomplete','stream stale','stream unavailable','native target receipt not evaluated']),
@@ -40,5 +40,18 @@ function createTradingRecorder({wall=Date.now,mono=()=>typeof performance!=='und
  function report(){const src=capture??frozen;return {schema:'rr-trading-trace-v1',clockOriginUtc:new Date(startedAt).toISOString(),recording:!!capture,startedAt:src?.startedAt??null,endedAt:src?.endedAt??null,dropped:capture?dropped:frozen?.dropped??0,scope:'browser document; aliases local to this report; no provider payloads or credentials',events:(src?.events??ring).map(e=>({...e}))};}
  return {record,start,stop,report,status:()=>({recording:!!capture,count:(capture??frozen)?.events.length??ring.length,dropped:capture?dropped:frozen?.dropped??0}),nextOperation:()=>++op,nextRequest:()=>++request};
 }
+// The relay uses envelopes, not bare orders/positions. Explicit terminal
+// removals have no working object; never inherit stale details.
+function recordUserBatchRows(trace,batch){
+ for(const o of (Array.isArray(batch?.orders)?batch.orders:[]).slice(0,100)){
+  if(!o||typeof o!=='object')continue;
+  const f=o.order??o.terminalDetails;
+  trace.record('order-event',{order:o.id,parent:f?.parentOrderId,linked:f?.linkedOrderId,statusCode:o.status,type:f?.type,side:f?.side,size:f?.size,fillVolume:f?.fillVolume,limitPrice:f?.limitPrice,stopPrice:f?.stopPrice,filledPrice:f?.filledPrice,sourceMs:o.updatedAt,terminal:o.order===null,detailPresent:!!f});
+ }
+ for(const p of (Array.isArray(batch?.positions)?batch.positions:[]).slice(0,100)){
+  if(!p||typeof p!=='object')continue;
+  trace.record('position-event',{position:p.id,side:p.position?.side,size:p.position===null?0:p.position?.size,averagePrice:p.position?.averagePrice,sourceMs:p.createdAt,terminal:p.position===null,detailPresent:!!p.position});
+ }
+}
 const recorder=createTradingRecorder();
-module.exports={createTradingRecorder,...recorder};
+module.exports={createTradingRecorder,recordUserBatchRows,...recorder};
