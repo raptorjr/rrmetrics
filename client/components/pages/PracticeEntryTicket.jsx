@@ -12,7 +12,7 @@ const {protectedControlCandidate,protectedMarketAction,protectedCloseAvailable,p
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
 const {formatMarketPrice}=require('../../utils/marketPriceFormat');
 const {comparePracticeStream}=require('../../utils/practiceStreamComparison');
-const {verifyAcknowledgedInBackground}=require('../../utils/practiceQuietVerification');
+const {verifyAcknowledgedInBackground,nativeTargetMirrorWake}=require('../../utils/practiceQuietVerification');
 const {skipPracticeConfirmation}=require('../../utils/practiceConfirmationPreferences');
 const {trailLevelTicks,distanceTicks}=require('../../utils/practiceTrailingStop');
 const {bracketFields,bracketRequested,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS}=require('../../utils/practiceNativeBrackets');
@@ -318,6 +318,15 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
   }catch{if(controller.current===c&&!c.signal.aborted)setError('Reconciliation unavailable. Check TopstepX; do not repeat the order.');}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
  }
+ // Mirror-driven wake, at most once per exact unresolved attempt in
+ // this mounted scope. Reconcile remains authoritative and read-only.
+ const lastNativeMirrorWake=useRef(null);
+ const nativeMirrorWake=nativeTargetMirrorWake({record:recovery?.record,accountId,contractId,position,orders,fresh:ready&&accountAvailable&&!staleSnapshot});
+ useEffect(()=>{
+  if(!nativeMirrorWake||lastNativeMirrorWake.current===nativeMirrorWake||!blocked||busy||settling||!connected||running.current||settlingRef.current||!session.current?.canReconcile()||session.current.requestReport?.()?.lastRateLimit||!readReady({accountId,contractId}))return;
+  lastNativeMirrorWake.current=nativeMirrorWake;
+  void reconcile();
+ },[nativeMirrorWake,blocked,busy,settling,connected,ready,accountId,contractId]);
  const changeQuantity=value=>{if(!ticketPrefsReady||!Number.isSafeInteger(value)||value<1||value>maxQuantity||value===quantityRef.current)return;quantityRef.current=value;setQuantity(value);saveDraft({quantity:value});};
  const savePresets=async()=>{const values=presetDraft.map(Number);if(!validPresets(values)){setError('Presets must be five whole numbers from 1 to '+PRESET_MAX+'.');return;}if(presetSaveRef.current||!ticketPrefsReady)return;presetSaveRef.current=true;setSavingPresets(true);try{const saved=await saveTicketPreferences(authFetch,{presets:values});if(prefsAlive.current){setQuantityPresets(saved.presets);setEditingPresets(false);setError('');setTicketPrefsError('');}}catch{if(prefsAlive.current)setError('Could not save shared presets. Previous presets retained; retry.');}finally{presetSaveRef.current=false;if(prefsAlive.current)setSavingPresets(false);}};
  return <>

@@ -39,3 +39,19 @@ test('extended observation stops on changed protection, read failure, scope disp
   if(reason==='disposed')assert.equal(result.aborted,true);else assert.ok(result.problem);
  }
 });
+
+
+test('late native target mirror change requests one exact read-only reconciliation trigger',()=>{
+ const {nativeTargetMirrorWake}=require('./practiceQuietVerification');
+ for(const type of [1,2])for(const count of [1,2]){
+  const accountId=7,contractId='CON.F.US.MGC.G27',old={id:77,size:count,type};
+  const children=Array.from({length:count},(_,i)=>[{id:i*10+1,type:1,size:1,parentOrderId:i+1,linkedOrderId:i*10+2},{id:i*10+2,type:4,size:1,parentOrderId:i+1}]).flat();
+  const record={sentAt:1000,acknowledged:true,orderId:1,command:{route:'Order/modify',nativeTargetExit:true,protectedClose:true,body:{orderId:1}},context:{accountId,contractId,positions:[old],orders:children}};
+  const position=count===1?null:{providerId:77,marketKey:contractId,quantity:count-1,direction:type===1?'long':'short'};
+  const orders=children.slice(2).map(o=>({providerId:o.id,marketKey:contractId}));
+  const a={record,accountId,contractId,position,orders,fresh:true};
+  const key=nativeTargetMirrorWake(a);assert.ok(key);assert.equal(nativeTargetMirrorWake(a),key);
+  assert.notEqual(nativeTargetMirrorWake({...a,record:{...record,sentAt:1001}}),key);
+  for(const patch of [{fresh:false},{accountId:8},{record:{...record,acknowledged:false}},{position:{providerId:77,marketKey:contractId,quantity:count,direction:type===1?'long':'short'}},{orders:[...orders,{providerId:1,marketKey:contractId}]},{orders:[...orders,{providerId:99,marketKey:contractId}]}])assert.equal(nativeTargetMirrorWake({...a,...patch}),null);
+ }
+});

@@ -1540,3 +1540,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Remove both chart-specific TP-crossing confirmation dialogs per owner instruction; the explicit one-contract Practice chart drop uses the existing exact-ticket guarded submission and reconciliation. Manual diagnostic review and unrelated confirmation preferences remain unchanged.
 
 - Extend bounded read-only verification of an acknowledged still-working native TP when exact original protection is intact; keep the durable interlock and terminal checks, stop on discrepancy or throttling. See E-CHART-04.
+
+- Use fresh account mirror evidence of a late native TP reduction to wake the existing read-only exact verifier once per unresolved attempt. Record verified short chart reduction and remaining latency issue in E-CHART-05.

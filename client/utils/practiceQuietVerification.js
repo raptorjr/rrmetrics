@@ -27,4 +27,19 @@ async function verifyAcknowledgedInBackground({reconcile,canRetry,continuePendin
  const problem=outcome==='rejected'?'Provider rejected the order.':outcome==='expired'?'Order expired.':outcome==='partially-filled-terminal'?'Order partially filled; remainder is no longer working. Check the remaining position.':null;
  return {attempts,outcome,problem};
 }
-module.exports={verifyAcknowledgedInBackground};
+// Existing read-only mirror data may wake verification after the bounded
+// observation window. It never proves a fill or clears the durable lock.
+function nativeTargetMirrorWake({record,accountId,contractId,position,orders,fresh}){
+ const cmd=record?.command,c=record?.context;
+ if(!fresh||record?.acknowledged!==true||cmd?.nativeTargetExit!==true||cmd.protectedClose!==true||cmd.route!=='Order/modify'||!c||c.accountId!==accountId||c.contractId!==contractId||!Number.isFinite(record.sentAt)||!Array.isArray(c.positions)||c.positions.length!==1||!Array.isArray(c.orders)||!Array.isArray(orders))return null;
+ const old=c.positions[0],target=c.orders.find(o=>o.id===cmd.body?.orderId&&o.type===1);
+ if(!target||record.orderId!==target.id||!Number.isSafeInteger(old.size)||old.size<1||target.size!==1||c.orders.length!==2*old.size)return null;
+ const siblings=c.orders.filter(o=>o.type===4&&o.parentOrderId===target.parentOrderId&&(o.linkedOrderId===target.id||target.linkedOrderId===o.id));
+ if(siblings.length!==1)return null;
+ const remaining=old.size-1;
+ if(remaining?(!position||position.providerId!==old.id||position.quantity!==remaining||position.marketKey!==contractId||position.direction!==(old.type===1?'long':'short')):!!position)return null;
+ const survivorIds=c.orders.filter(o=>o.id!==target.id&&o.id!==siblings[0].id).map(o=>o.id);
+ if(orders.length!==survivorIds.length||new Set(orders.map(o=>o.providerId)).size!==orders.length||!orders.every(o=>o.marketKey===contractId&&survivorIds.includes(o.providerId)))return null;
+ return JSON.stringify([accountId,contractId,record.sentAt,target.id]);
+}
+module.exports={verifyAcknowledgedInBackground,nativeTargetMirrorWake};
