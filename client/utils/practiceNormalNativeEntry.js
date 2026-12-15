@@ -45,4 +45,20 @@ function nativeCloseUnitAction({position:p,orders,price,spec}){
  if(!Number.isSafeInteger(level)||level>=old||mark-level<1-1e-6||mark-level>20+1e-6)return null;
  return {kind:'nativeTargetExit',positionId:p.providerId,orderId:tp.providerId,expectedPrice:tp.rawPrice,price:Number((dir*level*tick).toPrecision(14)),marketPrice:price,nativeBracketConfirmed:true};
 }
-module.exports={nativeEntryAction,validNativeEntryPreference,nativeCloseUnitAction};
+// Bind a whole-position gesture to the exact visible position and child
+// identities/prices. The direct adapter independently compares the full book.
+function nativeCloseBookKey(position,orders){
+ if(!position||!Array.isArray(orders)||!Number.isFinite(position.entryPrice))return null;
+ return JSON.stringify([position.providerId,position.direction,position.quantity,position.entryPrice,orders.map(o=>[o.providerId,o.parentOrderId,o.linkedOrderId??null,o.providerType,o.providerStatus,o.direction,o.quantity,o.fillVolume,o.rawPrice]).sort((a,b)=>a[0]-b[0])]);
+}
+function nativeCloseRequest(state){
+ if(!nativeCloseUnitAction(state))return null;
+ const bookKey=nativeCloseBookKey(state.position,state.orders);
+ return bookKey?{positionId:state.position.providerId,quantity:state.position.quantity,bookKey}:null;
+}
+function nativeCloseState(context,price){
+ const p=context?.positions?.length===1?context.positions[0]:null;
+ if(!p||!Array.isArray(context.orders)||![1,2].includes(p.type)||p.accountId!==context.accountId||p.contractId!==context.contractId||context.orders.some(o=>o.accountId!==context.accountId||o.contractId!==context.contractId||![0,1].includes(o.side)))return null;
+ return {position:{providerId:p.id,direction:p.type===1?'long':'short',quantity:p.size,entryPrice:p.averagePrice},orders:context.orders.map(o=>({providerId:o.id,parentOrderId:o.parentOrderId,linkedOrderId:o.linkedOrderId,providerType:o.type,providerStatus:o.status,direction:o.side===0?'long':'short',quantity:o.size,fillVolume:o.fillVolume,rawPrice:o.type===1?o.limitPrice:o.stopPrice})),price,spec:{tickSize:context.tickSize}};
+}
+module.exports={nativeEntryAction,validNativeEntryPreference,nativeCloseUnitAction,nativeCloseRequest,nativeCloseState};

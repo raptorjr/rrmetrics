@@ -1554,3 +1554,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - G1: integrate one-contract native fixed OCO market entry and same-side add into normal Practice ticket and chart menus; save distances per instrument, keep Auto OCO attestation scope-local and existing guarded review. Extend rejection price-field diagnostics. E-CHART-10.
 
 - G1-UX: skip repeat normal native entry modal, recognize exact unpriced suspended native child lifecycle, reuse guarded entry context for fresh book recheck, bulk prior child evidence, add bounded explicit native close-one control. Full one-click native flatten pending.
+
+- Replace close-one UI with guarded bounded native Close position gesture: independently verify each pair before another exit; stop and report partial progress on uncertainty. No automated resume.

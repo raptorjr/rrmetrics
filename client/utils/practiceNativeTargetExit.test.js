@@ -236,3 +236,23 @@ test('only an exact still-working protected native amendment qualifies for exten
   assert.equal(pendingTarget(f.ack,working,working.orders.map(o=>o.id===21?{...o,stopPrice:o.stopPrice+.1}:o)),false);
  }
 });
+
+test('one explicit native close flattens up to three exact original pairs, verifying each before the next send; stops on incomplete proof',async()=>{
+ const {nativeCloseRequest,nativeCloseState}=require('./practiceNormalNativeEntry');
+ for(const short of [false,true])for(const count of [1,2,3])for(const failProof of [false,true]){
+  const f=fixture(short,count);let state=f.original,evidence=[],sends=[],clears=0;
+  const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>3780,readProtectedCloseEvidence:async()=>evidence,send:async(route,body)=>{
+   assert.equal(route,'Order/modify');assert.equal(sends.length,clears);sends.push(body);
+   const chosen=state.orders.find(o=>o.id===body.orderId),parent=chosen.parentOrderId,prior=state;
+   state={...state,positions:state.positions[0].size>1?[{...state.positions[0],size:state.positions[0].size-1}]:[],orders:state.orders.filter(o=>o.parentOrderId!==parent)};
+   evidence=prior.orders.map(o=>o.id===chosen.id?{...o,status:2,limitPrice:body.limitPrice,filledPrice:3780,fillVolume:1}:o.parentOrderId===parent&&!failProof?{...o,status:3}:o);
+   return {success:true,errorCode:0};
+  },onVerified:()=>clears++});
+  const request=nativeCloseRequest(nativeCloseState(state,3780));assert.ok(request);
+  await assert.rejects(engine.closeNativePosition({...request,bookKey:'old'}));assert.equal(sends.length,0);
+  const result=await engine.closeNativePosition(request);
+  assert.equal(sends.length,failProof?1:count);assert.equal(clears,failProof?0:count);
+  assert.equal(result.outcome,failProof?null:'native-position-closed');assert.equal(result.locked,failProof);assert.equal(result.completedSteps,failProof?0:count);
+  if(!failProof){assert.deepEqual(state.positions,[]);assert.deepEqual(state.orders,[]);}
+ }
+});

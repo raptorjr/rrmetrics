@@ -9,6 +9,7 @@ const {createNativeGroupInspector}=require('./practiceNativeGroupInspector');
 const nativeGroupClose=require('./practiceNativeGroupClose');
 const nativeUnitEntry=require('./practiceNativeUnitEntry');
 const nativeUnitMove=require('./practiceNativeUnitMove');
+const {nativeCloseUnitAction,nativeCloseRequest,nativeCloseState}=require('./practiceNormalNativeEntry');
 const {readNativeOrderSet,createPracticeRequestTrace}=require('./practiceNativeOrderReads');
 const {captureNativeMoveWatermark,nativeMoveReceipt}=require('./practiceNativeMoveReceipt');
 const {nativeBatchCapacity}=require('./practiceNativeBatchCapacity');
@@ -434,6 +435,39 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   diagnostic=report;
   return {outcome,completedSteps,totalSteps,locked:uncertain,reason};
  }
+ // One explicit close gesture holds the existing exclusive device reservation.
+ // No direct position-close, opposite entry, orphan cleanup, retry, or replay.
+ // Each completed step must independently prove the exact sibling cancellation
+ // and unchanged survivors before a subsequent unit is even considered.
+ async function closeNativePosition(request){
+  ready();resetAttempt();
+  if(!request||!id(request.positionId)||!Number.isSafeInteger(request.quantity)||request.quantity<1||request.quantity>3||typeof request.bookKey!=='string')fail('Invalid native close request.');
+  const totalSteps=request.quantity,until=now()+45000;
+  let completedSteps=0,reason=null,baseline;
+  busy=true;
+  try{baseline=await read();}finally{busy=false;}
+  const first=nativeCloseRequest(nativeCloseState(baseline,getTrailMarketPrice?.())??{});
+  if(!first||first.positionId!==request.positionId||first.quantity!==totalSteps||first.bookKey!==request.bookKey)fail('Native close book changed. No order sent.');
+  for(let i=0;i<totalSteps;i++){
+   try{
+    if(!active()||now()>=until)fail('Native close expired.');
+    const display=nativeCloseState(baseline,getTrailMarketPrice?.());
+    const action=display&&nativeCloseUnitAction(display);
+    if(!action||action.positionId!==request.positionId||display.position.quantity!==totalSteps-i)fail('Native close book or market changed.');
+    const ticket=review(action,preparePracticeCommand(action,baseline),baseline);
+    await confirmPracticeCommand(ticket,until);
+    const verified=await reconcile({release:true});
+    if(verified.outcome!=='native-target-filled'||verified.locked){reason='unverified-step';break;}
+    completedSteps++;
+    baseline=verified.state;
+    if(completedSteps===totalSteps&&(baseline.positions.length||baseline.orders.length)){reason='book-changed';break;}
+   }catch{reason=uncertain?'unverified-step':'preflight-stopped';break;}
+  }
+  pending=null;
+  const outcome=completedSteps===totalSteps&&!reason?'native-position-closed':null;
+  diagnostic={...(diagnostic??{}),nativeCloseBatch:true,outcome,completedSteps,totalSteps,batchStoppedReason:reason};
+  return {outcome,completedSteps,totalSteps,locked:uncertain,reason};
+ }
  async function confirmPracticeCommand(ticket,batchUntil=Infinity){
   ready();const entry=pending;pending=null;
   if(!entry||entry.ticket!==ticket||now()>=Math.min(entry.until,batchUntil))fail('Practice confirmation expired.');
@@ -736,7 +770,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    onVerified?.();uncertain=false;ack=null;diagnostic=null;return true;
   }finally{busy=false;}
  }
- return {preview,previewNativeMove,confirmNativeMoveBatch,submitDirect,canContinue,submitContinuation,canReadPendingVerification,readPendingVerification,currentVerification,commitPendingVerification,streamReceipt:()=>{try{return observeReceipt?.(ack)??null;}catch{return null;}},canRetryVerification:()=>ordinaryPendingVerification(ack)||ack?.acknowledged===true&&(bracketRequested(ack.command)||nativeGroupClose.nativeTarget(ack)||nativeUnitMove.nativeMove(ack)),requiresSafetyConfirmation:ticket=>{const reviewed=batchReview&&batchReview.ticket===ticket?batchReview.firstReview:pending&&pending.ticket===ticket?pending:null;return !active()||!reviewed||now()>=reviewed.until||reviewed.safetyReview!==false;},confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
+ return {preview,previewNativeMove,confirmNativeMoveBatch,closeNativePosition,submitDirect,canContinue,submitContinuation,canReadPendingVerification,readPendingVerification,currentVerification,commitPendingVerification,streamReceipt:()=>{try{return observeReceipt?.(ack)??null;}catch{return null;}},canRetryVerification:()=>ordinaryPendingVerification(ack)||ack?.acknowledged===true&&(bracketRequested(ack.command)||nativeGroupClose.nativeTarget(ack)||nativeUnitMove.nativeMove(ack)),requiresSafetyConfirmation:ticket=>{const reviewed=batchReview&&batchReview.ticket===ticket?batchReview.firstReview:pending&&pending.ticket===ticket?pending:null;return !active()||!reviewed||now()>=reviewed.until||reviewed.safetyReview!==false;},confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
 }
 
 const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
@@ -1089,7 +1123,7 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
   if(options?.nativeGroups===true)return {nativeGroups:await nativeInspector()};
   return summarizePracticeProtection(await read('reconcile'));
  };
- return {preview:engine.preview,previewNativeMove:engine.previewNativeMove,confirmNativeMoveBatch:engine.confirmNativeMoveBatch,submitDirect:engine.submitDirect,canContinue:engine.canContinue,submitContinuation:engine.submitContinuation,canReadPendingVerification:engine.canReadPendingVerification,readPendingVerification:engine.readPendingVerification,currentVerification:engine.currentVerification,commitPendingVerification:engine.commitPendingVerification,streamReceipt:engine.streamReceipt,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:()=>{const report=engine.diagnostic();return report?{...report,apiTraffic:traffic.report()}:null;},requestReport:traffic.report,locked:()=>!token||signal.aborted||engine.locked()};
+ return {preview:engine.preview,previewNativeMove:engine.previewNativeMove,confirmNativeMoveBatch:engine.confirmNativeMoveBatch,closeNativePosition:engine.closeNativePosition,submitDirect:engine.submitDirect,canContinue:engine.canContinue,submitContinuation:engine.submitContinuation,canReadPendingVerification:engine.canReadPendingVerification,readPendingVerification:engine.readPendingVerification,currentVerification:engine.currentVerification,commitPendingVerification:engine.commitPendingVerification,streamReceipt:engine.streamReceipt,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:()=>{const report=engine.diagnostic();return report?{...report,apiTraffic:traffic.report()}:null;},requestReport:traffic.report,locked:()=>!token||signal.aborted||engine.locked()};
 }
 
 // First shared-ticket integration exposes only a read-only preview capability.
@@ -1210,6 +1244,7 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   preview:action=>{if(recovered||!management&&action?.type==='trailing'||!(management?['place','modify','modifyTrail','cancel','close','partialClose','breakeven','protectedClose','protectedReduce','protectedAdd','nativeTargetExit','nativeUnitEntry','nativeUnitMove']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
   previewNativeMove:action=>{if(recovered||!management||action?.kind!=='nativeUnitMove'||guard.blocked())fail('Practice action unavailable.');return engine.previewNativeMove(action);},
   confirmNativeMoveBatch:ticket=>{if(recovered||!management||ticket?.nativeBatchMove!==true)fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmNativeMoveBatch(ticket));},
+  closeNativePosition:request=>{if(recovered||!management||guard.blocked())fail('Practice close unavailable.');return guard.runNew(()=>engine.closeNativePosition(request));},
   submitDirect,canContinue,
   requiresSafetyConfirmation:ticket=>!!recovered||guard.blocked()||engine.requiresSafetyConfirmation(ticket),
   confirmPracticeCommand:ticket=>{if(recovered||!(management?MUTATION_ROUTES.has(ticket?.route):ticket?.route==='Order/place'))fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmPracticeCommand(ticket));},
