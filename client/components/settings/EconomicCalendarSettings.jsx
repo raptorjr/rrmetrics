@@ -10,22 +10,23 @@ function EventStats({stats}){
  return <p className="text-sm">{(stats?.count??0).toLocaleString()} stored events{stats?.earliest!=null?' · '+formatDateTimeEST(stats.earliest)+' – '+formatDateTimeEST(stats.latest):''}</p>;
 }
 function EconomicCalendarSettings(){
- const [value,setValue]=useState(null),[file,setFile]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[importError,setImportError]=useState(''),[importMessage,setImportMessage]=useState('');
- const dirty=useRef(false);
+ const [value,setValue]=useState(null),[file,setFile]=useState(null),[busy,setBusy]=useState(null),[error,setError]=useState(''),[message,setMessage]=useState(''),[importError,setImportError]=useState(''),[importMessage,setImportMessage]=useState('');
+ const dirty=useRef(false),archiveInput=useRef(null);
+ const importing=busy==='import';
  useEffect(()=>{
   const c=new AbortController();
   const load=async()=>{try{const r=await authFetch('/api/economic-calendar/settings',{signal:c.signal}),data=await r.json();if(!r.ok)throw Error(data.error);if(!c.signal.aborted){setValue(old=>dirty.current&&old?{...old,status:data.status}:data);}}catch(e){if(!c.signal.aborted)setError(e.message||'Could not load settings');}};
   void load();const timer=setInterval(load,15000);return()=>{c.abort();clearInterval(timer);};
  },[]);
  const change=(key,list)=>{dirty.current=true;setValue(old=>({...old,filters:{...old.filters,[key]:list}}));};
- const save=async()=>{setBusy(true);setError('');setMessage('');try{
+ const save=async()=>{if(busy)return;setBusy('save');setError('');setMessage('');try{
   const r=await authFetch('/api/economic-calendar/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({filters:value.filters,feedEnabled:value.feedEnabled})});
   const data=await r.json();if(!r.ok)throw Error(data.error);dirty.current=false;setValue(data);setMessage('Preferences saved.');
- }catch(e){setError(e.message||'Save failed');}finally{setBusy(false);}};
- const importArchive=async()=>{setBusy(true);setImportError('');setImportMessage('');try{
+ }catch(e){setError(e.message||'Save failed');}finally{setBusy(null);}};
+ const importArchive=async()=>{if(busy||!file)return;setBusy('import');setImportError('');setImportMessage('');try{
   const r=await authFetch('/api/economic-calendar/archive',{method:'POST',headers:{'Content-Type':'text/csv','X-RR-Calendar-Filename':encodeURIComponent(file.name)},body:file});
-  const data=await r.json();if(!r.ok)throw Error(data.error);setValue(old=>({...old,status:data.status}));setImportMessage(data.imported.toLocaleString()+' rows processed. Repeated events are merged.');setFile(null);
- }catch(e){setImportError(e.message||'Import failed');}finally{setBusy(false);}};
+  const data=await r.json();if(!r.ok)throw Error(data.error);setValue(old=>({...old,status:data.status}));setImportMessage(data.imported.toLocaleString()+' rows processed. Repeated events are merged.');setFile(null);if(archiveInput.current)archiveInput.current.value='';
+ }catch(e){setImportError(e.message||'Import failed');}finally{setBusy(null);}};
  return <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-5">
   <div><h3 className="font-semibold">Economic Calendar</h3><p className="text-sm text-text-secondary">Shared filters for calendar and future chart indicators. Collection retains all available events, independent of these filters.</p></div>
   {error&&<p role="alert" className="text-sm text-negative">{error}</p>}
@@ -55,9 +56,13 @@ function EconomicCalendarSettings(){
     <p className="text-xs text-text-muted">Observed date range, not proof of complete coverage. Historical events are available in the regular Dashboard calendar.</p>
     {importError&&<p role="alert" className="text-xs text-negative">{importError}</p>}
     {importMessage&&<p role="status" className="text-xs text-positive">{importMessage}</p>}
-    <input aria-label="Historical UTC CSV" type="file" accept=".csv,text/csv" onChange={e=>setFile(e.target.files?.[0]||null)} className="block w-full text-xs"/>
+    <input ref={archiveInput} disabled={!!busy} aria-label="Historical UTC CSV" type="file" accept=".csv,text/csv" onChange={e=>setFile(e.target.files?.[0]||null)} className="block w-full text-xs"/>
     {file&&!/\bUTC(?: \(\d+\))?\.csv$/i.test(file.name)&&<p role="alert" className="text-xs text-warning">Select the UTC version of the archive. The NYC version cannot be imported as UTC.</p>}
-    <button type="button" className="rounded-lg border border-border bg-bg-input px-3 py-2 text-xs disabled:opacity-50" disabled={busy||!file||!/\bUTC(?: \(\d+\))?\.csv$/i.test(file.name)||file.size>32*1024*1024} onClick={()=>void importArchive()}>Import historical CSV</button>
+    <button type="button" className="inline-flex items-center gap-2 rounded-lg border border-border bg-bg-input px-3 py-2 text-xs disabled:opacity-50" disabled={!!busy||!file||!/\bUTC(?: \(\d+\))?\.csv$/i.test(file.name)||file.size>32*1024*1024} aria-busy={importing} onClick={()=>void importArchive()}>
+     {importing&&<span aria-hidden="true" data-rr-import-spinner className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin"/>}
+     {importing?'Importing historical CSV…':'Import historical CSV'}
+    </button>
+    {importing&&<p role="status" className="text-xs text-text-secondary">Uploading, validating and saving events. Large archives may take a while.</p>}
     {file?.size>32*1024*1024&&<p className="text-xs text-warning">File exceeds 32 MB. Import smaller CSV periods.</p>}
    </div>
    <div className="rounded-lg border border-border p-4 space-y-1" data-rr-calendar-source="combined"><h4 className="font-medium text-sm">Combined database</h4><EventStats stats={value.status}/><p className="text-xs text-text-muted">Unique normalized events. Matches between the two sources are counted once; observed dates do not guarantee complete coverage.</p></div>

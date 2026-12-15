@@ -788,10 +788,16 @@ async function verifyPreview() {
     await page.getByRole('button',{name:'Close mobile persistence fixture'}).click();
     assert.deepEqual(errors, []);
     await page.setViewportSize({width:1440,height:900});
-    let calendarCalls=0;
+    let calendarCalls=0,finishArchiveImport=null,archiveRequests=0;
     const filters=require('../shared/economicCalendar').DEFAULT_FILTERS,calendarStatus={count:2,earliest:Date.now(),latest:Date.now(),lastSuccess:Date.now(),lastImport:null,nextAttempt:Date.now()+3600000,error:null,sources:[{source:'weekly',count:2,earliest:Date.now(),latest:Date.now()},{source:'archive',count:0,earliest:null,latest:null}]};
     await page.route('**/api/economic-calendar/**',async route=>{
       if(route.request().url().includes('/settings'))return route.fulfill({json:{filters,feedEnabled:false,status:calendarStatus}});
+      if(route.request().url().includes('/archive')){
+        archiveRequests++;
+        const result=await new Promise(resolve=>{finishArchiveImport=resolve;});
+        if(!result)return route.fulfill({status:400,json:{error:'Fixture validation error'}});
+        return route.fulfill({json:{imported:91947,status:{...calendarStatus,count:91943,lastImport:Date.now(),sources:[calendarStatus.sources[0],{source:'archive',count:91941,earliest:Date.UTC(2006,11,31),latest:Date.now()}]}}});
+      }
       calendarCalls++;
       return route.fulfill({json:{events:[{id:'a',scheduledMs:Date.now(),title:'Fixture CPI',currency:'USD',impact:'high',category:'Inflation',actual:'1%',source:'archive'},{id:'b',scheduledMs:Date.now(),title:'Fixture PMI',currency:'USD',impact:'medium',category:'Business Surveys',source:'weekly'}],status:calendarStatus,feedEnabled:false}});
     });
@@ -803,6 +809,20 @@ async function verifyPreview() {
     const importButton=page.getByRole('button',{name:'Import historical CSV',exact:true}),archiveInput=page.getByLabel('Historical UTC CSV');
     await archiveInput.setInputFiles({name:'news; NYC.csv',mimeType:'text/csv',buffer:Buffer.from('Date,Time')});assert.equal(await importButton.isDisabled(),true);
     await archiveInput.setInputFiles({name:'news; UTC.csv',mimeType:'text/csv',buffer:Buffer.from('Date,Time')});assert.equal(await importButton.isEnabled(),true);
+    const pendingImport=page.getByRole('button',{name:'Importing historical CSV…',exact:true});
+    const spinner=archivePanel.locator('[data-rr-import-spinner]');
+    await importButton.click();
+    await spinner.waitFor({state:'visible'});assert.equal(await pendingImport.isDisabled(),true);assert.equal(await pendingImport.getAttribute('aria-busy'),'true');assert.equal(await archiveInput.isDisabled(),true);
+    await archivePanel.getByRole('status').filter({hasText:'Uploading, validating and saving events'}).waitFor();
+    for(let i=0;i<100&&!finishArchiveImport;i++)await page.waitForTimeout(20);
+    assert.ok(finishArchiveImport);finishArchiveImport(false);finishArchiveImport=null;
+    await archivePanel.getByRole('alert').filter({hasText:'Fixture validation error'}).waitFor();
+    await spinner.waitFor({state:'detached'});assert.equal(await importButton.isEnabled(),true);
+    await importButton.click();await spinner.waitFor();
+    for(let i=0;i<100&&!finishArchiveImport;i++)await page.waitForTimeout(20);
+    assert.ok(finishArchiveImport);finishArchiveImport(true);finishArchiveImport=null;
+    await archivePanel.getByRole('status').filter({hasText:'rows processed. Repeated events are merged.'}).waitFor();
+    await spinner.waitFor({state:'detached'});assert.equal(await archiveInput.inputValue(),'');assert.equal(await archiveInput.isEnabled(),true);assert.equal(await importButton.isDisabled(),true);assert.equal(archiveRequests,2);
     const folder=page.locator('[data-rr-news-folder]');await folder.waitFor();
     const folderPosition=await folder.evaluate(el=>{const cell=el.closest('.group.relative'),r=el.getBoundingClientRect(),c=cell.getBoundingClientRect();return {right:c.right-r.right,bottom:c.bottom-r.bottom};});assert.ok(folderPosition.right>=0&&folderPosition.right<=10&&folderPosition.bottom>=0&&folderPosition.bottom<=10,'News folder belongs in bottom-right corner');
     await folder.click();const newsDialog=page.getByRole('dialog',{name:'Economic events'});
