@@ -1,7 +1,7 @@
 import {Hono} from 'hono';
 import type {Env,AuthContext} from '../bindings';
 import {requiresLogin} from '../middleware/auth';
-import {readCalendarSettings,saveCalendarSettings,calendarStatus,calendarEvents,parseArchive,isUtcArchiveFilename,storeEvents,boundedText,MAX_ARCHIVE} from '../services/EconomicCalendar';
+import {readCalendarSettings,saveCalendarSettings,calendarStatus,calendarEvents,calendarCoverage,parseArchive,isUtcArchiveFilename,storeEvents,boundedText,MAX_ARCHIVE} from '../services/EconomicCalendar';
 const app=new Hono<{Bindings:Env;Variables:AuthContext}>();
 app.get('/api/economic-calendar/settings',requiresLogin,c=>{
  const db=c.get('db'),owner=c.get('user').id;
@@ -17,7 +17,7 @@ app.put('/api/economic-calendar/settings',requiresLogin,async c=>{
 app.get('/api/economic-calendar/events',requiresLogin,c=>{
  try{
   const db=c.get('db'),owner=c.get('user').id,start=Number(c.req.query('start')),end=Number(c.req.query('end'));
-  return c.json({events:calendarEvents(db,owner,start,end),status:calendarStatus(db,owner),feedEnabled:readCalendarSettings(db,owner).feedEnabled});
+  return c.json({events:calendarEvents(db,owner,start,end),coverageDays:calendarCoverage(db,owner,start,end),status:calendarStatus(db,owner),feedEnabled:readCalendarSettings(db,owner).feedEnabled});
  }catch{return c.json({error:'Could not load calendar range.'},400);}
 });
 app.post('/api/economic-calendar/archive',requiresLogin,async c=>{

@@ -386,6 +386,9 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
   const latestYear=Math.floor((latestVirtualSequence-1)/12)+1;
   // No real-date requests from Virtual or Backtesting until replay-safe projection exists.
   const news=useEconomicCalendarMonth(!virtual&&!readOnly&&viewMode==='daily',year,month);
+  const newsMonthPrefix=calendarKey(year,month,1).slice(0,7);
+  const hasMonthNews=Object.keys(news?.days||{}).some(key=>key.startsWith(newsMonthPrefix));
+  const hasUnfilteredMonthNews=Object.entries(news?.coverageDays||{}).some(([key,count])=>key.startsWith(newsMonthPrefix)&&count>0);
   const navigateMonth=(y,m)=>{
     setSelectedDay(null);setNewsDay(null);
     if(virtual)setVirtualCursor(Math.max(1,Math.min(latestVirtualSequence,(y-1)*12+m+1)));
@@ -541,7 +544,7 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
         />
       )}
 
-      {!virtual&&!readOnly&&viewMode==='daily'&&news&&(news.error||news.status?.error||(news.feedEnabled&&(!news.status?.lastSuccess||Date.now()-news.status.lastSuccess>7200000))||news.status?.count===0||!Object.keys(news.days||{}).some(key=>key.startsWith(calendarKey(year,month,1).slice(0,7))))&&<p className="mt-2 text-xs text-text-muted">{news.error?'Economic calendar unavailable; saved events may be out of date.':news.status?.error?'Economic calendar refresh failed; showing saved events.':news.feedEnabled&&(!news.status?.lastSuccess||Date.now()-news.status.lastSuccess>7200000)?'Economic calendar is awaiting a fresh weekly update.':'No matching saved economic events for this month. Coverage may be incomplete.'}</p>}
+      {!virtual&&!readOnly&&viewMode==='daily'&&news&&(news.error||news.status?.error||(news.feedEnabled&&(!news.status?.lastSuccess||Date.now()-news.status.lastSuccess>7200000))||news.status?.count===0||!hasMonthNews)&&<p className="mt-2 text-xs text-text-muted">{news.error?'Economic calendar unavailable; saved events may be out of date.':news.status?.error?'Economic calendar refresh failed; showing saved events.':news.feedEnabled&&(!news.status?.lastSuccess||Date.now()-news.status.lastSuccess>7200000)?'Economic calendar is awaiting a fresh weekly update.':hasUnfilteredMonthNews?'Saved events for this month are hidden by your Economic Calendar filters.':'No saved economic events for this month. Check the historical archive in Settings.'}</p>}
       {newsDay&&news&&<NewsDayDialog events={news.days?.[newsDay]||[]} onClose={()=>setNewsDay(null)}/>}
       {!readOnly&&selectedNoteDate && <DailyNotePopup dateKey={selectedNoteDate} dailyNotes={dailyNotes || []} onClose={() => setSelectedNoteDate(null)} onSave={onSaveNote} onDelete={onDeleteNote} />}
       {selectedDay && (
@@ -649,10 +652,10 @@ const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyN
                   className={`h-24 rounded-lg border p-2 ${bgClass} ${isFuture ? 'opacity-60' : 'cursor-pointer hover:brightness-110'} transition-all group relative ${isToday ? 'ring-2 ring-accent ring-inset border-accent' : 'border-border'}`}
                   onClick={() => !isFuture && onSelectDay(slot.dateKey)}>
                   <div className="flex items-center justify-between">
-                    <div className="inline-flex items-center gap-1 min-w-0"><span className={`text-xs font-medium ${isToday ? 'text-accent' : 'text-text-primary'}`}>{slot.day}</span>{!virtual&&onOpenNews&&<NewsFolder events={newsDays[slot.dateKey]} day={slot.dateKey} onOpen={onOpenNews}/>}</div>
+                    <span className={`text-xs font-medium ${isToday ? 'text-accent' : 'text-text-primary'}`}>{slot.day}</span>
                     <div className="flex items-center gap-1">
                       {onOpenNote&&<button type="button"
-                        className={`absolute bottom-1.5 right-1.5 transition-opacity w-5 h-5 rounded flex items-center justify-center text-xs ${isFuture ? 'hidden' : hasNote ? 'text-accent opacity-100' : 'text-text-secondary opacity-0 group-hover:opacity-100'} hover:bg-accent/15`}
+                        className={`absolute ${!virtual&&newsDays[slot.dateKey]?.length?'top-1.5 right-7':'bottom-1.5 right-1.5'} transition-opacity w-5 h-5 rounded flex items-center justify-center text-xs ${isFuture ? 'hidden' : hasNote ? 'text-accent opacity-100' : 'text-text-secondary opacity-0 group-hover:opacity-100'} hover:bg-accent/15`}
                         onClick={event => { event.stopPropagation(); if (!isFuture) onOpenNote(slot.dateKey); }}
                         title={hasNote ? 'View or edit daily note' : 'Add daily note'} aria-label={hasNote ? 'Edit daily note' : 'Add daily note'}>
                         {hasNote ? '▤' : '✎'}
@@ -672,6 +675,7 @@ const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyN
                       {dayWinRate !== null && <div className="font-sans text-text-primary text-[10px] font-normal mt-0.5">{dayWinRate}% WR</div>}
                     </>
                   )}
+                  {!virtual&&onOpenNews&&newsDays[slot.dateKey]?.length>0&&<div className="absolute bottom-1.5 right-1.5"><NewsFolder events={newsDays[slot.dateKey]} day={slot.dateKey} onOpen={onOpenNews}/></div>}
                 </div>
               );
             })}

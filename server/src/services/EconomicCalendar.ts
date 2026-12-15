@@ -82,13 +82,25 @@ export function storeEvents(db:Db,owner:string,events:Event[],now=Date.now()){
 export function calendarStatus(db:Db,owner:string){
  const range=db.prepare('SELECT count(*) AS count,min(scheduled_ms) AS earliest,max(scheduled_ms) AS latest FROM economic_calendar_events WHERE user_id=? AND inactive=0').get(owner) as {count:number;earliest:number|null;latest:number|null};
  const state=db.prepare('SELECT last_success_ms AS lastSuccess,next_attempt_ms AS nextAttempt,error FROM economic_calendar_source_state WHERE user_id=?').get(owner) as {lastSuccess:number|null;nextAttempt:number;error:string|null}|undefined;
- return {...range,lastSuccess:state?.lastSuccess??null,nextAttempt:state?.nextAttempt??null,error:state?.error??null};
+ const sources=db.prepare('SELECT source,count(*) AS count,min(scheduled_ms) AS earliest,max(scheduled_ms) AS latest FROM economic_calendar_events WHERE user_id=? AND inactive=0 GROUP BY source').all(owner) as {source:string;count:number;earliest:number;latest:number}[];
+ return {...range,sources,lastSuccess:state?.lastSuccess??null,nextAttempt:state?.nextAttempt??null,error:state?.error??null};
 }
 export function calendarEvents(db:Db,owner:string,start:number,end:number,filters:Filters=readCalendarSettings(db,owner).filters){
  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>=end||end-start>35*86400000)throw Error('Invalid calendar range');
  const rows=db.prepare('SELECT id,scheduled_ms AS scheduledMs,title,currency,impact,category,forecast,previous,actual,source,first_seen_ms AS firstSeenMs FROM economic_calendar_events WHERE user_id=? AND inactive=0 AND scheduled_ms>=? AND scheduled_ms<? ORDER BY scheduled_ms,id LIMIT 10001').all(owner,start,end) as (Event&{firstSeenMs:number})[];
  if(rows.length>10000)throw Error('Too many calendar events');
  return rows.filter(row=>matchesEvent(row,filters));
+}
+// Group all stored events by the same New York civil date as journal cells,
+// before filtering. Return counts only; this is coverage, not a guarantee of completeness.
+export function calendarCoverage(db:Db,owner:string,start:number,end:number){
+ if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>=end||end-start>35*86400000)throw Error('Invalid calendar range');
+ const rows=db.prepare('SELECT scheduled_ms AS ms FROM economic_calendar_events WHERE user_id=? AND inactive=0 AND scheduled_ms>=? AND scheduled_ms<? ORDER BY scheduled_ms LIMIT 10001').all(owner,start,end) as {ms:number}[];
+ if(rows.length>10000)throw Error('Too many calendar events');
+ const formatter=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});
+ const counts:Record<string,number>={};
+ for(const {ms} of rows){const parts=Object.fromEntries(formatter.formatToParts(ms).map(p=>[p.type,p.value]));const key=parts.year+'-'+parts.month+'-'+parts.day;counts[key]=(counts[key]??0)+1;}
+ return counts;
 }
 export async function boundedText(response:Response,limit:number){
  const reader=response.body?.getReader();if(!reader)throw Error('Missing response body');

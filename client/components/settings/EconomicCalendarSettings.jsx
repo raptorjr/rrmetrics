@@ -7,7 +7,7 @@ const {FolderIcon}=require('../shared/EconomicCalendarNews');
 const labels={impacts:'Expected impact',currencies:'Currencies',categories:'Event types'};
 const names={'high':'High','medium':'Medium','low':'Low','non-economic':'Non-economic','GLOBAL':'Global'};
 function EconomicCalendarSettings(){
- const [value,setValue]=useState(null),[file,setFile]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
+ const [value,setValue]=useState(null),[file,setFile]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[importError,setImportError]=useState(''),[importMessage,setImportMessage]=useState('');
  const dirty=useRef(false);
  useEffect(()=>{
   const c=new AbortController();
@@ -19,10 +19,10 @@ function EconomicCalendarSettings(){
   const r=await authFetch('/api/economic-calendar/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({filters:value.filters,feedEnabled:value.feedEnabled})});
   const data=await r.json();if(!r.ok)throw Error(data.error);dirty.current=false;setValue(data);setMessage('Preferences saved.');
  }catch(e){setError(e.message||'Save failed');}finally{setBusy(false);}};
- const importArchive=async()=>{setBusy(true);setError('');setMessage('');try{
+ const importArchive=async()=>{setBusy(true);setImportError('');setImportMessage('');try{
   const r=await authFetch('/api/economic-calendar/archive',{method:'POST',headers:{'Content-Type':'text/csv','X-RR-Calendar-Filename':encodeURIComponent(file.name)},body:file});
-  const data=await r.json();if(!r.ok)throw Error(data.error);setValue(old=>({...old,status:data.status}));setMessage(data.imported.toLocaleString()+' rows processed. Repeated events are merged.');setFile(null);
- }catch(e){setError(e.message||'Import failed');}finally{setBusy(false);}};
+  const data=await r.json();if(!r.ok)throw Error(data.error);setValue(old=>({...old,status:data.status}));setImportMessage(data.imported.toLocaleString()+' rows processed. Repeated events are merged.');setFile(null);
+ }catch(e){setImportError(e.message||'Import failed');}finally{setBusy(false);}};
  return <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-5">
   <div><h3 className="font-semibold">Economic Calendar</h3><p className="text-sm text-text-secondary">Shared filters for calendar and future chart indicators. Collection retains all available events, independent of these filters.</p></div>
   {error&&<p role="alert" className="text-sm text-negative">{error}</p>}
@@ -46,7 +46,10 @@ function EconomicCalendarSettings(){
     <h4 className="font-medium text-sm">Historical archive</h4>
     <p className="text-xs text-text-secondary">Import the unzipped chronological UTC CSV from the <a className="underline" href="https://www.forexfactory.com/thread/549773-plot-news-downloader-version-400" target="_blank" rel="noreferrer">Hanover archive</a>. Select the file ending in UTC.csv; RR Metrics detects its time zone from the filename and validates the contents. Import only data you are permitted to use.</p>
     <p className="text-sm">{value.status.count.toLocaleString()} stored events{value.status.earliest!=null?' · '+formatDateTimeEST(value.status.earliest)+' – '+formatDateTimeEST(value.status.latest):''}</p>
-    <p className="text-xs text-text-muted">Observed date range, not proof of complete coverage.</p>
+    <div className="space-y-1 text-xs text-text-secondary">{['archive','weekly'].map(source=>{const row=value.status.sources?.find(s=>s.source===source);return <p key={source}>{source==='archive'?'Historical archive':'Weekly feed (not matched to archive)'}: {row?row.count.toLocaleString()+' events · '+formatDateTimeEST(row.earliest)+' – '+formatDateTimeEST(row.latest):'No stored events'}</p>;})}</div>
+    <p className="text-xs text-text-muted">Observed date range, not proof of complete coverage. Historical events are available in the regular Dashboard calendar.</p>
+    {importError&&<p role="alert" className="text-xs text-negative">{importError}</p>}
+    {importMessage&&<p role="status" className="text-xs text-positive">{importMessage}</p>}
     <input aria-label="Historical UTC CSV" type="file" accept=".csv,text/csv" onChange={e=>setFile(e.target.files?.[0]||null)} className="block w-full text-xs"/>
     {file&&!/\bUTC(?: \(\d+\))?\.csv$/i.test(file.name)&&<p role="alert" className="text-xs text-warning">Select the UTC version of the archive. The NYC version cannot be imported as UTC.</p>}
     <button type="button" className="rounded-lg border border-border bg-bg-input px-3 py-2 text-xs disabled:opacity-50" disabled={busy||!file||!/\bUTC(?: \(\d+\))?\.csv$/i.test(file.name)||file.size>32*1024*1024} onClick={()=>void importArchive()}>Import historical CSV</button>

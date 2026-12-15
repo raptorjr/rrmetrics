@@ -16,7 +16,7 @@ function useEconomicCalendarMonth(enabled,year,month){
   const load=async()=>{if(running)return;running=true;try{
    const res=await authFetch('/api/economic-calendar/events?start='+start+'&end='+end,{signal:controller.signal}),data=await res.json();
    if(!res.ok)throw Error('Calendar unavailable');
-   if(!controller.signal.aborted)setResult({key,days:groupCalendarEvents(data.events||[]),status:data.status,feedEnabled:data.feedEnabled});
+   if(!controller.signal.aborted)setResult({key,days:groupCalendarEvents(data.events||[]),coverageDays:data.coverageDays||{},status:data.status,feedEnabled:data.feedEnabled});
   }catch{if(!controller.signal.aborted)setResult(old=>({...((old?.key===key)?old:{key,days:{}}),error:true}));}finally{running=false;}};
   void load();const timer=setInterval(load,60000);const visible=()=>{if(document.visibilityState==='visible')void load();};
   document.addEventListener('visibilitychange',visible);

@@ -802,6 +802,7 @@ async function verifyPreview() {
     await archiveInput.setInputFiles({name:'news; NYC.csv',mimeType:'text/csv',buffer:Buffer.from('Date,Time')});assert.equal(await importButton.isDisabled(),true);
     await archiveInput.setInputFiles({name:'news; UTC.csv',mimeType:'text/csv',buffer:Buffer.from('Date,Time')});assert.equal(await importButton.isEnabled(),true);
     const folder=page.locator('[data-rr-news-folder]');await folder.waitFor();
+    const folderPosition=await folder.evaluate(el=>{const cell=el.closest('.group.relative'),r=el.getBoundingClientRect(),c=cell.getBoundingClientRect();return {right:c.right-r.right,bottom:c.bottom-r.bottom};});assert.ok(folderPosition.right>=0&&folderPosition.right<=10&&folderPosition.bottom>=0&&folderPosition.bottom<=10,'News folder belongs in bottom-right corner');
     await folder.click();const newsDialog=page.getByRole('dialog',{name:'Economic events'});
     await newsDialog.getByText('USD · Fixture CPI',{exact:true}).waitFor();
     await newsDialog.getByText('Actual: 1%',{exact:true}).waitFor();
