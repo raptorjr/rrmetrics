@@ -16,8 +16,8 @@ test('trace summary separates provider acknowledgment, verification and readines
   {ms:9900,event:'late-verify-end',operation:2,locked:false,outcome:'native-target-filled'},
   {ms:9901,event:'controls',available:true},
  ]);
- const s=analyze(report);assert.equal(s.provider.mutations,2);assert.deepEqual(s.operations[0],{number:1,action:'nativeUnitEntry',quantity:1,acknowledgmentMs:1027,verifiedMs:1799,availableMs:1800,postVerificationMs:1,writes:1,reads:0,outcome:'native-unit-filled',unresolved:false,lateVerification:false,completedSteps:null,totalSteps:null});
- assert.equal(s.operations[1].acknowledgmentMs,null);assert.equal(s.operations[1].verifiedMs,7900);assert.equal(s.operations[1].lateVerification,true);assert.equal(s.operations[1].outcome,'native-target-filled');assert.equal(s.stream.rejectedTrades,0);
+ const s=analyze(report);assert.equal(s.provider.mutations,2);assert.deepEqual(s.operations[0],{number:1,action:'nativeUnitEntry',quantity:1,acknowledgmentMs:1027,verifiedMs:1799,availableMs:1800,postVerificationMs:1,writes:1,reads:0,outcome:'native-unit-filled',unresolved:false,closeIncomplete:false,lateVerification:false,completedSteps:null,totalSteps:null});
+ assert.equal(s.operations[1].acknowledgmentMs,null);assert.equal(s.operations[1].verifiedMs,7900);assert.equal(s.operations[1].lateVerification,true);assert.equal(s.operations[1].outcome,'native-target-filled');assert.equal(s.operations[1].closeIncomplete,true);assert.equal(s.stream.rejectedTrades,0);
  assert.ok(!JSON.stringify(s).includes('998877'));assert.ok(!JSON.stringify(s).includes('3726.5'));
 });
 test('trace summary never borrows availability from a later operation and preserves unknown legacy fields',()=>{

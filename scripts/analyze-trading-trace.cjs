@@ -39,6 +39,7 @@ function analyze(report){
    writes:writes.length,reads:scoped.filter(e=>e.event==='request-start'&&!mutations.has(e.route)).length,
    outcome:allowedOutcomes.has(final?.outcome)?final.outcome:null,
    unresolved:final?.locked===true||!verified,
+   closeIncomplete:a.action==='close'&&count(a.quantity)>1&&final?.outcome!=='native-position-closed',
    lateVerification:verified?.event==='late-verify-end',
    completedSteps:Number.isSafeInteger(final?.completedSteps)?final.completedSteps:null,
    totalSteps:Number.isSafeInteger(final?.totalSteps)?final.totalSteps:null};

@@ -39,6 +39,14 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Install browser test dependencies
+        run: npm install --prefix "$RUNNER_TEMP/rr-preview" --no-audit --no-fund playwright@1.52.0
+
+      - name: Test passkey enrollment and app lock in Chromium
+        run: |
+          CHROMIUM_PATH="$(command -v google-chrome)" \
+          NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/device-auth-preview.cjs
+
   history:
     name: Browser history and ATR
     runs-on: ubuntu-latest
@@ -92,11 +100,6 @@ jobs:
         run: npm ci
       - name: Install browser test dependencies
         run: npm install --prefix "$RUNNER_TEMP/rr-preview" --no-audit --no-fund playwright@1.52.0
-
-      - name: Test passkey enrollment and app lock in Chromium
-        run: |
-          CHROMIUM_PATH="$(command -v google-chrome)" \
-          NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/device-auth-preview.cjs
 
       - name: Test Live trade review in Chromium
         run: |
