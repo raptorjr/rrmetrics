@@ -1500,3 +1500,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Live chart resume: bounded Babylon-owned observed minute cache and sequenced recovery; optional read-only background exact-market subscription in Connections. Missing or unverified coverage falls back to provider history; cached prices never authorize orders.
 
 - Supersede manual background chart data selection with automatic exact chart-view demand. Existing revocable Live leases survive transport suspension for a bounded two-hour grace, combine across devices, and release on explicit stop, replacement, revocation or expiry. No separate user settings, background authentication or additional execution authority.
+
+- Live connection intent survives iOS page recreation after verified passkey authorization; manual disconnect/lock clears device-local intent. Automatic network recovery and local stored-token verification; old-token renewal races do not falsely revoke a new session. Existing authentication and order safety gates unchanged.

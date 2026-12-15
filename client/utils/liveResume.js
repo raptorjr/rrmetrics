@@ -16,7 +16,8 @@ function observeLiveResume(doc,win,onResume){
  const notify=()=>{const now=Date.now();if(now-last<500)return;last=now;onResume();};
  const visibility=()=>{if(doc.visibilityState==='hidden'){hidden=true;return;}if(hidden){hidden=false;notify();}};
  const pageShow=e=>{if(e.persisted&&doc.visibilityState!=='hidden'){hidden=false;notify();}};
- doc.addEventListener('visibilitychange',visibility);win.addEventListener('pageshow',pageShow);
- return()=>{doc.removeEventListener('visibilitychange',visibility);win.removeEventListener('pageshow',pageShow);};
+ const online=()=>{if(doc.visibilityState!=='hidden')notify();};
+ doc.addEventListener('visibilitychange',visibility);win.addEventListener('pageshow',pageShow);win.addEventListener('online',online);
+ return()=>{doc.removeEventListener('visibilitychange',visibility);win.removeEventListener('pageshow',pageShow);win.removeEventListener('online',online);};
 }
 module.exports={resumeMirrorSession,observeLiveResume};

@@ -17,7 +17,8 @@ async function liveRequest(action,key,body={},signal,fetcher=fetch){
   }
   const messages={403:'Live access denied — check the RR key and server setup',404:'Stored connection no longer exists',429:'Too many session requests — retry shortly',502:'Stored Topstep authentication failed'};
   const message=action.startsWith('market-')?({401:'Stored journal session expired or rejected.',400:'Provider contract is unavailable.',502:'Could not retrieve Topstep market data.'}[response.status]||messages[response.status]):action==='mirror'?({401:'Stored journal session expired or rejected. Mirror stopped without logging in.',429:'Mirror rate limited — retry later',502:'Could not read Topstep accounts'}[response.status]||messages[response.status]):messages[response.status];
-  const error=Error(message||'Live access request failed (HTTP '+response.status+')');error.status=response.status;throw error;
+  const deviceAuthRequired=response.status===401&&response.headers?.get('X-RR-Device-Auth')==='required';
+  const error=Error(deviceAuthRequired?'Browser verification required.':message||'Live access request failed (HTTP '+response.status+')');error.status=response.status;error.deviceAuthRequired=deviceAuthRequired;throw error;
  }
  let data;try{data=await response.json();}catch{throw Error('Invalid Live access response');}
  if(action==='connections'&&!Array.isArray(data?.connections))throw Error('Invalid connection list');

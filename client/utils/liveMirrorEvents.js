@@ -7,7 +7,7 @@ function streamReason(value){
 async function readLiveEvents(action,key,body,signal,onBatch,validate,fetcher=fetch){
  if(!['mirror-events','market-events'].includes(action)||key!=null&&!/^[a-f0-9]{64}$/.test(key||''))throw Error('Live access required.');
  const response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-RR-Live-Key':key}:{})},body:JSON.stringify({...body,transport:'websocket'}),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});
- if(!response.ok){const e=Error('WebSocket stream unavailable (HTTP '+response.status+')');e.status=response.status;if(response.status===429){let data;try{data=await response.json();}catch{}const retry=data?.retryAfterMs;e.retryAfterMs=Number.isFinite(retry)&&retry>0&&retry<=86400000?Math.max(60000,retry):require('./liveDiagnostics').hubRetryAfter(response.headers.get('Retry-After'));}throw e;}
+ if(!response.ok){const e=Error('WebSocket stream unavailable (HTTP '+response.status+')');e.status=response.status;e.deviceAuthRequired=response.status===401&&response.headers?.get('X-RR-Device-Auth')==='required';if(response.status===429){let data;try{data=await response.json();}catch{}const retry=data?.retryAfterMs;e.retryAfterMs=Number.isFinite(retry)&&retry>0&&retry<=86400000?Math.max(60000,retry):require('./liveDiagnostics').hubRetryAfter(response.headers.get('Retry-After'));}throw e;}
  if(!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))throw Error('Invalid event relay.');
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
  const abort=()=>{void reader.cancel().catch(()=>{});};

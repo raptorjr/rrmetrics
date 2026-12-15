@@ -18,3 +18,8 @@ test('only real hidden-to-visible transitions and restored pages resume',()=>{
  const e=new Event('pageshow');e.persisted=true;win.dispatchEvent(e);assert.equal(calls,1);
  stop();doc.visibilityState='hidden';doc.dispatchEvent(new Event('visibilitychange'));doc.visibilityState='visible';doc.dispatchEvent(new Event('visibilitychange'));assert.equal(calls,1);
 });
+
+test('network restoration resumes foreground Live even without a visibility transition',()=>{
+ const doc=new EventTarget(),win=new EventTarget();doc.visibilityState='visible';let calls=0;
+ const stop=observeLiveResume(doc,win,()=>calls++);win.dispatchEvent(new Event('online'));assert.equal(calls,1);stop();win.dispatchEvent(new Event('online'));assert.equal(calls,1);
+});

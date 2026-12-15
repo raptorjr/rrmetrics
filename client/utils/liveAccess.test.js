@@ -58,3 +58,9 @@ test('shared account snapshot permits the server remaining cooldown, not a new f
  payload.nextPollMs=999;await assert.rejects(liveRequest('mirror',null,{},undefined,send),/Invalid mirror response/);
  payload.nextPollMs=1000;payload.sharedSnapshot=false;await assert.rejects(liveRequest('mirror',null,{},undefined,send),/Invalid mirror response/);
 });
+
+test('expired browser passkey session is distinguished from rejected stored provider session',async()=>{
+ const req=async headers=>liveRequest('mirror',null,{connectionId:'fixture'},undefined,async()=>new Response('{}',{status:401,headers}));
+ await assert.rejects(req({'X-RR-Device-Auth':'required'}),e=>e.deviceAuthRequired===true&&e.status===401);
+ await assert.rejects(req({}),e=>e.deviceAuthRequired===false&&e.status===401);
+});

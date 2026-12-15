@@ -42,7 +42,7 @@ import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,issueTrustedLiveSession,LIVE_TRUST_SECONDS,issueTradingLiveSession,tradingLiveExpiry,LIVE_TRADING_SECONDS } from '../services/live-access';
 import { passkeyLiveEnabled,liveRequestAuthorized,liveTradingExpiresAt,revokePasskeyLiveSession } from '../services/device-live-access';
-import { DEVICE_COOKIE } from '../middleware/device-auth';
+import { DEVICE_COOKIE,readDeviceSession } from '../middleware/device-auth';
 import {chartViewLeases,validChartView} from '../services/chart-view-leases';
 
 const live = new Hono<{ Bindings: Env; Variables: AuthContext }>();
@@ -72,7 +72,7 @@ live.post('/api/live/connections', async c => {
     const result = [];
     for (const connection of connections) {
       const px = await pxConnDb.findByBrokerConnectionId(db, connection.id);
-      if (px?.username && px.api_key && liveProviderEnabled(db,connection.id)) result.push({ id: connection.id, label: connection.label || 'TopstepX',provider:'projectx' });
+      if (px?.username && px.api_key && liveProviderEnabled(db,connection.id)) result.push({ id: connection.id, label: connection.label || 'TopstepX',provider:'projectx',sessionAvailable:!!px.access_token&&validMirrorTokenExpiry(px.token_expires_at) });
     }
     const digest=readLiveAccessDigest();
     const https=c.req.header('Origin')?.startsWith('https:')===true&&c.req.header('Sec-Fetch-Site')==='same-origin';
@@ -86,7 +86,11 @@ live.post('/api/live/connections', async c => {
         tradingExpiresAt=tradingLiveExpiry(grant,digest,user.id);
       }
     }
-    return c.json({ connections: result,selection:readLiveSelection(db,user.id),tradingExpiresAt,deviceAuthenticated });
+    // Stable non-authorizing UI preference namespace for this credential.
+    // No cookie, provider token or credential ID is returned or persisted by JS.
+    const device=deviceAuthenticated?readDeviceSession(db,user.id,getCookie(c,DEVICE_COOKIE),c.req.header('Host')):null;
+    const resumeScope=device?createHash('sha256').update(JSON.stringify(['rr-live-intent-v1',user.id,device.credentialId])).digest('hex'):null;
+    return c.json({ connections: result,selection:readLiveSelection(db,user.id),tradingExpiresAt,deviceAuthenticated,resumeScope });
   } catch { return c.json({ error: 'Could not list configured Topstep connections.' }, 500); }
 });
 
@@ -277,12 +281,15 @@ live.post('/api/live/mirror-events',async c=>{
  const providerAuthorized=()=>{const owner=db.prepare('SELECT owner FROM broker_connections WHERE id=? AND broker=\'projectx\'').get(id) as {owner:string}|undefined;const p=db.prepare('SELECT username FROM projectx_connections WHERE broker_connection_id=?').get(id) as {username:string}|undefined;const current=mirrorAccounts.get(id);return owner?.owner===ownerId&&typeof p?.username==='string'&&marketConnectionKey(p.username)===userHubKey&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,encryptedToken)&&!!current&&JSON.stringify([...current.monitored].sort((a,b)=>a-b))===accountsKey;};
  const accessAuthorized=()=>liveRequestAuthorized(c)&&liveProviderEnabled(db,id);
  const authorized=()=>accessAuthorized()&&liveStoredTokenCurrent(db,id,px.access_token!);
- if(!authorized())return c.json({error:'Live access unavailable.'},403);
+ if(!accessAuthorized())return c.json({error:'Live access unavailable.'},403);
+ const tokenState=liveStoredTokenState(db,id,px.access_token!);
+ if(tokenState==='renewed')return c.json({error:'Stored provider session renewed.'},409);
+ if(tokenState==='expired')return c.json({error:'Stored journal session expired.'},401);
  c.header('X-Accel-Buffering','no');
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createUserMirrorEvents(known.monitored),wake=createUserRelayWake(controller.signal);
   let hub:Awaited<ReturnType<typeof connectUserMirror>>|undefined,lease:ReturnType<typeof projectXUserSessions.acquire>=null;
-  const send=async(status:string,reason?:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(reason?{reason}:{})})});};
+  const send=async(status:string,reason?:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(reason==='Stored provider session renewed'?{revoked:false}:{}),...(reason?{reason}:{})})});};
   const event=(target:string,args:unknown)=>{events.event(target,args);if(target==='GatewayLogout')expireLiveProviderToken(db,id,px.access_token!);wake.notify();};
   stream.onAbort(()=>{controller.abort();lease?.release();});
   try{
@@ -366,7 +373,11 @@ live.post('/api/live/mirror',async c=>{
    if(e instanceof ProjectXBudgetError){delay=e.retryAfterMs;source=e.source;endpoint=e.source==='provider'?e.route:undefined;return {status:429,code:source==='provider'?'provider_rate_limited':'mirror_cooldown',retryAfterMs:delay,endpoint};}
    if(e instanceof MirrorError){
     if(e.status===429){delay=e.retryAfterMs??60_000;source='provider';endpoint=e.endpoint;return {status:429,code:'provider_rate_limited',retryAfterMs:delay,endpoint};}
-    if(e.status===401)return {status:401,error:'Stored journal session rejected.'};
+    if(e.status===401){
+     if(liveStoredTokenState(db,id,encryptedToken)==='renewed')return {status:409,error:'Stored provider session renewed; refresh again.'};
+     expireLiveProviderToken(db,id,encryptedToken);
+     return {status:401,error:'Stored journal session rejected.'};
+    }
    }
    delay=30_000;return {status:502,error:'Could not read the Topstep account snapshot.'};
   }finally{mirrorActive.delete(id);mirrorNext.set(id,{until:Date.now()+delay,source,endpoint});}
@@ -376,7 +387,10 @@ live.post('/api/live/mirror',async c=>{
  if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access has been revoked.'},403);
  const current=await brokerDb.findById(db,id);
  if(!current||current.owner!==owner||current.broker!=='projectx')return c.json({error:'Live access has been revoked.'},403);
- if(result.status===401)return c.json({error:result.error},401);
+ if(result.status===401){
+  if(liveStoredTokenState(db,id,encryptedToken)==='renewed')return c.json({error:'Stored provider session renewed; refresh again.'},409);
+  return c.json({error:result.error},401);
+ }
  if(!authorized())return c.json({error:'Live account scope changed; refresh again.'},409);
  if(result.status===429)return limited(result.code,result.retryAfterMs,result.endpoint);
  if(result.status!==200)return c.json({error:result.error},result.status);
@@ -573,10 +587,11 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
  }
  if(next>now)return throttle(next-now,'mirror_cooldown');
  chartActive.add(id);
- let delay=0;
+ let delay=0,attemptedToken:string|null=null;
  try{
   const px=await pxConnDb.findByBrokerConnectionId(db,id);
   if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
+  attemptedToken=px.access_token;
   const cached=chartCatalogues.get(id);
   const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
   const signal=AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(15000)]);
@@ -596,6 +611,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
   const readAt=performance.now(),catalogueCached=!!cached&&now-cached.at<5*60_000;
   const result=kind==='market-catalogue'?{contracts:catalogueCached&&cached?cached.contracts:await readChartContracts(token,signal,foregroundProjectXFetch,captureProvider)}:null;
   if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
+  if(liveStoredTokenState(db,id,px.access_token)!=='current')return c.json({error:'Provider session changed; refresh chart.'},409);
   if(result){
    let registryStatus='not-refreshed';
    if(!catalogueCached){
@@ -668,7 +684,11 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
  }catch(e){
   if(e instanceof ProjectXBudgetError){delay=e.retryAfterMs;return throttle(delay,e.source==='provider'?'provider_rate_limited':'mirror_cooldown');}
   if(e instanceof MirrorError){
-   if(e.status===401)return c.json({error:'Stored journal session rejected.'},401);
+   if(e.status===401){
+    if(attemptedToken&&liveStoredTokenState(db,id,attemptedToken)==='renewed')return c.json({error:'Stored provider session renewed; refresh chart.'},409);
+    if(attemptedToken)expireLiveProviderToken(db,id,attemptedToken);
+    return c.json({error:'Stored journal session rejected.'},401);
+   }
    if(e.status===429){delay=Math.max(60000,e.retryAfterMs??60000);if(kind==='market-bars'||kind==='market-history-probe')chartHistoryBudget.backoff(delay);return throttle(delay,'provider_rate_limited');}
   }
   delay=5000;return c.json({error:'Could not retrieve Topstep market data.'},502);
@@ -704,7 +724,10 @@ live.post('/api/live/market-events',async c=>{
  if(projectXMarketSessions.cooldown(marketKey)>0)return limited();
  const accessAuthorized=()=>liveRequestAuthorized(c)&&liveProviderEnabled(db,id);
  const authorized=()=>accessAuthorized()&&liveStoredTokenCurrent(db,id,px.access_token!);
- if(!authorized())return c.json({error:'Live access unavailable.'},403);
+ if(!accessAuthorized())return c.json({error:'Live access unavailable.'},403);
+ const tokenState=liveStoredTokenState(db,id,px.access_token!);
+ if(tokenState==='renewed')return c.json({error:'Stored provider session renewed.'},409);
+ if(tokenState==='expired')return c.json({error:'Stored journal session expired.'},401);
  c.header('X-Accel-Buffering','no');
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createProjectXNoticeBuffer(10000,continuity);
