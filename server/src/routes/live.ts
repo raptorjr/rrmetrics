@@ -42,7 +42,9 @@ import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,issueTrustedLiveSession,LIVE_TRUST_SECONDS,issueTradingLiveSession,tradingLiveExpiry,LIVE_TRADING_SECONDS } from '../services/live-access';
 import { passkeyLiveEnabled,liveRequestAuthorized,liveTradingExpiresAt,revokePasskeyLiveSession } from '../services/device-live-access';
-import { DEVICE_COOKIE } from '../middleware/device-auth';
+import { DEVICE_COOKIE,configuredDeviceSite,readDeviceSession } from '../middleware/device-auth';
+import {matchesDeviceOrigin} from '../services/device-passkeys';
+import {backgroundMarketContinuity,validContinuityContracts} from '../services/ProjectXBackgroundMarketContinuity';
 
 const live = new Hono<{ Bindings: Env; Variables: AuthContext }>();
 const TRUST_COOKIE='rr_live_trusted';
@@ -674,6 +676,24 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
  }finally{chartActive.delete(id);chartNext.set(id,Date.now()+delay);}
 });
 
+// A separate durable read-only grant; never infer background permission from
+// chart visibility, archive enrolment, a Live key, or an existing alert grant.
+live.post('/api/live/market-continuity',async c=>{
+ const site=configuredDeviceSite(),db=c.get('db'),owner=c.get('user').id;
+ if(!site||!matchesDeviceOrigin(site,c.req.header('Origin'),c.req.header('Host'),c.req.header('Sec-Fetch-Site'))||!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'Trusted passkey session required.'},403);
+ const current=()=>readDeviceSession(db,owner,getCookie(c,DEVICE_COOKIE),c.req.header('Host'),site);
+ const session=current();if(!session)return c.json({error:'Passkey login required.'},403);
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId;
+ if(typeof id!=='string'||!id||id.length>128||body.contractIds!==undefined&&(!validContinuityContracts(body.contractIds)||body.confirm!==true))return c.json({error:'Invalid background market selection.'},400);
+ const connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==owner||connection.broker!=='projectx')return c.json({error:'Live connection unavailable.'},404);
+ if(current()?.credentialId!==session.credentialId)return c.json({error:'Session ended.'},403);
+ try{
+  const runtime=backgroundMarketContinuity(db,c.env.ENCRYPTION_KEY);
+  if(body.contractIds!==undefined&&!runtime.set(owner,id,session.credentialId,site.origin,body.contractIds))return c.json({error:'Background market selection unavailable.'},409);
+  return c.json(runtime.status(owner,id));
+ }catch{return c.json({error:'Background market status unavailable.'},500);}
+});
 live.post('/api/live/market-events',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,ids=body?.contractIds;
  const continuity=body?.continuity===1;

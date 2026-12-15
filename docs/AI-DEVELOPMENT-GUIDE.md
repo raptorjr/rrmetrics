@@ -588,3 +588,7 @@ Milestone 1 CI passed 49500751763. Add opt-in continuity:1 to market-events SSE,
 ### 2026-12-15 — RESUME-01 foreground chart recovery
 
 Opt Live into versioned market relay, add compact authoritative observed candle updates, local same-epoch recovery preserving REST prefix and replace forming/late candles by watermark, and trigger bounded chart reconnect on foreground revision without remount. No cache-derived execution prices. Missing/invalid/nonoverlapping coverage falls back to REST. Added server and client protocol/recovery regression tests. Shared revision 17778fe. Independent opt-in market subscription and real phone verification still outstanding; do not claim full unattended coverage. Full CI required.
+
+### 2026-12-15 — RESUME-01 background market grant and integration acceptance
+
+Default-off, device-bound per-source selection of up to six exact active deliveries via Connections → Background chart data, shared process-owned Market Hub lease, no new auth/order authority, replacement revokes grant. Fixture tests retain server history with every browser detached and check same-epoch resume, forming candle and zero extra provider reads. Full CI and physical iPhone/Practice verification required. No automatic rollover; longer/unverified gaps fall back to history. Shared revision 17778fe.

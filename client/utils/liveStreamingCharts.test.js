@@ -88,3 +88,36 @@ test('same-epoch local recovery replaces complete and forming observed candles w
  assert.equal(recoverObservedSeries(prior,{...snapshot,invalid:true}),null);
  assert.equal(recoverObservedSeries({...prior,continuity:{...prior.continuity,corrected:false}},snapshot),null);
 });
+
+test('foreground resume recovers a same-epoch forming candle with no extra provider history read', {timeout:10000},async()=>{
+ const {createStreamingChartSource}=require('./liveStreamingCharts');
+ const controller=new AbortController(),start=Date.parse('2026-12-09T16:00:00Z'),id='CON.F.US.MGC.G27',contract={id,name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true},epoch='same-epoch';
+ let now=start+5000,historyReads=0,cycles=0,latest,send;
+ const bar=(at,price,volume=1)=>({time:at/1000,open:price,high:price,low:price,close:price,volume});
+ const snapshot=(sequence,bars)=>({epoch,sequence,observedSinceMs:start,candidateFromMs:start+60000,invalid:false,bars});
+ const batch=(sequence,at,price,volume)=>({status:'connected',events:[{contractId:id,trades:[{ms:at,price,volume:1,epoch,sequence}],quote:null}],updates:[{contractId:id,update:{epoch,sequence,invalid:false,bars:[bar(Math.floor(at/60000)*60000,price,volume)]}}]});
+ const source=createStreamingChartSource({signal:controller.signal,now:()=>now,onChange:d=>{latest=Object.values(d.series)[0];},onStatus:()=>{},request:async(action,body)=>{
+  if(action==='market-catalogue')return {contracts:[contract]};
+  historyReads++;
+  return {contractId:id,receivedAt:now,requestedEndAt:now,bars:body.completedMinute!==undefined?[bar(body.completedMinute,100)]:[bar(start-60000,99),bar(start,100)]};
+ },readEvents:async(_ids,signal,accept)=>{
+  cycles++;send=accept;
+  const s=cycles===1?snapshot(0,[]):snapshot(3,[bar(start+60000,101),bar(start+120000,102),bar(start+180000,103,3)]);
+  accept({status:'connected',continuity:1,snapshots:[{contractId:id,snapshot:s}],events:[]});
+  await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+ }});
+ const wait=async predicate=>{for(let i=0;i<120;i++){if(predicate())return;await new Promise(r=>setTimeout(r,40));}throw Error('Fixture condition not reached');};
+ try{
+  await source.start();await wait(()=>latest?.continuity?.epoch===epoch);
+  now=start+65000;send(batch(1,now,101,1));
+  await wait(()=>latest?.continuity?.corrected===true&&latest.candles.at(-1)?.time===(start+60000)/1000);
+  const before=historyReads;
+  now=start+185000;source.resume();
+  await wait(()=>cycles===2&&latest?.candles.at(-1)?.time===(start+180000)/1000);
+  assert.equal(historyReads,before);
+  assert.equal(latest.livePriceObservation,null);
+  assert.deepEqual(latest.candles.slice(-3).map(b=>[b.close,b.volume]),[[101,1],[102,1],[103,3]]);
+  now+=1000;send(batch(4,now,104,4));await wait(()=>latest.candles.at(-1)?.close===104);
+  assert.equal(latest.candles.at(-1).volume,4);assert.equal(latest.livePriceObservation.price,104);assert.equal(historyReads,before);
+ }finally{controller.abort();}
+});
