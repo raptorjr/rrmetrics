@@ -798,6 +798,9 @@ async function verifyPreview() {
     await page.goto('http://preview.test/?calendar');
     await page.getByRole('heading',{name:'Economic Calendar',exact:true}).waitFor();
     await page.getByRole('group',{name:'Expected impact'}).getByLabel('High',{exact:true}).waitFor();
+    const importButton=page.getByRole('button',{name:'Import historical CSV',exact:true}),archiveInput=page.getByLabel('Historical UTC CSV');
+    await archiveInput.setInputFiles({name:'news; NYC.csv',mimeType:'text/csv',buffer:Buffer.from('Date,Time')});assert.equal(await importButton.isDisabled(),true);
+    await archiveInput.setInputFiles({name:'news; UTC.csv',mimeType:'text/csv',buffer:Buffer.from('Date,Time')});assert.equal(await importButton.isEnabled(),true);
     const folder=page.locator('[data-rr-news-folder]');await folder.waitFor();
     await folder.click();const newsDialog=page.getByRole('dialog',{name:'Economic events'});
     await newsDialog.getByText('USD · Fixture CPI',{exact:true}).waitFor();

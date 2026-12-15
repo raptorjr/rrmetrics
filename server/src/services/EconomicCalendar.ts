@@ -32,6 +32,11 @@ export function parseWeekly(value:unknown):Event[]{
  if(!Array.isArray(value)||value.length===0||value.length>3000)throw Error('Invalid or empty weekly feed');
  return value.map(row=>{if(!row||typeof row!=='object')throw Error('Invalid weekly event');return event({title:row.title,currency:row.country,impact:row.impact,timestamp:row.date,forecast:row.forecast,previous:row.previous},'weekly');});
 }
+// The archive author publishes identical CSV columns in two different time
+// zones. A naive timestamp cannot identify the zone from its value alone.
+export function isUtcArchiveFilename(name:unknown):boolean{
+ return typeof name==='string'&&name.length<=255&&!/[\\/\r\n]/.test(name)&&/\bUTC(?: \(\d+\))?\.csv$/i.test(name)&&!/\bNYC\b/i.test(name);
+}
 export function parseArchive(input:string):Event[]{
  const parsed=csv.parse(input.replace(/^\uFEFF/,''),{skipEmptyLines:'greedy',delimiter:','});
  if(parsed.errors.length||parsed.data.length<2||parsed.data.length>250001)throw Error('Invalid CSV or too many rows');
@@ -56,9 +61,9 @@ export function readCalendarSettings(db:Db,owner:string){
 }
 export function saveCalendarSettings(db:Db,owner:string,input:unknown){
  if(!input||typeof input!=='object')return null;
- const body=input as {filters?:unknown;feedEnabled?:unknown;permissionConfirmed?:unknown};
+ const body=input as {filters?:unknown;feedEnabled?:unknown};
  const filters=validateFilters(body.filters);
- if(!filters||typeof body.feedEnabled!=='boolean'||body.feedEnabled&&!readCalendarSettings(db,owner).feedEnabled&&body.permissionConfirmed!==true)return null;
+ if(!filters||typeof body.feedEnabled!=='boolean')return null;
  db.prepare('INSERT INTO economic_calendar_preferences VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET filters_json=excluded.filters_json,feed_enabled=excluded.feed_enabled').run(owner,JSON.stringify(filters),body.feedEnabled?1:0);
  return readCalendarSettings(db,owner);
 }

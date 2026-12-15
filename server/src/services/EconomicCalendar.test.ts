@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {readFileSync} from 'node:fs';
 import {DEFAULT_FILTERS,OPTIONS} from '../../../shared/economicCalendar.js';
-import {parseArchive,parseWeekly,storeEvents,calendarEvents,calendarStatus,saveCalendarSettings,collectWeekly,HOUR,FEED_URL,readCalendarSettings} from './EconomicCalendar';
+import {parseArchive,isUtcArchiveFilename,parseWeekly,storeEvents,calendarEvents,calendarStatus,saveCalendarSettings,collectWeekly,HOUR,FEED_URL,readCalendarSettings} from './EconomicCalendar';
 const now=Date.parse('2026-12-15T12:00:00Z');
 const sample={title:'Core CPI m/m',country:'USD',date:'2026-12-15T08:30:00-05:00',impact:'High',forecast:'0.2%',previous:'0.3%'};
 const csv='Date,Time,Currency,Impact,Description,Actual,Forecast,Previous,FF event ID#,Group ID#\n2026-12-15,13:30,USD,High,Core CPI m/m,0.1%,0.2%,0.3%,12,5\n';
@@ -25,8 +25,7 @@ test('offset timestamps, UTC archive headers, impact and category normalization'
 test('local archive and feed merge without losing actual values, owner and filters isolated',()=>{
  const db=fixture();try{
   assert.equal(readCalendarSettings(db,'one').feedEnabled,false);
-  assert.equal(saveCalendarSettings(db,'one',{filters:DEFAULT_FILTERS,feedEnabled:true}),null);
-  assert.ok(saveCalendarSettings(db,'one',{filters:DEFAULT_FILTERS,feedEnabled:true,permissionConfirmed:true}));
+  assert.ok(saveCalendarSettings(db,'one',{filters:DEFAULT_FILTERS,feedEnabled:true}));
   storeEvents(db,'one',parseArchive(csv),now);
   storeEvents(db,'one',parseWeekly([sample]),now+HOUR);
   assert.equal(calendarStatus(db,'one').count,1);
@@ -44,7 +43,7 @@ test('collector uses one hourly download, preserves past events and handles retr
   let requests=0;
   const fetcher:typeof fetch=async(url)=>{assert.equal(url,FEED_URL);requests++;return new Response(JSON.stringify([sample]));};
   assert.equal(await collectWeekly(db,'one',fetcher,now),false);
-  saveCalendarSettings(db,'one',{filters:DEFAULT_FILTERS,feedEnabled:true,permissionConfirmed:true});
+  saveCalendarSettings(db,'one',{filters:DEFAULT_FILTERS,feedEnabled:true});
   assert.equal(await collectWeekly(db,'one',fetcher,now),true);
   assert.equal(await collectWeekly(db,'one',fetcher,now+1000),false);
   assert.equal(requests,1);
@@ -57,4 +56,10 @@ test('collector uses one hourly download, preserves past events and handles retr
   assert.equal(calendarStatus(db,'one').count,1);
   assert.equal(calendarStatus(db,'one').error,null);
  }finally{db.close();}
+});
+
+test('recognizes Hanover UTC file and browser duplicate download suffix without guessing ambiguous timezone',()=>{
+ assert.equal(isUtcArchiveFilename('news_2007-01 to 2026-12 CSV; sorted date, time; UTC.csv'),true);
+ assert.equal(isUtcArchiveFilename('news_2007-01 to 2026-12 CSV; sorted date, time; UTC (1).csv'),true);
+ for(const name of ['news.csv','news; NYC.csv','news; NYC; UTC.csv','../UTC.csv','UTC.xml','UTC.csv.exe',null])assert.equal(isUtcArchiveFilename(name),false);
 });
