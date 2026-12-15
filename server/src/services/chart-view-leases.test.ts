@@ -7,7 +7,7 @@ const phone='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',desktop='bbbbbbbb-bbbb-4bbb-8
 const flush=()=>new Promise<void>(resolve=>setImmediate(resolve));
 function fixture(){
  let now=61000,opened=0,closed=0,emit:(e:AdapterEvent)=>void=()=>{};
- const sets:string[][]=[],hub=new SharedMarketHub(()=>now),views=new ChartViewLeases(()=>now,120000);
+ const sets:string[][]=[],hub=new SharedMarketHub(()=>now),views=new ChartViewLeases(()=>now,240000);
  const adapter:MarketAdapter={provider:'fixture',maxContracts:12,authorized:()=>true,async open(_scope,_signal,fn){
   opened++;emit=fn;return {setContracts:async ids=>{sets.push([...ids]);},close:()=>{closed++;}};
  }};
@@ -38,7 +38,7 @@ test('automatically retains only actual view markets, shares desktop and phone, 
   assert.equal(f.attach(phone,1,['MNQ']),null);
   f.views.release(scope,{id:phone,revision:3});await flush();
   assert.equal(f.closed(),0);assert.equal(f.attach(phone,2,['MGC']),null);
-  changed.detach();f.advance(120001);f.views.sweep();await flush();
+  changed.detach();f.advance(240001);f.views.sweep();await flush();
   assert.equal(f.closed(),1);assert.equal(f.opened(),1);
  }finally{f.hub.close();await flush();}
 });

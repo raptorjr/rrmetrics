@@ -284,7 +284,7 @@ live.post('/api/live/mirror-events',async c=>{
   let hub:Awaited<ReturnType<typeof connectUserMirror>>|undefined,lease:ReturnType<typeof projectXUserSessions.acquire>=null;
   const send=async(status:string,reason?:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(reason?{reason}:{})})});};
   const event=(target:string,args:unknown)=>{events.event(target,args);if(target==='GatewayLogout')expireLiveProviderToken(db,id,px.access_token!);wake.notify();};
-  stream.onAbort(detach);
+  stream.onAbort(()=>{controller.abort();lease?.release();});
   try{
    await send('connecting');
    lease=projectXUserSessions.acquire({key:userHubKey,owner:user.id,sourceId:id,version:px.access_token!,token,accounts:known.monitored,providerAuthorized,observe:(target,args)=>recordImportWake(db,ownerId,id,encryptedToken,known.monitored,target,args)},()=>!controller.signal.aborted&&authorized()&&providerAuthorized(),event);
@@ -713,7 +713,7 @@ live.post('/api/live/market-events',async c=>{
   let transportDetached=false;
   const detach=()=>{transportDetached=true;controller.abort();if(viewLease){viewLease.detach();events.drain();}else lease?.release();};
   const send=async(status:string,detail?:string,retryAfterMs?:number)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(detail?{reason:detail}:{}),...(retryAfterMs!==undefined?{retryAfterMs}:{})})});};
-  stream.onAbort(()=>{controller.abort();lease?.release();});
+  stream.onAbort(detach);
   const finish=async()=>{
    if(controller.signal.aborted)return;
    const ending=lease?.end();
