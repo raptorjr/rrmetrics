@@ -42,7 +42,8 @@ import {readHybridArchivedCandles,readHybridArchiveRange,validArchiveRangeQuery,
 import {readArchiveWithAggregation,type NativeArchiveRead} from '../services/ProjectXArchiveChartHistory';
 import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,issueTrustedLiveSession,LIVE_TRUST_SECONDS,issueTradingLiveSession,tradingLiveExpiry,LIVE_TRADING_SECONDS } from '../services/live-access';
 import { passkeyLiveEnabled,liveRequestAuthorized,liveTradingExpiresAt,revokePasskeyLiveSession } from '../services/device-live-access';
-import { DEVICE_COOKIE,readDeviceSession } from '../middleware/device-auth';
+import { DEVICE_COOKIE,readDeviceSession,configuredDeviceSite,deviceStore } from '../middleware/device-auth';
+import {liveAccountDemandStore,type StoredAccountDemand} from '../services/live-account-demand-store';
 import {chartViewLeases,validChartView} from '../services/chart-view-leases';
 import {LiveAccountDemand,currentAccountObservation,AccountBaselineWaiters} from '../services/live-account-demand';
 import {LiveAccountReadModel} from '../services/live-account-read-model';
@@ -56,10 +57,10 @@ const TRUST_COOKIE='rr_live_trusted';
 const TRADING_COOKIE='rr_live_trading_v1';
 const cookiePath='/api/live';
 const accountDemand=new LiveAccountDemand(),accountBaselineWaiters=new AccountBaselineWaiters();
-// Internal device-session identity only; never returned or persisted.
+// Internal non-bearer device-session reference; never returned to a client.
 function accountDevice(c:Parameters<typeof liveRequestAuthorized>[0]){
  const cookie=passkeyLiveEnabled(c)?getCookie(c,DEVICE_COOKIE):getCookie(c,TRUST_COOKIE);
- return cookie?createHash('sha256').update(JSON.stringify(['live-account-demand',cookie])).digest('hex'):null;
+ return cookie?createHash('sha256').update(passkeyLiveEnabled(c)?cookie:JSON.stringify(['live-account-demand',cookie])).digest('hex'):null;
 }
 // Bound authorized issuance requests without blocking the journal importer.
 const recent: number[] = [];
@@ -113,7 +114,7 @@ live.post('/api/live/connections', async c => {
 });
 
 live.post('/api/live/lock',c=>{
- const device=accountDevice(c);if(device)accountDemand.releaseDevice(c.get('user').id,device);
+ const device=accountDevice(c);if(device){accountDemand.releaseDevice(c.get('user').id,device);liveAccountDemandStore(c.get('db')).removeDevice(c.get('user').id,device);}
  deleteCookie(c,TRUST_COOKIE,{path:cookiePath,httpOnly:true,sameSite:'Strict',secure:c.req.header('Origin')?.startsWith('https:')===true});
  deleteCookie(c,TRADING_COOKIE,{path:cookiePath,httpOnly:true,sameSite:'Strict',secure:true});
  const signedOut=revokePasskeyLiveSession(c);
@@ -139,14 +140,31 @@ const mirrorActive=new Set<string>(),mirrorNext=new Map<string,{until:number;sou
 type MirrorOutcome={status:200;response:Record<string,unknown>}|{status:401|403|409|502;error:string}|{status:429;code:'mirror_cooldown'|'provider_rate_limited';retryAfterMs:number;endpoint?:string};
 const mirrorFlights=new SharedRefresh<MirrorOutcome>();
 const mirrorResponses=new Map<string,{owner:string;token:string;monitorKey:string;at:number;until:number;revision:number;startedAt:number;response:Record<string,unknown>}>();
-const retainedUserHubs=new Map<string,{owner:string;version:string;monitorKey:string;lease:NonNullable<ReturnType<typeof projectXUserSessions.acquire>>;authorized:()=>boolean;ready:boolean;model:LiveAccountReadModel}>();
+const retainedUserHubs=new Map<string,{owner:string;version:string;monitorKey:string;lease:NonNullable<ReturnType<typeof projectXUserSessions.acquire>>;authorized:()=>boolean;ready:boolean;model:LiveAccountReadModel;terminal?:()=>import('../services/ProjectXServerHub').HubTerminal|null;reject:()=>void}>();
 const mirrorRejectedTokens=new Map<string,string>();
+const accountHubRetry=new Map<string,number>();
 function sweepAccountHubs(){
  for(const [id,h] of retainedUserHubs)if(!h.authorized()||h.ready&&!h.lease.current()){
+  if(h.authorized()&&h.ready){const terminal=h.terminal?.();accountHubRetry.set(id,Date.now()+Math.max(60000,terminal?.retryAfterMs??0));if(terminal?.code==='session-revoked')h.reject();}
   accountDemand.invalidate({owner:h.owner,sourceId:id});h.lease.release();retainedUserHubs.delete(id);
  }
+ for(const [id,until] of accountHubRetry)if(until<=Date.now())accountHubRetry.delete(id);
 }
-export async function pollLiveAccountDemand(){sweepAccountHubs();await accountDemand.poll();}
+const accountAccessRevision=()=>{const digest=readLiveAccessDigest();return digest?createHash('sha256').update(JSON.stringify(['live-account-demand-v1',digest])).digest('hex'):null;};
+function validStoredAccountDemand(db:Db,d:StoredAccountDemand){
+ const site=configuredDeviceSite(),store=liveAccountDemandStore(db);
+ if(!site||d.accessRevision!==accountAccessRevision()||!store.matches(d)||!store.sessionValid(d,site,Date.now())||!liveProviderEnabled(db,d.sourceId))return false;
+ const row=db.prepare("SELECT b.owner,p.username FROM broker_connections b JOIN projectx_connections p ON p.broker_connection_id=b.id WHERE b.id=? AND b.broker='projectx'").get(d.sourceId) as {owner:string;username:string}|undefined;
+ return row?.owner===d.owner&&typeof row.username==='string'&&marketConnectionKey(row.username)===d.identity;
+}
+function retainStoredAccountDemand(db:Db,encryptionKey:string,d:StoredAccountDemand){
+ return accountDemand.retain(d,d.device,d.expiresAt,()=>validStoredAccountDemand(db,d),d.websocket,()=>refreshManagedAccount(db,encryptionKey,d.owner,d.sourceId));
+}
+export async function pollLiveAccountDemand(db:Db,env:Env){
+ deviceStore(db);const store=liveAccountDemandStore(db);
+ for(const d of store.list()){if(validStoredAccountDemand(db,d))retainStoredAccountDemand(db,env.ENCRYPTION_KEY,d);else store.remove(d,d.device);}
+ sweepAccountHubs();await accountDemand.poll();
+}
 const mirrorAccounts=new Map<string,{owner:string;ids:number[];monitored:number[];practiceEvidenceAccountIds:number[];managementAnchors:ManagementAnchor[];at:number;historyAfter:number|null}>();
 // Local database only; deliberately independent of provider rate limits.
 live.post('/api/live/journal-statistics',async c=>{
@@ -324,21 +342,9 @@ live.post('/api/live/mirror-events',async c=>{
    lease=projectXUserSessions.acquire({key:userHubKey,owner:user.id,sourceId:id,version:px.access_token!,token,accounts:known.monitored,providerAuthorized,observe:(target,args)=>recordImportWake(db,ownerId,id,encryptedToken,known.monitored,target,args)},()=>!controller.signal.aborted&&authorized()&&providerAuthorized(),event);
    if(!lease){await send('disconnected','User subscription unavailable');return;}
    hub=await lease.ready;
-   // The already authorized account source outlives its browser relay.
-   // Keep a second read-only consumer on this exact shared User Hub; no
-   // detached login, new competing session, or replay of old events.
-   const demandScope={owner:ownerId,sourceId:id};
-   sweepAccountHubs();
-   const seed=mirrorResponses.get(id),monitorKey=JSON.stringify(monitorIds(db,id));
-   if(accountDemand.active(demandScope,true)&&!retainedUserHubs.has(id)&&hub.isOpen()&&seed?.owner===ownerId&&seed.token===encryptedToken&&seed.monitorKey===monitorKey){
-    const model=new LiveAccountReadModel(seed.response);
-    const keep=()=>accountDemand.active(demandScope,true)&&providerAuthorized()&&JSON.stringify(monitorIds(db,id))===monitorKey;
-    const retained=projectXUserSessions.acquire({key:userHubKey,owner:ownerId,sourceId:id,version:encryptedToken,token,accounts:known.monitored,providerAuthorized},keep,(target,args)=>{
-     if(target==='GatewayLogout')expireLiveProviderToken(db,id,encryptedToken);
-     if(!model.event(target,args))accountDemand.invalidate(demandScope);
-    },true);
-    if(retained){const entry={owner:ownerId,version:encryptedToken,monitorKey,lease:retained,authorized:keep,ready:false,model};retainedUserHubs.set(id,entry);void retained.ready.then(()=>{entry.ready=true;sweepAccountHubs();}).catch(()=>{if(retainedUserHubs.get(id)===entry){retained.release();retainedUserHubs.delete(id);accountDemand.invalidate(demandScope);}});}
-   }
+   // Adopt the already shared provider hub. The scheduler also maintains
+   // this read-only consumer when there are no browser relays.
+   void ensureManagedUserHub(db,c.env.ENCRYPTION_KEY,ownerId,id,px,token).catch(()=>{});
    if(!events.revoked()&&authorized()&&hub.isOpen())await send('connected');let last=Date.now(),lastUnknown=0;
    while(!controller.signal.aborted&&hub.isOpen()&&authorized()&&providerAuthorized()&&!events.revoked()){
     await wake.wait(250);
@@ -423,6 +429,48 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
  });
 
 }
+// Maintain a read-only User Hub using the current journal token, never login.
+async function ensureManagedUserHub(db:Db,encryptionKey:string,owner:string,id:string,px:NonNullable<Awaited<ReturnType<typeof pxConnDb.findByBrokerConnectionId>>>,providedToken?:string){
+ const scope={owner,sourceId:id},version=px.access_token;
+ sweepAccountHubs();
+ if(!version||typeof px.username!=='string'||!px.username.trim()||!accountDemand.active(scope,true)||retainedUserHubs.has(id)||accountHubRetry.has(id)||mirrorRejectedTokens.get(id)===version||!liveStoredTokenCurrent(db,id,version))return;
+ const known=mirrorAccounts.get(id),seed=mirrorResponses.get(id),monitorKey=JSON.stringify(monitorIds(db,id)),identity=marketConnectionKey(px.username);
+ if(!known||known.owner!==owner||!seed||seed.owner!==owner||seed.token!==version||seed.monitorKey!==monitorKey||Date.now()-seed.at>120000)return;
+ const accounts=[...known.monitored],accountsKey=JSON.stringify([...accounts].sort((a,b)=>a-b));
+ const providerAuthorized=()=>{
+  const row=db.prepare("SELECT b.owner,p.username FROM broker_connections b JOIN projectx_connections p ON p.broker_connection_id=b.id WHERE b.id=? AND b.broker='projectx'").get(id) as {owner:string;username:string}|undefined;
+  const current=mirrorAccounts.get(id);
+  return row?.owner===owner&&typeof row.username==='string'&&marketConnectionKey(row.username)===identity&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,version)&&JSON.stringify(monitorIds(db,id))===monitorKey&&!!current&&JSON.stringify([...current.monitored].sort((a,b)=>a-b))===accountsKey;
+ };
+ const keep=()=>accountDemand.active(scope,true)&&providerAuthorized(),reject=()=>expireLiveProviderToken(db,id,version);
+ if(!keep())return;
+ try{
+  const token=providedToken??await decrypt(version,encryptionKey);
+  if(!keep()||retainedUserHubs.has(id)||accountHubRetry.has(id))return;
+  const model=new LiveAccountReadModel(seed.response);
+  const lease=projectXUserSessions.acquire({key:identity,owner,sourceId:id,version,token,accounts,providerAuthorized,observe:(target,args)=>recordImportWake(db,owner,id,version,accounts,target,args)},keep,(target,args)=>{
+   if(target==='GatewayLogout')reject();
+   // A compatible shared background subscription can cover a superset.
+   if(['GatewayUserOrder','GatewayUserPosition','GatewayUserTrade'].includes(target)&&Array.isArray(args)&&args.length===1&&args[0]&&typeof args[0]==='object'){
+    const outer=args[0] as Record<string,unknown>,row=outer.data&&typeof outer.data==='object'?outer.data as Record<string,unknown>:outer;
+    if(Number.isSafeInteger(row.accountId)&&!accounts.includes(Number(row.accountId)))return;
+   }
+   if(!model.event(target,args))accountDemand.invalidate(scope);
+  },true);
+  if(!lease){accountHubRetry.set(id,Date.now()+60000);return;}
+  const entry={owner,version,monitorKey,lease,authorized:keep,ready:false,model,reject,terminal:undefined as (()=>import('../services/ProjectXServerHub').HubTerminal|null)|undefined};
+  retainedUserHubs.set(id,entry);
+  void lease.ready.then(hub=>{entry.ready=true;entry.terminal=()=>hub.terminal?.()??null;
+   if(retainedUserHubs.get(id)===entry&&!providedToken)accountDemand.invalidate(scope);sweepAccountHubs();
+  }).catch(error=>{
+   if(retainedUserHubs.get(id)!==entry)return;
+   const terminal=liveHubTerminal(error);if(terminal?.code==='session-revoked')reject();
+   accountHubRetry.set(id,Date.now()+Math.max(60000,terminal?.retryAfterMs??0));
+   lease.release();retainedUserHubs.delete(id);accountDemand.invalidate(scope);
+  });
+ }catch{accountHubRetry.set(id,Date.now()+60000);}
+}
+
 async function refreshManagedAccount(db:Db,encryptionKey:string,owner:string,id:string){
  const scope={owner,sourceId:id};
  if(!accountDemand.active(scope)||mirrorActive.has(id)||(mirrorNext.get(id)?.until??0)>Date.now())return;
@@ -432,12 +480,12 @@ async function refreshManagedAccount(db:Db,encryptionKey:string,owner:string,id:
  const allowed=()=>accountDemand.active(scope)&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,encryptedToken)&&JSON.stringify(monitorIds(db,id))===monitorKey;
  if(!allowed()||mirrorActive.has(id)||(mirrorNext.get(id)?.until??0)>Date.now())return;
  const flight=refreshAccountMirror(db,encryptionKey,id,owner,px,encryptedToken,monitored,monitorKey,allowed);
- if(flight)await flight.promise;
+ if(flight){const result=await flight.promise;if(result.status===200)await ensureManagedUserHub(db,encryptionKey,owner,id,px);}
 }
 live.post('/api/live/mirror-disconnect',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,owner=c.get('user').id,device=accountDevice(c);
  if(typeof id!=='string'||!id||id.length>128||!device)return c.json({error:'Invalid account demand.'},400);
- accountDemand.release({owner,sourceId:id},device);sweepAccountHubs();return c.json({released:true});
+ liveAccountDemandStore(c.get('db')).remove({owner,sourceId:id},device);accountDemand.release({owner,sourceId:id},device);sweepAccountHubs();return c.json({released:true});
 });
 
 live.post('/api/live/mirror',async c=>{
@@ -463,7 +511,15 @@ live.post('/api/live/mirror',async c=>{
  const demandScope={owner,sourceId:id},device=body.managed===true?accountDevice(c):null,expiresAt=device?liveTradingExpiresAt(c):null;
  const identity=typeof px.username==='string'&&px.username.trim()?marketConnectionKey(px.username):null;
  const retainAuthorized=()=>{const current=db.prepare("SELECT b.owner,p.username FROM broker_connections b JOIN projectx_connections p ON p.broker_connection_id=b.id WHERE b.id=? AND b.broker='projectx'").get(id) as {owner:string;username:string}|undefined;return !!identity&&current?.owner===owner&&typeof current.username==='string'&&marketConnectionKey(current.username)===identity&&liveRequestAuthorized(c)&&liveProviderEnabled(db,id)&&(liveTradingExpiresAt(c)??0)>Date.now();};
- const managed=!!device&&expiresAt!==null&&accountDemand.retain(demandScope,device,expiresAt,retainAuthorized,body.transport==='websocket',()=>refreshManagedAccount(db,c.env.ENCRYPTION_KEY,owner,id));
+ let managed=false;
+ if(device&&expiresAt!==null&&identity&&retainAuthorized()){
+  if(passkeyLiveEnabled(c)){
+   const accessRevision=accountAccessRevision(),site=configuredDeviceSite(),store=liveAccountDemandStore(db);
+   if(accessRevision&&site){const d:StoredAccountDemand={...demandScope,device,identity,accessRevision,expiresAt,websocket:body.transport==='websocket'};
+    if(store.sessionValid(d,site,now)&&store.save(d))managed=retainStoredAccountDemand(db,c.env.ENCRYPTION_KEY,d);
+   }
+  }else managed=accountDemand.retain(demandScope,device,expiresAt,retainAuthorized,body.transport==='websocket',()=>refreshManagedAccount(db,c.env.ENCRYPTION_KEY,owner,id));
+ }
  const cooldown=mirrorNext.get(id),cached=mirrorResponses.get(id);
  const matching=!!cached&&cached.owner===owner&&cached.token===encryptedToken&&cached.monitorKey===monitorKey;
  const managedResponse=(response:Record<string,unknown>,current:boolean,independent=false)=>{

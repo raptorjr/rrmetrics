@@ -40,7 +40,7 @@ const main = async () => {
   const pollImportStreams=()=>void importStreams.poll().catch(()=>console.error('[ProjectX import] Background stream check failed.'));
   pollImportStreams();setInterval(pollImportStreams,15000);
   setInterval(()=>chartViewLeases.sweep(),5000).unref();
-  setInterval(()=>void pollLiveAccountDemand().catch(()=>console.error('[Live accounts] Background refresh failed.')),1000).unref();
+  setInterval(()=>void pollLiveAccountDemand(getDb(),env).catch(()=>console.error('[Live accounts] Background refresh failed.')),1000).unref();
 
   serve({
     fetch: (request) => app.fetch(request, env),

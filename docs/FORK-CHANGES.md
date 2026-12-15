@@ -1510,3 +1510,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Live recent history: persist seven-day native chart prefixes and completed observed minute evidence separately in the existing history SQLite database. Repair bounded missing native windows after interruptions/restart under existing authorization, share the background history budget, and periodically seal coverage; never infer missing bars or restore a cached trade price as live.
 
 - Live account continuity first batch: Babylon retains authorized read-only account demand, schedules shared REST snapshots independently of clients, retains the already-connected User Hub and delivers warm scoped account/history data locally. Existing direct device authorization, independent fast preflight and provider limits remain binding.
+
+- Persist revocable read-only account monitoring demand for the existing passkey session and automatically rebuild the shared account source after server restart or User Hub interruption without provider login, respecting the original session expiry, scope and cooldowns.
