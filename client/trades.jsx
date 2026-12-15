@@ -1,6 +1,6 @@
 const helper = require('./helper.js');
 const { authFetch } = helper;
-const {nextReloadRevision,syncRefreshState,createSyncNotice,selectSyncNotice}=require('./utils/tradeSyncRefresh');
+const {nextReloadRevision,syncRefreshState,createSyncNotice,selectSyncNotice,automaticImportNotice}=require('./utils/tradeSyncRefresh');
 const React = require('react');
 const { NO_ACCOUNTS, getTradeAccountEntries } = require('./utils/accountIdentity');
 const { useState, useEffect } = React;
@@ -333,8 +333,8 @@ const App = () => {
     autoSync();
   }, []);
 
-  // Observe the server-side Topstep scheduler and announce only completed
-  // automatic attempts. The status endpoint is read-only; it never starts a sync.
+  // Observe local journal changes. Normal automatic imports are silent;
+  // only failures/discrepancies need attention. Never call the provider here.
   useEffect(() => {
     let active = true;
     let checking = false;
@@ -344,7 +344,7 @@ const App = () => {
       if (checking) return;
       checking = true;
       try {
-        const response = await authFetch('/api/projectx/status');
+        const response = await authFetch('/api/projectx/journal-status');
         if (!response.ok) return;
         const data = await response.json();
         if (!active) return;
@@ -354,14 +354,8 @@ const App = () => {
         previous=observed.next;
         if(observed.refresh)triggerReload();
         for(const result of observed.notifications){
-          if (result.error) {
-            setAutoSyncNotice(createSyncNotice(`Topstep automatic sync failed: ${result.error}`,{error:true,duration:6000}));
-          } else {
-            const imported = Number(result.newTradesImported || 0);
-            setAutoSyncNotice(createSyncNotice(imported > 0
-              ? `Topstep: ${imported} new trade${imported === 1 ? '' : 's'} imported`
-              : 'Topstep automatic sync complete — no new trades',{duration:6000}));
-          }
+          const notice=automaticImportNotice(result);
+          if(notice)setAutoSyncNotice(notice);
         }
       } catch (err) {
         console.error('Failed to check Topstep automatic sync status:', err);
@@ -371,7 +365,7 @@ const App = () => {
     };
 
     checkTopstepAutoSync();
-    const intervalId = setInterval(checkTopstepAutoSync, 15000);
+    const intervalId = setInterval(checkTopstepAutoSync, 2000);
     const onVisible=()=>{if(document.visibilityState==='visible'){triggerReload();void checkTopstepAutoSync();}};
     document.addEventListener('visibilitychange',onVisible);
     return () => {

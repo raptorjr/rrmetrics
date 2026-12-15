@@ -88,7 +88,7 @@ The connection card shows:
 - The last automatic attempt.
 - Any error from the last attempt.
 
-When an automatic sync completes while RR Metrics is open, the app shows a brief notification with the number of newly imported journal trades, or that Topstep is up to date. The count is based on newly created imported trade records, not the total number of historical positions reconstructed or raw execution legs fetched. Detailed diagnostics remain available after a manual sync in the Settings connection panel; the previous automatic-sync result is not repeated there.
+Routine successful automatic imports are silent, including recovered trades. Failures and material reconstruction/open-position discrepancies remain visible; manual sync retains feedback. The journal observer uses a local-only status endpoint, never a Topstep account request.
 
 Manual **Sync Now** remains available. Scheduled sync requests have a two-minute timeout; timed-out requests record an error and release the scheduler lock so later attempts can proceed. The request is also aborted where supported. The in-progress marker is recovered after a server restart if it has been left stale for longer than the timeout. Manual and scheduled sync requests for the same connection remain protected by a per-connection in-process lock.
 
@@ -122,3 +122,8 @@ Automatic sync remains disabled after deployment until enabled per connection in
 ### Journal refresh after sync
 
 The open journal uses a functional refresh revision rather than a captured boolean toggle. On observing changed automatic-attempt or last-successful-sync timestamps, it reloads the shared trades data from the server even when the most recent attempt imported zero trades. This also covers a suspended browser missing an earlier import. Returning to a visible tab requests a fresh snapshot; manual sync reloads the journal even with zero new trades. The browser does not start additional Topstep imports. Superseded trade fetches cannot overwrite a newer response.
+
+
+### WebSocket-first journal ingestion (first conservative batch)
+
+The server-owned, already opted-in User Hub can append validated execution legs directly to a reconciled journal baseline. The existing reconstruction and journal identity are reused with an append-only guard: uncertainty rolls back rather than rewriting previous journal entries. Existing corrections, voids, out-of-order events, missing required cost evidence, unresolved baselines, CSV-linked/unresolved journals and very large histories fall back to REST. A durable stream revision refreshes open journals via the local-only observer. Stream-applied evidence remains unverified until actually received in REST history; gaps and failures retain prompt reconciliation. Healthy append-only streams defer routine verification to the existing hourly integrity cycle. Restart and disconnect invalidate the baseline until reconciliation. This is deliberately a bounded first step, not yet a universal stream-only importer. Provider-specific live acceptance remains required.

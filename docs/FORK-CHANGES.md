@@ -1516,3 +1516,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Live account synchronization notices use the existing chart status bar before market status, with compact mobile text and accessible details. The fallback warning remains visible before the chart is ready; trading gates and actionable connection errors are unchanged. Routine foreground verification no longer inserts a row above a ready chart.
 
 - Compact Live session bar: colored clock and opposing-arrow SVGs with minute countdowns, separate from the existing native connection status. Provider-specific schedule adapters display an extra indicator only when states or upcoming boundaries differ; identical closed sessions omit duplicate information. Full regular-session details use shared display preferences on hover/tap. No execution or calendar-policy changes.
+
+- Silent successful Topstep automatic imports; local-only journal status observer and stream revision. First conservative WebSocket-first append path reuses journal reconstruction, preserves prior trades, retains independent REST verification, and falls back on ambiguous or CSV-linked histories.

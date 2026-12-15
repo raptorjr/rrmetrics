@@ -8,10 +8,10 @@ function syncRefreshState(previous,connections){
  const notifications=[];
  for(const c of connections){
   const key=c.connectionId;
-  const stamp={attempt:c.autoSyncLastAttemptAt??null,synced:c.lastSyncTime??null};
+  const stamp={attempt:c.autoSyncLastAttemptAt??null,synced:c.lastSyncTime??null,stream:c.streamJournalRevision??0};
   next.set(key,stamp);
   const old=previous?.get(key);
-  if(!old||old.attempt!==stamp.attempt||old.synced!==stamp.synced)refresh=true;
+  if(!old||old.attempt!==stamp.attempt||old.synced!==stamp.synced||old.stream!==stamp.stream)refresh=true;
   if(old&&stamp.attempt&&old.attempt!==stamp.attempt){
    notifications.push(c.autoSyncLastResult??{});
   }
@@ -21,10 +21,15 @@ function syncRefreshState(previous,connections){
 }
 // Separate manual and automatic notices: a background poll must not hide an
 // in-flight manual request or allow a duplicate manual submission.
+function automaticImportNotice(result){
+ if(result?.error)return createSyncNotice('Topstep automatic sync failed: '+result.error,{error:true,duration:6000});
+ if(result?.partial||result?.openPositionMismatch)return createSyncNotice('Topstep reconciliation needs attention. Check provider settings.',{error:true,duration:6000});
+ return null;
+}
 function createSyncNotice(message,{busy=false,error=false,duration=4000}={}){
  return {message,busy,error,duration};
 }
 function selectSyncNotice(automatic,manual){
  return manual?.busy?manual:automatic?.busy?automatic:manual??automatic;
 }
-module.exports={nextReloadRevision,syncRefreshState,createSyncNotice,selectSyncNotice};
+module.exports={nextReloadRevision,syncRefreshState,createSyncNotice,selectSyncNotice,automaticImportNotice};

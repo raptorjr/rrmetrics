@@ -3,9 +3,10 @@ import type {ProjectXConnectionRow} from '../bindings';
 import {createHash} from 'node:crypto';
 import {normalizeStreamTrade} from './ProjectXUserMirror';
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
+import {appendStreamTrade,establishStreamBaseline,invalidateStreamImport,streamBaselineReady,streamLegUnverified} from './ProjectXStreamImport';
 
 const DAY=86400000, SETTLE=5000, MIN_ATTEMPT_SPACING=60000, MAX_EVIDENCE=256, INTEGRITY_INTERVAL=3600000;
-export type ImportWake={generation:number;pending:number;due_ms:number;earliest_trade_ms:number;last_signature:string;full_retry_after_ms:number};
+export type ImportWake={generation:number;pending:number;due_ms:number;earliest_trade_ms:number;last_signature:string;full_retry_after_ms:number;streamOnly?:boolean};
 type Source={owner:string;broker:string;auto_sync_enabled:number;auto_sync_events_enabled:number;selected_accounts:string|null;copytrade_config:string|null;access_token:string|null;token_expires_at:string|null;api_key:string|null};
 const parse=(s:string|null):unknown=>{try{return s===null?null:JSON.parse(s);}catch{return null;}};
 const id=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0;
@@ -18,10 +19,11 @@ export function selectedJournalAccounts(row:Pick<Source,'selected_accounts'|'cop
  return ids;
 }
 export function readImportWake(db:Db,source:string):ImportWake|null{
- return (db.prepare('SELECT generation,pending,due_ms,earliest_trade_ms,last_signature,full_retry_after_ms FROM projectx_import_wake WHERE source_id=?').get(source) as ImportWake|undefined)??null;
+ const row=(db.prepare('SELECT generation,pending,due_ms,earliest_trade_ms,last_signature,full_retry_after_ms FROM projectx_import_wake WHERE source_id=?').get(source) as ImportWake|undefined)??null;
+ if(row&&streamBaselineReady(db,source))row.streamOnly=true;return row;
 }
 // Called once at the server-owned hub event boundary, not once per browser.
-// No REST call, credential renewal or journal write is performed here.
+// A validated append can update the journal immediately; REST remains the independent integrity/repair path. No network calls here.
 export function recordImportWake(db:Db,owner:string,source:string,version:string,accounts:readonly number[],target:string,args:unknown,now=Date.now()):boolean{
  if(target!=='GatewayUserTrade')return false;
  const trade=normalizeStreamTrade(args,new Set(accounts));
@@ -35,12 +37,15 @@ export function recordImportWake(db:Db,owner:string,source:string,version:string
   const prior=readImportWake(db,source);
   const existing=db.prepare('SELECT signature FROM projectx_import_evidence WHERE source_id=? AND account_id=? AND trade_id=?').get(source,trade.accountId,trade.id) as {signature:string}|undefined;
   if(prior?.last_signature===signature||existing?.signature===signature)return false;
+  const applied=appendStreamTrade(db,owner,source,trade);
+  if(!applied)invalidateStreamImport(db,source);
+  const due=now+(applied?INTEGRITY_INTERVAL:SETTLE);
   db.prepare(`INSERT INTO projectx_import_wake(source_id,generation,pending,due_ms,earliest_trade_ms,last_signature) VALUES(?,1,1,?,?,?)
    ON CONFLICT(source_id) DO UPDATE SET generation=generation+1,pending=1,
    due_ms=CASE WHEN pending=1 THEN min(due_ms,excluded.due_ms) ELSE excluded.due_ms END,
    earliest_trade_ms=CASE WHEN pending=1 THEN min(earliest_trade_ms,excluded.earliest_trade_ms) ELSE excluded.earliest_trade_ms END,
    last_signature=excluded.last_signature,
-   full_retry_after_ms=CASE WHEN pending=0 THEN 0 ELSE full_retry_after_ms END`).run(source,now+SETTLE,at,signature);
+   full_retry_after_ms=CASE WHEN pending=0 THEN 0 ELSE full_retry_after_ms END`).run(source,due,at,signature);
   const count=(db.prepare('SELECT count(*) AS n FROM projectx_import_evidence WHERE source_id=?').get(source) as {n:number}).n;
   if(existing||count<MAX_EVIDENCE)db.prepare('INSERT INTO projectx_import_evidence VALUES(?,?,?,?) ON CONFLICT(source_id,account_id,trade_id) DO UPDATE SET signature=excluded.signature').run(source,trade.accountId,trade.id,signature);
   else {
@@ -62,6 +67,7 @@ export function acknowledgeImportWake(db:Db,source:string,generation:number):boo
 }
 // Reconnect/startup means coverage is uncertain even without a trade event.
 export function recordImportGap(db:Db,source:string,since:number,now=Date.now()){
+ invalidateStreamImport(db,source);
  db.prepare(`INSERT INTO projectx_import_wake(source_id,generation,pending,due_ms,earliest_trade_ms,last_signature) VALUES(?,1,1,?,?, '')
  ON CONFLICT(source_id) DO UPDATE SET generation=generation+1,pending=1,
  due_ms=CASE WHEN pending=1 THEN min(due_ms,excluded.due_ms) ELSE excluded.due_ms END,
@@ -74,11 +80,14 @@ export function confirmImportWake(db:Db,source:string,generation:number,full:boo
  if(pending.earliest_trade_ms<=now-DAY&&!full&&pending.full_retry_after_ms<=now)return false;
  const evidence=db.prepare('SELECT account_id,trade_id,signature FROM projectx_import_evidence WHERE source_id=?').all(source) as {account_id:number;trade_id:number;signature:string}[];
  for(const e of evidence){
+  if(streamLegUnverified(db,source,e.account_id,e.trade_id))return false;
   const stored=db.prepare('SELECT raw_json FROM projectx_trade_legs WHERE broker_connection_id=? AND account_id=? AND trade_id=?').get(source,e.account_id,e.trade_id) as {raw_json:string}|undefined;
   const leg=stored&&normalizeProjectXTradeLeg(parse(stored.raw_json),new Set([e.account_id]));
   if(!leg||legSignature(leg)!==e.signature)return false;
  }
- return acknowledgeImportWake(db,source,generation);
+ const acknowledged=acknowledgeImportWake(db,source,generation);
+ if(acknowledged)establishStreamBaseline(db,source);
+ return acknowledged;
 }
 export function deferImportWake(db:Db,source:string,generation:number,due:number,fullCompleted=false,now=Date.now()){
  // A full scan that still leaves uncertain evidence must not repeat on
@@ -93,7 +102,7 @@ export function decideImportWake(connection:Omit<Schedule,'auto_sync_last_result
  const fallbackDue=!Number.isFinite(next)||next<=now;
  // Only an explicitly enabled, acknowledged independent stream with no
  // pending evidence or recent sync failure may reduce ordinary polling.
- const integrityOnly=healthyStream&&!wake?.pending&&!connection.auto_sync_last_error&&connection.auto_sync_last_result?.partial!==true&&attempted>0;
+ const integrityOnly=healthyStream&&(!wake?.pending||wake.streamOnly===true)&&!connection.auto_sync_last_error&&connection.auto_sync_last_result?.partial!==true&&attempted>0;
  const timed=connection.auto_sync_enabled&&fallbackDue&&(!integrityOnly||attempted+INTEGRITY_INTERVAL<=now);
  // Never bypass an explicit error retry time, a recently completed job, or
  // wake a new authentication. Pending evidence and unhealthy streams

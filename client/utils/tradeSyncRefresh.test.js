@@ -37,3 +37,18 @@ test('manual in-flight sync remains visible over scheduled results, with busy an
  assert.equal(failure.busy,false);
  assert.equal(selectSyncNotice(null,null),null);
 });
+
+
+test('automatic success and recovered trades are silent, while actual discrepancies remain visible',()=>{
+ const {automaticImportNotice}=require('./tradeSyncRefresh');
+ for(const result of [{},{newTradesImported:0},{newTradesImported:1},{newTradesImported:20}])assert.equal(automaticImportNotice(result),null);
+ assert.equal(automaticImportNotice({error:'Unavailable'}).error,true);
+ assert.equal(automaticImportNotice({partial:true}).error,true);
+ assert.equal(automaticImportNotice({openPositionMismatch:true}).error,true);
+});
+test('stream journal revision reloads without an automatic completion or notification',()=>{
+ const connection={connectionId:'topstep',autoSyncLastAttemptAt:'a',lastSyncTime:'s',streamJournalRevision:1};
+ const first=syncRefreshState(null,[connection]);const second=syncRefreshState(first.next,[{...connection,streamJournalRevision:2}]);
+ assert.equal(second.refresh,true);assert.deepEqual(second.notifications,[]);
+ assert.equal(syncRefreshState(second.next,[{...connection,streamJournalRevision:2}]).refresh,false);
+});

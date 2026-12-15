@@ -14,6 +14,7 @@ import { getDb } from '../db/connection';
 import {liveProviderEnabled,setLiveProviderEnabled} from '../db/live-preferences';
 import {backgroundProjectXImports} from '../services/ProjectXBackgroundImport';
 import {readImportWake} from '../services/ProjectXImportWake';
+import {streamImportRevision,verifyStreamLegs,clearStreamImport} from '../services/ProjectXStreamImport';
 
 type HonoEnv = {
   Bindings: Env;
@@ -77,6 +78,17 @@ projectx.post(
     }
   },
 );
+
+// Local-only journal observer. No account API, token renewal or broker request.
+projectx.get('/api/projectx/journal-status',requiresLogin,async c=>{
+ const db=getDb(),owner=c.get('user').id;
+ const connections=[];
+ for(const bc of await brokerDb.findByOwnerAndBroker(db,owner,'projectx')){
+  const px=await pxConnDb.findByBrokerConnectionId(db,bc.id);
+  connections.push({connectionId:bc.id,lastSyncTime:bc.last_sync_time,streamJournalRevision:streamImportRevision(db,bc.id),autoSyncLastAttemptAt:px?.auto_sync_last_attempt_at??null,autoSyncLastResult:px?.auto_sync_last_result??null});
+ }
+ return c.json({connections});
+});
 
 /**
  * GET /api/projectx/status
@@ -569,6 +581,7 @@ projectx.post(
         pxConn.account_settings || {},
       );
 
+      verifyStreamLegs(db,connectionId,allTrades);
       const syncedAt = new Date().toISOString();
       await brokerDb.updateById(serviceClient, connectionId, { last_sync_time: syncedAt });
       const fullReconciliationCompleted = isFullHistory;

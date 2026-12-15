@@ -31,6 +31,7 @@ export function reconcileProjectXHistory(
   selectedAccountIds: number[],
   reinstatedVoidedOrderKeys: Set<string> = new Set(),
   accountSettings: Record<string, { type: 'evaluation' | 'xfa' | 'live_funded' | 'other'; displayName: string; currencyCode?: string }> = {},
+  appendOnly = false,
 ): ProjectXSyncResult {
   const now = new Date().toISOString();
 
@@ -110,7 +111,8 @@ export function reconcileProjectXHistory(
     const allLegs = stored.map(row => JSON.parse(row.raw_json) as ProjectXRawTrade);
     const reconstruction = reconstructProjectXPositions(allLegs, reinstatedVoidedOrderKeys);
 
-    const csv = syncTopstepCsv(db,userId,connectionId,allLegs,reinstatedVoidedOrderKeys,multiplier);
+    const csv = appendOnly?{ids:new Set<string>(),matched:new Set<string>(),warnings:[] as string[]}:syncTopstepCsv(db,userId,connectionId,allLegs,reinstatedVoidedOrderKeys,multiplier);
+    if(appendOnly&&reconstruction.warnings.length)throw Error('Incomplete stream reconstruction');
     reconstruction.warnings.push(...csv.warnings);
     const existingPositionIds = new Set(
       (db.prepare(`SELECT id FROM trades WHERE user_id = ? AND broker_connection_id = ? AND projectx_source = 'projectx'`).all(userId, connectionId) as Array<{ id: string }>).map(row => row.id),
@@ -135,6 +137,12 @@ export function reconcileProjectXHistory(
       const projectionId = `px:${connectionId}:${position.positionKey}`;
       rememberCurrentId.run(projectionId);
       currentPositionIds.add(projectionId);
+      if(appendOnly&&existingPositionIds.has(projectionId)){
+        const old=db.prepare('SELECT enter_time,exit_time,enter_price,exit_price,quantity,manual_pl,gross_pl,fees,commissions FROM trades WHERE id=?').get(projectionId) as Record<string,unknown>;
+        const expected={enter_time:position.enterTime,exit_time:position.exitTime,enter_price:position.enterPrice,exit_price:position.exitPrice,quantity:scaled.quantity,manual_pl:scaled.netPL,gross_pl:scaled.grossPL,fees:scaled.fees,commissions:scaled.commissions};
+        if(Object.entries(expected).some(([k,v])=>old[k]!==v))throw Error('Stream event would revise existing journal position');
+        continue;
+      }
       if (!existingPositionIds.has(projectionId)) newTradesImported += 1;
       insertPosition.run(
         projectionId,
@@ -170,6 +178,7 @@ export function reconcileProjectXHistory(
     );
     for (const existingId of existingPositionIds) {
       if (currentPositionIds.has(existingId)) continue;
+      if(appendOnly)throw Error('Stream event would remove existing journal position');
       if (unsafePrefixes.some(prefix => existingId.startsWith(prefix))) continue;
       deleteStaleProjectionById.run(existingId, userId, connectionId);
     }
