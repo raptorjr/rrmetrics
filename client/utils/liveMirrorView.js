@@ -3,8 +3,7 @@
 function mergeMirrorSnapshot(previous,next){
  const allowed=new Set(next.accounts.filter(a=>a.monitored!==false).map(a=>a.id));
  const histories=(previous?.histories||[]).filter(h=>allowed.has(h.accountId));
- const incoming=next.history;
- if(incoming&&allowed.has(incoming.accountId)){
+ for(const incoming of [...(Array.isArray(next.histories)?next.histories:[]),next.history])if(incoming&&allowed.has(incoming.accountId)){
   const i=histories.findIndex(h=>h.accountId===incoming.accountId);
   if(i>=0)histories[i]=incoming;else histories.push(incoming);
  }

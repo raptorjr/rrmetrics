@@ -44,6 +44,7 @@ import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,issueTrustedLiv
 import { passkeyLiveEnabled,liveRequestAuthorized,liveTradingExpiresAt,revokePasskeyLiveSession } from '../services/device-live-access';
 import { DEVICE_COOKIE,readDeviceSession } from '../middleware/device-auth';
 import {chartViewLeases,validChartView} from '../services/chart-view-leases';
+import {LiveAccountDemand,currentAccountObservation} from '../services/live-account-demand';
 import {WarmChartBaselines} from '../services/warm-chart-baselines';
 import {recentLiveHistory} from '../services/recent-live-history';
 const warmChartBaselines=new WarmChartBaselines(recentLiveHistory);
@@ -53,6 +54,12 @@ const live = new Hono<{ Bindings: Env; Variables: AuthContext }>();
 const TRUST_COOKIE='rr_live_trusted';
 const TRADING_COOKIE='rr_live_trading_v1';
 const cookiePath='/api/live';
+const accountDemand=new LiveAccountDemand();
+// Internal device-session identity only; never returned or persisted.
+function accountDevice(c:Parameters<typeof liveRequestAuthorized>[0]){
+ const cookie=passkeyLiveEnabled(c)?getCookie(c,DEVICE_COOKIE):getCookie(c,TRUST_COOKIE);
+ return cookie?createHash('sha256').update(JSON.stringify(['live-account-demand',cookie])).digest('hex'):null;
+}
 // Bound authorized issuance requests without blocking the journal importer.
 const recent: number[] = [];
 let issuing = false;
@@ -105,6 +112,7 @@ live.post('/api/live/connections', async c => {
 });
 
 live.post('/api/live/lock',c=>{
+ const device=accountDevice(c);if(device)accountDemand.releaseDevice(c.get('user').id,device);
  deleteCookie(c,TRUST_COOKIE,{path:cookiePath,httpOnly:true,sameSite:'Strict',secure:c.req.header('Origin')?.startsWith('https:')===true});
  deleteCookie(c,TRADING_COOKIE,{path:cookiePath,httpOnly:true,sameSite:'Strict',secure:true});
  const signedOut=revokePasskeyLiveSession(c);
@@ -129,7 +137,14 @@ const mirrorActive=new Set<string>(),mirrorNext=new Map<string,{until:number;sou
 // browsers during the same provider refresh interval. Never renew their age.
 type MirrorOutcome={status:200;response:Record<string,unknown>}|{status:401|403|409|502;error:string}|{status:429;code:'mirror_cooldown'|'provider_rate_limited';retryAfterMs:number;endpoint?:string};
 const mirrorFlights=new SharedRefresh<MirrorOutcome>();
-const mirrorResponses=new Map<string,{owner:string;token:string;monitorKey:string;at:number;until:number;response:Record<string,unknown>}>();
+const mirrorResponses=new Map<string,{owner:string;token:string;monitorKey:string;at:number;until:number;revision:number;response:Record<string,unknown>}>();
+const retainedUserHubs=new Map<string,{owner:string;lease:NonNullable<ReturnType<typeof projectXUserSessions.acquire>>;authorized:()=>boolean;ready:boolean}>();
+function sweepAccountHubs(){
+ for(const [id,h] of retainedUserHubs)if(!h.authorized()||h.ready&&!h.lease.current()){
+  accountDemand.invalidate({owner:h.owner,sourceId:id});h.lease.release();retainedUserHubs.delete(id);
+ }
+}
+export async function pollLiveAccountDemand(){sweepAccountHubs();await accountDemand.poll();}
 const mirrorAccounts=new Map<string,{owner:string;ids:number[];monitored:number[];practiceEvidenceAccountIds:number[];managementAnchors:ManagementAnchor[];at:number;historyAfter:number|null}>();
 // Local database only; deliberately independent of provider rate limits.
 live.post('/api/live/journal-statistics',async c=>{
@@ -307,6 +322,19 @@ live.post('/api/live/mirror-events',async c=>{
    lease=projectXUserSessions.acquire({key:userHubKey,owner:user.id,sourceId:id,version:px.access_token!,token,accounts:known.monitored,providerAuthorized,observe:(target,args)=>recordImportWake(db,ownerId,id,encryptedToken,known.monitored,target,args)},()=>!controller.signal.aborted&&authorized()&&providerAuthorized(),event);
    if(!lease){await send('disconnected','User subscription unavailable');return;}
    hub=await lease.ready;
+   // The already authorized account source outlives its browser relay.
+   // Keep a second read-only consumer on this exact shared User Hub; no
+   // detached login, new competing session, or replay of old events.
+   const demandScope={owner:ownerId,sourceId:id};
+   sweepAccountHubs();
+   if(accountDemand.active(demandScope,true)&&!retainedUserHubs.has(id)&&hub.isOpen()){
+    const keep=()=>accountDemand.active(demandScope,true)&&providerAuthorized();
+    const retained=projectXUserSessions.acquire({key:userHubKey,owner:ownerId,sourceId:id,version:encryptedToken,token,accounts:known.monitored,providerAuthorized},keep,(target)=>{
+     if(target==='GatewayLogout')expireLiveProviderToken(db,id,encryptedToken);
+     accountDemand.invalidate(demandScope);
+    },true);
+    if(retained){const entry={owner:ownerId,lease:retained,authorized:keep,ready:false};retainedUserHubs.set(id,entry);void retained.ready.then(()=>{entry.ready=true;sweepAccountHubs();}).catch(()=>{if(retainedUserHubs.get(id)===entry){retained.release();retainedUserHubs.delete(id);accountDemand.invalidate(demandScope);}});}
+   }
    if(!events.revoked()&&authorized()&&hub.isOpen())await send('connected');let last=Date.now(),lastUnknown=0;
    while(!controller.signal.aborted&&hub.isOpen()&&authorized()&&providerAuthorized()&&!events.revoked()){
     await wake.wait(250);
@@ -332,41 +360,24 @@ live.post('/api/live/mirror-events',async c=>{
  });
 });
 
-live.post('/api/live/mirror',async c=>{
- const body=await c.req.json().catch(()=>null),id=body?.connectionId;
- if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a Topstep connection.'},400);
- const db=c.get('db'),user=c.get('user'),owner=user.id;
- const connection=await brokerDb.findById(db,id);
- if(!connection||connection.owner!==owner||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Topstep connection not found.'},404);
- const px=await pxConnDb.findByBrokerConnectionId(db,id);
- if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
- const encryptedToken=px.access_token,monitored=monitorIds(db,id),monitorKey=JSON.stringify(monitored);
- const authorized=()=>liveRequestAuthorized(c)&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,encryptedToken)&&JSON.stringify(monitorIds(db,id))===monitorKey;
- if(!authorized())return c.json({error:'Live account scope changed; refresh again.'},409);
- const now=Date.now();
- for(const [key,entry] of mirrorNext)if(entry.until<=now&&!mirrorActive.has(key))mirrorNext.delete(key);
- for(const [key,value] of mirrorAccounts)if(now-value.at>120_000)mirrorAccounts.delete(key);
- for(const [key,value] of mirrorResponses)if(value.until<=now)mirrorResponses.delete(key);
- const limited=(code:'mirror_busy'|'mirror_cooldown'|'provider_rate_limited',retryAfterMs:number,endpoint?:string)=>{
-  c.header('Retry-After',String(Math.ceil(retryAfterMs/1000)));
-  return c.json({error:code==='provider_rate_limited'?'Topstep rate limit reached.':'Mirror refresh waiting.',code,retryAfterMs,...(endpoint?{endpoint}:{})},429);
- };
- const cooldown=mirrorNext.get(id),cached=mirrorResponses.get(id);
- const reuse=(response:Record<string,unknown>,until:number)=>c.json({...response,sharedSnapshot:true,nextPollMs:Math.max(1000,until-Date.now()),minPollMs:Math.max(1000,until-Date.now())});
- if(cached&&cached.owner===owner&&cached.token===encryptedToken&&cached.until>now&&cooldown?.source!=='provider'&&cached.monitorKey===monitorKey)return reuse(cached.response,cached.until);
- if(cooldown&&cooldown.until>now&&!mirrorActive.has(id))return limited(cooldown.source==='provider'?'provider_rate_limited':'mirror_cooldown',cooldown.until-now,cooldown.endpoint);
+// Both interactive and scheduled reads share the exact same flight, token
+// scope, provider budget, monitor preferences and reconciliation code.
+function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,px:NonNullable<Awaited<ReturnType<typeof pxConnDb.findByBrokerConnectionId>>>,encryptedToken:string,monitored:number[]|null,monitorKey:string,allowed:()=>boolean){
  // Every browser with the identical owner, token and monitored account
  // scope joins this promise. Individual disconnects cannot cancel it.
- const scope=JSON.stringify([owner,encryptedToken,monitorKey]),encryptionKey=c.env.ENCRYPTION_KEY;
- const flight=mirrorFlights.run(id,scope,async():Promise<MirrorOutcome>=>{
+ const scope=JSON.stringify([owner,encryptedToken,monitorKey]),demandScope={owner,sourceId:id};
+ return mirrorFlights.run(id,scope,async():Promise<MirrorOutcome>=>{
+  const revision=accountDemand.revision(demandScope);
+  if(!allowed())return {status:403,error:'Live account demand revoked.'};
   mirrorActive.add(id);
   let delay=10_000,source:'local'|'provider'='local',endpoint:string|undefined;
   try{
    const token=await decrypt(encryptedToken,encryptionKey);
+   if(!allowed())return {status:403,error:'Live account demand revoked.'};
    const result=await readProjectXMirror(token,AbortSignal.timeout(60_000),mirrorProjectXFetch,Date.now,monitored,mirrorAccounts.get(id)?.historyAfter??null);
    delay=result.minPollMs;
    const current=await brokerDb.findById(db,id);
-   if(!current||current.owner!==owner||current.broker!=='projectx'||!liveProviderEnabled(db,id))return {status:403,error:'Live access has been revoked.'};
+   if(!allowed()||!current||current.owner!==owner||current.broker!=='projectx'||!liveProviderEnabled(db,id))return {status:403,error:'Live access has been revoked.'};
    if(liveStoredTokenState(db,id,encryptedToken)!=='current'||JSON.stringify(monitorIds(db,id))!==monitorKey)return {status:409,error:'Provider account scope changed; refresh again.'};
    const managementAnchors=refreshManagementAnchors(mirrorAccounts.get(id)?.managementAnchors??[],result.history,result.snapshots,result.practiceEvidenceAccountIds,Date.now());
    mirrorAccounts.set(id,{owner,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),practiceEvidenceAccountIds:result.practiceEvidenceAccountIds,managementAnchors,at:Date.now(),historyAfter:result.history?.accountId??null});
@@ -375,9 +386,14 @@ live.post('/api/live/mirror',async c=>{
     return {...a,practiceEligible:result.practiceEvidenceAccountIds.includes(a.id),displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
    });
    const {practiceEvidenceAccountIds:_practiceEvidenceAccountIds,...publicResult}=result;
-   const response={...publicResult,accounts,managementAnchors:managementAnchors.map(publicManagementAnchor)};
+   const previous=mirrorResponses.get(id),allowedAccounts=new Set(result.accounts.filter(a=>a.monitored).map(a=>a.id));
+   type History=NonNullable<typeof result.history>;
+   const histories=new Map<number,History>();
+   if(previous?.owner===owner&&previous.token===encryptedToken&&previous.monitorKey===monitorKey&&Array.isArray(previous.response.histories))for(const h of previous.response.histories as History[])if(allowedAccounts.has(h.accountId))histories.set(h.accountId,h);
+   if(result.history&&allowedAccounts.has(result.history.accountId))histories.set(result.history.accountId,result.history);
+   const response={...publicResult,accounts,histories:[...histories.values()],managementAnchors:managementAnchors.map(publicManagementAnchor)};
    if(mirrorResponses.size>=128&&!mirrorResponses.has(id))mirrorResponses.delete(mirrorResponses.keys().next().value!);
-   mirrorResponses.set(id,{owner,token:encryptedToken,monitorKey,at:Date.now(),until:Date.now()+delay,response});
+   mirrorResponses.set(id,{owner,token:encryptedToken,monitorKey,at:Date.now(),until:Date.now()+delay,revision,response});
    return {status:200,response};
   }catch(e){
    if(e instanceof ProjectXBudgetError){delay=e.retryAfterMs;source=e.source;endpoint=e.source==='provider'?e.route:undefined;return {status:429,code:source==='provider'?'provider_rate_limited':'mirror_cooldown',retryAfterMs:delay,endpoint};}
@@ -392,6 +408,58 @@ live.post('/api/live/mirror',async c=>{
    delay=30_000;return {status:502,error:'Could not read the Topstep account snapshot.'};
   }finally{mirrorActive.delete(id);mirrorNext.set(id,{until:Date.now()+delay,source,endpoint});}
  });
+
+}
+async function refreshManagedAccount(db:Db,encryptionKey:string,owner:string,id:string){
+ const scope={owner,sourceId:id};
+ if(!accountDemand.active(scope)||mirrorActive.has(id)||(mirrorNext.get(id)?.until??0)>Date.now())return;
+ const connection=await brokerDb.findById(db,id),px=await pxConnDb.findByBrokerConnectionId(db,id);
+ if(!connection||connection.owner!==owner||connection.broker!=='projectx'||!px?.access_token||!liveProviderEnabled(db,id)||!liveStoredTokenCurrent(db,id,px.access_token)||!accountDemand.active(scope))return;
+ const encryptedToken=px.access_token,monitored=monitorIds(db,id),monitorKey=JSON.stringify(monitored);
+ const allowed=()=>accountDemand.active(scope)&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,encryptedToken)&&JSON.stringify(monitorIds(db,id))===monitorKey;
+ if(!allowed()||mirrorActive.has(id)||(mirrorNext.get(id)?.until??0)>Date.now())return;
+ const flight=refreshAccountMirror(db,encryptionKey,id,owner,px,encryptedToken,monitored,monitorKey,allowed);
+ if(flight)await flight.promise;
+}
+live.post('/api/live/mirror-disconnect',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId,owner=c.get('user').id,device=accountDevice(c);
+ if(typeof id!=='string'||!id||id.length>128||!device)return c.json({error:'Invalid account demand.'},400);
+ accountDemand.release({owner,sourceId:id},device);sweepAccountHubs();return c.json({released:true});
+});
+
+live.post('/api/live/mirror',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId;
+ if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a Topstep connection.'},400);
+ const db=c.get('db'),user=c.get('user'),owner=user.id;
+ const connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==owner||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Topstep connection not found.'},404);
+ const px=await pxConnDb.findByBrokerConnectionId(db,id);
+ if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
+ const encryptedToken=px.access_token,monitored=monitorIds(db,id),monitorKey=JSON.stringify(monitored);
+ const authorized=()=>liveRequestAuthorized(c)&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,encryptedToken)&&JSON.stringify(monitorIds(db,id))===monitorKey;
+ if(!authorized())return c.json({error:'Live account scope changed; refresh again.'},409);
+ const now=Date.now();
+ for(const [key,entry] of mirrorNext)if(entry.until<=now&&!mirrorActive.has(key))mirrorNext.delete(key);
+ for(const [key,value] of mirrorAccounts)if(now-value.at>120_000)mirrorAccounts.delete(key);
+ for(const [key,value] of mirrorResponses)if(now-value.at>120000)mirrorResponses.delete(key);
+ const limited=(code:'mirror_busy'|'mirror_cooldown'|'provider_rate_limited',retryAfterMs:number,endpoint?:string)=>{
+  c.header('Retry-After',String(Math.ceil(retryAfterMs/1000)));
+  return c.json({error:code==='provider_rate_limited'?'Topstep rate limit reached.':'Mirror refresh waiting.',code,retryAfterMs,...(endpoint?{endpoint}:{})},429);
+ };
+ const demandScope={owner,sourceId:id},device=body.managed===true?accountDevice(c):null,expiresAt=device?liveTradingExpiresAt(c):null;
+ const identity=typeof px.username==='string'&&px.username.trim()?marketConnectionKey(px.username):null;
+ const retainAuthorized=()=>{const current=db.prepare("SELECT b.owner,p.username FROM broker_connections b JOIN projectx_connections p ON p.broker_connection_id=b.id WHERE b.id=? AND b.broker='projectx'").get(id) as {owner:string;username:string}|undefined;return !!identity&&current?.owner===owner&&typeof current.username==='string'&&marketConnectionKey(current.username)===identity&&liveRequestAuthorized(c)&&liveProviderEnabled(db,id)&&(liveTradingExpiresAt(c)??0)>Date.now();};
+ const managed=!!device&&expiresAt!==null&&accountDemand.retain(demandScope,device,expiresAt,retainAuthorized,body.transport==='websocket',()=>refreshManagedAccount(db,c.env.ENCRYPTION_KEY,owner,id));
+ const cooldown=mirrorNext.get(id),cached=mirrorResponses.get(id);
+ const matching=!!cached&&cached.owner===owner&&cached.token===encryptedToken&&cached.monitorKey===monitorKey;
+ const managedResponse=(response:Record<string,unknown>,current:boolean)=>c.json({...response,managedSnapshot:true,managedCurrent:current,sharedSnapshot:true,nextPollMs:1000});
+ // A warm managed reader never waits for the provider or starts a parallel
+ // refresh. The scheduler owns subsequent provider requests.
+ if(managed&&matching&&cached){return managedResponse(cached.response,cooldown?.source!=='provider'&&currentAccountObservation(cached,accountDemand.revision(demandScope),now));}
+ const reuse=(response:Record<string,unknown>,until:number)=>c.json({...response,sharedSnapshot:true,nextPollMs:Math.max(1000,until-Date.now()),minPollMs:Math.max(1000,until-Date.now())});
+ if(cached&&cached.owner===owner&&cached.token===encryptedToken&&cached.until>now&&cooldown?.source!=='provider'&&cached.monitorKey===monitorKey)return reuse(cached.response,cached.until);
+ if(cooldown&&cooldown.until>now&&!mirrorActive.has(id))return limited(cooldown.source==='provider'?'provider_rate_limited':'mirror_cooldown',cooldown.until-now,cooldown.endpoint);
+ const flight=refreshAccountMirror(db,c.env.ENCRYPTION_KEY,id,owner,px,encryptedToken,monitored,monitorKey,()=>authorized()||accountDemand.active({owner,sourceId:id}));
  if(!flight)return limited('mirror_busy',2000);
  const result=await flight.promise;
  if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access has been revoked.'},403);
@@ -406,6 +474,7 @@ live.post('/api/live/mirror',async c=>{
  if(result.status!==200)return c.json({error:result.error},result.status);
  // A joining browser cannot use a pre-existing request as its own fresh
  // execution barrier. The original initiating reader retains that ability.
+ if(managed){const saved=mirrorResponses.get(id);return managedResponse(result.response,!!saved&&currentAccountObservation(saved,accountDemand.revision(demandScope),Date.now()));}
  return flight.joined?reuse(result.response,mirrorResponses.get(id)?.until??Date.now()):c.json(result.response);
 });
 

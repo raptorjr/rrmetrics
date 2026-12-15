@@ -10,7 +10,7 @@ test('normal Live has trusted access, independent provider connections and expli
  assert.match(mirror,/await readLiveConnections\(controller.signal\)/);
  assert.match(mirror,/await readLiveConnections\(\)/);
  assert.match(access,/await liveRequest\('connections',null,\{\},controller.signal,fetcher\)/);
- assert.ok(mirror.includes("liveRequest('mirror',null,{connectionId:s.id}"));
+ assert.ok(mirror.includes("liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode}"));
  assert.ok(mirror.includes("liveRequest('selection',null,value)"));
  assert.ok(mirror.includes("if(s.mode!=='websocket'"));
  assert.ok(mirror.includes("readMirrorEvents(null,s.id"));
@@ -215,4 +215,14 @@ test('partial Live recovery retries local access independently and separates sha
  assert.ok(workspace.includes('const ready=!stale&&!!account&&!!rows[0]?.available'));
  assert.ok(workspace.includes('liveAccountSummary(account,view,displayReady,displayRisk'));
  assert.ok(workspace.includes('ready={ready} series={currentSeries}'));
+});
+
+
+test('managed account cache readiness is separate from the independent fast trading barrier',()=>{
+ const mirror=read('../components/pages/LiveAccountMirror.jsx'),routes=read('../../server/src/routes/live.ts');
+ assert.ok(mirror.includes('const accountStale=s.managed?!serverCurrent:s.fastStale===true'));
+ assert.ok(mirror.includes('stale:s.fastStale!==false'));
+ assert.ok(mirror.includes('if(data.sharedSnapshot&&health)health.baselineReady=false'));
+ assert.ok(mirror.includes("liveRequest('mirror-disconnect',null,{connectionId:c.id})"));
+ assert.ok(routes.includes('if(managed&&matching&&cached){return managedResponse'));
 });

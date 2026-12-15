@@ -20,6 +20,9 @@ function resumeMirrorSession(session,now){
  session.fast=null;
  session.mirrorRead?.abort();
  session.orderProjection.reset();session.positionProjection.reset();
+ // A managed request is only a local cache read. The server owns provider
+ // cooldowns; never make a returning browser wait for the old client timer.
+ if(session.managed){session.earliest=now;return now;}
  return Math.max(now,session.earliest||0);
 }
 function observeLiveResume(doc,win,onResume){

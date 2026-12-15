@@ -299,10 +299,12 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   const readController=new AbortController();s.mirrorRead=readController;
   const timeout=setTimeout(()=>readController.abort(),65000);
   try{
-   const data=await liveRequest('mirror',null,{connectionId:s.id},readController.signal);
+   const data=await liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode},readController.signal);
    if(sessions.current.get(s.id)!==s)return;
    // A response started before foreground recovery cannot restore freshness.
    if((s.resumeGeneration||0)!==resumeGeneration){delay=3000;return;}
+   s.managed=data.managedSnapshot===true;
+   const serverCurrent=s.managed&&data.managedCurrent===true;
    const sameShared=data.sharedSnapshot===true&&s.snapshot?.accountReceivedAt===data.accountReceivedAt;
    if(!sameShared){s.snapshot=mergeMirrorSnapshot(s.snapshot,data);
     // A reused snapshot predates this browser's request barrier. Do not
@@ -311,10 +313,14 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
    }
    s.fastStale=data.sharedSnapshot===true&&s.fastStale===true;
    if(accountDisplayRecovered(data,s.staleAccountAt,Date.now()))s.displayStale=false;
+   if(serverCurrent)s.displayStale=false;
+   const accountStale=s.managed?!serverCurrent:s.fastStale===true;
+   // Server-current data enables ordinary device binding only. Shared
+   // evidence never establishes this browser's fast execution barrier.
    if(data.sharedSnapshot&&health)health.baselineReady=false;if(!data.sharedSnapshot&&health&&s.fast===health&&health.connected&&!health.unsafe){health.baselineReady=true;health.baselineAccountEvents=health.diagnostics?.counts?.account===baselineAccountEvents?baselineAccountEvents:null;health.baselinePollStartedAt=baselineStartedAt;}
-   patch(s,old=>({snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats(),lastRestCompletedAt:data.sharedSnapshot?data.accountReceivedAt:Date.now(),stale:s.fastStale===true,displayStale:s.fastStale===true&&s.displayStale!==false,retryAt:null,error:'',status:s.fastStale?'Waiting for fresh account snapshot':data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Connected',advisories:Object.fromEntries(Object.entries(old.advisories??{}).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false)))}));
+   patch(s,old=>({snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats(),lastRestCompletedAt:data.sharedSnapshot?data.accountReceivedAt:Date.now(),stale:accountStale,displayStale:accountStale&&s.displayStale!==false,retryAt:null,error:'',status:accountStale?'Waiting for fresh account snapshot':data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Connected',advisories:Object.fromEntries(Object.entries(old.advisories??{}).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false)))}));
    startUserStream(s,data);
-   delay=data.nextPollMs+250;s.earliest=Date.now()+Math.max(3000,data.minPollMs??data.nextPollMs)+250;
+   delay=s.managed?1000:data.nextPollMs+250;s.earliest=Date.now()+(s.managed?1000:Math.max(3000,data.minPollMs??data.nextPollMs)+250);
   }catch(e){
    if(sessions.current.get(s.id)!==s)return;
    if((s.resumeGeneration||0)!==resumeGeneration){delay=3000;return;}
@@ -424,6 +430,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
         if(next){start(c.id);return;}
         if(c.id===connectionId)await flushLayoutRef.current?.();
         intentRef.current?.store.disconnect(c.id);pausedProviders.current.delete(c.id);stopProvider(c.id);
+        void liveRequest('mirror-disconnect',null,{connectionId:c.id}).catch(e=>setError(e.message));
       }}/>
       {state&&<p className="text-xs text-text-secondary">Accounts: {state.userStream??'REST monitoring'}</p>}{state&&isStreamingMode(mode)&&<p className="text-xs text-text-secondary">Market: {c.id===connectionId?state.marketStream??'Waiting for charts':'Not selected for charts'}</p>}
       {state&&c.id===connectionId&&account&&<button type="button" className="text-xs underline" onClick={()=>{setShowConnections(false);setPracticeCheck({selectedKey,accountId:account.id,contractId:chartDetails?.connectionId===connectionId?chartDetails.contractId:null,marketLabel:chartDetails?.connectionId===connectionId?chartDetails.market:null});}}>Practice execution · device check</button>}
