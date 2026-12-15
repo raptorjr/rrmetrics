@@ -9,22 +9,24 @@ const duration=(end,start)=>Number.isFinite(end)&&Number.isFinite(start)&&end>=s
 const latest=(events,field)=>events.some(e=>Number.isSafeInteger(e[field])&&e[field]>=0)?events.reduce((n,e)=>Math.max(n,count(e[field])),0):null;
 function requestEvidence(events) {
  const starts=new Map(),ends=new Map();
+ let unidentifiedStarts=0,unidentifiedEnds=0;
  for(const e of events){
-  if(!Number.isSafeInteger(e.request)||e.request<=0)continue;
   const map=e.event==='request-start'?starts:['request-end','request-error'].includes(e.event)?ends:null;
-  if(map)map.set(e.request,map.has(e.request)?null:e);
+  if(!map)continue;
+  if(!Number.isSafeInteger(e.request)||e.request<=0){if(map===starts)unidentifiedStarts++;else unidentifiedEnds++;continue;}
+  map.set(e.request,map.has(e.request)?null:e);
  }
  const pairs=[];
  let unmatchedStarts=0,unmatchedEnds=0;
  for(const [id,a] of starts){
   const b=ends.get(id);
-  if(!a||!b||b.seq<=a.seq||b.ms<a.ms||a.route!==b.route||a.operation!==b.operation){unmatchedStarts++;continue;}
+  if(!a||!b||b.seq<=a.seq||b.ms<a.ms||typeof a.route!=='string'||!a.route||a.route!==b.route||a.operation!==b.operation){unmatchedStarts++;continue;}
   pairs.push({a,b,elapsed:Math.round(b.ms-a.ms)});
  }
  const paired=new Set(pairs.map(p=>p.a.request));
  for(const id of ends.keys())if(!paired.has(id))unmatchedEnds++;
  const summarize=rows=>({matched:rows.length,totalMs:rows.length?rows.reduce((s,p)=>s+p.elapsed,0):null,maxMs:rows.length?Math.max(...rows.map(p=>p.elapsed)):null});
- return {pairs,unmatchedStarts,unmatchedEnds,summarize};
+ return {pairs,unmatchedStarts,unmatchedEnds,unidentifiedStarts,unidentifiedEnds,summarize};
 }
 function phaseEvidence(events,a,verified,available,pairs,mutations){
  const scoped=events.filter(e=>e.operation===a.operation&&e.seq>=a.seq);
@@ -83,9 +85,9 @@ function analyze(report){
  });
  return {schema:'rr-trading-trace-summary-v1',durationMs:duration(report.endedAt,report.startedAt),events:events.length,dropped:count(report.dropped),recording:report.recording===true,
   provider:{requests:requests.length,mutations:requests.filter(e=>mutations.has(e.route)).length,failed:completions.filter(e=>e.event==='request-error'||e.success===false||Number.isInteger(e.statusCode)&&e.statusCode>=400).length,rateLimited:completions.filter(e=>e.statusCode===429).length},
-  stream:{rejectedOrders:latest(batches,'rejectedOrders'),rejectedPositions:latest(batches,'rejectedPositions'),rejectedTrades:batches.some(e=>Number.isSafeInteger(e.rejectedTrades))?latest(batches,'rejectedTrades'):null,unrecognized:batches.some(e=>Number.isSafeInteger(e.unrecognizedCount))?latest(batches,'unrecognizedCount'):null,unsafeObserved:batches.some(e=>e.unsafe===true)},
+  stream:{rejectedOrders:latest(batches,'rejectedOrders'),rejectedPositions:latest(batches,'rejectedPositions'),rejectedTrades:batches.some(e=>Number.isSafeInteger(e.rejectedTrades))?latest(batches,'rejectedTrades'):null,unrecognized:batches.some(e=>Number.isSafeInteger(e.unrecognizedCount))?latest(batches,'unrecognizedCount'):null,unsafeObserved:batches.some(e=>typeof e.unsafe==='boolean')?batches.some(e=>e.unsafe===true):null},
   operations,
-  diagnostics:{captureComplete:report.recording!==true&&Number.isFinite(report.startedAt)&&Number.isFinite(report.endedAt)&&report.endedAt>=report.startedAt&&report.dropped===0,requestPairs:{...requestStats.summarize(requestStats.pairs),unmatchedStarts:requestStats.unmatchedStarts,unmatchedEnds:requestStats.unmatchedEnds},phases}};
+  diagnostics:{captureComplete:report.recording===false&&Number.isFinite(report.startedAt)&&Number.isFinite(report.endedAt)&&report.endedAt>=report.startedAt&&report.dropped===0,requestPairs:{...requestStats.summarize(requestStats.pairs),unmatchedStarts:requestStats.unmatchedStarts,unmatchedEnds:requestStats.unmatchedEnds,unidentifiedStarts:requestStats.unidentifiedStarts,unidentifiedEnds:requestStats.unidentifiedEnds},phases}};
 }
 if(require.main===module){
  try{const file=process.argv[2];if(!file||process.argv.length!==3)throw Error('Usage: npm run trace:trading -- <local report.json>');const st=fs.statSync(file);if(!st.isFile()||st.size>16*1024*1024)throw Error('Unsupported or oversized file');const summary=analyze(JSON.parse(fs.readFileSync(file,'utf8')));console.log(JSON.stringify(summary,null,2));}

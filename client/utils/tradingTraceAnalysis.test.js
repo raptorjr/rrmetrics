@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {analyze}=require('../../scripts/analyze-trading-trace.cjs');
-const fixture=rows=>({schema:'rr-trading-trace-v1',startedAt:100000,endedAt:120000,dropped:0,events:rows.map((r,i)=>({seq:i+1,...r}))});
+const fixture=rows=>({schema:'rr-trading-trace-v1',startedAt:100000,endedAt:120000,recording:false,dropped:0,events:rows.map((r,i)=>({seq:i+1,...r}))});
 test('trace summary separates provider acknowledgment, verification and readiness without copying sensitive fields',()=>{
  const report=fixture([
   {ms:0,event:'action',operation:1,action:'nativeUnitEntry',quantity:1,marketPrice:3726.5,accountId:998877},
@@ -47,7 +47,7 @@ test('trace diagnosis separates observed phases and correlated request time; nev
   {ms:400,event:'controls',available:true},
  ]));
  assert.deepEqual(s.diagnostics.phases[0],{number:1,previewMs:100,previewToSubmitMs:20,submitToAckMs:100,ackToVerifiedMs:100,verifiedToAvailableMs:70,requests:{reads:{matched:2,totalMs:120,maxMs:70},writes:{matched:1,totalMs:80,maxMs:80}},verificationReadFailures:1,receiptWakes:1,mirrorWakes:0,marketAgeAtActionMs:90});
- assert.deepEqual(s.diagnostics.requestPairs,{matched:3,totalMs:200,maxMs:80,unmatchedStarts:0,unmatchedEnds:0});
+ assert.deepEqual(s.diagnostics.requestPairs,{matched:3,totalMs:200,maxMs:80,unmatchedStarts:0,unmatchedEnds:0,unidentifiedStarts:0,unidentifiedEnds:0});
  assert.equal(s.diagnostics.captureComplete,true);
  assert.equal(s.stream.rejectedOrders,null);
 });
@@ -66,7 +66,20 @@ test('trace diagnosis preserves incomplete requests, ambiguous IDs and subsequen
  const s=analyze(report);
  assert.equal(s.operations[0].verifiedMs,null);assert.equal(s.operations[0].unresolved,true);assert.equal(s.operations[0].closeIncomplete,true);
  assert.equal(s.diagnostics.captureComplete,false);
- assert.deepEqual(s.diagnostics.requestPairs,{matched:0,totalMs:null,maxMs:null,unmatchedStarts:1,unmatchedEnds:2});
+ assert.deepEqual(s.diagnostics.requestPairs,{matched:0,totalMs:null,maxMs:null,unmatchedStarts:1,unmatchedEnds:2,unidentifiedStarts:0,unidentifiedEnds:0});
  assert.equal(s.diagnostics.phases[0].verifiedToAvailableMs,null);
  assert.equal(s.diagnostics.phases[0].requests.writes.totalMs,null);
+});
+
+test('legacy request events without identifiers and missing stream safety observations remain unknown',()=>{
+ const s=analyze(fixture([
+  {ms:1,event:'request-start',route:'Order/place'},
+  {ms:2,event:'request-end',route:'Order/place'},
+  {ms:3,event:'request-start',request:1},
+  {ms:4,event:'request-end',request:1}
+ ]));
+ assert.deepEqual(s.diagnostics.requestPairs,{matched:0,totalMs:null,maxMs:null,unmatchedStarts:1,unmatchedEnds:1,unidentifiedStarts:1,unidentifiedEnds:1});
+ assert.equal(s.stream.unsafeObserved,null);
+ const missing=fixture([]);delete missing.recording;
+ assert.equal(analyze(missing).diagnostics.captureComplete,false);
 });
