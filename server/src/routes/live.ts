@@ -15,6 +15,7 @@ import {refreshManagementAnchors,publicManagementAnchor,MANAGEMENT_MAX_AGE,type 
 import {validateManagementObservation,saveLiveManagementObservation} from '../db/live-management-evidence';
 import {validateLiveEntryStrategy,saveLiveEntryStrategy} from '../db/live-strategy-evidence';
 import {validateLiveEntryDrawing,saveLiveEntryDrawing} from '../db/live-drawing-evidence';
+import {localJournalAccountAllowed} from '../services/ProjectXLocalJournalScope';
 import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJournalChartExecutions,readProjectXJournalDrawingEvidence,accessProjectXJournalReview,projectXJournalReviewSummaries} from '../services/ProjectXJournalStatistics';
 import {projectXUserSessions} from '../services/ProjectXUserSessions';
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents,createUserRelayWake } from '../services/ProjectXUserMirror';
@@ -122,8 +123,8 @@ live.post('/api/live/journal-statistics',async c=>{
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
  const known=mirrorAccounts.get(id);
- if(!known||known.owner!==user.id||Date.now()-known.at>120000||!known.monitored.includes(accountId))return c.json({error:'Account not available in Live.'},409);
  try{
+  if(!localJournalAccountAllowed(known,user.id,accountId,monitorIds(db,id)))return c.json({error:'Account not available in Live.'},409);
   const px=await pxConnDb.findByBrokerConnectionId(db,id);
   if(!px)return c.json({error:'Journal connection unavailable.'},404);
   const stats=readProjectXJournalStatistics(db,user.id,id,accountId,px.reinstated_order_keys??[]);
@@ -136,8 +137,8 @@ live.post('/api/live/journal-history',async c=>{
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
  const known=mirrorAccounts.get(id);
- if(!known||known.owner!==user.id||Date.now()-known.at>120000||!known.monitored.includes(accountId))return c.json({error:'Account not available in Live.'},409);
  try{
+  if(!localJournalAccountAllowed(known,user.id,accountId,monitorIds(db,id)))return c.json({error:'Account not available in Live.'},409);
   const px=await pxConnDb.findByBrokerConnectionId(db,id);
   if(!px)return c.json({error:'Journal connection unavailable.'},404);
   const history=readProjectXJournalHistory(db,user.id,id,accountId,scope,page,otherPage,px.reinstated_order_keys??[]);
@@ -232,8 +233,8 @@ live.post('/api/live/journal-chart-executions',async c=>{
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
  const known=mirrorAccounts.get(id);
- if(!known||known.owner!==user.id||Date.now()-known.at>120000||!known.monitored.includes(accountId))return c.json({error:'Account not available in Live.'},409);
  try{
+  if(!localJournalAccountAllowed(known,user.id,accountId,monitorIds(db,id)))return c.json({error:'Account not available in Live.'},409);
   const px=await pxConnDb.findByBrokerConnectionId(db,id);
   if(!px)return c.json({error:'Journal connection unavailable.'},404);
   return c.json({...readProjectXJournalChartExecutions(db,user.id,id,accountId,px.reinstated_order_keys??[]),connectionId:id});

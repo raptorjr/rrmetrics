@@ -110,7 +110,9 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const [chartExecutionResult,setChartExecutionResult]=useState(null),[chartExecutionFailure,setChartExecutionFailure]=useState(null);
  const importedChartExecutions=chartEnabled&&chartExecutionResult?.key===selectedKey?chartExecutionResult.data:null;
  useEffect(()=>{
-  setChartExecutionResult(null);setChartExecutionFailure(null);
+  // Preserve already imported executions for the same account across resume.
+  // The error notice still discloses a failed refresh; never use another account's data.
+  setChartExecutionResult(old=>chartEnabled&&old?.key===selectedKey?old:null);setChartExecutionFailure(null);
   if(!visible||!chartEnabled||!selectedKey||!requestChartExecutions)return;
   const controller=new AbortController();let timer;
   const load=async()=>{

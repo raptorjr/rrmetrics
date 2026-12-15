@@ -1,0 +1,17 @@
+# RESUME-01 · server-owned chart continuity
+
+Reported 2026-12-15: iPhone app resumes with “Chart execution history may be incomplete · journal history refresh failed”, Today P/L unavailable, then warning clears and chart remains visibly discontinuous. Exact installed SHA and server/relay logs not captured; do not assume all missing candles are actually available on Babylon or that the journal request caused the price gap.
+
+## Source findings (568ee42, shared guide 17778fe)
+
+- Local journal endpoints gate on mirrorAccounts (previous account observation under 120 seconds); resume starts journal reads concurrently with mirror refresh. A 409 can persist in the interface until the next 30/60-second poll. Corrected local read-only scope separately; do not relax live order/account freshness.
+- SharedMarketHub shares one provider connection but does not retain replayable trade/candle history. ProjectXMarketSessions releases the provider when consumers leave; level alert runtime holds only explicitly armed/authorized markets. Chart relay drains batches, and liveStreamingCharts.js assembles bars in browser, with REST initialization and one cutoff-minute correction. A new trade/connected state does not prove intervening minute coverage.
+- Archive collector may provide completed history for enrolled markets, but catch-up cadence is 30 minutes during backfill and 5 minutes after backfill; no current partial. Existing source data is not necessarily gap-free.
+
+## Required implementation and acceptance
+
+1. Add server-owned, bounded exact-delivery minute aggregation and recent completed/forming candle snapshot; share existing hub rather than open parallel provider sockets. Track source event continuity, epoch, sequence, data age, subscription start and covered intervals. Handle late trades, duplicate/delayed delivery, boundary partial volume and provider reconnect without inventing candles or zero-volume intervals.
+2. Keep explicitly enrolled read-only chart markets active independently of phone/desktop tabs, under existing opt-in/owner/token/revocation and provider budget rules. No silent new background connection or trade authority. Use local archived bars for covered history, fetch provider history only when Babylon itself lacks verified coverage; expose unavailable intervals instead of fabricating them.
+3. Resume reads a consistent local snapshot plus sequenced continuation, replaces affected minute range including forming candle immediately, then resumes incremental updates. No provider query just because a client wakes; no wait for next minute; preserve drawings, timeframe, zoom and manual price scale. A stale account/order state must still block execution independently.
+4. Fixture: suspend one client for several minutes while server feed continues, then resume; compare full OHLCV and current partial with continuously connected client, zero extra provider history calls. Repeat with all browser clients detached but explicitly enrolled background market active. Exercise long suspend, quiet markets, late events, duplicated/reordered replay, backend/provider gaps and reconnect, contract switch, token revocation, phone and desktop. Report missing server coverage separately; do not show healthy continuity until verified.
+5. Capture actual iPhone resume diagnostics (installed SHA, last seen minute, relay sequence/epoch, local cache coverage and endpoint status) with no credentials or account identifiers. Real iOS acceptance remains required.
