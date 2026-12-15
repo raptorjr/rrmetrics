@@ -613,3 +613,6 @@ Run the existing offline trace analyzer before manually reading a trading report
 
 ### Diagnostic follow-up (2026-12-16)
 An entry verifier may emit adjacent same-time matching result and metrics summary, the latter without lock status. Preserve the explicit result rather than treating the summary as a new unlock or failure. A multi-unit close can time out with partial verified steps and later independently prove flat; preserve the original batch count and distinguish late exact flat evidence. See DYNAMIC-OCO-ACCEPTANCE.md G1-UX4. No trading runtime changes; full CI required.
+
+### Native close price evidence
+Offline trace analysis now compares each adjacent final-price diagnostic and correlated successful modify request to its same-aliased pre-terminal working order within the acknowledgment window. Price margins and reported-minus-requested differences use price units, not guessed tick sizes. Missing/ambiguous evidence remains unknown. Fill observation times are receipt times, not execution timestamps. No absolute prices, aliases, provider I/O or changes to trading behavior. See G1-UX7.

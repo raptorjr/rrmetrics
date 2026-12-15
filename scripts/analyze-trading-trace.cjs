@@ -43,6 +43,45 @@ function phaseEvidence(events,a,verified,available,pairs,mutations){
   mirrorWakes:scoped.filter(e=>e.event==='mirror-wake').length,
   marketAgeAtActionMs:Number.isFinite(a.marketAgeMs)&&a.marketAgeMs>=0?Math.round(a.marketAgeMs):null};
 }
+// Observational only. A pre-send market diagnostic immediately precedes
+// its request-start in current reports. Require that exact adjacency and
+// matched HTTP response, then match the aliased target within this gesture.
+// Never substitute a terminal limit for a working limit, infer tick size,
+// reconstruct a payload, or interpret receipt times as exchange fill times.
+function closePriceEvidence(events,action,boundary,pairs){
+ const scope=events.filter(e=>e.seq>action.seq&&e.seq<boundary);
+ const changes=scope.filter(e=>e.event==='request-start'&&e.operation===action.operation&&e.route==='Order/modify');
+ const price=v=>typeof v==='number'&&Number.isFinite(v)&&v>0&&v<=1e12;
+ const alias=v=>Number.isSafeInteger(v)&&v>0;
+ const delta=(a,b)=>price(a)&&price(b)?Math.round((a-b)*1e6)/1e6:null;
+ return changes.map((start,i)=>{
+  const endSeq=changes[i+1]?.seq??boundary;
+  const planned=scope.find(e=>e.seq===start.seq-1&&e.event==='market'&&e.operation===action.operation&&e.action==='close'&&alias(e.order)&&price(e.limitPrice));
+  const paired=pairs.find(p=>p.a===start);
+  const ack=paired?.b.event==='request-end'&&paired.b.statusCode===200&&paired.b.success===true?paired.b:null;
+  const rows=planned?scope.filter(e=>e.seq>start.seq&&e.seq<endSeq&&e.event==='order-event'&&e.order===planned.order&&e.type===1&&e.size===1&&e.detailPresent===true):[];
+  const terminal=rows.find(e=>e.terminal===true);
+  // Only pre-terminal working observations during the request window.
+  // Multiple different working prices or sides are ambiguous.
+  const observed=ack?rows.filter(e=>e.seq<=ack.seq&&(!terminal||e.seq<terminal.seq)&&e.statusCode===1&&e.terminal===false&&e.fillVolume===0&&price(e.limitPrice)&&['Buy','Sell'].includes(e.side)):[];
+  const consistent=observed.length>0&&observed.every(e=>e.limitPrice===observed[0].limitPrice&&e.side===observed[0].side);
+  const working=consistent?observed[0]:null;
+  const fill=terminal?.statusCode===2&&terminal.fillVolume===1&&working&&terminal.side===working.side?terminal:null;
+  const quote=planned?.source==='bid-ask'&&price(planned.bid)&&price(planned.ask)&&planned.ask>=planned.bid;
+  const executable=quote&&working?(working.side==='Buy'?planned.ask:planned.bid):null;
+  const sign=working?.side==='Buy'?1:working?.side==='Sell'?-1:0;
+  const margin=value=>executable&&price(value)?Math.round(sign*(value-executable)*1e6)/1e6:null;
+  return {step:i+1,preSendMs:duration(start.ms,action.ms),requestToAckMs:ack?duration(ack.ms,start.ms):null,
+   priceSource:planned&&['bid-ask','last-price'].includes(planned.source)?planned.source:null,
+   marketAgeMs:Number.isFinite(planned?.marketAgeMs)&&planned.marketAgeMs>=0?Math.round(planned.marketAgeMs):null,
+   workingObservedMs:working?duration(working.ms,start.ms):null,
+   fillObservedMs:fill?duration(fill.ms,start.ms):null,
+   workingToFillObservedMs:fill?duration(fill.ms,working.ms):null,
+   requestedMargin:margin(planned?.limitPrice),reportedMargin:margin(working?.limitPrice),
+   reportedMinusRequested:working?delta(working.limitPrice,planned.limitPrice):null,
+   comparison:!planned?'missing-price':!ack?'missing-ack':!working?'missing-or-ambiguous-working':working.limitPrice===planned.limitPrice?'matched':'different'};
+ });
+}
 function analyze(report){
  if(report?.schema!=='rr-trading-trace-v1'||!Array.isArray(report.events)||report.events.length>12000)throw Error('Unsupported or oversized diagnostic report');
  const events=report.events;
@@ -79,7 +118,7 @@ function analyze(report){
   const closeFlatVerified=a.action==='close'&&!!verified&&(verified.outcome==='native-position-closed'||verified.outcome==='native-target-filled'&&verified.event==='late-verify-end'&&verified.currentQuantity===0&&verified.verifiedGroups===0&&verified.singlePairExitObserved===true);
   const closeBatchIncomplete=a.action==='close'&&count(a.quantity)>1&&final?.outcome!=='native-position-closed';
   const available=verified&&events.find(e=>e.seq>=verified.seq&&e.seq<boundary&&e.event==='controls'&&e.available===true);
-  phases.push({number:i+1,...phaseEvidence(events,a,verified,available,requestStats.pairs,mutations),...(a.action==='close'?{closeFlatVerified,closeBatchIncomplete}: {})});
+  phases.push({number:i+1,...phaseEvidence(events,a,verified,available,requestStats.pairs,mutations),...(a.action==='close'?{closeFlatVerified,closeBatchIncomplete,closePriceEvidence:closePriceEvidence(events,a,boundary,requestStats.pairs)}: {})});
   const writes=scoped.filter(e=>e.event==='request-start'&&mutations.has(e.route));
   return {number:i+1,action:allowedActions.has(a.action)?a.action:'unknown',quantity:count(a.quantity)||null,
    acknowledgmentMs:ack?duration(ack.ms,a.ms):null,

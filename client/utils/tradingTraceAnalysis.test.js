@@ -123,3 +123,35 @@ test('late exact final-pair recovery proves flat without rewriting timed-out bat
  rows[6]={...rows[6],currentQuantity:1,verifiedGroups:1};
  assert.equal(analyze(fixture(rows)).diagnostics.phases[0].closeFlatVerified,false);
 });
+
+test('close price evidence compares only adjacent planned amendments and matching pre-terminal working observations',()=>{
+ const rows=[
+  {ms:0,event:'action',operation:1,action:'close',quantity:2},
+  {ms:100,event:'market',operation:1,action:'close',order:11,source:'bid-ask',bid:101.8,ask:102,limitPrice:103,marketAgeMs:300},
+  {ms:101,event:'request-start',operation:1,request:1,route:'Order/modify'},
+  {ms:200,event:'order-event',order:99,type:1,size:1,detailPresent:true,statusCode:1,terminal:false,fillVolume:0,side:'Buy',limitPrice:999},
+  {ms:210,event:'order-event',order:11,type:1,size:1,detailPresent:true,statusCode:1,terminal:false,fillVolume:0,side:'Buy',limitPrice:101.9},
+  {ms:211,event:'request-end',operation:1,request:1,route:'Order/modify',statusCode:200,success:true},
+  {ms:5210,event:'order-event',order:11,type:1,size:1,detailPresent:true,statusCode:2,terminal:true,fillVolume:1,side:'Buy',limitPrice:101.9},
+  {ms:5600,event:'market',operation:1,action:'close',order:12,source:'bid-ask',bid:102,ask:102.1,limitPrice:103.1,marketAgeMs:90},
+  {ms:5600,event:'request-start',operation:1,request:2,route:'Order/modify'},
+  {ms:5700,event:'request-end',operation:1,request:2,route:'Order/modify',statusCode:200,success:true},
+  {ms:5710,event:'order-event',order:12,type:1,size:1,detailPresent:true,statusCode:2,terminal:true,fillVolume:1,side:'Buy',limitPrice:102},
+  {ms:6000,event:'verify-end',operation:1,locked:false,outcome:'native-position-closed',completedSteps:2,totalSteps:2},
+ ];
+ const s=analyze(fixture(rows)).diagnostics.phases[0].closePriceEvidence;
+ assert.deepEqual(s[0],{step:1,preSendMs:101,requestToAckMs:110,priceSource:'bid-ask',marketAgeMs:300,workingObservedMs:109,fillObservedMs:5109,workingToFillObservedMs:5000,requestedMargin:1,reportedMargin:-.1,reportedMinusRequested:-1.1,comparison:'different'});
+ assert.equal(s[1].comparison,'missing-or-ambiguous-working');
+ assert.equal(s[1].reportedMinusRequested,null);
+ assert.equal(s[1].fillObservedMs,null);
+ assert.ok(!JSON.stringify(s).includes('101.9'));
+ const changed=rows.slice();changed.splice(5,0,{...rows[4],ms:210,limitPrice:102});
+ assert.equal(analyze(fixture(changed)).diagnostics.phases[0].closePriceEvidence[0].comparison,'missing-or-ambiguous-working');
+ const missing=rows.slice();missing.splice(2,0,{ms:100,event:'controls',available:false});
+ assert.equal(analyze(fixture(missing)).diagnostics.phases[0].closePriceEvidence[0].comparison,'missing-price');
+ const fallback=rows.slice();fallback[1]={...rows[1],source:'last-price'};
+ assert.equal(analyze(fixture(fallback)).diagnostics.phases[0].closePriceEvidence[0].reportedMargin,null);
+ const sell=rows.slice();sell[1]={...rows[1],limitPrice:100.8};sell[4]={...rows[4],side:'Sell',limitPrice:101.9};sell[6]={...rows[6],side:'Sell'};
+ const long=analyze(fixture(sell)).diagnostics.phases[0].closePriceEvidence[0];
+ assert.equal(long.requestedMargin,1);assert.equal(long.reportedMargin,-.1);assert.equal(long.reportedMinusRequested,1.1);
+});
