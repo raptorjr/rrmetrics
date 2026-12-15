@@ -8,7 +8,7 @@ function record(component,result='ok',elapsed=0){
  const entry={generation,component,result,durationMs:ms(elapsed),sinceWakeMs:wokeAt?ms(Date.now()-wokeAt):null};
  // Keep the first success per recovery and every transition, not every poll.
  if(trace.findLast(e=>e.component===component&&e.generation===generation)?.result===result)return;
- trace.push(entry);if(trace.length>64)trace.shift();
+ trace.push(entry);if(trace.length>64)trace.shift();require('./tradingDiagnostics').record('recovery',{component,status:result,durationMs:entry.durationMs,generation});
 }
 function recoveryTrace(){return trace.map(e=>({...e}));}
 if(typeof window!=='undefined')window.rrRecoveryTrace=recoveryTrace;

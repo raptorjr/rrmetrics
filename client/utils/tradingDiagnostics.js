@@ -1,0 +1,44 @@
+// Diagnostic-only, document-local bounded journal. No network, storage,
+ // provider payloads, arbitrary strings, headers, or credentials.
+const ROUTES=new Set(['Auth/loginKey','Account/search','Contract/searchById','Order/v2/query','Order/searchOpen','Position/searchOpen','Order/searchById','Order/search','Trade/search','Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract']);
+const KINDS=new Set(['place','modify','modifyTrail','cancel','close','partialClose','breakeven','protectedAdd','protectedReduce','protectedClose','nativeGroupClose','nativeGroupReduce','nativeTargetExit','nativeUnitEntry','nativeUnitMove']);
+const OUTCOMES=new Set(['working','modified','cancelled','filled','flat-confirmed','partially-filled-working','partially-filled-terminal','protected-reduced','protected-increased','protected-flat-confirmed','native-target-filled','native-unit-filled','native-unit-moved','native-batch-moved','rejected','expired','reduced','cancelled-with-linked-orders']);
+const NUM=['durationMs','request','operation','quantity','size','type','statusCode','fillVolume','orderCount','positionCount','tradeCount','rejectedOrders','rejectedPositions','orderConflicts','positionConflicts','orderRejected','positionRejected','eventAgeMs','relayAgeMs','ageMs','previewMs','stateMs','authorizationMs','providerMs','totalMs','actionToAckMs','gestureToAckMs','verificationMs','gestureToVerificationMs','verificationAttempts','previousQuantity','currentQuantity','verifiedGroups','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','targetFillOffsetTicks','originalLimitOffsetTicks','attempt','delayMs','marketAgeMs','marketPrice','bid','ask','sourceMs','generation'];
+const BOOL=['chartRelease','ready','blocked','busy','settling','connected','marketReady','stale','available','acknowledged','locked','targetStillWorking','singlePairExitObserved','orderOverflow','positionOverflow','unsafe','baselineReady','dirty','success','fresh'];
+const WORDS={
+ action:KINDS,route:ROUTES,outcome:OUTCOMES,
+ status:new Set(['connecting','connected','disconnected','revoked','ok','error','timeout','unavailable','denied','limited','wake','matched','different','stream incomplete','stream stale','stream unavailable','native target receipt not evaluated']),
+ reason:new Set(['http','scope-not-ready','timeout','network','cancelled','invalid-json','provider-rejected','native-query-validation','child-evidence-unavailable','incomplete-open-book','account-unavailable','reservation','execution-locked','unknown','working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','target-not-known-working']),
+ stage:new Set(['order-evidence','account-snapshot','terminal-confirmation','validation','release','reservation-or-read']),
+ source:new Set(['rest','websocket-anchored','websocket-chain']),
+ side:new Set(['Buy','Sell','Long','Short','buy','sell','long','short']),
+ component:new Set(['ticket-preferences','entry-controls','chart-series','preferences','journal-status','trades','device','connections','mirror','baseline','market-bars','market-catalogue','market-archive-range','market-continuous-preview','journal-statistics','journal-history','journal-chart-executions','layout','drawings','alerts','mirror-events','market-events','foreground','account-current','fast-baseline'])
+};
+const EVENTS=new Set(['action','preview-start','preview-end','preview-error','submit-start','ack','submit-error','verify-start','verify-end','verify-failure','verify-wait','mirror-wake','late-verify-start','late-verify-end','controls','request-start','request-end','request-error','user-batch','order-event','position-event','market','recovery','recording-start','recording-stop']);
+function createTradingRecorder({wall=Date.now,mono=()=>typeof performance!=='undefined'?performance.now():Date.now(),preLimit=1200,max=10000,preMs=180000,maxMs=1800000}={}){
+ const origin=mono(),startedAt=wall();let seq=0,op=0,request=0,ring=[],capture=null,frozen=null,dropped=0;
+ const aliases=new Map();let aliasSeq=0;
+ function alias(v){if(!Number.isSafeInteger(v)||v<=0)return undefined;if(!aliases.has(v)){if(aliases.size>=12000)return undefined;aliases.set(v,++aliasSeq);}return aliases.get(v);}
+ function clean(fields){
+  const data={};for(const k of NUM){const v=fields?.[k];if(typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1e15)data[k]=Math.round(v*1000000)/1000000;}
+  for(const k of BOOL)if(typeof fields?.[k]==='boolean')data[k]=fields[k];
+  for(const [k,allowed] of Object.entries(WORDS))if(allowed.has(fields?.[k]))data[k]=fields[k];
+  for(const k of ['order','parent','linked','position']){const a=alias(fields?.[k]);if(a!==undefined)data[k]=a;}
+  return data;
+ }
+ function record(event,fields={}){
+  try{
+   if(!EVENTS.has(event))return;
+   const at=wall(),ms=Math.max(0,Math.round(mono()-origin));
+   const item={seq:++seq,ms,event,...clean(fields)};
+   ring.push(item);while(ring.length>preLimit||ring[0]?.ms<ms-preMs)ring.shift();
+   if(capture){if(capture.events.length<max&&at-capture.startedAt<=maxMs)capture.events.push(item);else dropped++;}
+  }catch{/* diagnostics must never interrupt trading */}
+ }
+ function start(){if(capture)return;dropped=0;capture={startedAt:wall(),events:ring.slice()};frozen=null;record('recording-start');}
+ function stop(){if(!capture)return;record('recording-stop');frozen={...capture,endedAt:wall(),dropped};capture=null;}
+ function report(){const src=capture??frozen;return {schema:'rr-trading-trace-v1',clockOriginUtc:new Date(startedAt).toISOString(),recording:!!capture,startedAt:src?.startedAt??null,endedAt:src?.endedAt??null,dropped:capture?dropped:frozen?.dropped??0,scope:'browser document; aliases local to this report; no provider payloads or credentials',events:(src?.events??ring).map(e=>({...e}))};}
+ return {record,start,stop,report,status:()=>({recording:!!capture,count:(capture??frozen)?.events.length??ring.length,dropped:capture?dropped:frozen?.dropped??0}),nextOperation:()=>++op,nextRequest:()=>++request};
+}
+const recorder=createTradingRecorder();
+module.exports={createTradingRecorder,...recorder};

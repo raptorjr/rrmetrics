@@ -210,6 +210,7 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
             <div className="space-y-1">
               <SidebarLink item={{id:'live',label:'Live',icon:Icons.BarChart}} active={currentPage==='live'} collapsed={isCollapsed} expandedWidth={expandedWidth.current} onNavigate={handleNav}/>
               <SidebarLink item={{id:'backtesting',label:'Virtual Trading',icon:Icons.FlaskConical}} active={currentPage==='backtesting'} collapsed={isCollapsed} expandedWidth={expandedWidth.current} onNavigate={handleNav}/>
+               <SidebarLink item={{id:'trading-diagnostics',label:'Trading Diagnostics',icon:Icons.List}} active={currentPage==='trading-diagnostics'} collapsed={isCollapsed} expandedWidth={expandedWidth.current} onNavigate={handleNav}/>
             </div>
           </div>
 

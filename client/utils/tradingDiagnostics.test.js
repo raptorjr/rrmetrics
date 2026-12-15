@@ -1,0 +1,8 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');const {createTradingRecorder}=require('./tradingDiagnostics');
+test('recording retains prehistory, chronology, aliases and a frozen bounded export without arbitrary payloads',()=>{
+ let at=100000;const r=createTradingRecorder({wall:()=>at,mono:()=>at,preLimit:3,max:5,preMs:100});
+ r.record('action',{action:'modify',order:987654321,secret:'do-not-copy',accountId:7777777});at+=10;r.record('request-start',{request:r.nextRequest(),route:'Order/modify'});r.start();
+ at+=10;r.record('order-event',{order:987654321,linked:87654321,statusCode:2});at+=10;r.record('verify-end',{outcome:'native-target-filled',locked:false});r.record('verify-failure',{reason:'secret-token'});r.stop();r.record('controls',{available:true});
+ const report=r.report();assert.equal(report.recording,false);assert.equal(report.events.length,5);assert.equal(report.events[0].order,report.events[3].order);assert.equal(report.events[4].outcome,'native-target-filled');assert.ok(report.dropped>0);assert.ok(!/987654321|87654321|7777777|secret|do-not-copy/.test(JSON.stringify(report)));assert.deepEqual(report.events.map(e=>e.seq),[1,2,3,4,5]);r.start();assert.equal(r.status().recording,true);
+});
+test('ring expires old events and only accepts fixed vocabulary',()=>{let at=100000;const r=createTradingRecorder({wall:()=>at,mono:()=>at,preMs:10});r.record('action',{action:'place'});at+=20;r.record('secret-event',{action:'place'});r.record('request-end',{route:'https://private',statusCode:200});assert.equal(r.report().events.length,1);assert.equal(r.report().events[0].route,undefined);});

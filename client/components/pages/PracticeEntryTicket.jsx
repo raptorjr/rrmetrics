@@ -1,3 +1,4 @@
+const tradingTrace=require('../../utils/tradingDiagnostics');
 const React=require('react');
 const {useState,useRef,useEffect,useLayoutEffect}=React;
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
@@ -26,7 +27,7 @@ const noop=()=>{};
 const field='w-full rounded border border-border bg-bg-input px-3 py-2 text-sm';
 const button='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
 function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
- const session=useRef(null),controller=useRef(null),scope=useRef(null),running=useRef(false);
+ const session=useRef(null),controller=useRef(null),scope=useRef(null),running=useRef(false),traceOperation=useRef(null);
  const autoBindAttempt=useRef(false),previewDuration=useRef(null),chartMenuState=useRef(null),streamViewRef=useRef(streamComparisonView),streamReport=useRef(null),streamAtAction=useRef(null);
  useLayoutEffect(()=>{streamViewRef.current=streamComparisonView;},[streamComparisonView]);
  const [fastEnabled,setFastEnabled]=useState(true),fastEnabledRef=useRef(true);
@@ -113,9 +114,10 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
  const unavailable=!!(reservation?.busy&&!reservation.owned)||!ticketPrefsReady||!connected||!deviceAuth?.has()||session.current?.recoveryOnly||!marketReady||busy||settling||blocked||!!ticket||showEvidence||protectedReview||trailDraft||bracketDraft;
  async function previewAction(action,chartRelease=false){
   const s=session.current,c=controller.current;
+  const operation=tradingTrace.nextOperation();tradingTrace.record('action',{operation,action:action.kind,chartRelease,quantity:action.quantity??action.moveQuantity,order:action.orderId,position:action.positionId,marketPrice:price});
   if(!s||!c||running.current||!isReady({accountId,contractId})||ticket||edit&&action.kind!=='modify'||protectedReview&&action.kind!==protectedReview.kind)return;
   if((settlingRef.current||s.locked())&&(!s.canContinue?.(action)||!skipPracticeConfirmation(action,scope.current?.confirmationPreferences,false)))return;
-  running.current=true;setBusy(true);setError('');setTicket(null);setResult('');setReconcileDetails(null);previewDuration.current=null;
+  traceOperation.current=operation;running.current=true;setBusy(true);setError('');setTicket(null);setResult('');setReconcileDetails(null);previewDuration.current=null;
   try{
    // Do not bypass the explicit native-bracket attestation path. Ordinary
    // saved opt-outs can use the guarded, single-snapshot direct action.
@@ -123,7 +125,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
     await executeTicket(s,c,null,action);
     return;
    }
-   const at=performance.now(),next=await (action.kind==='nativeUnitMove'?s.previewNativeMove(action):s.preview(action));
+   const at=performance.now();tradingTrace.record('preview-start',{operation,action:action.kind});const next=await (action.kind==='nativeUnitMove'?s.previewNativeMove(action):s.preview(action));tradingTrace.record('preview-end',{operation,durationMs:performance.now()-at,route:next.route});
    if(controller.current===c&&!c.signal.aborted){
     previewDuration.current=Math.round(performance.now()-at);
     // Only a saved opt-out and an explicit action in this active scope may
@@ -140,7 +142,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
     }else if(skipPracticeConfirmation(action,scope.current?.confirmationPreferences,s.requiresSafetyConfirmation(next))&&isReady({accountId,contractId})&&!s.locked())await executeTicket(s,c,next);
     else setTicket(next);
    }
-  }catch(e){if(controller.current===c&&!c.signal.aborted)setError((action.kind==='nativeUnitMove'&&Object.values(MOVE_REJECTIONS).includes(e?.message)||action.kind==='nativeTargetExit'&&Object.values(CHART_TARGET_REJECTIONS).includes(e?.message))?e.message:s.requestReport?.()?.lastRateLimit?'Provider API rate limit reached. No order sent. Allow the provider cooldown to expire.':'Preview unavailable. Verify the current Practice account, contract, order/position state and price. No order sent.');}
+  }catch(e){tradingTrace.record('preview-error',{operation});if(controller.current===c&&!c.signal.aborted)setError((action.kind==='nativeUnitMove'&&Object.values(MOVE_REJECTIONS).includes(e?.message)||action.kind==='nativeTargetExit'&&Object.values(CHART_TARGET_REJECTIONS).includes(e?.message))?e.message:s.requestReport?.()?.lastRateLimit?'Provider API rate limit reached. No order sent. Allow the provider cooldown to expire.':'Preview unavailable. Verify the current Practice account, contract, order/position state and price. No order sent.');}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
  }
  // Diagnostic only. This is local control availability, never order authorization.
@@ -215,6 +217,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
   return()=>{chartMenuState.current=null;if(actionRef.current===actions)actionRef.current=null;};
  });
  useLayoutEffect(()=>{onAvailability?.(canManage);return()=>onAvailability?.(false);},[canManage,onAvailability]);
+ useEffect(()=>{tradingTrace.record('controls',{available:canManage,ready,blocked,busy,settling,connected,marketReady,stale:staleSnapshot});},[canManage,ready,blocked,busy,settling,connected,marketReady,staleSnapshot]);
  async function submit(){
   const s=session.current,c=controller.current,selectedTicket=ticket;
   if(!s||!c||!selectedTicket||running.current||settlingRef.current||s.locked()||!isReady({accountId,contractId}))return;
@@ -223,6 +226,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted){setTicket(null);setBusy(false);}}
  }
  async function executeTicket(s,c,selectedTicket,directAction=null,gestureStarted=null){
+  const operation=traceOperation.current??tradingTrace.nextOperation();tradingTrace.record('submit-start',{operation,route:selectedTicket?.route,action:directAction?.kind});
   setError('');setTrailWarning('');setReconcileDetails(null);setResult('');setSettling(true);setSettlingSlow(false);
   try{
    if(selectedTicket?.nativeBatchMove){
@@ -250,10 +254,10 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
    if(controller.current===c&&!c.signal.aborted){
     if(ack.reviewTicket){previewDuration.current=Math.round(performance.now()-at);setSettling(false);setResult('');setTicket(ack.reviewTicket);return;}
     const measured={drawingCaptureMs,previewMs:previewDuration.current,direct:!!directAction,preflightSource:ack.preflightSource??'rest',...(ack.fastAnchorSource?{fastAnchorSource:ack.fastAnchorSource}:{}),...(ack.fastFallbackReason?{fastFallbackReason:ack.fastFallbackReason}:{}),...ack.timings,actionToAckMs:Math.round(performance.now()-captureStarted),...(gestureStarted!==null?{gestureToAckMs:Math.round(performance.now()-gestureStarted)}:{}),streamComparison:streamReport.current,streamReceiptAtAck:s.streamReceipt?.()??null};
-    setLatency(measured);
+    tradingTrace.record('ack',{operation,...measured,source:measured.preflightSource,acknowledged:ack.acknowledged===true});setLatency(measured);
     // Foreground returns at acknowledgment. Provider state drives the chart;
     // the durable marker still protects subsequent sends until verification.
-    const task={controller:c,gestureStarted,wake:selectedTicket?.nativeTargetExit===true?createVerificationWake():null};settlingRef.current=task;setSettling(true);
+    const task={controller:c,gestureStarted,operation,wake:selectedTicket?.nativeTargetExit===true?createVerificationWake():null};settlingRef.current=task;setSettling(true);
     void settleAcknowledged(s,c,task,measured,captureStarted);
    }
   }catch{
@@ -267,6 +271,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
   try{
    const verified=await verifyAcknowledgedInBackground({reconcile:()=>s.reconcile(),canRetry:()=>s.canRetryVerification()&&!s.requestReport?.()?.lastRateLimit,continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active,wake:task.wake});
    if(!active())return;
+   tradingTrace.record('verify-end',{operation:task.operation,...s.diagnostic(),outcome:verified.outcome,verificationAttempts:verified.attempts,verificationMs:performance.now()-verifyAt});
    setReconcileDetails(s.diagnostic());
    setLatency({...measured,verificationMs:Math.round(performance.now()-verifyAt),actionToVerificationMs:Math.round(performance.now()-captureStarted),verificationAttempts:verified.attempts,verificationOutcome:verified.outcome??null,...(verified.failures?{verificationReadFailures:verified.failures}:{}),...(task.gestureStarted!==null?{gestureToVerificationMs:Math.round(performance.now()-task.gestureStarted),nativeTargetPendingReason:s.diagnostic()?.targetPendingReason??null}:{}),trailingDistance:s.diagnostic()?.trailingDistance??null,streamReceiptAtVerification:s.diagnostic()?.streamReceipt??null});
    if(verified.problem)setError(verified.problem);
@@ -316,7 +321,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
   if(!s||!c||running.current||settlingRef.current||!s.canReconcile())return;
   running.current=true;setBusy(true);setError('');
   try{
-   const lateStarted=performance.now(),r=await s.reconcile();
+   const lateStarted=performance.now();tradingTrace.record('late-verify-start',{operation:traceOperation.current});const r=await s.reconcile();tradingTrace.record('late-verify-end',{operation:traceOperation.current,...s.diagnostic(),outcome:r.outcome,locked:r.locked,durationMs:performance.now()-lateStarted});
    if(controller.current===c&&!c.signal.aborted){setReconcileDetails(s.diagnostic());if(r.outcome==='native-target-filled'&&!r.locked)setLatency(old=>old?{...old,lateVerificationOutcome:r.outcome,lateVerificationMs:Math.round(performance.now()-lateStarted)}:old);}
    if(controller.current===c&&!c.signal.aborted){setResult(r.outcome&&!r.locked?'Verified: '+r.outcome+(s.recoveryOnly?'. Resume trading before new orders.':'.'):'Outcome not yet verified. Check TopstepX; no retry was sent.');if(r.outcome&&!r.locked)refresh?.();}
   }catch{if(controller.current===c&&!c.signal.aborted)setError('Reconciliation unavailable. Check TopstepX; do not repeat the order.');}
@@ -333,7 +338,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
   if(settlingRef.current){settlingRef.current.wake?.notify();return;}
   if(busy||settling||running.current)return;
   lastNativeMirrorWake.current=nativeMirrorWake;
-  void reconcile();
+  tradingTrace.record('mirror-wake',{operation:traceOperation.current});void reconcile();
  },[nativeMirrorWake,blocked,busy,settling,connected,ready,accountId,contractId]);
  const changeQuantity=value=>{if(!ticketPrefsReady||!Number.isSafeInteger(value)||value<1||value>maxQuantity||value===quantityRef.current)return;quantityRef.current=value;setQuantity(value);saveDraft({quantity:value});};
  const savePresets=async()=>{const values=presetDraft.map(Number);if(!validPresets(values)){setError('Presets must be five whole numbers from 1 to '+PRESET_MAX+'.');return;}if(presetSaveRef.current||!ticketPrefsReady)return;presetSaveRef.current=true;setSavingPresets(true);try{const saved=await saveTicketPreferences(authFetch,{presets:values});if(prefsAlive.current){setQuantityPresets(saved.presets);setEditingPresets(false);setError('');setTicketPrefsError('');}}catch{if(prefsAlive.current)setError('Could not save shared presets. Previous presets retained; retry.');}finally{presetSaveRef.current=false;if(prefsAlive.current)setSavingPresets(false);}};

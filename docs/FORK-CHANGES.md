@@ -1546,3 +1546,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Native TP exits reuse bounded historical parent proof and exact comparison reads; use complete bulk child evidence when available, tolerate known read-only amendment propagation, expose gesture/late verification timing and collapse verbose target diagnostics. E-CHART-06.
 
 - Native TP verification can wake on matching mirror transition while waiting, retain sanitized read-failure reasons and specific stream completeness reasons, and perform owned read-only reconciliation through transient stale mirror state. E-CHART-07.
+
+- Add Tools > Trading Diagnostics: bounded document-local event recorder, pre-history, start/stop, copy/save, execution, direct provider HTTP timing, account stream, verification and lifecycle trace. No additional provider calls or raw payloads.

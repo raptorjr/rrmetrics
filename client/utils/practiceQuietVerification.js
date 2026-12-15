@@ -1,3 +1,4 @@
+const tradingTrace=require('./tradingDiagnostics');
 // One acknowledged attempt; never send a mutation here.
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // One queued wake per acknowledged attempt. A matching mirror update can
@@ -34,12 +35,12 @@ function verificationFailure(error,attempt){
 async function verifyAcknowledgedInBackground({reconcile,canRetry,continuePending,active=()=>true,delay=wait,wake}){
  let attempts=0,last=null,error=false;const failures=[];
  const details=()=>failures.length?{failures:[...failures]}:{};
- const read=async()=>{attempts++;try{last=await reconcile();error=false;}catch(e){last=null;error=true;failures.push(verificationFailure(e,attempts));}};
+ const read=async()=>{attempts++;tradingTrace.record('verify-start',{attempt:attempts});try{last=await reconcile();error=false;tradingTrace.record('verify-end',{attempt:attempts,outcome:last?.outcome,locked:last?.locked});}catch(e){last=null;error=true;const failure=verificationFailure(e,attempts);failures.push(failure);tradingTrace.record('verify-failure',{...failure,statusCode:failure.httpStatus});}};
  if(!active())return {aborted:true,attempts};
  await read();
  if(!active())return {aborted:true,attempts};
  if((error||!last?.outcome||last.locked)&&canRetry?.()===true){
-  await (wake?.delay??delay)(150);
+  tradingTrace.record('verify-wait',{delayMs:150});await (wake?.delay??delay)(150);
   if(!active())return {aborted:true,attempts};
   if(canRetry?.()===true)await read();
  }
@@ -48,7 +49,7 @@ async function verifyAcknowledgedInBackground({reconcile,canRetry,continuePendin
  // continue after a read error or a changed/unknown account book.
  for(const ms of [2000,6000,12000,15000]){
   if(!active()||error||last?.outcome&&!last.locked||canRetry?.()!==true||continuePending?.()!==true)break;
-  await (wake?.delay??delay)(ms);
+  tradingTrace.record('verify-wait',{delayMs:ms});await (wake?.delay??delay)(ms);
   if(!active()||canRetry?.()!==true||continuePending?.()!==true)break;
   await read();
  }

@@ -41,6 +41,7 @@ const StrategyPage = require('./components/pages/StrategyPage');
 const RiskManagementPage = require('./components/pages/RiskManagementPage');
 const BacktestingPage = require('./components/pages/BacktestingPage');
 const LivePage = require('./components/pages/LivePage');
+const TradingDiagnosticsPage=require('./components/pages/TradingDiagnosticsPage');
 const FrozenDemoWorkspace=require('./components/pages/FrozenDemoWorkspace');
 const VirtualDashboardPage=require('./components/pages/VirtualDashboardPage');
 const TradeSyncerPage = require('./components/pages/TradeSyncerPage');
@@ -495,6 +496,8 @@ const App = () => {
         return null; // Stable Virtual host is rendered independently below.
       case 'settings':
         return <SettingsPage onSyncComplete={triggerReload} onNavigate={navigate} appearance={appearance} displayPreferences={displayPreferences} tags={tags} triggerReload={triggerReload} />;
+      case 'trading-diagnostics':
+        return <TradingDiagnosticsPage />;
       case 'syncer':
         return <TradeSyncerPage />;
       case 'tradezella':
