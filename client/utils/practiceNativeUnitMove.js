@@ -1,6 +1,6 @@
 // Native pairs are never cancelled, recreated or relinked. Each step
 // of a bounded multi-unit plan must preserve exact native rank pairing.
-const {candidate,targetPriceValid}=require('./practiceNativeGroupClose');
+const {candidate,targetPriceValid,MAX_EXIT_OFFSET_TICKS}=require('./practiceNativeGroupClose');
 const {normalizeBracket,moveExitQuantity,desiredPairs}=require('./dynamicPositionBrackets');
 const tickIndex=(p,t)=>Number.isFinite(p)&&p>0&&Number.isFinite(t)&&t>0&&Number.isSafeInteger(Math.round(p/t))&&Math.abs(p/t-Math.round(p/t))<=1e-6?Math.round(p/t):null;
 const nativeMove=ack=>ack?.command?.nativeUnitMove===true&&ack.command.protectedClose===true&&ack.command.route==='Order/modify';
@@ -79,7 +79,7 @@ const CHART_TARGET_REJECTIONS=Object.freeze({
  book:'Native OCO book changed or is incomplete. No order sent.',
  quantity:'Cross-market TP drag currently supports one contract only. No order sent.',
  pairing:'This TP level is not paired with the farthest stop. Select a compatible one-contract target for this Practice test. No order sent.',
- price:'Target exit requires a limit 1–20 ticks across the observed market and on the correct side of the paired stop. No order sent.'
+ price:'No valid reviewed target limit at the current market and paired stop. No order sent.'
 });
 // The chart's aggregate is never an order ID. Resolve one real child from
 // the exact fresh book; prefer the farthest SL and keep every survivor intact.
@@ -89,15 +89,32 @@ function planChartTargetExit(c,a){
  const book=nativeMoveBook(c);
  if(!book||c.activeContract!==true||a.bookKey!==book.key||a.positionId!==book.shape.position.id||a.exitKind!=='target')return reject('book');
  if(a.moveQuantity!==1)return reject('quantity');
- const from=tickIndex(a.previousPrice,c.tickSize),to=tickIndex(a.price,c.tickSize);
+ const gesture=Object.hasOwn(a,'dragPrice');
+ const drop=gesture?a.dragPrice:a.price;
+ const from=tickIndex(a.previousPrice,c.tickSize),to=tickIndex(drop,c.tickSize);
  const source=book.allocation.targets.find(l=>l.priceTicks===from);
  if(!source||source.quantity!==a.quantity)return reject('book');
- if(to===null||!chartTargetExitRequested(a,book.allocation.side,a.marketPrice))return reject('price');
+ if(to===null||!chartTargetExitRequested({...a,price:drop},book.allocation.side,gesture?a.dragMarketPrice:a.marketPrice))return reject('price');
  const dir=book.allocation.side==='long'?1:-1;
  const farthest=Math.min(...book.units.map(g=>dir*g.stopTicks));
  const groups=book.units.filter(g=>g.targetTicks===from&&dir*g.stopTicks===farthest).sort((a,b)=>a.target.id-b.target.id);
  if(!groups.length)return reject('pairing');
- const body={accountId:c.accountId,orderId:groups[0].target.id,limitPrice:a.price};
+ // A chart drop across the market is an exit gesture, not permission
+ // to transmit an arbitrary distant limit. Derive an exact bounded
+ // limit for the separate mandatory review. The confirmed body stays
+ // immutable and the send-time market check is unchanged.
+ let limit=a.price;
+ if(gesture){
+  if(!Number.isFinite(a.marketPrice)||a.marketPrice<=0)return reject('price');
+  const mark=dir*a.marketPrice/c.tickSize,stop=dir*groups[0].stopTicks;
+  // Nominal ten ticks across last observed trade, reduced only if
+  // necessary to remain strictly on the valid side of the linked stop.
+  const offset=Math.min(10,MAX_EXIT_OFFSET_TICKS);
+  const oriented=Math.max(Math.floor(mark-offset+1e-8),stop+1);
+  if(!Number.isSafeInteger(oriented))return reject('price');
+  limit=Number((dir*oriented*c.tickSize).toPrecision(14));
+ }
+ const body={accountId:c.accountId,orderId:groups[0].target.id,limitPrice:limit};
  if(!targetPriceValid(c,body,a.marketPrice))return reject('price');
  return {body,reason:null};
 }

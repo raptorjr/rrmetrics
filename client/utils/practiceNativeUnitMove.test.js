@@ -446,3 +446,36 @@ test('chart target review is explicit and reuses the verified terminal exit path
  evidence=[...state.orders,...group.map(o=>o.type===1?{...o,status:2,fillVolume:1,limitPrice:a.price,filledPrice:3780}:{...o,status:3})];
  assert.equal((await engine.reconcile({release:true})).outcome,'native-target-filled');assert.equal(sends,1);
 });
+
+
+test('cross-market chart exit gesture derives the same reviewed limit for near and distant drops, preserving the provider bound',()=>{
+ for(const short of [false,true]){
+  const f=fixture(short,2),dir=short?-1:1;
+  const a={...f.action,kind:'nativeTargetExit',nativeBracketConfirmed:true,dragMarketPrice:3780,marketPrice:3780};
+  for(const distance of [0,.1,1,5,500]){
+   const action={...a,dragPrice:3780-dir*distance,price:3780-dir*distance};
+   const cmd=preparePracticeCommand(action,f.original);
+   assert.deepEqual(cmd,{route:'Order/modify',body:{accountId,orderId:12,limitPrice:3780-dir},protectedClose:true,nativeTargetExit:true});
+  }
+  // The intent was established at drop, but the quote used to derive
+  // the review price can move in the meantime.
+  const moved={...a,dragPrice:3780-dir*.1,marketPrice:3780-dir*.2};
+  assert.equal(preparePracticeCommand(moved,f.original).body.limitPrice,Number((3780-dir*1.2).toFixed(1)));
+  assert.throws(()=>preparePracticeCommand({...a,dragPrice:3780+dir*.1},f.original));
+  assert.throws(()=>preparePracticeCommand({...a,dragPrice:3780-dir*500,moveQuantity:2},f.original));
+  assert.throws(()=>preparePracticeCommand({...a,dragPrice:3780-dir*500,bookKey:'old'},f.original));
+  const tight={...f.original,orders:f.original.orders.map(o=>o.type===4?{...o,stopPrice:3780-dir*.4}:o)};
+  assert.equal(preparePracticeCommand({...a,bookKey:nativeMoveBook(tight).key,dragPrice:3780-dir*500},tight).body.limitPrice,Number((3780-dir*.3).toFixed(1)));
+  const tooTight={...tight,orders:tight.orders.map(o=>o.type===4?{...o,stopPrice:3780-dir*.1}:o)};
+  assert.throws(()=>preparePracticeCommand({...a,bookKey:nativeMoveBook(tooTight).key,dragPrice:3780-dir*500},tooTight));
+ }
+});
+
+test('distant chart exit never sends the drop price or silently reprices the confirmed limit',async()=>{
+ const f=fixture(),a={...f.action,kind:'nativeTargetExit',nativeBracketConfirmed:true,dragPrice:3280,dragMarketPrice:3780};
+ let mark=3780,sends=0;
+ const engine=createPracticeExecution({read:async()=>f.original,now:()=>sentAt,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>mark,send:async(route,body)=>{sends++;assert.equal(route,'Order/modify');assert.equal(body.limitPrice,3779);return {success:true,errorCode:0};}});
+ const reviewed=await engine.preview(a);assert.equal(reviewed.body.limitPrice,3779);assert.equal(sends,0);
+ mark=3778;await assert.rejects(engine.confirmPracticeCommand(reviewed),/market changed/);assert.equal(sends,0);
+ mark=3780;await engine.confirmPracticeCommand(await engine.preview(a));assert.equal(sends,1);
+});
