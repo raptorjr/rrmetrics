@@ -675,7 +675,7 @@ const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyN
                       {dayWinRate !== null && <div className="font-sans text-text-primary text-[10px] font-normal mt-0.5">{dayWinRate}% WR</div>}
                     </>
                   )}
-                  {!virtual&&onOpenNews&&newsDays[slot.dateKey]?.length>0&&<div className="absolute bottom-1.5 right-1.5"><NewsFolder events={newsDays[slot.dateKey]} day={slot.dateKey} onOpen={onOpenNews}/></div>}
+                  {!virtual&&onOpenNews&&newsDays[slot.dateKey]?.length>0&&<NewsFolder className="absolute bottom-1.5 right-1.5" events={newsDays[slot.dateKey]} day={slot.dateKey} onOpen={onOpenNews}/>}
                 </div>
               );
             })}

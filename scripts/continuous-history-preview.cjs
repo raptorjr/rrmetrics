@@ -789,7 +789,7 @@ async function verifyPreview() {
     assert.deepEqual(errors, []);
     await page.setViewportSize({width:1440,height:900});
     let calendarCalls=0;
-    const filters=require('../shared/economicCalendar').DEFAULT_FILTERS,calendarStatus={count:2,earliest:Date.now(),latest:Date.now(),lastSuccess:Date.now(),error:null};
+    const filters=require('../shared/economicCalendar').DEFAULT_FILTERS,calendarStatus={count:2,earliest:Date.now(),latest:Date.now(),lastSuccess:Date.now(),lastImport:null,nextAttempt:Date.now()+3600000,error:null,sources:[{source:'weekly',count:2,earliest:Date.now(),latest:Date.now()},{source:'archive',count:0,earliest:null,latest:null}]};
     await page.route('**/api/economic-calendar/**',async route=>{
       if(route.request().url().includes('/settings'))return route.fulfill({json:{filters,feedEnabled:false,status:calendarStatus}});
       calendarCalls++;
@@ -798,6 +798,8 @@ async function verifyPreview() {
     await page.goto('http://preview.test/?calendar');
     await page.getByRole('heading',{name:'Economic Calendar',exact:true}).waitFor();
     await page.getByRole('group',{name:'Expected impact'}).getByLabel('High',{exact:true}).waitFor();
+    const weeklyPanel=page.locator('[data-rr-calendar-source="weekly"]'),archivePanel=page.locator('[data-rr-calendar-source="archive"]'),combinedPanel=page.locator('[data-rr-calendar-source="combined"]');
+    await weeklyPanel.getByText(/^2 stored events/).waitFor();await archivePanel.getByText('0 stored events',{exact:true}).waitFor();await archivePanel.getByText('Last successful import: Not yet imported',{exact:true}).waitFor();await combinedPanel.getByText(/^2 stored events/).waitFor();
     const importButton=page.getByRole('button',{name:'Import historical CSV',exact:true}),archiveInput=page.getByLabel('Historical UTC CSV');
     await archiveInput.setInputFiles({name:'news; NYC.csv',mimeType:'text/csv',buffer:Buffer.from('Date,Time')});assert.equal(await importButton.isDisabled(),true);
     await archiveInput.setInputFiles({name:'news; UTC.csv',mimeType:'text/csv',buffer:Buffer.from('Date,Time')});assert.equal(await importButton.isEnabled(),true);

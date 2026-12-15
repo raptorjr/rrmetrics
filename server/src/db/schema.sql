@@ -904,10 +904,15 @@ CREATE TABLE IF NOT EXISTS economic_calendar_events (
  currency TEXT NOT NULL, impact TEXT NOT NULL, category TEXT NOT NULL,
  forecast TEXT, previous TEXT, actual TEXT, source TEXT NOT NULL,
  archive_id TEXT, first_seen_ms INTEGER NOT NULL, last_seen_ms INTEGER NOT NULL,
- inactive INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,id)
+ inactive INTEGER NOT NULL DEFAULT 0, weekly_seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,id)
 );
 CREATE INDEX IF NOT EXISTS economic_calendar_range ON economic_calendar_events(user_id,scheduled_ms);
 CREATE TABLE IF NOT EXISTS economic_calendar_source_state (
  user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
  next_attempt_ms INTEGER NOT NULL DEFAULT 0, last_success_ms INTEGER, error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS economic_calendar_archive_state (
+ user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+ last_import_ms INTEGER NOT NULL
 );

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {readFileSync} from 'node:fs';
 import {DEFAULT_FILTERS,OPTIONS} from '../../../shared/economicCalendar.js';
-import {parseArchive,isUtcArchiveFilename,parseWeekly,storeEvents,calendarEvents,calendarCoverage,calendarStatus,saveCalendarSettings,collectWeekly,HOUR,FEED_URL,readCalendarSettings} from './EconomicCalendar';
+import {parseArchive,isUtcArchiveFilename,parseWeekly,storeEvents,importArchiveEvents,calendarEvents,calendarCoverage,calendarStatus,saveCalendarSettings,collectWeekly,HOUR,FEED_URL,readCalendarSettings} from './EconomicCalendar';
 const now=Date.parse('2026-12-15T12:00:00Z');
 const sample={title:'Core CPI m/m',country:'USD',date:'2026-12-15T08:30:00-05:00',impact:'High',forecast:'0.2%',previous:'0.3%'};
 const csv='Date,Time,Currency,Impact,Description,Actual,Forecast,Previous,FF event ID#,Group ID#\n2026-12-15,13:30,USD,High,Core CPI m/m,0.1%,0.2%,0.3%,12,5\n';
@@ -83,4 +83,18 @@ test('real Hanover headerless 13-column UTC structure includes the first record 
  const rows=parseArchive(raw);assert.equal(rows.length,3);assert.equal(rows[0].scheduledMs,Date.parse('2006-12-31T20:00Z'));assert.equal(rows[1].actual,'0.1%');assert.equal(rows[1].forecast,'0.2%');assert.equal(rows[1].previous,'0.3%');assert.equal(rows[1].archiveId,'151000');assert.equal(rows[2].currency,'GLOBAL');
  const db=fixture();try{storeEvents(db,'one',rows,now);storeEvents(db,'one',rows,now);assert.equal(calendarStatus(db,'one').count,3);assert.equal(calendarEvents(db,'one',Date.UTC(2026,10,1),Date.UTC(2026,11,1)).length,1);}finally{db.close();}
  assert.throws(()=>parseArchive(raw.replace('"151000"','"invalid"')),/CSV row 2/);
+});
+
+test('source counts and successful import time stay independent, overlapping events count once in combined total',()=>{
+ const db=fixture();try{
+  const weekly=parseWeekly([sample]),archive=parseArchive(csv);
+  storeEvents(db,'one',weekly,now);
+  let status=calendarStatus(db,'one');assert.equal(status.count,1);assert.equal(status.lastImport,null);assert.equal(status.sources.find(s=>s.source==='archive')?.count,0);assert.equal(status.sources.find(s=>s.source==='weekly')?.count,1);
+  importArchiveEvents(db,'one',archive,now+1000);
+  status=calendarStatus(db,'one');assert.equal(status.count,1);assert.equal(status.lastImport,now+1000);assert.equal(status.sources.find(s=>s.source==='archive')?.count,1);assert.equal(status.sources.find(s=>s.source==='weekly')?.count,1);
+  storeEvents(db,'one',weekly,now+2000);assert.equal(calendarStatus(db,'one').lastImport,now+1000);
+  assert.throws(()=>importArchiveEvents(db,'one',weekly,now+3000));assert.equal(calendarStatus(db,'one').lastImport,now+1000);
+  importArchiveEvents(db,'two',archive,now);assert.equal(calendarStatus(db,'two').sources.find(s=>s.source==='weekly')?.count,0);
+  storeEvents(db,'two',weekly,now+1000);assert.equal(calendarStatus(db,'two').count,1);assert.equal(calendarStatus(db,'two').sources.find(s=>s.source==='weekly')?.count,1);
+ }finally{db.close();}
 });

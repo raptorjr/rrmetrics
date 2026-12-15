@@ -24,9 +24,9 @@ function useEconomicCalendarMonth(enabled,year,month){
  },[key]);
  return key&&result?.key===key?result:null;
 }
-function NewsFolder({events,onOpen,day}){
+function NewsFolder({events,onOpen,day,className=''}){
  if(!events?.length)return null;
- return <button type="button" data-rr-news-folder className="inline-flex gap-0.5 items-center shrink-0 text-[10px] text-text-secondary rounded hover:bg-bg-surface focus-visible:outline focus-visible:outline-1" aria-label={events.length+' economic events on '+day} title={events.length+' economic events'} onClick={e=>{e.stopPropagation();onOpen(day);}}><FolderIcon impact={strongestImpact(events)}/>{events.length}</button>;
+ return <button type="button" data-rr-news-folder className={'inline-flex gap-0.5 items-center shrink-0 text-[10px] text-text-secondary rounded hover:bg-bg-surface focus-visible:outline focus-visible:outline-1 '+className} aria-label={events.length+' economic events on '+day} title={events.length+' economic events'} onClick={e=>{e.stopPropagation();onOpen(day);}}><FolderIcon impact={strongestImpact(events)}/>{events.length}</button>;
 }
 function NewsDayDialog({events,onClose}){
  return <AppModal title="Economic events" onCancel={onClose} wide dismissOnBackdrop>

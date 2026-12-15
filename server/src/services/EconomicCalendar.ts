@@ -75,21 +75,34 @@ export function saveCalendarSettings(db:Db,owner:string,input:unknown){
 }
 export function storeEvents(db:Db,owner:string,events:Event[],now=Date.now()){
  return db.transaction(()=>{
-  const upsert=db.prepare(`INSERT INTO economic_calendar_events(user_id,id,scheduled_ms,title,currency,impact,category,forecast,previous,actual,source,archive_id,first_seen_ms,last_seen_ms,inactive)
-  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0) ON CONFLICT(user_id,id) DO UPDATE SET
+  const upsert=db.prepare(`INSERT INTO economic_calendar_events(user_id,id,scheduled_ms,title,currency,impact,category,forecast,previous,actual,source,archive_id,first_seen_ms,last_seen_ms,inactive,weekly_seen)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?) ON CONFLICT(user_id,id) DO UPDATE SET
   title=excluded.title,impact=CASE WHEN economic_calendar_events.source='archive' AND excluded.source='weekly' THEN economic_calendar_events.impact ELSE excluded.impact END,
   category=excluded.category,forecast=COALESCE(excluded.forecast,economic_calendar_events.forecast),previous=COALESCE(excluded.previous,economic_calendar_events.previous),
   actual=COALESCE(excluded.actual,economic_calendar_events.actual),source=CASE WHEN economic_calendar_events.source='archive' THEN 'archive' ELSE excluded.source END,
-  archive_id=COALESCE(excluded.archive_id,economic_calendar_events.archive_id),last_seen_ms=excluded.last_seen_ms,inactive=0`);
-  for(const v of events)upsert.run(owner,v.id,v.scheduledMs,v.title,v.currency,v.impact,v.category,v.forecast,v.previous,v.actual,v.source,v.archiveId,now,now);
+  archive_id=COALESCE(excluded.archive_id,economic_calendar_events.archive_id),last_seen_ms=excluded.last_seen_ms,inactive=0,
+  weekly_seen=MAX(economic_calendar_events.weekly_seen,excluded.weekly_seen,CASE WHEN economic_calendar_events.source='weekly' THEN 1 ELSE 0 END)`);
+  for(const v of events)upsert.run(owner,v.id,v.scheduledMs,v.title,v.currency,v.impact,v.category,v.forecast,v.previous,v.actual,v.source,v.archiveId,now,now,v.source==='weekly'?1:0);
   return events.length;
+ })();
+}
+export function importArchiveEvents(db:Db,owner:string,events:Event[],now=Date.now()){
+ return db.transaction(()=>{
+  if(!events.length||events.some(event=>event.source!=='archive'))throw Error('Invalid archive import');
+  const imported=storeEvents(db,owner,events,now);
+  db.prepare('INSERT INTO economic_calendar_archive_state(user_id,last_import_ms) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET last_import_ms=excluded.last_import_ms').run(owner,now);
+  return imported;
  })();
 }
 export function calendarStatus(db:Db,owner:string){
  const range=db.prepare('SELECT count(*) AS count,min(scheduled_ms) AS earliest,max(scheduled_ms) AS latest FROM economic_calendar_events WHERE user_id=? AND inactive=0').get(owner) as {count:number;earliest:number|null;latest:number|null};
  const state=db.prepare('SELECT last_success_ms AS lastSuccess,next_attempt_ms AS nextAttempt,error FROM economic_calendar_source_state WHERE user_id=?').get(owner) as {lastSuccess:number|null;nextAttempt:number;error:string|null}|undefined;
- const sources=db.prepare('SELECT source,count(*) AS count,min(scheduled_ms) AS earliest,max(scheduled_ms) AS latest FROM economic_calendar_events WHERE user_id=? AND inactive=0 GROUP BY source').all(owner) as {source:string;count:number;earliest:number;latest:number}[];
- return {...range,sources,lastSuccess:state?.lastSuccess??null,nextAttempt:state?.nextAttempt??null,error:state?.error??null};
+ // Primary source remains archive when merged; weekly_seen independently
+ // records feed membership so both source panels remain truthful.
+ const sources=db.prepare(`SELECT 'archive' AS source,count(*) AS count,min(scheduled_ms) AS earliest,max(scheduled_ms) AS latest FROM economic_calendar_events WHERE user_id=? AND inactive=0 AND source='archive'
+ UNION ALL SELECT 'weekly' AS source,count(*) AS count,min(scheduled_ms) AS earliest,max(scheduled_ms) AS latest FROM economic_calendar_events WHERE user_id=? AND inactive=0 AND (source='weekly' OR weekly_seen=1)`).all(owner,owner) as {source:string;count:number;earliest:number|null;latest:number|null}[];
+ const archive=db.prepare('SELECT last_import_ms AS lastImport FROM economic_calendar_archive_state WHERE user_id=?').get(owner) as {lastImport:number}|undefined;
+ return {...range,sources,lastImport:archive?.lastImport??null,lastSuccess:state?.lastSuccess??null,nextAttempt:state?.nextAttempt??null,error:state?.error??null};
 }
 export function calendarEvents(db:Db,owner:string,start:number,end:number,filters:Filters=readCalendarSettings(db,owner).filters){
  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>=end||end-start>35*86400000)throw Error('Invalid calendar range');

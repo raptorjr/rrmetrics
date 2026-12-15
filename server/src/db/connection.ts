@@ -23,6 +23,12 @@ export function getDb(): Db {
   const schemaPath = path.join(__dirname, 'schema.sql');
   db.exec(fs.readFileSync(schemaPath, 'utf8'));
 
+  const calendarColumns=new Set((db.prepare('PRAGMA table_info(economic_calendar_events)').all() as {name:string}[]).map(c=>c.name));
+  if(!calendarColumns.has('weekly_seen'))db.transaction(()=>{
+    db.exec('ALTER TABLE economic_calendar_events ADD COLUMN weekly_seen INTEGER NOT NULL DEFAULT 0');
+    db.exec("UPDATE economic_calendar_events SET weekly_seen=1 WHERE source='weekly'");
+  })();
+
   // CREATE TABLE IF NOT EXISTS does not add columns to existing databases.
   // Apply additive, idempotent migrations before the DB is exposed to routes.
   const tradeColumns = new Set(

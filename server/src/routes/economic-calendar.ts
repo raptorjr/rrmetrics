@@ -1,7 +1,7 @@
 import {Hono} from 'hono';
 import type {Env,AuthContext} from '../bindings';
 import {requiresLogin} from '../middleware/auth';
-import {readCalendarSettings,saveCalendarSettings,calendarStatus,calendarEvents,calendarCoverage,parseArchive,isUtcArchiveFilename,storeEvents,boundedText,MAX_ARCHIVE} from '../services/EconomicCalendar';
+import {readCalendarSettings,saveCalendarSettings,calendarStatus,calendarEvents,calendarCoverage,parseArchive,isUtcArchiveFilename,importArchiveEvents,boundedText,MAX_ARCHIVE} from '../services/EconomicCalendar';
 const app=new Hono<{Bindings:Env;Variables:AuthContext}>();
 app.get('/api/economic-calendar/settings',requiresLogin,c=>{
  const db=c.get('db'),owner=c.get('user').id;
@@ -26,7 +26,7 @@ app.post('/api/economic-calendar/archive',requiresLogin,async c=>{
   if(!isUtcArchiveFilename(filename))return c.json({error:'Select the archive CSV ending in UTC.csv, not the NYC version.'},400);
   const db=c.get('db'),owner=c.get('user').id;
   const rows=parseArchive(await boundedText(new Response(c.req.raw.body),MAX_ARCHIVE));
-  return c.json({imported:storeEvents(db,owner,rows),status:calendarStatus(db,owner)});
+  return c.json({imported:importArchiveEvents(db,owner,rows),status:calendarStatus(db,owner)});
  }catch(err){return c.json({error:err instanceof Error?err.message:'Archive import failed'},400);}
 });
 export default app;
