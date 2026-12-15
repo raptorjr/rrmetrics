@@ -16,6 +16,7 @@ import {readImportWake,decideImportWake,confirmImportWake,deferImportWake} from 
 import {backgroundProjectXImports} from './services/ProjectXBackgroundImport';
 import {establishStreamBaseline,hasUnverifiedStreamLegs} from './services/ProjectXStreamImport';
 import {chartViewLeases} from './services/chart-view-leases';
+import {pollEconomicCalendar} from './services/EconomicCalendar';
 
 const BROKER_REFRESH_INTERVAL_MS = 60 * 60 * 1000; // hourly
 const PROJECTX_AUTO_SYNC_POLL_INTERVAL_MS = 15 * 1000;
@@ -36,6 +37,9 @@ const main = async () => {
 
   const env = getEnv();
   const port = getPort();
+  let calendarPolling=false;
+  const pollCalendar=async()=>{if(calendarPolling)return;calendarPolling=true;try{await pollEconomicCalendar(getDb());}catch{console.error('[Economic calendar] Refresh check failed.');}finally{calendarPolling=false;}};
+  void pollCalendar();setInterval(()=>void pollCalendar(),60000).unref();
   levelAlertRuntime(getDb(),env.ENCRYPTION_KEY).start();
   const importStreams=backgroundProjectXImports(getDb(),env.ENCRYPTION_KEY);
   const pollImportStreams=()=>void importStreams.poll().catch(()=>console.error('[ProjectX import] Background stream check failed.'));

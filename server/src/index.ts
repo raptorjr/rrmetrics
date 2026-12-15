@@ -27,6 +27,7 @@ import syncerRoutes from './routes/syncer';
 import robinhoodRoutes from './routes/robinhood';
 import webullRoutes from './routes/webull';
 import dashboardRoutes from './routes/dashboard';
+import economicCalendarRoutes from './routes/economic-calendar';
 import pageRoutes from './routes/pages';
 
 type HonoEnv = {
@@ -68,6 +69,7 @@ app.route('/', syncerRoutes);
 app.route('/', robinhoodRoutes);
 app.route('/', webullRoutes);
 app.route('/', dashboardRoutes);
+app.route('/', economicCalendarRoutes);
 
 // Static assets from public/ (bundles, css, manifest, service worker, ...)
 app.use('/*', serveStatic({ root: './public' }));
