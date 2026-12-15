@@ -66,7 +66,7 @@ test('versioned market relay validates baseline, sequenced continuation and exac
  const {readMarketEvents}=require('./liveMirrorEvents'),epoch='12345678-1234-4234-8234-123456789abc';
  const snapshot={epoch,sequence:2,observedSinceMs:61000,retainedFromMs:60000,candidateFromMs:120000,capturedAtMs:125000,lastTradeMs:124000,invalid:false,bars:[{time:120,open:100,high:102,low:99,close:101,volume:2}]};
  const base={status:'connected',revoked:false,overflow:false,events:[],continuity:1,snapshots:[{contractId:'A',snapshot}]};
- const next={status:'connected',revoked:false,overflow:false,events:[{contractId:'A',trades:[{ms:126000,price:103,volume:1,epoch,sequence:3}],quote:null}]};
+ const next={status:'connected',revoked:false,overflow:false,events:[{contractId:'A',trades:[{ms:126000,price:103,volume:1,epoch,sequence:3}],quote:null}],updates:[{contractId:'A',update:{epoch,sequence:3,invalid:false,bars:[{time:120,open:100,high:103,low:99,close:103,volume:3}]}}]};
  const fetchFrames=frames=>async(_url,options)=>{
   assert.equal(JSON.parse(options.body).continuity,1);
   return new Response(frames.map(b=>'data: '+JSON.stringify(b)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});
@@ -78,6 +78,8 @@ test('versioned market relay validates baseline, sequenced continuation and exac
   [{...base,snapshots:[{contractId:'B',snapshot}]}],
   [{...base,snapshots:[{contractId:'A',snapshot:{...snapshot,bars:[...snapshot.bars,...snapshot.bars]}}]}],
   [base,{...next,events:[{...next.events[0],trades:[{ms:126000,price:103,volume:1}]}]}],
+  [base,{...next,updates:[]}],
+  [base,{...next,updates:[{contractId:'B',update:next.updates[0].update}]}],
   [base,base]
  ])await assert.rejects(read(bad),/Invalid event relay batch/);
 });

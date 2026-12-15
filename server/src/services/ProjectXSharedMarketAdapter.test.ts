@@ -101,7 +101,10 @@ test('versioned initial snapshot and overlapping sequenced trades share a waterm
  assert.equal(recovered.snapshots[0].snapshot?.sequence,3);
  assert.deepEqual(recovered.snapshots[0].snapshot?.bars.map(b=>b.close),[100,101,102]);
  send(122000,103);
- assert.equal(resumed.drain().events[0].trades[0].sequence,4);
+ const patch=resumed.continuation(next.snapshot);
+ assert.equal(patch.events[0].trades[0].sequence,4);
+ assert.ok('updates' in patch&&patch.updates);
+ assert.deepEqual(patch.updates,[{contractId:'A',update:{epoch:snap.epoch,sequence:4,invalid:false,bars:[{time:(start+120000)/1000,open:102,high:103,low:102,close:103,volume:4}]}}]);
  assert.equal(f.opened(),1);
  next.release();anchor.release();await flush();
 });

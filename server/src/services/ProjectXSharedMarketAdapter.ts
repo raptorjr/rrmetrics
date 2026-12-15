@@ -84,6 +84,15 @@ export function createProjectXNoticeBuffer(max=10000,continuity=false){
  let count=0,overflow=false,gap=false,ended=false,started=false;
  const clear=()=>{pending.clear();count=0;};
  const drain=()=>{const result={events:[...pending.values()],overflow,revoked:false,replaced:false};clear();return result;};
+ const continuation=(snapshot:(id:string)=>ObservedMinuteSnapshot|null)=>{
+  const batch=drain();
+  if(!continuity)return batch;
+  const updates=batch.events.filter(e=>e.trades.length).map(e=>{
+   const s=snapshot(e.contractId),minutes=new Set(e.trades.map(t=>Math.floor(t.ms/60000)*60));
+   return {contractId:e.contractId,update:s?{epoch:s.epoch,sequence:s.sequence,invalid:s.invalid,bars:s.bars.filter(b=>minutes.has(b.time))}:null};
+  });
+  return {...batch,updates};
+ };
  return {notice(n:MarketNotice){
   if(overflow||gap||ended)return;
   if(n.kind==='ended'){ended=true;clear();return;}
@@ -96,7 +105,7 @@ export function createProjectXNoticeBuffer(max=10000,continuity=false){
   if(n.quote&&(!item.quote||n.quote.ms>=item.quote.ms))item.quote=n.quote;
   if(n.referenceQuote&&(!item.referenceQuote||n.referenceQuote.ms>=item.referenceQuote.ms))item.referenceQuote=n.referenceQuote;
   pending.set(id,item);
- },drain,
+ },drain,continuation,
  // Capture the baseline and drain the overlapping events in one synchronous
  // turn. Readers use the watermark to avoid adding that volume twice.
  // Do not replay cached ticks into the ordinary live-price path.

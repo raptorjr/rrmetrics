@@ -722,7 +722,7 @@ live.post('/api/live/market-events',async c=>{
     while(!controller.signal.aborted&&authorized()&&!events.ended()&&!events.failed()){
      await stream.sleep(200);
      if(controller.signal.aborted||!authorized()||events.ended()||events.failed())break;
-     const batch=events.drain();
+     const batch=events.continuation(lease.snapshot);
      if(batch.events.length||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:'connected',...batch})});last=Date.now();}
     }
    }

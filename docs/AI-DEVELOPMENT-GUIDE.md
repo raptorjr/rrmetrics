@@ -584,3 +584,7 @@ Add bounded exact-contract observed OHLCV snapshots to the existing shared Marke
 ### 2026-12-15 — RESUME-01 versioned snapshot relay
 
 Milestone 1 CI passed 49500751763. Add opt-in continuity:1 to market-events SSE, atomic initial per-contract snapshots and overlapping sequenced trade batch, no replay of cached trades. Preserve legacy reader wire format and terminate on a known gap after initial baseline. Client reader validates snapshot scope and bounds and sequenced event shape; chart recovery not yet switched on. Fixture covers detached reader, watermark, next trade, empty-baseline gap and malformed frames. Shared revision 17778fe. No background opt-in or order action change. Full CI pending; not a release candidate.
+
+### 2026-12-15 — RESUME-01 foreground chart recovery
+
+Opt Live into versioned market relay, add compact authoritative observed candle updates, local same-epoch recovery preserving REST prefix and replace forming/late candles by watermark, and trigger bounded chart reconnect on foreground revision without remount. No cache-derived execution prices. Missing/invalid/nonoverlapping coverage falls back to REST. Added server and client protocol/recovery regression tests. Shared revision 17778fe. Independent opt-in market subscription and real phone verification still outstanding; do not claim full unattended coverage. Full CI required.

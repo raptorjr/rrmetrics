@@ -41,6 +41,30 @@ function initializeStreamSeries(item,buffer,fallbackCutoff){
  for(const t of buffer)series.add(t);
  return {series,cutoff,seeded:!!seed};
 }
+// A local snapshot may replace only the overlapping stream-owned portion of
+// a previous exact-contract chart. Preserve REST-confirmed history, never
+// bridge a different epoch or a gap outside retention. The snapshot's
+// forming candle is provisional stream evidence, not a fresh order price.
+function recoverObservedSeries(prior,snapshot){
+ const p=prior?.continuity;
+ if(!p?.corrected||!snapshot||snapshot.invalid||p.epoch!==snapshot.epoch||snapshot.sequence<p.sequence)return null;
+ const boundary=Math.max(p.fromMs,snapshot.candidateFromMs);
+ const last=prior.candles?.at(-1)?.time*1000;
+ if(!Number.isSafeInteger(boundary)||boundary%MINUTE||!Number.isSafeInteger(last)||last<boundary)return null;
+ const completed=prior.candles.filter(b=>b.time*1000<boundary);
+ if(!completed.length)return null;
+ const series=createMinuteSeries(completed,boundary);
+ for(const b of snapshot.bars)if(b.time*1000>=boundary&&!series.reconcile(b))return null;
+ return {series,cutoff:boundary,sequence:snapshot.sequence,epoch:snapshot.epoch};
+}
+function applyObservedUpdate(channel,update,trades){
+ if(!update||update.invalid||update.epoch!==channel.epoch||!trades.length)return false;
+ let sequence=channel.sequence;
+ for(const t of trades)if(t.epoch!==channel.epoch||t.sequence!==++sequence)return false;
+ if(update.sequence!==sequence)return false;
+ for(const b of update.bars)if(b.time*1000>=channel.cutoff&&!channel.series.reconcile(b))return false;
+ channel.sequence=sequence;return true;
+}
 function createStreamingChartSource({request,readEvents,signal,onChange,onStatus,onRevoked,now=Date.now,diagnostics=null}){
  let markets=[],history={},streamed={},archives={},visible=[],started=false,stopped=false,cycle=null,restartTimer=null,closureTimer=null,revoked=false;
  const recovery=createMarketReconnectPolicy(now);
@@ -98,7 +122,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
    const bars=channel.barsDirty?channel.series.snapshot():prior?.candles??channel.series.snapshot();
    const price=latestStreamPrice(channel.quote,channel.lastTrade,bars.at(-1)?.close);
    const observation=c.relayConnected?channel.livePriceObservation:null;
-   streamed={...streamed,[symbol]:{...history[symbol],candles:bars,price,sessionQuote:channel.sessionQuote,dailyChangeObservation:channel.dailyChangeObservation,status,livePriceObservation:observation,receivedAt:channel.receivedAt||history[symbol]?.receivedAt}};
+   streamed={...streamed,[symbol]:{...history[symbol],candles:bars,price,sessionQuote:channel.sessionQuote,dailyChangeObservation:channel.dailyChangeObservation,status,livePriceObservation:observation,receivedAt:channel.receivedAt||history[symbol]?.receivedAt,continuity:channel.epoch?{epoch:channel.epoch,sequence:channel.sequence,fromMs:channel.recovered?channel.cutoff:channel.cutoff+MINUTE,corrected:channel.corrected}:null}};
    channel.dirty=false;channel.barsDirty=false;changed=true;
   }
   if(at-c.connectedAt>=60000&&[...c.channels.values()].every(ch=>ch.series&&ch.receivedAt>0&&at-ch.receivedAt<15000))recovery.stable();
@@ -108,7 +132,10 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   if(c.initializing)return;c.initializing=true;
   try{
    const cutoff=Math.floor(now()/MINUTE)*MINUTE;
+   let localCount=0;
    await Promise.all([...c.channels].map(async([symbol,ch])=>{
+    const recovered=recoverObservedSeries(streamed[symbol],ch.baseline);
+    if(recovered){Object.assign(ch,recovered,{recovered:true,corrected:true,dirty:true,barsDirty:true});localCount++;return;}
     const item=await rest.load(symbol,true);
     if(!current(c))return;
     const initialized=initializeStreamSeries(item,ch.buffer,cutoff);
@@ -116,7 +143,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
     ch.buffer=[];ch.dirty=true;ch.barsDirty=true;
    }));
    if(!current(c))return;
-   onStatus('WebSocket market stream · REST history');
+   onStatus(localCount===c.channels.size?'WebSocket market stream · local candle recovery':'WebSocket market stream · REST history');
    update(c);
   }catch(error){
    if(!current(c))return;
@@ -133,19 +160,38 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   if(batch.status==='rate-limited'){retryStream(c,'rate-limited','Market Hub connection limit reached',batch.retryAfterMs);return;}
   if(batch.overflow){fail(c,'WebSocket disconnected — '+streamReason(batch.reason));return;}
   if(batch.status==='disconnected'){interrupted(c,'WebSocket disconnected — '+streamReason(batch.reason));return;}
-  if(batch.status==='connected'){c.relayConnected=true;void initialize(c);}
+  const initial=batch.status==='connected'&&!c.relayConnected;
+  if(initial){
+   c.relayConnected=true;
+   for(const entry of batch.snapshots??[]){const ch=c.byContract.get(entry.contractId);if(ch){ch.baseline=entry.snapshot;if(entry.snapshot&&!entry.snapshot.invalid){ch.epoch=entry.snapshot.epoch;ch.sequence=entry.snapshot.sequence;}}}
+   void initialize(c);
+  }
   for(const event of batch.events){
    const ch=c.byContract.get(event.contractId);if(!ch)continue;
+   // Initial overlapping events in a recovered channel are not current
+   // price authorization; retain only the separate reference observation.
+   if(ch.recovered&&initial){if(event.referenceQuote)ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.referenceQuote,now());continue;}
    ch.receivedAt=now();ch.dirty=true;
    if(event.referenceQuote)ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.referenceQuote,ch.receivedAt);
    if(event.quote){
     ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.quote,ch.receivedAt);
     if(!ch.quote||event.quote.ms>=ch.quote.ms)ch.quote=event.quote;
    }
+   if(ch.recovered&&!initial&&event.trades.length){
+    const update=batch.updates?.find(u=>u.contractId===event.contractId)?.update;
+    if(!applyObservedUpdate(ch,update,event.trades)){ch.epoch=null;streamed={...streamed,[ch.symbol]:{...streamed[ch.symbol],continuity:null}};retryStream(c,'network','WebSocket candle continuity lost');return;}
+    ch.barsDirty=true;
+   }else if(!ch.recovered&&!initial&&ch.epoch&&event.trades.length){
+    const update=batch.updates?.find(u=>u.contractId===event.contractId)?.update;
+    let seq=ch.sequence;
+    if(!update||update.invalid||update.epoch!==ch.epoch||!event.trades.every(t=>t.epoch===ch.epoch&&t.sequence===++seq)||update.sequence!==seq)ch.epoch=null;
+    else ch.sequence=seq;
+   }
    let newestTrade=null;
    for(const t of event.trades){
     if(!newestTrade||t.ms>=newestTrade.ms)newestTrade=t;
     if(!ch.lastTrade||t.ms>=ch.lastTrade.ms)ch.lastTrade=t;
+    if(ch.recovered)continue; // server patches own recovered OHLCV
     if(ch.series){if(ch.series.add(t))ch.barsDirty=true;}
     else if(ch.buffer.length<MAX_BUFFER)ch.buffer.push(t);
     else{fail(c,'WebSocket disconnected — stream buffer overflow');return;}
@@ -166,7 +212,7 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   const symbols=visible.filter(symbol=>markets.some(m=>m.displaySymbol===symbol)).slice(0,12);
   if(!symbols.length)return;
   const controller=new AbortController(),channels=new Map(),byContract=new Map();
-  for(const symbol of symbols){const m=markets.find(m=>m.displaySymbol===symbol),ch={series:null,cutoff:0,buffer:[],quote:null,...restoreMarketDailyState(streamed[symbol],m.key),lastTrade:null,livePriceObservation:null,receivedAt:0,dirty:true,barsDirty:true,corrected:false,correcting:false,attempts:0,retryAt:0};channels.set(symbol,ch);byContract.set(m.key,ch);}
+  for(const symbol of symbols){const m=markets.find(m=>m.displaySymbol===symbol),ch={symbol,series:null,cutoff:0,buffer:[],baseline:null,epoch:null,sequence:0,recovered:false,quote:null,...restoreMarketDailyState(streamed[symbol],m.key),lastTrade:null,livePriceObservation:null,receivedAt:0,dirty:true,barsDirty:true,corrected:false,correcting:false,attempts:0,retryAt:0};channels.set(symbol,ch);byContract.set(m.key,ch);}
   const c={controller,channels,byContract,initializing:false,timer:null,connectedAt:now(),lastRelayAt:now(),relayConnected:false};cycle=c;
   mark('Connecting WebSocket market stream',true);
   c.timer=setInterval(()=>{
@@ -208,6 +254,6 @@ function createStreamingChartSource({request,readEvents,signal,onChange,onStatus
   rest.setVisible(visible);schedule();
  }
  function load(symbol){return Promise.resolve(streamed[symbol]??history[symbol]??rest.load(symbol));}
- return {start,load,setVisible,stop,reconnect:()=>schedule(true),readHistoricalPage:rest.readHistoricalPage,readRepresentativeArchive:rest.readRepresentativeArchive};
+ return {start,load,setVisible,stop,resume:()=>schedule(false),reconnect:()=>schedule(true),readHistoricalPage:rest.readHistoricalPage,readRepresentativeArchive:rest.readRepresentativeArchive};
 }
-module.exports={createStreamingChartSource,latestStreamPrice,initializeStreamSeries,createMarketReconnectPolicy};
+module.exports={createStreamingChartSource,latestStreamPrice,initializeStreamSeries,createMarketReconnectPolicy,recoverObservedSeries,applyObservedUpdate};

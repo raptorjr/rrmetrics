@@ -104,6 +104,8 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
   sourceRef.current=source;void source.start(layoutRequestRef.current);
   return()=>{controller.abort();source.stop();if(sourceRef.current===source)sourceRef.current=null;};
  },[chartEnabled,connectionId,requestMarket,chartRevision,transport,readMarketStream,onStreamRevoked,chartLoadDiagnostics]);
+ const lastChartResume=useRef(resumeRevision);
+ useEffect(()=>{if(lastChartResume.current===resumeRevision)return;lastChartResume.current=resumeRevision;if(chartEnabled&&visible)sourceRef.current?.resume?.();},[resumeRevision,chartEnabled,visible]);
  useEffect(()=>{onChartStatus?.(chartStatus);},[chartStatus,onChartStatus]);
  const view=selected?mirrorView(snapshot,selected):{rows:[],positions:[],orders:[],trades:[],complete:false};
  const {rows}=view,account=rows[0]?.account,hasAccounts=!!account;

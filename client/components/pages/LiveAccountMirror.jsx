@@ -299,7 +299,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  const requestChartExecutions=useCallback((body,signal)=>liveRequest('journal-chart-executions',null,{...body,connectionId},signal),[connectionId]);
  const requestJournalHistory=useCallback((body,signal)=>liveRequest('journal-history',null,{...body,connectionId},signal),[connectionId]);
  const onChartStatus=useCallback(value=>setStates(old=>old[connectionId]&&old[connectionId].marketStream!==value?{...old,[connectionId]:{...old[connectionId],marketStream:value}}:old),[connectionId]);
- const readMarketStream=useCallback((ids,signal,onBatch)=>readMarketEvents(null,connectionId,ids,signal,onBatch),[connectionId]);
+ const readMarketStream=useCallback((ids,signal,onBatch)=>readMarketEvents(null,connectionId,ids,signal,onBatch,fetch,{continuity:true}),[connectionId]);
  const onStreamRevoked=useCallback(()=>{stopProvider(connectionId,'Provider session revoked — authenticate through the journal, then reconnect');setError('Provider session revoked — authenticate through the journal, then reconnect.');},[connectionId,stopProvider]);
  const refresh=()=>{const s=sessions.current.get(connectionId);if(s)invalidate(s);};
  const getPracticeFastView=useCallback(()=>{

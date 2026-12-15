@@ -70,3 +70,21 @@ test('market relay publishes live price before initial candle verification and c
  }});
  try{await source.start();await done;assert.notEqual(observation.status,'Connected');assert.equal(practiceMarketReadiness(true,observation,'MGC',id,at).ready,true);assert.equal(revoked.livePriceObservation,null);assert.equal(practiceMarketReadiness(true,revoked,'MGC',id,at).ready,false);}finally{controller.abort();}
 });
+
+test('same-epoch local recovery replaces complete and forming observed candles without overlap volume; late patches replace rather than sum',()=>{
+ const {recoverObservedSeries,applyObservedUpdate}=require('./liveStreamingCharts');
+ const bar=(time,price,volume)=>({time,open:price,high:price,low:price,close:price,volume});
+ const prior={candles:[bar(60,99,2),bar(120,100,4),bar(180,101,1)],continuity:{epoch:'e',sequence:4,fromMs:180000,corrected:true}};
+ const snapshot={epoch:'e',sequence:7,candidateFromMs:120000,invalid:false,bars:[bar(120,100,99),bar(180,101,5),bar(240,102,3),bar(300,103,2)]};
+ const ch=recoverObservedSeries(prior,snapshot);
+ assert.ok(ch);
+ assert.deepEqual(ch.series.snapshot(),[...prior.candles.slice(0,2),...snapshot.bars.slice(1)]);
+ const updated={...bar(300,103,5),high:104,close:104};
+ assert.equal(applyObservedUpdate(ch,{epoch:'e',sequence:8,invalid:false,bars:[updated]},[{epoch:'e',sequence:8}]),true);
+ assert.deepEqual(ch.series.snapshot().at(-1),updated);
+ assert.equal(applyObservedUpdate(ch,{epoch:'e',sequence:10,invalid:false,bars:[updated]},[{epoch:'e',sequence:10}]),false);
+ assert.equal(recoverObservedSeries(prior,{...snapshot,epoch:'new'}),null);
+ assert.equal(recoverObservedSeries(prior,{...snapshot,candidateFromMs:240000}),null);
+ assert.equal(recoverObservedSeries(prior,{...snapshot,invalid:true}),null);
+ assert.equal(recoverObservedSeries({...prior,continuity:{...prior.continuity,corrected:false}},snapshot),null);
+});
