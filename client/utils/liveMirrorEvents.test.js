@@ -103,8 +103,8 @@ test('full-day relay is negotiated explicitly and legacy readers keep the two-ho
  const snapshot={epoch,sequence:1440,observedSinceMs:0,retainedFromMs:0,candidateFromMs:60000,capturedAtMs,lastTradeMs:capturedAtMs,invalid:false,bars:Array.from({length:1440},(_,i)=>({time:i*60,open:100,high:100,low:100,close:100,volume:1}))};
  const frame={status:'connected',revoked:false,overflow:false,events:[],continuity:1,snapshots:[{contractId:'A',snapshot}]};
  let seen;
- const fetcher=async(_url,options)=>{assert.equal(JSON.parse(options.body).snapshotMinutes,1440);return new Response('data: '+JSON.stringify(frame)+'\\n\\n',{headers:{'Content-Type':'text/event-stream'}});};
+ const fetcher=async(_url,options)=>{assert.equal(JSON.parse(options.body).snapshotMinutes,1440);return new Response('data: '+JSON.stringify(frame)+'\n\n',{headers:{'Content-Type':'text/event-stream'}});};
  await readMarketEvents(null,'fixture',['A'],new AbortController().signal,b=>seen=b,fetcher,{continuity:true,snapshotMinutes:1440});
  assert.equal(seen.snapshots[0].snapshot.bars.length,1440);
- await assert.rejects(readMarketEvents(null,'fixture',['A'],new AbortController().signal,()=>{},async()=>new Response('data: '+JSON.stringify(frame)+'\\n\\n',{headers:{'Content-Type':'text/event-stream'}}),{continuity:true}),/Invalid event relay batch/);
+ await assert.rejects(readMarketEvents(null,'fixture',['A'],new AbortController().signal,()=>{},async()=>new Response('data: '+JSON.stringify(frame)+'\n\n',{headers:{'Content-Type':'text/event-stream'}}),{continuity:true}),/Invalid event relay batch/);
 });
