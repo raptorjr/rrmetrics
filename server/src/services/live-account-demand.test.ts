@@ -21,7 +21,9 @@ test('scoped independent demand and single-flight scheduler do not multiply prov
  d.retain(scope,'one',2000,()=>true,true,async()=>{reads++;await held;});
  d.retain({...scope,owner:'other'},'one',2000,()=>true,false,async()=>{other++;});
  const first=d.poll();await d.poll();assert.equal(reads,1);
- assert.equal(other,2);assert.equal(d.active({...scope,owner:'other'},true),false);
+ // Both scheduled reads are already owned by the first poll. A second
+ // poll in the same turn must not launch either one again.
+ assert.equal(other,1);assert.equal(d.active({...scope,owner:'other'},true),false);
  d.releaseDevice('owner','one');release();await first;await d.poll();assert.equal(reads,1);
  assert.ok(d.active({...scope,owner:'other'}));
 });
