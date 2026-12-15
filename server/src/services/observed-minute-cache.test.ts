@@ -23,9 +23,11 @@ test('observed cache aggregates by event time, preserves equal-time arrival orde
 test('retention advances without events; sequence gaps and future ticks invalidate evidence',()=>{
  const c=new ObservedMinuteCache('epoch',0);
  c.add([{epoch:'epoch',sequence:1,ms:1,price:10,volume:1}],10);
- assert.equal(c.snapshot(120*60000).bars.length,0);
- c.add([{epoch:'epoch',sequence:3,ms:120*60000,price:12,volume:1}],120*60000);
- assert.equal(c.snapshot(120*60000).invalid,true);
+ assert.equal(c.snapshot(120*60000).bars.length,1);
+ assert.equal(c.snapshot(120*60000,120).bars.length,0);
+ assert.equal(c.snapshot(1440*60000).bars.length,0);
+ c.add([{epoch:'epoch',sequence:3,ms:1440*60000,price:12,volume:1}],1440*60000);
+ assert.equal(c.snapshot(1440*60000).invalid,true);
  const future=new ObservedMinuteCache('epoch',0);
  future.add([{epoch:'epoch',sequence:1,ms:100,price:10,volume:1}],10);
  assert.equal(future.snapshot(10).invalid,true);
@@ -54,4 +56,14 @@ test('one hub retains chart evidence while a reader is absent, isolates leases, 
  assert.deepEqual(resumed.snapshot('A')?.bars.map(b=>b.close),[103]);
  allowed=false;assert.equal(resumed.snapshot('A'),null);
  hub.close();
+});
+
+
+test('one full day of observed minutes with a legacy two-hour view and bounded incremental patches',()=>{
+ const c=new ObservedMinuteCache('epoch',0),day=1440*60000;
+ for(let i=0;i<1440;i++)c.add([{epoch:'epoch',sequence:i+1,ms:i*60000+1,price:100+i,volume:1}],i*60000+1);
+ assert.equal(c.snapshot(day-1).bars.length,1440);
+ const legacy=c.snapshot(day-1,120);assert.equal(legacy.bars.length,120);assert.equal(legacy.retainedFromMs,1320*60000);
+ const patch=c.snapshot(day-1,1440,new Set([0,1439*60000]));assert.deepEqual(patch.bars.map(b=>b.time),[0,1439*60]);
+ assert.equal(c.snapshot(day).bars.length,1439);
 });

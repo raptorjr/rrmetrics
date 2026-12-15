@@ -59,7 +59,12 @@ export class ProjectXMarketSessions{
   entry.refs++;
   let released=false;
   const release=()=>{if(released)return;released=true;lease.release();entry.refs--;if(!entry.refs&&this.sessions.get(key)===entry)this.sessions.delete(key);};
-  return {ready:lease.ready.then(ok=>{if(!ok)release();return ok;}),release,snapshot:id=>released?null:lease.snapshot(id),end:()=>entry.end};
+  return {ready:lease.ready.then(ok=>{if(!ok)release();return ok;}),release,snapshot:(id,windowMinutes,selectedMinutes)=>released?null:lease.snapshot(id,windowMinutes,selectedMinutes),end:()=>entry.end};
+ }
+ snapshot(input:Omit<SessionInput,'token'>,id:string){
+  const s=this.sessions.get(marketConnectionKey(input.username));
+  if(!s||s.end||s.db!==input.db||s.scope.owner!==input.owner||s.scope.sourceId!==input.sourceId||s.version!==input.encryptedToken)return null;
+  return this.hub.snapshotFor(s.scope,id);
  }
  sweep(){this.hub.sweep();}
  close(){this.hub.close();this.sessions.clear();}

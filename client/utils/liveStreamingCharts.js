@@ -58,6 +58,19 @@ function recoverObservedSeries(prior,snapshot){
  for(const b of snapshot.bars)if(b.time*1000>=boundary&&!series.reconcile(b))return null;
  return {series,cutoff:boundary,sequence:snapshot.sequence,epoch:snapshot.epoch};
 }
+// A brand-new reader can use a REST-confirmed prefix (or a warm server
+// baseline from the same epoch) plus the current server-owned minute suffix.
+// No old browser state is required; no cached tick authorizes an order.
+function recoverObservedBaseline(item,snapshot){
+ if(!item||!snapshot||snapshot.invalid||!Number.isFinite(item.requestedEndAt)||!Number.isFinite(snapshot.capturedAtMs)||snapshot.capturedAtMs<item.requestedEndAt||item.observedEpoch&&item.observedEpoch!==snapshot.epoch)return null;
+ const boundary=Math.floor(item.requestedEndAt/MINUTE)*MINUTE;
+ if(!Number.isSafeInteger(snapshot.candidateFromMs)||snapshot.candidateFromMs>boundary)return null;
+ const completed=item.candles?.filter(b=>b.time*1000<boundary);
+ if(!completed?.length)return null;
+ const series=createMinuteSeries(completed,boundary);
+ for(const b of snapshot.bars)if(b.time*1000>=boundary&&!series.reconcile(b))return null;
+ return {series,cutoff:boundary,sequence:snapshot.sequence,epoch:snapshot.epoch};
+}
 function applyObservedUpdate(channel,update,trades){
  if(!update||update.invalid||update.epoch!==channel.epoch||!trades.length)return false;
  let sequence=channel.sequence;
@@ -84,7 +97,9 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
  signal.addEventListener('abort',stop,{once:true});
  function fail(c,status){if(!current(c))return;mark(status);halt();}
  function waitForOpen(){
-  halt();release();clearTimeout(closureTimer);mark('Market closed · waiting for scheduled reopening');
+  // Keep an already authorized source lease through the daily break. A
+  // closed or revoked upstream session is never reopened by a detached lease.
+  halt();clearTimeout(closureTimer);mark('Market closed · waiting for scheduled reopening');
   const check=()=>{if(!alive())return;if(closed())closureTimer=setTimeout(check,15000);else void connect();};
   closureTimer=setTimeout(check,15000);
  }
@@ -138,9 +153,9 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
    const cutoff=Math.floor(now()/MINUTE)*MINUTE;
    let localCount=0;
    await Promise.all([...c.channels].map(async([symbol,ch])=>{
-    const recovered=recoverObservedSeries(streamed[symbol],ch.baseline);
+    const recovered=recoverObservedSeries(streamed[symbol],ch.baseline)??recoverObservedBaseline(history[symbol],ch.baseline);
     if(recovered){Object.assign(ch,recovered,{recovered:true,corrected:true,dirty:true,barsDirty:true});localCount++;return;}
-    const item=await rest.load(symbol,true);
+    const item=await rest.load(symbol,true,!!history[symbol]?.observedEpoch);
     if(!current(c))return;
     const initialized=initializeStreamSeries(item,ch.buffer,cutoff);
     ch.cutoff=initialized.cutoff;ch.retryAt=ch.cutoff+MINUTE+5000;ch.series=initialized.series;ch.seeded=initialized.seeded;
@@ -248,7 +263,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
  function setVisible(symbols){
   const next=[...new Set(symbols)].sort();
   if(next.join('\x00')===visible.join('\x00'))return;
-  visible=next;rest.setVisible(next);schedule();if(!next.length)release();
+  visible=next;rest.setVisible(next);if(closed()||!next.length)release();schedule();
  }
  async function start(initialLayout=startupLayout){
   if(!alive()||revoked||starting||started)return;
@@ -270,4 +285,4 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
  function load(symbol){return Promise.resolve(streamed[symbol]??history[symbol]??rest.load(symbol));}
  return {start,load,setVisible,stop,resume,reconnect:()=>{if(!started){void start();return;}schedule(true);},readHistoricalPage:rest.readHistoricalPage,readRepresentativeArchive:rest.readRepresentativeArchive};
 }
-module.exports={createStreamingChartSource,latestStreamPrice,initializeStreamSeries,createMarketReconnectPolicy,recoverObservedSeries,applyObservedUpdate};
+module.exports={createStreamingChartSource,latestStreamPrice,initializeStreamSeries,createMarketReconnectPolicy,recoverObservedSeries,recoverObservedBaseline,applyObservedUpdate};

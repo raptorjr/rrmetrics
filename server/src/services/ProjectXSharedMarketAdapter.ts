@@ -84,12 +84,13 @@ export function createProjectXNoticeBuffer(max=10000,continuity=false){
  let count=0,overflow=false,gap=false,ended=false,started=false;
  const clear=()=>{pending.clear();count=0;};
  const drain=()=>{const result={events:[...pending.values()],overflow,revoked:false,replaced:false};clear();return result;};
- const continuation=(snapshot:(id:string)=>ObservedMinuteSnapshot|null)=>{
+ const continuation=(snapshot:(id:string,windowMinutes?:number,selectedMinutes?:ReadonlySet<number>)=>ObservedMinuteSnapshot|null)=>{
   const batch=drain();
   if(!continuity)return batch;
   const updates=batch.events.filter(e=>e.trades.length).map(e=>{
-   const s=snapshot(e.contractId),minutes=new Set(e.trades.map(t=>Math.floor(t.ms/60000)*60));
-   return {contractId:e.contractId,update:s?{epoch:s.epoch,sequence:s.sequence,invalid:s.invalid,bars:s.bars.filter(b=>minutes.has(b.time))}:null};
+   const minutes=new Set(e.trades.map(t=>Math.floor(t.ms/60000)*60000));
+   const s=snapshot(e.contractId,undefined,minutes);
+   return {contractId:e.contractId,update:s?{epoch:s.epoch,sequence:s.sequence,invalid:s.invalid,bars:s.bars.filter(b=>minutes.has(b.time*1000))}:null};
   });
   return {...batch,updates};
  };

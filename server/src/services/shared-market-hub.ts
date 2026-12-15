@@ -36,7 +36,7 @@ type Entry={
  tail:Promise<boolean>;
 };
 export type MarketLease={ready:Promise<boolean>;release:()=>void};
-export type MarketSnapshotLease=MarketLease & {snapshot:(contractId:string)=>ObservedMinuteSnapshot|null};
+export type MarketSnapshotLease=MarketLease & {snapshot:(contractId:string,windowMinutes?:number,selectedMinutes?:ReadonlySet<number>)=>ObservedMinuteSnapshot|null};
 const validId=(s:string)=>typeof s==='string'&&s.length>0&&s.length<=128;
 const finiteTick=(t:Tick)=>!!t&&Number.isSafeInteger(t.ms)&&t.ms>=0&&Number.isFinite(t.price)&&Number.isFinite(t.volume)&&t.volume>=0;
 const finiteQuote=(q:Quote)=>!!q&&Number.isSafeInteger(q.ms)&&q.ms>=0&&Number.isFinite(q.price)&&(q.previousClose===undefined||Number.isFinite(q.previousClose));
@@ -153,10 +153,17 @@ export class SharedMarketHub{
   // A fresh lease joining an existing stream cannot inherit its own older
   // baseline, even if no trades occurred while that consumer was detached.
   for(const id of c.ids)if(entry.active.has(id))this.deliver(entry,c,{kind:'gap',market:market(entry.scope,id)});
-  return {ready:this.schedule(entry).then(ok=>ok&&entry.consumers.has(c)),release:()=>this.remove(entry,c),snapshot:id=>{
+  return {ready:this.schedule(entry).then(ok=>ok&&entry.consumers.has(c)),release:()=>this.remove(entry,c),snapshot:(id,windowMinutes,selectedMinutes)=>{
    if(entry.stopping||!entry.consumers.has(c)||!c.ids.has(id)||!entry.active.has(id)||!allowed(c.authorized)||!this.authorized(entry))return null;
-   return entry.minutes.get(id)?.snapshot(this.now())??null;
+   return entry.minutes.get(id)?.snapshot(this.now(),windowMinutes,selectedMinutes)??null;
   }};
+ }
+ // A separately authorized HTTP reader can inspect a currently active exact source.
+ // This never acquires or extends a provider lease.
+ snapshotFor(scope:MarketScope,id:string){
+  const e=this.entries.get(this.key(scope));
+  if(!e||e.stopping||e.scope.owner!==scope.owner||e.scope.sourceId!==scope.sourceId||!e.active.has(id)||!this.authorized(e)||![...e.consumers].some(c=>c.ids.has(id)&&allowed(c.authorized)))return null;
+  return e.minutes.get(id)?.snapshot(this.now())??null;
  }
  // Call from the owner process's existing session/token lifecycle (including
  // idle feeds), rather than rely on a market tick to notice revocation.

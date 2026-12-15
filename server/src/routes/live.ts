@@ -44,6 +44,8 @@ import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,issueTrustedLiv
 import { passkeyLiveEnabled,liveRequestAuthorized,liveTradingExpiresAt,revokePasskeyLiveSession } from '../services/device-live-access';
 import { DEVICE_COOKIE,readDeviceSession } from '../middleware/device-auth';
 import {chartViewLeases,validChartView} from '../services/chart-view-leases';
+import {WarmChartBaselines} from '../services/warm-chart-baselines';
+const warmChartBaselines=new WarmChartBaselines();
 
 const live = new Hono<{ Bindings: Env; Variables: AuthContext }>();
 const TRUST_COOKIE='rr_live_trusted';
@@ -583,6 +585,16 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
  for(const [key,value] of chartCatalogues)if(now-value.at>15*60_000&&!chartActive.has(key)&&(chartNext.get(key)??0)<now-60000)chartCatalogues.delete(key);
  for(const [key,until] of chartNext)if(until<=now&&!chartActive.has(key))chartNext.delete(key);
  const throttle=(ms:number,code:string)=>{c.header('Retry-After',String(Math.ceil(ms/1000)));return c.json({error:'Market data refresh waiting.',code,retryAfterMs:ms},429);};
+ // A warm initial snapshot is local-only and does not consume a provider budget.
+ if(kind==='market-bars'&&body.warm===true&&body.initial===true&&body.history===undefined&&body.completedMinute===undefined&&typeof body.contractId==='string'&&chartCatalogues.get(id)?.contracts.some(x=>x.id===body.contractId)){
+  const px=await pxConnDb.findByBrokerConnectionId(db,id);
+  if(px?.access_token&&typeof px.username==='string'&&liveRequestAuthorized(c)&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,px.access_token)){
+   const scope={owner:user.id,sourceId:id,contractId:body.contractId,version:px.access_token};
+   const snapshot=projectXMarketSessions.snapshot({db,owner:user.id,sourceId:id,username:px.username,encryptedToken:px.access_token},body.contractId);
+   const ready=warmChartBaselines.read(scope,snapshot);
+   if(ready)return c.json({...ready,timing:timing('cache',performance.now())});
+  }
+ }
  const accountCooldown=mirrorNext.get(id);
  if(accountCooldown?.source==='provider'&&accountCooldown.until>now)return throttle(accountCooldown.until-now,'provider_rate_limited');
  const next=chartNext.get(id)??0;
@@ -686,6 +698,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
     archiveStatus='saved';
    }
   }catch{archiveStatus='unavailable';}
+  if(body.history===undefined&&'requestedEndAt' in bars)warmChartBaselines.remember({owner:user.id,sourceId:id,contractId:body.contractId,version:px.access_token},bars,archiveStatus,body.initial,body.completedMinute);
   return c.json({...bars,...(representative&&!representativeMap?{representativeVersion:'exact',representativeStatus:'exact-only',nextBefore:null}:{}),archiveStatus,timing:timing('provider',barsReadAt)});
  }catch(e){
   if(e instanceof ProjectXBudgetError){delay=e.retryAfterMs;return throttle(delay,e.source==='provider'?'provider_rate_limited':'mirror_cooldown');}
@@ -714,7 +727,8 @@ live.post('/api/live/market-view-release',async c=>{
 live.post('/api/live/market-events',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,ids=body?.contractIds;
  const continuity=body?.continuity===1,view=body?.view;
- if((view!==undefined&&(!continuity||!validChartView(view)))||(body?.continuity!==undefined&&!continuity)||body?.transport!=='websocket'||typeof id!=='string'||!id||id.length>128||!Array.isArray(ids)||!ids.length||ids.length>12||!ids.every(x=>typeof x==='string'&&x.length>0&&x.length<=128)||new Set(ids).size!==ids.length)return c.json({error:'Invalid explicit market subscription.'},400);
+ const snapshotMinutes=body?.snapshotMinutes===1440?1440:120;
+ if((body?.snapshotMinutes!==undefined&&(!continuity||body.snapshotMinutes!==1440))||(view!==undefined&&(!continuity||!validChartView(view)))||(body?.continuity!==undefined&&!continuity)||body?.transport!=='websocket'||typeof id!=='string'||!id||id.length>128||!Array.isArray(ids)||!ids.length||ids.length>12||!ids.every(x=>typeof x==='string'&&x.length>0&&x.length<=128)||new Set(ids).size!==ids.length)return c.json({error:'Invalid explicit market subscription.'},400);
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
  const catalogue=chartCatalogues.get(id);
@@ -766,12 +780,13 @@ live.post('/api/live/market-events',async c=>{
    }else lease=acquire(()=>!controller.signal.aborted&&authorized(),events.notice);
    if(!lease){reason='Market subscription unavailable';await finish();return;}
    if(await lease.ready&&!controller.signal.aborted&&!events.ended()&&authorized()&&!events.failed()){
-    const baseline=events.initial(ids,lease.snapshot);
+    const snapshot=(contractId:string,_window?:number,minutes?:ReadonlySet<number>)=>lease!.snapshot(contractId,snapshotMinutes,minutes);
+    const baseline=events.initial(ids,snapshot);
     await stream.writeSSE({data:JSON.stringify({status:'connected',...baseline})});let last=Date.now();
     while(!controller.signal.aborted&&authorized()&&!events.ended()&&!events.failed()){
      await stream.sleep(200);
      if(controller.signal.aborted||!authorized()||events.ended()||events.failed())break;
-     const batch=events.continuation(lease.snapshot);
+     const batch=events.continuation(snapshot);
      if(batch.events.length||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:'connected',...batch})});last=Date.now();}
     }
    }

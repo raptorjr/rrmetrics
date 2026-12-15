@@ -1504,3 +1504,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Live connection intent survives iOS page recreation after verified passkey authorization; manual disconnect/lock clears device-local intent. Automatic network recovery and local stored-token verification; old-token renewal races do not falsely revoke a new session. Existing authentication and order safety gates unchanged.
 
 - Live partial recovery (RESUME-03): retry failed local access checks independently of provider pause; resume affected reads on recovery. New shared account observations can restore read-only P/L while risk/execution verification remains paused. Retry demanded intraday older-history pages after transient failure, respecting server cooldown.
+
+- Live warm chart first milestone (RESUME-04): 24-hour authorized detached lease and observed-minute retention; negotiated snapshots, efficient affected-minute patches and bounded local REST-prefix reuse. Fresh browsers can join server-owned continuity without a redundant history read when coverage is established. Persistent seven-day observations and restart/overnight gap recovery remain separate work.

@@ -1,6 +1,7 @@
 // Observed stream evidence, not certified exchange history: provider event
 // IDs and source sequences are not available.
-const MINUTE=60000, RETAIN_MINUTES=120;
+const MINUTE=60000;
+export const RETAIN_MINUTES=1440;
 type Trade=Readonly<{ms:number;price:number;volume:number;epoch:string;sequence:number}>;
 type Bar={time:number;open:number;high:number;low:number;close:number;volume:number};
 type Bucket={bar:Bar;firstMs:number;lastMs:number};
@@ -15,7 +16,9 @@ export class ObservedMinuteCache{
   this.retainedFromMs=minute(observedSinceMs);
  }
  private prune(now:number){
-  this.retainedFromMs=Math.max(this.retainedFromMs,minute(now)-(RETAIN_MINUTES-1)*MINUTE);
+  const next=Math.max(this.retainedFromMs,minute(now)-(RETAIN_MINUTES-1)*MINUTE);
+  if(next===this.retainedFromMs)return;
+  this.retainedFromMs=next;
   for(const ms of this.buckets.keys())if(ms<this.retainedFromMs)this.buckets.delete(ms);
  }
  add(trades:readonly Trade[],now:number){
@@ -42,14 +45,16 @@ export class ObservedMinuteCache{
    this.lastTradeMs=Math.max(this.lastTradeMs??t.ms,t.ms);
   }
  }
- snapshot(now:number){
+ snapshot(now:number,windowMinutes=RETAIN_MINUTES,selectedMinutes?:ReadonlySet<number>){
   this.prune(now);
+  const retainedFromMs=Math.max(this.retainedFromMs,minute(now)-(Math.max(1,Math.min(RETAIN_MINUTES,windowMinutes))-1)*MINUTE);
+  const entries=selectedMinutes?[...selectedMinutes].map(ms=>[ms,this.buckets.get(ms)] as const).filter(([,v])=>!!v):[...this.buckets.entries()];
   return {epoch:this.epoch,sequence:this.sequence,observedSinceMs:this.observedSinceMs,
-   retainedFromMs:this.retainedFromMs,
+   retainedFromMs,
    // Subscription boundary minute remains provisional.
-   candidateFromMs:Math.max(this.retainedFromMs,minute(this.observedSinceMs)+MINUTE),
+   candidateFromMs:Math.max(retainedFromMs,minute(this.observedSinceMs)+MINUTE),
    capturedAtMs:now,lastTradeMs:this.lastTradeMs,invalid:this.invalid,
-   bars:[...this.buckets.entries()].sort(([a],[b])=>a-b).map(([,v])=>({...v.bar}))};
+   bars:entries.filter(([ms])=>ms>=retainedFromMs).sort(([a],[b])=>a-b).map(([,v])=>({...v!.bar}))};
  }
 }
 export type ObservedMinuteSnapshot=ReturnType<ObservedMinuteCache['snapshot']>;

@@ -3,7 +3,7 @@ import type {MarketNotice} from './shared-market-hub';
 
 // A suspended chart is still the same authorized Live view, not a new
 // background subscription. Never acquire a provider lease from sweep().
-export const CHART_RESUME_GRACE_MS=120*60000;
+export const CHART_RESUME_GRACE_MS=24*60*60000;
 export type ChartView={id:string;revision:number};
 export function validChartView(value:unknown):value is ChartView{
  const v=value as ChartView|null;

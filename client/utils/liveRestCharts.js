@@ -74,14 +74,14 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
   queue=measured.finally(()=>{queued--;});return queue;
  }
  const archive=createSelectedMarketArchiveScheduler({request:key=>serial('market-archive-step',{contractId:key},true),signal,selected:()=>visible.map(symbol=>markets.find(m=>m.displaySymbol===symbol)).filter(Boolean),ready:m=>!!series[m.displaySymbol]&&series[m.displaySymbol].archiveStatus==='saved',canRun:()=>archiveEnabled&&queued===0&&now()>=nextAt,onUpdate:(symbol,data)=>{archives={...archives,[symbol]:data};publish();}});
- function load(symbol,refresh=false){
+ function load(symbol,refresh=false,forceInitial=false){
   if(!alive())return Promise.reject(Error('Chart request cancelled.'));
   if(pending.has(symbol))return pending.get(symbol);
   if(series[symbol]&&!refresh)return Promise.resolve(series[symbol]);
   const market=markets.find(m=>m.displaySymbol===symbol);
   if(!market)return Promise.reject(Error('Provider market is unavailable.'));
-  const previous=series[symbol],initial=!previous||now()-previous.receivedAt>8*60000;
-  const task=serial('market-bars',{contractId:market.key,initial}).then(data=>{
+  const previous=series[symbol],initial=forceInitial||!previous||now()-previous.receivedAt>8*60000;
+  const task=serial('market-bars',{contractId:market.key,initial,...(!polling&&initial&&!refresh?{warm:true}:{})}).then(data=>{
    if(!alive())throw Error('Chart request cancelled.');
    if(data?.contractId!==market.key||!Number.isFinite(data.receivedAt))throw Error('Invalid market response.');
    const mergedAt=diagnostics?.elapsed();
@@ -89,7 +89,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
    if(diagnostics)diagnostics.mark('minute merge',{contract:market.key,timeframe:'1m',count:candles.length,durationMs:diagnostics.elapsed()-mergedAt});
    const requestedEndAt=data.requestedEndAt;
    const partialBar=Number.isFinite(requestedEndAt)?data.bars.find(b=>b.time*1000===Math.floor(requestedEndAt/60000)*60000)??null:null;
-   const item={market,contract:market.contract,baseTimeframe:'1m',candles,price:candles.at(-1)?.close,receivedAt:data.receivedAt,requestedEndAt,partialBar,archiveStatus:data.archiveStatus,status:'REST candles'};
+   const item={market,contract:market.contract,baseTimeframe:'1m',candles,price:candles.at(-1)?.close,receivedAt:data.receivedAt,requestedEndAt,partialBar,observedEpoch:typeof data.observedEpoch==='string'?data.observedEpoch:null,archiveStatus:data.archiveStatus,status:'REST candles'};
    series={...series,[symbol]:item};
    const keys=Object.keys(series).filter(s=>!visible.includes(s)&&s!==symbol&&s!==primary?.displaySymbol).sort((a,b)=>series[a].receivedAt-series[b].receivedAt);
    while(Object.keys(series).length>24&&keys.length)delete series[keys.shift()];

@@ -82,3 +82,9 @@ test('overflow in a suspended browser relay does not discard the healthy source 
   b.close();await flush();assert.equal(f.closed(),1);
  }finally{f.hub.close();await flush();}
 });
+
+
+test('default detached lease grace covers an overnight session without enlarging authentication',async()=>{
+ const {CHART_RESUME_GRACE_MS}=await import('./chart-view-leases');
+ assert.equal(CHART_RESUME_GRACE_MS,24*60*60000);
+});

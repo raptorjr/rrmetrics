@@ -17,7 +17,7 @@ async function readLiveEvents(action,key,body,signal,onBatch,validate,fetcher=fe
   while(!signal.aborted){
    const {done,value}=await reader.read();if(done)break;
    buffer+=decoder.decode(value,{stream:true});
-   if(buffer.length>2_000_000)throw Error('Event relay frame exceeds limit.');
+   if(buffer.length>(action==='market-events'&&body.snapshotMinutes===1440?8_000_000:2_000_000))throw Error('Event relay frame exceeds limit.');
    let match;
    while((match=/\r?\n\r?\n/.exec(buffer))){
     const frame=buffer.slice(0,match.index);buffer=buffer.slice(match.index+match[0].length);
@@ -38,23 +38,24 @@ const quote=q=>q===null||q&&Number.isFinite(q.ms)&&Number.isFinite(q.price)&&(q.
 const continuityEpoch=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 const safeMs=v=>Number.isSafeInteger(v)&&v>=0;
 const minuteMs=v=>safeMs(v)&&v%60000===0;
-function validObservedBars(bars){
- if(!Array.isArray(bars)||bars.length>120)return false;
+function validObservedBars(bars,limit=120){
+ if(!Array.isArray(bars)||bars.length>limit)return false;
  let previous=-1;
  return bars.every(b=>{const ms=b?.time*1000;if(!minuteMs(ms)||ms<=previous||![b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite)||b.volume<0||b.high<Math.max(b.open,b.close,b.low)||b.low>Math.min(b.open,b.close,b.high))return false;previous=ms;return true;});
 }
-function validMinuteSnapshot(s){
+function validMinuteSnapshot(s,limit=120){
  if(s===null)return true;
- if(!s||!continuityEpoch(s.epoch)||!safeMs(s.sequence)||!safeMs(s.observedSinceMs)||!minuteMs(s.retainedFromMs)||!minuteMs(s.candidateFromMs)||!safeMs(s.capturedAtMs)||s.observedSinceMs>s.capturedAtMs||s.retainedFromMs>s.capturedAtMs||s.candidateFromMs!==Math.max(s.retainedFromMs,Math.floor(s.observedSinceMs/60000)*60000+60000)||typeof s.invalid!=='boolean'||(s.lastTradeMs!==null&&(!safeMs(s.lastTradeMs)||s.lastTradeMs<s.observedSinceMs||s.lastTradeMs>s.capturedAtMs))||!Array.isArray(s.bars)||s.bars.length>120)return false;
+ if(!s||!continuityEpoch(s.epoch)||!safeMs(s.sequence)||!safeMs(s.observedSinceMs)||!minuteMs(s.retainedFromMs)||!minuteMs(s.candidateFromMs)||!safeMs(s.capturedAtMs)||s.observedSinceMs>s.capturedAtMs||s.retainedFromMs>s.capturedAtMs||s.candidateFromMs!==Math.max(s.retainedFromMs,Math.floor(s.observedSinceMs/60000)*60000+60000)||typeof s.invalid!=='boolean'||(s.lastTradeMs!==null&&(!safeMs(s.lastTradeMs)||s.lastTradeMs<s.observedSinceMs||s.lastTradeMs>s.capturedAtMs))||!Array.isArray(s.bars)||s.bars.length>limit)return false;
  let previous=-1;
  return s.bars.every(b=>{const ms=b?.time*1000;if(!minuteMs(ms)||ms<=previous||ms<s.retainedFromMs||ms>s.capturedAtMs||![b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite)||b.volume<0||b.high<Math.max(b.open,b.close,b.low)||b.low>Math.min(b.open,b.close,b.high))return false;previous=ms;return true;});
 }
-function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fetch,{continuity=false,view}={}){
+function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fetch,{continuity=false,view,snapshotMinutes}={}){
+ const limit=snapshotMinutes===1440?1440:120;
  const allowed=new Set(contractIds);let baselineSeen=false;
  const validContinuity=b=>{
   if(!continuity)return true;
   if(b.status==='connected'&&!baselineSeen){
-   if(b.continuity!==1||!Array.isArray(b.snapshots)||b.snapshots.length!==allowed.size||new Set(b.snapshots.map(s=>s?.contractId)).size!==allowed.size||!b.snapshots.every(s=>allowed.has(s?.contractId)&&validMinuteSnapshot(s.snapshot)))return false;
+   if(b.continuity!==1||!Array.isArray(b.snapshots)||b.snapshots.length!==allowed.size||new Set(b.snapshots.map(s=>s?.contractId)).size!==allowed.size||!b.snapshots.every(s=>allowed.has(s?.contractId)&&validMinuteSnapshot(s.snapshot,limit)))return false;
    baselineSeen=true;
   }else if(b.snapshots!==undefined||b.continuity!==undefined)return false;
   if(!b.events.every(e=>e.trades.every(t=>continuityEpoch(t.epoch)&&Number.isSafeInteger(t.sequence)&&t.sequence>0)))return false;
@@ -64,12 +65,12 @@ function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fe
     const e=traded.find(e=>e.contractId===u?.contractId),s=u?.update;
     if(!e)return false;
     if(s===null)return true;
-    return s&&continuityEpoch(s.epoch)&&safeMs(s.sequence)&&typeof s.invalid==='boolean'&&validObservedBars(s.bars)&&s.bars.every(bar=>e.trades.some(t=>Math.floor(t.ms/60000)*60===bar.time));
+    return s&&continuityEpoch(s.epoch)&&safeMs(s.sequence)&&typeof s.invalid==='boolean'&&validObservedBars(s.bars,limit)&&s.bars.every(bar=>e.trades.some(t=>Math.floor(t.ms/60000)*60===bar.time));
    }))return false;
   }else if(b.updates!==undefined)return false;
   return true;
  };
- return readLiveEvents('market-events',key,{connectionId,contractIds,...(continuity?{continuity:1,...(view?{view}:{})}:{})},signal,onBatch,b=>typeof b.revoked==='boolean'&&typeof b.overflow==='boolean'&&(b.replaced===undefined||typeof b.replaced==='boolean')&&(b.status!=='rate-limited'||Number.isFinite(b.retryAfterMs)&&b.retryAfterMs>0&&b.retryAfterMs<=86400000)&&Array.isArray(b.events)&&b.events.length<=12&&b.events.every(e=>allowed.has(e?.contractId)&&Array.isArray(e.trades)&&e.trades.length<=10000&&e.trades.every(tick)&&quote(e.quote)&&(e.referenceQuote===undefined||e.referenceQuote!==null&&quote(e.referenceQuote)&&Number.isFinite(e.referenceQuote.previousClose)&&e.referenceQuote.previousClose>0))&&validContinuity(b),fetcher);
+ return readLiveEvents('market-events',key,{connectionId,contractIds,...(continuity?{continuity:1,...(view?{view}:{}),...(snapshotMinutes===1440?{snapshotMinutes}:{})}:{})},signal,onBatch,b=>typeof b.revoked==='boolean'&&typeof b.overflow==='boolean'&&(b.replaced===undefined||typeof b.replaced==='boolean')&&(b.status!=='rate-limited'||Number.isFinite(b.retryAfterMs)&&b.retryAfterMs>0&&b.retryAfterMs<=86400000)&&Array.isArray(b.events)&&b.events.length<=12&&b.events.every(e=>allowed.has(e?.contractId)&&Array.isArray(e.trades)&&e.trades.length<=10000&&e.trades.every(tick)&&quote(e.quote)&&(e.referenceQuote===undefined||e.referenceQuote!==null&&quote(e.referenceQuote)&&Number.isFinite(e.referenceQuote.previousClose)&&e.referenceQuote.previousClose>0))&&validContinuity(b),fetcher);
 }
 // Best effort explicit release; a lost request is bounded by server grace.
 function releaseMarketView(connectionId,view,fetcher=fetch){
