@@ -142,7 +142,10 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
       active:()=>controller.current===c&&!c.signal.aborted&&session.current===s&&isReady({accountId,contractId})&&!s.locked()&&!settlingRef.current,
       execute:reviewed=>executeTicket(s,c,reviewed,null,at)
      });
-    }else if(normalNative&&action.nativeBracketConfirmed===true&&((action.kind==='nativeUnitEntry'&&next.nativeUnitEntry===true&&next.route==='Order/place'&&next.body.size===1)||(action.kind==='nativeTargetExit'&&next.nativeTargetExit===true&&next.route==='Order/modify'&&next.body.orderId===action.orderId))&&isReady({accountId,contractId})&&!s.locked()&&!settlingRef.current)await executeTicket(s,c,next,null,at);
+    }else if(normalNative&&action.nativeBracketConfirmed===true){
+     if(action.kind!=='nativeUnitEntry'||next.nativeUnitEntry!==true||next.route!=='Order/place'||next.body.size!==1||!isReady({accountId,contractId})||s.locked()||settlingRef.current)throw Error('Native entry context changed.');
+     await executeTicket(s,c,next,null,at);
+    }
     else if(skipPracticeConfirmation(action,scope.current?.confirmationPreferences,s.requiresSafetyConfirmation(next))&&isReady({accountId,contractId})&&!s.locked())await executeTicket(s,c,next);
     else setTicket(next);
    }
@@ -236,7 +239,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
   try{
    const started=performance.now(),batch=await s.closeNativePosition(request);
    if(controller.current!==c||c.signal.aborted)return;
-   tradingTrace.record('verify-end',{operation,durationMs:performance.now()-started,outcome:batch.outcome,previousQuantity:request.quantity,currentQuantity:request.quantity-batch.completedSteps,locked:batch.locked});
+   tradingTrace.record('verify-end',{operation,durationMs:performance.now()-started,outcome:batch.outcome,previousQuantity:request.quantity,currentQuantity:batch.outcome==='native-position-closed'?0:undefined,completedSteps:batch.completedSteps,totalSteps:batch.totalSteps,reason:batch.reason,locked:batch.locked});
    setReconcileDetails(s.diagnostic());
    if(batch.outcome==='native-position-closed')setResult('Position closed · all native pairs verified.');
    else setError('Close stopped after '+batch.completedSteps+' of '+batch.totalSteps+' verified contracts. Check the actual remaining position and orders in TopstepX. No further close was sent.');

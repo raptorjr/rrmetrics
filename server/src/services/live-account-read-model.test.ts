@@ -32,3 +32,15 @@ test('events arriving during a provider read survive reconciliation; unknown acc
  assert.equal(m.event('GatewayUserAccount',[{id:7,name:'PRACTICE',balance:10000,canTrade:false,isVisible:true,simulated:true}]),true);
  assert.equal(m.project().accounts[0].practiceEligible,false);
 });
+
+test('unpriced suspended fixed OCO children followed by valid activation do not invalidate the managed read model',()=>{
+ const baseline=raw(),m=new LiveAccountReadModel(baseline);
+ const tp={...order,id:101,side:1,status:8,parentOrderId:100,linkedOrderId:102,limitPrice:undefined,stopPrice:undefined,trailPrice:100};
+ const sl={...tp,id:102,type:4,linkedOrderId:undefined};
+ assert.ok(m.event('GatewayUserOrder',[tp]));assert.ok(m.event('GatewayUserOrder',[sl]));
+ assert.ok(m.safe());assert.deepEqual(m.project().snapshots[0].orders.map((o:any)=>[o.status,o.limitPrice,o.stopPrice]),[[8,null,null],[8,null,null]]);
+ assert.ok(m.event('GatewayUserOrder',[{...tp,status:1,limitPrice:110}]));assert.ok(m.event('GatewayUserOrder',[{...sl,status:1,stopPrice:90}]));assert.ok(m.event('GatewayUserPosition',[position]));
+ assert.ok(m.safe());assert.equal(m.project().snapshots[0].orders.length,2);assert.deepEqual(m.project().snapshots[0].orders.map((o:any)=>o.status),[1,1]);
+ assert.deepEqual(baseline.snapshots[0].orders,[]);
+ assert.equal(m.event('GatewayUserOrder',[{...tp,status:1}]),false);assert.equal(m.safe(),false);
+});
