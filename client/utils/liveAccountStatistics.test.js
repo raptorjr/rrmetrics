@@ -99,7 +99,9 @@ test('PNL-01 Live workspace forwards chart updates to the shared desktop and mob
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/LiveMirrorWorkspace.jsx'),'utf8');
  assert.match(source,/onChange:setChartData/);
  assert.match(source,/const markSeries=.*chartData\.series/);
- assert.match(source,/const accountSummary=liveAccountSummary\(account,view,ready,risk,markSeries,markTime\)/);
+ assert.match(source,/const accountSummary=liveAccountSummary\(account,view,displayReady,displayRisk,markSeries,markTime\)/);
+ assert.match(source,/const ready=!stale&&!!account&&!!rows\[0\]\?\.available/);
+ assert.match(source,/const displayReady=ready\|\|\(!displayStale/);
  assert.match(source,/const accountProps=.*\.\.\.accountSummary/);
  assert.match(source,/<ReplayAccountPanel \{\.\.\.accountProps\} part=\{mobile\?"summary":"all"\}/);
 });
