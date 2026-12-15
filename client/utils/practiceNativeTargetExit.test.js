@@ -158,3 +158,60 @@ test('read-only recovery can verify existing short reduction with intermediate t
  const result=await engine.reconcile({release:true});
  assert.equal(result.outcome,'native-target-filled');assert.equal(result.locked,false);assert.equal(engine.diagnostic().checks.terminalTargetPriceAccepted,true);assert.equal(engine.diagnostic().singlePairExitObserved,true);assert.equal(sends,0);assert.equal(clears,1);
 });
+
+
+// Exercise the production chart aggregate and drag-intent adapter, then
+// the direct execution/reconciliation engine. No network or real provider.
+test('chart quantity split followed by final target drag: long and short verify exact sibling cancellation before the next action',async()=>{
+ const {projectLiveAccountOverlays}=require('./liveAccountOverlays');
+ const {aggregateNativeUnitOrders,enableNativeUnitDrag,nativeMoveIntent}=require('./liveNativeUnitOverlays');
+ const {chartTargetExitRequested}=require('./practiceNativeUnitMove');
+ for(const short of [false,true]){
+  const f=fixture(short,2);
+  let state=f.original,evidence=state.orders,sends=[],clears=0;
+  const chartBook=()=>{
+   const snapshot={accountId,orderCoverage:'complete',error:null,
+    positions:state.positions.map(p=>({...p,side:p.type===1?'Long':'Short'})),
+    orders:state.orders.map(o=>({...o,side:o.side===0?'Buy':'Sell'}))};
+   const book=projectLiveAccountOverlays({active:true,paperActive:false,state:{selected:String(accountId),accounts:[{id:accountId}],snapshot,sync:'current',stream:'connected'},markets:[{key:contractId,displaySymbol:'MGC'}]}).bySymbol.MGC;
+   return enableNativeUnitDrag(aggregateNativeUnitOrders({book,snapshot,accountId,tickSize}),true);
+  };
+  const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>3780,readProtectedCloseEvidence:async()=>evidence,send:async(route,body)=>{assert.equal(route,'Order/modify');sends.push({...body});return {success:true,errorCode:0};},onVerified:()=>clears++});
+  let previousPayload=null;
+  for(const count of [2,1]){
+   const book=chartBook(),target=book.orders.find(o=>o.meta.nativeRole==='TP');
+   assert.equal(target.quantity,count);
+   if(previousPayload)assert.equal(nativeMoveIntent(book,previousPayload,true),null);
+   const payload={orderId:target.id,previousPrice:target.price,newPrice:f.limit,quantity:count,moveQuantity:1};
+   const intent=nativeMoveIntent(book,payload,count===2);
+   assert.equal(intent.moveQuantity,1);
+   assert.equal(chartTargetExitRequested(intent,short?'short':'long',3780),true);
+   const action={...intent,kind:'nativeTargetExit',positionId:state.positions[0].id,marketPrice:3780,nativeBracketConfirmed:true};
+   if(count===2){
+    const whole=nativeMoveIntent(book,payload,false);
+    assert.throws(()=>preparePracticeCommand({...action,...whole},state));
+   }
+   const review=await engine.preview(action);
+   assert.equal(engine.requiresSafetyConfirmation(review),true);
+   assert.equal(sends.length,2-count);
+   await engine.confirmPracticeCommand(review);
+   const parentId=count===2?10:20;
+   assert.deepEqual(sends.at(-1),{accountId,orderId:parentId+2,limitPrice:f.limit});
+   assert.equal((await engine.reconcile({release:true})).locked,true);
+   const prior=state;
+   state={...state,positions:count===2?[{...state.positions[0],size:1}]:[],orders:state.orders.filter(o=>o.parentOrderId!==parentId)};
+   // A fill alone, even with the expected open book, cannot establish
+   // sibling cancellation. Then supply exact terminal evidence.
+   evidence=prior.orders.map(o=>o.id===parentId+2?{...o,status:2,fillVolume:1,limitPrice:f.limit,filledPrice:3780}:o);
+   assert.equal((await engine.reconcile({release:true})).locked,true);
+   evidence=evidence.map(o=>o.id===parentId+1?{...o,status:3}:o);
+   const result=await engine.reconcile({release:true});
+   assert.equal(result.outcome,'native-target-filled');assert.equal(result.locked,false);
+   assert.equal(engine.diagnostic().verifiedGroups,count-1);
+   assert.equal(engine.diagnostic().singlePairExitObserved,true);
+   assert.equal(sends.length,3-count);assert.equal(clears,3-count);
+   previousPayload=payload;
+  }
+  assert.deepEqual(state.positions,[]);assert.deepEqual(state.orders,[]);
+ }
+});
