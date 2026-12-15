@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {connectUserMirror,createUserMirrorEvents,normalizeMonitorIds,normalizeStreamOrder,normalizeStreamPosition,createUserRelayWake} from './ProjectXUserMirror';
+import {connectUserMirror,createUserMirrorEvents,normalizeMonitorIds,normalizeStreamOrder,normalizeStreamPosition,normalizeStreamTrade,createUserRelayWake} from './ProjectXUserMirror';
 test('one User hub subscribes to all monitored accounts, with no login or market calls',async()=>{
  const calls:unknown[]=[];let opened=0,closed=false;
  const hub=await connectUserMirror('fixture',[7,8],new AbortController().signal,()=>{},async(token)=>{
@@ -121,4 +121,11 @@ test('unpriced native suspended children are valid lifecycle facts, not working 
  const batch=events.drain();assert.equal(batch.rejectedOrders,0);assert.equal(batch.orders.length,2);assert.equal(batch.orders[0].status,8);assert.equal(batch.orders[0].order?.limitPrice,null);assert.equal(batch.orders[1].order?.stopPrice,null);
  for(const bad of [{...target,status:1},{...target,parentOrderId:null},{...target,fillVolume:1},{...target,linkedOrderId:10},{...target,type:3}])assert.equal(normalizeStreamOrder([bad],allowed),null);
  events.event('GatewayUserOrder',[{...target,status:1,limitPrice:3740}]);events.event('GatewayUserOrder',[{...stop,status:1,stopPrice:3720}]);const active=events.drain();assert.equal(active.rejectedOrders,0);assert.equal(active.orders[0].order?.limitPrice,3740);assert.equal(active.orders[1].order?.stopPrice,3720);
+});
+
+test('wrapped trade facts use the same scoped identity validation as bare trades',()=>{
+ const allowed=new Set([7]),trade={id:1,accountId:7,contractId:'CON.MGC',creationTimestamp:'2026-12-15T20:00:00Z',price:3727.2,profitAndLoss:null,fees:1,commissions:0,side:0,size:1,voided:false,orderId:10,fillId:null};
+ assert.deepEqual(normalizeStreamTrade([{data:trade}],allowed),normalizeStreamTrade([trade],allowed));
+ for(const row of [{data:trade,id:1},{data:{...trade,accountId:8}},{data:trade,payload:{}},{data:{...trade,data:{}}},{data:{...trade,voided:undefined}}])assert.equal(normalizeStreamTrade([row],allowed),null);
+ const events=createUserMirrorEvents([7]);events.event('GatewayUserTrade',[{data:trade}]);const batch=events.drain();assert.equal(batch.rejectedTrades,0);assert.equal(batch.trades.length,1);
 });

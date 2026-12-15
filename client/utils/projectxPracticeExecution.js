@@ -318,7 +318,7 @@ function ordinaryPendingVerification(ack){
  const o=c.orders[0];
  return o.id===b.orderId&&o.accountId===c.accountId&&o.contractId===c.contractId&&[1,4].includes(o.type)&&[1,6].includes(o.status)&&o.fillVolume===0&&o.parentOrderId==null&&o.linkedOrderId==null;
 }
-function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,readNativeUnitEvidence,verifyNativeUnit,confirmNativeUnitState,verifyNativeClose,confirmNativeMoveState,verifyNativeMoveParents,nativeFastPreflight,verifyNativeMoveStream,nativePreviewBaseline,readNativeRecheck,admitNativeBatch,nativeSnapshotEvidence=false,authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,observeReceipt,getTrailMarketPrice,fastPreflight,fastPreflightStatus,continuationCandidate,isChain=()=>false,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
+function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,readNativeUnitEvidence,verifyNativeUnit,confirmNativeUnitState,verifyNativeClose,confirmNativeMoveState,verifyNativeMoveParents,nativeFastPreflight,verifyNativeMoveStream,nativePreviewBaseline,readNativeRecheck,admitNativeBatch,nativeSnapshotEvidence=false,closeReadDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,observeReceipt,getTrailMarketPrice,fastPreflight,fastPreflightStatus,continuationCandidate,isChain=()=>false,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
  if(typeof read!=='function'||typeof send!=='function')fail('Direct device adapter required.');
  let pending=null,batchReview=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null,suspectAttempt=null,nativeSnapshotChecked=null;
  const active=()=>!signal?.aborted;
@@ -451,12 +451,29 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   for(let i=0;i<totalSteps;i++){
    try{
     if(!active()||now()>=until)fail('Native close expired.');
-    const display=nativeCloseState(baseline,getTrailMarketPrice?.());
+    // The managed display may still be catching up after the preceding
+    // verified step. Do not bypass its readiness or send into stale scope.
+    // Bound the wait within the same explicit close gesture and reservation.
+    let mark=getTrailMarketPrice?.();
+    if(i>0&&!Number.isFinite(mark)){
+     for(let waits=0;waits<48&&active()&&now()+250<until&&!Number.isFinite(mark);waits++){
+      await closeReadDelay(250);mark=getTrailMarketPrice?.();
+     }
+    }
+    if(!active()||now()>=until)fail('Native close expired.');
+    const display=nativeCloseState(baseline,mark);
     const action=display&&nativeCloseUnitAction(display);
     if(!action||action.positionId!==request.positionId||display.position.quantity!==totalSteps-i)fail('Native close book or market changed.');
     const ticket=review(action,preparePracticeCommand(action,baseline),baseline);
     await confirmPracticeCommand(ticket,until);
-    const verified=await reconcile({release:true});
+    let verified=await reconcile({release:true});
+    // The first provider read may precede the terminal target/sibling events.
+    // One bounded read-only recheck of this exact acknowledged attempt; never
+    // resend an amendment or proceed unless the strict verifier releases it.
+    if(verified.locked&&!verified.outcome&&nativeGroupClose.nativeTarget(ack)&&ack.acknowledged===true&&active()&&now()+150<until){
+     await closeReadDelay(150);
+     if(active()&&now()<until)verified=await reconcile({release:true});
+    }
     if(verified.outcome!=='native-target-filled'||verified.locked){reason='unverified-step';break;}
     completedSteps++;
     baseline=verified.state;

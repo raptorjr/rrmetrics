@@ -44,3 +44,10 @@ test('unpriced suspended fixed OCO children followed by valid activation do not 
  assert.deepEqual(baseline.snapshots[0].orders,[]);
  assert.equal(m.event('GatewayUserOrder',[{...tp,status:1}]),false);assert.equal(m.safe(),false);
 });
+
+test('wrapped trade events do not poison managed account readiness; malformed events retain fixed fault categories',()=>{
+ const m=new LiveAccountReadModel(raw());assert.ok(m.event('GatewayUserTrade',[{data:trade}]));assert.ok(m.safe());assert.equal(m.fault(),null);
+ assert.equal(m.project().histories[0].trades.length,1);
+ assert.equal(m.event('GatewayUserTrade',[{data:{...trade,accountId:99}}]),false);assert.equal(m.fault(),'trade-event');assert.equal(m.safe(),false);
+ m.publish(raw(),m.barrier());assert.equal(m.fault(),null);assert.ok(m.safe());
+});

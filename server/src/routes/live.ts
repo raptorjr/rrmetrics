@@ -527,8 +527,8 @@ live.post('/api/live/mirror',async c=>{
   const retained=retainedUserHubs.get(id),model=retained?.owner===owner&&retained.version===encryptedToken&&retained.monitorKey===monitorKey&&retained.model.matches(response)?retained.model:null;
   const fresh=current&&(!model||model.safe()),sharedSnapshot=!independent||!fresh;
   const saved=mirrorResponses.get(id),managedVersion=JSON.stringify([saved?.at??0,saved?.startedAt??0,accountDemand.revision(demandScope),model?.version()??-1]);
-  if(!independent&&body.baseline!==true&&body.knownVersion===managedVersion)return c.json({managedSnapshot:true,managedCurrent:fresh,managedVersion,unchanged:true,sharedSnapshot:true,nextPollMs:1000,accountReceivedAt:response.accountReceivedAt});
-  return c.json({...response,managedSnapshot:true,managedCurrent:fresh,managedVersion,managedView:model?.project()??null,sharedSnapshot,nextPollMs:sharedSnapshot?1000:response.nextPollMs});
+  if(!independent&&body.baseline!==true&&body.knownVersion===managedVersion)return c.json({managedSnapshot:true,managedCurrent:fresh,managedFault:model?.fault()??null,managedVersion,unchanged:true,sharedSnapshot:true,nextPollMs:1000,accountReceivedAt:response.accountReceivedAt});
+  return c.json({...response,managedSnapshot:true,managedCurrent:fresh,managedFault:model?.fault()??null,managedVersion,managedView:model?.project()??null,sharedSnapshot,nextPollMs:sharedSnapshot?1000:response.nextPollMs});
  };
  if(managed&&mirrorRejectedTokens.get(id)===encryptedToken)return c.json({error:'Stored journal session rejected.'},401);
  if(body.baseline===true){

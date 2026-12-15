@@ -256,3 +256,16 @@ test('one explicit native close flattens up to three exact original pairs, verif
   if(!failProof){assert.deepEqual(state.positions,[]);assert.deepEqual(state.orders,[]);}
  }
 });
+
+test('whole close waits for late terminal evidence without resending the first amendment',async()=>{
+ const {nativeCloseRequest,nativeCloseState}=require('./practiceNormalNativeEntry');
+ const f=fixture(false,2);let state=f.original,evidence=f.original.orders,sends=0,clears=0,delays=0;
+ const finish=(body)=>{const prior=state,target=prior.orders.find(o=>o.id===body.orderId),parent=target.parentOrderId;
+  state={...state,positions:prior.positions[0].size>1?[{...prior.positions[0],size:prior.positions[0].size-1}]:[],orders:prior.orders.filter(o=>o.parentOrderId!==parent)};
+  evidence=prior.orders.map(o=>o.id===target.id?{...o,status:2,limitPrice:body.limitPrice,filledPrice:3780,fillVolume:1}:o.parentOrderId===parent?{...o,status:3}:o);
+ };
+ let pending=null;
+ const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>3780,readProtectedCloseEvidence:async()=>evidence,closeReadDelay:async ms=>{assert.equal(ms,150);delays++;assert.equal(sends,1);assert.equal(clears,0);finish(pending);},send:async(route,body)=>{assert.equal(route,'Order/modify');assert.equal(sends,clears);sends++;if(sends===1)pending=body;else finish(body);return {success:true,errorCode:0};},onVerified:()=>clears++});
+ const result=await engine.closeNativePosition(nativeCloseRequest(nativeCloseState(state,3780)));
+ assert.equal(result.outcome,'native-position-closed');assert.equal(sends,2);assert.equal(clears,2);assert.equal(delays,1);assert.equal(state.orders.length,0);
+});

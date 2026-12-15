@@ -15,7 +15,14 @@ export function normalizeMonitorIds(value:unknown):number[]|null|undefined{
  return [...value].sort((a,b)=>a-b);
 }
 export function normalizeStreamTrade(args:unknown,allowed:ReadonlySet<number>):ProjectXTradeLeg|null{
- return Array.isArray(args)&&args.length===1?normalizeProjectXTradeLeg(args[0],allowed):null;
+ if(!Array.isArray(args)||args.length!==1||!object(args[0]))return null;
+ const outer=args[0],fields=['id','accountId','contractId','creationTimestamp','price','profitAndLoss','fees','commissions','side','size','voided','orderId','fillId'];
+ if(!Object.hasOwn(outer,'data'))return normalizeProjectXTradeLeg(outer,allowed);
+ // The User Hub uses a single data envelope for other event types.
+ // Accept only the unambiguous equivalent trade envelope; all canonical
+ // identity and scope checks still run on the inner row.
+ if(!object(outer.data)||fields.some(k=>Object.hasOwn(outer,k))||['order','payload','result'].some(k=>Object.hasOwn(outer,k))||['data','order','payload','result'].some(k=>Object.hasOwn(outer.data as object,k)))return null;
+ return normalizeProjectXTradeLeg(outer.data,allowed);
 }
 // Documented GatewayUserOrder payload and OrderStatus enum:
 // https://gateway.docs.projectx.com/docs/realtime/

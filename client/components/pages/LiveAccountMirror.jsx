@@ -275,7 +275,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
      if(!health.connected)health.baselineReady=false;
      if(batch.orderOverflow||batch.positionOverflow||!Array.isArray(batch.orders)||!Array.isArray(batch.positions)||!diagnostics||diagnostics.lastRelayAt!==receivedAt||diagnostics.rejectedOrders!==0||diagnostics.rejectedPositions!==0||diagnostics.unrecognizedCount!==0||diagnostics.rejectedTrades!==0||batch.truncated)health.unsafe=true;
      health.diagnostics=diagnostics;
-     tradingTrace.record('user-batch',{status:batch.status,orderCount:batch.orders?.length,positionCount:batch.positions?.length,tradeCount:batch.trades?.length,rejectedOrders:batch.rejectedOrders,rejectedPositions:batch.rejectedPositions,orderOverflow:batch.orderOverflow,positionOverflow:batch.positionOverflow,dirty:batch.dirty,unsafe:health.unsafe,baselineReady:health.baselineReady,eventAgeMs:Number.isFinite(batch.lastEventAt)?receivedAt-batch.lastEventAt:undefined});
+     tradingTrace.record('user-batch',{status:batch.status,orderCount:batch.orders?.length,positionCount:batch.positions?.length,tradeCount:batch.trades?.length,rejectedOrders:batch.rejectedOrders,rejectedPositions:batch.rejectedPositions,rejectedTrades:batch.rejectedTrades,unrecognizedCount:diagnostics?.unrecognizedCount,accountEventCount:diagnostics?.counts?.account,tradeEventCount:diagnostics?.counts?.trade,orderOverflow:batch.orderOverflow,positionOverflow:batch.positionOverflow,dirty:batch.dirty,unsafe:health.unsafe,baselineReady:health.baselineReady,eventAgeMs:Number.isFinite(batch.lastEventAt)?receivedAt-batch.lastEventAt:undefined});
      tradingTrace.recordUserBatchRows(tradingTrace,batch);
      if((batch.rejectedOrders??0)>(health.lastTraceRejectedOrders??0))for(const sample of (diagnostics?.orderRejectionSamples??[])){const shape=sample.nested?.data??sample.arguments?.[0];const fields=shape?.fields;tradingTrace.record('order-rejection',{reasons:sample.reasons,rejectedOrders:batch.rejectedOrders,orderStatus:sample.orderStatus,orderType:sample.orderType,argumentCount:sample.argumentCount,limitPriceKind:fields?.limitPrice,stopPriceKind:fields?.stopPrice,trailPriceKind:fields?.trailPrice,parentOrderIdKind:fields?.parentOrderId,linkedOrderIdKind:fields?.linkedOrderId});}
      health.lastTraceRejectedOrders=batch.rejectedOrders??0;
@@ -334,6 +334,8 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
    s.managed=data.managedSnapshot===true;
    if(s.managed&&data.accountReceivedAt<(s.snapshot?.accountReceivedAt??0)){delay=1000;return;}
    const serverCurrent=s.managed&&data.managedCurrent===true;
+   const managedFault=data.managedFault??null;
+   if(s.lastTraceManagedCurrent!==serverCurrent||s.lastTraceManagedFault!==managedFault){tradingTrace.record('managed-account',{ready:serverCurrent,reason:managedFault});s.lastTraceManagedCurrent=serverCurrent;s.lastTraceManagedFault=managedFault;}
    const sameShared=data.sharedSnapshot===true&&s.snapshot?.accountReceivedAt===data.accountReceivedAt;
    if(!sameShared){s.snapshot=mergeMirrorSnapshot(s.snapshot,data);
     // A reused snapshot predates this browser's request barrier. Do not

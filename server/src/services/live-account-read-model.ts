@@ -30,6 +30,7 @@ export class LiveAccountReadModel{
  private sequence=0;
  private revision=0;
  private unsafe=false;
+ private faultReason:'order-event'|'position-event'|'account-event'|'trade-event'|'unknown-event'|'projection-conflict'|null=null;
  private cached:Snapshot|null=null;
  constructor(private raw:Snapshot){}
  matches(raw:Record<string,unknown>){return this.raw===raw;}
@@ -38,30 +39,30 @@ export class LiveAccountReadModel{
  event(target:string,args:unknown,receivedAt=Date.now()){
   this.cached=null;this.revision++;
   const allowed=new Set<number>(this.raw.accounts.filter((a:Snapshot)=>a.monitored!==false).map((a:Snapshot)=>a.id));
-  const invalid=()=>{this.unsafe=true;return false;};
+  const invalid=(reason:NonNullable<typeof this.faultReason>)=>{this.unsafe=true;this.faultReason=reason;return false;};
   if(target==='GatewayUserOrder'){
    const event=normalizeStreamOrder(args,allowed),before=this.orders.stats().rejected;
-   return !!event&&this.orders.apply(this.raw,[event],receivedAt)&&this.orders.stats().rejected===before||invalid();
+   return !!event&&this.orders.apply(this.raw,[event],receivedAt)&&this.orders.stats().rejected===before||invalid('order-event');
   }
   if(target==='GatewayUserPosition'){
    const event=normalizeStreamPosition(args,allowed),before=this.positions.stats().rejected;
-   return !!event&&this.positions.apply(this.raw,[event],receivedAt)&&this.positions.stats().rejected===before||invalid();
+   return !!event&&this.positions.apply(this.raw,[event],receivedAt)&&this.positions.stats().rejected===before||invalid('position-event');
   }
   if(target==='GatewayUserAccount'){
    const event=accountUpdate(args),base=event&&this.raw.accounts.find((a:Snapshot)=>a.id===event.id);
    // Changes to membership, identity or Practice eligibility need a REST
    // reconciliation. Never promote an account from a stream message.
-   if(!event||!base||!event.isVisible||event.name!==base.name||base.practiceEligible===true&&!event.simulated)return invalid();
+   if(!event||!base||!event.isVisible||event.name!==base.name||base.practiceEligible===true&&!event.simulated)return invalid('account-event');
    this.accounts.set(event.id,{value:event,sequence:++this.sequence,misses:0});return true;
   }
   if(target==='GatewayUserTrade'){
-   const event=normalizeStreamTrade(args,allowed);if(!event)return invalid();
+   const event=normalizeStreamTrade(args,allowed);if(!event)return invalid('trade-event');
    const key=event.accountId+':'+event.id;
    this.trades.set(key,{value:event,sequence:++this.sequence,misses:0});
-   if(this.trades.size>5000){this.trades.clear();return invalid();}
+   if(this.trades.size>5000){this.trades.clear();return invalid('trade-event');}
    return true;
   }
-  return invalid();
+  return invalid('unknown-event');
  }
  publish(raw:Snapshot,barrier:Barrier|null){
   this.cached=null;this.raw=raw;this.revision++;
@@ -71,6 +72,7 @@ export class LiveAccountReadModel{
   // A completed post-event REST read supersedes a malformed event, but
   // uncertain order/position mismatches still follow the shared reducer.
   this.unsafe=this.orders.stats().conflicts!==orderConflicts||this.positions.stats().conflicts!==positionConflicts;
+  this.faultReason=this.unsafe?'projection-conflict':null;
   for(const [id,p] of this.accounts){
    const a=raw.accounts.find((r:Snapshot)=>r.id===id);
    if(!a){this.accounts.delete(id);continue;}
@@ -86,6 +88,7 @@ export class LiveAccountReadModel{
   }
  }
  safe(){return !this.unsafe;}
+ fault(){return this.faultReason;}
  project(){
   if(this.cached)return this.cached;
   const projected=this.positions.project(this.orders.project(this.raw));

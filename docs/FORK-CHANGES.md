@@ -1556,3 +1556,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - G1-UX: skip repeat normal native entry modal, recognize exact unpriced suspended native child lifecycle, reuse guarded entry context for fresh book recheck, bulk prior child evidence, add bounded explicit native close-one control. Full one-click native flatten pending.
 
 - Replace close-one UI with guarded bounded native Close position gesture: independently verify each pair before another exit; stop and report partial progress on uncertainty. No automated resume.
+
+- G1-UX2: strict wrapped trade normalization, safe managed-account fault diagnostics, and one read-only recheck for delayed native close receipts; preserve whole-book safeguards and bounded readiness wait between verified steps.
