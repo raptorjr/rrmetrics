@@ -4,11 +4,12 @@ const {authFetch}=require('../../helper');
 const {snapshot,fingerprint,mergeSharedDrawings,acceptSharedDrawingResponse}=require('../../utils/sharedLiveDrawings');
 const {isLinkedId}=require('../../utils/chartLevelAlerts');
 const {guardDrawingGesture}=require('../../utils/drawingGestureGuard');
+const {drawingReadEligible,recordDrawingReadFailure,clearDrawingReadFailure}=require('../../utils/chartReadRecovery');
 async function request(action,body){
  const r=await authFetch('/api/backtesting/live-drawings/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  const value=await r.json();
  if(r.status===409&&acceptSharedDrawingResponse(value))return {conflict:true,value};
- if(!r.ok||!acceptSharedDrawingResponse(value))throw Error(value?.error||'Drawing synchronization failed.');
+ if(!r.ok||!acceptSharedDrawingResponse(value)){const error=Error(value?.error||'Drawing synchronization failed.');error.status=r.status;throw error;}
  return {conflict:false,value};
 }
 function useSharedLiveDrawings({sourceId,visible,gridRef,ready,marketFor,remember,canRead,revision}){
@@ -18,7 +19,7 @@ function useSharedLiveDrawings({sourceId,visible,gridRef,ready,marketFor,remembe
  const keyFor=(source,contract)=>JSON.stringify([source,contract]);
  const get=(source,contract)=>{
   const key=keyFor(source,contract);
-  if(!states.current.has(key))states.current.set(key,{source,contract,server:null,pending:null,reading:false,writing:false,error:'',conflict:false});
+  if(!states.current.has(key))states.current.set(key,{source,contract,server:null,pending:null,reading:false,writing:false,error:'',conflict:false,readFailed:false,readFailures:0,readRetryAt:0});
   return states.current.get(key);
  };
  const peers=s=>{
@@ -37,7 +38,7 @@ function useSharedLiveDrawings({sourceId,visible,gridRef,ready,marketFor,remembe
   }finally{applyRef.current=false;}
  };
  const flush=async s=>{
-  if(s.writing||s.reading||!s.server||!s.pending||s.conflict)return;
+  if(s.writing||s.reading||!s.server||!s.pending||s.conflict||s.readFailed)return;
   s.writing=true;s.error='';changed();
   try{
    while(s.pending&&!s.conflict){
@@ -50,18 +51,19 @@ function useSharedLiveDrawings({sourceId,visible,gridRef,ready,marketFor,remembe
   }catch(e){s.error=e.message||'Drawings were not saved. Retry.';}
   finally{s.writing=false;apply(s);changed();}
  };
- const read=async s=>{
-  if(s.reading||s.writing||s.pending&&s.server||s.conflict)return;
+ const read=async(s,manual=false)=>{
+  if(!drawingReadEligible(s,Date.now(),manual))return;
   const prior=s.server;
   s.reading=true;changed();
   try{
    const {value}=await request('read',{sourceId:s.source,contractId:s.contract});
+   clearDrawingReadFailure(s);
    // A local edit before the initial load must never replace an unseen
    // server set. Retain it and require an explicit resolution.
    if(s.pending&&(!prior||prior.revision!==value.revision)){s.conflict=true;s.error='Drawings changed while synchronizing. Your edits are retained locally; choose which version to keep.';}
    else s.error='';
    s.server=value;
-  }catch(e){s.error=e.message||'Could not load shared drawings.';}
+  }catch(e){recordDrawingReadFailure(s,e,Date.now());}
   finally{s.reading=false;apply(s);changed();if(s.pending&&!s.conflict&&!s.error)void flush(s);}
  };
  const capture=w=>{
@@ -70,7 +72,7 @@ function useSharedLiveDrawings({sourceId,visible,gridRef,ready,marketFor,remembe
   const s=get(c.sourceId,contract),local=snapshot(w.getChart().getDrawings());
   if(fingerprint(local)===fingerprint(s.pending??s.server?.drawings??null))return;
   s.pending=local;changed();
-  if(!s.server){if(!s.reading)void read(s);return;}
+  if(!s.server||s.readFailed){if(!s.reading)void read(s);return;}
   if(!s.conflict)void flush(s);
  };
  const tick=()=>{
@@ -80,7 +82,7 @@ function useSharedLiveDrawings({sourceId,visible,gridRef,ready,marketFor,remembe
    if(!c.canRead(w))continue;
    const contract=c.marketFor(w.getSymbol())?.key;if(!contract||seen.has(contract))continue;seen.add(contract);
    const s=get(c.sourceId,contract);
-   if(!s.server&&!s.error)void read(s);else if(s.server&&!s.pending&&!s.error)apply(s);
+   if(!s.server&&!s.error||s.readFailed)void read(s);else if(s.server&&!s.pending&&!s.error)apply(s);
   }
  };
  useEffect(()=>{
@@ -89,7 +91,7 @@ function useSharedLiveDrawings({sourceId,visible,gridRef,ready,marketFor,remembe
   const stopGesture=guardDrawingGesture(window,pointer,tick);
   const timer=setInterval(()=>{
    const c=config.current;if(!c.visible)return;
-   for(const s of states.current.values())if(peers(s).length&&!s.pending&&!s.error&&!pointer.current)void read(s);
+   for(const s of states.current.values())if(peers(s).length&&!pointer.current&&drawingReadEligible(s,Date.now()))void read(s);
    tick();
   },3000);
   tick();
@@ -99,7 +101,7 @@ function useSharedLiveDrawings({sourceId,visible,gridRef,ready,marketFor,remembe
  const active=[...states.current.values()].filter(s=>s.source===sourceId&&peers(s).length);
  const issue=active.find(s=>s.error),loading=active.some(s=>!s.server&&!s.error);
  const ui=visible&&sourceId&&(issue||loading)?<div className="shrink-0 border-b border-border px-2 py-1 text-xs text-warning" role="status">
-  {issue?<><span>{issue.error}</span>{issue.conflict?<><button type="button" className="ml-2 underline" onClick={()=>{issue.pending=null;issue.conflict=false;issue.error='';apply(issue);changed();}}>Use shared drawings</button><button type="button" className="ml-2 underline" onClick={()=>{issue.conflict=false;void flush(issue);}}>Keep my drawings</button></>:<button type="button" className="ml-2 underline" onClick={()=>{issue.error='';if(issue.pending&&issue.server)void flush(issue);else void read(issue);}}>Retry</button>}</>:<>Synchronizing chart drawings…</>}
+  {issue?<><span>{issue.error}</span>{issue.conflict?<><button type="button" className="ml-2 underline" onClick={()=>{issue.pending=null;issue.conflict=false;issue.error='';apply(issue);changed();}}>Use shared drawings</button><button type="button" className="ml-2 underline" onClick={()=>{issue.conflict=false;void flush(issue);}}>Keep my drawings</button></>:<button type="button" className="ml-2 underline" onClick={()=>{if(issue.readFailed){void read(issue,true);}else{issue.error='';if(issue.pending&&issue.server)void flush(issue);else void read(issue,true);}}}>Retry</button>}</>:<>Synchronizing chart drawings…</>}
  </div>:null;
  const stateFor=w=>{const c=config.current,key=w&&c.marketFor(w.getSymbol())?.key;return c.sourceId&&key?get(c.sourceId,key):null;};
  const settled=s=>!!(s?.server&&!s.pending&&!s.writing&&!s.error&&!s.conflict);

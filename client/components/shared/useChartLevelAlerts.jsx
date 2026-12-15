@@ -5,6 +5,7 @@ const {AppModal}=require('./AppModal');
 const ChartNotificationList=require('./ChartNotificationList');
 const {widgetTimeframeFavorites}=require('../../utils/mobileChartControls');
 const {guardDrawingGesture}=require('../../utils/drawingGestureGuard');
+const {chartStatusReadCurrent}=require('../../utils/chartReadRecovery');
 const {isLinkedId,levelDrawing,linkedRows,reconcileLinkedDrawings}=require('../../utils/chartLevelAlerts');
 const request=async(action,body={},signal)=>{
  const r=await authFetch('/api/level-alerts/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
@@ -12,8 +13,9 @@ const request=async(action,body={},signal)=>{
 };
 const btn='rounded-md border border-border bg-bg-input px-3 py-2 text-sm disabled:opacity-40';
 function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,canRead,revision,active,onManage,onConverted,sharedReady,sharedDefinition,showControls=false}){
- const [data,setData]=useState(null),[error,setError]=useState(''),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[selectionRevision,redraw]=useState(0);
+ const [data,setData]=useState(null),[actionError,setError]=useState(''),[readError,setReadError]=useState(''),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[selectionRevision,redraw]=useState(0);
  const [notificationContext,setNotificationContext]=useState(null),[highlight,setHighlight]=useState(null);
+ const error=actionError||readError;
  const attempted=useRef(null);
  const latest=useRef(null),mutationRevision=useRef(0),pending=useRef(0),serial=useRef(Promise.resolve()),reading=useRef(null),failed=useRef(null),live=useRef(false),pointer=useRef(false),draftRef=useRef(null),config=useRef(null);
  config.current={sourceId,visible,gridRef,ready,marketFor,remember,canRead,onManage,onConverted,sharedReady,sharedDefinition};
@@ -25,8 +27,9 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
   const refresh=async()=>{
    if(pending.current||reading.current||failed.current)return;
    reading.current=controller;const readRevision=mutationRevision.current;
-   try{const value=await request('status',{},controller.signal);if(!controller.signal.aborted&&readRevision===mutationRevision.current&&!pending.current&&!failed.current)publish(value);}
-   catch(e){if(!controller.signal.aborted&&live.current)setError(e.message||'Cannot read scanner status.');}
+   const current=()=>chartStatusReadCurrent({aborted:controller.signal.aborted,live:live.current,readRevision,revision:mutationRevision.current,pending:pending.current,failed:failed.current});
+   try{const value=await request('status',{},controller.signal);if(current()){publish(value);setReadError('');}}
+   catch{if(current())setReadError('Price alert status unavailable · retrying automatically.');}
    finally{if(reading.current===controller)reading.current=null;}
   };
   refresh();const timer=setInterval(refresh,3000);
@@ -38,7 +41,7 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
   const work=serial.current.then(async()=>{
    const value=await request(action,body);
    if(after)after(value);
-   failed.current=null;publish(value);
+   failed.current=null;publish(value);setReadError('');
   });
   serial.current=work.catch(e=>{failed.current={action,body,after};if(live.current)setError((e.message||'Scanner change failed.')+' The server may still be monitoring the previous level. Retry the change.');});
   return serial.current.finally(()=>{pending.current--;if(live.current)setBusy(pending.current>0);});

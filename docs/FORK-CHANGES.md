@@ -1522,3 +1522,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Keep Live history/account notices and exchange/provider countdowns in one ordered status-bar portal. Newly mounted notices stay to the left rather than shifting the countdowns. Browser checks cover ordering and desktop position stability.
 
 - Pin TradeCanvas preview `b2ce1a9` for Economic News folders, highest-impact grouped colour and visible future release slots. Exact preview publication verified in TradeCanvas run 49591877733; RR Metrics regression and browser checks gate release.
+
+- Recover shared chart drawing reads automatically after transient suspension/network errors; clear scanner status read warnings on successful refresh without clearing mutation failures. Preserve draft conflicts and explicit write retry. See RESUME-05 in LIVE-RESUME-CONTINUITY.md.
