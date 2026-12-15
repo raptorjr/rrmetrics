@@ -799,6 +799,8 @@ async function verifyPreview() {
         return route.fulfill({json:{imported:91947,status:{...calendarStatus,count:91943,lastImport:Date.now(),sources:[calendarStatus.sources[0],{source:'archive',count:91941,earliest:Date.UTC(2006,11,31),latest:Date.now()}]}}});
       }
       calendarCalls++;
+      const url=new URL(route.request().url()),start=Number(url.searchParams.get('start')),end=Number(url.searchParams.get('end'));
+      if(start<Date.UTC(2026,0,1))return route.fulfill({json:{events:[{id:'historic-news',scheduledMs:Date.UTC(2025,10,2)+60000,title:'Historic fixture CPI',currency:'USD',impact:'high',category:'Inflation',source:'archive'}].filter(e=>e.scheduledMs>=start&&e.scheduledMs<end),status:calendarStatus,feedEnabled:false}});
       return route.fulfill({json:{events:[{id:'a',scheduledMs:Date.now(),title:'Fixture CPI',currency:'USD',impact:'high',category:'Inflation',actual:'1%',source:'archive'},{id:'b',scheduledMs:Date.now(),title:'Fixture PMI',currency:'USD',impact:'medium',category:'Business Surveys',source:'weekly'}],status:calendarStatus,feedEnabled:false}});
     });
     await page.goto('http://preview.test/?calendar');
@@ -831,6 +833,29 @@ async function verifyPreview() {
     await newsDialog.getByRole('button',{name:'Close',exact:true}).click();
     const calls=calendarCalls;await page.getByRole('button',{name:'Toggle virtual calendar'}).click();
     await folder.waitFor({state:'detached'});assert.equal(calendarCalls,calls);
+    assert.deepEqual(errors,[]);
+    await page.goto('http://preview.test/');
+    await page.getByRole('button',{name:'Open scanner chart fixture'}).click();
+    await page.locator('[data-scanner-ready="true"]').waitFor();
+    await page.waitForFunction(()=>window.scannerChart?.()?.getData().length>1);
+    const newsId=await page.evaluate(()=>{
+      const chart=window.scannerChart(),bars=chart.getData();
+      chart.setVisibleRange(bars[0].time,bars.at(-1).time);
+      if(!chart.getAvailableIndicators().some(i=>i.id==='rr-economic-news'))throw Error('News not registered');
+      return chart.addIndicator('rr-economic-news');
+    });
+    await page.waitForFunction(()=>window.scannerChart().getMarks().some(m=>m.id==='rr-news:historic-news'));
+    assert.equal(await page.evaluate(()=>window.scannerChart().getMarks().find(m=>m.id==='rr-news:historic-news').color),'#e8505b');
+    await page.evaluate(id=>window.scannerChart().setIndicatorVisible(id,false),newsId);
+    await page.waitForFunction(()=>!window.scannerChart().getMarks().some(m=>m.id.startsWith('rr-news:')));
+    await page.evaluate(id=>{const c=window.scannerChart();c.setIndicatorVisible(id,true);c.setIndicatorIntervals(id,{minutes:false});},newsId);
+    await page.waitForFunction(id=>window.scannerChart().getActiveIndicators().find(i=>i.instanceId===id)?.shown===false,newsId);
+    assert.equal(await page.evaluate(()=>window.scannerChart().getMarks().filter(m=>m.id.startsWith('rr-news:')).length),0);
+    await page.evaluate(id=>window.scannerChart().setIndicatorIntervals(id,null),newsId);
+    await page.waitForFunction(()=>window.scannerChart().getMarks().some(m=>m.id==='rr-news:historic-news'));
+    await page.evaluate(id=>window.scannerChart().removeIndicator(id),newsId);
+    await page.waitForFunction(()=>!window.scannerChart().getMarks().some(m=>m.id.startsWith('rr-news:')));
+    await page.getByRole('button',{name:'Close scanner chart fixture'}).click();
     assert.deepEqual(errors,[]);
     await page.close();
     await require('./atr-legend-preview.cjs')(browser, output);

@@ -38,12 +38,14 @@ function eventMarks(events,range,style={}){
 // One bounded cache per Live grid, shared by all charts. Requests read only
 // the local calendar endpoint, never the external feed. No replay data access.
 function createEconomicNewsHost({request,getWidgets,onNotice,onOpen,now=Date.now}){
- const cache=new Map(),applied=new WeakMap();let disposed=false,timer=null,notices='',generation=0;
+ const cache=new Map(),applied=new WeakMap();let disposed=false,timer=null,notices='';
  const report=message=>{if(message!==notices){notices=message;onNotice(message);}};
  function replace(chart,marks){
   const key=JSON.stringify(marks);
-  if(applied.get(chart)===key)return;
-  const other=chart.getMarks().filter(m=>!m.id.startsWith(PREFIX));
+  const existing=chart.getMarks();
+  const own=existing.filter(m=>m.id.startsWith(PREFIX));
+  if(applied.get(chart)===key&&own.length===marks.length&&own.every((m,i)=>m.id===marks[i].id&&m.time===marks[i].time&&m.color===marks[i].color&&m.text===marks[i].text))return;
+  const other=existing.filter(m=>!m.id.startsWith(PREFIX));
   chart.setMarks([...other,...marks.slice(0,Math.max(0,MAX_MARKS-other.length))]);applied.set(chart,key);
  }
  function load(range){

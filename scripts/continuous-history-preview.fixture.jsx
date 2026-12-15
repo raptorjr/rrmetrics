@@ -164,6 +164,7 @@ ChartWidgetGrid.prototype.getWidgets=function(...args){
   window.scannerWidget=()=>grid.getWidgets()[0];
   window.scannerChart=()=>window.scannerWidget()?.getChart();
  }
+ if(document.querySelector('[data-live-workspace]')&&widgets[0]?.getSymbol()==='MGC'){const grid=this;window.newsFixtureWidget=()=>grid.getWidgets()[0];}
  if(document.querySelector('[data-mobile-persistence-fixture]')&&widgets[0]?.getSymbol()==='MGC'){const grid=this;window.mobilePersistenceWidget=()=>grid.getWidgets()[0];}
  return widgets;
 };
