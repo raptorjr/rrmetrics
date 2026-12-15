@@ -580,3 +580,7 @@ Owner requests friendly names alongside market choices. ChartNotificationList us
 ### 2026-12-15 — RESUME-01 observed minute cache foundation
 
 Add bounded exact-contract observed OHLCV snapshots to the existing shared Market Hub and authorized lease, with local epoch/sequence, retention, partial boundary and invalid-evidence metadata. No independent provider connections, UI or execution changes. Tests cover late ticks, quiet intervals, retention, detached reader, gap and revocation. See LIVE-RESUME-CONTINUITY.md; this is internal evidence only, not verified complete provider history. Snapshot/continuation wire integration, explicit background lease and physical phone acceptance remain open. Shared revision 17778fe. Do not promote this intermediate milestone as a resume fix.
+
+### 2026-12-15 — RESUME-01 versioned snapshot relay
+
+Milestone 1 CI passed 49500751763. Add opt-in continuity:1 to market-events SSE, atomic initial per-contract snapshots and overlapping sequenced trade batch, no replay of cached trades. Preserve legacy reader wire format and terminate on a known gap after initial baseline. Client reader validates snapshot scope and bounds and sequenced event shape; chart recovery not yet switched on. Fixture covers detached reader, watermark, next trade, empty-baseline gap and malformed frames. Shared revision 17778fe. No background opt-in or order action change. Full CI pending; not a release candidate.

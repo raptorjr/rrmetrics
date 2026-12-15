@@ -78,3 +78,38 @@ test('complete reference survives newer sparse quotes and is available to a late
  assert.deepEqual(phone.drain().events[0],next);
  b.release();a.release();await flush();
 });
+
+test('versioned initial snapshot and overlapping sequenced trades share a watermark; later reader does not replay stale ticks',async()=>{
+ const start=Date.parse(timestamp);let now=start;
+ const hub=new SharedMarketHub(()=>now),f=fixture(),phone=createProjectXNoticeBuffer(10000,true);
+ const anchor=hub.subscribe(scope,f.adapter,['A'],()=>true,()=>{})!;assert.ok(await anchor.ready);
+ const first=hub.subscribe(scope,f.adapter,['A'],()=>true,phone.notice)!;assert.ok(await first.ready);
+ const send=(delta:number,price:number)=>{now=start+delta;f.send('GatewayTrade',['A',{timestamp:new Date(now).toISOString(),price,volume:2}]);};
+ send(1000,100);send(61000,101);
+ const baseline=phone.initial(['A'],first.snapshot);
+ assert.ok('snapshots' in baseline&&baseline.snapshots);
+ const snap=baseline.snapshots[0].snapshot!;
+ assert.equal(snap.sequence,2);
+ assert.deepEqual(baseline.events[0].trades.map(t=>[t.epoch,t.sequence]),[[snap.epoch,1],[snap.epoch,2]]);
+ assert.deepEqual(snap.bars.map(b=>b.close),[100,101]);
+ first.release();send(121000,102);
+ const resumed=createProjectXNoticeBuffer(10000,true);
+ const next=hub.subscribe(scope,f.adapter,['A'],()=>true,resumed.notice)!;assert.ok(await next.ready);
+ const recovered=resumed.initial(['A'],next.snapshot);
+ assert.ok('snapshots' in recovered&&recovered.snapshots);
+ assert.deepEqual(recovered.events,[]);
+ assert.equal(recovered.snapshots[0].snapshot?.sequence,3);
+ assert.deepEqual(recovered.snapshots[0].snapshot?.bars.map(b=>b.close),[100,101,102]);
+ send(122000,103);
+ assert.equal(resumed.drain().events[0].trades[0].sequence,4);
+ assert.equal(f.opened(),1);
+ next.release();anchor.release();await flush();
+});
+test('a known gap after an empty versioned baseline terminates the reader',()=>{
+ const b=createProjectXNoticeBuffer(10000,true),market={provider:'projectx',sourceId:'private-id',contractId:'A'};
+ const initial=b.initial(['A'],()=>null);
+ assert.ok('snapshots' in initial&&initial.snapshots);
+ assert.deepEqual(initial.snapshots,[{contractId:'A',snapshot:null}]);
+ b.notice({kind:'gap',market});
+ assert.equal(b.failed(),true);
+});

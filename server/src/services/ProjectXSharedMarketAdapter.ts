@@ -2,6 +2,7 @@ import {createRequire} from 'node:module';
 import {openProjectXServerHub,type HubTerminal} from './ProjectXServerHub';
 import {liveHubTerminal,liveStreamFailure} from './LiveStreamDiagnostics';
 import type {MarketAdapter,MarketScope,MarketNotice} from './shared-market-hub';
+import type {ObservedMinuteSnapshot} from './observed-minute-cache';
 const require=createRequire(import.meta.url);
 type Tick={ms:number;price:number;volume:number};
 type Quote={ms:number;price:number;previousClose?:number};
@@ -74,13 +75,15 @@ export function createProjectXMarketAdapter(options:{
   }catch(error){fail(error);close();throw error;}
  }};
 }
-// Keep the existing SSE wire format. No epoch/sequence or private scope IDs
-// are exposed to the chart. Overflow or a known gap terminates the consumer
-// rather than letting a chart silently bridge lost trades.
-export function createProjectXNoticeBuffer(max=10000){
- const pending=new Map<string,{contractId:string;trades:Tick[];quote:Quote|null;referenceQuote?:Quote}>();
+// Default SSE stays compatible with existing readers. Versioned continuity
+// readers get only opaque source epochs and local trade sequences, never
+// credentials or private owner/source scope identifiers.
+type RelayTick=Tick & {epoch?:string;sequence?:number};
+export function createProjectXNoticeBuffer(max=10000,continuity=false){
+ const pending=new Map<string,{contractId:string;trades:RelayTick[];quote:Quote|null;referenceQuote?:Quote}>();
  let count=0,overflow=false,gap=false,ended=false,started=false;
  const clear=()=>{pending.clear();count=0;};
+ const drain=()=>{const result={events:[...pending.values()],overflow,revoked:false,replaced:false};clear();return result;};
  return {notice(n:MarketNotice){
   if(overflow||gap||ended)return;
   if(n.kind==='ended'){ended=true;clear();return;}
@@ -88,11 +91,19 @@ export function createProjectXNoticeBuffer(max=10000){
   started=true;
   if(count+n.trades.length>max){overflow=true;clear();return;}
   const id=n.market.contractId,item=pending.get(id)??{contractId:id,trades:[],quote:null};
-  for(const {ms,price,volume} of n.trades)item.trades.push({ms,price,volume});
+  for(const {ms,price,volume,epoch,sequence} of n.trades)item.trades.push({ms,price,volume,...(continuity?{epoch,sequence}:{})});
   count+=n.trades.length;
   if(n.quote&&(!item.quote||n.quote.ms>=item.quote.ms))item.quote=n.quote;
   if(n.referenceQuote&&(!item.referenceQuote||n.referenceQuote.ms>=item.referenceQuote.ms))item.referenceQuote=n.referenceQuote;
   pending.set(id,item);
- },drain(){const result={events:[...pending.values()],overflow,revoked:false,replaced:false};clear();return result;},
- failed:()=>overflow||gap,ended:()=>ended};
+ },drain,
+ // Capture the baseline and drain the overlapping events in one synchronous
+ // turn. Readers use the watermark to avoid adding that volume twice.
+ // Do not replay cached ticks into the ordinary live-price path.
+ initial(ids:readonly string[],snapshot:(id:string)=>ObservedMinuteSnapshot|null){
+  if(!continuity)return drain();
+  started=true; // a gap after even an empty snapshot is a real interruption
+  const snapshots=ids.map(contractId=>({contractId,snapshot:snapshot(contractId)}));
+  return {...drain(),continuity:1,snapshots};
+ },failed:()=>overflow||gap,ended:()=>ended};
 }

@@ -20,7 +20,7 @@ import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJou
 import {projectXUserSessions} from '../services/ProjectXUserSessions';
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents,createUserRelayWake } from '../services/ProjectXUserMirror';
 import {createProjectXNoticeBuffer} from '../services/ProjectXSharedMarketAdapter';
-import {projectXMarketSessions,marketConnectionKey,expireLiveProviderToken,liveStoredTokenState,liveStoredTokenCurrent,type ProjectXMarketLease} from '../services/ProjectXMarketSessions';
+import {projectXMarketSessions,marketConnectionKey,expireLiveProviderToken,liveStoredTokenState,liveStoredTokenCurrent,type ProjectXMarketSnapshotLease} from '../services/ProjectXMarketSessions';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
 import {recordImportWake} from '../services/ProjectXImportWake';
 import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
@@ -676,7 +676,8 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
 
 live.post('/api/live/market-events',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,ids=body?.contractIds;
- if(body?.transport!=='websocket'||typeof id!=='string'||!id||id.length>128||!Array.isArray(ids)||!ids.length||ids.length>12||!ids.every(x=>typeof x==='string'&&x.length>0&&x.length<=128)||new Set(ids).size!==ids.length)return c.json({error:'Invalid explicit market subscription.'},400);
+ const continuity=body?.continuity===1;
+ if((body?.continuity!==undefined&&!continuity)||body?.transport!=='websocket'||typeof id!=='string'||!id||id.length>128||!Array.isArray(ids)||!ids.length||ids.length>12||!ids.every(x=>typeof x==='string'&&x.length>0&&x.length<=128)||new Set(ids).size!==ids.length)return c.json({error:'Invalid explicit market subscription.'},400);
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
  const catalogue=chartCatalogues.get(id);
@@ -695,9 +696,9 @@ live.post('/api/live/market-events',async c=>{
  if(!authorized())return c.json({error:'Live access unavailable.'},403);
  c.header('X-Accel-Buffering','no');
  return streamSSE(c,async stream=>{
-  const controller=new AbortController(),events=createProjectXNoticeBuffer();
+  const controller=new AbortController(),events=createProjectXNoticeBuffer(10000,continuity);
   let reason='Provider stream ended';
-  let lease:ProjectXMarketLease|null=null;
+  let lease:ProjectXMarketSnapshotLease|null=null;
   const send=async(status:string,detail?:string,retryAfterMs?:number)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(detail?{reason:detail}:{}),...(retryAfterMs!==undefined?{retryAfterMs}:{})})});};
   stream.onAbort(()=>{controller.abort();lease?.release();});
   const finish=async()=>{
@@ -716,7 +717,8 @@ live.post('/api/live/market-events',async c=>{
    lease=projectXMarketSessions.acquire({db,owner:user.id,sourceId:id,username,encryptedToken:px.access_token!,token},ids,()=>!controller.signal.aborted&&authorized(),events.notice);
    if(!lease){reason='Market subscription unavailable';await finish();return;}
    if(await lease.ready&&!events.ended()&&authorized()&&!events.failed()){
-    await send('connected');let last=Date.now();
+    const baseline=events.initial(ids,lease.snapshot);
+    await stream.writeSSE({data:JSON.stringify({status:'connected',...baseline})});let last=Date.now();
     while(!controller.signal.aborted&&authorized()&&!events.ended()&&!events.failed()){
      await stream.sleep(200);
      if(controller.signal.aborted||!authorized()||events.ended()||events.failed())break;

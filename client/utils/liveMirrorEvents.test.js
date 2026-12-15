@@ -61,3 +61,23 @@ test('reference quote is validated separately from the actual market tick',async
  assert.deepEqual(seen,[frame]);
  await assert.rejects(readMarketEvents(null,'fixture',['A'],new AbortController().signal,()=>{},()=>fetchFrame({...frame,events:[{...event,referenceQuote:{...referenceQuote,previousClose:-1}}]})),/Invalid event relay batch/);
 });
+
+test('versioned market relay validates baseline, sequenced continuation and exact contract scope',async()=>{
+ const {readMarketEvents}=require('./liveMirrorEvents'),epoch='12345678-1234-4234-8234-123456789abc';
+ const snapshot={epoch,sequence:2,observedSinceMs:61000,retainedFromMs:60000,candidateFromMs:120000,capturedAtMs:125000,lastTradeMs:124000,invalid:false,bars:[{time:120,open:100,high:102,low:99,close:101,volume:2}]};
+ const base={status:'connected',revoked:false,overflow:false,events:[],continuity:1,snapshots:[{contractId:'A',snapshot}]};
+ const next={status:'connected',revoked:false,overflow:false,events:[{contractId:'A',trades:[{ms:126000,price:103,volume:1,epoch,sequence:3}],quote:null}]};
+ const fetchFrames=frames=>async(_url,options)=>{
+  assert.equal(JSON.parse(options.body).continuity,1);
+  return new Response(frames.map(b=>'data: '+JSON.stringify(b)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});
+ };
+ const seen=[],read=(frames)=>readMarketEvents(null,'fixture',['A'],new AbortController().signal,b=>seen.push(b),fetchFrames(frames),{continuity:true});
+ await read([base,next]);assert.deepEqual(seen,[base,next]);
+ for(const bad of [
+  [next],
+  [{...base,snapshots:[{contractId:'B',snapshot}]}],
+  [{...base,snapshots:[{contractId:'A',snapshot:{...snapshot,bars:[...snapshot.bars,...snapshot.bars]}}]}],
+  [base,{...next,events:[{...next.events[0],trades:[{ms:126000,price:103,volume:1}]}]}],
+  [base,base]
+ ])await assert.rejects(read(bad),/Invalid event relay batch/);
+});
