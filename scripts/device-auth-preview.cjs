@@ -328,16 +328,21 @@ async function main() {
     await touch.detach();
     assert.deepEqual(phoneErrors,[]);
     // Recreate the actual authenticated Live component, not just its storage helper.
-    // Only the read-only local connection list is real; all provider paths are
-    // synthetic or aborted. No provider token or network call is involved.
+    // Obtain real authorization evidence via the browser's same-origin fetch
+    // before interception. Playwright route.fetch is an API client, not a
+    // browser fetch, and may omit the browser's Fetch Metadata headers.
+    const realResumeConnections=await post(phone,'live/connections');
+    assert.equal(realResumeConnections.status,200);
+    assert.match(realResumeConnections.data.resumeScope,/^[a-f0-9]{64}$/);
+    assert.equal(realResumeConnections.data.deviceAuthenticated,true);
+    // All intercepted responses are fixture-only and provider calls are
+    // synthetic or aborted. Real server authorization is unchanged.
     let resumeMirrorReads=0,failConnectionList=false;
     const resumeRoute=async route=>{
       const path=new URL(route.request().url()).pathname;
       if(path==='/api/live/connections'){
         if(failConnectionList){failConnectionList=false;return route.abort();}
-        const response=await route.fetch(),data=await response.json();
-        assert.equal(response.status(),200);assert.match(data.resumeScope,/^[a-f0-9]{64}$/);
-        return route.fulfill({response,json:{...data,connections:[{id:'resume-fixture',label:'Resume fixture',provider:'projectx',sessionAvailable:true,sessionVersion:'a'.repeat(64)}]}});
+        return route.fulfill({status:200,json:{...realResumeConnections.data,connections:[{id:'resume-fixture',label:'Resume fixture',provider:'projectx',sessionAvailable:true,sessionVersion:'a'.repeat(64)}]}});
       }
       if(path==='/api/live/mirror')resumeMirrorReads++;
       return route.fulfill({status:502,contentType:'application/json',body:'{}'});
@@ -356,6 +361,7 @@ async function main() {
     // the prior request without another toggle or provider login.
     await phone.getByRole('button',{name:'Connections',exact:true}).click({timeout:20000});
     await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="true"]').waitFor({timeout:20000});
+    await phone.waitForFunction(()=>JSON.parse(localStorage.getItem('rr.live.connectionIntent.v1')).providers.some(p=>p.id==='resume-fixture'));
     assert.ok(resumeMirrorReads>=2,'Reload must initiate a fresh mirror automatically');
     await resumeSwitch.click();
     await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="false"]').waitFor();
