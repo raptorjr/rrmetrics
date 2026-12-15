@@ -83,3 +83,43 @@ test('legacy request events without identifiers and missing stream safety observ
  const missing=fixture([]);delete missing.recording;
  assert.equal(analyze(missing).diagnostics.captureComplete,false);
 });
+
+test('authoritative entry verification survives its adjacent same-time metrics-only summary',()=>{
+ const s=analyze(fixture([
+  {ms:0,event:'action',operation:1,action:'nativeUnitEntry',quantity:1},
+  {ms:120,event:'verify-end',operation:1,attempt:1,locked:false,outcome:'native-unit-filled'},
+  {ms:120,event:'verify-end',operation:1,verificationMs:100,outcome:'native-unit-filled'},
+  {ms:123,event:'controls',available:true}
+ ]));
+ assert.equal(s.operations[0].verifiedMs,120);
+ assert.equal(s.operations[0].availableMs,123);
+ assert.equal(s.operations[0].unresolved,false);
+ const unknown=analyze(fixture([
+  {ms:0,event:'action',operation:1,action:'nativeUnitEntry'},
+  {ms:120,event:'verify-end',operation:1,locked:false,outcome:'native-unit-filled'},
+  {ms:121,event:'verify-end',operation:1,outcome:'native-unit-filled'}
+ ]));
+ assert.equal(unknown.operations[0].unresolved,true);
+});
+test('late exact final-pair recovery proves flat without rewriting timed-out batch progress',()=>{
+ const rows=[
+  {ms:0,event:'action',operation:1,action:'close',quantity:2},
+  {ms:100,event:'request-start',operation:1,route:'Order/modify',request:1},
+  {ms:200,event:'request-end',operation:1,route:'Order/modify',request:1},
+  {ms:4000,event:'request-start',operation:1,route:'Order/modify',request:2},
+  {ms:4100,event:'request-end',operation:1,route:'Order/modify',request:2},
+  {ms:17000,event:'verify-end',operation:1,locked:true,completedSteps:1,totalSteps:2,reason:'unverified-step'},
+  {ms:140000,event:'late-verify-end',operation:1,locked:false,outcome:'native-target-filled',currentQuantity:0,verifiedGroups:0,singlePairExitObserved:true},
+  {ms:140003,event:'controls',available:true}
+ ];
+ const s=analyze(fixture(rows));
+ assert.equal(s.operations[0].closeIncomplete,true);
+ assert.equal(s.operations[0].completedSteps,1);
+ assert.equal(s.operations[0].totalSteps,2);
+ assert.equal(s.operations[0].unresolved,false);
+ assert.equal(s.operations[0].writes,2);
+ assert.equal(s.diagnostics.phases[0].closeFlatVerified,true);
+ assert.equal(s.diagnostics.phases[0].closeBatchIncomplete,true);
+ rows[6]={...rows[6],currentQuantity:1,verifiedGroups:1};
+ assert.equal(analyze(fixture(rows)).diagnostics.phases[0].closeFlatVerified,false);
+});

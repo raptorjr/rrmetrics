@@ -65,10 +65,21 @@ function analyze(report){
   const boundary=starts[i+1]?.seq??Infinity;
   const ack=scoped.find(e=>e.event==='ack'&&e.acknowledged===true);
   // Some legacy close traces have no explicit ack event; leave it unknown.
-  const final=[...scoped].reverse().find(e=>['verify-end','late-verify-end'].includes(e.event));
-  const verified=final?.locked===false&&allowedOutcomes.has(final.outcome)?final:null;
+  const verifications=scoped.filter(e=>['verify-end','late-verify-end'].includes(e.event));
+  const final=verifications.at(-1);
+  // The ticket emits a metrics summary immediately after the authoritative
+  // attempt result. It can omit locked. Accept only an adjacent same-time,
+  // same-outcome summary of that explicit result, never infer an unlock.
+  const prior=verifications.at(-2);
+  const terminal=final?.locked===undefined&&prior?.locked===false&&final.event===prior.event&&final.seq===prior.seq+1&&final.ms===prior.ms&&final.outcome===prior.outcome?prior:final;
+  const verified=terminal?.locked===false&&allowedOutcomes.has(terminal.outcome)?terminal:null;
+  const batch=[...verifications].reverse().find(e=>Number.isSafeInteger(e.completedSteps)&&e.completedSteps>=0&&Number.isSafeInteger(e.totalSteps)&&e.totalSteps>0&&e.completedSteps<=e.totalSteps);
+  // A late exact final-pair verification can prove flat even when the
+  // original close batch timed out. Do not rewrite its completion count.
+  const closeFlatVerified=a.action==='close'&&!!verified&&(verified.outcome==='native-position-closed'||verified.outcome==='native-target-filled'&&verified.event==='late-verify-end'&&verified.currentQuantity===0&&verified.verifiedGroups===0&&verified.singlePairExitObserved===true);
+  const closeBatchIncomplete=a.action==='close'&&count(a.quantity)>1&&final?.outcome!=='native-position-closed';
   const available=verified&&events.find(e=>e.seq>=verified.seq&&e.seq<boundary&&e.event==='controls'&&e.available===true);
-  phases.push({number:i+1,...phaseEvidence(events,a,verified,available,requestStats.pairs,mutations)});
+  phases.push({number:i+1,...phaseEvidence(events,a,verified,available,requestStats.pairs,mutations),...(a.action==='close'?{closeFlatVerified,closeBatchIncomplete}: {})});
   const writes=scoped.filter(e=>e.event==='request-start'&&mutations.has(e.route));
   return {number:i+1,action:allowedActions.has(a.action)?a.action:'unknown',quantity:count(a.quantity)||null,
    acknowledgmentMs:ack?duration(ack.ms,a.ms):null,
@@ -78,10 +89,10 @@ function analyze(report){
    writes:writes.length,reads:scoped.filter(e=>e.event==='request-start'&&!mutations.has(e.route)).length,
    outcome:allowedOutcomes.has(final?.outcome)?final.outcome:null,
    unresolved:final?.locked===true||!verified,
-   closeIncomplete:a.action==='close'&&count(a.quantity)>1&&final?.outcome!=='native-position-closed',
+   closeIncomplete:closeBatchIncomplete,
    lateVerification:verified?.event==='late-verify-end',
-   completedSteps:Number.isSafeInteger(final?.completedSteps)?final.completedSteps:null,
-   totalSteps:Number.isSafeInteger(final?.totalSteps)?final.totalSteps:null};
+   completedSteps:batch?.completedSteps??null,
+   totalSteps:batch?.totalSteps??null};
  });
  return {schema:'rr-trading-trace-summary-v1',durationMs:duration(report.endedAt,report.startedAt),events:events.length,dropped:count(report.dropped),recording:report.recording===true,
   provider:{requests:requests.length,mutations:requests.filter(e=>mutations.has(e.route)).length,failed:completions.filter(e=>e.event==='request-error'||e.success===false||Number.isInteger(e.statusCode)&&e.statusCode>=400).length,rateLimited:completions.filter(e=>e.statusCode===429).length},
