@@ -96,14 +96,16 @@ async function run(engine){
    for(let cycle=1;cycle<=3;cycle++){
     await phone.bringToFront();
     const before=await phone.evaluate(()=>window.wakes);
+    await desktop.bringToFront();
     await state(0,'frozen');
     if(cycle===1)assert.equal(await desktop.evaluate(()=>window.probe()),'ok');
     if(cycle===2)await state(1,'frozen');
     if(cycle===3)await context.setOffline(true);
     // Deliberate wall-time freeze. No evaluation in a frozen renderer.
     await new Promise(resolve=>setTimeout(resolve,550));
-    await state(0,'active');await phone.bringToFront();
     if(cycle===2)await state(1,'active');
+    await state(0,'active');await phone.bringToFront();
+    console.log('CDP',cycle,before,await phone.evaluate(()=>[document.visibilityState,window.freezes,window.atFreeze,window.atResume,window.wakes]));
     await phone.waitForFunction(n=>window.wakes>n,before);
     const evidence=await phone.evaluate(()=>[window.freezes,window.atFreeze,window.atResume]);
     assert.equal(evidence[0],cycle);assert.equal(evidence[1],evidence[2]);

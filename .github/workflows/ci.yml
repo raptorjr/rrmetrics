@@ -96,7 +96,7 @@ jobs:
 
   lifecycle:
     name: Mobile recovery (${{ matrix.engine }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     strategy:
       fail-fast: false

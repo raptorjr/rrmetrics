@@ -49,6 +49,7 @@ async function verifyPreview() {
     let navRevision=0,navCheckpoint=null,navIndexReads=0;
     const scanner={liveEnabled:true,schedulerStarted:true,devices:1,sources:[{id:'scanner-fixture',enabled:true,monitoringEnabled:true,monitorState:'listening',lastTradeAt:Date.UTC(2026,10,9,23,30),subscribedContracts:['CON.F.US.MGC.G27'],contracts:[{contract_id:'CON.F.US.MGC.G27',name:'MGC',tick_size:.1}]}],alerts:[]};
     let scannerRequests=[],sharedDrawings={revision:0,drawings:[]},mobileLayout=null,touchSequence=0;
+    let failAccessories=false;
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== 'http://preview.test') return route.abort();
@@ -74,6 +75,7 @@ async function verifyPreview() {
         if(route.request().method()==='PUT'){mobileLayout=route.request().postDataJSON();assert.equal(mobileLayout.layout,'1x1');assert.equal(mobileLayout.cells.length,1);assert.deepEqual(mobileLayout.rrDrawings,{});assert.deepEqual(mobileLayout.cells[0].chart.drawings,[]);}
         return route.fulfill({json:{layout:mobileLayout}});
       }
+      if(failAccessories&&['/api/backtesting/live-drawings/read','/api/level-alerts/status'].includes(url.pathname))return route.abort();
       if(url.pathname.startsWith('/api/backtesting/live-drawings/')){
         const body=route.request().postDataJSON();assert.equal(body.sourceId,'scanner-fixture');assert.equal(body.contractId,'CON.F.US.MGC.G27');
         if(url.pathname.endsWith('/write')){
@@ -468,10 +470,18 @@ async function verifyPreview() {
     assert.equal(await draw.locator('.tcw-sel-toolbar--docked:not([hidden])').count(),0);
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rr:shared-drawing-controls:v1:selection-toolbar'))),null);
     await page.getByRole('button',{name:'Close drawing fixture'}).click();
+    failAccessories=true;
     await page.setViewportSize({width:1280,height:900});
     await page.getByRole('button',{name:'Open scanner chart fixture'}).click();
     await page.locator('[data-scanner-ready="true"]').waitFor().catch(async e=>{throw Error(e.message+'; restore error: '+await page.evaluate(()=>window.scannerRestoreError)+'; page errors: '+errors.join('; '));});
     await page.waitForFunction(()=>window.scannerChart?.()?.getData().length>0);
+    const drawingWarning=page.getByText(/Shared drawings unavailable/).first(),alertWarning=page.getByText(/Price alert status unavailable/).first();
+    await Promise.all([drawingWarning.waitFor(),alertWarning.waitFor()]);
+    const recoveredAt=Date.now();
+    failAccessories=false;
+    await Promise.all([drawingWarning.waitFor({state:'detached'}),alertWarning.waitFor({state:'detached'})]);
+    console.log('RECOVERY_RESULT accessory warnings cleared ms',Date.now()-recoveredAt);
+    assert.equal(await page.getByText('Load failed',{exact:true}).count(),0);
     await page.evaluate(()=>{
       const chart=window.scannerChart(),id=chart.addDrawing({type:'horizontalLine',anchors:[{time:chart.getData().at(-1).time,price:3820}]});
       if(!chart.selectDrawing(id))throw Error('Cannot select scanner fixture line');
