@@ -220,12 +220,18 @@ async function verifyPreview() {
     await page.evaluate(()=>window.liveSessionFixture.setProvider(true));await trading.waitFor();
     const bar=sessions.locator('xpath=ancestor::div[contains(@class,"tcw-statusbar")]');
     const chart=page.locator('[data-live-workspace] .tcw-grid-cell').first(),before=await chart.boundingBox();
+    const sessionBefore=await sessions.boundingBox();
     await page.evaluate(()=>window.liveSessionFixture.setNotice('Account synchronization interrupted · trading paused.'));
-    await page.locator('[data-rr-account-status]').waitFor();
+    const accountStatus=page.locator('[data-rr-account-status]');
+    await accountStatus.waitFor();
+    const sessionAfter=await sessions.boundingBox(),accountBox=await accountStatus.boundingBox();
+    assert.ok(accountBox.x+accountBox.width<=sessionAfter.x+1,'Account notice appears before both session indicators');
+    assert.ok(Math.abs(sessionAfter.x-sessionBefore.x)<1,'Session countdowns must not jump left when an account notice appears');
     const after=await chart.boundingBox();assert.ok(Math.abs(after.height-before.height)<1&&Math.abs(after.y-before.y)<1,'Status changes must not resize the chart');
     assert.ok(await bar.count()===1);
     await page.evaluate(()=>window.liveSessionFixture.setNotice(null));
     await page.locator('[data-rr-account-status]').waitFor({state:'detached'});
+    assert.ok(Math.abs((await sessions.boundingBox()).x-sessionBefore.x)<1,'Session countdowns stay anchored after notice clears');
     const marketStrip=page.locator('[data-rr-market-daily-strip]');
     await marketStrip.getByRole('button',{name:/MGC \+0.26%/}).waitFor();
     const marketButton=marketStrip.getByRole('button',{name:/MGC \+0.26%/});
@@ -255,6 +261,7 @@ async function verifyPreview() {
     await page.waitForFunction(()=>!!window.releaseLiveArchive);
     await page.evaluate(()=>window.releaseLiveArchive());
     await liveStatus.getByRole('button',{name:/1 missing weekday labels/}).waitFor({timeout:10000});
+    {const historyBox=await liveStatus.boundingBox(),sessionBox=await sessions.boundingBox();assert.ok(historyBox.x+historyBox.width<=sessionBox.x+1,'History warning stays before session countdowns');}
     await liveStatus.getByRole('button').focus();
     await liveStatus.getByRole('tooltip').filter({hasText:/Chart 1 · MGC 1d/}).waitFor();
     assert.equal(await page.getByText('Representative daily history',{exact:true}).count(),0);
@@ -702,6 +709,7 @@ async function verifyPreview() {
     await mobileNotice.waitFor({state:'visible'});
     await page.waitForFunction(()=>document.querySelector('[data-rr-history-status] button')?.getAttribute('aria-label')?.includes('1 missing weekday labels'));
     assert.equal(await page.locator('[data-live-workspace] .rr-mobile-chart-status').count(),0);
+    {const historyBox=await mobileNotice.boundingBox(),sessionBox=await sessions.boundingBox();assert.ok(historyBox.x+historyBox.width<=sessionBox.x+1,'Mobile history warning stays before countdowns');}
     await mobileNotice.click();
     const historyDialog=page.getByRole('dialog',{name:/^History (notice|loading|unavailable)$/});
     await historyDialog.getByText(/1 missing weekday labels/).waitFor();

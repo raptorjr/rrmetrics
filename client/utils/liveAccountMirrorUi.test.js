@@ -237,8 +237,9 @@ test('account synchronization notice uses the existing chart status slot without
  assert.match(workspace,/accountNotice&&\(!chartReady\|\|!gridReady\)/);
  assert.match(workspace,/accountNotice=\{accountNotice\}/);
  assert.match(grid,/getSlot\('statusBar.right'\)/);
- assert.match(grid,/historySlot&&accountNotice&&createPortal\(/);
- assert.match(grid,/historySlot,'account-status'/);
+ assert.match(grid,/historySlot&&\(historySummary\.issues\.length>0\|\|accountNotice\|\|sessionRows\.length>0\)&&createPortal\(/);
+ assert.match(grid,/historySlot,'live-status-group'/);
+ assert.ok(grid.indexOf('data-rr-history-status')<grid.indexOf('data-rr-account-status')&&grid.indexOf('data-rr-account-status')<grid.indexOf('<LiveSessionIndicators rows='));
  assert.match(grid,/mobile\?'Account sync':'Account sync · trading paused'/);
  assert.match(grid,/aria-label=\{accountNotice\}/);
  assert.match(workspace,/staleSnapshot=\{stale\}/);

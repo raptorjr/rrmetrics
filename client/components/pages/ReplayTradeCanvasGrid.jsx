@@ -958,20 +958,21 @@ const ReplayTradeCanvasGrid = ({
       {mobile&&<MobileChartControls showDailyChange={compactLiveHeader} dailyChange={marketDailyRows.find(row=>row.active)?.change??null} widget={mobileWidget} onOpenIndicators={openMobileIndicators} onOpenMarket={openMobileMarket} onOpenNotifications={mobileHostNotifications?()=>drawingAlerts.openNotifications(mobileWidget,true):undefined} notificationsEnabled={chartAlertsVisible} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} revision={gridRevision}/>}
       <div data-rr-compact-chart={mobile&&!mobileExpanded?'true':undefined} data-rr-mobile-live={mobile&&liveMode?'true':undefined} className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
       {!compactLiveHeader&&marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
-      {historySlot&&historySummary.issues.length>0&&createPortal(
-        <span className="relative inline-flex items-center group" data-rr-history-status>
+      {historySlot&&(historySummary.issues.length>0||accountNotice||sessionRows.length>0)&&createPortal(
+        <span data-rr-live-status-group className="inline-flex items-center shrink-0" style={{gap:'inherit'}}>
+        {historySummary.issues.length>0&&<span className="relative inline-flex items-center group" data-rr-history-status>
           <button type="button" className="text-warning text-xs whitespace-nowrap focus-visible:outline focus-visible:outline-1" aria-haspopup="dialog" aria-label={historySummary.label+' — '+historyDetails} title={mobile?undefined:historyDetails} onClick={()=>setHistoryDetailsOpen(true)}>
             {historySummary.label}
           </button>
           {!mobile&&<span role="tooltip" className="hidden group-hover:block group-focus-within:block absolute right-0 bottom-full mb-2 z-50 w-72 max-w-[80vw] whitespace-pre-line rounded-md border border-border bg-bg-surface p-2 text-xs text-text-primary shadow-lg pointer-events-none">{historyDetails}</span>}
-        </span>,historySlot,'history-status')}
-      {historySlot&&accountNotice&&createPortal(
-        <span role="status" className="inline-flex items-center shrink-0 whitespace-nowrap" data-rr-account-status>
+        </span>}
+        {accountNotice&&<span role="status" className="inline-flex items-center shrink-0 whitespace-nowrap" data-rr-account-status>
           <button type="button" className="text-warning text-xs whitespace-nowrap focus-visible:outline focus-visible:outline-1" aria-haspopup="dialog" aria-label={accountNotice} title={mobile?undefined:accountNotice} onClick={()=>setAccountNoticeDetails(accountNotice)}>
             {mobile?'Account sync':'Account sync · trading paused'}
           </button>
-        </span>,historySlot,'account-status')}
-      {historySlot&&sessionRows.length>0&&createPortal(<LiveSessionIndicators rows={sessionRows} mobile={mobile}/>,historySlot,'session-indicators')}
+        </span>}
+        {sessionRows.length>0&&<LiveSessionIndicators rows={sessionRows} mobile={mobile}/>}
+        </span>,historySlot,'live-status-group')}
       {accountNoticeDetails&&<AppModal title="Account synchronization" onCancel={()=>setAccountNoticeDetails(null)} dismissOnBackdrop>
         <p className="text-sm text-text-secondary break-words">{accountNotice??'Account synchronization restored.'}</p>
         <div className="flex justify-end mt-4"><button type="button" autoFocus className="rounded-lg border border-border bg-bg-input px-4 py-2 text-sm text-text-primary" onClick={()=>setAccountNoticeDetails(null)}>Close</button></div>
