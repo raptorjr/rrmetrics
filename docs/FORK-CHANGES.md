@@ -1542,3 +1542,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Extend bounded read-only verification of an acknowledged still-working native TP when exact original protection is intact; keep the durable interlock and terminal checks, stop on discrepancy or throttling. See E-CHART-04.
 
 - Use fresh account mirror evidence of a late native TP reduction to wake the existing read-only exact verifier once per unresolved attempt. Record verified short chart reduction and remaining latency issue in E-CHART-05.
+
+- Native TP exits reuse bounded historical parent proof and exact comparison reads; use complete bulk child evidence when available, tolerate known read-only amendment propagation, expose gesture/late verification timing and collapse verbose target diagnostics. E-CHART-06.

@@ -1301,3 +1301,53 @@ test('native group inspection uses only exact scoped reads, no mutation or inter
  assert.ok(!JSON.stringify(first).includes('fixture-secret'));
  scope=false;await assert.rejects(session.inspectProtection({nativeGroups:true}),/not ready/);
 });
+
+
+test('native TP preflight reuses exact parent evidence and comparison reads, terminal verification uses complete bulk evidence',async()=>{
+ const stamp='2026-12-15T19:00:00.000Z',at=Date.parse(stamp)+10000;
+ const parents=[10,20].map(id=>({id,accountId,contractId,type:2,status:2,side:0,size:1,fillVolume:1,filledPrice:3780,creationTimestamp:stamp,updateTimestamp:stamp}));
+ const children=parents.flatMap(({id})=>{
+  const common={accountId,contractId,parentOrderId:id,status:1,side:1,size:1,fillVolume:0,creationTimestamp:stamp,updateTimestamp:stamp};
+  return [{...common,id:id+1,type:4,stopPrice:3770,linkedOrderId:id+2},{...common,id:id+2,type:1,limitPrice:3790,linkedOrderId:id+1}];
+ });
+ let positions=[{id:77,accountId,contractId,type:1,size:2,averagePrice:3780}],orders=children,history=children,sends=0,changed=false;
+ const calls=[],auths=[];
+ const fetcher=async(url,options)=>{
+  const route=url.split('/api/')[1],body=JSON.parse(options.body);
+  calls.push(route==='Order/v2/query'?(body.filter.createdAfter?(body.filter.statuses?'parent-query':'history-query'):'open-query'):route);
+  let payload;
+  if(route==='Order/v2/query'){
+   const rows=body.filter.createdAfter?(body.filter.statuses?parents:history):orders;
+   payload={orders:rows,totalCount:rows.length};
+  }else if(route==='Order/modify'){
+   sends++;assert.deepEqual(body,{accountId,orderId:12,limitPrice:3779.5});
+   payload={};
+  }else if(route==='Order/searchById')payload={order:[...parents,...history].find(o=>o.id===body.orderId)};
+  else payload={'Auth/loginKey':{token:'fixture-token'},'Account/search':{accounts:[account]},'Contract/searchById':{contract:exactContract},'Position/searchOpen':{positions}}[route];
+  if(!payload)throw Error('Unexpected endpoint '+route);
+  return {ok:true,json:async()=>({success:true,errorCode:0,...payload})};
+ };
+ const session=await createPracticeDeviceExecution({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,authorizeMutation:async()=>{auths.push(true);return true;},durable:true,includeSuspended:true,fetcher,now:()=>at,getTrailMarketPrice:()=>3780});
+ calls.length=0;
+ const a={kind:'nativeTargetExit',positionId:77,orderId:12,expectedPrice:3790,price:3779.5,marketPrice:3780,nativeBracketConfirmed:true};
+ const ticket=await session.preview(a);
+ assert.equal(sends,0);
+ assert.equal(calls.filter(r=>r==='parent-query').length,1);
+ assert.equal(calls.filter(r=>r==='Account/search').length,1);
+ assert.equal(calls.filter(r=>r==='open-query').length,2);
+ // Confirmation still requires a new full eligibility/book check and a
+ // second comparison read; only immutable filled parent evidence is reused.
+ calls.length=0;await session.confirmPracticeCommand(ticket);
+ assert.equal(sends,1);assert.equal(auths.length,1);
+ assert.equal(calls.filter(r=>r==='Account/search').length,1);
+ assert.equal(calls.filter(r=>r==='open-query').length,2);
+ assert.equal(calls.filter(r=>r==='parent-query'||r==='Order/searchById').length,0);
+ orders=children.slice(2);positions=[{...positions[0],size:1}];
+ history=[{...children[0],status:3,updateTimestamp:new Date(at).toISOString()},{...children[1],status:2,fillVolume:1,limitPrice:3780,filledPrice:3780,updateTimestamp:new Date(at).toISOString()},...orders];
+ calls.length=0;
+ const result=await session.reconcile({release:true});
+ assert.equal(result.outcome,'native-target-filled');assert.equal(result.locked,false);
+ assert.equal(calls.filter(r=>r==='history-query').length,1);assert.equal(calls.filter(r=>r==='Order/searchById').length,0);
+ assert.equal(calls.filter(r=>r==='open-query').length,2);
+ assert.equal(sends,1);
+});

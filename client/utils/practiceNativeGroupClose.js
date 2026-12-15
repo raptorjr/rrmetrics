@@ -163,23 +163,30 @@ function assessTarget(ack,state,evidence,{cleanup=false}={}){
 // Acknowledged, still-working native exit is not a terminal failure.
 // Only the exact fully protected original exposure and complete original
 // child set can justify extending read-only observation. Never unlock here.
-function pendingTarget(ack,state,evidence){
- if(!nativeTarget(ack)||ack.acknowledged!==true)return false;
+function pendingTargetReason(ack,state,evidence){
+ if(!nativeTarget(ack)||ack.acknowledged!==true)return 'unacknowledged';
  const c=ack.context,b=ack.command.body,shape=candidate(c),chosen=targetGroup(c,b),current=candidate(state);
- if(!shape||!chosen||ack.orderId!==b.orderId||!current||state.activeContract!==true||state.accountId!==c.accountId||state.contractId!==c.contractId||state.tickSize!==c.tickSize||!Array.isArray(evidence)||evidence.length!==c.orders.length||new Set(evidence.map(r=>r?.id)).size!==c.orders.length)return false;
+ if(!shape||!chosen||ack.orderId!==b.orderId||state.activeContract!==true||state.accountId!==c.accountId||state.contractId!==c.contractId||state.tickSize!==c.tickSize)return 'scope-or-original-pair';
+ if(!Array.isArray(evidence)||evidence.length!==c.orders.length||new Set(evidence.map(r=>r?.id)).size!==c.orders.length)return 'incomplete-evidence';
+ if(!current)return 'book-not-fully-working';
  const p=shape.position,n=current.position;
- if(n.id!==p.id||n.type!==p.type||n.size!==p.size||n.averagePrice!==p.averagePrice||state.orders.length!==c.orders.length)return false;
- return c.orders.every(o=>{
+ if(n.id!==p.id||n.type!==p.type||n.size!==p.size||n.averagePrice!==p.averagePrice||state.orders.length!==c.orders.length)return 'position-changed';
+ for(const o of c.orders){
   const exact=evidence.find(r=>r?.id===o.id),working=state.orders.find(r=>r.id===o.id);
-  if(o.id!==chosen.target.id)return active(o,exact,c)&&active(o,working,c);
-  // Original or requested price is possible while amendment propagates.
-  // Require matching observations; no assertion about future execution.
-  return [o.limitPrice,b.limitPrice].some(limit=>{
-   const expected={...o,limitPrice:limit};
-   return active(expected,exact,c)&&active(expected,working,c);
-  });
- });
+  if(o.id!==chosen.target.id){
+   if(!active(o,exact,c)||!active(o,working,c))return 'other-child-changed';
+   continue;
+  }
+  // The historical row and fresh open book are separate requests. They
+  // may straddle the acknowledged amendment. Each observation must still
+  // match an exact known working price and the original child identity.
+  // This only permits further read-only observation, never release.
+  const known=row=>[o.limitPrice,b.limitPrice].some(limit=>active({...o,limitPrice:limit},row,c));
+  if(!known(exact)||!known(working))return 'target-not-known-working';
+ }
+ return 'working';
 }
+function pendingTarget(ack,state,evidence){return pendingTargetReason(ack,state,evidence)==='working';}
 function targetDiagnostic(ack,state,evidence){
  if(!nativeTarget(ack))return {};
  const g=targetGroup(ack.context,ack.command.body);
@@ -200,6 +207,7 @@ function targetDiagnostic(ack,state,evidence){
  const limitRelation=limitField!=='numeric'?limitField:tp.limitPrice===b.limitPrice?'requested-exact':limitDelta===0?'requested-tick-equivalent':tp.limitPrice===g?.target.limitPrice?'original':tp.limitPrice===tp.filledPrice?'fill-price':shape&&g&&terminalTargetPriceMatches(tp,g.target,b.limitPrice,c.tickSize,shape.position.type)?'between-requested-and-fill':'other';
  const checks={terminalTargetPriceAccepted:!!shape&&!!g&&terminalTargetPriceMatches(tp,g.target,b.limitPrice,c.tickSize,shape.position.type),targetIdentity:!!g&&same(g.target,tp,c),targetRecent:!!tp&&recent(tp,ack),targetFillWithinRequestedLimit:fillDelta===null?null:shape?.position.type===1?tp.filledPrice>=b.limitPrice-1e-8:tp.filledPrice<=b.limitPrice+1e-8,siblingIdentity:!!g&&same(g.stop,sl,c),siblingRecent:!!sl&&recent(sl,ack),siblingPriceUnchanged:!!g&&!!sl&&samePrice(g.stop,sl),targetAbsentFromWorking:!!g&&!state.orders.some(o=>o.id===g.target.id),siblingAbsentFromWorking:!!g&&!state.orders.some(o=>o.id===g.stop.id),survivingPairsUnchanged:!!shape&&!!g&&Array.isArray(evidence)&&state.orders.length===2*(shape.groups.length-1)&&shape.groups.filter(x=>x.parentId!==g.parentId).every(x=>[x.target,x.stop].every(o=>active(o,state.orders.find(r=>r.id===o.id),c)&&active(o,evidence.find(r=>r?.id===o.id),c)))};
  const exact=assessTarget(ack,state,evidence);
- return {nativeTargetExit:true,targetStillWorking:pendingTarget(ack,state,evidence),targetStatus:tp?.status??null,targetFillVolume:tp?.fillVolume??null,targetLimitMatches:tp?tp.limitPrice===b.limitPrice:null,targetLimitField:limitField,targetLimitRelation:limitRelation,targetLimitOffsetTicks:limitDelta,originalLimitOffsetTicks:offset(g?.target.limitPrice,b.limitPrice),targetFillOffsetTicks:fillDelta,targetLimitTickAligned:finite(tp?.limitPrice)?priceTicks(tp.limitPrice,c.tickSize)!==null:null,siblingStatus:sl?.status??null,siblingFillVolume:sl?.fillVolume??null,checks,verifiedGroups:exact?.survivingGroups??null,singlePairExitObserved:!!exact};
+ const pendingReason=pendingTargetReason(ack,state,evidence);
+ return {nativeTargetExit:true,targetStillWorking:pendingReason==='working',targetPendingReason:pendingReason,targetStatus:tp?.status??null,targetFillVolume:tp?.fillVolume??null,targetLimitMatches:tp?tp.limitPrice===b.limitPrice:null,targetLimitField:limitField,targetLimitRelation:limitRelation,targetLimitOffsetTicks:limitDelta,originalLimitOffsetTicks:offset(g?.target.limitPrice,b.limitPrice),targetFillOffsetTicks:fillDelta,targetLimitTickAligned:finite(tp?.limitPrice)?priceTicks(tp.limitPrice,c.tickSize)!==null:null,siblingStatus:sl?.status??null,siblingFillVolume:sl?.fillVolume??null,checks,verifiedGroups:exact?.survivingGroups??null,singlePairExitObserved:!!exact};
 }
 module.exports={nativeClose,candidate,validBody,verifyNativeClosePreflight,readVerifiedNativeCloseState,verifyNativeMoveParents,createNativeParentLookup,assess,nativeTarget,targetGroup,targetPriceValid,assessTarget,pendingTarget,targetDiagnostic,MAX_EXIT_OFFSET_TICKS};

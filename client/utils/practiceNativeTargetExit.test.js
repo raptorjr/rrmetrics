@@ -224,7 +224,10 @@ test('only an exact still-working protected native amendment qualifies for exten
   assert.equal(pendingTarget(f.ack,f.original,f.original.orders),true);
   assert.equal(pendingTarget(f.ack,working,working.orders),true);
   assert.equal(targetDiagnostic(f.ack,working,working.orders).targetStillWorking,true);
-  assert.equal(pendingTarget(f.ack,working,f.original.orders),false);
+  assert.equal(pendingTarget(f.ack,working,f.original.orders),true); // separate reads straddle the amendment
+  assert.equal(pendingTarget(f.ack,f.original,working.orders),true);
+  assert.equal(targetDiagnostic(f.ack,working,f.original.orders).targetPendingReason,'working');
+  assert.equal(targetDiagnostic(f.ack,working,working.orders.map(o=>o.id===12?{...o,limitPrice:3780}:o)).targetPendingReason,'target-not-known-working');
   assert.equal(pendingTarget(f.ack,f.after,f.evidence),false);
   assert.equal(pendingTarget({...f.ack,acknowledged:false},working,working.orders),false);
   assert.equal(pendingTarget(f.ack,{...working,activeContract:false},working.orders),false);
