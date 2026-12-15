@@ -19,19 +19,21 @@ const parse=(s:string|null)=>{try{return s?JSON.parse(s):null;}catch{return null
 function metadata(db:Db,source:string):Metadata|undefined{
  // Old isolated fixtures intentionally lack full journal schema.
  const cols=db.prepare('PRAGMA table_info(projectx_connections)').all() as {name:string}[];
- if(!cols.some(c=>c.name==='account_settings'))return undefined;
+ if(!['account_settings','auto_sync_last_result','auto_sync_started_at','reinstated_order_keys'].every(k=>cols.some(c=>c.name===k)))return undefined;
  return db.prepare(`SELECT b.owner,b.last_sync_time,b.is_eval,p.selected_accounts,p.account_settings,p.copytrade_config,p.reinstated_order_keys,p.auto_sync_last_result,p.auto_sync_started_at
  FROM broker_connections b JOIN projectx_connections p ON p.broker_connection_id=b.id WHERE b.id=? AND b.broker='projectx'`).get(source) as Metadata|undefined;
 }
+const healthyResult=(m:Metadata)=>{const r=parse(m.auto_sync_last_result);return !!r&&!r.error&&!r.partial&&!r.openPositionMismatch&&!r.positionCheckErrors?.length;};
 const fingerprint=(m:Metadata)=>createHash('sha256').update(JSON.stringify([m.owner,m.last_sync_time,m.is_eval,m.selected_accounts,m.account_settings,m.copytrade_config,m.reinstated_order_keys])).digest('hex');
 export function invalidateStreamImport(db:Db,source:string){setup(db);db.prepare('UPDATE projectx_stream_import_state SET baseline=NULL WHERE source_id=?').run(source);}
 export function streamImportRevision(db:Db,source:string){setup(db);return (db.prepare('SELECT revision FROM projectx_stream_import_state WHERE source_id=?').get(source) as {revision:number}|undefined)?.revision??0;}
-export function streamBaselineReady(db:Db,source:string){setup(db);const m=metadata(db,source);return !!m?.last_sync_time&&(db.prepare('SELECT baseline FROM projectx_stream_import_state WHERE source_id=?').get(source) as {baseline:string|null}|undefined)?.baseline===fingerprint(m);}
+export function streamBaselineReady(db:Db,source:string){setup(db);const m=metadata(db,source);return !!m?.last_sync_time&&healthyResult(m)&&(db.prepare('SELECT baseline FROM projectx_stream_import_state WHERE source_id=?').get(source) as {baseline:string|null}|undefined)?.baseline===fingerprint(m);}
 export function establishStreamBaseline(db:Db,source:string){
  setup(db);const m=metadata(db,source),result=m&&parse(m.auto_sync_last_result);
  if(!m?.last_sync_time||!result||result.error||result.partial||result.openPositionMismatch||result.positionCheckErrors?.length){invalidateStreamImport(db,source);return;}
  db.prepare('INSERT INTO projectx_stream_import_state(source_id,baseline) VALUES(?,?) ON CONFLICT(source_id) DO UPDATE SET baseline=excluded.baseline').run(source,fingerprint(m));
 }
+export function hasUnverifiedStreamLegs(db:Db,source:string){setup(db);return !!db.prepare('SELECT 1 FROM projectx_stream_unverified WHERE source_id=? LIMIT 1').get(source);}
 export function streamLegUnverified(db:Db,source:string,account:number,trade:number){
  setup(db);return !!db.prepare('SELECT 1 FROM projectx_stream_unverified WHERE source_id=? AND account_id=? AND trade_id=?').get(source,account,trade);
 }

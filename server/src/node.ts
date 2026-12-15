@@ -14,6 +14,7 @@ import { createScheduledProjectXSyncRequest } from './services/scheduled-project
 import {levelAlertRuntime} from './services/level-alert-runtime';
 import {readImportWake,decideImportWake,confirmImportWake,deferImportWake} from './services/ProjectXImportWake';
 import {backgroundProjectXImports} from './services/ProjectXBackgroundImport';
+import {establishStreamBaseline,hasUnverifiedStreamLegs} from './services/ProjectXStreamImport';
 import {chartViewLeases} from './services/chart-view-leases';
 
 const BROKER_REFRESH_INTERVAL_MS = 60 * 60 * 1000; // hourly
@@ -118,7 +119,7 @@ const main = async () => {
         if(wake.generation!==null){
           const confirmed=response.ok&&!result.partial&&confirmImportWake(db,id,wake.generation,result.fullReconciliationCompleted===true);
           if(!confirmed)deferImportWake(db,id,wake.generation,Date.now()+intervalMs,response.ok&&result.fullReconciliationCompleted===true);
-        }
+        }else if(response.ok&&!readImportWake(db,id)?.pending&&!hasUnverifiedStreamLegs(db,id))establishStreamBaseline(db,id);
       } catch (error: any) {
         const errorMessage = error?.message || String(error);
         await pxConnDb.updateByBrokerConnectionId(db, id, {

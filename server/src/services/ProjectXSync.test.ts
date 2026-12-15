@@ -349,3 +349,42 @@ test('normalized stream executions and subsequent history use the same canonical
   assert.equal((db.prepare('SELECT COUNT(*) AS count FROM trades').get() as {count:number}).count,1);
  }finally{db.close();}
 });
+
+
+import {appendStreamTrade,establishStreamBaseline,streamImportRevision,verifyStreamLegs,hasUnverifiedStreamLegs} from './ProjectXStreamImport';
+import {recordImportWake,recordImportGap,readImportWake,confirmImportWake,decideImportWake} from './ProjectXImportWake';
+test('stream-first journal appends complete executions, preserves journal metadata and requires independent REST evidence',()=>{
+ const db=createDb(),now=Date.parse('2026-11-02T11:00Z');
+ try{
+ db.exec(`ALTER TABLE broker_connections ADD COLUMN broker TEXT;
+ ALTER TABLE broker_connections ADD COLUMN is_eval INTEGER DEFAULT 0;
+ CREATE TABLE projectx_connections(broker_connection_id TEXT PRIMARY KEY,auto_sync_enabled INTEGER,auto_sync_events_enabled INTEGER,selected_accounts TEXT,copytrade_config TEXT,access_token TEXT,token_expires_at TEXT,api_key TEXT,account_settings TEXT,reinstated_order_keys TEXT,auto_sync_last_result TEXT,auto_sync_started_at TEXT);
+ CREATE TABLE projectx_import_wake(source_id TEXT PRIMARY KEY,generation INTEGER,pending INTEGER,due_ms INTEGER,earliest_trade_ms INTEGER,last_signature TEXT,full_retry_after_ms INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE projectx_import_evidence(source_id TEXT,account_id INTEGER,trade_id INTEGER,signature TEXT,PRIMARY KEY(source_id,account_id,trade_id));
+ INSERT INTO broker_connections(id,owner,last_sync_time,broker) VALUES('one','user-1','2026-11-02T10:05:00Z','projectx');`);
+ const settings={'7':{type:'other' as const,displayName:'Practice',accountName:'PRACTICE',currencyCode:'USD'}};
+ db.prepare('INSERT INTO projectx_connections VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run('one',1,1,'[7]',null,'fixture',new Date(now+3600000).toISOString(),'key',JSON.stringify(settings),'[]','{"partial":false}',null);
+ reconcileProjectXHistory(db,'user-1','one',legs,new Map([[7,'Practice']]),{'CON.F.US.MGC.Z6':'MGC'},1,false,[7],new Set(),settings);
+ const old=db.prepare('SELECT id FROM trades').get() as {id:string};
+ db.prepare("UPDATE trades SET comments='Keep notes' WHERE id=?").run(old.id);
+ establishStreamBaseline(db,'one');
+ const entry={...legs[0],id:3,orderId:12,creationTimestamp:'2026-11-02T10:10:00Z'},exit={...legs[1],id:4,orderId:13,creationTimestamp:'2026-11-02T10:11:00Z'};
+ const emit=(leg:ProjectXRawTrade)=>recordImportWake(db,'user-1','one','fixture',[7],'GatewayUserTrade',[leg],now);
+ assert.ok(emit(entry));assert.equal(streamImportRevision(db,'one'),0);
+ assert.ok(emit(exit));assert.equal(streamImportRevision(db,'one'),1);
+ assert.equal((db.prepare('SELECT count(*) AS n FROM trades').get() as {n:number}).n,2);
+ assert.equal((db.prepare('SELECT comments FROM trades WHERE id=?').get(old.id) as {comments:string}).comments,'Keep notes');
+ assert.equal(emit(exit),false);
+ const wake=readImportWake(db,'one')!;
+ assert.equal(wake.streamOnly,true);assert.equal(hasUnverifiedStreamLegs(db,'one'),true);
+ assert.equal(confirmImportWake(db,'one',wake.generation,false,now),false);
+ const schedule={auto_sync_enabled:true,auto_sync_events_enabled:true,auto_sync_next_at:new Date(now+300000).toISOString(),auto_sync_last_attempt_at:new Date(now-1000).toISOString(),auto_sync_last_error:null,token_expires_at:new Date(now+7200000).toISOString()};
+ assert.equal(decideImportWake(schedule,wake,now+300000,true).due,false);
+ assert.equal(decideImportWake(schedule,wake,now+3600000,true).due,true);
+ verifyStreamLegs(db,'one',[entry,exit]);assert.equal(confirmImportWake(db,'one',wake.generation,false,now),true);
+ assert.equal(appendStreamTrade(db,'user-1','one',{...exit,profitAndLoss:999}),false);
+ assert.equal(appendStreamTrade(db,'user-1','one',{...exit,id:5,creationTimestamp:'2026-11-02T10:12:00Z'}),false);
+ recordImportGap(db,'one',now,now);
+ assert.equal(appendStreamTrade(db,'user-1','one',{...entry,id:6,creationTimestamp:'2026-11-02T10:13:00Z'}),false);
+ }finally{db.close();}
+});

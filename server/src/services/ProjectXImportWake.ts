@@ -3,7 +3,7 @@ import type {ProjectXConnectionRow} from '../bindings';
 import {createHash} from 'node:crypto';
 import {normalizeStreamTrade} from './ProjectXUserMirror';
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
-import {appendStreamTrade,establishStreamBaseline,invalidateStreamImport,streamBaselineReady,streamLegUnverified} from './ProjectXStreamImport';
+import {appendStreamTrade,establishStreamBaseline,invalidateStreamImport,streamBaselineReady,streamLegUnverified,hasUnverifiedStreamLegs} from './ProjectXStreamImport';
 
 const DAY=86400000, SETTLE=5000, MIN_ATTEMPT_SPACING=60000, MAX_EVIDENCE=256, INTEGRITY_INTERVAL=3600000;
 export type ImportWake={generation:number;pending:number;due_ms:number;earliest_trade_ms:number;last_signature:string;full_retry_after_ms:number;streamOnly?:boolean};
@@ -37,7 +37,9 @@ export function recordImportWake(db:Db,owner:string,source:string,version:string
   const prior=readImportWake(db,source);
   const existing=db.prepare('SELECT signature FROM projectx_import_evidence WHERE source_id=? AND account_id=? AND trade_id=?').get(source,trade.accountId,trade.id) as {signature:string}|undefined;
   if(prior?.last_signature===signature||existing?.signature===signature)return false;
-  const applied=appendStreamTrade(db,owner,source,trade);
+  // Missing P/L is not evidence of an opening execution.
+  const raw=Array.isArray(args)?args[0]:null;
+  const applied=!!raw&&typeof raw==='object'&&Object.hasOwn(raw,'profitAndLoss')&&appendStreamTrade(db,owner,source,trade);
   if(!applied)invalidateStreamImport(db,source);
   const due=now+(applied?INTEGRITY_INTERVAL:SETTLE);
   db.prepare(`INSERT INTO projectx_import_wake(source_id,generation,pending,due_ms,earliest_trade_ms,last_signature) VALUES(?,1,1,?,?,?)
@@ -76,7 +78,7 @@ export function recordImportGap(db:Db,source:string,since:number,now=Date.now())
 // Confirmation uses canonical stored REST evidence, never a browser ack.
 export function confirmImportWake(db:Db,source:string,generation:number,full:boolean,now=Date.now()):boolean{
  const pending=readImportWake(db,source);
- if(!pending?.pending||pending.generation!==generation)return false;
+ if(!pending?.pending||pending.generation!==generation||hasUnverifiedStreamLegs(db,source))return false;
  if(pending.earliest_trade_ms<=now-DAY&&!full&&pending.full_retry_after_ms<=now)return false;
  const evidence=db.prepare('SELECT account_id,trade_id,signature FROM projectx_import_evidence WHERE source_id=?').all(source) as {account_id:number;trade_id:number;signature:string}[];
  for(const e of evidence){

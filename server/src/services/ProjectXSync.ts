@@ -143,6 +143,7 @@ export function reconcileProjectXHistory(
         if(Object.entries(expected).some(([k,v])=>old[k]!==v))throw Error('Stream event would revise existing journal position');
         continue;
       }
+      if(appendOnly&&!trades.some(leg=>leg.accountId===position.accountId&&position.tradeIds.includes(leg.id)))throw Error('Stream event would backfill unrelated history');
       if (!existingPositionIds.has(projectionId)) newTradesImported += 1;
       insertPosition.run(
         projectionId,

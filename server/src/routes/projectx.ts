@@ -14,7 +14,7 @@ import { getDb } from '../db/connection';
 import {liveProviderEnabled,setLiveProviderEnabled} from '../db/live-preferences';
 import {backgroundProjectXImports} from '../services/ProjectXBackgroundImport';
 import {readImportWake} from '../services/ProjectXImportWake';
-import {streamImportRevision,verifyStreamLegs,clearStreamImport} from '../services/ProjectXStreamImport';
+import {streamImportRevision,verifyStreamLegs,clearStreamImport,invalidateStreamImport} from '../services/ProjectXStreamImport';
 
 type HonoEnv = {
   Bindings: Env;
@@ -323,6 +323,7 @@ projectx.post('/api/projectx/reset-setup', requiresLogin, async (c) => {
   if (activeSyncs.has(connectionId)) return c.json({ error: 'Wait for the current sync to finish before resetting setup' }, 409);
   if(hasCsvBinding(db,user.id,connectionId))return c.json({error:linkedMessage},409);
   const cleared = clearProjectXImport(db, user.id, connectionId);
+  clearStreamImport(db,connectionId);
   await pxConnDb.updateByBrokerConnectionId(db, connectionId, {
     selected_accounts: [], account_settings: {}, copytrade_config: null,
     last_full_sync_time: null, reinstated_order_keys: [],
@@ -391,6 +392,7 @@ projectx.post(
         return c.json({ error: 'No accounts selected for sync' }, 400);
       }
 
+      invalidateStreamImport(db,connectionId);
       // Import traffic yields to active trading. Do not start or commit
       // partial history when the shared budget defers provider traffic.
       const wait=projectXGeneralBudget.backgroundWait();
@@ -755,6 +757,7 @@ projectx.post('/api/projectx/clear', requiresLogin, async (c) => {
   try {
     if(hasCsvBinding(db,user.id,connectionId))return c.json({error:linkedMessage},409);
     const result = clearProjectXImport(db, user.id, connectionId);
+    clearStreamImport(db,connectionId);
     await pxConnDb.updateByBrokerConnectionId(db, connectionId, { last_full_sync_time: null, reinstated_order_keys: [] });
     return c.json({
       message: 'ProjectX imported data cleared. Your connection and account settings are unchanged.',
