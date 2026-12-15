@@ -51,10 +51,15 @@ function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
  return new Promise((resolve,reject)=>{
   if(!METHODS[hub]||signal?.aborted){reject(fault('Cancelled or invalid hub'));return;}
   let socket,ready=false,closed=false,seq=0,timer,ping,lastFrame=Date.now(),failure=null,terminal=null;
+  // A local SSE heartbeat says nothing about the upstream socket. Probe
+  // only a silent server ws transport. A pong is never a price or event.
+  let probing=false;
+  const inbound=()=>{lastFrame=Date.now();probing=false;};
   const pending=new Map();
   function finish(reason){
    if(closed)return;failure=safeError(reason);terminal=safeHubFailure(reason);closed=true;clearTimeout(timer);clearInterval(ping);
    signal?.removeEventListener('abort',abort);
+   socket?.off?.('pong',inbound);
    for(const p of pending.values()){clearTimeout(p.timer);p.reject(reason);}
    pending.clear();
    if(socket&&(socket.readyState===0||socket.readyState===1||socket.readyState===2)){try{if(typeof socket.terminate==='function')socket.terminate();else if(socket.readyState!==2)socket.close();}catch{}}
@@ -82,15 +87,27 @@ function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
     status===401||status===403?fault('Provider session rejected','session-revoked'):fault('WebSocket upgrade rejected (HTTP '+(Number.isInteger(status)?status:0)+')');
    finish(reason);response.destroy?.();
   });
+  const probeMarket=hub==='market'&&typeof socket.ping==='function'&&typeof socket.on==='function';
+  if(probeMarket)socket.on('pong',inbound);
   socket.onclose=e=>finish(fault('WebSocket closed (code '+(Number.isInteger(e.code)?e.code:0)+')'));
   socket.onmessage=e=>{
    try{
-    lastFrame=Date.now();
+    inbound();
     for(const frame of parseFrames(e.data)){
      if(!ready){
       if(!frame||typeof frame!=='object'||Array.isArray(frame)||frame.error||Object.keys(frame).length!==0){finish(fault('SignalR handshake rejected'));return;}
       ready=true;clearTimeout(timer);
-      ping=setInterval(()=>{if(hub==='user'&&Date.now()-lastFrame>45000){finish(fault('User stream heartbeat timed out'));return;}try{send({type:6});}catch{finish(fault('WebSocket ping failed'));}},15000);
+      ping=setInterval(()=>{
+       const quiet=Date.now()-lastFrame;
+       if(hub==='user'&&quiet>45000){finish(fault('User stream heartbeat timed out'));return;}
+       try{
+        if(probeMarket&&quiet>=45000){
+         if(probing){finish(fault('Market stream heartbeat timed out'));return;}
+         probing=true;socket.ping();
+        }
+        send({type:6});
+       }catch{finish(fault('WebSocket ping failed'));}
+      },15000);
       resolve({invoke,close,isOpen:()=>!closed,failureReason:()=>failure,terminal:()=>terminal});continue;
      }
      if(frame?.type===3){

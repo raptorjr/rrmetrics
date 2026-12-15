@@ -82,3 +82,55 @@ test('bounded diagnostics omit untrusted inputs and preserve explicit limits',()
  const s={managed:true,limitedUntil:90000,orderProjection:{reset(){}},positionProjection:{reset(){}}};
  assert.equal(resumeMirrorSession(s,100),90000);assert.equal(s.fastStale,true);
 });
+
+test('a half-open market websocket closes independently of the local HTTP path',{timeout:8000},async t=>{
+ const WS=require('ws'),{once}=require('node:events');
+ const {openHub}=require('./liveDiagnostics');
+ const server=new WS.WebSocketServer({host:'127.0.0.1',port:0,autoPong:false});
+ await once(server,'listening');
+ const endpoint='ws://127.0.0.1:'+server.address().port;
+ class Loopback extends WS{constructor(){super(endpoint);}}
+ let peer,hub;
+ server.on('connection',socket=>{
+  peer=socket;
+  socket.once('message',()=>socket.send('{}\x1e'));
+ });
+ try{
+  t.mock.timers.enable({apis:['Date','setInterval'],now:1000});
+  hub=await openHub('market','synthetic',new AbortController().signal,()=>assert.fail('No prices expected'),Loopback);
+  const ping=once(peer,'ping');
+  for(let i=0;i<3;i++)t.mock.timers.tick(15000);
+  await ping;
+  assert.equal(hub.isOpen(),true);
+  const response=await readLiveConnections(null,async()=>({ok:true,json:async()=>({connections:[]})}));
+  assert.deepEqual(response.connections,[]);
+  t.mock.timers.tick(15000);
+  assert.equal(hub.isOpen(),false);assert.equal(hub.terminal(),null);
+  assert.equal(hub.failureReason(),'Market stream heartbeat timed out');
+ }finally{
+  hub?.close();peer?.terminate();await new Promise(resolve=>server.close(resolve));
+ }
+});
+
+test('market and account changes across wake cannot inherit an old exact-contract price or execution scope',()=>{
+ const {accountGroups,resolveLiveSelection}=require('./liveProviderConnections');
+ const {practiceMarketReadiness}=require('./practiceMarketReadiness');
+ const accounts=[{id:7},{id:8}];
+ const groups=accountGroups([{id:'one'},{id:'two'}],{one:{snapshot:{accounts}},two:{snapshot:{accounts}}});
+ const now=Date.parse('2026-12-09T16:00:00Z');
+ const session={managed:true,fast:{baselineReady:true},orderProjection:{reset(){}},positionProjection:{reset(){}}};
+ let prior=null;
+ for(const [connectionId,accountId,root] of [['one',7,'MGC'],['two',7,'MNQ'],['two',8,'MGC']]){
+  const remembered={connectionId,accountId};
+  const old=resolveLiveSelection(groups,remembered);
+  resumeMirrorSession(session,now);
+  const current=resolveLiveSelection([...groups].reverse(),remembered);
+  assert.equal(current.selectionKey,old.selectionKey);
+  const id=root+'-fixture',series={price:100,contract:{id},livePriceObservation:{price:100,contractId:id,observedAt:now,receivedAt:now}};
+  assert.equal(practiceMarketReadiness(!session.fastStale,series,root,id,now).ready,false);
+  if(prior)assert.equal(practiceMarketReadiness(true,prior,root,id,now).ready,false);
+  assert.equal(practiceMarketReadiness(true,series,root,id,now).ready,true);
+  assert.equal(session.fast,null);
+  prior=series;
+ }
+});

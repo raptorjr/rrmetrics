@@ -1530,3 +1530,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 Bound Live read and relay stalls, recover ordinary outages without manual stream reconnection, preserve layout during retries and expose sanitized recovery timing. See [acceptance matrix](MOBILE-RECOVERY.md).
 
 - Mobile recovery also protects display preferences, local journal reads and saved ticket settings. A failed ticket read keeps entry paused while recovering the saved quantity and type. Existing device and provider gates remain required.
+
+- Detect half-open server market sockets with a control ping only after sustained inbound silence. Quiet healthy sockets remain subscribed. See MOBILE-RECOVERY.md for fixture timings and remaining physical checks.

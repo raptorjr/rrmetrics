@@ -89,3 +89,24 @@ test('logout immediately stops either hub and rejects pending operations',async(
   assert.deepEqual(hub.terminal(),{code:'session-revoked'});assert.equal(hub.isOpen(),false);
  }
 });
+
+test('silent market transport needs inbound evidence while a quiet market with pong stays connected',async t=>{
+ t.mock.timers.enable({apis:['Date','setInterval'],now:1000});
+ let socket,respond=true,probes=0,events=0;
+ class QuietSocket{
+  constructor(){socket=this;this.readyState=1;queueMicrotask(()=>this.onopen());}
+  on(name,fn){if(name==='pong')this.pong=fn;}
+  send(data){if(data.includes('protocol'))queueMicrotask(()=>this.onmessage({data:'{}\x1e'}));}
+  ping(){probes++;if(respond)this.pong();}
+  terminate(){this.readyState=3;}
+ }
+ const hub=await openHub('market','fixture',new AbortController().signal,()=>events++,QuietSocket);
+ try{
+  for(let i=0;i<8;i++)t.mock.timers.tick(15000);
+  assert.equal(hub.isOpen(),true);assert.ok(probes>0);assert.equal(events,0);
+  respond=false;
+  for(let i=0;i<6;i++)t.mock.timers.tick(15000);
+  assert.equal(hub.isOpen(),false);assert.equal(socket.readyState,3);
+  assert.equal(hub.failureReason(),'Market stream heartbeat timed out');assert.equal(hub.terminal(),null);
+ }finally{hub.close();}
+});

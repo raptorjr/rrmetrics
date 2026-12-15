@@ -119,9 +119,11 @@ async function freezeProbe(url,disconnect,reconnect){
  }finally{
   if(chrome.exitCode===null&&chrome.signalCode===null){
    const exit=new Promise(resolve=>chrome.once('exit',resolve));
-   chrome.kill();await exit;
+   const fallback=setTimeout(()=>chrome.kill(),4000);
+   try{await send('Browser.close').catch(()=>{});await exit;}
+   finally{clearTimeout(fallback);}
   }
-  fs.rmSync(profile,{recursive:true,force:true,maxRetries:3});
+  await fs.promises.rm(profile,{recursive:true,force:true,maxRetries:8,retryDelay:200});
  }
 }
 
@@ -186,7 +188,7 @@ async function run(engine){
   console.log('RECOVERY_RESULT',engine.name(),'HTTP interruptions, independent SSE, offline, loopback restart, browser relaunch',engine===chromium?'three real freezes':'');
  }finally{
   await context?.close();if(server.listening)await stop();
-  fs.rmSync(dir,{recursive:true,force:true});
+  await fs.promises.rm(dir,{recursive:true,force:true,maxRetries:8,retryDelay:200});
  }
 }
 run(process.argv.includes('--webkit')?webkit:chromium).catch(e=>{console.error(e);process.exitCode=1;});

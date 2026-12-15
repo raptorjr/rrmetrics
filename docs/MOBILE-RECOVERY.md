@@ -14,7 +14,7 @@ RESUME-06 coordinates foreground signals and timer gaps per document. A new obse
 |---|---|---|
 | Wedged headers/body despite abort and immediate network return | Three failures on b209105 code, all pass locally after change | WebKit process behavior |
 | Missed events, repeated wake, scope cancellation, silent User SSE, layout retry/denial, cooldown, trace privacy | Local Node regression suite passed | Physical lock and network handoff |
-| 30 s, 5/10/30 min, 4/12 h | Synthetic ordered minute suffix checks include forming OHLCV and reject wrong epoch or uncovered boundary. CI pending | No invented missing data. Long gaps use simulated data |
+| 30 s, 5/10/30 min, 4/12 h | Synthetic ordered minute suffix checks include forming OHLCV and reject wrong epoch or uncovered boundary. Passed Node CI in run 49612991824 | No invented missing data. Long gaps use simulated data |
 | Shared market collection, disconnects, subscriptions and stale tokens | Existing mock adapter, observed minute cache and warm baseline suites | Real overnight retention depends on authorization, market hours, provider and archive coverage |
 | All browsers absent, restart | Existing account demand store, read model and lease tests | Process-owned RAM can be lost. Never infer fresh balance or continuous candles after restart |
 | Projection, journal scope, realized/unrealized P/L and trading | Existing scoped mirror and PNL-01 tests. Fresh managed display never authorizes fast execution. Independent bind, quotes and preflight remain mandatory | No real order, live provider latency or execution claim |
@@ -34,4 +34,32 @@ The CI lifecycle jobs use a temporary persistent browser profile, loopback HTTP 
 
 ## Ticket and chart timing
 
-A stalled ticket preference read could leave controls loading, while rejection selected defaults. Keep entry disabled and retry a transient GET with the existing write queue intact. Neither a timeout nor a later response can silently choose a new quantity. No login or execution retry is added. Diagnostics distinguish chart-series initialization, entry-controls availability, account-current and fast-baseline. Entry controls remain subject to existing device authorization, review and per-action safety checks. The first two independent CDP cycles in run 49612991824 observed real freeze/resume events and zero timer progress. The third needs a disconnected listener as Chrome may still reach loopback. The rendered accessory recovery took 6339 ms in that run. The authenticated React test uses actual network loss and local server restart separately from CDP.
+A stalled ticket preference read could leave controls loading, while rejection selected defaults. Keep entry disabled and retry a transient GET with the existing write queue intact. Neither a timeout nor a later response can silently choose a new quantity. No login or execution retry is added. Diagnostics distinguish chart-series initialization, entry-controls availability, account-current and fast-baseline. Entry controls remain subject to existing device authorization, review and per-action safety checks. The first two independent CDP cycles in run 49612991824 observed real freeze/resume events and zero timer progress. Run 49613685155 also passed cycle three with the listener stopped while frozen, then restored. Chrome may still reach loopback during emulated loss. That job failed during profile cleanup, now using graceful close and bounded removal retries. The rendered accessory recovery took 6339 ms in that run. The authenticated React test uses actual network loss and local server restart separately from CDP.
+
+## Independent transport checks and acceptance boundaries
+
+| Path | Automated evidence | Limit |
+|---|---|---|
+| Upstream market WebSocket | Production openHub quiet socket regression failed before fix and passed afterward. After 45 seconds without a frame the server sends a WebSocket control ping, then closes on the next 15-second check without inbound evidence. Real loopback ws test disables pong. | A healthy transport does not prove fresh market data. No ping grants price freshness. |
+| Device and provider session | WebAuthn expiry/revocation, stored revision, rejected token and competing session tests. Repeated access denial must never loop through login. | Actual credential expiry, changed identity, disabled provider or competing login may still require owner action. |
+| Scope changes | Repeated recovery across two providers, colliding account IDs, different markets and fresh/stale marks. Earlier completions cannot grant a fast baseline. | Fixture selections use production selection and readiness helpers, not physical mobile gestures. |
+| Shared state | Rendered alert/drawing warning recovery and phone layout persistence in continuous-history-preview. Automatic retry is limited to read paths. Conflicting drawings and ambiguous mutations require reconciliation. | No replay of uncertain order or alert changes. Unacknowledged writes and edits lost to OS termination cannot be guaranteed durable. |
+| All consumers paused | CDP freezes both probe pages. Separate server tests verify demand deduplication, revocation, cache freshness and scheduled baseline barriers. | No full overnight wall-clock provider soak. An authenticated process restart uses a synthetic account and isolated SQLite. |
+| Trading | Practice readiness requires current account and a new valid exact-contract observation. No quote or chart fallback authorizes execution. Existing preflight, device grant, rate budgets, mutation locks and order checks remain in place. | No provider submission or production latency measurement. A failed direct login is not automatically repeated. |
+
+Reproduce with npm test, server type-check, client build and the CI browser commands in .github/workflows/ci.yml. Browser fixtures have no provisioned broker credentials. Keep the GitHub run of the tested commit as final authority for status.
+
+## Measurements · synthetic, milliseconds
+
+Run [49613685155](https://github.com/raptorjr/rrmetrics/actions/runs/49613685155), successful main job 152789628468. These are observations, not a service guarantee. Network restoration follows restart of the actual fixture HTTPS server at the original origin. Authorization persisted. The Live connection and account routes are mocked and the journal reads are deliberately interrupted once. No manual reload between loss and recovery.
+
+| Observation | Measured ms | Start |
+|---|---:|---|
+| Connection list, one verification | 13 | Online wake |
+| Managed current account | 15 | Online wake |
+| Chart execution history | 2025 | Online wake |
+| Journal history | 2029 | Online wake |
+| Journal statistics | 2029 | Online wake |
+| Both accessory warnings gone, rendered chart | 6367 | Failure injection stopped in separate chart fixture |
+
+Prior fixed refresh intervals were 30 s for statistics/history and 60 s for chart executions. A first transient failure now retries after 2 s with bounded backoff. No extra successful steady-state polls. Entry timing remains unmeasured on provider. The authenticated run deliberately uses a non-tradable synthetic account. The first satisfactory managed snapshot can restore ordinary readiness without waiting for an independent fast baseline. Do not interpret that as execution permission.
