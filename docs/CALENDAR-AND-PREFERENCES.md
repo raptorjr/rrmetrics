@@ -79,3 +79,10 @@ The Yearly view is present on the `development` branch and its GitHub Actions CI
 ### Compact calendar display
 
 Compact currency totals use two decimal places at absolute values of 1,000 or more (for example, $1.24K or -$1.24K in an English USD locale). Below that threshold the existing whole-unit display remains. The daily grid scrolls within narrow calendar tiles to preserve readable day cells rather than forcing the entire dashboard to scroll horizontally.
+
+
+## Economic calendar v1
+
+Shared profile-scoped impact/currency/category filters; defaults USD/Global high and medium, all categories. The ordinary Dashboard daily month view groups events into the same New York civil day bins as trades, including future dates. The folder uses the highest impact and a count; details use display preferences. No price-chart or Virtual/Review integration yet (no real-date requests from replay calendars). Categories are inferred, unknown titles use Misc. No claim of complete coverage from date ranges.
+
+The local SQLite collector is independent of broker access, opt-in after source permission acknowledgement, uses the official Forex Factory weekly JSON endpoint hourly with bounded response, timeout and Retry-After, retains previously saved events, and hides missing upcoming weekly entries only within an overlapping successful snapshot. Historical CSV import supports the documented Hanover chronological UTC headers, strict explicit timestamps, atomic validation, idempotent exact title/currency/time merge and preservation of nonempty actual values. No historical bulk downloads or data are bundled. Source terms restrict copying; permission for automated retention and third-party archive use must be established by the operator. Actual archive encoding and impact/date variants require real-file acceptance. Schedule revision history and point-in-time coverage still need work before Virtual integration; no inferred historical availability.

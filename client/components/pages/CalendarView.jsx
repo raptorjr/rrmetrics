@@ -1,4 +1,5 @@
 const ReplayTradeReview=require('../shared/ReplayTradeReview');
+const {NewsFolder,NewsDayDialog,useEconomicCalendarMonth}=require('../shared/EconomicCalendarNews');
 const {calendarReviewIdentity,calendarReviewGroups,calendarReviewSelection}=require('../../utils/calendarReview');
 const {calendarKey,calendarMonthDays,monthWeeks,formatVirtualKey}=require('../../utils/tradeChronology');
 const React = require("react");
@@ -374,6 +375,7 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
   const latestVirtualSequence=virtualPeriods?.at(-1)?.sequence||1;
   const [virtualCursor,setVirtualCursor]=useState(latestVirtualSequence);
   const [selectedDay, setSelectedDay] = useState(null);
+  const [newsDay,setNewsDay]=useState(null);
   const [selectedNoteDate, setSelectedNoteDate] = useState(null);
   const dailyData = groupTradesByDate(trades);
 
@@ -382,8 +384,10 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
   const year=virtual?Math.floor((cursor-1)/12)+1:currentDate.getFullYear();
   const month=virtual?(cursor-1)%12:currentDate.getMonth();
   const latestYear=Math.floor((latestVirtualSequence-1)/12)+1;
+  // No real-date requests from Virtual or Backtesting until replay-safe projection exists.
+  const news=useEconomicCalendarMonth(!virtual&&!readOnly&&viewMode==='daily',year,month);
   const navigateMonth=(y,m)=>{
-    setSelectedDay(null);
+    setSelectedDay(null);setNewsDay(null);
     if(virtual)setVirtualCursor(Math.max(1,Math.min(latestVirtualSequence,(y-1)*12+m+1)));
     else setCurrentDate(new Date(y,m,1));
   };
@@ -499,6 +503,7 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
           month={month}
           virtualPeriods={virtualPeriods}
           currentVirtualDay={currentVirtualDay}
+          newsDays={news?.days} onOpenNews={setNewsDay}
           dailyData={dailyData}
           onSelectDay={setSelectedDay}
           onOpenNote={readOnly?undefined:setSelectedNoteDate}
@@ -536,6 +541,8 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
         />
       )}
 
+      {!virtual&&!readOnly&&viewMode==='daily'&&news&&(news.error||news.status?.error||news.status?.count===0||!Object.keys(news.days||{}).some(key=>key.startsWith(calendarKey(year,month,1).slice(0,7))))&&<p className="mt-2 text-xs text-text-muted">{news.error?'Economic calendar unavailable; saved events may be out of date.':news.status?.error?'Economic calendar refresh failed; showing saved events.':'No matching saved economic events for this month. Coverage may be incomplete.'}</p>}
+      {newsDay&&news&&<NewsDayDialog events={news.days?.[newsDay]||[]} onClose={()=>setNewsDay(null)}/>}
       {!readOnly&&selectedNoteDate && <DailyNotePopup dateKey={selectedNoteDate} dailyNotes={dailyNotes || []} onClose={() => setSelectedNoteDate(null)} onSave={onSaveNote} onDelete={onDeleteNote} />}
       {selectedDay && (
         <DayDetailPanel
@@ -590,7 +597,7 @@ const DailyNotePopup = ({ dateKey, dailyNotes, onClose, onSave, onDelete }) => {
 };
 
 // --- Daily Calendar (original view) ---
-const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyNotes, onOpenAddTrade,virtualPeriods=null,currentVirtualDay=null }) => {
+const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyNotes, onOpenAddTrade,virtualPeriods=null,currentVirtualDay=null,newsDays={},onOpenNews }) => {
   const virtual=virtualPeriods!==null;
   const weeks=monthWeeks(calendarMonthDays(year,month,virtualPeriods));
 
@@ -642,7 +649,7 @@ const DailyCalendar = ({ year, month, dailyData, onSelectDay, onOpenNote, dailyN
                   className={`h-24 rounded-lg border p-2 ${bgClass} ${isFuture ? 'opacity-60' : 'cursor-pointer hover:brightness-110'} transition-all group relative ${isToday ? 'ring-2 ring-accent ring-inset border-accent' : 'border-border'}`}
                   onClick={() => !isFuture && onSelectDay(slot.dateKey)}>
                   <div className="flex items-center justify-between">
-                    <span className={`text-xs font-medium ${isToday ? 'text-accent' : 'text-text-primary'}`}>{slot.day}</span>
+                    <div className="inline-flex items-center gap-1 min-w-0"><span className={`text-xs font-medium ${isToday ? 'text-accent' : 'text-text-primary'}`}>{slot.day}</span>{!virtual&&onOpenNews&&<NewsFolder events={newsDays[slot.dateKey]} day={slot.dateKey} onOpen={onOpenNews}/>}</div>
                     <div className="flex items-center gap-1">
                       {onOpenNote&&<button type="button"
                         className={`absolute bottom-1.5 right-1.5 transition-opacity w-5 h-5 rounded flex items-center justify-center text-xs ${isFuture ? 'hidden' : hasNote ? 'text-accent opacity-100' : 'text-text-secondary opacity-0 group-hover:opacity-100'} hover:bg-accent/15`}
