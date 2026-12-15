@@ -391,7 +391,7 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
     if(virtual)setVirtualCursor(Math.max(1,Math.min(latestVirtualSequence,(y-1)*12+m+1)));
     else setCurrentDate(new Date(y,m,1));
   };
-  const resetMonth=()=>{setSelectedDay(null);if(virtual)setVirtualCursor(latestVirtualSequence);else setCurrentDate(new Date());};
+  const resetMonth=()=>{setSelectedDay(null);setNewsDay(null);if(virtual)setVirtualCursor(latestVirtualSequence);else setCurrentDate(new Date());};
   const dayLabel=key=>virtual?formatVirtualKey(key):null;
   const realizedDay=key=>{if(!virtual||instrumentFiltered)return null;const [y,m,d]=key.split('-').map(Number);return calendarMonthDays(y,m-1,virtualPeriods).find(day=>day.day===d)||null;};
   const activeMonth=virtualPeriods?.find(p=>p.sequence===cursor);
@@ -541,7 +541,7 @@ const CalendarView = ({ trades, dailyNotes, onSaveNote, onDeleteNote, tags, stra
         />
       )}
 
-      {!virtual&&!readOnly&&viewMode==='daily'&&news&&(news.error||news.status?.error||news.status?.count===0||!Object.keys(news.days||{}).some(key=>key.startsWith(calendarKey(year,month,1).slice(0,7))))&&<p className="mt-2 text-xs text-text-muted">{news.error?'Economic calendar unavailable; saved events may be out of date.':news.status?.error?'Economic calendar refresh failed; showing saved events.':'No matching saved economic events for this month. Coverage may be incomplete.'}</p>}
+      {!virtual&&!readOnly&&viewMode==='daily'&&news&&(news.error||news.status?.error||(news.feedEnabled&&(!news.status?.lastSuccess||Date.now()-news.status.lastSuccess>7200000))||news.status?.count===0||!Object.keys(news.days||{}).some(key=>key.startsWith(calendarKey(year,month,1).slice(0,7))))&&<p className="mt-2 text-xs text-text-muted">{news.error?'Economic calendar unavailable; saved events may be out of date.':news.status?.error?'Economic calendar refresh failed; showing saved events.':news.feedEnabled&&(!news.status?.lastSuccess||Date.now()-news.status.lastSuccess>7200000)?'Economic calendar is awaiting a fresh weekly update.':'No matching saved economic events for this month. Coverage may be incomplete.'}</p>}
       {newsDay&&news&&<NewsDayDialog events={news.days?.[newsDay]||[]} onClose={()=>setNewsDay(null)}/>}
       {!readOnly&&selectedNoteDate && <DailyNotePopup dateKey={selectedNoteDate} dailyNotes={dailyNotes || []} onClose={() => setSelectedNoteDate(null)} onSave={onSaveNote} onDelete={onDeleteNote} />}
       {selectedDay && (

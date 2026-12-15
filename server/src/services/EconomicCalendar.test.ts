@@ -1,0 +1,60 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {readFileSync} from 'node:fs';
+import {DEFAULT_FILTERS,OPTIONS} from '../../../shared/economicCalendar.js';
+import {parseArchive,parseWeekly,storeEvents,calendarEvents,calendarStatus,saveCalendarSettings,collectWeekly,HOUR,FEED_URL,readCalendarSettings} from './EconomicCalendar';
+const now=Date.parse('2026-12-15T12:00:00Z');
+const sample={title:'Core CPI m/m',country:'USD',date:'2026-12-15T08:30:00-05:00',impact:'High',forecast:'0.2%',previous:'0.3%'};
+const csv='Date,Time,Currency,Impact,Description,Actual,Forecast,Previous,FF event ID#,Group ID#\n2026-12-15,13:30,USD,High,Core CPI m/m,0.1%,0.2%,0.3%,12,5\n';
+function fixture(){
+ const db=new Database(':memory:');db.pragma('foreign_keys=ON');
+ const schema=readFileSync(new URL('../db/schema.sql',import.meta.url),'utf8');
+ db.exec('CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES (\'one\'),(\'two\');');
+ db.exec(schema.slice(schema.indexOf('CREATE TABLE IF NOT EXISTS economic_calendar_preferences')));
+ return db;
+}
+test('offset timestamps, UTC archive headers, impact and category normalization',()=>{
+ const a=parseWeekly([sample])[0],b=parseArchive(csv)[0];
+ assert.equal(a.scheduledMs,Date.parse('2026-12-15T13:30Z'));assert.equal(a.id,b.id);assert.equal(b.actual,'0.1%');assert.equal(b.category,'Inflation');
+ assert.equal(parseWeekly([{...sample,country:'ALL',impact:'Holiday'}])[0].currency,'GLOBAL');
+ assert.throws(()=>parseWeekly([{...sample,date:'2026-12-15T08:30:00'}]));
+ assert.throws(()=>parseWeekly([{...sample,impact:'constructor'}]));
+ assert.throws(()=>parseArchive(csv.replace('13:30','25:30')));
+});
+test('local archive and feed merge without losing actual values, owner and filters isolated',()=>{
+ const db=fixture();try{
+  assert.equal(readCalendarSettings(db,'one').feedEnabled,false);
+  assert.equal(saveCalendarSettings(db,'one',{filters:DEFAULT_FILTERS,feedEnabled:true}),null);
+  assert.ok(saveCalendarSettings(db,'one',{filters:DEFAULT_FILTERS,feedEnabled:true,permissionConfirmed:true}));
+  storeEvents(db,'one',parseArchive(csv),now);
+  storeEvents(db,'one',parseWeekly([sample]),now+HOUR);
+  assert.equal(calendarStatus(db,'one').count,1);
+  assert.equal(calendarEvents(db,'one',now,now+86400000)[0].actual,'0.1%');
+  assert.equal(calendarStatus(db,'two').count,0);
+  saveCalendarSettings(db,'one',{filters:{...DEFAULT_FILTERS,currencies:[]},feedEnabled:true});
+  assert.deepEqual(calendarEvents(db,'one',now,now+86400000),[]);
+  assert.equal(calendarStatus(db,'one').count,1);
+  assert.ok(saveCalendarSettings(db,'one',{filters:OPTIONS,feedEnabled:false}));
+  assert.equal(calendarEvents(db,'one',now,now+86400000).length,1);
+ }finally{db.close();}
+});
+test('collector uses one hourly download, preserves past events and handles retry and restart',async()=>{
+ const db=fixture();try{
+  let requests=0;
+  const fetcher:typeof fetch=async(url)=>{assert.equal(url,FEED_URL);requests++;return new Response(JSON.stringify([sample]));};
+  assert.equal(await collectWeekly(db,'one',fetcher,now),false);
+  saveCalendarSettings(db,'one',{filters:DEFAULT_FILTERS,feedEnabled:true,permissionConfirmed:true});
+  assert.equal(await collectWeekly(db,'one',fetcher,now),true);
+  assert.equal(await collectWeekly(db,'one',fetcher,now+1000),false);
+  assert.equal(requests,1);
+  const fail:typeof fetch=async()=>new Response('',{status:429,headers:{'Retry-After':'7200'}});
+  assert.equal(await collectWeekly(db,'one',fail,now+HOUR),false);
+  assert.equal(calendarStatus(db,'one').nextAttempt,now+3*HOUR);
+  assert.equal(calendarStatus(db,'one').count,1);
+  assert.equal(await collectWeekly(db,'one',fetcher,now+2*HOUR),false);
+  assert.equal(await collectWeekly(db,'one',fetcher,now+3*HOUR),true);
+  assert.equal(calendarStatus(db,'one').count,1);
+  assert.equal(calendarStatus(db,'one').error,null);
+ }finally{db.close();}
+});

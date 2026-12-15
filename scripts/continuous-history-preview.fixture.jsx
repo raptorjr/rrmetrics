@@ -213,7 +213,11 @@ function Fixture() {
   </>;
 }
 
+const CalendarView=require('../client/components/pages/CalendarView');
+const EconomicCalendarSettings=require('../client/components/settings/EconomicCalendarSettings');
+function CalendarFixture(){const [virtual,setVirtual]=React.useState(false);return <><button onClick={()=>setVirtual(v=>!v)}>Toggle virtual calendar</button><EconomicCalendarSettings/><CalendarView key={String(virtual)} trades={[]} dailyNotes={[]} tags={[]} readOnly={virtual} virtualPeriods={virtual?[]:null}/></>;}
+const calendarMode=new URLSearchParams(location.search).has('calendar');
 const atrMode=new URLSearchParams(location.search).get('atr');
-createRoot(document.getElementById('root')).render(atrMode
+createRoot(document.getElementById('root')).render(calendarMode?<CalendarFixture/>:atrMode
   ? <MobilePersistenceFixture mobile={atrMode==='phone'} shortRange />
   : <Fixture />);

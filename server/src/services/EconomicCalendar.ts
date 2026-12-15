@@ -22,9 +22,9 @@ export function classify(title:string){
  return 'Misc';
 }
 function event(row:{title:unknown;currency:unknown;impact:unknown;timestamp:unknown;forecast?:unknown;previous?:unknown;actual?:unknown;archiveId?:unknown},source:Event['source']):Event{
- const title=text(row.title),currency=text(row.currency,10)?.toUpperCase(),impact=impactOf(row.impact);
+ const title=text(row.title),rawCurrency=text(row.currency,10)?.toUpperCase(),currency=rawCurrency==='ALL'?'GLOBAL':rawCurrency,impact=impactOf(row.impact);
  const stamp=typeof row.timestamp==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(row.timestamp)?Date.parse(row.timestamp):NaN;
- if(!title||!currency||!OPTIONS.currencies.includes(currency)||!impact||!Number.isFinite(stamp)||stamp<Date.UTC(2007,0,1)||stamp>Date.UTC(2100,0,1))throw Error('Invalid event fields or timestamp');
+ if(!title||!currency||!OPTIONS.currencies.includes(currency)||!OPTIONS.impacts.includes(impact)||!Number.isFinite(stamp)||stamp<Date.UTC(2007,0,1)||stamp>Date.UTC(2100,0,1))throw Error('Invalid event fields or timestamp');
  const id=createHash('sha256').update(JSON.stringify([currency,title.toLowerCase().replace(/\s+/g,' '),stamp])).digest('hex');
  return {id,scheduledMs:stamp,title,currency,impact,category:classify(title),forecast:text(row.forecast,100)||null,previous:text(row.previous,100)||null,actual:text(row.actual,100)||null,source,archiveId:text(row.archiveId,64)||null};
 }

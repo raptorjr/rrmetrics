@@ -779,6 +779,25 @@ async function verifyPreview() {
     await page.waitForFunction(()=>{const w=window.mobilePersistenceWidget?.();return w&&w.getTimeframe()==='5m'&&w.isIndicatorLegendCollapsed()&&w.getChart().getActiveIndicators().some(i=>i.id==='ema');});
     await page.getByRole('button',{name:'Close mobile persistence fixture'}).click();
     assert.deepEqual(errors, []);
+    await page.setViewportSize({width:1440,height:900});
+    let calendarCalls=0;
+    const filters=require('../shared/economicCalendar').DEFAULT_FILTERS,calendarStatus={count:2,earliest:Date.now(),latest:Date.now(),lastSuccess:Date.now(),error:null};
+    await page.route('**/api/economic-calendar/**',async route=>{
+      if(route.request().url().includes('/settings'))return route.fulfill({json:{filters,feedEnabled:false,status:calendarStatus}});
+      calendarCalls++;
+      return route.fulfill({json:{events:[{id:'a',scheduledMs:Date.now(),title:'Fixture CPI',currency:'USD',impact:'high',category:'Inflation',actual:'1%',source:'archive'},{id:'b',scheduledMs:Date.now(),title:'Fixture PMI',currency:'USD',impact:'medium',category:'Business Surveys',source:'weekly'}],status:calendarStatus,feedEnabled:false}});
+    });
+    await page.goto('http://preview.test/?calendar');
+    await page.getByRole('heading',{name:'Economic Calendar',exact:true}).waitFor();
+    await page.getByRole('group',{name:'Expected impact'}).getByLabel('High',{exact:true}).waitFor();
+    const folder=page.locator('[data-rr-news-folder]');await folder.waitFor();
+    await folder.click();const newsDialog=page.getByRole('dialog',{name:'Economic events'});
+    await newsDialog.getByText('USD · Fixture CPI',{exact:true}).waitFor();
+    await newsDialog.getByText('Actual: 1%',{exact:true}).waitFor();
+    await newsDialog.getByRole('button',{name:'Close',exact:true}).click();
+    const calls=calendarCalls;await page.getByRole('button',{name:'Toggle virtual calendar'}).click();
+    await folder.waitFor({state:'detached'});assert.equal(calendarCalls,calls);
+    assert.deepEqual(errors,[]);
     await page.close();
     await require('./atr-legend-preview.cjs')(browser, output);
   } finally {
