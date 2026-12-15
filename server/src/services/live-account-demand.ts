@@ -9,6 +9,7 @@ export class LiveAccountDemand{
  private grants=new Map<string,Grant>();
  private revisions=new Map<string,number>();
  private running=new Set<string>();
+ private nextRevision=0;
  private source(s:Scope){return JSON.stringify([s.owner,s.sourceId]);}
  private key(s:Scope,device:string){return JSON.stringify([s.owner,s.sourceId,device]);}
  constructor(private now=Date.now){}
@@ -21,6 +22,7 @@ export class LiveAccountDemand{
  retain(scope:Scope,device:string,expiresAt:number,authorized:()=>boolean,websocket:boolean,refresh:()=>Promise<void>){
   this.sweep();const k=this.key(scope,device);
   if(!device||!Number.isFinite(expiresAt)||expiresAt<=this.now()||!allowed(authorized)||!this.grants.has(k)&&this.grants.size>=128)return false;
+  const source=this.source(scope);if(!this.revisions.has(source))this.revisions.set(source,++this.nextRevision);
   this.grants.set(k,{...scope,device,until:Math.min(expiresAt,this.now()+ACCOUNT_RESUME_GRACE_MS),authorized,websocket,refresh});return true;
  }
  release(scope:Scope,device:string){this.grants.delete(this.key(scope,device));}
@@ -29,7 +31,7 @@ export class LiveAccountDemand{
  revision(scope:Scope){return this.revisions.get(this.source(scope))??0;}
  invalidate(scope:Scope){
   if(!this.active(scope))return;
-  const k=this.source(scope);this.revisions.set(k,this.revision(scope)+1);
+  const k=this.source(scope);this.revisions.set(k,++this.nextRevision);
  }
  // At most one job per source; the existing mirror admission/cooldown
  // remains the final provider budget gate. Polls never create browser grants.

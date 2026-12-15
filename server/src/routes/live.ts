@@ -45,6 +45,7 @@ import { passkeyLiveEnabled,liveRequestAuthorized,liveTradingExpiresAt,revokePas
 import { DEVICE_COOKIE,readDeviceSession } from '../middleware/device-auth';
 import {chartViewLeases,validChartView} from '../services/chart-view-leases';
 import {LiveAccountDemand,currentAccountObservation} from '../services/live-account-demand';
+import {LiveAccountReadModel} from '../services/live-account-read-model';
 import {WarmChartBaselines} from '../services/warm-chart-baselines';
 import {recentLiveHistory} from '../services/recent-live-history';
 const warmChartBaselines=new WarmChartBaselines(recentLiveHistory);
@@ -137,8 +138,9 @@ const mirrorActive=new Set<string>(),mirrorNext=new Map<string,{until:number;sou
 // browsers during the same provider refresh interval. Never renew their age.
 type MirrorOutcome={status:200;response:Record<string,unknown>}|{status:401|403|409|502;error:string}|{status:429;code:'mirror_cooldown'|'provider_rate_limited';retryAfterMs:number;endpoint?:string};
 const mirrorFlights=new SharedRefresh<MirrorOutcome>();
-const mirrorResponses=new Map<string,{owner:string;token:string;monitorKey:string;at:number;until:number;revision:number;response:Record<string,unknown>}>();
-const retainedUserHubs=new Map<string,{owner:string;lease:NonNullable<ReturnType<typeof projectXUserSessions.acquire>>;authorized:()=>boolean;ready:boolean}>();
+const mirrorResponses=new Map<string,{owner:string;token:string;monitorKey:string;at:number;until:number;revision:number;startedAt:number;response:Record<string,unknown>}>();
+const retainedUserHubs=new Map<string,{owner:string;version:string;monitorKey:string;lease:NonNullable<ReturnType<typeof projectXUserSessions.acquire>>;authorized:()=>boolean;ready:boolean;model:LiveAccountReadModel}>();
+const mirrorRejectedTokens=new Map<string,string>();
 function sweepAccountHubs(){
  for(const [id,h] of retainedUserHubs)if(!h.authorized()||h.ready&&!h.lease.current()){
   accountDemand.invalidate({owner:h.owner,sourceId:id});h.lease.release();retainedUserHubs.delete(id);
@@ -327,13 +329,15 @@ live.post('/api/live/mirror-events',async c=>{
    // detached login, new competing session, or replay of old events.
    const demandScope={owner:ownerId,sourceId:id};
    sweepAccountHubs();
-   if(accountDemand.active(demandScope,true)&&!retainedUserHubs.has(id)&&hub.isOpen()){
-    const keep=()=>accountDemand.active(demandScope,true)&&providerAuthorized();
-    const retained=projectXUserSessions.acquire({key:userHubKey,owner:ownerId,sourceId:id,version:encryptedToken,token,accounts:known.monitored,providerAuthorized},keep,(target)=>{
+   const seed=mirrorResponses.get(id),monitorKey=JSON.stringify(monitorIds(db,id));
+   if(accountDemand.active(demandScope,true)&&!retainedUserHubs.has(id)&&hub.isOpen()&&seed?.owner===ownerId&&seed.token===encryptedToken&&seed.monitorKey===monitorKey){
+    const model=new LiveAccountReadModel(seed.response);
+    const keep=()=>accountDemand.active(demandScope,true)&&providerAuthorized()&&JSON.stringify(monitorIds(db,id))===monitorKey;
+    const retained=projectXUserSessions.acquire({key:userHubKey,owner:ownerId,sourceId:id,version:encryptedToken,token,accounts:known.monitored,providerAuthorized},keep,(target,args)=>{
      if(target==='GatewayLogout')expireLiveProviderToken(db,id,encryptedToken);
-     accountDemand.invalidate(demandScope);
+     if(!model.event(target,args))accountDemand.invalidate(demandScope);
     },true);
-    if(retained){const entry={owner:ownerId,lease:retained,authorized:keep,ready:false};retainedUserHubs.set(id,entry);void retained.ready.then(()=>{entry.ready=true;sweepAccountHubs();}).catch(()=>{if(retainedUserHubs.get(id)===entry){retained.release();retainedUserHubs.delete(id);accountDemand.invalidate(demandScope);}});}
+    if(retained){const entry={owner:ownerId,version:encryptedToken,monitorKey,lease:retained,authorized:keep,ready:false,model};retainedUserHubs.set(id,entry);void retained.ready.then(()=>{entry.ready=true;sweepAccountHubs();}).catch(()=>{if(retainedUserHubs.get(id)===entry){retained.release();retainedUserHubs.delete(id);accountDemand.invalidate(demandScope);}});}
    }
    if(!events.revoked()&&authorized()&&hub.isOpen())await send('connected');let last=Date.now(),lastUnknown=0;
    while(!controller.signal.aborted&&hub.isOpen()&&authorized()&&providerAuthorized()&&!events.revoked()){
@@ -367,14 +371,17 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
  // scope joins this promise. Individual disconnects cannot cancel it.
  const scope=JSON.stringify([owner,encryptedToken,monitorKey]),demandScope={owner,sourceId:id};
  return mirrorFlights.run(id,scope,async():Promise<MirrorOutcome>=>{
-  const revision=accountDemand.revision(demandScope);
+  const revision=accountDemand.revision(demandScope),startedAt=performance.now();
+  const retained=retainedUserHubs.get(id),model=retained?.owner===owner&&retained.version===encryptedToken&&retained.monitorKey===monitorKey?retained.model:null;
+  const barrier=model?.barrier()??null;
   if(!allowed())return {status:403,error:'Live account demand revoked.'};
   mirrorActive.add(id);
   let delay=10_000,source:'local'|'provider'='local',endpoint:string|undefined;
   try{
    const token=await decrypt(encryptedToken,encryptionKey);
    if(!allowed())return {status:403,error:'Live account demand revoked.'};
-   const result=await readProjectXMirror(token,AbortSignal.timeout(60_000),mirrorProjectXFetch,Date.now,monitored,mirrorAccounts.get(id)?.historyAfter??null);
+   const authorizedFetch:typeof fetch=async(input,init)=>{if(!allowed())throw new MirrorError(502,'Live account demand revoked.');return mirrorProjectXFetch(input,init);};
+   const result=await readProjectXMirror(token,AbortSignal.timeout(60_000),authorizedFetch,Date.now,monitored,mirrorAccounts.get(id)?.historyAfter??null);
    delay=result.minPollMs;
    const current=await brokerDb.findById(db,id);
    if(!allowed()||!current||current.owner!==owner||current.broker!=='projectx'||!liveProviderEnabled(db,id))return {status:403,error:'Live access has been revoked.'};
@@ -393,15 +400,21 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
    if(result.history&&allowedAccounts.has(result.history.accountId))histories.set(result.history.accountId,result.history);
    const response={...publicResult,accounts,histories:[...histories.values()],managementAnchors:managementAnchors.map(publicManagementAnchor)};
    if(mirrorResponses.size>=128&&!mirrorResponses.has(id))mirrorResponses.delete(mirrorResponses.keys().next().value!);
-   mirrorResponses.set(id,{owner,token:encryptedToken,monitorKey,at:Date.now(),until:Date.now()+delay,revision,response});
+   const currentHub=retainedUserHubs.get(id);
+   if(currentHub?.owner===owner&&currentHub.version===encryptedToken&&currentHub.monitorKey===monitorKey)currentHub.model.publish(response,currentHub.model===model?barrier:null);
+   mirrorResponses.set(id,{owner,token:encryptedToken,monitorKey,at:Date.now(),until:Date.now()+delay,revision,startedAt,response});
+   mirrorRejectedTokens.delete(id);
    return {status:200,response};
   }catch(e){
+   accountDemand.invalidate(demandScope);
    if(e instanceof ProjectXBudgetError){delay=e.retryAfterMs;source=e.source;endpoint=e.source==='provider'?e.route:undefined;return {status:429,code:source==='provider'?'provider_rate_limited':'mirror_cooldown',retryAfterMs:delay,endpoint};}
    if(e instanceof MirrorError){
     if(e.status===429){delay=e.retryAfterMs??60_000;source='provider';endpoint=e.endpoint;return {status:429,code:'provider_rate_limited',retryAfterMs:delay,endpoint};}
     if(e.status===401){
      if(liveStoredTokenState(db,id,encryptedToken)==='renewed')return {status:409,error:'Stored provider session renewed; refresh again.'};
      if(e.providerStatus===401)expireLiveProviderToken(db,id,encryptedToken);
+     if(mirrorRejectedTokens.size>=128&&!mirrorRejectedTokens.has(id))mirrorRejectedTokens.delete(mirrorRejectedTokens.keys().next().value!);
+     mirrorRejectedTokens.set(id,encryptedToken);
      return {status:401,error:'Stored journal session rejected.'};
     }
    }
@@ -414,7 +427,7 @@ async function refreshManagedAccount(db:Db,encryptionKey:string,owner:string,id:
  const scope={owner,sourceId:id};
  if(!accountDemand.active(scope)||mirrorActive.has(id)||(mirrorNext.get(id)?.until??0)>Date.now())return;
  const connection=await brokerDb.findById(db,id),px=await pxConnDb.findByBrokerConnectionId(db,id);
- if(!connection||connection.owner!==owner||connection.broker!=='projectx'||!px?.access_token||!liveProviderEnabled(db,id)||!liveStoredTokenCurrent(db,id,px.access_token)||!accountDemand.active(scope))return;
+ if(!connection||connection.owner!==owner||connection.broker!=='projectx'||!px?.access_token||mirrorRejectedTokens.get(id)===px.access_token||!liveProviderEnabled(db,id)||!liveStoredTokenCurrent(db,id,px.access_token)||!accountDemand.active(scope))return;
  const encryptedToken=px.access_token,monitored=monitorIds(db,id),monitorKey=JSON.stringify(monitored);
  const allowed=()=>accountDemand.active(scope)&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,encryptedToken)&&JSON.stringify(monitorIds(db,id))===monitorKey;
  if(!allowed()||mirrorActive.has(id)||(mirrorNext.get(id)?.until??0)>Date.now())return;
@@ -452,14 +465,18 @@ live.post('/api/live/mirror',async c=>{
  const managed=!!device&&expiresAt!==null&&accountDemand.retain(demandScope,device,expiresAt,retainAuthorized,body.transport==='websocket',()=>refreshManagedAccount(db,c.env.ENCRYPTION_KEY,owner,id));
  const cooldown=mirrorNext.get(id),cached=mirrorResponses.get(id);
  const matching=!!cached&&cached.owner===owner&&cached.token===encryptedToken&&cached.monitorKey===monitorKey;
- const managedResponse=(response:Record<string,unknown>,current:boolean)=>c.json({...response,managedSnapshot:true,managedCurrent:current,sharedSnapshot:true,nextPollMs:1000});
+ const managedResponse=(response:Record<string,unknown>,current:boolean)=>{
+  const retained=retainedUserHubs.get(id),model=retained?.owner===owner&&retained.version===encryptedToken&&retained.monitorKey===monitorKey&&retained.model.matches(response)?retained.model:null;
+  return c.json({...response,managedSnapshot:true,managedCurrent:current&&(!model||model.safe()),managedView:model?.project()??null,sharedSnapshot:true,nextPollMs:1000});
+ };
+ if(managed&&mirrorRejectedTokens.get(id)===encryptedToken)return c.json({error:'Stored journal session rejected.'},401);
  // A warm managed reader never waits for the provider or starts a parallel
  // refresh. The scheduler owns subsequent provider requests.
  if(managed&&matching&&cached){return managedResponse(cached.response,cooldown?.source!=='provider'&&currentAccountObservation(cached,accountDemand.revision(demandScope),now));}
  const reuse=(response:Record<string,unknown>,until:number)=>c.json({...response,sharedSnapshot:true,nextPollMs:Math.max(1000,until-Date.now()),minPollMs:Math.max(1000,until-Date.now())});
  if(cached&&cached.owner===owner&&cached.token===encryptedToken&&cached.until>now&&cooldown?.source!=='provider'&&cached.monitorKey===monitorKey)return reuse(cached.response,cached.until);
  if(cooldown&&cooldown.until>now&&!mirrorActive.has(id))return limited(cooldown.source==='provider'?'provider_rate_limited':'mirror_cooldown',cooldown.until-now,cooldown.endpoint);
- const flight=refreshAccountMirror(db,c.env.ENCRYPTION_KEY,id,owner,px,encryptedToken,monitored,monitorKey,()=>authorized()||accountDemand.active({owner,sourceId:id}));
+ const flight=refreshAccountMirror(db,c.env.ENCRYPTION_KEY,id,owner,px,encryptedToken,monitored,monitorKey,()=>authorized()||accountDemand.active(demandScope)&&liveProviderEnabled(db,id)&&liveStoredTokenCurrent(db,id,encryptedToken)&&JSON.stringify(monitorIds(db,id))===monitorKey);
  if(!flight)return limited('mirror_busy',2000);
  const result=await flight.promise;
  if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access has been revoked.'},403);
