@@ -32,6 +32,6 @@ export class WarmChartBaselines{
   if(!p||p.version!==scope.version||!s||s.invalid||s.candidateFromMs>p.through||s.capturedAtMs<p.through)return null;
   const bars=[...p.bars.filter(b=>b.time*1000<p.through),...s.bars.filter(b=>b.time*1000>=p.through)].slice(-MAX_BARS);
   if(!bars.length)return null;
-  return {contractId:scope.contractId,bars,requestedEndAt:s.capturedAtMs,receivedAt:s.capturedAtMs,observedEpoch:s.epoch,archiveStatus:p.archiveStatus};
+  return {contractId:scope.contractId,bars,requestedEndAt:s.capturedAtMs,receivedAt:s.capturedAtMs,observedEpoch:s.epoch,observedFromMs:p.through,archiveStatus:p.archiveStatus};
  }
 }

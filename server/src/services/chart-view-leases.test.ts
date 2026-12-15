@@ -6,9 +6,9 @@ import {createProjectXNoticeBuffer} from './ProjectXSharedMarketAdapter';
 const scope={owner:'owner',sourceId:'source'},market:MarketScope={...scope,provider:'fixture',identity:'identity'};
 const phone='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',desktop='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const flush=()=>new Promise<void>(resolve=>setImmediate(resolve));
-function fixture(){
+function fixture(graceMs=240000){
  let now=61000,opened=0,closed=0,emit:(e:AdapterEvent)=>void=()=>{};
- const sets:string[][]=[],hub=new SharedMarketHub(()=>now),views=new ChartViewLeases(()=>now,240000);
+ const sets:string[][]=[],hub=new SharedMarketHub(()=>now),views=new ChartViewLeases(()=>now,graceMs);
  const adapter:MarketAdapter={provider:'fixture',maxContracts:12,authorized:()=>true,async open(_scope,_signal,fn){
   opened++;emit=fn;return {setContracts:async ids=>{sets.push([...ids]);},close:()=>{closed++;}};
  }};
@@ -84,7 +84,14 @@ test('overflow in a suspended browser relay does not discard the healthy source 
 });
 
 
-test('default detached lease grace covers an overnight session without enlarging authentication',async()=>{
+test('default detached lease covers overnight while still honoring credential revocation',async()=>{
  const {CHART_RESUME_GRACE_MS}=await import('./chart-view-leases');
  assert.equal(CHART_RESUME_GRACE_MS,24*60*60000);
+ const f=fixture(CHART_RESUME_GRACE_MS);let authorized=true;
+ try{
+  const a=f.attach(phone,1,['MGC'],()=>authorized)!;assert.ok(await a.lease.ready);a.detach();
+  f.advance(8*3600000);f.views.sweep();await flush();assert.equal(f.closed(),0);
+  const b=f.attach(phone,2,['MGC'],()=>authorized)!;assert.ok(await b.lease.ready);assert.equal(f.opened(),1);b.detach();
+  authorized=false;f.views.sweep();await flush();assert.equal(f.closed(),1);
+ }finally{f.hub.close();await flush();}
 });

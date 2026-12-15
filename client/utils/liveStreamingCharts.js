@@ -63,8 +63,12 @@ function recoverObservedSeries(prior,snapshot){
 // No old browser state is required; no cached tick authorizes an order.
 function recoverObservedBaseline(item,snapshot){
  if(!item||!snapshot||snapshot.invalid||!Number.isFinite(item.requestedEndAt)||!Number.isFinite(snapshot.capturedAtMs)||snapshot.capturedAtMs<item.requestedEndAt||item.observedEpoch&&item.observedEpoch!==snapshot.epoch)return null;
- const boundary=Math.floor(item.requestedEndAt/MINUTE)*MINUTE;
- if(!Number.isSafeInteger(snapshot.candidateFromMs)||snapshot.candidateFromMs>boundary)return null;
+ const cutoff=Math.floor(item.requestedEndAt/MINUTE)*MINUTE;
+ if(!Number.isSafeInteger(snapshot.candidateFromMs)||snapshot.candidateFromMs>cutoff)return null;
+ // The server identifies where its observed suffix starts. Preserve native
+ // prefix provenance and accept late minute patches throughout that suffix.
+ const from=item.observedEpoch&&Number.isSafeInteger(item.observedFromMs)&&item.observedFromMs%MINUTE===0&&item.observedFromMs>=0&&item.observedFromMs<=cutoff?item.observedFromMs:cutoff;
+ const boundary=Math.max(from,snapshot.candidateFromMs);
  const completed=item.candles?.filter(b=>b.time*1000<boundary);
  if(!completed?.length)return null;
  const series=createMinuteSeries(completed,boundary);

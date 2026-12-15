@@ -132,9 +132,9 @@ test('new browser joins an already warm Babylon chart without a second history r
  const controller=new AbortController(),at=Date.parse('2026-12-09T16:00:05Z'),start=Math.floor(at/60000)*60000,id='CON.F.US.MGC.G27',epoch='warm-epoch',contract={id,name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true};
  const bar=(ms,price,volume)=>({time:ms/1000,open:price,high:price,low:price,close:price,volume});
  let now=at,historyReads=0,latest,send;
- const previous=bar(start-60000,99,20),partial=bar(start,100,10),current={...partial,close:101,high:101,volume:12};
+ const native=bar(start-120000,98,30),previous=bar(start-60000,99,20),partial=bar(start,100,10),current={...partial,close:101,high:101,volume:12};
  const source=createStreamingChartSource({signal:controller.signal,now:()=>now,onChange:d=>{latest=Object.values(d.series)[0];},onStatus:()=>{},request:async(action,body)=>{
-  if(action==='market-catalogue')return {contracts:[contract]};historyReads++;assert.equal(body.warm,true);return {contractId:id,receivedAt:at,requestedEndAt:at,bars:[previous,partial],observedEpoch:epoch};
+  if(action==='market-catalogue')return {contracts:[contract]};historyReads++;assert.equal(body.warm,true);return {contractId:id,receivedAt:at,requestedEndAt:at,bars:[native,previous,partial],observedEpoch:epoch,observedFromMs:start-60000};
  },readEvents:async(_ids,signal,accept)=>{
   send=accept;accept({status:'connected',continuity:1,snapshots:[{contractId:id,snapshot:{epoch,sequence:10,candidateFromMs:start-3600000,capturedAtMs:at+1,invalid:false,bars:[previous,current]}}],events:[]});
   await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
@@ -142,10 +142,13 @@ test('new browser joins an already warm Babylon chart without a second history r
  const wait=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,30));}throw Error('Fixture condition not reached');};
  try{
   await source.start();await wait(()=>latest?.continuity?.corrected===true);
-  assert.equal(historyReads,1);assert.deepEqual(latest.candles,[previous,current]);assert.equal(latest.livePriceObservation,null);
+  assert.equal(historyReads,1);assert.deepEqual(latest.candles,[native,previous,current]);assert.equal(latest.livePriceObservation,null);
   now+=1000;const next={...current,close:102,high:102,volume:13};
   send({status:'connected',events:[{contractId:id,quote:null,trades:[{ms:now,price:102,volume:1,epoch,sequence:11}]}],updates:[{contractId:id,update:{epoch,sequence:11,invalid:false,bars:[next]}}]});
   await wait(()=>latest?.candles.at(-1)?.close===102);assert.equal(latest.candles.at(-1).volume,13);assert.equal(latest.status,'Connected');assert.equal(historyReads,1);
+  const late={...previous,volume:21};
+  send({status:'connected',events:[{contractId:id,quote:null,trades:[{ms:start-1000,price:99,volume:1,epoch,sequence:12}]}],updates:[{contractId:id,update:{epoch,sequence:12,invalid:false,bars:[late]}}]});
+  await wait(()=>latest?.candles.at(-2)?.volume===21);assert.deepEqual(latest.candles,[native,late,next]);assert.equal(historyReads,1);
  }finally{controller.abort();}
 });
 

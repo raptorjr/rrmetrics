@@ -17,6 +17,7 @@ type Slot={revision:number;until:number;entry?:Entry};
 export class ChartViewLeases{
  private slots=new Map<string,Slot>();
  constructor(private now=Date.now,private graceMs=CHART_RESUME_GRACE_MS){}
+ private tombstoneUntil(){return this.now()+Math.min(this.graceMs,120*60000);}
  private key(scope:Scope,view:ChartView){return JSON.stringify([scope.owner,scope.sourceId,view.id]);}
  private drop(entry:Entry){
   if(entry.released)return;
@@ -28,7 +29,7 @@ export class ChartViewLeases{
   for(const [key,slot] of this.slots){
    const e=slot.entry;
    if(e&&(e.ended||!e.authorized())){
-    slot.entry=undefined;slot.until=now+this.graceMs;this.drop(e);
+    slot.entry=undefined;slot.until=this.tombstoneUntil();this.drop(e);
    }
    if(!slot.entry&&slot.until<=now)this.slots.delete(key);
   }
@@ -39,7 +40,7 @@ export class ChartViewLeases{
   if(old&&view.revision<=old.revision||!old&&this.slots.size>=128||!permitted(access))return null;
   // Keep a generation barrier even when acquisition fails, so a delayed
   // older request cannot resurrect markets after an explicit chart change.
-  const slot:Slot={revision:view.revision,until:this.now()+this.graceMs};
+  const slot:Slot={revision:view.revision,until:this.tombstoneUntil()};
   let entry:Entry|undefined,ended=false;
   const authorized=()=>!ended&&(!entry||!entry.released&&(entry.attached||entry.until>this.now()&&permitted(retain)))&&permitted(access);
   const lease=acquire(authorized,n=>{
@@ -54,7 +55,7 @@ export class ChartViewLeases{
   const e:Entry={revision:view.revision,lease,authorized,cancel,attached:true,ready:false,ended,released:false,until:0};
   entry=e;slot.entry=e;
   const close=()=>{
-   if(slot.entry===e){slot.entry=undefined;slot.until=this.now()+this.graceMs;}
+   if(slot.entry===e){slot.entry=undefined;slot.until=this.tombstoneUntil();}
    // The SSE owner is already finishing; do not cancel its terminal frame.
    e.attached=false;this.drop(e);
   };
@@ -70,7 +71,7 @@ export class ChartViewLeases{
   this.sweep();
   const key=this.key(scope,view),old=this.slots.get(key);
   if(old&&view.revision<old.revision||!old&&this.slots.size>=128)return;
-  this.slots.set(key,{revision:view.revision,until:this.now()+this.graceMs});
+  this.slots.set(key,{revision:view.revision,until:this.tombstoneUntil()});
   if(old?.entry)this.drop(old.entry);
  }
 }

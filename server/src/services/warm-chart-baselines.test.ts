@@ -12,6 +12,7 @@ test('new reader receives previous native prefix plus overnight server candles w
  const s=source.snapshot(8*3600000+125000),ready=cache.read(scope,s)!;
  assert.deepEqual(ready.bars,[bar(0,90),bar(60,99),bar(120,100,2),bar(8*3600+120,101,3)]);
  assert.equal(ready.observedEpoch,'epoch');
+ assert.equal(ready.observedFromMs,120000);
  assert.equal(cache.read({...scope,owner:'other'},s),null);
  assert.equal(cache.read({...scope,version:'new'},s),null);
  assert.equal(cache.read(scope,{...s,candidateFromMs:180000}),null);
