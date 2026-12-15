@@ -295,3 +295,45 @@ test('whole close never sends a second amendment when receipt never arrives',asy
  const result=await engine.closeNativePosition(nativeCloseRequest(nativeCloseState(f.original,3780)));
  assert.equal(result.outcome,null);assert.equal(result.locked,true);assert.equal(sends,1);assert.equal(reads,2);assert.equal(clears,0);assert.ok(clock-sentAt<=12150);
 });
+
+test('whole close reuses exact verified baseline and refreshes the bounded limit after authorization, without changing chart-drag semantics',async()=>{
+ const {nativeCloseRequest,nativeCloseState}=require('./practiceNormalNativeEntry');
+ for(const short of [false,true]){
+  const f=fixture(short,2);let state=f.original,evidence=[],mark=3780,reads=0,checks=0,sends=0,clears=0,marked=[];
+  const engine=createPracticeExecution({read:async()=>{reads++;return state;},now:()=>sentAt,durable:true,
+   getTrailMarketPrice:()=>mark,confirmNativeMoveState:async baseline=>{assert.equal(baseline,state);checks++;return state;},
+   verifyNativeClose:async()=>{throw Error('duplicate preflight');},
+   authorizeMutation:async()=>{mark+=short?.3:-.3;return true;},
+   beforeSend:attempt=>marked.push(attempt.command.body.limitPrice),
+   readProtectedCloseEvidence:async()=>evidence,
+   send:async(route,body)=>{
+    assert.equal(route,'Order/modify');assert.equal(sends,clears);sends++;
+    assert.equal(body.limitPrice,Number((mark+(short?1:-1)).toFixed(1)));
+    const prior=state,target=prior.orders.find(o=>o.id===body.orderId),parent=target.parentOrderId;
+    state={...prior,positions:prior.positions[0].size>1?[{...prior.positions[0],size:prior.positions[0].size-1}]:[],orders:prior.orders.filter(o=>o.parentOrderId!==parent)};
+    evidence=prior.orders.map(o=>o.id===target.id?{...o,status:2,fillVolume:1,limitPrice:body.limitPrice,filledPrice:mark}:o.parentOrderId===parent?{...o,status:3}:o);
+    assert.equal(marked.at(-1),body.limitPrice);
+    return {success:true,errorCode:0};
+   },onVerified:()=>clears++});
+  const result=await engine.closeNativePosition(nativeCloseRequest(nativeCloseState(state,mark)));
+  assert.equal(result.outcome,'native-position-closed');assert.equal(checks,2);assert.equal(sends,2);assert.equal(clears,2);assert.equal(reads,5);
+ }
+});
+test('whole close sends nothing when refreshed price is unavailable or exact recheck changes the book',async()=>{
+ const {nativeCloseRequest,nativeCloseState}=require('./practiceNormalNativeEntry');
+ for(const change of ['price','book']){
+  const f=fixture(false,1);let mark=3780,sends=0,markers=0;
+  const engine=createPracticeExecution({read:async()=>f.original,now:()=>sentAt,durable:true,
+   getTrailMarketPrice:()=>mark,confirmNativeMoveState:async()=>change==='book'?{...f.original,orders:f.original.orders.map(o=>o.type===4?{...o,stopPrice:o.stopPrice+.1}:o)}:f.original,
+   authorizeMutation:async()=>{mark=NaN;return true;},beforeSend:()=>markers++,
+   send:async()=>{sends++;return {success:true,errorCode:0};}});
+  const result=await engine.closeNativePosition(nativeCloseRequest(nativeCloseState(f.original,3780)));
+  assert.equal(result.outcome,null);assert.equal(result.completedSteps,0);assert.equal(result.locked,false);assert.equal(sends,0);assert.equal(markers,0);
+ }
+});
+test('explicit target exit preserves the original reviewed chart price instead of repricing on authorization',async()=>{
+ const f=fixture(false,1);let mark=3780,body=null;
+ const engine=createPracticeExecution({read:async()=>f.original,now:()=>sentAt,durable:true,getTrailMarketPrice:()=>mark,verifyNativeClose:async()=>true,authorizeMutation:async()=>{mark+=.2;return true;},send:async(route,b)=>{body=b;return {success:true,errorCode:0};}});
+ const reviewed=await engine.preview(f.action);await engine.confirmPracticeCommand(reviewed);
+ assert.equal(body.limitPrice,f.limit);
+});

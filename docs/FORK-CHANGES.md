@@ -1564,3 +1564,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Live settings gear on mobile and desktop now exposes the same Trading Diagnostics start/stop/copy/save panel in-place; red recording dot on the gear, no change to recorder scope, provider traffic or trading behavior.
 
 - Development infrastructure: parallelize existing CI browser groups; add focused trading regression command and local-only trace timing summarizer; replay delayed exact terminal pair receipts with the actual wake predicate. Full release gate unchanged.
+
+- G1-UX5: reuse the verified native close baseline for exact parent and fresh complete book confirmation, recalculate the same bounded whole-close limit once after authorization and before durable send, and record the requested and previous limits with last-price provenance. Fixed explicit target prices and all terminal safety checks retained. Bid/ask not yet available through the relay. Practice acceptance pending.
