@@ -8,11 +8,13 @@ function syncRefreshState(previous,connections){
  const notifications=[];
  for(const c of connections){
   const key=c.connectionId;
-  const stamp={attempt:c.autoSyncLastAttemptAt??null,synced:c.lastSyncTime??null,stream:c.streamJournalRevision??0};
+  const stamp={attempt:c.autoSyncLastAttemptAt??null,started:c.autoSyncStartedAt??null,synced:c.lastSyncTime??null,stream:c.streamJournalRevision??0};
   next.set(key,stamp);
   const old=previous?.get(key);
-  if(!old||old.attempt!==stamp.attempt||old.synced!==stamp.synced||old.stream!==stamp.stream)refresh=true;
-  if(old&&stamp.attempt&&old.attempt!==stamp.attempt){
+  if(!old||old.attempt!==stamp.attempt||old.started!==stamp.started||old.synced!==stamp.synced||old.stream!==stamp.stream)refresh=true;
+  // The attempt timestamp is written before the REST job starts. Do not
+  // announce the preceding result, or miss completion on a fast local poll.
+  if(old&&stamp.attempt&&!stamp.started&&(old.attempt!==stamp.attempt||old.started)){
    notifications.push(c.autoSyncLastResult??{});
   }
  }

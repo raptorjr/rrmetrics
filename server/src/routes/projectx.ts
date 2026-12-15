@@ -85,7 +85,7 @@ projectx.get('/api/projectx/journal-status',requiresLogin,async c=>{
  const connections=[];
  for(const bc of await brokerDb.findByOwnerAndBroker(db,owner,'projectx')){
   const px=await pxConnDb.findByBrokerConnectionId(db,bc.id);
-  connections.push({connectionId:bc.id,lastSyncTime:bc.last_sync_time,streamJournalRevision:streamImportRevision(db,bc.id),autoSyncLastAttemptAt:px?.auto_sync_last_attempt_at??null,autoSyncLastResult:px?.auto_sync_last_result??null});
+  connections.push({connectionId:bc.id,lastSyncTime:bc.last_sync_time,streamJournalRevision:streamImportRevision(db,bc.id),autoSyncLastAttemptAt:px?.auto_sync_last_attempt_at??null,autoSyncStartedAt:px?.auto_sync_started_at??null,autoSyncLastResult:px?.auto_sync_last_result??null});
  }
  return c.json({connections});
 });

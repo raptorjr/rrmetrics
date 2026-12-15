@@ -52,3 +52,12 @@ test('stream journal revision reloads without an automatic completion or notific
  assert.equal(second.refresh,true);assert.deepEqual(second.notifications,[]);
  assert.equal(syncRefreshState(second.next,[{...connection,streamJournalRevision:2}]).refresh,false);
 });
+
+
+test('fast local polling only announces the completed attempt, never its stale preceding result',()=>{
+ const initial={connectionId:'one',autoSyncLastAttemptAt:'a',autoSyncLastResult:{error:'old'}};
+ let s=syncRefreshState(null,[initial]);
+ s=syncRefreshState(s.next,[{...initial,autoSyncLastAttemptAt:'b',autoSyncStartedAt:'b'}]);assert.deepEqual(s.notifications,[]);
+ s=syncRefreshState(s.next,[{...initial,autoSyncLastAttemptAt:'b',autoSyncStartedAt:null,autoSyncLastResult:{error:'new'}}]);assert.equal(s.notifications.length,1);assert.equal(s.notifications[0].error,'new');
+ s=syncRefreshState(s.next,[{...initial,autoSyncLastAttemptAt:'b',autoSyncLastResult:{error:'new'}}]);assert.deepEqual(s.notifications,[]);
+});
