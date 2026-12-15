@@ -19,6 +19,11 @@ const EVENTS=new Set(['action','preview-start','preview-end','preview-error','su
 function createTradingRecorder({wall=Date.now,mono=()=>typeof performance!=='undefined'?performance.now():Date.now(),preLimit=1200,max=10000,preMs=180000,maxMs=1800000}={}){
  const origin=mono(),startedAt=wall();let seq=0,op=0,request=0,ring=[],capture=null,frozen=null,dropped=0;
  const aliases=new Map();let aliasSeq=0;
+ // Notify header indicators only on recording transitions, never per event.
+ const recordingListeners=new Set();
+ const isRecording=()=>!!capture;
+ const subscribeRecording=listener=>{recordingListeners.add(listener);return ()=>recordingListeners.delete(listener);};
+ const notifyRecording=()=>{for(const listener of [...recordingListeners])try{listener();}catch{/* UI observers must not interrupt recording */}};
  function alias(v){if(!Number.isSafeInteger(v)||v<=0)return undefined;if(!aliases.has(v)){if(aliases.size>=12000)return undefined;aliases.set(v,++aliasSeq);}return aliases.get(v);}
  function clean(fields){
   const data={};for(const k of NUM){const v=fields?.[k];if(typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1e15)data[k]=Math.round(v*1000000)/1000000;}
@@ -39,10 +44,10 @@ function createTradingRecorder({wall=Date.now,mono=()=>typeof performance!=='und
    if(capture){if(capture.events.length<max&&at-capture.startedAt<=maxMs)capture.events.push(item);else dropped++;}
   }catch{/* diagnostics must never interrupt trading */}
  }
- function start(){if(capture)return;dropped=0;capture={startedAt:wall(),events:ring.slice()};frozen=null;record('recording-start');}
- function stop(){if(!capture)return;record('recording-stop');frozen={...capture,endedAt:wall(),dropped};capture=null;}
+ function start(){if(capture)return;dropped=0;capture={startedAt:wall(),events:ring.slice()};frozen=null;record('recording-start');notifyRecording();}
+ function stop(){if(!capture)return;record('recording-stop');frozen={...capture,endedAt:wall(),dropped};capture=null;notifyRecording();}
  function report(){const src=capture??frozen;return {schema:'rr-trading-trace-v1',clockOriginUtc:new Date(startedAt).toISOString(),recording:!!capture,startedAt:src?.startedAt??null,endedAt:src?.endedAt??null,dropped:capture?dropped:frozen?.dropped??0,scope:'browser document; aliases local to this report; no provider payloads or credentials',events:(src?.events??ring).map(e=>({...e}))};}
- return {record,start,stop,report,status:()=>({recording:!!capture,count:(capture??frozen)?.events.length??ring.length,dropped:capture?dropped:frozen?.dropped??0}),nextOperation:()=>++op,nextRequest:()=>++request};
+ return {record,start,stop,report,isRecording,subscribeRecording,status:()=>({recording:!!capture,count:(capture??frozen)?.events.length??ring.length,dropped:capture?dropped:frozen?.dropped??0}),nextOperation:()=>++op,nextRequest:()=>++request};
 }
 // The relay uses envelopes, not bare orders/positions. Explicit terminal
 // removals have no working object; never inherit stale details.

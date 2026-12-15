@@ -21,3 +21,16 @@ test('diagnostic reasons are allowlisted, never arbitrary provider text',()=>{
 test('rejected price field diagnostics retain only type vocabulary and enum numbers',()=>{const r=createTradingRecorder();r.record('order-rejection',{orderStatus:8,orderType:1,limitPriceKind:'null',parentOrderIdKind:'number',stopPriceKind:'secret'});const e=r.report().events[0];assert.equal(e.orderStatus,8);assert.equal(e.limitPriceKind,'null');assert.equal(e.parentOrderIdKind,'number');assert.equal(e.stopPriceKind,undefined);});
 
 test('whole native close trace distinguishes verified full close from stopped partial progress',()=>{const r=createTradingRecorder();r.record('verify-end',{outcome:'native-position-closed',completedSteps:2,totalSteps:2,currentQuantity:0});r.record('verify-end',{completedSteps:1,totalSteps:2,reason:'unverified-step',locked:true});const [a,b]=r.report().events;assert.equal(a.outcome,'native-position-closed');assert.equal(a.currentQuantity,0);assert.equal(b.completedSteps,1);assert.equal(b.reason,'unverified-step');assert.equal(b.currentQuantity,undefined);});
+
+test('recording indicators observe only start and stop; closing a view does not stop or reset recording',()=>{
+ const r=createTradingRecorder(),states=[],second=[];
+ const unsubscribe=r.subscribeRecording(()=>states.push(r.isRecording()));
+ const off=r.subscribeRecording(()=>second.push(r.isRecording()));
+ const broken=r.subscribeRecording(()=>{throw Error('observer');});
+ r.start();r.start();r.record('action',{action:'place'});assert.deepEqual(states,[true]);assert.deepEqual(second,[true]);
+ unsubscribe();r.record('controls',{available:true});assert.equal(r.isRecording(),true);
+ r.stop();r.stop();assert.deepEqual(second,[true,false]);assert.deepEqual(states,[true]);
+ assert.equal(r.report().events.some(e=>e.event==='action'),true);
+ r.record('market',{marketPrice:100});assert.equal(r.report().events.at(-1).event,'recording-stop');
+ off();broken();r.start();assert.deepEqual(second,[true,false]);
+});

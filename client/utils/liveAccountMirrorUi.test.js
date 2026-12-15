@@ -257,3 +257,14 @@ test('account synchronization notice uses the existing chart status slot without
 test('normal native entry is mapped before ordinary placement and invalid protected drafts cannot fall through',()=>{const ticket=read('../components/pages/PracticeEntryTicket.jsx');assert.ok(ticket.includes('if(nativeEnabled){const action=nativeEntryAction(draftState,draft);if(action)void previewAction(action,false,true);return;}'));assert.ok(ticket.includes('nativeEntry:nativeConfig,nativeEntryConfirmed'));});
 
 test('normal native entry and explicit close-one bypass only the redundant UI modal and use guarded reviewed submission',()=>{const ticket=read('../components/pages/PracticeEntryTicket.jsx');assert.ok(ticket.includes("normalNative&&action.nativeBracketConfirmed===true"));assert.ok(ticket.includes('void closeNative(nativeCloseAction)'));assert.ok(ticket.includes('await s.closeNativePosition(request)'));});
+
+test('Live gear exposes the same document-local diagnostics controls on desktop and mobile without navigating or remounting the workspace',()=>{
+ const live=read('../components/pages/LiveMirrorWorkspace.jsx'),page=read('../components/pages/TradingDiagnosticsPage.jsx');
+ assert.ok(live.includes('setLiveSettingsOpen(false);setTradingDiagnosticsOpen(true);'));
+ assert.ok(live.includes('visible&&!locked&&tradingDiagnosticsOpen&&<AppModal title="Trading Diagnostics"'));
+ assert.ok(live.includes('<TradingDiagnosticsControls/>'));
+ assert.ok(live.includes('<TradingRecordingIndicator/>'));
+ assert.ok(page.includes('useSyncExternalStore(trace.subscribeRecording,trace.isRecording,trace.isRecording)'));
+ for(const text of ['Start recording','Stop recording','Copy diagnostic report','Save report'])assert.ok(page.includes(text));
+ assert.ok(page.includes('<TradingDiagnosticsControls/>'));
+});

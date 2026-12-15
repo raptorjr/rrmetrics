@@ -1560,3 +1560,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - G1-UX2: strict wrapped trade normalization, safe managed-account fault diagnostics, and one read-only recheck for delayed native close receipts; preserve whole-book safeguards and bounded readiness wait between verified steps.
 
 - G1-UX3: accept healthy stream synchronization evidence; keep the original native close gesture alive for a bounded terminal pair receipt and one read-only authoritative recheck, with no resubmission or extra provider polling while waiting.
+
+- Live settings gear on mobile and desktop now exposes the same Trading Diagnostics start/stop/copy/save panel in-place; red recording dot on the gear, no change to recorder scope, provider traffic or trading behavior.
