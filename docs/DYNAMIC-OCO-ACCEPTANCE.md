@@ -147,3 +147,5 @@ Regression follow-up: server managed model remains safe across the observed unpr
 
 ### Trading diagnostics access on mobile and desktop
 The Live settings gear opens an in-place Trading Diagnostics modal on both layouts. Reuse the original Tools page's controls and same document-local recorder; start/stop/copy/save do not navigate, reconnect or remount the chart. Closing the modal leaves recording active; a red dot on the gear shows active recording using start/stop-only subscriptions (no per-event render in the header). Reports remain device/tab-local and bounded; reload clears them. Export is user-initiated via existing clipboard/download behavior, with fallback message. Real iPhone download/clipboard and visual acceptance remain pending. Shared revision 87675c3.
+
+CI on 4e5fc6b found that the new delayed-close fixture reused its original order timestamp for the second terminal event after advancing the simulated clock 6.75s; strict terminal recency correctly rejected it. Correct only fixture terminal timestamps to reflect simulated execution; do not relax recency validation. Combined release requires fresh CI.
