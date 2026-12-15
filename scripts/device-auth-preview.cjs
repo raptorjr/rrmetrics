@@ -379,27 +379,28 @@ async function main() {
     assert.ok(resumeMirrorReads>=2,'Reload must initiate a fresh mirror automatically');
     // Interrupt the real app. Keep the temporary DB and restart the
     // isolated HTTPS service at exactly the original authorized origin.
-    await phone.waitForFunction(()=>window.rrRecoveryTrace().some(e=>e.component==='account-current'));
+    const recoveryEvidence=async e=>{
+      console.error('Recovery checkpoints',JSON.stringify(await phone.evaluate(()=>window.rrRecoveryTrace?.().slice(-20))),phoneErrors.map(m=>m.slice(0,90)));
+      throw e;
+    };
+    await phone.waitForFunction(()=>window.rrRecoveryTrace().some(e=>e.component==='account-current'),null,{timeout:10000}).catch(recoveryEvidence);
     const CDP=await ctx.newCDPSession(phone);
-    await page.bringToFront();
-    await phone.evaluate(()=>document.addEventListener('freeze',()=>{window.rrFrozen=true;},{once:true}));
-    await CDP.send('Emulation.setFocusEmulationEnabled',{enabled:false});
-    await CDP.send('Page.setWebLifecycleState',{state:'frozen'});
+    const offline=offline=>CDP.send('Network.emulateNetworkConditions',{offline,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+    await offline(true);
+    await phone.waitForFunction(()=>!navigator.onLine);
     const exited=new Promise(resolve=>child.once('exit',resolve));child.kill();await exited;
     child=launchFixture(port);assert.equal(await fixturePort(child),port);
     failJournal=true;
     const priorChecks=connectionChecks;
-    await CDP.send('Page.setWebLifecycleState',{state:'active'});
-    await CDP.send('Emulation.setFocusEmulationEnabled',{enabled:true});
-    assert.equal(await phone.evaluate(()=>window.rrFrozen),true);
+    await offline(false);
     await phone.bringToFront();
-    await phone.waitForFunction(()=>window.rrRecoveryTrace().some(e=>e.generation>0&&e.component==='journal-history'&&e.result==='unavailable'),null,{timeout:12000});
+    await phone.waitForFunction(()=>window.rrRecoveryTrace().some(e=>e.generation>0&&e.component==='journal-history'&&e.result==='unavailable'),null,{timeout:12000}).catch(recoveryEvidence);
     failJournal=false;
     const components=['connections','account-current','journal-history','journal-statistics','journal-chart-executions'];
     await phone.waitForFunction(names=>{
       const entries=window.rrRecoveryTrace(),generation=entries.at(-1).generation;
       return names.every(name=>entries.some(e=>e.generation===generation&&e.component===name&&e.result==='ok'));
-    },components,{timeout:15000});
+    },components,{timeout:15000}).catch(recoveryEvidence);
     const trace=await phone.evaluate(()=>window.rrRecoveryTrace());
     console.log('RECOVERY_RESULT React ms',JSON.stringify(trace.filter(e=>e.generation===trace.at(-1).generation&&components.includes(e.component)&&e.result==='ok').map(e=>[e.component,e.sinceWakeMs])));
     assert.equal(connectionChecks-priorChecks,1);

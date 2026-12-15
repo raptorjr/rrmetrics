@@ -36,6 +36,88 @@ const app='window.modules={};window.require=name=>window.modules[name];\n'+scrip
  };
  window.ready=true;
 `;
+// An independent CDP pipe avoids Playwright's per-target focus emulation,
+// which can keep document.visibilityState visible even behind another tab.
+// Only the disposable loopback fixture is loaded. No debugging port.
+async function freezeProbe(url){
+ const profile=fs.mkdtempSync(path.join(os.tmpdir(),'rr-freeze-'));
+ const chrome=require('node:child_process').spawn(process.env.CHROMIUM_PATH||chromium.executablePath(),
+  ['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--user-data-dir='+profile,'about:blank'],
+  {stdio:['ignore','ignore','inherit','pipe','pipe']});
+ let seq=0,buffer='';
+ const pending=new Map();
+ chrome.stdio[4].setEncoding('utf8').on('data',chunk=>{
+  const frames=(buffer+chunk).split('\0');buffer=frames.pop();
+  for(const frame of frames){
+   const data=JSON.parse(frame);pending.get(data.id)?.(data);
+  }
+ });
+ function send(method,params={},sessionId){
+  return new Promise((resolve,reject)=>{
+   const id=++seq;
+   const timeout=setTimeout(()=>{pending.delete(id);reject(Error(method+' timed out'));},8000);
+   pending.set(id,data=>{
+    clearTimeout(timeout);pending.delete(id);
+    if(data.error)reject(Error(method+' '+data.error.message));else resolve(data.result);
+   });
+   chrome.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
+  });
+ }
+ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ async function target(width){
+  const {targetId}=await send('Target.createTarget',{url:'about:blank'});
+  const {sessionId}=await send('Target.attachToTarget',{targetId,flatten:true});
+  const call=(name,params)=>send(name,params,sessionId);
+  const evaluate=async expression=>{
+   const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+   if(r.exceptionDetails)throw Error('Fixture evaluation failed: '+expression);
+   return r.result.value;
+  };
+  const until=async expression=>{
+   for(let i=0;i<80;i++){if(await evaluate(expression))return;await sleep(50);}
+   throw Error('Condition failed: '+expression+' '+JSON.stringify(await evaluate('[document.visibilityState,window.freezes,window.wakes,window.atFreeze,window.atResume]')));
+  };
+  if(width){
+   await call('Emulation.setDeviceMetricsOverride',{width,height:850,mobile:width<600,deviceScaleFactor:1});
+   await call('Page.navigate',{url});await until('window.ready');
+  }
+  return {evaluate,until,front:()=>call('Page.bringToFront'),state:state=>call('Page.setWebLifecycleState',{state}),
+   offline:offline=>call('Network.emulateNetworkConditions',{offline,latency:0,downloadThroughput:-1,uploadThroughput:-1})};
+ }
+ try{
+  const phone=await target(393),desktop=await target(1440),blank=await target();
+  for(let cycle=1;cycle<=3;cycle++){
+   await phone.front();await phone.until("document.visibilityState==='visible'");
+   const before=await phone.evaluate('window.wakes');
+   await desktop.front();await phone.until("document.visibilityState==='hidden'");
+   await phone.state('frozen');
+   if(cycle===1)assert.equal(await desktop.evaluate('window.probe()'),'ok');
+   if(cycle===2){await blank.front();await desktop.until("document.visibilityState==='hidden'");await desktop.state('frozen');}
+   if(cycle===3)await phone.offline(true);
+   await sleep(1100);
+   if(cycle===2){
+    await desktop.state('active');await desktop.front();
+    await desktop.until('window.freezes===1 && window.atFreeze===window.atResume');
+   }
+   await phone.state('active');await phone.front();
+   await phone.until('window.wakes>'+before+' && window.freezes==='+cycle+' && window.atFreeze===window.atResume');
+   if(cycle===3){
+    assert.notEqual(await phone.evaluate('window.lastProbe'),'ok');
+    await phone.offline(false);
+    await phone.until('window.wakes>='+(before+2));
+   }
+   assert.equal(await phone.evaluate('window.lastProbe'),'ok');
+   console.log('RECOVERY_RESULT frozen cycle',cycle,'zero timer ticks during freeze');
+  }
+ }finally{
+  if(chrome.exitCode===null&&chrome.signalCode===null){
+   const exit=new Promise(resolve=>chrome.once('exit',resolve));
+   chrome.kill();await exit;
+  }
+  fs.rmSync(profile,{recursive:true,force:true,maxRetries:3});
+ }
+}
+
 async function run(engine){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rr-lifecycle-'));
  let context,mode='ok',relay;
@@ -88,44 +170,9 @@ async function run(engine){
   await context.setOffline(false);assert.equal(await probe(),'ok');
   await stop();assert.notEqual(await probe(),'ok');
   await start(port);assert.equal(await probe(),'ok');
-  if(engine===chromium){
-   const desktop=await open(context);
-   await desktop.setViewportSize({width:1440,height:900});
-   const sessions=await Promise.all([phone,desktop].map(p=>context.newCDPSession(p)));
-   // Playwright emulates focus for every page. Chromium otherwise keeps
-   // the target visible and silently ignores a freeze request.
-   const state=async(i,state)=>{
-    const session=sessions[i];
-    if(state==='frozen')await session.send('Emulation.setFocusEmulationEnabled',{enabled:false});
-    await session.send('Page.setWebLifecycleState',{state});
-    if(state==='active')await session.send('Emulation.setFocusEmulationEnabled',{enabled:true});
-   };
-   for(let cycle=1;cycle<=3;cycle++){
-    await phone.bringToFront();
-    const before=await phone.evaluate(()=>window.wakes);
-    await desktop.bringToFront();
-    // The second target also needs a background tab for an all-client freeze.
-    await state(0,'frozen');
-    if(cycle===1)assert.equal(await desktop.evaluate(()=>window.probe()),'ok');
-    if(cycle===2){await context.pages()[0].bringToFront();await state(1,'frozen');}
-    if(cycle===3)await context.setOffline(true);
-    // Deliberate wall-time freeze. No evaluation in a frozen renderer.
-    await new Promise(resolve=>setTimeout(resolve,550));
-    if(cycle===2)await state(1,'active');
-    await state(0,'active');await phone.bringToFront();
-    console.log('CDP',cycle,before,await phone.evaluate(()=>[document.visibilityState,window.freezes,window.atFreeze,window.atResume,window.wakes]));
-    await phone.waitForFunction(n=>window.wakes>n,before);
-    const evidence=await phone.evaluate(()=>[window.freezes,window.atFreeze,window.atResume]);
-    assert.equal(evidence[0],cycle);assert.equal(evidence[1],evidence[2]);
-    if(cycle===3){
-     assert.notEqual(await phone.evaluate(()=>window.lastProbe),'ok');
-     await context.setOffline(false);
-     await phone.waitForFunction(n=>window.wakes>=n+2,before);
-    }
-    assert.equal(await phone.evaluate(()=>window.lastProbe),'ok');
-   }
-  }
-  await context.close();context=await launch();
+  await context.close();
+  if(engine===chromium)await freezeProbe(url);
+  context=await launch();
   const reopened=await open(context);
   assert.deepEqual(await reopened.evaluate(()=>window.restored()),[{id:'fixture',mode:'websocket'}]);
   assert.equal(await reopened.evaluate(()=>window.probe()),'ok');
