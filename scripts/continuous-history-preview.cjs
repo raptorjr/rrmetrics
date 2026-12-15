@@ -837,6 +837,11 @@ async function verifyPreview() {
     await page.goto('http://preview.test/');
     await page.getByRole('button',{name:'Open scanner chart fixture'}).click();
     await page.locator('[data-scanner-ready="true"]').waitFor();
+    // Previous scenarios change the saved interval. The news fixture is
+    // one hour of minute bars and needs the minute interval explicitly.
+    await page.waitForFunction(()=>!!window.scannerWidget?.());
+    console.log('News fixture initial interval',await page.evaluate(()=>window.scannerWidget().getTimeframe()));
+    await page.evaluate(()=>window.scannerWidget().setTimeframe('1m'));
     await page.waitForFunction(()=>window.scannerChart?.()?.getData().length>1);
     const newsId=await page.evaluate(()=>{
       const chart=window.scannerChart(),bars=chart.getData();
