@@ -93,3 +93,29 @@ jobs:
           path: ${{ runner.temp }}/rr-notification-diagnostics/
           if-no-files-found: ignore
           retention-days: 1
+
+  lifecycle:
+    name: Mobile recovery (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run isolated browser lifecycle fixture
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rr-preview" --no-audit --no-fund playwright@1.52.0
+          export NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules"
+          if [ "$ENGINE" = webkit ]; then
+            "$NODE_PATH/.bin/playwright" install --with-deps webkit
+          else
+            export CHROMIUM_PATH="$(command -v google-chrome)"
+          fi
+          node scripts/mobile-recovery-preview.cjs "--$ENGINE"
