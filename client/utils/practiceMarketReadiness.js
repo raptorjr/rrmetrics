@@ -20,4 +20,15 @@ function practiceMarketReadiness(accountReady,series,instrument,contractId,now=D
  if(!schedule.tradingOpen||schedule.label)return {ready:false,reason:schedule.label||'Trading closed'};
  return livePriceReadiness(series,contractId,now);
 }
-module.exports={livePriceReadiness,practiceMarketReadiness};
+// Optional tighter executable-quote preference for a close. A quote is
+// not the last trade, and its age is not refreshed by unrelated events.
+const CLOSE_QUOTE_MAX_AGE=2000;
+function freshExecutableQuote(observation,contractId,now=Date.now()){
+ if(!observation||!contractId||observation.contractId!==contractId||!Number.isFinite(now))return null;
+ const {bid,ask,observedAt,receivedAt}=observation;
+ if(!Number.isFinite(bid)||!Number.isFinite(ask)||bid<=0||ask<bid||!Number.isFinite(observedAt)||!Number.isFinite(receivedAt)||receivedAt>now||observedAt>now+MAX_FUTURE_SKEW)return null;
+ const ageMs=Math.max(now-receivedAt,now-observedAt);
+ if(ageMs>=CLOSE_QUOTE_MAX_AGE)return null;
+ return {bid,ask,ageMs};
+}
+module.exports={livePriceReadiness,practiceMarketReadiness,freshExecutableQuote};

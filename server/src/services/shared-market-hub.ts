@@ -4,7 +4,7 @@ import {ObservedMinuteCache,type ObservedMinuteSnapshot} from './observed-minute
 
 export type MarketScope=Readonly<{owner:string;provider:string;identity:string;sourceId:string}>;
 type Tick=Readonly<{ms:number;price:number;volume:number}>;
-type Quote=Readonly<{ms:number;price:number;previousClose?:number}>;
+type Quote=Readonly<{ms:number;price:number;previousClose?:number;bid?:number;ask?:number}>;
 export type AdapterEvent=
  | {kind:'data';contractId:string;trades:readonly Tick[];quote?:Quote;referenceQuote?:Quote}
  | {kind:'gap';contractId?:string}
@@ -39,7 +39,7 @@ export type MarketLease={ready:Promise<boolean>;release:()=>void};
 export type MarketSnapshotLease=MarketLease & {snapshot:(contractId:string,windowMinutes?:number,selectedMinutes?:ReadonlySet<number>)=>ObservedMinuteSnapshot|null};
 const validId=(s:string)=>typeof s==='string'&&s.length>0&&s.length<=128;
 const finiteTick=(t:Tick)=>!!t&&Number.isSafeInteger(t.ms)&&t.ms>=0&&Number.isFinite(t.price)&&Number.isFinite(t.volume)&&t.volume>=0;
-const finiteQuote=(q:Quote)=>!!q&&Number.isSafeInteger(q.ms)&&q.ms>=0&&Number.isFinite(q.price)&&(q.previousClose===undefined||Number.isFinite(q.previousClose));
+const finiteQuote=(q:Quote)=>!!q&&Number.isSafeInteger(q.ms)&&q.ms>=0&&Number.isFinite(q.price)&&(q.previousClose===undefined||Number.isFinite(q.previousClose))&&((q.bid===undefined&&q.ask===undefined)||(typeof q.bid==='number'&&typeof q.ask==='number'&&Number.isFinite(q.bid)&&Number.isFinite(q.ask)&&q.bid>0&&q.ask>=q.bid));
 const allowed=(fn:()=>boolean)=>{try{return fn()===true;}catch{return false;}};
 const market=(scope:MarketScope,contractId:string):AlertMarket=>({provider:scope.provider,sourceId:scope.sourceId,contractId});
 

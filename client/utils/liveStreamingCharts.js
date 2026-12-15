@@ -96,7 +96,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
  const selectedMarkets=()=>markets.filter(m=>visible.includes(m.displaySymbol));
  const closed=()=>allScheduledClosed(selectedMarkets(),now());
  function halt(){if(cycle){cycle.controller.abort();clearInterval(cycle.timer);cycle=null;}}
- function mark(status,recovering=false){streamed=Object.fromEntries(Object.entries({...history,...streamed}).map(([symbol,item])=>[symbol,{...item,status,dailyChangeRecovering:recovering,livePriceObservation:null}]));publish();onStatus(status);}
+ function mark(status,recovering=false){streamed=Object.fromEntries(Object.entries({...history,...streamed}).map(([symbol,item])=>[symbol,{...item,status,dailyChangeRecovering:recovering,livePriceObservation:null,liveQuoteObservation:null}]));publish();onStatus(status);}
  function stop(){if(stopped)return;stopped=true;clearTimeout(restartTimer);clearTimeout(closureTimer);clearTimeout(startupTimer);halt();release();rest.stop();signal.removeEventListener('abort',stop);}
  signal.addEventListener('abort',stop,{once:true});
  function fail(c,status){if(!current(c))return;mark(status);halt();}
@@ -145,7 +145,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
    const bars=channel.barsDirty?channel.series.snapshot():prior?.candles??channel.series.snapshot();
    const price=latestStreamPrice(channel.quote,channel.lastTrade,bars.at(-1)?.close);
    const observation=c.relayConnected?channel.livePriceObservation:null;
-   streamed={...streamed,[symbol]:{...history[symbol],candles:bars,price,sessionQuote:channel.sessionQuote,dailyChangeObservation:channel.dailyChangeObservation,status,livePriceObservation:observation,receivedAt:channel.receivedAt||history[symbol]?.receivedAt,continuity:channel.epoch?{epoch:channel.epoch,sequence:channel.sequence,fromMs:channel.recovered?channel.cutoff:channel.cutoff+MINUTE,corrected:channel.corrected}:null}};
+   streamed={...streamed,[symbol]:{...history[symbol],candles:bars,price,sessionQuote:channel.sessionQuote,dailyChangeObservation:channel.dailyChangeObservation,status,livePriceObservation:observation,liveQuoteObservation:c.relayConnected?channel.liveQuoteObservation:null,receivedAt:channel.receivedAt||history[symbol]?.receivedAt,continuity:channel.epoch?{epoch:channel.epoch,sequence:channel.sequence,fromMs:channel.recovered?channel.cutoff:channel.cutoff+MINUTE,corrected:channel.corrected}:null}};
    channel.dirty=false;channel.barsDirty=false;changed=true;
   }
   if(at-c.connectedAt>=60000&&[...c.channels.values()].every(ch=>ch.series&&ch.receivedAt>0&&at-ch.receivedAt<15000))recovery.stable();
@@ -199,7 +199,13 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
    if(event.referenceQuote)ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.referenceQuote,ch.receivedAt);
    if(event.quote){
     ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.quote,ch.receivedAt);
-    if(!ch.quote||event.quote.ms>=ch.quote.ms)ch.quote=event.quote;
+    if(!ch.quote||event.quote.ms>=ch.quote.ms){
+     ch.quote=event.quote;
+     const {bid,ask,ms}=event.quote;
+     // Never refresh a prior quote with a trade, heartbeat or incomplete
+     // newer quote; preserve the provider and local receipt timestamps.
+     ch.liveQuoteObservation=Number.isFinite(bid)&&Number.isFinite(ask)&&bid>0&&ask>=bid&&Number.isFinite(ms)?{contractId:event.contractId,bid,ask,observedAt:ms,receivedAt:ch.receivedAt}:null;
+    }
    }
    if(ch.recovered&&!initial&&event.trades.length){
     const update=batch.updates?.find(u=>u.contractId===event.contractId)?.update;
@@ -236,7 +242,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
   const symbols=visible.filter(symbol=>markets.some(m=>m.displaySymbol===symbol)).slice(0,12);
   if(!symbols.length)return;
   const controller=new AbortController(),channels=new Map(),byContract=new Map();
-  for(const symbol of symbols){const m=markets.find(m=>m.displaySymbol===symbol),ch={symbol,series:null,cutoff:0,buffer:[],baseline:null,epoch:null,sequence:0,recovered:false,quote:null,...restoreMarketDailyState(streamed[symbol],m.key),lastTrade:null,livePriceObservation:null,receivedAt:0,dirty:true,barsDirty:true,corrected:false,correcting:false,attempts:0,retryAt:0};channels.set(symbol,ch);byContract.set(m.key,ch);}
+  for(const symbol of symbols){const m=markets.find(m=>m.displaySymbol===symbol),ch={symbol,series:null,cutoff:0,buffer:[],baseline:null,epoch:null,sequence:0,recovered:false,quote:null,...restoreMarketDailyState(streamed[symbol],m.key),lastTrade:null,livePriceObservation:null,liveQuoteObservation:null,receivedAt:0,dirty:true,barsDirty:true,corrected:false,correcting:false,attempts:0,retryAt:0};channels.set(symbol,ch);byContract.set(m.key,ch);}
   const c={controller,channels,byContract,initializing:false,timer:null,connectedAt:now(),lastRelayAt:now(),relayConnected:false};cycle=c;
   mark('Connecting WebSocket market stream',true);
   c.timer=setInterval(()=>{

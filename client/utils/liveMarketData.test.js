@@ -190,3 +190,9 @@ test('REST seed retains opening price and extrema, does not sum overlapping volu
  assert.deepEqual(s.snapshot(),[completed,{time:cutoff/1000+60,open:102,high:102,low:102,close:102,volume:2}]);
  assert.equal(seed.volume,20);
 });
+
+test('quote preserves only a complete positive uncrossed bid and ask from the same message',()=>{
+ const base={timestamp:iso(cutoff),lastPrice:100};
+ assert.deepEqual(quoteEvent({...base,bestBid:99.9,bestAsk:100.1}),{ms:cutoff,price:100,bid:99.9,ask:100.1});
+ for(const fields of [{bestBid:99},{bestAsk:101},{bestBid:101,bestAsk:100},{bestBid:0,bestAsk:100},{bestBid:'99',bestAsk:100}])assert.deepEqual(quoteEvent({...base,...fields}),{ms:cutoff,price:100});
+});

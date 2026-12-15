@@ -337,3 +337,24 @@ test('explicit target exit preserves the original reviewed chart price instead o
  const reviewed=await engine.preview(f.action);await engine.confirmPracticeCommand(reviewed);
  assert.equal(body.limitPrice,f.limit);
 });
+
+test('whole close uses fresh executable side after authorization and explicitly falls back to existing last-price gate',async()=>{
+ const {nativeCloseRequest,nativeCloseState}=require('./practiceNormalNativeEntry');
+ for(const short of [false,true])for(const stale of [false,true]){
+  const f=fixture(short,1);let state=f.original,evidence=[],quote=null,sends=0;
+  const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,getTrailMarketPrice:()=>3780,
+   getCloseQuoteObservation:()=>quote,confirmNativeMoveState:async()=>state,
+   authorizeMutation:async()=>{quote={contractId,bid:3779.6,ask:3780.4,observedAt:sentAt-(stale?3000:100),receivedAt:sentAt};return true;},
+   readProtectedCloseEvidence:async()=>evidence,
+   send:async(route,body)=>{
+    sends++;assert.equal(route,'Order/modify');
+    assert.equal(body.limitPrice,stale?(short?3781:3779):(short?3781.4:3778.6));
+    const prior=state,target=prior.orders.find(o=>o.id===body.orderId);
+    state={...prior,positions:[],orders:[]};
+    evidence=prior.orders.map(o=>o.id===target.id?{...o,status:2,limitPrice:body.limitPrice,fillVolume:1,filledPrice:short?3780.4:3779.6}:{...o,status:3});
+    return {success:true,errorCode:0};
+   }});
+  const result=await engine.closeNativePosition(nativeCloseRequest(nativeCloseState(state,3780)));
+  assert.equal(result.outcome,'native-position-closed');assert.equal(sends,1);
+ }
+});

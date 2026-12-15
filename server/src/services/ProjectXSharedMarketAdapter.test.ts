@@ -116,3 +116,16 @@ test('a known gap after an empty versioned baseline terminates the reader',()=>{
  b.notice({kind:'gap',market});
  assert.equal(b.failed(),true);
 });
+
+test('same-message bid and ask pass through the shared market relay without adding subscriptions',async()=>{
+ const hub=new SharedMarketHub(),f=fixture(),buffer=createProjectXNoticeBuffer();
+ const lease=hub.subscribe(scope,f.adapter,['A'],()=>true,buffer.notice)!;
+ try{
+  assert.ok(await lease.ready);
+  f.send('GatewayQuote',['A',{timestamp,lastPrice:100,bestBid:99.9,bestAsk:100.1}]);
+  assert.deepEqual(buffer.drain().events[0].quote,{ms:Date.parse(timestamp),price:100,bid:99.9,ask:100.1});
+  f.send('GatewayQuote',['A',{timestamp:new Date(Date.parse(timestamp)+100).toISOString(),lastPrice:101,bestBid:102,bestAsk:101}]);
+  assert.deepEqual(buffer.drain().events[0].quote,{ms:Date.parse(timestamp)+100,price:101});
+  assert.equal(f.calls.length,2);
+ }finally{lease.release();await flush();}
+});

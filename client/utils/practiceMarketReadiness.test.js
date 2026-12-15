@@ -14,3 +14,11 @@ test('Practice permits verified fresh live prices before first candle correction
  assert.equal(check({...series,livePriceObservation:{...observation,observedAt:Date.parse('2026-12-09T21:10:00Z'),receivedAt:Date.parse('2026-12-09T21:10:00Z')}},true,Date.parse('2026-12-09T21:10:00Z')).ready,false);
  assert.match(check({...series,livePriceObservation:null}).reason,/WebSocket/);
 });
+
+test('executable quote is same-contract, complete, uncrossed and independently fresh',()=>{
+ const {freshExecutableQuote}=require('./practiceMarketReadiness');
+ const q={contractId:id,bid:3799.9,ask:3800.1,observedAt:now-500,receivedAt:now-100};
+ assert.deepEqual(freshExecutableQuote(q,id,now),{bid:3799.9,ask:3800.1,ageMs:500});
+ for(const changes of [{contractId:'other'},{bid:3801},{ask:null},{bid:0},{observedAt:now-2000},{receivedAt:now-2000},{receivedAt:now+1},{observedAt:now+3000}])assert.equal(freshExecutableQuote({...q,...changes},id,now),null);
+ assert.equal(freshExecutableQuote(q,id,now+2000),null);
+});

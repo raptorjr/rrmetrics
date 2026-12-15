@@ -68,10 +68,10 @@ test('market relay publishes live price before initial candle verification and c
  let observation,revoked,resolveLive,resolveRevoked;
  const live=new Promise(r=>resolveLive=r),done=new Promise(r=>resolveRevoked=r);
  const source=createStreamingChartSource({signal:controller.signal,now:()=>at,onChange:data=>{const series=Object.values(data.series)[0];if(series?.livePriceObservation){observation=series;resolveLive();}if(series?.status.includes('revoked'))revoked=series;},onStatus:()=>{},onRevoked:resolveRevoked,request:async(action)=>action==='market-catalogue'?{contracts:[contract]}:{contractId:id,receivedAt:at,requestedEndAt:at,bars},readEvents:async(ids,signal,batch)=>{
-  batch({status:'connected',events:[{contractId:id,quote:{ms:at,price:101},trades:[]}],revoked:false,overflow:false});
+  batch({status:'connected',events:[{contractId:id,quote:{ms:at,price:101,bid:100.9,ask:101.1},trades:[]}],revoked:false,overflow:false});
   await live;batch({status:'revoked',events:[],revoked:true,overflow:false});
  }});
- try{await source.start();await done;assert.notEqual(observation.status,'Connected');assert.equal(practiceMarketReadiness(true,observation,'MGC',id,at).ready,true);assert.equal(revoked.livePriceObservation,null);assert.equal(practiceMarketReadiness(true,revoked,'MGC',id,at).ready,false);}finally{controller.abort();}
+ try{await source.start();await done;assert.notEqual(observation.status,'Connected');assert.equal(practiceMarketReadiness(true,observation,'MGC',id,at).ready,true);assert.deepEqual(observation.liveQuoteObservation,{contractId:id,bid:100.9,ask:101.1,observedAt:at,receivedAt:at});assert.equal(revoked.liveQuoteObservation,null);assert.equal(revoked.livePriceObservation,null);assert.equal(practiceMarketReadiness(true,revoked,'MGC',id,at).ready,false);}finally{controller.abort();}
 });
 
 test('same-epoch local recovery replaces complete and forming observed candles without overlap volume; late patches replace rather than sum',()=>{

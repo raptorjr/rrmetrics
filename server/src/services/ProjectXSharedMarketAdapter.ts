@@ -5,7 +5,7 @@ import type {MarketAdapter,MarketScope,MarketNotice} from './shared-market-hub';
 import type {ObservedMinuteSnapshot} from './observed-minute-cache';
 const require=createRequire(import.meta.url);
 type Tick={ms:number;price:number;volume:number};
-type Quote={ms:number;price:number;previousClose?:number};
+type Quote={ms:number;price:number;previousClose?:number;bid?:number;ask?:number};
 type Hub={invoke:(method:string,args?:string[])=>Promise<void>;close:()=>void;isOpen:()=>boolean;failureReason?:()=>string|null;terminal?:()=>HubTerminal|null};
 type Open=(token:string,signal:AbortSignal,event:(target:string,args:unknown)=>void)=>Promise<Hub>;
 const defaultOpen:Open=(token,signal,event)=>openProjectXServerHub('market',token,signal,event);
