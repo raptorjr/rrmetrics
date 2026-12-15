@@ -254,4 +254,6 @@ test('account synchronization notice uses the existing chart status slot without
   assert.ok(p.includes('if(settlingRef.current){settlingRef.current.wake?.notify();return;}'));
  });
 
-test('normal native entry is mapped before ordinary placement and invalid protected drafts cannot fall through',()=>{const ticket=read('../components/pages/PracticeEntryTicket.jsx');assert.ok(ticket.includes('if(nativeEnabled){const action=nativeEntryAction(draftState,draft);if(action)void previewAction(action);return;}'));assert.ok(ticket.includes('nativeEntry:nativeConfig,nativeEntryConfirmed'));});
+test('normal native entry is mapped before ordinary placement and invalid protected drafts cannot fall through',()=>{const ticket=read('../components/pages/PracticeEntryTicket.jsx');assert.ok(ticket.includes('if(nativeEnabled){const action=nativeEntryAction(draftState,draft);if(action)void previewAction(action,false,true);return;}'));assert.ok(ticket.includes('nativeEntry:nativeConfig,nativeEntryConfirmed'));});
+
+test('normal native entry and explicit close-one bypass only the redundant UI modal and use guarded reviewed submission',()=>{const ticket=read('../components/pages/PracticeEntryTicket.jsx');assert.ok(ticket.includes("normalNative&&action.nativeBracketConfirmed===true"));assert.ok(ticket.includes('void previewAction(nativeCloseAction,false,true)'));assert.ok(ticket.includes("position?.quantity>1?'Close 1 contract':'Close position'"));});

@@ -113,3 +113,12 @@ test('terminal order status preserves optional explicit cancellation facts witho
  assert.equal(e?.order,null);assert.deepEqual(e?.terminalDetails,{type:1,side:'Buy',size:2,fillVolume:0,limitPrice:3800.1,stopPrice:null,parentOrderId:null,linkedOrderId:null});
  const incomplete=normalizeStreamOrder([{...row,fillVolume:undefined}],allowed);assert.equal(incomplete?.order,null);assert.equal(incomplete?.terminalDetails,undefined);
 });
+
+test('unpriced native suspended children are valid lifecycle facts, not working protection',()=>{
+ const allowed=new Set([7]),parent={id:10,accountId:7,contractId:'CON.MGC',updateTimestamp:'2026-12-15T20:00:00Z',side:1,size:1,status:8,parentOrderId:9,fillVolume:0,trailPrice:100};
+ const target={...parent,type:1,linkedOrderId:11},stop={...parent,id:11,type:4};
+ const events=createUserMirrorEvents([7]);for(const o of [target,stop])events.event('GatewayUserOrder',[o]);
+ const batch=events.drain();assert.equal(batch.rejectedOrders,0);assert.equal(batch.orders.length,2);assert.equal(batch.orders[0].status,8);assert.equal(batch.orders[0].order?.limitPrice,null);assert.equal(batch.orders[1].order?.stopPrice,null);
+ for(const bad of [{...target,status:1},{...target,parentOrderId:null},{...target,fillVolume:1},{...target,linkedOrderId:10},{...target,type:3}])assert.equal(normalizeStreamOrder([bad],allowed),null);
+ events.event('GatewayUserOrder',[{...target,status:1,limitPrice:3740}]);events.event('GatewayUserOrder',[{...stop,status:1,stopPrice:3720}]);const active=events.drain();assert.equal(active.rejectedOrders,0);assert.equal(active.orders[0].order?.limitPrice,3740);assert.equal(active.orders[1].order?.stopPrice,3720);
+});

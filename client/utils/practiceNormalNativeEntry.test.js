@@ -13,3 +13,12 @@ test('invalid, opposite, stale, larger or incomplete protected drafts never fall
  for(const edit of [{quantity:2},{type:'limit'},{direction:'short'}])assert.equal(nativeEntryAction({...base,position,orders},{...draft,...edit}),null);
  assert.equal(validNativeEntryPreference({...config,confirmed:true}),false);
 });
+
+test('explicit close-one selects farthest linked stop, retains bounded price and rejects incomplete pairs',()=>{
+ const {nativeCloseUnitAction}=require('./practiceNormalNativeEntry'),state={position,orders,price:100,spec:{tickSize:.25}};
+ const action=nativeCloseUnitAction(state);assert.equal(action.orderId,10);assert.equal(action.price,98.25);assert.equal(action.expectedPrice,104);
+ const farther=[{...orders[0],providerId:20,parentOrderId:19,linkedOrderId:21,rawPrice:105},{...orders[1],providerId:21,parentOrderId:19,rawPrice:95}];
+ assert.equal(nativeCloseUnitAction({...state,position:{...position,quantity:2},orders:[...orders,...farther]}).orderId,20);
+ for(const patch of [{orders:orders.slice(1)},{orders:orders.map(o=>({...o,providerStatus:8}))},{orders:orders.map(o=>({...o,linkedOrderId:null}))},{price:98}])assert.equal(nativeCloseUnitAction({...state,...patch}),null);
+ const short=nativeCloseUnitAction({...state,position:{...position,direction:'short'},orders:orders.map(o=>({...o,direction:'long',rawPrice:o.providerType===1?96:102}))});assert.equal(short.price,101.75);
+});

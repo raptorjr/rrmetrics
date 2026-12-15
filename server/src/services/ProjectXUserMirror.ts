@@ -63,6 +63,11 @@ function inspectOrderRejection(args:unknown,allowed:ReadonlySet<number>){
  }
  return {reasons,...(row&&typeof row.status==='number'&&[1,2,3,4,5,6,7,8].includes(row.status)?{orderStatus:row.status}:{}),...(row&&typeof row.type==='number'&&[1,2,3,4,5,6,7].includes(row.type)?{orderType:row.type}:{}),argumentKind:fieldKind(args),argumentCount:Array.isArray(args)?args.length:null,arguments:Array.isArray(args)?args.slice(0,4).map(shape):[shape(args)],nested:outer?Object.fromEntries(ORDER_WRAPPERS.filter(k=>object(outer[k])).map(k=>[k,shape(outer[k])])):{}};
 }
+// An unpriced suspended native child is expected before its parent fills.
+ // It is not a working exit and must never gain an invented price.
+function unpricedNativeSuspension(o:Record<string,unknown>){
+ return o.status===8&&(o.type===1||o.type===4)&&id(o.parentOrderId)&&o.parentOrderId!==o.id&&id(o.size)&&o.fillVolume===0&&o.limitPrice==null&&o.stopPrice==null&&(o.linkedOrderId==null||id(o.linkedOrderId)&&o.linkedOrderId!==o.id);
+}
 export function normalizeStreamOrder(args:unknown,allowed:ReadonlySet<number>){
  const o=streamOrderRow(args);
  if(!o||!id(o.id)||!id(o.accountId)||!allowed.has(o.accountId)||typeof o.contractId!=='string'||!o.contractId.trim()||o.contractId.length>128||typeof o.updateTimestamp!=='string'||!Number.isFinite(Date.parse(o.updateTimestamp)))return null;
@@ -79,7 +84,7 @@ export function normalizeStreamOrder(args:unknown,allowed:ReadonlySet<number>){
  for(const k of ['limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'])if(o[k]!=null&&!finite(o[k]))return null;
  for(const k of ['parentOrderId','linkedOrderId'])if(o[k]!=null&&!id(o[k]))return null;
  if(o.fillVolume!=null&&(!Number.isSafeInteger(o.fillVolume)||Number(o.fillVolume)<0||Number(o.fillVolume)>o.size))return null;
- if((o.type===1||o.type===3)&&!finite(o.limitPrice)||(o.type===3||o.type===4)&&!finite(o.stopPrice)||o.type===5&&!finite(o.trailPrice))return null;
+ if(!unpricedNativeSuspension(o)&&((o.type===1||o.type===3)&&!finite(o.limitPrice)||(o.type===3||o.type===4)&&!finite(o.stopPrice)||o.type===5&&!finite(o.trailPrice)))return null;
  const order={id:o.id,contractId:o.contractId,side:o.side===0?'Buy':'Sell',size:o.size,type:o.type,status:o.status as number,limitPrice:o.limitPrice??null,stopPrice:o.stopPrice??null,trailPrice:o.trailPrice??null,filledPrice:o.filledPrice??null,fillVolume:o.fillVolume??null,...(o.parentOrderId!==undefined?{parentOrderId:o.parentOrderId}:{}),...(o.linkedOrderId!==undefined?{linkedOrderId:o.linkedOrderId}:{}),updatedAt};
  return {accountId:o.accountId,id:o.id,contractId:o.contractId,updatedAt,status:o.status as number,order};
 }
