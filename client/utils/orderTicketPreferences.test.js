@@ -15,3 +15,19 @@ test('preference writes serialize and remount read waits for outstanding writes;
  const first=client.save(request,{instrument:'MGC',draft:{quantity:2}}),second=client.save(request,{instrument:'MGC',draft:{quantity:3}}),third=client.save(request,{instrument:'MGC',draft:{quantity:4}}),loaded=client.load(request);
  const rejected=assert.rejects(second);release();await first;await rejected;await third;assert.equal((await loaded).draft.quantity,4);assert.equal(calls.at(-1),'get');
 });
+
+test('suspended preference reads release the ticket and never replay a save',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const client=createOrderTicketPreferencesClient();
+ let reads=0;
+ const request=async(url,options)=>{
+  assert.equal(options.method,undefined);
+  return {ok:true,json:()=>++reads===1?new Promise(()=>{}):Promise.resolve({settings:{live:{MGC:{quantity:4,orderType:'limit'}}}})};
+ };
+ const first=client.load(request);
+ await new Promise(resolve=>setImmediate(resolve));
+ t.mock.timers.tick(10000);
+ await assert.rejects(first,{code:'RR_TIMEOUT'});
+ const restored=restoredLiveTicket(await client.load(request),'MGC',10);
+ assert.equal(restored.quantity,4);assert.equal(restored.orderType,'limit');assert.equal(reads,2);
+});

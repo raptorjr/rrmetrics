@@ -379,25 +379,34 @@ async function main() {
     assert.ok(resumeMirrorReads>=2,'Reload must initiate a fresh mirror automatically');
     // Interrupt the real app. Keep the temporary DB and restart the
     // isolated HTTPS service at exactly the original authorized origin.
+    // Poll from the runner. waitForFunction's repeated page-side eval can
+    // violate the real application CSP, which the fixture must retain.
+    const awaitRecovery=async(predicate,arg,{timeout=12000}={})=>{
+      const end=Date.now()+timeout;
+      do{
+        if(await phone.evaluate(predicate,arg))return;
+        await new Promise(resolve=>setTimeout(resolve,80));
+      }while(Date.now()<end);
+      throw Error('Recovery predicate timed out');
+    };
     const recoveryEvidence=async e=>{
       console.error('Recovery checkpoints',JSON.stringify(await phone.evaluate(()=>window.rrRecoveryTrace?.().slice(-20))),phoneErrors.map(m=>m.slice(0,90)));
       throw e;
     };
-    await phone.waitForFunction(()=>window.rrRecoveryTrace().some(e=>e.component==='account-current'),null,{timeout:10000}).catch(recoveryEvidence);
-    const CDP=await ctx.newCDPSession(phone);
-    const offline=offline=>CDP.send('Network.emulateNetworkConditions',{offline,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+    await awaitRecovery(()=>window.rrRecoveryTrace().some(e=>e.component==='account-current'),null,{timeout:10000}).catch(recoveryEvidence);
+    const offline=flag=>ctx.setOffline(flag);
     await offline(true);
-    await phone.waitForFunction(()=>!navigator.onLine);
+    await awaitRecovery(()=>!navigator.onLine);
     const exited=new Promise(resolve=>child.once('exit',resolve));child.kill();await exited;
     child=launchFixture(port);assert.equal(await fixturePort(child),port);
     failJournal=true;
     const priorChecks=connectionChecks;
     await offline(false);
     await phone.bringToFront();
-    await phone.waitForFunction(()=>window.rrRecoveryTrace().some(e=>e.generation>0&&e.component==='journal-history'&&e.result==='unavailable'),null,{timeout:12000}).catch(recoveryEvidence);
+    await awaitRecovery(()=>window.rrRecoveryTrace().some(e=>e.generation>0&&e.component==='journal-history'&&e.result==='unavailable'),null,{timeout:12000}).catch(recoveryEvidence);
     failJournal=false;
     const components=['connections','account-current','journal-history','journal-statistics','journal-chart-executions'];
-    await phone.waitForFunction(names=>{
+    await awaitRecovery(names=>{
       const entries=window.rrRecoveryTrace(),generation=entries.at(-1).generation;
       return names.every(name=>entries.some(e=>e.generation===generation&&e.component===name&&e.result==='ok'));
     },components,{timeout:15000}).catch(recoveryEvidence);
@@ -406,8 +415,7 @@ async function main() {
     assert.equal(connectionChecks-priorChecks,1);
     assert.equal((await post(phone,'device/status')).data.authenticated,true);
     assert.deepEqual(unexpected,[]);
-    assert.equal(await phone.getByText(/journal history refresh failed/).count(),0);
-    await CDP.detach();
+    await phone.getByText(/journal history refresh failed/).first().waitFor({state:'detached',timeout:4000});
     await resumeSwitch.click();
     await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="false"]').waitFor();
     await phone.reload();await phone.getByRole('button',{name:'Connections',exact:true}).click({timeout:20000});

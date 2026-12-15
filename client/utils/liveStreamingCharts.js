@@ -166,6 +166,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
     ch.buffer=[];ch.dirty=true;ch.barsDirty=true;
    }));
    if(!current(c))return;
+   require('./recovery').record('chart-series');
    onStatus(localCount===c.channels.size?'WebSocket market stream · local candle recovery':'WebSocket market stream · REST history');
    update(c);
   }catch(error){

@@ -1,5 +1,5 @@
 // Read-side lifecycle only. No credentials, identifiers, payloads or raw errors.
-const components=new Set(['preferences','journal-status','trades','device','connections','mirror','baseline','market-bars','market-catalogue','market-archive-range','market-continuous-preview','journal-statistics','journal-history','journal-chart-executions','layout','drawings','alerts','mirror-events','market-events','foreground','account-current','fast-baseline']);
+const components=new Set(['ticket-preferences','entry-controls','chart-series','preferences','journal-status','trades','device','connections','mirror','baseline','market-bars','market-catalogue','market-archive-range','market-continuous-preview','journal-statistics','journal-history','journal-chart-executions','layout','drawings','alerts','mirror-events','market-events','foreground','account-current','fast-baseline']);
 const trace=[];
 let generation=0,wokeAt=0;
 function record(component,result='ok',elapsed=0){

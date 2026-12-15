@@ -10,15 +10,19 @@ function restoredLiveTicket(settings,instrument,maxQuantity){
 function choosePresets(settings,fallback){return validPresets(settings?.presets)?[...settings.presets]:validPresets(fallback)?[...fallback]:defaults();}
 function createOrderTicketPreferencesClient(){
  let pending=Promise.resolve();
- async function request(fetcher,patch){
-  const response=await fetcher(URL,patch===undefined?{cache:'no-store'}:{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});
-  if(!response.ok)throw Error('Could not '+(patch===undefined?'load':'save')+' order ticket preferences.');
+ async function request(fetcher,patch,signal){
+  const response=await fetcher(URL,patch===undefined?{cache:'no-store',signal}:{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});
+  if(!response.ok)throw Object.assign(Error('Could not '+(patch===undefined?'load':'save')+' order ticket preferences.'),{status:response.status});
   const {settings}=await response.json();
   if(!settings||typeof settings!=='object'||Array.isArray(settings))throw Error('Invalid order ticket preferences.');
   return settings;
  }
  return {
-  load:async fetcher=>{await pending;return request(fetcher);},
+  load:(fetcher,signal)=>require('./recovery').boundedRead('ticket-preferences',signal,10000,async child=>{
+   await pending;
+   if(child.aborted)throw Error('Preference load cancelled.');
+   return request(fetcher,undefined,child);
+  }),
   save:(fetcher,patch)=>{const work=pending.then(()=>request(fetcher,patch));pending=work.catch(()=>{});return work;}
  };
 }

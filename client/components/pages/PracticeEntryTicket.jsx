@@ -45,9 +45,27 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
  const [quantityPresets,setQuantityPresets]=useState([1,2,3,5,10]),[presetDraft,setPresetDraft]=useState([]),[editingPresets,setEditingPresets]=useState(false);
  const [ticketPrefsReady,setTicketPrefsReady]=useState(false),[ticketPrefsError,setTicketPrefsError]=useState(''),[savingPresets,setSavingPresets]=useState(false);
  const quantityRef=useRef(1),prefsAlive=useRef(false),presetSaveRef=useRef(false);
- useEffect(()=>{let alive=true;prefsAlive.current=true;
-  loadTicketPreferences(authFetch).then(settings=>{if(alive){const restored=restoredLiveTicket(settings,instrument,maxQuantity);quantityRef.current=restored.quantity;setQuantity(restored.quantity);setOrderType(restored.orderType);setOrderPrice('');setQuantityPresets(restored.presets);}}).catch(()=>{if(alive)setTicketPrefsError('Could not load saved order preferences. Using default quantity and order type.');}).finally(()=>{if(alive)setTicketPrefsReady(true);});
-  return()=>{alive=false;prefsAlive.current=false;};
+ useEffect(()=>{
+  prefsAlive.current=true;
+  const controller=new AbortController(),{signal}=controller;
+  let failures=0,timer;
+  setTicketPrefsReady(false);setTicketPrefsError('');
+  async function restore(){
+   try{
+    const settings=await loadTicketPreferences(authFetch,signal);
+    if(signal.aborted)return;
+    const restored=restoredLiveTicket(settings,instrument,maxQuantity);
+    quantityRef.current=restored.quantity;setQuantity(restored.quantity);setOrderType(restored.orderType);setOrderPrice('');setQuantityPresets(restored.presets);
+    setTicketPrefsError('');setTicketPrefsReady(true);
+   }catch(e){
+    if(signal.aborted)return;
+    const delay=require('../../utils/recovery').retryDelay(failures++,e);
+    setTicketPrefsError(delay===null?'Order preferences unavailable · check access.':'Order preferences unavailable · retrying automatically.');
+    if(delay!==null)timer=setTimeout(restore,delay);
+   }
+  }
+  void restore();
+  return()=>{controller.abort();clearTimeout(timer);prefsAlive.current=false;};
  },[instrument,maxQuantity]);
  const saveDraft=changes=>{void saveTicketPreferences(authFetch,{instrument,draft:changes}).catch(()=>{if(prefsAlive.current)setTicketPrefsError('Could not save order preferences. Your current selection is still usable.');});};
  const secure=secureOrigin(window.location,window.isSecureContext)&&window.location.protocol==='https:';
@@ -113,6 +131,8 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
   }catch(e){if(controller.current===c&&!c.signal.aborted)setError((action.kind==='nativeUnitMove'&&Object.values(MOVE_REJECTIONS).includes(e?.message)||action.kind==='nativeTargetExit'&&Object.values(CHART_TARGET_REJECTIONS).includes(e?.message))?e.message:s.requestReport?.()?.lastRateLimit?'Provider API rate limit reached. No order sent. Allow the provider cooldown to expire.':'Preview unavailable. Verify the current Practice account, contract, order/position state and price. No order sent.');}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
  }
+ // Diagnostic only. This is local control availability, never order authorization.
+ useEffect(()=>{require('../../utils/recovery').record('entry-controls',unavailable?'unavailable':'ok');},[!!unavailable]);
  const canReview=connected&&deviceAuth?.has()&&!session.current?.recoveryOnly&&marketReady&&!busy&&(!settling&&!blocked||continuationReady)&&!ticket&&!edit&&!showEvidence;
  const canManage=canReview&&!protectedReview&&!trailDraft&&!bracketDraft;
  const nativeUnitAvailable=connected&&(!position&&!orders.length||!!position&&position.quantity<3&&position.quantity>=1&&orders.length===2*position.quantity&&orders.every(o=>[1,4].includes(o.providerType)&&o.quantity===1&&Number.isSafeInteger(o.parentOrderId)&&o.parentOrderId>0));
@@ -326,7 +346,7 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
    if(!marketReady||busy||blocked||settling||trailLevelTicks(level,price,side==='buy'?0:1,spec.tickSize)===null)return;
    const draft=trailDraft;setTrailDraft(null);void previewAction(draft.orderId?{kind:'modifyTrail',orderId:draft.orderId,expectedSize:qty,expectedTrailDistance:draft.expectedTrailDistance,price:level,marketPrice:price}:{kind:'place',type:'trailing',side,quantity:qty,price:level,marketPrice:price});
   }}><p className="text-xs text-text-secondary">Native provider order. Enter an absolute starting price, not a distance. Buy above market; sell below. The provider calculates the actual trailing distance on receipt. For an attached trailing exit RR verifies that the existing position and target remain unchanged.</p>{!trailDraft.orderId&&<label className="block text-xs">Side<select className={field} value={trailDraft.side} onChange={e=>setTrailDraft(old=>({...old,side:e.target.value}))}><option value="buy">Buy</option><option value="sell">Sell</option></select></label>}<p>Contracts: {trailDraft.quantity} · {trailDraft.side==='buy'?'Buy':'Sell'}</p><label className="block text-xs">Initial stop price<input className={field} type="number" step={spec.tickSize} required value={trailDraft.level} onChange={e=>setTrailDraft(old=>({...old,level:e.target.value}))}/></label><p>Market: {formatMarketPrice(price,spec.decimals)} · Estimated trail: {trailLevelTicks(Number(trailDraft.level),price,trailDraft.side==='buy'?0:1,spec.tickSize)??'—'} ticks</p>{trailDraft.orderId&&<p>Current reported distance: {distanceTicks(trailDraft.expectedTrailDistance,spec.tickSize)??'—'} ticks</p>}<div className="flex justify-end gap-2"><button type="button" className={button} onClick={()=>setTrailDraft(null)}>Cancel</button><button type="submit" className={button} disabled={!marketReady||busy||blocked||settling||trailLevelTicks(Number(trailDraft.level),price,trailDraft.side==='buy'?0:1,spec.tickSize)===null}>Review</button></div></form></AppModal>}
-  {!ticketPrefsReady&&<p role="status" className="text-xs text-text-secondary">Loading saved order preferences…</p>}
+  {!ticketPrefsReady&&!ticketPrefsError&&<p role="status" className="text-xs text-text-secondary">Loading saved order preferences…</p>}
   {ticketPrefsError&&<p role="alert" className="text-xs text-warning">{ticketPrefsError}</p>}
   {connected&&!marketReady&&<p role="status" className="text-xs text-warning">Practice entry paused · {readiness.reason}</p>}
   {protectedReview&&<AppModal title={protectedReview.kind==='protectedAdd'?'Add to protected position':protectedReview.kind==='protectedReduce'?'Reduce protected position':'Close protected position'} onCancel={()=>setProtectedReview(false)}><div className="space-y-3 text-sm"><p>Confirm these are native Position Brackets created in TopstepX, not independent orders, and that there are no other orders or positions in this Practice account. {protectedReview.kind==='protectedAdd'?'Add '+protectedReview.quantity+' contract(s) and verify both existing exits resize to '+(protectedReview.originalQuantity+protectedReview.quantity)+' at unchanged prices.':protectedReview.kind==='protectedReduce'?'Reduce by '+protectedReview.quantity+' contract(s) and verify both existing exits resize to '+(protectedReview.originalQuantity-protectedReview.quantity)+' at unchanged prices.':'Close the position and verify both existing exits are cancelled.'} If the resulting protection is incorrect, manage the remaining position and orders immediately in TopstepX. RR will not retry or send extra cancellations.</p><div className="flex justify-end gap-2"><button className={button} onClick={()=>setProtectedReview(false)}>Cancel</button><button className={button} disabled={!canReview||protectedReview.key!==protectedReviewKey(position,orders)} onClick={()=>{const {kind,positionId,key,quantity:reviewedQuantity}=protectedReview;if(key!==protectedReviewKey(position,orders)||!canReview)return;setProtectedReview(false);void previewAction({kind,positionId,nativeBracketConfirmed:true,...(kind==='protectedClose'?{}:{quantity:reviewedQuantity})});}}>I verified native brackets · Review action</button></div></div></AppModal>}

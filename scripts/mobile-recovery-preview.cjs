@@ -39,7 +39,7 @@ const app='window.modules={};window.require=name=>window.modules[name];\n'+scrip
 // An independent CDP pipe avoids Playwright's per-target focus emulation,
 // which can keep document.visibilityState visible even behind another tab.
 // Only the disposable loopback fixture is loaded. No debugging port.
-async function freezeProbe(url){
+async function freezeProbe(url,disconnect,reconnect){
  const profile=fs.mkdtempSync(path.join(os.tmpdir(),'rr-freeze-'));
  const chrome=require('node:child_process').spawn(process.env.CHROMIUM_PATH||chromium.executablePath(),
   ['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--user-data-dir='+profile,'about:blank'],
@@ -77,12 +77,17 @@ async function freezeProbe(url){
    for(let i=0;i<80;i++){if(await evaluate(expression))return;await sleep(50);}
    throw Error('Condition failed: '+expression+' '+JSON.stringify(await evaluate('[document.visibilityState,window.freezes,window.wakes,window.atFreeze,window.atResume]')));
   };
+  await call('Network.enable');
   if(width){
    await call('Emulation.setDeviceMetricsOverride',{width,height:850,mobile:width<600,deviceScaleFactor:1});
    await call('Page.navigate',{url});await until('window.ready');
   }
   return {evaluate,until,front:()=>call('Page.bringToFront'),state:state=>call('Page.setWebLifecycleState',{state}),
-   offline:offline=>call('Network.emulateNetworkConditions',{offline,latency:0,downloadThroughput:-1,uploadThroughput:-1})};
+   offline:async offline=>{
+    const network={offline,latency:0,downloadThroughput:-1,uploadThroughput:-1};
+    await call('Network.emulateNetworkConditions',network);
+    await call('Network.overrideNetworkState',network);
+   }};
  }
  try{
   const phone=await target(393),desktop=await target(1440),blank=await target();
@@ -93,7 +98,7 @@ async function freezeProbe(url){
    await phone.state('frozen');
    if(cycle===1)assert.equal(await desktop.evaluate('window.probe()'),'ok');
    if(cycle===2){await blank.front();await desktop.until("document.visibilityState==='hidden'");await desktop.state('frozen');}
-   if(cycle===3)await phone.offline(true);
+   if(cycle===3){await disconnect();await phone.offline(true);}
    await sleep(1100);
    if(cycle===2){
     await desktop.state('active');await desktop.front();
@@ -102,7 +107,9 @@ async function freezeProbe(url){
    await phone.state('active');await phone.front();
    await phone.until('window.wakes>'+before+' && window.freezes==='+cycle+' && window.atFreeze===window.atResume');
    if(cycle===3){
+    await phone.until('navigator.onLine===false');
     assert.notEqual(await phone.evaluate('window.lastProbe'),'ok');
+    await reconnect();
     await phone.offline(false);
     await phone.until('window.wakes>='+(before+2));
    }
@@ -171,7 +178,7 @@ async function run(engine){
   await stop();assert.notEqual(await probe(),'ok');
   await start(port);assert.equal(await probe(),'ok');
   await context.close();
-  if(engine===chromium)await freezeProbe(url);
+  if(engine===chromium)await freezeProbe(url,stop,()=>start(port));
   context=await launch();
   const reopened=await open(context);
   assert.deepEqual(await reopened.evaluate(()=>window.restored()),[{id:'fixture',mode:'websocket'}]);
