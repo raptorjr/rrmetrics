@@ -1532,3 +1532,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Mobile recovery also protects display preferences, local journal reads and saved ticket settings. A failed ticket read keeps entry paused while recovering the saved quantity and type. Existing device and provider gates remain required.
 
 - Detect half-open server market sockets with a control ping only after sustained inbound silence. Quiet healthy sockets remain subscribed. See MOBILE-RECOVERY.md for fixture timings and remaining physical checks.
+
+- Correct native fixed bracket price labels (only actual trailing orders show a trail distance), and distinguish a recovery record's last observed protection count from current broker state. See UI-01/UI-03 and the E-CHART checkpoint in DYNAMIC-OCO-ACCEPTANCE.md.

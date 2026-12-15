@@ -82,3 +82,15 @@ test('fresh browser receives all cached scoped history windows at once',()=>{
  const data=mergeMirrorSnapshot(null,{...current,history:history(8,101),histories:[history(7,100),history(8,101),history(99,999)]});
  assert.deepEqual(data.histories.map(h=>h.accountId),[7,8]);assert.equal(mirrorView(data).trades.length,2);
 });
+
+
+test('fixed native OCO children show actual amended limit and stop prices, not stale bracket offsets',()=>{
+ const {mirrorMarketRows}=require('./liveMirrorView'),contractId='CON.F.US.MGC.G27';
+ const row={contractId,side:'Sell',size:1,status:1,parentOrderId:10,fillVolume:0};
+ const orders=[{...row,id:11,key:'7:11',type:1,limitPrice:3695.8,trailPrice:10},{...row,id:12,key:'7:12',type:4,stopPrice:3672.9,trailPrice:-10}];
+ const mapped=mirrorMarketRows({positions:[],orders,trades:[]},contractId,1).orders;
+ assert.deepEqual(mapped.map(o=>o.typeLabel),['Bracket target','Bracket stop']);
+ assert.deepEqual(mapped.map(o=>o.rawPrice),[3695.8,3672.9]);
+ assert.ok(mapped.every(o=>!o.priceLabel.includes('Trail distance')&&o.trailDistance===undefined));
+ assert.match(mapped[0].priceLabel,/^L /);assert.match(mapped[1].priceLabel,/^S /);
+});
