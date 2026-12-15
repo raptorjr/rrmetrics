@@ -311,7 +311,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  }
  async function poll(s){
   if(sessions.current.get(s.id)!==s||s.running)return;
-  clearTimeout(s.timer);s.running=true;s.dirty=false;patch(s,{busy:true,status:'Refreshing',lastRestStartedAt:Date.now()});
+  clearTimeout(s.timer);s.running=true;s.dirty=false;patch(s,old=>({busy:!s.managed||!s.snapshot,status:s.managed&&s.snapshot?old.status:'Refreshing',lastRestStartedAt:Date.now()}));
   let delay=30000;
   const orderBarrier=s.orderProjection.barrier(),positionBarrier=s.positionProjection.barrier(),health=s.fast?.connected?s.fast:null;
   const baselineStartedAt=Date.now(),baselineAccountEvents=health?.diagnostics?.counts?.account,resumeGeneration=s.resumeGeneration||0;
@@ -333,15 +333,16 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
     // discard newer User Hub projections or authorize a fast baseline from it.
     if(!data.sharedSnapshot){s.orderProjection.reconcile(s.snapshot,orderBarrier);s.positionProjection.reconcile(s.snapshot,positionBarrier);}
    }
-   s.managedView=s.managed&&data.managedView?mergeMirrorSnapshot(s.managedView??s.snapshot,data.managedView):null;
+   if(data.unchanged!==true)s.managedView=s.managed&&data.managedView?mergeMirrorSnapshot(s.managedView??s.snapshot,data.managedView):null;
    s.fastStale=s.managed?(data.sharedSnapshot===true&&(!sameShared||s.fastStale===true)):data.sharedSnapshot===true&&s.fastStale===true;
    if(accountDisplayRecovered(data,s.staleAccountAt,Date.now()))s.displayStale=false;
    if(serverCurrent)s.displayStale=false;
+   if(s.managed&&!serverCurrent){s.fastStale=true;if(s.fast)s.fast.baselineReady=false;}
    const accountStale=s.managed?!serverCurrent:s.fastStale===true;
    // Server-current data enables ordinary device binding only. Shared
    // evidence never establishes this browser's fast execution barrier.
    if(data.sharedSnapshot&&health&&(!s.managed||!sameShared))health.baselineReady=false;if(!data.sharedSnapshot&&health&&s.fast===health&&health.connected&&!health.unsafe){health.baselineReady=true;health.baselineAccountEvents=health.diagnostics?.counts?.account===baselineAccountEvents?baselineAccountEvents:null;health.baselinePollStartedAt=baselineStartedAt;}
-   patch(s,old=>({snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats(),lastRestCompletedAt:data.sharedSnapshot?data.accountReceivedAt:Date.now(),stale:accountStale,displayStale:accountStale&&s.displayStale!==false,retryAt:null,error:'',status:accountStale?'Waiting for fresh account snapshot':data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Connected',advisories:Object.fromEntries(Object.entries(old.advisories??{}).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false)))}));
+   patch(s,old=>({snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats(),lastRestCompletedAt:data.sharedSnapshot?data.accountReceivedAt:Date.now(),managed:s.managed,stale:accountStale,displayStale:accountStale&&s.displayStale!==false,retryAt:null,error:'',status:accountStale?'Waiting for fresh account snapshot':data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Connected',advisories:Object.fromEntries(Object.entries(old.advisories??{}).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false)))}));
    startUserStream(s,data);
    delay=s.managed?1000:data.nextPollMs+250;s.earliest=Date.now()+(s.managed?1000:Math.max(3000,data.minPollMs??data.nextPollMs)+250);
   }catch(e){
@@ -464,7 +465,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
     </div>}
    </div>:<button type="button" disabled={!secure||restoring} className={headerButton} onClick={()=>{setError('');setShowUnlock(true);}}>{restoring?'Checking…':'Unlock'}</button>}
    onMonitorSettings={openSettings} monitorSettingsDisabled={!snapshot||current?.stale}
-   notice={<>{!secure&&<p role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">Use trusted HTTPS to unlock Live access.</p>}{(error||current?.error)&&<p role="status" className="shrink-0 px-3 py-2 text-xs text-warning">{error||current.error}{current?.retryAt?' Next automatic retry: '+formatDateTimeEST(current.retryAt)+'.':''}</p>}{snapshot&&current?.stale&&<p role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">{current.displayStale===false?'Account data refreshed · waiting for trading verification.':'Last known account data · risk evaluation paused.'}</p>}</>}/>
+   notice={<>{!secure&&<p role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">Use trusted HTTPS to unlock Live access.</p>}{(error||current?.error)&&<p role="status" className="shrink-0 px-3 py-2 text-xs text-warning">{error||current.error}{current?.retryAt?' Next automatic retry: '+formatDateTimeEST(current.retryAt)+'.':''}</p>}{snapshot&&current?.stale&&<p role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">{current.managed?'Account synchronization interrupted · trading paused.':current.displayStale===false?'Account data refreshed · waiting for trading verification.':'Last known account data · risk evaluation paused.'}</p>}</>}/>
   {visible&&practiceCheck&&connections&&<PracticeDeviceCheck key={practiceCheck.selectedKey} accountId={practiceCheck.accountId} contractId={practiceCheck.contractId} marketLabel={practiceCheck.marketLabel} onClose={()=>setPracticeCheck(null)}/>}
   {visible&&currentSession&&historyPreview?.session===currentSession&&historyPreview.connectionId===connectionId&&<ContinuousHistoryPreview connectionId={connectionId} market={historyPreview.market} onClose={()=>setHistoryPreview(null)}/>}
   {showUnlock&&visible&&<AppModal title="Unlock Live" busy={unlocking} onCancel={()=>setShowUnlock(false)}><form className="space-y-3" autoComplete="off" onSubmit={unlock}><label className="block text-xs text-text-secondary">RR Live access key<input ref={input} type="password" autoComplete="off" disabled={!secure||unlocking} required autoFocus className={field+' w-full mt-1'}/></label><p className="text-xs text-text-secondary">Unlock this browser for Live monitoring and Practice trading for 24 hours over HTTPS. Connecting a provider enables direct device authentication automatically when an eligible Practice account is selected. No provider connects until you turn on its switch.</p>{error&&<p role="alert" className="text-xs text-negative">{error}</p>}<div className="flex justify-end gap-2"><button type="button" className={button} disabled={unlocking} onClick={()=>setShowUnlock(false)}>Cancel</button><button type="submit" className={button+' bg-accent text-accent-text'} disabled={!secure||unlocking}>{unlocking?'Unlocking…':'Unlock'}</button></div></form></AppModal>}

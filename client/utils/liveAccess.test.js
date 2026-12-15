@@ -69,3 +69,12 @@ test('a suspended connection verification times out without being classified as 
  const {readLiveConnections}=require('./liveAccess');
  await assert.rejects(readLiveConnections(undefined,(_url,{signal})=>new Promise((resolve,reject)=>{signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});}),10),e=>e.status===undefined&&!e.deviceAuthRequired);
 });
+
+
+test('unchanged managed snapshot is accepted only for the exact requested cache version',async()=>{
+ const payload={managedSnapshot:true,managedCurrent:true,managedVersion:'revision',unchanged:true,sharedSnapshot:true,nextPollMs:1000,accountReceivedAt:123};
+ const send=async()=>new Response(JSON.stringify(payload));
+ assert.equal((await liveRequest('mirror',null,{knownVersion:'revision'},undefined,send)).unchanged,true);
+ await assert.rejects(liveRequest('mirror',null,{knownVersion:'other'},undefined,send),/Invalid managed mirror response/);
+ payload.sharedSnapshot=false;await assert.rejects(liveRequest('mirror',null,{knownVersion:'revision'},undefined,send),/Invalid managed mirror response/);
+});

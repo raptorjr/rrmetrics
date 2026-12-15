@@ -76,3 +76,9 @@ test('trailing distance is explicitly labeled and not exposed as a static price'
  const rows=mirrorMarketRows({positions:[],orders:[{key:'7:42',id:42,contractId,type:5,status:1,size:2,side:'Buy',trailPrice:1.2,fillVolume:0}],trades:[]},contractId,1);
  assert.equal(rows.orders[0].rawPrice,null);assert.equal(rows.orders[0].trailDistance,1.2);assert.match(rows.orders[0].priceLabel,/Trail distance/);
 });
+
+
+test('fresh browser receives all cached scoped history windows at once',()=>{
+ const data=mergeMirrorSnapshot(null,{...current,history:history(8,101),histories:[history(7,100),history(8,101),history(99,999)]});
+ assert.deepEqual(data.histories.map(h=>h.accountId),[7,8]);assert.equal(mirrorView(data).trades.length,2);
+});

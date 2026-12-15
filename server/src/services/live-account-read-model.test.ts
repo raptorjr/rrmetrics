@@ -1,0 +1,34 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {LiveAccountReadModel} from './live-account-read-model';
+const at=Date.parse('2026-12-15T12:00:00Z'),stamp=new Date(at).toISOString(),contractId='CON.F.US.MGC.G27';
+const account={id:7,name:'PRACTICE',balance:10000,canTrade:true,monitored:true,practiceEligible:true};
+const history={accountId:7,startAt:at-86400000,endAt:at,receivedAt:at,trades:[],error:null,truncated:false};
+const raw=()=>({accounts:[{...account}],snapshots:[{accountId:7,orders:[],positions:[],error:null}],histories:[{...history}],history:{...history},accountReceivedAt:at});
+const order={id:42,accountId:7,contractId,updateTimestamp:stamp,status:1,type:1,side:0,size:1,limitPrice:100,fillVolume:0,parentOrderId:null,linkedOrderId:null};
+const position={id:12,accountId:7,contractId,creationTimestamp:stamp,type:1,size:1,averagePrice:100};
+const trade={id:22,accountId:7,contractId,creationTimestamp:stamp,orderId:42,size:1,price:100,side:0,voided:false,profitAndLoss:null,fees:1,commissions:0};
+test('valid detached User Hub updates feed a fresh client without changing raw execution evidence',()=>{
+ const baseline=raw(),m=new LiveAccountReadModel(baseline);
+ assert.equal(m.event('GatewayUserOrder',[{data:order}]),true);
+ assert.equal(m.event('GatewayUserPosition',[position]),true);
+ assert.equal(m.event('GatewayUserAccount',[{id:7,name:'PRACTICE',balance:10010,canTrade:true,isVisible:true,simulated:true}]),true);
+ assert.equal(m.event('GatewayUserTrade',[trade]),true);
+ const view=m.project();
+ assert.equal(view.accounts[0].balance,10010);assert.equal(view.snapshots[0].orders[0].id,42);assert.equal(view.snapshots[0].positions[0].id,12);assert.equal(view.histories[0].trades[0].id,22);
+ assert.equal(view.accountReceivedAt,at);assert.ok(m.safe());assert.equal(baseline.accounts[0].balance,10000);assert.deepEqual(baseline.snapshots[0].orders,[]);
+ assert.equal(m.event('GatewayUserOrder',[{...order,status:3,updateTimestamp:new Date(at+1000).toISOString()}]),true);
+ assert.equal(m.event('GatewayUserPosition',[{...position,size:0}]),true);
+ assert.deepEqual(m.project().snapshots[0].orders,[]);assert.deepEqual(m.project().snapshots[0].positions,[]);
+});
+test('events arriving during a provider read survive reconciliation; unknown account cannot be promoted',()=>{
+ const baseline=raw(),m=new LiveAccountReadModel(baseline),barrier=m.barrier();
+ assert.ok(m.event('GatewayUserOrder',[order]));
+ m.publish(raw(),barrier);
+ assert.equal(m.project().snapshots[0].orders.length,1);
+ assert.equal(m.event('GatewayUserAccount',[{id:99,name:'PRACTICE',balance:10000,canTrade:true,isVisible:true,simulated:true}]),false);
+ assert.equal(m.safe(),false);assert.equal(m.project().accounts.length,1);
+ const next=m.barrier();m.publish(raw(),next);assert.ok(m.safe());
+ assert.equal(m.event('GatewayUserAccount',[{id:7,name:'PRACTICE',balance:10000,canTrade:false,isVisible:true,simulated:true}]),true);
+ assert.equal(m.project().accounts[0].practiceEligible,false);
+});

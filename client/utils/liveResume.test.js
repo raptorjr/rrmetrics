@@ -37,3 +37,9 @@ test('shared account display needs a newer bounded observation; independent exec
  assert.equal(accountDisplayRecovered({accountReceivedAt:100000},session.staleAccountAt,110000),true);
  assert.equal(session.fastStale,true);
 });
+
+
+test('managed resume requests the local snapshot immediately without moving any provider budget',()=>{
+ const session={managed:true,earliest:30000,orderProjection:{reset(){}},positionProjection:{reset(){}}};
+ assert.equal(resumeMirrorSession(session,10000),10000);assert.equal(session.earliest,10000);assert.equal(session.fastStale,true);assert.equal(session.dirty,true);
+});
