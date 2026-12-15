@@ -576,3 +576,7 @@ Owner approved replacing the compact Live ellipsis with the existing Price notif
 
 ### Manual notification market labels (2026-12-14)
 Owner requests friendly names alongside market choices. ChartNotificationList uses the presentation-only marketNames helper; the six Live market roots have explicit descriptions, with exact delivery tickers and provider-name fallback for unknown roots (the scanner status registry currently exposes no separate description). No registry, stored notification, monitoring or execution changes. Unit coverage for different deliveries and fallback, desktop/mobile fixture verifies displayed labels and exact MNQ creation payload. Shared revision 17778fe; CI required.
+
+### 2026-12-15 — RESUME-01 observed minute cache foundation
+
+Add bounded exact-contract observed OHLCV snapshots to the existing shared Market Hub and authorized lease, with local epoch/sequence, retention, partial boundary and invalid-evidence metadata. No independent provider connections, UI or execution changes. Tests cover late ticks, quiet intervals, retention, detached reader, gap and revocation. See LIVE-RESUME-CONTINUITY.md; this is internal evidence only, not verified complete provider history. Snapshot/continuation wire integration, explicit background lease and physical phone acceptance remain open. Shared revision 17778fe. Do not promote this intermediate milestone as a resume fix.

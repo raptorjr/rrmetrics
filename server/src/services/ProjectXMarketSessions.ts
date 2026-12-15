@@ -3,7 +3,7 @@ import type {Db} from '../db/connection';
 import {liveProviderEnabled} from '../db/live-preferences';
 import {validMirrorTokenExpiry} from './ProjectXAccountMirror';
 import {createProjectXMarketAdapter,type ProjectXMarketEnd} from './ProjectXSharedMarketAdapter';
-import {SharedMarketHub,type MarketAdapter,type MarketLease,type MarketNotice,type MarketScope} from './shared-market-hub';
+import {SharedMarketHub,type MarketAdapter,type MarketLease,type MarketSnapshotLease,type MarketNotice,type MarketScope} from './shared-market-hub';
 
 export function marketConnectionKey(username:string){return createHash('sha256').update(username.trim().toLowerCase()).digest('hex');}
 export function expireLiveProviderToken(db:Db,id:string,encryptedToken:string){
@@ -18,6 +18,7 @@ export const liveStoredTokenCurrent=(db:Db,id:string,encryptedToken:string)=>liv
 type SessionInput={db:Db;owner:string;sourceId:string;username:string;encryptedToken:string;token:string};
 type Session={scope:MarketScope;version:string;db:Db;adapter:MarketAdapter;refs:number;end:ProjectXMarketEnd|null};
 export type ProjectXMarketLease=MarketLease & {end:()=>ProjectXMarketEnd|null};
+export type ProjectXMarketSnapshotLease=ProjectXMarketLease & Pick<MarketSnapshotLease,'snapshot'>;
 type AdapterFactory=typeof createProjectXMarketAdapter;
 // Shared by browser and future background consumers. No HTTP request, cookie
 // or browser lifetime in the provider session. Consumer-specific permission
@@ -31,7 +32,7 @@ export class ProjectXMarketSessions{
   for(const [id,until] of this.cooldowns)if(until<=this.now())this.cooldowns.delete(id);
   this.cooldowns.set(key,Math.max(this.cooldowns.get(key)??0,this.now()+Math.max(60000,Math.min(86400000,Number.isFinite(ms)?ms:60000))));
  }
- acquire(input:SessionInput,ids:readonly string[],consumerAuthorized:()=>boolean,notice:(n:MarketNotice)=>void):ProjectXMarketLease|null{
+ acquire(input:SessionInput,ids:readonly string[],consumerAuthorized:()=>boolean,notice:(n:MarketNotice)=>void):ProjectXMarketSnapshotLease|null{
   const {db,owner,sourceId,username,encryptedToken,token}=input;
   if(!username.trim()||!encryptedToken||!token)return null;
   const key=marketConnectionKey(username);
@@ -58,7 +59,7 @@ export class ProjectXMarketSessions{
   entry.refs++;
   let released=false;
   const release=()=>{if(released)return;released=true;lease.release();entry.refs--;if(!entry.refs&&this.sessions.get(key)===entry)this.sessions.delete(key);};
-  return {ready:lease.ready.then(ok=>{if(!ok)release();return ok;}),release,end:()=>entry.end};
+  return {ready:lease.ready.then(ok=>{if(!ok)release();return ok;}),release,snapshot:id=>released?null:lease.snapshot(id),end:()=>entry.end};
  }
  sweep(){this.hub.sweep();}
  close(){this.hub.close();this.sessions.clear();}

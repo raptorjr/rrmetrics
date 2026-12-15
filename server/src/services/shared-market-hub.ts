@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import type {AlertMarket,LevelTrade} from './level-alert-engine';
+import {ObservedMinuteCache,type ObservedMinuteSnapshot} from './observed-minute-cache';
 
 export type MarketScope=Readonly<{owner:string;provider:string;identity:string;sourceId:string}>;
 type Tick=Readonly<{ms:number;price:number;volume:number}>;
@@ -31,10 +32,11 @@ type Consumer={ids:Set<string>;authorized:()=>boolean;notice:(event:MarketNotice
 type Entry={
  scope:MarketScope;adapter:MarketAdapter;controller:AbortController;
  consumers:Set<Consumer>;transport?:MarketTransport;active:Set<string>;
- epochs:Map<string,{id:string;sequence:number}>;references:Map<string,Quote>;accepting:boolean;stopping:boolean;
+ epochs:Map<string,{id:string;sequence:number}>;minutes:Map<string,ObservedMinuteCache>;references:Map<string,Quote>;accepting:boolean;stopping:boolean;
  tail:Promise<boolean>;
 };
 export type MarketLease={ready:Promise<boolean>;release:()=>void};
+export type MarketSnapshotLease=MarketLease & {snapshot:(contractId:string)=>ObservedMinuteSnapshot|null};
 const validId=(s:string)=>typeof s==='string'&&s.length>0&&s.length<=128;
 const finiteTick=(t:Tick)=>!!t&&Number.isSafeInteger(t.ms)&&t.ms>=0&&Number.isFinite(t.price)&&Number.isFinite(t.volume)&&t.volume>=0;
 const finiteQuote=(q:Quote)=>!!q&&Number.isSafeInteger(q.ms)&&q.ms>=0&&Number.isFinite(q.price)&&(q.previousClose===undefined||Number.isFinite(q.previousClose));
@@ -46,6 +48,12 @@ const market=(scope:MarketScope,contractId:string):AlertMarket=>({provider:scope
 // No credentials, socket implementation or automatic reconnect in this layer.
 export class SharedMarketHub{
  private entries=new Map<string,Entry>();
+ constructor(private now=Date.now){}
+ private begin(e:Entry,id:string){
+  const epoch={id:randomUUID(),sequence:0};
+  e.epochs.set(id,epoch);e.minutes.set(id,new ObservedMinuteCache(epoch.id,this.now()));
+  return epoch;
+ }
  private key(scope:MarketScope){return JSON.stringify([scope.provider,scope.identity]);}
  private desired(e:Entry){return new Set([...e.consumers].flatMap(c=>[...c.ids]));}
  private remove(e:Entry,c:Consumer){
@@ -58,12 +66,12 @@ export class SharedMarketHub{
   try{c.notice(event);}catch{this.remove(e,c);}
  }
  private gap(e:Entry,id:string){
-  e.epochs.delete(id);e.references.delete(id);
+  e.epochs.delete(id);e.minutes.delete(id);e.references.delete(id);
   for(const c of [...e.consumers])if(c.ids.has(id))this.deliver(e,c,{kind:'gap',market:market(e.scope,id)});
  }
  private stop(e:Entry){
   if(e.stopping)return;
-  e.stopping=true;e.accepting=false;e.controller.abort();e.epochs.clear();e.references.clear();e.active.clear();
+  e.stopping=true;e.accepting=false;e.controller.abort();e.epochs.clear();e.minutes.clear();e.references.clear();e.active.clear();
   try{e.transport?.close();}catch{/* Fail closed. */}
   for(const c of [...e.consumers])this.deliver(e,c,{kind:'ended'});
   e.consumers.clear();
@@ -84,10 +92,10 @@ export class SharedMarketHub{
   const id=event.contractId;
   if(event.trades.length>10000||!event.trades.every(finiteTick)||(event.quote!==undefined&&!finiteQuote(event.quote))||(event.referenceQuote!==undefined&&(!finiteQuote(event.referenceQuote)||!(event.referenceQuote.previousClose!>0)))){this.gap(e,id);return;}
   if(!event.trades.length&&!event.quote)return;
-  const epoch=e.epochs.get(id)??{id:randomUUID(),sequence:0};
-  e.epochs.set(id,epoch);
+  const epoch=e.epochs.get(id)??this.begin(e,id);
   const m=market(e.scope,id);
   const trades=event.trades.map(t=>Object.freeze({...t,market:Object.freeze({...m}),epoch:epoch.id,sequence:++epoch.sequence}));
+  e.minutes.get(id)?.add(trades,this.now());
   // Keep the last complete previous-close observation at its ORIGINAL
   // timestamp, separate from the latest price. A late reader sees it with
   // its next genuine trade/quote, never as a replayed tick or order price.
@@ -122,11 +130,12 @@ export class SharedMarketHub{
    if(!this.authorized(e)){this.stop(e);return false;}
    await e.transport.setContracts([...ids].sort());
    if(e.stopping||!this.authorized(e)){this.stop(e);return false;}
+   for(const id of ids)if(!e.active.has(id))this.begin(e,id);
    e.active=ids;e.accepting=true;return true;
   }).catch(()=>{this.stop(e);return false;});
   e.tail=next;return next;
  }
- subscribe(scope:MarketScope,adapter:MarketAdapter,ids:readonly string[],authorized:()=>boolean,notice:(event:MarketNotice)=>void):MarketLease|null{
+ subscribe(scope:MarketScope,adapter:MarketAdapter,ids:readonly string[],authorized:()=>boolean,notice:(event:MarketNotice)=>void):MarketSnapshotLease|null{
   if(!validId(scope.owner)||!validId(scope.provider)||!validId(scope.identity)||!validId(scope.sourceId)||adapter.provider!==scope.provider||
     !Number.isSafeInteger(adapter.maxContracts)||adapter.maxContracts<1||adapter.maxContracts>1000||
     !ids.length||ids.length>adapter.maxContracts||!ids.every(validId)||new Set(ids).size!==ids.length||
@@ -135,7 +144,7 @@ export class SharedMarketHub{
   if(e&&(e.stopping||e.scope.owner!==scope.owner||e.scope.sourceId!==scope.sourceId||e.adapter!==adapter))return null;
   if(!e){
    if(this.entries.size>=64)return null;
-   e={scope:Object.freeze({...scope}),adapter,controller:new AbortController(),consumers:new Set(),active:new Set(),epochs:new Map(),references:new Map(),accepting:false,stopping:false,tail:Promise.resolve(true)};
+   e={scope:Object.freeze({...scope}),adapter,controller:new AbortController(),consumers:new Set(),active:new Set(),epochs:new Map(),minutes:new Map(),references:new Map(),accepting:false,stopping:false,tail:Promise.resolve(true)};
    this.entries.set(key,e);
   }
   if(e.consumers.size>=64||new Set([...this.desired(e),...ids]).size>adapter.maxContracts)return null;
@@ -144,7 +153,10 @@ export class SharedMarketHub{
   // A fresh lease joining an existing stream cannot inherit its own older
   // baseline, even if no trades occurred while that consumer was detached.
   for(const id of c.ids)if(entry.active.has(id))this.deliver(entry,c,{kind:'gap',market:market(entry.scope,id)});
-  return {ready:this.schedule(entry).then(ok=>ok&&entry.consumers.has(c)),release:()=>this.remove(entry,c)};
+  return {ready:this.schedule(entry).then(ok=>ok&&entry.consumers.has(c)),release:()=>this.remove(entry,c),snapshot:id=>{
+   if(entry.stopping||!entry.consumers.has(c)||!c.ids.has(id)||!entry.active.has(id)||!allowed(c.authorized)||!this.authorized(entry))return null;
+   return entry.minutes.get(id)?.snapshot(this.now())??null;
+  }};
  }
  // Call from the owner process's existing session/token lifecycle (including
  // idle feeds), rather than rely on a market tick to notice revocation.
