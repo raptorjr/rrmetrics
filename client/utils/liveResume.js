@@ -1,7 +1,18 @@
 // Refresh only on an actual foreground transition or persisted page restore.
 // Keep rate-limit deadlines and never start a second in-flight provider read.
+// Shared observations may restore display, never an independent execution barrier.
+function markMirrorStale(session){
+ session.fastStale=true;session.displayStale=true;
+ session.staleAccountAt=session.snapshot?.accountReceivedAt??null;
+}
+function accountDisplayRecovered(data,staleAccountAt,now){
+ if(!Number.isFinite(data?.accountReceivedAt))return false;
+ if(data.sharedSnapshot!==true)return true;
+ const age=now-data.accountReceivedAt;
+ return age>=-2000&&age<=120000&&(staleAccountAt==null||data.accountReceivedAt>staleAccountAt);
+}
 function resumeMirrorSession(session,now){
- session.fastStale=true;
+ markMirrorStale(session);
  if(session.fast)session.fast.baselineReady=false;
  session.dirty=true;
  session.resumeGeneration=(session.resumeGeneration||0)+1;
@@ -20,4 +31,4 @@ function observeLiveResume(doc,win,onResume){
  doc.addEventListener('visibilitychange',visibility);win.addEventListener('pageshow',pageShow);win.addEventListener('online',online);
  return()=>{doc.removeEventListener('visibilitychange',visibility);win.removeEventListener('pageshow',pageShow);win.removeEventListener('online',online);};
 }
-module.exports={resumeMirrorSession,observeLiveResume};
+module.exports={resumeMirrorSession,observeLiveResume,markMirrorStale,accountDisplayRecovered};

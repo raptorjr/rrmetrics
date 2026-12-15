@@ -3,7 +3,7 @@ const React=require('react');
 const {useState,useEffect,useRef,useMemo}=React;
 const {formatDateTimeEST}=require('../../utils/dateUtils');
 const {mirrorView,selectMirrorMarket,mirrorMarketRows}=require('../../utils/liveMirrorView');
-const {emptyAdvisory,liveAdvisoryRisk}=require('../../utils/liveMirrorAdvisory');
+const {emptyAdvisory,liveAdvisoryRisk,liveAdvisoryMetrics}=require('../../utils/liveMirrorAdvisory');
 const {INSTRUMENT_SPECS}=require('../../utils/backtestingReplay');
 const {createRestChartSource}=require('../../utils/liveRestCharts');
 const {createChartLoadDiagnostics}=require('../../utils/liveChartLoadDiagnostics');
@@ -41,7 +41,7 @@ const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimum
 const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3';
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
-function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,requestChartExecutions,visible,resumeRevision=0,selected,setSelected,group,refresh,busy,stale=false,advisories,onAdvisory,left,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',streamComparisonView,getPracticeFastView,readMarketStream,releaseMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails,onMonitorSettings,monitorSettingsDisabled,mobile=false}){
+function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,requestChartExecutions,visible,resumeRevision=0,selected,setSelected,group,refresh,busy,stale=false,displayStale=stale,advisories,onAdvisory,left,status,locked,notice,chartEnabled,connectionId,requestMarket,transport='rest',streamComparisonView,getPracticeFastView,readMarketStream,releaseMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails,onMonitorSettings,monitorSettingsDisabled,mobile=false}){
  const cameraSide=useMobileCameraSide(mobile),[notificationsOpen,setNotificationsOpen]=useState(false),[scannerOpen,setScannerOpen]=useState(false),[liveSettingsOpen,setLiveSettingsOpen]=useState(false);
  const [mobileToolbarExpanded,setMobileToolbarExpanded]=useState(false);
  const [marketByAccount,setMarketByAccount]=useState({});
@@ -143,9 +143,13 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const ready=!stale&&!!account&&!!rows[0]?.available;
  // Revalue on chart publications, even when the account snapshot is unchanged.
  // The existing session clock also re-renders the workspace as marks expire.
- const markSeries=ready&&visible&&chartEnabled&&!locked?chartData.series:null;
  const markTime=Date.now();
- const accountSummary=liveAccountSummary(account,view,ready,risk,markSeries,markTime);
+ const accountAge=markTime-(snapshot?.accountReceivedAt??0);
+ const displayReady=ready||(!displayStale&&!!account&&!!rows[0]?.available&&accountAge>=-2000&&accountAge<=120000);
+ const markSeries=displayReady&&visible&&chartEnabled&&!locked?chartData.series:null;
+ // Shared snapshots refresh read-only P/L, not risk or trading gates.
+ const displayRisk=stale&&displayReady?liveAdvisoryMetrics(account,rows[0]?.history,markTime,Math.max(30000,(snapshot?.nextPollMs??10000)*(snapshot?.accounts?.length??1)*2+15000)):risk;
+ const accountSummary=liveAccountSummary(account,view,displayReady,displayRisk,markSeries,markTime);
  const todayStats=liveTodayStatistics(risk,rows[0]?.history,liveTrades);
  const spec=chartReady&&activeMarket?liveMarketSpec(activeMarket.contract):INSTRUMENT_SPECS[focused?.root]??INSTRUMENT_SPECS.MNQ;
  const {positions:positionRows,orders}=mirrorMarketRows(view,focused?.id,chartReady&&activeMarket?spec.decimals:marketDecimals(focused?.id??focused?.root));

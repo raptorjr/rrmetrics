@@ -23,3 +23,17 @@ test('network restoration resumes foreground Live even without a visibility tran
  const doc=new EventTarget(),win=new EventTarget();doc.visibilityState='visible';let calls=0;
  const stop=observeLiveResume(doc,win,()=>calls++);win.dispatchEvent(new Event('online'));assert.equal(calls,1);stop();win.dispatchEvent(new Event('online'));assert.equal(calls,1);
 });
+
+
+test('shared account display needs a newer bounded observation; independent execution gate stays closed',()=>{
+ const {accountDisplayRecovered,markMirrorStale}=require('./liveResume');
+ const session={snapshot:{accountReceivedAt:100000}};markMirrorStale(session);
+ assert.equal(session.fastStale,true);assert.equal(session.displayStale,true);assert.equal(session.staleAccountAt,100000);
+ const shared=accountReceivedAt=>({sharedSnapshot:true,accountReceivedAt});
+ assert.equal(accountDisplayRecovered(shared(100000),session.staleAccountAt,110000),false);
+ assert.equal(accountDisplayRecovered(shared(101000),session.staleAccountAt,110000),true);
+ assert.equal(accountDisplayRecovered(shared(101000),session.staleAccountAt,230000),false);
+ assert.equal(accountDisplayRecovered(shared(120000),session.staleAccountAt,110000),false);
+ assert.equal(accountDisplayRecovered({accountReceivedAt:100000},session.staleAccountAt,110000),true);
+ assert.equal(session.fastStale,true);
+});

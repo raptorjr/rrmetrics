@@ -123,6 +123,8 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
   if(tf==='1d')return dailyPage(symbol,older);
   const step=STEPS[tf];if(!step||!minutes?.length)return Promise.resolve(false);
   const e=entry(symbol,tf);if(e.pending)return e.pending;
+  // Retry a previously demanded older page during ordinary visible updates.
+  older=older||e.retryOlder===true;
   if(e.exhausted||now()<e.retryAt||(!older&&(tf==='1m'||e.attempted)))return Promise.resolve(false);
   if([...entries.values()].filter(v=>v.pending).length>=MAX_PENDING)return Promise.resolve(false);
   if(older&&compose(symbol,tf,minutes).length>=MAX_BARS)return Promise.resolve(false);
@@ -135,10 +137,10 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
    const merged=new Map(e.prefix.map(b=>[b.time,b]));
    for(const b of result.bars)merged.set(b.time,b);
    e.prefix=[...merged.values()].sort((a,b)=>a.time-b.time).slice(-MAX_BARS);
-   e.attempted=true;e.representativeStatus=result.representativeStatus;e.representativeNextBefore=Number.isSafeInteger(result.nextBefore)&&result.nextBefore>0&&result.nextBefore<before?result.nextBefore:null;e.exhausted=result.bars.length===0&&e.representativeNextBefore===null;e.error=null;e.version++;
+   e.attempted=true;e.representativeStatus=result.representativeStatus;e.representativeNextBefore=Number.isSafeInteger(result.nextBefore)&&result.nextBefore>0&&result.nextBefore<before?result.nextBefore:null;e.exhausted=result.bars.length===0&&e.representativeNextBefore===null;e.error=null;e.retryOlder=false;e.version++;
    finish?.({outcome:'ok',count:result.bars.length,totalBars:e.prefix.length});
    return result.bars.length>0;
-  }).catch(error=>{finish?.({outcome:'failed'});e.error=error.message||'Could not load older candles.';e.retryAt=now()+30000;return false;}).finally(()=>{e.pending=null;changed();});
+  }).catch(error=>{finish?.({outcome:'failed'});e.error=error.message||'Could not load older candles.';e.retryOlder=older&&!([401,403,404].includes(error.status));e.retryAt=now()+Math.max(30000,error.retryAfterMs??0);return false;}).finally(()=>{e.pending=null;changed();});
   e.pending=task;changed();return task;
  }
  return {compose,page,dailyNative:symbol=>entry(symbol,'1d').prefix,status:(symbol,tf)=>{const e=entry(symbol,tf);return {pending:!!e.pending&&!['refresh','holiday'].includes(e.pendingKind),holidayRepair:tf==='1d'&&holidayCandidate(scenarioFor(symbol),e.prefix)===e.holiday?.native?e.holiday?.state??null:null,initialPending:tf!=='1m'&&!e.attempted&&!e.error,error:e.error,exhausted:e.exhausted,receivedAt:e.dailyReceivedAt,tailTime:e.dailyTailTime,missingDays:e.missingDays,tailUnavailable:e.tailUnavailable,representativeStatus:e.representativeStatus};}};

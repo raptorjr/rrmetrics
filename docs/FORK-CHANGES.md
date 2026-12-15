@@ -1502,3 +1502,5 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Supersede manual background chart data selection with automatic exact chart-view demand. Existing revocable Live leases survive transport suspension for a bounded two-hour grace, combine across devices, and release on explicit stop, replacement, revocation or expiry. No separate user settings, background authentication or additional execution authority.
 
 - Live connection intent survives iOS page recreation after verified passkey authorization; manual disconnect/lock clears device-local intent. Automatic network recovery and local stored-token verification; old-token renewal races do not falsely revoke a new session. Existing authentication and order safety gates unchanged.
+
+- Live partial recovery (RESUME-03): retry failed local access checks independently of provider pause; resume affected reads on recovery. New shared account observations can restore read-only P/L while risk/execution verification remains paused. Retry demanded intraday older-history pages after transient failure, respecting server cooldown.

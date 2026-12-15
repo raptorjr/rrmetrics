@@ -204,3 +204,15 @@ test('native Auto OCO is an explicit per-entry mode, not a position-bracket or s
  assert.match(ticket,/RR will not change your settings/);
  assert.match(menu,/opened.openBracket/);
 });
+
+
+test('partial Live recovery retries local access independently and separates shared display from execution',()=>{
+ const mirror=read('../components/pages/LiveAccountMirror.jsx'),workspace=read('../components/pages/LiveMirrorWorkspace.jsx');
+ assert.ok(mirror.includes('if(accessRetryPending.current)void refreshConnections()'));
+ assert.ok(mirror.includes('if(recovered){setResumeRevision(n=>n+1)'));
+ assert.ok(mirror.includes('if(accountDisplayRecovered(data,s.staleAccountAt,Date.now()))s.displayStale=false'));
+ assert.ok(mirror.includes('stale:s.fastStale!==false'));
+ assert.ok(workspace.includes('const ready=!stale&&!!account&&!!rows[0]?.available'));
+ assert.ok(workspace.includes('liveAccountSummary(account,view,displayReady,displayRisk'));
+ assert.ok(workspace.includes('ready={ready} series={currentSeries}'));
+});

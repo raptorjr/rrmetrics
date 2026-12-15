@@ -151,3 +151,16 @@ test('return to native daily values clears an obsolete display projection',async
  assert.equal(cache.compose('MGC','1d',[bar(minute,101)],live)[0],native);
  assert.equal(cache.compose('MGC','1d',[bar(minute,105)],{...live,status:'Disconnected'})[0],native);
 });
+
+
+test('a failed older page retries on ordinary visible chart updates after server cooldown',async()=>{
+ let at=7200000,calls=[];
+ const minutes=[bar(3600,100),bar(3900,101)];
+ const cache=createLiveNativeHistory(async(s,tf,before)=>{calls.push(before);if(calls.length===1)return {bars:[bar(3300,99)]};if(calls.length===2){const e=Error('offline');e.retryAfterMs=60000;throw e;}return {bars:[bar(3000,98)]};},()=>{},()=>at);
+ await cache.page('MGC','5m',minutes);await cache.page('MGC','5m',minutes,true);
+ assert.equal(cache.status('MGC','5m').error,'offline');
+ at+=30000;await cache.page('MGC','5m',minutes);assert.equal(calls.length,2);
+ at+=30000;await cache.page('MGC','5m',minutes);assert.deepEqual(calls,[3600,3300,3300]);
+ assert.equal(cache.status('MGC','5m').error,null);assert.deepEqual(cache.compose('MGC','5m',minutes).map(b=>b.time),[3000,3300,3600,3900]);
+ await cache.page('MGC','5m',minutes);assert.equal(calls.length,3);
+});
