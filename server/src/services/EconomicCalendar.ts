@@ -24,7 +24,7 @@ export function classify(title:string){
 function event(row:{title:unknown;currency:unknown;impact:unknown;timestamp:unknown;forecast?:unknown;previous?:unknown;actual?:unknown;archiveId?:unknown},source:Event['source']):Event{
  const title=text(row.title),rawCurrency=text(row.currency,10)?.toUpperCase(),currency=rawCurrency==='ALL'?'GLOBAL':rawCurrency,impact=impactOf(row.impact);
  const stamp=typeof row.timestamp==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(row.timestamp)?Date.parse(row.timestamp):NaN;
- if(!title||!currency||!OPTIONS.currencies.includes(currency)||!OPTIONS.impacts.includes(impact)||!Number.isFinite(stamp)||stamp<Date.UTC(2007,0,1)||stamp>Date.UTC(2100,0,1))throw Error('Invalid event fields or timestamp');
+ if(!title||!currency||!OPTIONS.currencies.includes(currency)||!OPTIONS.impacts.includes(impact)||!Number.isFinite(stamp)||stamp<Date.UTC(2006,11,31)||stamp>Date.UTC(2100,0,1))throw Error('Invalid event fields or timestamp');
  const id=createHash('sha256').update(JSON.stringify([currency,title.toLowerCase().replace(/\s+/g,' '),stamp])).digest('hex');
  return {id,scheduledMs:stamp,title,currency,impact,category:classify(title),forecast:text(row.forecast,100)||null,previous:text(row.previous,100)||null,actual:text(row.actual,100)||null,source,archiveId:text(row.archiveId,64)||null};
 }
@@ -39,18 +39,24 @@ export function isUtcArchiveFilename(name:unknown):boolean{
 }
 export function parseArchive(input:string):Event[]{
  const parsed=csv.parse(input.replace(/^\uFEFF/,''),{skipEmptyLines:'greedy',delimiter:','});
- if(parsed.errors.length||parsed.data.length<2||parsed.data.length>250001)throw Error('Invalid CSV or too many rows');
- const headers=parsed.data[0].map(s=>s.trim().toLowerCase().replace(/#\s*$/,'').trim());
- if(['date','time','currency','impact','description'].some(k=>!headers.includes(k)))throw Error('Use the Hanover UTC CSV with Date, Time, Currency, Impact, Description headers');
+ if(parsed.errors.length||!parsed.data.length||parsed.data.length>250001)throw Error('Invalid CSV or too many rows');
+ const first=parsed.data[0];
+ // Hanover's chronological UTC export is headerless, with 13 quoted fields:
+ // date, time, currency, impact, description, actual, forecast, previous,
+ // revised previous, event ID, group ID, and two result-direction flags.
+ const headerless=first.length===13&&/^\d{4}\.\d{2}\.\d{2}$/.test(first[0])&&/^\d{2}:\d{2}$/.test(first[1]);
+ const headers=headerless?['date','time','currency','impact','description','actual','forecast','previous','revised previous','ff event id','group id','actual flag','revision flag']:first.map(s=>s.trim().toLowerCase().replace(/#\s*$/,'').trim());
+ if(['date','time','currency','impact','description'].some(k=>!headers.includes(k))||!headerless&&parsed.data.length<2)throw Error('Use the Hanover chronological UTC CSV (13 fields, or a supported header row)');
  const get=(row:string[],name:string)=>row[headers.indexOf(name)];
- return parsed.data.slice(1).map((row,i)=>{
+ return parsed.data.slice(headerless?0:1).map((row,i)=>{
   try{
+   if(headerless&&(row.length!==13||!/^\d+$/.test(row[9])||!/^\d+$/.test(row[10])))throw Error('Invalid Hanover 13-field record');
    const date=get(row,'date')?.trim().replace(/[./]/g,'-'),time=get(row,'time')?.trim();
    if(!date||!time||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^\d{2}:\d{2}(?::\d{2})?$/.test(time))throw Error('Expected YYYY-MM-DD and HH:mm UTC');
    const timestamp=date+'T'+(time.length===5?time+':00':time)+'Z';
    if(!Number.isFinite(Date.parse(timestamp))||new Date(timestamp).toISOString().slice(0,19)!==timestamp.slice(0,19))throw Error('Invalid UTC date');
    return event({title:get(row,'description'),currency:get(row,'currency'),impact:get(row,'impact'),timestamp,forecast:get(row,'forecast'),previous:get(row,'previous'),actual:get(row,'actual'),archiveId:get(row,'ff event id')},'archive');
-  }catch(err){throw Error('CSV row '+(i+2)+': '+(err instanceof Error?err.message:'Invalid event'));}
+  }catch(err){throw Error('CSV row '+(i+(headerless?1:2))+': '+(err instanceof Error?err.message:'Invalid event'));}
  });
 }
 export function readCalendarSettings(db:Db,owner:string){

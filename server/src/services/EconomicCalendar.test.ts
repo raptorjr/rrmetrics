@@ -77,3 +77,10 @@ test('November archive appears in ordinary calendar queries after December feed,
   assert.equal(calendarStatus(db,'one').sources.find(s=>s.source==='weekly')?.count,1);
  }finally{db.close();}
 });
+
+test('real Hanover headerless 13-column UTC structure includes the first record and preceding UTC year boundary',()=>{
+ const raw=['"2006.12.31","20:00","NZD","N","Fixture holiday","","","","","42117","395","0","0"','"2026.11.12","13:30","USD","H","Fixture CPI","0.1%","0.2%","0.3%","0.4%","151000","5","2","1"','"2026.12.11","19:00","All","M","Fixture meeting","","","","","157603","839","0","0"'].join('\r\n');
+ const rows=parseArchive(raw);assert.equal(rows.length,3);assert.equal(rows[0].scheduledMs,Date.parse('2006-12-31T20:00Z'));assert.equal(rows[1].actual,'0.1%');assert.equal(rows[1].forecast,'0.2%');assert.equal(rows[1].previous,'0.3%');assert.equal(rows[1].archiveId,'151000');assert.equal(rows[2].currency,'GLOBAL');
+ const db=fixture();try{storeEvents(db,'one',rows,now);storeEvents(db,'one',rows,now);assert.equal(calendarStatus(db,'one').count,3);assert.equal(calendarEvents(db,'one',Date.UTC(2026,10,1),Date.UTC(2026,11,1)).length,1);}finally{db.close();}
+ assert.throws(()=>parseArchive(raw.replace('"151000"','"invalid"')),/CSV row 2/);
+});
