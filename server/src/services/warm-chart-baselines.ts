@@ -15,7 +15,9 @@ export class WarmChartBaselines{
  private key(s:Scope){return JSON.stringify([s.owner,s.sourceId,s.contractId]);}
  private get(scope:Scope,now=this.now()):Baseline|null{
   const p=this.entries.get(this.key(scope));
-  if(p?.version===scope.version&&p.identity===scope.identity&&p.through>now-RECENT_HISTORY_MS&&p.through<=floor(now))return p;
+  if(p?.version===scope.version&&p.identity===scope.identity&&p.through>now-RECENT_HISTORY_MS&&p.through<=floor(now)){
+   const bars=p.bars.filter(b=>b.time*1000>=floor(now-RECENT_HISTORY_MS));return bars.length?{...p,bars}:null;
+  }
   const s=durable(scope);
   if(s&&this.storage)try{
    const saved=this.storage().readPrefix(s,now);
@@ -66,7 +68,7 @@ export class WarmChartBaselines{
  }
  planRepair(scope:Scope,s:ObservedMinuteSnapshot|null,now:number,background=false){
   const p=this.get(scope,now);if(!p)return null;
-  const target=floor(now);
+  const target=floor(Math.max(0,now-5000));
   // During a healthy epoch, no provider read merely because a device
   // attaches. Periodically seal native coverage before the 24h cache prunes.
   if(background&&s&&!s.invalid&&s.candidateFromMs<=p.through&&target-p.through<12*3600000)return null;

@@ -418,7 +418,7 @@ const archiveRejectedTokens=new Map<string,string>();
 // enrolled market, with the same Live history gate.
 let persistentArchiveRunning=false,archivePreferResearch=true;
 export async function pollPersistentProjectXArchive(db:Db,env:Env){
- if(persistentArchiveRunning||!readLiveAccessDigest()||projectXGeneralBudget.backgroundWaitMs()>0)return;
+ if(persistentArchiveRunning||!readLiveAccessDigest())return;
  const archive=existingProjectXArchive();if(!archive)return;
  persistentArchiveRunning=true;
  let admitted=false;
@@ -471,6 +471,7 @@ export async function pollPersistentProjectXArchive(db:Db,env:Env){
    finally{permit.release();}
    if(admitted)return;
   }
+  if(admitted||projectXGeneralBudget.backgroundWaitMs()>0)return;
   // A metadata refresh consumes this poll's single provider step. Only
   // enrolled roots can be followed; unrelated catalogue entries are ignored.
   if(await discoverSelectedArchiveRoots(archive,acquire,(token,signal)=>readChartContracts(token,signal,backgroundProjectXFetch)))return;

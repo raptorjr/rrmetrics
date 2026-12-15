@@ -28,3 +28,29 @@ test('completed boundary correction bridges cold subscription; disjoint incremen
  c.remember(scope,{contractId:'MGC',requestedEndAt:100*60000,receivedAt:100*60000,bars:[bar(99*60,500)]},'saved',false);
  assert.deepEqual(read()?.bars,[bar(60,99),bar(120,100)]);
 });
+
+
+test('gap repair fetches only missing exact native window; quiet intervals advance without fabricated candles',()=>{
+ const start=Date.parse('2026-12-09T16:00:00Z'),end=start+8*3600000,now=end+10000,c=new WarmChartBaselines();
+ const first=bar(start/1000-60,99,20);c.remember(scope,{contractId:'MGC',requestedEndAt:start+1000,receivedAt:start+1000,bars:[first]},'saved',true);
+ const p=c.planRepair(scope,null,now)!;assert.deepEqual(p,{start,end});
+ const batch={contractId:'MGC',timeframe:'1m',requestedFrom:start,requestedUntil:end,receivedAt:now,sourceLimitReached:false,bars:[bar(start/1000,100,4),bar(end/1000-60,101,7)]};
+ assert.equal(c.commitRepair(scope,p,{...batch,sourceLimitReached:true},now),false);
+ assert.equal(c.commitRepair(scope,p,{...batch,contractId:'MNQ'},now),false);
+ assert.equal(c.commitRepair(scope,p,{...batch,bars:[bar(end/1000,102)]},now),false);
+ assert.equal(c.commitRepair(scope,p,batch,now),true);
+ assert.deepEqual(c.readCompleted(scope,now)?.bars,[first,...batch.bars]);
+ assert.equal(c.planRepair(scope,null,now),null);
+ assert.equal(c.commitRepair(scope,p,batch,now),false);
+ const later=end+3600000,quiet=c.planRepair(scope,null,later+10000)!;
+ assert.equal(c.commitRepair(scope,quiet,{...batch,requestedFrom:end,requestedUntil:later,receivedAt:later+10000,bars:[]},later+10000),true);
+ assert.deepEqual(c.readCompleted(scope,later+10000)?.bars,[first,...batch.bars]);
+});
+test('healthy warm source avoids repairs until scheduled sealing; real epoch gap is repaired automatically',()=>{
+ const start=Date.parse('2026-12-09T16:00:00Z'),c=new WarmChartBaselines();
+ c.remember(scope,{contractId:'MGC',requestedEndAt:start,receivedAt:start,bars:[bar(start/1000-60,100)]},'saved',true);
+ const source=new ObservedMinuteCache('healthy',start-60000);
+ const now=start+8*3600000+10000;assert.equal(c.planRepair(scope,source.snapshot(now),now,true),null);
+ const lost=new ObservedMinuteCache('new',now-60000);assert.deepEqual(c.planRepair(scope,lost.snapshot(now),now,true),{start,end:Math.floor(now/60000)*60000});
+ const later=start+12*3600000+10000;assert.ok(c.planRepair(scope,source.snapshot(later),later,true));
+});

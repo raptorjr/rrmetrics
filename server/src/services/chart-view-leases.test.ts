@@ -15,7 +15,7 @@ function fixture(graceMs=240000){
  const attach=(id:string,revision:number,ids:string[],access=()=>true,retain=()=>true,notice:(n:MarketNotice)=>void=()=>{})=>views.attach(scope,{id,revision},access,retain,(allowed,notice)=>{
   const lease=hub.subscribe(market,adapter,ids,allowed,notice);
   return lease?{...lease,end:()=>null}:null;
- },notice,()=>{});
+ },notice,()=>{},ids);
  const send=(ms:number,contractId:string,price:number)=>{now=ms;emit({kind:'data',contractId,trades:[{ms,price,volume:1}]});};
  return {hub,views,attach,send,sets,opened:()=>opened,closed:()=>closed,advance:(ms:number)=>{now+=ms;}};
 }
@@ -93,5 +93,18 @@ test('default detached lease covers overnight while still honoring credential re
   f.advance(8*3600000);f.views.sweep();await flush();assert.equal(f.closed(),0);
   const b=f.attach(phone,2,['MGC'],()=>authorized)!;assert.ok(await b.lease.ready);assert.equal(f.opened(),1);b.detach();
   authorized=false;f.views.sweep();await flush();assert.equal(f.closed(),1);
+ }finally{f.hub.close();await flush();}
+});
+
+
+test('maintenance sees only deduplicated authorized chart contracts, including overnight detached demand',async()=>{
+ const f=fixture(24*60*60000);let allowed=true;
+ try{
+  const a=f.attach(phone,1,['MGC'],()=>allowed)!;assert.ok(await a.lease.ready);
+  const b=f.attach(desktop,1,['MGC','MNQ'])!;assert.ok(await b.lease.ready);
+  a.detach();b.detach();assert.deepEqual(f.views.activeCharts().map(c=>c.contractId).sort(),['MGC','MNQ']);
+  f.views.release(scope,{id:desktop,revision:2});await flush();
+  const charts=f.views.activeCharts();assert.deepEqual(charts.map(c=>c.contractId),['MGC']);
+  allowed=false;assert.equal(charts[0].authorized(),false);assert.equal(charts[0].snapshot(),null);assert.deepEqual(f.views.activeCharts(),[]);
  }finally{f.hub.close();await flush();}
 });
