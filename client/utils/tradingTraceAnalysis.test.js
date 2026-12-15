@@ -27,3 +27,46 @@ test('trace summary never borrows availability from a later operation and preser
  assert.throws(()=>analyze(fixture([{ms:1,event:'action',operation:1},{ms:2,event:'action',operation:1}])),/Duplicate/);
  assert.throws(()=>analyze({schema:'other',events:[]}),/Unsupported/);
 });
+
+test('trace diagnosis separates observed phases and correlated request time; never treats overlapping request time as wall time',()=>{
+ const s=analyze(fixture([
+  {ms:0,event:'action',operation:1,action:'nativeUnitEntry',marketAgeMs:90},
+  {ms:10,event:'preview-start',operation:1},
+  {ms:20,event:'request-start',operation:1,request:1,route:'Account/search'},
+  {ms:30,event:'request-start',operation:1,request:2,route:'Order/searchOpen'},
+  {ms:70,event:'request-end',operation:1,request:1,route:'Account/search'},
+  {ms:100,event:'request-end',operation:1,request:2,route:'Order/searchOpen'},
+  {ms:110,event:'preview-end',operation:1},
+  {ms:130,event:'submit-start',operation:1},
+  {ms:140,event:'request-start',operation:1,request:3,route:'Order/place'},
+  {ms:220,event:'request-end',operation:1,request:3,route:'Order/place'},
+  {ms:230,event:'ack',operation:1,acknowledged:true},
+  {ms:240,event:'verify-failure',operation:1},
+  {ms:260,event:'receipt-wake',operation:1},
+  {ms:330,event:'verify-end',operation:1,locked:false,outcome:'native-unit-filled'},
+  {ms:400,event:'controls',available:true},
+ ]));
+ assert.deepEqual(s.diagnostics.phases[0],{number:1,previewMs:100,previewToSubmitMs:20,submitToAckMs:100,ackToVerifiedMs:100,verifiedToAvailableMs:70,requests:{reads:{matched:2,totalMs:120,maxMs:70},writes:{matched:1,totalMs:80,maxMs:80}},verificationReadFailures:1,receiptWakes:1,mirrorWakes:0,marketAgeAtActionMs:90});
+ assert.deepEqual(s.diagnostics.requestPairs,{matched:3,totalMs:200,maxMs:80,unmatchedStarts:0,unmatchedEnds:0});
+ assert.equal(s.diagnostics.captureComplete,true);
+ assert.equal(s.stream.rejectedOrders,null);
+});
+test('trace diagnosis preserves incomplete requests, ambiguous IDs and subsequent unresolved verification',()=>{
+ const report=fixture([
+  {ms:0,event:'action',operation:1,action:'close',quantity:2},
+  {ms:1,event:'request-start',operation:1,request:1,route:'Order/modify'},
+  {ms:2,event:'request-start',operation:1,request:1,route:'Order/modify'},
+  {ms:3,event:'request-end',operation:1,request:1,route:'Order/modify'},
+  {ms:4,event:'request-end',operation:1,request:2,route:'Order/modify'},
+  {ms:5,event:'verify-end',operation:1,locked:false,outcome:'native-target-filled'},
+  {ms:6,event:'verify-end',operation:1,locked:true},
+  {ms:7,event:'controls',available:true}
+ ]);
+ report.dropped=4;
+ const s=analyze(report);
+ assert.equal(s.operations[0].verifiedMs,null);assert.equal(s.operations[0].unresolved,true);assert.equal(s.operations[0].closeIncomplete,true);
+ assert.equal(s.diagnostics.captureComplete,false);
+ assert.deepEqual(s.diagnostics.requestPairs,{matched:0,totalMs:null,maxMs:null,unmatchedStarts:1,unmatchedEnds:2});
+ assert.equal(s.diagnostics.phases[0].verifiedToAvailableMs,null);
+ assert.equal(s.diagnostics.phases[0].requests.writes.totalMs,null);
+});
