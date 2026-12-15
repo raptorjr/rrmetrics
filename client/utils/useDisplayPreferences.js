@@ -1,6 +1,7 @@
 const React=require('react');
 const {useState,useEffect,useRef}=React;
 const {authFetch}=require('../helper');
+const {boundedRead,retryDelay,waitForRetry}=require('./recovery');
 const {DEFAULT_DISPLAY,readLegacyDisplay,mirrorDisplay,validateDisplayPreferences,validDisplayField}=require('../../shared/displayPreferences');
 const {setActiveDisplayPreferences}=require('./dateUtils');
 const URL='/api/preferences/display';
@@ -8,7 +9,7 @@ const readLocal=()=>{try{return readLegacyDisplay(localStorage);}catch{return nu
 const initial=()=>readLocal()||{...DEFAULT_DISPLAY};
 async function request(options){
  const res=await authFetch(URL+(options?.initialize?'?initialize=1':''),{...options,cache:'no-store'});
- if(!res.ok)throw Error('Could not access display preferences (HTTP '+res.status+').');
+ if(!res.ok)throw Object.assign(Error('Could not access display preferences (HTTP '+res.status+').'),{status:res.status});
  const data=await res.json();
  if(data.settings===null)return null;
  const value=validateDisplayPreferences(data.settings);
@@ -25,19 +26,32 @@ function useDisplayPreferences(){
   setSettings(value);
  };
  useEffect(()=>{
+  const controller=new AbortController();
   let alive=true;setLoading(true);setReady(false);setError('');
   (async()=>{
-   let value=await request();
+   let value,failures=0;
+   while(alive){
+    try{
+     value=await boundedRead('preferences',controller.signal,8000,signal=>request({signal}));
+     break;
+    }catch(e){
+     const delay=retryDelay(failures++,e);
+     if(!alive||delay===null)throw e;
+     setActiveDisplayPreferences(initial());setLoading(false);
+     setError('Shared display preferences unavailable. Using local values while reconnecting.');
+     await waitForRetry(controller.signal,delay);
+    }
+   }
    if(!alive)return;
    if(value===null){
     const legacy=readLocal();
     if(legacy)value=await request({initialize:true,method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(legacy)});
    }
    if(!alive)return;
-   apply(value||{...DEFAULT_DISPLAY},!!value);setReady(true);
+   apply(value||{...DEFAULT_DISPLAY},!!value);setReady(true);setError('');
   })().catch(()=>{if(alive){setError('Could not load shared display preferences. Using local values until you retry.');setActiveDisplayPreferences(initial());}})
   .finally(()=>{if(alive)setLoading(false);});
-  return()=>{alive=false;};
+  return()=>{alive=false;controller.abort();};
  },[revision]);
  const save=async(key,value)=>{
   if(!ready||saving.current||!validDisplayField(key,value))return false;

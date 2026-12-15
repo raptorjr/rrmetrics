@@ -29,9 +29,10 @@ async function main() {
     await fs.writeFile(path.join(dir, 'live-access.sha256'), createHash('sha256').update(key).digest('hex') + '\n', {mode: 0o600});
     execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
       '-addext','subjectAltName=DNS:localhost','-keyout',path.join(dir,'fixture.key'),'-out',path.join(dir,'fixture.crt')], {stdio:'ignore'});
-    child = spawn(process.execPath, ['--import','tsx','scripts/device-auth-fixture-server.ts'], {
-      env: {...process.env, DATA_DIR: dir, RR_AUTH_FIXTURE_DIR: dir}, stdio:['ignore','pipe','inherit'],
+    const launchFixture=(port=0)=>spawn(process.execPath, ['--import','tsx','scripts/device-auth-fixture-server.ts'], {
+      env: {...process.env, DATA_DIR: dir, RR_AUTH_FIXTURE_DIR: dir, RR_AUTH_FIXTURE_PORT:String(port)}, stdio:['ignore','pipe','inherit'],
     });
+    child=launchFixture();
     const port = await fixturePort(child), origin = 'https://localhost:' + port;
     browser = await chromium.launch({
       ...(process.env.CHROMIUM_PATH ? {executablePath:process.env.CHROMIUM_PATH}:{}),
@@ -337,14 +338,27 @@ async function main() {
     assert.equal(realResumeConnections.data.deviceAuthenticated,true);
     // All intercepted responses are fixture-only and provider calls are
     // synthetic or aborted. Real server authorization is unchanged.
-    let resumeMirrorReads=0,failConnectionList=false;
+    let resumeMirrorReads=0,failConnectionList=false,connectionChecks=0,failJournal=false;
+    const unexpected=[];
+    const fixtureAccount={id:17,name:'Recovery account',balance:12345,monitored:true,canTrade:false,simulated:true};
     const resumeRoute=async route=>{
       const path=new URL(route.request().url()).pathname;
       if(path==='/api/live/connections'){
+        connectionChecks++;
         if(failConnectionList){failConnectionList=false;return route.abort();}
         return route.fulfill({status:200,json:{...realResumeConnections.data,connections:[{id:'resume-fixture',label:'Resume fixture',provider:'projectx',sessionAvailable:true,sessionVersion:'a'.repeat(64)}]}});
       }
-      if(path==='/api/live/mirror')resumeMirrorReads++;
+      if(path==='/api/live/mirror'){
+        resumeMirrorReads++;
+        return route.fulfill({json:{accounts:[fixtureAccount],snapshots:[{accountId:17,orders:[],positions:[],error:null}],accountReceivedAt:Date.now(),nextPollMs:1000,managedVersion:'fixture-'+resumeMirrorReads,managedSnapshot:true,managedCurrent:true,sharedSnapshot:true}});
+      }
+      if(path.startsWith('/api/live/journal-')){
+        if(failJournal)return route.abort();
+        const body=route.request().postDataJSON();
+        assert.equal(body.accountId,17);
+        return route.fulfill({json:{...body,status:'unimported',grouped:{positions:[]},trades:[],otherExecutions:[],total:0,otherTotal:0}});
+      }
+      if(/order|session$|execute|practice/.test(path))unexpected.push(path);
       return route.fulfill({status:502,contentType:'application/json',body:'{}'});
     };
     await phone.route('**/api/live/**',resumeRoute);
@@ -363,6 +377,36 @@ async function main() {
     await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="true"]').waitFor({timeout:20000});
     await phone.waitForFunction(()=>JSON.parse(localStorage.getItem('rr.live.connectionIntent.v1')).providers.some(p=>p.id==='resume-fixture'));
     assert.ok(resumeMirrorReads>=2,'Reload must initiate a fresh mirror automatically');
+    // Interrupt the real app. Keep the temporary DB and restart the
+    // isolated HTTPS service at exactly the original authorized origin.
+    await phone.waitForFunction(()=>window.rrRecoveryTrace().some(e=>e.component==='account-current'));
+    const CDP=await ctx.newCDPSession(phone);
+    await page.bringToFront();
+    await phone.evaluate(()=>document.addEventListener('freeze',()=>{window.rrFrozen=true;},{once:true}));
+    await CDP.send('Emulation.setFocusEmulationEnabled',{enabled:false});
+    await CDP.send('Page.setWebLifecycleState',{state:'frozen'});
+    const exited=new Promise(resolve=>child.once('exit',resolve));child.kill();await exited;
+    child=launchFixture(port);assert.equal(await fixturePort(child),port);
+    failJournal=true;
+    const priorChecks=connectionChecks;
+    await CDP.send('Page.setWebLifecycleState',{state:'active'});
+    await CDP.send('Emulation.setFocusEmulationEnabled',{enabled:true});
+    assert.equal(await phone.evaluate(()=>window.rrFrozen),true);
+    await phone.bringToFront();
+    await phone.waitForFunction(()=>window.rrRecoveryTrace().some(e=>e.generation>0&&e.component==='journal-history'&&e.result==='unavailable'),null,{timeout:12000});
+    failJournal=false;
+    const components=['connections','account-current','journal-history','journal-statistics','journal-chart-executions'];
+    await phone.waitForFunction(names=>{
+      const entries=window.rrRecoveryTrace(),generation=entries.at(-1).generation;
+      return names.every(name=>entries.some(e=>e.generation===generation&&e.component===name&&e.result==='ok'));
+    },components,{timeout:15000});
+    const trace=await phone.evaluate(()=>window.rrRecoveryTrace());
+    console.log('RECOVERY_RESULT React ms',JSON.stringify(trace.filter(e=>e.generation===trace.at(-1).generation&&components.includes(e.component)&&e.result==='ok').map(e=>[e.component,e.sinceWakeMs])));
+    assert.equal(connectionChecks-priorChecks,1);
+    assert.equal((await post(phone,'device/status')).data.authenticated,true);
+    assert.deepEqual(unexpected,[]);
+    assert.equal(await phone.getByText(/journal history refresh failed/).count(),0);
+    await CDP.detach();
     await resumeSwitch.click();
     await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="false"]').waitFor();
     await phone.reload();await phone.getByRole('button',{name:'Connections',exact:true}).click({timeout:20000});

@@ -25,7 +25,7 @@ globalThis.fetch=async (input,init)=>{
 };
 serve({
   fetch: request => app.fetch(request, env),
-  hostname: '127.0.0.1', port: 0,
+  hostname: '127.0.0.1', port: Number(process.env.RR_AUTH_FIXTURE_PORT||0),
   createServer,
   serverOptions: {
     key: fs.readFileSync(process.env.RR_AUTH_FIXTURE_DIR + '/fixture.key'),

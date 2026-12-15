@@ -32,7 +32,9 @@ async function verifyPreview() {
     // HTTP-intercepted fixture only; production requires trusted HTTPS.
     await page.addInitScript(()=>{if(!crypto.randomUUID)crypto.randomUUID=()=> '12345678-1234-4234-9234-123456789abc';});
     page.on('pageerror', error => errors.push(error.message));
+    const injected=new Set();
     page.on('console', message => {
+      if(message.text()==='Failed to load resource: net::ERR_FAILED'&&injected.delete(message.location().url))return;
       if(message.type()==='error'&&!(message.location().url.includes('/api/economic-calendar/archive')&&message.text().includes('400 (Bad Request)')))errors.push(message.text());
     });
     const bars = [];
@@ -75,7 +77,7 @@ async function verifyPreview() {
         if(route.request().method()==='PUT'){mobileLayout=route.request().postDataJSON();assert.equal(mobileLayout.layout,'1x1');assert.equal(mobileLayout.cells.length,1);assert.deepEqual(mobileLayout.rrDrawings,{});assert.deepEqual(mobileLayout.cells[0].chart.drawings,[]);}
         return route.fulfill({json:{layout:mobileLayout}});
       }
-      if(failAccessories&&['/api/backtesting/live-drawings/read','/api/level-alerts/status'].includes(url.pathname))return route.abort();
+      if(failAccessories&&['/api/backtesting/live-drawings/read','/api/level-alerts/status'].includes(url.pathname)){injected.add(url.href);return route.abort();}
       if(url.pathname.startsWith('/api/backtesting/live-drawings/')){
         const body=route.request().postDataJSON();assert.equal(body.sourceId,'scanner-fixture');assert.equal(body.contractId,'CON.F.US.MGC.G27');
         if(url.pathname.endsWith('/write')){

@@ -92,14 +92,22 @@ async function run(engine){
    const desktop=await open(context);
    await desktop.setViewportSize({width:1440,height:900});
    const sessions=await Promise.all([phone,desktop].map(p=>context.newCDPSession(p)));
-   const state=(i,state)=>sessions[i].send('Page.setWebLifecycleState',{state});
+   // Playwright emulates focus for every page. Chromium otherwise keeps
+   // the target visible and silently ignores a freeze request.
+   const state=async(i,state)=>{
+    const session=sessions[i];
+    if(state==='frozen')await session.send('Emulation.setFocusEmulationEnabled',{enabled:false});
+    await session.send('Page.setWebLifecycleState',{state});
+    if(state==='active')await session.send('Emulation.setFocusEmulationEnabled',{enabled:true});
+   };
    for(let cycle=1;cycle<=3;cycle++){
     await phone.bringToFront();
     const before=await phone.evaluate(()=>window.wakes);
     await desktop.bringToFront();
+    // The second target also needs a background tab for an all-client freeze.
     await state(0,'frozen');
     if(cycle===1)assert.equal(await desktop.evaluate(()=>window.probe()),'ok');
-    if(cycle===2)await state(1,'frozen');
+    if(cycle===2){await context.pages()[0].bringToFront();await state(1,'frozen');}
     if(cycle===3)await context.setOffline(true);
     // Deliberate wall-time freeze. No evaluation in a frozen renderer.
     await new Promise(resolve=>setTimeout(resolve,550));

@@ -1,5 +1,6 @@
 const helper = require('./helper.js');
 const { authFetch } = helper;
+const {boundedRead,observeLiveResume,retryDelay}=require('./utils/recovery');
 const {nextReloadRevision,syncRefreshState,createSyncNotice,selectSyncNotice,automaticImportNotice}=require('./utils/tradeSyncRefresh');
 const React = require('react');
 const { NO_ACCOUNTS, getTradeAccountEntries } = require('./utils/accountIdentity');
@@ -63,11 +64,12 @@ const App = () => {
       if(!active||running)return;
       running=true;
       try{
-        const response=await fetch('/api/device/status',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(8000)});
+        const {response,data}=await boundedRead('device',null,8000,async signal=>{
+          const response=await fetch('/api/device/status',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:'{}',signal});
+          return {response,data:response.ok?await response.json():null};
+        });
         if(!active)return;
         if(response.ok){
-          const data=await response.json();
-          if(!active)return;
           enabled=enabled||data.enabled===true;
           setPendingDeviceRequests(data.authenticated&&Number.isSafeInteger(data.pendingRequests)?data.pendingRequests:0);
           if(enabled&&data.authenticated!==true)window.location.replace('/device-access');
@@ -179,21 +181,25 @@ const App = () => {
   useEffect(() => {
     let active=true;
     const controller=new AbortController();
+    let failures=0,timer;
     const loadTradesFromServer = async () => {
       try {
-        const response = await authFetch('/api/getTrades',{signal:controller.signal,cache:'no-store'});
-        if(!response.ok)throw Error('HTTP '+response.status);
-        const data = await response.json();
+        const data=await boundedRead('trades',controller.signal,30000,async signal=>{
+          const response=await authFetch('/api/getTrades',{signal,cache:'no-store'});
+          if(!response.ok)throw Object.assign(Error('Journal trades unavailable.'),{status:response.status});
+          return response.json();
+        });
         if(!Array.isArray(data.trades))throw Error('Invalid trades response');
         if(!active)return;
         setTrades(data.trades);
         if (data.accountBrokers) setAccountBrokers(data.accountBrokers);
       } catch(err) {
-        if(active)console.error('Failed to refresh journal trades:',err);
+        const delay=retryDelay(failures++,err);
+        if(active&&delay!==null)timer=setTimeout(loadTradesFromServer,delay);
       }
     };
     void loadTradesFromServer();
-    return()=>{active=false;controller.abort();};
+    return()=>{active=false;clearTimeout(timer);controller.abort();};
   }, [reloadTrades]);
 
   useEffect(() => {
@@ -344,9 +350,11 @@ const App = () => {
       if (checking) return;
       checking = true;
       try {
-        const response = await authFetch('/api/projectx/journal-status');
-        if (!response.ok) return;
-        const data = await response.json();
+        const data=await boundedRead('journal-status',null,10000,async signal=>{
+          const response=await authFetch('/api/projectx/journal-status',{signal});
+          return response.ok?response.json():null;
+        });
+        if(!data)return;
         if (!active) return;
 
         if(!Array.isArray(data.connections))return;
@@ -357,8 +365,8 @@ const App = () => {
           const notice=automaticImportNotice(result);
           if(notice)setAutoSyncNotice(notice);
         }
-      } catch (err) {
-        console.error('Failed to check Topstep automatic sync status:', err);
+      } catch {
+        // Next local status interval retries. Never retry a provider import.
       } finally {
         checking = false;
       }
@@ -366,12 +374,11 @@ const App = () => {
 
     checkTopstepAutoSync();
     const intervalId = setInterval(checkTopstepAutoSync, 2000);
-    const onVisible=()=>{if(document.visibilityState==='visible'){triggerReload();void checkTopstepAutoSync();}};
-    document.addEventListener('visibilitychange',onVisible);
+    const stopResume=observeLiveResume(document,window,()=>{triggerReload();void checkTopstepAutoSync();});
     return () => {
       active = false;
       clearInterval(intervalId);
-      document.removeEventListener('visibilitychange',onVisible);
+      stopResume();
     };
   }, [triggerReload]);
 
