@@ -10,6 +10,8 @@ const {liveChartStatus,liveCandleNotice,liveCountdownTimeframe}=require('../../u
 const {liveHistoryWarnings}=require('../../utils/liveHistoryWarnings');
 const {marketDailyChange,stableLiveDailyDisplay}=require('../../utils/marketDailyChange');
 const MarketDailyStrip=require('../shared/MarketDailyStrip');
+const LiveSessionIndicators=require('../shared/LiveSessionIndicators');
+const {liveSessionIndicators}=require('../../utils/liveSessionIndicators');
 const useReplayMarketDailyChanges=require('../shared/useReplayMarketDailyChanges');
 const {captureDrawingDiagnostics}=require('../../utils/liveDrawingDiagnostics');
 const {captureDailyCandleDiagnostics}=require('../../utils/liveDailyCandleDiagnostics');
@@ -66,7 +68,7 @@ const useChartLevelAlerts=require('../shared/useChartLevelAlerts');
 const useSharedLiveDrawings=require('../shared/useSharedLiveDrawings');
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false, mobile=false,
-  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, accountNotice=null, demoProviderMode=false, practiceProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
+  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, accountNotice=null, providerTradingHours=null, demoProviderMode=false, practiceProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
   fullHeight, captureRef, drawingSnapshotRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, chartLoadDiagnostics, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -899,7 +901,9 @@ const ReplayTradeCanvasGrid = ({
     const symbol=widget.getSymbol(),timeframe=widget.getTimeframe();
     return {index,symbol,timeframe,loading:widgetStateRef.current.get(widget)?.loading,history:nativeHistoryEnabled&&supportsLiveHistory(timeframe)?historyFor(timeframe).status(symbol,timeframe):null,candleNotice:timeframe==='1d'?null:liveCandleNotice(seriesFor(symbol)?.status)};
   }));
-  const historySlot=historyWidgets[Math.min(activeChart,historyWidgets.length-1)]?.getSlot('statusBar.right');
+  const statusWidget=historyWidgets[Math.min(activeChart,historyWidgets.length-1)];
+  const historySlot=statusWidget?.getSlot('statusBar.right');
+  const sessionRows=statusWidget?liveSessionIndicators(marketFor(statusWidget.getSymbol()),hostStatusAt||Date.now(),providerTradingHours):[];
   const historyDetails=historySummary.issues.map(p=>'Chart '+p.pane+' · '+p.symbol+' '+p.timeframe+': '+p.details.join('; ')).join('\n');
   const mobileWidget=mobile?marketWidgets[Math.min(activeChart,marketWidgets.length-1)]:null;
   const mobileIntervals=mobileWidget?.getChart().getFeatures().timeframes||[];
@@ -926,6 +930,10 @@ const ReplayTradeCanvasGrid = ({
         :is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.market"],
         :is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.connection"] { display: none !important; }
         `:''}
+        [data-live-workspace] .tcw-statusbar:has([data-rr-session-indicators]) [data-tcw-part~="statusBar.market"] { display: none !important; }
+        [data-live-workspace] .tcw-statusbar:has([data-rr-session-indicators]) .tcw-status-right { gap: 8px; }
+        [data-live-workspace] [data-rr-compact-chart] .tcw-statusbar:has([data-rr-session-indicators]) { padding-inline: 5px; }
+        [data-live-workspace] [data-rr-compact-chart] .tcw-statusbar:has([data-rr-session-indicators]) :is(.tcw-status-right,.tcw-status-host,[data-rr-session-indicators]) { gap: 5px; }
         :is([data-replay-workspace], [data-live-workspace]) [data-hide-navigation="true"] .tcw-nav { display: none !important; }
         /* Match RR's selected controls, not the library's transient hover state.
            TradeCanvas supplies the grid's authoritative aria-pressed value. */
@@ -963,6 +971,7 @@ const ReplayTradeCanvasGrid = ({
             {mobile?'Account sync':'Account sync · trading paused'}
           </button>
         </span>,historySlot,'account-status')}
+      {historySlot&&sessionRows.length>0&&createPortal(<LiveSessionIndicators rows={sessionRows} mobile={mobile}/>,historySlot,'session-indicators')}
       {accountNoticeDetails&&<AppModal title="Account synchronization" onCancel={()=>setAccountNoticeDetails(null)} dismissOnBackdrop>
         <p className="text-sm text-text-secondary break-words">{accountNotice??'Account synchronization restored.'}</p>
         <div className="flex justify-end mt-4"><button type="button" autoFocus className="rounded-lg border border-border bg-bg-input px-4 py-2 text-sm text-text-primary" onClick={()=>setAccountNoticeDetails(null)}>Close</button></div>

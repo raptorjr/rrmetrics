@@ -2,6 +2,7 @@ const React = require('react');
 const { createRoot } = require('react-dom/client');
 const ContinuousHistoryPreview = require('../client/components/pages/ContinuousHistoryPreview');
 const Grid = require('../client/components/pages/ReplayTradeCanvasGrid').default;
+const {topstepTradingHours}=require('../client/utils/liveSessionIndicators');
 const {TradingWorkspaceHeader}=require('../client/components/shared/TradingWorkspaceLayout');
 const ProviderConnectionSwitch=require('../client/components/pages/ProviderConnectionSwitch');
 const {ChartWidgetGrid}=require('@tradecanvas/chart/widget');
@@ -24,10 +25,14 @@ function LiveFixture(){
   const mobile=window.innerWidth<=600;
   const series=React.useMemo(()=>({MGC:{candles:[current],baseTimeframe:'1m',price:3810,status:'Connected',receivedAt:Date.now(),sessionQuote:{ms:Date.now(),price:3810,previousClose:3800}}}),[]);
   const diagnostics=React.useRef(null);
+  const [clock,setClock]=React.useState(Date.parse('2026-12-07T20:00:00Z'));
+  const [provider,setProvider]=React.useState(true);
+  const [accountNotice,setNotice]=React.useState(null);
+  window.liveSessionFixture={setClock,setProvider,setNotice};
   window.liveFixtureChart=()=>diagnostics.current?.().charts[0];
   return <section data-live-workspace="true" className="relative flex flex-col" style={{height:500}}>
     <TradingWorkspaceHeader liveDesktop left={<button type="button">Connections fixture</button>} account={<div data-fixture-account>Account fixture</div>}/>
-    <Grid liveMode hostStatus mobile={mobile} fullHeight dailyCandleDiagnosticsRef={diagnostics} ticker="MGC" executionMarket={market} markets={[market]}
+    <Grid liveMode hostStatus hostStatusAt={clock} providerTradingHours={provider?topstepTradingHours:null} accountNotice={accountNotice} mobile={mobile} fullHeight dailyCandleDiagnosticsRef={diagnostics} ticker="MGC" executionMarket={market} markets={[market]}
       marketSeries={series} baseCandles={[current]} baseTimeframe="1m" timeframe="1d"
       availableTimeframes={market.availableTimeframes} replayTime={cutoff+3600}
       spec={{tickSize:0.1,pointValue:10}} currentPrice={current.close}
