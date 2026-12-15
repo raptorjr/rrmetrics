@@ -1,6 +1,6 @@
 // Native pairs are never cancelled, recreated or relinked. Each step
 // of a bounded multi-unit plan must preserve exact native rank pairing.
-const {candidate}=require('./practiceNativeGroupClose');
+const {candidate,targetPriceValid}=require('./practiceNativeGroupClose');
 const {normalizeBracket,moveExitQuantity,desiredPairs}=require('./dynamicPositionBrackets');
 const tickIndex=(p,t)=>Number.isFinite(p)&&p>0&&Number.isFinite(t)&&t>0&&Number.isSafeInteger(Math.round(p/t))&&Math.abs(p/t-Math.round(p/t))<=1e-6?Math.round(p/t):null;
 const nativeMove=ack=>ack?.command?.nativeUnitMove===true&&ack.command.protectedClose===true&&ack.command.route==='Order/modify';
@@ -70,6 +70,37 @@ function planMove(c,a){
  return reject(validPair?'market':'pairing');
 }
 function selectMove(c,a){return planMove(c,a).body;}
+// Classification only. A marketable target is an exit, not a move which
+// promises an unchanged position. Keep stop and ordinary move paths separate.
+function chartTargetExitRequested(a,direction,mark){
+ return a?.exitKind==='target'&&['long','short'].includes(direction)&&Number.isFinite(a.price)&&Number.isFinite(mark)&&mark>0&&(direction==='long'?a.price<=mark:a.price>=mark);
+}
+const CHART_TARGET_REJECTIONS=Object.freeze({
+ book:'Native OCO book changed or is incomplete. No order sent.',
+ quantity:'Cross-market TP drag currently supports one contract only. No order sent.',
+ pairing:'This TP level is not paired with the farthest stop. Select a compatible one-contract target for this Practice test. No order sent.',
+ price:'Target exit requires a limit 1–20 ticks across the observed market and on the correct side of the paired stop. No order sent.'
+});
+// The chart's aggregate is never an order ID. Resolve one real child from
+// the exact fresh book; prefer the farthest SL and keep every survivor intact.
+// A multi-unit exit or reallocation before an exit needs a separate verified plan.
+function planChartTargetExit(c,a){
+ const reject=reason=>({body:null,reason:CHART_TARGET_REJECTIONS[reason]});
+ const book=nativeMoveBook(c);
+ if(!book||c.activeContract!==true||a.bookKey!==book.key||a.positionId!==book.shape.position.id||a.exitKind!=='target')return reject('book');
+ if(a.moveQuantity!==1)return reject('quantity');
+ const from=tickIndex(a.previousPrice,c.tickSize),to=tickIndex(a.price,c.tickSize);
+ const source=book.allocation.targets.find(l=>l.priceTicks===from);
+ if(!source||source.quantity!==a.quantity)return reject('book');
+ if(to===null||!chartTargetExitRequested(a,book.allocation.side,a.marketPrice))return reject('price');
+ const dir=book.allocation.side==='long'?1:-1;
+ const farthest=Math.min(...book.units.map(g=>dir*g.stopTicks));
+ const groups=book.units.filter(g=>g.targetTicks===from&&dir*g.stopTicks===farthest).sort((a,b)=>a.target.id-b.target.id);
+ if(!groups.length)return reject('pairing');
+ const body={accountId:c.accountId,orderId:groups[0].target.id,limitPrice:a.price};
+ if(!targetPriceValid(c,body,a.marketPrice))return reject('price');
+ return {body,reason:null};
+}
 // Search only the moved side. The other side never changes, even to
 // rebalance ranks. Each intermediate step must satisfy validMove and the
 // exact existing single-amendment verifier. At most three native groups;
@@ -146,4 +177,4 @@ function moveDiagnostic(ack,state,evidence){
  const result=assessMove(ack,state,evidence);
  return {nativeUnitMove:true,exactAmendmentVerified:!!result,verifiedGroups:result?.groups??null};
 }
-module.exports={nativeMove,nativeMoveBook,validMove,movePriceValid,selectMove,planMove,planBatchMove,batchMarketValid,MAX_MOVE_STEPS,MOVE_REJECTIONS,assessMove,moveDiagnostic};
+module.exports={nativeMove,nativeMoveBook,validMove,movePriceValid,selectMove,planMove,planBatchMove,batchMarketValid,MAX_MOVE_STEPS,MOVE_REJECTIONS,chartTargetExitRequested,planChartTargetExit,CHART_TARGET_REJECTIONS,assessMove,moveDiagnostic};

@@ -238,9 +238,16 @@ function preparePracticeCommand(action,context){
   return {route:'Order/modify',body:plan.body,protectedClose:true,nativeUnitMove:true};
  }
  if(action.kind==='nativeTargetExit'){
-  const body={accountId,orderId:action.orderId,limitPrice:checkedPrice(action.price,tickSize)};
+  if(activeContract!==true||action.nativeBracketConfirmed!==true||positions.length!==1||positions[0].id!==action.positionId)fail('Native target exit requires an exact unchanged one-contract linked TP, complete group coverage and a bounded reviewed limit.');
+  let body;
+  if(Object.hasOwn(action,'bookKey')){
+   const plan=nativeUnitMove.planChartTargetExit(context,action);
+   if(!plan.body)fail(plan.reason);
+   body=plan.body;
+  }else body={accountId,orderId:action.orderId,limitPrice:checkedPrice(action.price,tickSize)};
   const group=nativeGroupClose.targetGroup(context,body);
-  if(activeContract!==true||action.nativeBracketConfirmed!==true||positions.length!==1||positions[0].id!==action.positionId||!group||action.expectedPrice!==group.target.limitPrice||!nativeGroupClose.targetPriceValid(context,body,action.marketPrice))fail('Native target exit requires an exact unchanged one-contract linked TP, complete group coverage and a bounded reviewed limit.');
+  const expected=Object.hasOwn(action,'bookKey')?action.previousPrice:action.expectedPrice;
+  if(!group||expected!==group.target.limitPrice||!nativeGroupClose.targetPriceValid(context,body,action.marketPrice))fail('Native target exit requires an exact unchanged one-contract linked TP, complete group coverage and a bounded reviewed limit.');
   return {route:'Order/modify',body,protectedClose:true,nativeTargetExit:true};
  }
  if(action.kind==='protectedReduce'){

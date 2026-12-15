@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {nativeMoveBook,selectMove,planMove,planBatchMove,batchMarketValid,MOVE_REJECTIONS,validMove,movePriceValid,assessMove}=require('./practiceNativeUnitMove');
+const {nativeMoveBook,selectMove,planMove,planBatchMove,batchMarketValid,MOVE_REJECTIONS,validMove,movePriceValid,assessMove,chartTargetExitRequested,planChartTargetExit,CHART_TARGET_REJECTIONS}=require('./practiceNativeUnitMove');
 const {preparePracticeCommand,createPracticeExecution,validRecoveryRecord}=require('./projectxPracticeExecution');
 const accountId=17,contractId='CON.F.US.MGC.G27',tickSize=.1;
 const sentAt=Date.parse('2026-12-11T09:00:00Z'),stamp=new Date(sentAt).toISOString();
@@ -406,4 +406,43 @@ test('429 after one verified amendment preserves progress and locks only an unre
   await assert.rejects(f.guard.runNew(()=>f.engine.confirmNativeMoveBatch(ticket)));
   assert.equal(f.get().sends,sent);
  }
+});
+
+test('chart cross-market target dispatch selects an exact farthest-stop-linked TP without changing other children',()=>{
+ for(const short of [false,true])for(const count of [1,2,3]){
+  const f=fixture(short,count),dir=short?-1:1;
+  const original={...f.original,orders:f.original.orders.map(o=>o.id===10*count+1?{...o,stopPrice:3780-dir*25}:o)};
+  const a={...f.action,kind:'nativeTargetExit',bookKey:nativeMoveBook(original).key,price:3780-dir*.5,nativeBracketConfirmed:true};
+  assert.equal(chartTargetExitRequested(a,short?'short':'long',3780),true);
+  assert.equal(chartTargetExitRequested({...a,exitKind:'stop'},short?'short':'long',3780),false);
+  assert.equal(chartTargetExitRequested({...a,price:f.action.price},short?'short':'long',3780),false);
+  const command=preparePracticeCommand(a,original);
+  assert.deepEqual(command,{route:'Order/modify',body:{accountId,orderId:10*count+2,limitPrice:a.price},protectedClose:true,nativeTargetExit:true});
+  assert.equal(planBatchMove(original,{...a,kind:'nativeUnitMove'}).steps,null);
+  for(const patch of [{bookKey:'stale'},{positionId:99},{quantity:count+1},{moveQuantity:2},{exitKind:'stop'},{price:3780},{price:3780-dir*3},{nativeBracketConfirmed:false}]){
+   assert.throws(()=>preparePracticeCommand({...a,...patch},original));
+  }
+  assert.throws(()=>preparePracticeCommand(a,{...original,activeContract:false}));
+  assert.throws(()=>preparePracticeCommand(a,{...original,accounts:[{...original.accounts[0],name:'XFA'}]}));
+ }
+});
+test('marketable drag does not silently substitute a different target level',()=>{
+ const f=fixture(),c={...f.original,orders:f.original.orders.map(o=>o.id===21?{...o,stopPrice:3750}:o.id===22?{...o,limitPrice:3790}:o)};
+ const a={...f.action,kind:'nativeTargetExit',bookKey:nativeMoveBook(c).key,quantity:1,price:3779.5,nativeBracketConfirmed:true};
+ assert.equal(planChartTargetExit(c,a).reason,CHART_TARGET_REJECTIONS.pairing);
+});
+test('chart target review is explicit and reuses the verified terminal exit path, no transmission before confirmation',async()=>{
+ const f=fixture(),c=f.original,a={...f.action,kind:'nativeTargetExit',price:3779.5,nativeBracketConfirmed:true};
+ const b=preparePracticeCommand(a,c).body;
+ let state=c,evidence=c.orders,sends=0,mark=3780;
+ const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>mark,readProtectedCloseEvidence:async()=>evidence,send:async(route,body)=>{sends++;assert.equal(route,'Order/modify');assert.deepEqual(body,b);return {success:true,errorCode:0};}});
+ const review=await engine.preview(a);
+ assert.equal(sends,0);assert.equal(engine.requiresSafetyConfirmation(review),true);
+ mark=3779;await assert.rejects(engine.confirmPracticeCommand(review),/market changed/);assert.equal(sends,0);
+ mark=3780;await engine.confirmPracticeCommand(await engine.preview(a));assert.equal(sends,1);
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ const group=c.orders.filter(o=>o.parentOrderId===10);
+ state={...c,positions:[{...c.positions[0],size:1}],orders:c.orders.filter(o=>o.parentOrderId!==10)};
+ evidence=[...state.orders,...group.map(o=>o.type===1?{...o,status:2,fillVolume:1,limitPrice:a.price,filledPrice:3780}:{...o,status:3})];
+ assert.equal((await engine.reconcile({release:true})).outcome,'native-target-filled');assert.equal(sends,1);
 });
