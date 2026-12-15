@@ -44,7 +44,7 @@ import { readLiveAccessDigest, validLiveOrigin, verifyLiveAccess,issueTrustedLiv
 import { passkeyLiveEnabled,liveRequestAuthorized,liveTradingExpiresAt,revokePasskeyLiveSession } from '../services/device-live-access';
 import { DEVICE_COOKIE,readDeviceSession } from '../middleware/device-auth';
 import {chartViewLeases,validChartView} from '../services/chart-view-leases';
-import {LiveAccountDemand,currentAccountObservation} from '../services/live-account-demand';
+import {LiveAccountDemand,currentAccountObservation,AccountBaselineWaiters} from '../services/live-account-demand';
 import {LiveAccountReadModel} from '../services/live-account-read-model';
 import {WarmChartBaselines} from '../services/warm-chart-baselines';
 import {recentLiveHistory} from '../services/recent-live-history';
@@ -55,7 +55,7 @@ const live = new Hono<{ Bindings: Env; Variables: AuthContext }>();
 const TRUST_COOKIE='rr_live_trusted';
 const TRADING_COOKIE='rr_live_trading_v1';
 const cookiePath='/api/live';
-const accountDemand=new LiveAccountDemand();
+const accountDemand=new LiveAccountDemand(),accountBaselineWaiters=new AccountBaselineWaiters();
 // Internal device-session identity only; never returned or persisted.
 function accountDevice(c:Parameters<typeof liveRequestAuthorized>[0]){
  const cookie=passkeyLiveEnabled(c)?getCookie(c,DEVICE_COOKIE):getCookie(c,TRUST_COOKIE);
@@ -403,7 +403,7 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
    const currentHub=retainedUserHubs.get(id);
    if(currentHub?.owner===owner&&currentHub.version===encryptedToken&&currentHub.monitorKey===monitorKey)currentHub.model.publish(response,currentHub.model===model?barrier:null);
    mirrorResponses.set(id,{owner,token:encryptedToken,monitorKey,at:Date.now(),until:Date.now()+delay,revision,startedAt,response});
-   mirrorRejectedTokens.delete(id);
+   mirrorRejectedTokens.delete(id);accountBaselineWaiters.notify(demandScope);
    return {status:200,response};
   }catch(e){
    accountDemand.invalidate(demandScope);
@@ -441,6 +441,7 @@ live.post('/api/live/mirror-disconnect',async c=>{
 });
 
 live.post('/api/live/mirror',async c=>{
+ const requestedAt=performance.now();
  const body=await c.req.json().catch(()=>null),id=body?.connectionId;
  if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a Topstep connection.'},400);
  const db=c.get('db'),user=c.get('user'),owner=user.id;
@@ -465,11 +466,24 @@ live.post('/api/live/mirror',async c=>{
  const managed=!!device&&expiresAt!==null&&accountDemand.retain(demandScope,device,expiresAt,retainAuthorized,body.transport==='websocket',()=>refreshManagedAccount(db,c.env.ENCRYPTION_KEY,owner,id));
  const cooldown=mirrorNext.get(id),cached=mirrorResponses.get(id);
  const matching=!!cached&&cached.owner===owner&&cached.token===encryptedToken&&cached.monitorKey===monitorKey;
- const managedResponse=(response:Record<string,unknown>,current:boolean)=>{
+ const managedResponse=(response:Record<string,unknown>,current:boolean,independent=false)=>{
   const retained=retainedUserHubs.get(id),model=retained?.owner===owner&&retained.version===encryptedToken&&retained.monitorKey===monitorKey&&retained.model.matches(response)?retained.model:null;
-  return c.json({...response,managedSnapshot:true,managedCurrent:current&&(!model||model.safe()),managedView:model?.project()??null,sharedSnapshot:true,nextPollMs:1000});
+  const fresh=current&&(!model||model.safe()),sharedSnapshot=!independent||!fresh;
+  const saved=mirrorResponses.get(id),managedVersion=JSON.stringify([saved?.at??0,saved?.startedAt??0,accountDemand.revision(demandScope),model?.version()??-1]);
+  if(!independent&&body.baseline!==true&&body.knownVersion===managedVersion)return c.json({managedSnapshot:true,managedCurrent:fresh,managedVersion,unchanged:true,sharedSnapshot:true,nextPollMs:1000,accountReceivedAt:response.accountReceivedAt});
+  return c.json({...response,managedSnapshot:true,managedCurrent:fresh,managedVersion,managedView:model?.project()??null,sharedSnapshot,nextPollMs:sharedSnapshot?1000:response.nextPollMs});
  };
  if(managed&&mirrorRejectedTokens.get(id)===encryptedToken)return c.json({error:'Stored journal session rejected.'},401);
+ if(body.baseline===true){
+  if(!managed||body.transport!=='websocket')return c.json({error:'Authorized managed User stream required.'},409);
+  const find=()=>{const s=mirrorResponses.get(id);return s&&s.owner===owner&&s.token===encryptedToken&&s.monitorKey===monitorKey&&s.startedAt>requestedAt?s:null;};
+  const next=await accountBaselineWaiters.wait(demandScope,c.req.raw.signal,find);
+  if(!authorized()||!retainAuthorized())return c.json({error:'Live account scope changed; refresh again.'},409);
+  if(mirrorRejectedTokens.get(id)===encryptedToken)return c.json({error:'Stored journal session rejected.'},401);
+  const saved=next??mirrorResponses.get(id);
+  if(!saved||saved.owner!==owner||saved.token!==encryptedToken||saved.monitorKey!==monitorKey)return c.json({error:'Account baseline unavailable.'},409);
+  return managedResponse(saved.response,currentAccountObservation(saved,accountDemand.revision(demandScope),Date.now()),!!next);
+ }
  // A warm managed reader never waits for the provider or starts a parallel
  // refresh. The scheduler owns subsequent provider requests.
  if(managed&&matching&&cached){return managedResponse(cached.response,cooldown?.source!=='provider'&&currentAccountObservation(cached,accountDemand.revision(demandScope),now));}

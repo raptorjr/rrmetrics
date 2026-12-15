@@ -53,3 +53,22 @@ export function currentAccountObservation(snapshot:{at:number;until:number;revis
  // bounded overlap while the next scheduled refresh is in flight.
  return snapshot.revision===revision&&snapshot.at<=now&&age>=0&&age<=limit&&now<=snapshot.until+5000;
 }
+
+
+// Wait for the next scheduled raw provider snapshot, not a new provider call.
+export class AccountBaselineWaiters{
+ private waiters=new Map<object,{key:string;check:()=>void}>();
+ private key(s:Scope){return JSON.stringify([s.owner,s.sourceId]);}
+ notify(scope:Scope){const key=this.key(scope);for(const w of [...this.waiters.values()])if(w.key===key)w.check();}
+ wait<T>(scope:Scope,signal:AbortSignal,read:()=>T|null,timeoutMs=20000):Promise<T|null>{
+  if(signal.aborted||this.waiters.size>=128)return Promise.resolve(null);
+  const ready=read();if(ready!==null)return Promise.resolve(ready);
+  return new Promise(resolve=>{
+   const id={},finish=(value:T|null)=>{clearTimeout(timer);signal.removeEventListener('abort',abort);this.waiters.delete(id);resolve(value);};
+   const abort=()=>finish(null),check=()=>{const value=read();if(value!==null)finish(value);};
+   const timer=setTimeout(abort,timeoutMs);
+   this.waiters.set(id,{key:this.key(scope),check});
+   signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();else check();
+  });
+ }
+}

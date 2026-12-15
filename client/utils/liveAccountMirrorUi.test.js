@@ -10,7 +10,7 @@ test('normal Live has trusted access, independent provider connections and expli
  assert.match(mirror,/await readLiveConnections\(controller.signal\)/);
  assert.match(mirror,/await readLiveConnections\(\)/);
  assert.match(access,/await liveRequest\('connections',null,\{\},controller.signal,fetcher\)/);
- assert.ok(mirror.includes("liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode}"));
+ assert.ok(mirror.includes("liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode,knownVersion:s.managedVersion}"));
  assert.ok(mirror.includes("liveRequest('selection',null,value)"));
  assert.ok(mirror.includes("if(s.mode!=='websocket'"));
  assert.ok(mirror.includes("readMirrorEvents(null,s.id"));
@@ -222,7 +222,9 @@ test('managed account cache readiness is separate from the independent fast trad
  const mirror=read('../components/pages/LiveAccountMirror.jsx'),routes=read('../../server/src/routes/live.ts');
  assert.ok(mirror.includes('const accountStale=s.managed?!serverCurrent:s.fastStale===true'));
  assert.ok(mirror.includes('stale:s.fastStale!==false'));
- assert.ok(mirror.includes('if(data.sharedSnapshot&&health)health.baselineReady=false'));
+ assert.ok(mirror.includes('if(data.sharedSnapshot&&health&&(!s.managed||!sameShared))health.baselineReady=false'));
+ assert.ok(mirror.includes('baseline:true'));
+ assert.ok(routes.includes('s.startedAt>requestedAt'));
  assert.ok(mirror.includes("liveRequest('mirror-disconnect',null,{connectionId:c.id})"));
  assert.ok(routes.includes('if(managed&&matching&&cached){return managedResponse'));
 });

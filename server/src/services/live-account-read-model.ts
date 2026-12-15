@@ -28,13 +28,15 @@ export class LiveAccountReadModel{
  private accounts=new Map<number,Pending<AccountUpdate>>();
  private trades=new Map<string,Pending<ProjectXTradeLeg>>();
  private sequence=0;
+ private revision=0;
  private unsafe=false;
  private cached:Snapshot|null=null;
  constructor(private raw:Snapshot){}
  matches(raw:Record<string,unknown>){return this.raw===raw;}
+ version(){return this.revision;}
  barrier():Barrier{return {orders:this.orders.barrier(),positions:this.positions.barrier(),sequence:this.sequence};}
  event(target:string,args:unknown,receivedAt=Date.now()){
-  this.cached=null;
+  this.cached=null;this.revision++;
   const allowed=new Set<number>(this.raw.accounts.filter((a:Snapshot)=>a.monitored!==false).map((a:Snapshot)=>a.id));
   const invalid=()=>{this.unsafe=true;return false;};
   if(target==='GatewayUserOrder'){
@@ -62,7 +64,7 @@ export class LiveAccountReadModel{
   return invalid();
  }
  publish(raw:Snapshot,barrier:Barrier|null){
-  this.cached=null;this.raw=raw;
+  this.cached=null;this.raw=raw;this.revision++;
   if(!barrier)return;
   const orderConflicts=this.orders.stats().conflicts,positionConflicts=this.positions.stats().conflicts;
   this.orders.reconcile(raw,barrier.orders);this.positions.reconcile(raw,barrier.positions);
@@ -89,7 +91,7 @@ export class LiveAccountReadModel{
   const projected=this.positions.project(this.orders.project(this.raw));
   const accounts=projected.accounts.map((a:Snapshot)=>{
    const update=this.accounts.get(a.id)?.value;if(!update)return a;
-   return {...a,balance:update.balance,canTrade:update.canTrade,practiceEligible:a.practiceEligible===true&&update.canTrade&&update.simulated};
+   return {...a,balance:update.balance,canTrade:a.canTrade===true&&update.canTrade,practiceEligible:a.practiceEligible===true&&update.canTrade&&update.simulated};
   });
   const histories=(projected.histories??[]).map((h:Snapshot)=>{
    if(h.error||h.truncated||!Array.isArray(h.trades))return h;

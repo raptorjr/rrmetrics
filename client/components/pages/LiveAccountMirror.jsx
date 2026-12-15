@@ -230,6 +230,23 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   s.dirty=true;if(!s.running)schedule(s,Math.max(Date.now(),s.earliest));
  }
  const displayedSnapshot=s=>s.managedView??s.positionProjection.project(s.orderProjection.project(s.snapshot));
+ // A separate local wait preserves the original independent browser fast
+ // barrier without delaying warm display or causing a new provider poll.
+ async function maintainManagedBaseline(s,health,signal){
+  const valid=()=>!signal.aborted&&sessions.current.get(s.id)===s&&s.fast===health&&health.connected&&s.managed;
+  while(valid()){
+   const orderBarrier=s.orderProjection.barrier(),positionBarrier=s.positionProjection.barrier(),startedAt=Date.now(),accountEvents=health.diagnostics?.counts?.account;
+   try{
+    const data=await liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode,baseline:true},signal);
+    if(!valid())return;
+    if(!data.sharedSnapshot&&data.managedSnapshot===true&&data.managedCurrent===true&&!health.unsafe&&data.accountReceivedAt>=(s.snapshot?.accountReceivedAt??0)){
+     s.snapshot=mergeMirrorSnapshot(s.snapshot,data);s.orderProjection.reconcile(s.snapshot,orderBarrier);s.positionProjection.reconcile(s.snapshot,positionBarrier);
+     s.fastStale=false;health.baselineReady=true;health.baselinePollStartedAt=startedAt;health.baselineAccountEvents=health.diagnostics?.counts?.account===accountEvents?accountEvents:null;
+    }
+   }catch{if(!valid())return;/* direct device preflight remains available */}
+   if(valid())await new Promise(resolve=>setTimeout(resolve,1000));
+  }
+ }
  function startUserStream(s,data){
   if(s.mode!=='websocket'||sessions.current.get(s.id)!==s)return;
   const ids=data.accounts.filter(a=>a.monitored!==false).map(a=>a.id).sort((a,b)=>a-b).join(',');
@@ -264,6 +281,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
      }else if(batch.status==='disconnected'||batch.positionOverflow)s.positionProjection.reset();
      patch(s,{snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});
      if(batch.dirty)invalidate(s);
+     if(health.connected&&s.managed&&!health.baselineTask){health.baselineTask=true;void maintainManagedBaseline(s,health,controller.signal);}
     });
     health.connected=false;health.baselineReady=false;
     if(valid()&&!terminal){s.orderProjection.reset();s.positionProjection.reset();patch(s,{userStream:'User stream disconnected · event relay ended',snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});}
@@ -300,11 +318,14 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   const readController=new AbortController();s.mirrorRead=readController;
   const timeout=setTimeout(()=>readController.abort(),65000);
   try{
-   const data=await liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode},readController.signal);
+   let data=await liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode,knownVersion:s.managedVersion},readController.signal);
    if(sessions.current.get(s.id)!==s)return;
    // A response started before foreground recovery cannot restore freshness.
-   if((s.resumeGeneration||0)!==resumeGeneration){delay=3000;return;}
+   if((s.resumeGeneration||0)!==resumeGeneration){delay=s.managed?0:3000;return;}
+   if(data.unchanged===true){if(!s.managedPayload||s.managedVersion!==data.managedVersion)throw Error('Managed account cache changed.');data={...s.managedPayload,...data};}
+   else if(data.managedSnapshot===true){s.managedPayload=data;s.managedVersion=data.managedVersion;}
    s.managed=data.managedSnapshot===true;
+   if(s.managed&&data.accountReceivedAt<(s.snapshot?.accountReceivedAt??0)){delay=1000;return;}
    const serverCurrent=s.managed&&data.managedCurrent===true;
    const sameShared=data.sharedSnapshot===true&&s.snapshot?.accountReceivedAt===data.accountReceivedAt;
    if(!sameShared){s.snapshot=mergeMirrorSnapshot(s.snapshot,data);
@@ -313,19 +334,19 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
     if(!data.sharedSnapshot){s.orderProjection.reconcile(s.snapshot,orderBarrier);s.positionProjection.reconcile(s.snapshot,positionBarrier);}
    }
    s.managedView=s.managed&&data.managedView?mergeMirrorSnapshot(s.managedView??s.snapshot,data.managedView):null;
-   s.fastStale=data.sharedSnapshot===true&&s.fastStale===true;
+   s.fastStale=s.managed?(data.sharedSnapshot===true&&(!sameShared||s.fastStale===true)):data.sharedSnapshot===true&&s.fastStale===true;
    if(accountDisplayRecovered(data,s.staleAccountAt,Date.now()))s.displayStale=false;
    if(serverCurrent)s.displayStale=false;
    const accountStale=s.managed?!serverCurrent:s.fastStale===true;
    // Server-current data enables ordinary device binding only. Shared
    // evidence never establishes this browser's fast execution barrier.
-   if(data.sharedSnapshot&&health)health.baselineReady=false;if(!data.sharedSnapshot&&health&&s.fast===health&&health.connected&&!health.unsafe){health.baselineReady=true;health.baselineAccountEvents=health.diagnostics?.counts?.account===baselineAccountEvents?baselineAccountEvents:null;health.baselinePollStartedAt=baselineStartedAt;}
+   if(data.sharedSnapshot&&health&&(!s.managed||!sameShared))health.baselineReady=false;if(!data.sharedSnapshot&&health&&s.fast===health&&health.connected&&!health.unsafe){health.baselineReady=true;health.baselineAccountEvents=health.diagnostics?.counts?.account===baselineAccountEvents?baselineAccountEvents:null;health.baselinePollStartedAt=baselineStartedAt;}
    patch(s,old=>({snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats(),lastRestCompletedAt:data.sharedSnapshot?data.accountReceivedAt:Date.now(),stale:accountStale,displayStale:accountStale&&s.displayStale!==false,retryAt:null,error:'',status:accountStale?'Waiting for fresh account snapshot':data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Connected',advisories:Object.fromEntries(Object.entries(old.advisories??{}).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false)))}));
    startUserStream(s,data);
    delay=s.managed?1000:data.nextPollMs+250;s.earliest=Date.now()+(s.managed?1000:Math.max(3000,data.minPollMs??data.nextPollMs)+250);
   }catch(e){
    if(sessions.current.get(s.id)!==s)return;
-   if((s.resumeGeneration||0)!==resumeGeneration){delay=3000;return;}
+   if((s.resumeGeneration||0)!==resumeGeneration){delay=s.managed?0:3000;return;}
    if(e.deviceAuthRequired){verificationRequired();return;}
    if(e.status===403||e.status===404){markMirrorStale(s);if(s.fast)s.fast.baselineReady=false;patch(s,{stale:true,displayStale:true,status:'Verifying connection'});void refreshConnections();return;}
    if(e.status===401){pauseProvider(s.id,'Provider session unavailable — waiting for journal authentication');return;}
