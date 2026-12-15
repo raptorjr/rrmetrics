@@ -85,7 +85,7 @@ function nativeTargetMirrorWake({record,accountId,contractId,position,orders,fre
 // establish a verified outcome or authorize a provider mutation.
 function nativeTargetReceiptWake({record,accountId,contractId,view,now=Date.now()}){
  const c=record?.context,b=record?.command?.body;
- if(record?.acknowledged!==true||record.command.nativeTargetExit!==true||record.command.protectedClose!==true||record.command.route!=='Order/modify'||!c||c.accountId!==accountId||c.contractId!==contractId||!Number.isFinite(record.sentAt)||now<record.sentAt||now-record.sentAt>60000||!Array.isArray(c.orders)||!Array.isArray(c.positions)||c.positions.length!==1||view?.mode!=='websocket'||view.userStream!=='User WebSocket connected'||typeof view.getOrderReceipt!=='function')return null;
+ if(record?.acknowledged!==true||record.command?.nativeTargetExit!==true||record.command.protectedClose!==true||record.command.route!=='Order/modify'||!c||c.accountId!==accountId||c.contractId!==contractId||!Number.isFinite(record.sentAt)||now<record.sentAt||now-record.sentAt>60000||!Array.isArray(c.orders)||!Array.isArray(c.positions)||c.positions.length!==1||view?.mode!=='websocket'||view.userStream!=='User WebSocket connected'||typeof view.getOrderReceipt!=='function')return null;
  const tp=c.orders.find(o=>o.id===b?.orderId&&o.id===record.orderId&&o.type===1&&o.size===1);
  if(!tp)return null;
  const siblings=c.orders.filter(o=>o.type===4&&o.size===1&&o.parentOrderId===tp.parentOrderId&&(o.linkedOrderId===tp.id||tp.linkedOrderId===o.id));
