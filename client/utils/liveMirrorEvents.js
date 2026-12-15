@@ -113,7 +113,7 @@ function sanitizeOrderShape(s){
 function sanitizeOrderRejections(samples){
  if(!Array.isArray(samples))return null;
  return samples.slice(-3).filter(s=>s&&fieldKinds.includes(s.argumentKind)&&Array.isArray(s.reasons)&&Array.isArray(s.arguments)).map(s=>({
-  reasons:orderReasons.filter(r=>s.reasons.includes(r)),argumentKind:s.argumentKind,argumentCount:nonnegative(s.argumentCount)?s.argumentCount:null,
+  reasons:orderReasons.filter(r=>s.reasons.includes(r)),...([1,2,3,4,5,6,7,8].includes(s.orderStatus)?{orderStatus:s.orderStatus}:{}),...([1,2,3,4,5,6,7].includes(s.orderType)?{orderType:s.orderType}:{}),argumentKind:s.argumentKind,argumentCount:nonnegative(s.argumentCount)?s.argumentCount:null,
   arguments:s.arguments.slice(0,4).map(sanitizeOrderShape).filter(Boolean),
   nested:Object.fromEntries(orderWrappers.map(k=>[k,sanitizeOrderShape(s.nested?.[k])]).filter(([,v])=>v))
  }));

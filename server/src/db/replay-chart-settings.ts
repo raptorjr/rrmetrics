@@ -147,14 +147,20 @@ function validatePracticeConfirmations(value:unknown):PracticeConfirmations|null
  return Object.fromEntries(CONFIRMATION_KEYS.map(k=>[k,value[k]])) as PracticeConfirmations;
 }
 
-export interface OrderTicketPreferences { presets?:number[]; live?:Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market'}> }
+export interface OrderTicketPreferences { presets?:number[]; live?:Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number}}> }
+const nativeTicks=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=6&&v<=1000;
+function nativeEntryPreference(v:unknown):{enabled:boolean;stopTicks:number;targetTicks:number}|null{
+ if(!object(v)||Object.keys(v).length!==3||typeof v.enabled!=='boolean'||!nativeTicks(v.stopTicks)||!nativeTicks(v.targetTicks))return null;
+ return {enabled:v.enabled,stopTicks:v.stopTicks,targetTicks:v.targetTicks};
+}
 const ticketQuantity=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=1&&v<=150;
 const ticketType=(v:unknown):v is 'market'|'limit'|'stop_market'=>v==='market'||v==='limit'||v==='stop_market';
 const ticketPresets=(v:unknown):v is number[]=>Array.isArray(v)&&v.length===5&&v.every(ticketQuantity);
 function validateTicketDraft(v:unknown):NonNullable<OrderTicketPreferences['live']>[string]|null{
- if(!object(v)||Object.keys(v).length===0||Object.keys(v).some(k=>k!=='quantity'&&k!=='orderType'))return null;
+ if(!object(v)||Object.keys(v).length===0||Object.keys(v).some(k=>k!=='quantity'&&k!=='orderType'&&k!=='nativeEntry'))return null;
  if(v.quantity!==undefined&&!ticketQuantity(v.quantity)||v.orderType!==undefined&&!ticketType(v.orderType))return null;
- return {...(ticketQuantity(v.quantity)?{quantity:v.quantity}:{}),...(ticketType(v.orderType)?{orderType:v.orderType}:{})};
+ const native=v.nativeEntry===undefined?undefined:nativeEntryPreference(v.nativeEntry);if(native===null)return null;
+ return {...(ticketQuantity(v.quantity)?{quantity:v.quantity}:{}),...(ticketType(v.orderType)?{orderType:v.orderType}:{}),...(native?{nativeEntry:native}:{})};
 }
 function validateOrderTicketPreferences(v:unknown):OrderTicketPreferences|null{
  if(!object(v)||Object.keys(v).some(k=>k!=='presets'&&k!=='live'))return null;

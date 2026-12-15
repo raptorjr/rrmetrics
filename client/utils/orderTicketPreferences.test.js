@@ -31,3 +31,5 @@ test('suspended preference reads release the ticket and never replay a save',asy
  const restored=restoredLiveTicket(await client.load(request),'MGC',10);
  assert.equal(restored.quantity,4);assert.equal(restored.orderType,'limit');assert.equal(reads,2);
 });
+
+test('native bracket preference restores only explicit validated distances, never provider attestation',()=>{const {restoredNativeEntry}=require('./orderTicketPreferences');const cfg={enabled:true,stopTicks:20,targetTicks:40};assert.deepEqual(restoredNativeEntry({live:{MGC:{nativeEntry:cfg}}},'MGC'),cfg);assert.equal(restoredNativeEntry({live:{MGC:{nativeEntry:{...cfg,confirmed:true}}}},'MGC'),null);assert.equal(restoredNativeEntry({live:{MGC:{nativeEntry:{...cfg,stopTicks:0}}}},'MGC'),null);});

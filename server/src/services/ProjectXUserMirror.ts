@@ -61,7 +61,7 @@ function inspectOrderRejection(args:unknown,allowed:ReadonlySet<number>){
    if((row.type===1||row.type===3)&&!finite(row.limitPrice)||(row.type===3||row.type===4)&&!finite(row.stopPrice)||row.type===5&&!finite(row.trailPrice))reasons.push('requiredPrice');
   }
  }
- return {reasons,argumentKind:fieldKind(args),argumentCount:Array.isArray(args)?args.length:null,arguments:Array.isArray(args)?args.slice(0,4).map(shape):[shape(args)],nested:outer?Object.fromEntries(ORDER_WRAPPERS.filter(k=>object(outer[k])).map(k=>[k,shape(outer[k])])):{}};
+ return {reasons,...(row&&typeof row.status==='number'&&[1,2,3,4,5,6,7,8].includes(row.status)?{orderStatus:row.status}:{}),...(row&&typeof row.type==='number'&&[1,2,3,4,5,6,7].includes(row.type)?{orderType:row.type}:{}),argumentKind:fieldKind(args),argumentCount:Array.isArray(args)?args.length:null,arguments:Array.isArray(args)?args.slice(0,4).map(shape):[shape(args)],nested:outer?Object.fromEntries(ORDER_WRAPPERS.filter(k=>object(outer[k])).map(k=>[k,shape(outer[k])])):{}};
 }
 export function normalizeStreamOrder(args:unknown,allowed:ReadonlySet<number>){
  const o=streamOrderRow(args);

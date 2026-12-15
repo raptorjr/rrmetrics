@@ -92,3 +92,5 @@ test('optional chart Auto OCO entry opens a draft, refuses stale scope, and does
  f.set({orders:[order,{...order,providerId:92,id:'7:92',providerType:4,providerStatus:8,parentOrderId:91}]});
  assert.ok(!f.menu().some(x=>x.label.startsWith('Edit Buy 2 limit')));assert.ok(f.menu().some(x=>x.label.startsWith('Cancel Buy 2 limit')));
 });
+
+test('normal chart market menu respects native one-unit protection and stale preference changes',()=>{const config={enabled:true,stopTicks:20,targetTicks:40},f=fixture({nativeEntry:config,nativeEntryConfirmed:true});const menu=f.menu();assert.deepEqual(menu.map(x=>x.label),['Market Buy','Market Sell']);assert.deepEqual(menu[0].submenu.map(x=>x.label),['Market Buy 1']);f.set({nativeEntry:{...config,stopTicks:30}});menu[0].submenu[0].onSelect();assert.equal(f.calls.at(-1)[0],'reject');assert.equal(practiceChartDraftAllowed({entryReady:true,nativeEntry:config,nativeEntryConfirmed:false},{direction:'long',type:'market',quantity:1}),false);});

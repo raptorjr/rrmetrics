@@ -17,3 +17,5 @@ test('diagnostic reasons are allowlisted, never arbitrary provider text',()=>{
  const r=createTradingRecorder();r.record('order-rejection',{reasons:['ambiguousEnvelope','status','private-account-token'],rejectedOrders:2});r.record('stream-comparison',{status:'stream incomplete',reasons:['provider-order-rejections','order-link-fields','secret']});r.record('verify-end',{reason:'target-not-known-working'});
  const [a,b,c]=r.report().events;assert.deepEqual(a.reasons,['ambiguousEnvelope','status']);assert.deepEqual(b.reasons,['provider-order-rejections','order-link-fields']);assert.equal(c.reason,'target-not-known-working');
 });
+
+test('rejected price field diagnostics retain only type vocabulary and enum numbers',()=>{const r=createTradingRecorder();r.record('order-rejection',{orderStatus:8,orderType:1,limitPriceKind:'null',parentOrderIdKind:'number',stopPriceKind:'secret'});const e=r.report().events[0];assert.equal(e.orderStatus,8);assert.equal(e.limitPriceKind,'null');assert.equal(e.parentOrderIdKind,'number');assert.equal(e.stopPriceKind,undefined);});

@@ -1,6 +1,7 @@
 // Host menu only. All actions still enter the existing guarded Practice ticket.
 const {replayOrderMenu,snapReplayPrice,validateReplayOrderDraft}=require('./backtestingReplay');
 const {protectedMarketAction}=require('./practiceProtectedControls');
+const {nativeEntryAction}=require('./practiceNormalNativeEntry');
 const {formatMarketPrice}=require('./marketPriceFormat');
 
 const manageableOrder=o=>!!o&&[1,4,5].includes(o.providerType)&&[1,6].includes(o.providerStatus);
@@ -33,13 +34,14 @@ function protectiveMoveAllowed(state,order,price){
 function practiceChartDraftAllowed(state,draft){
  if(!state?.entryReady||!['long','short'].includes(draft.direction)||!['market','limit','stop_market'].includes(draft.type))return false;
  const {position,orders,price,spec,maxQuantity}=state;
+ if(state.nativeEntry?.enabled===true)return !!nativeEntryAction(state,draft);
  if(validateReplayOrderDraft(position,draft.direction,draft.quantity,draft.type,draft.price,price,spec,maxQuantity).error)return false;
  if(orders.length)return !!protectedMarketAction(position,orders,draft.direction,draft.quantity,draft.type);
  return !position||draft.direction===position.direction||draft.type==='market';
 }
-function menuBookKey({accountId,contractId,position,orders,resizeEligible}){
+function menuBookKey({accountId,contractId,position,orders,resizeEligible,nativeEntry,nativeEntryConfirmed}){
  return JSON.stringify([accountId,contractId,position?[position.providerId,position.direction,position.quantity,position.entryPrice]:null,
-  orders.map(o=>[o.providerId,o.providerType,o.providerStatus,o.direction,o.quantity,o.rawPrice,o.fillVolume,o.parentOrderId,o.exitRole,o.trailDistance,o.linkedOrderId]).sort((a,b)=>a[0]-b[0]),resizeEligible]);
+  orders.map(o=>[o.providerId,o.providerType,o.providerStatus,o.direction,o.quantity,o.rawPrice,o.fillVolume,o.parentOrderId,o.exitRole,o.trailDistance,o.linkedOrderId]).sort((a,b)=>a[0]-b[0]),resizeEligible,nativeEntry??null,nativeEntryConfirmed===true]);
 }
 function practiceChartMenu(context,read){
  const opened=read();

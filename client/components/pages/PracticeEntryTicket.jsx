@@ -17,12 +17,13 @@ const {verifyAcknowledgedInBackground,nativeTargetMirrorWake,nativeTargetReceipt
 const {skipPracticeConfirmation}=require('../../utils/practiceConfirmationPreferences');
 const {trailLevelTicks,distanceTicks}=require('../../utils/practiceTrailingStop');
 const {bracketFields,bracketRequested,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS}=require('../../utils/practiceNativeBrackets');
+const {nativeEntryAction,validNativeEntryPreference}=require('../../utils/practiceNormalNativeEntry');
 const {practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder,quantityClickOrder,quantityAmendment}=require('../../utils/practiceChartMenu');
 const {MOVE_REJECTIONS,CHART_TARGET_REJECTIONS,chartTargetExitRequested,executeChartTargetRelease}=require('../../utils/practiceNativeUnitMove');
 const {authFetch}=require('../../helper');
 const {captureLiveEntryDrawings,saveLiveEntryDrawings}=require('../../utils/liveDrawingEvidence');
 const {captureLiveEntryStrategy,saveLiveEntryStrategy}=require('../../utils/liveStrategyEvidence');
-const {PRESET_MAX,validPresets,restoredLiveTicket,loadTicketPreferences,saveTicketPreferences}=require('../../utils/orderTicketPreferences');
+const {PRESET_MAX,validPresets,restoredLiveTicket,restoredNativeEntry,loadTicketPreferences,saveTicketPreferences}=require('../../utils/orderTicketPreferences');
 const noop=()=>{};
 const field='w-full rounded border border-border bg-bg-input px-3 py-2 text-sm';
 const button='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
@@ -44,19 +45,21 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
  const [trailDraft,setTrailDraft]=useState(null),[trailWarning,setTrailWarning]=useState(''),[bracketDraft,setBracketDraft]=useState(null);
  const [orderType,setOrderType]=useState('market'),[orderPrice,setOrderPrice]=useState(''),[quantity,setQuantity]=useState(1);
  const [quantityPresets,setQuantityPresets]=useState([1,2,3,5,10]),[presetDraft,setPresetDraft]=useState([]),[editingPresets,setEditingPresets]=useState(false);
+ const [nativeEntryConfirmed,setNativeEntryConfirmed]=useState(false),[nativeStop,setNativeStop]=useState(''),[nativeTarget,setNativeTarget]=useState(''),[nativeEnabled,setNativeEnabled]=useState(false);
  const [ticketPrefsReady,setTicketPrefsReady]=useState(false),[ticketPrefsError,setTicketPrefsError]=useState(''),[savingPresets,setSavingPresets]=useState(false);
  const quantityRef=useRef(1),prefsAlive=useRef(false),presetSaveRef=useRef(false);
  useEffect(()=>{
   prefsAlive.current=true;
   const controller=new AbortController(),{signal}=controller;
   let failures=0,timer;
-  setTicketPrefsReady(false);setTicketPrefsError('');
+  setTicketPrefsReady(false);setTicketPrefsError('');setNativeEntryConfirmed(false);setNativeEnabled(false);setNativeStop('');setNativeTarget('');
   async function restore(){
    try{
     const settings=await loadTicketPreferences(authFetch,signal);
     if(signal.aborted)return;
     const restored=restoredLiveTicket(settings,instrument,maxQuantity);
     quantityRef.current=restored.quantity;setQuantity(restored.quantity);setOrderType(restored.orderType);setOrderPrice('');setQuantityPresets(restored.presets);
+    const native=restoredNativeEntry(settings,instrument);setNativeEnabled(native?.enabled===true);setNativeStop(native?String(native.stopTicks):'');setNativeTarget(native?String(native.targetTicks):'');
     setTicketPrefsError('');setTicketPrefsReady(true);
    }catch(e){
     if(signal.aborted)return;
@@ -169,11 +172,15 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
  const closeAllowed=!orders.length||protectedCloseAvailable(position,orders);
  const reviewProtected=(kind,amount=position?.quantity)=>{const key=protectedReviewKey(position,orders);if(canManage&&key)setProtectedReview({kind,key,positionId:position.providerId,quantity:amount,originalQuantity:position.quantity});};
  const be=!!(position&&stop?.length===1&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&o.direction!==position.direction).length===1&&Number.isFinite(position.entryPrice)&&Number.isFinite(stop[0].rawPrice));
- const draftState={entryReady:!unavailable&&!edit,position,orders,price,spec,maxQuantity};
+ const nativeConfig={enabled:nativeEnabled,stopTicks:Number(nativeStop),targetTicks:Number(nativeTarget)};
+ const draftState={entryReady:!unavailable&&!edit,position,orders,price,spec,maxQuantity,nativeEntry:nativeConfig,nativeEntryConfirmed};
+ const saveNativeConfig=cfg=>{if(validNativeEntryPreference(cfg)){saveDraft({nativeEntry:cfg});}};
+ const toggleNativeEntry=enabled=>{setNativeEnabled(enabled);setNativeEntryConfirmed(false);saveNativeConfig({...nativeConfig,enabled});};
  const entryBlocked=direction=>!practiceChartDraftAllowed(draftState,{direction,type:orderType,quantity,price:Number(orderPrice)});
  const preview=(direction,draft={direction,type:orderType,quantity,price:Number(orderPrice)})=>{
   if(draft.direction!==direction||!practiceChartDraftAllowed(draftState,draft))return;
   const {type,quantity:amount}=draft;
+  if(nativeEnabled){const action=nativeEntryAction(draftState,draft);if(action)void previewAction(action);return;}
   if(orders.length){const kind=protectedMarketAction(position,orders,direction,amount,type);if(kind)reviewProtected(kind,amount);return;}
   if(position&&direction!==position.direction){
    void previewAction({kind:amount===position.quantity?'close':'partialClose',positionId:position.providerId,quantity:amount});
@@ -367,7 +374,11 @@ function PracticeEntryTicket({mobile=false,getPracticeFastView,streamComparisonV
    {connected&&session.current?.recoveryOnly&&!blocked?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Resume trading</button>:!connected&&!busy&&error?<button type="button" className={button} disabled={!secure||!(blocked?recoverable:ready)} onClick={()=>{autoBindAttempt.current=true;void connect();}}>Retry connection</button>:!connected&&busy?<span className="text-text-secondary">Connecting…</span>:null}
   </div>}
   {!connected&&!busy&&!blocked&&!ready&&<p role="status" className="text-xs text-text-secondary">Connect unavailable · waiting for synchronized account data.</p>}
-  <TradingOrderPanel maxQuantity={maxQuantity} presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} readOnly={!connected||!ticketPrefsReady} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||!closeAllowed} displayCloseDisabled={!canManage||!closeAllowed} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>changeQuantity(quantityRef.current+delta)} setQuantity={changeQuantity} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={error} additionalDraftError={()=>quantity>maxQuantity?'Practice quantity limit':''}/>
+  <fieldset disabled={!ticketPrefsReady||busy||settling||blocked||!!ticket} className="rounded border border-border p-2 text-xs space-y-2">
+   <label className="flex items-center gap-2"><input type="checkbox" checked={nativeEnabled} onChange={e=>toggleNativeEntry(e.target.checked)}/> Fixed native TP + SL (Practice)</label>
+   {nativeEnabled&&<><div className="grid grid-cols-2 gap-2"><label>Stop distance (ticks)<input className={field} type="number" min={MIN_BRACKET_TICKS} max={MAX_BRACKET_TICKS} step="1" value={nativeStop} onChange={e=>setNativeStop(e.target.value)} onBlur={()=>saveNativeConfig(nativeConfig)}/></label><label>Target distance (ticks)<input className={field} type="number" min={MIN_BRACKET_TICKS} max={MAX_BRACKET_TICKS} step="1" value={nativeTarget} onChange={e=>setNativeTarget(e.target.value)} onBlur={()=>saveNativeConfig(nativeConfig)}/></label></div><label className="flex items-start gap-2"><input type="checkbox" checked={nativeEntryConfirmed} onChange={e=>{setNativeEntryConfirmed(e.target.checked);if(e.target.checked)saveNativeConfig(nativeConfig);}}/>I verified Auto OCO mode in this Practice account.</label><p className="text-text-secondary">Market entry or same-direction add, one contract at a time, maximum three native units. Existing pairs must remain unchanged. RR verifies each entry before another can be sent.</p>{!validNativeEntryPreference(nativeConfig)&&<p className="text-warning">Set valid stop and target distances before entering.</p>}</>}
+  </fieldset>
+  <TradingOrderPanel maxQuantity={maxQuantity} presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} readOnly={!connected||!ticketPrefsReady} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||!closeAllowed} displayCloseDisabled={!canManage||!closeAllowed} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>changeQuantity(quantityRef.current+delta)} setQuantity={changeQuantity} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={error} additionalDraftError={()=>quantity>maxQuantity?'Practice quantity limit':nativeEnabled&&quantity!==1?'Native OCO entry requires quantity 1':nativeEnabled&&orderType!=='market'?'Native OCO entry requires Market':''}/>
   {nativeUnitAvailable&&<details className="text-xs text-text-secondary"><summary>Native OCO unit entry experiment · Practice only</summary><p className="py-1">One independently protected market entry at a time, maximum three contracts. Keep TopstepX open.</p><button type="button" className={button} disabled={!canManage||blocked||settling||!!nativeUnitDraft||!!nativeCloseReview} onClick={()=>setNativeUnitDraft({direction:position?.direction??'long',positionId:position?.providerId,originalQuantity:position?.quantity??0,stopTicks:'',targetTicks:'',confirmed:false})}>{position?'Add one native unit':'Enter one native unit'}</button></details>}
   {nativeUnitDraft&&<AppModal title="Practice · One native OCO unit" onCancel={()=>setNativeUnitDraft(null)}><form className="space-y-3 text-sm" onSubmit={e=>{e.preventDefault();const d=nativeUnitDraft;const brackets={mode:'auto-oco',stopKind:'fixed',stopTicks:Number(d.stopTicks),targetTicks:Number(d.targetTicks)};if(!d.confirmed||!bracketFields(brackets)||!nativeUnitAvailable||!canManage||blocked||settling||(position?.providerId)!==d.positionId||(position?.quantity??0)!==d.originalQuantity)return;setNativeUnitDraft(null);void previewAction({kind:'nativeUnitEntry',type:'market',quantity:1,side:d.direction==='long'?'buy':'sell',...(d.positionId===undefined?{}:{positionId:d.positionId}),brackets,nativeBracketConfirmed:true});}}><p>One market entry with its own fixed native stop and target. Existing groups must remain unchanged. No automatic additional entries or retries. The provider behavior is not yet verified.</p><label className="block text-xs">Side<select className={field} disabled={!!position} value={nativeUnitDraft.direction} onChange={e=>setNativeUnitDraft(d=>({...d,direction:e.target.value}))}><option value="long">Buy</option><option value="short">Sell</option></select></label><div className="grid grid-cols-2 gap-2"><label className="block text-xs">Stop distance (ticks)<input className={field} type="number" min={MIN_BRACKET_TICKS} max={MAX_BRACKET_TICKS} step="1" required value={nativeUnitDraft.stopTicks} onChange={e=>setNativeUnitDraft(d=>({...d,stopTicks:e.target.value}))}/></label><label className="block text-xs">Target distance (ticks)<input className={field} type="number" min={MIN_BRACKET_TICKS} max={MAX_BRACKET_TICKS} step="1" required value={nativeUnitDraft.targetTicks} onChange={e=>setNativeUnitDraft(d=>({...d,targetTicks:e.target.value}))}/></label></div><label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={nativeUnitDraft.confirmed} onChange={e=>setNativeUnitDraft(d=>({...d,confirmed:e.target.checked}))}/>I verified Auto OCO mode in the selected Practice account and will check protection in TopstepX.</label><div className="flex justify-end gap-2"><button type="button" className={button} onClick={()=>setNativeUnitDraft(null)}>Cancel</button><button type="submit" className={button} disabled={!nativeUnitDraft.confirmed||!canManage||blocked||settling}>Review native unit</button></div></form></AppModal>}
   {connected&&!position&&!orders.length&&<div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={!!unavailable||!!edit} onClick={()=>openTrail()}>Trailing stop…</button><button type="button" className={button} disabled={!!unavailable||!!edit} onClick={()=>openBracket()}>Bracket order…</button></div>}

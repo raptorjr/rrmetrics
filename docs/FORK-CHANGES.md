@@ -1550,3 +1550,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Add Tools > Trading Diagnostics: bounded document-local event recorder, pre-history, start/stop, copy/save, execution, direct provider HTTP timing, account stream, verification and lifecycle trace. No additional provider calls or raw payloads.
 
 - Use exact post-send terminal native TP/sibling User Hub receipts as an additional bounded read-only wake even when the managed display is stale; add sanitized rejection and stream completeness reasons to unified trace. E-CHART-09.
+
+- G1: integrate one-contract native fixed OCO market entry and same-side add into normal Practice ticket and chart menus; save distances per instrument, keep Auto OCO attestation scope-local and existing guarded review. Extend rejection price-field diagnostics. E-CHART-10.
