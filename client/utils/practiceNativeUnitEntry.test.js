@@ -116,7 +116,7 @@ test('native entry preview reuses only fresh metadata, retains complete book com
    else assert.fail('Unexpected route '+route);
    return {ok:true,json:async()=>({success:true,errorCode:0,...payload})};
   };
-  const session=await createPracticeDeviceExecution({getDeviceToken:async()=>'fixture-token',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,authorizeMutation:async()=>{auths++;return true;},durable:true,includeSuspended:true,fetcher,now:()=>at});
+  const session=await createPracticeDeviceExecution({getDeviceToken:async()=>'fixture-token',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,authorizeMutation:async()=>{auths++;return true;},durable:true,includeSuspended:true,fetcher,now:()=>at,getTrailMarketPrice:()=>3780});
   calls.length=0;previewing=true;
   if(mode==='changed'){
    await assert.rejects(session.preview(f.action),/state changed/);assert.equal(sends,0);continue;
@@ -139,7 +139,7 @@ test('native entry preview reuses only fresh metadata, retains complete book com
 test('native entry overlaps first book with exact evidence but requires a later matching full book',async()=>{
  for(const mode of ['match','early','changed','bad-evidence']){
   const f=fixture(),events=[];let verifying=false,reads=0,sends=0,clears=0;
-  const engine=createPracticeExecution({now:()=>sentAt,durable:true,nativeSnapshotEvidence:true,verifyNativeUnit:async()=>true,
+  const engine=createPracticeExecution({now:()=>sentAt,durable:true,nativeSnapshotEvidence:true,verifyNativeUnit:async()=>true,getTrailMarketPrice:()=>3780,
    read:async()=>{if(!verifying)return f.original;reads++;events.push('book-'+reads);if(mode==='early'&&reads===1)return f.original;if(mode==='changed'&&reads===2)return f.original;return f.after;},
    readNativeUnitEvidence:async()=>{events.push('evidence-start');await Promise.resolve();events.push('evidence-end');return mode==='bad-evidence'?{...f.evidence,entry:null}:f.evidence;},
    send:async()=>{sends++;return {success:true,errorCode:0,orderId:f.ack.orderId};},onVerified:()=>clears++});
