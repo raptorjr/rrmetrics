@@ -1,0 +1,61 @@
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const {planCoordinatedClose,dispatchCoordinatedClose,assessCoordinatedClose}=require('./practiceCoordinatedCloseExperiment');
+const {fingerprint}=require('./practiceNativeGroupInspector');
+const accountId=7,contractId='CON.F.US.MGC.G27',now=()=>100000;
+const context=(side=0)=>{
+ const common={accountId,contractId,size:1},child={...common,side:1-side,parentOrderId:10,status:1,fillVolume:0,updateTimestamp:new Date(now()).toISOString()};
+ return {accountId,contractId,tickSize:.1,activeContract:true,accounts:[{id:accountId,name:'PRACTICE',canTrade:true,isVisible:true,simulated:true}],
+  positions:[{...common,id:99,type:side===0?1:2,averagePrice:3000}],
+  orders:[{...child,id:11,type:4,stopPrice:side===0?2990:3010,linkedOrderId:null},{...child,id:12,type:1,limitPrice:side===0?3010:2990,linkedOrderId:11}]};
+};
+function fixture(side=0){
+ const c=context(side),key=fingerprint(c),flat={...c,positions:[],orders:[]},terminal=c.orders.map(o=>({...o,status:3}));
+ return {c,key,flat,terminal};
+}
+test('plan one exact Practice market close and both linked cancels, no quote, no mode choice',()=>{
+ for(const side of [0,1]){
+  const {c,key}=fixture(side),p=planCoordinatedClose(c,key);
+  assert.deepEqual(p.requests,[{route:'Position/closeContract',body:{accountId,contractId}},{route:'Order/cancel',body:{accountId,orderId:12}},{route:'Order/cancel',body:{accountId,orderId:11}}]);
+  assert.equal(Object.hasOwn(p.context,'accounts'),false);
+  assert.equal(planCoordinatedClose(c,'stale'),null);
+  for(const bad of [{...c,activeContract:false},{...c,accounts:[{...c.accounts[0],name:'XFA',simulated:false}]},{...c,orders:[c.orders[0]]},{...c,orders:c.orders.map(o=>({...o,linkedOrderId:null}))},{...c,positions:[{...c.positions[0],size:2}]},{...c,orders:[...c.orders,{...c.orders[0],id:13}]}])assert.equal(planCoordinatedClose(bad,fingerprint(bad)),null);
+ }
+});
+test('durable intent before three concurrent mock requests; completion order does not matter',async()=>{
+ const {c,key,flat,terminal}=fixture(),sent=[],saved=[],resolvers=[];
+ const task=dispatchCoordinatedClose({context:c,reviewedKey:key,active:()=>true,authorize:async()=>true,now,
+  persist:r=>{saved.push(r);return true;},send:(route,body)=>{assert.equal(saved[0].results.every(s=>s==='pending'),true);sent.push({route,body});return new Promise(resolve=>resolvers.push(resolve));}});
+ await Promise.resolve();await Promise.resolve();
+ assert.equal(sent.length,3);assert.equal(saved.length,1);
+ resolvers[2]({success:true,errorCode:0});resolvers[0]({success:true,errorCode:0});resolvers[1]({success:false,errorCode:3});
+ const result=await task;
+ assert.deepEqual(result.record.results,['acknowledged','rejected','acknowledged']);
+ assert.equal(result.storageFailed,false);assert.equal(saved.length,4);
+ assert.equal(assessCoordinatedClose(result.record,flat,terminal,flat),'verified-flat');
+ assert.equal(assessCoordinatedClose(result.record,flat,terminal.slice(1),flat),'unresolved');
+ assert.equal(assessCoordinatedClose(result.record,flat,terminal,{...flat,orders:[c.orders[0]]}),'unresolved');
+ assert.equal(assessCoordinatedClose(result.record,flat,terminal,{...flat,positions:[c.positions[0]]}),'unresolved');
+});
+test('unknown response, competing fill and residual order are never normal success or replay',async()=>{
+ const {c,key,flat,terminal}=fixture(),sent=[];
+ const result=await dispatchCoordinatedClose({context:c,reviewedKey:key,active:()=>true,authorize:async()=>true,now,persist:()=>true,
+  send:async route=>{sent.push(route);if(route==='Position/closeContract')throw Error('lost response');return {success:true,errorCode:0};}});
+ assert.equal(sent.length,3);assert.equal(result.record.results[0],'unknown');
+ assert.equal(assessCoordinatedClose(result.record,flat,terminal,flat),'flat-needs-recovery');
+ const ack={...result.record,results:['acknowledged','acknowledged','acknowledged']};
+ assert.equal(assessCoordinatedClose(ack,flat,[{...terminal[0],status:2,fillVolume:1},terminal[1]],flat),'flat-needs-recovery');
+ assert.equal(assessCoordinatedClose(ack,{...flat,orders:[c.orders[1]]},terminal,flat),'unresolved');
+ assert.equal(assessCoordinatedClose({...ack,requests:[...ack.requests].reverse()},flat,terminal,flat),'unresolved');
+ assert.equal(sent.length,3);
+});
+test('preflight failures send nothing, storage failure after dispatch cannot cause retries',async()=>{
+ const {c,key}=fixture();let sent=0;
+ const base={context:c,reviewedKey:key,active:()=>true,authorize:async()=>true,now,persist:()=>true,send:async()=>{sent++;return {success:true,errorCode:0};}};
+ await assert.rejects(dispatchCoordinatedClose({...base,authorize:async()=>false}),/No order sent/);
+ await assert.rejects(dispatchCoordinatedClose({...base,persist:()=>false}),/No order sent/);
+ await assert.rejects(dispatchCoordinatedClose({...base,active:()=>false}),/No order sent/);
+ assert.equal(sent,0);
+ let saves=0;
+ const result=await dispatchCoordinatedClose({...base,persist:()=>++saves===1});
+ assert.equal(sent,3);assert.equal(result.storageFailed,true);
+});
