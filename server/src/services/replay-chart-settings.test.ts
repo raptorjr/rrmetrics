@@ -202,7 +202,9 @@ test('native entry preferences persist per profile and instrument without saving
   const nativeEntry={enabled:true,stopTicks:20,targetTicks:40};
   assert.deepEqual(patchOrderTicketPreferences(db,'native-profile',{instrument:'MGC',draft:{nativeEntry}})?.live?.MGC?.nativeEntry,nativeEntry);
   assert.deepEqual(patchOrderTicketPreferences(db,'native-profile',{instrument:'MGC',draft:{quantity:1}})?.live?.MGC,{nativeEntry,quantity:1});
-  for(const invalid of [{...nativeEntry,confirmed:true},{...nativeEntry,stopTicks:0},{...nativeEntry,targetTicks:1001}])assert.equal(patchOrderTicketPreferences(db,'native-profile',{instrument:'MGC',draft:{nativeEntry:invalid}}),null);
-  assert.deepEqual(readReplayChartSettings(db,'native-profile')?.orderTicketPreferences?.live?.MGC?.nativeEntry,nativeEntry);
+  const distant={...nativeEntry,stopTicks:1835,targetTicks:7340};
+  assert.deepEqual(patchOrderTicketPreferences(db,'native-profile',{instrument:'MGC',draft:{nativeEntry:distant}})?.live?.MGC?.nativeEntry,distant);
+  for(const invalid of [{...nativeEntry,confirmed:true},{...nativeEntry,stopTicks:0},{...nativeEntry,targetTicks:6.5},{...nativeEntry,targetTicks:Number.MAX_SAFE_INTEGER+1}])assert.equal(patchOrderTicketPreferences(db,'native-profile',{instrument:'MGC',draft:{nativeEntry:invalid}}),null);
+  assert.deepEqual(readReplayChartSettings(db,'native-profile')?.orderTicketPreferences?.live?.MGC?.nativeEntry,distant);
  }finally{db.close();}
 });
