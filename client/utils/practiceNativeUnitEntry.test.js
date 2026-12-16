@@ -90,3 +90,64 @@ test('legacy unsigned rejected native unit record remains recoverable; new paylo
   assert.equal(validUnit(f.original,f.command.body,{allowLegacyUnsigned:false}),true);
  }
 });
+
+
+// Preview can compare the whole live book within the fresh metadata anchor;
+// confirmation still requires a new full eligibility/contract/book snapshot.
+test('native entry preview reuses only fresh metadata, retains complete book comparison and fresh confirmation',async()=>{
+ const {createPracticeDeviceExecution}=require('./projectxPracticeExecution');
+ for(const mode of ['flat','add','stale','changed','revoked']){
+  const f=fixture(false,mode==='flat'?0:1);
+  let at=sentAt,eligible=true,opens=0,sends=0,auths=0,previewing=false;
+  const calls=[];
+  const fetcher=async(url,options)=>{
+   const route=url.split('/api/')[1],body=JSON.parse(options.body);calls.push(route);
+   let payload;
+   if(route==='Account/search')payload={accounts:eligible?scope.accounts:[]};
+   else if(route==='Contract/searchById')payload={contract:{id:contractId,tickSize,activeContract:true}};
+   else if(route==='Position/searchOpen')payload={positions:f.original.positions};
+   else if(route==='Order/v2/query'){
+    const orders=previewing&&++opens===2&&mode==='changed'?[]:f.original.orders;
+    payload={orders,totalCount:orders.length};
+   }else if(route==='Order/searchById'){
+    if(previewing&&mode==='stale')at+=15001;
+    payload={order:f.prior.find(g=>g.parent.id===body.orderId)?.parent};
+   }else if(route==='Order/place'){sends++;assert.deepEqual(body,f.command.body);payload={orderId:f.ack.orderId};}
+   else assert.fail('Unexpected route '+route);
+   return {ok:true,json:async()=>({success:true,errorCode:0,...payload})};
+  };
+  const session=await createPracticeDeviceExecution({getDeviceToken:async()=>'fixture-token',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,authorizeMutation:async()=>{auths++;return true;},durable:true,includeSuspended:true,fetcher,now:()=>at});
+  calls.length=0;previewing=true;
+  if(mode==='changed'){
+   await assert.rejects(session.preview(f.action),/state changed/);assert.equal(sends,0);continue;
+  }
+  const ticket=await session.preview(f.action);previewing=false;
+  const count=route=>calls.filter(r=>r===route).length;
+  assert.equal(count('Account/search'),mode==='stale'?2:1);
+  assert.equal(count('Contract/searchById'),mode==='stale'?2:1);
+  assert.equal(count('Order/v2/query'),2);assert.equal(count('Position/searchOpen'),2);
+  assert.equal(count('Order/searchById'),mode==='flat'?0:1);assert.equal(sends,0);
+  calls.length=0;
+  if(mode==='revoked'){eligible=false;await assert.rejects(session.confirmPracticeCommand(ticket),/account unavailable/i);assert.equal(sends,0);assert.equal(auths,0);continue;}
+  await session.confirmPracticeCommand(ticket);
+  assert.equal(count('Account/search'),1);assert.equal(count('Contract/searchById'),1);
+  assert.equal(count('Order/v2/query'),1);assert.equal(count('Position/searchOpen'),1);
+  assert.equal(sends,1);assert.equal(auths,1);
+ }
+});
+
+test('native entry overlaps first book with exact evidence but requires a later matching full book',async()=>{
+ for(const mode of ['match','early','changed','bad-evidence']){
+  const f=fixture(),events=[];let verifying=false,reads=0,sends=0,clears=0;
+  const engine=createPracticeExecution({now:()=>sentAt,durable:true,nativeSnapshotEvidence:true,verifyNativeUnit:async()=>true,
+   read:async()=>{if(!verifying)return f.original;reads++;events.push('book-'+reads);if(mode==='early'&&reads===1)return f.original;if(mode==='changed'&&reads===2)return f.original;return f.after;},
+   readNativeUnitEvidence:async()=>{events.push('evidence-start');await Promise.resolve();events.push('evidence-end');return mode==='bad-evidence'?{...f.evidence,entry:null}:f.evidence;},
+   send:async()=>{sends++;return {success:true,errorCode:0,orderId:f.ack.orderId};},onVerified:()=>clears++});
+  await engine.confirmPracticeCommand(await engine.preview(f.action));verifying=true;
+  const result=await engine.reconcile({release:true});
+  assert.deepEqual(events.slice(0,3),['evidence-start','book-1','evidence-end']);
+  assert.equal(reads,mode==='early'?3:2);assert.equal(sends,1);
+  const passed=['match','early'].includes(mode);
+  assert.equal(result.outcome,passed?'native-unit-filled':null);assert.equal(result.locked,!passed);assert.equal(clears,passed?1:0);
+ }
+});

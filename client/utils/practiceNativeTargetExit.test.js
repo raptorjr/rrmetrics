@@ -390,3 +390,23 @@ test('bounded favorable provider reprice is read-only observation evidence, neve
   for(const orders of [working.orders.map(o=>o.id===12?{...o,limitPrice:Number((f.limit-dir*.1).toFixed(1))}:o),working.orders.map(o=>o.id===12?{...o,limitPrice:Number((f.limit+dir*2.1).toFixed(1))}:o),working.orders.map(o=>o.id===21?{...o,stopPrice:o.stopPrice+dir*.1}:o),working.orders.map(o=>o.id===12?{...o,linkedOrderId:987}:o)])assert.equal(targetDiagnostic(f.ack,{...working,orders},orders).targetRepricedWorking,false);
  }
 });
+
+
+test('native exit overlaps first book with exact terminal evidence, then independently checks unchanged survivors',async()=>{
+ for(const mode of ['match','early','changed','evidence-error']){
+  const f=fixture(),events=[];let verifying=false,reads=0,sends=0,clears=0;
+  const engine=createPracticeExecution({now:()=>sentAt,durable:true,nativeSnapshotEvidence:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>3780,
+   read:async()=>{if(!verifying)return f.original;reads++;events.push('book-'+reads);if(mode==='early'&&reads===1||mode==='changed'&&reads===2)return f.original;return f.after;},
+   readProtectedCloseEvidence:async()=>{events.push('evidence-start');await Promise.resolve();events.push('evidence-end');if(mode==='evidence-error')throw Error('fixture evidence failure');return f.evidence;},
+   send:async()=>{sends++;return {success:true,errorCode:0};},onVerified:()=>clears++});
+  await engine.confirmPracticeCommand(await engine.preview(f.action));verifying=true;
+  if(mode==='evidence-error'){
+   await assert.rejects(engine.reconcile({release:true}),e=>e.verificationStage==='order-evidence'&&e.message==='fixture evidence failure');
+   assert.equal(reads,1);assert.equal(engine.locked(),true);assert.equal(clears,0);
+  }else{
+   const result=await engine.reconcile({release:true}),passed=mode!=='changed';
+   assert.equal(reads,mode==='early'?3:2);assert.equal(result.outcome,passed?'native-target-filled':null);assert.equal(result.locked,!passed);assert.equal(clears,passed?1:0);
+  }
+  assert.deepEqual(events.slice(0,3),['evidence-start','book-1','evidence-end']);assert.equal(sends,1);
+ }
+});

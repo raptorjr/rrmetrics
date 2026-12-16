@@ -1584,3 +1584,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Extend automated Practice scenarios with native fixed Auto OCO unit entry, rank-preserving target/stop amendment and existing verified single-unit TP exit. Add detailed timings and request counts; retire the redundant guided editor from Trading Diagnostics. Direct native market close remains disabled. Native runner acceptance pending.
 
 - Native automated test verification: retain acknowledgment and stopped-step diagnostics; bounded read-only follow-up after an unresolved TP amendment, including exact protected working-book observation of a small favorable provider reprice. No mutation retry or relaxed terminal proof.
+
+- Native OCO Practice performance candidate: reuse fresh preview metadata for native unit entry comparison, overlap first acknowledged entry/TP-exit evidence and whole-account read; retain full fresh confirmation and independent terminal verification. No runtime performance claim before owner comparison.
