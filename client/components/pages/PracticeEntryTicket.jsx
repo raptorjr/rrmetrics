@@ -1,5 +1,5 @@
 const tradingTrace=require('../../utils/tradingDiagnostics');
-const {createAutomatedScenario,parseAutomatedScenario}=require('../../utils/practiceAutomatedScenario');
+const {createAutomatedScenario,parseAutomatedScenario,pendingScenarioExitKey,lateScenarioResult,SAMPLE}=require('../../utils/practiceAutomatedScenario');
 const PracticeAutomatedScenarioPanel=require('./PracticeAutomatedScenarioPanel');
 const React=require('react');
 const {useState,useRef,useEffect,useLayoutEffect}=React;
@@ -26,13 +26,13 @@ const {MOVE_REJECTIONS,CHART_TARGET_REJECTIONS,chartTargetExitRequested,executeC
 const {authFetch}=require('../../helper');
 const {captureLiveEntryDrawings,saveLiveEntryDrawings}=require('../../utils/liveDrawingEvidence');
 const {captureLiveEntryStrategy,saveLiveEntryStrategy}=require('../../utils/liveStrategyEvidence');
-const {PRESET_MAX,validPresets,restoredLiveTicket,restoredNativeEntry,loadTicketPreferences,saveTicketPreferences}=require('../../utils/orderTicketPreferences');
+const {PRESET_MAX,validPresets,restoredLiveTicket,restoredNativeEntry,restoredPracticeScenario,loadTicketPreferences,saveTicketPreferences}=require('../../utils/orderTicketPreferences');
 const noop=()=>{};
 const field='w-full rounded border border-border bg-bg-input px-3 py-2 text-sm';
 const button='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
 function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
  const session=useRef(null),controller=useRef(null),scope=useRef(null),running=useRef(false),traceOperation=useRef(null);
- const scenarioRun=useRef(null),[scenarioActive,setScenarioActive]=useState(false),[scenarioResult,setScenarioResult]=useState(null);
+ const scenarioRun=useRef(null),scenarioLate=useRef(null),[scenarioActive,setScenarioActive]=useState(false),[scenarioResult,setScenarioResult]=useState(null),[scenarioSource,setScenarioSource]=useState(SAMPLE);
  const autoBindAttempt=useRef(false),previewDuration=useRef(null),chartMenuState=useRef(null),streamViewRef=useRef(streamComparisonView),streamReport=useRef(null),streamAtAction=useRef(null);
  useLayoutEffect(()=>{streamViewRef.current=streamComparisonView;},[streamComparisonView]);
  const [fastEnabled,setFastEnabled]=useState(true),fastEnabledRef=useRef(true);
@@ -61,6 +61,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
    try{
     const settings=await loadTicketPreferences(authFetch,signal);
     if(signal.aborted)return;
+    const savedScenario=restoredPracticeScenario(settings);setScenarioSource(savedScenario?.source??SAMPLE);setScenarioResult(savedScenario?.result??null);
     const restored=restoredLiveTicket(settings,instrument,maxQuantity);
     quantityRef.current=restored.quantity;setQuantity(restored.quantity);setOrderType(restored.orderType);setOrderPrice('');setQuantityPresets(restored.presets);
     const native=restoredNativeEntry(settings,instrument);setNativeEnabled(native?.enabled===true);setNativeStop(native?String(native.stopTicks):'');setNativeTarget(native?String(native.targetTicks):'');
@@ -75,6 +76,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   void restore();
   return()=>{controller.abort();clearTimeout(timer);prefsAlive.current=false;};
  },[instrument,maxQuantity]);
+ const saveScenario=(source,result)=>{void saveTicketPreferences(authFetch,{practiceScenario:{source,result}}).catch(()=>{if(prefsAlive.current)setTicketPrefsError('Could not save Practice test. Current result remains available.');});};
  const saveDraft=changes=>{void saveTicketPreferences(authFetch,{instrument,draft:changes}).catch(()=>{if(prefsAlive.current)setTicketPrefsError('Could not save order preferences. Your current selection is still usable.');});};
  const secure=secureOrigin(window.location,window.isSecureContext)&&window.location.protocol==='https:';
  useLayoutEffect(()=>{scope.current={accountId,contractId,ready,series,instrument,confirmationPreferences,strategySelection,onStrategyRecorded,workspaceVisible};},[accountId,contractId,ready,series,instrument,confirmationPreferences,strategySelection,onStrategyRecorded,workspaceVisible]);
@@ -254,8 +256,12 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
     onProgress:value=>{if(controller.current===c&&!c.signal.aborted)setScenarioResult(value);}
    });
   }catch{setScenarioResult({status:'stopped',message:'Invalid scenario. No order sent.',steps:[]});return;}
-  scenarioRun.current=run;running.current=true;setScenarioActive(true);setBusy(true);setError('');setResult('');setReconcileDetails(null);
-  try{await run.run();}
+  scenarioLate.current=null;scenarioRun.current=run;running.current=true;setScenarioActive(true);setBusy(true);setError('');setResult('');setReconcileDetails(null);
+  saveScenario(source,null);
+  try{const report=await run.run();if(controller.current===c&&!c.signal.aborted){
+   saveScenario(source,report);const key=pendingScenarioExitKey(report,guard.recovery()?.record);
+   if(key)scenarioLate.current={source,report,key,stoppedAt:performance.now()};
+  }}
   catch{if(controller.current===c&&!c.signal.aborted)setScenarioResult({status:'stopped',message:'Run unavailable. Check TopstepX.',steps:[]});}
   finally{
    if(scenarioRun.current===run)scenarioRun.current=null;
@@ -335,7 +341,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   const slow=setTimeout(()=>{if(active())setSettlingSlow(true);},1200);
   try{
    let standbyRecord=null;
-   const verified=await verifyAcknowledgedInBackground({reconcile:async()=>{const result=await s.reconcile();if(result.outcome==='native-unit-filled'&&!result.locked)standbyRecord=result.standbyRecord??null;return result;},canRetry:()=>s.canRetryVerification()&&!s.requestReport?.()?.lastRateLimit,continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active,wake:task.wake,operation:task.operation});
+   const verified=await verifyAcknowledgedInBackground({reconcile:async()=>{const result=await s.reconcile();if(result.outcome==='native-unit-filled'&&!result.locked)standbyRecord=result.standbyRecord??null;return result;},canRetry:()=>s.canRetryVerification()&&!s.requestReport?.()?.lastRateLimit,continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&(s.diagnostic()?.targetStillWorking===true||s.diagnostic()?.targetRepricedWorking===true),active,wake:task.wake,operation:task.operation});
    if(!active())return;
    if(task.compactEntry&&verified.outcome==='native-unit-filled'&&standbyRecord?.parentId===task.compactEntry.parentId&&standbyRecord.accountId===accountId&&standbyRecord.contractId===contractId)onCompactVerified?.(standbyRecord);
    tradingTrace.record('verify-end',{operation:task.operation,...s.diagnostic(),reason:s.diagnostic()?.targetPendingReason,outcome:verified.outcome,verificationAttempts:verified.attempts,verificationMs:performance.now()-verifyAt});
@@ -351,7 +357,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
    if(s.diagnostic()?.nativeTargetExit&&verified.outcome==='native-target-filled')setResult('Native TP filled · sibling SL cancelled · '+s.diagnostic().verifiedGroups+' surviving groups.');
    if(task.wake&&!verified.outcome)setError(verified.failures?.at(-1)?.attempt===verified.attempts
     ?'Target verification unavailable. Check the position and exits in TopstepX immediately. Do not repeat.'
-    :s.diagnostic()?.targetStillWorking?'Target was still working at the last check. Check TopstepX. Do not repeat.'
+    :(s.diagnostic()?.targetStillWorking||s.diagnostic()?.targetRepricedWorking)?'Target was still working at the last check. Check TopstepX. Do not repeat.'
     :'Target fill or remaining protection unverified. Check TopstepX immediately. Do not repeat.');
    if(verified.outcome==='cancelled-with-linked-orders'&&s.diagnostic()?.currentQuantity>0)setError('Linked orders were cancelled while the position remains open. Check remaining protection in TopstepX.');
    const trail=s.diagnostic()?.trailingDistance;
@@ -391,8 +397,8 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   if(!s||!c||running.current||settlingRef.current||!s.canReconcile())return;
   running.current=true;setBusy(true);setError('');
   try{
-   const lateStarted=performance.now();tradingTrace.record('late-verify-start',{operation:traceOperation.current});const r=await s.reconcile();tradingTrace.record('late-verify-end',{operation:traceOperation.current,...s.diagnostic(),outcome:r.outcome,locked:r.locked,durationMs:performance.now()-lateStarted});
-   if(controller.current===c&&!c.signal.aborted){setReconcileDetails(s.diagnostic());if(r.outcome==='native-target-filled'&&!r.locked)setLatency(old=>old?{...old,lateVerificationOutcome:r.outcome,lateVerificationMs:Math.round(performance.now()-lateStarted)}:old);}
+   const pending=guard.recovery()?.record,lateStarted=performance.now();tradingTrace.record('late-verify-start',{operation:traceOperation.current});const r=await s.reconcile();tradingTrace.record('late-verify-end',{operation:traceOperation.current,...s.diagnostic(),outcome:r.outcome,locked:r.locked,durationMs:performance.now()-lateStarted});
+   if(controller.current===c&&!c.signal.aborted){const prior=scenarioLate.current;if(prior){const updated=lateScenarioResult(prior.report,prior.key,pending,r,performance.now()-prior.stoppedAt);if(updated){scenarioLate.current=null;setScenarioResult(updated);saveScenario(prior.source,updated);}}setReconcileDetails(s.diagnostic());if(r.outcome==='native-target-filled'&&!r.locked)setLatency(old=>old?{...old,lateVerificationOutcome:r.outcome,lateVerificationMs:Math.round(performance.now()-lateStarted)}:old);}
    if(controller.current===c&&!c.signal.aborted){setResult(r.outcome&&!r.locked?'Verified: '+r.outcome+(s.recoveryOnly?'. Resume trading before new orders.':'.'):'Outcome not yet verified. Check TopstepX; no retry was sent.');if(r.outcome&&!r.locked)refresh?.();}
   }catch(error){
    if(controller.current===c&&!c.signal.aborted){
@@ -440,7 +446,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
    {connected&&session.current?.recoveryOnly&&!blocked?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Resume trading</button>:!connected&&!busy&&error?<button type="button" className={button} disabled={!secure||!(blocked?recoverable:ready)} onClick={()=>{autoBindAttempt.current=true;void connect();}}>Retry connection</button>:!connected&&busy?<span className="text-text-secondary">Connecting…</span>:null}
   </div>}
   {!connected&&!busy&&!blocked&&!ready&&<p role="status" className="text-xs text-text-secondary">Connect unavailable · waiting for synchronized account data.</p>}
-  <PracticeAutomatedScenarioPanel accountLabel={accountLabel} contractId={contractId} enabled={canManage&&ticketPrefsReady&&workspaceVisible&&!compactMode&&!position&&!orders.length&&!tradingTrace.isRecording()} nativeReady={instrument==='MGC'&&nativeEnabled&&nativeEntryConfirmed} nativeEnabled={nativeEnabled} active={scenarioActive} result={scenarioResult} onRun={runScenario} onStop={()=>scenarioRun.current?.stop()}/>
+  <PracticeAutomatedScenarioPanel accountLabel={accountLabel} contractId={contractId} enabled={canManage&&ticketPrefsReady&&workspaceVisible&&!compactMode&&!position&&!orders.length&&!tradingTrace.isRecording()} nativeReady={instrument==='MGC'&&nativeEnabled&&nativeEntryConfirmed} nativeEnabled={nativeEnabled} active={scenarioActive} result={scenarioResult} source={scenarioSource} onSourceChange={setScenarioSource} sourceReady={ticketPrefsReady} onRun={runScenario} onStop={()=>scenarioRun.current?.stop()}/>
   <fieldset disabled={!ticketPrefsReady||busy||settling||blocked||!!ticket} className="rounded border border-border p-2 text-xs space-y-2">
    {compactAvailable&&<label className="flex items-start gap-2"><input type="checkbox" disabled={!!position||orders.length>0} checked={compactMode} onChange={e=>{setNativeEntryConfirmed(false);onCompactMode?.(e.target.checked);}}/> Compact position brackets · Practice experiment (MGC)</label>}
    {compactMode?<><p className="text-warning">Real 10,000-tick TP/SL orders are placed for each unit; they can execute. Chart hides only verified distant legs. Orders remain in account details; reload reveals them. No automatic order movement.</p><label className="flex items-start gap-2"><input type="checkbox" checked={nativeEntryConfirmed} onChange={e=>setNativeEntryConfirmed(e.target.checked)}/>I verified Auto OCO mode and understand these are executable orders.</label></>:<label className="flex items-center gap-2"><input type="checkbox" checked={nativeEnabled} onChange={e=>toggleNativeEntry(e.target.checked)}/> Fixed native TP + SL (Practice)</label>}

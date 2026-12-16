@@ -208,3 +208,22 @@ test('native entry preferences persist per profile and instrument without saving
   assert.deepEqual(readReplayChartSettings(db,'native-profile')?.orderTicketPreferences?.live?.MGC?.nativeEntry,distant);
  }finally{db.close();}
 });
+
+
+test('last Practice scenario and diagnostic result persist per owner without replacing ticket preferences',()=>{
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  for(const id of ['scenario-owner','other-owner'])db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run(id,id+'@example.test','','2026-01-01');
+  const owner='scenario-owner',source=JSON.stringify({schema:'rr-practice-automated-v1',name:'Fixture',steps:[{op:'nativeEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'nativeExit'}]});
+  const row={step:2,operation:'nativeExit',status:'stopped',acknowledged:true,locked:true,targetRepricedWorking:true,targetLimitOffsetTicks:9,failureStage:'verification',requestsByRoute:{'Order/v2/query':4}};
+  const result={schema:'rr-practice-automated-result-v1',name:'Fixture',status:'stopped',message:'Pending',durationMs:5000,steps:[{step:1,operation:'nativeEntry',status:'passed'},row],lateVerification:{outcome:'native-target-filled',elapsedAfterStopMs:2000,currentQuantity:0,workingOrders:0}};
+  const scenario={source,result};
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:null}})?.practiceScenario,{source,result:null});
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:scenario})?.practiceScenario,scenario);
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{instrument:'MGC',draft:{quantity:2}})?.practiceScenario,scenario);
+  assert.deepEqual(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario,scenario);
+  assert.equal(readReplayChartSettings(db,'other-owner'),null);
+  for(const bad of [{...scenario,source:source.replace('"side":"buy"','"side":"buy","accountId":1')},{...scenario,result:{...result,steps:[result.steps[0],{...row,orderId:123}]}},{...scenario,result:{...result,lateVerification:{...result.lateVerification,rawPayload:'secret'}}},{...scenario,result:{...result,name:'Different'}}])assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:bad}),null);
+  assert.deepEqual(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario,scenario);
+ }finally{db.close();}
+});

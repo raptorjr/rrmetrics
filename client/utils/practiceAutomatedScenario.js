@@ -20,6 +20,19 @@ async function observeScenarioResult({adapter,nativeExit,alive,delay,trace,opera
  }
  return result;
 }
+// Local-only correlation for a later authoritative reconciliation. Never
+// persist the account/order identifiers or interpret a wake as proof.
+function pendingScenarioExitKey(result,record){
+ const row=result?.steps?.at(-1),c=record?.context,b=record?.command?.body;
+ if(result?.status!=='stopped'||row?.operation!=='nativeExit'||row.status!=='stopped'||row.acknowledged!==true||row.locked!==true||record?.acknowledged!==true||record.command?.nativeTargetExit!==true||record.command?.protectedClose!==true||record.command?.route!=='Order/modify'||!Number.isFinite(record.sentAt)||!Number.isSafeInteger(record.orderId)||record.orderId!==b?.orderId||!c||!Number.isSafeInteger(c.accountId)||typeof c.contractId!=='string'||c.positions?.length!==1||c.positions[0].size!==row.previousQuantity)return null;
+ return JSON.stringify([c.accountId,c.contractId,record.orderId,record.sentAt]);
+}
+function lateScenarioResult(result,key,record,verified,elapsedAfterStopMs){
+ if(!key||key!==pendingScenarioExitKey(result,record)||result.lateVerification||verified?.outcome!=='native-target-filled'||verified.locked!==false||!Number.isFinite(elapsedAfterStopMs)||elapsedAfterStopMs<0)return null;
+ const state=verified.state,c=record.context,quantity=c.positions[0].size-1;
+ if(!state||state.accountId!==c.accountId||state.contractId!==c.contractId||!Array.isArray(state.orders)||!Array.isArray(state.positions)||state.orders.length!==2*quantity||state.positions.length!==(quantity?1:0)||quantity&&state.positions[0].size!==quantity)return null;
+ return {...result,lateVerification:{outcome:'native-target-filled',elapsedAfterStopMs:Math.round(elapsedAfterStopMs),currentQuantity:quantity,workingOrders:state.orders.length}};
+}
 const ROUTES={marketEntry:'Order/place',marketClose:'Position/closeContract',limitEntry:'Order/place',limitMove:'Order/modify',limitCancel:'Order/cancel',nativeEntry:'Order/place',nativeMove:'Order/modify',nativeExit:'Order/modify'};
 const OUTCOMES={marketEntry:'filled',marketClose:'flat-confirmed',limitEntry:'working',limitMove:'modified',limitCancel:'cancelled',nativeEntry:'native-unit-filled',nativeMove:'native-unit-moved',nativeExit:'native-target-filled'};
 const plain=o=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.getPrototypeOf(o)===Object.prototype;
@@ -188,11 +201,11 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
   }catch(e){
    const row=rows.at(-1);if(row?.status==='running'){row.status='stopped';row.failureStage=stage;tally(row);if(stage==='preview')trace.record('preview-error',{operation:currentOperation,reason:'preflight-stopped'});if(stage==='submission')trace.record('submit-error',{operation:currentOperation,reason:'unverified-step'});if(stage==='verification')trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step'});}
    // Only known fixed messages; never export provider error strings or IDs.
-   final=publish('stopped',stopped?'Stopped by owner. Check TopstepX.':row?.status==='stopped'&&row.acknowledged&&stage==='verification'?'Provider acknowledged the operation, but terminal evidence was not verified. Check TopstepX; no mutation retry or cleanup.':'Run stopped during '+stage+'. Check TopstepX and the diagnostic report; no automatic retry or cleanup.');
+   final=publish('stopped',stopped?'Stopped by owner. Check TopstepX.':row?.status==='stopped'&&row.acknowledged&&stage==='verification'?(row.operation==='nativeExit'&&(row.targetRepricedWorking===true||row.targetPendingReason==='working')?'Target remains working with protection at the last check. Run stopped; check TopstepX. RR will not retry or resume.':'Provider acknowledged the operation, but terminal evidence was not verified. Check TopstepX; no mutation retry or cleanup.'):'Run stopped during '+stage+'. Check TopstepX and the diagnostic report; no automatic retry or cleanup.');
   }finally{phase='done';limit=null;nativeCheck=null;setOperation(null);trace.stop();}
   return final;
  }
  return Object.freeze({plan,run,canSend,stop:()=>{stopped=true;}});
 }
 const SAMPLE=JSON.stringify({schema:SCHEMA,name:'Market entry and close baseline',steps:[{op:'marketEntry',side:'buy'},{op:'marketClose'}]},null,2);
-module.exports={parseAutomatedScenario,scenarioBookKey,compileStep,createAutomatedScenario,SAMPLE,MAX_MS};
+module.exports={pendingScenarioExitKey,lateScenarioResult,parseAutomatedScenario,scenarioBookKey,compileStep,createAutomatedScenario,SAMPLE,MAX_MS};

@@ -35,3 +35,12 @@ test('suspended preference reads release the ticket and never replay a save',asy
 test('native bracket preference restores only explicit validated distances, never provider attestation',()=>{const {restoredNativeEntry}=require('./orderTicketPreferences');const cfg={enabled:true,stopTicks:20,targetTicks:40};assert.deepEqual(restoredNativeEntry({live:{MGC:{nativeEntry:cfg}}},'MGC'),cfg);assert.equal(restoredNativeEntry({live:{MGC:{nativeEntry:{...cfg,confirmed:true}}}},'MGC'),null);assert.equal(restoredNativeEntry({live:{MGC:{nativeEntry:{...cfg,stopTicks:0}}}},'MGC'),null);});
 
 test('large fixed native distances restore without truncation',()=>{const {restoredNativeEntry}=require('./orderTicketPreferences');const cfg={enabled:true,stopTicks:1835,targetTicks:7340};assert.deepEqual(restoredNativeEntry({live:{MGC:{nativeEntry:cfg}}},'MGC'),cfg);});
+
+
+test('restored Practice scenario is historical data only and invalid or mismatched saved records are ignored',()=>{
+ const {restoredPracticeScenario}=require('./orderTicketPreferences'),{SAMPLE}=require('./practiceAutomatedScenario');
+ const record={source:SAMPLE,result:null};assert.deepEqual(restoredPracticeScenario({practiceScenario:record}),record);
+ const result={schema:'rr-practice-automated-result-v1',name:'Market entry and close baseline',status:'passed',steps:[]};
+ assert.deepEqual(restoredPracticeScenario({practiceScenario:{...record,result}}),{...record,result});
+ for(const bad of [undefined,{source:'bad',result:null},{...record,result:{...result,status:'running'}},{...record,result:{...result,name:'different'}}])assert.equal(restoredPracticeScenario({practiceScenario:bad}),null);
+});

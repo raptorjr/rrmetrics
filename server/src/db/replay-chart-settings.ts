@@ -147,7 +147,51 @@ function validatePracticeConfirmations(value:unknown):PracticeConfirmations|null
  return Object.fromEntries(CONFIRMATION_KEYS.map(k=>[k,value[k]])) as PracticeConfirmations;
 }
 
-export interface OrderTicketPreferences { presets?:number[]; live?:Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number}}> }
+// Historical diagnostic data only; this preference cannot authorize execution.
+export interface PracticeScenarioPreference { source:string; result:Record<string,unknown>|null }
+const scenarioOps=['marketEntry','marketClose','limitEntry','limitMove','limitCancel','nativeEntry','nativeMove','nativeExit'];
+const scenarioRoutes=['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/searchById','Order/searchOpen','Order/search','Trade/search','Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract','Auth/loginKey'];
+const scenarioOutcomes=['filled','flat-confirmed','working','modified','cancelled','native-unit-filled','native-unit-moved','native-target-filled'];
+const scenarioPending=['working','target-not-known-working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','unacknowledged'];
+const scenarioNumber=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1000000;
+function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreference|null{
+ if(!object(v)||Object.keys(v).length!==2||typeof v.source!=='string'||v.source.length>8000||!Object.prototype.hasOwnProperty.call(v,'result'))return null;
+ let plan:unknown;try{plan=JSON.parse(v.source);}catch{return null;}
+ if(!object(plan)||Object.keys(plan).length!==3||plan.schema!=='rr-practice-automated-v1'||typeof plan.name!=='string'||!plan.name.trim()||plan.name.length>100||/[\x00-\x1f\x7f]/.test(plan.name)||!Array.isArray(plan.steps)||plan.steps.length<2||plan.steps.length>6)return null;
+ const steps=plan.steps;
+ // Store only the finite scenario vocabulary, never arbitrary provider fields.
+ for(const step of steps){
+  if(!object(step)||typeof step.op!=='string'||!scenarioOps.includes(step.op))return null;
+  const keys=step.op==='nativeEntry'?['op','side','stopTicks','targetTicks']:step.op==='nativeMove'?['op','exitKind','offsetTicks']:step.op==='marketEntry'?['op','side']:step.op==='limitEntry'?['op','side','offsetTicks']:step.op==='limitMove'?['op','offsetTicks']:['op'];
+  if(Object.keys(step).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(step,k)))return null;
+  if(keys.includes('side')&&step.side!=='buy'&&step.side!=='sell'||keys.includes('exitKind')&&step.exitKind!=='target'&&step.exitKind!=='stop')return null;
+  for(const key of keys.filter(k=>k.endsWith('Ticks'))){const n=step[key],offset=key==='offsetTicks';if(!scenarioNumber(n)||!Number.isSafeInteger(n)||n<(offset?50:100)||n>(offset?200:500))return null;}
+ }
+ const result=v.result;
+ if(result===null)return {source:v.source,result:null};
+ if(!object(result)||Object.keys(result).some(k=>!['schema','name','status','message','steps','durationMs','lateVerification'].includes(k))||result.schema!=='rr-practice-automated-result-v1'||result.name!==plan.name||!['passed','stopped'].includes(String(result.status))||typeof result.message!=='string'||result.message.length>300||!scenarioNumber(result.durationMs)||result.durationMs<0||!Array.isArray(result.steps)||result.steps.length>steps.length)return null;
+ if(result.status==='passed'&&result.steps.length!==steps.length)return null;
+ const numeric=['previewMs','preflightMs','authorizationMs','providerMs','verificationAttempts','verificationMs','previousQuantity','currentQuantity','workingOrders','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','requests','totalMs'];
+ for(let i=0;i<result.steps.length;i++){
+  const row=result.steps[i];if(!object(row)||row.step!==i+1||row.operation!==steps[i].op||!['passed','stopped'].includes(String(row.status))||row.status==='stopped'&&(result.status==='passed'||i!==result.steps.length-1))return null;
+  for(const [key,value] of Object.entries(row)){
+   if(['step','operation','status'].includes(key))continue;
+   if(numeric.includes(key)){if(value!==null&&(!scenarioNumber(value)||key!=='targetLimitOffsetTicks'&&value<0))return null;continue;}
+   if(['acknowledged','locked','targetRepricedWorking'].includes(key)&&typeof value==='boolean')continue;
+   if(key==='targetPendingReason'&&typeof value==='string'&&scenarioPending.includes(value))continue;
+   if(key==='outcome'&&typeof value==='string'&&scenarioOutcomes.includes(value))continue;
+   if(key==='failureStage'&&typeof value==='string'&&['compile','preview','confirmation','submission','verification'].includes(value))continue;
+   if(key==='requestsByRoute'&&object(value)&&Object.entries(value).every(([route,n])=>scenarioRoutes.includes(route)&&scenarioNumber(n)&&Number.isSafeInteger(n)&&n>=0))continue;
+   return null;
+  }
+ }
+ if(result.lateVerification!==undefined){
+  const late=result.lateVerification,last=result.steps.at(-1);
+  if(result.status!=='stopped'||last?.operation!=='nativeExit'||last?.locked!==true||!object(late)||Object.keys(late).length!==4||late.outcome!=='native-target-filled'||!['elapsedAfterStopMs','currentQuantity','workingOrders'].every(k=>scenarioNumber(late[k])&&Number(late[k])>=0))return null;
+ }
+ return {source:v.source,result};
+}
+export interface OrderTicketPreferences { practiceScenario?:PracticeScenarioPreference; presets?:number[]; live?:Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number}}> }
 const nativeTicks=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=6;
 function nativeEntryPreference(v:unknown):{enabled:boolean;stopTicks:number;targetTicks:number}|null{
  if(!object(v)||Object.keys(v).length!==3||typeof v.enabled!=='boolean'||!nativeTicks(v.stopTicks)||!nativeTicks(v.targetTicks))return null;
@@ -163,8 +207,9 @@ function validateTicketDraft(v:unknown):NonNullable<OrderTicketPreferences['live
  return {...(ticketQuantity(v.quantity)?{quantity:v.quantity}:{}),...(ticketType(v.orderType)?{orderType:v.orderType}:{}),...(native?{nativeEntry:native}:{})};
 }
 function validateOrderTicketPreferences(v:unknown):OrderTicketPreferences|null{
- if(!object(v)||Object.keys(v).some(k=>k!=='presets'&&k!=='live'))return null;
+ if(!object(v)||Object.keys(v).some(k=>k!=='presets'&&k!=='live'&&k!=='practiceScenario'))return null;
  const result:OrderTicketPreferences={};
+ if(v.practiceScenario!==undefined){const scenario=validatePracticeScenarioPreference(v.practiceScenario);if(!scenario)return null;result.practiceScenario=scenario;}
  if(v.presets!==undefined){if(!ticketPresets(v.presets))return null;result.presets=[...v.presets];}
  if(v.live!==undefined){
   if(!object(v.live)||Object.keys(v.live).length>256)return null;
@@ -180,6 +225,7 @@ export function patchOrderTicketPreferences(db:Db,owner:string,input:unknown):Or
   const prior=current.orderTicketPreferences??{};
   let next:OrderTicketPreferences;
   if(Object.keys(input).length===1&&ticketPresets(input.presets))next={...prior,presets:[...input.presets]};
+   else if(Object.keys(input).length===1&&Object.prototype.hasOwnProperty.call(input,'practiceScenario')){const scenario=validatePracticeScenarioPreference(input.practiceScenario);if(!scenario)return null;next={...prior,practiceScenario:scenario};}
   else if(Object.keys(input).length===2&&marketFavoriteKey(input.instrument)){
    const draft=validateTicketDraft(input.draft);if(!draft)return null;
    next={...prior,live:{...prior.live,[input.instrument]:{...prior.live?.[input.instrument],...draft}}};
@@ -272,7 +318,7 @@ export function saveReplayChartSettings(db: Db, userId: string, settings: Replay
   const validated = validateReplayChartSettings(settings);
   if (!validated) throw new Error('Invalid replay chart settings.');
   // Older clients must not erase newer preferences they do not send.
-  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.executionHistory===undefined||validated.practiceConfirmations===undefined||validated.crosshairSync===undefined||validated.orderTicketPreferences===undefined||validated.indicatorPreferences===undefined||validated.marketFavorites===undefined||validated.liveLayouts===undefined){
+  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.executionHistory===undefined||validated.practiceConfirmations===undefined||validated.crosshairSync===undefined||validated.orderTicketPreferences===undefined||validated.indicatorPreferences===undefined||validated.marketFavorites===undefined||validated.liveLayouts===undefined||validated.orderTicketPreferences?.practiceScenario===undefined){
     const prior=readReplayChartSettings(db,userId);
     if(!validated.memory&&prior?.memory)validated.memory=prior.memory;
     if(validated.tagSide===undefined&&prior?.tagSide!==undefined)validated.tagSide=prior.tagSide;
@@ -281,6 +327,7 @@ export function saveReplayChartSettings(db: Db, userId: string, settings: Replay
     if(validated.practiceConfirmations===undefined&&prior?.practiceConfirmations)validated.practiceConfirmations=prior.practiceConfirmations;
     if(validated.crosshairSync===undefined&&prior?.crosshairSync!==undefined)validated.crosshairSync=prior.crosshairSync;
     if(validated.orderTicketPreferences===undefined&&prior?.orderTicketPreferences)validated.orderTicketPreferences=prior.orderTicketPreferences;
+    else if(validated.orderTicketPreferences&&validated.orderTicketPreferences.practiceScenario===undefined&&prior?.orderTicketPreferences?.practiceScenario)validated.orderTicketPreferences={...validated.orderTicketPreferences,practiceScenario:prior.orderTicketPreferences.practiceScenario};
     if(validated.indicatorPreferences===undefined&&prior?.indicatorPreferences)validated.indicatorPreferences=prior.indicatorPreferences;
     if(validated.marketFavorites===undefined&&prior?.marketFavorites!==undefined)validated.marketFavorites=prior.marketFavorites;
     if(validated.liveLayouts===undefined&&prior?.liveLayouts)validated.liveLayouts=prior.liveLayouts;

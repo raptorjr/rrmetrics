@@ -1586,3 +1586,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Native automated test verification: retain acknowledgment and stopped-step diagnostics; bounded read-only follow-up after an unresolved TP amendment, including exact protected working-book observation of a small favorable provider reprice. No mutation retry or relaxed terminal proof.
 
 - Native OCO Practice performance candidate: reuse fresh preview metadata for native unit entry comparison, overlap first acknowledged entry/TP-exit evidence and whole-account read; retain full fresh confirmation and independent terminal verification. No runtime performance claim before owner comparison.
+
+- Practice automated tests now retain the last reviewed scenario and compact report in authenticated user preferences; exact late native exit verification can annotate the stopped result without rerunning. Recognize validated provider-repriced working exits in normal read-only observation. No new trading routes.

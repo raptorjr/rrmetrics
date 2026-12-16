@@ -75,3 +75,15 @@ test('acknowledged native exit observes a delayed terminal result without resend
   if(!resolves){assert.equal(result.steps[1].failureStage,'verification');assert.equal(result.steps[1].targetLimitOffsetTicks,10);assert.equal(result.steps[1].locked,true);}
  }
 });
+
+
+test('late exact native exit proof annotates stopped scenario without changing status or resuming it',()=>{
+ const {pendingScenarioExitKey,lateScenarioResult}=require('./practiceAutomatedScenario');
+ const row={step:2,operation:'nativeExit',status:'stopped',acknowledged:true,locked:true,previousQuantity:1};
+ const result={status:'stopped',steps:[row]},record={sentAt:1000,orderId:22,acknowledged:true,command:{route:'Order/modify',nativeTargetExit:true,protectedClose:true,body:{orderId:22}},context:{...base,positions:[{size:1}]}};
+ const proof={outcome:'native-target-filled',locked:false,state:base},key=pendingScenarioExitKey(result,record);assert.ok(key);
+ const late=lateScenarioResult(result,key,record,proof,2100);
+ assert.deepEqual(late,{...result,lateVerification:{outcome:'native-target-filled',elapsedAfterStopMs:2100,currentQuantity:0,workingOrders:0}});
+ assert.equal(result.lateVerification,undefined);assert.equal(late.steps[1].status,'stopped');
+ for(const [r,p] of [[{...record,sentAt:1001},proof],[record,{...proof,locked:true}],[record,{...proof,state:{...base,orders:[{id:22}]}}],[record,{...proof,outcome:'flat-confirmed'}]])assert.equal(lateScenarioResult(result,key,r,p,2100),null);
+});
