@@ -58,13 +58,8 @@ function nativeMoveIntent(book,payload,split){
 }
 // Session-local, Practice-only presentation of explicitly verified distant
 // native orders. A price alone never establishes a standby identity.
-const STANDBY_TICKS=10000,REVEAL_TICKS=1000;
-function verifiedStandbyRecord(state,parentId,body){
- if(!state||!Number.isSafeInteger(parentId)||parentId<=0||body?.stopLossBracket?.type!==4||body.takeProfitBracket?.type!==1||Math.abs(body.stopLossBracket.ticks)!==STANDBY_TICKS||Math.abs(body.takeProfitBracket.ticks)!==STANDBY_TICKS)return null;
- const book=nativeMoveBook(state),g=book?.units.find(g=>g.parentId===parentId);
- if(!g||state.accountId!==body.accountId||state.contractId!==body.contractId)return null;
- return {accountId:state.accountId,contractId:state.contractId,positionId:book.shape.position.id,parentId,stopId:g.stop.id,stopPrice:g.stop.stopPrice,targetId:g.target.id,targetPrice:g.target.limitPrice};
-}
+const {STANDBY_TICKS}=require('./practiceNativeUnitEntry');
+const REVEAL_TICKS=1000;
 function compactNativeUnitOrders(book,records,mark){
  if(!book?.nativeUnitAggregate||!book.fresh||!Array.isArray(records)||!Number.isFinite(mark)||mark<=0)return book;
  const p=book.positions[0],dir=p.side==='buy'?1:-1,tick=book.nativeTickSize;
@@ -101,4 +96,4 @@ function compactPositionMoveIntent(book,payload,mark){
  return {bookKey:source.meta.nativeBookKey,exitKind:kind,previousPrice:source.price,price:payload[fields[0]],quantity:source.quantity,moveQuantity:1};
 }
 
-module.exports={aggregateNativeUnitOrders,enableNativeUnitDrag,nativeMoveIntent,verifiedStandbyRecord,compactNativeUnitOrders,compactPositionMoveIntent,STANDBY_TICKS};
+module.exports={aggregateNativeUnitOrders,enableNativeUnitDrag,nativeMoveIntent,compactNativeUnitOrders,compactPositionMoveIntent,STANDBY_TICKS};

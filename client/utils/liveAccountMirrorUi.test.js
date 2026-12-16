@@ -161,8 +161,8 @@ test('Practice acknowledgment hands off read-only verification without retrying 
  assert.equal((submit.match(/s\.submitDirect\(/g)||[]).length,1);
  assert.equal((submit.match(/s\.reconcile\(/g)||[]).length,1);
  assert.ok(submit.indexOf('await s.confirmPracticeCommand')<submit.indexOf('void settleAcknowledged'));
- assert.ok(submit.includes("verifyAcknowledgedInBackground({reconcile:async()=>{const result=await s.reconcile();if(result.outcome==='native-unit-filled'&&!result.locked)verifiedState=result.state;return result;},"));
- assert.ok(submit.includes("task.compactEntry&&verified.outcome==='native-unit-filled'&&verifiedState"));
+ assert.ok(submit.includes("verifyAcknowledgedInBackground({reconcile:async()=>{const result=await s.reconcile();if(result.outcome==='native-unit-filled'&&!result.locked)standbyRecord=result.standbyRecord??null;return result;},"));
+ assert.ok(submit.includes("task.compactEntry&&verified.outcome==='native-unit-filled'&&standbyRecord?.parentId===task.compactEntry.parentId"));
  assert.ok(submit.includes("canRetry:()=>s.canRetryVerification()&&!s.requestReport?.()?.lastRateLimit,"));
  assert.ok(submit.includes("continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active,wake:task.wake,operation:task.operation})"));
  assert.match(submit,/Verification unavailable/);

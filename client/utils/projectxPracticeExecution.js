@@ -807,10 +807,11 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    if(diagnostic&&nativeUnitMove.nativeMove(ack)){diagnostic.nativeVerificationSource=outcome?nativeVerificationSource:null;diagnostic.nativeStreamProof=nativeStreamProof;}
    if(diagnostic&&isTrailingMutation(ack.command))diagnostic.trailingDistance=trailDistanceReport(ack,evidence);
    if(diagnostic&&observeReceipt){try{diagnostic.streamReceipt=observeReceipt(ack);}catch{}}
+   const standbyRecord=release===true&&!recovery&&outcome==='native-unit-filled'?nativeUnitEntry.verifiedStandbyRecord(ack,state,evidence):null;
    // Persistently clear the owned marker before discarding the in-memory
    // evidence. If storage clearing fails, keep the attempt reconcilable.
    if(release===true&&outcome){verificationStage='release';onVerified?.();uncertain=false;ack=null;}
-   return {state,locked:uncertain,outcome,...(nativeVerificationSource?{verificationSource:nativeVerificationSource}:{})};
+   return {state,locked:uncertain,outcome,...(standbyRecord&&!uncertain?{standbyRecord}:{}),...(nativeVerificationSource?{verificationSource:nativeVerificationSource}:{})};
   }catch(error){if(nativeGroupClose.nativeTarget(ack)&&error instanceof Error&&Object.isExtensible(error))error.verificationStage=verificationStage;throw error;}finally{busy=false;}
  }
  // Explicit recovery is not proof of the old action. Only an acknowledged
@@ -1297,7 +1298,8 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   }
   return guard.runOwned(async()=>{
    const result=await engine.reconcile({release:true});
-   return {outcome:result.outcome,locked:guard.blocked()||result.locked};
+   const locked=guard.blocked()||result.locked;
+   return {outcome:result.outcome,locked,...(!locked&&result.outcome==='native-unit-filled'&&result.standbyRecord?{standbyRecord:result.standbyRecord}:{})};
   });
  }
  return Object.freeze({

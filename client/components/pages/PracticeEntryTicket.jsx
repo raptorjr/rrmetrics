@@ -18,7 +18,7 @@ const {skipPracticeConfirmation}=require('../../utils/practiceConfirmationPrefer
 const {trailLevelTicks,distanceTicks}=require('../../utils/practiceTrailingStop');
 const {bracketFields,bracketRequested,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS}=require('../../utils/practiceNativeBrackets');
 const {nativeEntryAction,validNativeEntryPreference,nativeCloseRequest,nativeCloseUnitAction}=require('../../utils/practiceNormalNativeEntry');
-const {verifiedStandbyRecord,STANDBY_TICKS}=require('../../utils/liveNativeUnitOverlays');
+const {STANDBY_TICKS}=require('../../utils/practiceNativeUnitEntry');
 const {practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder,quantityClickOrder,quantityAmendment}=require('../../utils/practiceChartMenu');
 const {MOVE_REJECTIONS,CHART_TARGET_REJECTIONS,chartTargetExitRequested,executeChartTargetRelease}=require('../../utils/practiceNativeUnitMove');
 const {authFetch}=require('../../helper');
@@ -306,10 +306,10 @@ function PracticeEntryTicket({compactMode=false,compactAvailable=false,onCompact
   const verifyAt=performance.now();
   const slow=setTimeout(()=>{if(active())setSettlingSlow(true);},1200);
   try{
-   let verifiedState=null;
-   const verified=await verifyAcknowledgedInBackground({reconcile:async()=>{const result=await s.reconcile();if(result.outcome==='native-unit-filled'&&!result.locked)verifiedState=result.state;return result;},canRetry:()=>s.canRetryVerification()&&!s.requestReport?.()?.lastRateLimit,continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active,wake:task.wake,operation:task.operation});
+   let standbyRecord=null;
+   const verified=await verifyAcknowledgedInBackground({reconcile:async()=>{const result=await s.reconcile();if(result.outcome==='native-unit-filled'&&!result.locked)standbyRecord=result.standbyRecord??null;return result;},canRetry:()=>s.canRetryVerification()&&!s.requestReport?.()?.lastRateLimit,continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active,wake:task.wake,operation:task.operation});
    if(!active())return;
-   if(task.compactEntry&&verified.outcome==='native-unit-filled'&&verifiedState){const record=verifiedStandbyRecord(verifiedState,task.compactEntry.parentId,task.compactEntry.body);if(record)onCompactVerified?.(record);}
+   if(task.compactEntry&&verified.outcome==='native-unit-filled'&&standbyRecord?.parentId===task.compactEntry.parentId&&standbyRecord.accountId===accountId&&standbyRecord.contractId===contractId)onCompactVerified?.(standbyRecord);
    tradingTrace.record('verify-end',{operation:task.operation,...s.diagnostic(),reason:s.diagnostic()?.targetPendingReason,outcome:verified.outcome,verificationAttempts:verified.attempts,verificationMs:performance.now()-verifyAt});
    setReconcileDetails(s.diagnostic());
    setLatency({...measured,verificationMs:Math.round(performance.now()-verifyAt),actionToVerificationMs:Math.round(performance.now()-captureStarted),verificationAttempts:verified.attempts,verificationOutcome:verified.outcome??null,...(verified.failures?{verificationReadFailures:verified.failures}:{}),...(task.gestureStarted!==null?{gestureToVerificationMs:Math.round(performance.now()-task.gestureStarted),nativeTargetPendingReason:s.diagnostic()?.targetPendingReason??null}:{}),trailingDistance:s.diagnostic()?.trailingDistance??null,streamReceiptAtVerification:s.diagnostic()?.streamReceipt??null});

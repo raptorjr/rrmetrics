@@ -50,4 +50,15 @@ function unitDiagnostic(ack,state,evidence){
  const result=assessUnit(ack,state,evidence);
  return {nativeUnitEntry:true,parentStatus:evidence?.entry?.status??null,parentFillVolume:evidence?.entry?.fillVolume??null,priorWorkingOrders:ack.context.orders.length,workingOrders:state.orders.length,existingPairsUnchanged:result?.existingPairsUnchanged??false,newNativePairVerified:result?.newNativePairVerified??false,verifiedGroups:result?.groups??null};
 }
-module.exports={nativeUnit,validUnit,verifyUnitPreflight,assessUnit,unitDiagnostic};
+// Presentation evidence, derived only from an independently verified native
+// entry. No raw account snapshot or authorization crosses this boundary.
+const STANDBY_TICKS=10000;
+function verifiedStandbyRecord(ack,state,evidence){
+ if(!nativeUnit(ack)||!assessUnit(ack,state,evidence))return null;
+ const b=ack.command.body,parentId=ack.orderId;
+ if(Math.abs(b.stopLossBracket.ticks)!==STANDBY_TICKS||Math.abs(b.takeProfitBracket.ticks)!==STANDBY_TICKS)return null;
+ const book=shape(state),g=book.groups.find(g=>g.parentId===parentId);
+ if(!g)return null;
+ return {accountId:state.accountId,contractId:state.contractId,positionId:book.position.id,parentId,stopId:g.stop.id,stopPrice:g.stop.stopPrice,targetId:g.target.id,targetPrice:g.target.limitPrice};
+}
+module.exports={nativeUnit,validUnit,verifyUnitPreflight,assessUnit,unitDiagnostic,verifiedStandbyRecord,STANDBY_TICKS};

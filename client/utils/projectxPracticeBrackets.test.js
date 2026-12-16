@@ -125,3 +125,30 @@ test('short stop entry verifies correctly oriented native stop and target',async
  assert.deepEqual(await s.reconcile(),{outcome:'working',locked:false});
  assert.equal(f.mutations().length,1);
 });
+
+// Exercise the real guarded device boundary that previously discarded the
+// verified child evidence. Then pass that result to the actual chart adapter.
+test('verified 10000-tick Practice entry returns scoped compact proof through guarded reconciliation and enables position handles',async()=>{
+ const {projectLiveAccountOverlays,applyReadOnlyAccountOverlay}=require('./liveAccountOverlays');
+ const {aggregateNativeUnitOrders,enableNativeUnitDrag,compactNativeUnitOrders,compactPositionMoveIntent}=require('./liveNativeUnitOverlays');
+ for(const side of ['buy','sell']){
+  const f=fixture(),s=await f.open();
+  const entry={kind:'nativeUnitEntry',type:'market',side,quantity:1,nativeBracketConfirmed:true,brackets:{mode:'auto-oco',stopKind:'fixed',stopTicks:10000,targetTicks:10000}};
+  await s.confirmPracticeCommand(await s.preview(entry));
+  const rows=f.orders();f.setOrders(rows.slice(0,1));
+  const incomplete=await s.reconcile();assert.equal(incomplete.locked,true);assert.equal(incomplete.standbyRecord,undefined);
+  f.setOrders(rows);const result=await s.reconcile();assert.equal(result.outcome,'native-unit-filled');assert.equal(result.locked,false);assert.equal(result.state,undefined);
+  const sl=rows.find(o=>o.type===4),tp=rows.find(o=>o.type===1);
+  assert.deepEqual(result.standbyRecord,{accountId,contractId,positionId:55,parentId:42,stopId:43,stopPrice:sl.stopPrice,targetId:44,targetPrice:tp.limitPrice});
+  const snapshot={accountId,orderCoverage:'complete',orders:rows.map(o=>({...o,side:o.side===0?'Buy':'Sell'})),positions:f.positions().map(p=>({...p,side:p.type===1?'Long':'Short'}))};
+  const book=projectLiveAccountOverlays({active:true,paperActive:false,state:{selected:String(accountId),accounts:[account],snapshot,sync:'current',stream:'connected'},markets:[{key:contractId,displaySymbol:'MGC'}]}).bySymbol.MGC;
+  const aggregate=aggregateNativeUnitOrders({book,snapshot,accountId,tickSize:.1});assert.ok(aggregate);
+  const compact=compactNativeUnitOrders(enableNativeUnitDrag(aggregate,true),[result.standbyRecord],3781);assert.equal(compact.nativeCompact,true);assert.equal(compact.orders.length,0);
+  const captured={},chart={setFeatures(){},setTradingLocked:v=>captured.locked=v,setTradingConfig:v=>captured.config=v,setOrders:v=>captured.orders=v,setPositions:v=>captured.positions=v};
+  const now=f.now(),series={status:'Connected',price:3781,market:{instrument:'MGC'},contract:{id:contractId,tickSize:.1,tickValue:1},livePriceObservation:{contractId,price:3781,receivedAt:now,observedAt:now}};
+  applyReadOnlyAccountOverlay(chart,compact,series,'right',[],()=>'',undefined,now);assert.equal(captured.locked,false);assert.equal(captured.config.lineButtons.addStops,true);assert.equal(captured.orders.length,0);
+  assert.equal(compactPositionMoveIntent(compact,{positionId:captured.positions[0].id,takeProfit:side==='buy'?3790:3770},3781).previousPrice,tp.limitPrice);
+  assert.equal(compactPositionMoveIntent(compact,{positionId:captured.positions[0].id,stopLoss:side==='buy'?3770:3790},3781).previousPrice,sl.stopPrice);
+  assert.equal(f.mutations().length,1);assert.equal(f.auths(),1);
+ }
+});
