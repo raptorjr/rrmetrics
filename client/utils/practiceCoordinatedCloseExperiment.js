@@ -1,10 +1,10 @@
-// Experimental coordinator, not imported by the runtime. The only supported
-// plan is a full close of one native fixed OCO Practice unit. This models
-// coordinated public requests, NOT an atomic provider operation. Do not
-// connect to a provider until the guarded composite recovery path exists.
+// Experimental coordinator for explicitly consented one-unit Practice close.
+// Three documented public requests, NOT an atomic provider operation.
+// Do not use this path for ordinary trading or funded accounts.
 const {candidate,assess}=require('./practiceNativeGroupClose');
 const {fingerprint}=require('./practiceNativeGroupInspector');
-const {practiceEligibility}=require('./projectxPracticeExecution');
+// Resolve eligibility lazily to avoid a cycle with the guarded engine.
+const practiceEligibility=(accounts,accountId)=>require('./projectxPracticeExecution').practiceEligibility(accounts,accountId);
 const id=n=>Number.isSafeInteger(n)&&n>0;
 const copy=v=>JSON.parse(JSON.stringify(v));
 const fail=()=>{throw Error('Coordinated close experiment unavailable. No order sent.');};
@@ -38,7 +38,7 @@ function validPlan(plan){
 }
 // Call only within a single owner-approved browser reservation. Integration
 // must supply real durable storage and independently validated fresh state.
-// These callbacks are exercised solely with mocks in this source batch.
+// The browser adapter binds these callbacks to the existing durable guard.
 async function dispatchCoordinatedClose({context,reviewedKey,active,authorize,persist,send,now=Date.now}){
  if(![active,authorize,persist,send,now].every(f=>typeof f==='function')||!active())fail();
  const plan=planCoordinatedClose(context,reviewedKey);
@@ -81,4 +81,16 @@ function assessCoordinatedClose(record,book,evidence,confirmed){
  if(assess(ack,book,evidence,{cleanup:true})&&assess(ack,confirmed,evidence,{cleanup:true}))return 'flat-needs-recovery';
  return 'unresolved';
 }
-module.exports={planCoordinatedClose,dispatchCoordinatedClose,assessCoordinatedClose};
+// Reuse the existing protected-close recovery shape, with all three
+// requests and results attached as evidence, never as a replay plan.
+function coordinatedRecoveryRecord(r){
+ return {command:{...r.requests[0],protectedClose:true,nativeGroupClose:true},context:r.context,sentAt:r.sentAt,orderId:null,acknowledged:r.results[0]==='acknowledged',
+  coordinatedClose:{schema:r.schema,requests:r.requests,results:r.results}};
+}
+function validCoordinatedRecovery(record){
+ const b=record?.coordinatedClose,c=record?.context;
+ return !!b&&Object.keys(b).length===3&&record.command?.route==='Position/closeContract'&&record.command.protectedClose===true&&record.command.nativeGroupClose===true&&record.orderId===null&&
+  /^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(c?.contractId??'')&&validPlan({...b,context:{...c,activeContract:true}})&&
+  JSON.stringify(b.requests[0].body)===JSON.stringify(record.command.body)&&Array.isArray(b.results)&&b.results.length===3&&b.results.every(s=>outcomes.includes(s))&&record.acknowledged===(b.results[0]==='acknowledged');
+}
+module.exports={planCoordinatedClose,dispatchCoordinatedClose,assessCoordinatedClose,coordinatedRecoveryRecord,validCoordinatedRecovery};

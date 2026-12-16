@@ -5,7 +5,8 @@ const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
 const {distanceTicks,trailLevelTicks,trailingFacts,isTrailingMutation,isTrailingRow,trailDistanceReport,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');
 const {signedBracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat,bracketEntryPriceValid,nativeTrailingExit}=require('./practiceNativeBrackets');
 const {createPracticeFastPreflight,ordinaryFastAction}=require('./practiceFastPreflight');
-const {createNativeGroupInspector}=require('./practiceNativeGroupInspector');
+const {createNativeGroupInspector,fingerprint:exactNativeFingerprint}=require('./practiceNativeGroupInspector');
+const {dispatchCoordinatedClose,coordinatedRecoveryRecord,validCoordinatedRecovery}=require('./practiceCoordinatedCloseExperiment');
 const nativeGroupClose=require('./practiceNativeGroupClose');
 const nativeUnitEntry=require('./practiceNativeUnitEntry');
 const nativeUnitMove=require('./practiceNativeUnitMove');
@@ -13,7 +14,7 @@ const {nativeTargetReceiptWake}=require('./practiceQuietVerification');
 const tradingTrace=require('./tradingDiagnostics');
 const {scenarioBookKey}=require('./practiceAutomatedScenario');
 const {freshExecutableQuote}=require('./practiceMarketReadiness');
-const {nativeCloseUnitAction,nativeCloseRequest,nativeCloseState}=require('./practiceNormalNativeEntry');
+const {nativeCloseUnitAction,nativeCloseRequest,nativeCloseState,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
 const {readNativeOrderSet,createPracticeRequestTrace}=require('./practiceNativeOrderReads');
 const {captureNativeMoveWatermark,nativeMoveReceipt}=require('./practiceNativeMoveReceipt');
 const {nativeBatchCapacity}=require('./practiceNativeBatchCapacity');
@@ -504,6 +505,30 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   diagnostic={...(diagnostic??{}),nativeCloseBatch:true,outcome,completedSteps,totalSteps,batchStoppedReason:reason};
   return {outcome,completedSteps,totalSteps,locked:uncertain,reason};
  }
+ // Explicit one-unit Practice experiment. The shared reservation spans
+ // the entire dispatch, including the durable outcomes of all requests.
+ async function coordinatedCloseExperiment(request){
+  ready();resetAttempt();
+  if(!durable||typeof beforeSend!=='function'||typeof onAcknowledged!=='function'||typeof authorizeMutation!=='function'||!request||!id(request.positionId)||typeof request.bookKey!=='string')fail('Coordinated Practice close unavailable.');
+  busy=true;
+  try{
+   const context=await read(),view=nativeCloseState(context,null);
+   if(!active()||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(context.contractId)||!view||view.position.quantity!==1||view.position.providerId!==request.positionId||nativeCloseBookKey(view.position,view.orders)!==request.bookKey)fail('Coordinated close book changed. No order sent.');
+   if(await verifyNativeClose?.(context)!==true||!active())fail('Coordinated close protection changed. No order sent.');
+   let marked=false;
+   const result=await dispatchCoordinatedClose({context,reviewedKey:exactNativeFingerprint(context),active,authorize:authorizeMutation,now,
+    persist:record=>{
+     const next=coordinatedRecoveryRecord(record);
+     if(!marked){beforeSend(next);marked=true;uncertain=true;}
+     else onAcknowledged(next);
+     ack=next;
+     return true;
+    },send:(route,body)=>send(route,body,signal)});
+   diagnostic={action:'Position/closeContract',nativeGroupClose:true,coordinatedClose:true,requestResults:result.record.results,storageFailed:result.storageFailed,acknowledged:ack?.acknowledged===true,previousQuantity:1};
+   if(result.storageFailed)fail('Coordinated close recovery storage failed. Check TopstepX; do not repeat.');
+   return {acknowledged:ack?.acknowledged===true,requestResults:result.record.results};
+  }finally{busy=false;}
+ }
  async function confirmPracticeCommand(ticket,batchUntil=Infinity,closeBaseline=null){
   ready();const entry=pending;pending=null;
   if(!entry||entry.ticket!==ticket||now()>=Math.min(entry.until,batchUntil))fail('Practice confirmation expired.');
@@ -853,7 +878,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    onVerified?.();uncertain=false;ack=null;diagnostic=null;return true;
   }finally{busy=false;}
  }
- return {preview,previewNativeMove,confirmNativeMoveBatch,closeNativePosition,submitDirect,canContinue,submitContinuation,canReadPendingVerification,readPendingVerification,currentVerification,commitPendingVerification,streamReceipt:()=>{try{return observeReceipt?.(ack)??null;}catch{return null;}},canRetryVerification:()=>ordinaryPendingVerification(ack)||ack?.acknowledged===true&&(bracketRequested(ack.command)||nativeGroupClose.nativeTarget(ack)||nativeUnitMove.nativeMove(ack)),requiresSafetyConfirmation:ticket=>{const reviewed=batchReview&&batchReview.ticket===ticket?batchReview.firstReview:pending&&pending.ticket===ticket?pending:null;return !active()||!reviewed||now()>=reviewed.until||reviewed.safetyReview!==false;},confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
+ return {preview,previewNativeMove,confirmNativeMoveBatch,closeNativePosition,coordinatedCloseExperiment,submitDirect,canContinue,submitContinuation,canReadPendingVerification,readPendingVerification,currentVerification,commitPendingVerification,streamReceipt:()=>{try{return observeReceipt?.(ack)??null;}catch{return null;}},canRetryVerification:()=>ordinaryPendingVerification(ack)||ack?.acknowledged===true&&(bracketRequested(ack.command)||nativeGroupClose.nativeTarget(ack)||nativeUnitMove.nativeMove(ack)),requiresSafetyConfirmation:ticket=>{const reviewed=batchReview&&batchReview.ticket===ticket?batchReview.firstReview:pending&&pending.ticket===ticket?pending:null;return !active()||!reviewed||now()>=reviewed.until||reviewed.safetyReview!==false;},confirmPracticeCommand,reconcile,reviewFlatRecovery,confirmFlatRecovery,diagnostic:()=>diagnostic,locked:()=>busy||uncertain||!active()};
 }
 
 const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
@@ -961,7 +986,7 @@ function flatAfterReduction(ack,state,evidence=null){
 }
 function reconciliationDiagnostic(ack,state,outcome){
  const c=ack.context,old=c.positions.filter(p=>p.contractId===c.contractId),current=state.positions.filter(p=>p.contractId===c.contractId);
- return {action:ack.command.route,acknowledged:ack.acknowledged===true,outcome:outcome??null,previousQuantity:old.length===1?old[0].size:0,currentQuantity:current.length===1?current[0].size:0,requestedQuantity:ack.command.body.size??null,...(protectedCloseAttempt(ack)?{protectedClose:true,originalProtectionOrders:c.orders.length,accountWorkingOrders:state.orders.length,accountOpenPositions:state.positions.length}:{}),...(nativeGroupClose.nativeClose(ack)?{nativeGroupClose:true,verifiedGroups:outcome?state.orders.length/2:null}:{}),workingOrders:state.orders.filter(o=>o.contractId===c.contractId).length,positionIdentityMatches:old.length===1&&current.length===1?old[0].id===current[0].id:null,averagePriceMatches:old.length===1&&current.length===1?old[0].averagePrice===current[0].averagePrice:null,sideMatches:old.length===1&&current.length===1?old[0].type===current[0].type:null};
+ return {action:ack.command.route,acknowledged:ack.acknowledged===true,outcome:outcome??null,previousQuantity:old.length===1?old[0].size:0,currentQuantity:current.length===1?current[0].size:0,requestedQuantity:ack.command.body.size??null,...(protectedCloseAttempt(ack)?{protectedClose:true,originalProtectionOrders:c.orders.length,accountWorkingOrders:state.orders.length,accountOpenPositions:state.positions.length}:{}),...(nativeGroupClose.nativeClose(ack)?{nativeGroupClose:true,verifiedGroups:outcome?state.orders.length/2:null}:{}),...(ack.coordinatedClose?{coordinatedClose:true,requestResults:[...ack.coordinatedClose.results]}:{}),workingOrders:state.orders.filter(o=>o.contractId===c.contractId).length,positionIdentityMatches:old.length===1&&current.length===1?old[0].id===current[0].id:null,averagePriceMatches:old.length===1&&current.length===1?old[0].averagePrice===current[0].averagePrice:null,sideMatches:old.length===1&&current.length===1?old[0].type===current[0].type:null};
 }
 function reconciledOutcome(ack,state,evidence){
  const {command,context,sentAt}=ack;
@@ -1207,7 +1232,7 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
   if(options?.nativeGroups===true)return {nativeGroups:await nativeInspector()};
   return summarizePracticeProtection(await read('reconcile'));
  };
- return {readScenarioBook:()=>read('reconcile'),preview:engine.preview,previewNativeMove:engine.previewNativeMove,confirmNativeMoveBatch:engine.confirmNativeMoveBatch,closeNativePosition:engine.closeNativePosition,submitDirect:engine.submitDirect,canContinue:engine.canContinue,submitContinuation:engine.submitContinuation,canReadPendingVerification:engine.canReadPendingVerification,readPendingVerification:engine.readPendingVerification,currentVerification:engine.currentVerification,commitPendingVerification:engine.commitPendingVerification,streamReceipt:engine.streamReceipt,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:()=>{const report=engine.diagnostic();return report?{...report,apiTraffic:traffic.report()}:null;},requestReport:traffic.report,locked:()=>!token||signal.aborted||engine.locked()};
+ return {readScenarioBook:()=>read('reconcile'),preview:engine.preview,previewNativeMove:engine.previewNativeMove,confirmNativeMoveBatch:engine.confirmNativeMoveBatch,closeNativePosition:engine.closeNativePosition,coordinatedCloseExperiment:engine.coordinatedCloseExperiment,submitDirect:engine.submitDirect,canContinue:engine.canContinue,submitContinuation:engine.submitContinuation,canReadPendingVerification:engine.canReadPendingVerification,readPendingVerification:engine.readPendingVerification,currentVerification:engine.currentVerification,commitPendingVerification:engine.commitPendingVerification,streamReceipt:engine.streamReceipt,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:()=>{const report=engine.diagnostic();return report?{...report,apiTraffic:traffic.report()}:null;},requestReport:traffic.report,locked:()=>!token||signal.aborted||engine.locked()};
 }
 
 // First shared-ticket integration exposes only a read-only preview capability.
@@ -1221,11 +1246,11 @@ async function createPracticeDevicePreview(options){
 // subsequent provider evidence. Never persist the authentication result or
 // full account lists; recovery never executes a stored command.
 function practiceRecoveryRecord(attempt){
- const {command,context,sentAt,orderId,acknowledged,providerResult,trailExpectedTicks}=attempt;
+ const {command,context,sentAt,orderId,acknowledged,providerResult,trailExpectedTicks,coordinatedClose}=attempt;
  const scope=rows=>rows.filter(r=>r.accountId===context.accountId&&r.contractId===context.contractId);
  const fields=['id','accountId','contractId','type','status','side','size','limitPrice','stopPrice','trailPrice','averagePrice','creationTimestamp','updateTimestamp','fillVolume','parentOrderId','linkedOrderId'];
  const pick=row=>Object.fromEntries(fields.filter(k=>row[k]!==undefined).map(k=>[k,row[k]]));
- return {command:{route:command.route,body:{...command.body},...(command.protectedClose===true?{protectedClose:true}:{}),...(command.nativeGroupClose===true?{nativeGroupClose:true}:{}),...(command.nativeTargetExit===true?{nativeTargetExit:true}:{}),...(command.nativeUnitEntry===true?{nativeUnitEntry:true}:{}),...(command.nativeUnitMove===true?{nativeUnitMove:true}:{})},context:{accountId:context.accountId,contractId:context.contractId,tickSize:context.tickSize,orders:scope(context.orders).map(pick),positions:scope(context.positions).map(pick)},sentAt,orderId,acknowledged:acknowledged===true,...(Number.isSafeInteger(trailExpectedTicks)?{trailExpectedTicks}:{}),...(safeMutationDiagnostic(providerResult)?{providerResult:safeMutationDiagnostic(providerResult)}:{})};
+ return {command:{route:command.route,body:{...command.body},...(command.protectedClose===true?{protectedClose:true}:{}),...(command.nativeGroupClose===true?{nativeGroupClose:true}:{}),...(command.nativeTargetExit===true?{nativeTargetExit:true}:{}),...(command.nativeUnitEntry===true?{nativeUnitEntry:true}:{}),...(command.nativeUnitMove===true?{nativeUnitMove:true}:{})},context:{accountId:context.accountId,contractId:context.contractId,tickSize:context.tickSize,orders:scope(context.orders).map(pick),positions:scope(context.positions).map(pick)},sentAt,orderId,acknowledged:acknowledged===true,...(coordinatedClose?{coordinatedClose}:{}),...(Number.isSafeInteger(trailExpectedTicks)?{trailExpectedTicks}:{}),...(safeMutationDiagnostic(providerResult)?{providerResult:safeMutationDiagnostic(providerResult)}:{})};
 }
 function validRecoveryRecord(record,accountId,contractId,now=Date.now()){
  const c=record?.context,b=record?.command?.body,route=record?.command?.route;
@@ -1236,6 +1261,7 @@ function validRecoveryRecord(record,accountId,contractId,now=Date.now()){
   if(record.command.nativeUnitMove===true)return nativeUnitMove.nativeMove(record)&&record.orderId===b.orderId&&!!nativeUnitMove.validMove(c,b);
   if(record.command.nativeUnitEntry===true)return nativeUnitEntry.nativeUnit(record)&&(!record.acknowledged||id(record.orderId))&&nativeUnitEntry.validUnit(c,b);
   if(record.command.nativeTargetExit===true)return nativeGroupClose.nativeTarget(record)&&record.orderId===b.orderId&&!!nativeGroupClose.targetGroup(c,b);
+  if(Object.hasOwn(record,'coordinatedClose')&&!validCoordinatedRecovery(record))return false;
   if(record.command.nativeGroupClose===true)return nativeGroupClose.nativeClose(record)&&record.orderId===null&&nativeGroupClose.validBody(c,b,route);
   if(route==='Order/place'&&record.command.protectedClose===true)return b.contractId===contractId&&b.type===2&&size(b.size,contractId)&&protectedCloseCandidate(c.positions,c.orders)&&c.positions[0].size+b.size<=practiceQuantityCeiling(contractId)&&b.side===(c.positions[0].type===1?0:1)&&b.limitPrice===null&&b.stopPrice===null&&b.trailPrice===null&&!b.stopLossBracket&&!b.takeProfitBracket&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag);
   if(isTrailingMutation(record.command)){
@@ -1332,6 +1358,7 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   previewNativeMove:action=>{if(recovered||!management||action?.kind!=='nativeUnitMove'||guard.blocked())fail('Practice action unavailable.');return engine.previewNativeMove(action);},
   confirmNativeMoveBatch:ticket=>{if(recovered||!management||ticket?.nativeBatchMove!==true)fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmNativeMoveBatch(ticket));},
   closeNativePosition:request=>{if(recovered||!management||guard.blocked())fail('Practice close unavailable.');return guard.runNew(()=>engine.closeNativePosition(request));},
+  coordinatedCloseExperiment:request=>{if(recovered||!management||guard.blocked())fail('Coordinated Practice close unavailable.');return guard.runNew(()=>engine.coordinatedCloseExperiment(request));},
   submitDirect,canContinue,
   requiresSafetyConfirmation:ticket=>!!recovered||guard.blocked()||engine.requiresSafetyConfirmation(ticket),
   confirmPracticeCommand:ticket=>{if(recovered||!(management?MUTATION_ROUTES.has(ticket?.route):ticket?.route==='Order/place'))fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmPracticeCommand(ticket));},

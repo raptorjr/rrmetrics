@@ -19,7 +19,7 @@ const {verifyAcknowledgedInBackground,nativeTargetMirrorWake,nativeTargetReceipt
 const {skipPracticeConfirmation}=require('../../utils/practiceConfirmationPreferences');
 const {trailLevelTicks,distanceTicks}=require('../../utils/practiceTrailingStop');
 const {bracketFields,bracketRequested,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS}=require('../../utils/practiceNativeBrackets');
-const {nativeEntryAction,validNativeEntryPreference,nativeCloseRequest,nativeCloseUnitAction}=require('../../utils/practiceNormalNativeEntry');
+const {nativeEntryAction,validNativeEntryPreference,nativeCloseRequest,nativeCloseUnitAction,nativeCloseBookKey}=require('../../utils/practiceNormalNativeEntry');
 const {STANDBY_TICKS}=require('../../utils/practiceNativeUnitEntry');
 const {practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder,quantityClickOrder,quantityAmendment}=require('../../utils/practiceChartMenu');
 const {MOVE_REJECTIONS,CHART_TARGET_REJECTIONS,chartTargetExitRequested,executeChartTargetRelease}=require('../../utils/practiceNativeUnitMove');
@@ -44,7 +44,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
  const [,updateGuard]=useState(0);
  const [connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[ticket,setTicket]=useState(null),[result,setResult]=useState(''),[edit,setEdit]=useState(null),[showEvidence,setShowEvidence]=useState(false),[evidence,setEvidence]=useState(null),[reconcileDetails,setReconcileDetails]=useState(null),[flatReview,setFlatReview]=useState(false),[protectedReview,setProtectedReview]=useState(false);
  const [nativeEvidenceMode,setNativeEvidenceMode]=useState(false);
- const [nativeCloseReview,setNativeCloseReview]=useState(null),[nativeUnitDraft,setNativeUnitDraft]=useState(null);
+ const [nativeCloseReview,setNativeCloseReview]=useState(null),[nativeUnitDraft,setNativeUnitDraft]=useState(null),[coordinatedReview,setCoordinatedReview]=useState(null);
  const maxQuantity=practiceQuantityCeiling(contractId);
  const [trailDraft,setTrailDraft]=useState(null),[trailWarning,setTrailWarning]=useState(''),[bracketDraft,setBracketDraft]=useState(null);
  const [orderType,setOrderType]=useState('market'),[orderPrice,setOrderPrice]=useState(''),[quantity,setQuantity]=useState(1);
@@ -99,7 +99,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
  // reconciliation precisely when the presentation mirror is stale. The
  // engine still checks fresh provider Practice eligibility and exact book;
  // this exception cannot pass isReady or authorize a mutation.
- const readReady=identity=>{const s=scope.current;if(!s||!deviceAuth?.has()||s.accountId!==identity.accountId||s.contractId!==identity.contractId)return false;if(s.ready)return true;const record=guard.recovery()?.record;return guard.owns()&&record?.acknowledged===true&&(record.command?.nativeTargetExit===true||record.command?.nativeUnitEntry===true)&&validRecoveryRecord(record,identity.accountId,identity.contractId);};
+ const readReady=identity=>{const s=scope.current;if(!s||!deviceAuth?.has()||s.accountId!==identity.accountId||s.contractId!==identity.contractId)return false;if(s.ready)return true;const record=guard.recovery()?.record;return guard.owns()&&(record?.coordinatedClose||record?.acknowledged===true&&(record.command?.nativeTargetExit===true||record.command?.nativeUnitEntry===true))&&validRecoveryRecord(record,identity.accountId,identity.contractId);};
  function disconnect(){
   if(running.current||settlingRef.current||guard.owns())return;
   controller.current?.abort();controller.current=null;session.current=null;autoBindAttempt.current=false;fastEnabledRef.current=true;setFastEnabled(true);setConnected(false);setBusy(false);setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setProtectedReview(false);setNativeCloseReview(null);setNativeUnitDraft(null);setTrailDraft(null);setBracketDraft(null);setTrailWarning('');setReconcileDetails(null);setError('');setResult('');setLatency(null);previewDuration.current=null;
@@ -268,6 +268,30 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
    running.current=false;
    if(controller.current===c&&!c.signal.aborted){setScenarioActive(false);setBusy(false);setReconcileDetails(s.diagnostic());refresh?.();}
   }
+ }
+ async function coordinatedClose(request){
+  const s=session.current,c=controller.current;
+  if(!s||!c||running.current||settlingRef.current||s.locked()||!isReady({accountId,contractId}))return;
+  const operation=tradingTrace.nextOperation();traceOperation.current=operation;
+  tradingTrace.record('action',{operation,action:'close',quantity:1,position:request.positionId});
+  running.current=true;setBusy(true);setSettling(true);setError('');setResult('');setReconcileDetails(null);
+  try{
+   const started=performance.now();
+   await s.coordinatedCloseExperiment(request);
+   if(controller.current!==c||c.signal.aborted)return;
+   let verified=await s.reconcile();
+   if(verified.locked&&!s.requestReport?.()?.lastRateLimit){
+    await new Promise(resolve=>setTimeout(resolve,250));
+    if(controller.current===c&&!c.signal.aborted)verified=await s.reconcile();
+   }
+   if(controller.current!==c||c.signal.aborted)return;
+   tradingTrace.record('verify-end',{operation,durationMs:performance.now()-started,...s.diagnostic(),outcome:verified.outcome,locked:verified.locked});
+   setReconcileDetails(s.diagnostic());
+   if(verified.outcome==='protected-flat-confirmed'&&!verified.locked)setResult('Market close verified · both original orders cancelled.');
+   else setError('Market close unresolved. Check position and orders in TopstepX immediately; do not repeat.');
+   refresh?.();
+  }catch{if(controller.current===c&&!c.signal.aborted){setReconcileDetails(s.diagnostic());setError(guard.blocked()?'Market close unresolved. Check TopstepX immediately; do not repeat.':'Market close unavailable. No request sent.');}}
+  finally{running.current=false;if(controller.current===c&&!c.signal.aborted){setBusy(false);setSettling(false);}}
  }
  async function closeNative(request){
   const s=session.current,c=controller.current;
@@ -497,6 +521,9 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   {edit.resize&&<><div className="flex flex-wrap gap-2" aria-label="Contract quantity presets">{[...new Set([...quantityPresets,quantity,edit.originalQuantity])].filter(q=>Number.isSafeInteger(q)&&q>=1&&q<=maxQuantity).sort((a,b)=>a-b).map(q=><button key={q} type="button" aria-pressed={Number(edit.quantity)===q} className={button+(Number(edit.quantity)===q?" border-accent text-accent":"")} disabled={edit.quantityOnly&&(q===edit.originalQuantity||!marketReady||!continuationAllows('modify')||busy)} onClick={()=>edit.quantityOnly?applyQuantityEdit(q):setEdit(old=>({...old,quantity:String(q)}))}>{q}</button>)}</div><label className="block text-xs">Contracts<input type="number" min="1" max={maxQuantity} step="1" required value={edit.quantity} onChange={e=>setEdit(old=>({...old,quantity:e.target.value}))} className={field}/></label><p className="text-xs text-text-secondary">{edit.quantityOnly?'Choose a preset to apply, or enter a custom quantity. ':'Quantity changes are limited to a single unfilled, unlinked entry in a flat Practice account. '}{skipPracticeConfirmation({kind:'modify'},confirmationPreferences,false)?'Automatic verification is enabled.':'A confirmation will be shown before sending.'}</p></>}
   <div className="flex justify-end gap-2"><button type="button" className={button} onClick={()=>setEdit(null)}>Cancel</button><button type="submit" className={button} disabled={!marketReady||!continuationAllows('modify')||busy||Number(edit.quantity)===edit.originalQuantity&&Number(edit.price)===edit.originalPrice}>Apply</button></div></form></AppModal>}
   {connected&&<button type="button" className={button} disabled={busy||settling||!ready||!!ticket||!!edit||showEvidence||!!protectedReview} onClick={()=>inspectProtection(false)}>Inspect provider order evidence</button>}
+  {connected&&instrument==='MGC'&&position?.quantity===1&&orders.length===2&&orders.every(o=>Number.isSafeInteger(o.parentOrderId)&&o.parentOrderId>0&&o.quantity===1&&[1,4].includes(o.providerType))&&<details className="text-xs text-text-secondary"><summary>Coordinated market close · Practice experiment</summary><button type="button" className={button} disabled={!canManage||blocked||settling||!!coordinatedReview} onClick={()=>{const bookKey=nativeCloseBookKey(position,orders);if(bookKey)setCoordinatedReview({positionId:position.providerId,bookKey});}}>Test market close</button></details>}
+  {coordinatedReview&&<AppModal title="Practice · Coordinated market close" onCancel={()=>setCoordinatedReview(null)}><div className="space-y-3 text-sm"><p>Close one MGC Practice contract and cancel its two native OCO orders concurrently. These are separate provider requests, not an atomic operation. A competing fill or rejected request can leave exposure or orders. Keep TopstepX open for immediate manual cleanup. No automatic retry.</p><div className="flex justify-end gap-2"><button type="button" className={button} onClick={()=>setCoordinatedReview(null)}>Cancel</button><button type="button" className={button+' bg-accent text-accent-text'} disabled={!canManage||blocked||settling||position?.providerId!==coordinatedReview.positionId||nativeCloseBookKey(position,orders)!==coordinatedReview.bookKey} onClick={()=>{const request=coordinatedReview;setCoordinatedReview(null);void coordinatedClose(request);}}>Confirm Practice test</button></div></div></AppModal>}
+  {reconcileDetails?.coordinatedClose&&<details className="text-xs text-text-secondary"><summary>Coordinated close verification</summary><p>Close / TP cancel / SL cancel: {reconcileDetails.requestResults?.join(' / ')}</p><button type="button" className="underline" onClick={()=>navigator.clipboard.writeText(JSON.stringify(reconcileDetails,null,2)).catch(()=>{})}>Copy verification details</button></details>
   {connected&&position&&position.quantity>=1&&position.quantity<=3&&orders.length===2*position.quantity&&orders.every(o=>[1,4].includes(o.providerType)&&o.quantity===1&&Number.isSafeInteger(o.parentOrderId)&&o.parentOrderId>0)&&<details className="text-xs text-text-secondary"><summary>Native OCO target exit experiment · Practice only</summary><p className="py-1">Dedicated API partial and full close leave excess exits. Test a price-only amendment of one native TP instead. Keep TopstepX open.</p><div className="flex flex-wrap gap-2">{orders.filter(o=>o.providerType===1).map(o=><button key={o.providerId} className={button} disabled={!canManage||blocked||settling||!!nativeCloseReview} onClick={()=>setNativeCloseReview({id:position.providerId,quantity:position.quantity,orderId:o.providerId,originalPrice:o.rawPrice,limit:''})}>Test TP @ {formatMarketPrice(o.rawPrice,spec.decimals)}</button>)}</div></details>}
   {nativeCloseReview&&<AppModal title="Practice · Execute existing native TP" onCancel={()=>setNativeCloseReview(null)}><div className="space-y-3 text-sm"><p>This changes only one existing native limit order. Confirm the whole Practice account has only this position and native fixed OCO groups. Enter an explicit limit 1–20 ticks across the observed market and on the correct side of its paired stop. The RR market observation may be a last trade, not the executable bid/ask. No guaranteed execution, retries or automatic cancellations.</p><p>Original TP: {formatMarketPrice(nativeCloseReview.originalPrice,spec.decimals)} · Current market: {formatMarketPrice(price,spec.decimals)}</p><label className="block text-xs">Reviewed limit price<input className={field} type="number" step={spec.tickSize} min={spec.tickSize} value={nativeCloseReview.limit} onChange={e=>setNativeCloseReview(old=>({...old,limit:e.target.value}))}/></label><div className="flex justify-end gap-2"><button className={button} onClick={()=>setNativeCloseReview(null)}>Cancel</button><button className={button} disabled={!canManage||blocked||settling||position?.providerId!==nativeCloseReview.id||position?.quantity!==nativeCloseReview.quantity||!orders.some(o=>o.providerId===nativeCloseReview.orderId&&o.rawPrice===nativeCloseReview.originalPrice)||!(Number(nativeCloseReview.limit)>0)} onClick={()=>{const review=nativeCloseReview;setNativeCloseReview(null);void previewAction({orderId:review.orderId,expectedPrice:review.originalPrice,kind:'nativeTargetExit',positionId:review.id,price:Number(review.limit),marketPrice:price,nativeBracketConfirmed:true});}}>Verify native groups · Review</button></div></div></AppModal>}
   {showEvidence&&<AppModal title="Practice · read-only order evidence" busy={busy} onCancel={()=>setShowEvidence(false)}><div className="space-y-3 text-sm">

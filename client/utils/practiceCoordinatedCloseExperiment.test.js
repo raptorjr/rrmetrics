@@ -59,3 +59,26 @@ test('preflight failures send nothing, storage failure after dispatch cannot cau
  const result=await dispatchCoordinatedClose({...base,persist:()=>++saves===1});
  assert.equal(sent,3);assert.equal(result.storageFailed,true);
 });
+
+test('coordinator integrates with guarded engine record and read-only recovery without resending',async()=>{
+ const {createPracticeExecution,validRecoveryRecord}=require('./projectxPracticeExecution');
+ const {nativeCloseState,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
+ const {validCoordinatedRecovery}=require('./practiceCoordinatedCloseExperiment');
+ const {c,flat,terminal}=fixture(),v=nativeCloseState(c,null),request={positionId:v.position.providerId,bookKey:nativeCloseBookKey(v.position,v.orders)};
+ let current=c,stored=null,sends=0,clears=0;
+ const options={read:async()=>current,durable:true,now,verifyNativeClose:async()=>true,authorizeMutation:async()=>true,
+ beforeSend:r=>{assert.equal(stored,null);stored=r;},onAcknowledged:r=>{assert.ok(stored);stored=r;},onVerified:()=>{clears++;stored=null;},readProtectedCloseEvidence:async()=>terminal,
+ send:async()=>{assert.ok(validCoordinatedRecovery(stored));sends++;return {success:true,errorCode:0};}};
+ const engine=createPracticeExecution(options);
+ await engine.coordinatedCloseExperiment(request);
+ assert.equal(sends,3);assert.equal(engine.locked(),true);
+ assert.equal(validRecoveryRecord(stored,accountId,contractId,now()),true);
+ assert.equal(validRecoveryRecord({...stored,coordinatedClose:{...stored.coordinatedClose,requests:stored.coordinatedClose.requests.slice(1)}},accountId,contractId,now()),false);
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ await assert.rejects(engine.coordinatedCloseExperiment(request),/locked/);
+ current=flat;
+ const recovered=createPracticeExecution({...options,recovery:stored});
+ const r=await recovered.reconcile({release:true});
+ assert.equal(r.outcome,'protected-flat-confirmed');assert.equal(r.locked,false);
+ assert.equal(recovered.diagnostic().coordinatedClose,true);assert.equal(sends,3);assert.equal(clears,1);
+});
