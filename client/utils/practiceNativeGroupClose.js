@@ -170,7 +170,7 @@ function assessTarget(ack,state,evidence,{cleanup=false}={}){
 // Acknowledged, still-working native exit is not a terminal failure.
 // Only the exact fully protected original exposure and complete original
 // child set can justify extending read-only observation. Never unlock here.
-function pendingTargetReason(ack,state,evidence){
+function pendingTargetReason(ack,state,evidence,{observeRepriced=false}={}){
  if(!nativeTarget(ack)||ack.acknowledged!==true)return 'unacknowledged';
  const c=ack.context,b=ack.command.body,shape=candidate(c),chosen=targetGroup(c,b),current=candidate(state);
  if(!shape||!chosen||ack.orderId!==b.orderId||state.activeContract!==true||state.accountId!==c.accountId||state.contractId!==c.contractId||state.tickSize!==c.tickSize)return 'scope-or-original-pair';
@@ -188,7 +188,16 @@ function pendingTargetReason(ack,state,evidence){
   // may straddle the acknowledged amendment. Each observation must still
   // match an exact known working price and the original child identity.
   // This only permits further read-only observation, never release.
-  const known=row=>[o.limitPrice,b.limitPrice].some(limit=>active({...o,limitPrice:limit},row,c));
+  const known=row=>{
+   if([o.limitPrice,b.limitPrice].some(limit=>active({...o,limitPrice:limit},row,c)))return true;
+   // Observation only: a provider can clip the marketable limit toward the
+   // current quote while the target remains working. Permit a small favorable
+   // change strictly between requested and original limits, on the exact
+   // unchanged linked child. Never use this to prove a fill or clear a lock.
+   if(!observeRepriced||!row||!active({...o,limitPrice:row.limitPrice},row,c)||!recent(row,ack))return false;
+   const level=priceTicks(row.limitPrice,c.tickSize),requested=priceTicks(b.limitPrice,c.tickSize),original=priceTicks(o.limitPrice,c.tickSize),dir=p.type===1?1:-1;
+   return level!==null&&requested!==null&&original!==null&&dir*(level-requested)>0&&dir*(level-requested)<=MAX_EXIT_OFFSET_TICKS&&dir*(original-level)>0;
+  };
   if(!known(exact)||!known(working))return 'target-not-known-working';
  }
  return 'working';
@@ -215,6 +224,7 @@ function targetDiagnostic(ack,state,evidence){
  const checks={terminalTargetPriceAccepted:!!shape&&!!g&&terminalTargetPriceMatches(tp,g.target,b.limitPrice,c.tickSize,shape.position.type),targetIdentity:!!g&&same(g.target,tp,c),targetRecent:!!tp&&recent(tp,ack),targetFillWithinRequestedLimit:fillDelta===null?null:shape?.position.type===1?tp.filledPrice>=b.limitPrice-1e-8:tp.filledPrice<=b.limitPrice+1e-8,siblingIdentity:!!g&&same(g.stop,sl,c),siblingRecent:!!sl&&recent(sl,ack),siblingPriceUnchanged:!!g&&!!sl&&samePrice(g.stop,sl),targetAbsentFromWorking:!!g&&!state.orders.some(o=>o.id===g.target.id),siblingAbsentFromWorking:!!g&&!state.orders.some(o=>o.id===g.stop.id),survivingPairsUnchanged:!!shape&&!!g&&Array.isArray(evidence)&&state.orders.length===2*(shape.groups.length-1)&&shape.groups.filter(x=>x.parentId!==g.parentId).every(x=>[x.target,x.stop].every(o=>active(o,state.orders.find(r=>r.id===o.id),c)&&active(o,evidence.find(r=>r?.id===o.id),c)))};
  const exact=assessTarget(ack,state,evidence);
  const pendingReason=pendingTargetReason(ack,state,evidence);
- return {nativeTargetExit:true,targetStillWorking:pendingReason==='working',targetPendingReason:pendingReason,targetStatus:tp?.status??null,targetFillVolume:tp?.fillVolume??null,targetLimitMatches:tp?tp.limitPrice===b.limitPrice:null,targetLimitField:limitField,targetLimitRelation:limitRelation,targetLimitOffsetTicks:limitDelta,originalLimitOffsetTicks:offset(g?.target.limitPrice,b.limitPrice),targetFillOffsetTicks:fillDelta,targetLimitTickAligned:finite(tp?.limitPrice)?priceTicks(tp.limitPrice,c.tickSize)!==null:null,siblingStatus:sl?.status??null,siblingFillVolume:sl?.fillVolume??null,checks,verifiedGroups:exact?.survivingGroups??null,singlePairExitObserved:!!exact};
+ const targetRepricedWorking=pendingReason==='target-not-known-working'&&pendingTargetReason(ack,state,evidence,{observeRepriced:true})==='working';
+ return {nativeTargetExit:true,targetRepricedWorking,targetStillWorking:pendingReason==='working',targetPendingReason:pendingReason,targetStatus:tp?.status??null,targetFillVolume:tp?.fillVolume??null,targetLimitMatches:tp?tp.limitPrice===b.limitPrice:null,targetLimitField:limitField,targetLimitRelation:limitRelation,targetLimitOffsetTicks:limitDelta,originalLimitOffsetTicks:offset(g?.target.limitPrice,b.limitPrice),targetFillOffsetTicks:fillDelta,targetLimitTickAligned:finite(tp?.limitPrice)?priceTicks(tp.limitPrice,c.tickSize)!==null:null,siblingStatus:sl?.status??null,siblingFillVolume:sl?.fillVolume??null,checks,verifiedGroups:exact?.survivingGroups??null,singlePairExitObserved:!!exact};
 }
 module.exports={nativeClose,candidate,validBody,verifyNativeClosePreflight,readVerifiedNativeCloseState,verifyNativeMoveParents,createNativeParentLookup,assess,nativeTarget,targetGroup,targetPriceValid,assessTarget,pendingTarget,targetDiagnostic,MAX_EXIT_OFFSET_TICKS};

@@ -250,7 +250,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
    run=createAutomatedScenario({source,nativeAttested:native&&nativeEntryConfirmed,trace:tradingTrace,setOperation:v=>{traceOperation.current=v;},
     active:()=>controller.current===c&&!c.signal.aborted&&session.current===s&&scope.current?.workspaceVisible===true&&scope.current?.accountId===accountId&&scope.current?.contractId===contractId&&deviceAuth?.has()&&document.visibilityState==='visible',
     mark:()=>isReady({accountId,contractId})?scope.current?.series?.price:null,
-    adapter:{locked:s.locked,rateLimited:()=>!!s.requestReport?.()?.lastRateLimit,readBook:s.readScenarioBook,preview:s.preview,submitReviewed:s.confirmPracticeCommand,reconcile:s.reconcileScenario,diagnostic:s.diagnostic},
+    adapter:{locked:s.locked,rateLimited:()=>!!s.requestReport?.()?.lastRateLimit,readBook:s.readScenarioBook,preview:s.preview,submitReviewed:s.confirmPracticeCommand,reconcile:s.reconcileScenario,canRetry:s.canRetryVerification,diagnostic:s.diagnostic},
     onProgress:value=>{if(controller.current===c&&!c.signal.aborted)setScenarioResult(value);}
    });
   }catch{setScenarioResult({status:'stopped',message:'Invalid scenario. No order sent.',steps:[]});return;}

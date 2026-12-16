@@ -379,3 +379,14 @@ test('fixed target confirmation requires exact reviewed parents and a fresh unch
   assert.equal(checks,1);assert.equal(reads,1);assert.equal(sends,change==='none'?1:0);
  }
 });
+
+
+test('bounded favorable provider reprice is read-only observation evidence, never terminal proof',()=>{
+ for(const short of [false,true]){
+  const f=fixture(short),dir=short?-1:1;
+  const working={...f.original,orders:f.original.orders.map(o=>o.id===12?{...o,limitPrice:Number((f.limit+dir*1).toFixed(1))}:o)};
+  const d=targetDiagnostic(f.ack,working,working.orders);
+  assert.equal(d.targetStillWorking,false);assert.equal(d.targetPendingReason,'target-not-known-working');assert.equal(d.targetRepricedWorking,true);assert.equal(assessTarget(f.ack,working,working.orders),null);
+  for(const orders of [working.orders.map(o=>o.id===12?{...o,limitPrice:Number((f.limit-dir*.1).toFixed(1))}:o),working.orders.map(o=>o.id===12?{...o,limitPrice:Number((f.limit+dir*2.1).toFixed(1))}:o),working.orders.map(o=>o.id===21?{...o,stopPrice:o.stopPrice+dir*.1}:o),working.orders.map(o=>o.id===12?{...o,linkedOrderId:987}:o)])assert.equal(targetDiagnostic(f.ack,{...working,orders},orders).targetRepricedWorking,false);
+ }
+});

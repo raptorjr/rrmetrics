@@ -4,6 +4,22 @@ const {nativeMoveBook,planMove,movePriceValid}=require('./practiceNativeUnitMove
 const {nativeCloseState,nativeCloseUnitAction}=require('./practiceNormalNativeEntry');
 const {targetPriceValid}=require('./practiceNativeGroupClose');
 const SCHEMA='rr-practice-automated-v1',MAX_MS=60000;
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const SAFE_PENDING_REASONS=new Set(['working','target-not-known-working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','unacknowledged']);
+// Bounded read-only observation, never a retry of the mutation. The first
+// unresolved read can straddle provider order events; extend only while the
+// exact protected book remains known (including a bounded provider reprice).
+async function observeScenarioResult({adapter,nativeExit,alive,delay,trace,operation,clock,onRead}){
+ let result,details={},attempts=0;
+ const read=async()=>{attempts++;trace.record('verify-start',{operation,attempt:attempts});const at=clock();result=await adapter.reconcile();details=adapter.diagnostic?.()??{};trace.record('verify-end',{operation,...details,reason:details.targetPendingReason,outcome:result?.outcome,locked:result?.locked,verificationMs:clock()-at,attempt:attempts});onRead(result,details,attempts);};
+ await read();
+ const canRead=()=>nativeExit&&result?.locked===true&&!result.outcome&&alive()&&adapter.canRetry?.()===true&&!adapter.rateLimited?.();
+ for(const ms of [150,2000]){
+  if(!canRead()||ms===2000&&details.targetStillWorking!==true&&details.targetRepricedWorking!==true)break;
+  trace.record('verify-wait',{operation,delayMs:ms});await delay(ms);if(!canRead())break;await read();
+ }
+ return result;
+}
 const ROUTES={marketEntry:'Order/place',marketClose:'Position/closeContract',limitEntry:'Order/place',limitMove:'Order/modify',limitCancel:'Order/cancel',nativeEntry:'Order/place',nativeMove:'Order/modify',nativeExit:'Order/modify'};
 const OUTCOMES={marketEntry:'filled',marketClose:'flat-confirmed',limitEntry:'working',limitMove:'modified',limitCancel:'cancelled',nativeEntry:'native-unit-filled',nativeMove:'native-unit-moved',nativeExit:'native-target-filled'};
 const plain=o=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.getPrototypeOf(o)===Object.prototype;
@@ -112,9 +128,10 @@ function verifiedStep(step,before,after,ack,action){
  const o=after.orders[0],prior=before.orders[0];
  return after.positions.length===0&&after.orders.length===1&&o.id===(step.op==='limitEntry'?ack.orderId:prior?.id)&&o.side===(step.op==='limitEntry'?(step.side==='buy'?0:1):prior?.side)&&o.limitPrice===action.price;
 }
-function createAutomatedScenario({source,adapter,active,mark,nativeAttested=false,clock=()=>performance.now(),onProgress=()=>{},trace,setOperation=()=>{}}){
+function createAutomatedScenario({source,adapter,active,mark,nativeAttested=false,clock=()=>performance.now(),delay=wait,onProgress=()=>{},trace,setOperation=()=>{}}){
  const plan=parseAutomatedScenario(source);
- let started=null,used=false,stopped=false,limit=null,nativeCheck=null,phase='idle',rows=[];
+ let started=null,used=false,stopped=false,limit=null,nativeCheck=null,phase='idle',rows=[],stage='initial',currentOperation=null,stepStarted=null;
+ const tally=row=>{const requests=trace.report().events.filter(e=>e.event==='request-start'&&e.operation===currentOperation);row.requests=requests.length;row.requestsByRoute={};for(const e of requests)if(e.route)row.requestsByRoute[e.route]=(row.requestsByRoute[e.route]??0)+1;row.totalMs=Math.round(clock()-stepStarted);};
  const alive=()=>{try{return started!==null&&!stopped&&clock()-started<MAX_MS&&active()===true&&trace.isRecording();}catch{return false;}};
  const canSend=()=>{if(!alive()||phase!=='confirm')return false;try{const value=mark();return positive(value)&&(!limit||(limit.side==='buy'?limit.price<value:limit.price>value))&&(!nativeCheck||nativeCheck(value));}catch{return false;}};
  const publish=(status,message)=>{const out={schema:'rr-practice-automated-result-v1',name:plan.name,status,message,steps:rows.map(r=>({...r})),durationMs:started===null?0:Math.round(clock()-started)};try{onProgress(out);}catch{}return out;};
@@ -129,43 +146,49 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
    const scope=book;
    for(let i=0;i<plan.steps.length;i++){
     check();const step=plan.steps[i],at=clock(),operation=trace.nextOperation();
-    setOperation(operation);
+    currentOperation=operation;stepStarted=at;setOperation(operation);stage='compile';
+    const row={step:i+1,operation:step.op,status:'running'};rows.push(row);publish('running','Executing step '+(i+1)+'.');
     const {action,limit:nextLimit}=compileStep(step,book,mark(),{nativeAttested});limit=nextLimit;nativeCheck=null;
     if(step.op==='nativeMove'){
      const b=planMove(book,action).body;nativeCheck=m=>movePriceValid(book,b,m);
     }else if(step.op==='nativeExit'){
      const b={accountId:book.accountId,orderId:action.orderId,limitPrice:action.price};nativeCheck=m=>targetPriceValid(book,b,m);
     }
-    const row={step:i+1,operation:step.op,status:'running'};rows.push(row);publish('running','Executing step '+(i+1)+'.');
+    stage='preview';
     trace.record('action',{operation,action:action.kind,quantity:action.quantity,order:action.orderId,position:action.positionId,marketPrice:mark()});
     trace.record('preview-start',{operation,action:action.kind});
     const reviewed=await adapter.preview(action);check();
     if(reviewed?.route!==ROUTES[step.op])stop('Reviewed operation differs from plan.');
-    const previewMs=Math.round(clock()-at);trace.record('preview-end',{operation,route:reviewed.route,durationMs:previewMs});
-    phase='confirm';if(!canSend())stop('Run or market changed before confirmation.');
-    trace.record('submit-start',{operation,route:reviewed.route});
+    row.previewMs=Math.round(clock()-at);trace.record('preview-end',{operation,route:reviewed.route,durationMs:row.previewMs});
+    stage='confirmation';phase='confirm';if(!canSend())stop('Run or market changed before confirmation.');
+    stage='submission';trace.record('submit-start',{operation,route:reviewed.route});
     const ack=await adapter.submitReviewed(reviewed);phase='reconcile';limit=null;
     if(ack?.acknowledged!==true)stop('Acknowledgement missing. Do not resend.');
+    row.acknowledged=true;row.preflightMs=ack.timings?.stateMs??null;row.authorizationMs=ack.timings?.authorizationMs??null;row.providerMs=ack.timings?.providerMs??null;
     trace.record('ack',{operation,acknowledged:true,...ack.timings,actionToAckMs:clock()-at});
     // If stopped while a request was in flight, still attempt the ordinary
     // read-only reconciliation; never send another mutation or auto-clean up.
-    const verifyAt=clock();trace.record('verify-start',{operation,attempt:1});
-    const v=await adapter.reconcile();
-    const details=adapter.diagnostic?.()??{};
-    trace.record('verify-end',{operation,...details,outcome:v?.outcome,locked:v?.locked,verificationMs:clock()-verifyAt});
+    stage='verification';const verifyAt=clock();
+    const v=await observeScenarioResult({adapter,nativeExit:step.op==='nativeExit',alive,delay,trace,operation,clock,onRead:(result,details,attempts)=>{
+     row.verificationAttempts=attempts;row.verificationMs=Math.round(clock()-verifyAt);row.locked=result?.locked===true;
+     row.previousQuantity=book.positions[0]?.size??0;
+     if(result?.state){row.currentQuantity=result.state.positions.length===1?result.state.positions[0].size:result.state.positions.length===0?0:null;row.workingOrders=result.state.orders.length;}
+     if(SAFE_PENDING_REASONS.has(details.targetPendingReason))row.targetPendingReason=details.targetPendingReason;
+     for(const k of ['targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks'])if(Number.isFinite(details[k]))row[k]=details[k];
+     if(typeof details.targetRepricedWorking==='boolean')row.targetRepricedWorking=details.targetRepricedWorking;
+     tally(row);publish('running',result?.locked?'Waiting for authoritative verification of step '+(i+1)+'.':'Checking step '+(i+1)+' evidence.');
+    }});
     if(v?.locked!==false||v.outcome!==OUTCOMES[step.op]||!verifiedStep(step,book,v.state,ack,action))stop('Unexpected or unverified outcome. Inspect TopstepX.');
-    row.status='passed';row.outcome=v.outcome;row.previewMs=previewMs;row.preflightMs=ack.timings?.stateMs??null;row.authorizationMs=ack.timings?.authorizationMs??null;row.providerMs=ack.timings?.providerMs??null;row.verificationMs=Math.round(clock()-verifyAt);row.totalMs=Math.round(clock()-at);
-    const requests=trace.report().events.filter(e=>e.event==='request-start'&&e.operation===operation);row.requests=requests.length;row.requestsByRoute={};for(const e of requests)if(e.route)row.requestsByRoute[e.route]=(row.requestsByRoute[e.route]??0)+1;
-    row.previousQuantity=book.positions[0]?.size??0;row.currentQuantity=v.state.positions[0]?.size??0;row.workingOrders=v.state.orders.length;
+    row.status='passed';row.outcome=v.outcome;row.verificationMs=Math.round(clock()-verifyAt);tally(row);
     book=v.state;phase='between';publish('running','Step '+(i+1)+' verified.');check();
    }
-   setOperation(null);check();const end=await adapter.readBook();check();
+   stage='final-check';setOperation(null);check();const end=await adapter.readBook();check();
    if(!empty(end)||!sameScope(scope,end))stop('Final independent empty-book check failed.');
    final=publish('passed','All steps verified; complete account flat and order-free.');
   }catch(e){
-   const row=rows.at(-1);if(row?.status==='running')row.status='stopped';
+   const row=rows.at(-1);if(row?.status==='running'){row.status='stopped';row.failureStage=stage;tally(row);if(stage==='preview')trace.record('preview-error',{operation:currentOperation,reason:'preflight-stopped'});if(stage==='submission')trace.record('submit-error',{operation:currentOperation,reason:'unverified-step'});if(stage==='verification')trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step'});}
    // Only known fixed messages; never export provider error strings or IDs.
-   final=publish('stopped',stopped?'Stopped by owner. Check TopstepX.':'Run stopped. Check TopstepX and the diagnostic report; no automatic retry or cleanup.');
+   final=publish('stopped',stopped?'Stopped by owner. Check TopstepX.':row?.status==='stopped'&&row.acknowledged&&stage==='verification'?'Provider acknowledged the operation, but terminal evidence was not verified. Check TopstepX; no mutation retry or cleanup.':'Run stopped during '+stage+'. Check TopstepX and the diagnostic report; no automatic retry or cleanup.');
   }finally{phase='done';limit=null;nativeCheck=null;setOperation(null);trace.stop();}
   return final;
  }

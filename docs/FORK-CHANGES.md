@@ -1582,3 +1582,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Automated Practice test runner (experimental): one reviewed local run of a pasteable bounded market or ordinary limit lifecycle, with existing device authorization and reconciliation, live per-step progress and compact result export. No native OCO close automation; Practice acceptance pending.
 
 - Extend automated Practice scenarios with native fixed Auto OCO unit entry, rank-preserving target/stop amendment and existing verified single-unit TP exit. Add detailed timings and request counts; retire the redundant guided editor from Trading Diagnostics. Direct native market close remains disabled. Native runner acceptance pending.
+
+- Native automated test verification: retain acknowledgment and stopped-step diagnostics; bounded read-only follow-up after an unresolved TP amendment, including exact protected working-book observation of a small favorable provider reprice. No mutation retry or relaxed terminal proof.
