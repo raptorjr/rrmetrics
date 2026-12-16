@@ -260,7 +260,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   saveScenario(source,null);
   try{const report=await run.run();if(controller.current===c&&!c.signal.aborted){
    saveScenario(source,report);const key=pendingScenarioExitKey(report,guard.recovery()?.record);
-   if(key)scenarioLate.current={source,report,key,stoppedAt:performance.now()};
+   if(key)scenarioLate.current={source,report,key,stoppedAt:performance.now(),operation:run.pendingTraceOperation(),finishTrace:run.finishTrace};
   }}
   catch{if(controller.current===c&&!c.signal.aborted)setScenarioResult({status:'stopped',message:'Run unavailable. Check TopstepX.',steps:[]});}
   finally{
@@ -396,9 +396,11 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   const s=session.current,c=controller.current;
   if(!s||!c||running.current||settlingRef.current||!s.canReconcile())return;
   running.current=true;setBusy(true);setError('');
+  const previousOperation=traceOperation.current,pending=guard.recovery()?.record,prior=scenarioLate.current;
+  if(prior?.operation!=null&&prior.key===pendingScenarioExitKey(prior.report,pending))traceOperation.current=prior.operation;
   try{
-   const pending=guard.recovery()?.record,lateStarted=performance.now();tradingTrace.record('late-verify-start',{operation:traceOperation.current});const r=await s.reconcile();tradingTrace.record('late-verify-end',{operation:traceOperation.current,...s.diagnostic(),outcome:r.outcome,locked:r.locked,durationMs:performance.now()-lateStarted});
-   if(controller.current===c&&!c.signal.aborted){const prior=scenarioLate.current;if(prior){const updated=lateScenarioResult(prior.report,prior.key,pending,r,performance.now()-prior.stoppedAt);if(updated){scenarioLate.current=null;setScenarioResult(updated);saveScenario(prior.source,updated);}}setReconcileDetails(s.diagnostic());if(r.outcome==='native-target-filled'&&!r.locked)setLatency(old=>old?{...old,lateVerificationOutcome:r.outcome,lateVerificationMs:Math.round(performance.now()-lateStarted)}:old);}
+   const lateStarted=performance.now();tradingTrace.record('late-verify-start',{operation:traceOperation.current});const r=await s.reconcile(),diagnostic=s.diagnostic();tradingTrace.record('late-verify-end',{operation:traceOperation.current,...diagnostic,outcome:r.outcome,locked:r.locked,durationMs:performance.now()-lateStarted});
+   if(controller.current===c&&!c.signal.aborted){if(prior&&scenarioLate.current===prior){const updated=lateScenarioResult(prior.report,prior.key,pending,r,diagnostic,performance.now()-prior.stoppedAt);if(updated){scenarioLate.current=null;prior.finishTrace();setScenarioResult(updated);saveScenario(prior.source,updated);}}setReconcileDetails(diagnostic);if(r.outcome==='native-target-filled'&&!r.locked)setLatency(old=>old?{...old,lateVerificationOutcome:r.outcome,lateVerificationMs:Math.round(performance.now()-lateStarted)}:old);}
    if(controller.current===c&&!c.signal.aborted){setResult(r.outcome&&!r.locked?'Verified: '+r.outcome+(s.recoveryOnly?'. Resume trading before new orders.':'.'):'Outcome not yet verified. Check TopstepX; no retry was sent.');if(r.outcome&&!r.locked)refresh?.();}
   }catch(error){
    if(controller.current===c&&!c.signal.aborted){
@@ -407,7 +409,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
     setError('Reconciliation unavailable. Check TopstepX. Do not repeat the order.');
    }
   }
-  finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
+  finally{traceOperation.current=previousOperation;running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
  }
  // Mirror-driven wake, at most once per exact unresolved attempt in
  // this mounted scope. Reconcile remains authoritative and read-only.

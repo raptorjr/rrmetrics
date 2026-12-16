@@ -34,3 +34,13 @@ test('recording indicators observe only start and stop; closing a view does not 
  r.record('market',{marketPrice:100});assert.equal(r.report().events.at(-1).event,'recording-stop');
  off();broken();r.start();assert.deepEqual(second,[true,false]);
 });
+
+
+test('bounded diagnostic tail captures delayed evidence and cannot stop a newer capture',()=>{
+ let at=0,timer=null,delay=null;const r=createTradingRecorder({wall:()=>at,mono:()=>at,setTimer:(fn,ms)=>{timer=fn;delay=ms;return 1;},clearTimer:()=>{timer=null;}});
+ r.start();const finish=r.deferStop(90000);assert.equal(delay,60000);assert.equal(r.isRecording(),true);
+ at=5000;r.record('late-verify-end',{operation:2,outcome:'native-target-filled',locked:false,targetRepricedWorking:true});finish();
+ assert.equal(r.isRecording(),false);assert.equal(timer,null);assert.equal(r.report().events.at(-2).targetRepricedWorking,true);
+ r.start();finish();assert.equal(r.isRecording(),true);r.deferStop(1000);const expire=timer;at+=1000;expire();assert.equal(r.isRecording(),false);
+ r.start();expire();assert.equal(r.isRecording(),true);r.stop();
+});

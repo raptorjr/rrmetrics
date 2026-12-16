@@ -27,11 +27,13 @@ function pendingScenarioExitKey(result,record){
  if(result?.status!=='stopped'||row?.operation!=='nativeExit'||row.status!=='stopped'||row.acknowledged!==true||row.locked!==true||record?.acknowledged!==true||record.command?.nativeTargetExit!==true||record.command?.protectedClose!==true||record.command?.route!=='Order/modify'||!Number.isFinite(record.sentAt)||!Number.isSafeInteger(record.orderId)||record.orderId!==b?.orderId||!c||!Number.isSafeInteger(c.accountId)||typeof c.contractId!=='string'||c.positions?.length!==1||c.positions[0].size!==row.previousQuantity)return null;
  return JSON.stringify([c.accountId,c.contractId,record.orderId,record.sentAt]);
 }
-function lateScenarioResult(result,key,record,verified,elapsedAfterStopMs){
+function lateScenarioResult(result,key,record,verified,diagnostic,elapsedAfterStopMs){
  if(!key||key!==pendingScenarioExitKey(result,record)||result.lateVerification||verified?.outcome!=='native-target-filled'||verified.locked!==false||!Number.isFinite(elapsedAfterStopMs)||elapsedAfterStopMs<0)return null;
- const state=verified.state,c=record.context,quantity=c.positions[0].size-1;
- if(!state||state.accountId!==c.accountId||state.contractId!==c.contractId||!Array.isArray(state.orders)||!Array.isArray(state.positions)||state.orders.length!==2*quantity||state.positions.length!==(quantity?1:0)||quantity&&state.positions[0].size!==quantity)return null;
- return {...result,lateVerification:{outcome:'native-target-filled',elapsedAfterStopMs:Math.round(elapsedAfterStopMs),currentQuantity:quantity,workingOrders:state.orders.length}};
+ // The guarded public reconcile adapter returns only outcome/lock; its
+ // diagnostic is derived from the same authoritative whole-account read.
+ const previous=record.context.positions[0].size,quantity=previous-1;
+ if(diagnostic?.nativeTargetExit!==true||diagnostic.outcome!==verified.outcome||diagnostic.singlePairExitObserved!==true||diagnostic.previousQuantity!==previous||diagnostic.currentQuantity!==quantity||diagnostic.accountWorkingOrders!==2*quantity||diagnostic.accountOpenPositions!==(quantity?1:0))return null;
+ return {...result,lateVerification:{outcome:'native-target-filled',elapsedAfterStopMs:Math.round(elapsedAfterStopMs),currentQuantity:quantity,workingOrders:diagnostic.accountWorkingOrders}};
 }
 const ROUTES={marketEntry:'Order/place',marketClose:'Position/closeContract',limitEntry:'Order/place',limitMove:'Order/modify',limitCancel:'Order/cancel',nativeEntry:'Order/place',nativeMove:'Order/modify',nativeExit:'Order/modify'};
 const OUTCOMES={marketEntry:'filled',marketClose:'flat-confirmed',limitEntry:'working',limitMove:'modified',limitCancel:'cancelled',nativeEntry:'native-unit-filled',nativeMove:'native-unit-moved',nativeExit:'native-target-filled'};
@@ -143,7 +145,7 @@ function verifiedStep(step,before,after,ack,action){
 }
 function createAutomatedScenario({source,adapter,active,mark,nativeAttested=false,clock=()=>performance.now(),delay=wait,onProgress=()=>{},trace,setOperation=()=>{}}){
  const plan=parseAutomatedScenario(source);
- let started=null,used=false,stopped=false,limit=null,nativeCheck=null,phase='idle',rows=[],stage='initial',currentOperation=null,stepStarted=null;
+ let started=null,used=false,stopped=false,limit=null,nativeCheck=null,phase='idle',rows=[],stage='initial',currentOperation=null,stepStarted=null,finishTrace=null,pendingTraceOperation=null;
  const tally=row=>{const requests=trace.report().events.filter(e=>e.event==='request-start'&&e.operation===currentOperation);row.requests=requests.length;row.requestsByRoute={};for(const e of requests)if(e.route)row.requestsByRoute[e.route]=(row.requestsByRoute[e.route]??0)+1;row.totalMs=Math.round(clock()-stepStarted);};
  const alive=()=>{try{return started!==null&&!stopped&&clock()-started<MAX_MS&&active()===true&&trace.isRecording();}catch{return false;}};
  const canSend=()=>{if(!alive()||phase!=='confirm')return false;try{const value=mark();return positive(value)&&(!limit||(limit.side==='buy'?limit.price<value:limit.price>value))&&(!nativeCheck||nativeCheck(value));}catch{return false;}};
@@ -202,10 +204,19 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
    const row=rows.at(-1);if(row?.status==='running'){row.status='stopped';row.failureStage=stage;tally(row);if(stage==='preview')trace.record('preview-error',{operation:currentOperation,reason:'preflight-stopped'});if(stage==='submission')trace.record('submit-error',{operation:currentOperation,reason:'unverified-step'});if(stage==='verification')trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step'});}
    // Only known fixed messages; never export provider error strings or IDs.
    final=publish('stopped',stopped?'Stopped by owner. Check TopstepX.':row?.status==='stopped'&&row.acknowledged&&stage==='verification'?(row.operation==='nativeExit'&&(row.targetRepricedWorking===true||row.targetPendingReason==='working')?'Target remains working with protection at the last check. Run stopped; check TopstepX. RR will not retry or resume.':'Provider acknowledged the operation, but terminal evidence was not verified. Check TopstepX; no mutation retry or cleanup.'):'Run stopped during '+stage+'. Check TopstepX and the diagnostic report; no automatic retry or cleanup.');
-  }finally{phase='done';limit=null;nativeCheck=null;setOperation(null);trace.stop();}
+  }finally{
+   phase='done';limit=null;nativeCheck=null;setOperation(null);
+   const row=rows.at(-1);
+   // A bounded diagnostic tail captures later provider events and the
+   // existing authoritative reconciliation. No read or write is triggered
+   // by the recorder, and the completed scenario can never resume.
+   if(!stopped&&final?.status==='stopped'&&row?.status==='stopped'&&row.operation==='nativeExit'&&row.acknowledged===true&&row.locked===true&&(row.targetRepricedWorking===true||row.targetPendingReason==='working')&&typeof trace.deferStop==='function'){
+    pendingTraceOperation=currentOperation;finishTrace=trace.deferStop(60000);
+   }else trace.stop();
+  }
   return final;
  }
- return Object.freeze({plan,run,canSend,stop:()=>{stopped=true;}});
+ return Object.freeze({plan,run,canSend,stop:()=>{stopped=true;},pendingTraceOperation:()=>pendingTraceOperation,finishTrace:()=>finishTrace?.()});
 }
 const SAMPLE=JSON.stringify({schema:SCHEMA,name:'Market entry and close baseline',steps:[{op:'marketEntry',side:'buy'},{op:'marketClose'}]},null,2);
 module.exports={pendingScenarioExitKey,lateScenarioResult,parseAutomatedScenario,scenarioBookKey,compileStep,createAutomatedScenario,SAMPLE,MAX_MS};

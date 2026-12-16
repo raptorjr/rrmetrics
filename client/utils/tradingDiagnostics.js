@@ -4,7 +4,7 @@ const ROUTES=new Set(['Auth/loginKey','Account/search','Contract/searchById','Or
 const KINDS=new Set(['place','modify','modifyTrail','cancel','close','partialClose','breakeven','protectedAdd','protectedReduce','protectedClose','nativeGroupClose','nativeGroupReduce','nativeTargetExit','nativeUnitEntry','nativeUnitMove']);
 const OUTCOMES=new Set(['working','modified','cancelled','filled','flat-confirmed','partially-filled-working','partially-filled-terminal','protected-reduced','protected-increased','protected-flat-confirmed','native-target-filled','native-unit-filled','native-unit-moved','native-batch-moved','native-position-closed','rejected','expired','reduced','cancelled-with-linked-orders']);
 const NUM=['durationMs','request','operation','quantity','size','type','statusCode','fillVolume','orderCount','positionCount','tradeCount','rejectedOrders','rejectedPositions','rejectedTrades','unrecognizedCount','accountEventCount','tradeEventCount','orderConflicts','positionConflicts','orderRejected','positionRejected','eventAgeMs','relayAgeMs','ageMs','previewMs','stateMs','authorizationMs','providerMs','totalMs','actionToAckMs','gestureToAckMs','verificationMs','gestureToVerificationMs','verificationAttempts','previousQuantity','currentQuantity','verifiedGroups','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','targetFillOffsetTicks','originalLimitOffsetTicks','attempt','delayMs','marketAgeMs','marketPrice','lastPrice','bid','ask','sourceMs','generation','receivedAt','orderStatus','orderType','argumentCount','completedSteps','totalSteps','limitPrice','previousLimitPrice','stopPrice','filledPrice','averagePrice'];
-const BOOL=['chartRelease','ready','blocked','busy','settling','connected','marketReady','stale','available','acknowledged','locked','targetStillWorking','singlePairExitObserved','orderOverflow','positionOverflow','unsafe','baselineReady','dirty','success','fresh','terminal','detailPresent'];
+const BOOL=['chartRelease','ready','blocked','busy','settling','connected','marketReady','stale','available','acknowledged','locked','targetStillWorking','targetRepricedWorking','singlePairExitObserved','orderOverflow','positionOverflow','unsafe','baselineReady','dirty','success','fresh','terminal','detailPresent'];
 const WORDS={
  action:KINDS,route:ROUTES,outcome:OUTCOMES,
  status:new Set(['connecting','connected','disconnected','revoked','ok','error','timeout','unavailable','denied','limited','wake','matched','different','stream incomplete','stream stale','stream unavailable','native target receipt not evaluated']),
@@ -16,8 +16,8 @@ const WORDS={
 };
 const SAFE_REASONS=new Set(['argumentShape','ambiguousEnvelope','id','accountId','accountScope','contractId','updateTimestamp','status','size','type','side','limitPrice','stopPrice','trailPrice','filledPrice','fillVolume','fillVolumeRange','requiredPrice','parentOrderId','linkedOrderId','account-snapshot-unavailable','order-coverage','book-missing','provider-order-rejections','provider-position-rejections','unrecognized-events','order-conflicts','position-conflicts','projection-order-rejections','projection-position-rejections','provider-order-rejections-unknown','provider-position-rejections-unknown','unrecognized-events-unknown','order-conflicts-unknown','position-conflicts-unknown','projection-order-rejections-unknown','projection-position-rejections-unknown','order-identity','order-link-fields','missing-parent-field','missing-linked-field','order-fill-volume','position-identity']);
 const EVENTS=new Set(['action','preview-start','preview-end','preview-error','submit-start','ack','submit-error','verify-start','verify-end','verify-failure','verify-wait','mirror-wake','receipt-wake','stream-comparison','order-rejection','late-verify-start','late-verify-end','controls','managed-account','request-start','request-end','request-error','user-batch','order-event','position-event','market','recovery','recording-start','recording-stop']);
-function createTradingRecorder({wall=Date.now,mono=()=>typeof performance!=='undefined'?performance.now():Date.now(),preLimit=1200,max=10000,preMs=180000,maxMs=1800000}={}){
- const origin=mono(),startedAt=wall();let seq=0,op=0,request=0,ring=[],capture=null,frozen=null,dropped=0;
+function createTradingRecorder({wall=Date.now,mono=()=>typeof performance!=='undefined'?performance.now():Date.now(),preLimit=1200,max=10000,preMs=180000,maxMs=1800000,setTimer=setTimeout,clearTimer=clearTimeout}={}){
+ const origin=mono(),startedAt=wall();let seq=0,op=0,request=0,ring=[],capture=null,frozen=null,dropped=0,stopTimer=null;
  const aliases=new Map();let aliasSeq=0;
  // Notify header indicators only on recording transitions, never per event.
  const recordingListeners=new Set();
@@ -45,9 +45,19 @@ function createTradingRecorder({wall=Date.now,mono=()=>typeof performance!=='und
   }catch{/* diagnostics must never interrupt trading */}
  }
  function start(){if(capture)return;dropped=0;capture={startedAt:wall(),events:ring.slice()};frozen=null;record('recording-start');notifyRecording();}
- function stop(){if(!capture)return;record('recording-stop');frozen={...capture,endedAt:wall(),dropped};capture=null;notifyRecording();}
+ function stop(){if(stopTimer!==null){clearTimer(stopTimer);stopTimer=null;}if(!capture)return;record('recording-stop');frozen={...capture,endedAt:wall(),dropped};capture=null;notifyRecording();}
+ // Only the current capture is extended; a late callback cannot stop a
+ // newer recording. Manual Stop remains available throughout the tail.
+ function deferStop(ms){
+  const owned=capture;if(!owned)return ()=>{};
+  if(stopTimer!==null)clearTimer(stopTimer);
+  const finish=()=>{if(capture===owned)stop();};
+  stopTimer=setTimer(finish,Math.max(0,Math.min(60000,Number.isFinite(ms)?ms:0)));
+  stopTimer?.unref?.();
+  return finish;
+ }
  function report(){const src=capture??frozen;return {schema:'rr-trading-trace-v1',clockOriginUtc:new Date(startedAt).toISOString(),recording:!!capture,startedAt:src?.startedAt??null,endedAt:src?.endedAt??null,dropped:capture?dropped:frozen?.dropped??0,scope:'browser document; aliases local to this report; no provider payloads or credentials',events:(src?.events??ring).map(e=>({...e}))};}
- return {record,start,stop,report,isRecording,subscribeRecording,status:()=>({recording:!!capture,count:(capture??frozen)?.events.length??ring.length,dropped:capture?dropped:frozen?.dropped??0}),nextOperation:()=>++op,nextRequest:()=>++request};
+ return {record,start,stop,deferStop,report,isRecording,subscribeRecording,status:()=>({recording:!!capture,count:(capture??frozen)?.events.length??ring.length,dropped:capture?dropped:frozen?.dropped??0}),nextOperation:()=>++op,nextRequest:()=>++request};
 }
 // The relay uses envelopes, not bare orders/positions. Explicit terminal
 // removals have no working object; never inherit stale details.

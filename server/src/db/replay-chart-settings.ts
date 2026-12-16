@@ -187,7 +187,7 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
  }
  if(result.lateVerification!==undefined){
   const late=result.lateVerification,last=result.steps.at(-1);
-  if(result.status!=='stopped'||last?.operation!=='nativeExit'||last?.locked!==true||!object(late)||Object.keys(late).length!==4||late.outcome!=='native-target-filled'||!['elapsedAfterStopMs','currentQuantity','workingOrders'].every(k=>scenarioNumber(late[k])&&Number(late[k])>=0))return null;
+  if(result.status!=='stopped'||last?.operation!=='nativeExit'||last?.locked!==true||!object(late)||Object.keys(late).length!==4||late.outcome!=='native-target-filled'||typeof late.elapsedAfterStopMs!=='number'||!Number.isSafeInteger(late.elapsedAfterStopMs)||late.elapsedAfterStopMs<0||!['currentQuantity','workingOrders'].every(k=>scenarioNumber(late[k])&&Number(late[k])>=0))return null;
  }
  return {source:v.source,result};
 }

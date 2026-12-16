@@ -72,7 +72,7 @@ test('acknowledged native exit observes a delayed terminal result without resend
   },diagnostic:()=>details};
   run=createAutomatedScenario({source,adapter,trace,active:()=>true,mark:()=>3700,nativeAttested:true,clock:()=>at,delay:async ms=>{at+=ms;}});
   const result=await run.run();assert.equal(result.status,resolves?'passed':'stopped');assert.equal(mutations,2);assert.equal(reads,resolves?2:3);assert.equal(result.steps[1].verificationAttempts,reads);assert.equal(result.steps[1].acknowledged,true);
-  if(!resolves){assert.equal(result.steps[1].failureStage,'verification');assert.equal(result.steps[1].targetLimitOffsetTicks,10);assert.equal(result.steps[1].locked,true);}
+  if(!resolves){assert.equal(result.steps[1].failureStage,'verification');assert.equal(result.steps[1].targetLimitOffsetTicks,10);assert.equal(result.steps[1].locked,true);assert.equal(trace.isRecording(),true);assert.equal(run.pendingTraceOperation(),2);assert.equal(run.canSend(),false);trace.record('order-event',{statusCode:2,fillVolume:1});run.finishTrace();assert.equal(trace.isRecording(),false);assert.ok(trace.report().events.some(e=>e.event==='order-event'&&e.fillVolume===1));}
  }
 });
 
@@ -81,9 +81,9 @@ test('late exact native exit proof annotates stopped scenario without changing s
  const {pendingScenarioExitKey,lateScenarioResult}=require('./practiceAutomatedScenario');
  const row={step:2,operation:'nativeExit',status:'stopped',acknowledged:true,locked:true,previousQuantity:1};
  const result={status:'stopped',steps:[row]},record={sentAt:1000,orderId:22,acknowledged:true,command:{route:'Order/modify',nativeTargetExit:true,protectedClose:true,body:{orderId:22}},context:{...base,positions:[{size:1}]}};
- const proof={outcome:'native-target-filled',locked:false,state:base},key=pendingScenarioExitKey(result,record);assert.ok(key);
- const late=lateScenarioResult(result,key,record,proof,2100);
+ const proof={outcome:'native-target-filled',locked:false},diagnostic={nativeTargetExit:true,outcome:proof.outcome,singlePairExitObserved:true,previousQuantity:1,currentQuantity:0,accountWorkingOrders:0,accountOpenPositions:0},key=pendingScenarioExitKey(result,record);assert.ok(key);
+ const late=lateScenarioResult(result,key,record,proof,diagnostic,2100);
  assert.deepEqual(late,{...result,lateVerification:{outcome:'native-target-filled',elapsedAfterStopMs:2100,currentQuantity:0,workingOrders:0}});
  assert.equal(result.lateVerification,undefined);assert.equal(late.steps[1].status,'stopped');
- for(const [r,p] of [[{...record,sentAt:1001},proof],[record,{...proof,locked:true}],[record,{...proof,state:{...base,orders:[{id:22}]}}],[record,{...proof,outcome:'flat-confirmed'}]])assert.equal(lateScenarioResult(result,key,r,p,2100),null);
+ for(const [r,p,d] of [[{...record,sentAt:1001},proof,diagnostic],[record,{...proof,locked:true},diagnostic],[record,proof,{...diagnostic,accountWorkingOrders:1}],[record,{...proof,outcome:'flat-confirmed'},diagnostic],[record,proof,null]])assert.equal(lateScenarioResult(result,key,r,p,d,2100),null);
 });
