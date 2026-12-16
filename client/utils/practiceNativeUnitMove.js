@@ -1,6 +1,6 @@
 // Native pairs are never cancelled, recreated or relinked. Each step
 // of a bounded multi-unit plan must preserve exact native rank pairing.
-const {candidate,targetPriceValid,MAX_EXIT_OFFSET_TICKS}=require('./practiceNativeGroupClose');
+const {candidate,targetGroup,targetPriceValid}=require('./practiceNativeGroupClose');
 const {normalizeBracket,moveExitQuantity,desiredPairs}=require('./dynamicPositionBrackets');
 const tickIndex=(p,t)=>Number.isFinite(p)&&p>0&&Number.isFinite(t)&&t>0&&Number.isSafeInteger(Math.round(p/t))&&Math.abs(p/t-Math.round(p/t))<=1e-6?Math.round(p/t):null;
 const nativeMove=ack=>ack?.command?.nativeUnitMove===true&&ack.command.protectedClose===true&&ack.command.route==='Order/modify';
@@ -79,7 +79,7 @@ const CHART_TARGET_REJECTIONS=Object.freeze({
  book:'Native OCO book changed or is incomplete. No order sent.',
  quantity:'Cross-market TP drag currently supports one contract only. No order sent.',
  pairing:'This TP level is not paired with the farthest stop. Select a compatible one-contract target for this Practice test. No order sent.',
- price:'No valid reviewed target limit at the current market and paired stop. No order sent.'
+ price:'Invalid or unchanged target drop price. No order sent.'
 });
 // The chart's aggregate is never an order ID. Resolve one real child from
 // the exact fresh book; prefer the farthest SL and keep every survivor intact.
@@ -99,23 +99,11 @@ function planChartTargetExit(c,a){
  const farthest=Math.min(...book.units.map(g=>dir*g.stopTicks));
  const groups=book.units.filter(g=>g.targetTicks===from&&dir*g.stopTicks===farthest).sort((a,b)=>a.target.id-b.target.id);
  if(!groups.length)return reject('pairing');
- // A chart drop across the market is an exit gesture, not permission
- // to transmit an arbitrary distant limit. Derive an exact bounded
- // limit for the guarded submission. The prepared body stays
- // immutable and the send-time market check is unchanged.
- let limit=a.price;
- if(gesture){
-  if(!Number.isFinite(a.marketPrice)||a.marketPrice<=0)return reject('price');
-  const mark=dir*a.marketPrice/c.tickSize,stop=dir*groups[0].stopTicks;
-  // Nominal ten ticks across last observed trade, reduced only if
-  // necessary to remain strictly on the valid side of the linked stop.
-  const offset=Math.min(10,MAX_EXIT_OFFSET_TICKS);
-  const oriented=Math.max(Math.floor(mark-offset+1e-8),stop+1);
-  if(!Number.isSafeInteger(oriented))return reject('price');
-  limit=Number((dir*oriented*c.tickSize).toPrecision(14));
- }
- const body={accountId:c.accountId,orderId:groups[0].target.id,limitPrice:limit};
- if(!targetPriceValid(c,body,a.marketPrice))return reject('price');
+ // The operator chose an exact tick-aligned price on release. The drop
+ // market classifies the intent once; do not reprice to a later mark or
+ // impose the automatic-close offset on it. Keep exact child selection.
+ const body={accountId:c.accountId,orderId:groups[0].target.id,limitPrice:drop};
+ if(gesture?!targetGroup(c,body):!targetPriceValid(c,body,a.marketPrice))return reject('price');
  return {body,reason:null};
 }
 // Called only by the explicit user chart-release handler after the
@@ -123,7 +111,7 @@ function planChartTargetExit(c,a){
 // native target exits must use the existing guarded confirmation engine.
 // The engine checks ticket identity, fresh native parents, book and mark.
 async function executeChartTargetRelease(action,ticket,{active,execute}){
- if(action?.kind!=='nativeTargetExit'||action.exitKind!=='target'||action.moveQuantity!==1||action.nativeBracketConfirmed!==true||typeof action.bookKey!=='string'||!Number.isFinite(action.dragPrice)||action.dragPrice<=0||!Number.isFinite(action.dragMarketPrice)||action.dragMarketPrice<=0||ticket?.nativeTargetExit!==true||ticket.protectedClose!==true||ticket.route!=='Order/modify'||!Number.isFinite(ticket.body?.limitPrice)||ticket.body.limitPrice<=0||!active())throw Error(CHART_TARGET_REJECTIONS.book);
+ if(action?.kind!=='nativeTargetExit'||action.exitKind!=='target'||action.moveQuantity!==1||action.nativeBracketConfirmed!==true||typeof action.bookKey!=='string'||!Number.isFinite(action.dragPrice)||action.dragPrice<=0||!Number.isFinite(action.dragMarketPrice)||action.dragMarketPrice<=0||ticket?.nativeTargetExit!==true||ticket.protectedClose!==true||ticket.route!=='Order/modify'||!Number.isFinite(ticket.body?.limitPrice)||ticket.body.limitPrice<=0||ticket.body.limitPrice!==action.dragPrice||!active())throw Error(CHART_TARGET_REJECTIONS.book);
  return execute(ticket);
 }
 // Search only the moved side. The other side never changes, even to

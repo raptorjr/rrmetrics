@@ -619,3 +619,6 @@ Offline trace analysis now compares each adjacent final-price diagnostic and cor
 
 ### Fixed native TP chart drag (2026-12-16)
 See E-CHART-11. Chart drag uses the reviewed context and exact parent checks before a fresh complete account preflight. Never apply the whole-close repricing rule to a fixed drag. The offline trading trace analyzer reports timeline and dragPriceEvidence for nativeTargetExit chart releases. Use receipt times as observations only. Shared revision 4fd4b5c.
+
+### Explicit chart TP release
+Owner-selected tick-aligned TP drop is authoritative for an explicit one-contract cross-market release, rather than the old derived nominal offset. Preserve exact child, parent, whole-book and terminal verification; provider acceptance is independent. Automatic whole-close prices remain bounded. Other native move topology/stop-crossing behavior is unchanged pending separate verification. See E-CHART-12.

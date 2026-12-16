@@ -1570,3 +1570,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Preserve valid same-message ProjectX best bid/ask through existing shared market relay; use independent fresh executable-side observation for whole-close final calculation when available, otherwise existing last-price path, with diagnostic provenance. No new market connection or REST calls, no widening of limit offset or changes to explicit chart moves.
 
 - Native TP chart drag reuses the reviewed book for exact parent checks with one fresh complete confirmation book. Preserve fixed price and terminal verification. Consolidate target lock feedback and add scoped verification failures, link-field diagnostics and offline per-drag price/timing evidence. See E-CHART-11.
+
+- Explicit native cross-market TP chart releases send the exact selected tick-aligned drop instead of deriving a ten-tick target. No automatic-close offset restriction on this manually selected price; fresh identity/authorization and independent verification retained. Automatic whole-close pricing and other native move topology safeguards unchanged. Practice acceptance pending.

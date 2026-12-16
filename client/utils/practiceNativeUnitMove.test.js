@@ -448,38 +448,45 @@ test('chart target review is explicit and reuses the verified terminal exit path
 });
 
 
-test('cross-market chart exit gesture derives the same reviewed limit for near and distant drops, preserving the provider bound',()=>{
+test('cross-market chart exit preserves exact valid drop at any distance rather than applying automatic close bounds',()=>{
  for(const short of [false,true]){
   const f=fixture(short,2),dir=short?-1:1;
   const a={...f.action,kind:'nativeTargetExit',nativeBracketConfirmed:true,dragMarketPrice:3780,marketPrice:3780};
-  for(const distance of [0,.1,1,5,500]){
-   const action={...a,dragPrice:3780-dir*distance,price:3780-dir*distance};
+  for(const distance of [0,.1,1,5,50,500]){
+   const drop=Number((3780-dir*distance).toFixed(1));
+   const action={...a,dragPrice:drop,price:drop};
    const cmd=preparePracticeCommand(action,f.original);
-   assert.deepEqual(cmd,{route:'Order/modify',body:{accountId,orderId:12,limitPrice:3780-dir},protectedClose:true,nativeTargetExit:true});
+   assert.deepEqual(cmd,{route:'Order/modify',body:{accountId,orderId:12,limitPrice:drop},protectedClose:true,nativeTargetExit:true});
+   const record={command:cmd,context:f.original,sentAt,orderId:12,acknowledged:true};
+   assert.equal(validRecoveryRecord(record,accountId,contractId,sentAt),true);
   }
-  // The intent was established at drop, but the quote used to derive
-  // the review price can move in the meantime.
-  const moved={...a,dragPrice:3780-dir*.1,marketPrice:3780-dir*.2};
-  assert.equal(preparePracticeCommand(moved,f.original).body.limitPrice,Number((3780-dir*1.2).toFixed(1)));
-  assert.throws(()=>preparePracticeCommand({...a,dragPrice:3780+dir*.1},f.original));
-  assert.throws(()=>preparePracticeCommand({...a,dragPrice:3780-dir*500,moveQuantity:2},f.original));
-  assert.throws(()=>preparePracticeCommand({...a,dragPrice:3780-dir*500,bookKey:'old'},f.original));
+  const drop=Number((3780-dir*.1).toFixed(1));
+  const moved={...a,dragPrice:drop,marketPrice:3780-dir*.2};
+  assert.equal(preparePracticeCommand(moved,f.original).body.limitPrice,drop);
+  for(const changed of [{dragPrice:3780+dir*.1},{dragPrice:3780-dir*.05},{dragPrice:NaN},{dragPrice:-1},{dragPrice:3780-dir*500,moveQuantity:2},{dragPrice:3780-dir*500,bookKey:'old'}])
+   assert.throws(()=>preparePracticeCommand({...a,...changed},f.original));
   const tight={...f.original,orders:f.original.orders.map(o=>o.type===4?{...o,stopPrice:3780-dir*.4}:o)};
-  assert.equal(preparePracticeCommand({...a,bookKey:nativeMoveBook(tight).key,dragPrice:3780-dir*500},tight).body.limitPrice,Number((3780-dir*.3).toFixed(1)));
-  const tooTight={...tight,orders:tight.orders.map(o=>o.type===4?{...o,stopPrice:3780-dir*.1}:o)};
-  assert.throws(()=>preparePracticeCommand({...a,bookKey:nativeMoveBook(tooTight).key,dragPrice:3780-dir*500},tooTight));
+  const beyond=3780-dir*500;
+  assert.equal(preparePracticeCommand({...a,bookKey:nativeMoveBook(tight).key,dragPrice:beyond},tight).body.limitPrice,beyond);
  }
 });
 
-test('distant chart exit never sends the drop price or silently reprices the confirmed limit',async()=>{
- const f=fixture(),a={...f.action,kind:'nativeTargetExit',nativeBracketConfirmed:true,dragPrice:3280,dragMarketPrice:3780};
- let mark=3780,sends=0;
- const engine=createPracticeExecution({read:async()=>f.original,now:()=>sentAt,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>mark,send:async(route,body)=>{sends++;assert.equal(route,'Order/modify');assert.equal(body.limitPrice,3779);return {success:true,errorCode:0};}});
- const reviewed=await engine.preview(a);assert.equal(reviewed.body.limitPrice,3779);assert.equal(sends,0);
- mark=3778;await assert.rejects(engine.confirmPracticeCommand(reviewed),/market changed/);assert.equal(sends,0);
- mark=3780;await engine.confirmPracticeCommand(await engine.preview(a));assert.equal(sends,1);
+test('fixed chart drop sends the reviewed price even when market moves before authorization and verifies exact pair',async()=>{
+ for(const short of [false,true]){
+  const f=fixture(short),dir=short?-1:1,drop=3780-dir*5;
+  const a={...f.action,kind:'nativeTargetExit',nativeBracketConfirmed:true,dragPrice:drop,dragMarketPrice:3780};
+  let mark=3780,sends=0,state=f.original,evidence=[];
+  const engine=createPracticeExecution({read:async()=>state,now:()=>sentAt,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>mark,authorizeMutation:async()=>{mark=3780-dir*6;return true;},readProtectedCloseEvidence:async()=>evidence,send:async(route,body)=>{
+   sends++;assert.equal(route,'Order/modify');assert.equal(body.limitPrice,drop);
+   const pair=state.orders.filter(o=>o.parentOrderId===10);
+   state={...state,positions:[{...state.positions[0],size:1}],orders:state.orders.filter(o=>o.parentOrderId!==10)};
+   evidence=[...state.orders,...pair.map(o=>o.type===1?{...o,status:2,fillVolume:1,limitPrice:drop,filledPrice:drop+dir*.1}:{...o,status:3})];
+   return {success:true,errorCode:0};}});
+  const reviewed=await engine.preview(a);assert.equal(reviewed.body.limitPrice,drop);assert.equal(sends,0);
+  await engine.confirmPracticeCommand(reviewed);assert.equal(sends,1);
+  assert.equal((await engine.reconcile({release:true})).outcome,'native-target-filled');
+ }
 });
-
 
 test('explicit chart release executes the prepared native target ticket without a popup and never uses the generic direct submit',async()=>{
  const {executeChartTargetRelease}=require('./practiceNativeUnitMove');
@@ -487,7 +494,7 @@ test('explicit chart release executes the prepared native target ticket without 
   const f=fixture(short),dir=short?-1:1;
   const a={...f.action,kind:'nativeTargetExit',nativeBracketConfirmed:true,dragPrice:3780-dir*500,dragMarketPrice:3780};
   let sends=0,active=true,mark=3780,authorizations=0,records=0;
-  const engine=createPracticeExecution({read:async()=>f.original,now:()=>sentAt,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>mark,authorizeMutation:async()=>{authorizations++;return true;},beforeSend:()=>{records++;},send:async(route,body)=>{sends++;assert.equal(route,'Order/modify');assert.equal(body.limitPrice,3780-dir);return {success:true,errorCode:0};}});
+  const engine=createPracticeExecution({read:async()=>f.original,now:()=>sentAt,durable:true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>mark,authorizeMutation:async()=>{authorizations++;return true;},beforeSend:()=>{records++;},send:async(route,body)=>{sends++;assert.equal(route,'Order/modify');assert.equal(body.limitPrice,a.dragPrice);return {success:true,errorCode:0};}});
   const options={active:()=>active,execute:ticket=>engine.confirmPracticeCommand(ticket)};
   const reviewed=await engine.preview(a);
   for(const changed of [{kind:'modify'},{moveQuantity:2},{dragPrice:undefined},{nativeBracketConfirmed:false}]){
@@ -496,10 +503,8 @@ test('explicit chart release executes the prepared native target ticket without 
   await assert.rejects(executeChartTargetRelease(a,{...reviewed,nativeTargetExit:false},options));
   active=false;await assert.rejects(executeChartTargetRelease(a,reviewed,options));assert.equal(sends,0);
   active=true;mark=3780-dir*2;
-  await assert.rejects(executeChartTargetRelease(a,reviewed,options),/market changed/);assert.equal(sends,0);assert.equal(records,0);
-  mark=3780;
-  const next=await engine.preview(a);
-  await executeChartTargetRelease(a,next,options);assert.equal(sends,1);assert.equal(records,1);assert.ok(authorizations>=1);
-  await assert.rejects(executeChartTargetRelease(a,next,options));assert.equal(sends,1);
+  await assert.rejects(executeChartTargetRelease({...a,dragPrice:a.dragPrice+dir},reviewed,options));assert.equal(sends,0);assert.equal(records,0);
+  await executeChartTargetRelease(a,reviewed,options);assert.equal(sends,1);assert.equal(records,1);assert.ok(authorizations>=1);
+  await assert.rejects(executeChartTargetRelease(a,reviewed,options));assert.equal(sends,1);
  }
 });

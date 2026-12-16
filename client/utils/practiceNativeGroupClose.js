@@ -91,8 +91,8 @@ function assess(ack,state,evidence,{cleanup=false,tradeVerified=false}={}){
  return {survivingGroups:survived.length,cancelledGroups:removed.length};
 }
 // Marketable-limit hypothesis, scoped to an exact existing one-contract TP.
-// Explicit bounded limit chosen by the operator; a last quote/trade is not
-// the executable bid/ask and can never guarantee a fill.
+// An exact chart drop can be outside the automatic-close price bounds.
+// Separate structural/terminal identity checks from automatic pricing.
 const MAX_EXIT_OFFSET_TICKS=20;
 const nativeTarget=ack=>ack?.command?.protectedClose===true&&ack.command.nativeTargetExit===true&&ack.command.route==='Order/modify';
 const priceTicks=(p,t)=>typeof p==='number'&&Number.isFinite(p)&&p>0&&Math.abs(p/t-Math.round(p/t))<1e-6?Math.round(p/t):null;
@@ -104,12 +104,19 @@ function targetGroup(c,b){
  const g=shape.groups.find(g=>g.target.id===b.orderId),level=priceTicks(b.limitPrice,c.tickSize);
  if(!g||level===null)return null;
  const old=priceTicks(g.target.limitPrice,c.tickSize),stop=priceTicks(g.stop.stopPrice,c.tickSize);
- if(old===null||stop===null||(shape.position.type===1?!(stop<level&&level<old):!(old<level&&level<stop)))return null;
+ // The original pair must be intact. The requested TP must move toward
+ // an exit, but the provider decides whether its new level is permissible.
+ // This helper also validates recovery and terminal evidence; it never
+ // authorizes an automatic price or an additional mutation.
+ if(old===null||stop===null||!Number.isSafeInteger(level)||(shape.position.type===1?!(level<old):!(old<level)))return null;
  return g;
 }
 function targetPriceValid(c,b,market){
  const g=targetGroup(c,b);
  if(!g||typeof market!=='number'||!Number.isFinite(market)||market<=0)return false;
+ // Preserve the original bounds and paired-stop geometry for generated
+ // close prices and legacy reviewed exits, not explicit chart drops.
+ if(c.positions[0].type===1?b.limitPrice<=g.stop.stopPrice:b.limitPrice>=g.stop.stopPrice)return false;
  const distance=(c.positions[0].type===1?market-b.limitPrice:b.limitPrice-market)/c.tickSize;
  return distance>=1-1e-6&&distance<=MAX_EXIT_OFFSET_TICKS+1e-6;
 }

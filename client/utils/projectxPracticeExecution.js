@@ -251,7 +251,8 @@ function preparePracticeCommand(action,context){
   }else body={accountId,orderId:action.orderId,limitPrice:checkedPrice(action.price,tickSize)};
   const group=nativeGroupClose.targetGroup(context,body);
   const expected=Object.hasOwn(action,'bookKey')?action.previousPrice:action.expectedPrice;
-  if(!group||expected!==group.target.limitPrice||!nativeGroupClose.targetPriceValid(context,body,action.marketPrice))fail('Native target exit requires an exact unchanged one-contract linked TP, complete group coverage and a bounded reviewed limit.');
+  const fixedDrop=Object.hasOwn(action,'bookKey')&&Object.hasOwn(action,'dragPrice');
+  if(!group||expected!==group.target.limitPrice||(!fixedDrop&&!nativeGroupClose.targetPriceValid(context,body,action.marketPrice)))fail('Native target exit requires an exact unchanged one-contract linked TP, complete group coverage and a valid reviewed limit.');
   return {route:'Order/modify',body,protectedClose:true,nativeTargetExit:true};
  }
  if(action.kind==='protectedReduce'){
@@ -542,7 +543,8 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    if(snapshotFingerprint(context)!==entry.fingerprint||canonical(command)!==canonical(ticket)||!entry.safetyReview&&requiresCancellationReview(entry.action,context))fail('Account or order state changed. Review again.');
    if(!checkedNative&&!checkedClose&&(command.nativeGroupClose===true||command.nativeTargetExit===true||command.nativeUnitMove===true)&&await verifyNativeClose?.(context,{nativeMove:command.nativeUnitMove===true,nativeTarget:command.nativeTargetExit===true})!==true)fail('Native group parent evidence or account state changed. No order sent.');
    if(!checkedUnit&&command.nativeUnitEntry===true&&await verifyNativeUnit?.(context)!==true)fail('Native unit parent evidence or account state changed. No order sent.');
-   return await sendValidated(command,context,Math.min(entry.until,batchUntil),started,stateDone,undefined,undefined,undefined,closeBaseline!==null);
+   const fixedDrop=entry.action.kind==='nativeTargetExit'&&Object.hasOwn(entry.action,'bookKey')&&Object.hasOwn(entry.action,'dragPrice');
+   return await sendValidated(command,context,Math.min(entry.until,batchUntil),started,stateDone,undefined,undefined,undefined,closeBaseline!==null,fixedDrop);
   }finally{busy=false;}
  }
  // The guard owns the exclusive submission lock for the entire direct path.
@@ -599,7 +601,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    return {...result,preflightSource:'websocket-chain'};
   }finally{busy=false;}
  }
- async function sendValidated(command,context,until,started,stateDone,allowDirect,validateFast,predecessorProof,wholeClose=false){
+ async function sendValidated(command,context,until,started,stateDone,allowDirect,validateFast,predecessorProof,wholeClose=false,fixedDrop=false){
    // Verify the current RR browser grant before creating a durable attempt.
    // A denial here is known not to have reached the provider.
    const authStarted=clock();
@@ -633,7 +635,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
     command=refreshed;
    }else if(command.nativeTargetExit===true){
     const mark=getTrailMarketPrice?.();
-    if(!nativeGroupClose.targetPriceValid(context,command.body,mark))fail('Native target limit or current market changed. No order sent.');
+    if(fixedDrop?!nativeGroupClose.targetGroup(context,command.body):!nativeGroupClose.targetPriceValid(context,command.body,mark))fail('Native target limit or current market changed. No order sent.');
     // Observe the quote independently. Never reprice a fixed drag.
     try{
      const quote=freshExecutableQuote(getCloseQuoteObservation?.(),context.contractId,now());
