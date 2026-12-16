@@ -89,7 +89,7 @@ function createAutomatedScenario({source,adapter,active,mark,clock=()=>performan
     trace.record('preview-end',{operation,route:reviewed.route,durationMs:clock()-at});
     phase='confirm';if(!canSend())stop('Run or market changed before confirmation.');
     trace.record('submit-start',{operation,route:reviewed.route});
-    const ack=await adapter.confirm(reviewed);phase='reconcile';limit=null;
+    const ack=await adapter.submitReviewed(reviewed);phase='reconcile';limit=null;
     if(ack?.acknowledged!==true)stop('Acknowledgement missing. Do not resend.');
     trace.record('ack',{operation,acknowledged:true,...ack.timings,actionToAckMs:clock()-at});
     // If stopped while a request was in flight, still attempt the ordinary

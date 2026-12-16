@@ -22,7 +22,7 @@ function fixture(source=SAMPLE,{onSend,onPreview,onRead,foreign=false}={}){
   await onSend?.({runner,route,state,setState:v=>{state=v;}});
   return {success:true,errorCode:0,orderId:42};
  }});
- runner=createAutomatedScenario({source,trace,clock:now,mark:()=>3700,active:()=>auth,setOperation:x=>{operation=x;},adapter:{locked:engine.locked,readBook:read,preview:async action=>{const ticket=await engine.preview(action);onPreview?.({runner,setState:v=>{state=v;}});return ticket;},confirm:engine.confirmPracticeCommand,reconcile:()=>engine.reconcile({release:true}),diagnostic:engine.diagnostic}});
+ runner=createAutomatedScenario({source,trace,clock:now,mark:()=>3700,active:()=>auth,setOperation:x=>{operation=x;},adapter:{locked:engine.locked,readBook:read,preview:async action=>{const ticket=await engine.preview(action);onPreview?.({runner,setState:v=>{state=v;}});return ticket;},submitReviewed:engine.confirmPracticeCommand,reconcile:()=>engine.reconcile({release:true}),diagnostic:engine.diagnostic}});
  return {runner,sent,trace,engine,revoke:()=>{auth=false;},state:()=>state};
 }
 test('automated plan is finite immutable data, starts and ends flat and rejects extra fields',()=>{
