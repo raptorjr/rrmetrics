@@ -1,11 +1,14 @@
 // Explicit per-entry Auto OCO, never a Position Bracket mode switch.
 // Public gateway accepts tick distances and native stop type 4 or 5.
-// RR uses the stricter Topstep UI minimum and a bounded local maximum.
+// Retain the minimum and integer validation. Fixed offsets have no RR
+// maximum; the provider decides acceptance. Trailing stops retain their
+// existing separate limit.
 const MIN_BRACKET_TICKS=6,MAX_BRACKET_TICKS=1000;
-const validTicks=v=>Number.isSafeInteger(v)&&v>=MIN_BRACKET_TICKS&&v<=MAX_BRACKET_TICKS;
+const validTicks=v=>Number.isSafeInteger(v)&&v>=MIN_BRACKET_TICKS;
+const validStopTicks=(v,type)=>validTicks(v)&&(type!==5||v<=MAX_BRACKET_TICKS);
 const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
 function bracketFields(b){
- if(!b||b.mode!=='auto-oco'||!validTicks(b.stopTicks)||!validTicks(b.targetTicks)||!['fixed','trailing'].includes(b.stopKind??'fixed'))return null;
+ if(!b||b.mode!=='auto-oco'||!validStopTicks(b.stopTicks,b.stopKind==='trailing'?5:4)||!validTicks(b.targetTicks)||!['fixed','trailing'].includes(b.stopKind??'fixed'))return null;
  return {stopLossBracket:{ticks:b.stopTicks,type:b.stopKind==='trailing'?5:4},takeProfitBracket:{ticks:b.targetTicks,type:1}};
 }
 // UI uses positive distances. The provider expects signed offsets from
@@ -20,7 +23,7 @@ function signedBracketFields(b,side){
 function validBracketBody(b,{allowLegacyUnsigned=true}={}){
  if(!b||![0,1].includes(b.side)||![4,5].includes(b.stopLossBracket?.type)||b.takeProfitBracket?.type!==1)return false;
  const stop=b.stopLossBracket.ticks,target=b.takeProfitBracket.ticks;
- if(typeof stop!=='number'||typeof target!=='number'||!validTicks(Math.abs(stop))||!validTicks(Math.abs(target)))return false;
+ if(typeof stop!=='number'||typeof target!=='number'||!validStopTicks(Math.abs(stop),b.stopLossBracket.type)||!validTicks(Math.abs(target)))return false;
  const direction=b.side===0?1:-1;
  return Math.sign(stop)===-direction&&Math.sign(target)===direction||allowLegacyUnsigned&&stop>0&&target>0;
 }

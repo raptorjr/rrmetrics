@@ -33,3 +33,5 @@ test('suspended preference reads release the ticket and never replay a save',asy
 });
 
 test('native bracket preference restores only explicit validated distances, never provider attestation',()=>{const {restoredNativeEntry}=require('./orderTicketPreferences');const cfg={enabled:true,stopTicks:20,targetTicks:40};assert.deepEqual(restoredNativeEntry({live:{MGC:{nativeEntry:cfg}}},'MGC'),cfg);assert.equal(restoredNativeEntry({live:{MGC:{nativeEntry:{...cfg,confirmed:true}}}},'MGC'),null);assert.equal(restoredNativeEntry({live:{MGC:{nativeEntry:{...cfg,stopTicks:0}}}},'MGC'),null);});
+
+test('large fixed native distances restore without truncation',()=>{const {restoredNativeEntry}=require('./orderTicketPreferences');const cfg={enabled:true,stopTicks:1835,targetTicks:7340};assert.deepEqual(restoredNativeEntry({live:{MGC:{nativeEntry:cfg}}},'MGC'),cfg);});

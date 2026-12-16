@@ -22,3 +22,12 @@ test('explicit close-one selects farthest linked stop, retains bounded price and
  for(const patch of [{orders:orders.slice(1)},{orders:orders.map(o=>({...o,providerStatus:8}))},{orders:orders.map(o=>({...o,linkedOrderId:null}))},{price:98}])assert.equal(nativeCloseUnitAction({...state,...patch}),null);
  const short=nativeCloseUnitAction({...state,position:{...position,direction:'short'},orders:orders.map(o=>({...o,direction:'long',rawPrice:o.providerType===1?96:102}))});assert.equal(short.price,101.75);
 });
+
+test('normal Practice native entry preserves large explicit fixed bracket distances',()=>{
+ const nativeEntry={enabled:true,stopTicks:1835,targetTicks:7340};
+ assert.equal(validNativeEntryPreference(nativeEntry),true);
+ for(const direction of ['long','short']){
+  const action=nativeEntryAction({...base,nativeEntry},{...draft,direction});
+  assert.equal(action.brackets.stopTicks,1835);assert.equal(action.brackets.targetTicks,7340);
+ }
+});

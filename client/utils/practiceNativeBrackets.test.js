@@ -7,9 +7,9 @@ const parent={id:42,accountId,contractId,type:1,side:0,size:2,status:1,fillVolum
 const stop={id:43,accountId,contractId,type:4,side:1,size:2,status:8,parentOrderId:42,linkedOrderId:44,fillVolume:0,stopPrice:3779};
 const target={...stop,id:44,type:1,linkedOrderId:43,limitPrice:3782,stopPrice:null};
 const match=(patch={})=>bracketChildrenMatch({body,parent,children:[stop,target],tickSize,...patch});
-test('native fixed/trailing bracket fields are bounded tick counts, not price levels',()=>{
+test('native fixed bracket distances have no local upper cap; trailing stops retain their bound',()=>{
  assert.deepEqual(bracketFields({mode:'auto-oco',stopTicks:6,targetTicks:1000,stopKind:'trailing'}),{stopLossBracket:{ticks:6,type:5},takeProfitBracket:{ticks:1000,type:1}});
- for(const value of [0,5,6.5,1001,'10',NaN])assert.equal(bracketFields({mode:'auto-oco',stopTicks:value,targetTicks:20}),null);
+ for(const value of [0,5,6.5,Number.MAX_SAFE_INTEGER+1,'10',NaN,Infinity])assert.equal(bracketFields({mode:'auto-oco',stopTicks:value,targetTicks:20}),null);
  assert.equal(bracketFields({mode:'position',stopTicks:10,targetTicks:20}),null);
  assert.equal(bracketFields({mode:'auto-oco',stopTicks:10,targetTicks:20,stopKind:'other'}),null);
  assert.equal(bracketEntryPriceValid(body,3781),true);assert.equal(bracketEntryPriceValid(body,3780),false);
@@ -47,9 +47,25 @@ test('wire offsets use entry direction, but legacy unsigned records remain read-
  assert.equal(validBracketBody(signed,{allowLegacyUnsigned:false}),true);assert.equal(match({body:signed}),true);
  const short={...body,side:1,...signedBracketFields(draft,1)};
  assert.equal(match({body:short,parent:{...parent,side:1},children:[{...stop,side:0,stopPrice:3781},{...target,side:0,limitPrice:3778}]}),true);
- assert.equal(validBracketBody({...signed,stopLossBracket:{type:4,ticks:-1001}}),false);
+ assert.equal(validBracketBody({...signed,stopLossBracket:{type:4,ticks:-1001}}),true);
+ assert.equal(validBracketBody({...signed,stopLossBracket:{type:5,ticks:-1001}}),false);
  assert.equal(validBracketBody({...signed,takeProfitBracket:{type:1,ticks:-20}}),false);
  assert.equal(validBracketBody({...short,stopLossBracket:{type:4,ticks:-10}}),false);
  const trail={...body,...signedBracketFields({...draft,stopKind:'trailing'},0)};
  assert.equal(match({body:trail,children:[{...stop,type:5,trailPrice:1},target]}),true);
+});
+
+ test('large fixed distances survive signed payload and exact native child verification on both sides',()=>{
+ for(const side of [0,1]){
+  const direction=side===0?1:-1,stopTicks=1835,targetTicks=7340;
+  const draft={mode:'auto-oco',stopTicks,targetTicks,stopKind:'fixed'};
+  const fields=signedBracketFields(draft,side),wire={...body,side,...fields};
+  assert.deepEqual(fields,{stopLossBracket:{ticks:-direction*stopTicks,type:4},takeProfitBracket:{ticks:direction*targetTicks,type:1}});
+  assert.equal(validBracketBody(wire,{allowLegacyUnsigned:false}),true);
+  const children=[{...stop,side:1-side,stopPrice:3780-direction*stopTicks*tickSize},{...target,side:1-side,limitPrice:3780+direction*targetTicks*tickSize}];
+  assert.equal(match({body:wire,parent:{...parent,side},children}),true);
+  assert.equal(match({body:wire,parent:{...parent,side},children:[children[0],{...children[1],limitPrice:children[1].limitPrice+tickSize}]}),false);
+  assert.equal(bracketFields({...draft,stopKind:'trailing'}),null);
+  assert.equal(bracketFields({...draft,stopKind:'trailing',stopTicks:1000}).takeProfitBracket.ticks,targetTicks);
+ }
 });

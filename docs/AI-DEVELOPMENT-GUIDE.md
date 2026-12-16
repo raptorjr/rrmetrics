@@ -622,3 +622,6 @@ See E-CHART-11. Chart drag uses the reviewed context and exact parent checks bef
 
 ### Explicit chart TP release
 Owner-selected tick-aligned TP drop is authoritative for an explicit one-contract cross-market release, rather than the old derived nominal offset. Preserve exact child, parent, whole-book and terminal verification; provider acceptance is independent. Automatic whole-close prices remain bounded. Other native move topology/stop-crossing behavior is unchanged pending separate verification. See E-CHART-12.
+
+### Fixed Auto OCO distance feasibility
+The owner requested removing the arbitrary fixed bracket 1000-tick ceiling for a controlled Practice test. UI, signed payload, exact child verification/recovery and authenticated preference validation permit positive safe integer fixed offsets >=6. Trailing stop and automatic close bounds unchanged; no dormant or hidden order implementation. See E-BRACKET-DISTANCE.
