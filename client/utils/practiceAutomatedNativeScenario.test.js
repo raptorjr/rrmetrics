@@ -1,0 +1,61 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const {parseAutomatedScenario,compileStep,scenarioBookKey,createAutomatedScenario}=require('./practiceAutomatedScenario');
+const {createTradingRecorder}=require('./tradingDiagnostics');
+const {preparePracticeCommand}=require('./projectxPracticeExecution');
+const {nativeMoveBook}=require('./practiceNativeUnitMove');
+const accountId=7,contractId='CON.F.US.MGC.G27',accounts=[{id:accountId,name:'PRACTICE',simulated:true,canTrade:true,isVisible:true}];
+const base={accountId,contractId,accounts,tickSize:.1,activeContract:true,positions:[],orders:[]};
+const src=(side='buy',qty=2)=>JSON.stringify({schema:'rr-practice-automated-v1',name:'Native fixture',steps:[...Array.from({length:qty},()=>({op:'nativeEntry',side,stopTicks:300,targetTicks:300})),{op:'nativeMove',exitKind:'target',offsetTicks:150},{op:'nativeMove',exitKind:'stop',offsetTicks:150},...Array.from({length:qty},()=>({op:'nativeExit'}))]});
+test('native finite scenario requires explicit attestation, same side, at most two units and a flat ending',()=>{
+ const plan=parseAutomatedScenario(src());assert.equal(plan.steps.length,6);
+ assert.throws(()=>compileStep(plan.steps[0],base,3700),/attested/);
+ assert.throws(()=>compileStep(plan.steps[0],{...base,contractId:'CON.F.US.MNQ.Z26'},3700,{nativeAttested:true}),/attested/);
+ const action=compileStep(plan.steps[0],base,3700,{nativeAttested:true}).action;
+ assert.equal(preparePracticeCommand({...action,customTag:'rrp-fixture'},base).nativeUnitEntry,true);
+ for(const steps of [[...plan.steps.slice(0,2),{op:'nativeEntry',side:'buy',stopTicks:300,targetTicks:300},...plan.steps.slice(4)],[plan.steps[0],{...plan.steps[1],side:'sell'},...plan.steps.slice(2)],plan.steps.slice(0,-1),[plan.steps[0],{op:'marketClose'}],[{...plan.steps[0],stopTicks:10000},{op:'nativeExit'}]])assert.throws(()=>parseAutomatedScenario(JSON.stringify({...plan,steps})));
+});
+function fixture(side,qty,alter){
+ let state={...base},nextId=20,at=0,run,last,mutations=[];
+ const trace=createTradingRecorder({wall:()=>at,mono:()=>at});
+ const adapter={locked:()=>false,readBook:async()=>state,preview:async a=>{last=a;return preparePracticeCommand({...a,customTag:'rrp-fixture'},state);},submitReviewed:async ticket=>{
+  assert.ok(run.canSend());at+=10;mutations.push(ticket.route);const b=ticket.body;
+  let orderId;
+  if(ticket.nativeUnitEntry){
+   const parentId=nextId++,sl=nextId++,tp=nextId++,dir=b.side===0?1:-1;
+   orderId=parentId;
+   const row={accountId,contractId,parentOrderId:parentId,side:1-b.side,size:1,status:1,fillVolume:0};
+   state={...state,positions:[{id:99,accountId,contractId,type:b.side===0?1:2,size:(state.positions[0]?.size??0)+1,averagePrice:3700}],orders:[...state.orders,{...row,id:sl,type:4,linkedOrderId:tp,stopPrice:3700-dir*30},{...row,id:tp,type:1,linkedOrderId:sl,limitPrice:3700+dir*30}]};
+  }else if(ticket.nativeUnitMove){state={...state,orders:state.orders.map(o=>o.id===b.orderId?{...o,...(o.type===1?{limitPrice:b.limitPrice}:{stopPrice:b.stopPrice})}:o)};}
+  else if(ticket.nativeTargetExit){
+   const parentId=state.orders.find(o=>o.id===b.orderId).parentOrderId;
+   const size=state.positions[0].size-1;
+   state={...state,orders:state.orders.filter(o=>o.parentOrderId!==parentId),positions:size?[{...state.positions[0],size}]:[]};
+  }else assert.fail('Unexpected route');
+  if(alter)state=alter(state,last,mutations.length);
+  return {acknowledged:true,orderId,timings:{providerMs:10,stateMs:3,authorizationMs:2}};
+ },reconcile:async()=>({locked:false,outcome:{nativeUnitEntry:'native-unit-filled',nativeUnitMove:'native-unit-moved',nativeTargetExit:'native-target-filled'}[last.kind],state})};
+ run=createAutomatedScenario({source:src(side,qty),adapter,active:()=>true,mark:()=>3700,nativeAttested:true,trace,clock:()=>at});
+ return {run,mutations};
+}
+test('native scenario compiles and validates real guarded command shapes for one and two units in both directions (mock outcomes)',async()=>{
+ for(const side of ['buy','sell'])for(const qty of [1,2]){
+  const f=fixture(side,qty),res=await f.run.run();assert.equal(res.status,'passed',JSON.stringify(res));assert.equal(f.mutations.length,2*qty+2);assert.equal(res.steps.at(-1).workingOrders,0);assert.equal(res.steps.at(-1).currentQuantity,0);assert.equal(res.steps[0].authorizationMs,2);
+ }
+});
+test('missing link, wrong parent or unexpected fill halts native scenario before another mutation',async()=>{
+ for(const change of [s=>({...s,orders:s.orders.map(o=>({...o,linkedOrderId:null}))}),s=>({...s,orders:s.orders.map(o=>({...o,parentOrderId:987}))}),s=>({...s,orders:s.orders.slice(1)})]){
+  const f=fixture('buy',2,(s,a,n)=>n===1?change(s):s);
+  assert.equal((await f.run.run()).status,'stopped');assert.equal(f.mutations.length,1);
+ }
+});
+test('native scenario book fence forbids changed child, foreign scope, and direct market close',()=>{
+ const p={id:99,accountId,contractId,type:1,size:1,averagePrice:3700};
+ const row={accountId,contractId,parentOrderId:20,side:1,size:1,status:1,fillVolume:0};
+ const book={...base,positions:[p],orders:[{...row,id:21,type:4,linkedOrderId:22,stopPrice:3670},{...row,id:22,type:1,linkedOrderId:21,limitPrice:3730}]};
+ assert.ok(nativeMoveBook(book));assert.ok(scenarioBookKey(book));
+ const a=compileStep({op:'nativeMove',exitKind:'target',offsetTicks:150},book,3700,{nativeAttested:true}).action;
+ assert.equal(preparePracticeCommand(a,book).nativeUnitMove,true);
+ assert.throws(()=>preparePracticeCommand(a,{...book,orders:book.orders.map(o=>o.id===22?{...o,limitPrice:3740}:o)}),/scenario book changed/);
+ assert.throws(()=>preparePracticeCommand({kind:'close',positionId:99,scenarioBookKey:scenarioBookKey(book)},book),/Working orders/);
+ assert.equal(scenarioBookKey({...book,orders:book.orders.map(o=>({...o,contractId:'CON.F.US.MNQ.Z26'}))}),null);
+});
