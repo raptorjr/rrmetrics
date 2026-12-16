@@ -1576,3 +1576,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Practice native fixed Auto OCO TP/SL distances no longer have RR's 1000-tick ceiling; provider acceptance and exact child verification remain mandatory. Saved preferences preserve the same distances. Trailing stop and automatic close bounds unchanged.
 
 - Experimental Practice MGC compact native brackets: verified distant legs compacted on chart with TP/SL position handles; provider orders remain visible in account details. Existing native add, reviewed one-unit reduction and close paths retained.
+
+- Trading Diagnostics: pasteable guided Practice scenarios (version 1 JSON), recording and evidence matching with per-step timing and compact result export. No automated provider orders; independent account/cleanup checks and existing trading guards retained. Experimental and pending physical acceptance.
