@@ -56,4 +56,46 @@ function nativeMoveIntent(book,payload,split){
  // independently snap a released intent to a different existing price.
  return {bookKey:o.meta.nativeBookKey,exitKind:o.meta.nativeRole==='TP'?'target':'stop',previousPrice:o.price,price:payload.newPrice,quantity:o.quantity,moveQuantity:split?payload.moveQuantity:o.quantity};
 }
-module.exports={aggregateNativeUnitOrders,enableNativeUnitDrag,nativeMoveIntent};
+// Session-local, Practice-only presentation of explicitly verified distant
+// native orders. A price alone never establishes a standby identity.
+const STANDBY_TICKS=10000,REVEAL_TICKS=1000;
+function verifiedStandbyRecord(state,parentId,body){
+ if(!state||!Number.isSafeInteger(parentId)||parentId<=0||body?.stopLossBracket?.type!==4||body.takeProfitBracket?.type!==1||Math.abs(body.stopLossBracket.ticks)!==STANDBY_TICKS||Math.abs(body.takeProfitBracket.ticks)!==STANDBY_TICKS)return null;
+ const book=nativeMoveBook(state),g=book?.units.find(g=>g.parentId===parentId);
+ if(!g||state.accountId!==body.accountId||state.contractId!==body.contractId)return null;
+ return {accountId:state.accountId,contractId:state.contractId,positionId:book.shape.position.id,parentId,stopId:g.stop.id,stopPrice:g.stop.stopPrice,targetId:g.target.id,targetPrice:g.target.limitPrice};
+}
+function compactNativeUnitOrders(book,records,mark){
+ if(!book?.nativeUnitAggregate||!book.fresh||!Array.isArray(records)||!Number.isFinite(mark)||mark<=0)return book;
+ const p=book.positions[0],dir=p.side==='buy'?1:-1,tick=book.nativeTickSize;
+ const activeRecords=records.filter(r=>p.id==='provider:'+r.accountId+':position:'+r.positionId&&book.contractId===r.contractId);
+ const hidden=book.orders.filter(o=>{
+  const role=o.meta.nativeRole==='TP'?'target':'stop';
+  // Never suppress a mixed-price aggregate or a nearby working order.
+  return dir*(o.price-mark)*(role==='target'?1:-1)>REVEAL_TICKS*tick&&o.meta.memberIds.every(id=>activeRecords.some(r=>r[role+'Id']===id&&r[role+'Price']===o.price));
+ });
+ if(!hidden.length)return book;
+ // If a verified original leg is approaching market, reveal the entire
+ // book instead of pretending the standby protection is still distant.
+ if(book.orders.some(o=>{const role=o.meta.nativeRole==='TP'?'target':'stop';return o.meta.memberIds.some(id=>activeRecords.some(r=>r[role+'Id']===id&&r[role+'Price']===o.price))&&!hidden.includes(o);}))return book;
+ const visible=book.orders.filter(o=>!hidden.includes(o)),single=p.quantity===1;
+ const pos={...p,id:'rr-compact:'+p.id+':'+book.orders[0].meta.nativeBookKey};
+ // For a single unit use the chart's native position protection handles.
+ // For multiple units retain the ordinary aggregate order lines.
+ if(single)for(const o of visible)pos[o.meta.nativeRole==='TP'?'takeProfit':'stopLoss']=o.price;
+ return {...book,nativeCompact:true,nativeCompactOriginalPositionId:p.id,nativeCompactAllOrders:book.orders,nativeCompactHidden:hidden,positions:[pos],orders:single?[]:visible};
+}
+function compactPositionMoveIntent(book,payload,mark){
+ if(!book?.nativeCompact||!book.nativeUnitMoveEditable||!book.fresh||payload?.positionId!==book.positions[0]?.id||!Number.isFinite(mark)||mark<=0)return null;
+ const fields=['takeProfit','stopLoss'].filter(k=>Object.hasOwn(payload,k));
+ if(fields.length!==1||!Number.isFinite(payload[fields[0]])||payload[fields[0]]<=0)return null;
+ const kind=fields[0]==='takeProfit'?'target':'stop',role=kind==='target'?'TP':'SL',dir=book.positions[0].side==='buy'?1:-1;
+ // With more than one unit each gesture activates one exact standby leg.
+ // Rank/freshness and terminal execution remain the direct engine's job.
+ const eligible=(book.positions[0].quantity===1?book.nativeCompactAllOrders:book.nativeCompactHidden).filter(o=>o.meta.nativeRole===role);
+ const source=eligible.slice().sort((a,b)=>kind==='target'?dir*(a.price-b.price):dir*(b.price-a.price))[0];
+ if(!source||payload[fields[0]]===source.price)return null;
+ return {bookKey:source.meta.nativeBookKey,exitKind:kind,previousPrice:source.price,price:payload[fields[0]],quantity:source.quantity,moveQuantity:1};
+}
+
+module.exports={aggregateNativeUnitOrders,enableNativeUnitDrag,nativeMoveIntent,verifiedStandbyRecord,compactNativeUnitOrders,compactPositionMoveIntent,STANDBY_TICKS};

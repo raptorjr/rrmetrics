@@ -1574,3 +1574,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Explicit native cross-market TP chart releases send the exact selected tick-aligned drop instead of deriving a ten-tick target. No automatic-close offset restriction on this manually selected price; fresh identity/authorization and independent verification retained. Automatic whole-close pricing and other native move topology safeguards unchanged. Practice acceptance pending.
 
 - Practice native fixed Auto OCO TP/SL distances no longer have RR's 1000-tick ceiling; provider acceptance and exact child verification remain mandatory. Saved preferences preserve the same distances. Trailing stop and automatic close bounds unchanged.
+
+- Experimental Practice MGC compact native brackets: verified distant legs compacted on chart with TP/SL position handles; provider orders remain visible in account details. Existing native add, reviewed one-unit reduction and close paths retained.

@@ -625,3 +625,6 @@ Owner-selected tick-aligned TP drop is authoritative for an explicit one-contrac
 
 ### Fixed Auto OCO distance feasibility
 The owner requested removing the arbitrary fixed bracket 1000-tick ceiling for a controlled Practice test. UI, signed payload, exact child verification/recovery and authenticated preference validation permit positive safe integer fixed offsets >=6. Trailing stop and automatic close bounds unchanged; no dormant or hidden order implementation. See E-BRACKET-DISTANCE.
+
+### Compact position bracket Practice experiment
+See E-COMPACT-PRACTICE. MGC only, explicit session opt-in, real fixed native 10,000-tick pair per unit, exact verified child identity before chart compaction; account order details remain authoritative. No durable cross-device presentation or unattended repricing. Owner Practice acceptance pending.

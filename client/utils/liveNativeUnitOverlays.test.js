@@ -66,3 +66,19 @@ test('native merge preview uses the same direct planner and forwards the exact s
   assert.equal(next.nativeMergeAllowed(src,dest,1,3780),false);
  }
 });
+
+ test('compact Practice projection hides only explicitly recorded distant legs, retains exact native intent and exposes nearby or unknown legs',()=>{
+ const {compactNativeUnitOrders,compactPositionMoveIntent}=require('./liveNativeUnitOverlays');
+ const {snapshot,project}=fixture(true);const one={...snapshot,positions:[{...snapshot.positions[0],size:1}],orders:snapshot.orders.slice(0,2).map(o=>o.type===4?{...o,stopPrice:4780}:{...o,limitPrice:2780})};
+ const grouped=enableNativeUnitDrag(aggregate(project(one),one),true),record={accountId,contractId,positionId:77,parentId:10,stopId:11,stopPrice:4780,targetId:12,targetPrice:2780};
+ assert.equal(compactNativeUnitOrders(grouped,[],3780),grouped);
+ const compact=compactNativeUnitOrders(grouped,[record],3780);
+ assert.equal(compact.nativeCompact,true);assert.equal(compact.orders.length,0);assert.equal(compact.nativeCompactAllOrders.length,2);assert.equal(compact.nativeCompactHidden.length,2);
+ const intent=compactPositionMoveIntent(compact,{positionId:compact.positions[0].id,takeProfit:3770},3780);
+ assert.equal(intent.previousPrice,2780);assert.equal(intent.price,3770);assert.equal(intent.moveQuantity,1);
+ assert.equal(compactPositionMoveIntent(compact,{positionId:'old',takeProfit:3770},3780),null);
+ assert.equal(compactPositionMoveIntent(compact,{positionId:compact.positions[0].id,stopLoss:null},3780),null);
+ assert.equal(compactNativeUnitOrders(grouped,[record],4700),grouped);
+ const moved={...one,orders:one.orders.map(o=>o.type===1?{...o,limitPrice:3770}:o)};const current=enableNativeUnitDrag(aggregate(project(moved),moved),true),mixed=compactNativeUnitOrders(current,[record],3780);
+ assert.equal(mixed.positions[0].takeProfit,3770);assert.equal(mixed.positions[0].stopLoss,undefined);
+ });
