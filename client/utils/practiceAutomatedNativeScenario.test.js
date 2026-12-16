@@ -84,6 +84,6 @@ test('late exact native exit proof annotates stopped scenario without changing s
  const proof={outcome:'native-target-filled',locked:false},diagnostic={nativeTargetExit:true,outcome:proof.outcome,singlePairExitObserved:true,previousQuantity:1,currentQuantity:0,accountWorkingOrders:0,accountOpenPositions:0},key=pendingScenarioExitKey(result,record);assert.ok(key);
  const late=lateScenarioResult(result,key,record,proof,diagnostic,2100);
  assert.deepEqual(late,{...result,lateVerification:{outcome:'native-target-filled',elapsedAfterStopMs:2100,currentQuantity:0,workingOrders:0}});
- assert.equal(result.lateVerification,undefined);assert.equal(late.steps[1].status,'stopped');
+ assert.equal(result.lateVerification,undefined);assert.equal(late.steps.at(-1).status,'stopped');
  for(const [r,p,d] of [[{...record,sentAt:1001},proof,diagnostic],[record,{...proof,locked:true},diagnostic],[record,proof,{...diagnostic,accountWorkingOrders:1}],[record,{...proof,outcome:'flat-confirmed'},diagnostic],[record,proof,null]])assert.equal(lateScenarioResult(result,key,r,p,d,2100),null);
 });
