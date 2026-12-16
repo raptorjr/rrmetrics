@@ -126,3 +126,40 @@ test('historical native close verifier requires all original zero-fill cancellat
  assert.equal((await engine.reconcile({release:true})).locked,false);
  assert.equal(verified,1);assert.equal(sends,0);
 });
+
+test('rejected stop crossing leaves the existing book unchanged; separate manual close is not a native child exit',async()=>{
+ const {createNativeGroupInspector}=require('./practiceNativeGroupInspector');
+ const {assessTarget}=require('./practiceNativeGroupClose');
+ const g=group(5,'Buy'),closing=group(6,'Sell'),o=createOrderProjection(),p=createPositionProjection(),base=snapshot();
+ const apply=(rows,ms)=>assert.equal(o.apply(base,rows.map(([r,s])=>orderEvent(r,s,ms)),at+ms),true);
+ const current=()=>canonical(p.project(o.project(base)).snapshots[0]);
+ apply([[g.S,8]],0);
+ apply([[g.T,8],[g.M,6],[g.M,2],[g.S,1],[g.T,1]],31);
+ p.apply(base,[{...posEvent(1),position:{...position(1),side:'Long'}}]);
+ const original=current();
+ assert.equal(groupShape(original).status,'candidate');
+ const exact=new Map(original.orders.map(r=>[r.id,r]));
+ const parent=orderEvent(g.M,2,31).terminalDetails;
+ exact.set(parent.id,{...parent,accountId,side:0,updateTimestamp:new Date(parent.updatedAt).toISOString()});
+ const inspect=createNativeGroupInspector({read:async()=>current(),lookup:async id=>exact.get(id)});
+ assert.equal((await inspect()).status,'complete-one-contract-groups');
+ // A reported UI rejection without accepted provider receipts is not a
+ // cancellation, trigger or amendment. Do not synthesize an order event.
+ assert.deepEqual(current(),original);
+ assert.equal(o.receipt(accountId,g.S.id).status,1);
+ assert.equal(o.receipt(accountId,g.S.id).details.stopPrice,g.S.stopPrice);
+ assert.equal((await inspect()).transition.singlePairExitObserved,false);
+ apply([[closing.M,6]],71837);
+ apply([[closing.M,2],[g.S,3],[g.T,3]],71864);
+ p.apply(base,[posEvent(0)]);
+ for(const old of original.orders)exact.set(old.id,{...old,status:3,fillVolume:0,updateTimestamp:new Date(at+71864).toISOString()});
+ const flat=current(),observed=await inspect();
+ assert.equal(observed.status,'flat');
+ assert.equal(observed.transition.singlePairExitObserved,false);
+ assert.deepEqual(observed.transition.terminalPairs,[{group:1,filled:null,siblingCancelled:false}]);
+ assert.equal(o.receipt(accountId,closing.M.id).status,2);
+ assert.equal(o.receipt(accountId,g.S.id).details.fillVolume,0);
+ assert.equal(o.receipt(accountId,g.T.id).details.fillVolume,0);
+ const hypothetical={command:{route:'Order/modify',body:{accountId,orderId:g.T.id,limitPrice:2999},protectedClose:true,nativeTargetExit:true},context:original,sentAt:at+71837,orderId:g.T.id,acknowledged:true};
+ assert.equal(assessTarget(hypothetical,flat,original.orders.map(r=>exact.get(r.id))),null);
+});
