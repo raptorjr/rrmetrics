@@ -169,3 +169,23 @@ test('native merge magnet is configured only for an editable matching contract, 
   apply(null);assert.equal(capture.config.orderMergeTickSize,undefined);
  }
 });
+
+test('verified compact position renders TP and SL handles through the actual chart adapter, but never enables them in read-only scope',()=>{
+ const {aggregateNativeUnitOrders,enableNativeUnitDrag,compactNativeUnitOrders,compactPositionMoveIntent}=require('./liveNativeUnitOverlays');
+ const now=Date.parse('2026-12-09T16:00:00Z'),contractId='CON.MGC',accountId=7;
+ const snapshot={accountId,orderCoverage:'complete',positions:[{id:77,contractId,side:'Short',size:1,averagePrice:3640}],orders:[{id:11,contractId,side:'Buy',size:1,type:4,status:1,fillVolume:0,parentOrderId:10,stopPrice:4640},{id:12,contractId,side:'Buy',size:1,type:1,status:1,fillVolume:0,parentOrderId:10,linkedOrderId:11,limitPrice:2640}]};
+ const projected=project({...state,snapshot}).bySymbol.MGCZ6;
+ const native=aggregateNativeUnitOrders({book:projected,snapshot,accountId,tickSize:.1});assert.ok(native);
+ const record={accountId,contractId,positionId:77,parentId:10,stopId:11,stopPrice:4640,targetId:12,targetPrice:2640};
+ const compact=compactNativeUnitOrders(enableNativeUnitDrag(native,true),[record],3640);
+ const capture={},chart={setFeatures(){},setTradingLocked:v=>capture.locked=v,setTradingConfig:v=>capture.config=v,setOrders:v=>capture.orders=v,setPositions:v=>capture.positions=v};
+ const series={status:'Connected',price:3640,market:{instrument:'MGC'},contract:{id:contractId,tickSize:.1,tickValue:1},livePriceObservation:{contractId,price:3640,receivedAt:now,observedAt:now}};
+ const apply=(b,v=series)=>applyReadOnlyAccountOverlay(chart,b,v,'right',[],()=>'',undefined,now);
+ apply(compact);assert.equal(capture.locked,false);assert.equal(capture.config.lineButtons.addStops,true);assert.equal(capture.config.lineButtons.close,true);assert.equal(capture.config.lineButtons.removeStops,false);assert.equal(capture.orders.length,0);assert.equal(capture.positions[0].stopLoss,undefined);assert.equal(capture.positions[0].takeProfit,undefined);
+ for(const [field,price,kind,original] of [['takeProfit',3630,'target',2640],['stopLoss',3650,'stop',4640]]){
+  const intent=compactPositionMoveIntent(compact,{positionId:capture.positions[0].id,[field]:price},3640);assert.equal(intent.exitKind,kind);assert.equal(intent.previousPrice,original);assert.equal(intent.price,price);assert.equal(intent.moveQuantity,1);
+ }
+ apply({...compact,practiceEditable:false});assert.equal(capture.locked,true);assert.equal(capture.config.lineButtons.addStops,false);
+ apply(compact,{...series,contract:{...series.contract,id:'OTHER'}});assert.equal(capture.locked,true);assert.equal(capture.config.lineButtons.addStops,false);
+ assert.equal(snapshot.orders.length,2);
+});

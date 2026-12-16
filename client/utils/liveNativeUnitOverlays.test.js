@@ -82,3 +82,14 @@ test('native merge preview uses the same direct planner and forwards the exact s
  const moved={...one,orders:one.orders.map(o=>o.type===1?{...o,limitPrice:3770}:o)};const current=enableNativeUnitDrag(aggregate(project(moved),moved),true),mixed=compactNativeUnitOrders(current,[record],3780);
  assert.equal(mixed.positions[0].takeProfit,3770);assert.equal(mixed.positions[0].stopLoss,undefined);
  });
+
+test('compact single unit keeps selected levels visible, and activated legs do not become hidden again',()=>{
+ const {compactNativeUnitOrders}=require('./liveNativeUnitOverlays');const {snapshot,project}=fixture(true);
+ const one={...snapshot,positions:[{...snapshot.positions[0],size:1}],orders:snapshot.orders.slice(0,2).map(o=>o.type===4?{...o,stopPrice:4780}:{...o,limitPrice:2780})};
+ const record={accountId,contractId,positionId:77,parentId:10,stopId:11,stopPrice:4780,targetId:12,targetPrice:2780};
+ const moved={...one,orders:one.orders.map(o=>o.type===4?{...o,stopPrice:3790}:{...o,limitPrice:3770})};
+ const compact=compactNativeUnitOrders(enableNativeUnitDrag(aggregate(project(moved),moved),true),[record],3780);
+ assert.equal(compact.nativeCompact,true);assert.equal(compact.positions[0].stopLoss,3790);assert.equal(compact.positions[0].takeProfit,3770);assert.equal(compact.nativeCompactHidden.length,0);
+ const original=enableNativeUnitDrag(aggregate(project(one),one),true),activated=compactNativeUnitOrders(original,[{...record,targetActivated:true}],3780);
+ assert.equal(activated.positions[0].takeProfit,2780);assert.equal(activated.nativeCompactHidden.length,1);
+});

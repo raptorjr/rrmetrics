@@ -34,7 +34,10 @@ test('Live and Virtual use the same workspace geometry and shared ticket/account
  assert.match(ticket,/<fieldset disabled=\{readOnly\}/);
  assert.match(positions,/if\(!readOnly\|\|manageProvider\)onClose/);
  assert.match(positions,/if\(!readOnly\|\|manageProvider\)onCancel/);
- assert.doesNotMatch(live,/liveRequest\(|onPositionModify=|paperMode|demoProviderMode/);
+ assert.doesNotMatch(live,/liveRequest\(|paperMode|demoProviderMode/);
+ assert.ok(live.includes("onPositionModify={(p,k)=>chartAction('position',p,k)}"));
+ assert.ok(live.includes("name==='position'&&grouped.nativeCompact"));
+ assert.ok(live.includes('compactPositionMoveIntent(grouped,payload,currentSeries?.price)'));
  assert.match(live,/practiceProviderName\(account.name\)/);
  assert.match(live,/!practiceEditable\|\|a\?\.contractId!==key\|\|a.accountId!==account\?\.id/);
  assert.match(live,/practiceEnabled&&practiceAccess===practiceKey/);
@@ -158,7 +161,8 @@ test('Practice acknowledgment hands off read-only verification without retrying 
  assert.equal((submit.match(/s\.submitDirect\(/g)||[]).length,1);
  assert.equal((submit.match(/s\.reconcile\(/g)||[]).length,1);
  assert.ok(submit.indexOf('await s.confirmPracticeCommand')<submit.indexOf('void settleAcknowledged'));
- assert.ok(submit.includes("verifyAcknowledgedInBackground({reconcile:()=>s.reconcile(),"));
+ assert.ok(submit.includes("verifyAcknowledgedInBackground({reconcile:async()=>{const result=await s.reconcile();if(result.outcome==='native-unit-filled'&&!result.locked)verifiedState=result.state;return result;},"));
+ assert.ok(submit.includes("task.compactEntry&&verified.outcome==='native-unit-filled'&&verifiedState"));
  assert.ok(submit.includes("canRetry:()=>s.canRetryVerification()&&!s.requestReport?.()?.lastRateLimit,"));
  assert.ok(submit.includes("continuePending:()=>s.diagnostic()?.nativeTargetExit===true&&s.diagnostic()?.targetStillWorking===true,active,wake:task.wake,operation:task.operation})"));
  assert.match(submit,/Verification unavailable/);
@@ -254,7 +258,7 @@ test('account synchronization notice uses the existing chart status slot without
   assert.ok(p.includes('if(settlingRef.current){settlingRef.current.wake?.notify();return;}'));
  });
 
-test('normal native entry is mapped before ordinary placement and invalid protected drafts cannot fall through',()=>{const ticket=read('../components/pages/PracticeEntryTicket.jsx');assert.ok(ticket.includes('if(nativeEnabled){const action=nativeEntryAction(draftState,draft);if(action)void previewAction(action,false,true);return;}'));assert.ok(ticket.includes('nativeEntry:nativeConfig,nativeEntryConfirmed'));});
+test('normal native entry is mapped before ordinary placement and invalid protected drafts cannot fall through',()=>{const ticket=read('../components/pages/PracticeEntryTicket.jsx');assert.ok(ticket.includes('if(nativeConfig.enabled){const action=nativeEntryAction(draftState,draft);if(action)void previewAction(action,false,true);return;}'));assert.ok(ticket.includes('nativeEntry:nativeConfig,nativeEntryConfirmed'));});
 
 test('normal native entry and explicit close-one bypass only the redundant UI modal and use guarded reviewed submission',()=>{const ticket=read('../components/pages/PracticeEntryTicket.jsx');assert.ok(ticket.includes("normalNative&&action.nativeBracketConfirmed===true"));assert.ok(ticket.includes('void closeNative(nativeCloseAction)'));assert.ok(ticket.includes('await s.closeNativePosition(request)'));});
 

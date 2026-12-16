@@ -72,13 +72,16 @@ function compactNativeUnitOrders(book,records,mark){
  const hidden=book.orders.filter(o=>{
   const role=o.meta.nativeRole==='TP'?'target':'stop';
   // Never suppress a mixed-price aggregate or a nearby working order.
-  return dir*(o.price-mark)*(role==='target'?1:-1)>REVEAL_TICKS*tick&&o.meta.memberIds.every(id=>activeRecords.some(r=>r[role+'Id']===id&&r[role+'Price']===o.price));
+  return dir*(o.price-mark)*(role==='target'?1:-1)>REVEAL_TICKS*tick&&o.meta.memberIds.every(id=>activeRecords.some(r=>r[role+'Id']===id&&r[role+'Price']===o.price&&r[role+'Activated']!==true));
  });
- if(!hidden.length)return book;
+ const single=p.quantity===1;
+ // Keep the ordinary position-line representation after both legs are
+ // explicitly moved; never compact a position whose identities are unknown.
+ if(!hidden.length&&!(single&&book.orders.every(o=>{const role=o.meta.nativeRole==='TP'?'target':'stop';return o.meta.memberIds.every(id=>activeRecords.some(r=>r[role+'Id']===id));})))return book;
  // If a verified original leg is approaching market, reveal the entire
  // book instead of pretending the standby protection is still distant.
- if(book.orders.some(o=>{const role=o.meta.nativeRole==='TP'?'target':'stop';return o.meta.memberIds.some(id=>activeRecords.some(r=>r[role+'Id']===id&&r[role+'Price']===o.price))&&!hidden.includes(o);}))return book;
- const visible=book.orders.filter(o=>!hidden.includes(o)),single=p.quantity===1;
+ if(book.orders.some(o=>{const role=o.meta.nativeRole==='TP'?'target':'stop';return o.meta.memberIds.some(id=>activeRecords.some(r=>r[role+'Id']===id&&r[role+'Price']===o.price&&r[role+'Activated']!==true))&&!hidden.includes(o);}))return book;
+ const visible=book.orders.filter(o=>!hidden.includes(o));
  const pos={...p,id:'rr-compact:'+p.id+':'+book.orders[0].meta.nativeBookKey};
  // For a single unit use the chart's native position protection handles.
  // For multiple units retain the ordinary aggregate order lines.
