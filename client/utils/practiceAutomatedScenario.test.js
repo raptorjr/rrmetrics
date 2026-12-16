@@ -1,0 +1,54 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const {parseAutomatedScenario,scenarioBookKey,createAutomatedScenario,SAMPLE}=require('./practiceAutomatedScenario');
+const {createTradingRecorder}=require('./tradingDiagnostics');
+const {createPracticeExecution,preparePracticeCommand}=require('./projectxPracticeExecution');
+const accountId=17,contractId='CON.F.US.MGC.G27',account={id:accountId,name:'PRACTICE',canTrade:true,isVisible:true,simulated:true};
+const empty=()=>({accountId,contractId,accounts:[account],activeContract:true,tickSize:.1,orders:[],positions:[]});
+const pending=JSON.stringify({schema:'rr-practice-automated-v1',name:'Limit lifecycle',steps:[{op:'limitEntry',side:'buy',offsetTicks:100},{op:'limitMove',offsetTicks:150},{op:'limitCancel'}]});
+function fixture(source=SAMPLE,{onSend,onPreview,onRead,foreign=false}={}){
+ let state=empty(),evidence=null,at=1000,runner,auth=true,operation=null;
+ const sent=[],trace=createTradingRecorder({wall:()=>at,mono:()=>at}),now=()=>at;
+ if(foreign)state={...state,positions:[{id:1,accountId,contractId:'CON.F.US.MNQ.Z26',type:1,size:1,averagePrice:3700}]};
+ const read=async()=>{at+=10;onRead?.();return state;};
+ const engine=createPracticeExecution({read,now,clock:now,durable:true,authorizeMutation:async()=>auth&&runner.canSend(),readOrderEvidence:async()=>evidence,send:async(route,body)=>{
+  at+=10;sent.push(route);
+  const row={id:42,accountId,contractId,type:body.type??1,side:body.side??0,size:1,fillVolume:0,status:1,limitPrice:body.limitPrice,updateTimestamp:new Date(at).toISOString()};
+  if(route==='Order/place'){
+   if(body.type===2){evidence={...row,status:2,fillVolume:1,filledPrice:3700,customTag:body.customTag};state={...empty(),positions:[{id:8,accountId,contractId,type:body.side===0?1:2,size:1,averagePrice:3700}]};}
+   else{evidence=row;state={...empty(),orders:[row]};}
+  }else if(route==='Order/modify'){evidence={...evidence,limitPrice:body.limitPrice,updateTimestamp:row.updateTimestamp};state={...empty(),orders:[evidence]};}
+  else if(route==='Order/cancel'){evidence={...evidence,status:3,updateTimestamp:row.updateTimestamp};state=empty();}
+  else if(route==='Position/closeContract')state=empty();
+  await onSend?.({runner,route,state,setState:v=>{state=v;}});
+  return {success:true,errorCode:0,orderId:42};
+ }});
+ runner=createAutomatedScenario({source,trace,clock:now,mark:()=>3700,active:()=>auth,setOperation:x=>{operation=x;},adapter:{locked:engine.locked,readBook:read,preview:async action=>{const ticket=await engine.preview(action);onPreview?.({runner,setState:v=>{state=v;}});return ticket;},confirm:engine.confirmPracticeCommand,reconcile:()=>engine.reconcile({release:true}),diagnostic:engine.diagnostic}});
+ return {runner,sent,trace,engine,revoke:()=>{auth=false;},state:()=>state};
+}
+test('automated plan is finite immutable data, starts and ends flat and rejects extra fields',()=>{
+ const p=parseAutomatedScenario(SAMPLE);assert.ok(Object.isFrozen(p.steps[0]));
+ for(const source of [SAMPLE.replace('"buy"','"XFA"'),SAMPLE.replace('"buy"','"buy","quantity":2'),SAMPLE.replace('"marketClose"','"nativeGroupClose"'),JSON.stringify({...p,steps:[p.steps[0],p.steps[0]]}),pending.replace('100','1'),JSON.stringify({...p,accountId:17})])assert.throws(()=>parseAutomatedScenario(source));
+});
+test('one-button market and pending lifecycle run through real preview, confirmation and reconciliation with mock transport',async()=>{
+ for(const [source,expected] of [[SAMPLE,['Order/place','Position/closeContract']],[pending,['Order/place','Order/modify','Order/cancel']]]){
+  const f=fixture(source);assert.equal(f.sent.length,0);
+  const result=await f.runner.run();assert.equal(result.status,'passed',JSON.stringify(result));assert.deepEqual(f.sent,expected);assert.equal(f.state().orders.length+f.state().positions.length,0);
+  assert.equal(f.trace.isRecording(),false);await assert.rejects(f.runner.run(),/only start once/);
+ }
+});
+test('foreign exposure, changed book and stop before confirmation block every send',async()=>{
+ for(const f of [fixture(SAMPLE,{foreign:true}),fixture(SAMPLE,{onPreview:({setState})=>setState({...empty(),positions:[{id:3,accountId,contractId,type:1,size:1,averagePrice:3700}]})}),fixture(SAMPLE,{onPreview:({runner})=>runner.stop()})]){
+  assert.equal((await f.runner.run()).status,'stopped');assert.equal(f.sent.length,0);
+ }
+});
+test('stop during acknowledgement still reconciles, unexpected exposure and ambiguous send never continue',async()=>{
+ const stopped=fixture(SAMPLE,{onSend:({runner})=>runner.stop()});assert.equal((await stopped.runner.run()).status,'stopped');assert.equal(stopped.sent.length,1);assert.equal(stopped.engine.locked(),false);
+ const changed=fixture(SAMPLE,{onSend:({setState,state})=>setState({...state,orders:[{id:55,accountId,contractId,type:1,side:1,size:1,status:1,fillVolume:0,limitPrice:3800}]})});assert.equal((await changed.runner.run()).status,'stopped');assert.equal(changed.sent.length,1);
+ const uncertain=fixture(SAMPLE,{onSend:()=>{throw Error('fixture network');}});assert.equal((await uncertain.runner.run()).status,'stopped');assert.equal(uncertain.sent.length,1);assert.equal(uncertain.engine.locked(),true);
+});
+test('whole-account book fence is checked again in command preparation',()=>{
+ const action={kind:'place',type:'market',side:'buy',quantity:1,scenarioBookKey:scenarioBookKey(empty())};
+ assert.equal(preparePracticeCommand(action,empty()).route,'Order/place');
+ assert.throws(()=>preparePracticeCommand(action,{...empty(),positions:[{id:8,accountId,contractId,type:1,size:1,averagePrice:3700}]}),/scenario book changed/);
+ assert.throws(()=>preparePracticeCommand(action,{...empty(),accounts:[{...account,simulated:false}]}),/unavailable/);
+});

@@ -1578,3 +1578,5 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Experimental Practice MGC compact native brackets: verified distant legs compacted on chart with TP/SL position handles; provider orders remain visible in account details. Existing native add, reviewed one-unit reduction and close paths retained.
 
 - Trading Diagnostics: pasteable guided Practice scenarios (version 1 JSON), recording and evidence matching with per-step timing and compact result export. No automated provider orders; independent account/cleanup checks and existing trading guards retained. Experimental and pending physical acceptance.
+
+- Automated Practice test runner (experimental): one reviewed local run of a pasteable bounded market or ordinary limit lifecycle, with existing device authorization and reconciliation, live per-step progress and compact result export. No native OCO close automation; Practice acceptance pending.

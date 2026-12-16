@@ -11,6 +11,7 @@ const nativeUnitEntry=require('./practiceNativeUnitEntry');
 const nativeUnitMove=require('./practiceNativeUnitMove');
 const {nativeTargetReceiptWake}=require('./practiceQuietVerification');
 const tradingTrace=require('./tradingDiagnostics');
+const {scenarioBookKey}=require('./practiceAutomatedScenario');
 const {freshExecutableQuote}=require('./practiceMarketReadiness');
 const {nativeCloseUnitAction,nativeCloseRequest,nativeCloseState}=require('./practiceNormalNativeEntry');
 const {readNativeOrderSet,createPracticeRequestTrace}=require('./practiceNativeOrderReads');
@@ -155,6 +156,7 @@ function protectedIncreaseMatches(ack,state,evidence){
 function preparePracticeCommand(action,context){
  const {accountId,accounts,contractId,tickSize,orders,positions,activeContract}=context;
  if(!practiceEligibility(accounts,accountId)||!contract(contractId)||!Array.isArray(orders)||!Array.isArray(positions))fail('Practice account or exact contract unavailable.');
+ if(Object.hasOwn(action,'scenarioBookKey')&&(!['place','modify','cancel','close'].includes(action.kind)||!scenarioBookKey(context)||scenarioBookKey(context)!==action.scenarioBookKey))fail('Automated scenario book changed. No order sent.');
  // Use only validated fresh provider state. A selected row from another
  // account or delivery cannot be used for a mutation.
  const scope=rows=>rows.filter(r=>r?.accountId===accountId&&r.contractId===contractId);
@@ -1191,7 +1193,7 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
   if(options?.nativeGroups===true)return {nativeGroups:await nativeInspector()};
   return summarizePracticeProtection(await read('reconcile'));
  };
- return {preview:engine.preview,previewNativeMove:engine.previewNativeMove,confirmNativeMoveBatch:engine.confirmNativeMoveBatch,closeNativePosition:engine.closeNativePosition,submitDirect:engine.submitDirect,canContinue:engine.canContinue,submitContinuation:engine.submitContinuation,canReadPendingVerification:engine.canReadPendingVerification,readPendingVerification:engine.readPendingVerification,currentVerification:engine.currentVerification,commitPendingVerification:engine.commitPendingVerification,streamReceipt:engine.streamReceipt,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:()=>{const report=engine.diagnostic();return report?{...report,apiTraffic:traffic.report()}:null;},requestReport:traffic.report,locked:()=>!token||signal.aborted||engine.locked()};
+ return {readScenarioBook:()=>read('reconcile'),preview:engine.preview,previewNativeMove:engine.previewNativeMove,confirmNativeMoveBatch:engine.confirmNativeMoveBatch,closeNativePosition:engine.closeNativePosition,submitDirect:engine.submitDirect,canContinue:engine.canContinue,submitContinuation:engine.submitContinuation,canReadPendingVerification:engine.canReadPendingVerification,readPendingVerification:engine.readPendingVerification,currentVerification:engine.currentVerification,commitPendingVerification:engine.commitPendingVerification,streamReceipt:engine.streamReceipt,canRetryVerification:engine.canRetryVerification,requiresSafetyConfirmation:engine.requiresSafetyConfirmation,confirmPracticeCommand:engine.confirmPracticeCommand,reconcile:engine.reconcile,inspectProtection,reviewFlatRecovery:engine.reviewFlatRecovery,confirmFlatRecovery:engine.confirmFlatRecovery,diagnostic:()=>{const report=engine.diagnostic();return report?{...report,apiTraffic:traffic.report()}:null;},requestReport:traffic.report,locked:()=>!token||signal.aborted||engine.locked()};
 }
 
 // First shared-ticket integration exposes only a read-only preview capability.
@@ -1305,6 +1307,8 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
  return Object.freeze({
   recoveryOnly:!!recovered,
   inspectProtection:engine.inspectProtection,
+  readScenarioBook:async()=>{if(recovered||!management||guard.blocked()||engine.locked())fail('Scenario book unavailable.');const state=await engine.readScenarioBook();if(guard.blocked()||engine.locked())fail('Scenario book changed.');return state;},
+  reconcileScenario:()=>{if(recovered||!management||background||submitting||!guard.owns())fail('Scenario reconciliation unavailable.');return guard.runOwned(async()=>{const result=await engine.reconcile({release:true});return {outcome:result.outcome,locked:guard.blocked()||result.locked,state:result.state};});},
   diagnostic:engine.diagnostic,
   requestReport:engine.requestReport,
   streamReceipt:engine.streamReceipt,
