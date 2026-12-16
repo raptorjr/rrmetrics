@@ -155,3 +155,37 @@ test('close price evidence compares only adjacent planned amendments and matchin
  const long=analyze(fixture(sell)).diagnostics.phases[0].closePriceEvidence[0];
  assert.equal(long.requestedMargin,1);assert.equal(long.reportedMargin,-.1);assert.equal(long.reportedMinusRequested,1.1);
 });
+
+test('fixed chart amendment evidence requires the same gesture, target and observed side',()=>{
+ const rows=[
+  {ms:0,event:'action',operation:1,action:'nativeTargetExit',chartRelease:true,order:11},
+  {ms:100,event:'market',operation:1,action:'nativeTargetExit',order:11,source:'bid-ask',bid:102,ask:102.2,limitPrice:101},
+  {ms:101,event:'request-start',operation:1,request:1,route:'Order/modify'},
+  {ms:201,event:'order-event',order:11,type:1,size:1,detailPresent:true,statusCode:1,terminal:false,fillVolume:0,side:'Sell',limitPrice:102.1},
+  {ms:210,event:'request-end',operation:1,request:1,route:'Order/modify',statusCode:200,success:true},
+  {ms:5210,event:'order-event',order:11,type:1,size:1,detailPresent:true,statusCode:2,terminal:true,fillVolume:1,side:'Sell'}
+ ];
+ const evidence=()=>analyze(fixture(rows)).diagnostics.phases[0].dragPriceEvidence[0];
+ assert.equal(evidence().requestedMargin,1);assert.equal(evidence().reportedMargin,-.1);
+ assert.equal(evidence().workingToFillObservedMs,5009);
+ rows[0].order=99;assert.equal(evidence().comparison,'missing-price');
+});
+
+test('drag timeline distinguishes failed reads, terminal wake, late verification and subsequent controls',()=>{
+ const rows=[
+  {ms:10,event:'action',operation:2,action:'nativeTargetExit',chartRelease:true},
+  {ms:495,event:'preview-end',operation:2},
+  {ms:1014,event:'request-start',operation:2,request:1,route:'Order/modify'},
+  {ms:1265,event:'ack',operation:2,acknowledged:true,stateMs:241,authorizationMs:8},
+  {ms:1520,event:'verify-failure',operation:2,stage:'order-evidence',route:'Order/v2/query',reason:'invalid-page'},
+  {ms:1965,event:'verify-failure',operation:2,stage:'private-token',route:'private-token',reason:'private-token'},
+  {ms:7000,event:'receipt-wake',operation:2},
+  {ms:7760,event:'late-verify-end',operation:2,locked:false,outcome:'native-target-filled'},
+  {ms:7780,event:'controls',available:true}
+ ];
+ const t=analyze(fixture(rows)).diagnostics.phases[0].timeline;
+ assert.deepEqual(t.map(x=>x.ms),[0,485,1004,1255,1510,1955,6990,7750,7770]);
+ assert.equal(t[4].route,'Order/v2/query');assert.equal(t[4].reason,'invalid-page');
+ assert.equal(t[7].verified,true);assert.equal(t[8].event,'controls-available');
+ assert.ok(!JSON.stringify(t).includes('private-token'));
+});

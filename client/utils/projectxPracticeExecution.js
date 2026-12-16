@@ -336,7 +336,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
  function review(action,command,context){
   const body={...command.body};for(const key of ['stopLossBracket','takeProfitBracket'])if(body[key])body[key]=Object.freeze({...body[key]});
   const ticket=Object.freeze({route:command.route,body:Object.freeze(body),...(command.protectedClose===true?{protectedClose:true}:{}),...(command.nativeGroupClose===true?{nativeGroupClose:true}:{}),...(command.nativeTargetExit===true?{nativeTargetExit:true}:{}),...(command.nativeUnitEntry===true?{nativeUnitEntry:true}:{}),...(command.nativeUnitMove===true?{nativeUnitMove:true}:{})});
-  pending={ticket,action:{...action},safetyReview:requiresCancellationReview(action,context),fingerprint:snapshotFingerprint(context),until:now()+PREVIEW_MS,...((command.nativeUnitMove===true&&confirmNativeMoveState||command.nativeUnitEntry===true&&confirmNativeUnitState)?{nativeContext:context}:{})};
+  pending={ticket,action:{...action},safetyReview:requiresCancellationReview(action,context),fingerprint:snapshotFingerprint(context),until:now()+PREVIEW_MS,...(((command.nativeUnitMove===true||command.nativeTargetExit===true)&&confirmNativeMoveState||command.nativeUnitEntry===true&&confirmNativeUnitState)?{nativeContext:context}:{})};
   return ticket;
  }
  async function preview(action){
@@ -524,10 +524,10 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
      }
     }
    }
-   // A native price-only move already has a complete reviewed book. Read
+   // Native price moves and fixed TP exits have a full reviewed book. Read
    // exact filled parents against it, then one new complete provider book.
    // The unchanged whole-book fingerprint is mandatory; no stale authorization.
-   const checkedNative=entry.ticket.nativeUnitMove===true&&!!entry.nativeContext&&typeof confirmNativeMoveState==='function';
+   const checkedNative=(entry.ticket.nativeUnitMove===true||entry.ticket.nativeTargetExit===true&&closeBaseline===null)&&!!entry.nativeContext&&typeof confirmNativeMoveState==='function';
    const checkedUnit=entry.ticket.nativeUnitEntry===true&&!!entry.nativeContext&&typeof confirmNativeUnitState==='function';
    // The whole-close gesture already owns a complete direct baseline (or
    // the preceding unit's independently verified survivor book). Verify
@@ -631,7 +631,16 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
     const age=observation?.contractId===context.contractId&&observation.price===lastMark&&Number.isFinite(observation.receivedAt)&&Number.isFinite(observation.observedAt)?Math.max(now()-observation.receivedAt,now()-observation.observedAt):undefined;
     tradingTrace.record('market',{operation,action:'close',order:command.body.orderId,marketPrice:mark,lastPrice:lastMark,marketAgeMs:quote?quote.ageMs:Number.isFinite(age)&&age>=0?age:undefined,bid:quote?.bid,ask:quote?.ask,limitPrice:refreshed.body.limitPrice,previousLimitPrice:command.body.limitPrice,source:quote?'bid-ask':'last-price'});
     command=refreshed;
-   }else if(command.nativeTargetExit===true&&!nativeGroupClose.targetPriceValid(context,command.body,getTrailMarketPrice?.()))fail('Native target limit or current market changed. No order sent.');
+   }else if(command.nativeTargetExit===true){
+    const mark=getTrailMarketPrice?.();
+    if(!nativeGroupClose.targetPriceValid(context,command.body,mark))fail('Native target limit or current market changed. No order sent.');
+    // Observe the quote independently. Never reprice a fixed drag.
+    try{
+     const quote=freshExecutableQuote(getCloseQuoteObservation?.(),context.contractId,now());
+     tradingTrace.record('market',{operation:getTraceOperation?.(),action:'nativeTargetExit',order:command.body.orderId,
+      marketPrice:mark,bid:quote?.bid,ask:quote?.ask,marketAgeMs:quote?.ageMs,limitPrice:command.body.limitPrice,source:quote?'bid-ask':'last-price'});
+    }catch{}
+   }
    if(bracketRequested(command)&&!bracketEntryPriceValid(command.body,getTrailMarketPrice?.()))fail('Bracket entry price or market changed. No order sent.');
    const sentAt=now();
    let trailExpectedTicks;
@@ -834,16 +843,17 @@ const finiteNullable=v=>v==null||typeof v==='number'&&Number.isFinite(v);
 // Never turn an incomplete or malformed account-wide response into a
 // seemingly flat account by filtering invalid rows out.
 function validateOpenRows(rows,accountId,kind,includeSuspended=false){
- if(!Array.isArray(rows)||rows.length>500)fail('Practice account state unavailable.');
+ const invalid=message=>{throw Object.assign(Error(message),{providerReadRoute:kind==='position'?'Position/searchOpen':includeSuspended?'Order/v2/query':'Order/searchOpen'});};
+ if(!Array.isArray(rows)||rows.length>500)invalid('Practice account state unavailable.');
  const seen=new Set(),positionContracts=new Set();
  for(const row of rows){
-  if(!row||!id(row.id)||seen.has(row.id)||row.accountId!==accountId||!contract(row.contractId)||!integerSize(row.size))fail('Practice account state unavailable.');
+  if(!row||!id(row.id)||seen.has(row.id)||row.accountId!==accountId||!contract(row.contractId)||!integerSize(row.size))invalid('Practice account state unavailable.');
   seen.add(row.id);
   if(kind==='order'){
    if(![1,2,3,4,5,6,7].includes(row.type)||![0,1].includes(row.side)||!(includeSuspended?[1,6,7,8]:[1,6]).includes(row.status)||![row.limitPrice,row.stopPrice,row.trailPrice].every(finiteNullable)
-     ||row.type===1&&!positive(row.limitPrice)||row.type===4&&!positive(row.stopPrice)||row.type===3&&(!positive(row.limitPrice)||!positive(row.stopPrice))||row.fillVolume!=null&&(!Number.isSafeInteger(row.fillVolume)||row.fillVolume<0||row.fillVolume>row.size)||row.parentOrderId!=null&&!id(row.parentOrderId)||row.linkedOrderId!=null&&!id(row.linkedOrderId))fail('Practice order state unavailable.');
+     ||row.type===1&&!positive(row.limitPrice)||row.type===4&&!positive(row.stopPrice)||row.type===3&&(!positive(row.limitPrice)||!positive(row.stopPrice))||row.fillVolume!=null&&(!Number.isSafeInteger(row.fillVolume)||row.fillVolume<0||row.fillVolume>row.size)||row.parentOrderId!=null&&!id(row.parentOrderId)||row.linkedOrderId!=null&&!id(row.linkedOrderId))invalid('Practice order state unavailable.');
   }else{
-   if(![1,2].includes(row.type)||!positive(row.averagePrice)||positionContracts.has(row.contractId))fail('Practice position state unavailable.');
+   if(![1,2].includes(row.type)||!positive(row.averagePrice)||positionContracts.has(row.contractId))invalid('Practice position state unavailable.');
    positionContracts.add(row.contractId);
   }
  }
@@ -1084,7 +1094,7 @@ async function readProtectedCloseEvidence({token,ack,signal,fetcher,now=Date.now
  const lookup=async orderId=>{
   const result=await post('Order/searchById',{accountId,orderId},token,signal,fetcher);
   const row=result.order;
-  if(signal?.aborted||!row||row.id!==orderId||row.accountId!==accountId||row.contractId!==contractId)fail('Protected close evidence unavailable.');
+  if(signal?.aborted||!row||row.id!==orderId||row.accountId!==accountId||row.contractId!==contractId)throw Object.assign(Error('Protected close evidence unavailable.'),{providerReadRoute:'Order/searchById'});
   return row;
  };
  // Fresh complete query still returns each exact child; assessMove checks

@@ -27,9 +27,20 @@ function createVerificationWake({setTimer=setTimeout,clearTimer=clearTimeout}={}
 function verificationFailure(error,attempt){
  const m=typeof error?.message==='string'?error.message:'';
  const stage=['order-evidence','account-snapshot','terminal-confirmation','validation','release'].includes(error?.verificationStage)?error.verificationStage:'reservation-or-read';
- const route=['Account/search','Contract/searchById','Order/v2/query','Order/searchOpen','Order/searchById','Position/searchOpen','Trade/search','Order/search'].includes(error?.providerReadRoute)?error.providerReadRoute:null;
+ const validation=new Map([
+  ['Native order query invalid.',['Order/v2/query','invalid-page']],
+  ['Native order query scope invalid.',['Order/v2/query','scope-or-duplicate']],
+  ['Complete working and suspended order state unavailable.',['Order/v2/query','incomplete-open-book']],
+  ['Practice account unavailable.',['Account/search','account-unavailable']],
+  ['Practice position state unavailable.',['Position/searchOpen','invalid-position']],
+  ['Practice order state unavailable.',[null,'invalid-order']],
+  ['Practice account state unavailable.',[null,'invalid-row']],
+  ['Practice reconciliation unavailable.',[null,'account-or-book']],
+  ['Exact contract or fresh account state unavailable.',[null,'contract-or-age']]
+ ]).get(m);
+ const route=['Account/search','Contract/searchById','Order/v2/query','Order/searchOpen','Order/searchById','Position/searchOpen','Trade/search','Order/search'].includes(error?.providerReadRoute)?error.providerReadRoute:validation?.[0];
  const http=/^HTTP ([1-5]\d\d)$/.exec(m);
- const reason=http?'http':m==='Practice execution not ready.'?'scope-not-ready':m==='REST request timed out'?'timeout':m.startsWith('Browser network request blocked or failed')?'network':m==='Cancelled'?'cancelled':m==='Invalid JSON response'?'invalid-json':m.startsWith('Provider rejected request')?'provider-rejected':m.startsWith('Native order query')?'native-query-validation':m==='Protected close evidence unavailable.'?'child-evidence-unavailable':m==='Complete working and suspended order state unavailable.'?'incomplete-open-book':m==='Practice account unavailable.'?'account-unavailable':m.includes('reservation')||m.startsWith('Another device')?'reservation':m==='Practice execution locked.'?'execution-locked':'unknown';
+ const reason=validation?.[1]??(http?'http':m==='Practice execution not ready.'?'scope-not-ready':m==='REST request timed out'?'timeout':m.startsWith('Browser network request blocked or failed')?'network':m==='Cancelled'?'cancelled':m==='Invalid JSON response'?'invalid-json':m.startsWith('Provider rejected request')?'provider-rejected':m.startsWith('Native order query')?'native-query-validation':m==='Protected close evidence unavailable.'?'child-evidence-unavailable':m==='Complete working and suspended order state unavailable.'?'incomplete-open-book':m==='Practice account unavailable.'?'account-unavailable':m.includes('reservation')||m.startsWith('Another device')?'reservation':m==='Practice execution locked.'?'execution-locked':'unknown');
  return {attempt,stage,reason,...(route?{route}:{}),...(http?{httpStatus:Number(http[1])}:{})};
 }
 async function verifyAcknowledgedInBackground({reconcile,canRetry,continuePending,active=()=>true,delay=wait,wake,operation}){

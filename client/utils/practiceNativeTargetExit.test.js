@@ -358,3 +358,24 @@ test('whole close uses fresh executable side after authorization and explicitly 
   assert.equal(result.outcome,'native-position-closed');assert.equal(sends,1);
  }
 });
+
+test('fixed target confirmation requires exact reviewed parents and a fresh unchanged book, never reprices',async()=>{
+ for(const short of [true,false])for(const change of ['none','parent','sibling','position']){
+  const f=fixture(short);let sends=0,checks=0,reads=0;
+  const engine=createPracticeExecution({read:async()=>{reads++;return f.original;},now:()=>sentAt,durable:true,
+   verifyNativeClose:async()=>true,getTrailMarketPrice:()=>3780,
+   getCloseQuoteObservation:()=>({contractId,bid:3779.8,ask:3780.2,receivedAt:sentAt,observedAt:sentAt}),
+   confirmNativeMoveState:async baseline=>{
+    checks++;assert.equal(baseline,f.original);
+    if(change==='parent')return null;
+    if(change==='position')return f.after;
+    if(change==='sibling')return {...baseline,orders:baseline.orders.map(o=>o.id===11?{...o,stopPrice:o.stopPrice+.1}:o)};
+    return baseline;
+   },
+   send:async(route,body)=>{sends++;assert.equal(route,'Order/modify');assert.deepEqual(body,f.command.body);return {success:true,errorCode:0};}});
+  const ticket=await engine.preview(f.action);
+  if(change==='none')await engine.confirmPracticeCommand(ticket);
+  else await assert.rejects(engine.confirmPracticeCommand(ticket));
+  assert.equal(checks,1);assert.equal(reads,1);assert.equal(sends,change==='none'?1:0);
+ }
+});

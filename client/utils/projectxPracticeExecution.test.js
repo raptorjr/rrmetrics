@@ -1335,15 +1335,25 @@ test('native TP preflight reuses exact parent evidence and comparison reads, ter
  assert.equal(calls.filter(r=>r==='parent-query').length,1);
  assert.equal(calls.filter(r=>r==='Account/search').length,1);
  assert.equal(calls.filter(r=>r==='open-query').length,2);
- // Confirmation still requires a new full eligibility/book check and a
- // second comparison read; only immutable filled parent evidence is reused.
+ // Recheck exact parents against the review, then one fresh complete book.
  calls.length=0;await session.confirmPracticeCommand(ticket);
  assert.equal(sends,1);assert.equal(auths.length,1);
  assert.equal(calls.filter(r=>r==='Account/search').length,1);
- assert.equal(calls.filter(r=>r==='open-query').length,2);
+ assert.equal(calls.filter(r=>r==='open-query').length,1);
  assert.equal(calls.filter(r=>r==='parent-query'||r==='Order/searchById').length,0);
  orders=children.slice(2);positions=[{...positions[0],size:1}];
  history=[{...children[0],status:3,updateTimestamp:new Date(at).toISOString()},{...children[1],status:2,fillVolume:1,limitPrice:3780,filledPrice:3780,updateTimestamp:new Date(at).toISOString()},...orders];
+ // A malformed scoped historical response used to produce no actionable
+ // route. It must keep the attempt owned until a fresh verification passes.
+ const validHistory=history;
+ history=[...history,history[0]];
+ const {verificationFailure}=require('./practiceQuietVerification');
+ await assert.rejects(session.reconcile({release:true}),error=>{
+  assert.deepEqual(verificationFailure(error,1),{attempt:1,stage:'order-evidence',route:'Order/v2/query',reason:'scope-or-duplicate'});
+  return true;
+ });
+ assert.equal(session.locked(),true);assert.equal(sends,1);
+ history=validHistory;
  calls.length=0;
  const result=await session.reconcile({release:true});
  assert.equal(result.outcome,'native-target-filled');assert.equal(result.locked,false);

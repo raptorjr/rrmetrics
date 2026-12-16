@@ -616,3 +616,6 @@ An entry verifier may emit adjacent same-time matching result and metrics summar
 
 ### Native close price evidence
 Offline trace analysis now compares each adjacent final-price diagnostic and correlated successful modify request to its same-aliased pre-terminal working order within the acknowledgment window. Price margins and reported-minus-requested differences use price units, not guessed tick sizes. Missing/ambiguous evidence remains unknown. Fill observation times are receipt times, not execution timestamps. No absolute prices, aliases, provider I/O or changes to trading behavior. See G1-UX7.
+
+### Fixed native TP chart drag (2026-12-16)
+See E-CHART-11. Chart drag uses the reviewed context and exact parent checks before a fresh complete account preflight. Never apply the whole-close repricing rule to a fixed drag. The offline trading trace analyzer reports timeline and dragPriceEvidence for nativeTargetExit chart releases. Use receipt times as observations only. Shared revision 4fd4b5c.

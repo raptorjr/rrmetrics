@@ -19,7 +19,11 @@ function comparePracticeStream(view,context,now=Date.now()){
  const position=(p,raw)=>[p.id,p.contractId,raw?p.type:p.side==='Long'?1:p.side==='Short'?2:null,p.size,p.averagePrice];
  const pack=(rows,fn,raw)=>JSON.stringify(rows.map(o=>fn(o,raw)).sort((a,b)=>a[0]-b[0]));
  if(!row.orders.every(o=>id(o.id)&&['Buy','Sell'].includes(o.side)))reasons.push('order-identity');
- if(!row.orders.every(o=>Object.hasOwn(o,'parentOrderId')&&Object.hasOwn(o,'linkedOrderId')))reasons.push('order-link-fields');
+ if(!row.orders.every(o=>Object.hasOwn(o,'parentOrderId')&&Object.hasOwn(o,'linkedOrderId'))){
+  reasons.push('order-link-fields');
+  if(row.orders.some(o=>!Object.hasOwn(o,'parentOrderId')))reasons.push('missing-parent-field');
+  if(row.orders.some(o=>!Object.hasOwn(o,'linkedOrderId')))reasons.push('missing-linked-field');
+ }
  if(!row.orders.every(o=>Number.isSafeInteger(o.fillVolume)))reasons.push('order-fill-volume');
  if(!row.positions.every(p=>id(p.id)&&['Long','Short'].includes(p.side)))reasons.push('position-identity');
  if(reasons.length)return {...result('stream incomplete',age,relay),reasons};

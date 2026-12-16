@@ -91,3 +91,11 @@ test('terminal TP and sibling receipts wake only an acknowledged scoped read eve
   assert.equal(nativeTargetReceiptWake({...args,view:{...view,getOrderReceipt:(_,id)=>id===12?rows[0]:{...rows[1],...edit}}}),null);
  }
 });
+
+test('failed validation identifies the read route without revealing account or provider text',()=>{
+ const {verificationFailure}=require('./practiceQuietVerification');
+ for(const [message,route,reason] of [['Native order query invalid.','Order/v2/query','invalid-page'],['Native order query scope invalid.','Order/v2/query','scope-or-duplicate'],['Practice position state unavailable.','Position/searchOpen','invalid-position']]){
+  const error=Object.assign(Error(message),{verificationStage:'order-evidence',providerReadRoute:'private'});
+  assert.deepEqual(verificationFailure(error,2),{attempt:2,stage:'order-evidence',route,reason});
+ }
+});

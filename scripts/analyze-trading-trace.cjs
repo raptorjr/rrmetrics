@@ -28,6 +28,35 @@ function requestEvidence(events) {
  const summarize=rows=>({matched:rows.length,totalMs:rows.length?rows.reduce((s,p)=>s+p.elapsed,0):null,maxMs:rows.length?Math.max(...rows.map(p=>p.elapsed)):null});
  return {pairs,unmatchedStarts,unmatchedEnds,unidentifiedStarts,unidentifiedEnds,summarize};
 }
+// Relative times only. A receipt wake records that the browser saw the
+// pair. Neither a successful HTTP response nor a wake proves execution.
+function dragTimeline(scoped,a,verified,available){
+ const stages=new Set(['order-evidence','account-snapshot','terminal-confirmation','validation','release','reservation-or-read']);
+ const routes=new Set(['Account/search','Contract/searchById','Order/v2/query','Order/searchOpen','Order/searchById','Position/searchOpen']);
+ const reasons=new Set(['invalid-page','scope-or-duplicate','invalid-position','invalid-order','invalid-row','account-or-book','contract-or-age','http','scope-not-ready','timeout','network','cancelled','invalid-json','provider-rejected','native-query-validation','child-evidence-unavailable','incomplete-open-book','account-unavailable','reservation','execution-locked']);
+ const events=new Set(['action','preview-start','preview-end','submit-start','ack','verify-start','verify-end','verify-failure','verify-wait','receipt-wake','mirror-wake','late-verify-start','late-verify-end']);
+ const rows=[];
+ for(const e of scoped){
+  const write=e.event==='request-start'&&e.route==='Order/modify';
+  if(!events.has(e.event)&&!write)continue;
+  if(e.event==='verify-end'&&e.locked===undefined)continue;
+  const row={ms:duration(e.ms,a.ms),event:write?'modify-start':e.event};
+  if(e.event==='verify-failure'){
+   row.stage=stages.has(e.stage)?e.stage:null;
+   row.route=routes.has(e.route)?e.route:null;
+   row.reason=reasons.has(e.reason)?e.reason:'unknown';
+   if(Number.isInteger(e.statusCode)&&e.statusCode>=100&&e.statusCode<600)row.httpStatus=e.statusCode;
+  }
+  if(e.event==='ack'){
+   row.stateMs=duration(e.stateMs,0);
+   row.authorizationMs=duration(e.authorizationMs,0);
+  }
+  if(e===verified)row.verified=true;
+  rows.push(row);
+ }
+ if(available)rows.push({ms:duration(available.ms,a.ms),event:'controls-available'});
+ return rows;
+}
 function phaseEvidence(events,a,verified,available,pairs,mutations){
  const scoped=events.filter(e=>e.operation===a.operation&&e.seq>=a.seq);
  const first=name=>scoped.find(e=>e.event===name);
@@ -56,7 +85,7 @@ function closePriceEvidence(events,action,boundary,pairs){
  const delta=(a,b)=>price(a)&&price(b)?Math.round((a-b)*1e6)/1e6:null;
  return changes.map((start,i)=>{
   const endSeq=changes[i+1]?.seq??boundary;
-  const planned=scope.find(e=>e.seq===start.seq-1&&e.event==='market'&&e.operation===action.operation&&e.action==='close'&&alias(e.order)&&price(e.limitPrice));
+  const planned=scope.find(e=>e.seq===start.seq-1&&e.event==='market'&&e.operation===action.operation&&e.action===action.action&&alias(e.order)&&(action.action==='close'||action.chartRelease===true&&action.order===e.order)&&price(e.limitPrice));
   const paired=pairs.find(p=>p.a===start);
   const ack=paired?.b.event==='request-end'&&paired.b.statusCode===200&&paired.b.success===true?paired.b:null;
   const rows=planned?scope.filter(e=>e.seq>start.seq&&e.seq<endSeq&&e.event==='order-event'&&e.order===planned.order&&e.type===1&&e.size===1&&e.detailPresent===true):[];
@@ -118,7 +147,7 @@ function analyze(report){
   const closeFlatVerified=a.action==='close'&&!!verified&&(verified.outcome==='native-position-closed'||verified.outcome==='native-target-filled'&&verified.event==='late-verify-end'&&verified.currentQuantity===0&&verified.verifiedGroups===0&&verified.singlePairExitObserved===true);
   const closeBatchIncomplete=a.action==='close'&&count(a.quantity)>1&&final?.outcome!=='native-position-closed';
   const available=verified&&events.find(e=>e.seq>=verified.seq&&e.seq<boundary&&e.event==='controls'&&e.available===true);
-  phases.push({number:i+1,...phaseEvidence(events,a,verified,available,requestStats.pairs,mutations),...(a.action==='close'?{closeFlatVerified,closeBatchIncomplete,closePriceEvidence:closePriceEvidence(events,a,boundary,requestStats.pairs)}: {})});
+  phases.push({number:i+1,...phaseEvidence(events,a,verified,available,requestStats.pairs,mutations),...(a.action==='nativeTargetExit'&&a.chartRelease===true?{timeline:dragTimeline(scoped,a,verified,available),dragPriceEvidence:closePriceEvidence(events,a,boundary,requestStats.pairs)}:{}),...(a.action==='close'?{closeFlatVerified,closeBatchIncomplete,closePriceEvidence:closePriceEvidence(events,a,boundary,requestStats.pairs)}: {})});
   const writes=scoped.filter(e=>e.event==='request-start'&&mutations.has(e.route));
   return {number:i+1,action:allowedActions.has(a.action)?a.action:'unknown',quantity:count(a.quantity)||null,
    acknowledgmentMs:ack?duration(ack.ms,a.ms):null,
