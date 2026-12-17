@@ -65,3 +65,23 @@ Owner supplied complete rr-relay-probe-v1 after approval 3941a53 (CI 50084153414
 
 ## COMM-03b — paired transport benchmark candidate
 Single communication test runs SSE then WebSocket sequentially through the same browser origin and current chart workload. Same balanced 80 sample schedule (32 pairs alternating size order, then 16 isolated samples), terminal frame at 12 s, eight sequential synthetic HTTP echo requests and eight WebSocket ping/pong echoes. Compare per-phase and size p50/p95/max, relative delay and interval deviation, echo RTT, schedule/write/browser lag, completeness. No clock calibration; sequential phases are not a controlled simultaneous comparison, protocol overhead and authorization implementation differ, echo is not a trading authorization latency measurement. WebSocket uses existing ws dependency, exact upgrade path, same-origin HTTPS or localhost, existing Hono device and Live gates (including reauthorization per sample/echo), no credential query string, no provider/account data, one socket, bounded frames, 20 s cutoff and 25 s client cutoff, no reconnect. SSE legacy probe retained; balanced path shares existing single-stream admission. Production trading transport and CSP unchanged, no proxy settings changed; proxy upgrade availability unknown. Existing same-origin CSP may require investigation on some browsers; no policy weakening. Runtime comparison needed before considering migration, mobile recovery separate. Synthetic real loopback upgrade/denial/revocation and mock full comparison tests; full CI required. Shared 6ae3761.
+
+
+## COMM-03b real Babylon comparison — accepted 2026-12-17
+Owner supplied complete rr-relay-comparison-v1 after approval d339a92 (CI 50086730598, 1487 passed, one skipped, all five jobs successful). Runtime SHA not independently queried; matching schema corroborates candidate. Both transports delivered all 80 samples plus terminal, in order, and eight echoes. WebSocket upgrade through owner's actual browser-origin path succeeds; no proxy change required for this probe. SSE h2 browser next hop; WebSocket underlying HTTP protocol not reported.
+
+| Metric (samples exclude terminal) | SSE | WebSocket |
+| --- | ---: | ---: |
+| Wall delta p50 / p95 / max ms | 48 / 273 / 317 | 43 / 97 / 137 |
+| Absolute interval difference p50 / p95 / max ms | 19.041 / 224.983 / 234.131 | 18.367 / 70.846 / 89.832 |
+| Relative to first frame >200 ms | 5/80 | 0/80 |
+| Wall delta >200 ms | 8/80 | 0/80 |
+| Burst-second wall delta >200 ms | 8/32 | 0/32 |
+| First / isolated wall delta >200 ms | 0/32 / 0/16 | 0/32 / 0/16 |
+| Echo RTT nearest-rank p50 / max ms | 77 / 134 | 80 / 126 |
+| Connection header/open ms | 118 | 314 |
+| Browser max timer lag ms | 77 | 75 |
+
+SSE delayed frames 12,26,28,44,46,52,62,64, exactly four small and four large, all second-in-burst, arrived with following sample despite ~224–226 ms preparation gap. Size alone not explanatory. Clock-offset-independent interval difference p95 fell 68.5%. Approximate wall delta p95 fell 64.5%, max 56.8%. WebSocket server scheduling outlier 57.394 ms at frame 68 (delivery wall delta 29 ms), otherwise much lower; SSE schedule max 2.785 ms. Browser timer lag similar; client decode <=1 ms. Synthetic RTT shows no meaningful typical improvement (77 vs 80 ms, only 8 per transport); do not migrate reservation/auth/release solely on assumption of faster WebSocket RPC. Server WS echo gate processing 1.378–2.010 ms. WebSocket connection establishment slower in this run, measured differently than SSE headers. Samples sequential, one run, different auth/send implementations, uncalibrated clocks; transport-path benefit supported, exact root cause (HTTP/2/proxy/OS/browser) not proven. No trades or provider calls.
+
+Recommendation COMM-04: prioritize account/user-event transport migration (read-only) to WebSocket using same existing relay projection, sequence and bounded resync semantics; shadow compare against SSE first without duplicate upstream subscriptions or applying both streams, validate independent baseline, authentication/revocation, per-connection scope, bounded backpressure, disconnect/reconnect and mobile suspension, no automatic mutation retry. Keep SSE fallback with explicit fresh baseline at switch, no stale/trading-ready state during gaps. Separate market stream assessment and future cursor/replay design; keep REST coordination and provider execution unchanged for now. No mandatory additional synthetic baseline run. Before enabling new default, automated transport and recovery tests plus real read-only acceptance; provider partial reduction / ordinary chart X remain outstanding. Shared revision 6ae3761.
