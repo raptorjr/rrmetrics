@@ -519,10 +519,11 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   busy=true;
   try{
    const started=clock(),deadline=now()+PREVIEW_MS;
-   // Two-pair close is an explicit finite scenario candidate only until
-   // separately provider-accepted. Ordinary gestures keep accepted scope.
+   // E26 accepted full two-pair close. Normal gestures carry the same
+   // exact reviewed native book key; finite scenarios additionally fence
+   // the complete account book. No new send authority or larger scope.
    const fullQuantity=request.retireTargetId==null&&request.quantity===2?2:1;
-   if(fullQuantity===2&&typeof request.scenarioBookKey!=='string')fail('Multi-pair close requires a reviewed Practice scenario. No order sent.');
+   if(Object.hasOwn(request,'quantity')&&request.quantity!==(request.retireTargetId==null?fullQuantity:1))fail('Coordinated close quantity changed. No order sent.');
    const matches=c=>{
     if(!c||!practiceEligibility(c.accounts,c.accountId)||c.activeContract!==true||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(c.contractId)||Object.hasOwn(request,'scenarioBookKey')&&scenarioBookKey(c)!==request.scenarioBookKey)return false;
     const view=nativeCloseState(c,null);

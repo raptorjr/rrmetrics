@@ -42,6 +42,21 @@ test('ordinary coordinated MGC exit selects the accepted exact pair without quot
  const reduction=coordinatedNativeDraft(two,draft);assert.equal(reduction.retireTargetId,20);assert.notEqual(reduction.bookKey,close.bookKey);
  assert.deepEqual(coordinatedNativeDraft({...two,nativeEntry:{enabled:false}},draft),reduction);
  for(const changes of [{entryReady:false},{contractId:'CON.F.US.MNQ.G27'},{orders:two.orders.slice(1)},{orders:two.orders.map(o=>({...o,linkedOrderId:null}))},{orders:two.orders.map(o=>({...o,fillVolume:1}))},{position:{...p,quantity:3}}])assert.equal(coordinatedNativeDraft({...two,...changes},draft),null);
- for(const edit of [{direction:'long'},{type:'limit'},{quantity:2},{quantity:0}])assert.equal(coordinatedNativeDraft(two,{...draft,...edit}),null);
+ for(const edit of [{direction:'long'},{type:'limit'},{quantity:3},{quantity:0}])assert.equal(coordinatedNativeDraft(two,{...draft,...edit}),null);
  assert.equal(coordinatedNativeRequest({...two,orders:two.orders.map(o=>({...o,parentOrderId:10}))},1),null);
+});
+
+
+test('normal full two-contract exit and opposite two-unit Market use the same exact reviewed full-close request',()=>{
+ const {coordinatedNativeRequest,coordinatedNativeDraft}=require('./practiceNormalNativeEntry');
+ for(const side of ['long','short']){
+  const p={...position,direction:side,quantity:2,entryPrice:100},other=side==='long'?'short':'long';
+  const first=orders.map(o=>({...o,direction:other,rawPrice:o.providerType===1?(side==='long'?104:96):(side==='long'?98:102)}));
+  const second=first.map(o=>({...o,providerId:o.providerId+10,parentOrderId:o.parentOrderId+10,linkedOrderId:o.linkedOrderId==null?undefined:o.linkedOrderId+10,rawPrice:o.rawPrice+(o.providerType===1?1:-1)*(side==='long'?1:-1)}));
+  const state={contractId:'CON.F.US.MGC.G27',entryReady:true,position:p,orders:[...first,...second],spec:{tickSize:.25},price:NaN};
+  const close=coordinatedNativeRequest(state,2);assert.equal(close.quantity,2);assert.equal(close.positionId,7);assert.equal(Object.hasOwn(close,'retireTargetId'),false);
+  assert.deepEqual(coordinatedNativeDraft(state,{direction:other,type:'market',quantity:2}),close);
+  assert.ok(coordinatedNativeRequest(state,1).retireTargetId);
+  for(const changes of [{contractId:'CON.F.US.MNQ.G27'},{orders:state.orders.slice(1)},{position:{...p,quantity:3}},{orders:state.orders.map(o=>({...o,fillVolume:1}))}])assert.equal(coordinatedNativeRequest({...state,...changes},2),null);
+ }
 });

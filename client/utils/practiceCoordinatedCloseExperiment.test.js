@@ -256,7 +256,7 @@ test('explicit two-unit coordinated full close persists all five exact intents a
  }
 });
 
-test('two-unit full close engine requires reviewed scenario, independent final flat book and exact terminal evidence',async()=>{
+test('ordinary two-unit full close engine requires exact reviewed book, independent final flat book and exact terminal evidence',async()=>{
  const {createPracticeExecution,validRecoveryRecord}=require('./projectxPracticeExecution');
  const {nativeCloseState,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
  const {scenarioBookKey}=require('./practiceAutomatedScenario');
@@ -269,10 +269,11 @@ test('two-unit full close engine requires reviewed scenario, independent final f
   send:async()=>{assert.ok(validRecoveryRecord(stored,accountId,contractId,now()));sends++;return {success:true,errorCode:0};}};
  const engine=createPracticeExecution(options);
  const {scenarioBookKey:ignored,...ordinary}=request;
- await assert.rejects(engine.coordinatedCloseExperiment(ordinary),/reviewed Practice scenario/);
+ await assert.rejects(engine.coordinatedCloseExperiment({...ordinary,bookKey:'changed'}),/book changed/);
  await assert.rejects(engine.coordinatedCloseExperiment({...request,scenarioBookKey:'changed'}),/book changed/);
+ await assert.rejects(engine.coordinatedCloseExperiment({...ordinary,quantity:3}),/quantity changed/);
  assert.equal(sends,0);
- await engine.coordinatedCloseExperiment(request);
+ await engine.coordinatedCloseExperiment(ordinary);
  assert.equal(sends,5);assert.equal(engine.locked(),true);assert.equal(validRecoveryRecord(stored,accountId,contractId,now()),true);
  assert.equal((await engine.reconcile({release:true})).locked,true);
  current=flat;

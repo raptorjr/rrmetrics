@@ -183,7 +183,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
  const stop=position&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&!(o.fillVolume>0)&&o.direction!==position.direction&&o.quantity===position.quantity);
  const protectedCandidate=protectedControlCandidate(position,orders);
  const nativeCloseAction=nativeCloseRequest({position,orders,price,spec});
- const coordinatedFullClose=position?.quantity===1?coordinatedNativeRequest({contractId,position,orders,spec},1):null;
+ const coordinatedFullClose=position?coordinatedNativeRequest({contractId,position,orders,spec},position.quantity):null;
  const closeAllowed=!orders.length||!!coordinatedFullClose||!!nativeCloseAction||protectedCloseAvailable(position,orders);
  const reviewProtected=(kind,amount=position?.quantity)=>{const key=protectedReviewKey(position,orders);if(canManage&&key)setProtectedReview({kind,key,positionId:position.providerId,quantity:amount,originalQuantity:position.quantity});};
  const be=!!(position&&stop?.length===1&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&o.direction!==position.direction).length===1&&Number.isFinite(position.entryPrice)&&Number.isFinite(stop[0].rawPrice));
@@ -275,7 +275,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   const s=session.current,c=controller.current;
   if(!s||!c||running.current||settlingRef.current||s.locked()||!isReady({accountId,contractId}))return;
   const operation=tradingTrace.nextOperation();traceOperation.current=operation;
-  tradingTrace.record('action',{operation,action:request.retireTargetId?'partialClose':'close',quantity:1,position:request.positionId});
+  tradingTrace.record('action',{operation,action:request.retireTargetId?'partialClose':'close',quantity:request.quantity??1,position:request.positionId});
   running.current=true;setBusy(true);setSettling(true);setError('');setResult('');setReconcileDetails(null);
   try{
    const started=performance.now();

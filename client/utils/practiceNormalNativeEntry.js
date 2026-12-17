@@ -63,11 +63,11 @@ function nativeCloseBookKey(position,orders){
 // The engine independently checks the complete account and exact parents.
 function coordinatedNativeRequest(state,amount){
  const p=state?.position;
- if(!p||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(state.contractId??'')||amount!==1||![1,2].includes(p.quantity)||!(p.entryPrice>0))return null;
+ if(!p||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(state.contractId??'')||![1,2].includes(amount)||amount>p.quantity||![1,2].includes(p.quantity)||!(p.entryPrice>0))return null;
  const pairs=nativeClosePairs(state);
  if(!pairs||state.orders.some(o=>state.orders.some(child=>child.providerId===o.parentOrderId)))return null;
  const bookKey=nativeCloseBookKey(p,state.orders);
- return bookKey?{positionId:p.providerId,bookKey,...(p.quantity===2?{retireTargetId:pairs[0].tp.providerId}:{})}:null;
+ return bookKey?{positionId:p.providerId,bookKey,...(amount===p.quantity?{quantity:amount}:{retireTargetId:pairs[0].tp.providerId})}:null;
 }
 function coordinatedNativeDraft(state,draft){
  if(!state?.entryReady||!state.position||!['long','short'].includes(draft?.direction)||draft.direction===state.position.direction||draft.type!=='market')return null;
