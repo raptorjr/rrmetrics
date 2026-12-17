@@ -6,3 +6,9 @@ test('per-reader relay timing resets between ordered frames, including heartbeat
  assert.deepEqual(t.frame(),{version:1,sequence:2,emittedAt:1020,eventCount:2,firstHubAt:1001,lastHubAt:1005,observerMaxMs:3,fanoutMaxMs:9});
  assert.equal(t.frame().eventCount,0);assert.equal(t.frame().sequence,4);
 });
+
+test('actual relay reports previous write promise duration without changing sequence',async()=>{
+ let at=0;const t=createUserRelayTiming(()=>1000+at,()=>at),seen:ReturnType<typeof t.frame>[]=[];
+ await t.write(async frame=>{seen.push(frame);at+=12;});await t.write(async frame=>{seen.push(frame);at+=3;});
+ assert.equal(seen[0].previousWriteMs,undefined);assert.equal(seen[1].previousWriteMs,12);assert.equal(seen[1].sequence,2);assert.equal(t.frame().previousWriteMs,3);
+});

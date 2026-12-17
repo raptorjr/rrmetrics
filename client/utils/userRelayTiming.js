@@ -6,7 +6,7 @@ function createRelayFrameCheck(){
  let mode=null,sequence=0;
  return t=>{
   if(t===undefined){if(mode===1)return false;mode=0;return true;}
-  if(mode===0||!t||t.version!==1||!integer(t.sequence)||t.sequence!==sequence+1||!integer(t.emittedAt)||!integer(t.eventCount)||!duration(t.observerMaxMs)||!duration(t.fanoutMaxMs))return false;
+  if(mode===0||!t||t.version!==1||!integer(t.sequence)||t.sequence!==sequence+1||!integer(t.emittedAt)||!integer(t.eventCount)||!duration(t.observerMaxMs)||!duration(t.fanoutMaxMs)||t.previousWriteMs!==undefined&&!duration(t.previousWriteMs))return false;
   if(t.eventCount===0?(t.firstHubAt!==null||t.lastHubAt!==null):( !integer(t.firstHubAt)||!integer(t.lastHubAt)||t.firstHubAt>t.lastHubAt))return false;
   mode=1;sequence=t.sequence;return true;
  };
@@ -16,6 +16,7 @@ function relayTimingFields(t,receivedAt,decodeMs){
  const result={relaySequence:t.sequence,relayEventCount:t.eventCount,relayEmittedAt:t.emittedAt,clientFrameAt:receivedAt,decodeMs};
  // Cross-host wall delta can be negative: do not label it actual latency.
  result.relayWallDeltaMs=receivedAt-t.emittedAt;
+ if(t.previousWriteMs!==undefined)result.previousWriteMs=t.previousWriteMs;
  if(t.eventCount>0){
   result.hubFirstAt=t.firstHubAt;result.hubLastAt=t.lastHubAt;
   result.observerMaxMs=t.observerMaxMs;result.fanoutMaxMs=t.fanoutMaxMs;

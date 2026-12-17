@@ -18,13 +18,14 @@ async function consume(action,key,body,signal,onBatch,validate,fetcher){
  const response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-RR-Live-Key':key}:{})},body:JSON.stringify({...body,transport:'websocket'}),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});
  if(!response.ok){const e=Error('WebSocket stream unavailable (HTTP '+response.status+')');e.status=response.status;e.deviceAuthRequired=response.status===401&&response.headers?.get('X-RR-Device-Auth')==='required';if(response.status===429){let data;try{data=await response.json();}catch{}const retry=data?.retryAfterMs;e.retryAfterMs=Number.isFinite(retry)&&retry>0&&retry<=86400000?Math.max(60000,retry):require('./liveDiagnostics').hubRetryAfter(response.headers.get('Retry-After'));}throw e;}
  if(!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))throw Error('Invalid event relay.');
- const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';const checkRelay=createRelayFrameCheck();
+ const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',chunkSequence=0;const checkRelay=createRelayFrameCheck();
  const abort=()=>{void reader.cancel().catch(()=>{});};
  signal.addEventListener('abort',abort,{once:true});
  if(signal.aborted)abort();
  try{
   while(!signal.aborted){
-   const {done,value}=await reader.read();if(done)break;
+   const readStarted=performance.now(),{done,value}=await reader.read(),chunkMono=performance.now(),chunkAt=Date.now();if(done)break;
+   chunkSequence++;
    buffer+=decoder.decode(value,{stream:true});
    if(buffer.length>(action==='market-events'&&body.snapshotMinutes===1440?8_000_000:2_000_000))throw Error('Event relay frame exceeds limit.');
    let match;
@@ -37,7 +38,7 @@ async function consume(action,key,body,signal,onBatch,validate,fetcher){
     if(!['connecting','connected','disconnected','revoked',...(action==='market-events'?['replaced','rate-limited']:[])].includes(batch?.status)||!validate(batch))throw Error('Invalid event relay batch.');
     if(action==='mirror-events'&&!checkRelay(batch.relayTiming))throw Error('Invalid event relay batch.');
     if(!signal.aborted){
-     if(action==='mirror-events'&&batch.relayTiming)tradingTrace.record('relay-frame',{status:batch.status,...relayTimingFields(batch.relayTiming,frameAt,Math.max(0,performance.now()-decodeStarted))});
+     if(action==='mirror-events'&&batch.relayTiming)tradingTrace.record('relay-frame',{status:batch.status,...relayTimingFields(batch.relayTiming,frameAt,Math.max(0,performance.now()-decodeStarted)),chunkSequence,chunkBytes:value.byteLength,chunkAt,chunkWaitMs:Math.max(0,chunkMono-readStarted),chunkToDecodeMs:Math.max(0,performance.now()-chunkMono)});
      onBatch(batch);
     }
    }
