@@ -32,20 +32,22 @@ export async function forwardUserRelay(response:Response,signal:AbortSignal,writ
   if(!signal.aborted&&buffer.trim())throw Error('Incomplete relay');
  }finally{signal.removeEventListener('abort',abort);abort();reader.releaseLock();}
 }
-// Classification only; never relax exact same-origin or cookie authorization.
+// WebSocket clients can omit Fetch Metadata. Require exact Origin/Host,
+// reject any explicit non-same-origin site, and retain the authenticated
+// read-only Hono route gate. Never manufacture a missing browser header.
 export function userRelayUpgradeRejection(req:Pick<IncomingMessage,'url'|'method'|'headers'>){
  if(req.url!==USER_RELAY_PATH||req.method!=='GET')return 'invalid-path-or-method';
  const {origin,host}=req.headers,site=req.headers['sec-fetch-site'];
  if(typeof origin!=='string'||typeof host!=='string'||!validLiveOrigin(origin,host))return 'invalid-origin';
- if(site===undefined)return 'missing-fetch-site';
- if(site!=='same-origin')return 'invalid-fetch-site';
+ if(site!==undefined&&site!=='same-origin')return 'invalid-fetch-site';
  return null;
 }
 export function userRelayHeaders(req:Pick<IncomingMessage,'url'|'method'|'headers'>){
- if(req.url!==USER_RELAY_PATH||req.method!=='GET')return null;
+ if(userRelayUpgradeRejection(req)!==null)return null;
  const {origin,host,cookie}=req.headers,site=req.headers['sec-fetch-site'];
- if(typeof origin!=='string'||typeof host!=='string'||site!=='same-origin'||!validLiveOrigin(origin,host,site))return null;
- const headers=new Headers({Origin:origin,Host:host,'Sec-Fetch-Site':site,'Content-Type':'application/json'});
+ if(typeof origin!=='string'||typeof host!=='string')return null;
+ const headers=new Headers({Origin:origin,Host:host,'Content-Type':'application/json'});
+ if(site==='same-origin')headers.set('Sec-Fetch-Site',site);
  if(typeof cookie==='string')headers.set('Cookie',cookie);
  return {origin,headers};
 }
