@@ -44,6 +44,22 @@ const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
 const id=n=>Number.isSafeInteger(n)&&n>0;
 const offset=n=>Number.isSafeInteger(n)&&n>=50&&n<=200;
 const stop=(message)=>{throw Error(message);};
+// Fixed local compile categories only, never copy arbitrary thrown text.
+const COMPILE_REASONS=Object.freeze({
+ 'Unexpected account book.':'account-book',
+ 'Native scenario requires attested MGC Practice Auto OCO mode.':'native-readiness',
+ 'Expected flat or same-side complete native book.':'native-book',
+ 'Complete linked native pairs required.':'native-pairs',
+ 'Coordinated exit quantity mismatch.':'quantity',
+ 'Expected distinguishable native pairs.':'pair-prices',
+ 'Coordinated book unavailable.':'coordinated-book',
+ 'Bounded native target exit unavailable.':'target-exit',
+ 'No rank-preserving native move available.':'native-move',
+ 'Expected a completely flat account.':'account-not-flat',
+ 'Expected one unprotected position.':'position',
+ 'Expected one unfilled test limit.':'limit-order',
+ 'Fresh distinct non-marketable limit unavailable.':'limit-price'
+});
 function parseAutomatedScenario(source){
  if(typeof source!=='string'||source.length>8000)stop('Scenario must be JSON under 8,000 characters.');
  let p;try{p=JSON.parse(source);}catch{stop('Invalid scenario JSON.');}
@@ -229,7 +245,7 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
    if(!empty(end)||!sameScope(scope,end))stop('Final independent empty-book check failed.');
    final=publish('passed','All steps verified; complete account flat and order-free.');
   }catch(e){
-   const row=rows.at(-1);if(row?.status==='running'){row.status='stopped';row.failureStage=stage;tally(row);if(stage==='preview')trace.record('preview-error',{operation:currentOperation,reason:'preflight-stopped'});if(stage==='submission')trace.record('submit-error',{operation:currentOperation,reason:'unverified-step'});if(stage==='verification')trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step'});}
+   const row=rows.at(-1);if(row?.status==='running'){row.status='stopped';row.failureStage=stage;if(stage==='compile')row.failureReason=Object.hasOwn(COMPILE_REASONS,e?.message)?COMPILE_REASONS[e.message]:'compile-unclassified';tally(row);if(stage==='preview')trace.record('preview-error',{operation:currentOperation,reason:'preflight-stopped'});if(stage==='submission')trace.record('submit-error',{operation:currentOperation,reason:'unverified-step'});if(stage==='verification')trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step'});}
    // Only known fixed messages; never export provider error strings or IDs.
    final=publish('stopped',stopped?'Stopped by owner. Check TopstepX.':row?.status==='stopped'&&row.acknowledged&&stage==='verification'?(row.operation==='nativeExit'&&(row.targetRepricedWorking===true||row.targetPendingReason==='working')?'Target remains working with protection at the last check. Run stopped; check TopstepX. RR will not retry or resume.':'Provider acknowledged the operation, but terminal evidence was not verified. Check TopstepX; no mutation retry or cleanup.'):'Run stopped during '+stage+'. Check TopstepX and the diagnostic report; no automatic retry or cleanup.');
   }finally{

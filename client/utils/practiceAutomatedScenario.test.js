@@ -52,3 +52,10 @@ test('whole-account book fence is checked again in command preparation',()=>{
  assert.throws(()=>preparePracticeCommand(action,{...empty(),positions:[{id:8,accountId,contractId,type:1,size:1,averagePrice:3700}]}),/scenario book changed/);
  assert.throws(()=>preparePracticeCommand(action,{...empty(),accounts:[{...account,simulated:false}]}),/unavailable/);
 });
+
+
+test('compile failure exports only a fixed local reason and never sends or cleans up',async()=>{
+ const {COORDINATED_SAMPLE}=require('./practiceAutomatedScenario');const trace=createTradingRecorder({wall:()=>1000,mono:()=>1000});
+ const runner=createAutomatedScenario({source:COORDINATED_SAMPLE,trace,clock:()=>1000,mark:()=>null,nativeAttested:true,active:()=>true,adapter:{locked:()=>false,readBook:async()=>empty(),preview:()=>assert.fail('no preview'),submitReviewed:()=>assert.fail('no send'),coordinatedClose:()=>assert.fail('no cleanup')}});
+ const r=await runner.run();assert.equal(r.status,'stopped');assert.equal(r.steps[0].failureStage,'compile');assert.equal(r.steps[0].failureReason,'native-readiness');assert.equal(r.steps[0].requests,0);
+});

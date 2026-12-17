@@ -13,6 +13,21 @@ function validEvent(e){
  const o=e.order;
  return active(e.status)&&o&&o.id===e.id&&o.contractId===e.contractId&&o.status===e.status&&o.updatedAt===e.updatedAt&&['Buy','Sell'].includes(o.side)&&validId(o.size)&&Number.isInteger(o.type)&&o.type>=1&&o.type<=7&&['limitPrice','stopPrice','trailPrice','filledPrice','fillVolume'].every(k=>finiteOrNull(o[k]))&&['parentOrderId','linkedOrderId'].every(k=>o[k]==null||validId(o[k]));
 }
+// A validated pre-fill native suspension can arrive after the same child
+// has activated. Only ignore a strictly older, unpriced zero-fill event
+// when a newer explicit working receipt establishes the exact identity.
+// Do not treat equal timestamps, changed links/scope, terminal orders or
+// ordinary order regressions as harmless. No new receipt or watermark.
+function obsoleteNativeSuspension(e,old){
+ const a=e.order,b=old?.receipt?.details;
+ return e.status===8&&old?.status===1&&e.updatedAt<old.updatedAt&&a&&b&&
+  a.type===b.type&&[1,4].includes(a.type)&&a.side===b.side&&a.size===b.size&&
+  validId(a.parentOrderId)&&a.parentOrderId!==a.id&&a.parentOrderId===b.parentOrderId&&
+  (a.linkedOrderId==null||a.linkedOrderId===b.linkedOrderId)&&
+  a.fillVolume===0&&b.fillVolume===0&&a.filledPrice==null&&b.filledPrice==null&&
+  a.limitPrice===null&&a.stopPrice===null&&
+  Number.isFinite(a.type===1?b.limitPrice:b.stopPrice)&&(a.type===1?b.limitPrice:b.stopPrice)>0;
+}
 function createOrderProjection(){
  const pending=new Map(),seen=new Map();
  let sequence=0,applied=0,rejected=0,conflicts=0;
@@ -31,6 +46,7 @@ function createOrderProjection(){
    const k=key(e),old=seen.get(k);
    const base=snapshot?.snapshots?.find(s=>s.accountId===e.accountId&&!s.error)?.orders?.find(o=>o.id===e.id);
    if(base&&base.contractId!==e.contractId||old&&old.contractId!==e.contractId){rejected++;continue;}
+   if(obsoleteNativeSuspension(e,old))continue;
    if(base?.updatedAt>e.updatedAt||old?.updatedAt>e.updatedAt||old&&terminal(old.status)&&active(e.status)){rejected++;continue;}
    // Same provider timestamp is possible; preserve receive order, and never
    // let an active event resurrect a known terminal order in this generation.

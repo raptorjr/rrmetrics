@@ -51,3 +51,11 @@ test('wrapped trade events do not poison managed account readiness; malformed ev
  assert.equal(m.event('GatewayUserTrade',[{data:{...trade,accountId:99}}]),false);assert.equal(m.fault(),'trade-event');assert.equal(m.safe(),false);
  m.publish(raw(),m.barrier());assert.equal(m.fault(),null);assert.ok(m.safe());
 });
+
+
+test('late strictly older native suspension in activation burst does not invalidate managed readiness',()=>{
+ const m=new LiveAccountReadModel(raw());const sl={...order,id:102,type:4,side:1,status:8,parentOrderId:100,linkedOrderId:undefined,limitPrice:undefined,stopPrice:undefined,trailPrice:100};
+ const active={...sl,status:1,stopPrice:90,updateTimestamp:new Date(at+14).toISOString()};
+ assert.ok(m.event('GatewayUserOrder',[active]));const barrier=m.barrier();assert.ok(m.event('GatewayUserOrder',[sl]));assert.ok(m.safe());assert.equal(m.fault(),null);assert.deepEqual(m.barrier(),barrier);assert.equal(m.project().snapshots[0].orders[0].status,1);
+ assert.equal(m.event('GatewayUserOrder',[{...sl,parentOrderId:999}]),false);assert.equal(m.safe(),false);assert.equal(m.fault(),'order-event');
+});

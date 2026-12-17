@@ -58,3 +58,15 @@ test('post-watermark receipt enumeration is account scoped, copy only and reset 
  rows[0].status=99;assert.equal(p.receipt(7,1).status,3);
  assert.equal(p.receiptsAfter(7,barrier+100),null);p.reset();assert.deepEqual(p.receiptsAfter(7,old),[]);
 });
+
+
+test('late pre-fill suspension after a newer activation does not poison the shared projection or change the receipt',()=>{
+ const p=createOrderProjection(),base=snapshot();
+ const suspension={...event(100,1000),status:8,order:{...order(100,1000),type:4,side:'Sell',status:8,limitPrice:null,stopPrice:null,parentOrderId:9}};
+ const working={...event(100,1014),order:{...order(100,1014),type:4,side:'Sell',limitPrice:null,stopPrice:90,parentOrderId:9}};
+ p.apply(base,[working]);const receipt=p.receipt(7,1),barrier=p.barrier();
+ p.apply(base,[suspension]);assert.equal(p.stats().rejected,0);assert.equal(p.barrier(),barrier);assert.deepEqual(p.receipt(7,1),receipt);assert.equal(p.project(base).snapshots[0].orders[0].status,1);
+ for(const patch of [{parentOrderId:10},{side:'Buy'},{size:2},{linkedOrderId:77},{fillVolume:1},{stopPrice:91}]){const before=p.stats().rejected;p.apply(base,[{...suspension,order:{...suspension.order,...patch}}]);assert.equal(p.stats().rejected,before+1);}
+ const before=p.stats().rejected;p.apply(base,[{...suspension,contractId:'OTHER',order:{...suspension.order,contractId:'OTHER'}}]);assert.equal(p.stats().rejected,before+1);
+ assert.deepEqual(p.receipt(7,1),receipt);
+});
