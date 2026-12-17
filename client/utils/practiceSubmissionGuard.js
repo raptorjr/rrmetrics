@@ -7,7 +7,7 @@ const L=require('./practiceAttemptLedger');
 const {validPendingChain}=require('./practicePendingChain');
 const KEY='rr:practice-unresolved:v1',LOCK='rr:practice-submission:v1';
 const fail=()=>{throw Error('Practice submission interlock unavailable or locked.');};
-function createPracticeSubmissionGuard({storage,locks,nonce}){
+function createPracticeSubmissionGuard({storage,locks,nonce,clock=()=>performance.now(),observeLock=()=>{}}){
  let owned=null,inLock=false;
  const available=()=>!!storage&&typeof locks?.request==='function'&&typeof nonce==='function';
  const marker=()=>{if(!available())fail();return storage.getItem(KEY);};
@@ -15,7 +15,9 @@ function createPracticeSubmissionGuard({storage,locks,nonce}){
  const owns=()=>{try{return owned!==null&&marker()===owned;}catch{return false;}};
  async function run(mode,task,expected=null){
   if(!available())fail();
+  const requested=clock();
   return locks.request(LOCK,{mode:'exclusive',ifAvailable:true},async lock=>{
+   try{observeLock({durationMs:Math.max(0,clock()-requested),status:lock&&!inLock?'ok':'denied',stage:mode==='new'||mode==='next'?'mutation-lock':'verification-lock'});}catch{}
    if(!lock||inLock)fail();
    const continuing=blocked();
    if(mode==='next'?continuing&&!owns():mode==='new'?continuing:mode==='recover'?typeof expected!=='string'||marker()!==expected:!owns())fail();
@@ -76,7 +78,7 @@ function createPracticeSubmissionGuard({storage,locks,nonce}){
  return {blocked,owns,recovery,recoveries,runNew:task=>run('new',task),runNext:task=>run('next',task),runOwned:task=>run('owned',task),runRecovery:(expected,task)=>run('recover',task,expected),mark,appendPending,updateRecord,clearVerified:()=>clearVerified(false),clearVerifiedChain:()=>clearVerified(true)};
 }
 function browserPracticeGuard(){
- try{return createPracticeSubmissionGuard({storage:window.localStorage,locks:navigator.locks,nonce:()=>window.crypto.randomUUID()});}
+ try{return createPracticeSubmissionGuard({storage:window.localStorage,locks:navigator.locks,nonce:()=>window.crypto.randomUUID(),observeLock:fields=>require('./tradingDiagnostics').record('browser-lock',fields)});}
  catch{return createPracticeSubmissionGuard({});}
 }
 module.exports={KEY,createPracticeSubmissionGuard,browserPracticeGuard};

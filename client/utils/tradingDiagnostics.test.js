@@ -66,3 +66,13 @@ test('local timing only accepts bounded numeric headers; absent instrumentation 
  for(const value of ['-1','Infinity','0x10','private','1e3','999999999',''])assert.deepEqual(localTimingFields({headers:{get:()=>value}}),{});
  const r=createTradingRecorder();r.record('local-request',{localAction:'reserve',serverMs:3,handlerMs:1});assert.equal(r.report().events[0].serverMs,3);
 });
+
+test('local phase diagnostics retain only bounded timing, status, and enumerated gesture origin',()=>{
+ const r=createTradingRecorder();
+ r.record('browser-lock',{durationMs:83,status:'ok',stage:'mutation-lock',secret:'private'});
+ r.record('preview-core',{durationMs:1,stage:'native-preview-core',operation:7,source:'reviewed-rest'});
+ r.record('action',{action:'close',gesture:'chart-position-x',operation:8});
+ r.record('action',{gesture:'private'});
+ r.record('recovery',{component:'managed-poll-wake',status:'wake'});
+ const [a,b,c,d,e]=r.report().events;assert.equal(a.durationMs,83);assert.equal(a.stage,'mutation-lock');assert.equal(b.stage,'native-preview-core');assert.equal(b.source,'reviewed-rest');assert.equal(c.gesture,'chart-position-x');assert.equal(d.gesture,undefined);assert.equal(e.component,'managed-poll-wake');assert.doesNotMatch(JSON.stringify(r.report()),/private/);
+});

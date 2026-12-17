@@ -353,13 +353,16 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    // Native entry preview may reuse a recent complete direct book solely
    // to construct its reviewed ticket. Confirmation still checks exact
    // parents and a fresh complete provider account/contract book.
-   const baseline=action?.kind==='nativeUnitEntry'&&confirmNativeUnitState?nativeEntryBaseline?.()??null:null;
+   const native=action?.kind==='nativeUnitEntry',coreStarted=clock();
+   const baseline=native&&confirmNativeUnitState?nativeEntryBaseline?.()??null:null;
    const context=baseline??await read();
    if(!active())fail('Practice execution cancelled.');
    const prepared=prepare(action,context);
    if((prepared.command.nativeGroupClose===true||prepared.command.nativeTargetExit===true||prepared.command.nativeUnitMove===true)&&await verifyNativeClose?.(context,{nativeMove:prepared.command.nativeUnitMove===true,nativeTarget:prepared.command.nativeTargetExit===true})!==true)fail('Native group parent evidence or account state changed. No order sent.');
    if(prepared.command.nativeUnitEntry===true&&!baseline&&await verifyNativeUnit?.(context)!==true)fail('Native unit parent evidence or account state changed. No order sent.');
-   return review(prepared.action,prepared.command,context);
+   const ticket=review(prepared.action,prepared.command,context);
+   if(native)tradingTrace.record('preview-core',{operation:getTraceOperation?.(),stage:'native-preview-core',durationMs:Math.max(0,clock()-coreStarted),source:baseline?'reviewed-rest':'rest'});
+   return ticket;
   }finally{busy=false;}
  }
  // This plan is reviewed once; it is not a provider payload. Each

@@ -21,3 +21,10 @@ test('baseline timeout and denied response are distinct; no raw error escapes',a
  await runManagedBaseline({signal:c.signal,valid:()=>!c.signal.aborted,capture:()=>0,read:async()=>{const e=Error('private fixture');if(n++===0)e.code='RR_TIMEOUT';else e.status=403;throw e;},accept:()=>false,observe:r=>reports.push(r),delay:async()=>{if(n===2)c.abort();}});
  assert.deepEqual(reports.map(r=>r.reason),['baseline-timeout','baseline-denied']);assert.doesNotMatch(JSON.stringify(reports),/private fixture/);
 });
+
+test('current baseline advances only an existing idle stale managed cache poll, respecting cooldown and no concurrency',()=>{
+ const {earlierManagedPoll}=require('./managedBaseline'),now=1000,session={managed:true,managedCurrent:false,running:false,next:1750,limitedUntil:0};
+ assert.equal(earlierManagedPoll(session,now),now);
+ for(const changes of [{managed:false},{managedCurrent:true},{running:true},{next:now},{next:undefined},{limitedUntil:now+1}])assert.equal(earlierManagedPoll({...session,...changes},now),null);
+ assert.equal(session.next,1750);
+});

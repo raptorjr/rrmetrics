@@ -26,4 +26,13 @@ async function runManagedBaseline({signal,valid,capture,read,accept,observe=()=>
   if(active())await delay(signal,1000);
  }
 }
-module.exports={runManagedBaseline};
+// Move an already scheduled ordinary managed cache read forward when a
+// current independent baseline has just arrived. Never start another
+// concurrent read, bypass a rate-limit deadline, or publish display readiness
+// from the baseline response itself. The ordinary poll still validates it.
+function earlierManagedPoll(session,now){
+ if(session?.managed!==true||session.managedCurrent===true||session.running||!Number.isFinite(session.next)||!Number.isFinite(now)||session.next<=now)return null;
+ if((session.limitedUntil??0)>now)return null;
+ return now;
+}
+module.exports={runManagedBaseline,earlierManagedPoll};

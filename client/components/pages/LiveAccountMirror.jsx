@@ -2,7 +2,7 @@ const tradingTrace=require('../../utils/tradingDiagnostics');
 const React=require('react');
 const {useState,useRef,useEffect,useCallback,useMemo}=React;
 const {record,retryDelay}=require('../../utils/recovery');
-const {runManagedBaseline}=require('../../utils/managedBaseline');
+const {runManagedBaseline,earlierManagedPoll}=require('../../utils/managedBaseline');
 const {liveRequest,readLiveConnections}=require('../../utils/liveAccess');
 const {observeLiveResume,resumeMirrorSession,markMirrorStale,accountDisplayRecovered}=require('../../utils/liveResume');
 const {browserLiveConnectionIntent,providerResumeReady}=require('../../utils/liveConnectionIntent');
@@ -242,6 +242,8 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
     if(data.sharedSnapshot!==false||data.managedSnapshot!==true||data.managedCurrent!==true||health.unsafe||data.accountReceivedAt<(s.snapshot?.accountReceivedAt??0))return false;
     s.snapshot=mergeMirrorSnapshot(s.snapshot,data);s.orderProjection.reconcile(s.snapshot,before.orderBarrier);s.positionProjection.reconcile(s.snapshot,before.positionBarrier);
     record('fast-baseline');s.fastStale=false;health.baselineReady=true;health.baselinePollStartedAt=before.startedAt;health.baselineAccountEvents=health.diagnostics?.counts?.account===before.accountEvents?before.accountEvents:null;
+    const earlier=earlierManagedPoll(s,Date.now());
+    if(earlier!==null){s.earliest=earlier;schedule(s,earlier);tradingTrace.record('recovery',{component:'managed-poll-wake',status:'wake'});}
     return true;
    },observe:fields=>tradingTrace.record('baseline-read',fields)});
  }

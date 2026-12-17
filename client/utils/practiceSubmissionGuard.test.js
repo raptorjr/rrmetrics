@@ -87,3 +87,14 @@ test('same-order chain appends predecessor receipt and new attempt atomically, k
  await b.runRecovery(b.recovery().marker,()=>{b.updateRecord({...next,acknowledged:true});b.clearVerifiedChain();});
  assert.equal(a.blocked(),false);
 });
+
+test('browser lock diagnostic measures callback admission, reports denial, and observer failure cannot affect interlock',async()=>{
+ const f=fixture(),reports=[];let t=0;
+ const locks={request:async(name,options,fn)=>{t+=83;return f.locks.request(name,options,fn);}};
+ const a=createPracticeSubmissionGuard({storage:f.storage,locks,nonce:()=> 'one',clock:()=>t,observeLock:r=>{reports.push(r);throw Error('diagnostic-only');}});
+ const b=createPracticeSubmissionGuard({storage:f.storage,locks,nonce:()=> 'two',clock:()=>t,observeLock:r=>reports.push(r)});
+ await a.runNew(async()=>{await assert.rejects(b.runNew(()=>assert.fail('competing send')));a.mark();});
+ await a.runOwned(()=>a.clearVerified());
+ assert.deepEqual(reports,[{durationMs:83,status:'ok',stage:'mutation-lock'},{durationMs:83,status:'denied',stage:'mutation-lock'},{durationMs:83,status:'ok',stage:'verification-lock'}]);
+ assert.equal(a.blocked(),false);
+});

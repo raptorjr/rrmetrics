@@ -195,7 +195,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
  const entryBlocked=direction=>{const draft={direction,type:orderType,quantity,price:Number(orderPrice)};return !compactReduce(draft)&&!practiceChartDraftAllowed(draftState,draft);};
  const preview=(direction,draft={direction,type:orderType,quantity,price:Number(orderPrice)})=>{
   if(draft.direction!==direction)return;
-  const coordinated=coordinatedNativeDraft(draftState,draft);if(coordinated){void coordinatedClose(coordinated);return;}
+  const coordinated=coordinatedNativeDraft(draftState,draft);if(coordinated){void coordinatedClose(coordinated,'market-opposite');return;}
   const reduce=compactReduce(draft);if(reduce){void previewAction(reduce);return;}
   if(!practiceChartDraftAllowed(draftState,draft))return;
   const {type,quantity:amount}=draft;
@@ -208,7 +208,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   void previewAction({kind:'place',...(position?{positionId:position.providerId}:{}),side:direction==='long'?'buy':'sell',type:type==='stop_market'?'stop':type,quantity:amount,price:type==='market'?undefined:snapReplayPrice(draft.price,spec)});
  };
  const findOrder=key=>orders.find(o=>o.id===key||'provider:'+accountId+':order:'+o.providerId===key);
- const close=key=>{if(!canManage||!position||!closeAllowed||!(key===position.id||key==='provider:'+accountId+':position:'+position.providerId))return;if(coordinatedFullClose){void coordinatedClose(coordinatedFullClose);return;}if(nativeCloseAction){void closeNative(nativeCloseAction);return;}if(orders.length)reviewProtected('protectedClose');else void previewAction({kind:'close',positionId:position.providerId});};
+ const close=(key,gesture='ticket-close')=>{if(!canManage||!position||!closeAllowed||!(key===position.id||key==='provider:'+accountId+':position:'+position.providerId))return;if(coordinatedFullClose){void coordinatedClose(coordinatedFullClose,gesture);return;}if(nativeCloseAction){void closeNative(nativeCloseAction);return;}if(orders.length)reviewProtected('protectedClose');else void previewAction({kind:'close',positionId:position.providerId});};
  const cancel=key=>{const o=findOrder(key);if(canManage&&continuationAllows('cancel')&&o&&[1,4,5].includes(o.providerType)&&[1,6].includes(o.providerStatus)&&(o.providerType!==5||!settling&&!blocked))void previewAction({kind:'cancel',orderId:o.providerId,expectedSize:o.quantity,...(o.providerType===5?{expectedTrailDistance:o.trailDistance}:{expectedPrice:o.rawPrice})});};
  const modify=(key,nextPrice,previousPrice)=>{const o=findOrder(key);if(!canManage||!continuationAllows('modify')||!o)return;if(o.providerType===5){if(nextPrice===undefined&&canEditTrail(o))setTrailDraft({orderId:o.providerId,side:o.direction==='long'?'buy':'sell',level:'',quantity:o.quantity,expectedTrailDistance:o.trailDistance});return;}if(o.fillVolume>0){setError('Cancel the unfilled remainder before changing a partially filled order.');return;}if(!editableOrder(o)||orders.some(child=>child.parentOrderId===o.providerId))return;
   if(nextPrice!==undefined){
@@ -237,8 +237,8 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
  const breakeven=()=>{if(canManage&&be)void previewAction({kind:'breakeven',orderId:stop[0].providerId,positionId:position.providerId,marketPrice:price});};
  useLayoutEffect(()=>{
   if(!actionRef)return;
-  chartMenuState.current={...draftState,accountId,contractId,resizeEligible,ready:canManage,quantity,presets:quantityPresets,openTrail,openBracket,canEditTrail,canClose:closeAllowed,canBreakeven:be,submit:draft=>preview(draft.direction,draft),modify,resize,cancel,close,breakeven,reject:setError};
-  const actions={contractId,accountId,modify,cancel,close,openQuantityEditor,nativeMove:intent=>{if(!canManage||blocked||settling||nativeUnitDraft||nativeCloseReview||!position)return;if(!Number.isSafeInteger(intent.moveQuantity)||intent.moveQuantity<1||intent.moveQuantity>intent.quantity||intent.moveQuantity>3)return;const next=snapReplayPrice(intent.price,spec);if(!Number.isFinite(next)||next<=0)return;const action={...intent,positionId:position.providerId,price:next,marketPrice:price};if(chartTargetExitRequested(action,position.direction,price)){if(action.moveQuantity!==1){setError(CHART_TARGET_REJECTIONS.quantity);return;}void previewAction({...action,kind:'nativeTargetExit',dragPrice:next,dragMarketPrice:price,nativeBracketConfirmed:true},true);return;}void previewAction({...action,kind:'nativeUnitMove'});},chartMenuItems:(context,options)=>practiceChartMenu(context,()=>chartMenuState.current,options)};
+  chartMenuState.current={...draftState,accountId,contractId,resizeEligible,ready:canManage,quantity,presets:quantityPresets,openTrail,openBracket,canEditTrail,canClose:closeAllowed,canBreakeven:be,submit:draft=>preview(draft.direction,draft),modify,resize,cancel,close:key=>close(key,'chart-menu-close'),breakeven,reject:setError};
+  const actions={contractId,accountId,modify,cancel,close:key=>close(key,'chart-position-x'),openQuantityEditor,nativeMove:intent=>{if(!canManage||blocked||settling||nativeUnitDraft||nativeCloseReview||!position)return;if(!Number.isSafeInteger(intent.moveQuantity)||intent.moveQuantity<1||intent.moveQuantity>intent.quantity||intent.moveQuantity>3)return;const next=snapReplayPrice(intent.price,spec);if(!Number.isFinite(next)||next<=0)return;const action={...intent,positionId:position.providerId,price:next,marketPrice:price};if(chartTargetExitRequested(action,position.direction,price)){if(action.moveQuantity!==1){setError(CHART_TARGET_REJECTIONS.quantity);return;}void previewAction({...action,kind:'nativeTargetExit',dragPrice:next,dragMarketPrice:price,nativeBracketConfirmed:true},true);return;}void previewAction({...action,kind:'nativeUnitMove'});},chartMenuItems:(context,options)=>practiceChartMenu(context,()=>chartMenuState.current,options)};
   actionRef.current=actions;
   return()=>{chartMenuState.current=null;if(actionRef.current===actions)actionRef.current=null;};
  });
@@ -271,16 +271,19 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
    if(controller.current===c&&!c.signal.aborted){setScenarioActive(false);setBusy(false);setReconcileDetails(s.diagnostic());refresh?.();}
   }
  }
- async function coordinatedClose(request){
+ async function coordinatedClose(request,gesture){
   const s=session.current,c=controller.current;
   if(!s||!c||running.current||settlingRef.current||s.locked()||!isReady({accountId,contractId}))return;
   const operation=tradingTrace.nextOperation();traceOperation.current=operation;
-  tradingTrace.record('action',{operation,action:request.retireTargetId?'partialClose':'close',quantity:request.quantity??1,position:request.positionId});
+  const actionAt=performance.now();tradingTrace.record('action',{operation,action:request.retireTargetId?'partialClose':'close',quantity:request.quantity??1,position:request.positionId,gesture});
   running.current=true;setBusy(true);setSettling(true);setError('');setResult('');setReconcileDetails(null);
   try{
    const started=performance.now();
-   await s.coordinatedCloseExperiment(request);
+   tradingTrace.record('submit-start',{operation,route:request.retireTargetId?'Position/partialCloseContract':'Position/closeContract'});
+   const ack=await s.coordinatedCloseExperiment(request);
    if(controller.current!==c||c.signal.aborted)return;
+   tradingTrace.record('ack',{operation,...ack.timings,source:ack.preflightSource,acknowledged:ack.acknowledged===true,actionToAckMs:Math.round(performance.now()-actionAt)});
+   tradingTrace.record('verify-start',{operation,attempt:1});
    let verified=await s.reconcile();
    if(verified.locked&&!s.requestReport?.()?.lastRateLimit){
     await new Promise(resolve=>setTimeout(resolve,250));
@@ -511,7 +514,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   {connected&&!marketReady&&!ownedTarget&&<p role="status" className="text-xs text-warning">Practice entry paused · {readiness.reason}</p>}
   {protectedReview&&<AppModal title={protectedReview.kind==='protectedAdd'?'Add to protected position':protectedReview.kind==='protectedReduce'?'Reduce protected position':'Close protected position'} onCancel={()=>setProtectedReview(false)}><div className="space-y-3 text-sm"><p>Confirm these are native Position Brackets created in TopstepX, not independent orders, and that there are no other orders or positions in this Practice account. {protectedReview.kind==='protectedAdd'?'Add '+protectedReview.quantity+' contract(s) and verify both existing exits resize to '+(protectedReview.originalQuantity+protectedReview.quantity)+' at unchanged prices.':protectedReview.kind==='protectedReduce'?'Reduce by '+protectedReview.quantity+' contract(s) and verify both existing exits resize to '+(protectedReview.originalQuantity-protectedReview.quantity)+' at unchanged prices.':'Close the position and verify both existing exits are cancelled.'} If the resulting protection is incorrect, manage the remaining position and orders immediately in TopstepX. RR will not retry or send extra cancellations.</p><div className="flex justify-end gap-2"><button className={button} onClick={()=>setProtectedReview(false)}>Cancel</button><button className={button} disabled={!canReview||protectedReview.key!==protectedReviewKey(position,orders)} onClick={()=>{const {kind,positionId,key,quantity:reviewedQuantity}=protectedReview;if(key!==protectedReviewKey(position,orders)||!canReview)return;setProtectedReview(false);void previewAction({kind,positionId,nativeBracketConfirmed:true,...(kind==='protectedClose'?{}:{quantity:reviewedQuantity})});}}>I verified native brackets · Review action</button></div></div></AppModal>}
   {connected&&orders.length>0&&<p className="text-xs text-text-secondary">{coordinatedFullClose?'Native OCO: use Market to add or reduce, or close the position. RR verifies the remaining protection.':protectedCandidate?'Native protection: select Market and the quantity to add or reduce, or close the position. RR verifies both existing exits; provider limits still apply.':'Position size changes are unavailable with these working orders.'} Edit working orders using the chart context menu; drag supported price lines.</p>}
-  <OpenTradingPositions positions={position?[{...position,closeDisabled:!canManage||!closeAllowed}]:[]} orders={orders.map(o=>({...o,cancelDisabled:!canManage||!continuationAllows('cancel')||![1,4,5].includes(o.providerType)||![1,6].includes(o.providerStatus)||o.providerType===5&&(blocked||settling)}))} readOnly manageProvider={connected} onClose={(_market,id)=>close(id)} onCancel={(_market,id)=>cancel(id)} available={accountAvailable} staleSnapshot={staleSnapshot} compactMarkDetails liveMarks/>
+  <OpenTradingPositions positions={position?[{...position,closeDisabled:!canManage||!closeAllowed}]:[]} orders={orders.map(o=>({...o,cancelDisabled:!canManage||!continuationAllows('cancel')||![1,4,5].includes(o.providerType)||![1,6].includes(o.providerStatus)||o.providerType===5&&(blocked||settling)}))} readOnly manageProvider={connected} onClose={(_market,id)=>close(id,'position-table-close')} onCancel={(_market,id)=>cancel(id)} available={accountAvailable} staleSnapshot={staleSnapshot} compactMarkDetails liveMarks/>
   {edit&&<AppModal title={edit.quantityOnly?"Change Practice order quantity":"Modify Practice order"} onCancel={()=>setEdit(null)}><form className="space-y-3 text-sm" onSubmit={e=>{
    e.preventDefault();
    if(edit.quantityOnly){applyQuantityEdit(Number(edit.quantity));return;}
