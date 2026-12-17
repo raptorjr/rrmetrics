@@ -1361,3 +1361,59 @@ test('native TP preflight reuses exact parent evidence and comparison reads, ter
  assert.equal(calls.filter(r=>r==='open-query').length,2);
  assert.equal(sends,1);
 });
+
+
+// Actual device adapter, synthetic provider and clock. Expire the initial
+// direct anchor before preview; the managed independent baseline stays
+// current. Never use real credentials or send to the network.
+async function coldFlatNativePreviewFixture({stream=true,changeDuringRead=false}={}){
+ let at=Date.parse('2026-12-09T13:00:00Z'),v,auths=0,changed=false;
+ const overrides={'Order/v2/query':{orders:[],totalCount:0}};
+ const {calls,fetcher}=directFixture(overrides);
+ const generation={};
+ const setView=()=>{v={mode:'websocket',userStream:'User WebSocket connected',stale:false,managedCurrent:true,baselineReady:true,unsafe:!stream,generation,orderBarrier:0,snapshot:{accounts:[{...account,practiceEligible:true}],accountReceivedAt:at-10,snapshots:[{accountId,receivedAt:at-10,orderCoverage:'complete',orders:[],positions:[]}]},diagnostics:{lastRelayAt:at-10,counts:{account:0,position:0},subscribedAccountCount:1,rejectedOrders:0,rejectedPositions:0,unrecognizedCount:0},orderConflicts:0,positionConflicts:0,orderRejected:0,positionRejected:0};};
+ setView();
+ const controller=new AbortController();
+ const session=await createPracticeDeviceExecution({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,signal:controller.signal,isReady:()=>true,authorizeMutation:async()=>{auths++;return true;},durable:true,includeSuspended:true,fetcher:async(url,options)=>{
+  if(changeDuringRead&&changed&&url.endsWith('Order/v2/query')){v={...v,orderBarrier:v.orderBarrier+1};changed=false;}
+  return fetcher(url,options);
+ },now:()=>at,getFastView:()=>v,getTrailMarketPrice:()=>3780,makeTag:()=> 'rrp-flat-fixture'});
+ at+=16001;setView();changed=true;calls.length=0;
+ const action={kind:'nativeUnitEntry',side:'buy',type:'market',quantity:1,nativeBracketConfirmed:true,brackets:{mode:'auto-oco',stopKind:'fixed',stopTicks:100,targetTicks:100}};
+ return {session,action,calls,overrides,controller,auths:()=>auths,invalidate:()=>{v={...v,orderBarrier:v.orderBarrier+1};}};
+}
+test('cold flat native preview uses four direct reads with exact stable stream proof and unchanged confirmation',async()=>{
+ const f=await coldFlatNativePreviewFixture();
+ try{
+  const ticket=await f.session.preview(f.action);
+  assert.equal(ticket.nativeUnitEntry,true);
+  assert.deepEqual(f.calls.map(x=>x.route).sort(),['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen'].sort());
+  assert.equal(f.auths(),0);
+  f.calls.length=0;
+  const ack=await f.session.confirmPracticeCommand(ticket);
+  assert.equal(ack.acknowledged,true);assert.equal(ack.preflightSource,'websocket-anchored');
+  assert.deepEqual(f.calls.map(x=>x.route),['Order/place']);assert.equal(f.auths(),1);assert.equal(f.session.locked(),true);
+ }finally{f.controller.abort();}
+});
+test('cold flat native preview keeps both REST comparison reads when stream proof is unavailable or events cross the read',async()=>{
+ for(const options of [{stream:false},{changeDuringRead:true}]){
+  const f=await coldFlatNativePreviewFixture(options);
+  try{
+   const ticket=await f.session.preview(f.action);assert.equal(ticket.nativeUnitEntry,true);
+   assert.deepEqual(f.calls.map(x=>x.route).sort(),['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/v2/query','Position/searchOpen'].sort());
+   assert.equal(f.auths(),0);
+  }finally{f.controller.abort();}
+ }
+});
+test('cold flat preview proof never authorizes a send after the account book changes',async()=>{
+ const f=await coldFlatNativePreviewFixture();
+ try{
+  const ticket=await f.session.preview(f.action);assert.equal(f.calls.length,4);
+  f.invalidate();f.calls.length=0;
+  f.overrides['Order/v2/query']={orders:[{...orderRow,fillVolume:0,parentOrderId:null,linkedOrderId:null}],totalCount:1};
+  await assert.rejects(f.session.confirmPracticeCommand(ticket));
+  assert.equal(f.calls.filter(x=>x.route==='Order/place').length,0);
+  assert.equal(f.calls.filter(x=>x.route==='Account/search').length,1);
+  assert.equal(f.auths(),0);assert.equal(f.session.locked(),false);
+ }finally{f.controller.abort();}
+});
