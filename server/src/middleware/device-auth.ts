@@ -3,6 +3,7 @@ import { getCookie } from 'hono/cookie';
 import { DeviceAuthStore, type DeviceSite } from '../services/device-auth-store';
 import { matchesDeviceOrigin, parseDeviceSite } from '../services/device-passkeys';
 import { consumeScheduledProjectXSyncRequest } from '../services/scheduled-projectx-request';
+import { matchesInternalUserRelayOrigin } from '../services/user-relay-request';
 import type { Env, AuthContext } from '../bindings';
 
 export const DEVICE_COOKIE = '__Host-rr_device';
@@ -54,7 +55,7 @@ export function createDeviceGate(siteForRequest: () => DeviceSite | null = confi
           return c.redirect('/device-access', 303);
         return c.json({ error: 'Passkey login required.', code: 'DEVICE_AUTH_REQUIRED' }, 401, {'X-RR-Device-Auth':'required'});
       }
-      if (!safe && !matchesDeviceOrigin(site, c.req.header('Origin'), c.req.header('Host'), c.req.header('Sec-Fetch-Site')))
+      if (!safe && !matchesDeviceOrigin(site, c.req.header('Origin'), c.req.header('Host'), c.req.header('Sec-Fetch-Site')) && !matchesInternalUserRelayOrigin(c.req.raw, site))
         return c.json({ error: 'Same-origin request required.' }, 403);
       const fetchSite = c.req.header('Sec-Fetch-Site');
       // OAuth callbacks already validate a stored nonce and are top-level GETs.

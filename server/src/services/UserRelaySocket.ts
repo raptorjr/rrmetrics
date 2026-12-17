@@ -2,6 +2,7 @@ import {createRequire} from 'node:module';
 import type {Server,IncomingMessage} from 'node:http';
 import type {Duplex} from 'node:stream';
 import {validLiveOrigin} from './live-access';
+import {createUserRelayRequest} from './user-relay-request';
 const {WebSocketServer}=createRequire(import.meta.url)('ws');
 export const USER_RELAY_PATH='/api/live/mirror-events-ws';
 const MAX=2_000_000;
@@ -68,7 +69,7 @@ export function installUserRelaySocket(server:Server,fetchRoute:FetchRoute,obser
   socket.once('error',()=>{clearTimeout(pending);release();socket.destroy();});
   void (async()=>{
    try{
-    const gate=await fetchRoute(new Request(auth.origin+'/api/live/relay-probe-authorize',{method:'POST',headers:auth.headers,signal:controller.signal}));
+    const gate=await fetchRoute(createUserRelayRequest(auth,controller.signal));
     if(gate.status!==204||controller.signal.aborted||socket.destroyed){if(gate.status!==204)report('authorization-denied');clearTimeout(pending);release();reject(socket,403);return;}
     wss.handleUpgrade(req,socket,head,(ws:any)=>{
      clearTimeout(pending);let alive=true;
@@ -89,7 +90,7 @@ export function installUserRelaySocket(server:Server,fetchRoute:FetchRoute,obser
       if(!body||Object.keys(body).length!==1||typeof body.connectionId!=='string'||!body.connectionId||body.connectionId.length>128){ws.close(1008);return;}
       void (async()=>{
        try{
-        const response=await fetchRoute(new Request(auth.origin+'/api/live/mirror-events',{method:'POST',headers:auth.headers,body:JSON.stringify({connectionId:body.connectionId,transport:'websocket'}),signal:controller.signal}));
+        const response=await fetchRoute(createUserRelayRequest(auth,controller.signal,body.connectionId));
         if(controller.signal.aborted){await response.body?.cancel();return;}
         await forwardUserRelay(response,controller.signal,write);
         if(!controller.signal.aborted)ws.close(1000);
