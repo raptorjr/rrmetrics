@@ -20,8 +20,8 @@ test('transport trace distinguishes pre-upgrade network, post-upgrade denial, ti
  const trace=require('./tradingDiagnostics');
  const start=trace.report().events.at(-1)?.seq??0;
  class Blocked{constructor(){queueMicrotask(()=>this.onerror?.({message:'private fixture'}));}close(){}}
- const fallback=async()=>new Response('data: '+JSON.stringify(frame(1,'connecting'))+'\\n\\n',{headers:{'content-type':'text/event-stream'}});
- await run(Blocked,[],[],fallback);
+ const fallback=async()=>new Response('data: '+JSON.stringify(frame(1,'connecting'))+'\n\n',{headers:{'content-type':'text/event-stream'}});
+ const seen=[];await run(Blocked,seen,[],fallback);assert.deepEqual(seen,[frame(1,'connecting')]);
  await assert.rejects(run(socket([{relayError:401,deviceAuthRequired:true}]),[],[],()=>assert.fail()),e=>e.status===401);
  class Silent{close(){}}
  await run(Silent,[],[],fallback);
