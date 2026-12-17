@@ -160,3 +160,34 @@ test('P2 post-dispatch market identity plus exact provider order lookup tolerate
  for(const bad of [{...row,fillVolume:0},{...row,accountId:99},{...row,parentOrderId:20},{...row,updateTimestamp:new Date(at).toISOString()}])assert.equal(await verifyCoordinatedReductionReceipt({getView:()=>view,watermark,ack,lookup:async()=>bad,now:clock}),'conflict');
  assert.equal(await verifyCoordinatedReductionReceipt({getView:()=>view,watermark,ack,lookup:async()=>{view={...view,generation:{}};return row;},now:clock}),'conflict');
 });
+
+test('coordinated close reuses reviewed baseline only with fresh parent and complete book confirmation; changed book sends nothing',async()=>{
+ const {createPracticeExecution}=require('./projectxPracticeExecution'),{nativeCloseState,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
+ const {c}=fixture(),v=nativeCloseState(c,null),request={positionId:v.position.providerId,bookKey:nativeCloseBookKey(v.position,v.orders)};
+ for(const mode of ['warm','cold','changed','ineligible']){
+  let reads=0,checks=0,sends=0,stored=null;
+  const engine=createPracticeExecution({durable:true,now,read:async()=>{reads++;return c;},verifyNativeClose:async()=>{checks++;return true;},coordinatedBaseline:()=>mode==='cold'?null:c,confirmCoordinatedState:async b=>{checks++;assert.equal(b,c);return mode==='changed'?{...c,orders:[{...c.orders[0],stopPrice:2989},c.orders[1]]}:mode==='ineligible'?{...c,accounts:[{...c.accounts[0],canTrade:false}]}:c;},
+   authorizeMutation:async()=>true,beforeSend:r=>{stored=r;},onAcknowledged:r=>{stored=r;},send:async()=>{assert.ok(stored);sends++;return {success:true,errorCode:0};}});
+  if(['changed','ineligible'].includes(mode)){await assert.rejects(engine.coordinatedCloseExperiment(request),/changed/);assert.equal(sends,0);assert.equal(stored,null);}
+  else{const r=await engine.coordinatedCloseExperiment(request);assert.equal(r.acknowledged,true);assert.equal(r.preflightSource,mode==='warm'?'reviewed-rest':'rest');assert.ok(Number.isFinite(r.timings.providerMs));assert.equal(sends,3);}
+  assert.equal(reads,mode==='cold'?1:0);assert.equal(checks,1);
+ }
+});
+test('coordinated first verification overlaps exact selected terminal rows and complete book; still requires closing order proof and stable final survivor',async()=>{
+ const {createPracticeExecution}=require('./projectxPracticeExecution'),{nativeCloseState,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
+ for(const mode of ['success','wrong-survivor','missing-trade','changed-final','child-fill','missing-terminal','full-close']){
+  const partial=mode!=='full-close',f=partial?twoUnitFixture():fixture(),{c}=f,view=nativeCloseState(c,null),request={positionId:view.position.providerId,bookKey:nativeCloseBookKey(view.position,view.orders),...(partial?{retireTargetId:12}:{})};
+  let state=c,reads=0,checks=0,sends=0,clears=0,lookupStarted=false,bookStarted=false,verify=false;
+  const terminal=(partial?f.evidence.slice(0,2):f.terminal).map(o=>mode==='child-fill'&&o.id===11?{...o,status:2,fillVolume:1}:o);
+  const survivor=partial?f.survivor:f.flat;
+  const engine=createPracticeExecution({durable:true,nativeSnapshotEvidence:true,now,read:async()=>{if(verify){bookStarted=true;reads++;if(reads===1)assert.ok(lookupStarted);if(mode==='changed-final'&&reads===2)return {...state,orders:state.orders.map(o=>o.type===1?{...o,limitPrice:o.limitPrice+1}:o)};}return state;},verifyNativeClose:async()=>true,
+   readCoordinatedTerminalEvidence:async()=>{lookupStarted=true;await Promise.resolve();assert.ok(bookStarted);return mode==='missing-terminal'?terminal.slice(1):terminal;},
+   readProtectedCloseEvidence:async()=>{throw Error('Duplicate evidence read');},readReductionEvidence:async()=>{checks++;return mode!=='missing-trade';},authorizeMutation:async()=>true,beforeSend:()=>{},onAcknowledged:()=>{},onVerified:()=>clears++,send:async()=>{sends++;return {success:true,errorCode:0};}});
+  await engine.coordinatedCloseExperiment(request);verify=true;state=mode==='wrong-survivor'?{...survivor,orders:c.orders.slice(0,2)}:survivor;
+  const result=await engine.reconcile({release:true}),passed=['success','full-close'].includes(mode);
+  assert.equal(result.locked,!passed,mode);assert.equal(result.outcome,passed?(partial?'protected-reduced':'protected-flat-confirmed'):null,mode);
+  assert.equal(sends,3);assert.equal(clears,passed?1:0);
+  assert.equal(reads,['success','changed-final','full-close'].includes(mode)?2:1,mode);
+  assert.equal(checks,['success','changed-final','missing-trade'].includes(mode)?1:0,mode);
+ }
+});
