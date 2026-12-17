@@ -227,3 +227,18 @@ test('last Practice scenario and diagnostic result persist per owner without rep
   assert.deepEqual(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario,scenario);
  }finally{db.close();}
 });
+
+test('coordinated Practice P2 preset and sanitized result survive owner preference roundtrip',()=>{
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  const owner='coordinated-owner';db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run(owner,owner+'@example.test','','2026-01-01');
+  const plan={schema:'rr-practice-automated-v1',name:'P2 fixture',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedReduction'},{op:'coordinatedClose'}]};
+  const source=JSON.stringify(plan);
+  const result={schema:'rr-practice-automated-result-v1',name:plan.name,status:'passed',message:'Complete',durationMs:1000,steps:plan.steps.map((s,i)=>({step:i+1,operation:s.op,status:'passed',outcome:i<2?'native-unit-filled':i===2?'protected-reduced':'protected-flat-confirmed',currentQuantity:[1,2,1,0][i],workingOrders:[2,4,2,0][i]}))};
+  const scenario={source,result};
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:null}})?.practiceScenario,{source,result:null});
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:scenario})?.practiceScenario,scenario);
+  assert.deepEqual(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario,scenario);
+  for(const invalid of [JSON.stringify({...plan,steps:plan.steps.slice(0,-1)}),JSON.stringify({...plan,steps:[plan.steps[0],plan.steps[0],...plan.steps.slice(2)]}),source.replace('"coordinatedReduction"','"coordinatedReduction","orderId":1')])assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:invalid,result:null}}),null);
+ }finally{db.close();}
+});

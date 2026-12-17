@@ -149,9 +149,9 @@ function validatePracticeConfirmations(value:unknown):PracticeConfirmations|null
 
 // Historical diagnostic data only; this preference cannot authorize execution.
 export interface PracticeScenarioPreference { source:string; result:Record<string,unknown>|null }
-const scenarioOps=['marketEntry','marketClose','limitEntry','limitMove','limitCancel','nativeEntry','nativeMove','nativeExit'];
+const scenarioOps=['marketEntry','marketClose','limitEntry','limitMove','limitCancel','nativeEntry','nativeMove','nativeExit','coordinatedReduction','coordinatedClose'];
 const scenarioRoutes=['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/searchById','Order/searchOpen','Order/search','Trade/search','Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract','Auth/loginKey'];
-const scenarioOutcomes=['filled','flat-confirmed','working','modified','cancelled','native-unit-filled','native-unit-moved','native-target-filled'];
+const scenarioOutcomes=['filled','flat-confirmed','working','modified','cancelled','native-unit-filled','native-unit-moved','native-target-filled','protected-reduced','protected-flat-confirmed'];
 const scenarioPending=['working','target-not-known-working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','unacknowledged'];
 const scenarioNumber=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1000000;
 function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreference|null{
@@ -166,6 +166,11 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
   if(Object.keys(step).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(step,k)))return null;
   if(keys.includes('side')&&step.side!=='buy'&&step.side!=='sell'||keys.includes('exitKind')&&step.exitKind!=='target'&&step.exitKind!=='stop')return null;
   for(const key of keys.filter(k=>k.endsWith('Ticks'))){const n=step[key],offset=key==='offsetTicks';if(!scenarioNumber(n)||!Number.isSafeInteger(n)||n<(offset?50:100)||n>(offset?200:500))return null;}
+ }
+ // Composite scenarios are restricted to the same finite shape as the
+ // client parser. Saved JSON is diagnostic preference data, not authority.
+ if(steps.some(step=>step.op==='coordinatedReduction'||step.op==='coordinatedClose')){
+  if(steps.map(step=>step.op).join(',')!=='nativeEntry,nativeEntry,coordinatedReduction,coordinatedClose'||steps[0].side!==steps[1].side||steps[0].stopTicks===steps[1].stopTicks||steps[0].targetTicks===steps[1].targetTicks)return null;
  }
  const result=v.result;
  if(result===null)return {source:v.source,result:null};
