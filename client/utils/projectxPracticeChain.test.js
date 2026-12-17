@@ -63,7 +63,10 @@ test('place, price change, quantity change and cancel continue across a delibera
  assert.equal(s.canContinue({kind:'place',type:'limit'}),false);
  const start=f.calls.length;
  const price=await s.submitDirect(modify,()=>prefs);
- assert.equal(price.preflightSource,'websocket-chain');assert.equal(price.timings.stateMs,0);
+ assert.equal(price.preflightSource,'websocket-chain');
+ // CPU-side validation time is real measured wall time, not a zero-cost
+ // guarantee. Exact route assertions below prove there are no preflight reads.
+ assert.ok(Number.isFinite(price.timings.stateMs)&&price.timings.stateMs>=0);
  assert.equal(f.g.recoveries().length,2);assert.equal(s.reconcile(),verification);
  const size=await s.submitDirect(f.modify(undefined,3),()=>prefs);
  assert.equal(size.preflightSource,'websocket-chain');
