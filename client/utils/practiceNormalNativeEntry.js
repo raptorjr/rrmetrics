@@ -24,8 +24,8 @@ function nativeEntryAction(state,draft){
  }
  return {kind:'nativeUnitEntry',type:'market',quantity:1,side:draft.direction==='long'?'buy':'sell',...(p?{positionId:p.providerId}:{}),brackets:{mode:'auto-oco',stopKind:'fixed',stopTicks:cfg.stopTicks,targetTicks:cfg.targetTicks},nativeBracketConfirmed:true};
 }
-function nativeCloseUnitAction({position:p,orders,price,spec}){
- if(!p||!['long','short'].includes(p.direction)||!Number.isSafeInteger(p.providerId)||p.providerId<=0||!Number.isSafeInteger(p.quantity)||p.quantity<1||p.quantity>3||!Array.isArray(orders)||orders.length!==2*p.quantity||!Number.isFinite(price)||price<=0||!Number.isFinite(spec?.tickSize)||spec.tickSize<=0)return null;
+function nativeClosePairs({position:p,orders,spec}){
+ if(!p||!['long','short'].includes(p.direction)||!Number.isSafeInteger(p.providerId)||p.providerId<=0||!Number.isSafeInteger(p.quantity)||p.quantity<1||p.quantity>3||!Array.isArray(orders)||orders.length!==2*p.quantity||!Number.isFinite(spec?.tickSize)||spec.tickSize<=0)return null;
  const dir=p.direction==='long'?1:-1,tick=spec.tickSize,groups=new Map(),ids=new Set();
  for(const o of orders){
   if(!Number.isSafeInteger(o.providerId)||o.providerId<=0||ids.has(o.providerId)||!Number.isSafeInteger(o.parentOrderId)||o.parentOrderId<=0||![1,4].includes(o.providerType)||![1,6].includes(o.providerStatus)||o.quantity!==1||o.fillVolume!==0||o.direction!==(p.direction==='long'?'short':'long')||!Number.isFinite(o.rawPrice)||o.rawPrice<=0)return null;
@@ -40,6 +40,12 @@ function nativeCloseUnitAction({position:p,orders,price,spec}){
   pairs.push({tp,sl});
  }
  pairs.sort((a,b)=>dir*(a.sl.rawPrice-b.sl.rawPrice)||a.tp.providerId-b.tp.providerId);
+ return pairs;
+}
+function nativeCloseUnitAction(state){
+ const {position:p,price,spec}=state,pairs=nativeClosePairs(state);
+ if(!pairs||!Number.isFinite(price)||price<=0)return null;
+ const dir=p.direction==='long'?1:-1,tick=spec.tickSize;
  const {tp,sl}=pairs[0],mark=dir*price/tick,stop=dir*Math.round(sl.rawPrice/tick),old=dir*Math.round(tp.rawPrice/tick);
  const level=Math.max(Math.floor(mark-10+1e-8),stop+1);
  if(!Number.isSafeInteger(level)||level>=old||mark-level<1-1e-6||mark-level>20+1e-6)return null;
@@ -51,6 +57,22 @@ function nativeCloseBookKey(position,orders){
  if(!position||!Array.isArray(orders)||!Number.isFinite(position.entryPrice))return null;
  return JSON.stringify([position.providerId,position.direction,position.quantity,position.entryPrice,orders.map(o=>[o.providerId,o.parentOrderId,o.linkedOrderId??null,o.providerType,o.providerStatus,o.direction,o.quantity,o.fillVolume,o.rawPrice]).sort((a,b)=>a[0]-b[0])]);
 }
+// Use the same ordinary user gestures for the provider-accepted MGC
+// coordinated scope. Selection is deterministic (farthest protective stop,
+// then target ID), not a separate user mode. No price-derived exit order.
+// The engine independently checks the complete account and exact parents.
+function coordinatedNativeRequest(state,amount){
+ const p=state?.position;
+ if(!p||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(state.contractId??'')||amount!==1||![1,2].includes(p.quantity)||!(p.entryPrice>0))return null;
+ const pairs=nativeClosePairs(state);
+ if(!pairs||state.orders.some(o=>state.orders.some(child=>child.providerId===o.parentOrderId)))return null;
+ const bookKey=nativeCloseBookKey(p,state.orders);
+ return bookKey?{positionId:p.providerId,bookKey,...(p.quantity===2?{retireTargetId:pairs[0].tp.providerId}:{})}:null;
+}
+function coordinatedNativeDraft(state,draft){
+ if(!state?.entryReady||!state.position||!['long','short'].includes(draft?.direction)||draft.direction===state.position.direction||draft.type!=='market')return null;
+ return coordinatedNativeRequest(state,draft.quantity);
+}
 function nativeCloseRequest(state){
  if(!nativeCloseUnitAction(state))return null;
  const bookKey=nativeCloseBookKey(state.position,state.orders);
@@ -61,4 +83,4 @@ function nativeCloseState(context,price){
  if(!p||!Array.isArray(context.orders)||![1,2].includes(p.type)||p.accountId!==context.accountId||p.contractId!==context.contractId||context.orders.some(o=>o.accountId!==context.accountId||o.contractId!==context.contractId||![0,1].includes(o.side)))return null;
  return {position:{providerId:p.id,direction:p.type===1?'long':'short',quantity:p.size,entryPrice:p.averagePrice},orders:context.orders.map(o=>({providerId:o.id,parentOrderId:o.parentOrderId,linkedOrderId:o.linkedOrderId,providerType:o.type,providerStatus:o.status,direction:o.side===0?'long':'short',quantity:o.size,fillVolume:o.fillVolume,rawPrice:o.type===1?o.limitPrice:o.stopPrice})),price,spec:{tickSize:context.tickSize}};
 }
-module.exports={nativeEntryAction,validNativeEntryPreference,nativeCloseUnitAction,nativeCloseRequest,nativeCloseState,nativeCloseBookKey};
+module.exports={nativeEntryAction,validNativeEntryPreference,nativeCloseUnitAction,nativeCloseRequest,nativeCloseState,nativeCloseBookKey,coordinatedNativeRequest,coordinatedNativeDraft};

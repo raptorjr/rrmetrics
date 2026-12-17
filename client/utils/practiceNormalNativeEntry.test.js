@@ -31,3 +31,17 @@ test('normal Practice native entry preserves large explicit fixed bracket distan
   assert.equal(action.brackets.stopTicks,1835);assert.equal(action.brackets.targetTicks,7340);
  }
 });
+
+
+test('ordinary coordinated MGC exit selects the accepted exact pair without quote-derived repricing or a mode switch',()=>{
+ const {coordinatedNativeRequest,coordinatedNativeDraft}=require('./practiceNormalNativeEntry');
+ const p={...position,entryPrice:100},state={contractId:'CON.F.US.MGC.G27',entryReady:true,position:p,orders,spec:{tickSize:.25},price:NaN};
+ const close=coordinatedNativeRequest(state,1);assert.equal(close.positionId,7);assert.equal(Object.hasOwn(close,'retireTargetId'),false);assert.equal(typeof close.bookKey,'string');
+ const farther=[{...orders[0],providerId:20,parentOrderId:19,linkedOrderId:21,rawPrice:105},{...orders[1],providerId:21,parentOrderId:19,rawPrice:95}];
+ const two={...state,position:{...p,quantity:2},orders:[...orders,...farther]},draft={direction:'short',type:'market',quantity:1};
+ const reduction=coordinatedNativeDraft(two,draft);assert.equal(reduction.retireTargetId,20);assert.notEqual(reduction.bookKey,close.bookKey);
+ assert.deepEqual(coordinatedNativeDraft({...two,nativeEntry:{enabled:false}},draft),reduction);
+ for(const changes of [{entryReady:false},{contractId:'CON.F.US.MNQ.G27'},{orders:two.orders.slice(1)},{orders:two.orders.map(o=>({...o,linkedOrderId:null}))},{orders:two.orders.map(o=>({...o,fillVolume:1}))},{position:{...p,quantity:3}}])assert.equal(coordinatedNativeDraft({...two,...changes},draft),null);
+ for(const edit of [{direction:'long'},{type:'limit'},{quantity:2},{quantity:0}])assert.equal(coordinatedNativeDraft(two,{...draft,...edit}),null);
+ assert.equal(coordinatedNativeRequest({...two,orders:two.orders.map(o=>({...o,parentOrderId:10}))},1),null);
+});
