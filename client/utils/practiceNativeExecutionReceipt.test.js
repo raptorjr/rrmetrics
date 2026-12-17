@@ -99,3 +99,49 @@ test('guarded first verification uses one book only with complete proof, otherwi
   assert.equal(checks,mode==='recovery'?0:1);assert.equal(sends,mode==='recovery'?0:kind==='entry'?1:5);assert.equal(clears,passed?1:0);
  }
 });
+
+
+function reduction(side){
+ const groups=[pair(1,side),pair(2,side)],context=book(groups,side),state=book([groups[0]],side);
+ const plan=planCoordinatedClose(context,fingerprint(context),groups[1].target.id),record={...plan,sentAt,results:plan.requests.map(()=> 'acknowledged')};
+ const ack=coordinatedRecoveryRecord(record),retired=[groups[1].stop,groups[1].target].map(o=>({...o,status:3}));
+ const evidence=[...retired,...state.orders],market={accountId,contractId,id:80,type:2,side:1-side,size:1,status:2,fillVolume:1,filledPrice:3700,updateTimestamp:stamp};
+ const v=nativeCloseState(context,null),request={positionId:99,retireTargetId:groups[1].target.id,bookKey:nativeCloseBookKey(v.position,v.orders)};
+ const observed=observations(ack,state,[...retired,market]);
+ return {ack,context,state,evidence,market,retired,request,...observed};
+}
+test('partial reduction requires the exact independently read market receipt and both cancelled children, unchanged survivor and one position change',async()=>{
+ const {verifyCoordinatedReductionReceipt}=require('./practiceStreamReceipt');
+ for(const side of [0,1]){
+  const f=reduction(side),proof=await verifyCoordinatedReductionReceipt({getView:()=>f.view,watermark:f.watermark,ack:f.ack,lookup:async()=>f.market,now,returnProof:true});
+  assert.equal(proof.status,'matched');
+  const check=(view=f.view,evidence=f.evidence,p=proof,state=f.state)=>nativeExecutionReceipt(view,f.watermark,f.ack,state,evidence,now(),p).status;
+  assert.equal(check(),'matched');
+  for(const p of [null,'matched',{...proof,orderId:81},{...proof,sequence:99},{...proof,updatedAt:sentAt-1},{...proof,filledPrice:0},{...proof,filledPrice:999}])assert.notEqual(check(f.view,f.evidence,p),'matched');
+  assert.notEqual(check({...f.view,getOrderReceiptsAfter:()=>f.receipts.slice(1)}),'matched');
+  assert.notEqual(check(f.view,[{...f.evidence[0],fillVolume:1},...f.evidence.slice(1)]),'matched');
+  assert.notEqual(check(f.view,f.evidence,proof,{...f.state,orders:f.state.orders.slice(1)}),'matched');
+  assert.notEqual(check({...f.view,generation:{}}),'matched');
+  const wrong=await verifyCoordinatedReductionReceipt({getView:()=>f.view,watermark:f.watermark,ack:f.ack,lookup:async()=>({...f.market,id:81}),now,returnProof:true});
+  assert.equal(wrong,'conflict');
+ }
+});
+test('partial reduction first verification omits duplicate book only after bound early exact read and complete stream corroboration',async()=>{
+ const {verifyCoordinatedReductionReceipt}=require('./practiceStreamReceipt');
+ for(const mode of ['matched','unavailable','different','legacy','conflict','changed-final']){
+  const f=reduction(0);let verifying=false,reads=0,checks=0,sends=0,clears=0,late=0;
+  const proof=await verifyCoordinatedReductionReceipt({getView:()=>f.view,watermark:f.watermark,ack:f.ack,lookup:async()=>f.market,now,returnProof:true});
+  assert.equal(proof.status,'matched');
+  const engine=createPracticeExecution({durable:true,nativeSnapshotEvidence:true,now:()=>sentAt,
+   read:async()=>{if(!verifying)return f.context;reads++;return mode==='changed-final'&&reads===2?f.context:f.state;},
+   verifyNativeClose:async()=>true,getTrailMarketPrice:()=>3700,
+   readCoordinatedTerminalEvidence:async()=>f.retired,
+   readEarlyReductionEvidence:async()=>mode==='legacy'?'matched':mode==='conflict'?'conflict':proof,
+   readReductionEvidence:async()=>{late++;return true;},
+   verifyNativeExecutionStream:(ack,state,evidence,p)=>{checks++;return mode==='matched'?nativeExecutionReceipt(f.view,f.watermark,ack,state,evidence,now(),p):{status:mode==='different'?'different':'unavailable'};},
+   authorizeMutation:async()=>true,beforeSend:()=>{},onAcknowledged:()=>{},onVerified:()=>clears++,send:async()=>{sends++;return {success:true,errorCode:0};}});
+  await engine.coordinatedCloseExperiment(f.request);verifying=true;
+  const r=await engine.reconcile({release:true}),passed=!['conflict','changed-final'].includes(mode);
+  assert.equal(r.locked,!passed,mode);assert.equal(reads,['matched','conflict'].includes(mode)?1:2,mode);assert.equal(checks,['legacy','conflict'].includes(mode)?0:1,mode);assert.equal(late,0);assert.equal(sends,3);assert.equal(clears,passed?1:0);
+ }
+});

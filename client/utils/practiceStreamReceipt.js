@@ -84,7 +84,7 @@ function coordinatedReductionReceipt(view,watermark,ack,now=Date.now()){
  if(f.fillVolume!==1)return conflict;
  return {status:'matched',orderId:r.id,updatedAt:r.updatedAt,sequence:r.seq};
 }
-async function verifyCoordinatedReductionReceipt({getView,watermark,ack,lookup,now=Date.now}){
+async function verifyCoordinatedReductionReceipt({getView,watermark,ack,lookup,now=Date.now,returnProof=false}){
  const first=coordinatedReductionReceipt(getView(),watermark,ack,now());
  if(first.status!=='matched')return first.status;
  const row=await lookup(first.orderId),c=ack.context,after=coordinatedReductionReceipt(getView(),watermark,ack,now());
@@ -92,6 +92,6 @@ async function verifyCoordinatedReductionReceipt({getView,watermark,ack,lookup,n
  // Independent direct provider terminal row. No time-window inference,
  // no guessed order ID, no acceptance from the stream alone.
  if(!row||row.id!==first.orderId||row.accountId!==c.accountId||row.contractId!==c.contractId||row.type!==2||row.side!==(c.positions[0].type===1?1:0)||row.size!==1||row.status!==2||row.fillVolume!==1||row.parentOrderId!=null||row.linkedOrderId!=null||!Number.isFinite(row.filledPrice)||row.filledPrice<=0||Date.parse(row.updateTimestamp)!==first.updatedAt)return 'conflict';
- return 'matched';
+ return returnProof?{...after,filledPrice:row.filledPrice}:'matched';
 }
 module.exports={captureOrderWatermark,observeOrderReceipt,continuationEvidence,createContinuationCandidate,coordinatedReductionReceipt,verifyCoordinatedReductionReceipt};
