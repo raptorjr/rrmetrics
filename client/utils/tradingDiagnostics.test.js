@@ -91,3 +91,13 @@ test('managed account readiness diagnostics retain fixed fault categories only',
  assert.deepEqual(r.report().events.map(e=>e.reason),['managed-revision','managed-age','managed-expired','managed-provider-cooldown','managed-clock','managed-invalid-observation','managed-no-observation','managed-not-current',undefined]);
  assert.doesNotMatch(JSON.stringify(r.report()),/private|12345678/);
 });
+
+test('manual trading phase timings are exported without journal observation contents',()=>{
+ const r=createTradingRecorder();
+ r.record('ack',{operation:1,actionToAckMs:420,submitToAckMs:300,drawingCaptureMs:12,drawings:[{text:'private'}],strategy:{name:'private'}});
+ r.record('verify-end',{operation:1,actionToVerificationMs:680,submitToVerificationMs:560});
+ const [ack,verified]=r.report().events;
+ assert.equal(ack.actionToAckMs,420);assert.equal(ack.submitToAckMs,300);assert.equal(ack.drawingCaptureMs,12);
+ assert.equal(verified.actionToVerificationMs,680);assert.equal(verified.submitToVerificationMs,560);
+ assert.doesNotMatch(JSON.stringify(r.report()),/private|drawings|strategy/);
+});
