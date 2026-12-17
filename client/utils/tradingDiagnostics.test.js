@@ -84,3 +84,10 @@ test('relay transport and market gate diagnostics omit arbitrary error messages 
  r.record('relay-transport',{stage:'private',reason:'private'});
  const [a,b,c]=r.report().events;assert.equal(a.closeCode,1006);assert.equal(a.reason,'socket-network');assert.equal(b.reason,'market-no-observation');assert.equal(c.reason,undefined);assert.doesNotMatch(JSON.stringify(r.report()),/private/);
 });
+
+test('managed account readiness diagnostics retain fixed fault categories only',()=>{
+ const r=createTradingRecorder();
+ for(const reason of ['managed-revision','managed-age','managed-expired','managed-provider-cooldown','managed-clock','managed-invalid-observation','managed-no-observation','managed-not-current','private'])r.record('managed-account',{ready:false,reason,accountId:12345678});
+ assert.deepEqual(r.report().events.map(e=>e.reason),['managed-revision','managed-age','managed-expired','managed-provider-cooldown','managed-clock','managed-invalid-observation','managed-no-observation','managed-not-current',undefined]);
+ assert.doesNotMatch(JSON.stringify(r.report()),/private|12345678/);
+});

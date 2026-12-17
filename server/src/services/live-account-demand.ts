@@ -46,13 +46,21 @@ export class LiveAccountDemand{
   }));
  }
 }
-export function currentAccountObservation(snapshot:{at:number;until:number;revision:number;response:Record<string,unknown>},revision:number,now:number){
+type AccountObservation={at:number;until:number;revision:number;response:Record<string,unknown>};
+export function accountObservationFault(snapshot:AccountObservation,revision:number,now:number){
  const observedAt=snapshot.response.accountReceivedAt,interval=snapshot.response.minPollMs;
- if(typeof observedAt!=='number'||!Number.isFinite(observedAt)||typeof interval!=='number'||!Number.isFinite(interval)||interval<0)return false;
+ if(typeof observedAt!=='number'||!Number.isFinite(observedAt)||typeof interval!=='number'||!Number.isFinite(interval)||interval<0)return 'managed-invalid-observation';
  const age=now-observedAt,limit=Math.min(30000,Math.max(15000,interval+5000));
+ if(snapshot.revision!==revision)return 'managed-revision';
+ if(!(snapshot.at<=now&&age>=0))return 'managed-clock';
+ if(!(age<=limit))return 'managed-age';
+ if(!(now<=snapshot.until+5000))return 'managed-expired';
+ return null;
+}
+export function currentAccountObservation(snapshot:AccountObservation,revision:number,now:number){
  // A completed snapshot must not be renewed by a cache read; allow a
  // bounded overlap while the next scheduled refresh is in flight.
- return snapshot.revision===revision&&snapshot.at<=now&&age>=0&&age<=limit&&now<=snapshot.until+5000;
+ return accountObservationFault(snapshot,revision,now)===null;
 }
 
 

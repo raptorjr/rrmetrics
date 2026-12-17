@@ -48,7 +48,7 @@ import { passkeyLiveEnabled,liveRequestAuthorized,liveTradingExpiresAt,revokePas
 import { DEVICE_COOKIE,readDeviceSession,configuredDeviceSite,deviceStore } from '../middleware/device-auth';
 import {liveAccountDemandStore,type StoredAccountDemand} from '../services/live-account-demand-store';
 import {chartViewLeases,validChartView} from '../services/chart-view-leases';
-import {LiveAccountDemand,currentAccountObservation,AccountBaselineWaiters} from '../services/live-account-demand';
+import {LiveAccountDemand,currentAccountObservation,accountObservationFault,AccountBaselineWaiters} from '../services/live-account-demand';
 import {LiveAccountReadModel} from '../services/live-account-read-model';
 import {WarmChartBaselines} from '../services/warm-chart-baselines';
 import {recentLiveHistory} from '../services/recent-live-history';
@@ -547,9 +547,13 @@ live.post('/api/live/mirror',async c=>{
  const managedResponse=(response:Record<string,unknown>,current:boolean,independent=false,baselineTiming?:{baselineWaitMs:number;baselineCooldownMs:number})=>{
   const retained=retainedUserHubs.get(id),model=retained?.owner===owner&&retained.version===encryptedToken&&retained.monitorKey===monitorKey&&retained.model.matches(response)?retained.model:null;
   const fresh=current&&(!model||model.safe()),sharedSnapshot=!independent||!fresh;
-  const saved=mirrorResponses.get(id),managedVersion=JSON.stringify([saved?.at??0,saved?.startedAt??0,accountDemand.revision(demandScope),model?.version()??-1]);
-  if(!independent&&body.baseline!==true&&body.knownVersion===managedVersion)return c.json({managedSnapshot:true,managedCurrent:fresh,managedFault:model?.fault()??null,managedVersion,unchanged:true,sharedSnapshot:true,nextPollMs:1000,accountReceivedAt:response.accountReceivedAt});
-  return c.json({...response,managedSnapshot:true,managedCurrent:fresh,managedFault:model?.fault()??null,managedVersion,managedView:model?.project()??null,sharedSnapshot,nextPollMs:sharedSnapshot?1000:response.nextPollMs,...(baselineTiming??{})});
+  const saved=mirrorResponses.get(id),revision=accountDemand.revision(demandScope),managedVersion=JSON.stringify([saved?.at??0,saved?.startedAt??0,revision,model?.version()??-1]);
+  // Diagnostic only. Do not change the current/fresh predicate, independent
+  // barrier or scheduler. Report fixed categories instead of an unexplained
+  // false flag; never expose revision numbers, scope or provider errors.
+  const managedFault=fresh?null:model?.fault()??(!current?(!independent&&body.baseline!==true&&cooldown?.source==='provider'?'managed-provider-cooldown':saved?accountObservationFault(saved,revision,Date.now())??'managed-not-current':'managed-no-observation'):'managed-not-current');
+  if(!independent&&body.baseline!==true&&body.knownVersion===managedVersion)return c.json({managedSnapshot:true,managedCurrent:fresh,managedFault,managedVersion,unchanged:true,sharedSnapshot:true,nextPollMs:1000,accountReceivedAt:response.accountReceivedAt});
+  return c.json({...response,managedSnapshot:true,managedCurrent:fresh,managedFault,managedVersion,managedView:model?.project()??null,sharedSnapshot,nextPollMs:sharedSnapshot?1000:response.nextPollMs,...(baselineTiming??{})});
  };
  if(managed&&mirrorRejectedTokens.get(id)===encryptedToken)return c.json({error:'Stored journal session rejected.'},401);
  if(body.baseline===true){

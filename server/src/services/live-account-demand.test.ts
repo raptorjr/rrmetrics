@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {LiveAccountDemand,ACCOUNT_RESUME_GRACE_MS,currentAccountObservation,AccountBaselineWaiters} from './live-account-demand';
+import {LiveAccountDemand,ACCOUNT_RESUME_GRACE_MS,currentAccountObservation,accountObservationFault,AccountBaselineWaiters} from './live-account-demand';
 const scope={owner:'owner',sourceId:'source'};
 test('overnight device demand is deduplicated, revocable and bounded by the original authorization',async()=>{
  let now=1000,reads=0,one=true,two=true;
@@ -42,4 +42,19 @@ test('independent local baseline wait only accepts a read initiated after its re
  saved={startedAt:11};waiters.notify({...scope,owner:'other'});await Promise.resolve();assert.equal(settled,false);
  waiters.notify(scope);assert.deepEqual(await waiter,{startedAt:11});
  const second=waiters.wait(scope,controller.signal,()=>null,1000);controller.abort();assert.equal(await second,null);
+});
+
+test('managed account diagnostics classify the unchanged freshness predicate without renewing its observation',()=>{
+ const s={at:10000,until:20000,revision:2,response:{accountReceivedAt:9500,minPollMs:10000}};
+ assert.equal(accountObservationFault(s,2,10001),null);
+ assert.equal(accountObservationFault(s,3,10001),'managed-revision');
+ assert.equal(accountObservationFault(s,2,9000),'managed-clock');
+ assert.equal(accountObservationFault(s,2,25001),'managed-age');
+ assert.equal(accountObservationFault({...s,until:10000},2,16000),'managed-expired');
+ assert.equal(accountObservationFault({...s,response:{...s.response,minPollMs:-1}},2,10001),'managed-invalid-observation');
+ for(const now of [9000,10000,24000,24500,24501,26000,NaN])for(const revision of [2,3]){
+  const age=now-9500;
+  const prior=revision===2&&s.at<=now&&age>=0&&age<=15000&&now<=s.until+5000;
+  assert.equal(currentAccountObservation(s,revision,now),prior);
+ }
 });

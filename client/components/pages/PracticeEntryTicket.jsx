@@ -11,6 +11,7 @@ const {createGuardedPracticeEntry,validRecoveryRecord,safeMutationDiagnostic,sec
 const {KEY}=require('../../utils/practiceSubmissionGuard');
 const {browserCoordinatedPracticeGuard}=require('../../utils/coordinatedPracticeGuard');
 const {practiceMarketReadiness}=require('../../utils/practiceMarketReadiness');
+const {waitForPracticeBinding}=require('../../utils/practiceBinding');
 const {protectedControlCandidate,protectedMarketAction,protectedCloseAvailable,protectedReviewKey}=require('../../utils/practiceProtectedControls');
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
 const {formatMarketPrice}=require('../../utils/marketPriceFormat');
@@ -30,9 +31,10 @@ const {PRESET_MAX,validPresets,restoredLiveTicket,restoredNativeEntry,restoredPr
 const noop=()=>{};
 const field='w-full rounded border border-border bg-bg-input px-3 py-2 text-sm';
 const button='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
-function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
+function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,prepareEligible=false,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
  const session=useRef(null),controller=useRef(null),scope=useRef(null),running=useRef(false),traceOperation=useRef(null);
  const scenarioRun=useRef(null),scenarioLate=useRef(null),[scenarioActive,setScenarioActive]=useState(false),[scenarioResult,setScenarioResult]=useState(null),[scenarioSource,setScenarioSource]=useState(SAMPLE);
+ const bindingListeners=useRef(new Set());
  const autoBindAttempt=useRef(false),previewDuration=useRef(null),chartMenuState=useRef(null),streamViewRef=useRef(streamComparisonView),streamReport=useRef(null),streamAtAction=useRef(null);
  useLayoutEffect(()=>{streamViewRef.current=streamComparisonView;},[streamComparisonView]);
  const [fastEnabled,setFastEnabled]=useState(true),fastEnabledRef=useRef(true);
@@ -79,7 +81,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
  const saveScenario=(source,result)=>{void saveTicketPreferences(authFetch,{practiceScenario:{source,result}}).catch(()=>{if(prefsAlive.current)setTicketPrefsError('Could not save Practice test. Current result remains available.');});};
  const saveDraft=changes=>{void saveTicketPreferences(authFetch,{instrument,draft:changes}).catch(()=>{if(prefsAlive.current)setTicketPrefsError('Could not save order preferences. Your current selection is still usable.');});};
  const secure=secureOrigin(window.location,window.isSecureContext)&&window.location.protocol==='https:';
- useLayoutEffect(()=>{scope.current={accountId,contractId,ready,series,instrument,confirmationPreferences,strategySelection,onStrategyRecorded,workspaceVisible};},[accountId,contractId,ready,series,instrument,confirmationPreferences,strategySelection,onStrategyRecorded,workspaceVisible]);
+ useLayoutEffect(()=>{scope.current={accountId,contractId,ready,prepareEligible,series,instrument,confirmationPreferences,strategySelection,onStrategyRecorded,workspaceVisible};for(const listener of [...bindingListeners.current])listener();},[accountId,contractId,ready,prepareEligible,series,instrument,confirmationPreferences,strategySelection,onStrategyRecorded,workspaceVisible]);
  useEffect(()=>{const stopHidden=()=>{if(document.visibilityState!=='visible')scenarioRun.current?.stop();};document.addEventListener('visibilitychange',stopHidden);return()=>{document.removeEventListener('visibilitychange',stopHidden);scenarioRun.current?.stop();};},[]);
  useEffect(()=>{if(!workspaceVisible)scenarioRun.current?.stop();},[workspaceVisible]);
  useLayoutEffect(()=>()=>{scope.current=null;controller.current?.abort();settlingRef.current?.wake?.dispose();controller.current=null;session.current=null;},[]);
@@ -104,11 +106,20 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   if(running.current||settlingRef.current||guard.owns())return;
   controller.current?.abort();controller.current=null;session.current=null;autoBindAttempt.current=false;fastEnabledRef.current=true;setFastEnabled(true);setConnected(false);setBusy(false);setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setProtectedReview(false);setNativeCloseReview(null);setNativeUnitDraft(null);setTrailDraft(null);setBracketDraft(null);setTrailWarning('');setReconcileDetails(null);setError('');setResult('');setLatency(null);previewDuration.current=null;
  }
+ const canPrepare=!ready&&!blocked&&prepareEligible&&streamComparisonView?.userStream==='User WebSocket connected';
  async function connect(event){
-  event?.preventDefault();if(controller.current||running.current||!secure||!(guard.blocked()?recoverable:ready))return;
+  event?.preventDefault();const early=!ready&&!guard.blocked()&&canPrepare;
+  if(controller.current||running.current||!secure||!(guard.blocked()?recoverable:ready||early))return;
   const c=new AbortController();controller.current=c;running.current=true;setBusy(true);setError('');
   try{
-   const next=await createGuardedPracticeEntry({guard,management:true,getDeviceToken:()=>deviceAuth.get({signal:c.signal,secure}),onProviderTraffic:deviceAuth.recordTraffic,getTraceOperation:()=>traceOperation.current,readSharedBudget:deviceAuth.readBudget,authorizeMutation:async()=>{const run=scenarioRun.current;if(run&&!run.canSend())return false;const allowed=await deviceAuth.authorize({signal:c.signal});return allowed===true&&(!run||scenarioRun.current===run&&run.canSend());},getFastView:()=>fastEnabledRef.current?getPracticeFastView?.():null,getTrailMarketPrice:()=>isReady({accountId,contractId})?scope.current?.series?.price:null,getCloseMarketObservation:()=>isReady({accountId,contractId})?scope.current?.series?.livePriceObservation:null,getCloseQuoteObservation:()=>isReady({accountId,contractId})?scope.current?.series?.liveQuoteObservation:null,allowChainedPending:true,observePreflight:context=>{const sampled=streamAtAction.current;streamReport.current={atAction:comparePracticeStream(sampled?.view,context,sampled?.at??Date.now()),afterPreflight:comparePracticeStream(streamViewRef.current,context)};},accountId,contractId,secure,signal:c.signal,isReady,isReadReady:readReady});
+   const next=await createGuardedPracticeEntry({guard,management:true,getDeviceToken:async()=>{
+    const token=await deviceAuth.get({signal:c.signal,secure});
+    // Only overlap authentication with a stale but previously eligible
+    // exact Practice selection. The initial book read and all execution
+    // methods still require the original account-current gate.
+    if(early)await waitForPracticeBinding({signal:c.signal,valid:()=>{const s=scope.current;return controller.current===c&&s?.workspaceVisible&&s.accountId===accountId&&s.contractId===contractId&&deviceAuth.has()&&!guard.blocked()&&(s.ready||s.prepareEligible);},ready:()=>scope.current?.ready===true,subscribe:listener=>{bindingListeners.current.add(listener);return()=>bindingListeners.current.delete(listener);}});
+    return token;
+   },onProviderTraffic:deviceAuth.recordTraffic,getTraceOperation:()=>traceOperation.current,readSharedBudget:deviceAuth.readBudget,authorizeMutation:async()=>{const run=scenarioRun.current;if(run&&!run.canSend())return false;const allowed=await deviceAuth.authorize({signal:c.signal});return allowed===true&&(!run||scenarioRun.current===run&&run.canSend());},getFastView:()=>fastEnabledRef.current?getPracticeFastView?.():null,getTrailMarketPrice:()=>isReady({accountId,contractId})?scope.current?.series?.price:null,getCloseMarketObservation:()=>isReady({accountId,contractId})?scope.current?.series?.livePriceObservation:null,getCloseQuoteObservation:()=>isReady({accountId,contractId})?scope.current?.series?.liveQuoteObservation:null,allowChainedPending:true,observePreflight:context=>{const sampled=streamAtAction.current;streamReport.current={atAction:comparePracticeStream(sampled?.view,context,sampled?.at??Date.now()),afterPreflight:comparePracticeStream(streamViewRef.current,context)};},accountId,contractId,secure,signal:c.signal,isReady,isReadReady:readReady});
    if(controller.current!==c||c.signal.aborted)return;
    session.current=next;setConnected(true);
   }catch{
@@ -117,7 +128,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
  }
  // An already enabled provider session can bind a newly selected exact scope
  // once, without another login. No order is sent by binding.
- useEffect(()=>{if(!autoBindAttempt.current&&deviceAuth&&secure&&!connected&&!busy&&(blocked?recoverable:ready)){autoBindAttempt.current=true;void connect();}},[deviceAuth,secure,connected,busy,blocked,recoverable,ready]);
+ useEffect(()=>{if(!autoBindAttempt.current&&deviceAuth&&secure&&!connected&&!busy&&(blocked?recoverable:ready||canPrepare)){autoBindAttempt.current=true;void connect();}},[deviceAuth,secure,connected,busy,blocked,recoverable,ready,canPrepare]);
  const price=series?.price??0;
  const resetOrderPrice=()=>{setOrderPrice(price>0?String(snapReplayPrice(price,spec)):'');setError('');};
  const changeOrderType=type=>{if(!ticketPrefsReady)return;setOrderType(type);saveDraft({orderType:type});setError('');if(type!=='market'&&!orderPrice)resetOrderPrice();};
