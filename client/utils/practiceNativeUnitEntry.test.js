@@ -92,13 +92,14 @@ test('legacy unsigned rejected native unit record remains recoverable; new paylo
 });
 
 
-// Preview can compare the whole live book within the fresh metadata anchor;
-// confirmation still requires a new full eligibility/contract/book snapshot.
-test('native entry preview reuses only fresh metadata, retains complete book comparison and fresh confirmation',async()=>{
+// Warm preview constructs a ticket from the recent complete direct book;
+// cold preview retains the original comparison. Both require independent
+// complete eligibility/contract/book confirmation before any mutation.
+test('native entry warm preview avoids duplicate reads; cold and confirmation retain complete validation',async()=>{
  const {createPracticeDeviceExecution}=require('./projectxPracticeExecution');
- for(const mode of ['flat','add','stale','changed','revoked']){
+ for(const mode of ['flat','add','stale','changed','revoked','changed-after-preview']){
   const f=fixture(false,mode==='flat'?0:1);
-  let at=sentAt,eligible=true,opens=0,sends=0,auths=0,previewing=false;
+  let at=sentAt,eligible=true,opens=0,sends=0,auths=0,previewing=false,changedAfterPreview=false;
   const calls=[];
   const fetcher=async(url,options)=>{
    const route=url.split('/api/')[1],body=JSON.parse(options.body);calls.push(route);
@@ -107,7 +108,7 @@ test('native entry preview reuses only fresh metadata, retains complete book com
    else if(route==='Contract/searchById')payload={contract:{id:contractId,tickSize,activeContract:true}};
    else if(route==='Position/searchOpen')payload={positions:f.original.positions};
    else if(route==='Order/v2/query'){
-    const orders=previewing&&++opens===2&&mode==='changed'?[]:f.original.orders;
+    const orders=changedAfterPreview||previewing&&++opens===2&&mode==='changed'?[]:f.original.orders;
     payload={orders,totalCount:orders.length};
    }else if(route==='Order/searchById'){
     if(previewing&&mode==='stale')at+=15001;
@@ -118,17 +119,19 @@ test('native entry preview reuses only fresh metadata, retains complete book com
   };
   const session=await createPracticeDeviceExecution({getDeviceToken:async()=>'fixture-token',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,authorizeMutation:async()=>{auths++;return true;},durable:true,includeSuspended:true,fetcher,now:()=>at,getTrailMarketPrice:()=>3780});
   calls.length=0;previewing=true;
+  if(mode==='stale'||mode==='changed')at+=15001;
   if(mode==='changed'){
    await assert.rejects(session.preview(f.action),/state changed/);assert.equal(sends,0);continue;
   }
   const ticket=await session.preview(f.action);previewing=false;
   const count=route=>calls.filter(r=>r===route).length;
-  assert.equal(count('Account/search'),mode==='stale'?2:1);
-  assert.equal(count('Contract/searchById'),mode==='stale'?2:1);
-  assert.equal(count('Order/v2/query'),2);assert.equal(count('Position/searchOpen'),2);
-  assert.equal(count('Order/searchById'),mode==='flat'?0:1);assert.equal(sends,0);
+  assert.equal(count('Account/search'),mode==='stale'?2:0);
+  assert.equal(count('Contract/searchById'),mode==='stale'?2:0);
+  assert.equal(count('Order/v2/query'),mode==='stale'?2:0);assert.equal(count('Position/searchOpen'),mode==='stale'?2:0);
+  assert.equal(count('Order/searchById'),mode==='stale'?1:0);assert.equal(sends,0);
   calls.length=0;
   if(mode==='revoked'){eligible=false;await assert.rejects(session.confirmPracticeCommand(ticket),/account unavailable/i);assert.equal(sends,0);assert.equal(auths,0);continue;}
+  if(mode==='changed-after-preview'){changedAfterPreview=true;await assert.rejects(session.confirmPracticeCommand(ticket),/state changed/);assert.equal(sends,0);assert.equal(auths,0);continue;}
   await session.confirmPracticeCommand(ticket);
   assert.equal(count('Account/search'),1);assert.equal(count('Contract/searchById'),1);
   assert.equal(count('Order/v2/query'),1);assert.equal(count('Position/searchOpen'),1);
