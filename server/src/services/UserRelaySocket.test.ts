@@ -1,4 +1,4 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import {createServer} from 'node:http';import {createRequire} from 'node:module';import {forwardUserRelay,installUserRelaySocket,userRelayHeaders,USER_RELAY_PATH} from './UserRelaySocket';
+import {test} from 'node:test';import assert from 'node:assert/strict';import {createServer} from 'node:http';import {createRequire} from 'node:module';import {forwardUserRelay,installUserRelaySocket,userRelayHeaders,userRelayUpgradeRejection,USER_RELAY_PATH} from './UserRelaySocket';
 const WS=createRequire(import.meta.url)('ws'),enc=new TextEncoder();
 test('account socket validates exact same origin and never forwards arbitrary headers',()=>{
  const req={method:'GET',url:USER_RELAY_PATH,headers:{origin:'https://rr.example',host:'rr.example','sec-fetch-site':'same-origin',cookie:'fixture','x-rr-live-key':'private'}};
@@ -26,4 +26,12 @@ test('actual upgrade uses existing gate and exactly one scoped internal relay, c
   await new Promise<void>((resolve,reject)=>{const ws=new WS(url,{origin,headers:{'Sec-Fetch-Site':'same-origin'}});ws.on('open',()=>ws.send('{"connectionId":"fixture"}'));ws.on('message',(data:Buffer)=>seen.push(JSON.parse(data.toString())));ws.on('close',()=>resolve());ws.on('error',reject);});
   assert.deepEqual(seen,[{status:'connecting'},{status:'connected'}]);assert.equal(calls,3);
  }finally{wss.close();await new Promise<void>(r=>server.close(()=>r()));}
+});
+
+test('same-origin upgrade rejection distinguishes absent Fetch Metadata, wrong site and wrong origin without changing authorization',()=>{
+ const req={method:'GET',url:USER_RELAY_PATH,headers:{origin:'https://rr.example',host:'rr.example','sec-fetch-site':'same-origin'}};
+ assert.equal(userRelayUpgradeRejection(req),null);
+ for(const [changes,reason] of [[{'sec-fetch-site':undefined},'missing-fetch-site'],[{'sec-fetch-site':'cross-site'},'invalid-fetch-site'],[{origin:'https://other.example'},'invalid-origin']] as const){
+  const row={...req,headers:{...req.headers,...changes}};assert.equal(userRelayUpgradeRejection(row),reason);assert.equal(userRelayHeaders(row),null);
+ }
 });

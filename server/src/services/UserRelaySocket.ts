@@ -32,6 +32,15 @@ export async function forwardUserRelay(response:Response,signal:AbortSignal,writ
   if(!signal.aborted&&buffer.trim())throw Error('Incomplete relay');
  }finally{signal.removeEventListener('abort',abort);abort();reader.releaseLock();}
 }
+// Classification only; never relax exact same-origin or cookie authorization.
+export function userRelayUpgradeRejection(req:Pick<IncomingMessage,'url'|'method'|'headers'>){
+ if(req.url!==USER_RELAY_PATH||req.method!=='GET')return 'invalid-path-or-method';
+ const {origin,host}=req.headers,site=req.headers['sec-fetch-site'];
+ if(typeof origin!=='string'||typeof host!=='string'||!validLiveOrigin(origin,host))return 'invalid-origin';
+ if(site===undefined)return 'missing-fetch-site';
+ if(site!=='same-origin')return 'invalid-fetch-site';
+ return null;
+}
 export function userRelayHeaders(req:Pick<IncomingMessage,'url'|'method'|'headers'>){
  if(req.url!==USER_RELAY_PATH||req.method!=='GET')return null;
  const {origin,host,cookie}=req.headers,site=req.headers['sec-fetch-site'];
@@ -40,23 +49,25 @@ export function userRelayHeaders(req:Pick<IncomingMessage,'url'|'method'|'header
  if(typeof cookie==='string')headers.set('Cookie',cookie);
  return {origin,headers};
 }
-export function installUserRelaySocket(server:Server,fetchRoute:FetchRoute){
+export function installUserRelaySocket(server:Server,fetchRoute:FetchRoute,observe:(reason:string)=>void=reason=>console.warn('[Live User relay] Upgrade unavailable:',reason)){
+ const lastReport=new Map<string,number>();
+ const report=(reason:string)=>{const now=Date.now(),last=lastReport.get(reason);if(last!==undefined&&now-last<30000)return;lastReport.set(reason,now);try{observe(reason);}catch{}};
  const wss=new WebSocketServer({noServer:true,maxPayload:1024,perMessageDeflate:false,clientTracking:false});
  let active=0;
  function reject(socket:Duplex,status:number){if(!socket.destroyed)socket.end('HTTP/1.1 '+status+' Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');}
  server.on('upgrade',(req:IncomingMessage,socket:Duplex,head:Buffer)=>{
   if(req.url!==USER_RELAY_PATH)return;
-  const auth=userRelayHeaders(req);if(!auth){reject(socket,403);return;}
-  if(active>=8){reject(socket,429);return;}active++;
+  const auth=userRelayHeaders(req);if(!auth){report(userRelayUpgradeRejection(req)??'invalid-upgrade');reject(socket,403);return;}
+  if(active>=8){report('socket-capacity');reject(socket,429);return;}active++;
   const controller=new AbortController();let released=false,subscribed=false;
   const release=()=>{if(released)return;released=true;controller.abort();active--;};
-  const pending=setTimeout(()=>{release();socket.destroy();},5000);
+  const pending=setTimeout(()=>{report('upgrade-deadline');release();socket.destroy();},5000);
   socket.once('close',()=>{clearTimeout(pending);release();});
   socket.once('error',()=>{clearTimeout(pending);release();socket.destroy();});
   void (async()=>{
    try{
     const gate=await fetchRoute(new Request(auth.origin+'/api/live/relay-probe-authorize',{method:'POST',headers:auth.headers,signal:controller.signal}));
-    if(gate.status!==204||controller.signal.aborted||socket.destroyed){clearTimeout(pending);release();reject(socket,403);return;}
+    if(gate.status!==204||controller.signal.aborted||socket.destroyed){if(gate.status!==204)report('authorization-denied');clearTimeout(pending);release();reject(socket,403);return;}
     wss.handleUpgrade(req,socket,head,(ws:any)=>{
      clearTimeout(pending);let alive=true;
      const first=setTimeout(()=>ws.terminate(),5000);
@@ -84,7 +95,7 @@ export function installUserRelaySocket(server:Server,fetchRoute:FetchRoute){
       })();
      });
     });
-   }catch{clearTimeout(pending);release();reject(socket,403);}
+   }catch{report('upgrade-error');clearTimeout(pending);release();reject(socket,403);}
   })();
  });
  return wss;

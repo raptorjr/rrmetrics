@@ -22,3 +22,13 @@ test('executable quote is same-contract, complete, uncrossed and independently f
  for(const changes of [{contractId:'other'},{bid:3801},{ask:null},{bid:0},{observedAt:now-2000},{receivedAt:now-2000},{receivedAt:now+1},{observedAt:now+3000}])assert.equal(freshExecutableQuote({...q,...changes},id,now),null);
  assert.equal(freshExecutableQuote(q,id,now+2000),null);
 });
+
+test('market readiness explains exact blocking phase using bounded codes without relaxing any gate',()=>{
+ assert.equal(check(series,false).code,'market-account');
+ assert.equal(check({...series,contract:{id:'other'}}).code,'market-contract');
+ assert.equal(check({...series,livePriceObservation:null}).code,'market-no-observation');
+ assert.equal(check({...series,price:3801}).code,'market-price-mismatch');
+ assert.equal(check({...series,livePriceObservation:{...observation,receivedAt:now+1}}).code,'market-clock');
+ assert.equal(check(series,true,now+16000).code,'market-stale');
+ assert.equal(check().code,undefined);
+});

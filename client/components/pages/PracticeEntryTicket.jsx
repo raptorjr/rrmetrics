@@ -243,7 +243,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   return()=>{chartMenuState.current=null;if(actionRef.current===actions)actionRef.current=null;};
  });
  useLayoutEffect(()=>{onAvailability?.(canManage);return()=>onAvailability?.(false);},[canManage,onAvailability]);
- useEffect(()=>{tradingTrace.record('controls',{available:canManage,ready,blocked,busy,settling,connected,marketReady,stale:staleSnapshot});},[canManage,ready,blocked,busy,settling,connected,marketReady,staleSnapshot]);
+ useEffect(()=>{tradingTrace.record('controls',{available:canManage,ready,blocked,busy,settling,connected,marketReady,stale:staleSnapshot,reason:readiness.code});},[canManage,ready,blocked,busy,settling,connected,marketReady,staleSnapshot,readiness.code]);
  async function runScenario(source){
   const s=session.current,c=controller.current;
   if(!s||!c||running.current||settlingRef.current||s.locked()||!canManage||!ticketPrefsReady||!workspaceVisible||document.visibilityState!=='visible'||tradingTrace.isRecording()||compactMode||position||orders.length)return;

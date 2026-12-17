@@ -55,6 +55,7 @@ async function readMirrorEvents(key,connectionId,signal,onBatch,fetcher=fetch,{p
    // Never splice two relay epochs after publishing a frame. The caller
    // invalidates its baseline and starts a new generation before retry.
    if(published||signal.aborted||[400,401,403,404,409,422,429].includes(error?.status))throw error;
+   tradingTrace.record('relay-transport',{transport:'sse',stage:'socket-fallback',status:'connecting'});
   }
  }
  if(signal.aborted)return;

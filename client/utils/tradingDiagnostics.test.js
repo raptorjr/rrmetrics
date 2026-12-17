@@ -76,3 +76,11 @@ test('local phase diagnostics retain only bounded timing, status, and enumerated
  r.record('recovery',{component:'managed-poll-wake',status:'wake'});
  const [a,b,c,d,e]=r.report().events;assert.equal(a.durationMs,83);assert.equal(a.stage,'mutation-lock');assert.equal(b.stage,'native-preview-core');assert.equal(b.source,'reviewed-rest');assert.equal(c.gesture,'chart-position-x');assert.equal(d.gesture,undefined);assert.equal(e.component,'managed-poll-wake');assert.doesNotMatch(JSON.stringify(r.report()),/private/);
 });
+
+test('relay transport and market gate diagnostics omit arbitrary error messages and identity fields',()=>{
+ const r=createTradingRecorder();
+ r.record('relay-transport',{transport:'websocket',stage:'socket-upgrade',reason:'socket-network',status:'unavailable',closeCode:1006,durationMs:27,message:'private'});
+ r.record('controls',{reason:'market-no-observation',marketReady:false});
+ r.record('relay-transport',{stage:'private',reason:'private'});
+ const [a,b,c]=r.report().events;assert.equal(a.closeCode,1006);assert.equal(a.reason,'socket-network');assert.equal(b.reason,'market-no-observation');assert.equal(c.reason,undefined);assert.doesNotMatch(JSON.stringify(r.report()),/private/);
+});

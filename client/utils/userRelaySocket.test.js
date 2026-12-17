@@ -15,3 +15,20 @@ test('explicit denial and cancellation do not open another stream',async()=>{
 });
 
 test('silent upgrade releases its socket before any fallback',async()=>{let closed=0;class Silent{close(){closed++;}}const seen=[],transports=[];await run(Silent,seen,transports,async()=>new Response('data: '+JSON.stringify(frame(1,'connecting'))+'\n\n',{headers:{'content-type':'text/event-stream'}}));assert.equal(closed,1);assert.deepEqual(transports,['websocket','sse']);});
+
+test('transport trace distinguishes pre-upgrade network, post-upgrade denial, timeout and fallback without sensitive details',async()=>{
+ const trace=require('./tradingDiagnostics');
+ const start=trace.report().events.at(-1)?.seq??0;
+ class Blocked{constructor(){queueMicrotask(()=>this.onerror?.({message:'private fixture'}));}close(){}}
+ const fallback=async()=>new Response('data: '+JSON.stringify(frame(1,'connecting'))+'\\n\\n',{headers:{'content-type':'text/event-stream'}});
+ await run(Blocked,[],[],fallback);
+ await assert.rejects(run(socket([{relayError:401,deviceAuthRequired:true}]),[],[],()=>assert.fail()),e=>e.status===401);
+ class Silent{close(){}}
+ await run(Silent,[],[],fallback);
+ const events=trace.report().events.filter(e=>e.seq>start&&e.event==='relay-transport');
+ assert.ok(events.some(e=>e.stage==='socket-upgrade'&&e.reason==='socket-network'));
+ assert.ok(events.some(e=>e.stage==='socket-subscribe'&&e.reason==='socket-http'&&e.statusCode===401));
+ assert.ok(events.some(e=>e.stage==='socket-upgrade'&&e.reason==='socket-timeout'));
+ assert.equal(events.filter(e=>e.stage==='socket-fallback').length,2);
+ assert.doesNotMatch(JSON.stringify(events),/private fixture/);
+});

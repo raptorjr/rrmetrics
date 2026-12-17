@@ -2,22 +2,23 @@
 // No REST fallback, old cycle, heartbeat or empty relay batch is a live price.
 const {regularSession}=require('./liveTradingCalendar');
 const MAX_AGE=15000,MAX_FUTURE_SKEW=2000;
+const unavailable=(reason,code)=>({ready:false,reason,code});
 function livePriceReadiness(series,contractId,now=Date.now()){
- if(!series||!contractId||series.contract?.id!==contractId)return {ready:false,reason:'Waiting for the selected contract'};
+ if(!series||!contractId||series.contract?.id!==contractId)return unavailable('Waiting for the selected contract','market-contract');
  const observation=series.livePriceObservation;
- if(!observation||observation.contractId!==contractId)return {ready:false,reason:'Waiting for a fresh WebSocket quote or trade'};
+ if(!observation||observation.contractId!==contractId)return unavailable('Waiting for a fresh WebSocket quote or trade','market-no-observation');
  const {price,observedAt,receivedAt}=observation;
- if(!Number.isFinite(price)||price<=0||price!==series.price)return {ready:false,reason:'Current live price unavailable'};
- if(!Number.isFinite(receivedAt)||!Number.isFinite(observedAt)||receivedAt>now||observedAt>now+MAX_FUTURE_SKEW)return {ready:false,reason:'Market timestamp unavailable or clock mismatch'};
+ if(!Number.isFinite(price)||price<=0||price!==series.price)return unavailable('Current live price unavailable','market-price-mismatch');
+ if(!Number.isFinite(receivedAt)||!Number.isFinite(observedAt)||receivedAt>now||observedAt>now+MAX_FUTURE_SKEW)return unavailable('Market timestamp unavailable or clock mismatch','market-clock');
  const age=Math.max(now-receivedAt,now-observedAt);
- if(age>=MAX_AGE)return {ready:false,reason:'Live market price is '+Math.floor(age/1000)+'s old'};
+ if(age>=MAX_AGE)return unavailable('Live market price is '+Math.floor(age/1000)+'s old','market-stale');
  return {ready:true,reason:null};
 }
 function practiceMarketReadiness(accountReady,series,instrument,contractId,now=Date.now()){
- if(!accountReady)return {ready:false,reason:'Waiting for synchronized account data'};
+ if(!accountReady)return unavailable('Waiting for synchronized account data','market-account');
  const schedule=regularSession(instrument,now);
- if(!schedule)return {ready:false,reason:'Trading schedule unavailable'};
- if(!schedule.tradingOpen||schedule.label)return {ready:false,reason:schedule.label||'Trading closed'};
+ if(!schedule)return unavailable('Trading schedule unavailable','market-schedule');
+ if(!schedule.tradingOpen||schedule.label)return unavailable(schedule.label||'Trading closed','market-closed');
  return livePriceReadiness(series,contractId,now);
 }
 // Optional tighter executable-quote preference for a close. A quote is
