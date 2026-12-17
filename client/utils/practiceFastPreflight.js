@@ -146,4 +146,4 @@ function createPracticeFastPreflight({getView,now=Date.now,observeNative=()=>{}}
  }
  return {capture,clear,candidate,nativeCandidate,nativeReviewedCandidate,reason:()=>lastReason};
 }
-module.exports={createPracticeFastPreflight,ordinaryFastAction,matchingView,MAX_ANCHOR_MS};
+module.exports={createPracticeFastPreflight,ordinaryFastAction,matchingView,nativeMatchingReport,MAX_ANCHOR_MS};

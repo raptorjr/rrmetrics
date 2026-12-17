@@ -101,7 +101,8 @@ test('normal MGC native market reduction is offered without a separate mode and 
  const pair=(id,parent,stop,target)=>[{...order,providerId:id,providerType:4,parentOrderId:parent,direction:'short',quantity:1,rawPrice:stop,linkedOrderId:null},{...order,providerId:id+1,providerType:1,parentOrderId:parent,direction:'short',quantity:1,rawPrice:target,linkedOrderId:id}];
  const orders=[...pair(21,20,98,104),...pair(31,30,95,105)];
  const f=fixture({contractId:'CON.F.US.MGC.G27',position,orders,nativeEntry:{enabled:true,stopTicks:20,targetTicks:40},nativeEntryConfirmed:true});
- const sell=f.menu().find(x=>x.label==='Market Sell');assert.ok(sell);assert.deepEqual(sell.submenu.map(x=>x.label),['Market Sell 1']);
+ const sell=f.menu().find(x=>x.label==='Market Sell');assert.ok(sell);assert.deepEqual(sell.submenu.map(x=>x.label),['Market Sell 1','Market Sell 2']);
  sell.submenu[0].onSelect();assert.equal(f.calls[0][0],'submit');assert.equal(f.calls[0][1].quantity,1);
+ sell.submenu[1].onSelect();assert.equal(f.calls[1][0],'submit');assert.equal(f.calls[1][1].quantity,2);
  f.set({orders:orders.map(o=>o.providerId===31?{...o,rawPrice:94}:o)});sell.submenu[0].onSelect();assert.equal(f.calls.at(-1)[0],'reject');
 });

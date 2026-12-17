@@ -20,6 +20,7 @@ const {readNativeOrderSet,createPracticeRequestTrace}=require('./practiceNativeO
 const {captureNativeMoveWatermark,nativeMoveReceipt}=require('./practiceNativeMoveReceipt');
 const {nativeBatchCapacity}=require('./practiceNativeBatchCapacity');
 const {captureOrderWatermark,observeOrderReceipt,createContinuationCandidate,verifyCoordinatedReductionReceipt}=require('./practiceStreamReceipt');
+const {nativeExecutionReceipt}=require('./practiceNativeExecutionReceipt');
 const {MAX_CHAIN,MAX_CHAIN_AGE_MS,finalChainOutcome,flatChainRecovery}=require('./practicePendingChain');
 // Native bracket attestations keep the established two-snapshot workflow.
 const directAction=action=>['place','modify','cancel','close','partialClose','breakeven'].includes(action?.kind)&&action.brackets===undefined&&action.type!=='trailing'&&action.expectedTrailDistance===undefined;
@@ -327,7 +328,7 @@ function ordinaryPendingVerification(ack){
  const o=c.orders[0];
  return o.id===b.orderId&&o.accountId===c.accountId&&o.contractId===c.contractId&&[1,4].includes(o.type)&&[1,6].includes(o.status)&&o.fillVolume===0&&o.parentOrderId==null&&o.linkedOrderId==null;
 }
-function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,readCoordinatedTerminalEvidence,readEarlyReductionEvidence,coordinatedBaseline,confirmCoordinatedState,nativeReviewedFast,verifyReviewedParents,nativeEntryBaseline,onNativeVerified,readNativeEntryParent,readNativeUnitEvidence,verifyNativeUnit,confirmNativeUnitState,verifyNativeClose,confirmNativeMoveState,verifyNativeMoveParents,nativeFastPreflight,verifyNativeMoveStream,nativePreviewBaseline,readNativeRecheck,admitNativeBatch,nativeSnapshotEvidence=false,closeTerminalReceipt,closeReadDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,observeReceipt,getTrailMarketPrice,getCloseMarketObservation,getCloseQuoteObservation,getTraceOperation,fastPreflight,fastPreflightStatus,continuationCandidate,isChain=()=>false,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
+function createPracticeExecution({read,send,readOrderEvidence,readReductionEvidence,readProtectedCloseEvidence,readCoordinatedTerminalEvidence,readEarlyReductionEvidence,coordinatedBaseline,confirmCoordinatedState,nativeReviewedFast,verifyReviewedParents,nativeEntryBaseline,onNativeVerified,readNativeEntryParent,readNativeUnitEvidence,verifyNativeUnit,confirmNativeUnitState,verifyNativeClose,confirmNativeMoveState,verifyNativeMoveParents,nativeFastPreflight,verifyNativeMoveStream,verifyNativeExecutionStream,nativePreviewBaseline,readNativeRecheck,admitNativeBatch,nativeSnapshotEvidence=false,closeTerminalReceipt,closeReadDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),authorizeMutation,beforeSend,onAcknowledged,onVerified,makeTag,observePreflight,observeReceipt,getTrailMarketPrice,getCloseMarketObservation,getCloseQuoteObservation,getTraceOperation,fastPreflight,fastPreflightStatus,continuationCandidate,isChain=()=>false,recovery=null,durable=false,signal,now=Date.now,clock=()=>performance.now()}){
  if(typeof read!=='function'||typeof send!=='function')fail('Direct device adapter required.');
  let pending=null,batchReview=null,busy=false,uncertain=!!recovery,ack=recovery,diagnostic=null,flatReview=null,suspectAttempt=null,nativeSnapshotChecked=null;
  const active=()=>!signal?.aborted;
@@ -808,7 +809,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   busy=true;pending=null;let verificationStage='order-evidence';
   try{
    const evidenceRead=()=>nativeUnitEntry.nativeUnit(ack)?readNativeUnitEvidence?.(ack):protectedCloseAttempt(ack)?readProtectedCloseEvidence?.(ack):ack&&readOrderEvidence&&(ack.orderId!==null||ack.command.body.customTag)?readOrderEvidence(ack):null;
-   let evidence,state,nativeFirstBook=false,nativeVerificationSource=null,nativeStreamProof=null,earlyReduction=null;
+   let evidence,state,nativeFirstBook=false,nativeExecutionFirstBook=false,nativeVerificationSource=null,nativeStreamProof=null,earlyReduction=null;
    if(nativeSnapshotEvidence&&!recovery&&ack?.coordinatedClose&&validCoordinatedRecovery(ack)&&ack.acknowledged===true&&nativeSnapshotChecked!==ack&&typeof readCoordinatedTerminalEvidence==='function'){
     // The two selected children need explicit terminal lookups. Any
     // survivor is already observed in the fresh complete active/suspended
@@ -827,6 +828,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
     if(pair[2].status==='rejected')throw pair[2].reason;
     const [terminal,book,proof]=pair.map(r=>r.value);
     earlyReduction=proof;
+    nativeExecutionFirstBook=ack.command.route==='Position/closeContract';
     state=book;
     const retired=new Set(ack.coordinatedClose.requests.slice(1).map(r=>r.body.orderId));
     evidence=Array.isArray(terminal)&&terminal.length===retired.size&&new Set(terminal.map(r=>r?.id)).size===retired.size&&terminal.every(r=>retired.has(r?.id))?[...terminal,...state.orders.filter(o=>!retired.has(o.id))]:null;
@@ -855,7 +857,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
     evidence={entry,protection:state.orders.filter(o=>oldIds.has(o.id))};
     if(!nativeUnitEntry.assessUnit(ack,state,evidence)){
      evidence=await evidenceRead();state=await read('reconcile');
-    }
+    }else nativeExecutionFirstBook=true;
    }else if(nativeSnapshotEvidence&&!recovery&&ack?.acknowledged===true&&nativeSnapshotChecked!==ack&&((nativeUnitEntry.nativeUnit(ack)&&typeof readNativeUnitEvidence==='function')||(nativeGroupClose.nativeTarget(ack)&&typeof readProtectedCloseEvidence==='function'))){
     // Overlap the first fresh complete account book with exact entry/exit
     // evidence, after the single acknowledged mutation. Keep the second
@@ -896,7 +898,17 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    verificationStage='validation';
    if(!active()||!practiceEligibility(state?.accounts,state?.accountId)||!contract(state.contractId)||!Array.isArray(state.orders)||!Array.isArray(state.positions))fail('Practice reconciliation unavailable.');
    let outcome=ack?reconciledOutcome(ack,state,evidence):null;
-   if(outcome==='native-unit-filled'){
+   // Only a normal first acknowledged entry/full-close with all exact
+   // direct evidence can substitute a complete post-send receipt proof for
+   // the duplicated book. No change to explicit recovery or mismatches.
+   const corroborated=()=>{
+    if(!nativeExecutionFirstBook||!verifyNativeExecutionStream||!active()||isChain())return false;
+    let proof;try{proof=verifyNativeExecutionStream(ack,state,evidence);}catch{}
+    tradingTrace.record('native-execution-verification',{operation:getTraceOperation?.(),status:proof?.status==='matched'?'matched':proof?.status==='different'?'different':'unavailable',source:proof?.status==='matched'?'websocket-anchored':'rest'});
+    return proof?.status==='matched';
+   };
+   if(outcome==='native-unit-filled'&&corroborated())nativeVerificationSource='stream+rest';
+   else if(outcome==='native-unit-filled'){
     const confirmed=await read('reconcile');
     if(!active()||!practiceEligibility(confirmed.accounts,ack.context.accountId)||!nativeUnitEntry.assessUnit(ack,confirmed,evidence)||snapshotFingerprint(confirmed)!==snapshotFingerprint(state))outcome=null;
     state=confirmed;
@@ -920,7 +932,8 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
     if(!active()||!practiceEligibility(confirmed.accounts,ack.context.accountId)||!nativeGroupClose.assessTarget(ack,confirmed,evidence)||snapshotFingerprint(confirmed)!==snapshotFingerprint(state))outcome=null;
     state=confirmed;
    }
-   if(['protected-flat-confirmed','protected-reduced','protected-increased'].includes(outcome)){
+   if(outcome==='protected-flat-confirmed'&&corroborated())nativeVerificationSource='stream+rest';
+   else if(['protected-flat-confirmed','protected-reduced','protected-increased'].includes(outcome)){
     const confirmed=await read('reconcile');
     if(!active()||!practiceEligibility(confirmed.accounts,ack.context.accountId)||!(outcome==='protected-increased'?protectedIncreaseMatches(ack,confirmed,evidence):outcome==='protected-reduced'?protectedReductionMatches(ack,confirmed,evidence):protectedCloseTerminal(ack,confirmed,evidence,true)))outcome=null;
     state=confirmed;
@@ -1344,7 +1357,7 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
   ready('reconcile');
   tradingTrace.record('reduction-evidence',{operation:getTraceOperation?.(),status:result,source:'websocket-anchored',stage:'order-evidence'});
   return result;
- },readCoordinatedTerminalEvidence:async ack=>{ready('reconcile');if(!validCoordinatedRecovery(ack))return null;const rows=await Promise.all(ack.coordinatedClose.requests.slice(1).map(r=>lookupNativeParent(r.body.orderId)));ready('reconcile');return rows;},nativeSnapshotEvidence:true,nativePreviewBaseline,readNativeRecheck,admitNativeBatch:async scope=>{let shared=null;try{shared=await readSharedBudget?.()??null;}catch{}return nativeBatchCapacity({...scope,direct:traffic.report(),shared});},...(fast?{nativeReviewedFast:context=>fast.nativeReviewedCandidate(context),verifyReviewedParents:(context,kind)=>kind==='entry'?nativeUnitEntry.verifyUnitParents(context,{lookup:id=>verifiedParents.lookup(context,id)}):nativeGroupClose.verifyNativeMoveParents(context,{lookup:id=>verifiedParents.lookup(context,id)}),nativeFastPreflight:(context,action)=>fast.nativeCandidate(context,action),verifyNativeMoveParents:context=>nativeGroupClose.verifyNativeMoveParents(context,nativeOptions(context,true)),verifyNativeMoveStream:(ack,state)=>nativeMoveReceipt(readView(),receiptWatermark,ack,state,now())}:{})}:{}),authorizeMutation:authorizeMutation?async()=>{if(await authorizeMutation()!==true)return false;ready();return true;}:undefined,beforeSend:(attempt,proof)=>{fast?.clear();fullAnchor=null;mutationEpoch++;if(!nativeUnitMove.nativeMove(attempt))nativeParents?.clear();const view=readView(),watermark=nativeUnitMove.nativeMove(attempt)?captureNativeMoveWatermark(view,attempt,now()):captureOrderWatermark(view,attempt);beforeSend?.(attempt,proof);verifiedParents.begin(attempt);receiptWatermark=watermark;},onAcknowledged,onVerified,makeTag,observePreflight,isChain,continuationCandidate:allowChainedPending&&fast?(ack,action)=>createContinuationCandidate(readView,receiptWatermark,ack,action,now):undefined,observeReceipt:ack=>observeOrderReceipt(readView(),receiptWatermark,ack,now()),fastPreflight:fast?action=>fast.candidate(action):undefined,fastPreflightStatus:fast?()=>fast.reason():undefined,recovery,durable,readProtectedCloseEvidence:async ack=>{ready('reconcile');const evidence=await readProtectedCloseEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},readReductionEvidence:async ack=>{ready('reconcile');if(ack.coordinatedClose&&ack.command.route==='Position/partialCloseContract'){const receipt=await verifyCoordinatedReductionReceipt({getView:readView,watermark:receiptWatermark,ack,lookup:lookupNativeParent,now});ready('reconcile');tradingTrace.record('reduction-evidence',{operation:getTraceOperation?.(),status:receipt,source:'websocket-anchored'});if(receipt==='matched')return true;if(receipt==='conflict')return false;}const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');if(ack.coordinatedClose)tradingTrace.record('reduction-evidence',{operation:getTraceOperation?.(),status:result?'matched':'unavailable',source:'rest'});return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
+ },readCoordinatedTerminalEvidence:async ack=>{ready('reconcile');if(!validCoordinatedRecovery(ack))return null;const rows=await Promise.all(ack.coordinatedClose.requests.slice(1).map(r=>lookupNativeParent(r.body.orderId)));ready('reconcile');return rows;},nativeSnapshotEvidence:true,nativePreviewBaseline,readNativeRecheck,admitNativeBatch:async scope=>{let shared=null;try{shared=await readSharedBudget?.()??null;}catch{}return nativeBatchCapacity({...scope,direct:traffic.report(),shared});},...(fast?{nativeReviewedFast:context=>fast.nativeReviewedCandidate(context),verifyReviewedParents:(context,kind)=>kind==='entry'?nativeUnitEntry.verifyUnitParents(context,{lookup:id=>verifiedParents.lookup(context,id)}):nativeGroupClose.verifyNativeMoveParents(context,{lookup:id=>verifiedParents.lookup(context,id)}),nativeFastPreflight:(context,action)=>fast.nativeCandidate(context,action),verifyNativeMoveParents:context=>nativeGroupClose.verifyNativeMoveParents(context,nativeOptions(context,true)),verifyNativeMoveStream:(ack,state)=>nativeMoveReceipt(readView(),receiptWatermark,ack,state,now()),verifyNativeExecutionStream:(ack,state,evidence)=>nativeExecutionReceipt(readView(),receiptWatermark,ack,state,evidence,now())}:{})}:{}),authorizeMutation:authorizeMutation?async()=>{if(await authorizeMutation()!==true)return false;ready();return true;}:undefined,beforeSend:(attempt,proof)=>{fast?.clear();fullAnchor=null;mutationEpoch++;if(!nativeUnitMove.nativeMove(attempt))nativeParents?.clear();const view=readView(),watermark=nativeUnitMove.nativeMove(attempt)?captureNativeMoveWatermark(view,attempt,now()):captureOrderWatermark(view,attempt);beforeSend?.(attempt,proof);verifiedParents.begin(attempt);receiptWatermark=watermark;},onAcknowledged,onVerified,makeTag,observePreflight,isChain,continuationCandidate:allowChainedPending&&fast?(ack,action)=>createContinuationCandidate(readView,receiptWatermark,ack,action,now):undefined,observeReceipt:ack=>observeOrderReceipt(readView(),receiptWatermark,ack,now()),fastPreflight:fast?action=>fast.candidate(action):undefined,fastPreflightStatus:fast?()=>fast.reason():undefined,recovery,durable,readProtectedCloseEvidence:async ack=>{ready('reconcile');const evidence=await readProtectedCloseEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},readReductionEvidence:async ack=>{ready('reconcile');if(ack.coordinatedClose&&ack.command.route==='Position/partialCloseContract'){const receipt=await verifyCoordinatedReductionReceipt({getView:readView,watermark:receiptWatermark,ack,lookup:lookupNativeParent,now});ready('reconcile');tradingTrace.record('reduction-evidence',{operation:getTraceOperation?.(),status:receipt,source:'websocket-anchored'});if(receipt==='matched')return true;if(receipt==='conflict')return false;}const result=await readPracticeReductionEvidence({token,ack,signal,fetcher,now});ready('reconcile');if(ack.coordinatedClose)tradingTrace.record('reduction-evidence',{operation:getTraceOperation?.(),status:result?'matched':'unavailable',source:'rest'});return result;},readOrderEvidence:async ack=>{ready('reconcile');const evidence=await readPracticeOrderEvidence({token,ack,signal,fetcher,now,exactLookup:durable});ready('reconcile');return evidence;},send:async(route,body)=>{ready();if(body.accountId!==accountId||body.contractId!==undefined&&body.contractId!==contractId)fail('Practice identity changed.');return sendPracticeMutation(route,body,token,signal,fetcher);}});
  // Read-only evidence stays scoped to the existing authenticated device.
  // It does not touch pending commands or the durable interlock.
  const nativeInspector=createNativeGroupInspector({
