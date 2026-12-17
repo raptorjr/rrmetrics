@@ -46,7 +46,14 @@ function aggregateNativeUnitOrders({book,snapshot,accountId,tickSize}){
 // Only the active Practice chart may opt into guarded native moves.
 function enableNativeUnitDrag(book,enabled){
  if(!book?.nativeUnitAggregate||!enabled)return book;
- return {...book,practiceEditable:true,nativeUnitMoveEditable:true,orders:book.orders.map(o=>({...o,draggable:true,quantitySplitDraggable:true}))};
+ return {...book,practiceEditable:true,nativeUnitMoveEditable:true,nativeCoordinatedClose:/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(book.contractId)&&book.positions.length===1&&[1,2].includes(book.positions[0].quantity),orders:book.orders.map(o=>({...o,draggable:true,quantitySplitDraggable:true}))};
+}
+// Normal aggregate X is a whole-position gesture, never a cancellation of
+// a synthetic TP/SL line. Compact retains its existing mapped position ID.
+function nativeAggregateCloseId(book,payload){
+ if(!book?.nativeUnitAggregate||!book.fresh||!book.practiceEditable||!book.nativeUnitMoveEditable||book.positions.length!==1||payload?.positionId!==book.positions[0].id)return null;
+ if(book.nativeCompact)return book.nativeCompactOriginalPositionId??null;
+ return book.nativeCoordinatedClose===true&&[1,2].includes(book.positions[0].quantity)?book.positions[0].id:null;
 }
 function nativeMoveIntent(book,payload,split){
  if(!book?.nativeUnitMoveEditable||!book.fresh||!payload)return null;
@@ -96,4 +103,4 @@ function compactPositionMoveIntent(book,payload,mark){
  return {bookKey:source.meta.nativeBookKey,exitKind:kind,previousPrice:source.price,price:payload[fields[0]],quantity:source.quantity,moveQuantity:1};
 }
 
-module.exports={aggregateNativeUnitOrders,enableNativeUnitDrag,nativeMoveIntent,compactNativeUnitOrders,compactPositionMoveIntent,STANDBY_TICKS};
+module.exports={aggregateNativeUnitOrders,enableNativeUnitDrag,nativeAggregateCloseId,nativeMoveIntent,compactNativeUnitOrders,compactPositionMoveIntent,STANDBY_TICKS};

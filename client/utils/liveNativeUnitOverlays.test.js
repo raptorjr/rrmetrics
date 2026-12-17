@@ -93,3 +93,17 @@ test('compact single unit keeps selected levels visible, and activated legs do n
  const original=enableNativeUnitDrag(aggregate(project(one),one),true),activated=compactNativeUnitOrders(original,[{...record,targetActivated:true}],3780);
  assert.equal(activated.positions[0].takeProfit,2780);assert.equal(activated.nativeCompactHidden.length,1);
 });
+
+test('normal grouped position X routes only the exact enabled one/two-unit MGC position, never synthetic child or stale scope',()=>{
+ const {nativeAggregateCloseId}=require('./liveNativeUnitOverlays');
+ for(const short of [false,true])for(const qty of [1,2,3]){
+  const {snapshot,project}=fixture(short),s={...snapshot,positions:[{...snapshot.positions[0],size:qty}],orders:snapshot.orders.slice(0,2*qty)};
+  const raw=aggregate(project(s),s),active=enableNativeUnitDrag(raw,true),payload={positionId:active.positions[0].id};
+  assert.equal(active.nativeCoordinatedClose,qty<=2);
+  assert.equal(nativeAggregateCloseId(active,payload),qty<=2?payload.positionId:null);
+  for(const invalid of [raw,{...active,fresh:false},{...active,practiceEditable:false},{...active,nativeUnitMoveEditable:false}])assert.equal(nativeAggregateCloseId(invalid,payload),null);
+  assert.equal(nativeAggregateCloseId(active,{positionId:'provider:8:position:77'}),null);
+  assert.equal(nativeAggregateCloseId(active,{positionId:active.orders[0].id}),null);
+  assert.equal(nativeAggregateCloseId(active,{orderId:active.orders[0].id}),null);
+ }
+});

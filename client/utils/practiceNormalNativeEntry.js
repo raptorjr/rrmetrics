@@ -73,6 +73,17 @@ function coordinatedNativeDraft(state,draft){
  if(!state?.entryReady||!state.position||!['long','short'].includes(draft?.direction)||draft.direction===state.position.direction||draft.type!=='market')return null;
  return coordinatedNativeRequest(state,draft.quantity);
 }
+// Direction-specific ticket error: a valid opposite-side Market gesture
+// is a coordinated exit, not a new one-unit protected entry.
+function nativeTicketDraftError(state,draft){
+ if(draft.quantity>state.maxQuantity)return 'Practice quantity limit';
+ if(coordinatedNativeDraft(state,draft))return '';
+ if(state.nativeEntry?.enabled===true){
+  if(draft.quantity!==1)return 'Native OCO entry requires quantity 1';
+  if(draft.type!=='market')return 'Native OCO entry requires Market';
+ }
+ return '';
+}
 function nativeCloseRequest(state){
  if(!nativeCloseUnitAction(state))return null;
  const bookKey=nativeCloseBookKey(state.position,state.orders);
@@ -83,4 +94,4 @@ function nativeCloseState(context,price){
  if(!p||!Array.isArray(context.orders)||![1,2].includes(p.type)||p.accountId!==context.accountId||p.contractId!==context.contractId||context.orders.some(o=>o.accountId!==context.accountId||o.contractId!==context.contractId||![0,1].includes(o.side)))return null;
  return {position:{providerId:p.id,direction:p.type===1?'long':'short',quantity:p.size,entryPrice:p.averagePrice},orders:context.orders.map(o=>({providerId:o.id,parentOrderId:o.parentOrderId,linkedOrderId:o.linkedOrderId,providerType:o.type,providerStatus:o.status,direction:o.side===0?'long':'short',quantity:o.size,fillVolume:o.fillVolume,rawPrice:o.type===1?o.limitPrice:o.stopPrice})),price,spec:{tickSize:context.tickSize}};
 }
-module.exports={nativeEntryAction,validNativeEntryPreference,nativeCloseUnitAction,nativeCloseRequest,nativeCloseState,nativeCloseBookKey,coordinatedNativeRequest,coordinatedNativeDraft};
+module.exports={nativeEntryAction,validNativeEntryPreference,nativeCloseUnitAction,nativeCloseRequest,nativeCloseState,nativeCloseBookKey,coordinatedNativeRequest,coordinatedNativeDraft,nativeTicketDraftError};

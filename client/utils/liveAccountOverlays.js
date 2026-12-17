@@ -71,7 +71,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  const exit=(order,price)=>!demoBook&&series?.contract?.id===book?.contractId?potentialExit(order,price,book,spec):null;
  const demoBook=book?.editable||book?.contractId?.startsWith('RR-DEMO:');
  const palette=replayPositionColors(colorPosition,mark,spec,colors);
- chart.setTradingConfig({lineButtons:editable&&book?.nativeCompact?{...readOnlyButtons,addStops:true,close:true}:editable&&!book?.nativeUnitAggregate?(practice?{...readOnlyButtons,cancel:true,close:book.orders.length===0||book.practiceProtectedClose===true}:executionButtons):readOnlyButtons,tagSide,pricePrecision:spec.decimals,
+ chart.setTradingConfig({lineButtons:editable&&book?.nativeCompact?{...readOnlyButtons,addStops:true,close:true}:editable&&book?.nativeUnitAggregate?{...readOnlyButtons,close:book.nativeCoordinatedClose===true}:editable&&!book?.nativeUnitAggregate?(practice?{...readOnlyButtons,cancel:true,close:book.orders.length===0||book.practiceProtectedClose===true}:executionButtons):readOnlyButtons,tagSide,pricePrecision:spec.decimals,
   positionColors:palette,
   orderMergeTickSize:editable&&book?.nativeUnitMoveEditable&&Number.isFinite(series?.contract?.tickSize)&&series.contract.tickSize>0?series.contract.tickSize:undefined,
   orderMergeAllowed:(source,destination,quantity)=>!!(editable&&book?.nativeUnitMoveEditable&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,Date.now()).ready&&book.nativeMergeAllowed?.(source,destination,quantity,mark)),

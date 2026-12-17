@@ -1,7 +1,7 @@
 // Host menu only. All actions still enter the existing guarded Practice ticket.
 const {replayOrderMenu,snapReplayPrice,validateReplayOrderDraft}=require('./backtestingReplay');
 const {protectedMarketAction}=require('./practiceProtectedControls');
-const {nativeEntryAction,coordinatedNativeDraft}=require('./practiceNormalNativeEntry');
+const {nativeEntryAction,coordinatedNativeDraft,coordinatedNativeRequest}=require('./practiceNormalNativeEntry');
 const {formatMarketPrice}=require('./marketPriceFormat');
 
 const manageableOrder=o=>!!o&&[1,4,5].includes(o.providerType)&&[1,6].includes(o.providerStatus);
@@ -44,7 +44,7 @@ function menuBookKey({accountId,contractId,position,orders,resizeEligible,native
  return JSON.stringify([accountId,contractId,position?[position.providerId,position.direction,position.quantity,position.entryPrice]:null,
   orders.map(o=>[o.providerId,o.providerType,o.providerStatus,o.direction,o.quantity,o.rawPrice,o.fillVolume,o.parentOrderId,o.exitRole,o.trailDistance,o.linkedOrderId]).sort((a,b)=>a[0]-b[0]),resizeEligible,nativeEntry??null,nativeEntryConfirmed===true]);
 }
-function practiceChartMenu(context,read){
+function practiceChartMenu(context,read,{nativeAggregate=false}={}){
  const opened=read();
  if(!opened?.ready||context?.price==null)return [];
  const {position,orders,price,spec,quantity,presets,maxQuantity}=opened;
@@ -61,10 +61,11 @@ function practiceChartMenu(context,read){
   action(latest);
  };
  const items=[];
- if(position&&opened.canClose)items.push({label:'Close position',onSelect:invoke(s=>s.close(position.id),s=>s.canClose)});
- if(opened.canBreakeven)items.push({label:'Move to breakeven',onSelect:invoke(s=>s.breakeven(),s=>s.canBreakeven)});
+ const closeAllowed=s=>s.canClose&&(!nativeAggregate||!!coordinatedNativeRequest(s,s.position?.quantity));
+ if(position&&closeAllowed(opened))items.push({label:'Close position',onSelect:invoke(s=>s.close(position.id),closeAllowed)});
+ if(!nativeAggregate&&opened.canBreakeven)items.push({label:'Move to breakeven',onSelect:invoke(s=>s.breakeven(),s=>s.canBreakeven)});
  const name=o=>o.providerType===5?(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' trailing stop · distance '+formatMarketPrice(o.trailDistance,spec.decimals):(o.exitRole==='SL'?'stop-loss':o.exitRole==='TP'?'take-profit':(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' '+(o.providerType===1?'limit':'stop'))+' @ '+formatMarketPrice(o.rawPrice,spec.decimals);
- for(const o of orders.filter(manageableOrder)){
+ for(const o of (nativeAggregate?[]:orders.filter(manageableOrder))){
   if(o.providerType===5&&opened.canEditTrail?.(o))items.push({label:'Edit '+name(o),onSelect:invoke(s=>s.modify(o.id),s=>s.canEditTrail?.(s.orders.find(row=>row.providerId===o.providerId)))});
   if(editableOrder(o)&&!orders.some(child=>child.parentOrderId===o.providerId))items.push({label:'Edit '+name(o),onSelect:invoke(s=>s.modify(o.id),s=>editableOrder(s.orders.find(row=>row.providerId===o.providerId)))});
   if(protectiveMoveAllowed(opened,o,clicked))items.push({label:'Move '+(o.exitRole==='SL'?'stop-loss':'take-profit')+' to '+formatMarketPrice(clicked,spec.decimals),onSelect:invoke(s=>s.modify(o.id,clicked,o.rawPrice),s=>protectiveMoveAllowed(s,s.orders.find(row=>row.providerId===o.providerId),clicked))});
@@ -82,7 +83,8 @@ function practiceChartMenu(context,read){
   const side=clicked>price?'buy':clicked<price?'sell':null;
   if(side)items.push({label:(side==='buy'?'Buy':'Sell')+' trailing stop…',onSelect:invoke(s=>s.openTrail(side,clicked),s=>!s.position&&!s.orders.length&&(side==='buy'?clicked>s.price:clicked<s.price))});
  }
- if(opened.entryReady)items.push(...replayOrderMenu(clicked,price,presets,quantity,v=>formatMarketPrice(v,spec.decimals),draft=>invoke(s=>s.submit(draft),s=>practiceChartDraftAllowed(s,draft))(),{spec,position,maxQuantity,allowDraft:draft=>practiceChartDraftAllowed(opened,draft)}));
+ const allow=(s,draft)=>practiceChartDraftAllowed(s,draft)&&(!nativeAggregate||!!coordinatedNativeDraft(s,draft)||!!nativeEntryAction(s,draft));
+ if(opened.entryReady)items.push(...replayOrderMenu(clicked,price,presets,quantity,v=>formatMarketPrice(v,spec.decimals),draft=>invoke(s=>s.submit(draft),s=>allow(s,draft))(),{spec,position,maxQuantity,allowDraft:draft=>allow(opened,draft)}));
  return items;
 }
 module.exports={practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder,quantityClickOrder,quantityAmendment,protectiveMoveAllowed};

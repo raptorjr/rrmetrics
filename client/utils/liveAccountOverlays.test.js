@@ -189,3 +189,20 @@ test('verified compact position renders TP and SL handles through the actual cha
  apply(compact,{...series,contract:{...series.contract,id:'OTHER'}});assert.equal(capture.locked,true);assert.equal(capture.config.lineButtons.addStops,false);
  assert.equal(snapshot.orders.length,2);
 });
+
+test('enabled ordinary MGC native aggregate exposes position X but not child cancel or extra stops',()=>{
+ const {aggregateNativeUnitOrders,enableNativeUnitDrag}=require('./liveNativeUnitOverlays');
+ const now=Date.parse('2026-12-09T16:00:00Z'),contractId='CON.F.US.MGC.G27',accountId=7;
+ const market={key:contractId,displaySymbol:'MGCG7'};
+ const capture={},chart={setFeatures(){},setTradingLocked:v=>capture.locked=v,setTradingConfig:v=>capture.config=v,setOrders(){},setPositions(){}};
+ const series={status:'Connected',price:3640,market:{instrument:'MGC'},contract:{id:contractId,tickSize:.1,tickValue:1},livePriceObservation:{contractId,price:3640,receivedAt:now,observedAt:now}};
+ for(const qty of [1,2,3]){
+  const snapshot={accountId,orderCoverage:'complete',positions:[{id:77,contractId,side:'Long',size:qty,averagePrice:3640}],orders:Array.from({length:qty},(_,i)=>[{id:11+i*10,contractId,side:'Sell',size:1,type:4,status:1,fillVolume:0,parentOrderId:10+i*10,stopPrice:3620},{id:12+i*10,contractId,side:'Sell',size:1,type:1,status:1,fillVolume:0,parentOrderId:10+i*10,linkedOrderId:11+i*10,limitPrice:3660}]).flat()};
+  const projected=projectLiveAccountOverlays({active:true,state:{selected:'7',accounts:[{id:7}],snapshot,sync:'current',stream:'connected'},markets:[market]}).bySymbol.MGCG7;
+  const book=enableNativeUnitDrag(aggregateNativeUnitOrders({book:projected,snapshot,accountId,tickSize:.1}),true);assert.ok(book);
+  const apply=(b,s=series)=>applyReadOnlyAccountOverlay(chart,b,s,'right',[],()=>'',undefined,now);
+  apply(book);assert.equal(capture.locked,false);assert.deepEqual(capture.config.lineButtons,{...readOnlyButtons,close:qty<=2});
+  apply({...book,fresh:false});assert.equal(capture.locked,true);assert.deepEqual(capture.config.lineButtons,readOnlyButtons);
+  apply(book,{...series,contract:{...series.contract,id:'OTHER'}});assert.equal(capture.locked,true);assert.deepEqual(capture.config.lineButtons,readOnlyButtons);
+ }
+});

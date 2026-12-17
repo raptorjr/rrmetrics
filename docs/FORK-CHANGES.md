@@ -1590,3 +1590,7 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 - Practice automated tests now retain the last reviewed scenario and compact report in authenticated user preferences; exact late native exit verification can annotate the stopped result without rerunning. Recognize validated provider-repriced working exits in normal read-only observation. No new trading routes.
 
 - An unresolved, exactly protected native TP exit retains a bounded one-minute diagnostic capture tail, ending early on exact late verification or manual Stop. Original stopped result remains distinct from any late completion.
+
+
+### Native Practice chart/ticket parity (2026-12-17)
+The active complete one/two-unit Micro Gold native OCO chart exposes the normal position close X and supported Market context menu, using the existing coordinated guarded close/reduction path. Opposite two-unit Market in the normal ticket no longer inherits the one-unit *entry* restriction. Aggregated protection lines retain native move behavior, not individual cancel or generic edits. Existing provider verification, authorization and recovery unchanged. See E-CHART-12.

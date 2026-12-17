@@ -60,3 +60,19 @@ test('normal full two-contract exit and opposite two-unit Market use the same ex
   for(const changes of [{contractId:'CON.F.US.MNQ.G27'},{orders:state.orders.slice(1)},{position:{...p,quantity:3}},{orders:state.orders.map(o=>({...o,fillVolume:1}))}])assert.equal(coordinatedNativeRequest({...state,...changes},2),null);
  }
 });
+
+test('normal ticket allows opposite two-unit Market close without permitting two-unit entry or reversal',()=>{
+ const {nativeTicketDraftError}=require('./practiceNormalNativeEntry');
+ const {practiceChartDraftAllowed}=require('./practiceChartMenu');
+ for(const direction of ['long','short']){
+  const other=direction==='long'?'short':'long',sign=direction==='long'?1:-1;
+  const pair=orders.map(o=>({...o,direction:other,rawPrice:o.providerType===1?100+4*sign:100-2*sign}));
+  const second=pair.map(o=>({...o,providerId:o.providerId+10,parentOrderId:o.parentOrderId+10,linkedOrderId:o.linkedOrderId==null?undefined:o.linkedOrderId+10}));
+  const state={...base,contractId:'CON.F.US.MGC.G27',position:{...position,direction,quantity:2,entryPrice:100},orders:[...pair,...second],spec:{tickSize:.25},maxQuantity:3};
+  const exit={direction:other,type:'market',quantity:2};
+  assert.equal(nativeTicketDraftError(state,exit),'');assert.equal(practiceChartDraftAllowed(state,exit),true);
+  for(const invalid of [{...exit,direction},{...exit,quantity:3},{...exit,type:'limit',price:101}]){assert.notEqual(nativeTicketDraftError(state,invalid),'');assert.equal(practiceChartDraftAllowed(state,invalid),false);}
+  assert.notEqual(nativeTicketDraftError({...state,orders:state.orders.slice(1)},exit),'');
+  assert.notEqual(nativeTicketDraftError({...state,contractId:'CON.F.US.MNQ.G27'},exit),'');
+ }
+});

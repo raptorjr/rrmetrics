@@ -106,3 +106,16 @@ test('normal MGC native market reduction is offered without a separate mode and 
  sell.submenu[1].onSelect();assert.equal(f.calls[1][0],'submit');assert.equal(f.calls[1][1].quantity,2);
  f.set({orders:orders.map(o=>o.providerId===31?{...o,rawPrice:94}:o)});sell.submenu[0].onSelect();assert.equal(f.calls.at(-1)[0],'reject');
 });
+
+test('grouped native chart menu exposes only supported market and whole close actions, never child cancel/edit',()=>{
+ const position={providerId:12,id:'7:12',direction:'long',quantity:2,entryPrice:100};
+ const pair=(id,parent,stop,target)=>[{...order,providerId:id,providerType:4,parentOrderId:parent,direction:'short',quantity:1,rawPrice:stop,linkedOrderId:null},{...order,providerId:id+1,providerType:1,parentOrderId:parent,direction:'short',quantity:1,rawPrice:target,linkedOrderId:id}];
+ const orders=[...pair(21,20,98,104),...pair(31,30,95,105)],calls=[];
+ let state={accountId:7,contractId:'CON.F.US.MGC.G27',ready:true,entryReady:true,position,orders,price:100,spec,maxQuantity:3,presets:[1,2,3],quantity:1,canClose:true,canBreakeven:true,nativeEntry:{enabled:true,stopTicks:20,targetTicks:40},nativeEntryConfirmed:true,close:id=>calls.push(['close',id]),submit:draft=>calls.push(['submit',draft]),reject:reason=>calls.push(['reject',reason])};
+ const menu=()=>practiceChartMenu({price:99},()=>state,{nativeAggregate:true});
+ const items=menu();assert.deepEqual(items.map(i=>i.label),['Close position','Market Buy','Market Sell']);
+ items[0].onSelect();assert.deepEqual(calls[0],['close',position.id]);
+ items[2].submenu.find(i=>i.label==='Market Sell 2').onSelect();assert.equal(calls[1][1].quantity,2);
+ state={...state,orders:orders.slice(1)};items[0].onSelect();assert.equal(calls.at(-1)[0],'reject');
+ assert.ok(!menu().some(i=>i.label==='Close position'));
+});
