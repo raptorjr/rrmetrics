@@ -5,6 +5,7 @@ const {createMinuteSeries}=require('./liveMarketData');
 const {streamReason}=require('./liveMirrorEvents');
 const {regularSession,allScheduledClosed}=require('./liveTradingCalendar');
 const {retainSessionQuote,retainMarketObservation,restoreMarketDailyState}=require('./marketDailyChange');
+const {livePriceReadiness}=require('./practiceMarketReadiness');
 const MINUTE=60000,MAX_BUFFER=50000;
 // A brief transport failure can recover; a second replacement in a short
 // period indicates a competing API client. Never fight it indefinitely.
@@ -29,6 +30,9 @@ function createMarketReconnectPolicy(now=Date.now){
   manual:()=>{paused=null;replacementAt=null;failures=0;}
  };
 }
+// Layout changes still debounce; a foreground recovery has already been
+// coalesced by observeLiveResume. Never shorten a provider retry deadline.
+function marketReconnectDelay(remaining,foreground=false){return Math.max(foreground?0:750,remaining);}
 function latestStreamPrice(quote,trade,fallback){
  return quote&&(!trade||quote.ms>=trade.ms)?quote.price:trade?.price??fallback;
 }
@@ -82,6 +86,19 @@ function applyObservedUpdate(channel,update,trades){
  if(update.sequence!==sequence)return false;
  for(const b of update.bars)if(b.time*1000>=channel.cutoff&&!channel.series.reconcile(b))return false;
  channel.sequence=sequence;return true;
+}
+// A versioned initial frame contains the new reader's actual notices,
+// not cached ticks: ProjectXNoticeBuffer.initial drains notices received
+// since attach, alongside the snapshot watermark. The overlapping trades
+// must NOT be applied to OHLCV twice. They can independently supply the
+// latest price only if observed in this connection's time window and
+// validated against the exact recovered epoch/sequence. Reference quotes,
+// prior browser observations and snapshot closes are never candidates.
+function initialRecoveredPriceEvent(event,channel,startedAt,receivedAt){
+ const fresh=value=>Number.isFinite(startedAt)&&Number.isFinite(value?.ms)&&value.ms>=startedAt&&livePriceReadiness({contract:{id:event.contractId},price:value.price,livePriceObservation:{contractId:event.contractId,price:value.price,observedAt:value.ms,receivedAt}},event.contractId,receivedAt).ready;
+ const quote=fresh(event.quote)?event.quote:null;
+ const trades=event.trades.filter(t=>channel.epoch&&t.epoch===channel.epoch&&Number.isSafeInteger(t.sequence)&&t.sequence>0&&t.sequence<=channel.sequence&&fresh(t));
+ return {...event,quote,trades};
 }
 function createStreamingChartSource({request,readEvents,releaseView,signal,onChange,onStatus,onRevoked,now=Date.now,diagnostics=null}){
  const viewId=typeof globalThis.crypto?.randomUUID==='function'?globalThis.crypto.randomUUID():null;let revision=0;
@@ -190,12 +207,15 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
    for(const entry of batch.snapshots??[]){const ch=c.byContract.get(entry.contractId);if(ch){ch.baseline=entry.snapshot;if(entry.snapshot&&!entry.snapshot.invalid){ch.epoch=entry.snapshot.epoch;ch.sequence=entry.snapshot.sequence;}}}
    void initialize(c);
   }
-  for(const event of batch.events){
-   const ch=c.byContract.get(event.contractId);if(!ch)continue;
-   // Initial overlapping events in a recovered channel are not current
-   // price authorization; retain only the separate reference observation.
-   if(ch.recovered&&initial){if(event.referenceQuote)ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.referenceQuote,now());continue;}
-   ch.receivedAt=now();ch.dirty=true;
+  for(const notice of batch.events){
+   const ch=c.byContract.get(notice.contractId);if(!ch)continue;
+   const receivedAt=now();
+   // A recovered initial frame overlaps the snapshot for candle volume,
+   // not necessarily for live-price provenance. Filter its observations
+   // more strictly than continuation events; do not refresh an old quote.
+   const event=ch.recovered&&initial?initialRecoveredPriceEvent(notice,ch,c.connectedAt,receivedAt):notice;
+   if(ch.recovered&&initial&&!event.quote&&!event.trades.length){if(event.referenceQuote)ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.referenceQuote,receivedAt);ch.dirty=true;continue;}
+   ch.receivedAt=receivedAt;ch.dirty=true;
    if(event.referenceQuote)ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.referenceQuote,ch.receivedAt);
    if(event.quote){
     ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.quote,ch.receivedAt);
@@ -264,11 +284,11 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
    interrupted(c,'WebSocket disconnected — '+streamReason(error.message));
   }
  }
- function schedule(manual=false){
+ function schedule(manual=false,foreground=false){
   clearTimeout(restartTimer);clearTimeout(closureTimer);if(!started||!alive()||revoked)return;
   if(manual)recovery.manual();
   halt();if(recovery.paused())return;
-  const delay=Math.max(750,recovery.remaining());mark(delay>750?'Market stream waiting for retry':'Connecting WebSocket market stream',true);
+  const delay=marketReconnectDelay(recovery.remaining(),foreground);mark(recovery.remaining()>0?'Market stream waiting for retry':'Connecting WebSocket market stream',true);
   restartTimer=setTimeout(()=>void connect(),delay);
  }
  function setVisible(symbols){
@@ -292,8 +312,8 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
    rest.setVisible(visible);schedule();
   }finally{starting=false;}
  }
- function resume(){if(!started){void start();return;}recovery.resume();schedule(false);}
+ function resume(){if(!started){void start();return;}recovery.resume();schedule(false,true);}
  function load(symbol){return Promise.resolve(streamed[symbol]??history[symbol]??rest.load(symbol));}
  return {start,load,setVisible,stop,resume,reconnect:()=>{if(!started){void start();return;}schedule(true);},readHistoricalPage:rest.readHistoricalPage,readRepresentativeArchive:rest.readRepresentativeArchive};
 }
-module.exports={createStreamingChartSource,latestStreamPrice,initializeStreamSeries,createMarketReconnectPolicy,recoverObservedSeries,recoverObservedBaseline,applyObservedUpdate};
+module.exports={createStreamingChartSource,latestStreamPrice,initializeStreamSeries,createMarketReconnectPolicy,recoverObservedSeries,recoverObservedBaseline,applyObservedUpdate,initialRecoveredPriceEvent,marketReconnectDelay};

@@ -176,3 +176,57 @@ for(const seconds of [30,300,600,1800,14400,43200])test('resume '+seconds+'s wit
  assert.equal(recoverObservedSeries(prior,{...snapshot,epoch:'other-market'}),null);
  assert.equal(recoverObservedSeries(prior,{...snapshot,candidateFromMs:start+60000}),null);
 });
+
+
+test('foreground market recovery bypasses layout debounce but never provider cooldown',()=>{
+ const {marketReconnectDelay,createMarketReconnectPolicy}=require('./liveStreamingCharts');
+ let now=1000;const policy=createMarketReconnectPolicy(()=>now);
+ assert.equal(marketReconnectDelay(policy.remaining()),750);
+ assert.equal(marketReconnectDelay(policy.remaining(),true),0);
+ policy.next('rate-limited',60000);policy.resume();
+ assert.equal(marketReconnectDelay(policy.remaining(),true),60000);
+ now+=59500;assert.equal(marketReconnectDelay(policy.remaining(),true),500);
+ now+=500;assert.equal(marketReconnectDelay(policy.remaining(),true),0);
+});
+
+test('initial recovered price accepts only genuine fresh current-cycle notices and exact overlapping trade sequence',()=>{
+ const {initialRecoveredPriceEvent}=require('./liveStreamingCharts');
+ const at=Date.parse('2026-12-09T16:00:05Z'),id='CON.F.US.MGC.G27',ch={epoch:'epoch',sequence:7};
+ const quote={ms:at,price:101,bid:100.9,ask:101.1};
+ const trade={ms:at+1,price:102,volume:1,epoch:'epoch',sequence:7};
+ const referenceQuote={ms:at,price:999,previousClose:998};
+ const notice={contractId:id,quote,trades:[{...trade,ms:at-1},{...trade,epoch:'other'},{...trade,sequence:8},trade],referenceQuote};
+ assert.deepEqual(initialRecoveredPriceEvent(notice,ch,at,at+2),{contractId:id,quote,trades:[trade],referenceQuote});
+ for(const [q,t,received] of [[{...quote,ms:at-1},{...trade,ms:at-1},at+2],[{...quote,ms:at+4000},{...trade,ms:at+4000},at+2],[quote,trade,at+16001],[null,null,at+2]]){
+  const row=initialRecoveredPriceEvent({contractId:id,quote:q,trades:t?[t]:[],referenceQuote},ch,at,received);
+  assert.equal(row.quote,null);assert.deepEqual(row.trades,[]);assert.equal(row.referenceQuote,referenceQuote);
+ }
+ assert.deepEqual(initialRecoveredPriceEvent(notice,{epoch:null,sequence:7},at,at+2).trades,[]);
+});
+
+test('warm recovered initial frame supplies its fresh price without replaying snapshot volume',{timeout:6000},async()=>{
+ const {createStreamingChartSource}=require('./liveStreamingCharts'),{practiceMarketReadiness}=require('./practiceMarketReadiness');
+ const controller=new AbortController(),at=Date.parse('2026-12-09T16:00:05Z'),minute=Math.floor(at/60000)*60000,id='CON.F.US.MGC.G27',epoch='warm-epoch',contract={id,name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true};
+ const bar=(ms,price,volume)=>({time:ms/1000,open:price,high:price,low:price,close:price,volume});
+ let now=at,historyReads=0,latest,send;
+ const prefix=bar(minute-120000,98,30),prior=bar(minute-60000,99,20),partial=bar(minute,100,10),current={...partial,close:102,high:102,volume:12};
+ const source=createStreamingChartSource({signal:controller.signal,now:()=>now,onChange:d=>{latest=Object.values(d.series)[0];},onStatus:()=>{},request:async(action)=>{
+  if(action==='market-catalogue')return {contracts:[contract]};historyReads++;return {contractId:id,receivedAt:at,requestedEndAt:at,bars:[prefix,prior,partial],observedEpoch:epoch,observedFromMs:minute-60000};
+ },readEvents:async(_ids,signal,accept)=>{
+  send=accept;now=at+20;
+  accept({status:'connected',continuity:1,snapshots:[{contractId:id,snapshot:{epoch,sequence:10,candidateFromMs:minute-3600000,capturedAtMs:now,invalid:false,bars:[prior,current]}}],events:[{contractId:id,quote:{ms:at+5,price:101,bid:100.9,ask:101.1},trades:[{ms:at-1,price:99,volume:1,epoch,sequence:9},{ms:at+10,price:102,volume:1,epoch,sequence:10}]}]});
+  await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+ }});
+ const wait=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,30));}throw Error('Fixture condition not reached');};
+ try{
+  await source.start();await wait(()=>latest?.continuity?.corrected===true);
+  assert.equal(historyReads,1);assert.deepEqual(latest.candles,[prefix,prior,current]);assert.equal(latest.continuity.sequence,10);
+  assert.deepEqual(latest.livePriceObservation,{contractId:id,price:102,observedAt:at+10,receivedAt:at+20});
+  assert.deepEqual(latest.liveQuoteObservation,{contractId:id,bid:100.9,ask:101.1,observedAt:at+5,receivedAt:at+20});
+  assert.equal(practiceMarketReadiness(true,latest,'MGC',id,now).ready,true);
+  now+=1000;const next={...current,close:103,high:103,volume:13};
+  send({status:'connected',events:[{contractId:id,quote:null,trades:[{ms:now,price:103,volume:1,epoch,sequence:11}]}],updates:[{contractId:id,update:{epoch,sequence:11,invalid:false,bars:[next]}}]});
+  await wait(()=>latest?.candles.at(-1)?.close===103);
+  assert.equal(latest.candles.at(-1).volume,13);assert.equal(latest.continuity.sequence,11);assert.equal(historyReads,1);
+ }finally{controller.abort();}
+});
