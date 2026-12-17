@@ -191,3 +191,19 @@ test('coordinated first verification overlaps exact selected terminal rows and c
   assert.equal(checks,['success','changed-final','missing-trade'].includes(mode)?1:0,mode);
  }
 });
+
+test('coordinated fast reviewed book uses one authorization and three durable writes, or independently confirms exact changed stream fallback',async()=>{
+ const {createPracticeExecution}=require('./projectxPracticeExecution'),{nativeCloseState,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
+ const {c}=fixture(),v=nativeCloseState(c,null),request={positionId:v.position.providerId,bookKey:nativeCloseBookKey(v.position,v.orders)};
+ for(const mode of ['warm','cold','changed-after-auth','mismatch-after-auth','parent-invalid']){
+  let valid=mode!=='cold',checks=0,rest=0,sends=0,auths=0,stored=null;
+  const engine=createPracticeExecution({durable:true,now,read:async()=>{assert.fail('Unexpected baseline read');},coordinatedBaseline:()=>c,nativeReviewedFast:()=>({context:c,valid:()=>valid}),verifyReviewedParents:async(ctx,kind)=>{checks++;assert.equal(ctx,c);assert.equal(kind,'coordinated');return mode!=='parent-invalid';},
+   confirmCoordinatedState:async()=>{rest++;return mode==='mismatch-after-auth'?{...c,orders:[{...c.orders[0],stopPrice:2989},c.orders[1]]}:c;},
+   authorizeMutation:async()=>{auths++;if(mode.endsWith('after-auth'))valid=false;return true;},beforeSend:r=>{stored=r;},onAcknowledged:r=>{stored=r;},send:async()=>{assert.ok(stored);sends++;return {success:true,errorCode:0};}});
+  if(['parent-invalid','mismatch-after-auth'].includes(mode)){await assert.rejects(engine.coordinatedCloseExperiment(request),/changed/);assert.equal(stored,null);assert.equal(sends,0);}
+  else{const r=await engine.coordinatedCloseExperiment(request);assert.equal(r.preflightSource,mode==='warm'?'websocket-anchored':'reviewed-rest');assert.equal(sends,3);}
+  assert.equal(checks,mode==='cold'?0:1);
+  assert.equal(rest,['cold','changed-after-auth','mismatch-after-auth'].includes(mode)?1:0);
+  assert.equal(auths,mode==='parent-invalid'?0:1);
+ }
+});

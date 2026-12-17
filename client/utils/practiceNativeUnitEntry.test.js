@@ -165,3 +165,34 @@ test('native entry preview can reuse reviewed full book but confirmation indepen
   assert.equal(confirmChecks,1);assert.equal(sends,mode==='changed'?0:1);
  }
 });
+
+test('reviewed native entry stream preflight revalidates after authorization and falls back without replay',async()=>{
+ const f=fixture();for(const mode of ['warm','changed-during-auth','cold','parent-invalid','changed-rest']){
+  let valid=mode!=='cold',auths=0,checks=0,cold=0,sends=0;
+  const engine=createPracticeExecution({durable:true,now:()=>sentAt,read:async()=>f.original,nativeEntryBaseline:()=>f.original,confirmNativeUnitState:async()=>{cold++;return mode==='changed-rest'?null:f.original;},nativeReviewedFast:()=>({context:f.original,valid:()=>valid}),verifyReviewedParents:async(c,kind)=>{checks++;assert.equal(c,f.original);assert.equal(kind,'entry');return mode!=='parent-invalid';},authorizeMutation:async()=>{auths++;if(mode==='changed-during-auth'||mode==='changed-rest')valid=false;return true;},getTrailMarketPrice:()=>3780,send:async()=>{sends++;return {success:true,errorCode:0,orderId:f.ack.orderId};}});
+  const ticket=await engine.preview(f.action);
+  if(['parent-invalid','changed-rest'].includes(mode)){await assert.rejects(engine.confirmPracticeCommand(ticket),/changed/);assert.equal(sends,0);}
+  else{const result=await engine.confirmPracticeCommand(ticket);assert.equal(sends,1);if(mode==='warm')assert.equal(result.preflightSource,'websocket-anchored');}
+  assert.equal(checks,mode==='cold'?0:1);
+  assert.equal(cold,['cold','changed-during-auth','changed-rest'].includes(mode)?1:0);
+  assert.equal(auths,mode==='parent-invalid'?0:mode==='changed-during-auth'?2:1);
+ }
+});
+test('native entry first complete book supplies prior working children; final matching book remains mandatory and early book uses exact fallback',async()=>{
+ const f=fixture();
+ for(const mode of ['match','early','changed-final','bad-parent','changed-prior']){
+  let verifying=false,reads=0,fallback=0,sends=0,clears=0;
+  const engine=createPracticeExecution({durable:true,nativeSnapshotEvidence:true,now:()=>sentAt,verifyNativeUnit:async()=>true,getTrailMarketPrice:()=>3780,read:async()=>{
+   if(!verifying)return f.original;
+   reads++;
+   if(mode==='early'&&reads===1||mode==='changed-final'&&reads===2)return f.original;
+   if(mode==='changed-prior')return {...f.after,orders:f.after.orders.map(o=>o.id===f.prior[0].stop.id?{...o,stopPrice:o.stopPrice+.1}:o)};
+   return f.after;
+  },readNativeEntryParent:async()=>mode==='bad-parent'?null:f.added.parent,readNativeUnitEvidence:async()=>{fallback++;return mode==='bad-parent'?{...f.evidence,entry:null}:f.evidence;},send:async()=>{sends++;return {success:true,errorCode:0,orderId:f.ack.orderId};},onVerified:()=>clears++});
+  await engine.confirmPracticeCommand(await engine.preview(f.action));verifying=true;
+  const r=await engine.reconcile({release:true}),passed=['match','early'].includes(mode);
+  assert.equal(r.locked,!passed,mode);assert.equal(clears,passed?1:0);assert.equal(sends,1);
+  assert.equal(fallback,['early','bad-parent','changed-prior'].includes(mode)?1:0);
+  assert.equal(reads,mode==='early'?3:2);
+ }
+});
