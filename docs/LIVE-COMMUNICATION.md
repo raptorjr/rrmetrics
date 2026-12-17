@@ -117,3 +117,7 @@ P2 E38 all four exact proofs websocket-anchored, 8 nonempty contiguous frames 4�
 
 ## COMM-05c — independently refresh eligibility
 E39 preserves the account event fence. Released exact native stream+REST proof may seed a separate one-shot candidate, requiring fresh direct eligibility and unchanged counters/book/generation, original freshness, parent and browser authorization. Otherwise full fallback. No new polling or changes to provider stream. Favorable four-to-one preflight calls; see E-MARKET-CLOSE-39. Shared 6ae3761.
+
+
+## COMM-05d — E40 startup fast baseline delayed, targeted refresh accepted
+Account current 518 ms, WebSocket connected 1081, market connected 2223, controls available 4358, first scenario book 10545, fast baseline ready 11610 (phase 10528). First two preflight captures unavailable, first receipt REST fallback, subsequent three matched; no transport failure. 8 nonempty contiguous WebSocket frames 3–10, approximate wall deltas 72/46/35/95/41/107/43/90 ms (median 59, max 107), hub oldest queue 3–26 ms, decode/projection 0–1, no unsafe/rejected/overflow/drop or fallback. First entry +8 and second +4 calls due baseline availability/capture, not attributable to account refresh. E39 targeted account-only proof matched twice; see E-MARKET-CLOSE-40. Source next: maintainManagedBaseline and server managed fresh snapshot request path, instrumentation of individual waits/rejections and existing shared provider demand. No reason to make user wait for fast baseline before trading; keep existing direct fallback. Shared 6ae3761.
