@@ -220,7 +220,11 @@ test('partial Live recovery retries local access independently and separates sha
  assert.ok(mirror.includes('stale:s.fastStale!==false'));
  assert.ok(workspace.includes('const ready=!stale&&!!account&&!!rows[0]?.available'));
  assert.ok(workspace.includes('liveAccountSummary(account,view,displayReady,displayRisk'));
- assert.ok(workspace.includes('ready={ready} series={currentSeries}'));
+ assert.ok(workspace.includes('ready={ready} prepareEligible={prepareEligible} series={currentSeries}'));
+ assert.match(workspace,/const prepareEligible=practiceEnabled&&account\.practiceEligible===true&&account\.canTrade===true/);
+ const ticket=read('../components/pages/PracticeEntryTicket.jsx');
+ assert.match(ticket,/if\(early\)await waitForPracticeBinding\(/);
+ assert.match(ticket,/ready:\(\)=>scope\.current\?\.ready===true/);
 });
 
 
