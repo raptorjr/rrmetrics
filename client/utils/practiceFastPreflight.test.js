@@ -94,3 +94,40 @@ test('native anchor can corroborate an omitted null reciprocal link only from th
  }
  fast.capture(linked,at,{...initial,orderBarrier:7},initial);assert.equal(fast.nativeReviewedCandidate(linked),null);assert.equal(reports.at(-1).reason,'native-events-during-read');
 });
+
+
+test('independently verified native post-fill book can refresh only eligibility with stable barriers, once',async()=>{
+ const pos={id:77,accountId,contractId:'CON.F.US.MGC.G27',type:1,size:1,averagePrice:100};
+ const stop={...order,id:11,contractId:pos.contractId,side:1,type:4,size:1,limitPrice:null,stopPrice:90,parentOrderId:10,linkedOrderId:null};
+ const target={...order,id:12,contractId:pos.contractId,side:1,type:1,size:1,limitPrice:110,parentOrderId:10,linkedOrderId:11};
+ const book={...context,contractId:pos.contractId,orders:[stop,target],positions:[pos]};
+ const after={...view,orderBarrier:8,diagnostics:{...view.diagnostics,counts:{account:1,position:1}},snapshot:{...view.snapshot,snapshots:[{...row,orders:book.orders.map(o=>({...o,side:'Sell'})),positions:[{...pos,side:'Long'}]}]}};
+ const before={...after,orderBarrier:5,diagnostics:{...after.diagnostics,counts:{account:0,position:0}}};
+ for(const mode of ['matched','no-proof','wrong-object','generation','account-event','position-event','order-event','changed-book','expired','ineligible','duplicate','renamed','revoked-during-read','changed-during-read','clear-during-read']){
+  let t=at,v=after,reads=0;const reports=[];
+  const fast=createPracticeFastPreflight({getView:()=>v,now:()=>t,observeNative:r=>reports.push(r)});
+  fast.capture(book,t,before,after);
+  assert.equal(fast.nativeReviewedCandidate(book),null);
+  if(mode!=='no-proof')fast.rememberVerified(book,t,after);
+  if(mode==='generation')v={...after,generation:{}};
+  if(mode==='account-event')v={...after,diagnostics:{...after.diagnostics,counts:{account:2,position:1}}};
+  if(mode==='position-event')v={...after,diagnostics:{...after.diagnostics,counts:{account:1,position:2}}};
+  if(mode==='order-event')v={...after,orderBarrier:9};
+  if(mode==='changed-book')v={...after,snapshot:{...after.snapshot,snapshots:[{...after.snapshot.snapshots[0],orders:after.snapshot.snapshots[0].orders.slice(1)}]}};
+  if(mode==='expired')t+=15001;
+  const read=async()=>{reads++;if(mode==='revoked-during-read')v={...after,unsafe:true};if(mode==='changed-during-read')v={...after,orderBarrier:9};if(mode==='clear-during-read')fast.clear();return mode==='ineligible'?[{...account,canTrade:false}]:mode==='duplicate'?[account,account]:mode==='renamed'?[{...account,name:'PRACTICE-OTHER'}]:[account];};
+  const candidate=await fast.refreshVerifiedAccount(mode==='wrong-object'?{...book}:book,read);
+  assert.equal(!!candidate,mode==='matched',mode);
+  assert.equal(reads,['matched','ineligible','duplicate','renamed','revoked-during-read','changed-during-read','clear-during-read'].includes(mode)?1:0,mode);
+  if(candidate){
+   assert.equal(candidate.context,book);assert.equal(candidate.valid(),true);
+   assert.equal(reports.at(-1).reason,'native-account-refresh');
+   assert.equal(await fast.refreshVerifiedAccount(book,read),null);
+   for(const patch of [{generation:{}},{unsafe:true},{orderBarrier:9},{diagnostics:{...after.diagnostics,counts:{account:2,position:1}}},{diagnostics:{...after.diagnostics,counts:{account:1,position:2}}},{snapshot:{...after.snapshot,accounts:[{...account,canTrade:false}]}}]){
+    v={...after,...patch};assert.equal(candidate.valid(),false);
+   }
+   v=after;t+=15001;assert.equal(candidate.valid(),false);
+   t=at;fast.clear();assert.equal(candidate.valid(),false);
+  }
+ }
+});

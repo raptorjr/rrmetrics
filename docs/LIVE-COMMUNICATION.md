@@ -113,3 +113,7 @@ The E36 extra four post-reduction book calls are explained by the early check ex
 
 ## COMM-05b — partial overlap provider acceptance
 P2 E38 all four exact proofs websocket-anchored, 8 nonempty contiguous frames 4–11, approximate wall deltas 30/67/27/90/39/102/21/70 ms (median 53, max 102), oldest queue 2–26 ms, decode 0–1, projection 0–1; no rejected/unsafe/overflow/drop or fallback. Partial terminal burst arrived during direct reads and bounded observation enabled exact lookup before first book completion, eliminating duplicate book. Account counter changed during post-fill reads for steps 1/3, subsequent preflight rejected; second entry terminal frame preceded its verification reads and step 3 preflight matched. Initial account-current 623 ms, controls 3021, fast baseline 6072 (phase 5072); no foreground wake observed. Startup provider authentication separate from scenario, no inference of relogin on wake. Preserve account-event fence pending safe targeted eligibility validation. See E-MARKET-CLOSE-38. Shared 6ae3761.
+
+
+## COMM-05c — independently refresh eligibility
+E39 preserves the account event fence. Released exact native stream+REST proof may seed a separate one-shot candidate, requiring fresh direct eligibility and unchanged counters/book/generation, original freshness, parent and browser authorization. Otherwise full fallback. No new polling or changes to provider stream. Favorable four-to-one preflight calls; see E-MARKET-CLOSE-39. Shared 6ae3761.

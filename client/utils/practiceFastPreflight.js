@@ -70,8 +70,8 @@ function mirrorContext(view,original,now){
  return matchingView({...view,snapshot:raw},context,now)&&matchingView(view,context,now)?context:null;
 }
 function createPracticeFastPreflight({getView,now=Date.now,observeNative=()=>{}}){
- let anchor=null,lastReason='no recent direct anchor',captureReason='native-no-anchor';
- const clear=()=>{anchor=null;lastReason='no recent direct anchor';captureReason='native-no-anchor';};
+ let anchor=null,verified=null,lastReason='no recent direct anchor',captureReason='native-no-anchor';
+ const clear=()=>{anchor=null;verified=null;lastReason='no recent direct anchor';captureReason='native-no-anchor';};
  function capture(context,start,before,after){
   clear();
   if(!healthy(before)||!healthy(after)){captureReason='native-stream-unavailable';return;}
@@ -144,6 +144,32 @@ function createPracticeFastPreflight({getView,now=Date.now,observeNative=()=>{}}
   };
   return valid()?{context:a.context,valid,source:'native-direct'}:null;
  }
- return {capture,clear,candidate,nativeCandidate,nativeReviewedCandidate,reason:()=>lastReason};
+ // Only a released, independently corroborated execution can supply
+ // a replacement order/position fence. Eligibility remains unverified
+ // until a NEW direct account search, not an opaque account event.
+ function rememberVerified(context,start,view){
+  verified=null;
+  if(captureReason!=='native-account-event'||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(context?.contractId??'')||context.activeContract!==true||!['flat','candidate'].includes(groupShape(context).status)||!healthy(view)||!Number.isFinite(start)||now()<start||now()-start>MAX_ANCHOR_MS||!Number.isSafeInteger(view.orderBarrier)||view.orderBarrier<0||!Number.isSafeInteger(view.diagnostics.counts?.position)||view.diagnostics.counts.position<0||nativeMatchingReport(view,context,now()).status!=='matched')return;
+  verified={context,start,generation:view.generation,accountEvents:view.diagnostics.counts.account,positionEvents:view.diagnostics.counts.position,orderBarrier:view.orderBarrier,used:false};
+ }
+ async function refreshVerifiedAccount(reviewed,readAccounts){
+  const a=verified;
+  if(!a||a.used||a.context!==reviewed||typeof readAccounts!=='function')return null;
+  const report=(status,reason)=>{try{observeNative({status,reason});}catch{}};
+  const valid=()=>{
+   const v=getView?.(),at=now();
+   return verified===a&&at>=a.start&&at-a.start<=MAX_ANCHOR_MS&&healthy(v)&&v.generation===a.generation&&v.diagnostics.counts.account===a.accountEvents&&v.diagnostics.counts.position===a.positionEvents&&v.orderBarrier===a.orderBarrier&&nativeMatchingReport(v,reviewed,at).status==='matched';
+  };
+  a.used=true;
+  if(!valid())return null;
+  const accounts=await readAccounts();
+  const matches=Array.isArray(accounts)&&accounts.length<=50?accounts.filter(x=>x?.id===reviewed.accountId):[];
+  const old=reviewed.accounts?.filter(x=>x?.id===reviewed.accountId);
+  if(matches.length!==1||old?.length!==1||matches[0].name!==old[0].name||matches[0].simulated!==true||matches[0].canTrade!==true||matches[0].isVisible!==true){report('different','native-account-refresh-ineligible');return null;}
+  if(!valid()){report('different','native-account-refresh-changed');return null;}
+  report('matched','native-account-refresh');
+  return {context:reviewed,valid,source:'native-account-refresh'};
+ }
+ return {capture,clear,candidate,nativeCandidate,nativeReviewedCandidate,rememberVerified,refreshVerifiedAccount,reason:()=>lastReason};
 }
 module.exports={createPracticeFastPreflight,ordinaryFastAction,matchingView,nativeMatchingReport,MAX_ANCHOR_MS};
