@@ -272,3 +272,6 @@ test('Live gear exposes the same document-local diagnostics controls on desktop 
  for(const text of ['Start recording','Stop recording','Copy diagnostic report','Save report'])assert.ok(page.includes(text));
  assert.ok(page.includes('<TradingDiagnosticsControls/>'));
 });
+
+
+test('managed baseline wait is scoped to the relay generation, with bounded local diagnostics',()=>{const mirror=read('../components/pages/LiveAccountMirror.jsx'),routes=read('../../server/src/routes/live.ts');assert.ok(mirror.includes('finally{cancelBaseline();controller.signal.removeEventListener'));assert.ok(mirror.includes('baselineController.signal'));assert.ok(routes.includes('baselineWaitMs,baselineCooldownMs'));});

@@ -4,7 +4,7 @@ const {boundedRead}=require('./recovery');
 function liveRequest(action,key,body={},signal,fetcher=fetch){
  // Never wrap a mutation or retry an ambiguous provider operation.
  if(['journal-statistics','journal-history','journal-chart-executions','market-bars','market-catalogue','market-archive-range','market-continuous-preview','mirror'].includes(action)){
-  const ms=action.startsWith('journal-')?15000:action==='mirror'&&body.managed&&!body.baseline&&!body.enroll?10000:65000;
+  const ms=action.startsWith('journal-')?15000:action==='mirror'&&body.baseline?25000:action==='mirror'&&body.managed&&!body.enroll?10000:65000;
   return boundedRead(action==='mirror'&&body.baseline?'baseline':action,signal,ms,child=>request(action,key,body,child,fetcher));
  }
  return request(action,key,body,signal,fetcher);

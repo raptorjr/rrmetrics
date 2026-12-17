@@ -544,23 +544,25 @@ live.post('/api/live/mirror',async c=>{
  if(body.managed===true&&!managed&&body.enroll!==true)return c.json({error:'Account monitoring authorization unavailable.'},409);
  const cooldown=mirrorNext.get(id),cached=mirrorResponses.get(id);
  const matching=!!cached&&cached.owner===owner&&cached.token===encryptedToken&&cached.monitorKey===monitorKey;
- const managedResponse=(response:Record<string,unknown>,current:boolean,independent=false)=>{
+ const managedResponse=(response:Record<string,unknown>,current:boolean,independent=false,baselineTiming?:{baselineWaitMs:number;baselineCooldownMs:number})=>{
   const retained=retainedUserHubs.get(id),model=retained?.owner===owner&&retained.version===encryptedToken&&retained.monitorKey===monitorKey&&retained.model.matches(response)?retained.model:null;
   const fresh=current&&(!model||model.safe()),sharedSnapshot=!independent||!fresh;
   const saved=mirrorResponses.get(id),managedVersion=JSON.stringify([saved?.at??0,saved?.startedAt??0,accountDemand.revision(demandScope),model?.version()??-1]);
   if(!independent&&body.baseline!==true&&body.knownVersion===managedVersion)return c.json({managedSnapshot:true,managedCurrent:fresh,managedFault:model?.fault()??null,managedVersion,unchanged:true,sharedSnapshot:true,nextPollMs:1000,accountReceivedAt:response.accountReceivedAt});
-  return c.json({...response,managedSnapshot:true,managedCurrent:fresh,managedFault:model?.fault()??null,managedVersion,managedView:model?.project()??null,sharedSnapshot,nextPollMs:sharedSnapshot?1000:response.nextPollMs});
+  return c.json({...response,managedSnapshot:true,managedCurrent:fresh,managedFault:model?.fault()??null,managedVersion,managedView:model?.project()??null,sharedSnapshot,nextPollMs:sharedSnapshot?1000:response.nextPollMs,...(baselineTiming??{})});
  };
  if(managed&&mirrorRejectedTokens.get(id)===encryptedToken)return c.json({error:'Stored journal session rejected.'},401);
  if(body.baseline===true){
   if(!managed||body.transport!=='websocket')return c.json({error:'Authorized managed User stream required.'},409);
   const find=()=>{const s=mirrorResponses.get(id);return s&&s.owner===owner&&s.token===encryptedToken&&s.monitorKey===monitorKey&&s.startedAt>requestedAt?s:null;};
+  const waitStarted=performance.now(),baselineCooldownMs=Math.max(0,(cooldown?.until??now)-now);
   const next=await accountBaselineWaiters.wait(demandScope,c.req.raw.signal,find);
+  const baselineWaitMs=Math.max(0,performance.now()-waitStarted);
   if(!authorized()||!retainAuthorized())return c.json({error:'Live account scope changed; refresh again.'},409);
   if(mirrorRejectedTokens.get(id)===encryptedToken)return c.json({error:'Stored journal session rejected.'},401);
   const saved=next??mirrorResponses.get(id);
   if(!saved||saved.owner!==owner||saved.token!==encryptedToken||saved.monitorKey!==monitorKey)return c.json({error:'Account baseline unavailable.'},409);
-  return managedResponse(saved.response,currentAccountObservation(saved,accountDemand.revision(demandScope),Date.now()),!!next);
+  return managedResponse(saved.response,currentAccountObservation(saved,accountDemand.revision(demandScope),Date.now()),!!next,{baselineWaitMs,baselineCooldownMs});
  }
  // A warm managed reader never waits for the provider or starts a parallel
  // refresh. The scheduler owns subsequent provider requests.

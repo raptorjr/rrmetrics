@@ -2,6 +2,7 @@ const tradingTrace=require('../../utils/tradingDiagnostics');
 const React=require('react');
 const {useState,useRef,useEffect,useCallback,useMemo}=React;
 const {record,retryDelay}=require('../../utils/recovery');
+const {runManagedBaseline}=require('../../utils/managedBaseline');
 const {liveRequest,readLiveConnections}=require('../../utils/liveAccess');
 const {observeLiveResume,resumeMirrorSession,markMirrorStale,accountDisplayRecovered}=require('../../utils/liveResume');
 const {browserLiveConnectionIntent,providerResumeReady}=require('../../utils/liveConnectionIntent');
@@ -237,18 +238,12 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  // barrier without delaying warm display or causing a new provider poll.
  async function maintainManagedBaseline(s,health,signal){
   const valid=()=>!signal.aborted&&sessions.current.get(s.id)===s&&s.fast===health&&health.connected&&s.managed;
-  while(valid()){
-   const orderBarrier=s.orderProjection.barrier(),positionBarrier=s.positionProjection.barrier(),startedAt=Date.now(),accountEvents=health.diagnostics?.counts?.account;
-   try{
-    const data=await liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode,baseline:true},signal);
-    if(!valid())return;
-    if(!data.sharedSnapshot&&data.managedSnapshot===true&&data.managedCurrent===true&&!health.unsafe&&data.accountReceivedAt>=(s.snapshot?.accountReceivedAt??0)){
-     s.snapshot=mergeMirrorSnapshot(s.snapshot,data);s.orderProjection.reconcile(s.snapshot,orderBarrier);s.positionProjection.reconcile(s.snapshot,positionBarrier);
-     record('fast-baseline');s.fastStale=false;health.baselineReady=true;health.baselinePollStartedAt=startedAt;health.baselineAccountEvents=health.diagnostics?.counts?.account===accountEvents?accountEvents:null;
-    }
-   }catch{if(!valid())return;/* direct device preflight remains available */}
-   if(valid())await new Promise(resolve=>setTimeout(resolve,1000));
-  }
+  await runManagedBaseline({signal,valid,capture:()=>({orderBarrier:s.orderProjection.barrier(),positionBarrier:s.positionProjection.barrier(),startedAt:Date.now(),accountEvents:health.diagnostics?.counts?.account}),read:child=>liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode,baseline:true},child),accept:(data,before)=>{
+    if(data.sharedSnapshot!==false||data.managedSnapshot!==true||data.managedCurrent!==true||health.unsafe||data.accountReceivedAt<(s.snapshot?.accountReceivedAt??0))return false;
+    s.snapshot=mergeMirrorSnapshot(s.snapshot,data);s.orderProjection.reconcile(s.snapshot,before.orderBarrier);s.positionProjection.reconcile(s.snapshot,before.positionBarrier);
+    record('fast-baseline');s.fastStale=false;health.baselineReady=true;health.baselinePollStartedAt=before.startedAt;health.baselineAccountEvents=health.diagnostics?.counts?.account===before.accountEvents?before.accountEvents:null;
+    return true;
+   },observe:fields=>tradingTrace.record('baseline-read',fields)});
  }
  function startUserStream(s,data){
   if(s.mode!=='websocket'||sessions.current.get(s.id)!==s)return;
@@ -264,6 +259,8 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   const run=async()=>{
    let terminal=false,connectedAt=null,retryAfter=0,relayTransport=null;
    const health={generation:{},connected:false,baselineReady:false,unsafe:false,diagnostics:null};s.fast=health;
+   const baselineController=new AbortController(),cancelBaseline=()=>baselineController.abort();
+   controller.signal.addEventListener('abort',cancelBaseline,{once:true});
    try{
     await readMirrorEvents(null,s.id,controller.signal,batch=>{
      if(!valid())return;
@@ -272,7 +269,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
      const receivedAt=Date.now(),projectionStarted=performance.now();if(batch.status==='connected'&&connectedAt===null)connectedAt=receivedAt;
      const diagnostics=userStreamDiagnostics(health.diagnostics,batch,receivedAt);
      health.connected=batch.status==='connected';
-     if(!health.connected)health.baselineReady=false;
+     if(!health.connected){health.baselineReady=false;if(terminal)cancelBaseline();}
      if(batch.orderOverflow||batch.positionOverflow||!Array.isArray(batch.orders)||!Array.isArray(batch.positions)||!diagnostics||diagnostics.lastRelayAt!==receivedAt||diagnostics.rejectedOrders!==0||diagnostics.rejectedPositions!==0||diagnostics.unrecognizedCount!==0||diagnostics.rejectedTrades!==0||batch.truncated)health.unsafe=true;
      health.diagnostics=diagnostics;
      tradingTrace.record('user-batch',{status:batch.status,orderCount:batch.orders?.length,positionCount:batch.positions?.length,tradeCount:batch.trades?.length,rejectedOrders:batch.rejectedOrders,rejectedPositions:batch.rejectedPositions,rejectedTrades:batch.rejectedTrades,unrecognizedCount:diagnostics?.unrecognizedCount,accountEventCount:diagnostics?.counts?.account,tradeEventCount:diagnostics?.counts?.trade,orderOverflow:batch.orderOverflow,positionOverflow:batch.positionOverflow,dirty:batch.dirty,unsafe:health.unsafe,baselineReady:health.baselineReady,eventAgeMs:Number.isFinite(batch.lastEventAt)?receivedAt-batch.lastEventAt:undefined});
@@ -290,7 +287,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
      patch(s,old=>({userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · '+streamReason(batch.reason),userDiagnostics:userStreamDiagnostics(old.userDiagnostics,batch,receivedAt),...projected}));
      if(batch.relayTiming)tradingTrace.record('relay-projected',{relaySequence:batch.relayTiming.sequence,durationMs:Math.max(0,performance.now()-projectionStarted),status:batch.status});
      if(batch.dirty)invalidate(s);
-     if(health.connected&&s.managed&&!health.baselineTask){health.baselineTask=true;void maintainManagedBaseline(s,health,controller.signal);}
+     if(health.connected&&s.managed&&!health.baselineTask){health.baselineTask=true;void maintainManagedBaseline(s,health,baselineController.signal);}
     },undefined,{preferSocket,onTransport:transport=>{relayTransport=transport;}});
     health.connected=false;health.baselineReady=false;
     if(valid()&&!terminal){s.orderProjection.reset();s.positionProjection.reset();patch(s,{userStream:'User stream disconnected · event relay ended',snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});}
@@ -304,7 +301,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
     if(e.status===409){s.streamKey=null;invalidate(s);return;}
     if(e.status===429)retryAfter=Math.max(60000,e.retryAfterMs??60000);
     s.orderProjection.reset();s.positionProjection.reset();patch(s,{userStream:'User stream unavailable · '+streamReason(e.message),snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});
-   }
+   }finally{cancelBaseline();controller.signal.removeEventListener('abort',cancelBaseline);}
    if(!valid())return;
    // A failed established socket gets a fresh SSE generation; if that
    // ends, retry WebSocket. Foreground/scope restart prefers WebSocket.
