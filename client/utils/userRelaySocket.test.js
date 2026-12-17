@@ -13,3 +13,5 @@ test('explicit denial and cancellation do not open another stream',async()=>{
  await assert.rejects(run(socket([{relayError:401,deviceAuthRequired:true}]),[],[],()=>assert.fail()),e=>e.status===401&&e.deviceAuthRequired);
  const c=new AbortController();c.abort();await assert.rejects(run(socket([]),[],[],()=>assert.fail(),c.signal),/cancelled/i);
 });
+
+test('silent upgrade releases its socket before any fallback',async()=>{let closed=0;class Silent{close(){closed++;}}const seen=[],transports=[];await run(Silent,seen,transports,async()=>new Response('data: '+JSON.stringify(frame(1,'connecting'))+'\n\n',{headers:{'content-type':'text/event-stream'}}));assert.equal(closed,1);assert.deepEqual(transports,['websocket','sse']);});

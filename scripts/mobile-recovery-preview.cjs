@@ -7,7 +7,7 @@ const os=require('node:os');
 const path=require('node:path');
 const {chromium,webkit}=require('playwright');
 
-const modules=['tradingDiagnostics','recovery','liveResume','projectxMarketEvents','liveDiagnostics','liveAccess','userRelayTiming','liveMirrorEvents','liveConnectionIntent'];
+const modules=['tradingDiagnostics','recovery','liveResume','projectxMarketEvents','liveDiagnostics','liveAccess','userRelayTiming','userRelaySocket','liveMirrorEvents','liveConnectionIntent'];
 const scripts=modules.map(name=>{
  const source=fs.readFileSync(path.join(__dirname,'../client/utils/'+name+'.js'),'utf8');
  return '(()=>{const module={exports:{}};\n'+source+'\nwindow.modules["./'+name+'"]=module.exports;})();';

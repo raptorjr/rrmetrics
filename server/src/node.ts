@@ -55,7 +55,7 @@ const main = async () => {
     port,
   });
 
-  installUserRelaySocket(server as Server,request=>app.fetch(request,env));
+  installUserRelaySocket(server as Server,async request=>app.fetch(request,env));
   installRelayProbeSocket(server as Server,async(origin,headers)=>{
     const response=await app.fetch(new Request(origin+'/api/live/relay-probe-authorize',{method:'POST',headers}),env);
     return response.status===204;

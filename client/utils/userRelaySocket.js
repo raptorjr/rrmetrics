@@ -13,7 +13,7 @@ function readUserRelaySocket(connectionId,signal,onBatch,validate,{Socket=global
    const url=new URL('/api/live/mirror-events-ws',origin);
    if(url.protocol!=='https:'&&!(url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)))throw Error('Invalid event relay.');
    url.protocol=url.protocol==='https:'?'wss:':'ws:';socket=new Socket(url.href);
-   socket.onopen=()=>{if(!child.aborted){try{socket.send(JSON.stringify({connectionId}));arm(120000);}catch{stop(Error('Invalid event relay.'));}}};
+   socket.onopen=()=>{if(!child.aborted){try{socket.send(JSON.stringify({connectionId}));arm(10000);}catch{stop(Error('Invalid event relay.'));}}};
    socket.onmessage=e=>{
     if(finished||child.aborted)return;
     try{
@@ -25,7 +25,7 @@ function readUserRelaySocket(connectionId,signal,onBatch,validate,{Socket=global
       const error=Error('WebSocket stream unavailable (HTTP '+batch.relayError+')');error.status=batch.relayError;error.deviceAuthRequired=error.status===401&&batch.deviceAuthRequired===true;if(error.status===429)error.retryAfterMs=60000;stop(error);return;
      }
      if(terminal||!['connecting','connected','disconnected','revoked'].includes(batch?.status)||!validate(batch)||!batch.relayTiming||!check(batch.relayTiming)||sequence===0&&batch.status!=='connecting'||connected&&batch.status==='connecting')throw Error('Invalid event relay batch.');
-     sequence++;if(batch.status==='connected'){connected=true;arm(35000);record('mirror-events','connected');}
+     sequence++;if(batch.status==='connecting')arm(120000);if(batch.status==='connected'){connected=true;arm(35000);record('mirror-events','connected');}
      terminal=batch.status==='disconnected'||batch.status==='revoked'||batch.revoked===true;
      trace.record('relay-frame',{transport:'websocket',status:batch.status,...relayTimingFields(batch.relayTiming,frameAt,Math.max(0,performance.now()-decodeStarted)),chunkSequence:sequence,chunkBytes:new TextEncoder().encode(e.data).byteLength,chunkAt:frameAt});
      onBatch(batch);
