@@ -1,0 +1,101 @@
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const {nativeExecutionReceipt}=require('./practiceNativeExecutionReceipt');
+const {preparePracticeCommand,createPracticeExecution}=require('./projectxPracticeExecution');
+const {captureOrderWatermark}=require('./practiceStreamReceipt');
+const {planCoordinatedClose,coordinatedRecoveryRecord}=require('./practiceCoordinatedCloseExperiment');
+const {fingerprint}=require('./practiceNativeGroupInspector');
+const {nativeCloseState,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
+const accountId=7,contractId='CON.F.US.MGC.G27',sentAt=100000,now=()=>sentAt+500,stamp=new Date(sentAt).toISOString();
+const account={id:accountId,name:'PRACTICE',canTrade:true,isVisible:true,simulated:true};
+const scope={accountId,contractId,tickSize:.1,activeContract:true,accounts:[account]},flat={...scope,orders:[],positions:[]};
+function pair(i,side){
+ const parentId=10*i,sign=side===0?1:-1,filledPrice=3700+i*sign;
+ const parent={accountId,contractId,id:parentId,type:2,side,size:1,status:2,fillVolume:1,filledPrice,customTag:'rrp-fixture-'+i,updateTimestamp:stamp};
+ const base={accountId,contractId,parentOrderId:parentId,side:1-side,size:1,status:1,fillVolume:0,updateTimestamp:stamp};
+ return {parent,stop:{...base,id:parentId+1,type:4,stopPrice:filledPrice-sign*20,linkedOrderId:null},target:{...base,id:parentId+2,type:1,limitPrice:filledPrice+sign*20,linkedOrderId:parentId+1}};
+}
+function book(groups,side){
+ return {...scope,orders:groups.flatMap(g=>[g.stop,g.target]),positions:groups.length?[{accountId,contractId,id:99,type:side===0?1:2,size:groups.length,averagePrice:groups.reduce((n,g)=>n+g.parent.filledPrice,0)/groups.length}]:[]};
+}
+function observations(ack,state,rows){
+ const receipts=rows.map((o,i)=>({id:o.id,accountId,contractId,status:o.status,seq:11+i,updatedAt:Date.parse(o.updateTimestamp),receivedAt:sentAt+200,details:{...o,side:o.side===0?'Buy':'Sell'}}));
+ const generation={},before={mode:'websocket',userStream:'User WebSocket connected',stale:false,baselineReady:true,unsafe:false,generation,orderBarrier:10,orderConflicts:0,positionConflicts:0,orderRejected:0,positionRejected:0,diagnostics:{rejectedOrders:0,rejectedPositions:0,unrecognizedCount:0,counts:{position:4,account:8},subscribedAccountCount:1,lastRelayAt:sentAt}};
+ const view={...before,orderBarrier:10+receipts.length,diagnostics:{...before.diagnostics,counts:{position:5,account:9}},snapshot:{accounts:[account],accountReceivedAt:sentAt,snapshots:[{accountId,receivedAt:sentAt,orderCoverage:'complete',orders:state.orders.map(o=>({...o,side:o.side===0?'Buy':'Sell'})),positions:state.positions.map(p=>({...p,side:p.type===1?'Long':'Short'}))}]},getOrderReceiptsAfter:()=>receipts};
+ return {view,receipts,watermark:captureOrderWatermark(before,ack)};
+}
+function entry(side,count){
+ const prior=count?[pair(1,side)]:[],added=pair(count+1,side),context=book(prior,side),state=book([...prior,added],side);
+ const action={kind:'nativeUnitEntry',type:'market',quantity:1,side:side===0?'buy':'sell',...(count?{positionId:99}:{}),customTag:added.parent.customTag,brackets:{mode:'auto-oco',stopKind:'fixed',stopTicks:200,targetTicks:200},nativeBracketConfirmed:true};
+ const ack={command:preparePracticeCommand(action,context),context,sentAt,orderId:added.parent.id,acknowledged:true};
+ const evidence={entry:added.parent,protection:context.orders};
+ return {ack,context,state,evidence,action,...observations(ack,state,[added.parent,added.stop,added.target])};
+}
+function close(side,count){
+ const context=book(Array.from({length:count},(_,i)=>pair(i+1,side)),side);
+ const plan=planCoordinatedClose(context,fingerprint(context),null,count),record={...plan,sentAt,results:plan.requests.map(()=> 'acknowledged')};
+ const ack=coordinatedRecoveryRecord(record),state=flat,evidence=context.orders.map(o=>({...o,status:3}));
+ const market={accountId,contractId,id:80,type:2,side:1-side,size:count,status:2,fillVolume:count,updateTimestamp:stamp};
+ const v=nativeCloseState(context,null),request={positionId:99,quantity:count,bookKey:nativeCloseBookKey(v.position,v.orders)};
+ return {ack,context,state,evidence,request,...observations(ack,state,[...evidence,market])};
+}
+function check(f,view=f.view,ack=f.ack,state=f.state,evidence=f.evidence){return nativeExecutionReceipt(view,f.watermark,ack,state,evidence,now()).status;}
+test('complete exact post-send receipts corroborate independent direct entry and close for both sides',()=>{
+ for(const side of [0,1])for(const f of [entry(side,0),entry(side,1),close(side,1),close(side,2)]){
+  assert.equal(check(f),'matched');
+  const rows=f.receipts.map(r=>({...r,details:{...r.details}})),stop=rows.find(r=>r.details.type===4);
+  delete stop.details.linkedOrderId;
+  const projected=f.view.snapshot.snapshots[0],orders=projected.orders.map(o=>{if(o.id!==stop.id)return o;const row={...o};delete row.linkedOrderId;return row;});
+  assert.equal(check(f,{...f.view,getOrderReceiptsAfter:()=>rows,snapshot:{...f.view.snapshot,snapshots:[{...projected,orders}]}}),'matched');
+ }
+});
+test('late, incomplete, conflicting, foreign or stale event evidence cannot replace the final REST book',()=>{
+ for(const f of [entry(0,0),entry(1,1),close(0,1),close(1,2)]){
+  const r=f.receipts[0],v=f.view,rows=v.snapshot.snapshots;
+  const bad=[
+   {...v,generation:{}},{...v,baselineReady:false},{...v,unsafe:true},{...v,orderRejected:1},
+   {...v,diagnostics:{...v.diagnostics,counts:{account:9,position:4}}},
+   {...v,diagnostics:{...v.diagnostics,counts:{account:9,position:6}}},
+   {...v,diagnostics:{...v.diagnostics,lastRelayAt:0}},
+   {...v,snapshot:{...v.snapshot,accountReceivedAt:0}},
+   {...v,snapshot:{...v.snapshot,snapshots:[{...rows[0],orderCoverage:'open-only'}]}},
+   {...v,snapshot:{...v.snapshot,snapshots:[{...rows[0],orders:[...rows[0].orders,{...pair(5,0).target,side:'Sell'}]}]}},
+   {...v,getOrderReceiptsAfter:()=>f.receipts.slice(1)},
+   {...v,getOrderReceiptsAfter:()=>[r,...f.receipts]},
+   {...v,getOrderReceiptsAfter:()=>[{...r,receivedAt:sentAt-1},...f.receipts.slice(1)]},
+   {...v,getOrderReceiptsAfter:()=>[{...r,updatedAt:r.updatedAt-1},...f.receipts.slice(1)]},
+   {...v,getOrderReceiptsAfter:()=>[{...r,contractId:'other'},...f.receipts.slice(1)]},
+   {...v,getOrderReceiptsAfter:()=>[{...r,details:{...r.details,fillVolume:9}},...f.receipts.slice(1)]},
+   {...v,getOrderReceiptsAfter:()=>[{...r,details:{...r.details,parentOrderId:999}},...f.receipts.slice(1)]},
+   {...v,orderBarrier:v.orderBarrier+1}
+  ];
+  for(const b of bad)assert.notEqual(check(f,b),'matched');
+  assert.notEqual(check(f,v,{...f.ack,acknowledged:false}),'matched');
+  assert.notEqual(check(f,v,f.ack,{...f.state,accounts:[{...account,canTrade:false}]}),'matched');
+  assert.notEqual(check(f,v,f.ack,f.state,null),'matched');
+ }
+ const f=close(0,2),market=f.receipts.at(-1);
+ for(const edit of [{size:1},{side:'Buy'},{fillVolume:1},{parentOrderId:10}]){
+  assert.notEqual(check(f,{...f.view,getOrderReceiptsAfter:()=>[...f.receipts.slice(0,-1),{...market,details:{...market.details,...edit}}]}),'matched');
+ }
+});
+test('guarded first verification uses one book only with complete proof, otherwise preserves direct recheck and recovery',async()=>{
+ for(const kind of ['entry','close'])for(const mode of ['matched','unavailable','different','throw','changed-final','recovery']){
+  const f=kind==='entry'?entry(0,1):close(0,2);let verifying=mode==='recovery',reads=0,sends=0,checks=0,clears=0;
+  const engine=createPracticeExecution({durable:true,nativeSnapshotEvidence:true,now:()=>sentAt,
+   read:async()=>{if(!verifying)return f.context;reads++;return mode==='changed-final'&&reads===2?f.context:f.state;},
+   verifyNativeUnit:async()=>true,verifyNativeClose:async()=>true,getTrailMarketPrice:()=>3700,
+   readNativeEntryParent:async()=>f.evidence.entry,readNativeUnitEvidence:async()=>f.evidence,
+   readCoordinatedTerminalEvidence:async()=>f.evidence,readProtectedCloseEvidence:async()=>f.evidence,
+   verifyNativeExecutionStream:(ack,state,evidence)=>{checks++;if(mode==='throw')throw Error('fixture unavailable');return mode==='matched'?nativeExecutionReceipt(f.view,f.watermark,ack,state,evidence,now()):{status:mode==='different'?'different':'unavailable'};},
+   authorizeMutation:async()=>true,beforeSend:()=>{},onAcknowledged:()=>{},onVerified:()=>clears++,send:async()=>{sends++;return {success:true,errorCode:0,orderId:f.ack.orderId};},
+   ...(mode==='recovery'?{recovery:f.ack}:{})});
+  if(mode!=='recovery'){
+   if(kind==='entry')await engine.confirmPracticeCommand(await engine.preview(f.action));
+   else await engine.coordinatedCloseExperiment(f.request);
+   verifying=true;
+  }
+  const result=await engine.reconcile({release:true}),passed=mode!=='changed-final';
+  assert.equal(result.locked,!passed,kind+' '+mode);assert.equal(reads,mode==='matched'?1:2,kind+' '+mode);
+  assert.equal(checks,mode==='recovery'?0:1);assert.equal(sends,mode==='recovery'?0:kind==='entry'?1:5);assert.equal(clears,passed?1:0);
+ }
+});
