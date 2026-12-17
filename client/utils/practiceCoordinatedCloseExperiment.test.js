@@ -133,3 +133,30 @@ test('P2 engine requires closing trade and exact surviving pair before release, 
  const r=await recovered.reconcile({release:true});
  assert.equal(r.outcome,'protected-reduced');assert.equal(r.locked,false);assert.equal(recovered.diagnostic().currentQuantity,1);assert.equal(sent.length,3);assert.equal(clears,1);
 });
+
+test('P2 post-dispatch market identity plus exact provider order lookup tolerates forward source clock without accepting a competing fill',async()=>{
+ const {coordinatedReductionReceipt,verifyCoordinatedReductionReceipt,captureOrderWatermark}=require('./practiceStreamReceipt');
+ const {coordinatedRecoveryRecord}=require('./practiceCoordinatedCloseExperiment');
+ const {c,key}=twoUnitFixture();
+ const plan=planCoordinatedClose(c,key,12),at=100000;
+ const ack=coordinatedRecoveryRecord({...plan,sentAt:at,results:['acknowledged','acknowledged','acknowledged']});
+ const generation={},before={mode:'websocket',userStream:'User WebSocket connected',stale:false,baselineReady:true,unsafe:false,generation,orderConflicts:0,positionConflicts:0,orderRejected:0,positionRejected:0,diagnostics:{rejectedOrders:0,rejectedPositions:0,unrecognizedCount:0,lastRelayAt:at},orderBarrier:10};
+ const watermark=captureOrderWatermark(before,ack),side=c.positions[0].type===1?'Sell':'Buy';
+ const market={id:77,accountId,contractId,status:2,seq:13,receivedAt:at+300,updatedAt:at+1400,details:{type:2,side,size:1,fillVolume:1}};
+ const cancelled=c.orders.filter(o=>[11,12].includes(o.id)).map((o,i)=>({id:o.id,accountId,contractId,status:3,seq:11+i,receivedAt:at+300,updatedAt:at+1410,details:{...o,side,fillVolume:0}}));
+ const rows=[...cancelled,market],row={id:77,accountId,contractId,type:2,side:c.positions[0].type===1?1:0,size:1,status:2,fillVolume:1,filledPrice:3000,updateTimestamp:new Date(market.updatedAt).toISOString()};
+ let view={...before,orderBarrier:13,getOrderReceiptsAfter:()=>rows};
+ const clock=()=>at+850;
+ assert.ok(market.updatedAt>clock(),'legacy browser upper timestamp excludes this provider order');
+ assert.deepEqual(coordinatedReductionReceipt(view,watermark,ack,clock()),{status:'matched',orderId:77,updatedAt:market.updatedAt,sequence:13});
+ let lookups=0;
+ const verify=()=>verifyCoordinatedReductionReceipt({getView:()=>view,watermark,ack,lookup:async id=>{lookups++;assert.equal(id,77);return row;},now:clock});
+ assert.equal(await verify(),'matched');assert.equal(lookups,1);
+ for(const altered of [[...rows,{...market,id:78,seq:14}],[...cancelled,{...market,details:{...market.details,fillVolume:0}}],[...cancelled,{...market,contractId:'CON.F.US.MNQ.H27'}],[...cancelled,{...market,receivedAt:at-1}],[...cancelled,{...market,id:21}],[{...cancelled[0],status:2,details:{...cancelled[0].details,fillVolume:1}},cancelled[1],market]]){
+  view={...view,orderBarrier:14,getOrderReceiptsAfter:()=>altered};assert.equal(await verify(),'conflict');
+ }
+ assert.equal(lookups,1);
+ view={...before,orderBarrier:13,getOrderReceiptsAfter:()=>rows};
+ for(const bad of [{...row,fillVolume:0},{...row,accountId:99},{...row,parentOrderId:20},{...row,updateTimestamp:new Date(at).toISOString()}])assert.equal(await verifyCoordinatedReductionReceipt({getView:()=>view,watermark,ack,lookup:async()=>bad,now:clock}),'conflict');
+ assert.equal(await verifyCoordinatedReductionReceipt({getView:()=>view,watermark,ack,lookup:async()=>{view={...view,generation:{}};return row;},now:clock}),'conflict');
+});

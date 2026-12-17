@@ -47,3 +47,14 @@ test('raw order receipt never inherits display fields, survives matching REST an
  p.reconcile(snapshot([{...order(101,2000),parentOrderId:null,linkedOrderId:null}]),p.barrier());assert.equal(p.stats().pending,0);assert.ok(p.receipt(7,1));
  p.reset();assert.equal(p.receipt(7,1),null);
 });
+
+test('post-watermark receipt enumeration is account scoped, copy only and reset bounded',()=>{
+ const p=createOrderProjection(),base=snapshot(),old=p.barrier();
+ p.apply(base,[event(100,1000,1,7),event(100,1000,1,8)],1100);
+ const barrier=p.barrier();p.apply(base,[event(100,2000,3,7)],2100);
+ const rows=p.receiptsAfter(7,barrier);
+ assert.equal(rows.length,1);assert.equal(rows[0].status,3);assert.equal(rows[0].receivedAt,2100);
+ assert.equal(p.receiptsAfter(8,barrier).length,0);assert.equal(p.receiptsAfter(8,old).length,1);
+ rows[0].status=99;assert.equal(p.receipt(7,1).status,3);
+ assert.equal(p.receiptsAfter(7,barrier+100),null);p.reset();assert.deepEqual(p.receiptsAfter(7,old),[]);
+});

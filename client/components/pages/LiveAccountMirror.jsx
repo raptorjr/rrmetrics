@@ -407,7 +407,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   const s=sessions.current.get(connectionId),h=s?.fast;
   if(!s||!h||s.controller.signal.aborted||s.stream?.signal.aborted)return null;
   const o=s.orderProjection.stats(),p=s.positionProjection.stats();
-  return {mode:s.mode,userStream:h.connected?'User WebSocket connected':'disconnected',stale:s.fastStale!==false,generation:h.generation,baselineReady:h.baselineReady,unsafe:h.unsafe,orderBarrier:s.orderProjection.barrier(),getOrderReceipt:(accountId,orderId)=>s.orderProjection.receipt(accountId,orderId),rawSnapshot:s.snapshot,baselineAccountEvents:h.baselineAccountEvents,baselinePollStartedAt:h.baselinePollStartedAt,snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),diagnostics:h.diagnostics,orderConflicts:o.conflicts,positionConflicts:p.conflicts,orderRejected:o.rejected,positionRejected:p.rejected};
+  return {mode:s.mode,userStream:h.connected?'User WebSocket connected':'disconnected',stale:s.fastStale!==false,generation:h.generation,baselineReady:h.baselineReady,unsafe:h.unsafe,orderBarrier:s.orderProjection.barrier(),getOrderReceipt:(accountId,orderId)=>s.orderProjection.receipt(accountId,orderId),getOrderReceiptsAfter:(accountId,barrier)=>s.orderProjection.receiptsAfter(accountId,barrier),rawSnapshot:s.snapshot,baselineAccountEvents:h.baselineAccountEvents,baselinePollStartedAt:h.baselinePollStartedAt,snapshot:s.positionProjection.project(s.orderProjection.project(s.snapshot)),diagnostics:h.diagnostics,orderConflicts:o.conflicts,positionConflicts:p.conflicts,orderRejected:o.rejected,positionRejected:p.rejected};
  },[connectionId]);
  const copyUserDiagnostics=async()=>{
   try{

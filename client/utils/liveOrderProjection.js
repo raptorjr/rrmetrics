@@ -74,6 +74,12 @@ function createOrderProjection(){
   return {...snapshot,snapshots,knownMarkets};
  }
  function receipt(accountId,orderId){const r=seen.get(accountId+':'+orderId)?.receipt;return r?{...r,details:r.details?{...r.details}:null}:null;}
- return {apply,reconcile,project,reset,receipt,barrier:()=>sequence,stats:()=>({applied,rejected,conflicts,pending:pending.size})};
+ // Only latest normalized observations after a caller's local watermark.
+ // Never expose inherited fields, other accounts, or an unbounded log.
+ function receiptsAfter(accountId,barrier){
+  if(!validId(accountId)||!Number.isSafeInteger(barrier)||barrier<0||barrier>sequence)return null;
+  return [...seen.values()].filter(e=>e.accountId===accountId&&e.seq>barrier).map(e=>receipt(accountId,e.id));
+ }
+ return {apply,reconcile,project,reset,receipt,receiptsAfter,barrier:()=>sequence,stats:()=>({applied,rejected,conflicts,pending:pending.size})};
 }
 module.exports={createOrderProjection,validEvent};
