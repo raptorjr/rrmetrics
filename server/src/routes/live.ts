@@ -91,7 +91,7 @@ live.post('/api/live/relay-probe',c=>{
   let ended=false;stream.onAbort(()=>{ended=true;});
   const timer=setTimeout(()=>{ended=true;stream.abort();},20000);
   try{
-   await runRelayProbe({active:()=>!ended&&liveRequestAuthorized(c),write:frame=>stream.writeSSE({data:JSON.stringify(frame)}).then(()=>{}),sleep:ms=>stream.sleep(ms)});
+   await runRelayProbe({active:()=>!ended&&liveRequestAuthorized(c),write:frame=>stream.writeSSE({data:JSON.stringify(frame)}).then(()=>{}),sleep:async ms=>{await stream.sleep(ms);}});
   }finally{clearTimeout(timer);relayProbeActive=false;relayProbeNext=Date.now()+3000;}
  });
 });
