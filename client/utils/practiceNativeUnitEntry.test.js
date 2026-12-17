@@ -151,3 +151,14 @@ test('native entry overlaps first book with exact evidence but requires a later 
   assert.equal(result.outcome,passed?'native-unit-filled':null);assert.equal(result.locked,!passed);assert.equal(clears,passed?1:0);
  }
 });
+
+test('native entry preview can reuse reviewed full book but confirmation independently validates and blocks changed account state',async()=>{
+ const f=fixture();for(const mode of ['match','changed','cold']){
+  let reads=0,previewChecks=0,confirmChecks=0,sends=0;
+  const engine=createPracticeExecution({durable:true,now:()=>sentAt,read:async()=>{reads++;return f.original;},nativeEntryBaseline:()=>mode==='cold'?null:f.original,verifyNativeUnit:async()=>{previewChecks++;return true;},confirmNativeUnitState:async c=>{confirmChecks++;assert.equal(c,f.original);return mode==='changed'?null:f.original;},getTrailMarketPrice:()=>3780,send:async()=>{sends++;return {success:true,errorCode:0,orderId:f.ack.orderId};}});
+  const ticket=await engine.preview(f.action);
+  assert.equal(reads,mode==='cold'?1:0);assert.equal(previewChecks,mode==='cold'?1:0);
+  if(mode==='changed')await assert.rejects(engine.confirmPracticeCommand(ticket),/changed/);else await engine.confirmPracticeCommand(ticket);
+  assert.equal(confirmChecks,1);assert.equal(sends,mode==='changed'?0:1);
+ }
+});

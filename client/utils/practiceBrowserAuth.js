@@ -1,6 +1,7 @@
 // Memory-only provider authentication, shared between exact Practice scopes
 // on the same mounted workspace. Never store the long-lived API key or RR key.
 const {post}=require('./liveDiagnostics');
+const tradingTrace=require('./tradingDiagnostics');
 const {createPracticeTrafficReporter}=require('./practiceTrafficReporter');
 const {createPracticeRequestTrace}=require('./practiceNativeOrderReads');
 function createPracticeBrowserAuth(connectionId,{fetcher=fetch,now=Date.now,trackTraffic=false}={}){
@@ -34,15 +35,15 @@ function createPracticeBrowserAuth(connectionId,{fetcher=fetch,now=Date.now,trac
  }
  async function authorize({signal}={}){
   if(!has()||signal?.aborted)return false;
-  const epoch=generation;
+  const epoch=generation,started=now();let status='error';
   try{
    const response=await fetcher('/api/live/trading-authorization',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:'{}',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(4000)]):AbortSignal.timeout(4000)});
-   if(!response.ok){if(epoch===generation&&(response.status===401||response.status===403))clear();return false;}
+   if(!response.ok){status=response.status===401||response.status===403?'denied':'error';if(epoch===generation&&(response.status===401||response.status===403))clear();return false;}
    const data=await response.json(),deadline=data?.tradingExpiresAt;
    if(signal?.aborted||generation!==epoch||!has()||!Number.isFinite(deadline)||deadline<=now()||deadline>now()+86400000)return false;
-   expiresAt=Math.min(expiresAt,deadline);
+   expiresAt=Math.min(expiresAt,deadline);status='ok';
    return true;
-  }catch{return false;}
+  }catch{return false;}finally{tradingTrace.record('authorization',{durationMs:Math.max(0,now()-started),status});}
  }
  return Object.freeze({has,clear,get,authorize,...(traffic?{recordTraffic:traffic.record,readBudget:traffic.readBudget}:{})});
 }
