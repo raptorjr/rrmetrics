@@ -286,7 +286,8 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
      if(batch.status==='connected'&&Array.isArray(batch.positions)&&!batch.positionOverflow){
       if(!s.positionProjection.apply(s.snapshot,batch.positions)){health.unsafe=true;s.positionProjection.reset();}
      }else if(batch.status==='disconnected'||batch.positionOverflow)s.positionProjection.reset();
-     patch(s,old=>({userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · '+streamReason(batch.reason),userDiagnostics:userStreamDiagnostics(old.userDiagnostics,batch,receivedAt),snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()}));
+     const projected={snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()};
+     patch(s,old=>({userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · '+streamReason(batch.reason),userDiagnostics:userStreamDiagnostics(old.userDiagnostics,batch,receivedAt),...projected}));
      if(batch.relayTiming)tradingTrace.record('relay-projected',{relaySequence:batch.relayTiming.sequence,durationMs:Math.max(0,performance.now()-projectionStarted),status:batch.status});
      if(batch.dirty)invalidate(s);
      if(health.connected&&s.managed&&!health.baselineTask){health.baselineTask=true;void maintainManagedBaseline(s,health,controller.signal);}

@@ -133,6 +133,6 @@ test('wrapped trade facts use the same scoped identity validation as bare trades
 
 test('terminal fill and trail facts remain explicit, absent fields are not fabricated',()=>{
  const row={id:42,accountId:7,contractId:'CON.MGC',updateTimestamp:'2026-12-17T10:00:00Z',type:2,side:0,size:1,status:2,fillVolume:1,filledPrice:3700,trailPrice:null};
- const e=normalizeStreamOrder([row],new Set([7]));assert.equal(e?.terminalDetails?.filledPrice,3700);assert.equal(e?.terminalDetails?.trailPrice,null);
- const absent=normalizeStreamOrder([{...row,filledPrice:undefined,trailPrice:undefined}],new Set([7]));assert.equal(Object.hasOwn(absent?.terminalDetails??{},'filledPrice'),false);assert.equal(Object.hasOwn(absent?.terminalDetails??{},'trailPrice'),false);
+ const e=normalizeStreamOrder([row],new Set([7]));assert.ok(e&&'terminalDetails' in e);assert.equal(e.terminalDetails?.filledPrice,3700);assert.equal(e.terminalDetails?.trailPrice,null);
+ const absent=normalizeStreamOrder([{...row,filledPrice:undefined,trailPrice:undefined}],new Set([7]));assert.ok(absent&&'terminalDetails' in absent);assert.equal(Object.hasOwn(absent.terminalDetails??{},'filledPrice'),false);assert.equal(Object.hasOwn(absent.terminalDetails??{},'trailPrice'),false);
 });
