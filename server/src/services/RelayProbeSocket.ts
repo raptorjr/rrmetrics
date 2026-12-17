@@ -22,6 +22,8 @@ export function installRelayProbeSocket(server:Server,authorize:(origin:string,h
  let occupied=false;
  function reject(socket:Duplex,status:number){if(!socket.destroyed)socket.end('HTTP/1.1 '+status+' Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');}
  server.on('upgrade',(req:IncomingMessage,socket:Duplex,head:Buffer)=>{
+  // The production account relay owns its exact path.
+  if(req.url==='/api/live/mirror-events-ws')return;
   const auth=probeUpgradeHeaders(req);
   if(!auth){reject(socket,403);return;}
   if(occupied){reject(socket,429);return;}

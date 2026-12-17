@@ -1,0 +1,29 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {createServer} from 'node:http';import {createRequire} from 'node:module';import {forwardUserRelay,installUserRelaySocket,userRelayHeaders,USER_RELAY_PATH} from './UserRelaySocket';
+const WS=createRequire(import.meta.url)('ws'),enc=new TextEncoder();
+test('account socket validates exact same origin and never forwards arbitrary headers',()=>{
+ const req={method:'GET',url:USER_RELAY_PATH,headers:{origin:'https://rr.example',host:'rr.example','sec-fetch-site':'same-origin',cookie:'fixture','x-rr-live-key':'private'}};
+ assert.equal(userRelayHeaders(req)?.headers.get('Cookie'),'fixture');assert.equal(userRelayHeaders(req)?.headers.has('x-rr-live-key'),false);
+ for(const r of [{...req,url:USER_RELAY_PATH+'?x=1'},{...req,headers:{...req.headers,origin:'https://other.example'}},{...req,headers:{...req.headers,'sec-fetch-site':'cross-site'}},{...req,headers:{...req.headers,'sec-fetch-site':undefined}}])assert.equal(userRelayHeaders(r),null);
+});
+test('local adapter preserves exact data frames, fragmented reads, denial and cancellation',async()=>{
+ const seen:string[]=[];const c=new AbortController();const response=new Response(new ReadableStream({start(s){s.enqueue(enc.encode('data: {"a"'));s.enqueue(enc.encode(':1}\n\ndata: {"b":2}\n\n'));s.close();}}),{headers:{'content-type':'text/event-stream'}});
+ await forwardUserRelay(response,c.signal,async data=>{seen.push(data);});assert.deepEqual(seen,['{"a":1}','{"b":2}']);
+ await forwardUserRelay(new Response('secret',{status:401,headers:{'X-RR-Device-Auth':'required'}}),c.signal,async data=>{seen.push(data);});
+ assert.deepEqual(JSON.parse(seen.at(-1)!),{relayError:401,deviceAuthRequired:true});
+ let cancelled=false;const pending=forwardUserRelay(new Response(new ReadableStream({cancel(){cancelled=true;}}),{headers:{'content-type':'text/event-stream'}}),c.signal,async()=>assert.fail());c.abort();await pending;assert.equal(cancelled,true);
+});
+test('actual upgrade uses existing gate and exactly one scoped internal relay, closes without a second subscription',async()=>{
+ const server=createServer();let calls=0,permit=false;const wss=installUserRelaySocket(server,async req=>{
+  calls++;assert.equal(req.headers.get('sec-fetch-site'),'same-origin');
+  if(req.url.endsWith('relay-probe-authorize'))return new Response(null,{status:permit?204:403});
+  assert.ok(req.url.endsWith('/mirror-events'));assert.deepEqual(await req.json(),{connectionId:'fixture',transport:'websocket'});
+  return new Response('data: {"status":"connecting"}\n\ndata: {"status":"connected"}\n\n',{headers:{'content-type':'text/event-stream'}});
+ });
+ await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const a=server.address();assert.ok(a&&typeof a!=='string');const origin='http://127.0.0.1:'+a.port,url=origin.replace('http:','ws:')+USER_RELAY_PATH;
+ try{
+  await new Promise<void>((resolve,reject)=>{const ws=new WS(url,{origin,headers:{'Sec-Fetch-Site':'same-origin'}});ws.on('unexpected-response',(_r:any,res:any)=>{assert.equal(res.statusCode,403);res.resume();resolve();});ws.on('error',reject);});
+  permit=true;const seen:any[]=[];
+  await new Promise<void>((resolve,reject)=>{const ws=new WS(url,{origin,headers:{'Sec-Fetch-Site':'same-origin'}});ws.on('open',()=>ws.send('{"connectionId":"fixture"}'));ws.on('message',(data:Buffer)=>seen.push(JSON.parse(data.toString())));ws.on('close',()=>resolve());ws.on('error',reject);});
+  assert.deepEqual(seen,[{status:'connecting'},{status:'connected'}]);assert.equal(calls,3);
+ }finally{wss.close();await new Promise<void>(r=>server.close(()=>r()));}
+});

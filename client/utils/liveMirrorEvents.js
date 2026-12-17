@@ -7,6 +7,7 @@ function streamReason(value){
 const {boundedRead,record}=require('./recovery');
 const {createRelayFrameCheck,relayTimingFields}=require('./userRelayTiming');
 const tradingTrace=require('./tradingDiagnostics');
+const {readUserRelaySocket}=require('./userRelaySocket');
 function readLiveEvents(action,key,body,signal,onBatch,validate,fetcher=fetch){
  return boundedRead(action,signal,120000,(child,arm)=>consume(action,key,body,child,batch=>{
   if(batch.status==='connected'){arm(35000);record(action,'connected');}
@@ -38,15 +39,27 @@ async function consume(action,key,body,signal,onBatch,validate,fetcher){
     if(!['connecting','connected','disconnected','revoked',...(action==='market-events'?['replaced','rate-limited']:[])].includes(batch?.status)||!validate(batch))throw Error('Invalid event relay batch.');
     if(action==='mirror-events'&&!checkRelay(batch.relayTiming))throw Error('Invalid event relay batch.');
     if(!signal.aborted){
-     if(action==='mirror-events'&&batch.relayTiming)tradingTrace.record('relay-frame',{status:batch.status,...relayTimingFields(batch.relayTiming,frameAt,Math.max(0,performance.now()-decodeStarted)),chunkSequence,chunkBytes:value.byteLength,chunkAt,chunkWaitMs:Math.max(0,chunkMono-readStarted),chunkToDecodeMs:Math.max(0,performance.now()-chunkMono)});
+     if(action==='mirror-events'&&batch.relayTiming)tradingTrace.record('relay-frame',{transport:'sse',status:batch.status,...relayTimingFields(batch.relayTiming,frameAt,Math.max(0,performance.now()-decodeStarted)),chunkSequence,chunkBytes:value.byteLength,chunkAt,chunkWaitMs:Math.max(0,chunkMono-readStarted),chunkToDecodeMs:Math.max(0,performance.now()-chunkMono)});
      onBatch(batch);
     }
    }
   }
  }finally{signal.removeEventListener('abort',abort);abort();reader.releaseLock();}
 }
-function readMirrorEvents(key,connectionId,signal,onBatch,fetcher=fetch){
- return readLiveEvents('mirror-events',key,{connectionId},signal,onBatch,b=>Array.isArray(b.trades)&&typeof b.dirty==='boolean'&&(b.orders===undefined||Array.isArray(b.orders)&&b.orders.length<=1000)&&(b.positions===undefined||Array.isArray(b.positions)&&b.positions.length<=1000),fetcher);
+async function readMirrorEvents(key,connectionId,signal,onBatch,fetcher=fetch,{preferSocket=false,onTransport=()=>{},Socket=globalThis.WebSocket,origin=globalThis.location?.origin,connectMs=5000}={}){
+ const validate=b=>Array.isArray(b.trades)&&typeof b.dirty==='boolean'&&(b.orders===undefined||Array.isArray(b.orders)&&b.orders.length<=1000)&&(b.positions===undefined||Array.isArray(b.positions)&&b.positions.length<=1000);
+ if(preferSocket&&key==null&&Socket&&origin){
+  let published=false;onTransport('websocket');
+  try{return await readUserRelaySocket(connectionId,signal,b=>{published=true;onBatch(b);},validate,{Socket,origin,connectMs});}
+  catch(error){
+   // Never splice two relay epochs after publishing a frame. The caller
+   // invalidates its baseline and starts a new generation before retry.
+   if(published||signal.aborted||[400,401,403,404,409,422,429].includes(error?.status))throw error;
+  }
+ }
+ if(signal.aborted)return;
+ onTransport('sse');
+ return readLiveEvents('mirror-events',key,{connectionId},signal,onBatch,validate,fetcher);
 }
 const tick=t=>t&&Number.isFinite(t.ms)&&Number.isFinite(t.price)&&Number.isFinite(t.volume)&&t.volume>0;
 const quote=q=>q===null||q&&Number.isFinite(q.ms)&&Number.isFinite(q.price)&&(q.previousClose===undefined||Number.isFinite(q.previousClose)&&q.previousClose>0);

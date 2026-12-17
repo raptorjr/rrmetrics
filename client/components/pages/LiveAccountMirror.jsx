@@ -260,9 +260,9 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   patch(s,{userStream:'Connecting User stream',userDiagnostics:null});
   setUserCopyStatus('');
   const valid=()=>sessions.current.get(s.id)===s&&s.stream===controller&&!controller.signal.aborted;
-  let failures=0;
+  let failures=0,preferSocket=true;
   const run=async()=>{
-   let terminal=false,connectedAt=null,retryAfter=0;
+   let terminal=false,connectedAt=null,retryAfter=0,relayTransport=null;
    const health={generation:{},connected:false,baselineReady:false,unsafe:false,diagnostics:null};s.fast=health;
    try{
     await readMirrorEvents(null,s.id,controller.signal,batch=>{
@@ -291,7 +291,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
      if(batch.relayTiming)tradingTrace.record('relay-projected',{relaySequence:batch.relayTiming.sequence,durationMs:Math.max(0,performance.now()-projectionStarted),status:batch.status});
      if(batch.dirty)invalidate(s);
      if(health.connected&&s.managed&&!health.baselineTask){health.baselineTask=true;void maintainManagedBaseline(s,health,controller.signal);}
-    });
+    },undefined,{preferSocket,onTransport:transport=>{relayTransport=transport;}});
     health.connected=false;health.baselineReady=false;
     if(valid()&&!terminal){s.orderProjection.reset();s.positionProjection.reset();patch(s,{userStream:'User stream disconnected · event relay ended',snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});}
    }catch(e){
@@ -306,6 +306,9 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
     s.orderProjection.reset();s.positionProjection.reset();patch(s,{userStream:'User stream unavailable · '+streamReason(e.message),snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});
    }
    if(!valid())return;
+   // A failed established socket gets a fresh SSE generation; if that
+   // ends, retry WebSocket. Foreground/scope restart prefers WebSocket.
+   preferSocket=relayTransport!=='websocket';
    // Continue REST account snapshots while the User Hub recovers. Rebuild
    // event projections from fresh snapshots, never replay old order events.
    if(connectedAt!==null&&Date.now()-connectedAt>=60000)failures=0;
