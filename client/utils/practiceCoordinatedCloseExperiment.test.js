@@ -207,3 +207,23 @@ test('coordinated fast reviewed book uses one authorization and three durable wr
   assert.equal(auths,mode==='parent-invalid'?0:1);
  }
 });
+
+test('coordinated reduction overlaps exact closing-market proof without releasing before stable final book',async()=>{
+ const {createPracticeExecution}=require('./projectxPracticeExecution'),{nativeCloseState,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
+ for(const mode of ['matched','awaiting','unavailable','conflict','changed-final','wrong-child','missing-late-proof']){
+  const f=twoUnitFixture(),{c}=f,v=nativeCloseState(c,null),request={positionId:v.position.providerId,bookKey:nativeCloseBookKey(v.position,v.orders),retireTargetId:12};
+  let verifying=false,reads=0,late=0,sends=0,clears=0;const events=[];
+  const status=['changed-final','wrong-child'].includes(mode)?'matched':mode==='missing-late-proof'?'awaiting':mode;
+  const engine=createPracticeExecution({durable:true,nativeSnapshotEvidence:true,now,verifyNativeClose:async()=>true,
+   read:async()=>{if(!verifying)return c;events.push('book-'+ ++reads);if(mode==='changed-final'&&reads===2)return {...f.survivor,orders:f.survivor.orders.map(o=>o.type===1?{...o,limitPrice:o.limitPrice+1}:o)};return f.survivor;},
+   readCoordinatedTerminalEvidence:async()=>{events.push('children');return f.evidence.slice(0,2).map(o=>mode==='wrong-child'&&o.id===11?{...o,status:2,fillVolume:1}:o);},
+   readEarlyReductionEvidence:async()=>{events.push('market-start');await Promise.resolve();assert.ok(events.includes('book-1'));assert.ok(events.includes('children'));events.push('market-end');return status;},
+   readReductionEvidence:async()=>{late++;return mode!=='missing-late-proof';},authorizeMutation:async()=>true,beforeSend:()=>{},onAcknowledged:()=>{},onVerified:()=>clears++,send:async()=>{sends++;return {success:true,errorCode:0};}});
+  await engine.coordinatedCloseExperiment(request);verifying=true;
+  const result=await engine.reconcile({release:true}),passed=['matched','awaiting','unavailable'].includes(mode);
+  assert.equal(result.locked,!passed,mode);assert.equal(result.outcome,passed?'protected-reduced':null,mode);
+  assert.equal(sends,3);assert.equal(clears,passed?1:0);assert.equal(late,['awaiting','unavailable','missing-late-proof'].includes(mode)?1:0,mode);
+  assert.equal(reads,passed||mode==='changed-final'?2:1,mode);
+  if(reads===2)assert.ok(events.indexOf('market-end')<events.indexOf('book-2'));
+ }
+});
