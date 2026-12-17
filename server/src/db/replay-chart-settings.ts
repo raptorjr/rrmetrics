@@ -170,7 +170,7 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
  // Composite scenarios are restricted to the same finite shape as the
  // client parser. Saved JSON is diagnostic preference data, not authority.
  if(steps.some(step=>step.op==='coordinatedReduction'||step.op==='coordinatedClose')){
-  if(steps.map(step=>step.op).join(',')!=='nativeEntry,nativeEntry,coordinatedReduction,coordinatedClose'||steps[0].side!==steps[1].side||steps[0].stopTicks===steps[1].stopTicks||steps[0].targetTicks===steps[1].targetTicks)return null;
+  if(!['nativeEntry,nativeEntry,coordinatedReduction,coordinatedClose','nativeEntry,nativeEntry,coordinatedClose'].includes(steps.map(step=>step.op).join(','))||steps[0].side!==steps[1].side||steps[0].stopTicks===steps[1].stopTicks||steps[0].targetTicks===steps[1].targetTicks)return null;
  }
  const result=v.result;
  if(result===null)return {source:v.source,result:null};

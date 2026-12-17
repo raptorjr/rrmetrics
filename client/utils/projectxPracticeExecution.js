@@ -519,10 +519,14 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   busy=true;
   try{
    const started=clock(),deadline=now()+PREVIEW_MS;
+   // Two-pair close is an explicit finite scenario candidate only until
+   // separately provider-accepted. Ordinary gestures keep accepted scope.
+   const fullQuantity=request.retireTargetId==null&&request.quantity===2?2:1;
+   if(fullQuantity===2&&typeof request.scenarioBookKey!=='string')fail('Multi-pair close requires a reviewed Practice scenario. No order sent.');
    const matches=c=>{
     if(!c||!practiceEligibility(c.accounts,c.accountId)||c.activeContract!==true||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(c.contractId)||Object.hasOwn(request,'scenarioBookKey')&&scenarioBookKey(c)!==request.scenarioBookKey)return false;
     const view=nativeCloseState(c,null);
-    return !!view&&view.position.quantity===(request.retireTargetId==null?1:2)&&view.position.providerId===request.positionId&&nativeCloseBookKey(view.position,view.orders)===request.bookKey;
+    return !!view&&view.position.quantity===(request.retireTargetId==null?fullQuantity:2)&&view.position.providerId===request.positionId&&nativeCloseBookKey(view.position,view.orders)===request.bookKey;
    };
    // A recent direct full book is only the reviewed baseline, never the
    // authority to send. Recheck the exact filled parents and a new complete
@@ -551,7 +555,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    }
    if(!active()||now()>=deadline)fail('Coordinated close review expired. No order sent.');
    const stateDone=clock();let authorizedAt=null,dispatchAt=null,marked=false;
-   const result=await dispatchCoordinatedClose({context,reviewedKey:exactNativeFingerprint(context),retireTargetId:request.retireTargetId??null,active:()=>active()&&(marked||now()<deadline),authorize:async()=>{
+   const result=await dispatchCoordinatedClose({context,reviewedKey:exactNativeFingerprint(context),retireTargetId:request.retireTargetId??null,fullQuantity,active:()=>active()&&(marked||now()<deadline),authorize:async()=>{
      const allowed=await authorizeMutation();authorizedAt=clock();
      if(allowed!==true||now()>=deadline)return false;
      // Losing the stream proof before persistence requires fresh independent

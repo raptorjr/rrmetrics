@@ -51,7 +51,7 @@ function parseAutomatedScenario(source){
  // The composite experiment is deliberately limited to a reviewed two-entry,
  // one-reduction, one-close sequence, not arbitrary scripted mutations.
  const coordinated=p.steps.some(s=>plain(s)&&coordinatedOp(s.op));
- if(coordinated&&(p.steps.map(s=>s?.op).join(',')!=='nativeEntry,nativeEntry,coordinatedReduction,coordinatedClose'||p.steps[0].stopTicks===p.steps[1].stopTicks||p.steps[0].targetTicks===p.steps[1].targetTicks))stop('Coordinated scenario requires two distinguishable native entries, one reduction and one close.');
+ if(coordinated&&(!['nativeEntry,nativeEntry,coordinatedReduction,coordinatedClose','nativeEntry,nativeEntry,coordinatedClose'].includes(p.steps.map(s=>s?.op).join(','))||p.steps[0].stopTicks===p.steps[1].stopTicks||p.steps[0].targetTicks===p.steps[1].targetTicks))stop('Coordinated scenario requires two distinguishable native entries and a full close, optionally after one reduction.');
  let state='flat',seen=new Set(),nativeQty=0,nativeSide=null;
  const native=p.steps.some(s=>plain(s)&&['nativeEntry','nativeMove','nativeExit'].includes(s.op));
  for(const s of p.steps){
@@ -63,7 +63,7 @@ function parseAutomatedScenario(source){
    }else if(s.op==='nativeMove'){
     if(!keys(s,['op','exitKind','offsetTicks'])||!['target','stop'].includes(s.exitKind)||!offset(s.offsetTicks)||!nativeQty||seen.has('move-'+s.exitKind)||seen.has('nativeExit'))stop('Native move requires a working pair, one move per exit kind, and 50–200 tick distance.');
     seen.add('move-'+s.exitKind);
-   }else if(coordinatedOp(s.op)){if(!keys(s,['op'])||nativeQty!==(s.op==='coordinatedReduction'?2:1))stop('Coordinated exit quantity mismatch.');nativeQty--;seen.add('nativeExit');}
+   }else if(coordinatedOp(s.op)){if(!keys(s,['op'])||(s.op==='coordinatedReduction'?nativeQty!==2:![1,2].includes(nativeQty)))stop('Coordinated exit quantity mismatch.');nativeQty=s.op==='coordinatedReduction'?nativeQty-1:0;seen.add('nativeExit');}
    else{if(!keys(s,['op'])||!nativeQty)stop('Native exit requires an open native unit.');nativeQty--;seen.add('nativeExit');}
    continue;
   }
@@ -104,14 +104,14 @@ function compileStep(step,book,mark,{nativeAttested=false}={}){
    if(!p)stop('Complete linked native pairs required.');
    if(coordinatedOp(step.op)){
     const reduction=step.op==='coordinatedReduction';
-    if(p.size!==(reduction?2:1))stop('Coordinated exit quantity mismatch.');
+    if(reduction?p.size!==2:![1,2].includes(p.size))stop('Coordinated exit quantity mismatch.');
     // Use the lower filled-parent identity as a deterministic selected pair,
     // not a price rank or a guess about the broker's lot accounting.
     const groups=native.units.slice().sort((a,b)=>a.parentId-b.parentId);
     if(reduction&&(groups[0].target.limitPrice===groups[1].target.limitPrice||groups[0].stop.stopPrice===groups[1].stop.stopPrice))stop('Expected distinguishable native pairs.');
     const view=nativeCloseState(book,null),bookKey=nativeCloseBookKey(view?.position,view?.orders);
     if(!bookKey)stop('Coordinated book unavailable.');
-    action={kind:step.op,quantity:1,positionId:p.id,bookKey,...(reduction?{retireTargetId:groups[0].target.id}:{})};
+    action={kind:step.op,quantity:reduction?1:p.size,positionId:p.id,bookKey,...(reduction?{retireTargetId:groups[0].target.id}:{})};
    }else if(step.op==='nativeExit'){
     action=nativeCloseUnitAction(nativeCloseState(book,mark));if(!action)stop('Bounded native target exit unavailable.');
    }else{
