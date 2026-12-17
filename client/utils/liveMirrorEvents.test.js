@@ -108,3 +108,12 @@ test('full-day relay is negotiated explicitly and legacy readers keep the two-ho
  assert.equal(seen.snapshots[0].snapshot.bars.length,1440);
  await assert.rejects(readMarketEvents(null,'fixture',['A'],new AbortController().signal,()=>{},async()=>new Response('data: '+JSON.stringify(frame)+'\n\n',{headers:{'Content-Type':'text/event-stream'}}),{continuity:true}),/Invalid event relay batch/);
 });
+
+
+test('versioned account frames reject gaps, duplicates, mixed legacy frames and invalid timings; new connection restarts sequence',async()=>{
+ const base={status:'connected',dirty:true,trades:[]},frame=n=>({...base,relayTiming:{version:1,sequence:n,emittedAt:1020,eventCount:1,firstHubAt:1000,lastHubAt:1000,observerMaxMs:2,fanoutMaxMs:4}});
+ const read=(frames,seen=[])=>readMirrorEvents(null,'fixture',new AbortController().signal,b=>seen.push(b),async()=>new Response(frames.map(b=>'data: '+JSON.stringify(b)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}}));
+ const seen=[];await read([frame(1),frame(2)],seen);assert.equal(seen.length,2);await read([frame(1)]);
+ for(const rows of [[frame(2)],[frame(1),frame(3)],[frame(1),frame(1)],[base,frame(1)],[frame(1),base],[{...frame(1),relayTiming:{...frame(1).relayTiming,fanoutMaxMs:-1}}]])await assert.rejects(read(rows),/Invalid event relay batch/);
+ await read([base,base]);
+});

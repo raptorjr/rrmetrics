@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import {SharedRefresh} from '../services/shared-refresh';
+import {createUserRelayTiming} from '../services/UserRelayTiming';
 import {practiceReservation} from '../db/practice-reservation';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
 import {streamSSE} from 'hono/streaming';
@@ -332,10 +333,10 @@ live.post('/api/live/mirror-events',async c=>{
  if(tokenState==='expired')return c.json({error:'Stored journal session expired.'},401);
  c.header('X-Accel-Buffering','no');
  return streamSSE(c,async stream=>{
-  const controller=new AbortController(),events=createUserMirrorEvents(known.monitored),wake=createUserRelayWake(controller.signal);
+  const controller=new AbortController(),events=createUserMirrorEvents(known.monitored),wake=createUserRelayWake(controller.signal),timing=createUserRelayTiming();
   let hub:Awaited<ReturnType<typeof connectUserMirror>>|undefined,lease:ReturnType<typeof projectXUserSessions.acquire>=null;
-  const send=async(status:string,reason?:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),...(reason==='Stored provider session renewed'?{revoked:false}:{}),...(reason?{reason}:{})})});};
-  const event=(target:string,args:unknown)=>{events.event(target,args);if(target==='GatewayLogout')expireLiveProviderToken(db,id,px.access_token!);wake.notify();};
+  const send=async(status:string,reason?:string)=>{await stream.writeSSE({data:JSON.stringify({status,...events.drain(),relayTiming:timing.frame(),...(reason==='Stored provider session renewed'?{revoked:false}:{}),...(reason?{reason}:{})})});};
+  const event=(target:string,args:unknown,observed:Parameters<typeof timing.observe>[0])=>{timing.observe(observed);events.event(target,args);if(target==='GatewayLogout')expireLiveProviderToken(db,id,px.access_token!);wake.notify();};
   stream.onAbort(()=>{controller.abort();lease?.release();});
   try{
    await send('connecting');
@@ -352,7 +353,7 @@ live.post('/api/live/mirror-events',async c=>{
     const spacing=25-(Date.now()-last);if(spacing>0)await stream.sleep(spacing);
     if(controller.signal.aborted||!hub.isOpen()||!authorized()||!providerAuthorized()||events.revoked())break;
     const batch=events.drain();
-    if(batch.dirty||batch.revoked||batch.diagnostics.unrecognizedCount!==lastUnknown||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:batch.revoked?'revoked':'connected',...batch})});last=Date.now();lastUnknown=batch.diagnostics.unrecognizedCount;}
+    if(batch.dirty||batch.revoked||batch.diagnostics.unrecognizedCount!==lastUnknown||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:batch.revoked?'revoked':'connected',...batch,relayTiming:timing.frame()})});last=Date.now();lastUnknown=batch.diagnostics.unrecognizedCount;}
    }
    if(!controller.signal.aborted){
     const renewed=accessAuthorized()&&liveStoredTokenState(db,id,px.access_token!)==='renewed';

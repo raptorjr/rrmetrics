@@ -1,6 +1,7 @@
 // Wrap the existing same-browser Web Lock. All provider mutations remain
 // in the existing browser engine; this only coordinates local RR clients.
 const {browserPracticeGuard}=require('./practiceSubmissionGuard');
+const tradingTrace=require('./tradingDiagnostics');
 const KEY='rr:practice-reservation:v1';
 const same=(a,b)=>a?.connectionId===b.connectionId&&a?.accountId===b.accountId&&a?.contractId===b.contractId;
 function createCoordinatedPracticeGuard({local,storage,scope,nonce,request}){
@@ -59,10 +60,13 @@ function createCoordinatedPracticeGuard({local,storage,scope,nonce,request}){
 function browserCoordinatedPracticeGuard(scope){
  const local=browserPracticeGuard();
  const request=async(action,body)=>{
-  const response=await fetch('/api/live/practice-reservation',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,action}),signal:AbortSignal.timeout(5000)});
-  const data=await response.json();
-  if(response.ok||response.status===409&&data?.owned===false)return data;
-  throw Error(data?.error||'Shared execution reservation unavailable. No new order authorized.');
+  const started=performance.now();let status='error',statusCode;
+  try{
+   const response=await fetch('/api/live/practice-reservation',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,action}),signal:AbortSignal.timeout(5000)});
+   statusCode=response.status;const data=await response.json();
+   if(response.ok||response.status===409&&data?.owned===false){status=response.ok?'ok':'denied';return data;}
+   throw Error(data?.error||'Shared execution reservation unavailable. No new order authorized.');
+  }finally{if(action!=='status')tradingTrace.record('local-request',{localAction:action,status,statusCode,durationMs:Math.max(0,performance.now()-started)});}
  };
  return createCoordinatedPracticeGuard({local,storage:window.localStorage,scope,nonce:()=>crypto.randomUUID(),request});
 }

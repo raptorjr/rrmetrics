@@ -5,6 +5,8 @@ function streamReason(value){
  return allowed.includes(value)||/^WebSocket closed \(code \d{1,5}\)$/.test(value)||/^WebSocket stream unavailable \(HTTP \d{3}\)$/.test(value)?value:'Provider stream unavailable (details withheld)';
 }
 const {boundedRead,record}=require('./recovery');
+const {createRelayFrameCheck,relayTimingFields}=require('./userRelayTiming');
+const tradingTrace=require('./tradingDiagnostics');
 function readLiveEvents(action,key,body,signal,onBatch,validate,fetcher=fetch){
  return boundedRead(action,signal,120000,(child,arm)=>consume(action,key,body,child,batch=>{
   if(batch.status==='connected'){arm(35000);record(action,'connected');}
@@ -16,7 +18,7 @@ async function consume(action,key,body,signal,onBatch,validate,fetcher){
  const response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-RR-Live-Key':key}:{})},body:JSON.stringify({...body,transport:'websocket'}),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});
  if(!response.ok){const e=Error('WebSocket stream unavailable (HTTP '+response.status+')');e.status=response.status;e.deviceAuthRequired=response.status===401&&response.headers?.get('X-RR-Device-Auth')==='required';if(response.status===429){let data;try{data=await response.json();}catch{}const retry=data?.retryAfterMs;e.retryAfterMs=Number.isFinite(retry)&&retry>0&&retry<=86400000?Math.max(60000,retry):require('./liveDiagnostics').hubRetryAfter(response.headers.get('Retry-After'));}throw e;}
  if(!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))throw Error('Invalid event relay.');
- const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
+ const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';const checkRelay=createRelayFrameCheck();
  const abort=()=>{void reader.cancel().catch(()=>{});};
  signal.addEventListener('abort',abort,{once:true});
  if(signal.aborted)abort();
@@ -30,9 +32,14 @@ async function consume(action,key,body,signal,onBatch,validate,fetcher){
     const frame=buffer.slice(0,match.index);buffer=buffer.slice(match.index+match[0].length);
     const data=frame.split(/\r?\n/).filter(x=>x.startsWith('data:')).map(x=>x.slice(5).trimStart()).join('\n');
     if(!data)continue;
+    const frameAt=Date.now(),decodeStarted=performance.now();
     const batch=JSON.parse(data);
     if(!['connecting','connected','disconnected','revoked',...(action==='market-events'?['replaced','rate-limited']:[])].includes(batch?.status)||!validate(batch))throw Error('Invalid event relay batch.');
-    if(!signal.aborted)onBatch(batch);
+    if(action==='mirror-events'&&!checkRelay(batch.relayTiming))throw Error('Invalid event relay batch.');
+    if(!signal.aborted){
+     if(action==='mirror-events'&&batch.relayTiming)tradingTrace.record('relay-frame',{status:batch.status,...relayTimingFields(batch.relayTiming,frameAt,Math.max(0,performance.now()-decodeStarted))});
+     onBatch(batch);
+    }
    }
   }
  }finally{signal.removeEventListener('abort',abort);abort();reader.releaseLock();}

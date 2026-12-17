@@ -1,0 +1,15 @@
+# Live communication milestone — COMM-01 (2026-12-17)
+Baseline da9b3f35, shared Babylon instructions 6ae3761. The latest owner report before that candidate observed 1.662 s between provider order timestamps and browser receipt for one entry batch. This is not measured Babylon transport latency; provider and browser clocks may differ. User relay already wakes on events with 25 ms coalescing, so do not assume the protocol is the cause.
+
+## Current batch
+- Shared User Hub timestamps callback entry before provider authorization and synchronous import observation; measure observer and per-consumer fanout elapsed on the server's monotonic clock.
+- Per-browser SSE frame sequence, bounded timing aggregate (first/last hub observation, emit wall time, count and max observer/fanout durations), including heartbeats. Detect sequence gaps/duplicates and mixed version framing; existing unversioned streams remain accepted. A new HTTP stream restarts sequence, **not** provider continuity proof. Existing baseline and recovery required.
+- Client trace captures frame receipt, parsing/validation time, cross-host wall delta (can be negative), server queue durations and projection publication time. Not actual React paint or exact socket arrival. No clock synchronization assumption; no secrets, raw IDs or payloads in new trace fields.
+- Publish projected order/position state and stream diagnostics in one client update rather than two; preserve existing safety, authorization and stale handling. Preserve explicit terminal filled/trail price facts already validated by the provider normalization; do not manufacture absent fields.
+- Measure local reserve/release HTTP duration, separately from existing authorization and provider requests. No additional provider requests or mutation retries. No proxy config changes.
+- Acceptance: synthetic sequence/gap/legacy/heartbeat, bounded data and timing stage tests; full CI. Owner may collect a normal existing Practice scenario trace or read-only activity after deployment; no repeat just for previously accepted trading capability. Compare actual times before proposing transport redesign.
+
+## Next milestones
+COMM-02: measure provider source → Babylon hub observation (clock-dependent), hub → write (same-host), write → browser (clock-dependent), frame → projection, proxy buffering and server event-loop lag. Determine source of long tail before optimizing. Verify actual LAN RTT and clock offsets locally when authorized. Evaluate event-driven market relay and separate rendering workload if measurements justify.
+COMM-03: versioned shared account event retention with scope/epoch/cursor, bounded replay and fresh baseline on any gap, restart or revocation; never replay trading commands. Cross-device reservation push and compatible authorization/reservation consolidation only after explicit guard review and tests.
+Goals: local event delivery p95 <30ms on LAN, auth <20ms, brief interruption recovery <500ms when complete authorized evidence exists, typical provider actions <10 calls. Aspirational, not current measurements. Provider limitations and device auth unchanged.

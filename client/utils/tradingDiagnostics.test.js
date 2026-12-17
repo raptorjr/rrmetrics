@@ -50,3 +50,10 @@ test('native preflight diagnostics expose fixed reason and comparison vocabulary
  r.record('native-preflight',{status:'matched',reason:'native-direct-null-link'});
  const [a,b]=r.report().events;assert.equal(a.reason,'native-order-event');assert.deepEqual(a.reasons,['missing-linked-field']);assert.equal(a.accountId,undefined);assert.equal(b.reason,'native-direct-null-link');
 });
+
+
+test('relay diagnostic timings are bounded numeric fields and never expose raw identities',()=>{
+ const {relayTimingFields}=require('./userRelayTiming'),r=createTradingRecorder();const t={version:1,sequence:2,emittedAt:1200,eventCount:2,firstHubAt:1000,lastHubAt:1100,observerMaxMs:5,fanoutMaxMs:8};
+ r.record('relay-frame',{...relayTimingFields(t,1190,2),secret:'private',accountId:987654321});r.record('relay-projected',{relaySequence:2,durationMs:3});r.record('local-request',{localAction:'reserve',durationMs:4,status:'ok'});
+ const [a,b,c]=r.report().events;assert.equal(a.serverQueueMaxMs,200);assert.equal(a.serverQueueLastMs,100);assert.equal(a.relayWallDeltaMs,-10);assert.equal(b.durationMs,3);assert.equal(c.localAction,'reserve');assert.ok(!/private|987654321/.test(JSON.stringify(r.report())));
+});

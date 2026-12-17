@@ -48,3 +48,12 @@ test('background import shares a broader interactive hub, and Live can reclaim a
  assert.equal(opens,2);assert.equal(sessions.acquire({...input,accounts:[7]},()=>true,()=>{},true),null);
  background.release();replacement.release();sessions.close();
 });
+
+
+test('hub timing isolates synchronous observer and fanout cost for each reader',async()=>{
+ let emit:(target:string,args:unknown)=>void=()=>{},mono=0;const seen:unknown[]=[];
+ const connect:typeof connectUserMirror=async(_token,_ids,_signal,event)=>{emit=event;return {invoke:async()=>{},close:()=>{},isOpen:()=>true};};
+ const sessions=new SharedProjectXUserSessions(connect,()=>1000,()=>mono),input={key:'provider',owner:'owner',sourceId:'one',version:'fixture',token:'fixture',accounts:[7],providerAuthorized:()=>{mono+=2;return true;},observe:()=>{mono+=17;}};
+ const a=sessions.acquire(input,()=>true,(_t,_a,timing)=>{seen.push(timing);mono+=4;})!,b=sessions.acquire(input,()=>true,(_t,_a,timing)=>seen.push(timing))!;await a.ready;await b.ready;
+ emit('GatewayUserOrder',[]);assert.deepEqual(seen,[{hubReceivedAt:1000,observerMs:17,fanoutMs:19},{hubReceivedAt:1000,observerMs:17,fanoutMs:23}]);a.release();b.release();
+});

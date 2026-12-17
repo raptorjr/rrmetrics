@@ -269,7 +269,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
      if(!valid())return;
      if(batch.status==='revoked'||batch.revoked){pauseProvider(s.id,'Provider session unavailable — waiting for journal authentication');return;}
      if(batch.status==='disconnected')terminal=true;
-     const receivedAt=Date.now();if(batch.status==='connected'&&connectedAt===null)connectedAt=receivedAt;
+     const receivedAt=Date.now(),projectionStarted=performance.now();if(batch.status==='connected'&&connectedAt===null)connectedAt=receivedAt;
      const diagnostics=userStreamDiagnostics(health.diagnostics,batch,receivedAt);
      health.connected=batch.status==='connected';
      if(!health.connected)health.baselineReady=false;
@@ -279,14 +279,15 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
      tradingTrace.recordUserBatchRows(tradingTrace,batch);
      if((batch.rejectedOrders??0)>(health.lastTraceRejectedOrders??0))for(const sample of (diagnostics?.orderRejectionSamples??[])){const shape=sample.nested?.data??sample.arguments?.[0];const fields=shape?.fields;tradingTrace.record('order-rejection',{reasons:sample.reasons,rejectedOrders:batch.rejectedOrders,orderStatus:sample.orderStatus,orderType:sample.orderType,argumentCount:sample.argumentCount,limitPriceKind:fields?.limitPrice,stopPriceKind:fields?.stopPrice,trailPriceKind:fields?.trailPrice,parentOrderIdKind:fields?.parentOrderId,linkedOrderIdKind:fields?.linkedOrderId});}
      health.lastTraceRejectedOrders=batch.rejectedOrders??0;
-      patch(s,old=>({userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · '+streamReason(batch.reason),userDiagnostics:userStreamDiagnostics(old.userDiagnostics,batch,receivedAt)}));
+      // Publish the projected book and its stream diagnostics together; no intermediate React update.
      if(batch.status==='connected'&&Array.isArray(batch.orders)&&!batch.orderOverflow){
       if(!s.orderProjection.apply(s.snapshot,batch.orders,receivedAt)){health.unsafe=true;s.orderProjection.reset();}
      }else if(batch.status==='disconnected'||batch.orderOverflow)s.orderProjection.reset();
      if(batch.status==='connected'&&Array.isArray(batch.positions)&&!batch.positionOverflow){
       if(!s.positionProjection.apply(s.snapshot,batch.positions)){health.unsafe=true;s.positionProjection.reset();}
      }else if(batch.status==='disconnected'||batch.positionOverflow)s.positionProjection.reset();
-     patch(s,{snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()});
+     patch(s,old=>({userStream:batch.status==='connected'?'User WebSocket connected':batch.status==='connecting'?'Connecting User stream':'User stream disconnected · '+streamReason(batch.reason),userDiagnostics:userStreamDiagnostics(old.userDiagnostics,batch,receivedAt),snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats()}));
+     if(batch.relayTiming)tradingTrace.record('relay-projected',{relaySequence:batch.relayTiming.sequence,durationMs:Math.max(0,performance.now()-projectionStarted),status:batch.status});
      if(batch.dirty)invalidate(s);
      if(health.connected&&s.managed&&!health.baselineTask){health.baselineTask=true;void maintainManagedBaseline(s,health,controller.signal);}
     });
