@@ -514,7 +514,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   busy=true;
   try{
    const context=await read(),view=nativeCloseState(context,null);
-   if(!active()||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(context.contractId)||!view||view.position.quantity!==(request.retireTargetId==null?1:2)||view.position.providerId!==request.positionId||nativeCloseBookKey(view.position,view.orders)!==request.bookKey)fail('Coordinated close book changed. No order sent.');
+   if(!active()||Object.hasOwn(request,'scenarioBookKey')&&scenarioBookKey(context)!==request.scenarioBookKey||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(context.contractId)||!view||view.position.quantity!==(request.retireTargetId==null?1:2)||view.position.providerId!==request.positionId||nativeCloseBookKey(view.position,view.orders)!==request.bookKey)fail('Coordinated close book changed. No order sent.');
    if(await verifyNativeClose?.(context)!==true||!active())fail('Coordinated close protection changed. No order sent.');
    let marked=false;
    const result=await dispatchCoordinatedClose({context,reviewedKey:exactNativeFingerprint(context),retireTargetId:request.retireTargetId??null,active,authorize:authorizeMutation,now,

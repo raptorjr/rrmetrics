@@ -87,3 +87,33 @@ test('late exact native exit proof annotates stopped scenario without changing s
  assert.equal(result.lateVerification,undefined);assert.equal(late.steps.at(-1).status,'stopped');
  for(const [r,p,d] of [[{...record,sentAt:1001},proof,diagnostic],[record,{...proof,locked:true},diagnostic],[record,proof,{...diagnostic,accountWorkingOrders:1}],[record,{...proof,outcome:'flat-confirmed'},diagnostic],[record,proof,null]])assert.equal(lateScenarioResult(result,key,r,p,d,2100),null);
 });
+
+test('coordinated preset runs one selected-pair reduction and one final close; mismatched survivor stops the run',async()=>{
+ const {COORDINATED_SAMPLE}=require('./practiceAutomatedScenario');
+ const plan=parseAutomatedScenario(COORDINATED_SAMPLE);
+ assert.deepEqual(plan.steps.map(s=>s.op),['nativeEntry','nativeEntry','coordinatedReduction','coordinatedClose']);
+ assert.throws(()=>parseAutomatedScenario(JSON.stringify({...plan,steps:plan.steps.slice(0,-1)})));
+ assert.throws(()=>parseAutomatedScenario(JSON.stringify({...plan,steps:[plan.steps[0],plan.steps[0],...plan.steps.slice(2)]})));
+ for(const wrong of [false,true]){
+  let state={...base},run,last,at=0,mutations=[],parent=20,readCount=0;
+  const trace=createTradingRecorder({wall:()=>at,mono:()=>at});
+  const adapter={locked:()=>false,readBook:async()=>{readCount++;return state;},preview:async a=>{last=a;return preparePracticeCommand({...a,customTag:'rrp-fixture'},state);},
+   submitReviewed:async ticket=>{
+    assert.ok(run.canSend());mutations.push(ticket.route);at+=10;
+    const id=parent;parent+=3;const b=ticket.body,dir=b.side===0?1:-1,distance=id===20?20:40;
+    const o={accountId,contractId,parentOrderId:id,side:1-b.side,size:1,status:1,fillVolume:0};
+    state={...state,positions:[{id:99,accountId,contractId,type:1,size:(state.positions[0]?.size??0)+1,averagePrice:3700}],orders:[...state.orders,{...o,id:id+1,type:4,linkedOrderId:id+2,stopPrice:3700-dir*distance},{...o,id:id+2,type:1,linkedOrderId:id+1,limitPrice:3700+dir*distance}]};
+    return {acknowledged:true,orderId:id};
+   },coordinatedClose:async request=>{
+    assert.ok(run.canSend());assert.equal(request.scenarioBookKey,scenarioBookKey(state));last=request;at+=10;mutations.push(request.kind);
+    if(request.kind==='coordinatedReduction'){
+     assert.equal(request.retireTargetId,22);
+     state={...state,positions:[{...state.positions[0],size:1}],orders:state.orders.filter(o=>o.parentOrderId===(wrong?20:23))};
+    }else{assert.equal(request.retireTargetId,undefined);state={...base};}
+    return {acknowledged:true,requestResults:['acknowledged','acknowledged','acknowledged']};
+   },reconcile:async()=>({locked:false,state,outcome:{nativeUnitEntry:'native-unit-filled',coordinatedReduction:'protected-reduced',coordinatedClose:'protected-flat-confirmed'}[last.kind]})};
+  run=createAutomatedScenario({source:COORDINATED_SAMPLE,adapter,trace,active:()=>true,mark:()=>3700,nativeAttested:true,clock:()=>at});
+  const result=await run.run();assert.equal(result.status,wrong?'stopped':'passed',JSON.stringify(result));assert.deepEqual(mutations,wrong?['Order/place','Order/place','coordinatedReduction']:['Order/place','Order/place','coordinatedReduction','coordinatedClose']);
+  assert.equal(trace.isRecording(),false);assert.equal(readCount,wrong?1:2);
+ }
+});

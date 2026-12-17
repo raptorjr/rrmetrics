@@ -1,7 +1,7 @@
 // Finite, locally initiated Practice scenario orchestration. No transport,
 // credentials, timers that send orders, eval, arbitrary provider routes or retries.
 const {nativeMoveBook,planMove,movePriceValid}=require('./practiceNativeUnitMove');
-const {nativeCloseState,nativeCloseUnitAction}=require('./practiceNormalNativeEntry');
+const {nativeCloseState,nativeCloseUnitAction,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
 const {targetPriceValid}=require('./practiceNativeGroupClose');
 const SCHEMA='rr-practice-automated-v1',MAX_MS=60000;
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -35,8 +35,9 @@ function lateScenarioResult(result,key,record,verified,diagnostic,elapsedAfterSt
  if(diagnostic?.nativeTargetExit!==true||diagnostic.outcome!==verified.outcome||diagnostic.singlePairExitObserved!==true||diagnostic.previousQuantity!==previous||diagnostic.currentQuantity!==quantity||diagnostic.accountWorkingOrders!==2*quantity||diagnostic.accountOpenPositions!==(quantity?1:0))return null;
  return {...result,lateVerification:{outcome:'native-target-filled',elapsedAfterStopMs:Math.round(elapsedAfterStopMs),currentQuantity:quantity,workingOrders:diagnostic.accountWorkingOrders}};
 }
-const ROUTES={marketEntry:'Order/place',marketClose:'Position/closeContract',limitEntry:'Order/place',limitMove:'Order/modify',limitCancel:'Order/cancel',nativeEntry:'Order/place',nativeMove:'Order/modify',nativeExit:'Order/modify'};
-const OUTCOMES={marketEntry:'filled',marketClose:'flat-confirmed',limitEntry:'working',limitMove:'modified',limitCancel:'cancelled',nativeEntry:'native-unit-filled',nativeMove:'native-unit-moved',nativeExit:'native-target-filled'};
+const coordinatedOp=op=>op==='coordinatedReduction'||op==='coordinatedClose';
+const ROUTES={coordinatedReduction:'Position/partialCloseContract',coordinatedClose:'Position/closeContract',marketEntry:'Order/place',marketClose:'Position/closeContract',limitEntry:'Order/place',limitMove:'Order/modify',limitCancel:'Order/cancel',nativeEntry:'Order/place',nativeMove:'Order/modify',nativeExit:'Order/modify'};
+const OUTCOMES={coordinatedReduction:'protected-reduced',coordinatedClose:'protected-flat-confirmed',marketEntry:'filled',marketClose:'flat-confirmed',limitEntry:'working',limitMove:'modified',limitCancel:'cancelled',nativeEntry:'native-unit-filled',nativeMove:'native-unit-moved',nativeExit:'native-target-filled'};
 const plain=o=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.getPrototypeOf(o)===Object.prototype;
 const keys=(o,k)=>plain(o)&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
@@ -47,18 +48,23 @@ function parseAutomatedScenario(source){
  if(typeof source!=='string'||source.length>8000)stop('Scenario must be JSON under 8,000 characters.');
  let p;try{p=JSON.parse(source);}catch{stop('Invalid scenario JSON.');}
  if(!keys(p,['schema','name','steps'])||p.schema!==SCHEMA||typeof p.name!=='string'||!p.name.trim()||p.name.length>100||/[\x00-\x1f\x7f]/.test(p.name)||!Array.isArray(p.steps)||p.steps.length<2||p.steps.length>6)stop('Expected a version 1 automated scenario with 2–6 steps.');
+ // The composite experiment is deliberately limited to a reviewed two-entry,
+ // one-reduction, one-close sequence, not arbitrary scripted mutations.
+ const coordinated=p.steps.some(s=>plain(s)&&coordinatedOp(s.op));
+ if(coordinated&&(p.steps.map(s=>s?.op).join(',')!=='nativeEntry,nativeEntry,coordinatedReduction,coordinatedClose'||p.steps[0].stopTicks===p.steps[1].stopTicks||p.steps[0].targetTicks===p.steps[1].targetTicks))stop('Coordinated scenario requires two distinguishable native entries, one reduction and one close.');
  let state='flat',seen=new Set(),nativeQty=0,nativeSide=null;
  const native=p.steps.some(s=>plain(s)&&['nativeEntry','nativeMove','nativeExit'].includes(s.op));
  for(const s of p.steps){
   if(native){
-   if(!plain(s)||!['nativeEntry','nativeMove','nativeExit'].includes(s.op))stop('Native scenarios cannot mix with ordinary orders.');
+   if(!plain(s)||!['nativeEntry','nativeMove','nativeExit','coordinatedReduction','coordinatedClose'].includes(s.op))stop('Native scenarios cannot mix with ordinary orders.');
    if(s.op==='nativeEntry'){
     if(!keys(s,['op','side','stopTicks','targetTicks'])||!['buy','sell'].includes(s.side)||![s.stopTicks,s.targetTicks].every(n=>Number.isSafeInteger(n)&&n>=100&&n<=500)||nativeQty>=2||seen.has('nativeExit')||nativeSide&&nativeSide!==s.side)stop('Native entry requires same side, 100–500 tick distances and at most two units before exits.');
     nativeSide=s.side;nativeQty++;
    }else if(s.op==='nativeMove'){
     if(!keys(s,['op','exitKind','offsetTicks'])||!['target','stop'].includes(s.exitKind)||!offset(s.offsetTicks)||!nativeQty||seen.has('move-'+s.exitKind)||seen.has('nativeExit'))stop('Native move requires a working pair, one move per exit kind, and 50–200 tick distance.');
     seen.add('move-'+s.exitKind);
-   }else{if(!keys(s,['op'])||!nativeQty)stop('Native exit requires an open native unit.');nativeQty--;seen.add('nativeExit');}
+   }else if(coordinatedOp(s.op)){if(!keys(s,['op'])||nativeQty!==(s.op==='coordinatedReduction'?2:1))stop('Coordinated exit quantity mismatch.');nativeQty--;seen.add('nativeExit');}
+   else{if(!keys(s,['op'])||!nativeQty)stop('Native exit requires an open native unit.');nativeQty--;seen.add('nativeExit');}
    continue;
   }
   if(!plain(s)||!Object.hasOwn(ROUTES,s.op)||seen.has(s.op))stop('Unknown or repeated operation.');
@@ -88,7 +94,7 @@ const sameScope=(a,b)=>a.accountId===b.accountId&&a.contractId===b.contractId&&a
 function compileStep(step,book,mark,{nativeAttested=false}={}){
  const key=scenarioBookKey(book);if(!key)stop('Unexpected account book.');
  let action,limit=null;
- if(['nativeEntry','nativeMove','nativeExit'].includes(step.op)){
+ if(['nativeEntry','nativeMove','nativeExit'].includes(step.op)||coordinatedOp(step.op)){
   if(!nativeAttested||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(book.contractId)||!positive(mark))stop('Native scenario requires attested MGC Practice Auto OCO mode.');
   const native=nativeMoveBook(book),p=native?.shape.position;
   if(step.op==='nativeEntry'){
@@ -96,7 +102,17 @@ function compileStep(step,book,mark,{nativeAttested=false}={}){
    action={kind:'nativeUnitEntry',type:'market',side:step.side,quantity:1,nativeBracketConfirmed:true,brackets:{mode:'auto-oco',stopKind:'fixed',stopTicks:step.stopTicks,targetTicks:step.targetTicks},...(p?{positionId:p.id}:{})};
   }else{
    if(!p)stop('Complete linked native pairs required.');
-   if(step.op==='nativeExit'){
+   if(coordinatedOp(step.op)){
+    const reduction=step.op==='coordinatedReduction';
+    if(p.size!==(reduction?2:1))stop('Coordinated exit quantity mismatch.');
+    // Use the lower filled-parent identity as a deterministic selected pair,
+    // not a price rank or a guess about the broker's lot accounting.
+    const groups=native.units.slice().sort((a,b)=>a.parentId-b.parentId);
+    if(reduction&&(groups[0].target.limitPrice===groups[1].target.limitPrice||groups[0].stop.stopPrice===groups[1].stop.stopPrice))stop('Expected distinguishable native pairs.');
+    const view=nativeCloseState(book,null),bookKey=nativeCloseBookKey(view?.position,view?.orders);
+    if(!bookKey)stop('Coordinated book unavailable.');
+    action={kind:step.op,quantity:1,positionId:p.id,bookKey,...(reduction?{retireTargetId:groups[0].target.id}:{})};
+   }else if(step.op==='nativeExit'){
     action=nativeCloseUnitAction(nativeCloseState(book,mark));if(!action)stop('Bounded native target exit unavailable.');
    }else{
     const dir=p.type===1?1:-1,role=step.exitKind,field=role==='target'?'limitPrice':'stopPrice';
@@ -131,6 +147,14 @@ function compileStep(step,book,mark,{nativeAttested=false}={}){
 }
 function verifiedStep(step,before,after,ack,action){
  if(!scenarioBookKey(after)||!sameScope(before,after))return false;
+ if(coordinatedOp(step.op)){
+  if(step.op==='coordinatedClose')return empty(after);
+  const old=nativeMoveBook(before),next=nativeMoveBook(after),retired=old?.units.find(g=>g.target.id===action.retireTargetId);
+  if(!old||!next||!retired||old.shape.position.size!==2||next.shape.position.size!==1||next.shape.position.id!==old.shape.position.id||next.shape.position.type!==old.shape.position.type)return false;
+  const survivor=old.units.find(g=>g.parentId!==retired.parentId),actual=next.units[0];
+  const childKey=o=>JSON.stringify([o.id,o.parentOrderId,o.linkedOrderId??null,o.type,o.side,o.size,o.fillVolume,o.limitPrice??null,o.stopPrice??null,o.trailPrice??null]);
+  return actual.parentId===survivor.parentId&&childKey(actual.target)===childKey(survivor.target)&&childKey(actual.stop)===childKey(survivor.stop);
+ }
  if(step.op==='nativeEntry'||step.op==='nativeMove'||step.op==='nativeExit'){
   const old=nativeMoveBook(before),next=nativeMoveBook(after),qty=old?.shape.position.size??0;
   if(step.op==='nativeExit'&&qty===1)return empty(after);
@@ -172,15 +196,19 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
     stage='preview';
     trace.record('action',{operation,action:action.kind,quantity:action.quantity,order:action.orderId,position:action.positionId,marketPrice:mark()});
     trace.record('preview-start',{operation,action:action.kind});
-    const reviewed=await adapter.preview(action);check();
+    const composite=coordinatedOp(step.op);
+    if(composite&&typeof adapter.coordinatedClose!=='function')stop('Coordinated Practice scenario unavailable.');
+    // The guarded composite command performs its own fresh exact-book and
+    // filled-parent preflight, then authorizes once before durable dispatch.
+    const reviewed=composite?{route:ROUTES[step.op]}:await adapter.preview(action);check();
     if(reviewed?.route!==ROUTES[step.op])stop('Reviewed operation differs from plan.');
     row.previewMs=Math.round(clock()-at);trace.record('preview-end',{operation,route:reviewed.route,durationMs:row.previewMs});
     stage='confirmation';phase='confirm';if(!canSend())stop('Run or market changed before confirmation.');
     stage='submission';trace.record('submit-start',{operation,route:reviewed.route});
-    const ack=await adapter.submitReviewed(reviewed);phase='reconcile';limit=null;
-    if(ack?.acknowledged!==true)stop('Acknowledgement missing. Do not resend.');
-    row.acknowledged=true;row.preflightMs=ack.timings?.stateMs??null;row.authorizationMs=ack.timings?.authorizationMs??null;row.providerMs=ack.timings?.providerMs??null;
-    trace.record('ack',{operation,acknowledged:true,...ack.timings,actionToAckMs:clock()-at});
+    const ack=composite?await adapter.coordinatedClose(action):await adapter.submitReviewed(reviewed);phase='reconcile';limit=null;
+    if(ack?.acknowledged!==true&&!composite)stop('Acknowledgement missing. Do not resend.');
+    row.acknowledged=ack?.acknowledged===true;row.preflightMs=ack?.timings?.stateMs??null;row.authorizationMs=ack?.timings?.authorizationMs??null;row.providerMs=ack?.timings?.providerMs??null;
+    trace.record('ack',{operation,acknowledged:row.acknowledged,...ack?.timings,actionToAckMs:clock()-at});
     // If stopped while a request was in flight, still attempt the ordinary
     // read-only reconciliation; never send another mutation or auto-clean up.
     stage='verification';const verifyAt=clock();
@@ -193,7 +221,7 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
      if(typeof details.targetRepricedWorking==='boolean')row.targetRepricedWorking=details.targetRepricedWorking;
      tally(row);publish('running',result?.locked?'Waiting for authoritative verification of step '+(i+1)+'.':'Checking step '+(i+1)+' evidence.');
     }});
-    if(v?.locked!==false||v.outcome!==OUTCOMES[step.op]||!verifiedStep(step,book,v.state,ack,action))stop('Unexpected or unverified outcome. Inspect TopstepX.');
+    if(ack?.acknowledged!==true||v?.locked!==false||v.outcome!==OUTCOMES[step.op]||!verifiedStep(step,book,v.state,ack,action))stop('Unexpected or unverified outcome. Inspect TopstepX.');
     row.status='passed';row.outcome=v.outcome;row.verificationMs=Math.round(clock()-verifyAt);tally(row);
     book=v.state;phase='between';publish('running','Step '+(i+1)+' verified.');check();
    }
@@ -219,4 +247,5 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
  return Object.freeze({plan,run,canSend,stop:()=>{stopped=true;},pendingTraceOperation:()=>pendingTraceOperation,finishTrace:()=>finishTrace?.()});
 }
 const SAMPLE=JSON.stringify({schema:SCHEMA,name:'Market entry and close baseline',steps:[{op:'marketEntry',side:'buy'},{op:'marketClose'}]},null,2);
-module.exports={pendingScenarioExitKey,lateScenarioResult,parseAutomatedScenario,scenarioBookKey,compileStep,createAutomatedScenario,SAMPLE,MAX_MS};
+const COORDINATED_SAMPLE=JSON.stringify({schema:SCHEMA,name:'Coordinated market reduction and close (P2)',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedReduction'},{op:'coordinatedClose'}]},null,2);
+module.exports={pendingScenarioExitKey,lateScenarioResult,parseAutomatedScenario,scenarioBookKey,compileStep,createAutomatedScenario,SAMPLE,COORDINATED_SAMPLE,MAX_MS};
