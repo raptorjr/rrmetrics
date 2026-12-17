@@ -515,7 +515,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   try{
    const started=clock(),deadline=now()+PREVIEW_MS;
    const matches=c=>{
-    if(!c||!practiceEligibility(c.accounts,c.accountId)||c.activeContract!==true||!/^CON\\.F\\.US\\.MGC\\.[A-Z]\\d{1,4}$/.test(c.contractId)||Object.hasOwn(request,'scenarioBookKey')&&scenarioBookKey(c)!==request.scenarioBookKey)return false;
+    if(!c||!practiceEligibility(c.accounts,c.accountId)||c.activeContract!==true||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(c.contractId)||Object.hasOwn(request,'scenarioBookKey')&&scenarioBookKey(c)!==request.scenarioBookKey)return false;
     const view=nativeCloseState(c,null);
     return !!view&&view.position.quantity===(request.retireTargetId==null?1:2)&&view.position.providerId===request.positionId&&nativeCloseBookKey(view.position,view.orders)===request.bookKey;
    };
