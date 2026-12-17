@@ -145,3 +145,27 @@ test('partial reduction first verification omits duplicate book only after bound
   assert.equal(r.locked,!passed,mode);assert.equal(reads,['matched','conflict'].includes(mode)?1:2,mode);assert.equal(checks,['legacy','conflict'].includes(mode)?0:1,mode);assert.equal(late,0);assert.equal(sends,3);assert.equal(clears,passed?1:0);
  }
 });
+
+
+test('late partial terminal burst inside bounded local observation overlaps book and starts exactly one provider lookup',async()=>{
+ const {awaitCoordinatedReductionProof}=require('./practiceStreamReceipt');
+ for(const mode of ['immediate','late','absent','generation','conflict','revoked','timer-stall','lookup-conflict']){
+  const f=reduction(0);let elapsed=0,lookups=0,delays=0,lookupAt=null;
+  const pending=f.receipts.map(r=>r.id===f.market.id?{...r,status:6,details:{...r.details,fillVolume:0}}:r);
+  const getView=()=>{
+   if(mode==='generation'&&elapsed>=60)return {...f.view,generation:{}};
+   if(mode==='conflict'&&elapsed>=60)return {...f.view,orderBarrier:f.view.orderBarrier+1,getOrderReceiptsAfter:()=>[...f.receipts,{...f.receipts.at(-1),id:81,seq:f.view.orderBarrier+1}]};
+   const complete=mode==='immediate'||!['absent','timer-stall'].includes(mode)&&elapsed>=75;
+   return {...f.view,getOrderReceiptsAfter:()=>complete?f.receipts:pending};
+  };
+  const run=()=>awaitCoordinatedReductionProof({getView,watermark:f.watermark,ack:f.ack,now:()=>now()+elapsed,clock:()=>elapsed,delay:async ms=>{delays++;elapsed+=mode==='timer-stall'?1000:ms;},assertReady:()=>{if(mode==='revoked'&&elapsed>=60)throw Error('scope revoked');},lookup:async id=>{lookups++;lookupAt=elapsed;assert.equal(id,f.market.id);return mode==='lookup-conflict'?{...f.market,fillVolume:0}:f.market;}});
+  if(mode==='revoked'){await assert.rejects(run(),/scope revoked/);assert.equal(lookups,0);continue;}
+  const proof=await run();
+  const expected=['immediate','late'].includes(mode)?'matched':['conflict','lookup-conflict'].includes(mode)?'conflict':mode==='generation'?'unavailable':'awaiting';
+  assert.equal(proof?.status??proof,expected,mode);
+  assert.equal(lookups,['immediate','late','lookup-conflict'].includes(mode)?1:0,mode);
+  if(mode==='late'){assert.equal(lookupAt,75);assert.equal(nativeExecutionReceipt(f.view,f.watermark,f.ack,f.state,f.evidence,now()+elapsed,proof).status,'matched');}
+  if(mode==='absent'){assert.equal(elapsed,150);assert.equal(delays,10);}
+  if(mode==='timer-stall')assert.equal(delays,1);
+ }
+});

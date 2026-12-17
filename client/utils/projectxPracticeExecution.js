@@ -19,7 +19,7 @@ const {nativeCloseUnitAction,nativeCloseRequest,nativeCloseState,nativeCloseBook
 const {readNativeOrderSet,createPracticeRequestTrace}=require('./practiceNativeOrderReads');
 const {captureNativeMoveWatermark,nativeMoveReceipt}=require('./practiceNativeMoveReceipt');
 const {nativeBatchCapacity}=require('./practiceNativeBatchCapacity');
-const {captureOrderWatermark,observeOrderReceipt,createContinuationCandidate,verifyCoordinatedReductionReceipt}=require('./practiceStreamReceipt');
+const {captureOrderWatermark,observeOrderReceipt,createContinuationCandidate,verifyCoordinatedReductionReceipt,awaitCoordinatedReductionProof}=require('./practiceStreamReceipt');
 const {nativeExecutionReceipt}=require('./practiceNativeExecutionReceipt');
 const {MAX_CHAIN,MAX_CHAIN_AGE_MS,finalChainOutcome,flatChainRecovery}=require('./practicePendingChain');
 // Native bracket attestations keep the established two-snapshot workflow.
@@ -1349,12 +1349,7 @@ async function createPracticeDeviceExecution({username,apiKey,getDeviceToken,acc
  const nativeOptions=(context,nativeMove=false)=>({lookup:lookupNativeParent,read:()=>read(),...(nativeMove&&durable?{lookupMany:async ids=>{ready('reconcile');const rows=await nativeParents.lookup(context,ids);ready('reconcile');return rows;}}:{})});
  const engine=createPracticeExecution({read,signal,now,getTrailMarketPrice,getCloseMarketObservation,getCloseQuoteObservation,getTraceOperation,closeTerminalReceipt:ack=>nativeTargetReceiptWake({record:ack,accountId,contractId,view:readView(),now:now()}),readNativeUnitEvidence,verifyNativeUnit:context=>nativeUnitEntry.verifyUnitPreflight(context,{lookup:id=>durable&&!recovery?verifiedParents.lookup(context,id):lookupNativeParent(id),read:()=>durable&&includeSuspended&&!recovery?readNativeRecheck(context):read()}),confirmNativeUnitState:async context=>{let latest=null;const valid=await nativeUnitEntry.verifyUnitPreflight(context,{lookup:id=>durable&&!recovery?verifiedParents.lookup(context,id):lookupNativeParent(id),read:async()=>{latest=await read();return latest;}});return valid?latest:null;},verifyNativeClose:(context,{nativeMove=false,nativeTarget=false}={})=>nativeGroupClose.verifyNativeClosePreflight(context,{...nativeOptions(context,nativeMove||nativeTarget),...((nativeMove||nativeTarget)&&durable&&includeSuspended&&!recovery?{read:()=>readNativeRecheck(context)}:{})}),...(durable&&includeSuspended&&!recovery?{confirmNativeMoveState:context=>nativeGroupClose.readVerifiedNativeCloseState(context,nativeOptions(context,true)),nativeEntryBaseline:()=>anchorFresh(fullAnchor)?fullAnchor.snapshot:null,coordinatedBaseline:()=>anchorFresh(fullAnchor)?fullAnchor.snapshot:null,confirmCoordinatedState:context=>nativeGroupClose.readVerifiedNativeCloseState(context,{...nativeOptions(context),lookup:id=>verifiedParents.lookup(context,id)}),onNativeVerified:(ack,state,evidence,outcome)=>verifiedParents.finish(ack,state,evidence,outcome),readNativeEntryParent,readEarlyReductionEvidence:async ack=>{
   ready('reconcile');
-  const check=()=>verifyCoordinatedReductionReceipt({getView:readView,watermark:receiptWatermark,ack,lookup:lookupNativeParent,now,returnProof:true});
-  let result=await check();
-  // The user relay can deliver the terminal batch just after acknowledgement.
-  // One bounded read-only grace overlaps the independent direct book reads.
-  // Never repeat an exact lookup or delay mutation dispatch.
-  if(result==='awaiting'){await new Promise(resolve=>setTimeout(resolve,35));ready('reconcile');result=await check();}
+  const result=await awaitCoordinatedReductionProof({getView:readView,watermark:receiptWatermark,ack,lookup:lookupNativeParent,now,assertReady:()=>ready('reconcile')});
   ready('reconcile');
   tradingTrace.record('reduction-evidence',{operation:getTraceOperation?.(),status:result?.status??result,source:'websocket-anchored',stage:'order-evidence'});
   return result;

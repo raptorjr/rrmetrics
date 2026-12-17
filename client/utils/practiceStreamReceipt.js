@@ -94,4 +94,23 @@ async function verifyCoordinatedReductionReceipt({getView,watermark,ack,lookup,n
  if(!row||row.id!==first.orderId||row.accountId!==c.accountId||row.contractId!==c.contractId||row.type!==2||row.side!==(c.positions[0].type===1?1:0)||row.size!==1||row.status!==2||row.fillVolume!==1||row.parentOrderId!=null||row.linkedOrderId!=null||!Number.isFinite(row.filledPrice)||row.filledPrice<=0||Date.parse(row.updateTimestamp)!==first.updatedAt)return 'conflict';
  return returnProof?{...after,filledPrice:row.filledPrice}:'matched';
 }
-module.exports={captureOrderWatermark,observeOrderReceipt,continuationEvidence,createContinuationCandidate,coordinatedReductionReceipt,verifyCoordinatedReductionReceipt};
+// The terminal burst may arrive just after the acknowledgement. Observe
+// only the existing in-memory projection for a short bounded window while
+// the independent direct book and child-history reads run concurrently.
+// An unavailable/conflicting receipt exits immediately; never retry an
+// exact provider lookup. No new subscription, polling request or mutation.
+async function awaitCoordinatedReductionProof({getView,watermark,ack,lookup,now=Date.now,clock=()=>performance.now(),delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),assertReady=()=>{}}){
+ const started=clock(),budget=150,interval=15;
+ for(let attempt=0;attempt<=budget/interval;attempt++){
+  assertReady();
+  if(attempt>0&&clock()-started>budget)return 'awaiting';
+  const result=await verifyCoordinatedReductionReceipt({getView,watermark,ack,lookup,now,returnProof:true});
+  assertReady();
+  if(result!=='awaiting')return result;
+  const remaining=budget-(clock()-started);
+  if(attempt===budget/interval||remaining<=0)return 'awaiting';
+  await delay(Math.min(interval,remaining));
+ }
+ return 'awaiting';
+}
+module.exports={captureOrderWatermark,observeOrderReceipt,continuationEvidence,createContinuationCandidate,coordinatedReductionReceipt,verifyCoordinatedReductionReceipt,awaitCoordinatedReductionProof};
