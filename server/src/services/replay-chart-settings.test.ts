@@ -242,3 +242,15 @@ test('coordinated Practice P2 preset and sanitized result survive owner preferen
   for(const invalid of [JSON.stringify({...plan,steps:plan.steps.slice(0,-1)}),JSON.stringify({...plan,steps:[plan.steps[0],plan.steps[0],...plan.steps.slice(2)]}),source.replace('"coordinatedReduction"','"coordinatedReduction","orderId":1')])assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:invalid,result:null}}),null);
  }finally{db.close();}
 });
+
+
+test('two-entry coordinated full close scenario persists without granting new mutation fields',()=>{
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  const owner='coordinated-multi-owner';db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run(owner,owner+'@example.test','','2026-01-01');
+  const plan={schema:'rr-practice-automated-v1',name:'Full close fixture',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedClose'}]};
+  const source=JSON.stringify(plan);
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:null}})?.practiceScenario,{source,result:null});
+  for(const steps of [[plan.steps[0],plan.steps[2]],[plan.steps[0],plan.steps[1],{...plan.steps[2],orderId:123}],[plan.steps[0],{...plan.steps[1],side:'sell'},plan.steps[2]]])assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:JSON.stringify({...plan,steps}),result:null}}),null);
+ }finally{db.close();}
+});

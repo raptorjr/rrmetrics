@@ -117,3 +117,14 @@ test('coordinated preset runs one selected-pair reduction and one final close; m
   assert.equal(trace.isRecording(),false);assert.equal(readCount,wrong?1:2);
  }
 });
+
+
+test('reviewed two-entry full close scenario compiles exact quantity two and requires flat end',()=>{
+ const plan={schema:'rr-practice-automated-v1',name:'Full native close fixture',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedClose'}]};
+ assert.equal(parseAutomatedScenario(JSON.stringify(plan)).steps.length,3);
+ for(const steps of [[plan.steps[0],plan.steps[2]],[plan.steps[0],plan.steps[1],{...plan.steps[2],quantity:2}],[plan.steps[0],{...plan.steps[1],side:'sell'},plan.steps[2]]])assert.throws(()=>parseAutomatedScenario(JSON.stringify({...plan,steps})));
+ const pair=(id,parent,stopPrice,limitPrice)=>[{id,accountId,contractId,parentOrderId:parent,side:1,size:1,status:1,fillVolume:0,type:4,linkedOrderId:id+1,stopPrice},{id:id+1,accountId,contractId,parentOrderId:parent,side:1,size:1,status:1,fillVolume:0,type:1,linkedOrderId:id,limitPrice}];
+ const book={...base,positions:[{id:99,accountId,contractId,type:1,size:2,averagePrice:3700}],orders:[...pair(21,20,3680,3720),...pair(31,30,3660,3740)]};
+ const a=compileStep(plan.steps[2],book,3700,{nativeAttested:true}).action;
+ assert.equal(a.quantity,2);assert.equal(a.kind,'coordinatedClose');assert.equal(Object.hasOwn(a,'retireTargetId'),false);assert.equal(a.scenarioBookKey,scenarioBookKey(book));
+});

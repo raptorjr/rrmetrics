@@ -227,3 +227,73 @@ test('coordinated reduction overlaps exact closing-market proof without releasin
   if(reads===2)assert.ok(events.indexOf('market-end')<events.indexOf('book-2'));
  }
 });
+
+
+test('explicit two-unit coordinated full close persists all five exact intents and proves every child cancelled',async()=>{
+ const {validCoordinatedRecovery,coordinatedRecoveryRecord}=require('./practiceCoordinatedCloseExperiment');
+ for(const side of [0,1]){
+  const {c,key}=twoUnitFixture(side),flat={...c,positions:[],orders:[]},terminal=c.orders.map(o=>({...o,status:3}));
+  assert.equal(planCoordinatedClose(c,key),null);
+  const plan=planCoordinatedClose(c,key,null,2);
+  assert.equal(plan.schema,'rr-native-coordinated-multi-close-v3');
+  assert.deepEqual(plan.requests,[{route:'Position/closeContract',body:{accountId,contractId}},...[12,11,22,21].map(orderId=>({route:'Order/cancel',body:{accountId,orderId}}))]);
+  const saved=[],sent=[],resolvers=[];
+  const pending=dispatchCoordinatedClose({context:c,reviewedKey:key,fullQuantity:2,active:()=>true,authorize:async()=>true,now,
+   persist:r=>{saved.push(r);return true;},send:(route,body)=>{assert.deepEqual(saved[0].results,Array(5).fill('pending'));sent.push({route,body});return new Promise(resolve=>resolvers.push(resolve));}});
+  await Promise.resolve();await Promise.resolve();
+  assert.equal(sent.length,5);assert.equal(saved.length,1);
+  for(const resolve of resolvers.reverse())resolve({success:true,errorCode:0});
+  const result=await pending,r=result.record,ack=coordinatedRecoveryRecord(r);
+  assert.equal(saved.length,6);assert.equal(validCoordinatedRecovery(ack),true);
+  assert.equal(assessCoordinatedClose(r,flat,terminal,flat),'verified-flat');
+  assert.equal(assessCoordinatedClose(r,flat,terminal.slice(1),flat),'unresolved');
+  assert.equal(assessCoordinatedClose(r,flat,[{...terminal[0],status:2,fillVolume:1},...terminal.slice(1)],flat),'flat-needs-recovery');
+  assert.equal(assessCoordinatedClose({...r,results:['unknown',...r.results.slice(1)]},flat,terminal,flat),'flat-needs-recovery');
+  assert.equal(assessCoordinatedClose(r,flat,terminal,{...flat,orders:[c.orders[3]]}),'unresolved');
+  assert.equal(validCoordinatedRecovery({...ack,coordinatedClose:{...ack.coordinatedClose,results:ack.coordinatedClose.results.slice(1)}}),false);
+  assert.equal(validCoordinatedRecovery({...ack,coordinatedClose:{...ack.coordinatedClose,requests:ack.coordinatedClose.requests.slice(0,3)}}),false);
+  assert.equal(validCoordinatedRecovery({...ack,coordinatedClose:{...ack.coordinatedClose,schema:'rr-native-coordinated-close-v1'}}),false);
+ }
+});
+
+test('two-unit full close engine requires reviewed scenario, independent final flat book and exact terminal evidence',async()=>{
+ const {createPracticeExecution,validRecoveryRecord}=require('./projectxPracticeExecution');
+ const {nativeCloseState,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
+ const {scenarioBookKey}=require('./practiceAutomatedScenario');
+ const {c}=twoUnitFixture(),view=nativeCloseState(c,null),flat={...c,positions:[],orders:[]},terminal=c.orders.map(o=>({...o,status:3}));
+ const request={positionId:view.position.providerId,quantity:2,bookKey:nativeCloseBookKey(view.position,view.orders),scenarioBookKey:scenarioBookKey(c)};
+ assert.ok(request.scenarioBookKey);
+ let current=c,stored=null,sends=0,clears=0;
+ const options={read:async()=>current,durable:true,now,verifyNativeClose:async()=>true,authorizeMutation:async()=>true,
+  beforeSend:r=>{assert.equal(stored,null);stored=r;},onAcknowledged:r=>{stored=r;},onVerified:()=>{clears++;stored=null;},readProtectedCloseEvidence:async()=>terminal,
+  send:async()=>{assert.ok(validRecoveryRecord(stored,accountId,contractId,now()));sends++;return {success:true,errorCode:0};}};
+ const engine=createPracticeExecution(options);
+ const {scenarioBookKey:ignored,...ordinary}=request;
+ await assert.rejects(engine.coordinatedCloseExperiment(ordinary),/reviewed Practice scenario/);
+ await assert.rejects(engine.coordinatedCloseExperiment({...request,scenarioBookKey:'changed'}),/book changed/);
+ assert.equal(sends,0);
+ await engine.coordinatedCloseExperiment(request);
+ assert.equal(sends,5);assert.equal(engine.locked(),true);assert.equal(validRecoveryRecord(stored,accountId,contractId,now()),true);
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ current=flat;
+ const recovered=createPracticeExecution({...options,recovery:stored});
+ const result=await recovered.reconcile({release:true});assert.equal(result.outcome,'protected-flat-confirmed');assert.equal(result.locked,false);assert.equal(sends,5);assert.equal(clears,1);
+});
+
+test('two-unit coordinated snapshot verification never releases before every exact child and final book agree',async()=>{
+ const {createPracticeExecution}=require('./projectxPracticeExecution'),{nativeCloseState,nativeCloseBookKey}=require('./practiceNormalNativeEntry'),{scenarioBookKey}=require('./practiceAutomatedScenario');
+ for(const mode of ['success','missing-child','competing-fill','changed-final']){
+  const {c}=twoUnitFixture(),v=nativeCloseState(c,null),flat={...c,positions:[],orders:[]},terminal=c.orders.map(o=>({...o,status:3}));
+  const request={positionId:v.position.providerId,quantity:2,bookKey:nativeCloseBookKey(v.position,v.orders),scenarioBookKey:scenarioBookKey(c)};
+  let verifying=false,reads=0,sends=0,clears=0;
+  const engine=createPracticeExecution({durable:true,nativeSnapshotEvidence:true,now,verifyNativeClose:async()=>true,
+   read:async()=>{if(!verifying)return c;reads++;return mode==='changed-final'&&reads===2?{...flat,orders:[c.orders[0]]}:flat;},
+   readCoordinatedTerminalEvidence:async()=>mode==='missing-child'?terminal.slice(1):mode==='competing-fill'?[{...terminal[0],status:2,fillVolume:1},...terminal.slice(1)]:terminal,
+   authorizeMutation:async()=>true,beforeSend:()=>{},onAcknowledged:()=>{},onVerified:()=>clears++,send:async()=>{sends++;return {success:true,errorCode:0};}});
+  await engine.coordinatedCloseExperiment(request);verifying=true;
+  const r=await engine.reconcile({release:true});
+  assert.equal(r.locked,mode!=='success',mode);assert.equal(r.outcome,mode==='success'?'protected-flat-confirmed':null,mode);
+  assert.equal(sends,5);assert.equal(clears,mode==='success'?1:0);
+  if(mode==='success'||mode==='changed-final')assert.equal(reads,2);
+ }
+});
