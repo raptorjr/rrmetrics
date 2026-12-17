@@ -15,12 +15,15 @@ function validUnit(c,b,{allowLegacyUnsigned=true}={}){
  const book=shape(c);
  return book.status==='flat'||book.status==='candidate'&&book.position.size<3&&positive(book.position.averagePrice)&&book.position.type===(b.side===0?1:2)&&book.groups.every(linked);
 }
-async function verifyUnitPreflight(c,{lookup,read}){
+async function verifyUnitParents(c,{lookup}){
  if(c.activeContract!==true)return false;
  const book=shape(c);
  if(book.status!=='flat'&&(book.status!=='candidate'||!book.groups.every(linked)||book.position.size>=3))return false;
- for(const g of book.groups)if(!parentMatches(await lookup(g.parentId),g,c,book.position))return false;
- return fingerprint(c)===fingerprint(await read());
+ const parents=await Promise.all(book.groups.map(g=>lookup(g.parentId)));
+ return book.groups.every((g,i)=>parentMatches(parents[i],g,c,book.position));
+}
+async function verifyUnitPreflight(c,options){
+ return await verifyUnitParents(c,options)&&fingerprint(c)===fingerprint(await options.read());
 }
 function parentEvidence(ack,row){
  const c=ack.context,b=ack.command.body;
@@ -61,4 +64,4 @@ function verifiedStandbyRecord(ack,state,evidence){
  if(!g)return null;
  return {accountId:state.accountId,contractId:state.contractId,positionId:book.position.id,parentId,stopId:g.stop.id,stopPrice:g.stop.stopPrice,targetId:g.target.id,targetPrice:g.target.limitPrice};
 }
-module.exports={nativeUnit,validUnit,verifyUnitPreflight,assessUnit,unitDiagnostic,verifiedStandbyRecord,STANDBY_TICKS};
+module.exports={nativeUnit,validUnit,verifyUnitParents,verifyUnitPreflight,assessUnit,unitDiagnostic,verifiedStandbyRecord,STANDBY_TICKS};

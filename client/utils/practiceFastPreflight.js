@@ -1,5 +1,6 @@
 const {comparePracticeStream}=require('./practiceStreamComparison');
 const {nativeMoveBook}=require('./practiceNativeUnitMove');
+const {groupShape}=require('./practiceNativeGroupInspector');
 const MAX_ANCHOR_MS=15000,MAX_BASELINE_MS=15000,MAX_RELAY_MS=10000,MAX_CONTRACT_MS=60000;
 function healthy(view){
  return !!view&&view.mode==='websocket'&&view.userStream==='User WebSocket connected'&&view.stale===false&&view.baselineReady===true&&view.unsafe===false&&view.generation!=null&&Number.isSafeInteger(view.diagnostics?.counts?.account)&&view.diagnostics.counts.account>=0&&Number.isSafeInteger(view.diagnostics.subscribedAccountCount)&&view.diagnostics.subscribedAccountCount>0;
@@ -87,6 +88,17 @@ function createPracticeFastPreflight({getView,now=Date.now}){
   };
   return valid()?{context:a.context,valid,source:'native-direct'}:null;
  }
- return {capture,clear,candidate,nativeCandidate,reason:()=>lastReason};
+ // Only reuse the exact reviewed direct context with an unchanged complete
+ // stream book. A historical parent check and authorization are separate.
+ function nativeReviewedCandidate(reviewed){
+  const a=anchor;
+  if(!a?.nativeStable||a.context!==reviewed||reviewed.activeContract!==true||!['flat','candidate'].includes(groupShape(reviewed).status))return null;
+  const valid=()=>{
+   const v=getView?.(),at=now();
+   return anchor===a&&at>=a.start&&at-a.start<=MAX_ANCHOR_MS&&healthy(v)&&v.generation===a.generation&&v.diagnostics.counts.account===a.accountEvents&&v.diagnostics.counts?.position===a.positionEvents&&v.orderBarrier===a.orderBarrier&&matchingView(v,a.context,at);
+  };
+  return valid()?{context:a.context,valid,source:'native-direct'}:null;
+ }
+ return {capture,clear,candidate,nativeCandidate,nativeReviewedCandidate,reason:()=>lastReason};
 }
 module.exports={createPracticeFastPreflight,ordinaryFastAction,matchingView,MAX_ANCHOR_MS};

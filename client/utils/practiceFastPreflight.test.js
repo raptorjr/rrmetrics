@@ -47,3 +47,25 @@ test('a fresh independently eligible background REST book can renew the stream f
  }
  t=at+60001;assert.equal(candidate.valid(),false);assert.equal(fast.candidate(next),null);
 });
+
+test('reviewed native books require the same direct object, stable generation, complete stream and event barriers',()=>{
+ let t=at,v;
+ const native={...context,orders:[],positions:[]};
+ const initial={...view,orderBarrier:3,diagnostics:{...view.diagnostics,counts:{account:0,position:0}},snapshot:{...view.snapshot,snapshots:[{...row,orders:[]}]}};
+ v=initial;
+ const fast=createPracticeFastPreflight({getView:()=>v,now:()=>t});
+ fast.capture(native,t,v,v);const proof=fast.nativeReviewedCandidate(native);
+ assert.ok(proof);assert.equal(proof.context,native);assert.equal(fast.nativeReviewedCandidate({...native}),null);
+ for(const patch of [{orderBarrier:4},{generation:{}},{unsafe:true},{diagnostics:{...initial.diagnostics,counts:{account:0,position:1}}},{diagnostics:{...initial.diagnostics,counts:{account:1,position:0}}},{snapshot:{...initial.snapshot,snapshots:[{...row,orderCoverage:'open-only',orders:[]}]}},{snapshot:{...initial.snapshot,accounts:[{...account,canTrade:false}]}},{snapshot:{...initial.snapshot,snapshots:[row]}}]){
+  v={...initial,...patch};assert.equal(proof.valid(),false);assert.equal(fast.nativeReviewedCandidate(native),null);
+ }
+ v=initial;t+=15001;assert.equal(proof.valid(),false);
+ t=at;fast.capture(native,t,{...initial,orderBarrier:2},initial);assert.equal(fast.nativeReviewedCandidate(native),null);
+ const position={id:77,accountId,contractId,type:1,size:1,averagePrice:100};
+ const stop={...order,id:11,side:1,type:4,size:1,limitPrice:null,stopPrice:90,parentOrderId:10},target={...order,id:12,side:1,size:1,limitPrice:110,parentOrderId:10,linkedOrderId:11};
+ const linked={...native,orders:[stop,target],positions:[position]};
+ v={...initial,snapshot:{...initial.snapshot,snapshots:[{...row,orders:linked.orders.map(o=>({...o,side:'Sell'})),positions:[{...position,side:'Long'}]}]}};
+ fast.capture(linked,t,v,v);assert.ok(fast.nativeReviewedCandidate(linked));
+ v={...v,snapshot:{...v.snapshot,snapshots:[{...v.snapshot.snapshots[0],orders:[{...stop,side:'Sell',stopPrice:91},{...target,side:'Sell'}]}]}};
+ assert.equal(fast.nativeReviewedCandidate(linked),null);
+});
