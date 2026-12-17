@@ -44,3 +44,9 @@ test('bounded diagnostic tail captures delayed evidence and cannot stop a newer 
  r.start();finish();assert.equal(r.isRecording(),true);r.deferStop(1000);const expire=timer;at+=1000;expire();assert.equal(r.isRecording(),false);
  r.start();expire();assert.equal(r.isRecording(),true);r.stop();
 });
+
+test('native preflight diagnostics expose fixed reason and comparison vocabulary only',()=>{
+ const r=createTradingRecorder();r.record('native-preflight',{operation:2,status:'different',reason:'native-order-event',reasons:['missing-linked-field','secret'],accountId:12345678});
+ r.record('native-preflight',{status:'matched',reason:'native-direct-null-link'});
+ const [a,b]=r.report().events;assert.equal(a.reason,'native-order-event');assert.deepEqual(a.reasons,['missing-linked-field']);assert.equal(a.accountId,undefined);assert.equal(b.reason,'native-direct-null-link');
+});

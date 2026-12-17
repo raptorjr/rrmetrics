@@ -5,16 +5,46 @@ const MAX_ANCHOR_MS=15000,MAX_BASELINE_MS=15000,MAX_RELAY_MS=10000,MAX_CONTRACT_
 function healthy(view){
  return !!view&&view.mode==='websocket'&&view.userStream==='User WebSocket connected'&&view.stale===false&&view.baselineReady===true&&view.unsafe===false&&view.generation!=null&&Number.isSafeInteger(view.diagnostics?.counts?.account)&&view.diagnostics.counts.account>=0&&Number.isSafeInteger(view.diagnostics.subscribedAccountCount)&&view.diagnostics.subscribedAccountCount>0;
 }
-function matchingView(view,context,now){
- if(!healthy(view))return false;
+function matchingReport(view,context,now){
+ if(!healthy(view))return {status:'stream unavailable',reason:'native-stream-unavailable'};
  const account=view.snapshot?.accounts?.filter(a=>a.id===context.accountId);
  const direct=context.accounts?.filter(a=>a.id===context.accountId);
- if(account?.length!==1||direct?.length!==1||account[0].monitored===false||account[0].canTrade!==true||account[0].name!==direct[0].name||direct[0].simulated!==true||direct[0].canTrade!==true||direct[0].isVisible!==true)return false;
+ if(account?.length!==1||direct?.length!==1||account[0].monitored===false||account[0].canTrade!==true||account[0].name!==direct[0].name||direct[0].simulated!==true||direct[0].canTrade!==true||direct[0].isVisible!==true)return {status:'different',reason:'native-account-eligibility'};
  const monitored=view.snapshot.accounts.filter(a=>a.monitored!==false).length;
  const accountAge=now-view.snapshot.accountReceivedAt;
- if(!Number.isFinite(accountAge)||accountAge<0||accountAge>MAX_BASELINE_MS||view.diagnostics.subscribedAccountCount!==monitored)return false;
+ if(!Number.isFinite(accountAge)||accountAge<0||accountAge>MAX_BASELINE_MS||view.diagnostics.subscribedAccountCount!==monitored)return {status:'stream stale',reason:'native-account-freshness'};
  const report=comparePracticeStream(view,context,now);
- return report.status==='matched'&&report.ageMs<=MAX_BASELINE_MS&&report.relayAgeMs<=MAX_RELAY_MS;
+ return report.status==='matched'&&(report.ageMs>MAX_BASELINE_MS||report.relayAgeMs>MAX_RELAY_MS)?{...report,status:'stream stale',reason:'native-book-freshness'}:report;
+}
+function matchingView(view,context,now){return matchingReport(view,context,now).status==='matched';}
+// This is not generic inference of a missing link. On a stable direct
+// anchor, a one-sided native pair may have an omitted reciprocal field in
+// the projected event. Only carry an independently observed explicit null
+// from the same direct row, with the other child explicitly linking to it
+// in BOTH books. Never complete missing parent IDs, non-null links, fills,
+// conflicting values, or arbitrary ordinary orders. The full comparison
+// still verifies every order and position after this narrow normalization.
+function nativeMatchingReport(view,context,now){
+ const original=matchingReport(view,context,now);
+ if(original.status!=='stream incomplete'||!original.reasons?.includes('missing-linked-field'))return original;
+ const shape=groupShape(context);
+ if(shape.status!=='candidate')return original;
+ const rows=view.snapshot?.snapshots,book=rows?.find(r=>r.accountId===context.accountId);
+ if(!Array.isArray(book?.orders))return original;
+ const projected=new Map(book.orders.map(o=>[o.id,o]));
+ if(projected.size!==book.orders.length)return original;
+ const patched=new Set();
+ const orders=book.orders.map(o=>{
+  if(Object.hasOwn(o,'linkedOrderId'))return o;
+  const g=shape.groups.find(g=>g.stop.id===o.id||g.target.id===o.id);
+  if(!g)return o;
+  const direct=g.stop.id===o.id?g.stop:g.target,sibling=direct===g.stop?g.target:g.stop,other=projected.get(sibling.id);
+  if(direct.linkedOrderId!==null||!Object.hasOwn(direct,'linkedOrderId')||o.parentOrderId!==g.parentId||sibling.linkedOrderId!==o.id||other?.parentOrderId!==g.parentId||other.linkedOrderId!==o.id)return o;
+  patched.add(o.id);return {...o,linkedOrderId:null};
+ });
+ if(!patched.size)return original;
+ const report=matchingReport({...view,snapshot:{...view.snapshot,snapshots:rows.map(r=>r===book?{...r,orders}:r)}},context,now);
+ return report.status==='matched'?{...report,reason:'native-direct-null-link'}:report;
 }
 function ordinaryFastAction(action,c){
  if(!c||c.activeContract!==true||c.positions.length!==0||action?.brackets!==undefined||action?.positionId!==undefined)return false;
@@ -39,15 +69,19 @@ function mirrorContext(view,original,now){
  const context={...original,orders,positions:[]};
  return matchingView({...view,snapshot:raw},context,now)&&matchingView(view,context,now)?context:null;
 }
-function createPracticeFastPreflight({getView,now=Date.now}){
- let anchor=null,lastReason='no recent direct anchor';
- const clear=()=>{anchor=null;lastReason='no recent direct anchor';};
+function createPracticeFastPreflight({getView,now=Date.now,observeNative=()=>{}}){
+ let anchor=null,lastReason='no recent direct anchor',captureReason='native-no-anchor';
+ const clear=()=>{anchor=null;lastReason='no recent direct anchor';captureReason='native-no-anchor';};
  function capture(context,start,before,after){
   clear();
-  if(!healthy(before)||!healthy(after)||before.generation!==after.generation||before.diagnostics.counts.account!==after.diagnostics.counts.account||!Number.isFinite(start)||now()<start||now()-start>MAX_ANCHOR_MS)return;
+  if(!healthy(before)||!healthy(after)){captureReason='native-stream-unavailable';return;}
+  if(before.generation!==after.generation){captureReason='native-generation-changed';return;}
+  if(before.diagnostics.counts.account!==after.diagnostics.counts.account){captureReason='native-account-event';return;}
+  if(!Number.isFinite(start)||now()<start||now()-start>MAX_ANCHOR_MS){captureReason='native-anchor-expired';return;}
   const orderBarrier=after.orderBarrier,positionEvents=after.diagnostics.counts?.position;
   const nativeStable=Number.isSafeInteger(orderBarrier)&&orderBarrier>=0&&before.orderBarrier===orderBarrier&&Number.isSafeInteger(positionEvents)&&positionEvents>=0&&before.diagnostics.counts?.position===positionEvents;
   anchor={context,start,generation:after.generation,accountEvents:after.diagnostics.counts.account,orderBarrier,positionEvents,nativeStable};
+  captureReason=nativeStable?'native-anchor-captured':'native-events-during-read';
  }
  function candidate(action){
   const a=anchor,view=getView?.(),at=now();
@@ -92,10 +126,21 @@ function createPracticeFastPreflight({getView,now=Date.now}){
  // stream book. A historical parent check and authorization are separate.
  function nativeReviewedCandidate(reviewed){
   const a=anchor;
-  if(!a?.nativeStable||a.context!==reviewed||reviewed.activeContract!==true||!['flat','candidate'].includes(groupShape(reviewed).status))return null;
+  let last=null;
+  const report=r=>{const key=JSON.stringify(r);if(key!==last){last=key;try{observeNative(r);}catch{}}return r.status==='matched';};
+  const rejected=reason=>report({status:'different',reason});
+  if(!a?.nativeStable){rejected(captureReason);return null;}
+  if(a.context!==reviewed||reviewed.activeContract!==true||!['flat','candidate'].includes(groupShape(reviewed).status)){rejected('native-reviewed-book');return null;}
   const valid=()=>{
    const v=getView?.(),at=now();
-   return anchor===a&&at>=a.start&&at-a.start<=MAX_ANCHOR_MS&&healthy(v)&&v.generation===a.generation&&v.diagnostics.counts.account===a.accountEvents&&v.diagnostics.counts?.position===a.positionEvents&&v.orderBarrier===a.orderBarrier&&matchingView(v,a.context,at);
+   if(anchor!==a)return rejected('native-anchor-changed');
+   if(at<a.start||at-a.start>MAX_ANCHOR_MS)return rejected('native-anchor-expired');
+   if(!healthy(v))return rejected('native-stream-unavailable');
+   if(v.generation!==a.generation)return rejected('native-generation-changed');
+   if(v.diagnostics.counts.account!==a.accountEvents)return rejected('native-account-event');
+   if(v.diagnostics.counts?.position!==a.positionEvents)return rejected('native-position-event');
+   if(v.orderBarrier!==a.orderBarrier)return rejected('native-order-event');
+   return report(nativeMatchingReport(v,a.context,at));
   };
   return valid()?{context:a.context,valid,source:'native-direct'}:null;
  }

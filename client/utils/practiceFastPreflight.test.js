@@ -69,3 +69,28 @@ test('reviewed native books require the same direct object, stable generation, c
  v={...v,snapshot:{...v.snapshot,snapshots:[{...v.snapshot.snapshots[0],orders:[{...stop,side:'Sell',stopPrice:91},{...target,side:'Sell'}]}]}};
  assert.equal(fast.nativeReviewedCandidate(linked),null);
 });
+
+test('native anchor can corroborate an omitted null reciprocal link only from the exact stable direct pair',()=>{
+ const pos={id:77,accountId,contractId,type:1,size:1,averagePrice:100};
+ const stop={...order,id:11,side:1,type:4,size:1,limitPrice:null,stopPrice:90,parentOrderId:10,linkedOrderId:null};
+ const target={...order,id:12,side:1,size:1,limitPrice:110,parentOrderId:10,linkedOrderId:11};
+ const linked={...context,orders:[stop,target],positions:[pos]};
+ const projectedStop={...stop,side:'Sell'};delete projectedStop.linkedOrderId;
+ const projectedTarget={...target,side:'Sell'};
+ const initial={...view,orderBarrier:8,diagnostics:{...view.diagnostics,counts:{account:1,position:1}},snapshot:{...view.snapshot,snapshots:[{...row,orders:[projectedStop,projectedTarget],positions:[{...pos,side:'Long'}]}]}};
+ let v=initial;const reports=[];
+ const fast=createPracticeFastPreflight({getView:()=>v,now:()=>at,observeNative:r=>reports.push(r)});
+ fast.capture(linked,at,v,v);
+ const proof=fast.nativeReviewedCandidate(linked);assert.ok(proof);assert.equal(proof.valid(),true);assert.equal(reports.at(-1).reason,'native-direct-null-link');
+ assert.equal(require('./practiceFastPreflight').matchingView(v,linked,at),false,'ordinary comparison must still reject missing fields');
+ for(const orders of [[{...projectedStop,linkedOrderId:999},projectedTarget],[projectedStop,{...projectedTarget,linkedOrderId:null}],[{...projectedStop,parentOrderId:undefined},projectedTarget],[{...projectedStop,fillVolume:null},projectedTarget],[{...projectedStop,stopPrice:91},projectedTarget],[projectedStop,{...projectedTarget,linkedOrderId:undefined}]]){
+  v={...initial,snapshot:{...initial.snapshot,snapshots:[{...initial.snapshot.snapshots[0],orders}]}};
+  assert.equal(proof.valid(),false);assert.equal(fast.nativeReviewedCandidate(linked),null);
+ }
+ v={...initial,orderBarrier:9};assert.equal(proof.valid(),false);assert.equal(reports.at(-1).reason,'native-order-event');
+ v=initial;
+ for(const change of [{linkedOrderId:12},{linkedOrderId:undefined}]){
+  const changed={...linked,orders:[{...stop,...change},target]};fast.capture(changed,at,v,v);assert.equal(fast.nativeReviewedCandidate(changed),null);
+ }
+ fast.capture(linked,at,{...initial,orderBarrier:7},initial);assert.equal(fast.nativeReviewedCandidate(linked),null);assert.equal(reports.at(-1).reason,'native-events-during-read');
+});
