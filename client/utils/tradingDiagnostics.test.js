@@ -57,3 +57,12 @@ test('relay diagnostic timings are bounded numeric fields and never expose raw i
  r.record('relay-frame',{...relayTimingFields(t,1190,2),secret:'private',accountId:987654321});r.record('relay-projected',{relaySequence:2,durationMs:3});r.record('local-request',{localAction:'reserve',durationMs:4,status:'ok'});
  const [a,b,c]=r.report().events;assert.equal(a.serverQueueMaxMs,200);assert.equal(a.serverQueueLastMs,100);assert.equal(a.relayWallDeltaMs,-10);assert.equal(b.durationMs,3);assert.equal(c.localAction,'reserve');assert.ok(!/private|987654321/.test(JSON.stringify(r.report())));
 });
+
+
+test('local timing only accepts bounded numeric headers; absent instrumentation is harmless',()=>{
+ const {localTimingFields}=require('./tradingDiagnostics');
+ assert.deepEqual(localTimingFields(new Response('{}',{headers:{'X-RR-Server-Ms':'3.125','X-RR-Handler-Ms':'1.000'}})),{serverMs:3.125,handlerMs:1});
+ assert.deepEqual(localTimingFields({headers:{get:()=>null}}),{});
+ for(const value of ['-1','Infinity','0x10','private','1e3','999999999',''])assert.deepEqual(localTimingFields({headers:{get:()=>value}}),{});
+ const r=createTradingRecorder();r.record('local-request',{localAction:'reserve',serverMs:3,handlerMs:1});assert.equal(r.report().events[0].serverMs,3);
+});

@@ -3,7 +3,7 @@
 const ROUTES=new Set(['Auth/loginKey','Account/search','Contract/searchById','Order/v2/query','Order/searchOpen','Position/searchOpen','Order/searchById','Order/search','Trade/search','Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract']);
 const KINDS=new Set(['place','modify','modifyTrail','cancel','close','partialClose','breakeven','protectedAdd','protectedReduce','protectedClose','nativeGroupClose','nativeGroupReduce','nativeTargetExit','nativeUnitEntry','nativeUnitMove']);
 const OUTCOMES=new Set(['working','modified','cancelled','filled','flat-confirmed','partially-filled-working','partially-filled-terminal','protected-reduced','protected-increased','protected-flat-confirmed','native-target-filled','native-unit-filled','native-unit-moved','native-batch-moved','native-position-closed','rejected','expired','reduced','cancelled-with-linked-orders']);
-const NUM=['durationMs','request','operation','quantity','size','type','statusCode','fillVolume','orderCount','positionCount','tradeCount','rejectedOrders','rejectedPositions','rejectedTrades','unrecognizedCount','accountEventCount','tradeEventCount','orderConflicts','positionConflicts','orderRejected','positionRejected','eventAgeMs','relayAgeMs','ageMs','previewMs','stateMs','authorizationMs','providerMs','totalMs','actionToAckMs','gestureToAckMs','verificationMs','gestureToVerificationMs','verificationAttempts','previousQuantity','currentQuantity','verifiedGroups','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','targetFillOffsetTicks','originalLimitOffsetTicks','attempt','delayMs','marketAgeMs','marketPrice','lastPrice','bid','ask','sourceMs','generation','receivedAt','orderStatus','orderType','argumentCount','relaySequence','relayEventCount','relayEmittedAt','clientFrameAt','decodeMs','relayWallDeltaMs','hubFirstAt','hubLastAt','observerMaxMs','fanoutMaxMs','serverQueueMaxMs','serverQueueLastMs','completedSteps','totalSteps','limitPrice','previousLimitPrice','stopPrice','filledPrice','averagePrice'];
+const NUM=['durationMs','request','operation','quantity','size','type','statusCode','fillVolume','orderCount','positionCount','tradeCount','rejectedOrders','rejectedPositions','rejectedTrades','unrecognizedCount','accountEventCount','tradeEventCount','orderConflicts','positionConflicts','orderRejected','positionRejected','eventAgeMs','relayAgeMs','ageMs','previewMs','stateMs','authorizationMs','providerMs','totalMs','actionToAckMs','gestureToAckMs','verificationMs','gestureToVerificationMs','verificationAttempts','previousQuantity','currentQuantity','verifiedGroups','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','targetFillOffsetTicks','originalLimitOffsetTicks','attempt','delayMs','marketAgeMs','marketPrice','lastPrice','bid','ask','sourceMs','generation','receivedAt','orderStatus','orderType','argumentCount','relaySequence','relayEventCount','relayEmittedAt','clientFrameAt','decodeMs','relayWallDeltaMs','hubFirstAt','hubLastAt','observerMaxMs','fanoutMaxMs','serverQueueMaxMs','serverQueueLastMs','serverMs','handlerMs','completedSteps','totalSteps','limitPrice','previousLimitPrice','stopPrice','filledPrice','averagePrice'];
 const BOOL=['chartRelease','ready','blocked','busy','settling','connected','marketReady','stale','available','acknowledged','locked','targetStillWorking','targetRepricedWorking','singlePairExitObserved','orderOverflow','positionOverflow','unsafe','baselineReady','dirty','success','fresh','terminal','detailPresent'];
 const WORDS={
  action:KINDS,route:ROUTES,outcome:OUTCOMES,
@@ -74,4 +74,12 @@ function recordUserBatchRows(trace,batch){
  }
 }
 const recorder=createTradingRecorder();
-module.exports={createTradingRecorder,recordUserBatchRows,...recorder};
+// Numeric response headers only; absent or malformed instrumentation is optional.
+function localTimingFields(response){
+ const out={};for(const [key,name] of [['serverMs','X-RR-Server-Ms'],['handlerMs','X-RR-Handler-Ms']]){
+  const raw=response?.headers?.get?.(name);
+  if(typeof raw==='string'&&/^\d{1,8}(?:\.\d{1,3})?$/.test(raw)&&Number(raw)<=86400000)out[key]=Number(raw);
+ }
+ return out;
+}
+module.exports={localTimingFields,createTradingRecorder,recordUserBatchRows,...recorder};

@@ -35,15 +35,16 @@ function createPracticeBrowserAuth(connectionId,{fetcher=fetch,now=Date.now,trac
  }
  async function authorize({signal}={}){
   if(!has()||signal?.aborted)return false;
-  const epoch=generation,started=now();let status='error';
+  const epoch=generation,started=now();let status='error',timing={};
   try{
    const response=await fetcher('/api/live/trading-authorization',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:'{}',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(4000)]):AbortSignal.timeout(4000)});
+   timing=tradingTrace.localTimingFields(response);
    if(!response.ok){status=response.status===401||response.status===403?'denied':'error';if(epoch===generation&&(response.status===401||response.status===403))clear();return false;}
    const data=await response.json(),deadline=data?.tradingExpiresAt;
    if(signal?.aborted||generation!==epoch||!has()||!Number.isFinite(deadline)||deadline<=now()||deadline>now()+86400000)return false;
    expiresAt=Math.min(expiresAt,deadline);status='ok';
    return true;
-  }catch{return false;}finally{tradingTrace.record('authorization',{durationMs:Math.max(0,now()-started),status});}
+  }catch{return false;}finally{tradingTrace.record('authorization',{durationMs:Math.max(0,now()-started),status,...timing});}
  }
  return Object.freeze({has,clear,get,authorize,...(traffic?{recordTraffic:traffic.record,readBudget:traffic.readBudget}:{})});
 }

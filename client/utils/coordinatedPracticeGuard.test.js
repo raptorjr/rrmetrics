@@ -2,9 +2,10 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const {createPracticeSubmissionGuard}=require('./practiceSubmissionGuard');
 const {createCoordinatedPracticeGuard,KEY}=require('./coordinatedPracticeGuard');
 function fixture(){
- let reservation=null,serial=0,failRelease=false,failReserve=false;
+ let reservation=null,serial=0,failRelease=false,failReserve=false;const calls=[];
  const scope={connectionId:'one',accountId:1,contractId:'A'};
  const request=async(action,r)=>{
+  calls.push(action);
   if(action==='status')return {ok:true,busy:!!reservation,owned:reservation===r.nonce};
   if(action==='reserve'){
    if(reservation&&reservation!==r.nonce)return {ok:false,busy:true,owned:false};
@@ -22,7 +23,7 @@ function fixture(){
   const open=()=>createCoordinatedPracticeGuard({local:createPracticeSubmissionGuard({storage,locks,nonce:()=>String(++serial)}),storage,scope:s,request,nonce:()=>String(++serial)});
   return {open,values};
  }
- return {device,scope,failRelease:v=>failRelease=v,loseReserve:()=>failReserve=true};
+ return {device,scope,calls,failRelease:v=>failRelease=v,loseReserve:()=>failReserve=true};
 }
 test('independent browsers share one reservation; verified phone operation hands off automatically',async()=>{
  const f=fixture(),phone=f.device().open(),desktop=f.device().open();
@@ -59,4 +60,35 @@ test('release failure keeps nonce and peer locked; retry is serialized and never
  await assert.rejects(phone.retryRelease());
  await phone.runOwned(()=>phone.clearVerified());
  await desktop.runNew(()=>{});
+});
+
+
+test('normal read-only verification reuses the exact acknowledged grant without a second reserve',async()=>{
+ const f=fixture(),d=f.device(),phone=d.open(),desktop=f.device().open();
+ await phone.runNew(()=>phone.mark({fixture:1}));
+ assert.deepEqual(f.calls,['reserve']);
+ await phone.runVerification(async()=>{await assert.rejects(desktop.runNew(()=>assert.fail('peer entered')));phone.clearVerified();});
+ assert.deepEqual(f.calls,['reserve','reserve','release']); // competing reserve rejected
+ assert.equal(d.values.has(KEY),false);await desktop.runNew(()=>{});
+ assert.deepEqual(f.calls.slice(-2),['reserve','release']);
+});
+test('a mutation continuation and recovered verification retain explicit reservation',async()=>{
+ const f=fixture(),d=f.device(),phone=d.open();
+ await phone.runNew(()=>phone.mark({fixture:1}));
+ await phone.runNext(()=>{}); // may send: always reserve
+ assert.deepEqual(f.calls,['reserve','reserve']);
+ const reload=d.open();
+ await reload.runRecovery(reload.recovery().marker,()=>{});
+ assert.deepEqual(f.calls,['reserve','reserve','reserve']);
+ await reload.runVerification(()=>reload.clearVerified());
+ assert.deepEqual(f.calls,['reserve','reserve','reserve','release']);
+});
+test('unknown reservation or release never supplies a reusable grant',async()=>{
+ const f=fixture(),d=f.device(),phone=d.open();
+ f.loseReserve();await assert.rejects(phone.runNew(()=>assert.fail('no grant')));
+ await phone.runNew(()=>phone.mark({fixture:1})); // explicit reacquisition
+ f.failRelease(true);await phone.runVerification(()=>phone.clearVerified());
+ assert.ok(d.values.has(KEY));assert.deepEqual(f.calls,['reserve','reserve','release']);
+ f.failRelease(false);await phone.runNew(()=>phone.mark({fixture:2}));
+ await phone.runVerification(()=>phone.clearVerified());assert.deepEqual(f.calls.slice(-2),['reserve','release']);
 });

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import {SharedRefresh} from '../services/shared-refresh';
 import {createUserRelayTiming} from '../services/UserRelayTiming';
 import {practiceReservation} from '../db/practice-reservation';
+import {localTiming} from '../middleware/local-timing';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
 import {streamSSE} from 'hono/streaming';
 import {liveStreamFailure,liveHubTerminal} from '../services/LiveStreamDiagnostics';
@@ -1014,6 +1015,8 @@ live.post('/api/live/provider-traffic',async c=>{
  if(!projectXGeneralBudget.reportBrowser(body.counts,body.rateLimit??null))return c.json({error:'Invalid traffic report.'},400);
  return c.json({budget:projectXGeneralBudget.snapshot()});
 });
+live.use('/api/live/practice-reservation',localTiming('X-RR-Handler-Ms'));
+live.use('/api/live/trading-authorization',localTiming('X-RR-Handler-Ms'));
 // Cooperative cross-device execution coordination. This route never calls
 // TopstepX or returns order authority, credentials or the reservation nonce.
 live.post('/api/live/practice-reservation',async c=>{

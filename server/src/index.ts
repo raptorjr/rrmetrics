@@ -4,6 +4,7 @@ import type { Env, AuthContext } from './bindings';
 import { securityHeaders } from './middleware/security';
 import { authMiddleware } from './middleware/auth';
 import { deviceAuthMiddleware } from './middleware/device-auth';
+import {localTiming} from './middleware/local-timing';
 import deviceRoutes from './routes/device-auth';
 import notificationRoutes from './routes/notifications';
 import levelAlertRoutes from './routes/level-alerts';
@@ -39,6 +40,7 @@ const app = new Hono<HonoEnv>();
 
 // Global middleware
 app.use('*', securityHeaders);
+app.use('/api/live/*',localTiming('X-RR-Server-Ms'));
 app.use('*', authMiddleware);
 app.use('*', deviceAuthMiddleware);
 
