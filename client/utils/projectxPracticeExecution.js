@@ -6,7 +6,7 @@ const {distanceTicks,trailLevelTicks,trailingFacts,isTrailingMutation,isTrailing
 const {signedBracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat,bracketEntryPriceValid,nativeTrailingExit}=require('./practiceNativeBrackets');
 const {createPracticeFastPreflight,ordinaryFastAction}=require('./practiceFastPreflight');
 const {createNativeGroupInspector,fingerprint:exactNativeFingerprint}=require('./practiceNativeGroupInspector');
-const {dispatchCoordinatedClose,coordinatedRecoveryRecord,validCoordinatedRecovery}=require('./practiceCoordinatedCloseExperiment');
+const {dispatchCoordinatedClose,coordinatedRecoveryRecord,validCoordinatedRecovery,coordinatedReductionMatches}=require('./practiceCoordinatedCloseExperiment');
 const nativeGroupClose=require('./practiceNativeGroupClose');
 const nativeUnitEntry=require('./practiceNativeUnitEntry');
 const nativeUnitMove=require('./practiceNativeUnitMove');
@@ -127,6 +127,7 @@ function protectedCloseTerminal(ack,state,evidence,cancelledOnly){
  });
 }
 function protectedReductionMatches(ack,state,evidence,closingTradeVerified=false){
+ if(ack?.coordinatedClose)return coordinatedReductionMatches(ack,state,evidence,closingTradeVerified);
  if(nativeGroupClose.nativeClose(ack))return !!nativeGroupClose.assess(ack,state,evidence,{tradeVerified:closingTradeVerified});
  const c=ack.context,expected=protectedResultQuantity(ack);
  if(!protectedCloseAttempt(ack)||ack.command.route!=='Position/partialCloseContract'||!size(expected,c.contractId)||ack.acknowledged!==true||!protectedCloseCandidate(c.positions,c.orders)||state.accountId!==c.accountId||state.contractId!==c.contractId||state.tickSize!==c.tickSize||!protectedCloseCandidate(state.positions,state.orders,expected)||!Array.isArray(evidence)||evidence.length!==2)return false;
@@ -513,10 +514,10 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   busy=true;
   try{
    const context=await read(),view=nativeCloseState(context,null);
-   if(!active()||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(context.contractId)||!view||view.position.quantity!==1||view.position.providerId!==request.positionId||nativeCloseBookKey(view.position,view.orders)!==request.bookKey)fail('Coordinated close book changed. No order sent.');
+   if(!active()||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(context.contractId)||!view||view.position.quantity!==(request.retireTargetId==null?1:2)||view.position.providerId!==request.positionId||nativeCloseBookKey(view.position,view.orders)!==request.bookKey)fail('Coordinated close book changed. No order sent.');
    if(await verifyNativeClose?.(context)!==true||!active())fail('Coordinated close protection changed. No order sent.');
    let marked=false;
-   const result=await dispatchCoordinatedClose({context,reviewedKey:exactNativeFingerprint(context),active,authorize:authorizeMutation,now,
+   const result=await dispatchCoordinatedClose({context,reviewedKey:exactNativeFingerprint(context),retireTargetId:request.retireTargetId??null,active,authorize:authorizeMutation,now,
     persist:record=>{
      const next=coordinatedRecoveryRecord(record);
      if(!marked){beforeSend(next);marked=true;uncertain=true;}
@@ -524,7 +525,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
      ack=next;
      return true;
     },send:(route,body)=>send(route,body,signal)});
-   diagnostic={action:'Position/closeContract',nativeGroupClose:true,coordinatedClose:true,requestResults:result.record.results,storageFailed:result.storageFailed,acknowledged:ack?.acknowledged===true,previousQuantity:1};
+   diagnostic={action:result.record.requests[0].route,nativeGroupClose:true,coordinatedClose:true,requestResults:result.record.results,storageFailed:result.storageFailed,acknowledged:ack?.acknowledged===true,previousQuantity:view.position.quantity};
    if(result.storageFailed)fail('Coordinated close recovery storage failed. Check TopstepX; do not repeat.');
    return {acknowledged:ack?.acknowledged===true,requestResults:result.record.results};
   }finally{busy=false;}
@@ -1258,10 +1259,10 @@ function validRecoveryRecord(record,accountId,contractId,now=Date.now()){
  try{
   validateOpenRows(c.orders,accountId,'order',true);validateOpenRows(c.positions,accountId,'position');
   if([...c.orders,...c.positions].some(r=>r.contractId!==contractId))return false;
+  if(Object.hasOwn(record,'coordinatedClose'))return !record.command.nativeUnitMove&&!record.command.nativeUnitEntry&&!record.command.nativeTargetExit&&validCoordinatedRecovery(record)&&nativeGroupClose.validBody(c,b,route);
   if(record.command.nativeUnitMove===true)return nativeUnitMove.nativeMove(record)&&record.orderId===b.orderId&&!!nativeUnitMove.validMove(c,b);
   if(record.command.nativeUnitEntry===true)return nativeUnitEntry.nativeUnit(record)&&(!record.acknowledged||id(record.orderId))&&nativeUnitEntry.validUnit(c,b);
   if(record.command.nativeTargetExit===true)return nativeGroupClose.nativeTarget(record)&&record.orderId===b.orderId&&!!nativeGroupClose.targetGroup(c,b);
-  if(Object.hasOwn(record,'coordinatedClose')&&!validCoordinatedRecovery(record))return false;
   if(record.command.nativeGroupClose===true)return nativeGroupClose.nativeClose(record)&&record.orderId===null&&nativeGroupClose.validBody(c,b,route);
   if(route==='Order/place'&&record.command.protectedClose===true)return b.contractId===contractId&&b.type===2&&size(b.size,contractId)&&protectedCloseCandidate(c.positions,c.orders)&&c.positions[0].size+b.size<=practiceQuantityCeiling(contractId)&&b.side===(c.positions[0].type===1?0:1)&&b.limitPrice===null&&b.stopPrice===null&&b.trailPrice===null&&!b.stopLossBracket&&!b.takeProfitBracket&&typeof b.customTag==='string'&&/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag);
   if(isTrailingMutation(record.command)){

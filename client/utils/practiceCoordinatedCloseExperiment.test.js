@@ -82,3 +82,54 @@ test('coordinator integrates with guarded engine record and read-only recovery w
  assert.equal(r.outcome,'protected-flat-confirmed');assert.equal(r.locked,false);
  assert.equal(recovered.diagnostic().coordinatedClose,true);assert.equal(sends,3);assert.equal(clears,1);
 });
+
+function twoUnitFixture(side=0){
+ const c=context(side),other=c.orders.map(o=>({...o,id:o.id+10,parentOrderId:20,linkedOrderId:o.linkedOrderId==null?null:o.linkedOrderId+10,...(o.type===1?{limitPrice:o.limitPrice+(side===0?10:-10)}:{stopPrice:o.stopPrice+(side===0?-10:10)})}));
+ c.positions[0].size=2;c.orders.push(...other);
+ const survivor={...c,positions:[{...c.positions[0],size:1,averagePrice:3000.2}],orders:other},evidence=[...c.orders.slice(0,2).map(o=>({...o,status:3})),...other];
+ return {c,survivor,evidence,key:fingerprint(c)};
+}
+test('P2 explicitly selects one of two exact pairs and records a partial close; pending response is not rejection',async()=>{
+ const {classifyResponse,validCoordinatedRecovery,coordinatedRecoveryRecord,coordinatedReductionMatches}=require('./practiceCoordinatedCloseExperiment');
+ for(const side of [0,1]){
+  const {c,survivor,evidence,key}=twoUnitFixture(side);
+  assert.equal(planCoordinatedClose(c,key),null);
+  assert.equal(planCoordinatedClose(c,key,11),null);
+  const plan=planCoordinatedClose(c,key,12);
+  assert.deepEqual(plan.requests,[{route:'Position/partialCloseContract',body:{accountId,contractId,size:1}},{route:'Order/cancel',body:{accountId,orderId:12}},{route:'Order/cancel',body:{accountId,orderId:11}}]);
+  const result=await dispatchCoordinatedClose({context:c,reviewedKey:key,retireTargetId:12,active:()=>true,authorize:async()=>true,now,persist:()=>true,send:async route=>({success:false,errorCode:route==='Position/partialCloseContract'?7:4})});
+  assert.deepEqual(result.record.results,['pending','pending','pending']);
+  const pending=coordinatedRecoveryRecord(result.record);
+  assert.equal(validCoordinatedRecovery(pending),true);
+  assert.equal(coordinatedReductionMatches(pending,survivor,evidence,true),false);
+  const ack=coordinatedRecoveryRecord({...result.record,results:['acknowledged','acknowledged','acknowledged']});
+  assert.equal(coordinatedReductionMatches(ack,survivor,evidence,true),true);
+  assert.equal(coordinatedReductionMatches(ack,survivor,evidence,false),false);
+  const wrong={...survivor,orders:c.orders.slice(0,2)},wrongEvidence=c.orders.map(o=>({...o,status:o.parentOrderId===20?3:1}));
+  assert.equal(coordinatedReductionMatches(ack,wrong,wrongEvidence,true),false);
+  assert.equal(coordinatedReductionMatches(ack,{...survivor,orders:survivor.orders.map(o=>o.type===1?{...o,limitPrice:o.limitPrice+1}:o)},evidence,true),false);
+  assert.equal(coordinatedReductionMatches(ack,survivor,evidence.map(o=>o.id===11?{...o,status:2,fillVolume:1}:o),true),false);
+  assert.equal(validCoordinatedRecovery({...ack,coordinatedClose:{...ack.coordinatedClose,requests:[ack.coordinatedClose.requests[0],ack.coordinatedClose.requests[1],{route:'Order/cancel',body:{accountId,orderId:21}}]}}),false);
+ }
+ assert.equal(classifyResponse('Position/closeContract',{success:false,errorCode:6}),'pending');
+ assert.equal(classifyResponse('Order/cancel',{success:false,errorCode:4}),'pending');
+ assert.equal(classifyResponse('Position/partialCloseContract',{success:false,errorCode:6}),'rejected');
+});
+test('P2 engine requires closing trade and exact surviving pair before release, recovers without another send',async()=>{
+ const {createPracticeExecution,validRecoveryRecord}=require('./projectxPracticeExecution');
+ const {nativeCloseState,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
+ const {c,survivor,evidence}=twoUnitFixture(),view=nativeCloseState(c,null),request={positionId:view.position.providerId,bookKey:nativeCloseBookKey(view.position,view.orders),retireTargetId:12};
+ let current=c,stored=null,sent=[],trades=false,clears=0;
+ const options={read:async()=>current,durable:true,now,verifyNativeClose:async()=>true,authorizeMutation:async()=>true,
+ beforeSend:r=>{assert.equal(stored,null);stored=r;},onAcknowledged:r=>{stored=r;},onVerified:()=>{clears++;stored=null;},readProtectedCloseEvidence:async()=>evidence,readReductionEvidence:async()=>trades,
+ send:async(route,body)=>{assert.ok(validRecoveryRecord(stored,accountId,contractId,now()));sent.push({route,body});return {success:true,errorCode:0};}};
+ const engine=createPracticeExecution(options);
+ await engine.coordinatedCloseExperiment(request);
+ assert.equal(sent.length,3);assert.equal(engine.locked(),true);
+ current=survivor;
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ trades=true;
+ const recovered=createPracticeExecution({...options,recovery:stored});
+ const r=await recovered.reconcile({release:true});
+ assert.equal(r.outcome,'protected-reduced');assert.equal(r.locked,false);assert.equal(recovered.diagnostic().currentQuantity,1);assert.equal(sent.length,3);assert.equal(clears,1);
+});

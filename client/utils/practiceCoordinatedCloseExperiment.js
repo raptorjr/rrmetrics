@@ -9,40 +9,51 @@ const id=n=>Number.isSafeInteger(n)&&n>0;
 const copy=v=>JSON.parse(JSON.stringify(v));
 const fail=()=>{throw Error('Coordinated close experiment unavailable. No order sent.');};
 const outcomes=['pending','acknowledged','rejected','unknown'];
-function planCoordinatedClose(context,reviewedKey){
- if(!context||!id(context.accountId)||typeof context.contractId!=='string'||!context.contractId||
-    context.activeContract!==true||!Array.isArray(context.accounts)||!practiceEligibility(context.accounts,context.accountId)||
-    !Array.isArray(context.positions)||!Array.isArray(context.orders)||context.positions.length!==1||context.positions[0].size!==1||
-    context.orders.length!==2||typeof reviewedKey!=='string'||fingerprint(context)!==reviewedKey)return null;
- const shape=candidate(context),g=shape?.groups[0];
- if(!g||!(g.target.linkedOrderId===g.stop.id||g.stop.linkedOrderId===g.target.id))return null;
+// One-unit full close (P1) and selected one-of-two reduction (P2).
+// The latter is a distinct recovery schema; legacy v1 remains valid.
+function expectedRequests(c,retireTargetId){
+ if(!c||!id(c.accountId)||c.activeContract!==true||!Array.isArray(c.positions)||!Array.isArray(c.orders)||c.positions.length!==1)return null;
+ const shape=candidate(c),qty=shape?.position.size;
+ if(!shape||![1,2].includes(qty)||!shape.groups.every(g=>g.target.linkedOrderId===g.stop.id||g.stop.linkedOrderId===g.target.id))return null;
+ const partial=qty===2;
+ const g=partial&&id(retireTargetId)?shape.groups.find(g=>g.target.id===retireTargetId):!partial&&retireTargetId==null?shape.groups[0]:null;
+ if(!g)return null;
+ const {accountId,contractId}=c;
+ return {schema:partial?'rr-native-coordinated-reduction-v2':'rr-native-coordinated-close-v1',
+  requests:[partial?{route:'Position/partialCloseContract',body:{accountId,contractId,size:1}}:{route:'Position/closeContract',body:{accountId,contractId}},
+   {route:'Order/cancel',body:{accountId,orderId:g.target.id}},{route:'Order/cancel',body:{accountId,orderId:g.stop.id}}]};
+}
+function planCoordinatedClose(context,reviewedKey,retireTargetId=null){
+ if(!context||!Array.isArray(context.accounts)||!practiceEligibility(context.accounts,context.accountId)||
+    !Array.isArray(context.positions)||!Array.isArray(context.orders)||typeof reviewedKey!=='string'||fingerprint(context)!==reviewedKey)return null;
+ const expected=expectedRequests(context,retireTargetId);
+ if(!expected)return null;
  const {accountId,contractId,tickSize}=context;
- // Keep only the fields needed for exact recovery, never credentials,
- // account metadata, full provider responses or any other contract.
  const pick=r=>Object.fromEntries(['id','accountId','contractId','type','side','size','status','fillVolume','averagePrice','parentOrderId','linkedOrderId','limitPrice','stopPrice','trailPrice','updateTimestamp'].filter(k=>r[k]!==undefined).map(k=>[k,r[k]]));
- return {schema:'rr-native-coordinated-close-v1',context:{accountId,contractId,tickSize,activeContract:true,positions:context.positions.map(pick),orders:context.orders.map(pick)},
-  requests:[{route:'Position/closeContract',body:{accountId,contractId}},{route:'Order/cancel',body:{accountId,orderId:g.target.id}},{route:'Order/cancel',body:{accountId,orderId:g.stop.id}}]};
+ return {...expected,context:{accountId,contractId,tickSize,activeContract:true,positions:context.positions.map(pick),orders:context.orders.map(pick)}};
 }
 function validPlan(plan){
  try{
-  const c=plan?.context;
-  // Validate the immutable request list against the exact recovery book.
-  const g=candidate(c)?.groups[0];
-  if(plan?.schema!=='rr-native-coordinated-close-v1'||!g||!id(c.accountId)||c.activeContract!==true||c.positions.length!==1||c.positions[0].size!==1||c.orders.length!==2||
-     !(g.target.linkedOrderId===g.stop.id||g.stop.linkedOrderId===g.target.id))return false;
-  return JSON.stringify(plan.requests)===JSON.stringify([
-   {route:'Position/closeContract',body:{accountId:c.accountId,contractId:c.contractId}},
-   {route:'Order/cancel',body:{accountId:c.accountId,orderId:g.target.id}},
-   {route:'Order/cancel',body:{accountId:c.accountId,orderId:g.stop.id}}]);
+  const partial=plan?.schema==='rr-native-coordinated-reduction-v2';
+  const expected=expectedRequests(plan?.context,partial?plan?.requests?.[1]?.body?.orderId:null);
+  return !!expected&&plan.schema===expected.schema&&JSON.stringify(plan.requests)===JSON.stringify(expected.requests);
  }catch{return false;}
+}
+// Pending means the provider has not settled this request. It is not a
+// rejection, an acknowledgement of execution, or permission to retry.
+function classifyResponse(route,response){
+ if(response?.success===true&&response.errorCode===0)return 'acknowledged';
+ if(response?.success!==false||!Number.isInteger(response.errorCode))return 'unknown';
+ const pendingCode={'Position/closeContract':6,'Position/partialCloseContract':7,'Order/cancel':4}[route];
+ return response.errorCode===pendingCode?'pending':'rejected';
 }
 // Call only within a single owner-approved browser reservation. Integration
 // must supply real durable storage and independently validated fresh state.
 // The browser adapter binds these callbacks to the existing durable guard.
-async function dispatchCoordinatedClose({context,reviewedKey,active,authorize,persist,send,now=Date.now}){
+async function dispatchCoordinatedClose({context,reviewedKey,retireTargetId=null,active,authorize,persist,send,now=Date.now}){
  if(![active,authorize,persist,send,now].every(f=>typeof f==='function')||!active())fail();
- const plan=planCoordinatedClose(context,reviewedKey);
- if(!plan||await authorize()!==true||!active()||!planCoordinatedClose(context,reviewedKey))fail();
+ const plan=planCoordinatedClose(context,reviewedKey,retireTargetId);
+ if(!plan||await authorize()!==true||!active()||!planCoordinatedClose(context,reviewedKey,retireTargetId))fail();
  const sentAt=now();
  if(!Number.isSafeInteger(sentAt)||sentAt<=0)fail();
  const record={...plan,sentAt,results:['pending','pending','pending']};
@@ -56,8 +67,7 @@ async function dispatchCoordinatedClose({context,reviewedKey,active,authorize,pe
   let status='unknown';
   try{
    const response=await send(request.route,{...request.body});
-   if(response?.success===true&&response.errorCode===0)status='acknowledged';
-   else if(response?.success===false&&Number.isInteger(response.errorCode))status='rejected';
+   status=classifyResponse(request.route,response);
   }catch{/* Transport failure is ambiguous. */}
   record.results[i]=status;
   try{if(persist(copy(record))!==true)storageFailed=true;}catch{storageFailed=true;}
@@ -70,7 +80,7 @@ async function dispatchCoordinatedClose({context,reviewedKey,active,authorize,pe
 // may be benign if the exact child is already terminal. Never infer a fill
 // from an acknowledgement or classify a child fill as this clean close.
 function assessCoordinatedClose(record,book,evidence,confirmed){
- if(!validPlan(record)||!Number.isSafeInteger(record.sentAt)||record.sentAt<=0||
+ if(record?.schema!=='rr-native-coordinated-close-v1'||!validPlan(record)||!Number.isSafeInteger(record.sentAt)||record.sentAt<=0||
     !Array.isArray(record.results)||record.results.length!==3||record.results.some(s=>!outcomes.includes(s)))return 'unresolved';
  const sameScope=s=>s&&s.accountId===record.context.accountId&&s.contractId===record.context.contractId&&s.tickSize===record.context.tickSize&&Array.isArray(s.positions)&&Array.isArray(s.orders);
  if(!sameScope(book)||!sameScope(confirmed)||book.positions.length||book.orders.length||confirmed.positions.length||confirmed.orders.length)return 'unresolved';
@@ -89,8 +99,16 @@ function coordinatedRecoveryRecord(r){
 }
 function validCoordinatedRecovery(record){
  const b=record?.coordinatedClose,c=record?.context;
- return !!b&&Object.keys(b).length===3&&record.command?.route==='Position/closeContract'&&record.command.protectedClose===true&&record.command.nativeGroupClose===true&&record.orderId===null&&
+ return !!b&&Object.keys(b).length===3&&['Position/closeContract','Position/partialCloseContract'].includes(record.command?.route)&&record.command.protectedClose===true&&record.command.nativeGroupClose===true&&record.orderId===null&&
   /^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(c?.contractId??'')&&validPlan({...b,context:{...c,activeContract:true}})&&
-  JSON.stringify(b.requests[0].body)===JSON.stringify(record.command.body)&&Array.isArray(b.results)&&b.results.length===3&&b.results.every(s=>outcomes.includes(s))&&record.acknowledged===(b.results[0]==='acknowledged');
+  b.requests[0].route===record.command.route&&JSON.stringify(b.requests[0].body)===JSON.stringify(record.command.body)&&Array.isArray(b.results)&&b.results.length===3&&b.results.every(s=>outcomes.includes(s))&&record.acknowledged===(b.results[0]==='acknowledged');
 }
-module.exports={planCoordinatedClose,dispatchCoordinatedClose,assessCoordinatedClose,coordinatedRecoveryRecord,validCoordinatedRecovery};
+// The legacy native-group assessor can prove *a* pair retired. P2 must
+// prove the selected pair retired and the other exact pair survived.
+// Trade evidence is required even if the remaining average is unchanged.
+function coordinatedReductionMatches(ack,state,evidence,tradeVerified=false){
+ if(!validCoordinatedRecovery(ack)||ack.command.route!=='Position/partialCloseContract'||!tradeVerified||!assess(ack,state,evidence,{tradeVerified:true}))return false;
+ const retired=new Set(ack.coordinatedClose.requests.slice(1).map(r=>r.body.orderId));
+ return state.orders.length===2&&state.orders.every(o=>!retired.has(o.id))&&ack.context.orders.filter(o=>!retired.has(o.id)).every(o=>state.orders.some(r=>r.id===o.id));
+}
+module.exports={planCoordinatedClose,dispatchCoordinatedClose,assessCoordinatedClose,coordinatedRecoveryRecord,validCoordinatedRecovery,coordinatedReductionMatches,classifyResponse};
