@@ -298,3 +298,42 @@ test('two-unit coordinated snapshot verification never releases before every exa
   if(mode==='success'||mode==='changed-final')assert.equal(reads,2);
  }
 });
+
+
+test('coordinated terminal history retains creation times as read-only evidence and uses one complete scoped query',async()=>{
+ const {readNativeOrderSet}=require('./practiceNativeOrderReads');
+ const {coordinatedRecoveryRecord,validCoordinatedRecovery}=require('./practiceCoordinatedCloseExperiment');
+ const {c}=twoUnitFixture();
+ const stamp=new Date(now()-20000).toISOString();
+ c.orders=c.orders.map(o=>({...o,creationTimestamp:stamp}));
+ for(const partial of [false,true]){
+  const plan=planCoordinatedClose(c,fingerprint(c),partial?12:null,partial?1:2);
+  const ack=coordinatedRecoveryRecord({...plan,sentAt:now(),results:plan.requests.map(()=> 'acknowledged')});
+  assert.equal(validCoordinatedRecovery(ack),true);
+  assert.ok(ack.context.orders.every(o=>o.creationTimestamp===stamp));
+  const ids=ack.coordinatedClose.requests.slice(1).map(r=>r.body.orderId),terminal=c.orders.filter(o=>ids.includes(o.id)).map(o=>({...o,status:3}));
+  for(const mode of ['complete','missing','truncated','working','filled','wrong-scope','duplicate','query-error','no-time']){
+   let queries=0,lookups=0;
+   const ctx=mode==='no-time'?{...ack.context,orders:ack.context.orders.map(({creationTimestamp,...rest})=>rest)}:ack.context;
+   const read=()=>readNativeOrderSet({context:ctx,ids,terminal:true,now,query:async body=>{
+    queries++;assert.equal(body.filter.accountId,accountId);assert.equal(body.filter.contractId,contractId);
+    assert.ok(Date.parse(body.filter.createdAfter)<Date.parse(stamp));assert.equal(body.includeTotalCount,true);
+    if(mode==='query-error')throw Error('offline');
+    let orders=terminal.slice().reverse();
+    if(mode==='missing')orders=orders.slice(1);
+    if(mode==='working')orders[0]={...orders[0],status:1};
+    if(mode==='filled')orders[0]={...orders[0],status:2,fillVolume:1};
+    if(mode==='wrong-scope')orders[0]={...orders[0],accountId:88};
+    if(mode==='duplicate')orders.push(orders[0]);
+    return {orders,totalCount:orders.length+(mode==='truncated'?1:0)};
+   },lookup:async id=>{lookups++;return terminal.find(o=>o.id===id);}});
+   if(['wrong-scope','duplicate','query-error'].includes(mode)){await assert.rejects(read);assert.equal(lookups,0);}
+   else{
+    const rows=await read();assert.deepEqual(rows.map(o=>o.id),ids);
+    assert.equal(lookups,['missing','truncated','working','no-time'].includes(mode)?ids.length:0);
+    assert.equal(rows.some(o=>o.status===2),mode==='filled');
+   }
+   assert.equal(queries,mode==='no-time'?0:1);
+  }
+ }
+});

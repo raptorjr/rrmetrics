@@ -2,7 +2,7 @@ const tradingTrace=require('./tradingDiagnostics');
 // Read-only bulk evidence for exact native OCO identities. No order sends.
 // Missing timestamps, truncated pages or absent identities use the existing
 // exact-lookup path. Provider/network errors and invalid scope never retry.
-async function readNativeOrderSet({context,ids,parents=false,query,lookup,now=Date.now}){
+async function readNativeOrderSet({context,ids,parents=false,terminal=false,query,lookup,now=Date.now}){
  if(!Array.isArray(ids)||ids.length<1||ids.length>6||new Set(ids).size!==ids.length||ids.some(id=>!Number.isSafeInteger(id)||id<=0))throw Error('Native exact order identities unavailable.');
  const exact=()=>Promise.all(ids.map(lookup));
  const end=now(),stamps=context.orders.map(o=>Date.parse(o.creationTimestamp)),start=Math.min(...stamps)-(parents?86400000:60000);
@@ -16,7 +16,12 @@ async function readNativeOrderSet({context,ids,parents=false,query,lookup,now=Da
   seen.add(row.id);
  }
  if(result.totalCount!==result.orders.length||ids.some(id=>!seen.has(id)))return exact();
- return ids.map(id=>result.orders.find(row=>row.id===id));
+ const selected=ids.map(id=>result.orders.find(row=>row.id===id));
+ // A history page may still show a working child after an acknowledged
+ // close. Check exact identities rather than treating a stale working row
+ // as cancellation. A contradictory terminal fill is never hidden.
+ if(terminal&&selected.some(row=>[1,6,7,8].includes(row.status)))return exact();
+ return selected;
 }
 // Only allowlisted endpoint counts and rate-limit status. Never record
 // request/response bodies, headers, credentials, IDs, or prices.

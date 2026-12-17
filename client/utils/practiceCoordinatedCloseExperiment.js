@@ -30,7 +30,7 @@ function planCoordinatedClose(context,reviewedKey,retireTargetId=null,fullQuanti
  const expected=expectedRequests(context,retireTargetId,fullQuantity);
  if(!expected)return null;
  const {accountId,contractId,tickSize}=context;
- const pick=r=>Object.fromEntries(['id','accountId','contractId','type','side','size','status','fillVolume','averagePrice','parentOrderId','linkedOrderId','limitPrice','stopPrice','trailPrice','updateTimestamp'].filter(k=>r[k]!==undefined).map(k=>[k,r[k]]));
+ const pick=r=>Object.fromEntries(['id','accountId','contractId','type','side','size','status','fillVolume','averagePrice','parentOrderId','linkedOrderId','limitPrice','stopPrice','trailPrice','creationTimestamp','updateTimestamp'].filter(k=>r[k]!==undefined).map(k=>[k,r[k]]));
  return {...expected,context:{accountId,contractId,tickSize,activeContract:true,positions:context.positions.map(pick),orders:context.orders.map(pick)}};
 }
 function validPlan(plan){
