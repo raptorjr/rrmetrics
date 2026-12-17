@@ -2,7 +2,7 @@
 // Keep rate-limit deadlines and never start a second in-flight provider read.
 // Shared observations may restore display, never an independent execution barrier.
 function markMirrorStale(session){
- session.fastStale=true;session.displayStale=true;
+ session.fastStale=true;session.displayStale=true;session.managedCurrent=false;
  session.staleAccountAt=session.snapshot?.accountReceivedAt??null;
 }
 function accountDisplayRecovered(data,staleAccountAt,now){
