@@ -83,7 +83,11 @@ live.use('/api/live/*', async (c, next) => {
 
 // Explicit diagnostics only. Same existing Live origin/device gate, no broker data.
 let relayProbeActive=false,relayProbeNext=0;
-live.post('/api/live/relay-probe',c=>{
+live.post('/api/live/relay-probe-authorize',c=>c.body(null,204));
+live.post('/api/live/relay-probe-echo',c=>c.json({ok:true}));
+live.post('/api/live/relay-probe',c=>relayProbeStream(c,false));
+live.post('/api/live/relay-probe-balanced',c=>relayProbeStream(c,true));
+function relayProbeStream(c:Parameters<typeof liveRequestAuthorized>[0],balanced:boolean){
  if(relayProbeActive||Date.now()<relayProbeNext)return c.json({error:'Communication probe busy.'},429);
  relayProbeActive=true;
  c.header('X-Accel-Buffering','no');
@@ -91,10 +95,10 @@ live.post('/api/live/relay-probe',c=>{
   let ended=false;stream.onAbort(()=>{ended=true;});
   const timer=setTimeout(()=>{ended=true;stream.abort();},20000);
   try{
-   await runRelayProbe({active:()=>!ended&&liveRequestAuthorized(c),write:frame=>stream.writeSSE({data:JSON.stringify(frame)}).then(()=>{}),sleep:async ms=>{await stream.sleep(ms);}});
+   await runRelayProbe({balanced,active:()=>!ended&&liveRequestAuthorized(c),write:frame=>stream.writeSSE({data:JSON.stringify(frame)}).then(()=>{}),sleep:async ms=>{await stream.sleep(ms);}});
   }finally{clearTimeout(timer);relayProbeActive=false;relayProbeNext=Date.now()+3000;}
  });
-});
+}
 live.post('/api/live/connections', async c => {
   try {
     const db = c.get('db'), user = c.get('user');

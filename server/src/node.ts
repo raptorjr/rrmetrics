@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import { serve } from '@hono/node-server';
+import type {Server} from 'node:http';
+import {installRelayProbeSocket} from './services/RelayProbeSocket';
 import app from './index';
 import { ensureDataDirs, getEnv, getPort, getSecretKey } from './config';
 import { getDb, initDb } from './db/connection';
@@ -47,9 +49,14 @@ const main = async () => {
   setInterval(()=>chartViewLeases.sweep(),5000).unref();
   setInterval(()=>void pollLiveAccountDemand(getDb(),env).catch(()=>console.error('[Live accounts] Background refresh failed.')),1000).unref();
 
-  serve({
+  const server=serve({
     fetch: (request) => app.fetch(request, env),
     port,
+  });
+
+  installRelayProbeSocket(server as Server,async(origin,headers)=>{
+    const response=await app.fetch(new Request(origin+'/api/live/relay-probe-authorize',{method:'POST',headers}),env);
+    return response.status===204;
   });
 
   console.log(`RR Metrics server listening on http://localhost:${port}`);

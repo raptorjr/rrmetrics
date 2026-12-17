@@ -11,3 +11,5 @@ test('probe stops on revoked access or stalled writer, never emits completion',a
   assert.equal(n,stalled?1:2);
  }
 });
+
+test('balanced schedule is counterbalanced and includes isolated samples',async()=>{let at=0;const frames:Record<string,unknown>[]=[];await runRelayProbe({balanced:true,active:()=>true,mono:()=>at,sleep:async ms=>{at+=ms;},write:async f=>{frames.push(f);}});assert.equal(frames.length,81);assert.equal(frames[80].elapsedMs,12000);for(const offset of [0,1])assert.equal(frames.slice(0,64).filter((f,i)=>i%2===offset&&String(f.padding).length===2048).length,16);assert.equal(frames.slice(64,80).filter(f=>String(f.padding).length===2048).length,8);assert.equal(frames[2].padding,'x'.repeat(2048));});
