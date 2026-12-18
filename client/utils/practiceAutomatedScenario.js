@@ -12,12 +12,15 @@ const SAFE_PENDING_REASONS=new Set(['working','target-not-known-working','positi
 // Bounded read-only observation, never a retry of the mutation. The first
 // unresolved read can straddle provider order events; extend only while the
 // exact protected book remains known (including a bounded provider reprice).
+// About 15 s of read-only waiting in total: a provider-repriced take-profit can rest
+// at the last price and fill several seconds later in a quiet market (ORDER-06).
+const VERIFY_DELAYS=Object.freeze([150,...Array(7).fill(2000)]);
 async function observeScenarioResult({adapter,nativeExit,alive,delay,trace,operation,clock,onRead}){
  let result,details={},attempts=0;
  const read=async()=>{attempts++;trace.record('verify-start',{operation,attempt:attempts});const at=clock();result=await adapter.reconcile();details=adapter.diagnostic?.()??{};trace.record('verify-end',{operation,...details,reason:details.targetPendingReason,outcome:result?.outcome,locked:result?.locked,verificationMs:clock()-at,attempt:attempts});onRead(result,details,attempts);};
  await read();
  const canRead=()=>nativeExit&&result?.locked===true&&!result.outcome&&alive()&&adapter.canRetry?.()===true&&!adapter.rateLimited?.();
- for(const ms of [150,2000]){
+ for(const ms of VERIFY_DELAYS){
   if(!canRead()||ms===2000&&details.targetStillWorking!==true&&details.targetRepricedWorking!==true)break;
   trace.record('verify-wait',{operation,delayMs:ms});await delay(ms);if(!canRead())break;await read();
  }
