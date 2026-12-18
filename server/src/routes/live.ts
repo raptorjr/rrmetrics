@@ -24,6 +24,7 @@ import {projectXUserSessions} from '../services/ProjectXUserSessions';
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents,createUserRelayWake } from '../services/ProjectXUserMirror';
 import {createProjectXNoticeBuffer} from '../services/ProjectXSharedMarketAdapter';
 import {ChartRequestSlots,CHART_SLOT_WAIT_MS} from '../services/ChartRequestSlots';
+import {runMarketRelayLoop} from '../services/MarketRelayLoop';
 import {projectXMarketSessions,marketConnectionKey,expireLiveProviderToken,liveStoredTokenState,liveStoredTokenCurrent,type ProjectXMarketSnapshotLease} from '../services/ProjectXMarketSessions';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
 import {recordImportWake} from '../services/ProjectXImportWake';
@@ -984,6 +985,8 @@ live.post('/api/live/market-events',async c=>{
  c.header('X-Accel-Buffering','no');
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createProjectXNoticeBuffer(10000,continuity);
+  // Every provider notice (including gap/end) wakes the relay immediately.
+  const wake=createUserRelayWake(controller.signal),notice=(n:Parameters<typeof events.notice>[0])=>{events.notice(n);wake.notify();};
   let reason='Provider stream ended';
   let lease:ProjectXMarketSnapshotLease|null=null,viewLease:ReturnType<typeof chartViewLeases.attach>=null;
   // A browser relay can fail or overflow while the source itself remains
@@ -1008,20 +1011,15 @@ live.post('/api/live/market-events',async c=>{
    if(validChartView(view)){
     // Retain only the already-open lease of a revocable passkey session.
     // Legacy readers still work, but never outlive their transport.
-    viewLease=chartViewLeases.attach({owner:user.id,sourceId:id},view,authorized,()=>passkeyLiveEnabled(c),acquire,events.notice,()=>controller.abort(),ids);
+    viewLease=chartViewLeases.attach({owner:user.id,sourceId:id},view,authorized,()=>passkeyLiveEnabled(c),acquire,notice,()=>controller.abort(),ids);
     lease=viewLease?.lease??null;
-   }else lease=acquire(()=>!controller.signal.aborted&&authorized(),events.notice);
+   }else lease=acquire(()=>!controller.signal.aborted&&authorized(),notice);
    if(!lease){reason='Market subscription unavailable';await finish();return;}
    if(await lease.ready&&!controller.signal.aborted&&!events.ended()&&authorized()&&!events.failed()){
     const snapshot=(contractId:string,_window?:number,minutes?:ReadonlySet<number>)=>lease!.snapshot(contractId,snapshotMinutes,minutes);
     const baseline=events.initial(ids,snapshot);
-    await stream.writeSSE({data:JSON.stringify({status:'connected',...baseline})});let last=Date.now();
-    while(!controller.signal.aborted&&authorized()&&!events.ended()&&!events.failed()){
-     await stream.sleep(200);
-     if(controller.signal.aborted||!authorized()||events.ended()||events.failed())break;
-     const batch=events.continuation(snapshot);
-     if(batch.events.length||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:'connected',...batch})});last=Date.now();}
-    }
+    await stream.writeSSE({data:JSON.stringify({status:'connected',...baseline})});
+    await runMarketRelayLoop({wait:wake.wait,sleep:async ms=>{await stream.sleep(ms);},active:()=>!controller.signal.aborted&&authorized()&&!events.ended()&&!events.failed(),next:()=>events.continuation(snapshot),write:batch=>stream.writeSSE({data:JSON.stringify({status:'connected',...batch})})});
    }
    await finish();
   }catch(error){reason=liveStreamFailure(error);await finish().catch(()=>{});}
