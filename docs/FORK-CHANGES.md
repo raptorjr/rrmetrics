@@ -1,3 +1,10 @@
+## PERF-01c: chart history loads two at a time
+
+- The server admitted one chart request per connection and answered any other with an immediate 429 `mirror_busy`, so a multi-market layout loaded its charts one by one with 1.5 s client retries. `ChartRequestSlots` now admits two candle loads (`market-bars`) per connection together; a request without a free slot waits up to 3 s in arrival order instead of failing. Catalogue refresh, the historical probe and background archive steps still run alone, and archive steps never overtake waiting chart requests.
+- The browser's chart request queue (`liveRestCharts.js`) likewise runs up to two candle loads at once; catalogue and archive steps stay exclusive.
+- Provider quota is unchanged: every `History/retrieveBars` call still passes `LiveChartRequestBudget` (40 per 30 s, 5 per second), below TopstepX's 50 per 30 s.
+- Communication benchmark (sandbox): three charts loaded 3341 -> 645 ms, local 429 retries 3 -> 0; account mirror, ticks and baseline unchanged.
+
 ## PERF-00: communication benchmark (before/after measurement)
 
 - New `scripts/perf/communication-benchmark.cjs` runs the real server of one or more checkouts against a loopback fake TopstepX (`scripts/perf/fake-topstepx.cjs`) and reports provider calls/min (tab open and closed, split account mirror vs charts/archive), fast-baseline wait, market tick latency, three-chart load time and client traffic. The fake implements no order routes; any order call fails the run.
