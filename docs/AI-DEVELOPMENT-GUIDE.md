@@ -44,7 +44,7 @@ The project has a test command in `package.json`; do not repeat older documentat
 
 ### Running checks on Babylon (self-hosted runner)
 
-A GitHub Actions self-hosted runner (labels `self-hosted, babylon`) runs as a container on Babylon. `.github/workflows/babylon-tests.yml` runs the server type-check, client build and `npm test` on it. To test any commit on Babylon, push it to a branch named `babylon-test/<topic>`, then read the run's result and job logs through the GitHub API (`actions/runs?head_sha=<sha>`, `actions/jobs/<id>/logs`). Delete the branch afterwards.
+A GitHub Actions self-hosted runner (labels `self-hosted, babylon`) runs as a container on Babylon. `.github/workflows/babylon-tests.yml` runs the server type-check, client build, `npm test` and the Playwright browser scripts (Google Chrome stable as in hosted CI, plus WebKit mobile recovery; the runner image is `myoung34/github-runner:ubuntu-noble` to match hosted CI's Ubuntu 24.04) on it. Each browser step runs even if an earlier one failed. Screenshots and diagnostics are uploaded as the `babylon-browser-evidence` artifact. To test any commit on Babylon, push it to a branch named `babylon-test/<topic>`, then read the run's result and job logs through the GitHub API (`actions/runs?head_sha=<sha>`, `actions/jobs/<id>/logs`). Delete the branch afterwards.
 
 - The repository is a public fork, so the Babylon workflow deliberately has no `pull_request` trigger. Never add a `pull_request`/`pull_request_target` trigger or a `self-hosted` job to any other workflow. Fork-PR workflows must require approval (Settings → Actions → General).
 - The runner container gets no Docker socket, no RR Metrics data mounts and no secrets. Do not add them without the owner's explicit approval.
