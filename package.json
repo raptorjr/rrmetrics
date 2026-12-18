@@ -13,7 +13,8 @@
     "dev": "tsx watch server/src/node.ts",
     "seed-demo": "tsx server/scripts/seed-demo.ts",
     "test:trading": "node --import tsx --test client/utils/practice*.test.js client/utils/projectxPractice*.test.js client/utils/live*Mirror*.test.js client/utils/live*Projection.test.js client/utils/tradingDiagnostics.test.js client/utils/tradingTraceAnalysis.test.js server/src/services/ProjectXAccountMirror.test.ts server/src/services/ProjectXUserMirror.test.ts server/src/services/live-account-read-model.test.ts",
-    "trace:trading": "node scripts/analyze-trading-trace.cjs"
+    "trace:trading": "node scripts/analyze-trading-trace.cjs",
+    "bench:communication": "node scripts/perf/communication-benchmark.cjs --checkout current=."
   },
   "keywords": [
     "trading",
