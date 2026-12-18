@@ -894,29 +894,6 @@ CREATE TABLE IF NOT EXISTS csv_provider_help (
  PRIMARY KEY(user_id,provider)
 );
 
-CREATE TABLE IF NOT EXISTS economic_calendar_preferences (
- user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
- filters_json TEXT NOT NULL, feed_enabled INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS economic_calendar_events (
- user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
- id TEXT NOT NULL, scheduled_ms INTEGER NOT NULL, title TEXT NOT NULL,
- currency TEXT NOT NULL, impact TEXT NOT NULL, category TEXT NOT NULL,
- forecast TEXT, previous TEXT, actual TEXT, source TEXT NOT NULL,
- archive_id TEXT, first_seen_ms INTEGER NOT NULL, last_seen_ms INTEGER NOT NULL,
- inactive INTEGER NOT NULL DEFAULT 0, weekly_seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,id)
-);
-CREATE INDEX IF NOT EXISTS economic_calendar_range ON economic_calendar_events(user_id,scheduled_ms);
-CREATE TABLE IF NOT EXISTS economic_calendar_source_state (
- user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
- next_attempt_ms INTEGER NOT NULL DEFAULT 0, last_success_ms INTEGER, error TEXT
-);
-
-CREATE TABLE IF NOT EXISTS economic_calendar_archive_state (
- user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
- last_import_ms INTEGER NOT NULL
-);
-
 -- CSV PROVENANCE SCHEMA BEGIN (TopstepX production, phase 1)
 -- Storage only. Existing journals are not backfilled or modified here.
 -- The source account key is the adapter's existing immutable source identity
@@ -1021,3 +998,26 @@ CREATE TABLE IF NOT EXISTS csv_projectx_position_aliases (
    REFERENCES trades(user_id,broker_connection_id,id,projectx_trade_id)
 );
 -- CSV PROVENANCE SCHEMA END
+
+CREATE TABLE IF NOT EXISTS economic_calendar_preferences (
+ user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+ filters_json TEXT NOT NULL, feed_enabled INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS economic_calendar_events (
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ id TEXT NOT NULL, scheduled_ms INTEGER NOT NULL, title TEXT NOT NULL,
+ currency TEXT NOT NULL, impact TEXT NOT NULL, category TEXT NOT NULL,
+ forecast TEXT, previous TEXT, actual TEXT, source TEXT NOT NULL,
+ archive_id TEXT, first_seen_ms INTEGER NOT NULL, last_seen_ms INTEGER NOT NULL,
+ inactive INTEGER NOT NULL DEFAULT 0, weekly_seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,id)
+);
+CREATE INDEX IF NOT EXISTS economic_calendar_range ON economic_calendar_events(user_id,scheduled_ms);
+CREATE TABLE IF NOT EXISTS economic_calendar_source_state (
+ user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+ next_attempt_ms INTEGER NOT NULL DEFAULT 0, last_success_ms INTEGER, error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS economic_calendar_archive_state (
+ user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+ last_import_ms INTEGER NOT NULL
+);
