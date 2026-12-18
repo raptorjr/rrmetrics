@@ -38,6 +38,17 @@ const unreported=v=>v==null||v===0;
 const directionalTrail=c=>typeof c?.trailPrice==='number'&&Number.isFinite(c.trailPrice)?(c.side===1?-c.trailPrice:c.trailPrice):null;
 const trailSignedMatch=(c,distance,tick)=>{const d=directionalTrail(c);return d!==null&&positive(distance)&&Math.abs(d-distance)<tick/100;};
 const pendingChildPricesReported=children=>Array.isArray(children)&&children.length>0&&children.every(c=>positive(c.type===1?c.limitPrice:c.type===4?c.stopPrice:directionalTrail(c)));
+// VARIANT (absent): after the fill the provider reports no trailing distance,
+// only the live stop level, which it anchors to the last price, not the fill,
+// and which then trails. Require no reported distance and an on-tick level on
+// the protective side within TRAIL_ANCHOR_TOLERANCE_TICKS of the requested
+// distance from the fill. The tolerance is an owner decision, not evidence.
+const TRAIL_ANCHOR_TOLERANCE_TICKS=20;
+function trailFilledLevelMatch(stop,anchor,direction,ticks,tick){
+ if(!unreported(stop?.trailPrice)||!positive(stop.stopPrice)||!positive(anchor)||!positive(tick)||!Number.isSafeInteger(ticks))return false;
+ const raw=(anchor-stop.stopPrice)*direction/tick,offset=Math.round(raw);
+ return Math.abs(raw-offset)<0.01&&offset>0&&Math.abs(offset-ticks)<=TRAIL_ANCHOR_TOLERANCE_TICKS;
+}
 // Parent IDs must be explicitly returned. If sibling links are present,
 // they must name the other child; absence does not prove OCO behavior.
 function bracketChildrenMatch({body,parent,children,tickSize}){
@@ -50,7 +61,7 @@ function bracketChildrenMatch({body,parent,children,tickSize}){
  const direction=body.side===0?1:-1;
  const stopDistance=Math.abs(body.stopLossBracket.ticks)*tickSize,targetDistance=Math.abs(body.takeProfitBracket.ticks)*tickSize;
  const open=!filled;
- const stopMatches=stop.type===5?open?unreported(stop.trailPrice)||trailSignedMatch(stop,stopDistance,tickSize):near(stop.trailPrice,stopDistance,tickSize):open&&unreported(stop.stopPrice)||near(stop.stopPrice,anchor-direction*stopDistance,tickSize);
+ const stopMatches=stop.type===5?open?unreported(stop.trailPrice)||trailSignedMatch(stop,stopDistance,tickSize):trailFilledLevelMatch(stop,anchor,direction,Math.abs(body.stopLossBracket.ticks),tickSize):open&&unreported(stop.stopPrice)||near(stop.stopPrice,anchor-direction*stopDistance,tickSize);
  return stopMatches&&(open&&unreported(target.limitPrice)||near(target.limitPrice,anchor+direction*targetDistance,tickSize));
 }
 function bracketParentFlat(ack,state,row){
