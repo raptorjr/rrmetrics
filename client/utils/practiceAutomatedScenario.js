@@ -46,9 +46,9 @@ const pendingResize=op=>['limitIncrease','limitDecrease','stopIncrease','stopDec
 const pendingCancel=op=>['limitCancel','stopCancel','trailCancel'].includes(op);
 const bracketPendingEntry=op=>['bracketLimitEntry','bracketStopEntry'].includes(op);
 const bracketPendingOp=op=>bracketPendingEntry(op)||op==='bracketCancel';
-const usesNativeScenario=plan=>plan.steps.some(s=>s.op==='nativeEntry'||bracketPendingOp(s.op));
-const ROUTES={bracketLimitEntry:'Order/place',bracketStopEntry:'Order/place',bracketCancel:'Order/cancel',limitIncrease:'Order/modify',limitDecrease:'Order/modify',stopIncrease:'Order/modify',stopDecrease:'Order/modify',trailEntry:'Order/place',trailMove:'Order/modify',trailCancel:'Order/cancel',coordinatedReduction:'Position/partialCloseContract',coordinatedClose:'Position/closeContract',marketEntry:'Order/place',marketClose:'Position/closeContract',limitEntry:'Order/place',limitMove:'Order/modify',limitCancel:'Order/cancel',stopEntry:'Order/place',stopMove:'Order/modify',stopCancel:'Order/cancel',nativeEntry:'Order/place',nativeMove:'Order/modify',nativeExit:'Order/modify'};
-const OUTCOMES={bracketLimitEntry:'working',bracketStopEntry:'working',bracketCancel:'cancelled-with-linked-orders',limitIncrease:'modified',limitDecrease:'modified',stopIncrease:'modified',stopDecrease:'modified',trailEntry:'working',trailMove:'modified',trailCancel:'cancelled',coordinatedReduction:'protected-reduced',coordinatedClose:'protected-flat-confirmed',marketEntry:'filled',marketClose:'flat-confirmed',limitEntry:'working',limitMove:'modified',limitCancel:'cancelled',stopEntry:'working',stopMove:'modified',stopCancel:'cancelled',nativeEntry:'native-unit-filled',nativeMove:'native-unit-moved',nativeExit:'native-target-filled'};
+const usesNativeScenario=plan=>plan.steps.some(s=>s.op==='nativeEntry'||s.op==='nativeFillEntry'||bracketPendingOp(s.op));
+const ROUTES={bracketLimitEntry:'Order/place',bracketStopEntry:'Order/place',bracketCancel:'Order/cancel',limitIncrease:'Order/modify',limitDecrease:'Order/modify',stopIncrease:'Order/modify',stopDecrease:'Order/modify',trailEntry:'Order/place',trailMove:'Order/modify',trailCancel:'Order/cancel',coordinatedReduction:'Position/partialCloseContract',coordinatedClose:'Position/closeContract',marketEntry:'Order/place',marketClose:'Position/closeContract',limitEntry:'Order/place',limitMove:'Order/modify',limitCancel:'Order/cancel',stopEntry:'Order/place',stopMove:'Order/modify',stopCancel:'Order/cancel',nativeEntry:'Order/place',nativeMove:'Order/modify',nativeExit:'Order/modify',nativeFillEntry:'Order/place'};
+const OUTCOMES={bracketLimitEntry:'working',bracketStopEntry:'working',bracketCancel:'cancelled-with-linked-orders',limitIncrease:'modified',limitDecrease:'modified',stopIncrease:'modified',stopDecrease:'modified',trailEntry:'working',trailMove:'modified',trailCancel:'cancelled',coordinatedReduction:'protected-reduced',coordinatedClose:'protected-flat-confirmed',marketEntry:'filled',marketClose:'flat-confirmed',limitEntry:'working',limitMove:'modified',limitCancel:'cancelled',stopEntry:'working',stopMove:'modified',stopCancel:'cancelled',nativeEntry:'native-unit-filled',nativeMove:'native-unit-moved',nativeExit:'native-target-filled',nativeFillEntry:'native-unit-filled'};
 const plain=o=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.getPrototypeOf(o)===Object.prototype;
 const keys=(o,k)=>plain(o)&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
@@ -101,6 +101,10 @@ function parseAutomatedScenario(source){
  const bracketPending=p.steps.some(s=>plain(s)&&bracketPendingOp(s.op));
  if(bracketPending){
   if(!['bracketLimitEntry,bracketCancel','bracketStopEntry,bracketCancel'].includes(sequence)||!keys(p.steps[0],['op','side','offsetTicks','stopKind','stopTicks','targetTicks'])||!['buy','sell'].includes(p.steps[0].side)||!offset(p.steps[0].offsetTicks)||!['fixed','trailing'].includes(p.steps[0].stopKind)||![p.steps[0].stopTicks,p.steps[0].targetTicks].every(n=>Number.isSafeInteger(n)&&n>=100&&n<=500)||!keys(p.steps[1],['op']))stop('Pending bracket scenario requires a one-unit limit or stop entry, fixed/trailing SL and TP at 100–500 ticks, then parent cancellation.');
+  return Object.freeze({...p,steps:Object.freeze(p.steps.map(s=>Object.freeze({...s})))});
+ }
+ if(p.steps.some(s=>plain(s)&&s.op==='nativeFillEntry')){
+  if(sequence!=='nativeFillEntry,nativeExit'||!keys(p.steps[0],['op','side','offsetTicks','stopTicks','targetTicks'])||!['buy','sell'].includes(p.steps[0].side)||!offset(p.steps[0].offsetTicks)||![p.steps[0].stopTicks,p.steps[0].targetTicks].every(n=>Number.isSafeInteger(n)&&n>=100&&n<=500)||!keys(p.steps[1],['op']))stop('Filled bracket scenario requires one marketable fixed-SL entry (50–200 ticks through the market, SL and TP at 100–500 ticks) followed by a native target exit.');
   return Object.freeze({...p,steps:Object.freeze(p.steps.map(s=>Object.freeze({...s})))});
  }
  const quantityScenario=p.steps.some(s=>plain(s)&&pendingResize(s.op));
@@ -189,10 +193,15 @@ function compileStep(step,book,mark,{nativeAttested=false}={}){
   action={kind:'place',type:stopOrder?'stop':'limit',quantity:1,side:step.side,price,brackets:{mode:'auto-oco',stopKind:step.stopKind,stopTicks:step.stopTicks,targetTicks:step.targetTicks},scenarioBookKey:key};
   return {action,limit:{side:step.side,price,...(stopOrder?{stop:true}:{})}};
  }
- if(['nativeEntry','nativeMove','nativeExit'].includes(step.op)||coordinatedOp(step.op)){
+ if(['nativeEntry','nativeFillEntry','nativeMove','nativeExit'].includes(step.op)||coordinatedOp(step.op)){
   if(!nativeAttested||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(book.contractId)||!positive(mark))stop('Native scenario requires attested MGC Practice Auto OCO mode.');
   const native=nativeMoveBook(book),p=native?.shape.position;
-  if(step.op==='nativeEntry'){
+  if(step.op==='nativeFillEntry'){
+   if(!empty(book))stop('Expected flat or same-side complete native book.');
+   const price=Number(((Math.round(mark/book.tickSize)+(step.side==='buy'?1:-1)*step.offsetTicks)*book.tickSize).toPrecision(14));
+   if(!positive(price))stop('Native scenario requires attested MGC Practice Auto OCO mode.');
+   action={kind:'nativeUnitEntry',type:'limit',price,side:step.side,quantity:1,nativeBracketConfirmed:true,brackets:{mode:'auto-oco',stopKind:'fixed',stopTicks:step.stopTicks,targetTicks:step.targetTicks}};
+  }else if(step.op==='nativeEntry'){
    if(!empty(book)&&(!p||p.size>=2||p.type!==(step.side==='buy'?1:2)))stop('Expected flat or same-side complete native book.');
    action={kind:'nativeUnitEntry',type:'market',side:step.side,quantity:1,nativeBracketConfirmed:true,brackets:{mode:'auto-oco',stopKind:'fixed',stopTicks:step.stopTicks,targetTicks:step.targetTicks},...(p?{positionId:p.id}:{})};
   }else{
@@ -315,11 +324,11 @@ function verifiedStep(step,before,after,ack,action){
   const childKey=o=>JSON.stringify([o.id,o.parentOrderId,o.linkedOrderId??null,o.type,o.side,o.size,o.fillVolume,o.limitPrice??null,o.stopPrice??null,o.trailPrice??null]);
   return actual.parentId===survivor.parentId&&childKey(actual.target)===childKey(survivor.target)&&childKey(actual.stop)===childKey(survivor.stop);
  }
- if(step.op==='nativeEntry'||step.op==='nativeMove'||step.op==='nativeExit'){
+ if(step.op==='nativeEntry'||step.op==='nativeFillEntry'||step.op==='nativeMove'||step.op==='nativeExit'){
   const old=nativeMoveBook(before),next=nativeMoveBook(after),qty=old?.shape.position.size??0;
   if(step.op==='nativeExit'&&qty===1)return empty(after);
-  if(!next||next.shape.position.size!==qty+(step.op==='nativeEntry'?1:step.op==='nativeExit'?-1:0))return false;
-  if(step.op==='nativeEntry')return next.shape.position.type===(step.side==='buy'?1:2)&&next.units.some(g=>g.parentId===ack.orderId)&&(!old||old.units.every(g=>next.units.some(n=>n.parentId===g.parentId)));
+  if(!next||next.shape.position.size!==qty+(step.op==='nativeEntry'||step.op==='nativeFillEntry'?1:step.op==='nativeExit'?-1:0))return false;
+  if(step.op==='nativeEntry'||step.op==='nativeFillEntry')return next.shape.position.type===(step.side==='buy'?1:2)&&next.units.some(g=>g.parentId===ack.orderId)&&(!old||old.units.every(g=>next.units.some(n=>n.parentId===g.parentId)));
   return !!old&&next.shape.position.id===old.shape.position.id&&next.shape.position.type===old.shape.position.type;
  }
  if(step.op==='marketClose'||pendingCancel(step.op))return empty(after);
@@ -354,6 +363,8 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
      const b=planMove(book,action).body;nativeCheck=m=>movePriceValid(book,b,m);
     }else if(step.op==='nativeExit'){
      const b={accountId:book.accountId,orderId:action.orderId,limitPrice:action.price};nativeCheck=m=>targetPriceValid(book,b,m);
+    }else if(step.op==='nativeFillEntry'){
+     const lp=action.price,buy=step.side==='buy';nativeCheck=m=>buy?lp>m:lp<m;
     }
     stage='preview';
     trace.record('action',{operation,action:action.kind,quantity:action.quantity,order:action.orderId,position:action.positionId,marketPrice:mark()});

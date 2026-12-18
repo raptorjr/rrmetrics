@@ -11,7 +11,7 @@ const same=(a,b)=>!!b&&a.id===b.id&&a.accountId===b.accountId&&a.contractId===b.
 const sameActive=(a,b)=>same(a,b)&&[1,6].includes(b.status)&&b.fillVolume===0&&(a.limitPrice??null)===(b.limitPrice??null)&&(a.stopPrice??null)===(b.stopPrice??null)&&(a.trailPrice??null)===(b.trailPrice??null);
 const recent=(r,ack)=>Number.isFinite(Date.parse(r?.updateTimestamp))&&Date.parse(r.updateTimestamp)>=ack.sentAt-5000;
 function validUnit(c,b,{allowLegacyUnsigned=true}={}){
- if(!c||!b||b.accountId!==c.accountId||b.contractId!==c.contractId||b.type!==2||b.size!==1||![0,1].includes(b.side)||b.limitPrice!==null||b.stopPrice!==null||b.trailPrice!==null||!validBracketBody(b,{allowLegacyUnsigned})||b.stopLossBracket.type!==4||typeof b.customTag!=='string'||!/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag))return false;
+ if(!c||!b||b.accountId!==c.accountId||b.contractId!==c.contractId||(b.type===2?b.limitPrice!==null:b.type!==1||!positive(b.limitPrice))||b.size!==1||![0,1].includes(b.side)||b.stopPrice!==null||b.trailPrice!==null||!validBracketBody(b,{allowLegacyUnsigned})||b.stopLossBracket.type!==4||typeof b.customTag!=='string'||!/^rrp-[a-zA-Z0-9-]{1,80}$/.test(b.customTag))return false;
  const book=shape(c);
  return book.status==='flat'||book.status==='candidate'&&book.position.size<3&&positive(book.position.averagePrice)&&book.position.type===(b.side===0?1:2)&&book.groups.every(linked);
 }
@@ -27,7 +27,7 @@ async function verifyUnitPreflight(c,options){
 }
 function parentEvidence(ack,row){
  const c=ack.context,b=ack.command.body;
- return !!row&&id(row.id)&&(ack.orderId===null||row.id===ack.orderId)&&row.accountId===c.accountId&&row.contractId===c.contractId&&row.customTag===b.customTag&&row.type===2&&row.side===b.side&&row.size===1&&row.parentOrderId==null&&recent(row,ack);
+ return !!row&&id(row.id)&&(ack.orderId===null||row.id===ack.orderId)&&row.accountId===c.accountId&&row.contractId===c.contractId&&row.customTag===b.customTag&&row.type===b.type&&row.side===b.side&&row.size===1&&row.parentOrderId==null&&recent(row,ack);
 }
 function assessUnit(ack,state,evidence,{cleanup=false}={}){
  if(!nativeUnit(ack)||!validUnit(ack.context,ack.command.body)||!evidence)return null;

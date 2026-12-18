@@ -169,8 +169,8 @@ function preparePracticeCommand(action,context){
  const target=(rows,orderId)=>{if(!id(orderId))fail('Invalid order identity.');const found=rows.filter(r=>r.id===orderId);if(found.length!==1)fail('Order no longer available.');return found[0];};
  if(action.kind==='nativeUnitEntry'){
   const fields=signedBracketFields(action.brackets,action.side==='buy'?0:action.side==='sell'?1:null);
-  const body={accountId,contractId,type:2,side:action.side==='buy'?0:1,size:1,limitPrice:null,stopPrice:null,trailPrice:null,customTag:action.customTag,...fields};
-  if(activeContract!==true||action.nativeBracketConfirmed!==true||action.quantity!==1||action.type!=='market'||!['buy','sell'].includes(action.side)||!fields||!nativeUnitEntry.validUnit(context,body,{allowLegacyUnsigned:false})||(positions.length?positions[0].id!==action.positionId:action.positionId!==undefined))fail('Native unit entry requires explicit Auto OCO confirmation, a flat or same-side complete native Practice book, fixed brackets and one contract.');
+  const limitEntry=action.type==='limit',body={accountId,contractId,type:limitEntry?1:2,side:action.side==='buy'?0:1,size:1,limitPrice:limitEntry?checkedPrice(action.price,tickSize):null,stopPrice:null,trailPrice:null,customTag:action.customTag,...fields};
+  if(activeContract!==true||action.nativeBracketConfirmed!==true||action.quantity!==1||!['market','limit'].includes(action.type)||(limitEntry&&positions.length)||!['buy','sell'].includes(action.side)||!fields||!nativeUnitEntry.validUnit(context,body,{allowLegacyUnsigned:false})||(positions.length?positions[0].id!==action.positionId:action.positionId!==undefined))fail('Native unit entry requires explicit Auto OCO confirmation, a flat or same-side complete native Practice book, fixed brackets and one contract.');
   return {route:'Order/place',body,nativeUnitEntry:true};
  }
  if(action.kind==='place'&&action.type==='trailing'){

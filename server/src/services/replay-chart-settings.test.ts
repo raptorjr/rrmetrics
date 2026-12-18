@@ -275,6 +275,7 @@ test('every Practice scenario operation the client accepts survives a save and r
   {name:'bracket limit fixed',steps:[{op:'bracketLimitEntry',side:'buy',offsetTicks:100,stopKind:'fixed',stopTicks:200,targetTicks:300},{op:'bracketCancel'}]},
   {name:'bracket stop trailing',steps:[{op:'bracketStopEntry',side:'sell',offsetTicks:100,stopKind:'trailing',stopTicks:200,targetTicks:300},{op:'bracketCancel'}]},
   {name:'native',steps:[{op:'nativeEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'nativeMove',exitKind:'target',offsetTicks:100},{op:'nativeExit'}]},
+  {name:'filled bracket',steps:[{op:'nativeFillEntry',side:'sell',offsetTicks:50,stopTicks:200,targetTicks:300},{op:'nativeExit'}]},
   {name:'coordinated',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedReduction'},{op:'coordinatedClose'}]}
  ];
  // A new client operation must get a fixture here and a server whitelist entry.

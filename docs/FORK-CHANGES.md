@@ -1,3 +1,11 @@
+## ORDER-06: a resting bracket parent that fills (`nativeFillEntry`)
+
+- New reviewed step `nativeFillEntry` (fields `side`, `offsetTicks` 50-200, `stopTicks`, `targetTicks` 100-500): one contract, fixed SL, placed as a **limit priced through the market** so it fills at once, with the native Auto OCO TP/SL attached. It must be followed by exactly one `nativeExit`, so the accepted scenario is `nativeFillEntry,nativeExit`. Same attestation as the native family (MGC Practice, Auto OCO, fixed native TP+SL, compact mode off) and only from a completely flat account.
+- It reuses the accepted native-unit entry verification: the parent must be filled with a fill price and one filled contract, and exactly two live, parent-linked, zero-fill children must match the requested distances from the **actual fill price** (not the limit price). A reported price must match exactly; there is no unreported-price allowance for a filled parent.
+- The limit is re-checked right before sending and is never sent if it is no longer through the market. No automatic retry or cleanup after a stop.
+- Fixed SL only. Trailing SL after activation, and a stop parent that has to be triggered, are separate later scopes.
+- Server preference validation now accepts the op, and the all-operations fixture covers it.
+
 ## ORDER-05b: resting trailing child is reported as a direction-signed distance
 
 - The second ORDER-05b run reported `trailOffsetTicks: -36851` against a parent at 3665.1, i.e. the provider's trailing-child value was exactly -20.0 for a requested 200 ticks of 0.1: the requested distance, negative because the child is a Sell stop below the market.
