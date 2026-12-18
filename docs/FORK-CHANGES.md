@@ -1,3 +1,9 @@
+## CSV import — TopstepX file provenance
+
+- Production TopstepX preview/import now receives original CSV bytes, derives its records with the existing server-side CSV adapters, and stores per-account SHA-256 batches and source-row memberships atomically with journal changes.
+- Identical bytes (even renamed) reuse the existing batch; overlapping distinct files can support the same record. Existing pre-tracking source records are protected, not assigned invented file histories.
+- Existing trade identities, matching, API reconciliation and fees remain unchanged. See [CSV import](csv-import.md) for limits and current behavior. File exclusion/restore and alias-aware sync are separate future work; TradeZella and legacy import behavior are unchanged.
+
 ## ORDER-06: a resting bracket parent that fills (`nativeFillEntry`)
 
 - New reviewed step `nativeFillEntry` (fields `side`, `offsetTicks` 50-200, `stopTicks`, `targetTicks` 100-500): one contract, fixed SL, placed as a **limit priced through the market** so it fills at once, with the native Auto OCO TP/SL attached. It must be followed by exactly one `nativeExit`, so the accepted scenario is `nativeFillEntry,nativeExit`. Same attestation as the native family (MGC Practice, Auto OCO, fixed native TP+SL, compact mode off) and only from a completely flat account.

@@ -1,4 +1,5 @@
-import {importTopstep,topstepPreferences} from '../services/TopstepJournal';
+import {topstepPreferences} from '../services/TopstepJournal';
+import {importTopstepFiles} from '../services/TopstepFileProvenance';
 import {Hono} from 'hono';
 import type {Env,AuthContext} from '../bindings';
 import {requiresLogin} from '../middleware/auth';
@@ -37,7 +38,7 @@ for(const action of ['preview','import']){
    if(raw.length>32*1024*1024)return c.json({error:'Use a smaller CSV batch.'},413);
    const body=JSON.parse(raw);
    if(body.profile!==c.get('user').id)return c.json({error:'Profile changed. Reload before importing.'},409);
-   return c.json(importTopstep(c.get('db'),c.get('user').id,body,action==='import'));
+   return c.json(importTopstepFiles(c.get('db'),c.get('user').id,body,action==='import'));
   }catch(e:any){return c.json({error:e.code?'Journal import failed. Check account identity and retry.':e.message},400);}
  });
 }
