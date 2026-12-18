@@ -2,7 +2,7 @@
 
 - Production TopstepX preview/import now receives original CSV bytes, derives its records with the existing server-side CSV adapters, and stores per-account SHA-256 batches and source-row memberships atomically with journal changes.
 - Identical bytes (even renamed) reuse the existing batch; overlapping distinct files can support the same record. Existing pre-tracking source records are protected, not assigned invented file histories.
-- Existing trade identities, matching, API reconciliation and fees remain unchanged. See [CSV import](csv-import.md) for limits and current behavior. File exclusion/restore and alias-aware sync are separate future work; TradeZella and legacy import behavior are unchanged.
+- Existing trade identities, exact execution matching and fees remain unchanged. A verified CSV-first exact API match now records an identity alias; subsequent full and append-only journal projection resolves the canonical API key to the original journal row, preserving annotations and blocking conflicting native rows. See [CSV import](csv-import.md) for limits and current behavior. File exclusion/restore remains separate future work; TradeZella and legacy import behavior are unchanged.
 
 ## ORDER-06: a resting bracket parent that fills (`nativeFillEntry`)
 

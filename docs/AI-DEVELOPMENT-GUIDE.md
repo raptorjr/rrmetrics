@@ -42,6 +42,14 @@ cd server && npx tsc --noEmit
 
 The project has a test command in `package.json`; do not repeat older documentation that says there is no test suite. Run the relevant tests and checks for the code being changed.
 
+### Running checks on Babylon (self-hosted runner)
+
+A GitHub Actions self-hosted runner (labels `self-hosted, babylon`) runs as a container on Babylon. `.github/workflows/babylon-tests.yml` runs the server type-check, client build and `npm test` on it. To test any commit on Babylon, push it to a branch named `babylon-test/<topic>`, then read the run's result and job logs through the GitHub API (`actions/runs?head_sha=<sha>`, `actions/jobs/<id>/logs`). Delete the branch afterwards.
+
+- The repository is a public fork, so the Babylon workflow deliberately has no `pull_request` trigger. Never add a `pull_request`/`pull_request_target` trigger or a `self-hosted` job to any other workflow. Fork-PR workflows must require approval (Settings → Actions → General).
+- The runner container gets no Docker socket, no RR Metrics data mounts and no secrets. Do not add them without the owner's explicit approval.
+- Hosted CI (`ci.yml`) remains the gate for PRs and Babylon Deploy approvals. The Babylon run is extra evidence, not a replacement.
+
 ## 4. Durable product and architecture direction
 
 ### Public distribution and chart engine policy
