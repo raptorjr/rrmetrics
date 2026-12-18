@@ -1,6 +1,6 @@
 name: Babylon tests
 
-# Runs the RR Metrics checks on the self-hosted runner on Babylon (Unraid).
+# Runs the RR Metrics checks and browser tests on the self-hosted runner on Babylon (Unraid).
 # Trigger: push any commit to a branch named babylon-test/<topic>.
 # Deliberately NOT triggered by pull_request: this is a public fork, and a
 # self-hosted runner must never execute code from outside contributors.
@@ -34,6 +34,9 @@ jobs:
 
       - name: Runner environment
         run: |
+          # Browsers persist in the runner's tool cache between jobs.
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TOOL_CACHE/ms-playwright" >> "$GITHUB_ENV"
+          echo "NODE_PATH=$RUNNER_TEMP/rr-preview/node_modules" >> "$GITHUB_ENV"
           echo "host=$(hostname) commit=$GITHUB_SHA ref=$GITHUB_REF_NAME"
           node --version; npm --version
           nproc; free -h || true
@@ -49,3 +52,55 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      # Browser tests. Each step runs even if an earlier one failed, so one
+      # run reports every result.
+      - name: Install Playwright browsers
+        if: ${{ !cancelled() }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rr-preview" --no-audit --no-fund playwright@1.52.0
+          # Google Chrome stable, like hosted CI (its google-chrome), plus WebKit.
+          "$NODE_PATH/.bin/playwright" install --with-deps chrome webkit
+          echo "CHROMIUM_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+
+      - name: Passkey enrollment and app lock (Chromium)
+        if: ${{ !cancelled() }}
+        run: node scripts/device-auth-preview.cjs
+
+      - name: Continuous history and ATR (Chromium)
+        if: ${{ !cancelled() }}
+        env:
+          RR_ATR_SCREENSHOTS: ${{ runner.temp }}/rr-artifacts/atr
+          PREVIEW_SCREENSHOT: ${{ runner.temp }}/rr-artifacts/mgc-preview.png
+        run: node scripts/continuous-history-preview.cjs
+
+      - name: Live trade review (Chromium)
+        if: ${{ !cancelled() }}
+        run: node scripts/live-review-preview.cjs
+
+      - name: TopstepX CSV import (Chromium)
+        if: ${{ !cancelled() }}
+        run: node scripts/csv-import-preview.cjs
+
+      - name: Notification row interactions (Chromium)
+        if: ${{ !cancelled() }}
+        env:
+          RR_BROWSER_DIAGNOSTICS: ${{ runner.temp }}/rr-artifacts/notification-diagnostics
+        run: node scripts/notification-preview.cjs
+
+      - name: Mobile recovery (Chromium)
+        if: ${{ !cancelled() }}
+        run: node scripts/mobile-recovery-preview.cjs --chromium
+
+      - name: Mobile recovery (WebKit)
+        if: ${{ !cancelled() }}
+        run: node scripts/mobile-recovery-preview.cjs --webkit
+
+      - name: Upload screenshots and diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: babylon-browser-evidence
+          path: ${{ runner.temp }}/rr-artifacts/
+          if-no-files-found: ignore
+          retention-days: 3

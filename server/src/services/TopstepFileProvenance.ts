@@ -13,8 +13,8 @@ const {recognize,MAX_BYTES,MAX_STAGED_BYTES,MAX_STAGED_FILES,MAX_STAGED_SOURCE_R
 const {adapters,resolveOrderUpdate}=require('../../../client/utils/topstepCsvAdapter.js') as {
  adapters:unknown[];resolveOrderUpdate:(old:Row,next:Row)=>Row|null;
 };
-const provider='topstepx',adapterVersion='topstepx-v1';
-const MAX_BATCHES=5000,MAX_MEMBERSHIPS=250000;
+export const provider='topstepx',adapterVersion='topstepx-v1';
+export const MAX_BATCHES=5000,MAX_MEMBERSHIPS=250000;
 const sha=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
 const hash=(value:unknown)=>sha(JSON.stringify(value));
 type Observation={row:number;record:Row;payload:string;digest:string};
