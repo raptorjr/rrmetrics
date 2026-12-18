@@ -1,3 +1,9 @@
+## PERF-00: communication benchmark (before/after measurement)
+
+- New `scripts/perf/communication-benchmark.cjs` runs the real server of one or more checkouts against a loopback fake TopstepX (`scripts/perf/fake-topstepx.cjs`) and reports provider calls/min (tab open and closed, split account mirror vs charts/archive), fast-baseline wait, market tick latency, three-chart load time and client traffic. The fake implements no order routes; any order call fails the run.
+- The server is started unchanged with a benchmark-only preload (`scripts/perf/redirect-provider.cjs`) that redirects `api.topstepx.com`/`rtc.topstepx.com` to the fake and refuses all other non-loopback traffic. No application code or configuration changed.
+- `.github/workflows/babylon-benchmark.yml` runs it on the Babylon runner for any push to `babylon-bench/<topic>` and compares with the merge base on `development`; `npm run bench:communication` runs it locally. Details and the development baseline: `docs/COMMUNICATION-BENCHMARK.md`.
+
 ## ORDER-06: a resting bracket parent that fills (`nativeFillEntry`)
 
 - New reviewed step `nativeFillEntry` (fields `side`, `offsetTicks` 50-200, `stopTicks`, `targetTicks` 100-500): one contract, fixed SL, placed as a **limit priced through the market** so it fills at once, with the native Auto OCO TP/SL attached. It must be followed by exactly one `nativeExit`, so the accepted scenario is `nativeFillEntry,nativeExit`. Same attestation as the native family (MGC Practice, Auto OCO, fixed native TP+SL, compact mode off) and only from a completely flat account.

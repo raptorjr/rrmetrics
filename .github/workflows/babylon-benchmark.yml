@@ -1,0 +1,113 @@
+name: Babylon communication benchmark
+
+# Before/after measurement of provider API usage and Live communication on
+# the self-hosted Babylon runner. Runs the real server of two commits against
+# a fake TopstepX on loopback (no real provider, no credentials, no orders)
+# and publishes a comparison table in the run summary.
+#
+# Trigger: push a commit to a branch named babylon-bench/<topic>. It is
+# compared with its merge base on development (or with the `base` input when
+# run manually). Deliberately NOT triggered by pull_request: this is a public
+# fork, and a self-hosted runner must never execute outside contributions.
+on:
+  push:
+    branches: ['babylon-bench/**']
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 'Commit or branch to compare against (default: merge base with development)'
+        required: false
+      active_seconds:
+        description: 'Seconds with a simulated Live tab open'
+        required: false
+        default: '120'
+      idle_seconds:
+        description: 'Seconds after the tab closed'
+        required: false
+        default: '90'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: babylon-benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    name: Communication benchmark on Babylon
+    if: github.repository == 'raptorjr/rrmetrics'
+    runs-on: [self-hosted, babylon]
+    timeout-minutes: 40
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Prepare base checkout
+        id: base
+        env:
+          BASE_INPUT: ${{ github.event.inputs.base }}
+        run: |
+          git fetch --no-tags origin development
+          if [ -n "$BASE_INPUT" ]; then
+            git fetch --no-tags origin "$BASE_INPUT" || true
+            base=$(git rev-parse --verify "$BASE_INPUT^{commit}" 2>/dev/null || git rev-parse --verify "origin/$BASE_INPUT^{commit}")
+          else
+            base=$(git merge-base HEAD origin/development)
+          fi
+          head=$(git rev-parse HEAD)
+          echo "base=$base head=$head"
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+          if [ "$base" = "$head" ]; then echo "same=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "same=false" >> "$GITHUB_OUTPUT"
+          rm -rf "$RUNNER_TEMP/rr-base"
+          git worktree add --detach "$RUNNER_TEMP/rr-base" "$base"
+          if cmp -s package-lock.json "$RUNNER_TEMP/rr-base/package-lock.json"; then
+            ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/rr-base/node_modules"
+          else
+            (cd "$RUNNER_TEMP/rr-base" && npm ci --no-audit --no-fund)
+          fi
+
+      - name: Run benchmark
+        env:
+          ACTIVE: ${{ github.event.inputs.active_seconds || '120' }}
+          IDLE: ${{ github.event.inputs.idle_seconds || '90' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/rr-benchmark"
+          before=()
+          if [ "${{ steps.base.outputs.same }}" = "false" ]; then before=(--checkout "before=$RUNNER_TEMP/rr-base"); label=after; else label=current; fi
+          node scripts/perf/communication-benchmark.cjs "${before[@]}" --checkout "$label=$GITHUB_WORKSPACE" \
+            --active-seconds "$ACTIVE" --idle-seconds "$IDLE" \
+            --out "$RUNNER_TEMP/rr-benchmark/results.json" --markdown "$RUNNER_TEMP/rr-benchmark/report.md"
+          {
+            cat "$RUNNER_TEMP/rr-benchmark/report.md"
+            echo
+            echo "Base \`${{ steps.base.outputs.sha }}\` · head \`$GITHUB_SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect server logs
+        if: ${{ !cancelled() }}
+        run: cp /tmp/rr-bench-*-server.log "$RUNNER_TEMP/rr-benchmark/" 2>/dev/null || true
+
+      - name: Upload benchmark results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: babylon-communication-benchmark
+          path: ${{ runner.temp }}/rr-benchmark
+          if-no-files-found: warn
+
+      - name: Remove base checkout
+        if: ${{ always() }}
+        run: git worktree remove --force "$RUNNER_TEMP/rr-base" 2>/dev/null || true
