@@ -67,6 +67,18 @@ Same readiness as ORDER-05 (MGC Practice, explicit Auto OCO attestation, fixed n
 
 Status: ORDER-06 accepted on both sides. Entry verified on both sides; the exit ends flat on both sides, and the sell-side re-run confirmed the longer verification window passes cleanly.
 
+## ORDER-07 — Filled bracket with a trailing stop-loss (discovery)
+
+Same readiness as ORDER-05/06 (MGC Practice, explicit Auto OCO attestation, native bracket mode on, compact mode off, completely flat account). One market entry (so it fills at once) with a native trailing SL and a fixed TP. RR verifies the fill with the existing exact filled-bracket verifier (position side, fill price, parent-linked, mutually linked children anchored at the fill), then re-reads the whole account and requires the same position and the same two protective orders still open. RR sends exactly one order and never closes or cleans up: **the owner closes the position in TopstepX afterwards.** Automated exits only handle fixed stops today, so the exit step is built after this evidence is in.
+
+Record: how the provider reports the trailing child after the fill (sign and size of `trailPrice` in ticks, whether it also carries a stop price, its status), and the TP price relative to the fill. The result exports only fixed fields: `trailChildSign`, `trailChildTicks`, `trailChildHasStopPrice`, `trailChildStatus`, `targetChildStatus`.
+
+```json
+{"schema":"rr-practice-automated-v1","name":"Filled trailing bracket buy","steps":[{"op":"bracketFillEntry","side":"buy","stopTicks":200,"targetTicks":300}]}
+```
+
+Status: not yet run.
+
 ## Evidence and gates
 
 - Record exact deployed revision and its five green CI jobs before practical testing; then paste the reviewed finite JSON into RR. Return Copy test result and, if stopped, the sanitized Trading Diagnostics trace. No credentials, account identifiers, raw positions/orders or personal P/L in GitHub.

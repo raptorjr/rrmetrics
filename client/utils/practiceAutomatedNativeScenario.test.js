@@ -128,3 +128,47 @@ test('reviewed two-entry full close scenario compiles exact quantity two and req
  const a=compileStep(plan.steps[2],book,3700,{nativeAttested:true}).action;
  assert.equal(a.quantity,2);assert.equal(a.kind,'coordinatedClose');assert.equal(Object.hasOwn(a,'retireTargetId'),false);assert.equal(a.scenarioBookKey,scenarioBookKey(book));
 });
+
+// ORDER-07 discovery plan: one market entry with a native trailing SL and TP.
+const trailSrc=(over={})=>JSON.stringify({schema:'rr-practice-automated-v1',name:'Filled trailing bracket',steps:[{op:'bracketFillEntry',side:'buy',stopTicks:200,targetTicks:300,...over}]});
+test('filled trailing bracket plan is exactly one market entry with 100–500 tick SL and TP',()=>{
+ assert.equal(parseAutomatedScenario(trailSrc()).steps.length,1);
+ for(const bad of [{stopTicks:99},{targetTicks:501},{side:'flat'},{extra:1}])assert.throws(()=>parseAutomatedScenario(trailSrc(bad)));
+ const two=JSON.parse(trailSrc());two.steps.push({op:'nativeExit'});assert.throws(()=>parseAutomatedScenario(JSON.stringify(two)));
+ assert.throws(()=>parseAutomatedScenario(JSON.stringify({...JSON.parse(trailSrc()),steps:[{op:'nativeExit'}]})));
+ assert.throws(()=>compileStep(parseAutomatedScenario(trailSrc()).steps[0],base,3700),/attested/);
+ const action=compileStep(parseAutomatedScenario(trailSrc()).steps[0],base,3700,{nativeAttested:true}).action;
+ const body=preparePracticeCommand(action,base).body;
+ assert.equal(body.type,2);assert.equal(body.stopLossBracket.type,5);assert.equal(body.takeProfitBracket.type,1);
+});
+function trailFixture(alter,source=trailSrc(),endAlter){
+ let state={...base},at=0,mutations=0,run,reads=0;
+ const trace=createTradingRecorder({wall:()=>at,mono:()=>at});
+ const row={accountId,contractId,size:1,status:1,fillVolume:0};
+ const adapter={locked:()=>false,readBook:async()=>{reads++;return reads>1&&endAlter?endAlter(state):state;},preview:async a=>preparePracticeCommand(a,state),submitReviewed:async ticket=>{
+  assert.ok(run.canSend());at+=10;mutations++;const b=ticket.body,side=1-b.side;
+  const orders=[{...row,id:31,type:5,side,parentOrderId:30,linkedOrderId:32,trailPrice:-20},{...row,id:32,type:1,side,parentOrderId:30,linkedOrderId:31,limitPrice:3730}];
+  state={...state,positions:[{id:55,accountId,contractId,type:b.side===0?1:2,size:1,averagePrice:3700}],orders};
+  if(alter)state=alter(state);
+  return {acknowledged:true,orderId:30,timings:{providerMs:10,stateMs:3,authorizationMs:2}};
+ },reconcile:async()=>({locked:false,outcome:'filled',state})};
+ run=createAutomatedScenario({source,adapter,active:()=>true,mark:()=>3700,nativeAttested:true,trace,clock:()=>at});
+ return {run,mutations:()=>mutations};
+}
+test('filled trailing bracket verifies the exact open book, records fixed child evidence and leaves it open without cleanup',async()=>{
+ const f=trailFixture();
+ const result=await f.run.run();
+ assert.equal(result.status,'passed');assert.match(result.message,/still open/);
+ assert.equal(f.mutations(),1);
+ const step=result.steps[0];
+ assert.equal(step.trailChildSign,'negative');assert.equal(step.trailChildTicks,200);assert.equal(step.trailChildHasStopPrice,false);assert.equal(step.trailChildStatus,1);assert.equal(step.targetChildStatus,1);
+ assert.ok(!JSON.stringify(result).includes('3730'));
+});
+test('filled trailing bracket stops, with no further mutation, on a wrong child shape or a changed final book',async()=>{
+ for(const alter of [s=>({...s,orders:s.orders.map(o=>o.type===5?{...o,type:4,stopPrice:3680,trailPrice:null}:o)}),s=>({...s,orders:s.orders.slice(0,1)}),s=>({...s,orders:s.orders.map(o=>({...o,parentOrderId:99}))}),s=>({...s,positions:[{...s.positions[0],type:2}]})]){
+  const f=trailFixture(alter);const result=await f.run.run();
+  assert.equal(result.status,'stopped');assert.equal(f.mutations(),1);
+ }
+ const changed=trailFixture(null,trailSrc(),s=>({...s,orders:[...s.orders,{id:77,accountId,contractId,type:1,side:1,size:1,status:1,fillVolume:0,limitPrice:3800}]}));
+ const result=await changed.run.run();assert.equal(result.status,'stopped');assert.equal(changed.mutations(),1);
+});
