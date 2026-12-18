@@ -276,6 +276,7 @@ test('every Practice scenario operation the client accepts survives a save and r
   {name:'bracket stop trailing',steps:[{op:'bracketStopEntry',side:'sell',offsetTicks:100,stopKind:'trailing',stopTicks:200,targetTicks:300},{op:'bracketCancel'}]},
   {name:'native',steps:[{op:'nativeEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'nativeMove',exitKind:'target',offsetTicks:100},{op:'nativeExit'}]},
   {name:'filled bracket',steps:[{op:'nativeFillEntry',side:'sell',offsetTicks:50,stopTicks:200,targetTicks:300},{op:'nativeExit'}]},
+  {name:'filled trailing bracket',steps:[{op:'bracketFillEntry',side:'buy',stopTicks:200,targetTicks:300}]},
   {name:'coordinated',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedReduction'},{op:'coordinatedClose'}]}
  ];
  // A new client operation must get a fixture here and a server whitelist entry.
@@ -317,5 +318,19 @@ test('a stopped Practice scenario result with fixed failure categories is saved,
   assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:readRow}})?.practiceScenario,{source,result:readRow});
   for(const bad of [{childPriceEvidence:'verified by me'},{failureReason:'Provider said BEARER abc'},{failureReason:'verify-locked',failureDetail:'free text'},{failureReason:'verify-locked',failureRoute:'Order/place/../x'},{trailOffsetTicks:'-200'},{trailOffsetTicks:1.5e9},{trailOnTick:'yes'}])
    assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:result(bad)}})?.practiceScenario,{source,result:null});
+ }finally{db.close();}
+});
+
+test('a filled trailing bracket result keeps only its fixed evidence fields on save',()=>{
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  const owner='trail-owner';db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run(owner,owner+'@example.test','','2026-01-01');
+  const source=JSON.stringify({schema:'rr-practice-automated-v1',name:'Filled trailing bracket',steps:[{op:'bracketFillEntry',side:'buy',stopTicks:200,targetTicks:300}]});
+  const row={step:1,operation:'bracketFillEntry',status:'passed',outcome:'filled',acknowledged:true,locked:false,requests:6,trailChildSign:'negative',trailChildTicks:200,trailChildHasStopPrice:true,trailChildStatus:1,targetChildStatus:1,trailChildStopOffsetTicks:-200,targetChildOffsetTicks:300,stopLinksTarget:false,targetLinksStop:true};
+  const result={schema:'rr-practice-automated-result-v1',name:'Filled trailing bracket',status:'passed',message:'Entry and trailing protection verified.',steps:[row],durationMs:900};
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result}})?.practiceScenario,{source,result});
+  for(const bad of [{...row,trailChildSign:'up'},{...row,trailChildTicks:'200'},{...row,orderId:31}]){
+   assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:{...result,steps:[bad]}}})?.practiceScenario?.result,null);
+  }
  }finally{db.close();}
 });

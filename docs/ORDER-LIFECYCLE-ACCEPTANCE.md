@@ -67,6 +67,20 @@ Same readiness as ORDER-05 (MGC Practice, explicit Auto OCO attestation, fixed n
 
 Status: ORDER-06 accepted on both sides. Entry verified on both sides; the exit ends flat on both sides, and the sell-side re-run confirmed the longer verification window passes cleanly.
 
+## ORDER-07 — Filled bracket with a trailing stop-loss (discovery)
+
+Same readiness as ORDER-05/06 (MGC Practice, explicit Auto OCO attestation, native bracket mode on, compact mode off, completely flat account). One market entry (so it fills at once) with a native trailing SL and a fixed TP. RR verifies the fill with the existing exact filled-bracket verifier (position side, fill price, parent-linked, mutually linked children anchored at the fill), then re-reads the whole account and requires the same position and the same two protective orders still open. RR sends exactly one order and never closes or cleans up: **the owner closes the position in TopstepX afterwards.** Automated exits only handle fixed stops today, so the exit step is built after this evidence is in.
+
+Record: how the provider reports the trailing child after the fill (sign and size of `trailPrice` in ticks, whether it also carries a stop price, its status), and the TP price relative to the fill. The result exports only fixed fields: `trailChildSign`, `trailChildTicks`, `trailChildHasStopPrice`, `trailChildStatus`, `targetChildStatus`.
+
+```json
+{"schema":"rr-practice-automated-v1","name":"Filled trailing bracket buy","steps":[{"op":"bracketFillEntry","side":"buy","stopTicks":200,"targetTicks":300}]}
+```
+
+- Attempt 1 (fb7ee6e) stopped with `verify-locked`; the entry itself worked. Market buy filled at 3671.1; the provider created a Sell trailing SL (type 5) and a Sell TP limit (type 1), both parent-linked, suspended then working. The TP was exact (fill +300 ticks = 3701.1) and linked to the SL; the SL did not report a link back (as in ORDER-06). The working SL reported `stopPrice` 3651.1 (fill -200 ticks), then re-anchored to 3650.8 within about 3 ms (the provider trails from the last price 3670.8, i.e. the stop moved DOWN 3 ticks right after activation). Two causes of the stop: (1) a bug in the new runner shape check that required both children to link to each other; (2) the existing filled-bracket verifier requires a positive `trailPrice` equal to the SL distance on a working trailing child, which has not been validated against the provider and is probably wrong (signed or absent). The run's own evidence fields did not record because of (1). Fixed (1) and made the evidence record whenever a trailing child exists, including `trailChildStopOffsetTicks` and `targetChildOffsetTicks` relative to the position average, and whether each child links to the other. No verifier was loosened; the next run reports the missing `trailPrice` facts.
+
+Status: attempt 2 pending (evidence capture fixed, verifier unchanged).
+
 ## Evidence and gates
 
 - Record exact deployed revision and its five green CI jobs before practical testing; then paste the reviewed finite JSON into RR. Return Copy test result and, if stopped, the sanitized Trading Diagnostics trace. No credentials, account identifiers, raw positions/orders or personal P/L in GitHub.
