@@ -77,7 +77,9 @@ Record: how the provider reports the trailing child after the fill (sign and siz
 {"schema":"rr-practice-automated-v1","name":"Filled trailing bracket buy","steps":[{"op":"bracketFillEntry","side":"buy","stopTicks":200,"targetTicks":300}]}
 ```
 
-Status: not yet run.
+- Attempt 1 (fb7ee6e) stopped with `verify-locked`; the entry itself worked. Market buy filled at 3671.1; the provider created a Sell trailing SL (type 5) and a Sell TP limit (type 1), both parent-linked, suspended then working. The TP was exact (fill +300 ticks = 3701.1) and linked to the SL; the SL did not report a link back (as in ORDER-06). The working SL reported `stopPrice` 3651.1 (fill -200 ticks), then re-anchored to 3650.8 within about 3 ms (the provider trails from the last price 3670.8, i.e. the stop moved DOWN 3 ticks right after activation). Two causes of the stop: (1) a bug in the new runner shape check that required both children to link to each other; (2) the existing filled-bracket verifier requires a positive `trailPrice` equal to the SL distance on a working trailing child, which has not been validated against the provider and is probably wrong (signed or absent). The run's own evidence fields did not record because of (1). Fixed (1) and made the evidence record whenever a trailing child exists, including `trailChildStopOffsetTicks` and `targetChildOffsetTicks` relative to the position average, and whether each child links to the other. No verifier was loosened; the next run reports the missing `trailPrice` facts.
+
+Status: attempt 2 pending (evidence capture fixed, verifier unchanged).
 
 ## Evidence and gates
 

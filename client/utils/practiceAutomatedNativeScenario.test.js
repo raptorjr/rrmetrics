@@ -147,7 +147,7 @@ function trailFixture(alter,source=trailSrc(),endAlter){
  const row={accountId,contractId,size:1,status:1,fillVolume:0};
  const adapter={locked:()=>false,readBook:async()=>{reads++;return reads>1&&endAlter?endAlter(state):state;},preview:async a=>preparePracticeCommand(a,state),submitReviewed:async ticket=>{
   assert.ok(run.canSend());at+=10;mutations++;const b=ticket.body,side=1-b.side;
-  const orders=[{...row,id:31,type:5,side,parentOrderId:30,linkedOrderId:32,trailPrice:-20},{...row,id:32,type:1,side,parentOrderId:30,linkedOrderId:31,limitPrice:3730}];
+  const orders=[{...row,id:31,type:5,side,parentOrderId:30,trailPrice:-20},{...row,id:32,type:1,side,parentOrderId:30,linkedOrderId:31,limitPrice:3730}];
   state={...state,positions:[{id:55,accountId,contractId,type:b.side===0?1:2,size:1,averagePrice:3700}],orders};
   if(alter)state=alter(state);
   return {acknowledged:true,orderId:30,timings:{providerMs:10,stateMs:3,authorizationMs:2}};
@@ -161,7 +161,7 @@ test('filled trailing bracket verifies the exact open book, records fixed child 
  assert.equal(result.status,'passed');assert.match(result.message,/still open/);
  assert.equal(f.mutations(),1);
  const step=result.steps[0];
- assert.equal(step.trailChildSign,'negative');assert.equal(step.trailChildTicks,200);assert.equal(step.trailChildHasStopPrice,false);assert.equal(step.trailChildStatus,1);assert.equal(step.targetChildStatus,1);
+ assert.equal(step.trailChildSign,'negative');assert.equal(step.trailChildTicks,200);assert.equal(step.trailChildHasStopPrice,false);assert.equal(step.trailChildStatus,1);assert.equal(step.targetChildStatus,1);assert.equal(step.stopLinksTarget,false);assert.equal(step.targetLinksStop,true);assert.equal(step.targetChildOffsetTicks,300);assert.equal(step.trailChildStopOffsetTicks,null);
  assert.ok(!JSON.stringify(result).includes('3730'));
 });
 test('filled trailing bracket stops, with no further mutation, on a wrong child shape or a changed final book',async()=>{
@@ -171,4 +171,19 @@ test('filled trailing bracket stops, with no further mutation, on a wrong child 
  }
  const changed=trailFixture(null,trailSrc(),s=>({...s,orders:[...s.orders,{id:77,accountId,contractId,type:1,side:1,size:1,status:1,fillVolume:0,limitPrice:3800}]}));
  const result=await changed.run.run();assert.equal(result.status,'stopped');assert.equal(changed.mutations(),1);
+});
+
+test('when the engine refuses the filled trailing book, the fixed child evidence is still recorded and nothing else is sent',async()=>{
+ let state={...base},at=0,mutations=0,run;
+ const trace=createTradingRecorder({wall:()=>at,mono:()=>at});
+ const row={accountId,contractId,size:1,status:1,fillVolume:0};
+ const adapter={locked:()=>false,readBook:async()=>state,preview:async a=>preparePracticeCommand(a,state),submitReviewed:async ticket=>{
+  assert.ok(run.canSend());at+=10;mutations++;const side=1-ticket.body.side;
+  state={...state,positions:[{id:55,accountId,contractId,type:1,size:1,averagePrice:3700}],orders:[{...row,id:31,type:5,side,parentOrderId:30,trailPrice:null,stopPrice:3680},{...row,id:32,type:1,side,parentOrderId:30,linkedOrderId:31,limitPrice:3730}]};
+  return {acknowledged:true,orderId:30,timings:{providerMs:10,stateMs:3,authorizationMs:2}};
+ },reconcile:async()=>({locked:true,outcome:null,state})};
+ run=createAutomatedScenario({source:trailSrc(),adapter,active:()=>true,mark:()=>3700,nativeAttested:true,trace,clock:()=>at});
+ const result=await run.run();const step=result.steps[0];
+ assert.equal(result.status,'stopped');assert.equal(mutations,1);
+ assert.equal(step.trailChildSign,'missing');assert.equal(step.trailChildHasStopPrice,true);assert.equal(step.trailChildStopOffsetTicks,-200);assert.equal(step.targetChildOffsetTicks,300);assert.equal(step.stopLinksTarget,false);assert.equal(step.targetLinksStop,true);
 });

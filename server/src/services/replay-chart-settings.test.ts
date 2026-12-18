@@ -326,7 +326,7 @@ test('a filled trailing bracket result keeps only its fixed evidence fields on s
   db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
   const owner='trail-owner';db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run(owner,owner+'@example.test','','2026-01-01');
   const source=JSON.stringify({schema:'rr-practice-automated-v1',name:'Filled trailing bracket',steps:[{op:'bracketFillEntry',side:'buy',stopTicks:200,targetTicks:300}]});
-  const row={step:1,operation:'bracketFillEntry',status:'passed',outcome:'filled',acknowledged:true,locked:false,requests:6,trailChildSign:'negative',trailChildTicks:200,trailChildHasStopPrice:false,trailChildStatus:1,targetChildStatus:1};
+  const row={step:1,operation:'bracketFillEntry',status:'passed',outcome:'filled',acknowledged:true,locked:false,requests:6,trailChildSign:'negative',trailChildTicks:200,trailChildHasStopPrice:true,trailChildStatus:1,targetChildStatus:1,trailChildStopOffsetTicks:-200,targetChildOffsetTicks:300,stopLinksTarget:false,targetLinksStop:true};
   const result={schema:'rr-practice-automated-result-v1',name:'Filled trailing bracket',status:'passed',message:'Entry and trailing protection verified.',steps:[row],durationMs:900};
   assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result}})?.practiceScenario,{source,result});
   for(const bad of [{...row,trailChildSign:'up'},{...row,trailChildTicks:'200'},{...row,orderId:31}]){

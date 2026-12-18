@@ -1679,3 +1679,5 @@ A stop dragged to the wrong side of the market on the phone was rejected by the 
 - The runner adds a trailing-filled book shape (one position, one trailing child, one limit child, same parent, mutually linked) for this plan only, and finishes with an independent read that must show the same open book. The result is `passed` with an explicit "still open, close in TopstepX" message; RR never closes or cleans up.
 - Fixed evidence fields only (child trail sign and size in ticks, whether a stop price is present, child statuses). No prices or IDs in the result.
 - Exit automation for trailing stops is deliberately not built yet; it follows the real provider evidence.
+
+- ORDER-07 attempt 1 follow-up: the runner's trailing-filled-book shape no longer requires the stop to link back to the target (the provider only links the target to the stop); child evidence is recorded whenever a trailing child exists, with signed tick offsets from the position average and link booleans. The filled-bracket verifier is unchanged and still strict.
