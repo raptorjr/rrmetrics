@@ -1,5 +1,6 @@
 const tradingTrace=require('../../utils/tradingDiagnostics');
-const {createAutomatedScenario,parseAutomatedScenario,usesNativeScenario,pendingScenarioExitKey,lateScenarioResult,SAMPLE}=require('../../utils/practiceAutomatedScenario');
+const {createAutomatedScenario,pendingScenarioExitKey,lateScenarioResult,SAMPLE}=require('../../utils/practiceAutomatedScenario');
+const {parsePracticeTest,createAutomatedSuite}=require('../../utils/practiceAutomatedSuite');
 const PracticeAutomatedScenarioPanel=require('./PracticeAutomatedScenarioPanel');
 const React=require('react');
 const {useState,useRef,useEffect,useLayoutEffect}=React;
@@ -260,21 +261,32 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
  async function runScenario(source){
   const s=session.current,c=controller.current;
   if(!s||!c||running.current||settlingRef.current||s.locked()||!canManage||!ticketPrefsReady||!workspaceVisible||document.visibilityState!=='visible'||tradingTrace.isRecording()||compactMode||position||orders.length)return;
-  let run;
+  let run,suite=false;
   try{
-   const plan=parseAutomatedScenario(source),native=usesNativeScenario(plan);
+   const reviewed=parsePracticeTest(source),native=reviewed.native;suite=reviewed.kind==='suite';
    if(native?!(instrument==='MGC'&&nativeEnabled&&nativeEntryConfirmed):nativeEnabled)throw Error('Scenario mode mismatch.');
-   run=createAutomatedScenario({source,nativeAttested:native&&nativeEntryConfirmed,trace:tradingTrace,setOperation:v=>{traceOperation.current=v;},
+   const live=()=>controller.current===c&&!c.signal.aborted;
+   // Every scenario of a suite gets its own fresh single-scenario runner with
+   // the same scope, attestation and adapter; each one checks the flat book.
+   const createRun=(scenarioSource,onProgress)=>createAutomatedScenario({source:scenarioSource,nativeAttested:native&&nativeEntryConfirmed,trace:tradingTrace,setOperation:v=>{traceOperation.current=v;},
     active:()=>controller.current===c&&!c.signal.aborted&&session.current===s&&scope.current?.workspaceVisible===true&&scope.current?.accountId===accountId&&scope.current?.contractId===contractId&&deviceAuth?.has()&&document.visibilityState==='visible',
     mark:()=>isReady({accountId,contractId})?scope.current?.series?.price:null,
     adapter:{locked:s.locked,rateLimited:()=>!!s.requestReport?.()?.lastRateLimit,readBook:s.readScenarioBook,preview:s.preview,submitReviewed:s.confirmPracticeCommand,coordinatedClose:s.coordinatedCloseExperiment,reconcile:s.reconcileScenario,canRetry:s.canRetryVerification,diagnostic:s.diagnostic},
-    onProgress:value=>{if(controller.current===c&&!c.signal.aborted)setScenarioResult(value);}
+    onProgress:value=>{if(live())onProgress(value);}
    });
+   if(suite){
+    let snapshot=null;
+    run=createAutomatedSuite({suite:reviewed.suite,onProgress:value=>{snapshot=value;if(live())setScenarioResult(value);},
+     createRun:(scenarioSource,i)=>createRun(scenarioSource,value=>setScenarioResult({...(snapshot??{schema:'rr-practice-automated-suite-result-v1',name:reviewed.suite.name,scenarios:[],durationMs:0}),status:'running',message:'Scenario '+(i+1)+' of '+reviewed.suite.scenarios.length+': '+value.message,scenarios:[...(snapshot?.scenarios??[]),value]}))});
+   }else run=createRun(source,setScenarioResult);
   }catch{setScenarioResult({status:'stopped',message:'Invalid scenario. No order sent.',steps:[]});return;}
   scenarioLate.current=null;scenarioRun.current=run;running.current=true;setScenarioActive(true);setBusy(true);setError('');setResult('');setReconcileDetails(null);
   saveScenario(source,null);
   try{const report=await run.run();if(controller.current===c&&!c.signal.aborted){
-   saveScenario(source,report);const key=pendingScenarioExitKey(report,guard.recovery()?.record);
+   saveScenario(source,report);
+   // Late native-exit annotation applies to a single scenario only; a suite
+   // stops at its first unverified scenario and is never resumed.
+   const key=suite?null:pendingScenarioExitKey(report,guard.recovery()?.record);
    if(key)scenarioLate.current={source,report,key,stoppedAt:performance.now(),operation:run.pendingTraceOperation(),finishTrace:run.finishTrace};
   }}
   catch{if(controller.current===c&&!c.signal.aborted)setScenarioResult({status:'stopped',message:'Run unavailable. Check TopstepX.',steps:[]});}

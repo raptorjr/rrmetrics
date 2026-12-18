@@ -45,4 +45,9 @@ test('restored Practice scenario is historical data only and invalid or mismatch
  for(const bad of [undefined,{source:'bad',result:null}])assert.equal(restoredPracticeScenario({practiceScenario:bad}),null);
  // An unusable diagnostic result is dropped on its own; the owner's JSON stays.
  for(const unusable of [undefined,{...result,status:'running'},{...result,name:'different'},{schema:'future'}])assert.deepEqual(restoredPracticeScenario({practiceScenario:{source:SAMPLE,result:unusable}}),record);
+ // A suite restores with its own suite result; a single-scenario result does not fit it.
+ const {SUITE_SAMPLE}=require('./practiceAutomatedSuite'),suite={source:SUITE_SAMPLE,result:null};
+ const suiteResult={schema:'rr-practice-automated-suite-result-v1',name:'Ordinary order lifecycle',status:'stopped',scenarios:[{...result,steps:[]}]};
+ assert.deepEqual(restoredPracticeScenario({practiceScenario:{...suite,result:suiteResult}}),{...suite,result:suiteResult});
+ for(const unusable of [result,{...suiteResult,name:'x'},{...suiteResult,scenarios:[{}]},{...suiteResult,status:'running'}])assert.deepEqual(restoredPracticeScenario({practiceScenario:{...suite,result:unusable}}),suite);
 });
