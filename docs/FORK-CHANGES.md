@@ -1,3 +1,9 @@
+## ORDER-05b: resting trailing child is reported as a direction-signed distance
+
+- The second ORDER-05b run reported `trailOffsetTicks: -36851` against a parent at 3665.1, i.e. the provider's trailing-child value was exactly -20.0 for a requested 200 ticks of 0.1: the requested distance, negative because the child is a Sell stop below the market.
+- With owner agreement, verification of a *resting* (unfilled) native bracket now accepts a trailing child whose reported value is the requested distance with the sign of its direction (Sell child negative, Buy child positive). The size must match exactly, a wrong sign or size still stops at `bracket-child-price-invalid`, and a missing value is still accepted as before. Filled-parent verification, fixed SL children and standalone trailing orders are unchanged.
+- The Buy-child (short entry) sign is the logical mirror and has not yet been observed at the provider; a mismatch will stop with the offset diagnostic.
+
 ## ORDER-05b: trailing child offset from the parent is now reported
 
 - The first classified ORDER-05b run came back `failureTrailEncoding: other`: the provider's trailing-child price is not missing, not the requested distance, not the requested tick count and not the exact expected SL level.

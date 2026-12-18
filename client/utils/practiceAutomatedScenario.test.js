@@ -19,8 +19,8 @@ function fixture(source=SAMPLE,{onSend,onPreview,onRead,foreign=false,mark=()=>3
    else if(body.stopLossBracket){
     evidence=row;const price=body.type===1?body.limitPrice:body.stopPrice,sl=body.stopLossBracket,target=body.takeProfitBracket;
     const child=(id,type)=>({id,accountId,contractId,type,side:1-row.side,size:1,fillVolume:0,status:8,parentOrderId:row.id,updateTimestamp:row.updateTimestamp});
-    const children=[{...child(43,sl.type),linkedOrderId:44,...(sl.type===5?{trailPrice:Math.abs(sl.ticks*.1)}:{stopPrice:Number((price+sl.ticks*.1).toFixed(1))})},{...child(44,1),linkedOrderId:43,limitPrice:Number((price+target.ticks*.1).toFixed(1))}];
-    if(bracketFault==='missing')children.pop();if(bracketFault==='unpriced')children[1].limitPrice=null;if(bracketFault==='unreported'){for(const c of children){delete c.limitPrice;delete c.stopPrice;delete c.trailPrice;}}if(bracketFault==='wrongReported')children[1].limitPrice+=1;if(bracketFault==='negative')children[1].limitPrice=-1;if(bracketFault==='trailLevel')children[0].trailPrice=Number((price+(row.side===0?-1:1)*Math.abs(sl.ticks)*.1).toFixed(1));if(bracketFault==='trailTicks')children[0].trailPrice=Math.abs(sl.ticks);
+    const children=[{...child(43,sl.type),linkedOrderId:44,...(sl.type===5?{trailPrice:(row.side===0?-1:1)*Math.abs(sl.ticks*.1)}:{stopPrice:Number((price+sl.ticks*.1).toFixed(1))})},{...child(44,1),linkedOrderId:43,limitPrice:Number((price+target.ticks*.1).toFixed(1))}];
+    if(bracketFault==='missing')children.pop();if(bracketFault==='unpriced')children[1].limitPrice=null;if(bracketFault==='unreported'){for(const c of children){delete c.limitPrice;delete c.stopPrice;delete c.trailPrice;}}if(bracketFault==='wrongReported')children[1].limitPrice+=1;if(bracketFault==='negative')children[1].limitPrice=-1;if(bracketFault==='trailLevel')children[0].trailPrice=Number((price+(row.side===0?-1:1)*Math.abs(sl.ticks)*.1).toFixed(1));if(bracketFault==='trailWrongSign')children[0].trailPrice=-children[0].trailPrice;if(bracketFault==='trailTicks')children[0].trailPrice=Math.abs(sl.ticks);
     state={...empty(),orders:[row,...children]};
     if(bracketFault==='activate'){evidence={...row,status:2,fillVolume:1,filledPrice:price};state={...empty(),positions:[{id:8,accountId,contractId,type:row.side===0?1:2,size:1,averagePrice:price}],orders:children.map(o=>({...o,status:1}))};}
    }
@@ -273,6 +273,17 @@ test('resting bracket children without provider prices verify structurally, but 
  const bad=fixture(attachedPlan(),{nativeAttested:true,bracketFault:'wrongReported'});
  const b=await bad.runner.run();assert.equal(b.status,'stopped');assert.deepEqual(bad.sent,['Order/place']);
  assert.equal(b.steps[0].failureReason,'verify-locked');
+});
+
+test('a resting trailing child reported as a direction-signed distance verifies, but the wrong sign stops',async()=>{
+ for(const side of ['buy','sell']){
+  const ok=fixture(attachedPlan('Stop','trailing',side),{nativeAttested:true});
+  const r=await ok.runner.run();assert.equal(r.status,'passed',side+JSON.stringify(r.steps.at(-1)));
+  assert.equal(r.steps[0].childPriceEvidence,'matched');assert.deepEqual(ok.sent,['Order/place','Order/cancel']);
+  const bad=fixture(attachedPlan('Stop','trailing',side),{nativeAttested:true,bracketFault:'trailWrongSign'});
+  const b=await bad.runner.run();assert.equal(b.status,'stopped',side);assert.equal(b.steps[0].failureDetail,'bracket-child-price-invalid',side);
+  assert.deepEqual(bad.sent,['Order/place']);
+ }
 });
 
 test('a trailing child price in an unexpected encoding stops and is classified without exporting its value',async()=>{

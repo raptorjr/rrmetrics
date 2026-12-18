@@ -33,7 +33,11 @@ const near=(a,b,tick)=>positive(a)&&positive(b)&&Math.abs(a-b)<tick/100;
 // their price fields are absent until the parent fills. Treat only a missing,
 // null or zero price as unreported. A reported price must still match exactly.
 const unreported=v=>v==null||v===0;
-const pendingChildPricesReported=children=>Array.isArray(children)&&children.length>0&&children.every(c=>positive(c.type===1?c.limitPrice:c.type===4?c.stopPrice:c.trailPrice));
+// The provider reports a suspended trailing child as a signed distance: negative
+// for a Sell child (stop below), positive for a Buy child (stop above).
+const directionalTrail=c=>typeof c?.trailPrice==='number'&&Number.isFinite(c.trailPrice)?(c.side===1?-c.trailPrice:c.trailPrice):null;
+const trailSignedMatch=(c,distance,tick)=>{const d=directionalTrail(c);return d!==null&&positive(distance)&&Math.abs(d-distance)<tick/100;};
+const pendingChildPricesReported=children=>Array.isArray(children)&&children.length>0&&children.every(c=>positive(c.type===1?c.limitPrice:c.type===4?c.stopPrice:directionalTrail(c)));
 // Parent IDs must be explicitly returned. If sibling links are present,
 // they must name the other child; absence does not prove OCO behavior.
 function bracketChildrenMatch({body,parent,children,tickSize}){
@@ -46,7 +50,7 @@ function bracketChildrenMatch({body,parent,children,tickSize}){
  const direction=body.side===0?1:-1;
  const stopDistance=Math.abs(body.stopLossBracket.ticks)*tickSize,targetDistance=Math.abs(body.takeProfitBracket.ticks)*tickSize;
  const open=!filled;
- const stopMatches=stop.type===5?open&&unreported(stop.trailPrice)||near(stop.trailPrice,stopDistance,tickSize):open&&unreported(stop.stopPrice)||near(stop.stopPrice,anchor-direction*stopDistance,tickSize);
+ const stopMatches=stop.type===5?open?unreported(stop.trailPrice)||trailSignedMatch(stop,stopDistance,tickSize):near(stop.trailPrice,stopDistance,tickSize):open&&unreported(stop.stopPrice)||near(stop.stopPrice,anchor-direction*stopDistance,tickSize);
  return stopMatches&&(open&&unreported(target.limitPrice)||near(target.limitPrice,anchor+direction*targetDistance,tickSize));
 }
 function bracketParentFlat(ack,state,row){
