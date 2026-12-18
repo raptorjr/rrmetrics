@@ -29,6 +29,11 @@ function validBracketBody(b,{allowLegacyUnsigned=true}={}){
 }
 const bracketRequested=command=>command?.route==='Order/place'&&(command.body?.stopLossBracket!=null||command.body?.takeProfitBracket!=null);
 const near=(a,b,tick)=>positive(a)&&positive(b)&&Math.abs(a-b)<tick/100;
+// A resting parent's suspended children carry only tick offsets at the provider;
+// their price fields are absent until the parent fills. Treat only a missing,
+// null or zero price as unreported. A reported price must still match exactly.
+const unreported=v=>v==null||v===0;
+const pendingChildPricesReported=children=>Array.isArray(children)&&children.length>0&&children.every(c=>positive(c.type===1?c.limitPrice:c.type===4?c.stopPrice:c.trailPrice));
 // Parent IDs must be explicitly returned. If sibling links are present,
 // they must name the other child; absence does not prove OCO behavior.
 function bracketChildrenMatch({body,parent,children,tickSize}){
@@ -40,8 +45,9 @@ function bracketChildrenMatch({body,parent,children,tickSize}){
  if(!positive(anchor))return false;
  const direction=body.side===0?1:-1;
  const stopDistance=Math.abs(body.stopLossBracket.ticks)*tickSize,targetDistance=Math.abs(body.takeProfitBracket.ticks)*tickSize;
- const stopMatches=stop.type===5?near(stop.trailPrice,stopDistance,tickSize):near(stop.stopPrice,anchor-direction*stopDistance,tickSize);
- return stopMatches&&near(target.limitPrice,anchor+direction*targetDistance,tickSize);
+ const open=!filled;
+ const stopMatches=stop.type===5?open&&unreported(stop.trailPrice)||near(stop.trailPrice,stopDistance,tickSize):open&&unreported(stop.stopPrice)||near(stop.stopPrice,anchor-direction*stopDistance,tickSize);
+ return stopMatches&&(open&&unreported(target.limitPrice)||near(target.limitPrice,anchor+direction*targetDistance,tickSize));
 }
 function bracketParentFlat(ack,state,row){
  const b=ack?.command?.body,c=ack?.context;
@@ -63,4 +69,4 @@ function nativeTrailingExit(context,orderId){
  if(!p||p.accountId!==accountId||p.contractId!==contractId||![1,2].includes(p.type)||!Number.isSafeInteger(p.size)||p.size<1||!positive(p.averagePrice)||!stop||stop.type!==5||!target||target.type!==1||!Number.isSafeInteger(stop.parentOrderId)||stop.parentOrderId<=0||target.parentOrderId!==stop.parentOrderId||!positive(stop.trailPrice)||!positive(target.limitPrice))return false;
  return orders.every(o=>o.accountId===accountId&&o.contractId===contractId&&o.size===p.size&&o.side===(p.type===1?1:0)&&[1,6].includes(o.status)&&o.fillVolume===0)&&stop.id!==target.id&&(stop.linkedOrderId==null||stop.linkedOrderId===target.id)&&(target.linkedOrderId==null||target.linkedOrderId===stop.id);
 }
-module.exports={nativeTrailingExit,bracketEntryPriceValid,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS,validTicks,bracketFields,signedBracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat};
+module.exports={pendingChildPricesReported,nativeTrailingExit,bracketEntryPriceValid,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS,validTicks,bracketFields,signedBracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat};

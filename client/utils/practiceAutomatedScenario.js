@@ -3,7 +3,7 @@
 const {nativeMoveBook,planMove,movePriceValid}=require('./practiceNativeUnitMove');
 const {nativeCloseState,nativeCloseUnitAction,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
 const {targetPriceValid}=require('./practiceNativeGroupClose');
-const {bracketChildrenMatch,signedBracketFields}=require('./practiceNativeBrackets');
+const {bracketChildrenMatch,signedBracketFields,pendingChildPricesReported}=require('./practiceNativeBrackets');
 const {distanceTicks,trailLevelTicks,standaloneTrailReviewKey,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');
 const {verificationFailure}=require('./practiceQuietVerification');
 const SCHEMA='rr-practice-automated-v1',MAX_MS=60000;
@@ -144,7 +144,9 @@ function pendingBracketCheck(b){
  if(parents.length!==1||!parent||![1,4].includes(parent.type)||![0,1].includes(parent.side)||![1,6].includes(parent.status)||parent.linkedOrderId!=null||!positive(parent.type===1?parent.limitPrice:parent.stopPrice))return {gate:'bracket-parent-shape'};
  const children=b.orders.filter(o=>o!==parent),target=children.find(o=>o?.type===1),sl=children.find(o=>[4,5].includes(o?.type));
  if(!target||!sl)return {gate:'bracket-child-missing'};
- if(!positive(target.limitPrice)||!(sl.type===4?positive(sl.stopPrice):distanceTicks(sl.trailPrice,b.tickSize)!==null&&distanceTicks(sl.trailPrice,b.tickSize)<=MAX_TRAIL_TICKS))return {gate:'bracket-child-unpriced'};
+ // Suspended children of a resting parent may have no price yet; a price that is reported must be valid.
+ const missing=v=>v==null||v===0;
+ if(!(missing(target.limitPrice)||positive(target.limitPrice))||!(sl.type===4?missing(sl.stopPrice)||positive(sl.stopPrice):missing(sl.trailPrice)||distanceTicks(sl.trailPrice,b.tickSize)!==null&&distanceTicks(sl.trailPrice,b.tickSize)<=MAX_TRAIL_TICKS))return {gate:'bracket-child-price-invalid'};
  if(b.orders.some(o=>!o||!id(o.id)||o.accountId!==b.accountId||o.contractId!==b.contractId||o.size!==1||o.fillVolume!==0))return {gate:'bracket-order-scope'};
  if(children.some(o=>o.parentOrderId!==parent.id||o.status!==8||o.side!==1-parent.side)||target.linkedOrderId!=null&&target.linkedOrderId!==sl.id||sl.linkedOrderId!=null&&sl.linkedOrderId!==target.id)return {gate:'bracket-child-link'};
  return {view:{parent,children}};
@@ -253,7 +255,7 @@ function compileStep(step,book,mark,{nativeAttested=false}={}){
  return {action:{...action,scenarioBookKey:key},limit};
 }
 // Fixed local categories only. Never export provider text, IDs or prices.
-const BRACKET_GATES=Object.freeze(['bracket-book-shape','bracket-parent-shape','bracket-child-missing','bracket-child-unpriced','bracket-order-scope','bracket-child-link','bracket-parent-mismatch','bracket-distance-mismatch','bracket-book-valid']);
+const BRACKET_GATES=Object.freeze(['bracket-book-shape','bracket-parent-shape','bracket-child-missing','bracket-child-price-invalid','bracket-order-scope','bracket-child-link','bracket-parent-mismatch','bracket-distance-mismatch','bracket-book-valid']);
 const VERIFY_REASONS=Object.freeze(['verify-not-acknowledged','verify-no-result','verify-locked','verify-outcome-mismatch','verify-scope','verify-step-mismatch','bracket-cancel-unverified',...BRACKET_GATES]);
 // Adapter read failures reuse the already sanitized categories of
 // verificationFailure(); anything else is exported only as 'read-unclassified'.
@@ -359,7 +361,7 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
      row.previousQuantity=book.positions[0]?.size??0;
      if(result?.state){row.currentQuantity=result.state.positions.length===1?result.state.positions[0].size:result.state.positions.length===0?0:null;row.workingOrders=result.state.orders.length;}
      if(pendingKind(step.op)){row.previousOrderQuantity=book.orders[0]?.size??0;if(result?.state)row.currentOrderQuantity=result.state.orders.length===1?result.state.orders[0].size:result.state.orders.length===0?0:null;}
-     if(bracketPendingOp(step.op)&&result?.state){row.currentOrderQuantity=pendingBracketBook(result.state)?.parent.size??(empty(result.state)?0:null);row.suspendedChildOrders=result.state.orders.filter(o=>o.status===8).length;}
+     if(bracketPendingOp(step.op)&&result?.state){row.currentOrderQuantity=pendingBracketBook(result.state)?.parent.size??(empty(result.state)?0:null);row.suspendedChildOrders=result.state.orders.filter(o=>o.status===8).length;const view=pendingBracketBook(result.state);if(view&&step.op!=='bracketCancel')row.childPriceEvidence=pendingChildPricesReported(view.children)?'matched':'unreported';}
      if(details.trailingDistance){for(const k of ['expectedTicks','actualTicks'])if(Number.isSafeInteger(details.trailingDistance[k]))row[k==='expectedTicks'?'expectedTrailTicks':'actualTrailTicks']=details.trailingDistance[k];}
      if(SAFE_PENDING_REASONS.has(details.targetPendingReason))row.targetPendingReason=details.targetPendingReason;
      for(const k of ['targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks'])if(Number.isFinite(details[k]))row[k]=details[k];

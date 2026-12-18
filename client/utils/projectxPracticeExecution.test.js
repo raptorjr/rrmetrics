@@ -1417,3 +1417,16 @@ test('cold flat preview proof never authorizes a send after the account book cha
   assert.equal(f.auths(),0);assert.equal(f.session.locked(),false);
  }finally{f.controller.abort();}
 });
+
+test('account read accepts a missing price only on a suspended, parent-linked child',async()=>{
+ const parent={...orderRow,id:50,status:1};
+ const child=extra=>({...orderRow,id:51,type:4,side:orderRow.side===0?1:0,status:8,parentOrderId:50,stopPrice:null,limitPrice:null,trailPrice:null,...extra});
+ const read=async(orders,includeSuspended=true)=>{const {fetcher}=directFixture({'Order/v2/query':{orders,totalCount:orders.length},'Order/searchOpen':{orders}});return readPracticeSnapshot({token:'fixture-secret',accountId,contractId,fetcher,includeSuspended});};
+ const ok=await read([parent,child({}),child({id:52,type:1})]);
+ assert.equal(ok.orders.length,3);
+ await read([parent,child({id:52,type:1,limitPrice:0}),child({})]);
+ for(const bad of [[parent,child({status:1})],[parent,child({parentOrderId:null})],[parent,child({stopPrice:-1})],[{...parent,type:4,stopPrice:null}],[{...parent,type:1,limitPrice:null}]])
+  await assert.rejects(read(bad),/Practice order state unavailable/);
+ // The ordinary working-order read keeps requiring prices.
+ await assert.rejects(read([parent,child({status:6})],false),/Practice order state unavailable/);
+});

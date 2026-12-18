@@ -1,3 +1,11 @@
+## Resting native bracket children no longer need provider prices
+
+- ORDER-05a owner run (with the new diagnostics): the account read failed with `invalid-order` on `Order/v2/query`. A resting parent's two suspended children come back from the provider with offsets but no price fields until the parent fills (TopstepX itself shows the levels), and the strict account read rejected any limit or stop without a price.
+- Owner-approved narrow change (Option A): the account read now accepts a missing, null or zero price only on a **suspended (status 8), parent-linked** limit or stop child. Every other order still needs a valid price. The ordinary working-order read is unchanged.
+- Bracket verification for a pending (unfilled) parent still requires the exact parent, two parent-linked children of the right types and sides, size 1, zero fill, mutual links, and the parent's requested price. A child price the provider **does** report must still match the requested distance exactly; only an absent price is accepted. Filled-parent verification is unchanged and still requires priced children.
+- The scenario result records `childPriceEvidence`: `matched` when the provider reported both child prices and they matched, `unreported` when it did not. Unreported means the TP/SL distances were not confirmed by the provider, only by what RR sent; check them in TopstepX. The cancel step still requires both children terminally cancelled and a flat account.
+- The failure gate `bracket-child-unpriced` is now `bracket-child-price-invalid` (a reported price that is not valid).
+
 ## Bracket verification stops now say which check failed
 
 - A stopped Practice scenario at the verification stage now exports fixed local categories: `failureReason` (for example `verify-locked`, `verify-outcome-mismatch`, or a sanitized read category such as `invalid-order`), `failureDetail` (which pending-bracket gate rejected the book: book shape, parent shape, missing child, unpriced child, order scope or child link) and `failureRoute` (the read route, when a read itself failed). The Trading Diagnostics `verify-failure` event carries the same `cause`, `gate` and `route`. None contain provider text, identifiers or prices.
