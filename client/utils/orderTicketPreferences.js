@@ -14,8 +14,11 @@ function restoredPracticeScenario(settings){
  // The source is the owner's input and is restored whenever it still parses.
  // A missing or mismatched diagnostic result is dropped on its own; it must
  // never cost the owner their scenario JSON.
- try{const plan=require('./practiceAutomatedScenario').parseAutomatedScenario(saved?.source);const result=saved.result;
-  const usable=result&&result.schema==='rr-practice-automated-result-v1'&&result.name===plan.name&&['passed','stopped'].includes(result.status)&&Array.isArray(result.steps);
+ try{const reviewed=require('./practiceAutomatedSuite').parsePracticeTest(saved?.source),result=saved.result;
+  const done=r=>r&&['passed','stopped'].includes(r.status);
+  const usable=reviewed.kind==='suite'
+   ?done(result)&&result.schema==='rr-practice-automated-suite-result-v1'&&result.name===reviewed.suite.name&&Array.isArray(result.scenarios)&&result.scenarios.every(r=>Array.isArray(r?.steps))
+   :done(result)&&result.schema==='rr-practice-automated-result-v1'&&result.name===reviewed.plan.name&&Array.isArray(result.steps);
   return {source:saved.source,result:usable?result:null};
  }catch{return null;}
 }

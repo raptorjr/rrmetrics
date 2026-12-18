@@ -4,6 +4,17 @@ Status (2026-12-18): **ordinary Limit and Stop Market price/quantity/cancel prov
 
 Use the existing locally initiated **Automated Practice test** panel, only on the owner's personally selected, eligible Practice account and exact active delivery. Disable native brackets for these ordinary scenarios. Start flat and free of every working/suspended order, verify that state in TopstepX, keep RR in the foreground, and run one reviewed JSON plan once. Pending orders can fill unexpectedly; the owner retains control and monitors TopstepX. No background execution, replay, auto-cleanup, or live/Combine/XFA/funded-account use. If the run stops, inspect the provider state before any further test. Do not rerun an uncertain action. This procedure does not authorize a provider mutation or deployment.
 
+## Suites (`rr-practice-suite-v1`)
+
+Paste one suite to run 2–6 of the scenarios below in order with a single Run once. Each scenario still runs through the same single-scenario runner (its own review, flat-account start check, device authorization, verification and final check); the suite adds no operation. It stops at the first scenario that does not pass and never runs the rest, retries, skips or cleans up. All scenarios must be the same mode (all ordinary, or all native with the native attestation), names must be distinct, and a filled trailing bracket (which leaves its position open) may only be last. The result lists every scenario that ran; the exported trace is the last scenario's (the stopped one if any). Late native-exit annotation applies only to a single scenario.
+
+```json
+{"schema":"rr-practice-suite-v1","name":"Ordinary pending lifecycles","scenarios":[
+ {"schema":"rr-practice-automated-v1","name":"Limit price and quantity lifecycle","steps":[{"op":"limitEntry","side":"buy","offsetTicks":100},{"op":"limitMove","offsetTicks":150},{"op":"limitIncrease"},{"op":"limitDecrease"},{"op":"limitCancel"}]},
+ {"schema":"rr-practice-automated-v1","name":"Stop Market price and quantity lifecycle","steps":[{"op":"stopEntry","side":"buy","offsetTicks":100},{"op":"stopMove","offsetTicks":150},{"op":"stopIncrease"},{"op":"stopDecrease"},{"op":"stopCancel"}]}
+]}
+```
+
 ## ORDER-02 — Limit price and quantity
 
 One pending order, initial size 1; reprice; size only 1 → 2 → 1; cancel. The engine must corroborate unchanged exact order identity, side and price at each size amendment, no partial fill, and a flat account with no other orders. Use the existing supported micro contract and keep test quantities bounded. Both buy and sell directions are covered in fixtures; the initial provider run need not duplicate accepted operations merely for symmetry.

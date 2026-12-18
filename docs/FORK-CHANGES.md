@@ -1639,6 +1639,10 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 ### Native Practice chart/ticket parity (2026-12-17)
 The active complete one/two-unit Micro Gold native OCO chart exposes the normal position close X and supported Market context menu, using the existing coordinated guarded close/reduction path. Opposite two-unit Market in the normal ticket no longer inherits the one-unit *entry* restriction. Aggregated protection lines retain native move behavior, not individual cancel or generic edits. Existing provider verification, authorization and recovery unchanged. See E-CHART-12.
 
+### Automated Practice test suites (2026-12-18)
+
+- The Automated Practice test panel also accepts an `rr-practice-suite-v1` suite: 2–6 reviewed scenarios of one mode, run in order with one Run once, stopping at the first that does not pass. Each scenario uses the unchanged single-scenario runner and safeguards; no new operation, retry, skip, resume or cleanup. A filled trailing bracket may only be last. The saved last test (owner preference) accepts a suite source up to 24,000 characters and a strictly whitelisted suite result; a single scenario keeps its 8,000-character limit. See `docs/ORDER-LIFECYCLE-ACCEPTANCE.md`.
+
 ### Automated Practice pending-order coverage (2026-12-18)
 Reviewed finite JSON scenarios now cover ordinary Stop Market price moves, size-only 1→2→1 limit/stop amendments, and standalone trailing entry placement/distance amendment/cancellation. Show the planned size transitions, observed pending quantity, and expected/observed trailing distance. No provider activation, retry, cleanup or production order-flow change. See [order lifecycle acceptance](ORDER-LIFECYCLE-ACCEPTANCE.md); provider evidence remains a separate gate.
 
