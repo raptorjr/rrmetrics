@@ -7,7 +7,8 @@ const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const {AppModal}=require('../shared/AppModal');
 const PracticeProtectionEvidence=require('../shared/PracticeProtectionEvidence');
-const {createGuardedPracticeEntry,validRecoveryRecord,safeMutationDiagnostic,secureOrigin,practiceQuantityCeiling}=require('../../utils/projectxPracticeExecution');
+const {formatDateTimeEST}=require('../../utils/dateUtils');
+const {createGuardedPracticeEntry,explicitModifyRejection,validRecoveryRecord,safeMutationDiagnostic,secureOrigin,practiceQuantityCeiling}=require('../../utils/projectxPracticeExecution');
 const {KEY}=require('../../utils/practiceSubmissionGuard');
 const {browserCoordinatedPracticeGuard}=require('../../utils/coordinatedPracticeGuard');
 const {practiceMarketReadiness}=require('../../utils/practiceMarketReadiness');
@@ -434,7 +435,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
     await s.confirmFlatRecovery();
     if(controller.current===c&&!c.signal.aborted){setFlatReview(false);setReconcileDetails(null);setResult('Flat state verified after external close. Previous action not attributed. '+(s.recoveryOnly?'Resume trading before new orders.':''));refresh?.();}
    }else{await s.reviewFlatRecovery();if(controller.current===c&&!c.signal.aborted)setFlatReview(true);}
-  }catch{if(controller.current===c&&!c.signal.aborted){setFlatReview(false);setError('Flat recovery unavailable. Check the original Practice contract in TopstepX; no order was sent.');}}
+  }catch(error){if(controller.current===c&&!c.signal.aborted){setFlatReview(false);setError('Flat recovery unavailable. '+(typeof error?.flatRecoveryReason==='string'&&error.flatRecoveryReason?error.flatRecoveryReason+' ':'')+'Check the original Practice contract in TopstepX; no order was sent.');}}
   finally{running.current=false;if(controller.current===c&&!c.signal.aborted)setBusy(false);}
  }
  async function reconcile(){
@@ -446,7 +447,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   try{
    const lateStarted=performance.now();tradingTrace.record('late-verify-start',{operation:traceOperation.current});const r=await s.reconcile(),diagnostic=s.diagnostic();tradingTrace.record('late-verify-end',{operation:traceOperation.current,...diagnostic,outcome:r.outcome,locked:r.locked,durationMs:performance.now()-lateStarted});
    if(controller.current===c&&!c.signal.aborted){if(prior&&scenarioLate.current===prior){const updated=lateScenarioResult(prior.report,prior.key,pending,r,diagnostic,performance.now()-prior.stoppedAt);if(updated){scenarioLate.current=null;prior.finishTrace();setScenarioResult(updated);saveScenario(prior.source,updated);}}setReconcileDetails(diagnostic);if(r.outcome==='native-target-filled'&&!r.locked)setLatency(old=>old?{...old,lateVerificationOutcome:r.outcome,lateVerificationMs:Math.round(performance.now()-lateStarted)}:old);}
-   if(controller.current===c&&!c.signal.aborted){setResult(r.outcome&&!r.locked?'Verified: '+r.outcome+(s.recoveryOnly?'. Resume trading before new orders.':'.'):'Outcome not yet verified. Check TopstepX; no retry was sent.');if(r.outcome&&!r.locked)refresh?.();}
+   if(controller.current===c&&!c.signal.aborted){setResult(r.outcome==='modify-rejected-unchanged'&&!r.locked?'The provider rejected that change and the order is verified unchanged. Nothing was modified; trading is unlocked.':r.outcome&&!r.locked?'Verified: '+r.outcome+(s.recoveryOnly?'. Resume trading before new orders.':'.'):'Outcome not yet verified. Check TopstepX; no retry was sent.');if(r.outcome&&!r.locked)refresh?.();}
   }catch(error){
    if(controller.current===c&&!c.signal.aborted){
     const failure=verificationFailure(error);
@@ -469,6 +470,17 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   lastNativeMirrorWake.current=nativeMirrorWake;
   tradingTrace.record('mirror-wake',{operation:traceOperation.current});void reconcile();
  },[nativeMirrorWake,blocked,busy,settling,connected,ready,accountId,contractId]);
+ // A modify the provider explicitly rejected is checked once, read-only,
+ // against the exact original order. Unchanged releases the lock; anything
+ // else stays locked for the existing recovery paths. No order is resent.
+ const lastRejectedCheck=useRef(null);
+ useEffect(()=>{
+  const record=guard.recovery()?.record;
+  if(!blocked||!connected||!explicitModifyRejection(record)||busy||settling||running.current||!session.current?.canReconcile()||!readReady({accountId,contractId}))return;
+  const key=String(record.sentAt);
+  if(lastRejectedCheck.current===key)return;
+  lastRejectedCheck.current=key;tradingTrace.record('rejected-modify-check',{operation:traceOperation.current});void reconcile();
+ },[blocked,connected,busy,settling,ready,accountId,contractId,recovery]);
  // The exact terminal events arrive before the managed account display is
  // refreshed. Use them solely to schedule one existing read-only check.
  useEffect(()=>{
@@ -485,7 +497,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
  const changeQuantity=value=>{if(!ticketPrefsReady||!Number.isSafeInteger(value)||value<1||value>maxQuantity||value===quantityRef.current)return;quantityRef.current=value;setQuantity(value);saveDraft({quantity:value});};
  const savePresets=async()=>{const values=presetDraft.map(Number);if(!validPresets(values)){setError('Presets must be five whole numbers from 1 to '+PRESET_MAX+'.');return;}if(presetSaveRef.current||!ticketPrefsReady)return;presetSaveRef.current=true;setSavingPresets(true);try{const saved=await saveTicketPreferences(authFetch,{presets:values});if(prefsAlive.current){setQuantityPresets(saved.presets);setEditingPresets(false);setError('');setTicketPrefsError('');}}catch{if(prefsAlive.current)setError('Could not save shared presets. Previous presets retained; retry.');}finally{presetSaveRef.current=false;if(prefsAlive.current)setSavingPresets(false);}};
  return <>
-  {reservation?.busy&&!reservation.owned&&<p role="status" className="text-xs text-warning">Another device has an active or unresolved RR order operation. Charts remain live.</p>}
+  {reservation?.busy&&!reservation.owned&&<p role="status" className="text-xs text-warning">Another device has an active or unresolved RR order operation{Number.isFinite(reservation.since)?' (held since '+formatDateTimeEST(reservation.since)+')':''}. Charts remain live. If that device is closed and TopstepX is flat, reopen RR there and use Verify order outcome or Recover after closing in TopstepX.</p>}
   {reservation?.canRetryRelease&&reservation.owned&&!busy&&!settling&&!blocked&&<p role="status" className="text-xs text-warning">Shared reservation awaiting release. <button type="button" className="underline" onClick={()=>void guard.retryRelease().then(()=>guard.status()).then(setReservation).catch(e=>setError(e.message))}>Retry release</button></p>}
   {reservation?.localReservation&&!reservation.sameScope&&<p role="status" className="text-xs text-warning">Reopen the earlier account and market to resolve its execution reservation.</p>}
   {(!connected||session.current?.recoveryOnly&&!blocked)&&<div className="flex items-center justify-between gap-2 text-xs px-1">

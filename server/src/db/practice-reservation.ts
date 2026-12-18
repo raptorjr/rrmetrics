@@ -17,15 +17,18 @@ export function practiceReservation(db:Db,r:PracticeReservation,action:'reserve'
  init(db);
  return db.transaction(()=>{
   const rows=find(db,r),own=rows.length===1&&same(rows[0],r);
-  if(action==='status')return {ok:true,busy:rows.length>0,owned:own};
+  // `since` is when another client's reservation was taken; it is shown to the
+  // owner so a held lock can be explained. No nonce or identity is returned.
+  const since=rows.length&&!own?{since:Math.min(...rows.map(x=>x.createdAt))}:{};
+  if(action==='status')return {ok:true,busy:rows.length>0,owned:own,...since};
   if(action==='release'){
    if(!rows.length)return {ok:true,busy:false,owned:false};
-   if(!own)return {ok:false,busy:true,owned:false};
+   if(!own)return {ok:false,busy:true,owned:false,...since};
    db.prepare('DELETE FROM rr_practice_reservations WHERE owner=? AND nonce=?').run(r.owner,r.nonce);
    return {ok:true,busy:false,owned:false};
   }
   if(own)return {ok:true,busy:true,owned:true};
-  if(rows.length||!eligible)return {ok:false,busy:rows.length>0,owned:false};
+  if(rows.length||!eligible)return {ok:false,busy:rows.length>0,owned:false,...since};
   db.prepare('INSERT INTO rr_practice_reservations VALUES(?,?,?,?,?,?,?)').run(r.owner,r.identity,r.sourceId,r.accountId,r.contractId,r.nonce,now);
   return {ok:true,busy:true,owned:true};
  })();

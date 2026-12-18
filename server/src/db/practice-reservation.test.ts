@@ -23,3 +23,14 @@ test('phone and desktop exclude each other across accounts, aliases and restart;
  assert.equal(practiceReservation(db,phone,'reserve',Date.now(),false).ok,false);
  }finally{db.close();}
 });
+test('a blocked client is told when the holder reserved, never who or which nonce',()=>{
+ const db=new Database(':memory:');
+ const phone={owner:'owner',identity:'identity',sourceId:'one',accountId:1,contractId:'A',nonce:'phone'};
+ const desktop={...phone,nonce:'desktop'};
+ try{
+  assert.equal(practiceReservation(db,phone,'reserve',1234).owned,true);
+  assert.deepEqual(practiceReservation(db,desktop,'status'),{ok:true,busy:true,owned:false,since:1234});
+  assert.deepEqual(practiceReservation(db,desktop,'reserve',9999),{ok:false,busy:true,owned:false,since:1234});
+  assert.deepEqual(practiceReservation(db,phone,'status'),{ok:true,busy:true,owned:true});
+ }finally{db.close();}
+});

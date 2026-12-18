@@ -1442,3 +1442,60 @@ test('account read accepts a missing price only on a suspended, parent-linked ch
  // The ordinary working-order read keeps requiring prices.
  await assert.rejects(read([parent,child({status:6})],false),/Practice order state unavailable/);
 });
+
+// Incident 2026-12-18: a stop modify the provider explicitly rejected
+// (errorCode 3, nothing changed) left a durable unresolved record, which kept
+// the shared reservation and blocked the other device.
+const rejection={success:false,errorCode:3,providerResult:{kind:'provider-response',httpStatus:200,errorCode:3,success:false,messagePresent:true,messageTags:['price','stop','invalid']}};
+const stopRow={id:8,accountId,contractId,type:4,side:1,status:1,size:1,stopPrice:3770,fillVolume:0};
+const heldPosition={id:43,accountId,contractId,type:1,size:1,averagePrice:3780.1};
+test('explicitly rejected stop modify is verified unchanged and released, never resent',async()=>{
+ const now=()=>Date.parse('2026-12-18T17:40:00Z');
+ let state={...context(),orders:[stopRow],positions:[heldPosition]},evidence={...stopRow,updateTimestamp:new Date(now()-60000).toISOString()},sends=0,released=0;
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,durable:true,onVerified:()=>{released++;},onAcknowledged:()=>{},send:async()=>{sends++;return rejection;}});
+ await assert.rejects(engine.confirmPracticeCommand(await engine.preview({kind:'modify',orderId:8,price:3771})),/not confirmed/);
+ assert.equal(engine.locked(),true);
+ // Anything other than the exact unchanged order keeps the lock.
+ for(const [s,e] of [[{...state,orders:[{...stopRow,stopPrice:3771}]},{...evidence,stopPrice:3771}],[{...state,orders:[]},{...evidence,status:3}],[{...state,positions:[]},evidence],[{...state,orders:[stopRow,{...stopRow,id:9}]},evidence],[state,{...evidence,size:2}],[state,null]]){
+  state=s;evidence=e;assert.equal((await engine.reconcile({release:true})).locked,true);
+ }
+ state={...context(),orders:[stopRow],positions:[heldPosition]};evidence={...stopRow,updateTimestamp:new Date(now()-60000).toISOString()};
+ const result=await engine.reconcile({release:true});
+ assert.equal(result.outcome,'modify-rejected-unchanged');assert.equal(result.locked,false);
+ assert.equal(sends,1);assert.equal(released,1);
+});
+test('only an explicit provider rejection of a modify is eligible; transport errors and bare failures stay locked',async()=>{
+ const now=()=>Date.parse('2026-12-18T17:40:00Z');
+ const state={...context(),orders:[stopRow],positions:[heldPosition]},evidence={...stopRow,updateTimestamp:new Date(now()-60000).toISOString()};
+ for(const reply of [{success:false,errorCode:0},{success:true,errorCode:3},{success:false,errorCode:3,providerResult:{kind:'http-error',httpStatus:500,errorCode:3,success:false}}]){
+  const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,durable:true,onAcknowledged:()=>{},send:async()=>reply});
+  await assert.rejects(engine.confirmPracticeCommand(await engine.preview({kind:'modify',orderId:8,price:3771})));
+  assert.equal((await engine.reconcile({release:true})).locked,true);
+ }
+ const lost=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,durable:true,onAcknowledged:()=>{},send:async()=>{throw Error('network');}});
+ await assert.rejects(lost.confirmPracticeCommand(await lost.preview({kind:'modify',orderId:8,price:3771})),/outcome unknown/);
+ assert.equal((await lost.reconcile({release:true})).locked,true);
+});
+test('a stop modify on the wrong side of the market is refused locally with no request and no lock',async()=>{
+ const now=()=>Date.parse('2026-12-18T17:40:00Z');
+ for(const [row,price,mark,ok] of [[stopRow,3780,3775,false],[stopRow,3775,3775,false],[stopRow,3771,3775,true],[{...stopRow,side:0,stopPrice:3790},3770,3775,false],[{...stopRow,side:0,stopPrice:3790},3780,3775,true],[stopRow,3780,undefined,true]]){
+  let sends=0;
+  const state={...context(),orders:[row],positions:[heldPosition]};
+  const engine=createPracticeExecution({read:async()=>state,now,durable:true,onAcknowledged:()=>{},getTrailMarketPrice:()=>mark,send:async()=>{sends++;return {success:true,errorCode:0};}});
+  const ticket=await engine.preview({kind:'modify',orderId:8,price});
+  if(ok){await engine.confirmPracticeCommand(ticket);assert.equal(sends,1);}
+  else{await assert.rejects(engine.confirmPracticeCommand(ticket),/wrong side of the market/);assert.equal(sends,0);assert.equal(engine.locked(),false);}
+ }
+});
+test('a refused flat recovery says what is missing, with fixed non-provider wording',async()=>{
+ const now=()=>Date.parse('2026-12-18T17:40:00Z');
+ let state={...context(),orders:[stopRow],positions:[heldPosition]},evidence={...stopRow,updateTimestamp:new Date(now()-60000).toISOString()};
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,durable:true,onAcknowledged:()=>{},send:async()=>rejection});
+ await assert.rejects(engine.confirmPracticeCommand(await engine.preview({kind:'modify',orderId:8,price:3771})));
+ const reason=async()=>{try{await engine.reviewFlatRecovery();}catch(e){return e.flatRecoveryReason;}};
+ assert.equal(await reason(),'A position is still open on this contract.');
+ state={...context(),orders:[stopRow]};assert.equal(await reason(),'Working orders remain on this contract.');
+ state=context();evidence=null;assert.equal(await reason(),'No provider history was found for the original order.');
+ evidence={...stopRow,status:1,updateTimestamp:new Date(now()).toISOString()};assert.equal(await reason(),'The original order is not terminal yet.');
+ evidence={...stopRow,status:3,updateTimestamp:new Date(now()-60000).toISOString()};assert.equal(await reason(),'The original order history is older than the action.');
+});
