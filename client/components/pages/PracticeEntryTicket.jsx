@@ -1,6 +1,6 @@
 const tradingTrace=require('../../utils/tradingDiagnostics');
 const {createAutomatedScenario,pendingScenarioExitKey,lateScenarioResult,SAMPLE}=require('../../utils/practiceAutomatedScenario');
-const {parsePracticeTest,createAutomatedSuite}=require('../../utils/practiceAutomatedSuite');
+const {parsePracticeTest,createAutomatedSuite,readOnlyFlatRecovery}=require('../../utils/practiceAutomatedSuite');
 const PracticeAutomatedScenarioPanel=require('./PracticeAutomatedScenarioPanel');
 const React=require('react');
 const {useState,useRef,useEffect,useLayoutEffect}=React;
@@ -268,7 +268,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
    const live=()=>controller.current===c&&!c.signal.aborted;
    // Every scenario of a suite gets its own fresh single-scenario runner with
    // the same scope, attestation and adapter; each one checks the flat book.
-   const createRun=(scenarioSource,onProgress)=>createAutomatedScenario({source:scenarioSource,nativeAttested:native&&nativeEntryConfirmed,trace:tradingTrace,setOperation:v=>{traceOperation.current=v;},
+   const createRun=(scenarioSource,onProgress,trace=tradingTrace)=>createAutomatedScenario({source:scenarioSource,nativeAttested:native&&nativeEntryConfirmed,trace,setOperation:v=>{traceOperation.current=v;},
     active:()=>controller.current===c&&!c.signal.aborted&&session.current===s&&scope.current?.workspaceVisible===true&&scope.current?.accountId===accountId&&scope.current?.contractId===contractId&&deviceAuth?.has()&&document.visibilityState==='visible',
     mark:()=>isReady({accountId,contractId})?scope.current?.series?.price:null,
     adapter:{locked:s.locked,rateLimited:()=>!!s.requestReport?.()?.lastRateLimit,readBook:s.readScenarioBook,preview:s.preview,submitReviewed:s.confirmPracticeCommand,coordinatedClose:s.coordinatedCloseExperiment,reconcile:s.reconcileScenario,canRetry:s.canRetryVerification,diagnostic:s.diagnostic},
@@ -276,8 +276,10 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
    });
    if(suite){
     let snapshot=null;
-    run=createAutomatedSuite({suite:reviewed.suite,onProgress:value=>{snapshot=value;if(live())setScenarioResult(value);},
-     createRun:(scenarioSource,i)=>createRun(scenarioSource,value=>setScenarioResult({...(snapshot??{schema:'rr-practice-automated-suite-result-v1',name:reviewed.suite.name,scenarios:[],durationMs:0}),status:'running',message:'Scenario '+(i+1)+' of '+reviewed.suite.scenarios.length+': '+value.message,scenarios:[...(snapshot?.scenarios??[]),value]}))});
+    // Learning mode: read-only flat check (shared with the engine tests).
+    const recoverFlat=readOnlyFlatRecovery(()=>session.current===s?s:null,{live});
+    run=createAutomatedSuite({suite:reviewed.suite,trace:tradingTrace,recoverFlat,onProgress:value=>{snapshot=value;if(live())setScenarioResult(value);},
+     createRun:(scenarioSource,i,trace)=>createRun(scenarioSource,value=>setScenarioResult({...(snapshot??{schema:'rr-practice-automated-suite-result-v1',name:reviewed.suite.name,scenarios:[],durationMs:0}),status:'running',message:'Scenario '+(i+1)+' of '+reviewed.suite.scenarios.length+': '+value.message,scenarios:[...(snapshot?.scenarios??[]),value]}),trace)});
    }else run=createRun(source,setScenarioResult);
   }catch{setScenarioResult({status:'stopped',message:'Invalid scenario. No order sent.',steps:[]});return;}
   scenarioLate.current=null;scenarioRun.current=run;running.current=true;setScenarioActive(true);setBusy(true);setError('');setResult('');setReconcileDetails(null);
@@ -517,7 +519,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
    {connected&&session.current?.recoveryOnly&&!blocked?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Resume trading</button>:!connected&&!busy&&error?<button type="button" className={button} disabled={!secure||!(blocked?recoverable:ready)} onClick={()=>{autoBindAttempt.current=true;void connect();}}>Retry connection</button>:!connected&&busy?<span className="text-text-secondary">Connecting…</span>:null}
   </div>}
   {!connected&&!busy&&!blocked&&!ready&&<p role="status" className="text-xs text-text-secondary">Connect unavailable · waiting for synchronized account data.</p>}
-  <PracticeAutomatedScenarioPanel accountLabel={accountLabel} contractId={contractId} enabled={canManage&&ticketPrefsReady&&workspaceVisible&&!compactMode&&!position&&!orders.length&&!tradingTrace.isRecording()} nativeReady={instrument==='MGC'&&nativeEnabled&&nativeEntryConfirmed} nativeEnabled={nativeEnabled} active={scenarioActive} result={scenarioResult} source={scenarioSource} onSourceChange={setScenarioSource} sourceReady={ticketPrefsReady} onRun={runScenario} onStop={()=>scenarioRun.current?.stop()}/>
+  <PracticeAutomatedScenarioPanel accountLabel={accountLabel} contractId={contractId} enabled={canManage&&ticketPrefsReady&&workspaceVisible&&!compactMode&&!position&&!orders.length&&!tradingTrace.isRecording()} nativeReady={instrument==='MGC'&&nativeEnabled&&nativeEntryConfirmed} nativeEnabled={nativeEnabled} active={scenarioActive} result={scenarioResult} source={scenarioSource} onSourceChange={setScenarioSource} sourceReady={ticketPrefsReady} onRun={runScenario} onStop={()=>scenarioRun.current?.stop()} onContinue={()=>scenarioRun.current?.resume?.()}/>
   <fieldset disabled={!ticketPrefsReady||busy||settling||blocked||!!ticket} className="rounded border border-border p-2 text-xs space-y-2">
    {compactAvailable&&<label className="flex items-start gap-2"><input type="checkbox" disabled={!!position||orders.length>0} checked={compactMode} onChange={e=>{setNativeEntryConfirmed(false);onCompactMode?.(e.target.checked);}}/> Compact position brackets · Practice experiment (MGC)</label>}
    {compactMode?<><p className="text-warning">Real 10,000-tick TP/SL orders are placed for each unit; they can execute. Chart hides only verified distant legs. Orders remain in account details; reload reveals them. No automatic order movement.</p><label className="flex items-start gap-2"><input type="checkbox" checked={nativeEntryConfirmed} onChange={e=>setNativeEntryConfirmed(e.target.checked)}/>I verified Auto OCO mode and understand these are executable orders.</label></>:<label className="flex items-center gap-2"><input type="checkbox" checked={nativeEnabled} onChange={e=>toggleNativeEntry(e.target.checked)}/> Fixed native TP + SL (Practice)</label>}
