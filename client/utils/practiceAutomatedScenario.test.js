@@ -282,6 +282,8 @@ test('a trailing child price in an unexpected encoding stops and is classified w
    const result=await f.runner.run(),row=result.steps.at(-1);
    assert.equal(result.status,'stopped',bracketFault+side);assert.equal(row.failureReason,'verify-locked');
    assert.equal(row.failureDetail,'bracket-child-price-invalid');assert.equal(row.failureTrailEncoding,encoding,bracketFault+side);
+   assert.equal(Number.isSafeInteger(row.trailOffsetTicks),true);assert.equal(typeof row.trailOnTick,'boolean');if(encoding==='level'){assert.equal(row.trailOffsetTicks,side==='buy'?-200:200,bracketFault+side);assert.equal(row.trailOnTick,true);}
+   assert.equal(JSON.stringify(result).includes('trailPrice'),false);
    assert.deepEqual(f.sent,['Order/place']);
   }
  }
