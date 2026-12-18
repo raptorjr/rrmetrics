@@ -54,13 +54,14 @@ jobs:
         run: npm test
 
       # Browser tests. Each step runs even if an earlier one failed, so one
-      # run reports every result. Scripts use Playwright's own Chromium when
-      # CHROMIUM_PATH is unset.
+      # run reports every result.
       - name: Install Playwright browsers
         if: ${{ !cancelled() }}
         run: |
           npm install --prefix "$RUNNER_TEMP/rr-preview" --no-audit --no-fund playwright@1.52.0
-          "$NODE_PATH/.bin/playwright" install --with-deps chromium webkit
+          # Google Chrome stable, like hosted CI (its google-chrome), plus WebKit.
+          "$NODE_PATH/.bin/playwright" install --with-deps chrome webkit
+          echo "CHROMIUM_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
 
       - name: Passkey enrollment and app lock (Chromium)
         if: ${{ !cancelled() }}
