@@ -52,7 +52,7 @@ Same readiness as ORDER-05 (MGC Practice, explicit Auto OCO attestation, fixed n
 {"schema":"rr-practice-automated-v1","name":"Filled native bracket, fixed SL","steps":[{"op":"nativeFillEntry","side":"buy","offsetTicks":50,"stopTicks":200,"targetTicks":300},{"op":"nativeExit"}]}
 ```
 
-Status: not yet performed.
+Status: attempt 1 (b3830b2) stopped at submission with 0 provider requests; the pre-send bracket price guard refused the marketable limit. Account stayed flat. Guard fixed for native unit entry only; not yet re-run.
 
 ## Evidence and gates
 

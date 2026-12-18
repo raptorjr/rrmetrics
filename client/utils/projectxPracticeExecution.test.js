@@ -1395,6 +1395,18 @@ test('cold flat native preview uses four direct reads with exact stable stream p
   assert.deepEqual(f.calls.map(x=>x.route),['Order/place']);assert.equal(f.auths(),1);assert.equal(f.session.locked(),true);
  }finally{f.controller.abort();}
 });
+test('native unit limit entry may sit a bounded distance through the market, and no further',async()=>{
+ for(const [price,sent] of [[3780.5,true],[3790,true],[3900,false]]){
+  const f=await coldFlatNativePreviewFixture();
+  try{
+   const action={...f.action,type:'limit',price};
+   const ticket=await f.session.preview(action);assert.equal(ticket.nativeUnitEntry,true);assert.equal(ticket.body.type,1);
+   f.calls.length=0;
+   if(sent){const ack=await f.session.confirmPracticeCommand(ticket);assert.equal(ack.acknowledged,true);assert.equal(f.calls.filter(x=>x.route==='Order/place').length,1);}
+   else{await assert.rejects(f.session.confirmPracticeCommand(ticket),/Bracket entry price or market changed/);assert.equal(f.calls.filter(x=>x.route==='Order/place').length,0);}
+  }finally{f.controller.abort();}
+ }
+});
 test('cold flat native preview keeps both REST comparison reads when stream proof is unavailable or events cross the read',async()=>{
  for(const options of [{stream:false},{changeDuringRead:true}]){
   const f=await coldFlatNativePreviewFixture(options);

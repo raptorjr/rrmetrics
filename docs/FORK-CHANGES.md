@@ -1645,3 +1645,12 @@ Reviewed finite JSON scenarios now cover ordinary Stop Market price moves, size-
 - The same reviewed runner also supports an unfilled, one-contract native Limit or Stop Market bracket parent (fixed or trailing SL); verifies two suspended children, cancels only the parent and demands exact child terminal cancellation before completion. Unexpected activation stops the run; live activation is not accepted by this test.
 
 - Standalone unfilled trailing entry amendment/cancellation uses exact stable order facts instead of requiring the provider-owned moving trigger and update timestamp to remain stationary during confirmation. The exception is confined to one unlinked order and a flat account; distance, quantity, identity, exposure, status, link and market guards remain intact. Automated diagnostic results preserve fixed local review-failure categories.
+
+## ORDER-06: the pre-send bracket price guard now allows a bounded through-the-market limit (native unit entry only)
+
+First ORDER-06 run stopped at submission with no provider request. `bracketEntryPriceValid` only accepted a bracketed limit on the passive side of the market, so the deliberately marketable `nativeFillEntry` limit was refused with "Bracket entry price or market changed. No order sent." Earlier fake-provider tests did not run that guard.
+
+- Only `nativeUnitEntry` commands pass a `through` option. There a limit may also sit on the aggressive side, at most 400 ticks from the last mark. Every other bracketed limit, and stop entries, are unchanged.
+- The runner still re-checks marketability immediately before sending, and post-fill verification is unchanged and strict.
+- Regression test runs the real execution engine (limit at 3780.5 and 3790 sends; 3900 is refused with no `Order/place`).
+
