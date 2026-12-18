@@ -329,6 +329,15 @@ function requiresCancellationReview(action,context){
  const target=context.orders.find(o=>o.id===action.orderId);
  return !target||target.type===5||context.positions.length>0||target.parentOrderId!=null||target.linkedOrderId!=null||context.orders.some(o=>o.parentOrderId===target.id||o.linkedOrderId===target.id);
 }
+// A modify the provider answered with an explicit, parsed rejection
+// (success:false and a non-zero error code in a normal provider response).
+// This is NOT trusted as proof that nothing changed; it only makes the
+// attempt eligible for the read-only "order is exactly unchanged" check below.
+// Lost, malformed, HTTP-error and timeout outcomes never qualify.
+function explicitModifyRejection(ack){
+ const r=ack?.providerResult;
+ return ack?.acknowledged===false&&ack.command?.route==='Order/modify'&&r?.kind==='provider-response'&&r.success===false&&Number.isInteger(r.errorCode)&&r.errorCode!==0;
+}
 function ordinaryPendingVerification(ack){
  const c=ack?.context,b=ack?.command?.body,route=ack?.command?.route;
  if(ack?.acknowledged!==true||!c||!b||c.positions.length||ack.command.protectedClose||b.stopLossBracket||b.takeProfitBracket)return false;
@@ -757,6 +766,14 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
       marketPrice:mark,bid:quote?.bid,ask:quote?.ask,marketAgeMs:quote?.ageMs,limitPrice:command.body.limitPrice,source:quote?'bid-ask':'last-price'});
     }catch{}
    }
+  // A resting stop must stay on the protective side of the last price: a sell
+  // stop below it, a buy stop above it. The provider rejects anything else
+  // (incident 2026-12-18). Refuse locally with no request; no market price
+  // available means no local verdict and the provider remains authoritative.
+  if(command.route==='Order/modify'&&Number.isFinite(command.body?.stopPrice)){
+   const target=context.orders?.find(o=>o.id===command.body.orderId),mark=getTrailMarketPrice?.();
+   if(target?.type===4&&[0,1].includes(target.side)&&positive(mark)&&(target.side===1?command.body.stopPrice>=mark:command.body.stopPrice<=mark))fail('Stop price is on the wrong side of the market. No order sent.');
+  }
    if(bracketRequested(command)&&!bracketEntryPriceValid(command.body,getTrailMarketPrice?.(),command.nativeUnitEntry===true?{tickSize:context.tickSize}:undefined))fail('Bracket entry price or market changed. No order sent.');
    const sentAt=now();
    let trailExpectedTicks;
@@ -1004,7 +1021,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   try{
    const evidence=nativeUnitEntry.nativeUnit(ack)?await readNativeUnitEvidence(ack):protectedCloseAttempt(ack)?await readProtectedCloseEvidence(ack):(ack.command.route==='Order/modify'||isChain()&&ack.command.route==='Order/cancel'||trailingRecovery(ack)||bracketRequested(ack.command))?await readOrderEvidence(ack):null;
    const state=await read('reconcile');
-   if(!active()||!(isChain()?practiceEligibility(state.accounts,ack.context.accountId)&&flatChainRecovery(ack,state,evidence):flatAfterReduction(ack,state,evidence)))fail('Original contract is not verified flat.');
+   if(!active()||!(isChain()?practiceEligibility(state.accounts,ack.context.accountId)&&flatChainRecovery(ack,state,evidence):flatAfterReduction(ack,state,evidence)))flatFail(ack,state,evidence);
    flatReview={ack,until:now()+PREVIEW_MS};return true;
   }finally{busy=false;}
  }
@@ -1014,7 +1031,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
   try{
    const evidence=nativeUnitEntry.nativeUnit(ack)?await readNativeUnitEvidence(ack):protectedCloseAttempt(ack)?await readProtectedCloseEvidence(ack):(ack.command.route==='Order/modify'||isChain()&&ack.command.route==='Order/cancel'||trailingRecovery(ack)||bracketRequested(ack.command))?await readOrderEvidence(ack):null;
    const state=await read('reconcile');
-   if(!active()||now()>=review.until||!(isChain()?practiceEligibility(state.accounts,ack.context.accountId)&&flatChainRecovery(ack,state,evidence):flatAfterReduction(ack,state,evidence)))fail('Original contract is not verified flat.');
+   if(!active()||now()>=review.until||!(isChain()?practiceEligibility(state.accounts,ack.context.accountId)&&flatChainRecovery(ack,state,evidence):flatAfterReduction(ack,state,evidence)))flatFail(ack,state,evidence);
    onVerified?.();uncertain=false;ack=null;diagnostic=null;return true;
   }finally{busy=false;}
  }
@@ -1107,6 +1124,21 @@ function reductionMatches(ack,state){
  return ack.command.route==='Position/partialCloseContract'&&ack.acknowledged===true&&state.accountId===c.accountId&&state.contractId===c.contractId&&state.tickSize===c.tickSize&&old.length===1&&p.length===1&&c.orders.every(o=>o.contractId!==c.contractId)&&state.orders.every(o=>o.contractId!==c.contractId)&&p[0].type===old[0].type&&p[0].size===old[0].size-ack.command.body.size;
 }
 function trailingRecovery(ack){return isTrailingMutation(ack?.command)||ack?.command?.route==='Order/cancel'&&ack.context?.orders?.some(o=>o.id===ack.orderId&&o.type===5);}
+// Fixed, non-sensitive reason a flat recovery was refused, so the owner can
+// see what is missing instead of a generic failure. Never includes provider text.
+function flatFail(ack,state,evidence){
+ const c=ack.context;let reason='';
+ if(!practiceEligibility(state.accounts,c.accountId))reason='Practice account could not be verified.';
+ else if(state.accountId!==c.accountId||state.contractId!==c.contractId||state.tickSize!==c.tickSize)reason='Account or contract differs from the original action.';
+ else if(state.positions.some(p=>p.contractId===c.contractId))reason='A position is still open on this contract.';
+ else if(state.orders.some(o=>o.contractId===c.contractId))reason='Working orders remain on this contract.';
+ else if(ack.command.route==='Order/modify'){
+  if(!evidence)reason='No provider history was found for the original order.';
+  else if(![2,3,4,5].includes(evidence.status))reason='The original order is not terminal yet.';
+  else if(!(Date.parse(evidence.updateTimestamp)>=ack.sentAt-5000))reason='The original order history is older than the action.';
+ }
+ const error=new Error('Original contract is not verified flat.'+(reason?' '+reason:''));error.flatRecoveryReason=reason;throw error;
+}
 function flatAfterReduction(ack,state,evidence=null){
  const c=ack.context;
  const flat=practiceEligibility(state.accounts,c.accountId)&&state.accountId===c.accountId&&state.contractId===c.contractId&&state.tickSize===c.tickSize&&state.orders.every(o=>o.contractId!==c.contractId)&&state.positions.every(p=>p.contractId!==c.contractId);
@@ -1153,6 +1185,16 @@ function reconciledOutcome(ack,state,evidence){
  if(protectedAddAttempt(ack))return protectedIncreaseMatches(ack,state,evidence)?'protected-increased':null;
  const before=beforeOrders.find(r=>r.id===orderId);
  const row=evidence;
+ if(explicitModifyRejection(ack)){
+  // Exact original order, still working and untouched, with an identical
+  // account book. Any difference (price, size, links, fills, other orders,
+  // positions) keeps the durable lock for the existing recovery paths.
+  const open=orders.find(r=>r.id===orderId);
+  const fields=r=>canonical([r.id,r.type,r.side,r.size,r.status,r.limitPrice??null,r.stopPrice??null,r.trailPrice??null,r.fillVolume??null,r.parentOrderId??null,r.linkedOrderId??null]);
+  const book=items=>canonical(items.map(r=>fields(r)).sort());
+  if(!before||!row||!open||row.id!==orderId||row.accountId!==context.accountId||row.contractId!==context.contractId||![1,6].includes(before.status)||fields(row)!==fields(before)||fields(open)!==fields(before)||book(orders)!==book(beforeOrders)||!samePositions||state.orders.length!==orders.length||state.positions.length!==positions.length)return null;
+  return 'modify-rejected-unchanged';
+ }
  if(!row||!id(orderId)||row.id!==orderId||row.accountId!==context.accountId||row.contractId!==context.contractId||command.body.customTag&&row.customTag!==command.body.customTag)return null;
  const update=Date.parse(row.updateTimestamp);
  if(!Number.isFinite(update)||update<sentAt-5000)return null;
@@ -1531,4 +1573,4 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   canRetryVerification:()=>guard.owns()&&!recovered&&engine.canRetryVerification()
  });
 }
-module.exports={safeMutationDiagnostic,summarizePracticeProtection,practiceProviderName,practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,createGuardedPracticeEntry,validRecoveryRecord,secureOrigin,practiceQuantityCeiling,readPracticeNativeBook};
+module.exports={explicitModifyRejection,safeMutationDiagnostic,summarizePracticeProtection,practiceProviderName,practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,createGuardedPracticeEntry,validRecoveryRecord,secureOrigin,practiceQuantityCeiling,readPracticeNativeBook};

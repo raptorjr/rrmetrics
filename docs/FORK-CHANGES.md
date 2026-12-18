@@ -1662,3 +1662,13 @@ The provider re-pegs an amended take-profit to the last price, where it can rest
 - Unchanged: the strict verifier and its outcome; the wait continues only while the exact protected book remains known and the target is working or provider-repriced; no mutation is resent, no cleanup or retry; the late verification path remains.
 - Tests cover a fill at the 2nd and 6th read (passes) and no fill (stops after 9 reads).
 
+
+## Rejected stop modify no longer strands the shared reservation (incident 2026-12-18)
+
+A stop dragged to the wrong side of the market on the phone was rejected by the provider (`Order/modify`, errorCode 3, nothing changed). RR treated that clear refusal like a lost reply: a durable unresolved record plus a shared reservation with no expiry, which blocked the desktop. "Verify order outcome" could never clear it because nothing recognised "order unchanged", and the flat-recovery refusal hid its cause.
+
+- **Prevention:** a stop modify on the wrong side of the last price (sell stop at or above it, buy stop at or below it) is refused locally, before any request ("Stop price is on the wrong side of the market. No order sent."). No market price available means no local verdict.
+- **Owner-approved loosening:** an `Order/modify` the provider answered with a parsed rejection (`provider-response`, `success:false`, non-zero `errorCode`) is checked once, read-only. If the original order is still working and exactly unchanged (id, type, side, size, status, prices, fills, parent/link ids), no other order or position differs from the pre-send book, and fresh order evidence agrees, the outcome `modify-rejected-unchanged` clears the record and releases the reservation. Anything else keeps the lock. Transport errors, timeouts, HTTP errors, malformed replies, `success:true` with an error code and any other route are unchanged and stay locked. No order is ever resent.
+- The ticket runs that check once per rejected attempt automatically; "Verify order outcome" runs it on demand. The phone's earlier lock is retired the same way after this ships.
+- **Explanations:** the "another device" banner shows when the hold started (shared date/time preference) and what to do; the reservation route returns only `since`, never a nonce or identity. A refused flat recovery now names the fixed reason (position still open, working orders remain, no provider history, order not terminal, history older than the action).
+- Tests: real-engine reproduction of the incident, eligibility edge cases, wrong-side stops, reasons, server `since`.
