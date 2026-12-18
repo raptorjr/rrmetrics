@@ -1026,6 +1026,9 @@ const integerSize=v=>Number.isSafeInteger(v)&&v>0;
 const finiteNullable=v=>v==null||typeof v==='number'&&Number.isFinite(v);
 // Never turn an incomplete or malformed account-wide response into a
 // seemingly flat account by filtering invalid rows out.
+// Only a suspended child of a parent order (a resting native bracket) may lack its
+// price; the provider reports offsets, not levels, until the parent fills.
+const unreportedSuspendedChild=(row,includeSuspended,field)=>includeSuspended===true&&row.status===8&&id(row.parentOrderId)&&(row[field]==null||row[field]===0);
 function validateOpenRows(rows,accountId,kind,includeSuspended=false){
  const invalid=message=>{throw Object.assign(Error(message),{providerReadRoute:kind==='position'?'Position/searchOpen':includeSuspended?'Order/v2/query':'Order/searchOpen'});};
  if(!Array.isArray(rows)||rows.length>500)invalid('Practice account state unavailable.');
@@ -1035,7 +1038,7 @@ function validateOpenRows(rows,accountId,kind,includeSuspended=false){
   seen.add(row.id);
   if(kind==='order'){
    if(![1,2,3,4,5,6,7].includes(row.type)||![0,1].includes(row.side)||!(includeSuspended?[1,6,7,8]:[1,6]).includes(row.status)||![row.limitPrice,row.stopPrice,row.trailPrice].every(finiteNullable)
-     ||row.type===1&&!positive(row.limitPrice)||row.type===4&&!positive(row.stopPrice)||row.type===3&&(!positive(row.limitPrice)||!positive(row.stopPrice))||row.fillVolume!=null&&(!Number.isSafeInteger(row.fillVolume)||row.fillVolume<0||row.fillVolume>row.size)||row.parentOrderId!=null&&!id(row.parentOrderId)||row.linkedOrderId!=null&&!id(row.linkedOrderId))invalid('Practice order state unavailable.');
+     ||row.type===1&&!positive(row.limitPrice)&&!unreportedSuspendedChild(row,includeSuspended,'limitPrice')||row.type===4&&!positive(row.stopPrice)&&!unreportedSuspendedChild(row,includeSuspended,'stopPrice')||row.type===3&&(!positive(row.limitPrice)||!positive(row.stopPrice))||row.fillVolume!=null&&(!Number.isSafeInteger(row.fillVolume)||row.fillVolume<0||row.fillVolume>row.size)||row.parentOrderId!=null&&!id(row.parentOrderId)||row.linkedOrderId!=null&&!id(row.linkedOrderId))invalid('Practice order state unavailable.');
   }else{
    if(![1,2].includes(row.type)||!positive(row.averagePrice)||positionContracts.has(row.contractId))invalid('Practice position state unavailable.');
    positionContracts.add(row.contractId);

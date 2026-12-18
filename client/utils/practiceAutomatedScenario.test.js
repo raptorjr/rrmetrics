@@ -20,7 +20,7 @@ function fixture(source=SAMPLE,{onSend,onPreview,onRead,foreign=false,mark=()=>3
     evidence=row;const price=body.type===1?body.limitPrice:body.stopPrice,sl=body.stopLossBracket,target=body.takeProfitBracket;
     const child=(id,type)=>({id,accountId,contractId,type,side:1-row.side,size:1,fillVolume:0,status:8,parentOrderId:row.id,updateTimestamp:row.updateTimestamp});
     const children=[{...child(43,sl.type),linkedOrderId:44,...(sl.type===5?{trailPrice:Math.abs(sl.ticks*.1)}:{stopPrice:Number((price+sl.ticks*.1).toFixed(1))})},{...child(44,1),linkedOrderId:43,limitPrice:Number((price+target.ticks*.1).toFixed(1))}];
-    if(bracketFault==='missing')children.pop();if(bracketFault==='unpriced')children[1].limitPrice=null;
+    if(bracketFault==='missing')children.pop();if(bracketFault==='unpriced')children[1].limitPrice=null;if(bracketFault==='unreported'){for(const c of children){delete c.limitPrice;delete c.stopPrice;delete c.trailPrice;}}if(bracketFault==='wrongReported')children[1].limitPrice+=1;if(bracketFault==='negative')children[1].limitPrice=-1;
     state={...empty(),orders:[row,...children]};
     if(bracketFault==='activate'){evidence={...row,status:2,fillVolume:1,filledPrice:price};state={...empty(),positions:[{id:8,accountId,contractId,type:row.side===0?1:2,size:1,averagePrice:price}],orders:children.map(o=>({...o,status:1}))};}
    }
@@ -173,7 +173,7 @@ test('pending attached plan requires native attestation, exact scope and finite 
  for(const steps of [[{...p.steps[0],quantity:2},p.steps[1]],[{...p.steps[0],stopTicks:5},p.steps[1]],[p.steps[0],{op:'limitMove',offsetTicks:150},p.steps[1]],[p.steps[0],{op:'limitCancel'}]])assert.throws(()=>parseAutomatedScenario(JSON.stringify({...p,steps})));
 });
 test('missing or unpriced suspended child or unexpected activation stops without sending parent cancellation',async()=>{
- for(const bracketFault of ['missing','unpriced','activate']){
+ for(const bracketFault of ['missing','wrongReported','negative','activate']){
   const f=fixture(attachedPlan(),{nativeAttested:true,bracketFault});
   assert.equal((await f.runner.run()).status,'stopped');assert.deepEqual(f.sent,['Order/place']);
  }
@@ -236,7 +236,7 @@ test('ordinary reviewed trailing controls also keep stable facts exact without r
 
 test('a stopped bracket verification reports a fixed gate for the failed check, never provider data',async()=>{
  const {pendingBracketCheck,VERIFY_REASONS,BRACKET_GATES}=require('./practiceAutomatedScenario');
- const expected={missing:['verify-locked','bracket-book-shape'],unpriced:['verify-locked','bracket-child-unpriced'],activate:['verify-outcome-mismatch','bracket-book-shape']};
+ const expected={missing:['verify-locked','bracket-book-shape'],wrongReported:['verify-locked','bracket-book-valid'],negative:['verify-locked','bracket-child-price-invalid'],activate:['verify-outcome-mismatch','bracket-book-shape']};
  for(const [bracketFault,[reason,detail]] of Object.entries(expected)){
   const f=fixture(attachedPlan(),{nativeAttested:true,bracketFault});
   const result=await f.runner.run(),row=result.steps.at(-1);
@@ -258,4 +258,19 @@ test('a verification read that throws is reported by its sanitized category and 
  const text=JSON.stringify([result,f.trace.report()]);assert.ok(!text.includes('BEARER')&&!text.includes('abc'));
  const t=f.trace.report().events.find(e=>e.event==='verify-failure');assert.equal(t.cause,'invalid-order');assert.equal(t.route,'Order/v2/query');
  assert.deepEqual(f.sent,['Order/place']);
+});
+
+test('resting bracket children without provider prices verify structurally, but a reported wrong price still stops',async()=>{
+ for(const [kind,side,stopKind] of [['Limit','buy','fixed'],['Limit','sell','trailing'],['Stop','buy','fixed'],['Stop','sell','trailing']]){
+  const f=fixture(attachedPlan(kind,stopKind,side),{nativeAttested:true,bracketFault:'unreported'});
+  const result=await f.runner.run();
+  assert.equal(result.status,'passed',kind+side+stopKind+JSON.stringify(result.steps.at(-1)));
+  assert.equal(result.steps[0].childPriceEvidence,'unreported');assert.equal(result.steps[0].suspendedChildOrders,2);
+  assert.deepEqual(f.sent,['Order/place','Order/cancel']);
+ }
+ const ok=fixture(attachedPlan(),{nativeAttested:true});const r=await ok.runner.run();
+ assert.equal(r.status,'passed');assert.equal(r.steps[0].childPriceEvidence,'matched');
+ const bad=fixture(attachedPlan(),{nativeAttested:true,bracketFault:'wrongReported'});
+ const b=await bad.runner.run();assert.equal(b.status,'stopped');assert.deepEqual(bad.sent,['Order/place']);
+ assert.equal(b.steps[0].failureReason,'verify-locked');
 });
