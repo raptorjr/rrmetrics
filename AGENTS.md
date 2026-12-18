@@ -5,7 +5,8 @@ These instructions apply to every AI assistant and coding agent working in this 
 ## Source of truth and branch discipline
 
 - The repository is `raptorjr/rrmetrics`.
-- The fork's active development branch is `development`. The `main` branch is intentionally kept aligned with upstream. Do not develop fork-specific work on `main`.
+- The fork's active integration branch is `development`. The `main` branch is intentionally kept aligned with upstream. Do not develop fork-specific work on `main`.
+- All agents must work on dedicated branches created from the latest `development` and open pull requests into `development`. Never commit or push directly to `development`. Synchronize before writing code and rebase onto current `development` before opening a PR, preserving other contributors' work. This PR-only rule supersedes older direct-commit guidance in the project or shared Babylon documentation.
 - Before making changes, inspect the current branch, working tree, latest commit, and relevant source files. Never assume a previous conversation's status or commit is still current.
 - Treat the implementation as authoritative when documentation and code disagree. Verify the code and then correct the documentation.
 - Do not overwrite, discard, reset, force-push, or otherwise destroy existing user work. Inspect unexpected changes before proceeding.
@@ -18,16 +19,57 @@ These instructions apply to every AI assistant and coding agent working in this 
 3. Implement the smallest coherent change; add or update tests for changed behaviour and regression risks.
 4. Run relevant checks. At minimum, use the checks appropriate to the change: `npm test`, `cd server && npx tsc --noEmit`, and `npm run build`. Inspect CI results for the current commit/branch before declaring work verified.
 5. Review the final diff for correctness, accidental changes, security, and documentation.
-6. Commit completed work to `development` with a clear message. Keep documentation in the same change when behaviour, architecture, operation, or user-visible functionality changes.
+6. Commit completed work to the dedicated feature or fix branch with a clear message, rebase on current `development`, and open a focused PR into `development`. Keep documentation in the same change when behaviour, architecture, operation, or user-visible functionality changes. Verify green GitHub Actions on the PR's exact head before reporting it ready.
 7. Report exactly what changed, the commit, checks and CI status, and whether deployment is needed. Never claim a check, CI run, commit, or deployment succeeded unless verified.
 
-**User-confirmed workflow (2026-12-09):** Follow the shared Babylon Development working agreement. Normal ChatGPT/GitHub sessions autonomously implement and commit coherent changes to `development` until a meaningful decision or user-only action is needed. The user performs routine deployment and practical acceptance testing. Use Work for substantial automated or local/browser testing, not as a prerequisite for ordinary GitHub coding. If the local checkout or runtime is inaccessible, verify the remote branch, use non-destructive commits, run available checks, and explicitly report what could not be verified; do not claim full verification or silently bypass critical safety gates. Do not require repeated routine approvals or "continue" messages.
+**User-confirmed ChatGPT/GitHub workflow (updated 2026-12-18):** Follow the shared Babylon Development working agreement subject to the PR-only branch discipline and explicit ownership/approval boundaries below. Work autonomously on dedicated branches and open focused PRs into `development` rather than committing directly there. The user performs deployment and practical acceptance testing. Use available local/hosted automation; if local execution is inaccessible, inspect the exact remote revision, preserve other contributors' work and require green GitHub Actions on the PR before reporting it ready. Explicitly report what could not be verified locally. Do not require repeated routine approvals, except where the owner has required a review or shared-contract approval.
 
-**User-confirmed workflow for Claude Code (2026-12-18):** Work autonomously end to end without asking for routine approvals: create a branch from `development` (for example `fix/<topic>` or `feature/<topic>`), implement the change with regression tests and documentation, run every available check (`npm test`, `cd server && npx tsc --noEmit`, `npm run build`), push the branch and open a pull request into `development` yourself. CI runs on pull requests, so check the PR's CI results and fix failures before reporting. Do not ask whether to open the PR. Stop and ask the user only when there is a real problem, a product decision that cannot be made safely, or something the user must test; when a live test is needed, give the PR/commit and a short list of what to verify. When every CI job on the PR has passed and nothing needs the user's decision, merge the PR into `development` yourself (the user does not use Git or GitHub directly), then tell the user which commit is ready to deploy and what to verify. Never deploy or claim deployment unless the user explicitly asks; if CI fails or a decision is needed, do not merge. Report what could not be verified, such as checks that need network access or Babylon.
+**User-confirmed workflow for Claude Code (2026-12-18):** Work autonomously end to end without asking for routine approvals: create a branch from `development` (for example `fix/<topic>` or `feature/<topic>`), implement the change with regression tests and documentation, run every available check (`npm test`, `cd server && npx tsc --noEmit`, `npm run build`), push the branch and open a pull request into `development` yourself. CI runs on pull requests, so check the PR's CI results and fix failures before reporting. Do not ask whether to open the PR. Stop and ask the user only when there is a real problem, a product decision that cannot be made safely, or something the user must test; when a live test is needed, give the PR/commit and a short list of what to verify. When every CI job on the PR has passed and nothing needs the user's decision, merge the PR into `development` yourself (the user does not use Git or GitHub directly), then tell the user which commit is ready to deploy and what to verify. The CSV ownership and review gates below are an explicit exception: do not autonomously merge ChatGPT's CSV PRs or bypass the owner's review/approval. Never deploy or claim deployment unless the user explicitly asks; if CI fails or a decision is needed, do not merge. Report what could not be verified, such as checks that need network access or Babylon.
 
 **Release approval for Babylon Deploy (user-confirmed 2026-12-18):** the user deploys from their phone with Babylon Deploy, which only offers a commit approved in `raptorjr/babylon-deploy`, branch `rrmetrics-ready`, file `src/rr-release.json` (fields `sha`, `workflow`, `conclusion`, `runId`, `checkedAt`, `summary`). After merging into `development`, wait for the push-triggered CI run on that exact merge commit (`gh api repos/raptorjr/rrmetrics/actions/runs?head_sha=<sha>&event=push`) and confirm all five jobs succeeded. Then verify the new SHA is a forward descendant of the previously approved SHA (`compare` shows ahead, not behind), commit the updated `src/rr-release.json` to `rrmetrics-ready` with `git push` (the API write path is blocked in cloud sessions), and read the saved file back to verify it. Do this without asking, so the app is ready; publishing an approval is not deploying. Never approve a SHA whose CI is failing, incomplete or missing, or that is not the current `development` head. The user still checks updates, prepares and confirms with a passkey after the manual trading-safety checks.
 
 Do not deploy to the user's running Unraid installation unless the user explicitly asks. When deployment is requested, use the current deployment instructions in the AI Development Guide and confirm the target branch and state first.
+
+## Parallel development — CSV import ownership and review (owner direction 2026-12-18)
+
+ChatGPT owns CSV import work in parallel with Claude's work elsewhere in RR Metrics. This section overrides any conflicting older workflow, auto-merge or release-handoff instructions for ChatGPT's CSV work.
+
+### Synchronization and PRs
+
+- At the start of each work session, sync the latest `development` and inspect current CSV import code, trade/fill/order/account models, SQLite schema/migrations and duplicate-prevention/reconciliation logic before editing. At initial handover, report what already exists, what is missing/different and any conflicts; wait for the owner's OK before implementation. Report any inability to obtain a local checkout; use an exact verified remote revision rather than assuming it is current.
+- Work on `feature/csv-import-chatgpt` or a dedicated CSV follow-up branch based on current `development`. Rebase before opening every PR and verify the exact base and head. Re-check PR #230 and current overlapping work before each PR; do not rely on an earlier observation.
+- Keep PRs small and focused. Never commit/push directly to `development`, merge your own CSV PRs, deploy, publish a Babylon Deploy approval, push Docker images or change the running server. The owner and Claude review the PRs; leave merge and deployment to them under their agreed workflow.
+- The first coordination PR changes only `AGENTS.md`. Before implementing account tiles, per-account folders or file history, present a written import-batch/source-record membership design to the owner and Claude. Do not implement a schema change before explicit approval.
+
+### CSV scope
+
+- Owned: CSV account tiles, account-creation and column-mapping wizards, Tools CSV drop area, drag-and-drop, monitored folders, provider-specific CSV parsers/column templates, export instructions/tooltips/screenshots, Trades vs Orders capability comparisons per provider, and tests for these features.
+- Out of scope: live trading, order placement/modification/cancellation, ProjectX/TopstepX REST or WebSocket integration, risk controls, P/L calculation, charts, virtual trading and replay, deployment configuration, Dockerfiles, reverse proxy and CI configuration. No server-side order action or automatic order trigger; the backend may only observe and record. Do not change other agents' work.
+- Reuse existing components and patterns, keep provider-specific logic separate from shared logic, use friendly instrument names (e.g. Micro Gold) where contract codes are not needed. Do not introduce frameworks, libraries or new state-management patterns without asking. Preserve the existing TopstepX, TradeZella and legacy importers' respective deduplication semantics when unifying their interface.
+
+### Shared contracts: explicit approval required
+
+Stop and describe the proposed change and its implications; obtain the owner's explicit OK before changing any of:
+
+- Database schema or migrations, including new/changed tables or columns.
+- Trade, fill, order or account data models.
+- Duplicate-prevention rules or what counts as the same trade.
+- API-first versus CSV-first reconciliation rules.
+- Fees and commissions handling.
+- Shared UI components or utilities used outside CSV import.
+
+Any approved shared-contract change must be a separate minimal commit with a clear explanation for independent review. Never modify or delete existing user data in migrations without asking.
+
+### Import data safety
+
+- Every new import must be traceable to its source file via an import batch or equivalent. Removing a wrongly imported file must remove exactly its unsupported contribution, never data supported by the API or other files. Preserve historical data that lacks file provenance; do not fabricate its file membership.
+- Re-importing the same file must not create duplicates; wrong-account imports must be recoverable. Preserve existing data models, identity and reconciliation contracts unless separately approved. File removal must not delete the user's original file from disk.
+
+### Tests and handover
+
+- The full existing test suite must still pass; use the current suite rather than assuming a fixed test count. Run `npm test`, the server TypeScript check and client build where available. Require green GitHub Actions, including all existing required jobs, on the exact PR head before reporting ready; disclose inaccessible local checks. Do not weaken, skip or remove existing tests to obtain a pass. Report suspected incorrect tests to the owner.
+- Add small synthetic CSV samples for each supported provider as applicable, testing normal imports, re-import without duplicates, wrong-account removal/recovery, fees/commissions and overlap with API-sourced trades. Use isolated data and no real broker endpoints or private exports.
+- With every CSV implementation PR, summarize changes, files touched, any separately approved shared-contract changes and reasons, exact test/CI results, known limitations and open questions. Update `docs/csv-import.md` (create if absent) to describe the import flow, deduplication and reconciliation as implemented, clearly distinguishing proposals from existing behavior. The initial AGENTS-only coordination PR is the explicit exception.
 
 ## Architecture and data safety
 
