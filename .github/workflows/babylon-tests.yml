@@ -22,10 +22,6 @@ jobs:
     if: github.repository == 'raptorjr/rrmetrics'
     runs-on: [self-hosted, babylon]
     timeout-minutes: 30
-    env:
-      # Browsers persist in the runner's tool cache between jobs.
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.tool_cache }}/ms-playwright
-      NODE_PATH: ${{ runner.temp }}/rr-preview/node_modules
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -38,6 +34,9 @@ jobs:
 
       - name: Runner environment
         run: |
+          # Browsers persist in the runner's tool cache between jobs.
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TOOL_CACHE/ms-playwright" >> "$GITHUB_ENV"
+          echo "NODE_PATH=$RUNNER_TEMP/rr-preview/node_modules" >> "$GITHUB_ENV"
           echo "host=$(hostname) commit=$GITHUB_SHA ref=$GITHUB_REF_NAME"
           node --version; npm --version
           nproc; free -h || true
