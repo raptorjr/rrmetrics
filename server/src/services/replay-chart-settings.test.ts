@@ -262,6 +262,24 @@ test('a Practice scenario suite and its sanitized suite result persist; invalid 
  }finally{db.close();}
 });
 
+test('a learning suite keeps mid-list findings and its pause counts; inconsistent learning results are dropped',()=>{
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run('learn-owner','learn@example.test','','2026-01-01');
+  const one=(side:string)=>({schema:'rr-practice-automated-v1',name:'Fill '+side,steps:[{op:'bracketFillEntry',side,stopTicks:200,targetTicks:300}]});
+  const source=JSON.stringify({schema:'rr-practice-suite-v1',name:'Learn',learning:true,scenarios:[one('buy'),one('sell')]});
+  const row=(side:string,status:string)=>({schema:'rr-practice-automated-result-v1',name:'Fill '+side,status,message:status,durationMs:5,steps:[{step:1,operation:'bracketFillEntry',status,...(status==='stopped'?{failureStage:'verification',failureReason:'verify-locked',trailChildSign:'negative',trailChildTicks:200}:{})}]});
+  const result={schema:'rr-practice-automated-suite-result-v1',name:'Learn',status:'finished',message:'All 2 scenarios ran; 1 stopped with findings.',durationMs:9000,scenarios:[row('buy','stopped'),row('sell','passed')],learning:{pauses:1,findings:1}};
+  assert.deepEqual(patchOrderTicketPreferences(db,'learn-owner',{practiceScenario:{source,result}})?.practiceScenario,{source,result});
+  for(const bad of [{...result,learning:{pauses:1,findings:0}},{...result,learning:{pauses:4,findings:1}},{...result,learning:undefined},{...result,status:'passed'},{...result,status:'finished',scenarios:[row('buy','passed'),row('sell','passed')],learning:{pauses:1,findings:0}},{...result,learning:{pauses:1,findings:1,raw:'x'}}])
+   assert.deepEqual(patchOrderTicketPreferences(db,'learn-owner',{practiceScenario:{source,result:bad}})?.practiceScenario,{source,result:null});
+  // Without learning, an open-book scenario mid-suite and a 'finished' status are refused.
+  const plain=JSON.stringify({schema:'rr-practice-suite-v1',name:'Learn',scenarios:[one('buy'),one('sell')]});
+  assert.deepEqual(patchOrderTicketPreferences(db,'learn-owner',{practiceScenario:{source:plain,result:{...result,learning:undefined}}})?.practiceScenario,{source:plain,result:null});
+  assert.equal(patchOrderTicketPreferences(db,'learn-owner',{practiceScenario:{source:JSON.stringify({schema:'rr-practice-suite-v1',name:'Learn',learning:false,scenarios:[one('buy'),one('sell')]}),result:null}}),null);
+ }finally{db.close();}
+});
+
 test('coordinated Practice P2 preset and sanitized result survive owner preference roundtrip',()=>{
  const db=new Database(':memory:');try{
   db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));

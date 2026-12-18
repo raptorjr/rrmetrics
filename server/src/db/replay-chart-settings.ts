@@ -218,17 +218,25 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
  // the owner their scenario JSON.
  const raw=v.result===null||v.result===undefined?null:v.result;
  if(object(parsed)&&parsed.schema===SUITE_SCHEMA){
-  const suite=parsed;
-  if(Object.keys(suite).length!==3||typeof suite.name!=='string'||!suite.name.trim()||suite.name.length>100||/[\x00-\x1f\x7f]/.test(suite.name)||!Array.isArray(suite.scenarios)||suite.scenarios.length<2||suite.scenarios.length>6)return null;
+  const suite=parsed,learning=Object.prototype.hasOwnProperty.call(suite,'learning');
+  if(learning&&suite.learning!==true||Object.keys(suite).length!==(learning?4:3)||typeof suite.name!=='string'||!suite.name.trim()||suite.name.length>100||/[\x00-\x1f\x7f]/.test(suite.name)||!Array.isArray(suite.scenarios)||suite.scenarios.length<2||suite.scenarios.length>6)return null;
   const plans=suite.scenarios as unknown[],stepsList=plans.map(validScenarioPlan);
   if(stepsList.some(x=>!x)||new Set(plans.map(p=>(p as Record<string,unknown>).name)).size!==plans.length)return null;
   const validSuiteResult=(result:unknown):Record<string,unknown>|null=>{
-   if(!object(result)||Object.keys(result).some(k=>!['schema','name','status','message','scenarios','durationMs'].includes(k))||result.schema!==SUITE_RESULT_SCHEMA||result.name!==suite.name||!['passed','stopped'].includes(String(result.status))||typeof result.message!=='string'||result.message.length>300||!scenarioNumber(result.durationMs)||result.durationMs<0||!Array.isArray(result.scenarios)||result.scenarios.length>plans.length)return null;
+   // Learning mode may finish with findings and records only its pause/finding counts.
+   if(!object(result)||Object.keys(result).some(k=>!['schema','name','status','message','scenarios','durationMs',...(learning?['learning']:[])].includes(k))||result.schema!==SUITE_RESULT_SCHEMA||result.name!==suite.name||!['passed','stopped',...(learning?['finished']:[])].includes(String(result.status))||typeof result.message!=='string'||result.message.length>300||!scenarioNumber(result.durationMs)||result.durationMs<0||!Array.isArray(result.scenarios)||result.scenarios.length>plans.length)return null;
    const rows=result.scenarios as unknown[];
-   if(result.status==='passed'&&rows.length!==plans.length)return null;
+   if(['passed','finished'].includes(String(result.status))&&rows.length!==plans.length)return null;
+   let findings=0;
    for(let i=0;i<rows.length;i++){
     const r=validScenarioResult(plans[i] as Record<string,unknown>,stepsList[i]!,rows[i]);
-    if(!r||r.status==='stopped'&&(result.status==='passed'||i!==rows.length-1))return null;
+    if(!r)return null;
+    if(r.status==='stopped'){findings++;if(result.status==='passed'||!learning&&i!==rows.length-1)return null;}
+   }
+   if(result.status==='finished'&&findings===0)return null;
+   if(learning){
+    const l=result.learning;
+    if(!object(l)||Object.keys(l).length!==2||!['pauses','findings'].every(k=>typeof l[k]==='number'&&Number.isSafeInteger(l[k])&&Number(l[k])>=0&&Number(l[k])<=6)||l.findings!==findings||Number(l.pauses)>3)return null;
    }
    return result;
   };
