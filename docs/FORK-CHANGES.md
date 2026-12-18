@@ -1654,3 +1654,11 @@ First ORDER-06 run stopped at submission with no provider request. `bracketEntry
 - The runner still re-checks marketability immediately before sending, and post-fill verification is unchanged and strict.
 - Regression test runs the real execution engine (limit at 3780.5 and 3790 sends; 3900 is refused with no `Order/place`).
 
+## ORDER-06: native exit verification waits about 15 s instead of 3.6 s (read-only)
+
+The provider re-pegs an amended take-profit to the last price, where it can rest for several seconds in a quiet market before filling. Two of three ORDER-06 exits filled after the old 3.6 s window and were only settled by late verification.
+
+- The scenario runner's read-only observation of `nativeExit` now makes up to eight follow-up reads (150 ms, then 2 s apart), about 15 s in total, instead of two.
+- Unchanged: the strict verifier and its outcome; the wait continues only while the exact protected book remains known and the target is working or provider-repriced; no mutation is resent, no cleanup or retry; the late verification path remains.
+- Tests cover a fill at the 2nd and 6th read (passes) and no fill (stops after 9 reads).
+

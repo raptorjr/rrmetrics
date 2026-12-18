@@ -62,16 +62,16 @@ test('native scenario book fence forbids changed child, foreign scope, and direc
 
 
 test('acknowledged native exit observes a delayed terminal result without resending; unresolved repriced exit retains stage and timings',async()=>{
- for(const resolves of [true,false]){
+ for(const resolves of [2,6,false]){
   const source=JSON.stringify({schema:'rr-practice-automated-v1',name:'Delayed native exit fixture',steps:[{op:'nativeEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'nativeExit'}]});
   let state={...base},action,run,at=0,reads=0,mutations=0,details={};const trace=createTradingRecorder({wall:()=>at,mono:()=>at});
   const adapter={locked:()=>false,canRetry:()=>true,readBook:async()=>state,preview:async a=>{action=a;return preparePracticeCommand({...a,customTag:'rrp-fixture'},state);},submitReviewed:async t=>{mutations++;assert.ok(run.canSend());if(t.nativeUnitEntry){const row={accountId,contractId,parentOrderId:20,side:1,size:1,status:1,fillVolume:0};state={...base,positions:[{id:99,accountId,contractId,type:1,size:1,averagePrice:3700}],orders:[{...row,id:21,type:4,linkedOrderId:22,stopPrice:3670},{...row,id:22,type:1,linkedOrderId:21,limitPrice:3730}]};}return {acknowledged:true,orderId:20,timings:{providerMs:250}};},reconcile:async()=>{
    if(action.kind==='nativeUnitEntry')return {locked:false,outcome:'native-unit-filled',state};
-   reads++;if(resolves&&reads===2){state={...base};details={};return {locked:false,outcome:'native-target-filled',state};}
+   reads++;if(resolves&&reads===resolves){state={...base};details={};return {locked:false,outcome:'native-target-filled',state};}
    details={targetPendingReason:'target-not-known-working',targetRepricedWorking:true,targetStatus:1,siblingStatus:1,targetFillVolume:0,siblingFillVolume:0,targetLimitOffsetTicks:10};return {locked:true,outcome:null,state};
   },diagnostic:()=>details};
   run=createAutomatedScenario({source,adapter,trace,active:()=>true,mark:()=>3700,nativeAttested:true,clock:()=>at,delay:async ms=>{at+=ms;}});
-  const result=await run.run();assert.equal(result.status,resolves?'passed':'stopped');assert.equal(mutations,2);assert.equal(reads,resolves?2:3);assert.equal(result.steps[1].verificationAttempts,reads);assert.equal(result.steps[1].acknowledged,true);
+  const result=await run.run();assert.equal(result.status,resolves?'passed':'stopped');assert.equal(mutations,2);assert.equal(reads,resolves||9);assert.equal(result.steps[1].verificationAttempts,reads);assert.equal(result.steps[1].acknowledged,true);
   if(!resolves){assert.equal(result.steps[1].failureStage,'verification');assert.equal(result.steps[1].targetLimitOffsetTicks,10);assert.equal(result.steps[1].locked,true);assert.equal(trace.isRecording(),true);assert.equal(run.pendingTraceOperation(),2);assert.equal(run.canSend(),false);trace.record('order-event',{statusCode:2,fillVolume:1});run.finishTrace();assert.equal(trace.isRecording(),false);assert.ok(trace.report().events.some(e=>e.event==='order-event'&&e.fillVolume===1));}
  }
 });
