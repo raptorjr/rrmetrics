@@ -223,8 +223,15 @@ test('last Practice scenario and diagnostic result persist per owner without rep
   assert.deepEqual(patchOrderTicketPreferences(db,owner,{instrument:'MGC',draft:{quantity:2}})?.practiceScenario,scenario);
   assert.deepEqual(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario,scenario);
   assert.equal(readReplayChartSettings(db,'other-owner'),null);
-  for(const bad of [{...scenario,source:source.replace('"side":"buy"','"side":"buy","accountId":1')},{...scenario,result:{...result,steps:[result.steps[0],{...row,orderId:123}]}},{...scenario,result:{...result,lateVerification:{...result.lateVerification,rawPayload:'secret'}}},{...scenario,result:{...result,name:'Different'}}])assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:bad}),null);
+  // An invalid source is rejected and the stored scenario is untouched.
+  assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{...scenario,source:source.replace('"side":"buy"','"side":"buy","accountId":1')}}),null);
   assert.deepEqual(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario,scenario);
+  // A result with provider fields or a mismatched name is never stored, but it must not cost the owner their valid source.
+  for(const bad of [{...scenario,result:{...result,steps:[result.steps[0],{...row,orderId:123}]}},{...scenario,result:{...result,lateVerification:{...result.lateVerification,rawPayload:'secret'}}},{...scenario,result:{...result,name:'Different'}}]){
+   assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:bad})?.practiceScenario,{source,result:null});
+   assert.equal(JSON.stringify(readReplayChartSettings(db,owner)).includes('secret'),false);
+   patchOrderTicketPreferences(db,owner,{practiceScenario:scenario});
+  }
  }finally{db.close();}
 });
 
@@ -252,5 +259,46 @@ test('two-entry coordinated full close scenario persists without granting new mu
   const source=JSON.stringify(plan);
   assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:null}})?.practiceScenario,{source,result:null});
   for(const steps of [[plan.steps[0],plan.steps[2]],[plan.steps[0],plan.steps[1],{...plan.steps[2],orderId:123}],[plan.steps[0],{...plan.steps[1],side:'sell'},plan.steps[2]]])assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:JSON.stringify({...plan,steps}),result:null}}),null);
+ }finally{db.close();}
+});
+
+test('every Practice scenario operation the client accepts survives a save and reload with its source intact',()=>{
+ const {SCENARIO_OPS,parseAutomatedScenario}=require('../../../client/utils/practiceAutomatedScenario');
+ const {restoredPracticeScenario}=require('../../../client/utils/orderTicketPreferences');
+ const plans:Array<{name:string;steps:Array<Record<string,unknown>>}>=[
+  {name:'market',steps:[{op:'marketEntry',side:'buy'},{op:'marketClose'}]},
+  {name:'limit',steps:[{op:'limitEntry',side:'buy',offsetTicks:100},{op:'limitMove',offsetTicks:120},{op:'limitCancel'}]},
+  {name:'limit resize',steps:[{op:'limitEntry',side:'sell',offsetTicks:100},{op:'limitMove',offsetTicks:120},{op:'limitIncrease'},{op:'limitDecrease'},{op:'limitCancel'}]},
+  {name:'stop',steps:[{op:'stopEntry',side:'buy',offsetTicks:100},{op:'stopMove',offsetTicks:120},{op:'stopCancel'}]},
+  {name:'stop resize',steps:[{op:'stopEntry',side:'sell',offsetTicks:100},{op:'stopMove',offsetTicks:120},{op:'stopIncrease'},{op:'stopDecrease'},{op:'stopCancel'}]},
+  {name:'trailing',steps:[{op:'trailEntry',side:'buy',offsetTicks:100},{op:'trailMove',offsetTicks:120},{op:'trailCancel'}]},
+  {name:'bracket limit fixed',steps:[{op:'bracketLimitEntry',side:'buy',offsetTicks:100,stopKind:'fixed',stopTicks:200,targetTicks:300},{op:'bracketCancel'}]},
+  {name:'bracket stop trailing',steps:[{op:'bracketStopEntry',side:'sell',offsetTicks:100,stopKind:'trailing',stopTicks:200,targetTicks:300},{op:'bracketCancel'}]},
+  {name:'native',steps:[{op:'nativeEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'nativeMove',exitKind:'target',offsetTicks:100},{op:'nativeExit'}]},
+  {name:'coordinated',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedReduction'},{op:'coordinatedClose'}]}
+ ];
+ // A new client operation must get a fixture here and a server whitelist entry.
+ assert.deepEqual([...new Set(plans.flatMap(p=>p.steps.map(s=>s.op as string)))].sort(),[...SCENARIO_OPS].sort());
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  const owner='all-ops-owner';db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run(owner,owner+'@example.test','','2026-01-01');
+  for(const plan of plans){
+   const source=JSON.stringify({schema:'rr-practice-automated-v1',name:plan.name,steps:plan.steps});
+   parseAutomatedScenario(source);
+   // The owner's JSON saves with no result, and with a result shape the server does not know.
+   for(const result of [null,undefined,{schema:'future-result'}]){
+    assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result}})?.practiceScenario,{source,result:null},plan.name);
+    // Save, other preference updates, then a fresh read as after a reload or restart.
+    patchOrderTicketPreferences(db,owner,{instrument:'MGC',draft:{quantity:2}});
+    patchOrderTicketPreferences(db,owner,{presets:[1,2,3,5,10]});
+    const reloaded=readReplayChartSettings(db,owner)?.orderTicketPreferences;
+    assert.deepEqual(restoredPracticeScenario(reloaded),{source,result:null},plan.name);
+   }
+  }
+  // Editing the saved JSON keeps the edit, and a source that is not a valid scenario is still refused.
+  const edited=JSON.stringify({schema:'rr-practice-automated-v1',name:'Edited',steps:plans[0].steps});
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:edited,result:null}})?.practiceScenario?.source,edited);
+  for(const bad of ['not json',JSON.stringify({schema:'rr-practice-automated-v1',name:'x',steps:[{op:'unknownOp'},{op:'marketClose'}]}),JSON.stringify({schema:'rr-practice-automated-v1',name:'x',steps:[{op:'stopEntry',side:'buy',offsetTicks:100,orderId:1},{op:'stopCancel'}]}),JSON.stringify({schema:'rr-practice-automated-v1',name:'x',steps:[{op:'bracketLimitEntry',side:'buy',offsetTicks:100,stopKind:'wild',stopTicks:200,targetTicks:300},{op:'bracketCancel'}]})])assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:bad,result:null}}),null,bad);
+  assert.equal(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario?.source,edited);
  }finally{db.close();}
 });

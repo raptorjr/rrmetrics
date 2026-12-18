@@ -11,9 +11,12 @@ function restoredLiveTicket(settings,instrument,maxQuantity){
 }
 function restoredPracticeScenario(settings){
  const saved=settings?.practiceScenario;
+ // The source is the owner's input and is restored whenever it still parses.
+ // A missing or mismatched diagnostic result is dropped on its own; it must
+ // never cost the owner their scenario JSON.
  try{const plan=require('./practiceAutomatedScenario').parseAutomatedScenario(saved?.source);const result=saved.result;
-  if(result!==null&&(!result||result.schema!=='rr-practice-automated-result-v1'||result.name!==plan.name||!['passed','stopped'].includes(result.status)||!Array.isArray(result.steps)))return null;
-  return {source:saved.source,result};
+  const usable=result&&result.schema==='rr-practice-automated-result-v1'&&result.name===plan.name&&['passed','stopped'].includes(result.status)&&Array.isArray(result.steps);
+  return {source:saved.source,result:usable?result:null};
  }catch{return null;}
 }
 function choosePresets(settings,fallback){return validPresets(settings?.presets)?[...settings.presets]:validPresets(fallback)?[...fallback]:defaults();}

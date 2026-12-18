@@ -149,22 +149,23 @@ function validatePracticeConfirmations(value:unknown):PracticeConfirmations|null
 
 // Historical diagnostic data only; this preference cannot authorize execution.
 export interface PracticeScenarioPreference { source:string; result:Record<string,unknown>|null }
-const scenarioOps=['marketEntry','marketClose','limitEntry','limitMove','limitCancel','nativeEntry','nativeMove','nativeExit','coordinatedReduction','coordinatedClose'];
+const scenarioOps=['marketEntry','marketClose','limitEntry','limitMove','limitIncrease','limitDecrease','limitCancel','stopEntry','stopMove','stopIncrease','stopDecrease','stopCancel','trailEntry','trailMove','trailCancel','bracketLimitEntry','bracketStopEntry','bracketCancel','nativeEntry','nativeMove','nativeExit','coordinatedReduction','coordinatedClose'];
+const scenarioEntryOps=['limitEntry','stopEntry','trailEntry'],scenarioMoveOps=['limitMove','stopMove','trailMove'],scenarioBracketOps=['bracketLimitEntry','bracketStopEntry'];
 const scenarioRoutes=['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/searchById','Order/searchOpen','Order/search','Trade/search','Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract','Auth/loginKey'];
-const scenarioOutcomes=['filled','flat-confirmed','working','modified','cancelled','native-unit-filled','native-unit-moved','native-target-filled','protected-reduced','protected-flat-confirmed'];
+const scenarioOutcomes=['filled','flat-confirmed','working','modified','cancelled','native-unit-filled','native-unit-moved','native-target-filled','protected-reduced','protected-flat-confirmed','cancelled-with-linked-orders'];
 const scenarioPending=['working','target-not-known-working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','unacknowledged'];
 const scenarioNumber=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1000000;
 function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreference|null{
- if(!object(v)||Object.keys(v).length!==2||typeof v.source!=='string'||v.source.length>8000||!Object.prototype.hasOwnProperty.call(v,'result'))return null;
+ if(!object(v)||Object.keys(v).some(k=>k!=='source'&&k!=='result')||typeof v.source!=='string'||v.source.length>8000)return null;
  let plan:unknown;try{plan=JSON.parse(v.source);}catch{return null;}
  if(!object(plan)||Object.keys(plan).length!==3||plan.schema!=='rr-practice-automated-v1'||typeof plan.name!=='string'||!plan.name.trim()||plan.name.length>100||/[\x00-\x1f\x7f]/.test(plan.name)||!Array.isArray(plan.steps)||plan.steps.length<2||plan.steps.length>6)return null;
  const steps=plan.steps;
  // Store only the finite scenario vocabulary, never arbitrary provider fields.
  for(const step of steps){
   if(!object(step)||typeof step.op!=='string'||!scenarioOps.includes(step.op))return null;
-  const keys=step.op==='nativeEntry'?['op','side','stopTicks','targetTicks']:step.op==='nativeMove'?['op','exitKind','offsetTicks']:step.op==='marketEntry'?['op','side']:step.op==='limitEntry'?['op','side','offsetTicks']:step.op==='limitMove'?['op','offsetTicks']:['op'];
+  const keys=step.op==='nativeEntry'?['op','side','stopTicks','targetTicks']:step.op==='nativeMove'?['op','exitKind','offsetTicks']:step.op==='marketEntry'?['op','side']:scenarioEntryOps.includes(step.op)?['op','side','offsetTicks']:scenarioMoveOps.includes(step.op)?['op','offsetTicks']:scenarioBracketOps.includes(step.op)?['op','side','offsetTicks','stopKind','stopTicks','targetTicks']:['op'];
   if(Object.keys(step).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(step,k)))return null;
-  if(keys.includes('side')&&step.side!=='buy'&&step.side!=='sell'||keys.includes('exitKind')&&step.exitKind!=='target'&&step.exitKind!=='stop')return null;
+  if(keys.includes('side')&&step.side!=='buy'&&step.side!=='sell'||keys.includes('exitKind')&&step.exitKind!=='target'&&step.exitKind!=='stop'||keys.includes('stopKind')&&step.stopKind!=='fixed'&&step.stopKind!=='trailing')return null;
   for(const key of keys.filter(k=>k.endsWith('Ticks'))){const n=step[key],offset=key==='offsetTicks';if(!scenarioNumber(n)||!Number.isSafeInteger(n)||n<(offset?50:100)||n>(offset?200:500))return null;}
  }
  // Composite scenarios are restricted to the same finite shape as the
@@ -172,8 +173,11 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
  if(steps.some(step=>step.op==='coordinatedReduction'||step.op==='coordinatedClose')){
   if(!['nativeEntry,nativeEntry,coordinatedReduction,coordinatedClose','nativeEntry,nativeEntry,coordinatedClose'].includes(steps.map(step=>step.op).join(','))||steps[0].side!==steps[1].side||steps[0].stopTicks===steps[1].stopTicks||steps[0].targetTicks===steps[1].targetTicks)return null;
  }
- const result=v.result;
- if(result===null)return {source:v.source,result:null};
+ // The source is the owner's input and is kept whenever it is valid. A result
+ // that is missing or fails this strict whitelist is dropped (stored as null)
+ // instead of rejecting the whole save, so a newer result shape can never cost
+ // the owner their scenario JSON.
+ const validResult=(result:unknown):Record<string,unknown>|null=>{
  if(!object(result)||Object.keys(result).some(k=>!['schema','name','status','message','steps','durationMs','lateVerification'].includes(k))||result.schema!=='rr-practice-automated-result-v1'||result.name!==plan.name||!['passed','stopped'].includes(String(result.status))||typeof result.message!=='string'||result.message.length>300||!scenarioNumber(result.durationMs)||result.durationMs<0||!Array.isArray(result.steps)||result.steps.length>steps.length)return null;
  if(result.status==='passed'&&result.steps.length!==steps.length)return null;
  const numeric=['previewMs','preflightMs','authorizationMs','providerMs','verificationAttempts','verificationMs','previousQuantity','currentQuantity','workingOrders','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','requests','totalMs'];
@@ -194,6 +198,9 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
   const late=result.lateVerification,last=result.steps.at(-1);
   if(result.status!=='stopped'||last?.operation!=='nativeExit'||last?.locked!==true||!object(late)||Object.keys(late).length!==4||late.outcome!=='native-target-filled'||typeof late.elapsedAfterStopMs!=='number'||!Number.isSafeInteger(late.elapsedAfterStopMs)||late.elapsedAfterStopMs<0||!['currentQuantity','workingOrders'].every(k=>scenarioNumber(late[k])&&Number(late[k])>=0))return null;
  }
+ return result;
+ };
+ const result=v.result===null||v.result===undefined?null:validResult(v.result);
  return {source:v.source,result};
 }
 export interface OrderTicketPreferences { practiceScenario?:PracticeScenarioPreference; presets?:number[]; live?:Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number}}> }

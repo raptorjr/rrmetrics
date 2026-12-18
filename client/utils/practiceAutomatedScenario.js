@@ -359,4 +359,4 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
 }
 const SAMPLE=JSON.stringify({schema:SCHEMA,name:'Market entry and close baseline',steps:[{op:'marketEntry',side:'buy'},{op:'marketClose'}]},null,2);
 const COORDINATED_SAMPLE=JSON.stringify({schema:SCHEMA,name:'Coordinated market reduction and close (P2)',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedReduction'},{op:'coordinatedClose'}]},null,2);
-module.exports={usesNativeScenario,pendingScenarioExitKey,lateScenarioResult,parseAutomatedScenario,scenarioBookKey,compileStep,createAutomatedScenario,SAMPLE,COORDINATED_SAMPLE,MAX_MS};
+module.exports={SCENARIO_OPS:Object.freeze(Object.keys(ROUTES)),usesNativeScenario,pendingScenarioExitKey,lateScenarioResult,parseAutomatedScenario,scenarioBookKey,compileStep,createAutomatedScenario,SAMPLE,COORDINATED_SAMPLE,MAX_MS};

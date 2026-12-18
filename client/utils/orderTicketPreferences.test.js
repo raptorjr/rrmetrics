@@ -42,5 +42,7 @@ test('restored Practice scenario is historical data only and invalid or mismatch
  const record={source:SAMPLE,result:null};assert.deepEqual(restoredPracticeScenario({practiceScenario:record}),record);
  const result={schema:'rr-practice-automated-result-v1',name:'Market entry and close baseline',status:'passed',steps:[]};
  assert.deepEqual(restoredPracticeScenario({practiceScenario:{...record,result}}),{...record,result});
- for(const bad of [undefined,{source:'bad',result:null},{...record,result:{...result,status:'running'}},{...record,result:{...result,name:'different'}}])assert.equal(restoredPracticeScenario({practiceScenario:bad}),null);
+ for(const bad of [undefined,{source:'bad',result:null}])assert.equal(restoredPracticeScenario({practiceScenario:bad}),null);
+ // An unusable diagnostic result is dropped on its own; the owner's JSON stays.
+ for(const unusable of [undefined,{...result,status:'running'},{...result,name:'different'},{schema:'future'}])assert.deepEqual(restoredPracticeScenario({practiceScenario:{source:SAMPLE,result:unusable}}),record);
 });
