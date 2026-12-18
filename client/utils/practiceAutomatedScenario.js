@@ -146,7 +146,7 @@ function pendingBracketCheck(b){
  if(!target||!sl)return {gate:'bracket-child-missing'};
  // Suspended children of a resting parent may have no price yet; a price that is reported must be valid.
  const missing=v=>v==null||v===0;
- if(!(missing(target.limitPrice)||positive(target.limitPrice))||!(sl.type===4?missing(sl.stopPrice)||positive(sl.stopPrice):missing(sl.trailPrice)||distanceTicks(sl.trailPrice,b.tickSize)!==null&&distanceTicks(sl.trailPrice,b.tickSize)<=MAX_TRAIL_TICKS))return {gate:'bracket-child-price-invalid'};
+ if(!(missing(target.limitPrice)||positive(target.limitPrice))||!(sl.type===4?missing(sl.stopPrice)||positive(sl.stopPrice):missing(sl.trailPrice)||distanceTicks(sl.side===1?-sl.trailPrice:sl.trailPrice,b.tickSize)!==null&&distanceTicks(sl.side===1?-sl.trailPrice:sl.trailPrice,b.tickSize)<=MAX_TRAIL_TICKS))return {gate:'bracket-child-price-invalid'};
  if(b.orders.some(o=>!o||!id(o.id)||o.accountId!==b.accountId||o.contractId!==b.contractId||o.size!==1||o.fillVolume!==0))return {gate:'bracket-order-scope'};
  if(children.some(o=>o.parentOrderId!==parent.id||o.status!==8||o.side!==1-parent.side)||target.linkedOrderId!=null&&target.linkedOrderId!==sl.id||sl.linkedOrderId!=null&&sl.linkedOrderId!==target.id)return {gate:'bracket-child-link'};
  return {view:{parent,children}};

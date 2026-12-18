@@ -23,7 +23,9 @@ test('exact pending and activated bracket children must agree on identities, sta
  const filled={...parent,status:2,filledPrice:3780.2,fillVolume:2};
  assert.equal(match({parent:filled,children:[{...stop,status:1,stopPrice:3779.2},{...target,status:1,limitPrice:3782.2}]}),true);
  const trailBody={...body,stopLossBracket:{ticks:10,type:5}};
- assert.equal(match({body:trailBody,children:[{...stop,type:5,trailPrice:1},target]}),true);
+ assert.equal(match({body:trailBody,children:[{...stop,type:5,trailPrice:-1},target]}),true);
+ assert.equal(match({body:trailBody,children:[{...stop,type:5,trailPrice:1},target]}),false);
+ assert.equal(match({body:trailBody,children:[{...stop,type:5,trailPrice:-2},target]}),false);
  assert.equal(match({body:trailBody,children:[{...stop,type:5,trailPrice:3779},target]}),false);
  assert.equal(match({body:trailBody,parent:filled,children:[{...stop,type:5,status:6,trailPrice:1},{...target,status:1,limitPrice:3782.2}]}),true);
 });
@@ -52,7 +54,10 @@ test('wire offsets use entry direction, but legacy unsigned records remain read-
  assert.equal(validBracketBody({...signed,takeProfitBracket:{type:1,ticks:-20}}),false);
  assert.equal(validBracketBody({...short,stopLossBracket:{type:4,ticks:-10}}),false);
  const trail={...body,...signedBracketFields({...draft,stopKind:'trailing'},0)};
- assert.equal(match({body:trail,children:[{...stop,type:5,trailPrice:1},target]}),true);
+ assert.equal(match({body:trail,children:[{...stop,type:5,trailPrice:-1},target]}),true);
+ const shortTrail={...body,side:1,...signedBracketFields({...draft,stopKind:'trailing'},1)};
+ assert.equal(match({body:shortTrail,parent:{...parent,side:1},children:[{...stop,type:5,side:0,trailPrice:1},{...target,side:0,limitPrice:3778}]}),true);
+ assert.equal(match({body:shortTrail,parent:{...parent,side:1},children:[{...stop,type:5,side:0,trailPrice:-1},{...target,side:0,limitPrice:3778}]}),false);
 });
 
  test('large fixed distances survive signed payload and exact native child verification on both sides',()=>{
