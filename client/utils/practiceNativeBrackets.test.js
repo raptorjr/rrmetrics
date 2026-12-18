@@ -15,6 +15,14 @@ test('native fixed bracket distances have no local upper cap; trailing stops ret
  assert.equal(bracketEntryPriceValid(body,3781),true);assert.equal(bracketEntryPriceValid(body,3780),false);
  assert.equal(bracketEntryPriceValid({...body,type:4,stopPrice:3782},3781),true);
  assert.equal(bracketEntryPriceValid({...body,type:2},null),false);
+ // Through-the-market limits are accepted only when the caller opts in (native unit entry), bounded to 400 ticks.
+ const lim={...body,type:1,side:0,limitPrice:3705};
+ assert.equal(bracketEntryPriceValid(lim,3700),false);
+ assert.equal(bracketEntryPriceValid(lim,3700,{tickSize:0.1}),true);
+ assert.equal(bracketEntryPriceValid({...lim,limitPrice:3700.1+40},3700,{tickSize:0.1}),false);
+ assert.equal(bracketEntryPriceValid({...lim,side:1,limitPrice:3695},3700,{tickSize:0.1}),true);
+ assert.equal(bracketEntryPriceValid({...lim,side:1,limitPrice:3695},3700),false);
+ assert.equal(bracketEntryPriceValid(lim,3700,{tickSize:0}),false);
 });
 test('exact pending and activated bracket children must agree on identities, status, size, links, price and zero fills',()=>{
  assert.equal(match(),true);

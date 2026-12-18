@@ -757,7 +757,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
       marketPrice:mark,bid:quote?.bid,ask:quote?.ask,marketAgeMs:quote?.ageMs,limitPrice:command.body.limitPrice,source:quote?'bid-ask':'last-price'});
     }catch{}
    }
-   if(bracketRequested(command)&&!bracketEntryPriceValid(command.body,getTrailMarketPrice?.()))fail('Bracket entry price or market changed. No order sent.');
+   if(bracketRequested(command)&&!bracketEntryPriceValid(command.body,getTrailMarketPrice?.(),command.nativeUnitEntry===true?{tickSize:context.tickSize}:undefined))fail('Bracket entry price or market changed. No order sent.');
    const sentAt=now();
    let trailExpectedTicks;
    if(isTrailingMutation(command)){

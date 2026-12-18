@@ -57,10 +57,19 @@ function bracketParentFlat(ack,state,row){
  const b=ack?.command?.body,c=ack?.context;
  return bracketRequested(ack?.command)&&validBracketBody(b)&&c?.orders?.length===0&&c?.positions?.length===0&&state?.accountId===c.accountId&&state.contractId===c.contractId&&state.tickSize===c.tickSize&&state.orders.length===0&&state.positions.length===0&&row?.accountId===c.accountId&&row.contractId===c.contractId&&Number.isSafeInteger(row.id)&&row.id>0&&(ack.orderId===null||row.id===ack.orderId)&&typeof b.customTag==='string'&&row.customTag===b.customTag&&row.type===b.type&&row.side===b.side&&row.size===b.size&&[2,3,4,5].includes(row.status)&&Number.isSafeInteger(row.fillVolume)&&row.fillVolume>=0&&row.fillVolume<=row.size&&(row.status!==2||row.fillVolume===row.size)&&Number.isFinite(Date.parse(row.updateTimestamp))&&Date.parse(row.updateTimestamp)>=ack.sentAt-5000;
 }
-function bracketEntryPriceValid(body,mark){
+// `through` is only supplied for the reviewed native unit entry (ORDER-06):
+// a limit placed a bounded distance THROUGH the market so it fills at once.
+// Every other bracketed limit must still rest on the passive side.
+const MAX_THROUGH_TICKS=400;
+function bracketEntryPriceValid(body,mark,through){
  if(!positive(mark)||![0,1].includes(body?.side))return false;
  if(body.type===2)return true;
- if(body.type===1)return positive(body.limitPrice)&&(body.side===0?body.limitPrice<mark:body.limitPrice>mark);
+ if(body.type===1){
+  if(!positive(body.limitPrice))return false;
+  if(body.side===0?body.limitPrice<mark:body.limitPrice>mark)return true;
+  const tick=through?.tickSize;
+  return positive(tick)&&(body.side===0?body.limitPrice>mark&&body.limitPrice-mark<=MAX_THROUGH_TICKS*tick+1e-9:body.limitPrice<mark&&mark-body.limitPrice<=MAX_THROUGH_TICKS*tick+1e-9);
+ }
  if(body.type===4)return positive(body.stopPrice)&&(body.side===0?body.stopPrice>mark:body.stopPrice<mark);
  return false;
 }
