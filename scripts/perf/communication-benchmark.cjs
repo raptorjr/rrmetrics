@@ -219,8 +219,8 @@ function markdown(results){
   let change='';
   if(results.length===2&&typeof vals[0]==='number'&&typeof vals[1]==='number'){
    const d=vals[1]-vals[0],pct=vals[0]?Math.round(d/vals[0]*100):null;
-   // Within 5 % is run-to-run noise in repeated runs of one commit.
-   const meaningful=vals[0]?Math.abs(d/vals[0])>=0.05:d!==0;
+   // Up to ~5 % run-to-run noise was seen between identical commits; flag only >=10 %.
+   const meaningful=vals[0]?Math.abs(d/vals[0])>=0.10:d!==0;
    const good=!meaningful?' ≈':(better==='lower'?d<0:d>0)?' ✅':' ⚠️';
    change=' | '+(d>0?'+':'')+round(d)+(pct===null?'':' ('+(pct>0?'+':'')+pct+'%)')+good;
   }else if(results.length===2)change=' | –';

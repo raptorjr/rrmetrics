@@ -31,7 +31,7 @@ When client cadence changes (for example push instead of polling), update the si
 | Three charts loaded | Time until three concurrent initial `market-bars` loads have all succeeded, retrying local 429s like the client |
 | Browser requests/min, KB/min | Client traffic to RR Metrics, with a per-endpoint breakdown |
 
-Fake latency: 150 ms per REST call, 250 ms per `History/retrieveBars`, a trade and a quote every 500 ms per contract. Repeated runs of the same commit agree within a few percent; the comparison marks changes under 5 % as noise (≈).
+Fake latency: 150 ms per REST call, 250 ms per `History/retrieveBars`, a trade and a quote every 500 ms per contract. Repeated runs of the same commit agree within about 5 % (tail percentiles move most); the comparison marks changes under 10 % as noise (≈).
 
 ## Running it
 
