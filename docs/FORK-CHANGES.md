@@ -1672,3 +1672,10 @@ A stop dragged to the wrong side of the market on the phone was rejected by the 
 - The ticket runs that check once per rejected attempt automatically; "Verify order outcome" runs it on demand. The phone's earlier lock is retired the same way after this ships.
 - **Explanations:** the "another device" banner shows when the hold started (shared date/time preference) and what to do; the reservation route returns only `since`, never a nonce or identity. A refused flat recovery now names the fixed reason (position still open, working orders remain, no provider history, order not terminal, history older than the action).
 - Tests: real-engine reproduction of the incident, eligibility edge cases, wrong-side stops, reasons, server `since`.
+
+## ORDER-07: filled trailing-stop bracket discovery plan
+
+- New scenario op `bracketFillEntry` (single-step plan only): a market entry with a native trailing SL and fixed TP at 100–500 ticks, MGC Practice, same attestation as the other native plans. It reuses the existing ordinary bracket place path and exact filled-bracket verifier; no new order route, no change to any verifier.
+- The runner adds a trailing-filled book shape (one position, one trailing child, one limit child, same parent, mutually linked) for this plan only, and finishes with an independent read that must show the same open book. The result is `passed` with an explicit "still open, close in TopstepX" message; RR never closes or cleans up.
+- Fixed evidence fields only (child trail sign and size in ticks, whether a stop price is present, child statuses). No prices or IDs in the result.
+- Exit automation for trailing stops is deliberately not built yet; it follows the real provider evidence.
