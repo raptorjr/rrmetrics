@@ -1,4 +1,5 @@
 import type { Db } from './connection';
+import { practiceScenarioPreference, type PracticeScenarioPreference } from '../../../shared/practiceAutomatedScenarioPlan.js';
 
 const UNITS = ['currency', 'points', 'ticks', 'percent'] as const;
 type Unit = typeof UNITS[number];
@@ -148,53 +149,12 @@ function validatePracticeConfirmations(value:unknown):PracticeConfirmations|null
 }
 
 // Historical diagnostic data only; this preference cannot authorize execution.
-export interface PracticeScenarioPreference { source:string; result:Record<string,unknown>|null }
-const scenarioOps=['marketEntry','marketClose','limitEntry','limitMove','limitCancel','nativeEntry','nativeMove','nativeExit','coordinatedReduction','coordinatedClose'];
-const scenarioRoutes=['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/searchById','Order/searchOpen','Order/search','Trade/search','Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract','Auth/loginKey'];
-const scenarioOutcomes=['filled','flat-confirmed','working','modified','cancelled','native-unit-filled','native-unit-moved','native-target-filled','protected-reduced','protected-flat-confirmed'];
-const scenarioPending=['working','target-not-known-working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','unacknowledged'];
-const scenarioNumber=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1000000;
+// Validation is the same shared definition the browser runner parses with, so
+// every operation the runner accepts can be saved and restored. An invalid or
+// unrecognised diagnostic result is dropped to null; it never discards the
+// owner's valid scenario source.
 function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreference|null{
- if(!object(v)||Object.keys(v).length!==2||typeof v.source!=='string'||v.source.length>8000||!Object.prototype.hasOwnProperty.call(v,'result'))return null;
- let plan:unknown;try{plan=JSON.parse(v.source);}catch{return null;}
- if(!object(plan)||Object.keys(plan).length!==3||plan.schema!=='rr-practice-automated-v1'||typeof plan.name!=='string'||!plan.name.trim()||plan.name.length>100||/[\x00-\x1f\x7f]/.test(plan.name)||!Array.isArray(plan.steps)||plan.steps.length<2||plan.steps.length>6)return null;
- const steps=plan.steps;
- // Store only the finite scenario vocabulary, never arbitrary provider fields.
- for(const step of steps){
-  if(!object(step)||typeof step.op!=='string'||!scenarioOps.includes(step.op))return null;
-  const keys=step.op==='nativeEntry'?['op','side','stopTicks','targetTicks']:step.op==='nativeMove'?['op','exitKind','offsetTicks']:step.op==='marketEntry'?['op','side']:step.op==='limitEntry'?['op','side','offsetTicks']:step.op==='limitMove'?['op','offsetTicks']:['op'];
-  if(Object.keys(step).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(step,k)))return null;
-  if(keys.includes('side')&&step.side!=='buy'&&step.side!=='sell'||keys.includes('exitKind')&&step.exitKind!=='target'&&step.exitKind!=='stop')return null;
-  for(const key of keys.filter(k=>k.endsWith('Ticks'))){const n=step[key],offset=key==='offsetTicks';if(!scenarioNumber(n)||!Number.isSafeInteger(n)||n<(offset?50:100)||n>(offset?200:500))return null;}
- }
- // Composite scenarios are restricted to the same finite shape as the
- // client parser. Saved JSON is diagnostic preference data, not authority.
- if(steps.some(step=>step.op==='coordinatedReduction'||step.op==='coordinatedClose')){
-  if(!['nativeEntry,nativeEntry,coordinatedReduction,coordinatedClose','nativeEntry,nativeEntry,coordinatedClose'].includes(steps.map(step=>step.op).join(','))||steps[0].side!==steps[1].side||steps[0].stopTicks===steps[1].stopTicks||steps[0].targetTicks===steps[1].targetTicks)return null;
- }
- const result=v.result;
- if(result===null)return {source:v.source,result:null};
- if(!object(result)||Object.keys(result).some(k=>!['schema','name','status','message','steps','durationMs','lateVerification'].includes(k))||result.schema!=='rr-practice-automated-result-v1'||result.name!==plan.name||!['passed','stopped'].includes(String(result.status))||typeof result.message!=='string'||result.message.length>300||!scenarioNumber(result.durationMs)||result.durationMs<0||!Array.isArray(result.steps)||result.steps.length>steps.length)return null;
- if(result.status==='passed'&&result.steps.length!==steps.length)return null;
- const numeric=['previewMs','preflightMs','authorizationMs','providerMs','verificationAttempts','verificationMs','previousQuantity','currentQuantity','workingOrders','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','requests','totalMs'];
- for(let i=0;i<result.steps.length;i++){
-  const row=result.steps[i];if(!object(row)||row.step!==i+1||row.operation!==steps[i].op||!['passed','stopped'].includes(String(row.status))||row.status==='stopped'&&(result.status==='passed'||i!==result.steps.length-1))return null;
-  for(const [key,value] of Object.entries(row)){
-   if(['step','operation','status'].includes(key))continue;
-   if(numeric.includes(key)){if(value!==null&&(!scenarioNumber(value)||key!=='targetLimitOffsetTicks'&&value<0))return null;continue;}
-   if(['acknowledged','locked','targetRepricedWorking'].includes(key)&&typeof value==='boolean')continue;
-   if(key==='targetPendingReason'&&typeof value==='string'&&scenarioPending.includes(value))continue;
-   if(key==='outcome'&&typeof value==='string'&&scenarioOutcomes.includes(value))continue;
-   if(key==='failureStage'&&typeof value==='string'&&['compile','preview','confirmation','submission','verification'].includes(value))continue;
-   if(key==='requestsByRoute'&&object(value)&&Object.entries(value).every(([route,n])=>scenarioRoutes.includes(route)&&scenarioNumber(n)&&Number.isSafeInteger(n)&&n>=0))continue;
-   return null;
-  }
- }
- if(result.lateVerification!==undefined){
-  const late=result.lateVerification,last=result.steps.at(-1);
-  if(result.status!=='stopped'||last?.operation!=='nativeExit'||last?.locked!==true||!object(late)||Object.keys(late).length!==4||late.outcome!=='native-target-filled'||typeof late.elapsedAfterStopMs!=='number'||!Number.isSafeInteger(late.elapsedAfterStopMs)||late.elapsedAfterStopMs<0||!['currentQuantity','workingOrders'].every(k=>scenarioNumber(late[k])&&Number(late[k])>=0))return null;
- }
- return {source:v.source,result};
+ return practiceScenarioPreference(v);
 }
 export interface OrderTicketPreferences { practiceScenario?:PracticeScenarioPreference; presets?:number[]; live?:Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number}}> }
 const nativeTicks=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=6;
@@ -214,7 +174,9 @@ function validateTicketDraft(v:unknown):NonNullable<OrderTicketPreferences['live
 function validateOrderTicketPreferences(v:unknown):OrderTicketPreferences|null{
  if(!object(v)||Object.keys(v).some(k=>k!=='presets'&&k!=='live'&&k!=='practiceScenario'))return null;
  const result:OrderTicketPreferences={};
- if(v.practiceScenario!==undefined){const scenario=validatePracticeScenarioPreference(v.practiceScenario);if(!scenario)return null;result.practiceScenario=scenario;}
+ // A stored scenario that no longer validates is omitted rather than making
+ // every trading preference unreadable; explicit writes are rejected earlier.
+ if(v.practiceScenario!==undefined){const scenario=validatePracticeScenarioPreference(v.practiceScenario);if(scenario)result.practiceScenario=scenario;}
  if(v.presets!==undefined){if(!ticketPresets(v.presets))return null;result.presets=[...v.presets];}
  if(v.live!==undefined){
   if(!object(v.live)||Object.keys(v.live).length>256)return null;

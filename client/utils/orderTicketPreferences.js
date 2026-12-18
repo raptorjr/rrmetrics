@@ -9,13 +9,9 @@ function restoredLiveTicket(settings,instrument,maxQuantity){
  const draft=settings?.live?.[instrument],q=draft?.quantity;
  return {quantity:Number.isSafeInteger(q)&&q>=1&&q<=maxQuantity?q:1,orderType:orderType(draft?.orderType),presets:validPresets(settings?.presets)?[...settings.presets]:defaults()};
 }
-function restoredPracticeScenario(settings){
- const saved=settings?.practiceScenario;
- try{const plan=require('./practiceAutomatedScenario').parseAutomatedScenario(saved?.source);const result=saved.result;
-  if(result!==null&&(!result||result.schema!=='rr-practice-automated-result-v1'||result.name!==plan.name||!['passed','stopped'].includes(result.status)||!Array.isArray(result.steps)))return null;
-  return {source:saved.source,result};
- }catch{return null;}
-}
+// Same shared validator as the server: a valid source is restored even when
+// its diagnostic result cannot be (the result then restores as null).
+function restoredPracticeScenario(settings){return require('../../shared/practiceAutomatedScenarioPlan').practiceScenarioPreference(settings?.practiceScenario);}
 function choosePresets(settings,fallback){return validPresets(settings?.presets)?[...settings.presets]:validPresets(fallback)?[...fallback]:defaults();}
 function createOrderTicketPreferencesClient(){
  let pending=Promise.resolve();

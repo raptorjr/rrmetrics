@@ -223,8 +223,15 @@ test('last Practice scenario and diagnostic result persist per owner without rep
   assert.deepEqual(patchOrderTicketPreferences(db,owner,{instrument:'MGC',draft:{quantity:2}})?.practiceScenario,scenario);
   assert.deepEqual(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario,scenario);
   assert.equal(readReplayChartSettings(db,'other-owner'),null);
-  for(const bad of [{...scenario,source:source.replace('"side":"buy"','"side":"buy","accountId":1')},{...scenario,result:{...result,steps:[result.steps[0],{...row,orderId:123}]}},{...scenario,result:{...result,lateVerification:{...result.lateVerification,rawPayload:'secret'}}},{...scenario,result:{...result,name:'Different'}}])assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:bad}),null);
+  // An invalid source is rejected and leaves the saved scenario untouched.
+  for(const bad of [{...scenario,source:source.replace('"side":"buy"','"side":"buy","accountId":1')},{source,result,extra:true},{source}])assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:bad}),null);
   assert.deepEqual(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario,scenario);
+  // An unrestorable diagnostic result never discards the valid source; only
+  // the unknown/raw result fields are dropped.
+  for(const bad of [{...scenario,result:{...result,steps:[result.steps[0],{...row,orderId:123}]}},{...scenario,result:{...result,lateVerification:{...result.lateVerification,rawPayload:'secret'}}},{...scenario,result:{...result,name:'Different'}}]){
+   assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:bad})?.practiceScenario,{source,result:null});
+   assert.deepEqual(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario,{source,result:null});
+  }
  }finally{db.close();}
 });
 

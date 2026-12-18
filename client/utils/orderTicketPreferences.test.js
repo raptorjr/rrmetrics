@@ -37,10 +37,11 @@ test('native bracket preference restores only explicit validated distances, neve
 test('large fixed native distances restore without truncation',()=>{const {restoredNativeEntry}=require('./orderTicketPreferences');const cfg={enabled:true,stopTicks:1835,targetTicks:7340};assert.deepEqual(restoredNativeEntry({live:{MGC:{nativeEntry:cfg}}},'MGC'),cfg);});
 
 
-test('restored Practice scenario is historical data only and invalid or mismatched saved records are ignored',()=>{
+test('restored Practice scenario is historical data only; an unrestorable result never discards a valid source',()=>{
  const {restoredPracticeScenario}=require('./orderTicketPreferences'),{SAMPLE}=require('./practiceAutomatedScenario');
  const record={source:SAMPLE,result:null};assert.deepEqual(restoredPracticeScenario({practiceScenario:record}),record);
- const result={schema:'rr-practice-automated-result-v1',name:'Market entry and close baseline',status:'passed',steps:[]};
+ const result={schema:'rr-practice-automated-result-v1',name:'Market entry and close baseline',status:'passed',message:'Done',durationMs:10,steps:[{step:1,operation:'marketEntry',status:'passed',outcome:'filled'},{step:2,operation:'marketClose',status:'passed',outcome:'flat-confirmed'}]};
  assert.deepEqual(restoredPracticeScenario({practiceScenario:{...record,result}}),{...record,result});
- for(const bad of [undefined,{source:'bad',result:null},{...record,result:{...result,status:'running'}},{...record,result:{...result,name:'different'}}])assert.equal(restoredPracticeScenario({practiceScenario:bad}),null);
+ for(const bad of [undefined,null,{source:'bad',result:null},{source:SAMPLE},{...record,extra:1}])assert.equal(restoredPracticeScenario({practiceScenario:bad}),null);
+ for(const unrestorable of [{...result,status:'running'},{...result,name:'different'},{...result,steps:[{...result.steps[0],orderId:1}]},'not a result'])assert.deepEqual(restoredPracticeScenario({practiceScenario:{...record,result:unrestorable}}),record);
 });

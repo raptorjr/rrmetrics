@@ -54,7 +54,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
  const [quantityPresets,setQuantityPresets]=useState([1,2,3,5,10]),[presetDraft,setPresetDraft]=useState([]),[editingPresets,setEditingPresets]=useState(false);
  const [nativeEntryConfirmed,setNativeEntryConfirmed]=useState(false),[nativeStop,setNativeStop]=useState(''),[nativeTarget,setNativeTarget]=useState(''),[nativeEnabled,setNativeEnabled]=useState(false);
  const [ticketPrefsReady,setTicketPrefsReady]=useState(false),[ticketPrefsError,setTicketPrefsError]=useState(''),[savingPresets,setSavingPresets]=useState(false);
- const quantityRef=useRef(1),prefsAlive=useRef(false),presetSaveRef=useRef(false);
+ const quantityRef=useRef(1),prefsAlive=useRef(false),presetSaveRef=useRef(false),scenarioRestored=useRef(false);
  useEffect(()=>{
   prefsAlive.current=true;
   const controller=new AbortController(),{signal}=controller;
@@ -64,7 +64,10 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
    try{
     const settings=await loadTicketPreferences(authFetch,signal);
     if(signal.aborted)return;
-    const savedScenario=restoredPracticeScenario(settings);setScenarioSource(savedScenario?.source??SAMPLE);setScenarioResult(savedScenario?.result??null);
+    // Restore the saved scenario once per mount. A later reload (instrument
+    // or quantity-ceiling change) must not replace the owner's restored or
+    // edited JSON, and a missing record leaves the current source in place.
+    if(!scenarioRestored.current){scenarioRestored.current=true;const savedScenario=restoredPracticeScenario(settings);if(savedScenario){setScenarioSource(savedScenario.source);setScenarioResult(savedScenario.result);}}
     const restored=restoredLiveTicket(settings,instrument,maxQuantity);
     quantityRef.current=restored.quantity;setQuantity(restored.quantity);setOrderType(restored.orderType);setOrderPrice('');setQuantityPresets(restored.presets);
     const native=restoredNativeEntry(settings,instrument);setNativeEnabled(native?.enabled===true);setNativeStop(native?String(native.stopTicks):'');setNativeTarget(native?String(native.targetTicks):'');
