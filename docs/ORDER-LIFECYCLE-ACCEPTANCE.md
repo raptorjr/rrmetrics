@@ -81,6 +81,8 @@ Record: how the provider reports the trailing child after the fill (sign and siz
 
 Status: attempt 2 pending (evidence capture fixed, verifier unchanged).
 
+Offline engine harness (`client/utils/practiceScenarioEngine.test.js`): the scenario runner drives the real guarded Practice entry against a fake ProjectX gateway that answers with the attempt 1 book shape (SL re-anchored 3 ticks past the requested distance, one-way TP→SL link). Because `trailPrice` is not yet confirmed, each candidate encoding is a separate case with the current verdict: a positive unsigned distance price verifies on both sides; on a buy, a signed (negative) distance, an absent value or a distance in ticks stays `verify-locked`, sends no second mutation and still records the fixed child evidence. A sell entry's SL is a Buy child, so its signed distance is positive and indistinguishable from the unsigned case. This suggests, but does not prove, that attempt 1's provider did not report a positive unsigned distance; the fake may differ from the provider in other fields. The verifier is unchanged; attempt 2 provides the real values.
+
 ## Evidence and gates
 
 - Record exact deployed revision and its five green CI jobs before practical testing; then paste the reviewed finite JSON into RR. Return Copy test result and, if stopped, the sanitized Trading Diagnostics trace. No credentials, account identifiers, raw positions/orders or personal P/L in GitHub.
