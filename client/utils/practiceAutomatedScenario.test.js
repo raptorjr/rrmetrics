@@ -20,7 +20,7 @@ function fixture(source=SAMPLE,{onSend,onPreview,onRead,foreign=false,mark=()=>3
     evidence=row;const price=body.type===1?body.limitPrice:body.stopPrice,sl=body.stopLossBracket,target=body.takeProfitBracket;
     const child=(id,type)=>({id,accountId,contractId,type,side:1-row.side,size:1,fillVolume:0,status:8,parentOrderId:row.id,updateTimestamp:row.updateTimestamp});
     const children=[{...child(43,sl.type),linkedOrderId:44,...(sl.type===5?{trailPrice:Math.abs(sl.ticks*.1)}:{stopPrice:Number((price+sl.ticks*.1).toFixed(1))})},{...child(44,1),linkedOrderId:43,limitPrice:Number((price+target.ticks*.1).toFixed(1))}];
-    if(bracketFault==='missing')children.pop();if(bracketFault==='unpriced')children[1].limitPrice=null;if(bracketFault==='unreported'){for(const c of children){delete c.limitPrice;delete c.stopPrice;delete c.trailPrice;}}if(bracketFault==='wrongReported')children[1].limitPrice+=1;if(bracketFault==='negative')children[1].limitPrice=-1;
+    if(bracketFault==='missing')children.pop();if(bracketFault==='unpriced')children[1].limitPrice=null;if(bracketFault==='unreported'){for(const c of children){delete c.limitPrice;delete c.stopPrice;delete c.trailPrice;}}if(bracketFault==='wrongReported')children[1].limitPrice+=1;if(bracketFault==='negative')children[1].limitPrice=-1;if(bracketFault==='trailLevel')children[0].trailPrice=Number((price+(row.side===0?-1:1)*Math.abs(sl.ticks)*.1).toFixed(1));if(bracketFault==='trailTicks')children[0].trailPrice=Math.abs(sl.ticks);
     state={...empty(),orders:[row,...children]};
     if(bracketFault==='activate'){evidence={...row,status:2,fillVolume:1,filledPrice:price};state={...empty(),positions:[{id:8,accountId,contractId,type:row.side===0?1:2,size:1,averagePrice:price}],orders:children.map(o=>({...o,status:1}))};}
    }
@@ -273,4 +273,18 @@ test('resting bracket children without provider prices verify structurally, but 
  const bad=fixture(attachedPlan(),{nativeAttested:true,bracketFault:'wrongReported'});
  const b=await bad.runner.run();assert.equal(b.status,'stopped');assert.deepEqual(bad.sent,['Order/place']);
  assert.equal(b.steps[0].failureReason,'verify-locked');
+});
+
+test('a trailing child price in an unexpected encoding stops and is classified without exporting its value',async()=>{
+ for(const [bracketFault,encoding] of [['trailLevel','level'],['trailTicks','distance-ticks']]){
+  for(const side of ['buy','sell']){
+   const f=fixture(attachedPlan('Stop','trailing',side),{nativeAttested:true,bracketFault});
+   const result=await f.runner.run(),row=result.steps.at(-1);
+   assert.equal(result.status,'stopped',bracketFault+side);assert.equal(row.failureReason,'verify-locked');
+   assert.equal(row.failureDetail,'bracket-child-price-invalid');assert.equal(row.failureTrailEncoding,encoding,bracketFault+side);
+   assert.deepEqual(f.sent,['Order/place']);
+  }
+ }
+ const ok=fixture(attachedPlan('Stop','trailing','buy'),{nativeAttested:true});
+ assert.equal((await ok.runner.run()).status,'passed');
 });

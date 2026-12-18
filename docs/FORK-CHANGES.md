@@ -1,3 +1,8 @@
+## ORDER-05b: trailing child price encoding is now classified
+
+- ORDER-05b (stop entry with trailing SL) stopped at verification with `bracket-child-price-invalid`: the stream showed no child prices, but the provider's account read reported a trailing-stop child price that is not a whole-tick distance within the 1,000-tick limit. How the provider encodes it was not visible in the sanitized trace.
+- A stopped trailing-bracket result now carries `failureTrailEncoding`: `missing`, `distance-price`, `distance-ticks` (value equals the requested tick count), `level` (value equals the expected stop level) or `other`. It is a comparison against what RR itself sent; the value is never exported. No verification rule was changed, so the next ORDER-05b run will say how the provider reports the child and what verification must accept.
+
 ## Resting native bracket children no longer need provider prices
 
 - ORDER-05a owner run (with the new diagnostics): the account read failed with `invalid-order` on `Order/v2/query`. A resting parent's two suspended children come back from the provider with offsets but no price fields until the parent fills (TopstepX itself shows the levels), and the strict account read rejected any limit or stop without a price.

@@ -261,10 +261,21 @@ const VERIFY_REASONS=Object.freeze(['verify-not-acknowledged','verify-no-result'
 // verificationFailure(); anything else is exported only as 'read-unclassified'.
 const READ_REASONS=Object.freeze(['invalid-page','scope-or-duplicate','invalid-position','invalid-order','invalid-row','account-or-book','contract-or-age','http','scope-not-ready','timeout','network','cancelled','invalid-json','provider-rejected','native-query-validation','child-evidence-unavailable','incomplete-open-book','account-unavailable','reservation','execution-locked','unknown']);
 const READ_ROUTES=Object.freeze(['Account/search','Contract/searchById','Order/v2/query','Order/searchOpen','Order/searchById','Position/searchOpen','Trade/search','Order/search']);
+// How a reported trailing-child price relates to the request. Fixed classes only,
+// never the value: it is a comparison against what RR itself sent.
+const TRAIL_ENCODINGS=Object.freeze(['missing','distance-price','distance-ticks','level','other']);
+function trailEncoding(step,state,action){
+ if(step.stopKind!=='trailing'||!state||!Array.isArray(state.orders))return null;
+ const child=state.orders.find(o=>o?.type===5&&o.parentOrderId!=null);if(!child)return null;
+ const v=child.trailPrice,tick=state.tickSize;if(v==null||v===0)return 'missing';
+ if(typeof v!=='number'||!Number.isFinite(v)||!positive(tick)||!positive(action?.price)||!Number.isSafeInteger(step.stopTicks))return 'other';
+ const distance=step.stopTicks*tick,level=action.price+(step.side==='buy'?-1:1)*distance;
+ return Math.abs(v-distance)<tick/100?'distance-price':v===step.stopTicks?'distance-ticks':Math.abs(v-level)<tick/100?'level':'other';
+}
 function verificationGate(step,before,v,ack,action){
  const bracketEntry=bracketPendingOp(step.op)&&step.op!=='bracketCancel';
  const detail=bracketEntry&&v?.state?(pendingBracketCheck(v.state).gate??'bracket-book-valid'):null;
- const out=reason=>({reason,detail});
+ const out=reason=>({reason,detail,trail:v?.state?trailEncoding(step,v.state,action):null});
  if(ack?.acknowledged!==true)return out('verify-not-acknowledged');
  if(!v)return out('verify-no-result');
  if(v.locked!==false)return out('verify-locked');
@@ -278,9 +289,9 @@ function verificationGate(step,before,v,ack,action){
  return out(!scenarioBookKey(v.state)||!sameScope(before,v.state)?'verify-scope':'verify-step-mismatch');
 }
 function verificationFailureFields(e){
- if(e?.verifyReason&&VERIFY_REASONS.includes(e.verifyReason))return {reason:e.verifyReason,detail:BRACKET_GATES.includes(e.verifyDetail)?e.verifyDetail:null,route:null};
+ if(e?.verifyReason&&VERIFY_REASONS.includes(e.verifyReason))return {reason:e.verifyReason,detail:BRACKET_GATES.includes(e.verifyDetail)?e.verifyDetail:null,trail:TRAIL_ENCODINGS.includes(e.verifyTrail)?e.verifyTrail:null,route:null};
  const f=verificationFailure(e,0);
- return {reason:READ_REASONS.includes(f.reason)?f.reason:'read-unclassified',detail:null,route:READ_ROUTES.includes(f.route)?f.route:null};
+ return {reason:READ_REASONS.includes(f.reason)?f.reason:'read-unclassified',detail:null,trail:null,route:READ_ROUTES.includes(f.route)?f.route:null};
 }
 function verifiedStep(step,before,after,ack,action){
  if(!scenarioBookKey(after)||!sameScope(before,after))return false;
@@ -368,7 +379,7 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
      if(typeof details.targetRepricedWorking==='boolean')row.targetRepricedWorking=details.targetRepricedWorking;
      tally(row);publish('running',result?.locked?'Waiting for authoritative verification of step '+(i+1)+'.':'Checking step '+(i+1)+' evidence.');
     }});
-    if(ack?.acknowledged!==true||v?.locked!==false||v.outcome!==OUTCOMES[step.op]||!verifiedStep(step,book,v.state,ack,action)){const g=verificationGate(step,book,v,ack,action);throw Object.assign(Error('Unexpected or unverified outcome. Inspect TopstepX.'),{verifyReason:g.reason,verifyDetail:g.detail});}
+    if(ack?.acknowledged!==true||v?.locked!==false||v.outcome!==OUTCOMES[step.op]||!verifiedStep(step,book,v.state,ack,action)){const g=verificationGate(step,book,v,ack,action);throw Object.assign(Error('Unexpected or unverified outcome. Inspect TopstepX.'),{verifyReason:g.reason,verifyDetail:g.detail,verifyTrail:g.trail});}
     row.status='passed';row.outcome=v.outcome;row.verificationMs=Math.round(clock()-verifyAt);tally(row);
     book=v.state;phase='between';publish('running','Step '+(i+1)+' verified.');check();
    }
@@ -376,7 +387,7 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
    if(!empty(end)||!sameScope(scope,end))stop('Final independent empty-book check failed.');
    final=publish('passed','All steps verified; complete account flat and order-free.');
   }catch(e){
-   const row=rows.at(-1);if(row?.status==='running'){row.status='stopped';row.failureStage=stage;if(stage==='compile')row.failureReason=Object.hasOwn(COMPILE_REASONS,e?.message)?COMPILE_REASONS[e.message]:'compile-unclassified';else if(['preview','submission'].includes(stage)&&Object.hasOwn(REVIEW_FAILURE_REASONS,e?.message))row.failureReason=REVIEW_FAILURE_REASONS[e.message];tally(row);if(stage==='preview')trace.record('preview-error',{operation:currentOperation,reason:row.failureReason??'preflight-stopped'});if(stage==='submission')trace.record('submit-error',{operation:currentOperation,reason:row.failureReason??'unverified-step'});if(stage==='verification'){const f=verificationFailureFields(e);row.failureReason=f.reason;if(f.detail)row.failureDetail=f.detail;if(f.route)row.failureRoute=f.route;trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step',cause:f.reason,gate:f.detail??undefined,route:f.route??undefined});}}
+   const row=rows.at(-1);if(row?.status==='running'){row.status='stopped';row.failureStage=stage;if(stage==='compile')row.failureReason=Object.hasOwn(COMPILE_REASONS,e?.message)?COMPILE_REASONS[e.message]:'compile-unclassified';else if(['preview','submission'].includes(stage)&&Object.hasOwn(REVIEW_FAILURE_REASONS,e?.message))row.failureReason=REVIEW_FAILURE_REASONS[e.message];tally(row);if(stage==='preview')trace.record('preview-error',{operation:currentOperation,reason:row.failureReason??'preflight-stopped'});if(stage==='submission')trace.record('submit-error',{operation:currentOperation,reason:row.failureReason??'unverified-step'});if(stage==='verification'){const f=verificationFailureFields(e);row.failureReason=f.reason;if(f.detail)row.failureDetail=f.detail;if(f.trail)row.failureTrailEncoding=f.trail;if(f.route)row.failureRoute=f.route;trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step',cause:f.reason,gate:f.detail??undefined,route:f.route??undefined});}}
    // Only known fixed messages; never export provider error strings or IDs.
    final=publish('stopped',stopped?'Stopped by owner. Check TopstepX.':row?.status==='stopped'&&row.acknowledged&&stage==='verification'?(row.operation==='nativeExit'&&(row.targetRepricedWorking===true||row.targetPendingReason==='working')?'Target remains working with protection at the last check. Run stopped; check TopstepX. RR will not retry or resume.':'Provider acknowledged the operation, but terminal evidence was not verified. Check TopstepX; no mutation retry or cleanup.'):'Run stopped during '+stage+'. Check TopstepX and the diagnostic report; no automatic retry or cleanup.');
   }finally{
