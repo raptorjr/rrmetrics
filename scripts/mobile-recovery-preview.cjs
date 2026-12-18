@@ -42,7 +42,9 @@ const app='window.modules={};window.require=name=>window.modules[name];\n'+scrip
 async function freezeProbe(url,disconnect,reconnect){
  const profile=fs.mkdtempSync(path.join(os.tmpdir(),'rr-freeze-'));
  const chrome=require('node:child_process').spawn(process.env.CHROMIUM_PATH||chromium.executablePath(),
-  ['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--user-data-dir='+profile,'about:blank'],
+  // Chromium refuses to start as root without --no-sandbox (Playwright's launch adds it itself;
+  // this direct spawn must too). Only applies in root containers such as the Babylon runner.
+  ['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--remote-debugging-pipe','--user-data-dir='+profile,...(process.getuid?.()===0?['--no-sandbox']:[]),'about:blank'],
   {stdio:['ignore','ignore','inherit','pipe','pipe']});
  let seq=0,buffer='';
  const pending=new Map();
