@@ -65,7 +65,7 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.equal((await put(desktop,{version:1,labelUnits:['points']})).status,200);
     assert.deepEqual(readReplayChartSettings(db,'desktop-profile')?.executionHistory,executionHistory);
     assert.equal(readReplayChartSettings(db,'other-profile')?.executionHistory,undefined);
-    for(const bad of [{...executionHistory,count:0},{...executionHistory,count:1.5},{...executionHistory,count:20001},{...executionHistory,mode:'invalid'},{...executionHistory,enabled:1},null])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],executionHistory:bad})).status,400);
+    for(const bad of [{failureTrailEncoding:'3639.0'},{...executionHistory,count:0},{...executionHistory,count:1.5},{...executionHistory,count:20001},{...executionHistory,mode:'invalid'},{...executionHistory,enabled:1},null])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],executionHistory:bad})).status,400);
     const practiceConfirmations={market:false,pending:true,modify:false,cancel:true,scale:true,breakeven:true,close:true};
     assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],practiceConfirmations})).status,200);
     assert.equal((await put(desktop,{version:1,labelUnits:['points']})).status,200);
@@ -310,7 +310,7 @@ test('a stopped Practice scenario result with fixed failure categories is saved,
  const db=new Database(':memory:');try{
   db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
   const owner='diag-owner';db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run(owner,owner+'@example.test','','2026-01-01');
-  const good=result({childPriceEvidence:'unreported',failureReason:'verify-locked',failureDetail:'bracket-child-price-invalid',failureRoute:'Order/v2/query'});
+  const good=result({failureTrailEncoding:'level',childPriceEvidence:'unreported',failureReason:'verify-locked',failureDetail:'bracket-child-price-invalid',failureRoute:'Order/v2/query'});
   assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:good}})?.practiceScenario,{source,result:good});
   const readRow=result({failureReason:'invalid-order',failureRoute:'Order/v2/query'});
   assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:readRow}})?.practiceScenario,{source,result:readRow});

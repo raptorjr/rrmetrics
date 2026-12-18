@@ -193,6 +193,7 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
    if(key==='outcome'&&typeof value==='string'&&scenarioOutcomes.includes(value))continue;
    if((key==='failureReason'||key==='failureDetail')&&typeof value==='string'&&scenarioFailureReasons.includes(value))continue;
    if(key==='childPriceEvidence'&&(value==='matched'||value==='unreported'))continue;
+   if(key==='failureTrailEncoding'&&['missing','distance-price','distance-ticks','level','other'].includes(String(value)))continue;
    if(key==='failureRoute'&&typeof value==='string'&&scenarioRoutes.includes(value))continue;
    if(key==='failureStage'&&typeof value==='string'&&['compile','preview','confirmation','submission','verification'].includes(value))continue;
    if(key==='requestsByRoute'&&object(value)&&Object.entries(value).every(([route,n])=>scenarioRoutes.includes(route)&&scenarioNumber(n)&&Number.isSafeInteger(n)&&n>=0))continue;
