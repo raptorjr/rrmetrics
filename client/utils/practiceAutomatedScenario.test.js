@@ -9,7 +9,7 @@ function fixture(source=SAMPLE,{onSend,onPreview,onRead,foreign=false,mark=()=>3
  let state=empty(),evidence=null,at=1000,runner,auth=true,operation=null;
  const sent=[],trace=createTradingRecorder({wall:()=>at,mono:()=>at}),now=()=>at;
  if(foreign)state={...state,positions:[{id:1,accountId,contractId:'CON.F.US.MNQ.Z26',type:1,size:1,averagePrice:3700}]};
- const read=async()=>{at+=10;onRead?.();return state;};
+ const read=async()=>{at+=10;onRead?.({state,sent,at,setState:v=>{state=v;}});return state;};
  const engine=createPracticeExecution({read,now,clock:now,durable:true,getTrailMarketPrice:mark,authorizeMutation:async()=>auth&&runner.canSend(),readOrderEvidence:async()=>evidence,send:async(route,body)=>{
   at+=10;sent.push(route);
   const reportedTrail=body.trailPrice==null?null:Number((Math.abs(body.trailPrice-mark())+trailDelta*.1).toPrecision(12));
@@ -184,5 +184,52 @@ test('changed suspended child book stops before cancellation; missing terminal p
  for(const bracketFault of ['missingTerminal','orphan']){
   const g=fixture(attachedPlan(),{nativeAttested:true,bracketFault});
   assert.equal((await g.runner.run()).status,'stopped');assert.deepEqual(g.sent,['Order/place','Order/cancel']);
+ }
+});
+
+test('provider-owned trailing stop level and timestamp can move through every reviewed read without blocking the unchanged trailing entry amendment and cancellation',async()=>{
+ for(const side of ['buy','sell']){
+  let movements=0;
+  const f=fixture(trailPlan(side),{trailDelta:2,onRead:({state,at,setState})=>{
+   if(state.orders.length===1&&state.orders[0].type===5){
+    const o=state.orders[0];movements++;
+    setState({...state,orders:[{...o,stopPrice:3700+(side==='buy'?-1:1)*movements*.1,updateTimestamp:new Date(at).toISOString()}]});
+   }
+  }});
+  const result=await f.runner.run();assert.equal(result.status,'passed',JSON.stringify(result));assert.ok(movements>=4);
+  assert.deepEqual(f.sent,['Order/place','Order/modify','Order/cancel']);assert.deepEqual(result.steps.slice(0,2).map(r=>r.actualTrailTicks),[102,152]);
+  assert.equal(f.state().orders.length+f.state().positions.length,0);
+ }
+});
+test('moving trigger exception cannot permit a changed trailing entry distance, identity, size, status, side, fill, link, creation or other exposure',async()=>{
+ const {compileStep}=require('./practiceAutomatedScenario');
+ const o={id:42,accountId,contractId,type:5,side:0,size:1,status:1,fillVolume:0,trailPrice:10.2,stopPrice:3710,creationTimestamp:new Date(1).toISOString(),updateTimestamp:new Date(2).toISOString(),customTag:'rrp-fixture'},book={...empty(),orders:[o]};
+ const changed={...book,orders:[{...o,stopPrice:3709.8,updateTimestamp:new Date(3).toISOString()}]};
+ assert.equal(scenarioBookKey(book),scenarioBookKey(changed));
+ const action=compileStep({op:'trailMove',offsetTicks:150},book,3700).action;
+ assert.equal(preparePracticeCommand(action,changed).body.trailPrice,3715);
+ const mutations=[{trailPrice:10.3},{id:43},{size:2},{status:6},{side:1},{fillVolume:1},{parentOrderId:43},{linkedOrderId:44},{creationTimestamp:new Date(4).toISOString()},{customTag:'rrp-other'}];
+ for(const mutation of mutations){
+  const next={...book,orders:[{...o,...mutation}]};
+  assert.notEqual(scenarioBookKey(book),scenarioBookKey(next));
+  assert.throws(()=>preparePracticeCommand(action,next),/scenario book changed/);
+  const f=fixture(trailPlan(),{onPreview:({setState})=>{if(f.sent.length===1){const b=f.state();setState({...b,orders:[{...b.orders[0],...mutation}]});}}});
+  // A fixture order has no original creation/tag; the mutation introduces one.
+  const result=await f.runner.run();assert.equal(result.status,'stopped',JSON.stringify(mutation));assert.equal(result.steps[1].failureReason,'scenario-book-changed');assert.ok(f.trace.report().events.some(e=>e.event==='submit-error'&&e.reason==='scenario-book-changed'));assert.deepEqual(f.sent,['Order/place']);
+ }
+ const f=fixture(trailPlan(),{onPreview:({setState})=>{if(f.sent.length===1){const b=f.state();setState({...b,positions:[{id:8,accountId,contractId,type:1,size:1,averagePrice:3700}]});}}});
+ const result=await f.runner.run();assert.equal(result.status,'stopped');assert.deepEqual(f.sent,['Order/place']);
+});
+test('ordinary reviewed trailing controls also keep stable facts exact without requiring a stationary trigger',async()=>{
+ const o={id:42,accountId,contractId,type:5,side:0,size:1,status:1,fillVolume:0,trailPrice:10,stopPrice:3710,updateTimestamp:new Date(10).toISOString()};
+ for(const kind of ['modifyTrail','cancel']){
+  const action={kind,orderId:o.id,expectedSize:1,expectedTrailDistance:10,...(kind==='modifyTrail'?{price:3715,marketPrice:3700}:{})};
+  for(const changed of [{stopPrice:3709.8,updateTimestamp:new Date(11).toISOString()},{trailPrice:11},{side:1},{size:2},{status:6},{fillVolume:1}]){
+   let state={...empty(),orders:[o]},writes=0;
+   const engine=createPracticeExecution({read:async()=>state,send:async()=>{writes++;return {success:true,errorCode:0,orderId:o.id};},authorizeMutation:async()=>true,getTrailMarketPrice:()=>3700});
+   const ticket=await engine.preview(action);state={...state,orders:[{...o,...changed}]};
+   if(Object.hasOwn(changed,'stopPrice')){await engine.confirmPracticeCommand(ticket);assert.equal(writes,1);}
+   else{await assert.rejects(engine.confirmPracticeCommand(ticket));assert.equal(writes,0);}
+  }
  }
 });

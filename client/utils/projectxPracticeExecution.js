@@ -2,7 +2,7 @@
 // personal-device entry adapter; no Babylon order endpoint.
 const {post,secureOrigin}=require('./liveDiagnostics');
 const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
-const {distanceTicks,trailLevelTicks,trailingFacts,isTrailingMutation,isTrailingRow,trailDistanceReport,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');
+const {distanceTicks,trailLevelTicks,trailingFacts,isTrailingMutation,isTrailingRow,standaloneTrailReviewKey,trailDistanceReport,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');
 const {signedBracketFields,validBracketBody,bracketRequested,bracketChildrenMatch,bracketParentFlat,bracketEntryPriceValid,nativeTrailingExit}=require('./practiceNativeBrackets');
 const {createPracticeFastPreflight,ordinaryFastAction}=require('./practiceFastPreflight');
 const {createScopedNativeBaseline}=require('./practiceDirectBaseline');
@@ -284,8 +284,16 @@ function preparePracticeCommand(action,context){
  fail('Unsupported Practice action.');
 }
 const canonical=(value)=>JSON.stringify(value);
-function snapshotFingerprint(context){
+function snapshotFingerprint(context,action){
  const {accountId,contractId,orders,positions,activeContract,tickSize}=context;
+ // A trailing entry's provider-owned trigger and event timestamp move even
+ // without a user amendment. Keep the exact distance, ID, size, status, links,
+ // scope and entire empty-position/one-order shape, not its moving stop level.
+ // This exception is only for a reviewed standalone entry modify/cancel.
+ if(['modifyTrail','cancel'].includes(action?.kind)&&orders.length===1){
+  const o=orders[0],key=standaloneTrailReviewKey(context);
+  if(key&&o.id===action.orderId&&o.size===action.expectedSize&&o.trailPrice===action.expectedTrailDistance)return 'standalone-trail:'+key;
+ }
  const rows=items=>items.filter(r=>r?.accountId===accountId&&r.contractId===contractId).map(r=>[r.id,r.status,r.type,r.side,r.size,r.limitPrice??null,r.stopPrice??null,r.trailPrice??null,r.averagePrice??null,r.updateTimestamp??null,r.fillVolume??null,r.parentOrderId??null,r.linkedOrderId??null]).sort((a,b)=>a[0]-b[0]);
  return canonical([accountId,contractId,activeContract,tickSize,rows(orders),rows(positions)]);
 }
@@ -344,7 +352,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
  function review(action,command,context){
   const body={...command.body};for(const key of ['stopLossBracket','takeProfitBracket'])if(body[key])body[key]=Object.freeze({...body[key]});
   const ticket=Object.freeze({route:command.route,body:Object.freeze(body),...(command.protectedClose===true?{protectedClose:true}:{}),...(command.nativeGroupClose===true?{nativeGroupClose:true}:{}),...(command.nativeTargetExit===true?{nativeTargetExit:true}:{}),...(command.nativeUnitEntry===true?{nativeUnitEntry:true}:{}),...(command.nativeUnitMove===true?{nativeUnitMove:true}:{})});
-  pending={ticket,action:{...action},safetyReview:requiresCancellationReview(action,context),fingerprint:snapshotFingerprint(context),until:now()+PREVIEW_MS,...(((command.nativeUnitMove===true||command.nativeTargetExit===true)&&confirmNativeMoveState||command.nativeUnitEntry===true&&confirmNativeUnitState)?{nativeContext:context}:{})};
+  pending={ticket,action:{...action},safetyReview:requiresCancellationReview(action,context),fingerprint:snapshotFingerprint(context,action),until:now()+PREVIEW_MS,...(((command.nativeUnitMove===true||command.nativeTargetExit===true)&&confirmNativeMoveState||command.nativeUnitEntry===true&&confirmNativeUnitState)?{nativeContext:context}:{})};
   return ticket;
  }
  async function preview(action){
@@ -646,7 +654,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    if(!context)fail('Native group parent evidence or account state changed. No order sent.');
    const command=preparePracticeCommand(entry.action,context);
    try{observePreflight?.(context);}catch{}
-   if(snapshotFingerprint(context)!==entry.fingerprint||canonical(command)!==canonical(ticket)||!entry.safetyReview&&requiresCancellationReview(entry.action,context))fail('Account or order state changed. Review again.');
+   if(snapshotFingerprint(context,entry.action)!==entry.fingerprint||canonical(command)!==canonical(ticket)||!entry.safetyReview&&requiresCancellationReview(entry.action,context))fail('Account or order state changed. Review again.');
    if(!checkedNative&&!checkedClose&&(command.nativeGroupClose===true||command.nativeTargetExit===true||command.nativeUnitMove===true)&&await verifyNativeClose?.(context,{nativeMove:command.nativeUnitMove===true,nativeTarget:command.nativeTargetExit===true})!==true)fail('Native group parent evidence or account state changed. No order sent.');
    if(!checkedUnit&&command.nativeUnitEntry===true&&await verifyNativeUnit?.(context)!==true)fail('Native unit parent evidence or account state changed. No order sent.');
    const fixedDrop=entry.action.kind==='nativeTargetExit'&&Object.hasOwn(entry.action,'bookKey')&&Object.hasOwn(entry.action,'dragPrice');

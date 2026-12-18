@@ -4,7 +4,7 @@ const {nativeMoveBook,planMove,movePriceValid}=require('./practiceNativeUnitMove
 const {nativeCloseState,nativeCloseUnitAction,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
 const {targetPriceValid}=require('./practiceNativeGroupClose');
 const {bracketChildrenMatch,signedBracketFields}=require('./practiceNativeBrackets');
-const {distanceTicks,trailLevelTicks,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');
+const {distanceTicks,trailLevelTicks,standaloneTrailReviewKey,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');
 const SCHEMA='rr-practice-automated-v1',MAX_MS=60000;
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const SAFE_PENDING_REASONS=new Set(['working','target-not-known-working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','unacknowledged']);
@@ -77,6 +77,17 @@ const COMPILE_REASONS=Object.freeze({
  'Expected one pending bracket parent and two suspended children.':'pending-bracket-book',
  'Pending bracket entry requires a fresh non-triggered price.':'pending-bracket-price'
 });
+// Exact, fixed local categories only. Do not export arbitrary exception
+// messages, provider bodies, IDs, or user data in the result or trace.
+const REVIEW_FAILURE_REASONS=Object.freeze({
+ 'Automated scenario book changed. No order sent.':'scenario-book-changed',
+ 'Account or order state changed. Review again.':'reviewed-book-changed',
+ 'Trailing stop market or initial level changed. No order sent.':'trailing-market-changed',
+ 'Trailing modification requires an unchanged unfilled entry or a complete native linked exit pair, and a valid initial level.':'trailing-order-changed',
+ 'Trailing order changed. Review again.':'trailing-order-changed',
+ 'Practice confirmation expired.':'confirmation-expired',
+ 'Practice browser authorization unavailable.':'authorization-unavailable'
+});
 function parseAutomatedScenario(source){
  if(typeof source!=='string'||source.length>8000)stop('Scenario must be JSON under 8,000 characters.');
  let p;try{p=JSON.parse(source);}catch{stop('Invalid scenario JSON.');}
@@ -147,6 +158,9 @@ function scenarioBookKey(b){
  }
  if([...b.orders,...b.positions].some(o=>!o||o.accountId!==b.accountId||o.contractId!==b.contractId||!id(o.id)))return null;
  if(b.positions.some(p=>p.size!==1||![1,2].includes(p.type)||!positive(p.averagePrice))||b.orders.some(o=>![1,4,5].includes(o.type)||!(o.type===5?o.size===1:[1,2].includes(o.size))||![0,1].includes(o.side)||![1,6].includes(o.status)||o.fillVolume!==0||o.parentOrderId!=null||o.linkedOrderId!=null||!(o.type===5?distanceTicks(o.trailPrice,b.tickSize)!==null&&distanceTicks(o.trailPrice,b.tickSize)<=MAX_TRAIL_TICKS:positive(o.type===1?o.limitPrice:o.stopPrice))))return null;
+ // A working standalone trailing entry has a moving provider-controlled stop
+ // price and timestamp. Fence on the stable full-account entry instead.
+ if(b.orders[0]?.type===5)return standaloneTrailReviewKey(b);
  return JSON.stringify([b.accountId,b.contractId,b.tickSize,b.positions.map(p=>[p.id,p.type,p.size,p.averagePrice,p.creationTimestamp??null,p.updateTimestamp??null]),b.orders.map(o=>[o.id,o.type,o.side,o.status,o.size,o.fillVolume,o.type===1?o.limitPrice:o.type===4?o.stopPrice:o.trailPrice,o.parentOrderId??null,o.linkedOrderId??null,o.updateTimestamp??null,o.customTag??null])]);
 }
 const empty=b=>!!scenarioBookKey(b)&&b.positions.length===0&&b.orders.length===0;
@@ -326,7 +340,7 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
    if(!empty(end)||!sameScope(scope,end))stop('Final independent empty-book check failed.');
    final=publish('passed','All steps verified; complete account flat and order-free.');
   }catch(e){
-   const row=rows.at(-1);if(row?.status==='running'){row.status='stopped';row.failureStage=stage;if(stage==='compile')row.failureReason=Object.hasOwn(COMPILE_REASONS,e?.message)?COMPILE_REASONS[e.message]:'compile-unclassified';tally(row);if(stage==='preview')trace.record('preview-error',{operation:currentOperation,reason:'preflight-stopped'});if(stage==='submission')trace.record('submit-error',{operation:currentOperation,reason:'unverified-step'});if(stage==='verification')trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step'});}
+   const row=rows.at(-1);if(row?.status==='running'){row.status='stopped';row.failureStage=stage;if(stage==='compile')row.failureReason=Object.hasOwn(COMPILE_REASONS,e?.message)?COMPILE_REASONS[e.message]:'compile-unclassified';else if(['preview','submission'].includes(stage)&&Object.hasOwn(REVIEW_FAILURE_REASONS,e?.message))row.failureReason=REVIEW_FAILURE_REASONS[e.message];tally(row);if(stage==='preview')trace.record('preview-error',{operation:currentOperation,reason:row.failureReason??'preflight-stopped'});if(stage==='submission')trace.record('submit-error',{operation:currentOperation,reason:row.failureReason??'unverified-step'});if(stage==='verification')trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step'});}
    // Only known fixed messages; never export provider error strings or IDs.
    final=publish('stopped',stopped?'Stopped by owner. Check TopstepX.':row?.status==='stopped'&&row.acknowledged&&stage==='verification'?(row.operation==='nativeExit'&&(row.targetRepricedWorking===true||row.targetPendingReason==='working')?'Target remains working with protection at the last check. Run stopped; check TopstepX. RR will not retry or resume.':'Provider acknowledged the operation, but terminal evidence was not verified. Check TopstepX; no mutation retry or cleanup.'):'Run stopped during '+stage+'. Check TopstepX and the diagnostic report; no automatic retry or cleanup.');
   }finally{
