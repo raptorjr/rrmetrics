@@ -4,6 +4,7 @@ import {validRecord, cleanCosts} from './CsvTestJournal';
 import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
 import {reconstructProjectXPositions, type ProjectXTradeLeg} from './ProjectXReconstruction';
 import {planTopstepCsvApiReconciliation, type CsvPosition} from './TopstepCsvApiReconciliation';
+import {readTopstepPositionAliases,matchedTopstepJournalIdentity,insertTopstepPositionAlias,hasTopstepPositionAlias,type TopstepPositionAlias} from './TopstepPositionAliases';
 
 type RecordRow = Record<string,any>;
 type Position = CsvPosition & {ticker:string;direction:number;size:number;peak:number;entryPrice:number;exitPrice:number};
@@ -135,6 +136,8 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
  }
  for(const [contract,count] of missing)issues.push({contract,count,reason:'Missing Orders costs',
   action:'Import matching Trades or set fees and commissions per side in Trading cost settings.'});
+ const aliases=target?readTopstepPositionAliases(db,user,target.connection,target.id):new Map<string,TopstepPositionAlias>();
+ const newAliases:TopstepPositionAlias[]=[];
  const matchedKeys=new Set<string>();
  const warnings=new Set<string>();
  const upsert=db.prepare(`INSERT INTO trades(id,user_id,ticker,enter_time,exit_time,enter_price,exit_price,quantity,
@@ -165,7 +168,9 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
    if(old)links[key]=old;
    continue;
   }
-  const id=old?.id??apiId??'tsx:'+key;
+  const identity=apiId&&target?matchedTopstepJournalIdentity(db,user,target.connection,target.id,apiId,old?.id,'tsx:'+key,prefix+'csv:'+key,aliases):null;
+  if(identity?.create)newAliases.push(identity.create);
+  const id=identity?.id??old?.id??'tsx:'+key;
   if(!old&&!apiId)added++;
   if(match)matchedKeys.add(match.positionKey);
   if(match?.costReview.length)warnings.add(p.contract+': API costs differ or are partial. API values retained. Compare the original statements.');
@@ -199,6 +204,7 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
  if(Object.keys(previous).some(k=>!links[k]))throw Error('New evidence would remove a journal position. Check overlapping exports, historical rates and missing fills. No changes saved.');
  if(apply){
   for(const row of rows)if(!upsert.run(...row,now).changes)throw Error('Journal identity conflict. No changes saved.');
+  if(target)for(const alias of newAliases)insertTopstepPositionAlias(db,user,target.connection,alias);
   db.prepare(`INSERT INTO topstep_csv_journals(user_id,source_name,connection_id,account_id,records_json,settings_json,links_json,updated_at)
    VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(user_id,source_name) DO UPDATE SET connection_id=excluded.connection_id,
    account_id=excluded.account_id,records_json=excluded.records_json,settings_json=excluded.settings_json,
@@ -207,7 +213,7 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
  }
  const summary={net:Math.round(net*100)/100,name,accountId:target?.id??null,display:target?.display??name,scale,added,matched:matchedKeys.size,
   positions:rows.length,reported,estimated:rows.length-reported,issues,warnings:[...warnings],settings};
- return {summary,token:hash([prior?.settings_json,prior?.links_json,target?.connection,records,rows,summary]),matchedKeys,ids:Object.values(links).map(l=>l.id)};
+ return {summary,token:hash([prior?.settings_json,prior?.links_json,target?.connection,records,rows,summary,newAliases]),matchedKeys,ids:Object.values(links).map(l=>l.id)};
 }
 
 export function importTopstep(db:Db,user:string,body:any,apply=false){
@@ -241,8 +247,8 @@ function installed(db:Db){
  return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='topstep_csv_journals'").get();
 }
 export function hasCsvBinding(db:Db,user:string,connection:string,id?:number){
- return installed(db)&&!!db.prepare('SELECT 1 FROM topstep_csv_journals WHERE user_id=? AND connection_id=? AND (? IS NULL OR account_id=?)')
-  .get(user,connection,id??null,id??null);
+ return (installed(db)&&!!db.prepare('SELECT 1 FROM topstep_csv_journals WHERE user_id=? AND connection_id=? AND (? IS NULL OR account_id=?)')
+  .get(user,connection,id??null,id??null))||hasTopstepPositionAlias(db,user,connection,id);
 }
 export const linkedMessage='This account has linked Topstep CSV history. Clearing it would remove shared journal data. Keep the connection and use Sync to refresh it.';
 
