@@ -1,3 +1,8 @@
+## PERF-01b: market event relay wakes on provider notices
+
+- `/api/live/market-events` used a fixed 200 ms sleep between drains, so every quote and trade waited 0-200 ms on the server before being written. The loop (`services/MarketRelayLoop.ts`) now wakes on each provider notice, as the user relay already does, and coalesces bursts to at most one frame per 50 ms (20 frames/s, previously at most 5/s).
+- Idle behaviour unchanged: authorization re-checked every 250 ms (was 200 ms), heartbeat every 10 s. Gap/end notices now also wake the loop, so a failed stream closes sooner. Frame content, buffering, overflow and continuity rules are unchanged; no extra provider traffic.
+- Communication benchmark (fake TopstepX, sandbox): server-side tick delay median 102 -> 2 ms, p95 193 -> 4 ms; all other metrics unchanged.
 ## PERF-01a: journal sync names contracts without a provider lookup
 
 - A ProjectX sync no longer calls `Contract/searchById` for every recently traded contract. The journal ticker is the contract ID's root (`CON.F.US.MGC.G27` -> `MGC`), which is what the lookup produced after stripping the month/year suffix from the provider name (`MGCG7`), and what the stream import already used.
