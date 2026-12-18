@@ -3,6 +3,11 @@
 - `/api/live/market-events` used a fixed 200 ms sleep between drains, so every quote and trade waited 0-200 ms on the server before being written. The loop (`services/MarketRelayLoop.ts`) now wakes on each provider notice, as the user relay already does, and coalesces bursts to at most one frame per 50 ms (20 frames/s, previously at most 5/s).
 - Idle behaviour unchanged: authorization re-checked every 250 ms (was 200 ms), heartbeat every 10 s. Gap/end notices now also wake the loop, so a failed stream closes sooner. Frame content, buffering, overflow and continuity rules are unchanged; no extra provider traffic.
 - Communication benchmark (fake TopstepX, sandbox): server-side tick delay median 102 -> 2 ms, p95 193 -> 4 ms; all other metrics unchanged.
+## PERF-01a: journal sync names contracts without a provider lookup
+
+- A ProjectX sync no longer calls `Contract/searchById` for every recently traded contract. The journal ticker is the contract ID's root (`CON.F.US.MGC.G27` -> `MGC`), which is what the lookup produced after stripping the month/year suffix from the provider name (`MGCG7`), and what the stream import already used.
+- One shared helper (`projectXContractTicker` / `projectXContractRoot` in `ProjectXTradeIdentity.ts`) serves REST sync and stream import. Position identity, reconstruction and deduplication are unchanged; the ticker is display data.
+- A failed lookup used to store the full contract ID as the ticker; that case now gets the root too.
 
 ## PERF-00: communication benchmark (before/after measurement)
 
@@ -1654,6 +1659,11 @@ The active complete one/two-unit Micro Gold native OCO chart exposes the normal 
 ### Automated Practice test suites (2026-12-18)
 
 - The Automated Practice test panel also accepts an `rr-practice-suite-v1` suite: 2–6 reviewed scenarios of one mode, run in order with one Run once, stopping at the first that does not pass. Each scenario uses the unchanged single-scenario runner and safeguards; no new operation, retry, skip, resume or cleanup. A filled trailing bracket may only be last. The saved last test (owner preference) accepts a suite source up to 24,000 characters and a strictly whitelisted suite result; a single scenario keeps its 8,000-character limit. See `docs/ORDER-LIFECYCLE-ACCEPTANCE.md`.
+
+### Developer tools toggle and debug cleanup (2026-12-18)
+
+- Settings → Preferences → **Show developer tools** (saved per user with the display preferences, default off; older saved preferences read as off). When off, RR hides the Automated Practice test panel (unless a test is running), the Compact position brackets experiment (unless it is on), Inspect provider order evidence, Order latency details, the Live connection Diagnostics section, the Practice device check and Settings' Analyze stored trades. Trading Diagnostics stays in the Live settings menu.
+- Removed (owner decision): the manual Native OCO unit entry and target exit experiments, the SSE/WebSocket Communication test, the unmounted guided scenario recorder and unused Live connection probes, User Hub diagnostics and the daily session comparison. Order engine, relay and probe server routes are unchanged.
 
 ### Automated Practice learning mode (2026-12-18)
 

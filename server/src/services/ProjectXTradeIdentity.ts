@@ -8,3 +8,10 @@ export function normalizeProjectXTradeLeg(x:unknown,allowed:ReadonlySet<number>)
  for(const k of ['profitAndLoss','fees','commissions'])if(x[k]!=null&&!finite(x[k]))return null;
  return {id:x.id,accountId:x.accountId,contractId:x.contractId,creationTimestamp:x.creationTimestamp,price:x.price,profitAndLoss:(x.profitAndLoss??null) as number|null,fees:(x.fees??null) as number|null,commissions:(x.commissions??null) as number|null,side:x.side,size:x.size,voided:x.voided,orderId:x.orderId,fillId:(x.fillId??null) as number|null};
 }
+// Journal ticker for a futures contract ID: CON.F.US.MGC.G27 -> MGC. The
+// provider contract name (MGCG7) minus its month/year suffix gives the same
+// root, so no Contract/searchById request is needed. Stream imports require
+// the strict shape; REST sync falls back to the ID's root segment, then the ID.
+const CONTRACT_ROOT=/^CON\.F\.US\.([A-Z0-9]+)\.[A-Z][0-9]+$/;
+export function projectXContractRoot(contractId:string):string|null{return CONTRACT_ROOT.exec(contractId)?.[1]??null;}
+export function projectXContractTicker(contractId:string):string{return projectXContractRoot(contractId)??(contractId.split('.')[3]||contractId);}

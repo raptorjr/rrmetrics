@@ -1,4 +1,6 @@
 # Live communication milestone — COMM-01 (2026-12-17)
+
+> Retired 2026-12-18 (owner): the browser Communication test (SSE vs WebSocket) was removed from Trading Diagnostics; the server probe routes remain because the user relay reuses `/api/live/relay-probe-authorize`. Entries below are history.
 Baseline da9b3f35, shared Babylon instructions 6ae3761. The latest owner report before that candidate observed 1.662 s between provider order timestamps and browser receipt for one entry batch. This is not measured Babylon transport latency; provider and browser clocks may differ. User relay already wakes on events with 25 ms coalescing, so do not assume the protocol is the cause.
 
 ## Current batch
