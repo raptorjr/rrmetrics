@@ -182,13 +182,13 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
  const validResult=(result:unknown):Record<string,unknown>|null=>{
  if(!object(result)||Object.keys(result).some(k=>!['schema','name','status','message','steps','durationMs','lateVerification'].includes(k))||result.schema!=='rr-practice-automated-result-v1'||result.name!==plan.name||!['passed','stopped'].includes(String(result.status))||typeof result.message!=='string'||result.message.length>300||!scenarioNumber(result.durationMs)||result.durationMs<0||!Array.isArray(result.steps)||result.steps.length>steps.length)return null;
  if(result.status==='passed'&&result.steps.length!==steps.length)return null;
- const numeric=['previewMs','preflightMs','authorizationMs','providerMs','verificationAttempts','verificationMs','previousQuantity','currentQuantity','previousOrderQuantity','currentOrderQuantity','suspendedChildOrders','expectedTrailTicks','actualTrailTicks','workingOrders','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','trailOffsetTicks','requests','totalMs','trailChildStatus','targetChildStatus'];
+ const numeric=['previewMs','preflightMs','authorizationMs','providerMs','verificationAttempts','verificationMs','previousQuantity','currentQuantity','previousOrderQuantity','currentOrderQuantity','suspendedChildOrders','expectedTrailTicks','actualTrailTicks','workingOrders','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','trailOffsetTicks','requests','totalMs','trailChildStatus','targetChildStatus','trailChildStopOffsetTicks','targetChildOffsetTicks'];
  for(let i=0;i<result.steps.length;i++){
   const row=result.steps[i];if(!object(row)||row.step!==i+1||row.operation!==steps[i].op||!['passed','stopped'].includes(String(row.status))||row.status==='stopped'&&(result.status==='passed'||i!==result.steps.length-1))return null;
   for(const [key,value] of Object.entries(row)){
    if(['step','operation','status'].includes(key))continue;
-   if(numeric.includes(key)){if(value!==null&&(!scenarioNumber(value)||!['targetLimitOffsetTicks','trailOffsetTicks'].includes(key)&&value<0))return null;continue;}
-   if(['acknowledged','locked','targetRepricedWorking','trailOnTick','trailChildHasStopPrice'].includes(key)&&typeof value==='boolean')continue;
+   if(numeric.includes(key)){if(value!==null&&(!scenarioNumber(value)||!['targetLimitOffsetTicks','trailOffsetTicks','trailChildStopOffsetTicks','targetChildOffsetTicks'].includes(key)&&value<0))return null;continue;}
+   if(['acknowledged','locked','targetRepricedWorking','trailOnTick','trailChildHasStopPrice','stopLinksTarget','targetLinksStop'].includes(key)&&typeof value==='boolean')continue;
    if(key==='trailChildSign'&&['missing','negative','positive','zero'].includes(String(value)))continue;
    if(key==='trailChildTicks'&&(value===null||scenarioNumber(value)&&Number.isSafeInteger(value)&&value>=0))continue;
    if(key==='targetPendingReason'&&typeof value==='string'&&scenarioPending.includes(value))continue;

@@ -176,7 +176,9 @@ function trailingFilledBook(b){
  if(!stop||!target||p.accountId!==b.accountId||p.contractId!==b.contractId||!id(p.id)||p.size!==1||![1,2].includes(p.type)||!positive(p.averagePrice))return null;
  const side=p.type===1?1:0,parent=stop.parentOrderId;
  const ok=o=>o.accountId===b.accountId&&o.contractId===b.contractId&&id(o.id)&&o.side===side&&o.size===1&&o.status===1&&o.fillVolume===0&&id(o.parentOrderId)&&o.parentOrderId===parent;
- if(!ok(stop)||!ok(target)||stop.linkedOrderId!==target.id||target.linkedOrderId!==stop.id)return null;
+ // The provider links the target to the stop; either direction is a valid link,
+ // as in the fixed native group inspector. A contradicting link is not.
+ if(!ok(stop)||!ok(target)||stop.linkedOrderId!=null&&stop.linkedOrderId!==target.id||target.linkedOrderId!=null&&target.linkedOrderId!==stop.id||stop.linkedOrderId==null&&target.linkedOrderId==null)return null;
  return {position:p,stop,target,parentId:parent};
 }
 function scenarioBookKey(b){
@@ -423,7 +425,15 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
      if(result?.state){row.currentQuantity=result.state.positions.length===1?result.state.positions[0].size:result.state.positions.length===0?0:null;row.workingOrders=result.state.orders.length;}
      if(pendingKind(step.op)){row.previousOrderQuantity=book.orders[0]?.size??0;if(result?.state)row.currentOrderQuantity=result.state.orders.length===1?result.state.orders[0].size:result.state.orders.length===0?0:null;}
      if(bracketPendingOp(step.op)&&result?.state){row.currentOrderQuantity=pendingBracketBook(result.state)?.parent.size??(empty(result.state)?0:null);row.suspendedChildOrders=result.state.orders.filter(o=>o.status===8).length;const view=pendingBracketBook(result.state);if(view&&step.op!=='bracketCancel')row.childPriceEvidence=pendingChildPricesReported(view.children)?'matched':'unreported';}
-     if(step.op==='bracketFillEntry'&&result?.state){const view=trailingFilledBook(result.state);if(view){const t=view.stop.trailPrice,tick=result.state.tickSize;row.trailChildSign=typeof t!=='number'||!Number.isFinite(t)?'missing':t<0?'negative':t>0?'positive':'zero';row.trailChildTicks=typeof t==='number'&&Number.isFinite(t)&&positive(tick)?Math.round(Math.abs(t)/tick):null;row.trailChildHasStopPrice=typeof view.stop.stopPrice==='number'&&Number.isFinite(view.stop.stopPrice)&&view.stop.stopPrice>0;row.trailChildStatus=view.stop.status;row.targetChildStatus=view.target.status;}}
+     if(step.op==='bracketFillEntry'&&result?.state){
+      // Observation only, recorded even when verification refuses the book.
+      // Fixed fields: signs, tick counts, booleans and statuses; no prices or IDs.
+      const st=result.state,tick=st.tickSize,pos=st.positions.length===1?st.positions[0]:null;
+      const stop=st.orders.find(o=>o?.type===5&&o.parentOrderId!=null),target=st.orders.find(o=>o?.type===1&&o.parentOrderId!=null);
+      const ticks=(a,b)=>typeof a==='number'&&typeof b==='number'&&Number.isFinite(a)&&Number.isFinite(b)&&positive(tick)?Math.round((a-b)/tick):null;
+      if(stop){const t=stop.trailPrice;row.trailChildSign=typeof t!=='number'||!Number.isFinite(t)?'missing':t<0?'negative':t>0?'positive':'zero';row.trailChildTicks=typeof t==='number'&&Number.isFinite(t)&&positive(tick)?Math.round(Math.abs(t)/tick):null;row.trailChildHasStopPrice=typeof stop.stopPrice==='number'&&Number.isFinite(stop.stopPrice)&&stop.stopPrice>0;row.trailChildStatus=stop.status;row.trailChildStopOffsetTicks=pos?ticks(stop.stopPrice,pos.averagePrice):null;row.stopLinksTarget=target?stop.linkedOrderId===target.id:false;}
+      if(target){row.targetChildStatus=target.status;row.targetChildOffsetTicks=pos?ticks(target.limitPrice,pos.averagePrice):null;row.targetLinksStop=stop?target.linkedOrderId===stop.id:false;}
+     }
      if(details.trailingDistance){for(const k of ['expectedTicks','actualTicks'])if(Number.isSafeInteger(details.trailingDistance[k]))row[k==='expectedTicks'?'expectedTrailTicks':'actualTrailTicks']=details.trailingDistance[k];}
      if(SAFE_PENDING_REASONS.has(details.targetPendingReason))row.targetPendingReason=details.targetPendingReason;
      for(const k of ['targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks'])if(Number.isFinite(details[k]))row[k]=details[k];
