@@ -52,12 +52,13 @@ Same readiness as ORDER-05 (MGC Practice, explicit Auto OCO attestation, fixed n
 {"schema":"rr-practice-automated-v1","name":"Filled native bracket, fixed SL","steps":[{"op":"nativeFillEntry","side":"buy","offsetTicks":50,"stopTicks":200,"targetTicks":300},{"op":"nativeExit"}]}
 ```
 
-Status: entry accepted (45c0b4e, attempt 2); exit step inconclusive.
-
 - Attempt 1 (b3830b2) stopped at submission with 0 provider requests; the pre-send bracket price guard refused the marketable limit. Fixed for the native unit entry only.
 - Attempt 2, step 1 `nativeFillEntry` passed. Buy limit 3673.7 (5 ticks through) filled at 3668.7 with Auto OCO fixed TP/SL. The provider created two parent-linked, mutually linked children (suspended, then working within about 25 ms): SL stop at 3648.7 (fill -200 ticks) and TP limit at 3698.7 (fill +300 ticks), both exact. Strict filled-parent verification passed on the first attempt (314 ms). No sign or price anomaly.
 - Attempt 2, step 2 `nativeExit` stopped with `verify-locked`. The TP was amended to 3667.8 (bid 3668.4, ask 3668.6); the provider re-pegged it to 3668.6 (the last price, 8 ticks above the request), where it rested working with the SL intact for the 3.6 s verification window and did not fill. This is the already-handled "small favorable provider reprice" case, now seen resting at the ask in a quiet market. The owner closed the position in TopstepX afterwards; the late check saw both children cancelled and the account flat.
-- Not yet observed: a pass of the exit step after a filled bracket entry.
+- Attempt 3 (45c0b4e) passed both steps and ended flat and order-free. Step 1: buy limit 3667.9 (5 ticks through the market) filled at 3662.7; children exact at SL 3642.7 (fill -200 ticks) and TP 3692.7 (fill +300 ticks), parent-linked and linked to each other; verified on the first attempt (259 ms). Step 2 `nativeExit`: TP amended to 3661.6 (bid 3662.6, ask 3662.8); the provider again re-pegged it to the last price 3662.6 (10 ticks above the request), it filled at 3662.7 within the first verification, and the SL sibling was cancelled by OCO. Position 0, no orders.
+- Provider behaviour to keep in mind: an amended TP that is below the market is re-pegged to the last price. It fills only if the market trades at or through that price, which explains the attempt 2 timeout in a quiet market. This is not a code fault.
+
+Status: ORDER-06 accepted (buy side, fixed SL, entry plus native exit). Sell side and a longer-fill-wait decision remain open.
 
 ## Evidence and gates
 
