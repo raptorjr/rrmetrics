@@ -5,21 +5,22 @@ const {createPracticeExecution,preparePracticeCommand}=require('./projectxPracti
 const accountId=17,contractId='CON.F.US.MGC.G27',account={id:accountId,name:'PRACTICE',canTrade:true,isVisible:true,simulated:true};
 const empty=()=>({accountId,contractId,accounts:[account],activeContract:true,tickSize:.1,orders:[],positions:[]});
 const pending=JSON.stringify({schema:'rr-practice-automated-v1',name:'Limit lifecycle',steps:[{op:'limitEntry',side:'buy',offsetTicks:100},{op:'limitMove',offsetTicks:150},{op:'limitCancel'}]});
-function fixture(source=SAMPLE,{onSend,onPreview,onRead,foreign=false,mark=()=>3700}={}){
+function fixture(source=SAMPLE,{onSend,onPreview,onRead,foreign=false,mark=()=>3700,trailDelta=0}={}){
  let state=empty(),evidence=null,at=1000,runner,auth=true,operation=null;
  const sent=[],trace=createTradingRecorder({wall:()=>at,mono:()=>at}),now=()=>at;
  if(foreign)state={...state,positions:[{id:1,accountId,contractId:'CON.F.US.MNQ.Z26',type:1,size:1,averagePrice:3700}]};
  const read=async()=>{at+=10;onRead?.();return state;};
- const engine=createPracticeExecution({read,now,clock:now,durable:true,authorizeMutation:async()=>auth&&runner.canSend(),readOrderEvidence:async()=>evidence,send:async(route,body)=>{
+ const engine=createPracticeExecution({read,now,clock:now,durable:true,getTrailMarketPrice:mark,authorizeMutation:async()=>auth&&runner.canSend(),readOrderEvidence:async()=>evidence,send:async(route,body)=>{
   at+=10;sent.push(route);
-  const row={id:42,accountId,contractId,type:body.type??1,side:body.side??0,size:1,fillVolume:0,status:1,limitPrice:body.limitPrice,stopPrice:body.stopPrice,updateTimestamp:new Date(at).toISOString()};
+  const reportedTrail=body.trailPrice==null?null:Number((Math.abs(body.trailPrice-mark())+trailDelta*.1).toPrecision(12));
+  const row={id:42,accountId,contractId,type:body.type??1,side:body.side??0,size:body.size??1,fillVolume:0,status:1,limitPrice:body.limitPrice,stopPrice:body.stopPrice,trailPrice:reportedTrail,updateTimestamp:new Date(at).toISOString()};
   if(route==='Order/place'){
    if(body.type===2){evidence={...row,status:2,fillVolume:1,filledPrice:3700,customTag:body.customTag};state={...empty(),positions:[{id:8,accountId,contractId,type:body.side===0?1:2,size:1,averagePrice:3700}]};}
    else{evidence=row;state={...empty(),orders:[row]};}
-  }else if(route==='Order/modify'){evidence={...evidence,...(body.limitPrice!==undefined?{limitPrice:body.limitPrice}:{}),...(body.stopPrice!==undefined?{stopPrice:body.stopPrice}:{}),updateTimestamp:row.updateTimestamp};state={...empty(),orders:[evidence]};}
+  }else if(route==='Order/modify'){evidence={...evidence,...(body.limitPrice!==undefined?{limitPrice:body.limitPrice}:{}),...(body.stopPrice!==undefined?{stopPrice:body.stopPrice}:{}),...(body.trailPrice!==undefined?{trailPrice:reportedTrail}:{}),...(body.size!==undefined?{size:body.size}:{}),updateTimestamp:row.updateTimestamp};state={...empty(),orders:[evidence]};}
   else if(route==='Order/cancel'){evidence={...evidence,status:3,updateTimestamp:row.updateTimestamp};state=empty();}
   else if(route==='Position/closeContract')state=empty();
-  await onSend?.({runner,route,state,setState:v=>{state=v;}});
+  await onSend?.({runner,route,body,state,setState:v=>{state=v;}});
   return {success:true,errorCode:0,orderId:42};
  }});
  runner=createAutomatedScenario({source,trace,clock:now,mark,active:()=>auth,setOperation:x=>{operation=x;},adapter:{locked:engine.locked,readBook:read,preview:async action=>{const ticket=await engine.preview(action);onPreview?.({runner,setState:v=>{state=v;}});return ticket;},submitReviewed:engine.confirmPracticeCommand,reconcile:()=>engine.reconcile({release:true}),diagnostic:engine.diagnostic}});
@@ -82,4 +83,66 @@ test('Stop Market book identity includes exact stop price and rejects wrong orde
  assert.notEqual(scenarioBookKey(book),scenarioBookKey({...book,orders:[{...o,stopPrice:3711}]}));
  assert.throws(()=>compileStep({op:'limitMove',offsetTicks:150},book,3700),/Expected one unfilled test limit/);
  assert.throws(()=>compileStep({op:'stopMove',offsetTicks:150},{...book,orders:[{...o,type:1,limitPrice:3690}]},3700),/Expected one unfilled test stop/);
+});
+
+const quantityPlan=(kind,side='buy')=>JSON.stringify({schema:'rr-practice-automated-v1',name:kind+' price and quantity lifecycle',steps:[{op:kind+'Entry',side,offsetTicks:100},{op:kind+'Move',offsetTicks:150},{op:kind+'Increase'},{op:kind+'Decrease'},{op:kind+'Cancel'}]});
+const trailPlan=(side='buy')=>JSON.stringify({schema:'rr-practice-automated-v1',name:'Trailing entry lifecycle',steps:[{op:'trailEntry',side,offsetTicks:100},{op:'trailMove',offsetTicks:150},{op:'trailCancel'}]});
+test('pending limit/stop quantity lifecycle retains order identity and price and sends size-only amendments',async()=>{
+ for(const kind of ['limit','stop'])for(const side of ['buy','sell']){
+  const payloads=[],books=[],f=fixture(quantityPlan(kind,side),{onSend:({body,state})=>{payloads.push(body);books.push(state);}});
+  const result=await f.runner.run();assert.equal(result.status,'passed',JSON.stringify(result));
+  assert.deepEqual(f.sent,['Order/place','Order/modify','Order/modify','Order/modify','Order/cancel']);
+  assert.deepEqual(books.slice(0,4).map(b=>b.orders[0].size),[1,1,2,1]);
+  assert.deepEqual(books.slice(0,4).map(b=>b.orders[0].id),[42,42,42,42]);
+  const field=kind==='limit'?'limitPrice':'stopPrice',dir=(kind==='limit'?-1:1)*(side==='buy'?1:-1);
+  assert.deepEqual(books.slice(0,4).map(b=>b.orders[0][field]),[3700+dir*10,3700+dir*15,3700+dir*15,3700+dir*15]);
+  assert.deepEqual(payloads.slice(2,4),[{accountId,orderId:42,size:2},{accountId,orderId:42,size:1}]);
+  assert.deepEqual(result.steps.map(r=>r.currentOrderQuantity),[1,1,2,1,0]);
+  assert.equal(f.state().orders.length+f.state().positions.length,0);
+ }
+});
+test('bounded quantity JSON rejects altered size, wrong sequence and mixing orders',()=>{
+ const p=JSON.parse(quantityPlan('limit'));
+ for(const steps of [[...p.steps.slice(0,2),{op:'limitIncrease',quantity:3},...p.steps.slice(3)],p.steps.filter(s=>s.op!=='limitDecrease'),[...p.steps.slice(0,2),{op:'stopIncrease'},...p.steps.slice(3)],[p.steps[0],p.steps[2],p.steps[1],...p.steps.slice(3)]])assert.throws(()=>parseAutomatedScenario(JSON.stringify({...p,steps})));
+});
+test('quantity resize book fence and crossed pending price stop without a follow-up mutation',async()=>{
+ const {compileStep}=require('./practiceAutomatedScenario');
+ const o={id:42,accountId,contractId,type:1,side:0,size:1,status:1,fillVolume:0,limitPrice:3685},book={...empty(),orders:[o]};
+ const a=compileStep({op:'limitIncrease'},book,3700).action;
+ assert.throws(()=>preparePracticeCommand(a,{...book,orders:[{...o,size:2}]}),/scenario book changed/);
+ assert.throws(()=>compileStep({op:'limitIncrease'},book,3684),/non-marketable limit/);
+ let mark=3700;
+ const f=fixture(quantityPlan('limit'),{mark:()=>mark,onPreview:()=>{if(f.sent.length===2)mark=3684;}});
+ assert.equal((await f.runner.run()).status,'stopped');assert.deepEqual(f.sent,['Order/place','Order/modify']);
+});
+test('unexpected resize evidence or a partial fill stops without decreasing or cancelling',async()=>{
+ for(const change of [o=>({...o,size:1}),o=>({...o,fillVolume:1}),o=>({...o,id:43}),o=>({...o,limitPrice:3684})]){
+  let count=0;
+  const f=fixture(quantityPlan('limit'),{onSend:({state,setState})=>{if(++count===3)setState({...state,orders:[change(state.orders[0])]});}});
+  assert.equal((await f.runner.run()).status,'stopped');assert.equal(f.sent.length,3);
+ }
+});
+test('trailing entry and distance move use guarded level requests but verify actual provider distance in both directions',async()=>{
+ for(const side of ['buy','sell']){
+  const payloads=[],distances=[],f=fixture(trailPlan(side),{trailDelta:1,onSend:({body,state})=>{payloads.push(body);if(state.orders.length)distances.push(state.orders[0].trailPrice);}});
+  const result=await f.runner.run();assert.equal(result.status,'passed',JSON.stringify(result));
+  assert.deepEqual(f.sent,['Order/place','Order/modify','Order/cancel']);
+  assert.equal(payloads[0].type,5);assert.deepEqual(payloads.slice(0,2).map(b=>b.trailPrice),side==='buy'?[3710,3715]:[3690,3685]);
+  assert.deepEqual(distances,[10.1,15.1]);
+  assert.deepEqual(result.steps.slice(0,2).map(r=>[r.expectedTrailTicks,r.actualTrailTicks]),[[100,101],[150,151]]);
+  assert.equal(f.state().orders.length+f.state().positions.length,0);
+ }
+});
+test('trailing plan, book, distance and market guard reject unsafe variants before dispatch',async()=>{
+ const {compileStep}=require('./practiceAutomatedScenario');
+ const p=JSON.parse(trailPlan());
+ for(const steps of [[p.steps[0],{op:'trailMove',offsetTicks:5},p.steps[2]],[p.steps[0],{op:'limitMove',offsetTicks:150},p.steps[2]],[p.steps[0],p.steps[2]]])assert.throws(()=>parseAutomatedScenario(JSON.stringify({...p,steps})));
+ const o={id:42,accountId,contractId,type:5,side:0,size:1,status:1,fillVolume:0,trailPrice:10},book={...empty(),orders:[o]};
+ const a=compileStep({op:'trailMove',offsetTicks:150},book,3700).action;
+ assert.equal(preparePracticeCommand(a,book).body.trailPrice,3715);
+ assert.throws(()=>preparePracticeCommand(a,{...book,orders:[{...o,trailPrice:11}]}),/scenario book changed/);
+ assert.throws(()=>compileStep({op:'trailMove',offsetTicks:100},book,3700),/distinct trailing level/);
+ assert.equal(scenarioBookKey({...book,orders:[{...o,trailPrice:100.1}]}),null);
+ let price=3700;const f=fixture(trailPlan(),{mark:()=>price,onPreview:()=>{price=3711;}});
+ assert.equal((await f.runner.run()).status,'stopped');assert.deepEqual(f.sent,[]);
 });

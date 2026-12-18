@@ -1,0 +1,36 @@
+# Practice order lifecycle acceptance
+
+Status (2026-12-18): **development / mock-tested; not provider accepted.** The Stop Market runner extension `ae70580` passed all five CI jobs (run 50182371576). The next extension covers quantity amendments and trailing entries. Do not treat the mocked transport as evidence that the provider supports a particular operation.
+
+Use the existing locally initiated **Automated Practice test** panel, only on the owner's personally selected, eligible Practice account and exact active delivery. Disable native brackets for these ordinary scenarios. Start flat and free of every working/suspended order, verify that state in TopstepX, keep RR in the foreground, and run one reviewed JSON plan once. Pending orders can fill unexpectedly; the owner retains control and monitors TopstepX. No background execution, replay, auto-cleanup, or live/Combine/XFA/funded-account use. If the run stops, inspect the provider state before any further test. Do not rerun an uncertain action. This procedure does not authorize a provider mutation or deployment.
+
+## ORDER-02 — Limit price and quantity
+
+One pending order, initial size 1; reprice; size only 1 → 2 → 1; cancel. The engine must corroborate unchanged exact order identity, side and price at each size amendment, no partial fill, and a flat account with no other orders. Use the existing supported micro contract and keep test quantities bounded. Both buy and sell directions are covered in fixtures; the initial provider run need not duplicate accepted operations merely for symmetry.
+
+```json
+{"schema":"rr-practice-automated-v1","name":"Limit price and quantity lifecycle","steps":[{"op":"limitEntry","side":"buy","offsetTicks":100},{"op":"limitMove","offsetTicks":150},{"op":"limitIncrease"},{"op":"limitDecrease"},{"op":"limitCancel"}]}
+```
+
+## ORDER-03 — Stop Market price and quantity
+
+Same lifecycle, with the stop on the non-triggered side. This covers the price move from ORDER-01 and quantity changes in one reviewed run rather than separate manual gestures. Unexpected activation or price crossing stops the plan. A stop-market fill is not the expected outcome of this scenario.
+
+```json
+{"schema":"rr-practice-automated-v1","name":"Stop Market price and quantity lifecycle","steps":[{"op":"stopEntry","side":"buy","offsetTicks":100},{"op":"stopMove","offsetTicks":150},{"op":"stopIncrease"},{"op":"stopDecrease"},{"op":"stopCancel"}]}
+```
+
+## ORDER-04 — Trailing entry lifecycle
+
+One unlinked trailing entry, one new market-relative level, cancellation. Provider request `trailPrice` is an absolute initial level; the working order reports a distance. Compare the latter as a tick distance against the exact authoritative order, not the original absolute request. Require a demonstrably changed, valid working distance after the amendment, then exact cancellation and a separate empty-account read. Export requested-at-send and observed distance ticks (they can differ due to provider market movement). No assumption that changing a trailing level leaves an identical absolute stop trigger.
+
+```json
+{"schema":"rr-practice-automated-v1","name":"Trailing entry lifecycle","steps":[{"op":"trailEntry","side":"buy","offsetTicks":100},{"op":"trailMove","offsetTicks":150},{"op":"trailCancel"}]}
+```
+
+## Evidence and gates
+
+- Record exact deployed revision and its five green CI jobs before practical testing; then paste the reviewed finite JSON into RR. Return Copy test result and, if stopped, the sanitized Trading Diagnostics trace. No credentials, account identifiers, raw positions/orders or personal P/L in GitHub.
+- Expect one mutation per operation, exact acknowledgement and matching authoritative result before the next mutation. Final independent account-wide empty-book check is mandatory. Record ordinary price/size and trailing outcomes independently rather than assuming parity.
+- Results report pending contract quantity and requested/observed trailing distance ticks; native position quantity remains a separate field. Provider evidence outranks fixture expectations; if a mismatch occurs, stop and investigate, not automatic retry or relaxed validation.
+- Pending native attached bracket cancellation / activation and trailing native exit lifecycle are separate acceptance scopes. Do not use the ordinary pending scenarios with attached brackets. Activation and suspended-child topology require a separately verified plan; pending-parent amendment remains unsupported pending evidence.

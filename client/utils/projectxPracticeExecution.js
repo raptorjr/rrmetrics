@@ -161,7 +161,7 @@ function protectedIncreaseMatches(ack,state,evidence){
 function preparePracticeCommand(action,context){
  const {accountId,accounts,contractId,tickSize,orders,positions,activeContract}=context;
  if(!practiceEligibility(accounts,accountId)||!contract(contractId)||!Array.isArray(orders)||!Array.isArray(positions))fail('Practice account or exact contract unavailable.');
- if(Object.hasOwn(action,'scenarioBookKey')&&(!['place','modify','cancel','close','nativeUnitEntry','nativeUnitMove','nativeTargetExit'].includes(action.kind)||!scenarioBookKey(context)||scenarioBookKey(context)!==action.scenarioBookKey))fail('Automated scenario book changed. No order sent.');
+ if(Object.hasOwn(action,'scenarioBookKey')&&(!['place','modify','modifyTrail','cancel','close','nativeUnitEntry','nativeUnitMove','nativeTargetExit'].includes(action.kind)||!scenarioBookKey(context)||scenarioBookKey(context)!==action.scenarioBookKey))fail('Automated scenario book changed. No order sent.');
  // Use only validated fresh provider state. A selected row from another
  // account or delivery cannot be used for a mutation.
  const scope=rows=>rows.filter(r=>r?.accountId===accountId&&r.contractId===contractId);
