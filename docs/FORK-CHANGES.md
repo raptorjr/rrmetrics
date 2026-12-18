@@ -1,3 +1,8 @@
+## ORDER-05b: trailing child offset from the parent is now reported
+
+- The first classified ORDER-05b run came back `failureTrailEncoding: other`: the provider's trailing-child price is not missing, not the requested distance, not the requested tick count and not the exact expected SL level.
+- A stopped trailing-bracket result now also carries `trailOffsetTicks` (the child's reported value minus the parent price, rounded to whole ticks, signed) and `trailOnTick` (whether that offset lands on a tick). Both are derived against numbers already in the trace; the raw value is never exported. No verification rule was changed.
+
 ## ORDER-05b: trailing child price encoding is now classified
 
 - ORDER-05b (stop entry with trailing SL) stopped at verification with `bracket-child-price-invalid`: the stream showed no child prices, but the provider's account read reported a trailing-stop child price that is not a whole-tick distance within the 1,000-tick limit. How the provider encodes it was not visible in the sanitized trace.

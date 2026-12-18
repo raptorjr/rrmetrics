@@ -310,11 +310,11 @@ test('a stopped Practice scenario result with fixed failure categories is saved,
  const db=new Database(':memory:');try{
   db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
   const owner='diag-owner';db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run(owner,owner+'@example.test','','2026-01-01');
-  const good=result({failureTrailEncoding:'level',childPriceEvidence:'unreported',failureReason:'verify-locked',failureDetail:'bracket-child-price-invalid',failureRoute:'Order/v2/query'});
+  const good=result({failureTrailEncoding:'other',trailOffsetTicks:-36383,trailOnTick:true,childPriceEvidence:'unreported',failureReason:'verify-locked',failureDetail:'bracket-child-price-invalid',failureRoute:'Order/v2/query'});
   assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:good}})?.practiceScenario,{source,result:good});
   const readRow=result({failureReason:'invalid-order',failureRoute:'Order/v2/query'});
   assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:readRow}})?.practiceScenario,{source,result:readRow});
-  for(const bad of [{childPriceEvidence:'verified by me'},{failureReason:'Provider said BEARER abc'},{failureReason:'verify-locked',failureDetail:'free text'},{failureReason:'verify-locked',failureRoute:'Order/place/../x'}])
+  for(const bad of [{childPriceEvidence:'verified by me'},{failureReason:'Provider said BEARER abc'},{failureReason:'verify-locked',failureDetail:'free text'},{failureReason:'verify-locked',failureRoute:'Order/place/../x'},{trailOffsetTicks:'-200'},{trailOffsetTicks:1.5e9},{trailOnTick:'yes'}])
    assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:result(bad)}})?.practiceScenario,{source,result:null});
  }finally{db.close();}
 });
