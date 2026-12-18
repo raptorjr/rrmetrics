@@ -1,5 +1,7 @@
 # Dynamic OCO acceptance
 
+> Retired 2026-12-18 (owner): the manual "Native OCO unit entry experiment" and "Native OCO target exit experiment" panels and the unmounted guided scenario recorder were removed; the Automated Practice test (with suites and learning mode) covers these flows. Engine support is unchanged. Entries below are history.
+
 Updated 2026-12-14 · Practice only · **Hold normal release**. Next run **D/E**. Source reviewed at `8d6ea63`, shared Babylon guide `17778fe`. Record the actual installed build separately for each run. The repository head alone does not identify the running client.
 
 The [Live roadmap](LIVE-TRADING-ROADMAP.md) contains the original December 10 design and December 11 observations. This ledger tracks what remains. A passing fixture proves the tested code path only. A provider pass requires matching TopstepX and RR evidence for the stated scope. Preserve prior passes unless a dependency changes or contradictory evidence appears.

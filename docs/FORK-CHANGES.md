@@ -1649,6 +1649,11 @@ The active complete one/two-unit Micro Gold native OCO chart exposes the normal 
 
 - The Automated Practice test panel also accepts an `rr-practice-suite-v1` suite: 2–6 reviewed scenarios of one mode, run in order with one Run once, stopping at the first that does not pass. Each scenario uses the unchanged single-scenario runner and safeguards; no new operation, retry, skip, resume or cleanup. A filled trailing bracket may only be last. The saved last test (owner preference) accepts a suite source up to 24,000 characters and a strictly whitelisted suite result; a single scenario keeps its 8,000-character limit. See `docs/ORDER-LIFECYCLE-ACCEPTANCE.md`.
 
+### Developer tools toggle and debug cleanup (2026-12-18)
+
+- Settings → Preferences → **Show developer tools** (saved per user with the display preferences, default off; older saved preferences read as off). When off, RR hides the Automated Practice test panel (unless a test is running), the Compact position brackets experiment (unless it is on), Inspect provider order evidence, Order latency details, the Live connection Diagnostics section, the Practice device check and Settings' Analyze stored trades. Trading Diagnostics stays in the Live settings menu.
+- Removed (owner decision): the manual Native OCO unit entry and target exit experiments, the SSE/WebSocket Communication test, the unmounted guided scenario recorder and unused Live connection probes, User Hub diagnostics and the daily session comparison. Order engine, relay and probe server routes are unchanged.
+
 ### Automated Practice learning mode (2026-12-18)
 
 - Suites accept `"learning": true`: after a stopped scenario RR sends nothing and pauses; the owner closes everything in TopstepX and presses Continue; RR verifies read-only (ordinary verification read or existing flat recovery) that the account is flat and order-free before the next scenario, else stops. RR never cleans up itself. Findings stay findings (`finished` status, `learning` counts); at most 3 pauses of 10 minutes each. One diagnostics recording now spans a whole suite. Saved suite preference validation accepts the learning fields.
