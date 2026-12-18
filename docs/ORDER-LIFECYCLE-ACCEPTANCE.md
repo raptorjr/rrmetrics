@@ -52,7 +52,12 @@ Same readiness as ORDER-05 (MGC Practice, explicit Auto OCO attestation, fixed n
 {"schema":"rr-practice-automated-v1","name":"Filled native bracket, fixed SL","steps":[{"op":"nativeFillEntry","side":"buy","offsetTicks":50,"stopTicks":200,"targetTicks":300},{"op":"nativeExit"}]}
 ```
 
-Status: attempt 1 (b3830b2) stopped at submission with 0 provider requests; the pre-send bracket price guard refused the marketable limit. Account stayed flat. Guard fixed for native unit entry only; not yet re-run.
+Status: entry accepted (45c0b4e, attempt 2); exit step inconclusive.
+
+- Attempt 1 (b3830b2) stopped at submission with 0 provider requests; the pre-send bracket price guard refused the marketable limit. Fixed for the native unit entry only.
+- Attempt 2, step 1 `nativeFillEntry` passed. Buy limit 3673.7 (5 ticks through) filled at 3668.7 with Auto OCO fixed TP/SL. The provider created two parent-linked, mutually linked children (suspended, then working within about 25 ms): SL stop at 3648.7 (fill -200 ticks) and TP limit at 3698.7 (fill +300 ticks), both exact. Strict filled-parent verification passed on the first attempt (314 ms). No sign or price anomaly.
+- Attempt 2, step 2 `nativeExit` stopped with `verify-locked`. The TP was amended to 3667.8 (bid 3668.4, ask 3668.6); the provider re-pegged it to 3668.6 (the last price, 8 ticks above the request), where it rested working with the SL intact for the 3.6 s verification window and did not fill. This is the already-handled "small favorable provider reprice" case, now seen resting at the ask in a quiet market. The owner closed the position in TopstepX afterwards; the late check saw both children cancelled and the account flat.
+- Not yet observed: a pass of the exit step after a filled bracket entry.
 
 ## Evidence and gates
 
