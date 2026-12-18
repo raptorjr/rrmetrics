@@ -70,7 +70,17 @@ async function run() {
           const settings={feeMode:body.feeMode,costs:body.costs};
           const unresolved=body.feeMode==='unknown';
           if(pathname.endsWith('/import')){
-            if(body.token!=='fixture-token'||body.sourceAccount!==account||body.profile!=='fixture'||body.records.length!==7)errors.push('Invalid journal request');
+            if(body.token!=='fixture-token'||body.sourceAccount!==account||body.profile!=='fixture'||body.records!==undefined||body.files?.length!==3)errors.push('Invalid journal request');
+            // Both native File objects from the mocked folder and a manual upload
+            // must transport their actual bytes, not collapsed browser records.
+            const expected={'orders.csv':orders(opening,partial,closing),'trades.csv':trades,
+              'disjoint.csv':orders(order('short',30,'Ask','Opening',210,1),order('cover',40,'Bid','Closing',208,1))};
+            for(const file of body.files??[]){
+              if(!Object.hasOwn(expected,file.name)||Buffer.from(file.base64,'base64').toString('base64')!==Buffer.from(expected[file.name]).toString('base64'))
+                errors.push('Unexpected original file bytes: '+file.name);
+              delete expected[file.name];
+            }
+            if(Object.keys(expected).length)errors.push('Missing original files');
             savedSettings=settings;writes++;
           }
           return route.fulfill({json:{settings,name:account,net:134,token:'fixture-token',display:account,accountId:44,scale:1,

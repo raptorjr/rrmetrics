@@ -241,3 +241,25 @@ test('overlapping exports advance working orders once and reject conflicting ter
  assert.equal(stage.snapshot().records.length,1);
  assert.equal(stage.snapshot().records[0].status,'Filled');
 });
+
+
+test('original file bytes are staged only after successful recognition and retained across overlapping file versions',async()=>{
+ const {readCsvFile}=require('./csvImportSandbox');
+ const stage=createStaging(),source=csv(th,tradeRows);
+ const raw=await readCsvFile(new File([source+'\r\n'],'history.csv'));
+ assert.equal(Buffer.from(raw.base64,'base64').toString('utf8'),source+'\r\n');
+ assert.equal(stage.import(raw.text,'waiting.csv',adapters,{},raw).status,'Awaiting account');
+ assert.equal(stage.snapshot().files.length,0);
+ assert.equal(stage.import(raw.text,'history.csv',adapters,config,raw).status,'Imported');
+ assert.equal(stage.import(raw.text,'renamed.csv',adapters,config,raw).status,'Imported');
+ assert.equal(stage.snapshot().files.length,1);
+ const changed=await readCsvFile(new File([source],'history.csv'));
+ assert.equal(stage.import(changed.text,'history.csv',adapters,config,changed).status,'Imported');
+ assert.equal(stage.snapshot().files.length,2);
+ const invalid=await readCsvFile(new File(['a,b\n1,2'],'bad.csv'));
+ assert.equal(stage.import(invalid.text,'bad.csv',adapters,config,invalid).status,'Needs review');
+ assert.equal(stage.snapshot().files.length,2);
+ assert.equal(stage.snapshot().records.length,tradeRows.length);
+ stage.clear();
+ assert.equal(stage.snapshot().files.length,0);
+});

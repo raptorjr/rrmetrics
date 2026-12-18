@@ -1,6 +1,6 @@
 const React=require('react');
 const {createContext,useContext,useState,useRef,useEffect,useMemo}=React;
-const {MAX_BYTES,createStaging,createFolderScanner}=require('../../utils/csvImportSandbox');
+const {MAX_BYTES,readCsvFile,createStaging,createFolderScanner}=require('../../utils/csvImportSandbox');
 const {adapters,analyze,discoverCostMarkets,resolveCostRates,reconcileTestPositions}=require('../../utils/topstepCsvAdapter');
 const {formatDateTimeEST,formatTimeEST}=require('../../utils/dateUtils');
 const InfoTooltip=require('../shared/InfoTooltip');
@@ -16,7 +16,7 @@ async function journal(path='',data){
 }
 const Context=createContext(null);
 const initial=()=>({tradesAccount:'',feeMode:'unknown',costs:{}});
-const empty={records:[],history:[]};
+const empty={records:[],history:[],files:[]};
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
 const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm text-text-primary';
 const money=v=>v==null?'Unknown':v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -29,11 +29,11 @@ function CsvSandboxProvider({children}){
  const manualWaiting=useRef(new Map());
  const manualBusy=useRef(false),alive=useRef(true),epoch=useRef(0),folderEpoch=useRef(0);
  const publish=()=>{if(alive.current)setSnapshot(store.current.snapshot());};
- const accept=(name,text,error)=>{
+ const accept=(name,raw,error)=>{
   if(!alive.current)return;
-  const result=error?store.current.reject(name,error):store.current.import(text,name,adapters,configRef.current);publish();return result;
+  const result=error?store.current.reject(name,error):store.current.import(raw.text,name,adapters,configRef.current,raw);publish();return result;
  };
- const scanner=useRef(null);if(!scanner.current)scanner.current=createFolderScanner({read:f=>f.text(),accept});
+ const scanner=useRef(null);if(!scanner.current)scanner.current=createFolderScanner({read:readCsvFile,accept});
  const configure=changes=>{
   const previous=configRef.current,next={...previous,...changes};
   if(store.current.snapshot().records.some(r=>r.format==='TopstepX Trades')&&next.tradesAccount!==previous.tradesAccount)return;
@@ -90,9 +90,9 @@ function CsvSandboxProvider({children}){
     if(!file.name.toLowerCase().endsWith('.csv')){setStatus('Only CSV files are supported.');continue;}
     if(file.size>MAX_BYTES){setStatus(file.name+': File exceeds 8 MB.');continue;}
     try{
-     const text=await file.text();
+     const raw=await readCsvFile(file);
      if(current!==epoch.current||!alive.current)return;
-     const result=accept(file.name,text);
+     const result=accept(file.name,raw);
      if(result?.code==='account-required'){
       const waiting=manualWaiting.current;
       waiting.set(file.name,file);
@@ -133,8 +133,8 @@ function CsvSandboxPanel({triggerReload}){
   const remembered=prefs.accounts.find(a=>a.name===tradesAccount);
   configure({tradesAccount,feeMode:remembered?.feeMode??'unknown'});
  };
- const batch=useMemo(()=>source&&prefs?{sourceAccount:source,records:snapshot.records.filter(r=>r.account===source),
-  profile:prefs.profile,feeMode:config.tradesAccount===source?config.feeMode:'unknown',costs:config.costs}:null,[source,prefs,snapshot.records,config]);
+ const batch=useMemo(()=>source&&prefs?{sourceAccount:source,files:snapshot.files.filter(f=>f.accounts.includes(source)).map(({name,base64})=>({name,base64})),
+  profile:prefs.profile,feeMode:config.tradesAccount===source?config.feeMode:'unknown',costs:config.costs}:null,[source,prefs,snapshot.files,config]);
  useEffect(()=>{
   let current=true;
   setError('');setPreview(null);
