@@ -235,6 +235,33 @@ test('last Practice scenario and diagnostic result persist per owner without rep
  }finally{db.close();}
 });
 
+test('a Practice scenario suite and its sanitized suite result persist; invalid members or provider fields are refused',()=>{
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run('suite-owner','suite@example.test','','2026-01-01');
+  const owner='suite-owner',a={schema:'rr-practice-automated-v1',name:'Market',steps:[{op:'marketEntry',side:'buy'},{op:'marketClose'}]},b={schema:'rr-practice-automated-v1',name:'Limit',steps:[{op:'limitEntry',side:'buy',offsetTicks:100},{op:'limitCancel'}]};
+  const source=JSON.stringify({schema:'rr-practice-suite-v1',name:'Batch',scenarios:[a,b]});
+  const passedA={schema:'rr-practice-automated-result-v1',name:'Market',status:'passed',message:'ok',durationMs:10,steps:[{step:1,operation:'marketEntry',status:'passed'},{step:2,operation:'marketClose',status:'passed'}]};
+  const stoppedB={schema:'rr-practice-automated-result-v1',name:'Limit',status:'stopped',message:'stopped',durationMs:10,steps:[{step:1,operation:'limitEntry',status:'stopped',failureStage:'verification'}]};
+  const result={schema:'rr-practice-automated-suite-result-v1',name:'Batch',status:'stopped',message:'Scenario 2 of 2 stopped.',durationMs:30,scenarios:[passedA,stoppedB]};
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result}})?.practiceScenario,{source,result});
+  assert.deepEqual(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario,{source,result});
+  // Invalid suites are refused and the stored suite is untouched.
+  for(const bad of [{scenarios:[a]},{scenarios:[a,a]},{scenarios:[a,{...b,steps:[{op:'limitEntry',side:'buy',offsetTicks:100,accountId:1},{op:'limitCancel'}]}]},{extra:1},{scenarios:Array(7).fill(a).map((x,i)=>({...x,name:'s'+i}))}])
+   assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:JSON.stringify({schema:'rr-practice-suite-v1',name:'Batch',scenarios:[a,b],...bad}),result:null}}),null);
+  assert.deepEqual(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario,{source,result});
+  // A suite result that leaks a field, claims a pass while stopped, or stops mid-list is dropped but keeps the source.
+  for(const badResult of [{...result,scenarios:[passedA,{...stoppedB,steps:[{...stoppedB.steps[0],orderId:5}]}]},{...result,status:'passed'},{...result,scenarios:[stoppedB,passedA]},{...result,raw:'secret'},{...result,name:'Other'}]){
+   assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:badResult}})?.practiceScenario,{source,result:null});
+   assert.equal(JSON.stringify(readReplayChartSettings(db,owner)).includes('secret'),false);
+  }
+  // A single scenario keeps its own 8,000-character limit.
+  const long={schema:'rr-practice-automated-v1',name:'x'.repeat(100),steps:[{op:'marketEntry',side:'buy'},{op:'marketClose'}]};
+  assert.ok(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:JSON.stringify(long),result:null}}));
+  assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:JSON.stringify(long)+' '.repeat(8000),result:null}}),null);
+ }finally{db.close();}
+});
+
 test('coordinated Practice P2 preset and sanitized result survive owner preference roundtrip',()=>{
  const db=new Database(':memory:');try{
   db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));

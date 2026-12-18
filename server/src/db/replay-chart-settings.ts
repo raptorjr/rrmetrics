@@ -157,9 +157,8 @@ const scenarioOutcomes=['filled','flat-confirmed','working','modified','cancelle
 const scenarioFailureReasons=['account-book','native-readiness','native-book','native-pairs','quantity','pair-prices','coordinated-book','target-exit','native-move','account-not-flat','position','limit-order','limit-price','stop-order','stop-price','pending-size','trail-order','trail-price','pending-bracket-book','pending-bracket-price','compile-unclassified','scenario-book-changed','reviewed-book-changed','trailing-market-changed','trailing-order-changed','confirmation-expired','authorization-unavailable','verify-not-acknowledged','verify-no-result','verify-locked','verify-outcome-mismatch','verify-scope','verify-step-mismatch','bracket-cancel-unverified','bracket-book-shape','bracket-parent-shape','bracket-child-missing','bracket-child-price-invalid','bracket-order-scope','bracket-child-link','bracket-parent-mismatch','bracket-distance-mismatch','bracket-book-valid','read-unclassified','invalid-page','scope-or-duplicate','invalid-position','invalid-order','invalid-row','account-or-book','contract-or-age','http','scope-not-ready','timeout','network','cancelled','invalid-json','provider-rejected','native-query-validation','child-evidence-unavailable','incomplete-open-book','account-unavailable','reservation','execution-locked','unknown'];
 const scenarioPending=['working','target-not-known-working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','unacknowledged'];
 const scenarioNumber=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1000000;
-function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreference|null{
- if(!object(v)||Object.keys(v).some(k=>k!=='source'&&k!=='result')||typeof v.source!=='string'||v.source.length>8000)return null;
- let plan:unknown;try{plan=JSON.parse(v.source);}catch{return null;}
+// One finite scenario plan; returns its steps or null.
+function validScenarioPlan(plan:unknown):Record<string,unknown>[]|null{
  if(!object(plan)||Object.keys(plan).length!==3||plan.schema!=='rr-practice-automated-v1'||typeof plan.name!=='string'||!plan.name.trim()||plan.name.length>100||/[\x00-\x1f\x7f]/.test(plan.name)||!Array.isArray(plan.steps)||plan.steps.length<1||plan.steps.length>6||plan.steps.length<2&&!(object(plan.steps[0])&&plan.steps[0].op==='bracketFillEntry'))return null;
  const steps=plan.steps;
  // Store only the finite scenario vocabulary, never arbitrary provider fields.
@@ -175,11 +174,10 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
  if(steps.some(step=>step.op==='coordinatedReduction'||step.op==='coordinatedClose')){
   if(!['nativeEntry,nativeEntry,coordinatedReduction,coordinatedClose','nativeEntry,nativeEntry,coordinatedClose'].includes(steps.map(step=>step.op).join(','))||steps[0].side!==steps[1].side||steps[0].stopTicks===steps[1].stopTicks||steps[0].targetTicks===steps[1].targetTicks)return null;
  }
- // The source is the owner's input and is kept whenever it is valid. A result
- // that is missing or fails this strict whitelist is dropped (stored as null)
- // instead of rejecting the whole save, so a newer result shape can never cost
- // the owner their scenario JSON.
- const validResult=(result:unknown):Record<string,unknown>|null=>{
+ return steps as Record<string,unknown>[];
+}
+// One scenario result against its plan; strict whitelist, else null.
+function validScenarioResult(plan:Record<string,unknown>,steps:Record<string,unknown>[],result:unknown):Record<string,unknown>|null{
  if(!object(result)||Object.keys(result).some(k=>!['schema','name','status','message','steps','durationMs','lateVerification'].includes(k))||result.schema!=='rr-practice-automated-result-v1'||result.name!==plan.name||!['passed','stopped'].includes(String(result.status))||typeof result.message!=='string'||result.message.length>300||!scenarioNumber(result.durationMs)||result.durationMs<0||!Array.isArray(result.steps)||result.steps.length>steps.length)return null;
  if(result.status==='passed'&&result.steps.length!==steps.length)return null;
  const numeric=['previewMs','preflightMs','authorizationMs','providerMs','verificationAttempts','verificationMs','previousQuantity','currentQuantity','previousOrderQuantity','currentOrderQuantity','suspendedChildOrders','expectedTrailTicks','actualTrailTicks','workingOrders','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','trailOffsetTicks','requests','totalMs','trailChildStatus','targetChildStatus','trailChildStopOffsetTicks','targetChildOffsetTicks'];
@@ -207,9 +205,38 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
   if(result.status!=='stopped'||last?.operation!=='nativeExit'||last?.locked!==true||!object(late)||Object.keys(late).length!==4||late.outcome!=='native-target-filled'||typeof late.elapsedAfterStopMs!=='number'||!Number.isSafeInteger(late.elapsedAfterStopMs)||late.elapsedAfterStopMs<0||!['currentQuantity','workingOrders'].every(k=>scenarioNumber(late[k])&&Number(late[k])>=0))return null;
  }
  return result;
- };
- const result=v.result===null||v.result===undefined?null:validResult(v.result);
- return {source:v.source,result};
+}
+// A finite suite of 2–6 scenarios run in order, stopping at the first that
+// does not pass (rr-practice-suite-v1). Same vocabulary as a single scenario.
+const SUITE_SCHEMA='rr-practice-suite-v1',SUITE_RESULT_SCHEMA='rr-practice-automated-suite-result-v1';
+function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreference|null{
+ if(!object(v)||Object.keys(v).some(k=>k!=='source'&&k!=='result')||typeof v.source!=='string'||v.source.length>24000)return null;
+ let parsed:unknown;try{parsed=JSON.parse(v.source);}catch{return null;}
+ // The source is the owner's input and is kept whenever it is valid. A result
+ // that is missing or fails this strict whitelist is dropped (stored as null)
+ // instead of rejecting the whole save, so a newer result shape can never cost
+ // the owner their scenario JSON.
+ const raw=v.result===null||v.result===undefined?null:v.result;
+ if(object(parsed)&&parsed.schema===SUITE_SCHEMA){
+  const suite=parsed;
+  if(Object.keys(suite).length!==3||typeof suite.name!=='string'||!suite.name.trim()||suite.name.length>100||/[\x00-\x1f\x7f]/.test(suite.name)||!Array.isArray(suite.scenarios)||suite.scenarios.length<2||suite.scenarios.length>6)return null;
+  const plans=suite.scenarios as unknown[],stepsList=plans.map(validScenarioPlan);
+  if(stepsList.some(x=>!x)||new Set(plans.map(p=>(p as Record<string,unknown>).name)).size!==plans.length)return null;
+  const validSuiteResult=(result:unknown):Record<string,unknown>|null=>{
+   if(!object(result)||Object.keys(result).some(k=>!['schema','name','status','message','scenarios','durationMs'].includes(k))||result.schema!==SUITE_RESULT_SCHEMA||result.name!==suite.name||!['passed','stopped'].includes(String(result.status))||typeof result.message!=='string'||result.message.length>300||!scenarioNumber(result.durationMs)||result.durationMs<0||!Array.isArray(result.scenarios)||result.scenarios.length>plans.length)return null;
+   const rows=result.scenarios as unknown[];
+   if(result.status==='passed'&&rows.length!==plans.length)return null;
+   for(let i=0;i<rows.length;i++){
+    const r=validScenarioResult(plans[i] as Record<string,unknown>,stepsList[i]!,rows[i]);
+    if(!r||r.status==='stopped'&&(result.status==='passed'||i!==rows.length-1))return null;
+   }
+   return result;
+  };
+  return {source:v.source,result:raw===null?null:validSuiteResult(raw)};
+ }
+ if(v.source.length>8000)return null;
+ const steps=validScenarioPlan(parsed);if(!steps)return null;
+ return {source:v.source,result:raw===null?null:validScenarioResult(parsed as Record<string,unknown>,steps,raw)};
 }
 export interface OrderTicketPreferences { practiceScenario?:PracticeScenarioPreference; presets?:number[]; live?:Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number}}> }
 const nativeTicks=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=6;
