@@ -1,3 +1,9 @@
+## Bracket verification stops now say which check failed
+
+- A stopped Practice scenario at the verification stage now exports fixed local categories: `failureReason` (for example `verify-locked`, `verify-outcome-mismatch`, or a sanitized read category such as `invalid-order`), `failureDetail` (which pending-bracket gate rejected the book: book shape, parent shape, missing child, unpriced child, order scope or child link) and `failureRoute` (the read route, when a read itself failed). The Trading Diagnostics `verify-failure` event carries the same `cause`, `gate` and `route`. None contain provider text, identifiers or prices.
+- Motivation: the first ORDER-05a run stopped at verification with only "terminal evidence was not verified". The trace had no `verify-end`, so the adapter read may have thrown before any bracket check ran. The gate names come from the same single function that admits the book (`pendingBracketCheck`), so they cannot drift from the verifier. No verification rule was relaxed and nothing is retried or cleaned up.
+- The server's saved-result whitelist now accepts these fields plus `suspendedChildOrders`, `previousOrderQuantity`, `currentOrderQuantity` and the trailing tick fields the client already emitted; unknown values still drop only the result, never the scenario JSON.
+
 ## Practice scenario JSON is remembered again
 
 - The automated Practice test input restores the last scenario JSON after closing the dialog, refreshing, restarting RR Metrics or updating the container. It stays editable and never starts a scenario by itself.

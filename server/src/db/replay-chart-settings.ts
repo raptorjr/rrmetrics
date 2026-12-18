@@ -153,6 +153,8 @@ const scenarioOps=['marketEntry','marketClose','limitEntry','limitMove','limitIn
 const scenarioEntryOps=['limitEntry','stopEntry','trailEntry'],scenarioMoveOps=['limitMove','stopMove','trailMove'],scenarioBracketOps=['bracketLimitEntry','bracketStopEntry'];
 const scenarioRoutes=['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/searchById','Order/searchOpen','Order/search','Trade/search','Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract','Auth/loginKey'];
 const scenarioOutcomes=['filled','flat-confirmed','working','modified','cancelled','native-unit-filled','native-unit-moved','native-target-filled','protected-reduced','protected-flat-confirmed','cancelled-with-linked-orders'];
+// Fixed local failure categories exported by the client runner; never provider text.
+const scenarioFailureReasons=['account-book','native-readiness','native-book','native-pairs','quantity','pair-prices','coordinated-book','target-exit','native-move','account-not-flat','position','limit-order','limit-price','stop-order','stop-price','pending-size','trail-order','trail-price','pending-bracket-book','pending-bracket-price','compile-unclassified','scenario-book-changed','reviewed-book-changed','trailing-market-changed','trailing-order-changed','confirmation-expired','authorization-unavailable','verify-not-acknowledged','verify-no-result','verify-locked','verify-outcome-mismatch','verify-scope','verify-step-mismatch','bracket-cancel-unverified','bracket-book-shape','bracket-parent-shape','bracket-child-missing','bracket-child-unpriced','bracket-order-scope','bracket-child-link','bracket-parent-mismatch','bracket-distance-mismatch','bracket-book-valid','read-unclassified','invalid-page','scope-or-duplicate','invalid-position','invalid-order','invalid-row','account-or-book','contract-or-age','http','scope-not-ready','timeout','network','cancelled','invalid-json','provider-rejected','native-query-validation','child-evidence-unavailable','incomplete-open-book','account-unavailable','reservation','execution-locked','unknown'];
 const scenarioPending=['working','target-not-known-working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','unacknowledged'];
 const scenarioNumber=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1000000;
 function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreference|null{
@@ -180,7 +182,7 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
  const validResult=(result:unknown):Record<string,unknown>|null=>{
  if(!object(result)||Object.keys(result).some(k=>!['schema','name','status','message','steps','durationMs','lateVerification'].includes(k))||result.schema!=='rr-practice-automated-result-v1'||result.name!==plan.name||!['passed','stopped'].includes(String(result.status))||typeof result.message!=='string'||result.message.length>300||!scenarioNumber(result.durationMs)||result.durationMs<0||!Array.isArray(result.steps)||result.steps.length>steps.length)return null;
  if(result.status==='passed'&&result.steps.length!==steps.length)return null;
- const numeric=['previewMs','preflightMs','authorizationMs','providerMs','verificationAttempts','verificationMs','previousQuantity','currentQuantity','workingOrders','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','requests','totalMs'];
+ const numeric=['previewMs','preflightMs','authorizationMs','providerMs','verificationAttempts','verificationMs','previousQuantity','currentQuantity','previousOrderQuantity','currentOrderQuantity','suspendedChildOrders','expectedTrailTicks','actualTrailTicks','workingOrders','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','requests','totalMs'];
  for(let i=0;i<result.steps.length;i++){
   const row=result.steps[i];if(!object(row)||row.step!==i+1||row.operation!==steps[i].op||!['passed','stopped'].includes(String(row.status))||row.status==='stopped'&&(result.status==='passed'||i!==result.steps.length-1))return null;
   for(const [key,value] of Object.entries(row)){
@@ -189,6 +191,8 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
    if(['acknowledged','locked','targetRepricedWorking'].includes(key)&&typeof value==='boolean')continue;
    if(key==='targetPendingReason'&&typeof value==='string'&&scenarioPending.includes(value))continue;
    if(key==='outcome'&&typeof value==='string'&&scenarioOutcomes.includes(value))continue;
+   if((key==='failureReason'||key==='failureDetail')&&typeof value==='string'&&scenarioFailureReasons.includes(value))continue;
+   if(key==='failureRoute'&&typeof value==='string'&&scenarioRoutes.includes(value))continue;
    if(key==='failureStage'&&typeof value==='string'&&['compile','preview','confirmation','submission','verification'].includes(value))continue;
    if(key==='requestsByRoute'&&object(value)&&Object.entries(value).every(([route,n])=>scenarioRoutes.includes(route)&&scenarioNumber(n)&&Number.isSafeInteger(n)&&n>=0))continue;
    return null;
