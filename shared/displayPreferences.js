@@ -1,7 +1,11 @@
 const DEFAULT_DISPLAY=Object.freeze({dateFormat:'auto',timeFormat:'12h',timeZone:'auto'});
 const DATE_FORMATS=['auto','dmy-dot','dmy-slash','mdy-slash','ymd-dash'];
 const DISPLAY_KEYS={dateFormat:'rrmetrics_date_format',timeFormat:'rrmetrics_time_format',timeZone:'rrmetrics_time_zone'};
+// Optional, default off: shows developer and test controls (owner decision 2026-12-18).
+// Rows saved before it existed stay valid and read as false.
+const OPTIONAL_DISPLAY=Object.freeze({developerTools:false});
 function validDisplayField(key,value){
+ if(key==='developerTools')return typeof value==='boolean';
  if(key==='dateFormat')return DATE_FORMATS.includes(value);
  if(key==='timeFormat')return value==='12h'||value==='24h';
  if(key==='timeZone'){
@@ -15,7 +19,8 @@ function validateDisplayPreferences(input){
  if(!input||typeof input!=='object'||Array.isArray(input))return null;
  const fields=Object.keys(DEFAULT_DISPLAY);
  if(!fields.every(key=>validDisplayField(key,input[key])))return null;
- return Object.fromEntries(fields.map(key=>[key,input[key]]));
+ if(Object.keys(OPTIONAL_DISPLAY).some(key=>input[key]!==undefined&&!validDisplayField(key,input[key])))return null;
+ return {...Object.fromEntries(fields.map(key=>[key,input[key]])),...Object.fromEntries(Object.entries(OPTIONAL_DISPLAY).map(([key,fallback])=>[key,input[key]??fallback]))};
 }
 function readLegacyDisplay(storage){
  const result={...DEFAULT_DISPLAY};let found=false;
