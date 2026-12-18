@@ -1,3 +1,9 @@
+## PERF-01a: journal sync names contracts without a provider lookup
+
+- A ProjectX sync no longer calls `Contract/searchById` for every recently traded contract. The journal ticker is the contract ID's root (`CON.F.US.MGC.G27` -> `MGC`), which is what the lookup produced after stripping the month/year suffix from the provider name (`MGCG7`), and what the stream import already used.
+- One shared helper (`projectXContractTicker` / `projectXContractRoot` in `ProjectXTradeIdentity.ts`) serves REST sync and stream import. Position identity, reconstruction and deduplication are unchanged; the ticker is display data.
+- A failed lookup used to store the full contract ID as the ticker; that case now gets the root too.
+
 ## PERF-00: communication benchmark (before/after measurement)
 
 - New `scripts/perf/communication-benchmark.cjs` runs the real server of one or more checkouts against a loopback fake TopstepX (`scripts/perf/fake-topstepx.cjs`) and reports provider calls/min (tab open and closed, split account mirror vs charts/archive), fast-baseline wait, market tick latency, three-chart load time and client traffic. The fake implements no order routes; any order call fails the run.

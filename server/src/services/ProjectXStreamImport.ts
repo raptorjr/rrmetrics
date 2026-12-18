@@ -1,6 +1,6 @@
 import type {Db} from '../db/connection';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
-import {normalizeProjectXTradeLeg} from './ProjectXTradeIdentity';
+import {normalizeProjectXTradeLeg,projectXContractRoot} from './ProjectXTradeIdentity';
 import {reconcileProjectXHistory} from './ProjectXSync';
 import {createHash} from 'node:crypto';
 const stores=new WeakSet<Db>();
@@ -71,13 +71,13 @@ export function appendStreamTrade(db:Db,owner:string,source:string,leg:ProjectXT
   if(latest&&(!last||Date.parse(leg.creationTimestamp)<Date.parse(last.creationTimestamp)||Date.parse(leg.creationTimestamp)===Date.parse(last.creationTimestamp)&&leg.id<=last.id))return false;
   const account=settings[String(leg.accountId)];
   if(!account||!['evaluation','xfa','live_funded','other'].includes(account.type)||typeof account.accountName!=='string'||!account.accountName.trim()||account.type==='live_funded'&&leg.fillId===null)return false;
-  const contract=/^CON\.F\.US\.([A-Z0-9]+)\.[A-Z][0-9]+$/.exec(leg.contractId);if(!contract)return false;
+  const root=projectXContractRoot(leg.contractId);if(!root)return false;
   const names=new Map<number,string>();
   for(const [id,s] of Object.entries(settings) as [string,any][])if(s&&typeof s.accountName==='string')names.set(Number(id),s.displayName?.trim()||s.accountName);
   // Use the same raw-leg identity, reconstruction and position writer as
   // REST. Append-only mode rolls back on ambiguity or a changed old row.
   return db.transaction(()=>{
-   const result=reconcileProjectXHistory(db,owner,source,[leg],names,{[leg.contractId]:contract[1]},scale,!!m.is_eval,accounts,new Set(overrides),settings,true);
+   const result=reconcileProjectXHistory(db,owner,source,[leg],names,{[leg.contractId]:root},scale,!!m.is_eval,accounts,new Set(overrides),settings,true);
    if(result.warnings.length)throw Error('Stream reconstruction incomplete');
    db.prepare('INSERT OR IGNORE INTO projectx_stream_unverified VALUES(?,?,?)').run(source,leg.accountId,leg.id);
    if(result.newTradesImported)db.prepare('UPDATE projectx_stream_import_state SET revision=revision+1 WHERE source_id=?').run(source);

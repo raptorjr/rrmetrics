@@ -14,6 +14,7 @@ import { getDb } from '../db/connection';
 import {liveProviderEnabled,setLiveProviderEnabled} from '../db/live-preferences';
 import {backgroundProjectXImports} from '../services/ProjectXBackgroundImport';
 import {readImportWake} from '../services/ProjectXImportWake';
+import {projectXContractTicker} from '../services/ProjectXTradeIdentity';
 import {streamImportRevision,verifyStreamLegs,clearStreamImport,invalidateStreamImport} from '../services/ProjectXStreamImport';
 
 type HonoEnv = {
@@ -542,27 +543,12 @@ projectx.post(
         fullyRefreshedOrderAccountIds,
       );
 
+      // Tickers come from the contract ID (CON.F.US.MGC.G27 -> MGC), the same
+      // root the stream import uses; no per-contract provider lookup.
       const contractNames: Record<string, string> = {};
-      const recentContractIds = new Set(allTrades.map(trade => trade.contractId));
-      const contractIds = [...new Set([...mergedTrades.values()].map(trade => trade.contractId))];
-      await Promise.all(contractIds.map(async contractId => {
-        if (!recentContractIds.has(contractId)) {
-          contractNames[contractId] = contractId.split('.')[3] || contractId;
-          return;
-        }
-        try {
-          const contract = await api.searchContract(token, contractId);
-          if (!contract) {
-            contractNames[contractId] = contractId;
-            return;
-          }
-          const name = contract.name || contractId;
-          contractNames[contractId] = name.replace(/[A-Z]\d+$/i, '').toUpperCase() || name.toUpperCase();
-        } catch (error) {
-          if(error instanceof ProjectXBudgetError)throw error;
-          contractNames[contractId] = contractId;
-        }
-      }));
+      for (const contractId of new Set([...mergedTrades.values()].map(trade => trade.contractId))) {
+        contractNames[contractId] = projectXContractTicker(contractId);
+      }
 
       const result = reconcileProjectXHistory(
         db,
