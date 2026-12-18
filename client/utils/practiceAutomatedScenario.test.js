@@ -5,7 +5,7 @@ const {createPracticeExecution,preparePracticeCommand}=require('./projectxPracti
 const accountId=17,contractId='CON.F.US.MGC.G27',account={id:accountId,name:'PRACTICE',canTrade:true,isVisible:true,simulated:true};
 const empty=()=>({accountId,contractId,accounts:[account],activeContract:true,tickSize:.1,orders:[],positions:[]});
 const pending=JSON.stringify({schema:'rr-practice-automated-v1',name:'Limit lifecycle',steps:[{op:'limitEntry',side:'buy',offsetTicks:100},{op:'limitMove',offsetTicks:150},{op:'limitCancel'}]});
-function fixture(source=SAMPLE,{onSend,onPreview,onRead,foreign=false,mark=()=>3700,trailDelta=0}={}){
+function fixture(source=SAMPLE,{onSend,onPreview,onRead,foreign=false,mark=()=>3700,trailDelta=0,nativeAttested=false,bracketFault=null}={}){
  let state=empty(),evidence=null,at=1000,runner,auth=true,operation=null;
  const sent=[],trace=createTradingRecorder({wall:()=>at,mono:()=>at}),now=()=>at;
  if(foreign)state={...state,positions:[{id:1,accountId,contractId:'CON.F.US.MNQ.Z26',type:1,size:1,averagePrice:3700}]};
@@ -16,14 +16,22 @@ function fixture(source=SAMPLE,{onSend,onPreview,onRead,foreign=false,mark=()=>3
   const row={id:42,accountId,contractId,type:body.type??1,side:body.side??0,size:body.size??1,fillVolume:0,status:1,limitPrice:body.limitPrice,stopPrice:body.stopPrice,trailPrice:reportedTrail,updateTimestamp:new Date(at).toISOString()};
   if(route==='Order/place'){
    if(body.type===2){evidence={...row,status:2,fillVolume:1,filledPrice:3700,customTag:body.customTag};state={...empty(),positions:[{id:8,accountId,contractId,type:body.side===0?1:2,size:1,averagePrice:3700}]};}
+   else if(body.stopLossBracket){
+    evidence=row;const price=body.type===1?body.limitPrice:body.stopPrice,sl=body.stopLossBracket,target=body.takeProfitBracket;
+    const child=(id,type)=>({id,accountId,contractId,type,side:1-row.side,size:1,fillVolume:0,status:8,parentOrderId:row.id,updateTimestamp:row.updateTimestamp});
+    const children=[{...child(43,sl.type),linkedOrderId:44,...(sl.type===5?{trailPrice:Math.abs(sl.ticks*.1)}:{stopPrice:Number((price+sl.ticks*.1).toFixed(1))})},{...child(44,1),linkedOrderId:43,limitPrice:Number((price+target.ticks*.1).toFixed(1))}];
+    if(bracketFault==='missing')children.pop();if(bracketFault==='unpriced')children[1].limitPrice=null;
+    state={...empty(),orders:[row,...children]};
+    if(bracketFault==='activate'){evidence={...row,status:2,fillVolume:1,filledPrice:price};state={...empty(),positions:[{id:8,accountId,contractId,type:row.side===0?1:2,size:1,averagePrice:price}],orders:children.map(o=>({...o,status:1}))};}
+   }
    else{evidence=row;state={...empty(),orders:[row]};}
   }else if(route==='Order/modify'){evidence={...evidence,...(body.limitPrice!==undefined?{limitPrice:body.limitPrice}:{}),...(body.stopPrice!==undefined?{stopPrice:body.stopPrice}:{}),...(body.trailPrice!==undefined?{trailPrice:reportedTrail}:{}),...(body.size!==undefined?{size:body.size}:{}),updateTimestamp:row.updateTimestamp};state={...empty(),orders:[evidence]};}
-  else if(route==='Order/cancel'){evidence={...evidence,status:3,updateTimestamp:row.updateTimestamp};state=empty();}
+  else if(route==='Order/cancel'){const children=state.orders.filter(o=>o.parentOrderId===evidence.id);evidence={...evidence,status:3,updateTimestamp:row.updateTimestamp,...(children.length?{relatedEvidence:children.slice(0,bracketFault==='missingTerminal'?1:children.length).map(o=>({...o,status:3,updateTimestamp:row.updateTimestamp}))}:{})};state=bracketFault==='orphan'?{...empty(),orders:children.slice(0,1)}:empty();}
   else if(route==='Position/closeContract')state=empty();
   await onSend?.({runner,route,body,state,setState:v=>{state=v;}});
   return {success:true,errorCode:0,orderId:42};
  }});
- runner=createAutomatedScenario({source,trace,clock:now,mark,active:()=>auth,setOperation:x=>{operation=x;},adapter:{locked:engine.locked,readBook:read,preview:async action=>{const ticket=await engine.preview(action);onPreview?.({runner,setState:v=>{state=v;}});return ticket;},submitReviewed:engine.confirmPracticeCommand,reconcile:()=>engine.reconcile({release:true}),diagnostic:engine.diagnostic}});
+ runner=createAutomatedScenario({source,trace,clock:now,mark,nativeAttested,active:()=>auth,setOperation:x=>{operation=x;},adapter:{locked:engine.locked,readBook:read,preview:async action=>{const ticket=await engine.preview(action);onPreview?.({runner,setState:v=>{state=v;}});return ticket;},submitReviewed:engine.confirmPracticeCommand,reconcile:()=>engine.reconcile({release:true}),diagnostic:engine.diagnostic}});
  return {runner,sent,trace,engine,revoke:()=>{auth=false;},state:()=>state};
 }
 test('automated plan is finite immutable data, starts and ends flat and rejects extra fields',()=>{
@@ -145,4 +153,36 @@ test('trailing plan, book, distance and market guard reject unsafe variants befo
  assert.equal(scenarioBookKey({...book,orders:[{...o,trailPrice:100.1}]}),null);
  let price=3700;const f=fixture(trailPlan(),{mark:()=>price,onPreview:()=>{price=3711;}});
  assert.equal((await f.runner.run()).status,'stopped');assert.deepEqual(f.sent,[]);
+});
+
+const attachedPlan=(kind='Limit',stopKind='fixed',side='buy')=>JSON.stringify({schema:'rr-practice-automated-v1',name:'Pending attached '+kind+' '+stopKind,steps:[{op:'bracket'+kind+'Entry',side,offsetTicks:100,stopKind,stopTicks:200,targetTicks:300},{op:'bracketCancel'}]});
+test('attached pending bracket lifecycle verifies priced suspended children and cancels only the parent for fixed and trailing SL, both entry types and sides',async()=>{
+ for(const kind of ['Limit','Stop'])for(const stopKind of ['fixed','trailing'])for(const side of ['buy','sell']){
+  const requests=[],f=fixture(attachedPlan(kind,stopKind,side),{nativeAttested:true,onSend:({body})=>requests.push(body)});
+  const result=await f.runner.run();assert.equal(result.status,'passed',JSON.stringify(result));
+  assert.deepEqual(f.sent,['Order/place','Order/cancel']);assert.equal(requests[0].type,kind==='Limit'?1:4);assert.equal(requests[0].size,1);
+  const dir=side==='buy'?1:-1;assert.deepEqual(requests[0].stopLossBracket,{type:stopKind==='fixed'?4:5,ticks:-dir*200});assert.deepEqual(requests[0].takeProfitBracket,{type:1,ticks:dir*300});
+  assert.deepEqual(requests[1],{accountId,orderId:42});
+  assert.deepEqual(result.steps.map(r=>r.suspendedChildOrders),[2,0]);assert.deepEqual(result.steps.map(r=>r.currentOrderQuantity),[1,0]);
+ }
+});
+test('pending attached plan requires native attestation, exact scope and finite place-then-cancel sequence',async()=>{
+ const {usesNativeScenario}=require('./practiceAutomatedScenario');const p=parseAutomatedScenario(attachedPlan());
+ assert.equal(usesNativeScenario(p),true);assert.equal(usesNativeScenario(parseAutomatedScenario(pending)),false);
+ const f=fixture(attachedPlan());assert.equal((await f.runner.run()).status,'stopped');assert.equal(f.sent.length,0);
+ for(const steps of [[{...p.steps[0],quantity:2},p.steps[1]],[{...p.steps[0],stopTicks:5},p.steps[1]],[p.steps[0],{op:'limitMove',offsetTicks:150},p.steps[1]],[p.steps[0],{op:'limitCancel'}]])assert.throws(()=>parseAutomatedScenario(JSON.stringify({...p,steps})));
+});
+test('missing or unpriced suspended child or unexpected activation stops without sending parent cancellation',async()=>{
+ for(const bracketFault of ['missing','unpriced','activate']){
+  const f=fixture(attachedPlan(),{nativeAttested:true,bracketFault});
+  assert.equal((await f.runner.run()).status,'stopped');assert.deepEqual(f.sent,['Order/place']);
+ }
+});
+test('changed suspended child book stops before cancellation; missing terminal proof or orphan prevents a pass',async()=>{
+ const f=fixture(attachedPlan(),{nativeAttested:true,onPreview:({setState})=>{if(f.sent.length===1){const b=f.state();setState({...b,orders:b.orders.map(o=>o.id===44?{...o,limitPrice:o.limitPrice+1}:o)});}}});
+ assert.equal((await f.runner.run()).status,'stopped');assert.deepEqual(f.sent,['Order/place']);
+ for(const bracketFault of ['missingTerminal','orphan']){
+  const g=fixture(attachedPlan(),{nativeAttested:true,bracketFault});
+  assert.equal((await g.runner.run()).status,'stopped');assert.deepEqual(g.sent,['Order/place','Order/cancel']);
+ }
 });

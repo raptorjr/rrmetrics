@@ -1,5 +1,5 @@
 const tradingTrace=require('../../utils/tradingDiagnostics');
-const {createAutomatedScenario,parseAutomatedScenario,pendingScenarioExitKey,lateScenarioResult,SAMPLE}=require('../../utils/practiceAutomatedScenario');
+const {createAutomatedScenario,parseAutomatedScenario,usesNativeScenario,pendingScenarioExitKey,lateScenarioResult,SAMPLE}=require('../../utils/practiceAutomatedScenario');
 const PracticeAutomatedScenarioPanel=require('./PracticeAutomatedScenarioPanel');
 const React=require('react');
 const {useState,useRef,useEffect,useLayoutEffect}=React;
@@ -261,7 +261,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   if(!s||!c||running.current||settlingRef.current||s.locked()||!canManage||!ticketPrefsReady||!workspaceVisible||document.visibilityState!=='visible'||tradingTrace.isRecording()||compactMode||position||orders.length)return;
   let run;
   try{
-   const plan=parseAutomatedScenario(source),native=plan.steps.some(s=>s.op==='nativeEntry');
+   const plan=parseAutomatedScenario(source),native=usesNativeScenario(plan);
    if(native?!(instrument==='MGC'&&nativeEnabled&&nativeEntryConfirmed):nativeEnabled)throw Error('Scenario mode mismatch.');
    run=createAutomatedScenario({source,nativeAttested:native&&nativeEntryConfirmed,trace:tradingTrace,setOperation:v=>{traceOperation.current=v;},
     active:()=>controller.current===c&&!c.signal.aborted&&session.current===s&&scope.current?.workspaceVisible===true&&scope.current?.accountId===accountId&&scope.current?.contractId===contractId&&deviceAuth?.has()&&document.visibilityState==='visible',

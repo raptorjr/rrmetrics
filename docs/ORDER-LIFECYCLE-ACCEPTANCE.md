@@ -1,6 +1,6 @@
 # Practice order lifecycle acceptance
 
-Status (2026-12-18): **development / mock-tested; not provider accepted.** The Stop Market runner extension `ae70580` passed all five CI jobs (run 50182371576). The next extension covers quantity amendments and trailing entries. Do not treat the mocked transport as evidence that the provider supports a particular operation.
+Status (2026-12-18): **development / mock-tested; not provider accepted.** The Stop Market runner extension `ae70580` passed all five CI jobs (run 50182371576). The next extensions cover quantity amendments, trailing entries, and pending attached-parent cancellation. Do not treat the mocked transport as evidence that the provider supports a particular operation.
 
 Use the existing locally initiated **Automated Practice test** panel, only on the owner's personally selected, eligible Practice account and exact active delivery. Disable native brackets for these ordinary scenarios. Start flat and free of every working/suspended order, verify that state in TopstepX, keep RR in the foreground, and run one reviewed JSON plan once. Pending orders can fill unexpectedly; the owner retains control and monitors TopstepX. No background execution, replay, auto-cleanup, or live/Combine/XFA/funded-account use. If the run stops, inspect the provider state before any further test. Do not rerun an uncertain action. This procedure does not authorize a provider mutation or deployment.
 
@@ -28,9 +28,23 @@ One unlinked trailing entry, one new market-relative level, cancellation. Provid
 {"schema":"rr-practice-automated-v1","name":"Trailing entry lifecycle","steps":[{"op":"trailEntry","side":"buy","offsetTicks":100},{"op":"trailMove","offsetTicks":150},{"op":"trailCancel"}]}
 ```
 
+## ORDER-05 — Native pending bracket parent cancellation
+
+Enable the existing fixed native TP + SL ticket capability and explicitly attest **Auto OCO** in TopstepX, on MGC Practice only. The scenario specifies its own fixed/trailing stop kind and positive distances; the saved normal native-entry distances are not used. Verify one unfilled parent and two explicitly parent-linked, zero-fill, correctly priced suspended children. Cancel **only** the parent, then require exact terminal cancellation evidence for both children plus an independent flat account-wide read. Do not amend an attached parent, cancel a child, or deliberately trigger the entry. Fixtures cover both sides, limit/stop parents and fixed/trailing stops. For the first provider batch, these two complementary scenarios exercise both entry types and both stop kinds; expand only if evidence requires it.
+
+```json
+{"schema":"rr-practice-automated-v1","name":"Native pending limit with fixed SL","steps":[{"op":"bracketLimitEntry","side":"buy","offsetTicks":100,"stopKind":"fixed","stopTicks":200,"targetTicks":300},{"op":"bracketCancel"}]}
+```
+
+```json
+{"schema":"rr-practice-automated-v1","name":"Native pending stop with trailing SL","steps":[{"op":"bracketStopEntry","side":"buy","offsetTicks":100,"stopKind":"trailing","stopTicks":200,"targetTicks":300},{"op":"bracketCancel"}]}
+```
+
+Current authoritative bracket reconciliation requires priced suspended children. Earlier provider stream captures included transient unpriced status-8 children before activation of market parents; this does not establish how a resting parent appears in the direct account book. If the direct book has unpriced or missing children, a parent fills, or any child remains after cancellation, the scenario stops. Do not infer protection or relax verification. The owner inspects TopstepX and resolves the actual state; no automatic cleanup or re-run.
+
 ## Evidence and gates
 
 - Record exact deployed revision and its five green CI jobs before practical testing; then paste the reviewed finite JSON into RR. Return Copy test result and, if stopped, the sanitized Trading Diagnostics trace. No credentials, account identifiers, raw positions/orders or personal P/L in GitHub.
 - Expect one mutation per operation, exact acknowledgement and matching authoritative result before the next mutation. Final independent account-wide empty-book check is mandatory. Record ordinary price/size and trailing outcomes independently rather than assuming parity.
 - Results report pending contract quantity and requested/observed trailing distance ticks; native position quantity remains a separate field. Provider evidence outranks fixture expectations; if a mismatch occurs, stop and investigate, not automatic retry or relaxed validation.
-- Pending native attached bracket cancellation / activation and trailing native exit lifecycle are separate acceptance scopes. Do not use the ordinary pending scenarios with attached brackets. Activation and suspended-child topology require a separately verified plan; pending-parent amendment remains unsupported pending evidence.
+- Pending native activation and the active trailing native exit lifecycle remain separate acceptance scopes. Do not use ordinary pending scenarios with attached brackets. Fixed-group inspection already accepts exact filled parent types 1/2/4 once the complete fixed child topology is verified, but that is not evidence of real pending activation. Pending-parent amendment remains unsupported pending evidence. Native trailing exits use a different amendment path and must not be assumed to support fixed-group close.
