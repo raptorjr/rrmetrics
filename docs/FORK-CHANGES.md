@@ -1,3 +1,9 @@
+## Practice scenario JSON is remembered again
+
+- The automated Practice test input restores the last scenario JSON after closing the dialog, refreshing, restarting RR Metrics or updating the container. It stays editable and never starts a scenario by itself.
+- Root cause: the server's preference validator knew only the original ten scenario operations, so saving any stop, trailing, quantity-resize or pending-bracket scenario was rejected and the previous JSON or the sample came back. The server now accepts the same operation vocabulary as the client parser, and a test fails if the two drift apart.
+- The scenario source is stored and restored whenever it is valid. A diagnostic result that is missing, mismatched or in a shape the server does not recognise is dropped on its own (stored as no result) instead of discarding the JSON. Provider identifiers and unrecognised result fields are still never stored.
+
 ## Short ATR readings on desktop and mobile
 
 - Keep short readings such as 2.1 visible in collapsed and expanded panes. Only the parenthesized historical reading disappears after mouse exit or touch release. TradeCanvas 824be2d checks for actual overflow before hiding a narrow value. Instrument formatting and calculation periods are unchanged.
