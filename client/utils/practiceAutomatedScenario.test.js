@@ -233,3 +233,29 @@ test('ordinary reviewed trailing controls also keep stable facts exact without r
   }
  }
 });
+
+test('a stopped bracket verification reports a fixed gate for the failed check, never provider data',async()=>{
+ const {pendingBracketCheck,VERIFY_REASONS,BRACKET_GATES}=require('./practiceAutomatedScenario');
+ const expected={missing:['verify-locked','bracket-book-shape'],unpriced:['verify-locked','bracket-child-unpriced'],activate:['verify-outcome-mismatch','bracket-book-shape']};
+ for(const [bracketFault,[reason,detail]] of Object.entries(expected)){
+  const f=fixture(attachedPlan(),{nativeAttested:true,bracketFault});
+  const result=await f.runner.run(),row=result.steps.at(-1);
+  assert.equal(result.status,'stopped');assert.equal(row.failureStage,'verification');
+  assert.ok(VERIFY_REASONS.includes(row.failureReason));assert.ok(BRACKET_GATES.includes(row.failureDetail));
+  assert.equal(row.failureReason,reason,bracketFault);assert.equal(row.failureDetail,detail,bracketFault);
+  const trace=f.trace.report().events.find(e=>e.event==='verify-failure');
+  assert.equal(trace.reason,'unverified-step');assert.equal(trace.cause,reason);assert.equal(trace.gate,detail);
+  assert.deepEqual(f.sent,['Order/place']);
+ }
+ // The reported gate comes from the same check that admits the book.
+ assert.equal(pendingBracketCheck({accountId,contractId,activeContract:true,tickSize:.1,positions:[],orders:[]}).gate,'bracket-book-shape');
+});
+test('a verification read that throws is reported by its sanitized category and route, not as a bare unverified step',async()=>{
+ const f=fixture(attachedPlan(),{nativeAttested:true,onRead:({sent})=>{if(sent.length===1)throw Object.assign(Error('Practice order state unavailable.'),{providerReadRoute:'Order/v2/query',secret:'BEARER abc'});}});
+ const result=await f.runner.run(),row=result.steps.at(-1);
+ assert.equal(result.status,'stopped');assert.equal(row.failureStage,'verification');
+ assert.equal(row.failureReason,'invalid-order');assert.equal(row.failureRoute,'Order/v2/query');assert.equal(row.failureDetail,undefined);
+ const text=JSON.stringify([result,f.trace.report()]);assert.ok(!text.includes('BEARER')&&!text.includes('abc'));
+ const t=f.trace.report().events.find(e=>e.event==='verify-failure');assert.equal(t.cause,'invalid-order');assert.equal(t.route,'Order/v2/query');
+ assert.deepEqual(f.sent,['Order/place']);
+});

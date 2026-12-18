@@ -42,6 +42,8 @@ Enable the existing fixed native TP + SL ticket capability and explicitly attest
 
 Current authoritative bracket reconciliation requires priced suspended children. Earlier provider stream captures included transient unpriced status-8 children before activation of market parents; this does not establish how a resting parent appears in the direct account book. If the direct book has unpriced or missing children, a parent fills, or any child remains after cancellation, the scenario stops. Do not infer protection or relax verification. The owner inspects TopstepX and resolves the actual state; no automatic cleanup or re-run.
 
+ORDER-05a owner run (fixed SL, limit parent, MGC Practice): the parent was acknowledged and the stream showed one working parent plus two suspended children without price fields, but verification stopped with "terminal evidence was not verified"; no `verify-end` event was recorded, so the failing check is not yet identified. A TopstepX screenshot of the same setup showed both child levels. The owner closed the orders manually in TopstepX. **Not accepted.** The runner now exports the failing gate (see FORK-CHANGES), so the next owner run of ORDER-05a will identify it. Do not change the verifier until that evidence is in.
+
 ## Evidence and gates
 
 - Record exact deployed revision and its five green CI jobs before practical testing; then paste the reviewed finite JSON into RR. Return Copy test result and, if stopped, the sanitized Trading Diagnostics trace. No credentials, account identifiers, raw positions/orders or personal P/L in GitHub.

@@ -302,3 +302,19 @@ test('every Practice scenario operation the client accepts survives a save and r
   assert.equal(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario?.source,edited);
  }finally{db.close();}
 });
+
+test('a stopped Practice scenario result with fixed failure categories is saved, and an unknown category is dropped without losing the JSON',()=>{
+ const source=JSON.stringify({schema:'rr-practice-automated-v1',name:'bracket diag',steps:[{op:'bracketLimitEntry',side:'buy',offsetTicks:100,stopKind:'fixed',stopTicks:200,targetTicks:300},{op:'bracketCancel'}]});
+ const row=(extra:Record<string,unknown>)=>({step:1,operation:'bracketLimitEntry',status:'stopped',acknowledged:true,locked:true,currentOrderQuantity:0,previousOrderQuantity:0,suspendedChildOrders:2,failureStage:'verification',...extra});
+ const result=(extra:Record<string,unknown>)=>({schema:'rr-practice-automated-result-v1',name:'bracket diag',status:'stopped',message:'Provider acknowledged the operation, but terminal evidence was not verified. Check TopstepX; no mutation retry or cleanup.',durationMs:1200,steps:[row(extra)]});
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  const owner='diag-owner';db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run(owner,owner+'@example.test','','2026-01-01');
+  const good=result({failureReason:'verify-locked',failureDetail:'bracket-child-unpriced',failureRoute:'Order/v2/query'});
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:good}})?.practiceScenario,{source,result:good});
+  const readRow=result({failureReason:'invalid-order',failureRoute:'Order/v2/query'});
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:readRow}})?.practiceScenario,{source,result:readRow});
+  for(const bad of [{failureReason:'Provider said BEARER abc'},{failureReason:'verify-locked',failureDetail:'free text'},{failureReason:'verify-locked',failureRoute:'Order/place/../x'}])
+   assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:result(bad)}})?.practiceScenario,{source,result:null});
+ }finally{db.close();}
+});

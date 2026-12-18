@@ -5,6 +5,7 @@ const {nativeCloseState,nativeCloseUnitAction,nativeCloseBookKey}=require('./pra
 const {targetPriceValid}=require('./practiceNativeGroupClose');
 const {bracketChildrenMatch,signedBracketFields}=require('./practiceNativeBrackets');
 const {distanceTicks,trailLevelTicks,standaloneTrailReviewKey,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');
+const {verificationFailure}=require('./practiceQuietVerification');
 const SCHEMA='rr-practice-automated-v1',MAX_MS=60000;
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const SAFE_PENDING_REASONS=new Set(['working','target-not-known-working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','unacknowledged']);
@@ -137,15 +138,20 @@ function parseAutomatedScenario(source){
 // A pending native parent is not an active position or an active bracket.
 // Admit only its isolated, exactly linked, priced suspended book. The
 // entry reconciler separately verifies the requested distances.
-function pendingBracketBook(b){
- if(!b||b.activeContract!==true||!Array.isArray(b.positions)||b.positions.length!==0||!Array.isArray(b.orders)||b.orders.length!==3||new Set(b.orders.map(o=>o?.id)).size!==3)return null;
+function pendingBracketCheck(b){
+ if(!b||b.activeContract!==true||!Array.isArray(b.positions)||b.positions.length!==0||!Array.isArray(b.orders)||b.orders.length!==3||new Set(b.orders.map(o=>o?.id)).size!==3)return {gate:'bracket-book-shape'};
  const parents=b.orders.filter(o=>o?.parentOrderId==null),parent=parents[0];
- if(parents.length!==1||!parent||![1,4].includes(parent.type)||![0,1].includes(parent.side)||![1,6].includes(parent.status)||parent.linkedOrderId!=null||!positive(parent.type===1?parent.limitPrice:parent.stopPrice))return null;
+ if(parents.length!==1||!parent||![1,4].includes(parent.type)||![0,1].includes(parent.side)||![1,6].includes(parent.status)||parent.linkedOrderId!=null||!positive(parent.type===1?parent.limitPrice:parent.stopPrice))return {gate:'bracket-parent-shape'};
  const children=b.orders.filter(o=>o!==parent),target=children.find(o=>o?.type===1),sl=children.find(o=>[4,5].includes(o?.type));
- if(!target||!sl||!positive(target.limitPrice)||!(sl.type===4?positive(sl.stopPrice):distanceTicks(sl.trailPrice,b.tickSize)!==null&&distanceTicks(sl.trailPrice,b.tickSize)<=MAX_TRAIL_TICKS))return null;
- if(b.orders.some(o=>!o||!id(o.id)||o.accountId!==b.accountId||o.contractId!==b.contractId||o.size!==1||o.fillVolume!==0)||children.some(o=>o.parentOrderId!==parent.id||o.status!==8||o.side!==1-parent.side)||target.linkedOrderId!=null&&target.linkedOrderId!==sl.id||sl.linkedOrderId!=null&&sl.linkedOrderId!==target.id)return null;
- return {parent,children};
+ if(!target||!sl)return {gate:'bracket-child-missing'};
+ if(!positive(target.limitPrice)||!(sl.type===4?positive(sl.stopPrice):distanceTicks(sl.trailPrice,b.tickSize)!==null&&distanceTicks(sl.trailPrice,b.tickSize)<=MAX_TRAIL_TICKS))return {gate:'bracket-child-unpriced'};
+ if(b.orders.some(o=>!o||!id(o.id)||o.accountId!==b.accountId||o.contractId!==b.contractId||o.size!==1||o.fillVolume!==0))return {gate:'bracket-order-scope'};
+ if(children.some(o=>o.parentOrderId!==parent.id||o.status!==8||o.side!==1-parent.side)||target.linkedOrderId!=null&&target.linkedOrderId!==sl.id||sl.linkedOrderId!=null&&sl.linkedOrderId!==target.id)return {gate:'bracket-child-link'};
+ return {view:{parent,children}};
 }
+// Single source of truth: the diagnostic gate name comes from the same
+// checks that admit the book, so it can never disagree with the verifier.
+function pendingBracketBook(b){return pendingBracketCheck(b).view??null;}
 function scenarioBookKey(b){
  if(!b||b.activeContract!==true||!id(b.accountId)||typeof b.contractId!=='string'||!positive(b.tickSize)||!Array.isArray(b.positions)||!Array.isArray(b.orders)||b.positions.length>1||b.orders.length>4)return null;
  if(b.positions.length&&b.orders.length){
@@ -246,6 +252,34 @@ function compileStep(step,book,mark,{nativeAttested=false}={}){
  }
  return {action:{...action,scenarioBookKey:key},limit};
 }
+// Fixed local categories only. Never export provider text, IDs or prices.
+const BRACKET_GATES=Object.freeze(['bracket-book-shape','bracket-parent-shape','bracket-child-missing','bracket-child-unpriced','bracket-order-scope','bracket-child-link','bracket-parent-mismatch','bracket-distance-mismatch','bracket-book-valid']);
+const VERIFY_REASONS=Object.freeze(['verify-not-acknowledged','verify-no-result','verify-locked','verify-outcome-mismatch','verify-scope','verify-step-mismatch','bracket-cancel-unverified',...BRACKET_GATES]);
+// Adapter read failures reuse the already sanitized categories of
+// verificationFailure(); anything else is exported only as 'read-unclassified'.
+const READ_REASONS=Object.freeze(['invalid-page','scope-or-duplicate','invalid-position','invalid-order','invalid-row','account-or-book','contract-or-age','http','scope-not-ready','timeout','network','cancelled','invalid-json','provider-rejected','native-query-validation','child-evidence-unavailable','incomplete-open-book','account-unavailable','reservation','execution-locked','unknown']);
+const READ_ROUTES=Object.freeze(['Account/search','Contract/searchById','Order/v2/query','Order/searchOpen','Order/searchById','Position/searchOpen','Trade/search','Order/search']);
+function verificationGate(step,before,v,ack,action){
+ const bracketEntry=bracketPendingOp(step.op)&&step.op!=='bracketCancel';
+ const detail=bracketEntry&&v?.state?(pendingBracketCheck(v.state).gate??'bracket-book-valid'):null;
+ const out=reason=>({reason,detail});
+ if(ack?.acknowledged!==true)return out('verify-not-acknowledged');
+ if(!v)return out('verify-no-result');
+ if(v.locked!==false)return out('verify-locked');
+ if(v.outcome!==OUTCOMES[step.op])return out('verify-outcome-mismatch');
+ if(bracketEntry){
+  const c=pendingBracketCheck(v.state);if(c.gate)return out(c.gate);
+  const type=step.op==='bracketLimitEntry'?1:4,side=step.side==='buy'?0:1,field=type===1?'limitPrice':'stopPrice',{parent}=c.view;
+  return out(parent.id!==ack.orderId||parent.type!==type||parent.side!==side||parent[field]!==action.price?'bracket-parent-mismatch':!scenarioBookKey(v.state)||!sameScope(before,v.state)?'verify-scope':'bracket-distance-mismatch');
+ }
+ if(step.op==='bracketCancel')return out('bracket-cancel-unverified');
+ return out(!scenarioBookKey(v.state)||!sameScope(before,v.state)?'verify-scope':'verify-step-mismatch');
+}
+function verificationFailureFields(e){
+ if(e?.verifyReason&&VERIFY_REASONS.includes(e.verifyReason))return {reason:e.verifyReason,detail:BRACKET_GATES.includes(e.verifyDetail)?e.verifyDetail:null,route:null};
+ const f=verificationFailure(e,0);
+ return {reason:READ_REASONS.includes(f.reason)?f.reason:'read-unclassified',detail:null,route:READ_ROUTES.includes(f.route)?f.route:null};
+}
 function verifiedStep(step,before,after,ack,action){
  if(!scenarioBookKey(after)||!sameScope(before,after))return false;
  if(bracketPendingOp(step.op)){
@@ -332,7 +366,7 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
      if(typeof details.targetRepricedWorking==='boolean')row.targetRepricedWorking=details.targetRepricedWorking;
      tally(row);publish('running',result?.locked?'Waiting for authoritative verification of step '+(i+1)+'.':'Checking step '+(i+1)+' evidence.');
     }});
-    if(ack?.acknowledged!==true||v?.locked!==false||v.outcome!==OUTCOMES[step.op]||!verifiedStep(step,book,v.state,ack,action))stop('Unexpected or unverified outcome. Inspect TopstepX.');
+    if(ack?.acknowledged!==true||v?.locked!==false||v.outcome!==OUTCOMES[step.op]||!verifiedStep(step,book,v.state,ack,action)){const g=verificationGate(step,book,v,ack,action);throw Object.assign(Error('Unexpected or unverified outcome. Inspect TopstepX.'),{verifyReason:g.reason,verifyDetail:g.detail});}
     row.status='passed';row.outcome=v.outcome;row.verificationMs=Math.round(clock()-verifyAt);tally(row);
     book=v.state;phase='between';publish('running','Step '+(i+1)+' verified.');check();
    }
@@ -340,7 +374,7 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
    if(!empty(end)||!sameScope(scope,end))stop('Final independent empty-book check failed.');
    final=publish('passed','All steps verified; complete account flat and order-free.');
   }catch(e){
-   const row=rows.at(-1);if(row?.status==='running'){row.status='stopped';row.failureStage=stage;if(stage==='compile')row.failureReason=Object.hasOwn(COMPILE_REASONS,e?.message)?COMPILE_REASONS[e.message]:'compile-unclassified';else if(['preview','submission'].includes(stage)&&Object.hasOwn(REVIEW_FAILURE_REASONS,e?.message))row.failureReason=REVIEW_FAILURE_REASONS[e.message];tally(row);if(stage==='preview')trace.record('preview-error',{operation:currentOperation,reason:row.failureReason??'preflight-stopped'});if(stage==='submission')trace.record('submit-error',{operation:currentOperation,reason:row.failureReason??'unverified-step'});if(stage==='verification')trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step'});}
+   const row=rows.at(-1);if(row?.status==='running'){row.status='stopped';row.failureStage=stage;if(stage==='compile')row.failureReason=Object.hasOwn(COMPILE_REASONS,e?.message)?COMPILE_REASONS[e.message]:'compile-unclassified';else if(['preview','submission'].includes(stage)&&Object.hasOwn(REVIEW_FAILURE_REASONS,e?.message))row.failureReason=REVIEW_FAILURE_REASONS[e.message];tally(row);if(stage==='preview')trace.record('preview-error',{operation:currentOperation,reason:row.failureReason??'preflight-stopped'});if(stage==='submission')trace.record('submit-error',{operation:currentOperation,reason:row.failureReason??'unverified-step'});if(stage==='verification'){const f=verificationFailureFields(e);row.failureReason=f.reason;if(f.detail)row.failureDetail=f.detail;if(f.route)row.failureRoute=f.route;trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step',cause:f.reason,gate:f.detail??undefined,route:f.route??undefined});}}
    // Only known fixed messages; never export provider error strings or IDs.
    final=publish('stopped',stopped?'Stopped by owner. Check TopstepX.':row?.status==='stopped'&&row.acknowledged&&stage==='verification'?(row.operation==='nativeExit'&&(row.targetRepricedWorking===true||row.targetPendingReason==='working')?'Target remains working with protection at the last check. Run stopped; check TopstepX. RR will not retry or resume.':'Provider acknowledged the operation, but terminal evidence was not verified. Check TopstepX; no mutation retry or cleanup.'):'Run stopped during '+stage+'. Check TopstepX and the diagnostic report; no automatic retry or cleanup.');
   }finally{
@@ -359,4 +393,4 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
 }
 const SAMPLE=JSON.stringify({schema:SCHEMA,name:'Market entry and close baseline',steps:[{op:'marketEntry',side:'buy'},{op:'marketClose'}]},null,2);
 const COORDINATED_SAMPLE=JSON.stringify({schema:SCHEMA,name:'Coordinated market reduction and close (P2)',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedReduction'},{op:'coordinatedClose'}]},null,2);
-module.exports={SCENARIO_OPS:Object.freeze(Object.keys(ROUTES)),usesNativeScenario,pendingScenarioExitKey,lateScenarioResult,parseAutomatedScenario,scenarioBookKey,compileStep,createAutomatedScenario,SAMPLE,COORDINATED_SAMPLE,MAX_MS};
+module.exports={pendingBracketCheck,VERIFY_REASONS,BRACKET_GATES,READ_REASONS,SCENARIO_OPS:Object.freeze(Object.keys(ROUTES)),usesNativeScenario,pendingScenarioExitKey,lateScenarioResult,parseAutomatedScenario,scenarioBookKey,compileStep,createAutomatedScenario,SAMPLE,COORDINATED_SAMPLE,MAX_MS};
