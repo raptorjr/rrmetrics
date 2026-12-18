@@ -70,18 +70,20 @@ const ENCODINGS={
  'distance in ticks':({stopTicks})=>stopTicks
 };
 
+// VARIANT (signed): the signed distance verifies on both sides; on a buy (Sell
+// child) the unsigned positive value is now refused like every other encoding.
 for(const side of ['buy','sell']){
- test(`ORDER-07 ${side}: the real engine verifies a positive unsigned trailing distance and leaves the book open`,async()=>{
-  const {result,step,gw}=await runOrder07({side,trail:ENCODINGS['positive distance price']});
+ test(`ORDER-07 ${side}: the real engine verifies a signed trailing distance and leaves the book open`,async()=>{
+  const {result,step,gw}=await runOrder07({side,trail:ENCODINGS['signed distance price']});
   assert.equal(result.status,'passed');assert.match(result.message,/still open/);
   assert.equal(gw.mutations().length,1);
-  assert.equal(step.trailChildSign,'positive');assert.equal(step.trailChildTicks,200);
+  assert.equal(step.trailChildSign,side==='buy'?'negative':'positive');assert.equal(step.trailChildTicks,200);
   assert.equal(step.trailChildStopOffsetTicks,side==='buy'?-203:203);assert.equal(step.targetChildOffsetTicks,side==='buy'?300:-300);
   assert.equal(step.stopLinksTarget,false);assert.equal(step.targetLinksStop,true);
  });
  // A sell entry's SL is a Buy child, whose signed distance is positive and so
- // identical to the unsigned case above; only the buy side can tell them apart.
- for(const name of side==='buy'?['signed distance price','absent','distance in ticks']:['absent','distance in ticks']){
+ // identical to the unsigned case; only the buy side can tell them apart.
+ for(const name of side==='buy'?['positive distance price','absent','distance in ticks']:['absent','distance in ticks']){
   test(`ORDER-07 ${side}: a ${name} trailPrice stays locked with one mutation and records fixed child evidence`,async()=>{
    const {result,step,gw}=await runOrder07({side,trail:ENCODINGS[name]});
    assert.equal(result.status,'stopped');assert.equal(step.failureReason,'verify-locked');
