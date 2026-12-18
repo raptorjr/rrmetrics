@@ -196,3 +196,24 @@ test('native entry first complete book supplies prior working children; final ma
   assert.equal(reads,mode==='early'?3:2);
  }
 });
+test('a marketable limit native entry is authorized only from a flat book and accepted only for an exact filled limit parent with exact live children',()=>{
+ for(const short of [false,true]){
+  const f=fixture(short,0),price=short?3770:3790;
+  const action={...f.action,type:'limit',price},parent={...f.added.parent,type:1,limitPrice:price};
+  const command=preparePracticeCommand(action,f.original);
+  assert.equal(command.body.type,1);assert.equal(command.body.limitPrice,price);assert.equal(command.nativeUnitEntry,true);
+  const ack={...f.ack,command},evidence={...f.evidence,entry:parent};
+  assert.ok(assessUnit(ack,f.after,evidence));
+  assert.equal(assessUnit(ack,f.after,{...evidence,entry:{...parent,type:2}}),null);
+  assert.equal(assessUnit(ack,f.after,{...evidence,entry:{...parent,status:1,fillVolume:0}}),null);
+  assert.equal(assessUnit(ack,f.after,{...evidence,entry:{...parent,fillVolume:0}}),null);
+  assert.equal(assessUnit(ack,{...f.after,orders:f.after.orders.map(o=>o.type===1?{...o,limitPrice:o.limitPrice+.1}:o)},evidence),null);
+  assert.equal(assessUnit(ack,{...f.after,orders:f.after.orders.map(o=>o.type===4?{...o,stopPrice:o.stopPrice+.1}:o)},evidence),null);
+  assert.equal(assessUnit(ack,{...f.after,orders:f.after.orders.map(o=>({...o,linkedOrderId:null}))},evidence),null);
+  assert.equal(assessUnit(ack,{...f.after,orders:f.after.orders.slice(1)},evidence),null);
+  assert.throws(()=>preparePracticeCommand({...action,price:price+.05},f.original),/./);
+  assert.throws(()=>preparePracticeCommand({...action,price:undefined},f.original),/./);
+  assert.throws(()=>preparePracticeCommand(action,f.after),/./);
+  const g=fixture(short,1);assert.throws(()=>preparePracticeCommand({...g.action,type:'limit',price},g.original),/./);
+ }
+});

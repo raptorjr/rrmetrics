@@ -149,7 +149,7 @@ function validatePracticeConfirmations(value:unknown):PracticeConfirmations|null
 
 // Historical diagnostic data only; this preference cannot authorize execution.
 export interface PracticeScenarioPreference { source:string; result:Record<string,unknown>|null }
-const scenarioOps=['marketEntry','marketClose','limitEntry','limitMove','limitIncrease','limitDecrease','limitCancel','stopEntry','stopMove','stopIncrease','stopDecrease','stopCancel','trailEntry','trailMove','trailCancel','bracketLimitEntry','bracketStopEntry','bracketCancel','nativeEntry','nativeMove','nativeExit','coordinatedReduction','coordinatedClose'];
+const scenarioOps=['marketEntry','marketClose','limitEntry','limitMove','limitIncrease','limitDecrease','limitCancel','stopEntry','stopMove','stopIncrease','stopDecrease','stopCancel','trailEntry','trailMove','trailCancel','bracketLimitEntry','bracketStopEntry','bracketCancel','nativeEntry','nativeFillEntry','nativeMove','nativeExit','coordinatedReduction','coordinatedClose'];
 const scenarioEntryOps=['limitEntry','stopEntry','trailEntry'],scenarioMoveOps=['limitMove','stopMove','trailMove'],scenarioBracketOps=['bracketLimitEntry','bracketStopEntry'];
 const scenarioRoutes=['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/searchById','Order/searchOpen','Order/search','Trade/search','Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract','Auth/loginKey'];
 const scenarioOutcomes=['filled','flat-confirmed','working','modified','cancelled','native-unit-filled','native-unit-moved','native-target-filled','protected-reduced','protected-flat-confirmed','cancelled-with-linked-orders'];
@@ -165,7 +165,7 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
  // Store only the finite scenario vocabulary, never arbitrary provider fields.
  for(const step of steps){
   if(!object(step)||typeof step.op!=='string'||!scenarioOps.includes(step.op))return null;
-  const keys=step.op==='nativeEntry'?['op','side','stopTicks','targetTicks']:step.op==='nativeMove'?['op','exitKind','offsetTicks']:step.op==='marketEntry'?['op','side']:scenarioEntryOps.includes(step.op)?['op','side','offsetTicks']:scenarioMoveOps.includes(step.op)?['op','offsetTicks']:scenarioBracketOps.includes(step.op)?['op','side','offsetTicks','stopKind','stopTicks','targetTicks']:['op'];
+  const keys=step.op==='nativeEntry'?['op','side','stopTicks','targetTicks']:step.op==='nativeFillEntry'?['op','side','offsetTicks','stopTicks','targetTicks']:step.op==='nativeMove'?['op','exitKind','offsetTicks']:step.op==='marketEntry'?['op','side']:scenarioEntryOps.includes(step.op)?['op','side','offsetTicks']:scenarioMoveOps.includes(step.op)?['op','offsetTicks']:scenarioBracketOps.includes(step.op)?['op','side','offsetTicks','stopKind','stopTicks','targetTicks']:['op'];
   if(Object.keys(step).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(step,k)))return null;
   if(keys.includes('side')&&step.side!=='buy'&&step.side!=='sell'||keys.includes('exitKind')&&step.exitKind!=='target'&&step.exitKind!=='stop'||keys.includes('stopKind')&&step.stopKind!=='fixed'&&step.stopKind!=='trailing')return null;
   for(const key of keys.filter(k=>k.endsWith('Ticks'))){const n=step[key],offset=key==='offsetTicks';if(!scenarioNumber(n)||!Number.isSafeInteger(n)||n<(offset?50:100)||n>(offset?200:500))return null;}
