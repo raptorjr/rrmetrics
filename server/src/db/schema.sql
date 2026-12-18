@@ -894,6 +894,111 @@ CREATE TABLE IF NOT EXISTS csv_provider_help (
  PRIMARY KEY(user_id,provider)
 );
 
+-- CSV PROVENANCE SCHEMA BEGIN (TopstepX production, phase 1)
+-- Storage only. Existing journals are not backfilled or modified here.
+-- The source account key is the adapter's existing immutable source identity
+-- (TopstepX: exact source_name, scoped to the profile). The importer must
+-- validate/pin the current physical account using its existing binding rules.
+CREATE TABLE IF NOT EXISTS csv_import_batches (
+ id TEXT PRIMARY KEY NOT NULL,
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ provider TEXT NOT NULL CHECK(length(provider)>0),
+ source_account_key TEXT NOT NULL CHECK(length(source_account_key)>0),
+ format TEXT NOT NULL CHECK(length(format)>0),
+ filename TEXT NOT NULL CHECK(length(filename) BETWEEN 1 AND 255
+   AND instr(filename,'/')=0 AND instr(filename,char(92))=0 AND instr(filename,char(0))=0),
+ content_sha256 TEXT NOT NULL CHECK(length(content_sha256)=64 AND content_sha256 NOT GLOB '*[^0-9a-f]*'),
+ byte_count INTEGER NOT NULL CHECK(typeof(byte_count)='integer' AND byte_count>0),
+ normalized_sha256 TEXT NOT NULL CHECK(length(normalized_sha256)=64 AND normalized_sha256 NOT GLOB '*[^0-9a-f]*'),
+ adapter_version TEXT NOT NULL CHECK(length(adapter_version)>0),
+ mapping_sha256 TEXT NOT NULL CHECK(length(mapping_sha256)=64 AND mapping_sha256 NOT GLOB '*[^0-9a-f]*'),
+ source_row_count INTEGER NOT NULL CHECK(typeof(source_row_count)='integer' AND source_row_count>0),
+ status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','excluded')),
+ imported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ excluded_at TEXT,
+ CHECK((status='active' AND excluded_at IS NULL) OR (status='excluded' AND excluded_at IS NOT NULL)),
+ -- Excluded files keep the same identity, so automatic scanning cannot create
+ -- another batch for a removed file. A deliberate restore uses the same batch.
+ UNIQUE(user_id,provider,source_account_key,content_sha256),
+ UNIQUE(id,user_id,provider,source_account_key,format)
+);
+CREATE INDEX IF NOT EXISTS idx_csv_import_batches_scope
+ ON csv_import_batches(user_id,provider,source_account_key,status,imported_at);
+
+-- A provider record identity is not a file fingerprint or a new trade identity.
+-- Retain distinct accepted observations (e.g. Working then Filled) so exclusion
+-- can later replay the existing adapter precedence from surviving evidence.
+-- A protected version represents pre-provenance history, not an invented file.
+CREATE TABLE IF NOT EXISTS csv_source_record_versions (
+ id TEXT PRIMARY KEY NOT NULL,
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ provider TEXT NOT NULL CHECK(length(provider)>0),
+ source_account_key TEXT NOT NULL CHECK(length(source_account_key)>0),
+ format TEXT NOT NULL CHECK(length(format)>0),
+ record_key TEXT NOT NULL CHECK(length(record_key)>0),
+ payload_sha256 TEXT NOT NULL CHECK(length(payload_sha256)=64 AND payload_sha256 NOT GLOB '*[^0-9a-f]*'),
+ payload_json TEXT NOT NULL CHECK(json_valid(payload_json) AND json_type(payload_json)='object'),
+ protected_pre_provenance INTEGER NOT NULL DEFAULT 0 CHECK(protected_pre_provenance IN (0,1)),
+ UNIQUE(user_id,provider,source_account_key,format,record_key,payload_sha256),
+ UNIQUE(id,user_id,provider,source_account_key,format)
+);
+
+-- Every logical source row (CSV header = row 1) has one normalized version.
+-- The redundant scope columns enable composite foreign keys: an owner,
+-- account, provider or format cannot borrow another scope's evidence.
+CREATE TABLE IF NOT EXISTS csv_batch_records (
+ batch_id TEXT NOT NULL,
+ source_record_version_id TEXT NOT NULL,
+ user_id TEXT NOT NULL,
+ provider TEXT NOT NULL,
+ source_account_key TEXT NOT NULL,
+ format TEXT NOT NULL,
+ source_row INTEGER NOT NULL CHECK(typeof(source_row)='integer' AND source_row>=2),
+ PRIMARY KEY(batch_id,source_row),
+ FOREIGN KEY(batch_id,user_id,provider,source_account_key,format)
+   REFERENCES csv_import_batches(id,user_id,provider,source_account_key,format) ON DELETE CASCADE,
+ FOREIGN KEY(source_record_version_id,user_id,provider,source_account_key,format)
+   REFERENCES csv_source_record_versions(id,user_id,provider,source_account_key,format)
+);
+CREATE INDEX IF NOT EXISTS idx_csv_batch_records_version
+ ON csv_batch_records(source_record_version_id);
+
+-- Composite parent keys are required by SQLite to enforce alias ownership and
+-- connection scoping. Both include an already-unique primary key, so no existing
+-- row can conflict with these additive indexes.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_csv_alias_broker_owner
+ ON broker_connections(owner,id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_csv_alias_trade_owner_connection
+ ON trades(user_id,broker_connection_id,id,projectx_trade_id);
+
+-- For a CSV-first journal row later matched with API evidence. The API key is
+-- the exact existing ProjectXSync projectionId (px:<connection>:px:<account>:
+-- <contract>:<first trade id>). Its FK also verifies the target row's stored
+-- ProjectX ID, so an alias cannot claim a different matched account or position.
+-- No new match is implied solely by an alias candidate. Future import/sync code
+-- must verify existing reconciliation evidence before writing/using an alias.
+-- Never cascade-delete a journal trade from an alias or a batch. An alias
+-- cannot disappear just because a batch was excluded; deleting the referenced
+-- trade or connection requires explicit resolution of the alias first.
+CREATE TABLE IF NOT EXISTS csv_projectx_position_aliases (
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ broker_connection_id TEXT NOT NULL,
+ account_id INTEGER NOT NULL CHECK(typeof(account_id)='integer' AND account_id>0),
+ api_projection_id TEXT NOT NULL CHECK(
+   substr(api_projection_id,1,length('px:'||broker_connection_id||':px:'||account_id||':'))=
+     'px:'||broker_connection_id||':px:'||account_id||':'
+   AND length(api_projection_id)>length('px:'||broker_connection_id||':px:'||account_id||':')),
+ journal_trade_id TEXT NOT NULL CHECK(substr(journal_trade_id,1,4)='tsx:' AND length(journal_trade_id)>4),
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ PRIMARY KEY(user_id,broker_connection_id,account_id,api_projection_id),
+ UNIQUE(journal_trade_id),
+ FOREIGN KEY(user_id,broker_connection_id)
+   REFERENCES broker_connections(owner,id),
+ FOREIGN KEY(user_id,broker_connection_id,journal_trade_id,api_projection_id)
+   REFERENCES trades(user_id,broker_connection_id,id,projectx_trade_id)
+);
+-- CSV PROVENANCE SCHEMA END
+
 CREATE TABLE IF NOT EXISTS economic_calendar_preferences (
  user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
  filters_json TEXT NOT NULL, feed_enabled INTEGER NOT NULL DEFAULT 0
