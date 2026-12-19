@@ -1,0 +1,243 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import {Hono} from 'hono';
+import type {Env,AuthContext} from '../bindings';
+import csvRoutes from '../routes/csv-test';
+import {importTopstepFiles} from './TopstepFileProvenance';
+import {importTopstep,hasCsvBinding} from './TopstepJournal';
+import {changeTopstepBatch} from './TopstepBatchHistory';
+import {listTopstepBatches} from './TopstepBatchEvidence';
+import {reconcileProjectXHistory} from './ProjectXSync';
+import type {ProjectXTradeLeg} from './ProjectXReconstruction';
+
+const {account,trades,orders,order,opening,partial,closing}=require('../../../scripts/fixtures/topstep-csv.cjs');
+const {recognize}=require('../../../client/utils/csvImportSandbox');
+const {adapters}=require('../../../client/utils/topstepCsvAdapter');
+const conn='fixture-connection',contractId='CON.F.US.MGC.H25',apiId='px:'+conn+':px:44:'+contractId+':1';
+const leg=(id:number,time:string,side:number,price:number,size:number,profitAndLoss:number|null):ProjectXTradeLeg=>
+ ({id,accountId:44,contractId,creationTimestamp:'2025-02-03T09:00:'+time+'Z',side,price,size,profitAndLoss,
+  fees:0.5,commissions:0.25,voided:false,orderId:id,fillId:id});
+const legs=[leg(1,'00.110',0,200,1,null),leg(2,'00.820',0,200,2,null),
+ leg(3,'10.590',1,202,1,20),leg(4,'20.100',1,205,2,100)];
+const later=[leg(5,'30.000',0,210,1,null),leg(6,'40.000',1,212,1,20)];
+const upload=(name:string,csv:string)=>({name,base64:Buffer.from(csv).toString('base64')});
+const all=(db:Database.Database,sql:string,...args:any[])=>db.prepare(sql).all(...args) as any[];
+const one=(db:Database.Database,sql:string,...args:any[])=>db.prepare(sql).get(...args) as any;
+const count=(db:Database.Database,table:string)=>one(db,'SELECT count(*) n FROM '+table).n as number;
+const sync=(db:Database.Database,input:ProjectXTradeLeg[]=legs,append=false)=>
+ reconcileProjectXHistory(db,'owner',conn,input,new Map([[44,'Friendly']]),{[contractId]:'MGC'},1,false,[44],new Set(),{},append);
+const body=(files:ReturnType<typeof upload>[],name=account,costs:any={})=>({sourceAccount:name,feeMode:'separate',costs,files});
+function save(db:Database.Database,files=[upload('sole.csv',trades)],name=account,costs:any={},user='owner'){
+ const b=body(files,name,costs);
+ return importTopstepFiles(db,user,{...b,token:importTopstepFiles(db,user,b).token},true);
+}
+function batch(db:Database.Database,file='sole.csv',name=account,user='owner'){
+ return listTopstepBatches(db,user,name).find(b=>b.filename===file)!.id;
+}
+const request=(action:'exclude'|'restore',name=account)=>({sourceAccount:name,action});
+const preview=(db:Database.Database,file='sole.csv',action:'exclude'|'restore'='exclude')=>
+ changeTopstepBatch(db,'owner',batch(db,file),request(action));
+function apply(db:Database.Database,file='sole.csv',action:'exclude'|'restore'='exclude',confirmedFeeMode?:string){
+ return changeTopstepBatch(db,'owner',batch(db,file),{...request(action),token:preview(db,file,action).token,confirmedFeeMode},true);
+}
+function connect(db:Database.Database){
+ db.prepare("INSERT INTO broker_connections(id,owner,broker) VALUES(?,'owner','projectx')").run(conn);
+ db.prepare('INSERT INTO projectx_connections(id,broker_connection_id,account_settings) VALUES(?,?,?)')
+  .run('child',conn,JSON.stringify({44:{accountName:account,displayName:'Friendly'}}));
+}
+function withDb(fn:(db:Database.Database)=>void){
+ const db=new Database(':memory:');
+ try{
+  db.pragma('foreign_keys=ON');
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  for(const user of ['owner','other'])db.prepare('INSERT INTO profiles(id,email,password_hash) VALUES(?,?,?)').run(user,user+'@example.invalid','fixture');
+  fn(db);
+ }finally{db.close();}
+}
+
+test('sole tracked CSV file is removed and deliberately restored with the same journal identity; wrong-account recovery is isolated',()=>withDb(db=>{
+ save(db);
+ const id=one(db,'SELECT id FROM trades').id;
+ save(db,[upload('other.csv',trades)],'Correct fixture account',{},'other');
+ const original=db.serialize(),check=preview(db);
+ assert.equal(check.removed,1);
+ assert.equal(check.sourceRecordsRemoved,2);
+ assert.equal(check.effects[0].beforeNet,115.5);
+ assert.equal(check.effects[0].afterNet,null);
+ assert.deepEqual(db.serialize(),original);
+ assert.equal(apply(db).removed,1);
+ assert.equal(count(db,'trades'),1);
+ assert.equal(one(db,"SELECT records_json FROM topstep_csv_journals WHERE user_id='owner'").records_json,'[]');
+ assert.equal(one(db,"SELECT links_json FROM topstep_csv_journals WHERE user_id='owner'").links_json,'{}');
+ assert.equal(count(db,'csv_batch_records'),4);
+ assert.equal(listTopstepBatches(db,'owner',account)[0].status,'excluded');
+ assert.throws(()=>save(db),/excluded/);
+ save(db,[upload('correct.csv',trades)],'Correct fixture account');
+ assert.equal(count(db,'trades'),2);
+ assert.equal(apply(db,'sole.csv','restore').restored,1);
+ assert.equal(count(db,'trades'),3);
+ assert.equal(one(db,'SELECT manual_pl FROM trades WHERE id=?',id).manual_pl,115.5);
+ assert.equal(listTopstepBatches(db,'owner',account)[0].status,'active');
+ assert.equal(save(db).added,0);
+}));
+
+test('another file or protected pre-provenance records keep the journal row and annotations',()=>withDb(db=>{
+ const original={sourceAccount:account,feeMode:'separate',records:recognize(trades,adapters,{tradesAccount:account}).records};
+ importTopstep(db,'owner',{...original,token:importTopstep(db,'owner',original).token},true);
+ save(db,[upload('sole.csv',trades),upload('overlap.csv',trades+'\r\n')]);
+ const id=one(db,'SELECT id FROM trades').id;
+ db.prepare("UPDATE trades SET comments='Protected note' WHERE id=?").run(id);
+ assert.equal(apply(db).removed,0);
+ assert.equal(apply(db,'overlap.csv').removed,0);
+ assert.equal(one(db,'SELECT comments FROM trades WHERE id=?',id).comments,'Protected note');
+ assert.equal(apply(db,'sole.csv','restore').restored,0);
+ assert.equal(count(db,'trades'),1);
+}));
+
+test('overlapping tracked files retain exact position until the final membership disappears',()=>withDb(db=>{
+ save(db,[upload('sole.csv',trades),upload('other.csv',trades+'\r\n')]);
+ const original=one(db,'SELECT id FROM trades').id;
+ assert.equal(apply(db).removed,0);
+ assert.equal(one(db,'SELECT id FROM trades').id,original);
+ assert.equal(apply(db,'other.csv').removed,1);
+ assert.equal(count(db,'trades'),0);
+ assert.equal(apply(db,'sole.csv','restore').restored,1);
+ assert.equal(one(db,'SELECT id FROM trades').id,original);
+}));
+
+for(const first of ['csv','api'])test(first+'-first exact API position survives last-file exclusion, later sync and restore with notes',()=>withDb(db=>{
+ if(first==='csv')save(db);
+ connect(db);sync(db);
+ if(first==='api')save(db);
+ const id=one(db,'SELECT id FROM trades').id;
+ assert.equal(id.startsWith(first==='csv'?'tsx:':'px:'),true);
+ db.prepare("UPDATE trades SET comments='Keep note',screenshot='fixture' WHERE id=?").run(id);
+ db.prepare("INSERT INTO tags(id,user_id,name,color) VALUES('tag','owner','Review','#112233')").run();
+ db.prepare("INSERT INTO trade_tags(trade_id,tag_id) VALUES(?,'tag')").run(id);
+ db.prepare("INSERT INTO projectx_trade_reviews(broker_connection_id,account_id,position_key,execution_fingerprint,revision,review_json,updated_at) VALUES(?,44,?,'fixture',1,'{}','2026-12-18')")
+  .run(conn,'px:44:'+contractId+':1');
+ const initial=one(db,'SELECT * FROM trades WHERE id=?',id),checked=preview(db);
+ assert.equal(checked.removed,0);assert.equal(checked.keptApi,1);
+ assert.equal(checked.effects[0].beforeNet,117);
+ const raw=all(db,'SELECT * FROM projectx_trade_legs ORDER BY trade_id');
+ apply(db);
+ assert.deepEqual(one(db,'SELECT * FROM trades WHERE id=?',id),initial);
+ assert.deepEqual(all(db,'SELECT * FROM projectx_trade_legs ORDER BY trade_id'),raw);
+ assert.equal(count(db,'csv_projectx_position_aliases'),first==='csv'?1:0);
+ assert.ok(hasCsvBinding(db,'owner',conn,44));
+ sync(db,[]);
+ assert.equal(sync(db,later,true).newTradesImported,1);
+ assert.equal(count(db,'trades'),2);
+ assert.equal(apply(db,'sole.csv','restore').keptApi,1);
+ assert.deepEqual(one(db,'SELECT id,comments,screenshot,manual_pl,fees,commissions FROM trades WHERE projectx_trade_id=?',apiId),
+  {id,comments:'Keep note',screenshot:'fixture',manual_pl:117,fees:2,commissions:1});
+ assert.equal(count(db,'trade_tags'),1);assert.equal(count(db,'projectx_trade_reviews'),1);
+ assert.equal(count(db,'trades'),2);
+}));
+
+test('API-linked position with wholly missing fee component cannot retain removed CSV cost evidence',()=>withDb(db=>{
+ save(db);connect(db);sync(db,legs.map(l=>({...l,fees:null})));
+ const before=db.serialize();
+ assert.throws(()=>preview(db),/independent fee or commission/);
+ assert.deepEqual(db.serialize(),before);
+}));
+
+test('surviving partial fills or an Orders-only position without cost evidence block exclusion',()=>withDb(db=>{
+ save(db,[upload('sole.csv',trades),upload('orders.csv',orders(opening,partial,closing))]);
+ const before=db.serialize();
+ assert.throws(()=>preview(db),/overlap a changed position|lack required costs/);
+ assert.deepEqual(db.serialize(),before);
+}));
+
+test('configured costs keep an exact Orders position when reported Trades evidence is excluded',()=>withDb(db=>{
+ const costs={[JSON.stringify([account,'MGC'])]:{fee:0.75,commission:0.25}};
+ save(db,[upload('sole.csv',trades),upload('orders.csv',orders(opening,partial,closing))],account,costs);
+ const id=one(db,'SELECT id FROM trades').id;
+ const checked=preview(db);
+ assert.equal(checked.removed,0);assert.equal(checked.updated,1);
+ assert.equal(checked.effects[0].afterNet,114);
+ apply(db);
+ assert.equal(one(db,'SELECT id FROM trades').id,id);
+ assert.equal(one(db,'SELECT manual_pl FROM trades').manual_pl,114);
+ assert.equal(apply(db,'sole.csv','restore').updated,1);
+ assert.equal(one(db,'SELECT manual_pl FROM trades').manual_pl,115.5);
+}));
+
+test('dropping cost evidence while other nonzero-commission Trades remain requires confirmed interpretation',()=>withDb(db=>{
+ const lines=trades.split('\r\n');
+ const remaining=lines[0]+'\r\n'+lines[1].replace('trade-1','later').replace('09:00:00','09:00:30').replace('09:00:10','09:00:40');
+ save(db,[upload('sole.csv',trades),upload('remaining.csv',remaining)]);
+ const checked=preview(db);assert.equal(checked.confirmation,'separate');
+ const before=db.serialize();
+ assert.throws(()=>changeTopstepBatch(db,'owner',batch(db),{...request('exclude'),token:checked.token},true),/Confirm the remembered/);
+ assert.deepEqual(db.serialize(),before);
+ assert.equal(apply(db,'sole.csv','exclude','separate').removed,1);
+ assert.equal(count(db,'trades'),1);
+}));
+
+for(const [label,sql] of [
+ ['notes',"UPDATE trades SET comments='Personal note'"],
+ ['attachments',"UPDATE trades SET image_attachments='[\"fixture\"]'"],
+ ['screenshot',"UPDATE trades SET screenshot='fixture'"],
+ ['manual edit',"UPDATE trades SET manual_pl=321"],
+ ['tag',"INSERT INTO tags(id,user_id,name,color) VALUES('tag','owner','fixture','#112233'); INSERT INTO trade_tags SELECT id,'tag' FROM trades"],
+ ['other provider',"INSERT INTO tradezella_imported_trades(id,user_id,source_account_name,source_fingerprint,trade_id) SELECT 'mapping','owner','Other','fixture',id FROM trades"]
+])test('file-only position with '+label+' is not deleted',()=>withDb(db=>{
+ save(db);db.exec(sql);
+ const before=db.serialize();
+ assert.throws(()=>preview(db),/journal data|safe journal change/);
+ assert.deepEqual(db.serialize(),before);
+}));
+
+test('stale preview, wrong scope and injected status-write failure leave all data unchanged',()=>withDb(db=>{
+ save(db);
+ const checked=preview(db),id=batch(db);
+ assert.throws(()=>changeTopstepBatch(db,'other',id,request('exclude')),/not found/);
+ assert.throws(()=>changeTopstepBatch(db,'owner',id,request('exclude','Wrong account')),/not found/);
+ save(db,[upload('overlap.csv',trades+'\r\n')]);
+ const original=db.serialize();
+ assert.throws(()=>changeTopstepBatch(db,'owner',id,{...request('exclude'),token:checked.token},true),/preview changed/);
+ assert.deepEqual(db.serialize(),original);
+ apply(db,'overlap.csv');
+ const next=preview(db);
+ db.exec("CREATE TRIGGER reject_batch_change BEFORE UPDATE ON csv_import_batches BEGIN SELECT RAISE(ABORT,'fixture rollback'); END");
+ const before=db.serialize();
+ assert.throws(()=>changeTopstepBatch(db,'owner',id,{...request('exclude'),token:next.token},true),/fixture rollback/);
+ assert.deepEqual(db.serialize(),before);
+}));
+
+test('partial surviving filled Orders evidence cannot be silently discarded',()=>withDb(db=>{
+ save(db,[upload('sole.csv',trades),upload('partial.csv',orders(opening,partial))]);
+ const before=db.serialize();
+ assert.throws(()=>preview(db),/overlap a changed position/);
+ assert.deepEqual(db.serialize(),before);
+}));
+
+test('authenticated CSV routes expose scoped metadata and require current profile plus preview token',async()=>{
+ const db=new Database(':memory:');
+ try{
+  db.pragma('foreign_keys=ON');db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  db.prepare("INSERT INTO profiles(id,email,password_hash) VALUES('owner','fixture@example.invalid','fixture')").run();
+  save(db);
+  const app=new Hono<{Bindings:Env;Variables:AuthContext}>();
+  app.use('*',async(c,next)=>{c.set('db',db);c.set('user',{id:'owner',email:'fixture@example.invalid'});await next();});
+  app.route('/',csvRoutes);
+  const url='/api/csv/topstep/batches';
+  const listed=await app.request(url+'?sourceAccount='+encodeURIComponent(account));
+  assert.equal(listed.status,200);assert.equal(listed.headers.get('Cache-Control'),'no-store');
+  const list=await listed.json() as {batches:{id:string;filename:string}[]};
+  assert.equal(list.batches[0].filename,'sole.csv');assert.equal('payload_json' in list.batches[0],false);
+  const post=(step:string,body:unknown)=>app.request(url+'/'+list.batches[0].id+'/'+step,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  assert.equal((await post('preview',{...request('exclude'),profile:'other'})).status,409);
+  const before=db.serialize(),res=await post('preview',{...request('exclude'),profile:'owner'});
+  assert.equal(res.status,200);assert.deepEqual(db.serialize(),before);
+  const checked=await res.json() as {token:string;removed:number};assert.equal(checked.removed,1);
+  assert.equal((await post('apply',{...request('exclude'),profile:'owner',token:'stale'})).status,400);
+  assert.deepEqual(db.serialize(),before);
+  assert.equal((await post('apply',{...request('exclude'),profile:'owner',token:checked.token})).status,200);
+  assert.equal(count(db,'trades'),0);
+ }finally{db.close();}
+});
