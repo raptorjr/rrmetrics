@@ -14,7 +14,7 @@ A repeatable before/after measurement of how RR Metrics talks to TopstepX and to
    - the fast-baseline loop (`baseline:true`, 1 s between reads, `initial:true` until the first accepted baseline), as `maintainManagedBaseline` runs it;
    - the user event relay (`/api/live/mirror-events`);
    - the contract catalogue, then three markets' initial chart history at once;
-   - the market event stream for one contract.
+   - the market event stream for one contract, over the market WebSocket with SSE fallback like the client (the `Market stream transport` row shows which was used).
 5. Closes the tab abruptly (no explicit stop, like a phone) and keeps counting what the server still does on its own.
 6. Reopens the tab (like waking a phone) and measures how long until a fast baseline is accepted again.
 

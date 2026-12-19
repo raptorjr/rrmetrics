@@ -84,7 +84,24 @@ function client(port,cookie){
    req.on('error',()=>resolve(null));req.end(payload);
   });
  }
- return {post,stream,stats:()=>({requests,bytes,byPath})};
+ // WebSocket relay (as the client prefers it); resolves 'unavailable' if the
+ // upgrade or subscription fails before the first frame, so the caller can fall back.
+ function socket(pathname,body,onFrame,signal){
+  const WS=require('ws');
+  return new Promise(resolve=>{
+   let frames=0,done=false;const finish=v=>{if(!done){done=true;resolve(v);}};
+   const ws=new WS('ws://127.0.0.1:'+port+pathname,{origin:SITE.origin,headers:{Host:SITE.host,Cookie:cookie}});
+   const abort=()=>{try{ws.close();}catch{}finish(frames?'closed':'aborted');};
+   signal.addEventListener('abort',abort,{once:true});
+   ws.on('open',()=>{count(pathname,0,true);ws.send(JSON.stringify(body));});
+   ws.on('message',data=>{frames++;count(pathname,data.length,false);let json=null;try{json=JSON.parse(data.toString());}catch{}onFrame(json,performance.now());});
+   ws.on('unexpected-response',(_q,res)=>{if(process.env.RR_BENCH_TRACE)process.stderr.write('market socket HTTP '+res.statusCode+'\n');res.resume();finish('unavailable');});
+   ws.on('close',(code)=>{if(process.env.RR_BENCH_TRACE)process.stderr.write('market socket close '+code+' frames '+frames+'\n');});
+   ws.on('error',()=>finish(frames?'closed':'unavailable'));
+   ws.on('close',()=>finish(frames?'closed':'unavailable'));
+  });
+ }
+ return {post,stream,socket,stats:()=>({requests,bytes,byPath})};
 }
 function tradePrices(value,contractId,out=[]){
  if(Array.isArray(value)){for(const v of value)tradePrices(v,contractId,out);return out;}
@@ -172,7 +189,7 @@ async function runCheckout({label,dir},{active,idle,tradeLegs}){
   result.charts={markets:loads.length,allLoadedMs:round(Math.max(...loads.map(l=>l.doneAt))-chartStarted),throttled429:throttled,statuses:loads.map(l=>l.status)};
   // 5. Market stream for one contract: match unique trade prices to emission.
   const contractId=CONTRACTS[0].id,latencies=[];let connectedAt=null;const seen=new Set();
-  const market=c.stream('/api/live/market-events',{connectionId,contractIds:[contractId],transport:'websocket'},(frame,at)=>{
+  const onMarketFrame=(frame,at)=>{
    if(frame?.status==='connected'&&connectedAt===null){connectedAt=at;return;}
    if(connectedAt===null)return;
    for(const price of tradePrices(frame,contractId)){
@@ -180,7 +197,14 @@ async function runCheckout({label,dir},{active,idle,tradeLegs}){
     const emitted=fake.emitted.find(e=>e.contractId===contractId&&e.price===price);
     if(emitted&&emitted.at>=connectedAt)latencies.push(at-emitted.at);
    }
-  },signal);
+  };
+  // Like the client: market WebSocket first, SSE when it is unavailable.
+  let marketTransport='websocket';
+  const market=c.socket('/api/live/market-events-ws',{connectionId,contractIds:[contractId]},onMarketFrame,signal).then(r=>{
+   if(r!=='unavailable'||signal.aborted)return r;
+   marketTransport='sse';connectedAt=null;
+   return c.stream('/api/live/market-events',{connectionId,contractIds:[contractId],transport:'websocket'},onMarketFrame,signal);
+  });
   // Stream shadow check: one fixture order announced on the User Hub, one
   // whose event is dropped. Only the dropped one may be reported as missed.
   let fixtures=null;
@@ -193,7 +217,7 @@ async function runCheckout({label,dir},{active,idle,tradeLegs}){
   result.providerActive=restCalls(fake.calls,activeFrom,activeTo);
   const accepted=baselines.filter(b=>b.accepted).map(b=>b.ms);
   result.baseline={firstMs:round(firstBaseline),reads:baselines.length,accepted:accepted.length,medianMs:round(quantile(accepted,0.5)),p95Ms:round(quantile(accepted,0.95)),maxMs:round(accepted.length?Math.max(...accepted):null)};
-  result.marketTicks={samples:latencies.length,medianMs:round(quantile(latencies,0.5)),p95Ms:round(quantile(latencies,0.95)),maxMs:round(latencies.length?Math.max(...latencies):null)};
+  result.marketTicks={transport:marketTransport,samples:latencies.length,medianMs:round(quantile(latencies,0.5)),p95Ms:round(quantile(latencies,0.95)),maxMs:round(latencies.length?Math.max(...latencies):null)};
   result.client={requestsPerMinute:round(clientStats.requests/activeMinutes),kilobytesPerMinute:round(clientStats.bytes/1024/activeMinutes),managedPolls:pollStats.requests,byPath:Object.fromEntries(Object.entries(clientStats.byPath).map(([k,v])=>[k,{requestsPerMinute:round(v.requests/activeMinutes),kilobytesPerMinute:round(v.bytes/1024/activeMinutes)}])),fullPayloads:pollStats.fullPayloads,relayFrames:relayFrames.count};
   // 6. Tab closed without an explicit stop: what keeps running on its own?
   const idleFrom=Date.now();
@@ -235,6 +259,7 @@ const METRICS=[
  ['Fast baseline median (ms)','baseline.medianMs','lower'],
  ['Fast baseline p95 (ms)','baseline.p95Ms','lower'],
  ['Fast baselines accepted','baseline.accepted','higher'],
+ ['Market stream transport','marketTicks.transport','none'],
  ['Market tick median (ms)','marketTicks.medianMs','lower'],
  ['Market tick p95 (ms)','marketTicks.p95Ms','lower'],
  ['Three charts loaded (ms)','charts.allLoadedMs','lower'],
