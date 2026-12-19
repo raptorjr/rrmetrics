@@ -79,6 +79,11 @@ jobs:
             (cd "$RUNNER_TEMP/rr-base" && npm ci --no-audit --no-fund)
           fi
 
+      - name: Build app bundles
+        run: |
+          npm run build
+          if [ "${{ steps.base.outputs.same }}" = "false" ]; then (cd "$RUNNER_TEMP/rr-base" && npm run build); fi
+
       - name: Run benchmark
         env:
           ACTIVE: ${{ github.event.inputs.active_seconds || '120' }}
