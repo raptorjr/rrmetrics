@@ -1,3 +1,11 @@
+## PERF-03: Live stream reliability measurement (shadow check)
+
+- Observation only: nothing shown, nothing "current" and nothing tradable changes. Purpose: evidence for whether the 15 s REST freshness rule could safely be relaxed while the User Hub stream is healthy.
+- Topstep stream events have no sequence numbers, so a dropped event is invisible in the stream. `services/StreamShadowCheck.ts` therefore compares every completed REST read (before reconciliation) with what the stream alone showed: previous REST snapshot plus stream events (`LiveAccountReadModel` observer).
+- Findings: `order-missing`/`position-missing`/`trade-missing` (REST has it, the stream never sent it), `order-stale`/`position-stale` (stream showed an older state), `order-extra`/`position-extra` (stream still showed something REST no longer has). Ignored as in flight: changes from the last 1 s before the REST read started and entities the stream touched after that. Checks start only once the hub had been ready before the read. A finding the stream confirms within 30 s is `late`, otherwise `missed`; missed findings record how old the change was when REST caught it (provider timestamp; positions are untimed).
+- Stored per day and per finding (last 2000) in `live_stream_shadow_daily` / `live_stream_shadow_findings`; shown in Trading Diagnostics → Live stream reliability (`POST /api/live/stream-shadow`, own data, existing Live gate).
+- Communication benchmark: the fake TopstepX now creates two fixture orders, one announced on the User Hub and one whose event is dropped; the run reports stream checks, whether the dropped event was detected and false alarms (sandbox: detected 1, false alarms 0). No order routes involved.
+
 ## PERF-02: account reads when fresh state is needed, fewer when nobody watches
 
 - Unchanged safety rule: a managed account is current only while its last Topstep REST snapshot is at most ~15 s old, and the scheduled cadence while a browser is connected stays at 10 s. Trade history and management anchors are untouched.

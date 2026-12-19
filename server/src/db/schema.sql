@@ -916,3 +916,21 @@ CREATE TABLE IF NOT EXISTS economic_calendar_archive_state (
  user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
  last_import_ms INTEGER NOT NULL
 );
+
+-- Shadow measurement of Live User Hub stream reliability (observation only).
+CREATE TABLE IF NOT EXISTS live_stream_shadow_daily (
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
+ day TEXT NOT NULL,
+ counts_json TEXT NOT NULL,
+ PRIMARY KEY(user_id,connection_id,day)
+);
+CREATE TABLE IF NOT EXISTS live_stream_shadow_findings (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
+ detected_at INTEGER NOT NULL, kind TEXT NOT NULL, outcome TEXT NOT NULL,
+ account_id INTEGER NOT NULL, entity TEXT NOT NULL,
+ provider_at INTEGER, age_ms INTEGER, delay_ms INTEGER
+);
+CREATE INDEX IF NOT EXISTS live_stream_shadow_findings_recent ON live_stream_shadow_findings(user_id,connection_id,detected_at);

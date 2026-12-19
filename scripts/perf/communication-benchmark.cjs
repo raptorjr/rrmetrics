@@ -20,7 +20,8 @@ const http=require('node:http');
 const net=require('node:net');
 const os=require('node:os');
 const path=require('node:path');
-const {startFakeTopstepX,CONTRACTS}=require('./fake-topstepx.cjs');
+const {startFakeTopstepX,CONTRACTS,ACCOUNT}=require('./fake-topstepx.cjs');
+const ACCOUNT_ID=ACCOUNT.id;
 
 const MIRROR_ROUTES=['Account/search','Position/searchOpen','Order/searchOpen','Order/v2/query','Trade/search'];
 const SITE={origin:'https://rr.bench',host:'rr.bench'};
@@ -176,6 +177,10 @@ async function runCheckout({label,dir},{active,idle}){
     if(emitted&&emitted.at>=connectedAt)latencies.push(at-emitted.at);
    }
   },signal);
+  // Stream shadow check: one fixture order announced on the User Hub, one
+  // whose event is dropped. Only the dropped one may be reported as missed.
+  let fixtures=null;
+  if(active>=75){await sleep(Math.max(0,activeFrom+20_000-Date.now()));fixtures={announced:fake.fixtureOrder({announce:true}),dropped:fake.fixtureOrder({announce:false})};}
   await sleep(Math.max(0,activeFrom+active*1000-Date.now()));
   const activeTo=Date.now();
   stop.abort();
@@ -200,6 +205,11 @@ async function runCheckout({label,dir},{active,idle}){
   const reopenReadyMs=reopenBaselines.some(b=>b.accepted)?performance.now()-reopenedAt:null;
   reopen.abort();await Promise.all([reopenLoop,reopenRelay]);
   result.reopen={readyMs:round(reopenReadyMs)};
+  const shadow=await c.post('/api/live/stream-shadow',{}).catch(()=>null);
+  if(shadow?.status===200&&shadow.json?.total){
+   const findings=shadow.json.findings??[],is=(id,outcome)=>findings.some(f=>f.entity==='o:'+ACCOUNT_ID+':'+id&&(!outcome||f.outcome===outcome));
+   result.streamShadow={checks:shadow.json.total.checks,missed:shadow.json.total.missed,late:shadow.json.total.late,droppedDetected:fixtures?(is(fixtures.dropped,'missed')?1:0):null,falseAlarms:fixtures?(is(fixtures.announced)?1:0)+findings.filter(f=>!String(f.entity).startsWith('o:'+ACCOUNT_ID+':')).length:null};
+  }else result.streamShadow=null;
   result.orderRouteCalls=fake.orderAttempts();
   if(result.orderRouteCalls!==0)throw Error(label+': an order route was called during the benchmark');
   return result;
@@ -225,6 +235,9 @@ const METRICS=[
  ['Market tick p95 (ms)','marketTicks.p95Ms','lower'],
  ['Three charts loaded (ms)','charts.allLoadedMs','lower'],
  ['Chart 429 retries','charts.throttled429','lower'],
+ ['Stream checks (REST vs stream)','streamShadow.checks','higher'],
+ ['Dropped stream event detected','streamShadow.droppedDetected','higher'],
+ ['Stream false alarms','streamShadow.falseAlarms','lower'],
  ['Browser requests/min','client.requestsPerMinute','lower'],
  ['Browser KB/min received','client.kilobytesPerMinute','lower'],
 ];
