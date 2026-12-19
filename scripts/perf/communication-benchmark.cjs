@@ -136,16 +136,22 @@ async function runCheckout({label,dir},{active,idle}){
    }
    return {requests:n,fullPayloads:changed};
   })();
-  // 3. Fast-baseline loop, as maintainManagedBaseline runs it (1 s between reads).
+  // 3. Fast-baseline loop, as maintainManagedBaseline runs it (1 s between
+  // reads; `initial` until the first accepted baseline, as the client sends it).
   const baselines=[];
-  const baseline=(async()=>{
-   while(!signal.aborted){
-    const r=await c.post('/api/live/mirror',{connectionId,managed:true,transport:'websocket',baseline:true},{signal}).catch(()=>null);
+  const baselineLoop=(loopSignal,list)=>(async()=>{
+   const started=performance.now();let first=null;
+   while(!loopSignal.aborted){
+    const r=await c.post('/api/live/mirror',{connectionId,managed:true,transport:'websocket',baseline:true,...(first===null?{initial:true}:{})},{signal:loopSignal}).catch(()=>null);
     if(!r)break;
-    baselines.push({ms:r.ms,accepted:r.status===200&&r.json?.sharedSnapshot===false&&r.json?.managedCurrent===true,status:r.status});
+    const accepted=r.status===200&&r.json?.sharedSnapshot===false&&r.json?.managedCurrent===true;
+    list.push({ms:r.ms,accepted,status:r.status});
+    if(accepted&&first===null)first=performance.now()-started;
     await sleep(1000);
    }
+   return first;
   })();
+  const baseline=baselineLoop(signal,baselines);
   // 4. Charts: catalogue, then three markets at once (a multi-market layout).
   const catalogue=await c.post('/api/live/market-catalogue',{connectionId});
   result.catalogue={status:catalogue.status,ms:round(catalogue.ms)};
@@ -173,17 +179,27 @@ async function runCheckout({label,dir},{active,idle}){
   await sleep(Math.max(0,activeFrom+active*1000-Date.now()));
   const activeTo=Date.now();
   stop.abort();
-  const [pollStats]=await Promise.all([poll,baseline,relay,market]);
+  const [pollStats,firstBaseline]=await Promise.all([poll,baseline,relay,market]);
   const clientStats=c.stats(),activeMinutes=(activeTo-activeFrom)/60000;
   result.providerActive=restCalls(fake.calls,activeFrom,activeTo);
   const accepted=baselines.filter(b=>b.accepted).map(b=>b.ms);
-  result.baseline={reads:baselines.length,accepted:accepted.length,medianMs:round(quantile(accepted,0.5)),p95Ms:round(quantile(accepted,0.95)),maxMs:round(accepted.length?Math.max(...accepted):null)};
+  result.baseline={firstMs:round(firstBaseline),reads:baselines.length,accepted:accepted.length,medianMs:round(quantile(accepted,0.5)),p95Ms:round(quantile(accepted,0.95)),maxMs:round(accepted.length?Math.max(...accepted):null)};
   result.marketTicks={samples:latencies.length,medianMs:round(quantile(latencies,0.5)),p95Ms:round(quantile(latencies,0.95)),maxMs:round(latencies.length?Math.max(...latencies):null)};
   result.client={requestsPerMinute:round(clientStats.requests/activeMinutes),kilobytesPerMinute:round(clientStats.bytes/1024/activeMinutes),managedPolls:pollStats.requests,byPath:Object.fromEntries(Object.entries(clientStats.byPath).map(([k,v])=>[k,{requestsPerMinute:round(v.requests/activeMinutes),kilobytesPerMinute:round(v.bytes/1024/activeMinutes)}])),fullPayloads:pollStats.fullPayloads,relayFrames:relayFrames.count};
   // 6. Tab closed without an explicit stop: what keeps running on its own?
   const idleFrom=Date.now();
   await sleep(idle*1000);
   result.providerIdle=restCalls(fake.calls,idleFrom,Date.now());
+  // 7. Tab reopened (phone wake): time until fast trading is ready again.
+  const reopen=new AbortController(),reopenedAt=performance.now();
+  await c.post('/api/live/mirror',{connectionId,managed:true,transport:'websocket'}).catch(()=>null);
+  const reopenRelay=c.stream('/api/live/mirror-events',{connectionId,transport:'websocket'},()=>{},reopen.signal);
+  const reopenBaselines=[];const reopenLoop=baselineLoop(reopen.signal,reopenBaselines);
+  const deadline=performance.now()+25_000;
+  while(performance.now()<deadline&&!reopenBaselines.some(b=>b.accepted))await sleep(100);
+  const reopenReadyMs=reopenBaselines.some(b=>b.accepted)?performance.now()-reopenedAt:null;
+  reopen.abort();await Promise.all([reopenLoop,reopenRelay]);
+  result.reopen={readyMs:round(reopenReadyMs)};
   result.orderRouteCalls=fake.orderAttempts();
   if(result.orderRouteCalls!==0)throw Error(label+': an order route was called during the benchmark');
   return result;
@@ -200,6 +216,8 @@ const METRICS=[
  ['… charts/archive, tab open','providerActive.chartPerMinute','lower'],
  ['Provider calls/min, tab closed','providerIdle.perMinute','lower'],
  ['… account mirror, tab closed','providerIdle.accountMirrorPerMinute','lower'],
+ ['Fast trading ready after open (ms)','baseline.firstMs','lower'],
+ ['Fast trading ready after reopen (ms)','reopen.readyMs','lower'],
  ['Fast baseline median (ms)','baseline.medianMs','lower'],
  ['Fast baseline p95 (ms)','baseline.p95Ms','lower'],
  ['Fast baselines accepted','baseline.accepted','higher'],
@@ -220,7 +238,9 @@ function markdown(results){
   if(results.length===2&&typeof vals[0]==='number'&&typeof vals[1]==='number'){
    const d=vals[1]-vals[0],pct=vals[0]?Math.round(d/vals[0]*100):null;
    // Up to ~5 % run-to-run noise was seen between identical commits; flag only >=10 %.
-   const meaningful=vals[0]?Math.abs(d/vals[0])>=0.10:d!==0;
+   // …and ignore tiny absolute moves (sub-5 ms timings, sub-100 ms load times).
+   const floor=/tick/i.test(name)?5:/\(ms\)/.test(name)?100:0;
+   const meaningful=(vals[0]?Math.abs(d/vals[0])>=0.10:d!==0)&&Math.abs(d)>=floor;
    const good=!meaningful?' ≈':(better==='lower'?d<0:d>0)?' ✅':' ⚠️';
    change=' | '+(d>0?'+':'')+round(d)+(pct===null?'':' ('+(pct>0?'+':'')+pct+'%)')+good;
   }else if(results.length===2)change=' | –';

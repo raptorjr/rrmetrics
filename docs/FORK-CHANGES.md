@@ -1,3 +1,10 @@
+## PERF-02: account reads when fresh state is needed, fewer when nobody watches
+
+- Unchanged safety rule: a managed account is current only while its last Topstep REST snapshot is at most ~15 s old, and the scheduled cadence while a browser is connected stays at 10 s. Trade history and management anchors are untouched.
+- `services/AccountMirrorSchedule.ts` pulls the next account read forward when fresh state is needed now: a browser's first fast baseline after open, wake or reconnect (`initial:true`, sent by `LiveAccountMirror` until a baseline is accepted), a browser returning after the server went idle, User Hub ready, or an event the stream model could not apply. Reads are spaced at least 1 s from the previous read start, each reason at most every 5 s, at most 6 triggered reads per minute per connection; error, cooldown and provider rate-limit back-offs are never shortened. The baseline must still come from a snapshot that started after the request.
+- With no browser connected (no mirror request and no user relay stream for 30 s) the server reads every 60 s instead of 10 s; the User Hub stays connected. A returning browser triggers an immediate read.
+- Communication benchmark (sandbox, 90 s open / 120 s closed): fast trading ready after open 10.9 -> 1.0 s, after reopen 9.5 -> 1.6 s; account mirror calls with the tab closed 22 -> 10/min in that window (steady state 24 -> 4/min). One extra read at open (+2.7 calls/min over 90 s). Everything else unchanged.
+
 ## PERF-01c: chart history loads two at a time
 
 - The server admitted one chart request per connection and answered any other with an immediate 429 `mirror_busy`, so a multi-market layout loaded its charts one by one with 1.5 s client retries. `ChartRequestSlots` now admits two candle loads (`market-bars`) per connection together; a request without a free slot waits up to 3 s in arrival order instead of failing. Catalogue refresh, the historical probe and background archive steps still run alone, and archive steps never overtake waiting chart requests.

@@ -24,6 +24,7 @@ import {projectXUserSessions} from '../services/ProjectXUserSessions';
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents,createUserRelayWake } from '../services/ProjectXUserMirror';
 import {createProjectXNoticeBuffer} from '../services/ProjectXSharedMarketAdapter';
 import {ChartRequestSlots,CHART_SLOT_WAIT_MS} from '../services/ChartRequestSlots';
+import {AccountMirrorSchedule,type MirrorTrigger} from '../services/AccountMirrorSchedule';
 import {runMarketRelayLoop} from '../services/MarketRelayLoop';
 import {projectXMarketSessions,marketConnectionKey,expireLiveProviderToken,liveStoredTokenState,liveStoredTokenCurrent,type ProjectXMarketSnapshotLease} from '../services/ProjectXMarketSessions';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
@@ -157,7 +158,17 @@ live.post('/api/live/selection',async c=>{
 
 // Share the existing journal token inside Babylon only. Explicitly refuse
 // expiry/rejection rather than calling Auth/loginKey or Auth/validate.
-const mirrorActive=new Set<string>(),mirrorNext=new Map<string,{until:number;source:'local'|'provider';endpoint?:string}>();
+const mirrorActive=new Set<string>(),mirrorNext=new Map<string,{until:number;source:'local'|'provider';endpoint?:string;backoff?:boolean}>();
+const mirrorSchedule=new AccountMirrorSchedule();
+// Pull the next account read forward (fresher, never staler); see AccountMirrorSchedule.
+function wantMirror(db:Db,encryptionKey:string,owner:string,id:string,reason:MirrorTrigger){
+ const until=mirrorSchedule.request(id,reason,mirrorNext.get(id),mirrorActive.has(id));
+ if(until===null)return;
+ mirrorNext.set(id,{...(mirrorNext.get(id)??{source:'local' as const}),until,backoff:false});
+ const run=()=>void refreshManagedAccount(db,encryptionKey,owner,id).catch(()=>{});
+ // Do not wait for the 1 s demand tick; refreshManagedAccount re-checks every gate.
+ if(until<=Date.now())run();else setTimeout(run,until-Date.now()).unref();
+}
 // Short-lived authoritative successful snapshots, reusable by authorized
 // browsers during the same provider refresh interval. Never renew their age.
 type MirrorOutcome={status:200;response:Record<string,unknown>}|{status:401|403|409|502;error:string}|{status:429;code:'mirror_cooldown'|'provider_rate_limited';retryAfterMs:number;endpoint?:string};
@@ -354,12 +365,15 @@ live.post('/api/live/mirror-events',async c=>{
  if(tokenState==='renewed')return c.json({error:'Stored provider session renewed.'},409);
  if(tokenState==='expired')return c.json({error:'Stored journal session expired.'},401);
  c.header('X-Accel-Buffering','no');
+ // An open user relay marks a connected browser for the account scheduler.
+ if(mirrorSchedule.streamOpened(id)&&accountDemand.active({owner:ownerId,sourceId:id}))wantMirror(db,c.env.ENCRYPTION_KEY,ownerId,id,'viewer-returned');
+ let viewerClosed=false;const closeViewer=()=>{if(!viewerClosed){viewerClosed=true;mirrorSchedule.streamClosed(id);}};
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createUserMirrorEvents(known.monitored),wake=createUserRelayWake(controller.signal),timing=createUserRelayTiming();
   let hub:Awaited<ReturnType<typeof connectUserMirror>>|undefined,lease:ReturnType<typeof projectXUserSessions.acquire>=null;
   const send=async(status:string,reason?:string)=>{const batch=events.drain();await timing.write(relayTiming=>stream.writeSSE({data:JSON.stringify({status,...batch,relayTiming,...(reason==='Stored provider session renewed'?{revoked:false}:{}),...(reason?{reason}:{})})}));};
   const event=(target:string,args:unknown,observed:Parameters<typeof timing.observe>[0])=>{timing.observe(observed);events.event(target,args);if(target==='GatewayLogout')expireLiveProviderToken(db,id,px.access_token!);wake.notify();};
-  stream.onAbort(()=>{controller.abort();lease?.release();});
+  stream.onAbort(()=>{controller.abort();lease?.release();closeViewer();});
   try{
    await send('connecting');
    lease=projectXUserSessions.acquire({key:userHubKey,owner:user.id,sourceId:id,version:px.access_token!,token,accounts:known.monitored,providerAuthorized,observe:(target,args)=>recordImportWake(db,ownerId,id,encryptedToken,known.monitored,target,args)},()=>!controller.signal.aborted&&authorized()&&providerAuthorized(),event);
@@ -389,7 +403,7 @@ live.post('/api/live/mirror-events',async c=>{
     await send(renewed?'disconnected':events.revoked()||terminal?.code==='session-revoked'||!authorized()?'revoked':'disconnected',renewed?'Stored provider session renewed':liveStreamFailure(error)).catch(()=>{});
    }
   }
-  finally{controller.abort();lease?.release();}
+  finally{controller.abort();lease?.release();closeViewer();}
  });
 });
 
@@ -404,14 +418,15 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
   const retained=retainedUserHubs.get(id),model=retained?.owner===owner&&retained.version===encryptedToken&&retained.monitorKey===monitorKey?retained.model:null;
   const barrier=model?.barrier()??null;
   if(!allowed())return {status:403,error:'Live account demand revoked.'};
-  mirrorActive.add(id);
-  let delay=10_000,source:'local'|'provider'='local',endpoint:string|undefined;
+  mirrorActive.add(id);mirrorSchedule.started(id);
+  let delay=10_000,source:'local'|'provider'='local',endpoint:string|undefined,backoff=true;
   try{
    const token=await decrypt(encryptedToken,encryptionKey);
    if(!allowed())return {status:403,error:'Live account demand revoked.'};
    const authorizedFetch:typeof fetch=async(input,init)=>{if(!allowed())throw new MirrorError(502,'Live account demand revoked.');return mirrorProjectXFetch(input,init);};
    const result=await readProjectXMirror(token,AbortSignal.timeout(60_000),authorizedFetch,Date.now,monitored,mirrorAccounts.get(id)?.historyAfter??null);
-   delay=result.minPollMs;
+   // Same cadence while a browser is connected; slower only when none is.
+   delay=mirrorSchedule.cadence(id,result.minPollMs);
    const current=await brokerDb.findById(db,id);
    if(!allowed()||!current||current.owner!==owner||current.broker!=='projectx'||!liveProviderEnabled(db,id))return {status:403,error:'Live access has been revoked.'};
    if(liveStoredTokenState(db,id,encryptedToken)!=='current'||JSON.stringify(monitorIds(db,id))!==monitorKey)return {status:409,error:'Provider account scope changed; refresh again.'};
@@ -433,6 +448,7 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
    if(currentHub?.owner===owner&&currentHub.version===encryptedToken&&currentHub.monitorKey===monitorKey)currentHub.model.publish(response,currentHub.model===model?barrier:null);
    mirrorResponses.set(id,{owner,token:encryptedToken,monitorKey,at:Date.now(),until:Date.now()+delay,revision,startedAt,response});
    mirrorRejectedTokens.delete(id);accountBaselineWaiters.notify(demandScope);
+   backoff=false;
    return {status:200,response};
   }catch(e){
    accountDemand.invalidate(demandScope);
@@ -448,7 +464,7 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
     }
    }
    delay=30_000;return {status:502,error:'Could not read the Topstep account snapshot.'};
-  }finally{mirrorActive.delete(id);mirrorNext.set(id,{until:Date.now()+delay,source,endpoint});}
+  }finally{mirrorActive.delete(id);mirrorNext.set(id,{until:mirrorSchedule.finished(id,Date.now()+delay,backoff),source,endpoint,backoff});}
  });
 
 }
@@ -478,13 +494,13 @@ async function ensureManagedUserHub(db:Db,encryptionKey:string,owner:string,id:s
     const outer=args[0] as Record<string,unknown>,row=outer.data&&typeof outer.data==='object'?outer.data as Record<string,unknown>:outer;
     if(Number.isSafeInteger(row.accountId)&&!accounts.includes(Number(row.accountId)))return;
    }
-   if(!model.event(target,args))accountDemand.invalidate(scope);
+   if(!model.event(target,args)){accountDemand.invalidate(scope);wantMirror(db,encryptionKey,owner,id,'stream-unsafe');}
   },true);
   if(!lease){accountHubRetry.set(id,Date.now()+60000);return;}
   const entry={owner,version,monitorKey,lease,authorized:keep,ready:false,model,reject,terminal:undefined as (()=>import('../services/ProjectXServerHub').HubTerminal|null)|undefined};
   retainedUserHubs.set(id,entry);
   void lease.ready.then(hub=>{entry.ready=true;entry.terminal=()=>hub.terminal?.()??null;
-   if(retainedUserHubs.get(id)===entry&&!providedToken)accountDemand.invalidate(scope);sweepAccountHubs();
+   if(retainedUserHubs.get(id)===entry&&!providedToken){accountDemand.invalidate(scope);wantMirror(db,encryptionKey,owner,id,'hub-ready');}sweepAccountHubs();
   }).catch(error=>{
    if(retainedUserHubs.get(id)!==entry)return;
    const terminal=liveHubTerminal(error);if(terminal?.code==='session-revoked')reject();
@@ -544,6 +560,7 @@ live.post('/api/live/mirror',async c=>{
   }else if(accountDemand.has(demandScope,device)||(body.enroll===true&&body.baseline!==true))managed=accountDemand.retain(demandScope,device,expiresAt,retainAuthorized,body.transport==='websocket',()=>refreshManagedAccount(db,c.env.ENCRYPTION_KEY,owner,id));
  }
  if(body.managed===true&&!managed&&body.enroll!==true)return c.json({error:'Account monitoring authorization unavailable.'},409);
+ if(mirrorSchedule.seen(id)&&managed)wantMirror(db,c.env.ENCRYPTION_KEY,owner,id,'viewer-returned');
  const cooldown=mirrorNext.get(id),cached=mirrorResponses.get(id);
  const matching=!!cached&&cached.owner===owner&&cached.token===encryptedToken&&cached.monitorKey===monitorKey;
  const managedResponse=(response:Record<string,unknown>,current:boolean,independent=false,baselineTiming?:{baselineWaitMs:number;baselineCooldownMs:number})=>{
@@ -561,6 +578,9 @@ live.post('/api/live/mirror',async c=>{
  if(body.baseline===true){
   if(!managed||body.transport!=='websocket')return c.json({error:'Authorized managed User stream required.'},409);
   const find=()=>{const s=mirrorResponses.get(id);return s&&s.owner===owner&&s.token===encryptedToken&&s.monitorKey===monitorKey&&s.startedAt>requestedAt?s:null;};
+  // First baseline after open, wake or reconnect: read now instead of waiting
+  // for the next scheduled read. The snapshot must still start after this request.
+  if(body.initial===true)wantMirror(db,c.env.ENCRYPTION_KEY,owner,id,'baseline');
   const waitStarted=performance.now(),baselineCooldownMs=Math.max(0,(cooldown?.until??now)-now);
   const next=await accountBaselineWaiters.wait(demandScope,c.req.raw.signal,find);
   const baselineWaitMs=Math.max(0,performance.now()-waitStarted);
