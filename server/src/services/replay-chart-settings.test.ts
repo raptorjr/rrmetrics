@@ -235,6 +235,51 @@ test('last Practice scenario and diagnostic result persist per owner without rep
  }finally{db.close();}
 });
 
+test('a Practice scenario suite and its sanitized suite result persist; invalid members or provider fields are refused',()=>{
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run('suite-owner','suite@example.test','','2026-01-01');
+  const owner='suite-owner',a={schema:'rr-practice-automated-v1',name:'Market',steps:[{op:'marketEntry',side:'buy'},{op:'marketClose'}]},b={schema:'rr-practice-automated-v1',name:'Limit',steps:[{op:'limitEntry',side:'buy',offsetTicks:100},{op:'limitCancel'}]};
+  const source=JSON.stringify({schema:'rr-practice-suite-v1',name:'Batch',scenarios:[a,b]});
+  const passedA={schema:'rr-practice-automated-result-v1',name:'Market',status:'passed',message:'ok',durationMs:10,steps:[{step:1,operation:'marketEntry',status:'passed'},{step:2,operation:'marketClose',status:'passed'}]};
+  const stoppedB={schema:'rr-practice-automated-result-v1',name:'Limit',status:'stopped',message:'stopped',durationMs:10,steps:[{step:1,operation:'limitEntry',status:'stopped',failureStage:'verification'}]};
+  const result={schema:'rr-practice-automated-suite-result-v1',name:'Batch',status:'stopped',message:'Scenario 2 of 2 stopped.',durationMs:30,scenarios:[passedA,stoppedB]};
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result}})?.practiceScenario,{source,result});
+  assert.deepEqual(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario,{source,result});
+  // Invalid suites are refused and the stored suite is untouched.
+  for(const bad of [{scenarios:[a]},{scenarios:[a,a]},{scenarios:[a,{...b,steps:[{op:'limitEntry',side:'buy',offsetTicks:100,accountId:1},{op:'limitCancel'}]}]},{extra:1},{scenarios:Array(7).fill(a).map((x,i)=>({...x,name:'s'+i}))}])
+   assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:JSON.stringify({schema:'rr-practice-suite-v1',name:'Batch',scenarios:[a,b],...bad}),result:null}}),null);
+  assert.deepEqual(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario,{source,result});
+  // A suite result that leaks a field, claims a pass while stopped, or stops mid-list is dropped but keeps the source.
+  for(const badResult of [{...result,scenarios:[passedA,{...stoppedB,steps:[{...stoppedB.steps[0],orderId:5}]}]},{...result,status:'passed'},{...result,scenarios:[stoppedB,passedA]},{...result,raw:'secret'},{...result,name:'Other'}]){
+   assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:badResult}})?.practiceScenario,{source,result:null});
+   assert.equal(JSON.stringify(readReplayChartSettings(db,owner)).includes('secret'),false);
+  }
+  // A single scenario keeps its own 8,000-character limit.
+  const long={schema:'rr-practice-automated-v1',name:'x'.repeat(100),steps:[{op:'marketEntry',side:'buy'},{op:'marketClose'}]};
+  assert.ok(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:JSON.stringify(long),result:null}}));
+  assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:JSON.stringify(long)+' '.repeat(8000),result:null}}),null);
+ }finally{db.close();}
+});
+
+test('a learning suite keeps mid-list findings and its pause counts; inconsistent learning results are dropped',()=>{
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run('learn-owner','learn@example.test','','2026-01-01');
+  const one=(side:string)=>({schema:'rr-practice-automated-v1',name:'Fill '+side,steps:[{op:'bracketFillEntry',side,stopTicks:200,targetTicks:300}]});
+  const source=JSON.stringify({schema:'rr-practice-suite-v1',name:'Learn',learning:true,scenarios:[one('buy'),one('sell')]});
+  const row=(side:string,status:string)=>({schema:'rr-practice-automated-result-v1',name:'Fill '+side,status,message:status,durationMs:5,steps:[{step:1,operation:'bracketFillEntry',status,...(status==='stopped'?{failureStage:'verification',failureReason:'verify-locked',trailChildSign:'negative',trailChildTicks:200}:{})}]});
+  const result={schema:'rr-practice-automated-suite-result-v1',name:'Learn',status:'finished',message:'All 2 scenarios ran; 1 stopped with findings.',durationMs:9000,scenarios:[row('buy','stopped'),row('sell','passed')],learning:{pauses:1,findings:1}};
+  assert.deepEqual(patchOrderTicketPreferences(db,'learn-owner',{practiceScenario:{source,result}})?.practiceScenario,{source,result});
+  for(const bad of [{...result,learning:{pauses:1,findings:0}},{...result,learning:{pauses:4,findings:1}},{...result,learning:undefined},{...result,status:'passed'},{...result,status:'finished',scenarios:[row('buy','passed'),row('sell','passed')],learning:{pauses:1,findings:0}},{...result,learning:{pauses:1,findings:1,raw:'x'}}])
+   assert.deepEqual(patchOrderTicketPreferences(db,'learn-owner',{practiceScenario:{source,result:bad}})?.practiceScenario,{source,result:null});
+  // Without learning, an open-book scenario mid-suite and a 'finished' status are refused.
+  const plain=JSON.stringify({schema:'rr-practice-suite-v1',name:'Learn',scenarios:[one('buy'),one('sell')]});
+  assert.deepEqual(patchOrderTicketPreferences(db,'learn-owner',{practiceScenario:{source:plain,result:{...result,learning:undefined}}})?.practiceScenario,{source:plain,result:null});
+  assert.equal(patchOrderTicketPreferences(db,'learn-owner',{practiceScenario:{source:JSON.stringify({schema:'rr-practice-suite-v1',name:'Learn',learning:false,scenarios:[one('buy'),one('sell')]}),result:null}}),null);
+ }finally{db.close();}
+});
+
 test('coordinated Practice P2 preset and sanitized result survive owner preference roundtrip',()=>{
  const db=new Database(':memory:');try{
   db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
@@ -277,6 +322,7 @@ test('every Practice scenario operation the client accepts survives a save and r
   {name:'native',steps:[{op:'nativeEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'nativeMove',exitKind:'target',offsetTicks:100},{op:'nativeExit'}]},
   {name:'filled bracket',steps:[{op:'nativeFillEntry',side:'sell',offsetTicks:50,stopTicks:200,targetTicks:300},{op:'nativeExit'}]},
   {name:'filled trailing bracket',steps:[{op:'bracketFillEntry',side:'buy',stopTicks:200,targetTicks:300}]},
+  {name:'leg discovery',steps:[{op:'bracketPairEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'legResize'},{op:'legExit'}]},
   {name:'coordinated',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedReduction'},{op:'coordinatedClose'}]}
  ];
  // A new client operation must get a fixture here and a server whitelist entry.
@@ -332,5 +378,22 @@ test('a filled trailing bracket result keeps only its fixed evidence fields on s
   for(const bad of [{...row,trailChildSign:'up'},{...row,trailChildTicks:'200'},{...row,orderId:31}]){
    assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:{...result,steps:[bad]}}})?.practiceScenario?.result,null);
   }
+ }finally{db.close();}
+});
+test('ORDER-08 leg discovery result survives save with its fixed observation fields only',()=>{
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  const owner='leg-owner';db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run(owner,owner+'@example.test','','2026-01-01');
+  const name='Leg discovery buy',source=JSON.stringify({schema:'rr-practice-automated-v1',name,steps:[{op:'bracketPairEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'legResize'},{op:'legExit'}]});
+  const step=(n:number,operation:string,outcome:string,extra:Record<string,unknown>={})=>({step:n,operation,status:'passed',outcome,acknowledged:true,locked:false,requests:6,legPositionSize:n===3?1:2,legTargetSize:n===3?0:n===2?1:2,legStopSize:n===3?1:2,...extra});
+  const result={schema:'rr-practice-automated-result-v1',name,status:'passed',message:'Leg discovery recorded.',durationMs:4000,steps:[step(1,'bracketPairEntry','filled'),step(2,'legResize','leg-resized-sibling-unchanged',{legObservation:'leg-resized-sibling-unchanged',legStopSameOrder:true}),step(3,'legExit','leg-exit-sibling-reduced',{legObservation:'leg-exit-sibling-reduced',legStopSameOrder:true})]};
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result}})?.practiceScenario,{source,result});
+  for(const bad of [{...result.steps[2],legObservation:'leg-exit-other'},{...result.steps[2],outcome:'leg-exit-other'},{...result.steps[2],legStopSize:-1},{...result.steps[2],legStopSameOrder:'yes'}]){
+   assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:{...result,steps:[result.steps[0],result.steps[1],bad]}}})?.practiceScenario?.result,null);
+  }
+  // Leg steps never mix into another plan shape.
+  const mixed=JSON.stringify({schema:'rr-practice-automated-v1',name:'mixed',steps:[{op:'bracketPairEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'legResize'},{op:'nativeExit'}]});
+  assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:mixed,result:null}}),null);
+  assert.equal(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario?.source,source);
  }finally{db.close();}
 });

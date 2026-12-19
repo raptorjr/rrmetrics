@@ -1,0 +1,265 @@
+#!/usr/bin/env node
+// Provider and client communication benchmark.
+//
+// Runs the real RR Metrics server of one or more checkouts against a fake
+// TopstepX on loopback, drives it like an open Live tab (account mirror,
+// fast-baseline loop, user relay, chart loads, market stream), then like a
+// closed tab, and reports provider calls, readiness waits, tick latency and
+// client traffic. Comparing two checkouts gives a before/after measurement
+// with identical, repeatable conditions. No real provider, no credentials,
+// no orders: order routes are counted and the run fails if any is called.
+//
+// Usage:
+//   node scripts/perf/communication-benchmark.cjs \
+//     --checkout before=/path/to/base --checkout after=/path/to/head \
+//     [--active-seconds 120] [--idle-seconds 90] [--out results.json] [--markdown report.md]
+'use strict';
+const {spawn,spawnSync}=require('node:child_process');
+const fs=require('node:fs');
+const http=require('node:http');
+const net=require('node:net');
+const os=require('node:os');
+const path=require('node:path');
+const {startFakeTopstepX,CONTRACTS}=require('./fake-topstepx.cjs');
+
+const MIRROR_ROUTES=['Account/search','Position/searchOpen','Order/searchOpen','Order/v2/query','Trade/search'];
+const SITE={origin:'https://rr.bench',host:'rr.bench'};
+const HERE=__dirname;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+function parseArgs(argv){
+ const args={checkouts:[],active:120,idle:90,out:null,markdown:null};
+ for(let i=0;i<argv.length;i++){
+  const a=argv[i],v=argv[i+1];
+  if(a==='--checkout'){const [label,dir]=v.split('=');if(!label||!dir)throw Error('--checkout label=path');args.checkouts.push({label,dir:path.resolve(dir)});i++;}
+  else if(a==='--active-seconds'){args.active=Number(v);i++;}
+  else if(a==='--idle-seconds'){args.idle=Number(v);i++;}
+  else if(a==='--out'){args.out=v;i++;}
+  else if(a==='--markdown'){args.markdown=v;i++;}
+  else throw Error('Unknown argument '+a);
+ }
+ if(!args.checkouts.length)throw Error('At least one --checkout label=path is required.');
+ return args;
+}
+const freePort=()=>new Promise((resolve,reject)=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});s.on('error',reject);});
+const quantile=(values,q)=>{if(!values.length)return null;const s=[...values].sort((a,b)=>a-b);return s[Math.min(s.length-1,Math.max(0,Math.ceil(q*s.length)-1))];};
+const round=v=>v==null?null:Math.round(v*10)/10;
+
+function client(port,cookie){
+ const headers=extra=>({Origin:SITE.origin,Host:SITE.host,'Sec-Fetch-Site':'same-origin',Cookie:cookie,'Content-Type':'application/json',...extra});
+ let requests=0,bytes=0;const byPath={};
+ const count=(pathname,n,request)=>{const e=byPath[pathname]??={requests:0,bytes:0};e.bytes+=n;bytes+=n;if(request){e.requests++;requests++;}};
+ function post(pathname,body,{signal}={}){
+  return new Promise((resolve,reject)=>{
+   const started=performance.now(),payload=JSON.stringify(body);
+   const req=http.request({host:'127.0.0.1',port,path:pathname,method:'POST',headers:headers({'Content-Length':Buffer.byteLength(payload)}),signal},res=>{
+    const chunks=[];res.on('data',c=>chunks.push(c));
+    res.on('end',()=>{const buf=Buffer.concat(chunks);count(pathname,buf.length,true);let json=null;try{json=JSON.parse(buf.toString('utf8'));}catch{}resolve({status:res.statusCode,json,bytes:buf.length,ms:performance.now()-started});});
+    res.on('error',reject);
+   });
+   req.on('error',reject);req.end(payload);
+  });
+ }
+ // Server-sent events over POST, as the browser uses them.
+ function stream(pathname,body,onFrame,signal){
+  return new Promise((resolve)=>{
+   const payload=JSON.stringify(body);
+   const req=http.request({host:'127.0.0.1',port,path:pathname,method:'POST',headers:headers({'Content-Length':Buffer.byteLength(payload)}),signal},res=>{
+    count(pathname,0,true);let buffer='';
+    res.setEncoding('utf8');
+    res.on('data',chunk=>{
+     count(pathname,Buffer.byteLength(chunk),false);buffer+=chunk;let end;
+     while((end=buffer.indexOf('\n\n'))>=0){
+      const block=buffer.slice(0,end);buffer=buffer.slice(end+2);
+      const data=block.split('\n').filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trimStart()).join('\n');
+      if(data){let json=null;try{json=JSON.parse(data);}catch{}onFrame(json,performance.now());}
+     }
+    });
+    res.on('end',()=>resolve(res.statusCode));res.on('error',()=>resolve(res.statusCode));
+   });
+   req.on('error',()=>resolve(null));req.end(payload);
+  });
+ }
+ return {post,stream,stats:()=>({requests,bytes,byPath})};
+}
+function tradePrices(value,contractId,out=[]){
+ if(Array.isArray(value)){for(const v of value)tradePrices(v,contractId,out);return out;}
+ if(!value||typeof value!=='object')return out;
+ if(value.contractId===contractId&&Array.isArray(value.trades))for(const t of value.trades)if(t&&typeof t.price==='number')out.push(t.price);
+ for(const [k,v] of Object.entries(value))if(k!=='trades'&&v&&typeof v==='object')tradePrices(v,contractId,out);
+ return out;
+}
+function restCalls(calls,from,to){
+ const byRoute={};let total=0;
+ for(const c of calls){if(c.at<from||c.at>=to||c.route.startsWith('hub/')||c.route.startsWith('invoke/'))continue;byRoute[c.route]=(byRoute[c.route]??0)+1;total++;}
+ const minutes=(to-from)/60000,sum=routes=>routes.reduce((n,r)=>n+(byRoute[r]??0),0);
+ return {total,perMinute:round(total/minutes),accountMirrorPerMinute:round(sum(MIRROR_ROUTES)/minutes),chartPerMinute:round(sum(['History/retrieveBars','Contract/available','Contract/searchById'])/minutes),byRoute:Object.fromEntries(Object.entries(byRoute).sort().map(([k,v])=>[k,round(v/minutes)]))};
+}
+
+async function runCheckout({label,dir},{active,idle}){
+ if(!fs.existsSync(path.join(dir,'server/src/node.ts')))throw Error(label+': not an RR Metrics checkout: '+dir);
+ const fake=await startFakeTopstepX();
+ const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'rr-bench-'));
+ const env={...process.env,DATA_DIR:dataDir,RR_DEVICE_ORIGIN:SITE.origin,RR_BENCH_PROVIDER:fake.origin,NODE_ENV:'production'};
+ let server=null;
+ const log=fs.createWriteStream(path.join(os.tmpdir(),'rr-bench-'+label+'-server.log'));
+ try{
+  const seeded=spawnSync(process.execPath,['--import','tsx',path.join(HERE,'seed-benchmark.mts'),dir],{cwd:dir,env,encoding:'utf8'});
+  if(seeded.status!==0)throw Error(label+': seed failed\n'+seeded.stderr);
+  const {cookie,connectionId}=JSON.parse(seeded.stdout.trim().split('\n').pop());
+  const port=await freePort();
+  server=spawn(process.execPath,['--require',path.join(HERE,'redirect-provider.cjs'),'--import','tsx','server/src/node.ts'],{cwd:dir,env:{...env,PORT:String(port)},stdio:['ignore','pipe','pipe']});
+  server.stdout.pipe(log);server.stderr.pipe(log);
+  for(let i=0;;i++){
+   if(server.exitCode!==null)throw Error(label+': server exited early (see '+log.path+')');
+   const ok=await new Promise(r=>{const q=http.get({host:'127.0.0.1',port,path:'/api/health',headers:{Host:SITE.host}},res=>{res.resume();r(res.statusCode===200);});q.on('error',()=>r(false));});
+   if(ok)break;if(i>150)throw Error(label+': server did not start');await sleep(200);
+  }
+  const c=client(port,cookie),stop=new AbortController(),signal=stop.signal;
+  const activeFrom=Date.now();
+  const result={label,checkout:dir,activeSeconds:active,idleSeconds:idle};
+  // 1. Enroll the managed account mirror, as the Live page does on open.
+  const enroll=await c.post('/api/live/mirror',{connectionId,managed:true,enroll:true,transport:'websocket'});
+  result.enroll={status:enroll.status,ms:round(enroll.ms)};
+  if(enroll.status!==200)throw Error(label+': mirror enroll failed with HTTP '+enroll.status+' '+JSON.stringify(enroll.json));
+  let knownVersion=enroll.json?.managedVersion;
+  const relayFrames={count:0};
+  const relay=c.stream('/api/live/mirror-events',{connectionId,transport:'websocket'},()=>{relayFrames.count++;},signal);
+  // 2. Ordinary managed poll loop (current browser cadence: 1 s after each response).
+  const poll=(async()=>{
+   let n=0,changed=0;
+   while(!signal.aborted){
+    const r=await c.post('/api/live/mirror',{connectionId,managed:true,transport:'websocket',...(knownVersion?{knownVersion}:{})},{signal}).catch(()=>null);
+    if(!r)break;n++;
+    if(r.json?.unchanged!==true&&r.json?.managedVersion){changed++;knownVersion=r.json.managedVersion;}
+    await sleep(r.status===429?Math.max(1000,r.json?.retryAfterMs??1000):(r.json?.nextPollMs??1000));
+   }
+   return {requests:n,fullPayloads:changed};
+  })();
+  // 3. Fast-baseline loop, as maintainManagedBaseline runs it (1 s between
+  // reads; `initial` until the first accepted baseline, as the client sends it).
+  const baselines=[];
+  const baselineLoop=(loopSignal,list)=>(async()=>{
+   const started=performance.now();let first=null;
+   while(!loopSignal.aborted){
+    const r=await c.post('/api/live/mirror',{connectionId,managed:true,transport:'websocket',baseline:true,...(first===null?{initial:true}:{})},{signal:loopSignal}).catch(()=>null);
+    if(!r)break;
+    const accepted=r.status===200&&r.json?.sharedSnapshot===false&&r.json?.managedCurrent===true;
+    list.push({ms:r.ms,accepted,status:r.status});
+    if(accepted&&first===null)first=performance.now()-started;
+    await sleep(1000);
+   }
+   return first;
+  })();
+  const baseline=baselineLoop(signal,baselines);
+  // 4. Charts: catalogue, then three markets at once (a multi-market layout).
+  const catalogue=await c.post('/api/live/market-catalogue',{connectionId});
+  result.catalogue={status:catalogue.status,ms:round(catalogue.ms)};
+  const chartStarted=performance.now();let throttled=0;
+  const loads=await Promise.all(CONTRACTS.map(async contract=>{
+   for(let attempt=0;attempt<4;attempt++){
+    const r=await c.post('/api/live/market-bars',{connectionId,contractId:contract.id,initial:true});
+    if(r.status!==429)return {status:r.status,doneAt:performance.now()};
+    throttled++;await sleep(Math.min(5000,Math.max(250,r.json?.retryAfterMs??1500)));
+   }
+   return {status:429,doneAt:performance.now()};
+  }));
+  result.charts={markets:loads.length,allLoadedMs:round(Math.max(...loads.map(l=>l.doneAt))-chartStarted),throttled429:throttled,statuses:loads.map(l=>l.status)};
+  // 5. Market stream for one contract: match unique trade prices to emission.
+  const contractId=CONTRACTS[0].id,latencies=[];let connectedAt=null;const seen=new Set();
+  const market=c.stream('/api/live/market-events',{connectionId,contractIds:[contractId],transport:'websocket'},(frame,at)=>{
+   if(frame?.status==='connected'&&connectedAt===null){connectedAt=at;return;}
+   if(connectedAt===null)return;
+   for(const price of tradePrices(frame,contractId)){
+    if(seen.has(price))continue;seen.add(price);
+    const emitted=fake.emitted.find(e=>e.contractId===contractId&&e.price===price);
+    if(emitted&&emitted.at>=connectedAt)latencies.push(at-emitted.at);
+   }
+  },signal);
+  await sleep(Math.max(0,activeFrom+active*1000-Date.now()));
+  const activeTo=Date.now();
+  stop.abort();
+  const [pollStats,firstBaseline]=await Promise.all([poll,baseline,relay,market]);
+  const clientStats=c.stats(),activeMinutes=(activeTo-activeFrom)/60000;
+  result.providerActive=restCalls(fake.calls,activeFrom,activeTo);
+  const accepted=baselines.filter(b=>b.accepted).map(b=>b.ms);
+  result.baseline={firstMs:round(firstBaseline),reads:baselines.length,accepted:accepted.length,medianMs:round(quantile(accepted,0.5)),p95Ms:round(quantile(accepted,0.95)),maxMs:round(accepted.length?Math.max(...accepted):null)};
+  result.marketTicks={samples:latencies.length,medianMs:round(quantile(latencies,0.5)),p95Ms:round(quantile(latencies,0.95)),maxMs:round(latencies.length?Math.max(...latencies):null)};
+  result.client={requestsPerMinute:round(clientStats.requests/activeMinutes),kilobytesPerMinute:round(clientStats.bytes/1024/activeMinutes),managedPolls:pollStats.requests,byPath:Object.fromEntries(Object.entries(clientStats.byPath).map(([k,v])=>[k,{requestsPerMinute:round(v.requests/activeMinutes),kilobytesPerMinute:round(v.bytes/1024/activeMinutes)}])),fullPayloads:pollStats.fullPayloads,relayFrames:relayFrames.count};
+  // 6. Tab closed without an explicit stop: what keeps running on its own?
+  const idleFrom=Date.now();
+  await sleep(idle*1000);
+  result.providerIdle=restCalls(fake.calls,idleFrom,Date.now());
+  // 7. Tab reopened (phone wake): time until fast trading is ready again.
+  const reopen=new AbortController(),reopenedAt=performance.now();
+  await c.post('/api/live/mirror',{connectionId,managed:true,transport:'websocket'}).catch(()=>null);
+  const reopenRelay=c.stream('/api/live/mirror-events',{connectionId,transport:'websocket'},()=>{},reopen.signal);
+  const reopenBaselines=[];const reopenLoop=baselineLoop(reopen.signal,reopenBaselines);
+  const deadline=performance.now()+25_000;
+  while(performance.now()<deadline&&!reopenBaselines.some(b=>b.accepted))await sleep(100);
+  const reopenReadyMs=reopenBaselines.some(b=>b.accepted)?performance.now()-reopenedAt:null;
+  reopen.abort();await Promise.all([reopenLoop,reopenRelay]);
+  result.reopen={readyMs:round(reopenReadyMs)};
+  result.orderRouteCalls=fake.orderAttempts();
+  if(result.orderRouteCalls!==0)throw Error(label+': an order route was called during the benchmark');
+  return result;
+ }finally{
+  if(server&&server.exitCode===null){server.kill('SIGTERM');await Promise.race([new Promise(r=>server.once('exit',r)),sleep(5000)]);if(server.exitCode===null)server.kill('SIGKILL');}
+  await fake.close();log.end();
+  fs.rmSync(dataDir,{recursive:true,force:true});
+ }
+}
+
+const METRICS=[
+ ['Provider calls/min, tab open','providerActive.perMinute','lower'],
+ ['… account mirror, tab open','providerActive.accountMirrorPerMinute','lower'],
+ ['… charts/archive, tab open','providerActive.chartPerMinute','lower'],
+ ['Provider calls/min, tab closed','providerIdle.perMinute','lower'],
+ ['… account mirror, tab closed','providerIdle.accountMirrorPerMinute','lower'],
+ ['Fast trading ready after open (ms)','baseline.firstMs','lower'],
+ ['Fast trading ready after reopen (ms)','reopen.readyMs','lower'],
+ ['Fast baseline median (ms)','baseline.medianMs','lower'],
+ ['Fast baseline p95 (ms)','baseline.p95Ms','lower'],
+ ['Fast baselines accepted','baseline.accepted','higher'],
+ ['Market tick median (ms)','marketTicks.medianMs','lower'],
+ ['Market tick p95 (ms)','marketTicks.p95Ms','lower'],
+ ['Three charts loaded (ms)','charts.allLoadedMs','lower'],
+ ['Chart 429 retries','charts.throttled429','lower'],
+ ['Browser requests/min','client.requestsPerMinute','lower'],
+ ['Browser KB/min received','client.kilobytesPerMinute','lower'],
+];
+const get=(o,p)=>p.split('.').reduce((v,k)=>v?.[k],o);
+function markdown(results){
+ const head='| Metric | '+results.map(r=>r.label).join(' | ')+(results.length===2?' | Change |':' |');
+ const sep='| --- |'+results.map(()=>' ---: |').join('')+(results.length===2?' ---: |':'');
+ const rows=METRICS.map(([name,key,better])=>{
+  const vals=results.map(r=>get(r,key));
+  let change='';
+  if(results.length===2&&typeof vals[0]==='number'&&typeof vals[1]==='number'){
+   const d=vals[1]-vals[0],pct=vals[0]?Math.round(d/vals[0]*100):null;
+   // Up to ~5 % run-to-run noise was seen between identical commits; flag only >=10 %.
+   // …and ignore tiny absolute moves (sub-5 ms timings, sub-100 ms load times).
+   const floor=/tick/i.test(name)?5:/\(ms\)/.test(name)?100:0;
+   const meaningful=(vals[0]?Math.abs(d/vals[0])>=0.10:d!==0)&&Math.abs(d)>=floor;
+   const good=!meaningful?' ≈':(better==='lower'?d<0:d>0)?' ✅':' ⚠️';
+   change=' | '+(d>0?'+':'')+round(d)+(pct===null?'':' ('+(pct>0?'+':'')+pct+'%)')+good;
+  }else if(results.length===2)change=' | –';
+  return '| '+name+' | '+vals.map(v=>v??'–').join(' | ')+change+' |';
+ });
+ const routes=results.map(r=>'**'+r.label+'** tab open: '+Object.entries(r.providerActive.byRoute).map(([k,v])=>k+' '+v).join(', ')+' · tab closed: '+(Object.entries(r.providerIdle.byRoute).map(([k,v])=>k+' '+v).join(', ')||'none'));
+ const traffic=results.map(r=>'**'+r.label+'** '+Object.entries(r.client.byPath).map(([k,v])=>k.replace('/api/live/','')+' '+v.requestsPerMinute+' req, '+v.kilobytesPerMinute+' KB').join(' · '));
+ return ['### RR Metrics communication benchmark','',`Fake TopstepX on loopback, ${results[0].activeSeconds} s with a Live tab open, then ${results[0].idleSeconds} s after it closed. Same scenario for every checkout.`,'',head,sep,...rows,'','Provider calls per minute by route:','',...routes.map(r=>'- '+r),'','Browser traffic per minute by endpoint:','',...traffic.map(r=>'- '+r),''].join('\n');
+}
+
+(async()=>{
+ const args=parseArgs(process.argv.slice(2));
+ const results=[];
+ for(const checkout of args.checkouts){
+  process.stderr.write('Benchmarking '+checkout.label+' ('+checkout.dir+')…\n');
+  results.push(await runCheckout(checkout,args));
+ }
+ const report=markdown(results);
+ if(args.out)fs.writeFileSync(args.out,JSON.stringify(results,null,2));
+ if(args.markdown)fs.writeFileSync(args.markdown,report);
+ process.stdout.write(report+'\n');
+})().catch(error=>{console.error(error.stack||String(error));process.exit(1);});

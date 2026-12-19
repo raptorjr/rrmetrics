@@ -182,6 +182,7 @@ test('display preferences are read only with an authenticated session',async()=>
   const locked=await (await f.request('/api/device/status',{method:'POST'})).json() as {displayPreferences:unknown};
   assert.equal(locked.displayPreferences,null);
   const unlocked=await (await f.request('/api/device/status',{method:'POST',cookie:f.cookieFor(session.token)})).json() as {displayPreferences:unknown};
-  assert.deepEqual(unlocked.displayPreferences,settings);
+  // A row saved before developerTools existed stays valid and reads as off.
+  assert.deepEqual(unlocked.displayPreferences,{...settings,developerTools:false});
  }finally{f.db.close();}
 });

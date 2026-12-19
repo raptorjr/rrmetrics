@@ -1,4 +1,6 @@
 import {topstepPreferences} from '../services/TopstepJournal';
+import {listTopstepBatches} from '../services/TopstepBatchEvidence';
+import {changeTopstepBatch} from '../services/TopstepBatchHistory';
 import {importTopstepFiles} from '../services/TopstepFileProvenance';
 import {Hono} from 'hono';
 import type {Env,AuthContext} from '../bindings';
@@ -40,6 +42,26 @@ for(const action of ['preview','import']){
    if(body.profile!==c.get('user').id)return c.json({error:'Profile changed. Reload before importing.'},409);
    return c.json(importTopstepFiles(c.get('db'),c.get('user').id,body,action==='import'));
   }catch(e:any){return c.json({error:e.code?'Journal import failed. Check account identity and retry.':e.message},400);}
+ });
+}
+csv.get('/api/csv/topstep/batches',requiresLogin,c=>{
+ try{
+  c.header('Cache-Control','no-store');
+  const name=c.req.query('sourceAccount')??'';
+  return c.json({batches:listTopstepBatches(c.get('db'),c.get('user').id,name)});
+ }catch(e:any){return c.json({error:e.code?'Could not read file history.':e.message},400);}
+});
+for(const step of ['preview','apply']){
+ csv.post('/api/csv/topstep/batches/:id/'+step,requiresLogin,async c=>{
+  try{
+   c.header('Cache-Control','no-store');
+   if(Number(c.req.header('Content-Length'))>64*1024)return c.json({error:'File history request too large.'},413);
+   const raw=await c.req.text();
+   if(raw.length>64*1024)return c.json({error:'File history request too large.'},413);
+   const body=JSON.parse(raw);
+   if(body?.profile!==c.get('user').id)return c.json({error:'Profile changed. Reload before changing file history.'},409);
+   return c.json(changeTopstepBatch(c.get('db'),c.get('user').id,c.req.param('id')??'',body,step==='apply'));
+  }catch(e:any){return c.json({error:e.code?'Could not change CSV history. Review the account and retry.':e.message},400);}
  });
 }
 export default csv;

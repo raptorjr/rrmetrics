@@ -10,6 +10,7 @@ type RecordRow = Record<string,any>;
 type Position = CsvPosition & {ticker:string;direction:number;size:number;peak:number;entryPrice:number;exitPrice:number};
 type Settings = {feeMode:string; costs:RecordRow};
 type Link = {id:string; api:string|null; cost:string};
+type ProjectionProof = {position:Position;apiPosition?:ReturnType<typeof reconstructProjectXPositions>['positions'][number];apiFeesKnown:boolean;apiCommissionsKnown:boolean};
 type Journal = {source_name:string;connection_id:string|null;account_id:number|null;records_json:string;settings_json:string;links_json:string};
 type Target = {connection:string;id:number;name:string;display:string;currency:string;eval:number;scale:number;overrides:Set<string>};
 const {resolveOrderUpdate,reconcileTestPositions}=require('../../../client/utils/topstepCsvAdapter.js') as {
@@ -73,7 +74,7 @@ function delivery(code:string,time:number){
  return match[1]+full;
 }
 function project(db:Db,user:string,name:string,prior:Journal|undefined,records:RecordRow[],settings:Settings,
- target:Target|undefined,legs:ProjectXTradeLeg[],apply:boolean){
+ target:Target|undefined,legs:ProjectXTradeLeg[],apply:boolean,allowMissing=false){
  const previous:Record<string,Link>=JSON.parse(prior?.links_json??'{}');
  const links:Record<string,Link>={};
  const scale=target?.scale??1;
@@ -151,6 +152,7 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
   WHERE trades.user_id=excluded.user_id AND (trades.projectx_source='topstep-csv' OR
   (trades.projectx_source='projectx' AND trades.broker_connection_id=excluded.broker_connection_id))`);
  const rows:unknown[][]=[];
+ const proofs=new Map<string,ProjectionProof>();
  const now=new Date().toISOString();
  let added=0,reported=0,net=0;
  for(const {p,match,reason,voided} of compare(positions)){
@@ -196,13 +198,15 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
   if(!estimated)reported++;
   net+=(gross-fees-commissions)*scale;
   links[key]={id,api:apiId,cost};
+  proofs.set(key,{position:p,apiPosition:position,apiFeesKnown:!!position?.tradeIds.some(id=>byTrade.get(id)?.fees!=null),
+   apiCommissionsKnown:!!position?.tradeIds.some(id=>byTrade.get(id)?.commissions!=null)});
   rows.push([id,user,p.ticker,position?.enterTime??new Date(p.entryTime).toISOString(),position?.exitTime??new Date(p.exitTime).toISOString(),
    position?.enterPrice??p.entryPrice,position?.exitPrice??p.exitPrice,(position?.quantity??p.direction*p.peak)*scale,
    (gross-fees-commissions)*scale,gross*scale,fees*scale,commissions*scale,target?.eval??0,target?.display??name,
    target?'projectx':'topstep-csv',apiId??(target?prefix+'csv:'+key:null),target?.connection??null]);
  }
- if(Object.keys(previous).some(k=>!links[k]))throw Error('New evidence would remove a journal position. Check overlapping exports, historical rates and missing fills. No changes saved.');
- if(apply){
+ if(!allowMissing&&Object.keys(previous).some(k=>!links[k]))throw Error('New evidence would remove a journal position. Check overlapping exports, historical rates and missing fills. No changes saved.');
+ const write=()=>{
   for(const row of rows)if(!upsert.run(...row,now).changes)throw Error('Journal identity conflict. No changes saved.');
   if(target)for(const alias of newAliases)insertTopstepPositionAlias(db,user,target.connection,alias);
   db.prepare(`INSERT INTO topstep_csv_journals(user_id,source_name,connection_id,account_id,records_json,settings_json,links_json,updated_at)
@@ -211,9 +215,210 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
    links_json=excluded.links_json,updated_at=excluded.updated_at`)
    .run(user,name,target?.connection??null,target?.id??null,JSON.stringify(records),JSON.stringify(settings),JSON.stringify(links),now);
  }
+ if(apply)write();
  const summary={net:Math.round(net*100)/100,name,accountId:target?.id??null,display:target?.display??name,scale,added,matched:matchedKeys.size,
   positions:rows.length,reported,estimated:rows.length-reported,issues,warnings:[...warnings],settings};
- return {summary,token:hash([prior?.settings_json,prior?.links_json,target?.connection,records,rows,summary,newAliases]),matchedKeys,ids:Object.values(links).map(l=>l.id)};
+ return {summary,token:hash([prior?.settings_json,prior?.links_json,target?.connection,records,rows,summary,newAliases]),matchedKeys,ids:Object.values(links).map(l=>l.id),rows,links,proofs,newAliases,write};
+}
+
+// File-history operations are deliberately separate from importTopstep. The
+// ordinary import/sync path never enables the missing-link planning mode.
+const projectionColumns=['id','user_id','ticker','enter_time','exit_time','enter_price','exit_price','quantity',
+ 'manual_pl','gross_pl','fees','commissions','is_eval','account','projectx_source','projectx_trade_id','broker_connection_id'];
+const unsafeBatch='Cannot prove a safe journal change. Sync/review the original history before changing this file. Journal unchanged.';
+const overlapBatch='Remaining exports overlap a changed position or lack required costs. Review complete Trades/Orders exports before changing this file. Journal unchanged.';
+function projectionMatches(row:RecordRow|undefined,values:unknown[]){
+ return !!row&&row.currency_code==='USD'&&projectionColumns.every((k,i)=>row[k]===values[i]);
+}
+function rowsByKey(plan:ReturnType<typeof project>){
+ const byId=new Map(plan.rows.map(row=>[row[0],row]));
+ const entries=Object.entries(plan.links);
+ if(byId.size!==plan.rows.length||entries.length!==plan.rows.length||
+  new Set(entries.map(([,link])=>link.id)).size!==entries.length||
+  entries.some(([k,l])=>!byId.has(l.id)||!plan.proofs.has(k)))throw Error(unsafeBatch);
+ return new Map(entries.map(([k,l])=>[k,byId.get(l.id)!]));
+}
+type Interval={contract:string;start:number;end:number};
+// Indexed overlap checks keep a large retained history bounded. Unknown
+// filled deliveries are conservatively treated as overlapping any instrument
+// at that instant; a file operation is not allowed to invent a contract map.
+function intervalIndex(items:Interval[]){
+ const groups=new Map<string,Interval[]>();
+ for(const item of items){const group=groups.get(item.contract)??[];group.push(item);groups.set(item.contract,group);}
+ for(const group of groups.values()){
+  group.sort((a,b)=>a.start-b.start);
+  for(let i=1;i<group.length;i++)group[i]={...group[i],end:Math.max(group[i-1].end,group[i].end)};
+ }
+ function overlaps(group:Interval[]|undefined,start:number,end:number){
+  if(!group)return false;
+  let low=0,high=group.length;
+  while(low<high){const mid=(low+high)>>>1;if(group[mid].start<=end)low=mid+1;else high=mid;}
+  return low>0&&group[low-1].end>=start;
+ }
+ return (p:Position)=>overlaps(groups.get(delivery(p.contract,p.entryTime)),p.entryTime,p.exitTime)||
+  overlaps(groups.get(''),p.entryTime,p.exitTime);
+}
+function recordIntervals(records:RecordRow[]){
+ const result:Interval[]=[];
+ for(const r of records){
+  if(r.format==='TopstepX Orders'&&r.status!=='Filled')continue;
+  const start=r.format==='TopstepX Trades'?r.entryTime:r.time;
+  const end=r.format==='TopstepX Trades'?r.exitTime:r.time;
+  let contract='';try{contract=delivery(r.contract,start);}catch{/* unknown delivery */}
+  result.push({contract,start,end});
+ }
+ return result;
+}
+const proofIntervals=(proofs:ReadonlyMap<string,ProjectionProof>)=>[...proofs.values()].map(({position:p})=>
+ ({contract:delivery(p.contract,p.entryTime),start:p.entryTime,end:p.exitTime}));
+
+// Rebuild both projections from identical current account/API evidence. This
+// is a read-only proof until its private writer is invoked by the immediate
+// batch transaction. No provider endpoint or ordinary import is used.
+export function planTopstepBatchJournalChange(db:Db,user:string,name:string,beforeRecords:RecordRow[],afterRecords:RecordRow[],action:'exclude'|'restore'){
+ const prior=read(db,user).find(j=>j.source_name===name);
+ if(!prior||JSON.stringify(beforeRecords)!==prior.records_json)throw Error(unsafeBatch);
+ const target=resolve(name,prior,targets(db,user));
+ if((target?.connection??null)!==prior.connection_id||(target?.id??null)!==prior.account_id)throw Error(unsafeBatch);
+ const legs=target?evidence(db,target):[];
+ const oldLinks=JSON.parse(prior.links_json) as Record<string,Link>;
+ const before=project(db,user,name,prior,beforeRecords,JSON.parse(prior.settings_json),target,legs,false);
+ const after=project(db,user,name,prior,afterRecords,JSON.parse(prior.settings_json),target,legs,false,true);
+ const oldRows=rowsByKey(before),nextRows=rowsByKey(after);
+ const overlapsRemaining=intervalIndex([...recordIntervals(afterRecords),...proofIntervals(after.proofs)]);
+ const overlapsPrior=intervalIndex(proofIntervals(before.proofs));
+ if(Object.keys(oldLinks).length!==oldRows.size||Object.entries(oldLinks).some(([k,l])=>
+   !before.links[k]||l.id!==before.links[k].id||l.api!==before.links[k].api||l.cost!==before.links[k].cost)||
+   JSON.stringify(before.summary.settings)!==prior.settings_json||
+   JSON.stringify(after.summary.settings)!==prior.settings_json)throw Error(unsafeBatch);
+
+ const readRow=db.prepare('SELECT * FROM trades WHERE id=?');
+ const readTags=db.prepare('SELECT * FROM trade_tags WHERE trade_id=? ORDER BY tag_id');
+ const readRules=db.prepare('SELECT * FROM trade_rule_checks WHERE trade_id=? ORDER BY id');
+ const mappingRows=db.prepare('SELECT m.* FROM tradezella_imported_trades m JOIN trades t ON t.id=m.trade_id WHERE t.user_id=? ORDER BY m.id').all(user) as RecordRow[];
+ const mappingsById=new Map<string,RecordRow[]>();
+ for(const row of mappingRows){const group=mappingsById.get(row.trade_id)??[];group.push(row);mappingsById.set(row.trade_id,group);}
+ const readAlias=db.prepare('SELECT * FROM csv_projectx_position_aliases WHERE journal_trade_id=?');
+ const readReview=db.prepare('SELECT * FROM projectx_trade_reviews WHERE broker_connection_id=? AND account_id=? AND position_key=?');
+ const sameProvider=db.prepare('SELECT id FROM trades WHERE projectx_trade_id=? AND id<>?');
+ const ids=new Set([...oldRows.values(),...nextRows.values()].map(r=>r[0] as string));
+ // An id must not also belong to a different CSV journal.
+ for(const other of read(db,user)){
+  if(other.source_name===name)continue;
+  if(Object.values(JSON.parse(other.links_json) as Record<string,Link>).some(l=>ids.has(l.id)))throw Error(unsafeBatch);
+ }
+ const snapshots=new Map<string,string>();
+ function snapshot(id:string,apiId:string|null){
+  if(snapshots.has(id))throw Error(unsafeBatch);
+  const row=readRow.get(id) as RecordRow|undefined;
+  const providerId=row?.projectx_trade_id;
+  if(providerId&&sameProvider.get(providerId,id))throw Error(unsafeBatch);
+  const prefix=target?'px:'+target.connection+':':'';
+  const reviewKey=apiId??providerId;
+  const found={row,tags:readTags.all(id),rules:readRules.all(id),mappings:mappingsById.get(id)??[],alias:readAlias.get(id),
+   review:target&&typeof reviewKey==='string'&&reviewKey.startsWith(prefix)?readReview.get(target.connection,target.id,reviewKey.slice(prefix.length)):null};
+  snapshots.set(id,hash(found));
+  return found;
+ }
+ const deletes:string[]=[];
+ const survivorAliases:TopstepPositionAlias[]=[];
+ type Effect={id:string;ticker:string;enterTime:string;exitTime:string;action:'remove'|'restore'|'update'|'keep-api';
+  beforeNet:number|null;afterNet:number|null;beforeFees:number|null;afterFees:number|null;beforeCommissions:number|null;afterCommissions:number|null};
+ const effects:Effect[]=[];
+ function effect(action:Effect['action'],old:unknown[]|undefined,next:unknown[]|undefined){
+  const row=(next??old)!;
+  effects.push({id:row[0] as string,ticker:row[2] as string,enterTime:row[3] as string,exitTime:row[4] as string,action,
+   beforeNet:old?old[8] as number:null,afterNet:next?next[8] as number:null,
+   beforeFees:old?old[10] as number:null,afterFees:next?next[10] as number:null,
+   beforeCommissions:old?old[11] as number:null,afterCommissions:next?next[11] as number:null});
+ }
+ for(const [k,old] of oldRows){
+  const link=oldLinks[k],p=before.proofs.get(k)!;
+  const snap=snapshot(link.id,link.api);
+  if(!projectionMatches(snap.row,old))throw Error(unsafeBatch);
+  const next=nextRows.get(k);
+  if(next){
+   // The execution identity, account and gross P/L must stay unchanged.
+   // Only costs and the derived net can change for the same position.
+   if(old.some((value,i)=>![8,10,11].includes(i)&&value!==next[i])||link.api!==after.links[k].api)throw Error(unsafeBatch);
+   if(old.some((value,i)=>value!==next[i])||link.cost!==after.links[k].cost)effect('update',old,next);
+   continue;
+  }
+  // Any surviving execution in this interval could be an incomplete round
+  // trip, regrouped trade or missing-cost position. Never guess at a split.
+  if(overlapsRemaining(p.position))throw Error(overlapBatch);
+  if(link.api){
+   // An exact complete API match proves independent identity, but a wholly
+   // unknown API cost component cannot inherit removed CSV costs.
+   if(!p.apiPosition||!p.apiFeesKnown||!p.apiCommissionsKnown||!target)throw Error('The API position lacks independent fee or commission evidence. Keep this file until complete costs are available. Journal unchanged.');
+   if(link.id!==link.api&&!snap.alias){
+    const planned=before.newAliases.find(a=>a.journalTradeId===link.id&&a.apiProjectionId===link.api);
+    if(!planned)throw Error(unsafeBatch);
+    survivorAliases.push(planned);
+   }
+   effect('keep-api',old,old);
+   continue;
+  }
+  const row=snap.row!;
+  const expectedSynthetic=target?'px:'+target.connection+':px:'+target.id+':csv:'+k:null;
+  if(link.id!=='tsx:'+k||p.apiPosition||row.projectx_trade_id!==expectedSynthetic||
+   row.projectx_source!==(target?'projectx':'topstep-csv')||row.tradovate_source!=='manual'||
+   row.tradovate_order_id!==null||row.csv_test_account_id!==null||snap.alias||snap.review||snap.mappings.length||
+   row.comments!==''||row.screenshot!==null||row.image_attachments!=='[]'||snap.tags.length||snap.rules.length)
+   throw Error('A file-only position has notes, attachments, tags, checks, edits or another source link. Removing it would lose journal data. Journal unchanged.');
+  deletes.push(link.id);
+  effect('remove',old,undefined);
+ }
+ for(const [k,next] of nextRows){
+  if(oldRows.has(k))continue;
+  const proof=after.proofs.get(k)!,link=after.links[k];
+  if(overlapsPrior(proof.position))throw Error(overlapBatch);
+  const snap=snapshot(link.id,link.api);
+  if(link.api){
+   // Restoring over an independent API journal row is safe only when it
+   // still equals the actual raw-API projection (including absent costs as
+   // represented by the existing API importer). Never overwrite edited data.
+   const p=proof.apiPosition;
+   if(!p||!target||!snap.row)throw Error(unsafeBatch);
+   const independent=[...next];
+   independent[8]=p.netPL*target.scale;
+   independent[10]=p.fees*target.scale;
+   independent[11]=p.commissions*target.scale;
+   if(!projectionMatches(snap.row,independent)||
+    link.id!==link.api&&!snap.alias)throw Error(unsafeBatch);
+   effect('keep-api',independent,next);
+  }else{
+   if(snap.row||link.id!=='tsx:'+k||snap.alias||snap.tags.length||snap.rules.length||snap.mappings.length||snap.review)throw Error(unsafeBatch);
+   if(next[15]&&sameProvider.get(next[15],link.id))throw Error(unsafeBatch);
+   effect('restore',undefined,next);
+  }
+ }
+
+ // A remembered interpretation is not proof that the remaining Trades
+ // evidence independently establishes it. Ask for explicit confirmation
+ // if exclusion drops nonzero-commission Trades while other such rows remain.
+ const mode=before.summary.settings.feeMode;
+ const retained=new Map(afterRecords.map(r=>[JSON.stringify([r.format,r.id]),JSON.stringify(r)]));
+ const nonzero=(r:RecordRow)=>r.format==='TopstepX Trades'&&r.commissions!==0;
+ const confirmation=action==='exclude'&&['inclusive','separate'].includes(mode)&&afterRecords.some(nonzero)&&
+  beforeRecords.some(r=>nonzero(r)&&retained.get(JSON.stringify([r.format,r.id]))!==JSON.stringify(r))?mode:null;
+ // The ordinary sync refresh timestamp is not evidence; an unchanged sync must not stale a preview.
+ const token=hash([[prior.records_json,prior.links_json,prior.settings_json,prior.connection_id,prior.account_id],target?{...target,overrides:[...target.overrides].sort()}:null,legs,before.token,after.token,
+  [...snapshots.entries()],deletes,survivorAliases,effects,confirmation]);
+ const write=()=>{
+  if(!db.inTransaction)throw Error('File history changes require a transaction.');
+  after.write();
+  if(target)for(const alias of survivorAliases)insertTopstepPositionAlias(db,user,target.connection,alias);
+  const remove=db.prepare('DELETE FROM trades WHERE id=? AND user_id=?');
+  for(const id of deletes)if(remove.run(id,user).changes!==1)throw Error(unsafeBatch);
+ };
+ // Effects describe journal row changes; the canonical input counts come
+ // separately from the file evidence planner. Kept API rows are not removed.
+ return {token,write,effects,confirmation,removed:deletes.length,
+  restored:effects.filter(e=>e.action==='restore').length,
+  updated:effects.filter(e=>e.action==='update').length,
+  keptApi:effects.filter(e=>e.action==='keep-api').length,
+  retained:oldRows.size-deletes.length,issues:after.summary.issues,warnings:after.summary.warnings};
 }
 
 export function importTopstep(db:Db,user:string,body:any,apply=false){

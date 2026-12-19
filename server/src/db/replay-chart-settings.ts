@@ -149,50 +149,52 @@ function validatePracticeConfirmations(value:unknown):PracticeConfirmations|null
 
 // Historical diagnostic data only; this preference cannot authorize execution.
 export interface PracticeScenarioPreference { source:string; result:Record<string,unknown>|null }
-const scenarioOps=['marketEntry','marketClose','limitEntry','limitMove','limitIncrease','limitDecrease','limitCancel','stopEntry','stopMove','stopIncrease','stopDecrease','stopCancel','trailEntry','trailMove','trailCancel','bracketLimitEntry','bracketStopEntry','bracketCancel','nativeEntry','nativeFillEntry','bracketFillEntry','nativeMove','nativeExit','coordinatedReduction','coordinatedClose'];
+const scenarioOps=['marketEntry','marketClose','limitEntry','limitMove','limitIncrease','limitDecrease','limitCancel','stopEntry','stopMove','stopIncrease','stopDecrease','stopCancel','trailEntry','trailMove','trailCancel','bracketLimitEntry','bracketStopEntry','bracketCancel','nativeEntry','nativeFillEntry','bracketFillEntry','nativeMove','nativeExit','coordinatedReduction','coordinatedClose','bracketPairEntry','legResize','legExit'];
 const scenarioEntryOps=['limitEntry','stopEntry','trailEntry'],scenarioMoveOps=['limitMove','stopMove','trailMove'],scenarioBracketOps=['bracketLimitEntry','bracketStopEntry'];
 const scenarioRoutes=['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/searchById','Order/searchOpen','Order/search','Trade/search','Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract','Auth/loginKey'];
 const scenarioOutcomes=['filled','flat-confirmed','working','modified','cancelled','native-unit-filled','native-unit-moved','native-target-filled','protected-reduced','protected-flat-confirmed','cancelled-with-linked-orders'];
+// ORDER-08 leg discovery observation classes (client practiceLegDiscovery.js).
+const scenarioLegOutcomes=['leg-resized-sibling-unchanged','leg-resized-sibling-resized','leg-exit-sibling-reduced','leg-exit-sibling-unchanged','leg-exit-sibling-gone','leg-exit-sibling-replaced'];
 // Fixed local failure categories exported by the client runner; never provider text.
-const scenarioFailureReasons=['account-book','native-readiness','native-book','native-pairs','quantity','pair-prices','coordinated-book','target-exit','native-move','account-not-flat','position','limit-order','limit-price','stop-order','stop-price','pending-size','trail-order','trail-price','pending-bracket-book','pending-bracket-price','compile-unclassified','scenario-book-changed','reviewed-book-changed','trailing-market-changed','trailing-order-changed','confirmation-expired','authorization-unavailable','verify-not-acknowledged','verify-no-result','verify-locked','verify-outcome-mismatch','verify-scope','verify-step-mismatch','bracket-cancel-unverified','bracket-book-shape','bracket-parent-shape','bracket-child-missing','bracket-child-price-invalid','bracket-order-scope','bracket-child-link','bracket-parent-mismatch','bracket-distance-mismatch','bracket-book-valid','read-unclassified','invalid-page','scope-or-duplicate','invalid-position','invalid-order','invalid-row','account-or-book','contract-or-age','http','scope-not-ready','timeout','network','cancelled','invalid-json','provider-rejected','native-query-validation','child-evidence-unavailable','incomplete-open-book','account-unavailable','reservation','execution-locked','unknown'];
+const scenarioFailureReasons=['leg-pair','leg-resized-pair','account-book','native-readiness','native-book','native-pairs','quantity','pair-prices','coordinated-book','target-exit','native-move','account-not-flat','position','limit-order','limit-price','stop-order','stop-price','pending-size','trail-order','trail-price','pending-bracket-book','pending-bracket-price','compile-unclassified','scenario-book-changed','reviewed-book-changed','trailing-market-changed','trailing-order-changed','confirmation-expired','authorization-unavailable','verify-not-acknowledged','verify-no-result','verify-locked','verify-outcome-mismatch','verify-scope','verify-step-mismatch','bracket-cancel-unverified','bracket-book-shape','bracket-parent-shape','bracket-child-missing','bracket-child-price-invalid','bracket-order-scope','bracket-child-link','bracket-parent-mismatch','bracket-distance-mismatch','bracket-book-valid','read-unclassified','invalid-page','scope-or-duplicate','invalid-position','invalid-order','invalid-row','account-or-book','contract-or-age','http','scope-not-ready','timeout','network','cancelled','invalid-json','provider-rejected','native-query-validation','child-evidence-unavailable','incomplete-open-book','account-unavailable','reservation','execution-locked','unknown'];
 const scenarioPending=['working','target-not-known-working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','unacknowledged'];
 const scenarioNumber=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1000000;
-function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreference|null{
- if(!object(v)||Object.keys(v).some(k=>k!=='source'&&k!=='result')||typeof v.source!=='string'||v.source.length>8000)return null;
- let plan:unknown;try{plan=JSON.parse(v.source);}catch{return null;}
+// One finite scenario plan; returns its steps or null.
+function validScenarioPlan(plan:unknown):Record<string,unknown>[]|null{
  if(!object(plan)||Object.keys(plan).length!==3||plan.schema!=='rr-practice-automated-v1'||typeof plan.name!=='string'||!plan.name.trim()||plan.name.length>100||/[\x00-\x1f\x7f]/.test(plan.name)||!Array.isArray(plan.steps)||plan.steps.length<1||plan.steps.length>6||plan.steps.length<2&&!(object(plan.steps[0])&&plan.steps[0].op==='bracketFillEntry'))return null;
  const steps=plan.steps;
  // Store only the finite scenario vocabulary, never arbitrary provider fields.
  for(const step of steps){
   if(!object(step)||typeof step.op!=='string'||!scenarioOps.includes(step.op))return null;
-  const keys=step.op==='nativeEntry'||step.op==='bracketFillEntry'?['op','side','stopTicks','targetTicks']:step.op==='nativeFillEntry'?['op','side','offsetTicks','stopTicks','targetTicks']:step.op==='nativeMove'?['op','exitKind','offsetTicks']:step.op==='marketEntry'?['op','side']:scenarioEntryOps.includes(step.op)?['op','side','offsetTicks']:scenarioMoveOps.includes(step.op)?['op','offsetTicks']:scenarioBracketOps.includes(step.op)?['op','side','offsetTicks','stopKind','stopTicks','targetTicks']:['op'];
+  const keys=step.op==='nativeEntry'||step.op==='bracketFillEntry'||step.op==='bracketPairEntry'?['op','side','stopTicks','targetTicks']:step.op==='nativeFillEntry'?['op','side','offsetTicks','stopTicks','targetTicks']:step.op==='nativeMove'?['op','exitKind','offsetTicks']:step.op==='marketEntry'?['op','side']:scenarioEntryOps.includes(step.op)?['op','side','offsetTicks']:scenarioMoveOps.includes(step.op)?['op','offsetTicks']:scenarioBracketOps.includes(step.op)?['op','side','offsetTicks','stopKind','stopTicks','targetTicks']:['op'];
   if(Object.keys(step).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(step,k)))return null;
   if(keys.includes('side')&&step.side!=='buy'&&step.side!=='sell'||keys.includes('exitKind')&&step.exitKind!=='target'&&step.exitKind!=='stop'||keys.includes('stopKind')&&step.stopKind!=='fixed'&&step.stopKind!=='trailing')return null;
   for(const key of keys.filter(k=>k.endsWith('Ticks'))){const n=step[key],offset=key==='offsetTicks';if(!scenarioNumber(n)||!Number.isSafeInteger(n)||n<(offset?50:100)||n>(offset?200:500))return null;}
  }
+ if(steps.some(step=>['bracketPairEntry','legResize','legExit'].includes(String(step.op)))&&steps.map(step=>step.op).join(',')!=='bracketPairEntry,legResize,legExit')return null;
  // Composite scenarios are restricted to the same finite shape as the
  // client parser. Saved JSON is diagnostic preference data, not authority.
  if(steps.some(step=>step.op==='coordinatedReduction'||step.op==='coordinatedClose')){
   if(!['nativeEntry,nativeEntry,coordinatedReduction,coordinatedClose','nativeEntry,nativeEntry,coordinatedClose'].includes(steps.map(step=>step.op).join(','))||steps[0].side!==steps[1].side||steps[0].stopTicks===steps[1].stopTicks||steps[0].targetTicks===steps[1].targetTicks)return null;
  }
- // The source is the owner's input and is kept whenever it is valid. A result
- // that is missing or fails this strict whitelist is dropped (stored as null)
- // instead of rejecting the whole save, so a newer result shape can never cost
- // the owner their scenario JSON.
- const validResult=(result:unknown):Record<string,unknown>|null=>{
+ return steps as Record<string,unknown>[];
+}
+// One scenario result against its plan; strict whitelist, else null.
+function validScenarioResult(plan:Record<string,unknown>,steps:Record<string,unknown>[],result:unknown):Record<string,unknown>|null{
  if(!object(result)||Object.keys(result).some(k=>!['schema','name','status','message','steps','durationMs','lateVerification'].includes(k))||result.schema!=='rr-practice-automated-result-v1'||result.name!==plan.name||!['passed','stopped'].includes(String(result.status))||typeof result.message!=='string'||result.message.length>300||!scenarioNumber(result.durationMs)||result.durationMs<0||!Array.isArray(result.steps)||result.steps.length>steps.length)return null;
  if(result.status==='passed'&&result.steps.length!==steps.length)return null;
- const numeric=['previewMs','preflightMs','authorizationMs','providerMs','verificationAttempts','verificationMs','previousQuantity','currentQuantity','previousOrderQuantity','currentOrderQuantity','suspendedChildOrders','expectedTrailTicks','actualTrailTicks','workingOrders','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','trailOffsetTicks','requests','totalMs','trailChildStatus','targetChildStatus','trailChildStopOffsetTicks','targetChildOffsetTicks'];
+ const numeric=['previewMs','preflightMs','authorizationMs','providerMs','verificationAttempts','verificationMs','previousQuantity','currentQuantity','previousOrderQuantity','currentOrderQuantity','suspendedChildOrders','expectedTrailTicks','actualTrailTicks','workingOrders','targetStatus','siblingStatus','targetFillVolume','siblingFillVolume','targetLimitOffsetTicks','trailOffsetTicks','requests','totalMs','trailChildStatus','targetChildStatus','trailChildStopOffsetTicks','targetChildOffsetTicks','legPositionSize','legTargetSize','legStopSize'];
  for(let i=0;i<result.steps.length;i++){
   const row=result.steps[i];if(!object(row)||row.step!==i+1||row.operation!==steps[i].op||!['passed','stopped'].includes(String(row.status))||row.status==='stopped'&&(result.status==='passed'||i!==result.steps.length-1))return null;
   for(const [key,value] of Object.entries(row)){
    if(['step','operation','status'].includes(key))continue;
    if(numeric.includes(key)){if(value!==null&&(!scenarioNumber(value)||!['targetLimitOffsetTicks','trailOffsetTicks','trailChildStopOffsetTicks','targetChildOffsetTicks'].includes(key)&&value<0))return null;continue;}
-   if(['acknowledged','locked','targetRepricedWorking','trailOnTick','trailChildHasStopPrice','stopLinksTarget','targetLinksStop'].includes(key)&&typeof value==='boolean')continue;
+   if(['acknowledged','locked','targetRepricedWorking','trailOnTick','trailChildHasStopPrice','stopLinksTarget','targetLinksStop','legStopSameOrder'].includes(key)&&typeof value==='boolean')continue;
    if(key==='trailChildSign'&&['missing','negative','positive','zero'].includes(String(value)))continue;
    if(key==='trailChildTicks'&&(value===null||scenarioNumber(value)&&Number.isSafeInteger(value)&&value>=0))continue;
    if(key==='targetPendingReason'&&typeof value==='string'&&scenarioPending.includes(value))continue;
-   if(key==='outcome'&&typeof value==='string'&&scenarioOutcomes.includes(value))continue;
+   if(key==='outcome'&&typeof value==='string'&&(scenarioOutcomes.includes(value)||scenarioLegOutcomes.includes(value)))continue;
+   if(key==='legObservation'&&typeof value==='string'&&scenarioLegOutcomes.includes(value))continue;
    if((key==='failureReason'||key==='failureDetail')&&typeof value==='string'&&scenarioFailureReasons.includes(value))continue;
    if(key==='childPriceEvidence'&&(value==='matched'||value==='unreported'))continue;
    if(key==='failureTrailEncoding'&&['missing','distance-price','distance-ticks','level','other'].includes(String(value)))continue;
@@ -207,9 +209,46 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
   if(result.status!=='stopped'||last?.operation!=='nativeExit'||last?.locked!==true||!object(late)||Object.keys(late).length!==4||late.outcome!=='native-target-filled'||typeof late.elapsedAfterStopMs!=='number'||!Number.isSafeInteger(late.elapsedAfterStopMs)||late.elapsedAfterStopMs<0||!['currentQuantity','workingOrders'].every(k=>scenarioNumber(late[k])&&Number(late[k])>=0))return null;
  }
  return result;
- };
- const result=v.result===null||v.result===undefined?null:validResult(v.result);
- return {source:v.source,result};
+}
+// A finite suite of 2–6 scenarios run in order, stopping at the first that
+// does not pass (rr-practice-suite-v1). Same vocabulary as a single scenario.
+const SUITE_SCHEMA='rr-practice-suite-v1',SUITE_RESULT_SCHEMA='rr-practice-automated-suite-result-v1';
+function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreference|null{
+ if(!object(v)||Object.keys(v).some(k=>k!=='source'&&k!=='result')||typeof v.source!=='string'||v.source.length>24000)return null;
+ let parsed:unknown;try{parsed=JSON.parse(v.source);}catch{return null;}
+ // The source is the owner's input and is kept whenever it is valid. A result
+ // that is missing or fails this strict whitelist is dropped (stored as null)
+ // instead of rejecting the whole save, so a newer result shape can never cost
+ // the owner their scenario JSON.
+ const raw=v.result===null||v.result===undefined?null:v.result;
+ if(object(parsed)&&parsed.schema===SUITE_SCHEMA){
+  const suite=parsed,learning=Object.prototype.hasOwnProperty.call(suite,'learning');
+  if(learning&&suite.learning!==true||Object.keys(suite).length!==(learning?4:3)||typeof suite.name!=='string'||!suite.name.trim()||suite.name.length>100||/[\x00-\x1f\x7f]/.test(suite.name)||!Array.isArray(suite.scenarios)||suite.scenarios.length<2||suite.scenarios.length>6)return null;
+  const plans=suite.scenarios as unknown[],stepsList=plans.map(validScenarioPlan);
+  if(stepsList.some(x=>!x)||new Set(plans.map(p=>(p as Record<string,unknown>).name)).size!==plans.length)return null;
+  const validSuiteResult=(result:unknown):Record<string,unknown>|null=>{
+   // Learning mode may finish with findings and records only its pause/finding counts.
+   if(!object(result)||Object.keys(result).some(k=>!['schema','name','status','message','scenarios','durationMs',...(learning?['learning']:[])].includes(k))||result.schema!==SUITE_RESULT_SCHEMA||result.name!==suite.name||!['passed','stopped',...(learning?['finished']:[])].includes(String(result.status))||typeof result.message!=='string'||result.message.length>300||!scenarioNumber(result.durationMs)||result.durationMs<0||!Array.isArray(result.scenarios)||result.scenarios.length>plans.length)return null;
+   const rows=result.scenarios as unknown[];
+   if(['passed','finished'].includes(String(result.status))&&rows.length!==plans.length)return null;
+   let findings=0;
+   for(let i=0;i<rows.length;i++){
+    const r=validScenarioResult(plans[i] as Record<string,unknown>,stepsList[i]!,rows[i]);
+    if(!r)return null;
+    if(r.status==='stopped'){findings++;if(result.status==='passed'||!learning&&i!==rows.length-1)return null;}
+   }
+   if(result.status==='finished'&&findings===0)return null;
+   if(learning){
+    const l=result.learning;
+    if(!object(l)||Object.keys(l).length!==2||!['pauses','findings'].every(k=>typeof l[k]==='number'&&Number.isSafeInteger(l[k])&&Number(l[k])>=0&&Number(l[k])<=6)||l.findings!==findings||Number(l.pauses)>3)return null;
+   }
+   return result;
+  };
+  return {source:v.source,result:raw===null?null:validSuiteResult(raw)};
+ }
+ if(v.source.length>8000)return null;
+ const steps=validScenarioPlan(parsed);if(!steps)return null;
+ return {source:v.source,result:raw===null?null:validScenarioResult(parsed as Record<string,unknown>,steps,raw)};
 }
 export interface OrderTicketPreferences { practiceScenario?:PracticeScenarioPreference; presets?:number[]; live?:Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number}}> }
 const nativeTicks=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=6;
