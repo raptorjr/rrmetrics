@@ -60,7 +60,7 @@ for(const step of ['preview','apply']){
    if(raw.length>64*1024)return c.json({error:'File history request too large.'},413);
    const body=JSON.parse(raw);
    if(body?.profile!==c.get('user').id)return c.json({error:'Profile changed. Reload before changing file history.'},409);
-   return c.json(changeTopstepBatch(c.get('db'),c.get('user').id,c.req.param('id'),body,step==='apply'));
+   return c.json(changeTopstepBatch(c.get('db'),c.get('user').id,c.req.param('id')??'',body,step==='apply'));
   }catch(e:any){return c.json({error:e.code?'Could not change CSV history. Review the account and retry.':e.message},400);}
  });
 }
