@@ -1,3 +1,10 @@
+## PERF-04: compressed JSON API responses
+
+- `middleware/compress-json.ts` (on `/api/*`) brotli-compresses JSON responses of 1 KB or more when the browser offers it (gzip otherwise). The decoded body is identical, so no client logic changes. Event streams (SSE), WebSocket upgrades, already-encoded and small responses are untouched, so ticks and relay frames are never buffered.
+- Why: each managed account payload repeats the rolling trade history four times (`history`, `histories` and both inside `managedView`) and is resent about every 5 s. With a 200-leg trading day one payload is ~326 KB; brotli (quality 4, ~0.6 ms) makes it ~5 KB.
+- Communication benchmark (sandbox, 200 trade legs): browser traffic 4793 -> 149 KB/min (account mirror 3842 -> 81 KB/min, chart history 899 -> 14 KB/min); everything else unchanged. If Nginx Proxy Manager already gzipped proxied responses, the real saving is smaller (gzip gives ~25 KB per payload) but brotli is still ~5x smaller.
+- Benchmark: the fake account now has a realistic trading day (`--trade-legs`, default 200) and the simulated browser offers compression and counts wire bytes.
+
 ## PERF-03: Live stream reliability measurement (shadow check)
 
 - Observation only: nothing shown, nothing "current" and nothing tradable changes. Purpose: evidence for whether the 15 s REST freshness rule could safely be relaxed while the User Hub stream is healthy.

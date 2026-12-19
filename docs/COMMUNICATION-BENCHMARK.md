@@ -34,6 +34,8 @@ When client cadence changes (for example push instead of polling), update the si
 | Stream checks / dropped event detected / false alarms | Stream shadow check: 20 s into the open tab the fake creates two working fixture orders, one announced on the User Hub and one whose event is dropped; detected should be 1 and false alarms 0 (needs ≥ 75 s open) |
 | Browser requests/min, KB/min | Client traffic to RR Metrics, with a per-endpoint breakdown |
 
+The fake account has a trading day of `--trade-legs` fills (default 200, round trips over the last 24 h) so payload sizes resemble real use; the simulated browser sends `Accept-Encoding: gzip, deflate, br` and byte counts are wire bytes. `RR_BENCH_DUMP=<file>` saves the last full managed mirror payload for size analysis.
+
 Fake latency: 150 ms per REST call, 250 ms per `History/retrieveBars`, a trade and a quote every 500 ms per contract. Repeated runs of the same commit agree within about 5 % (tail percentiles move most); the comparison marks changes under 10 %, tick moves under 5 ms and other timing moves under 100 ms as noise (≈).
 
 ## Running it

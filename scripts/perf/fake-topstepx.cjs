@@ -37,7 +37,7 @@ function rest(route,body){
   case 'Order/searchOpen':return ok({orders:[]});
   case 'Order/v2/query':return ok({orders:[],totalCount:0});
   case 'Order/search':return ok({orders:[]});
-  case 'Trade/search':return ok({trades:[]});
+  case 'Trade/search':{const from=Date.parse(body.startTimestamp),to=Date.parse(body.endTimestamp);return ok({trades:(body.__legs??[]).filter(t=>t.accountId===body.accountId&&Date.parse(t.creationTimestamp)>=from&&Date.parse(t.creationTimestamp)<=to)});}
   case 'Contract/available':case 'Contract/search':return ok({contracts:CONTRACTS});
   case 'Contract/searchById':return ok({contract:CONTRACTS.find(c=>c.id===body.contractId)??null});
   case 'History/retrieveBars':return ok({bars:bars(body)});
@@ -47,7 +47,11 @@ function rest(route,body){
 /**
  * @param {{restLatencyMs?:number,barsLatencyMs?:number,tickIntervalMs?:number}} options
  */
-async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickIntervalMs=500}={}){
+async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickIntervalMs=500,tradeLegs=0}={}){
+ // A realistic trading day: round trips (entry + exit legs) spread over the
+ // last 24 h, so account payload sizes resemble real use.
+ const started=Date.now(),legs=[];
+ for(let i=0;i<tradeLegs;i++){const trip=Math.floor(i/2),exit=i%2===1,at=started-86400000+Math.round((trip+0.5)*(86400000/Math.max(1,Math.ceil(tradeLegs/2))))+(exit?60000:0);legs.push({id:700001+i,accountId:ACCOUNT.id,contractId:CONTRACTS[trip%2].id,creationTimestamp:new Date(Math.min(at,started-1000)).toISOString(),price:2000+trip%17,profitAndLoss:exit?(trip%3?12.5:-20):null,fees:0.37,commissions:0.5,side:(trip%2)^(exit?1:0),size:1,voided:false,orderId:800001+i,fillId:900001+i});}
  const calls=[],marketSockets=new Set(),userSockets=new Set(),emitted=[],orders=[];let nextOrderId=500001;
  let tickSeq=0,orderAttempts=0;
  const server=http.createServer(async(req,res)=>{
@@ -58,6 +62,7 @@ async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickInterv
   if(ORDER_ROUTES.has(route)){orderAttempts++;res.writeHead(403).end();return;}
   let body={};try{body=raw?JSON.parse(raw):{};}catch{}
   if(process.env.RR_BENCH_TRACE)process.stderr.write(route+' '+raw.slice(0,200)+'\n');
+  if(route==='Trade/search')body.__legs=legs;
   const result=route==='Order/v2/query'||route==='Order/searchOpen'?{success:true,errorCode:0,errorMessage:null,orders:orders.filter(o=>o.accountId===body?.filter?.accountId||o.accountId===body?.accountId),...(route==='Order/v2/query'?{totalCount:orders.filter(o=>o.accountId===body?.filter?.accountId).length}:{})}:rest(route,body);
   await sleep(route==='History/retrieveBars'?barsLatencyMs:restLatencyMs);
   if(!result){res.writeHead(404).end();return;}

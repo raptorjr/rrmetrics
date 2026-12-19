@@ -16,6 +16,7 @@
 'use strict';
 const {spawn,spawnSync}=require('node:child_process');
 const fs=require('node:fs');
+const zlib=require('node:zlib');
 const http=require('node:http');
 const net=require('node:net');
 const os=require('node:os');
@@ -29,12 +30,13 @@ const HERE=__dirname;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 function parseArgs(argv){
- const args={checkouts:[],active:120,idle:90,out:null,markdown:null};
+ const args={checkouts:[],active:120,idle:90,out:null,markdown:null,tradeLegs:200};
  for(let i=0;i<argv.length;i++){
   const a=argv[i],v=argv[i+1];
   if(a==='--checkout'){const [label,dir]=v.split('=');if(!label||!dir)throw Error('--checkout label=path');args.checkouts.push({label,dir:path.resolve(dir)});i++;}
   else if(a==='--active-seconds'){args.active=Number(v);i++;}
   else if(a==='--idle-seconds'){args.idle=Number(v);i++;}
+  else if(a==='--trade-legs'){args.tradeLegs=Number(v);i++;}
   else if(a==='--out'){args.out=v;i++;}
   else if(a==='--markdown'){args.markdown=v;i++;}
   else throw Error('Unknown argument '+a);
@@ -47,7 +49,8 @@ const quantile=(values,q)=>{if(!values.length)return null;const s=[...values].so
 const round=v=>v==null?null:Math.round(v*10)/10;
 
 function client(port,cookie){
- const headers=extra=>({Origin:SITE.origin,Host:SITE.host,'Sec-Fetch-Site':'same-origin',Cookie:cookie,'Content-Type':'application/json',...extra});
+ // Like a browser: offer compression; byte counts are what travels on the wire.
+ const headers=extra=>({Origin:SITE.origin,Host:SITE.host,'Sec-Fetch-Site':'same-origin',Cookie:cookie,'Content-Type':'application/json','Accept-Encoding':'gzip, deflate, br',...extra});
  let requests=0,bytes=0;const byPath={};
  const count=(pathname,n,request)=>{const e=byPath[pathname]??={requests:0,bytes:0};e.bytes+=n;bytes+=n;if(request){e.requests++;requests++;}};
  function post(pathname,body,{signal}={}){
@@ -55,7 +58,7 @@ function client(port,cookie){
    const started=performance.now(),payload=JSON.stringify(body);
    const req=http.request({host:'127.0.0.1',port,path:pathname,method:'POST',headers:headers({'Content-Length':Buffer.byteLength(payload)}),signal},res=>{
     const chunks=[];res.on('data',c=>chunks.push(c));
-    res.on('end',()=>{const buf=Buffer.concat(chunks);count(pathname,buf.length,true);let json=null;try{json=JSON.parse(buf.toString('utf8'));}catch{}resolve({status:res.statusCode,json,bytes:buf.length,ms:performance.now()-started});});
+    res.on('end',()=>{const buf=Buffer.concat(chunks);count(pathname,buf.length,true);const enc=res.headers['content-encoding'];let json=null;try{const text=(enc==='br'?zlib.brotliDecompressSync(buf):enc==='gzip'?zlib.gunzipSync(buf):buf).toString('utf8');json=JSON.parse(text);}catch{}resolve({status:res.statusCode,json,bytes:buf.length,ms:performance.now()-started});});
     res.on('error',reject);
    });
    req.on('error',reject);req.end(payload);
@@ -97,9 +100,9 @@ function restCalls(calls,from,to){
  return {total,perMinute:round(total/minutes),accountMirrorPerMinute:round(sum(MIRROR_ROUTES)/minutes),chartPerMinute:round(sum(['History/retrieveBars','Contract/available','Contract/searchById'])/minutes),byRoute:Object.fromEntries(Object.entries(byRoute).sort().map(([k,v])=>[k,round(v/minutes)]))};
 }
 
-async function runCheckout({label,dir},{active,idle}){
+async function runCheckout({label,dir},{active,idle,tradeLegs}){
  if(!fs.existsSync(path.join(dir,'server/src/node.ts')))throw Error(label+': not an RR Metrics checkout: '+dir);
- const fake=await startFakeTopstepX();
+ const fake=await startFakeTopstepX({tradeLegs});
  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'rr-bench-'));
  const env={...process.env,DATA_DIR:dataDir,RR_DEVICE_ORIGIN:SITE.origin,RR_BENCH_PROVIDER:fake.origin,NODE_ENV:'production'};
  let server=null;
@@ -118,7 +121,7 @@ async function runCheckout({label,dir},{active,idle}){
   }
   const c=client(port,cookie),stop=new AbortController(),signal=stop.signal;
   const activeFrom=Date.now();
-  const result={label,checkout:dir,activeSeconds:active,idleSeconds:idle};
+  const result={label,checkout:dir,activeSeconds:active,idleSeconds:idle,tradeLegs};
   // 1. Enroll the managed account mirror, as the Live page does on open.
   const enroll=await c.post('/api/live/mirror',{connectionId,managed:true,enroll:true,transport:'websocket'});
   result.enroll={status:enroll.status,ms:round(enroll.ms)};
@@ -133,6 +136,7 @@ async function runCheckout({label,dir},{active,idle}){
     const r=await c.post('/api/live/mirror',{connectionId,managed:true,transport:'websocket',...(knownVersion?{knownVersion}:{})},{signal}).catch(()=>null);
     if(!r)break;n++;
     if(r.json?.unchanged!==true&&r.json?.managedVersion){changed++;knownVersion=r.json.managedVersion;}
+    if(process.env.RR_BENCH_DUMP&&r.json?.unchanged!==true&&r.json?.managedSnapshot)fs.writeFileSync(process.env.RR_BENCH_DUMP,JSON.stringify(r.json));
     await sleep(r.status===429?Math.max(1000,r.json?.retryAfterMs??1000):(r.json?.nextPollMs??1000));
    }
    return {requests:n,fullPayloads:changed};
@@ -261,7 +265,7 @@ function markdown(results){
  });
  const routes=results.map(r=>'**'+r.label+'** tab open: '+Object.entries(r.providerActive.byRoute).map(([k,v])=>k+' '+v).join(', ')+' · tab closed: '+(Object.entries(r.providerIdle.byRoute).map(([k,v])=>k+' '+v).join(', ')||'none'));
  const traffic=results.map(r=>'**'+r.label+'** '+Object.entries(r.client.byPath).map(([k,v])=>k.replace('/api/live/','')+' '+v.requestsPerMinute+' req, '+v.kilobytesPerMinute+' KB').join(' · '));
- return ['### RR Metrics communication benchmark','',`Fake TopstepX on loopback, ${results[0].activeSeconds} s with a Live tab open, then ${results[0].idleSeconds} s after it closed. Same scenario for every checkout.`,'',head,sep,...rows,'','Provider calls per minute by route:','',...routes.map(r=>'- '+r),'','Browser traffic per minute by endpoint:','',...traffic.map(r=>'- '+r),''].join('\n');
+ return ['### RR Metrics communication benchmark','',`Fake TopstepX on loopback with ${results[0].tradeLegs} trade legs in the last 24 h, ${results[0].activeSeconds} s with a Live tab open, then ${results[0].idleSeconds} s after it closed. Same scenario for every checkout.`,'',head,sep,...rows,'','Provider calls per minute by route:','',...routes.map(r=>'- '+r),'','Browser traffic per minute by endpoint:','',...traffic.map(r=>'- '+r),''].join('\n');
 }
 
 (async()=>{
