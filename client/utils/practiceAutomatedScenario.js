@@ -6,6 +6,7 @@ const {targetPriceValid}=require('./practiceNativeGroupClose');
 const {bracketChildrenMatch,signedBracketFields,pendingChildPricesReported}=require('./practiceNativeBrackets');
 const {distanceTicks,trailLevelTicks,standaloneTrailReviewKey,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');
 const {verificationFailure}=require('./practiceQuietVerification');
+const {LEG_OUTCOMES,MAX_THROUGH_TICKS,legBook,legBookKey,fullPair,resizedPair}=require('./practiceLegDiscovery');
 const SCHEMA='rr-practice-automated-v1',MAX_MS=60000;
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const SAFE_PENDING_REASONS=new Set(['working','target-not-known-working','position-changed','book-not-fully-working','scope-or-original-pair','incomplete-evidence','other-child-changed','unacknowledged']);
@@ -15,13 +16,14 @@ const SAFE_PENDING_REASONS=new Set(['working','target-not-known-working','positi
 // About 15 s of read-only waiting in total: a provider-repriced take-profit can rest
 // at the last price and fill several seconds later in a quiet market (ORDER-06).
 const VERIFY_DELAYS=Object.freeze([150,...Array(7).fill(2000)]);
-async function observeScenarioResult({adapter,nativeExit,alive,delay,trace,operation,clock,onRead}){
+async function observeScenarioResult({adapter,nativeExit,legExit=false,alive,delay,trace,operation,clock,onRead}){
  let result,details={},attempts=0;
  const read=async()=>{attempts++;trace.record('verify-start',{operation,attempt:attempts});const at=clock();result=await adapter.reconcile();details=adapter.diagnostic?.()??{};trace.record('verify-end',{operation,...details,reason:details.targetPendingReason,outcome:result?.outcome,locked:result?.locked,verificationMs:clock()-at,attempt:attempts});onRead(result,details,attempts);};
  await read();
  const canRead=()=>nativeExit&&result?.locked===true&&!result.outcome&&alive()&&adapter.canRetry?.()===true&&!adapter.rateLimited?.();
  for(const ms of VERIFY_DELAYS){
-  if(!canRead()||ms===2000&&details.targetStillWorking!==true&&details.targetRepricedWorking!==true)break;
+  // A resized leg resting at the last price may fill a few seconds later.
+  if(!canRead()||!legExit&&ms===2000&&details.targetStillWorking!==true&&details.targetRepricedWorking!==true)break;
   trace.record('verify-wait',{operation,delayMs:ms});await delay(ms);if(!canRead())break;await read();
  }
  return result;
@@ -49,9 +51,14 @@ const pendingResize=op=>['limitIncrease','limitDecrease','stopIncrease','stopDec
 const pendingCancel=op=>['limitCancel','stopCancel','trailCancel'].includes(op);
 const bracketPendingEntry=op=>['bracketLimitEntry','bracketStopEntry'].includes(op);
 const bracketPendingOp=op=>bracketPendingEntry(op)||op==='bracketCancel';
-const usesNativeScenario=plan=>plan.steps.some(s=>s.op==='nativeEntry'||s.op==='nativeFillEntry'||s.op==='bracketFillEntry'||bracketPendingOp(s.op));
-const ROUTES={bracketLimitEntry:'Order/place',bracketStopEntry:'Order/place',bracketCancel:'Order/cancel',limitIncrease:'Order/modify',limitDecrease:'Order/modify',stopIncrease:'Order/modify',stopDecrease:'Order/modify',trailEntry:'Order/place',trailMove:'Order/modify',trailCancel:'Order/cancel',coordinatedReduction:'Position/partialCloseContract',coordinatedClose:'Position/closeContract',marketEntry:'Order/place',marketClose:'Position/closeContract',limitEntry:'Order/place',limitMove:'Order/modify',limitCancel:'Order/cancel',stopEntry:'Order/place',stopMove:'Order/modify',stopCancel:'Order/cancel',nativeEntry:'Order/place',nativeMove:'Order/modify',nativeExit:'Order/modify',nativeFillEntry:'Order/place',bracketFillEntry:'Order/place'};
-const OUTCOMES={bracketLimitEntry:'working',bracketStopEntry:'working',bracketCancel:'cancelled-with-linked-orders',limitIncrease:'modified',limitDecrease:'modified',stopIncrease:'modified',stopDecrease:'modified',trailEntry:'working',trailMove:'modified',trailCancel:'cancelled',coordinatedReduction:'protected-reduced',coordinatedClose:'protected-flat-confirmed',marketEntry:'filled',marketClose:'flat-confirmed',limitEntry:'working',limitMove:'modified',limitCancel:'cancelled',stopEntry:'working',stopMove:'modified',stopCancel:'cancelled',nativeEntry:'native-unit-filled',nativeMove:'native-unit-moved',nativeExit:'native-target-filled',nativeFillEntry:'native-unit-filled',bracketFillEntry:'filled'};
+const legOp=op=>op==='bracketPairEntry'||op==='legResize'||op==='legExit';
+const LEG_SEQUENCE='bracketPairEntry,legResize,legExit';
+const legPlan=plan=>plan.steps.map(s=>s.op).join(',')===LEG_SEQUENCE;
+const usesNativeScenario=plan=>plan.steps.some(s=>s.op==='bracketPairEntry'||s.op==='nativeEntry'||s.op==='nativeFillEntry'||s.op==='bracketFillEntry'||bracketPendingOp(s.op));
+const ROUTES={bracketPairEntry:'Order/place',legResize:'Order/modify',legExit:'Order/modify',bracketLimitEntry:'Order/place',bracketStopEntry:'Order/place',bracketCancel:'Order/cancel',limitIncrease:'Order/modify',limitDecrease:'Order/modify',stopIncrease:'Order/modify',stopDecrease:'Order/modify',trailEntry:'Order/place',trailMove:'Order/modify',trailCancel:'Order/cancel',coordinatedReduction:'Position/partialCloseContract',coordinatedClose:'Position/closeContract',marketEntry:'Order/place',marketClose:'Position/closeContract',limitEntry:'Order/place',limitMove:'Order/modify',limitCancel:'Order/cancel',stopEntry:'Order/place',stopMove:'Order/modify',stopCancel:'Order/cancel',nativeEntry:'Order/place',nativeMove:'Order/modify',nativeExit:'Order/modify',nativeFillEntry:'Order/place',bracketFillEntry:'Order/place'};
+const OUTCOMES={bracketPairEntry:'filled',bracketLimitEntry:'working',bracketStopEntry:'working',bracketCancel:'cancelled-with-linked-orders',limitIncrease:'modified',limitDecrease:'modified',stopIncrease:'modified',stopDecrease:'modified',trailEntry:'working',trailMove:'modified',trailCancel:'cancelled',coordinatedReduction:'protected-reduced',coordinatedClose:'protected-flat-confirmed',marketEntry:'filled',marketClose:'flat-confirmed',limitEntry:'working',limitMove:'modified',limitCancel:'cancelled',stopEntry:'working',stopMove:'modified',stopCancel:'cancelled',nativeEntry:'native-unit-filled',nativeMove:'native-unit-moved',nativeExit:'native-target-filled',nativeFillEntry:'native-unit-filled',bracketFillEntry:'filled'};
+// Discovery steps accept any of their fixed observation classes.
+const outcomeOk=(op,o)=>op==='legResize'?LEG_OUTCOMES.resize.includes(o):op==='legExit'?LEG_OUTCOMES.exit.includes(o):o===OUTCOMES[op];
 const plain=o=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.getPrototypeOf(o)===Object.prototype;
 const keys=(o,k)=>plain(o)&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
@@ -79,7 +86,9 @@ const COMPILE_REASONS=Object.freeze({
  'Expected one unfilled test trailing entry.':'trail-order',
  'Fresh distinct trailing level unavailable.':'trail-price',
  'Expected one pending bracket parent and two suspended children.':'pending-bracket-book',
- 'Pending bracket entry requires a fresh non-triggered price.':'pending-bracket-price'
+ 'Pending bracket entry requires a fresh non-triggered price.':'pending-bracket-price',
+ 'Expected one filled two-contract native pair.':'leg-pair',
+ 'Expected the resized one-contract target with its stop.':'leg-resized-pair'
 });
 // Exact, fixed local categories only. Do not export arbitrary exception
 // messages, provider bodies, IDs, or user data in the result or trace.
@@ -101,6 +110,12 @@ function parseAutomatedScenario(source){
  const coordinated=p.steps.some(s=>plain(s)&&coordinatedOp(s.op));
  if(coordinated&&(!['nativeEntry,nativeEntry,coordinatedReduction,coordinatedClose','nativeEntry,nativeEntry,coordinatedClose'].includes(p.steps.map(s=>s?.op).join(','))||p.steps[0].stopTicks===p.steps[1].stopTicks||p.steps[0].targetTicks===p.steps[1].targetTicks))stop('Coordinated scenario requires two distinguishable native entries and a full close, optionally after one reduction.');
  const sequence=p.steps.map(s=>s?.op).join(',');
+ // Leg discovery: one two-contract native pair, resize its TP to one,
+ // then fill that one. RR records the provider's reaction and never cleans up.
+ if(p.steps.some(s=>plain(s)&&legOp(s.op))){
+  if(sequence!==LEG_SEQUENCE||!keys(p.steps[0],['op','side','stopTicks','targetTicks'])||!['buy','sell'].includes(p.steps[0].side)||![p.steps[0].stopTicks,p.steps[0].targetTicks].every(n=>Number.isSafeInteger(n)&&n>=100&&n<=500)||!keys(p.steps[1],['op'])||!keys(p.steps[2],['op']))stop('Leg discovery requires a two-contract market entry with fixed SL and TP at 100–500 ticks, a TP resize and a TP exit.');
+  return Object.freeze({...p,steps:Object.freeze(p.steps.map(s=>Object.freeze({...s})))});
+ }
  const bracketPending=p.steps.some(s=>plain(s)&&bracketPendingOp(s.op));
  if(bracketPending){
   if(!['bracketLimitEntry,bracketCancel','bracketStopEntry,bracketCancel'].includes(sequence)||!keys(p.steps[0],['op','side','offsetTicks','stopKind','stopTicks','targetTicks'])||!['buy','sell'].includes(p.steps[0].side)||!offset(p.steps[0].offsetTicks)||!['fixed','trailing'].includes(p.steps[0].stopKind)||![p.steps[0].stopTicks,p.steps[0].targetTicks].every(n=>Number.isSafeInteger(n)&&n>=100&&n<=500)||!keys(p.steps[1],['op']))stop('Pending bracket scenario requires a one-unit limit or stop entry, fixed/trailing SL and TP at 100–500 ticks, then parent cancellation.');
@@ -181,7 +196,8 @@ function trailingFilledBook(b){
  if(!ok(stop)||!ok(target)||stop.linkedOrderId!=null&&stop.linkedOrderId!==target.id||target.linkedOrderId!=null&&target.linkedOrderId!==stop.id||stop.linkedOrderId==null&&target.linkedOrderId==null)return null;
  return {position:p,stop,target,parentId:parent};
 }
-function scenarioBookKey(b){
+function scenarioBookKey(b){return baseScenarioBookKey(b)??legBookKey(b);}
+function baseScenarioBookKey(b){
  if(!b||b.activeContract!==true||!id(b.accountId)||typeof b.contractId!=='string'||!positive(b.tickSize)||!Array.isArray(b.positions)||!Array.isArray(b.orders)||b.positions.length>1||b.orders.length>4)return null;
  if(b.positions.length&&b.orders.length){
   const trailing=trailingFilledBook(b);
@@ -209,6 +225,23 @@ function compileStep(step,book,mark,{nativeAttested=false}={}){
   if(!nativeAttested||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(book.contractId)||!positive(mark))stop('Native scenario requires attested MGC Practice Auto OCO mode.');
   if(!empty(book))stop('Expected a completely flat account.');
   return {action:{kind:'place',type:'market',quantity:1,side:step.side,brackets:{mode:'auto-oco',stopKind:'trailing',stopTicks:step.stopTicks,targetTicks:step.targetTicks},scenarioBookKey:key},limit:null};
+ }
+ if(legOp(step.op)){
+  if(!nativeAttested||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(book.contractId)||!positive(mark))stop('Native scenario requires attested MGC Practice Auto OCO mode.');
+  if(step.op==='bracketPairEntry'){
+   if(!empty(book))stop('Expected a completely flat account.');
+   return {action:{kind:'place',type:'market',quantity:2,side:step.side,brackets:{mode:'auto-oco',stopKind:'fixed',stopTicks:step.stopTicks,targetTicks:step.targetTicks},scenarioBookKey:key},limit:null};
+  }
+  const v=legBook(book);
+  if(step.op==='legResize'){
+   if(!fullPair(v))stop('Expected one filled two-contract native pair.');
+   return {action:{kind:'nativeLegResize',orderId:v.target.id,positionId:v.position.id,expectedSize:2,quantity:1,scenarioBookKey:key},limit:null};
+  }
+  if(!resizedPair(v))stop('Expected the resized one-contract target with its stop.');
+  // A marketable limit a bounded distance through the last price.
+  const through=Math.min(20,MAX_THROUGH_TICKS),dir=v.target.side===1?-1:1;
+  const price=Number(((Math.round(mark/book.tickSize)+dir*through)*book.tickSize).toPrecision(14));
+  return {action:{kind:'nativeLegExit',orderId:v.target.id,positionId:v.position.id,expectedSize:1,expectedPrice:v.target.limitPrice,price,marketPrice:mark,scenarioBookKey:key},limit:null};
  }
  if(bracketPendingOp(step.op)){
   if(!nativeAttested||!/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/.test(book.contractId)||!positive(mark))stop('Native scenario requires attested MGC Practice Auto OCO mode.');
@@ -325,7 +358,7 @@ function verificationGate(step,before,v,ack,action){
  if(ack?.acknowledged!==true)return out('verify-not-acknowledged');
  if(!v)return out('verify-no-result');
  if(v.locked!==false)return out('verify-locked');
- if(v.outcome!==OUTCOMES[step.op])return out('verify-outcome-mismatch');
+ if(!outcomeOk(step.op,v.outcome))return out('verify-outcome-mismatch');
  if(bracketEntry){
   const c=pendingBracketCheck(v.state);if(c.gate)return out(c.gate);
   const type=step.op==='bracketLimitEntry'?1:4,side=step.side==='buy'?0:1,field=type===1?'limitPrice':'stopPrice',{parent}=c.view;
@@ -340,6 +373,15 @@ function verificationFailureFields(e){
  return {reason:READ_REASONS.includes(f.reason)?f.reason:'read-unclassified',detail:null,trail:null,offset:null,route:READ_ROUTES.includes(f.route)?f.route:null};
 }
 function verifiedStep(step,before,after,ack,action){
+ if(legOp(step.op)){
+  // The outcome class came from the exact reconciler; check identity only.
+  // A replaced stop may carry no parent, so the leg book key is not required.
+  if(!after||!sameScope(before,after)||after.positions.length!==1)return false;
+  const p=after.positions[0];
+  if(step.op==='bracketPairEntry'){const v=legBook(after);return empty(before)&&fullPair(v)&&v.parentId===ack.orderId&&p.type===(step.side==='buy'?1:2);}
+  const old=legBook(before);
+  return !!old&&p.id===old.position.id&&p.type===old.position.type&&p.size===(step.op==='legExit'?1:2);
+ }
  if(!scenarioBookKey(after)||!sameScope(before,after))return false;
  if(step.op==='bracketFillEntry'){
   const view=trailingFilledBook(after);
@@ -397,6 +439,8 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
      const b=planMove(book,action).body;nativeCheck=m=>movePriceValid(book,b,m);
     }else if(step.op==='nativeExit'){
      const b={accountId:book.accountId,orderId:action.orderId,limitPrice:action.price};nativeCheck=m=>targetPriceValid(book,b,m);
+    }else if(step.op==='legExit'){
+     const lp=action.price,sell=legBook(book)?.target?.side===1;nativeCheck=m=>sell?lp<m:lp>m;
     }else if(step.op==='nativeFillEntry'){
      const lp=action.price,buy=step.side==='buy';nativeCheck=m=>buy?lp>m:lp<m;
     }
@@ -419,12 +463,19 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
     // If stopped while a request was in flight, still attempt the ordinary
     // read-only reconciliation; never send another mutation or auto-clean up.
     stage='verification';const verifyAt=clock();
-    const v=await observeScenarioResult({adapter,nativeExit:step.op==='nativeExit',alive,delay,trace,operation,clock,onRead:(result,details,attempts)=>{
+    const v=await observeScenarioResult({adapter,nativeExit:step.op==='nativeExit'||step.op==='legExit',legExit:step.op==='legExit',alive,delay,trace,operation,clock,onRead:(result,details,attempts)=>{
      row.verificationAttempts=attempts;row.verificationMs=Math.round(clock()-verifyAt);row.locked=result?.locked===true;
      row.previousQuantity=book.positions[0]?.size??0;
      if(result?.state){row.currentQuantity=result.state.positions.length===1?result.state.positions[0].size:result.state.positions.length===0?0:null;row.workingOrders=result.state.orders.length;}
      if(pendingKind(step.op)){row.previousOrderQuantity=book.orders[0]?.size??0;if(result?.state)row.currentOrderQuantity=result.state.orders.length===1?result.state.orders[0].size:result.state.orders.length===0?0:null;}
      if(bracketPendingOp(step.op)&&result?.state){row.currentOrderQuantity=pendingBracketBook(result.state)?.parent.size??(empty(result.state)?0:null);row.suspendedChildOrders=result.state.orders.filter(o=>o.status===8).length;const view=pendingBracketBook(result.state);if(view&&step.op!=='bracketCancel')row.childPriceEvidence=pendingChildPricesReported(view.children)?'matched':'unreported';}
+     if(legOp(step.op)&&result?.state){
+      // Fixed sizes and presence only; no prices or IDs.
+      const st=result.state,pos=st.positions.length===1?st.positions[0]:null,t=st.orders.filter(o=>o?.type===1),sl=st.orders.filter(o=>o?.type===4);
+      row.legPositionSize=pos?pos.size:st.positions.length===0?0:null;row.legTargetSize=t.length===1?t[0].size:t.length===0?0:null;row.legStopSize=sl.length===1?sl[0].size:sl.length===0?0:null;
+      const old=legBook(book);if(old?.stop&&sl.length===1)row.legStopSameOrder=sl[0].id===old.stop.id;
+      if(typeof result.outcome==='string'&&(LEG_OUTCOMES.resize.includes(result.outcome)||LEG_OUTCOMES.exit.includes(result.outcome)))row.legObservation=result.outcome;
+     }
      if(step.op==='bracketFillEntry'&&result?.state){
       // Observation only, recorded even when verification refuses the book.
       // Fixed fields: signs, tick counts, booleans and statuses; no prices or IDs.
@@ -440,12 +491,16 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
      if(typeof details.targetRepricedWorking==='boolean')row.targetRepricedWorking=details.targetRepricedWorking;
      tally(row);publish('running',result?.locked?'Waiting for authoritative verification of step '+(i+1)+'.':'Checking step '+(i+1)+' evidence.');
     }});
-    if(ack?.acknowledged!==true||v?.locked!==false||v.outcome!==OUTCOMES[step.op]||!verifiedStep(step,book,v.state,ack,action)){const g=verificationGate(step,book,v,ack,action);throw Object.assign(Error('Unexpected or unverified outcome. Inspect TopstepX.'),{verifyReason:g.reason,verifyDetail:g.detail,verifyTrail:g.trail,verifyOffset:g.offset});}
+    if(ack?.acknowledged!==true||v?.locked!==false||!outcomeOk(step.op,v.outcome)||!verifiedStep(step,book,v.state,ack,action)){const g=verificationGate(step,book,v,ack,action);throw Object.assign(Error('Unexpected or unverified outcome. Inspect TopstepX.'),{verifyReason:g.reason,verifyDetail:g.detail,verifyTrail:g.trail,verifyOffset:g.offset});}
     row.status='passed';row.outcome=v.outcome;row.verificationMs=Math.round(clock()-verifyAt);tally(row);
     book=v.state;phase='between';publish('running','Step '+(i+1)+' verified.');check();
    }
    stage='final-check';setOperation(null);check();const end=await adapter.readBook();check();
-   if(plan.steps.length===1&&plan.steps[0].op==='bracketFillEntry'){
+   if(legPlan(plan)){
+    // Discovery plan: RR never closes or cleans up. Report what remains.
+    if(!sameScope(scope,end))stop('Final independent open-book check failed.');
+    final=publish('passed','Leg discovery recorded: '+(rows.at(-1)?.outcome??'unknown')+'. A position'+(end.orders.length?' and its remaining protection':' WITHOUT protection')+' is still open: close it in TopstepX. RR does not clean up.');
+   }else if(plan.steps.length===1&&plan.steps[0].op==='bracketFillEntry'){
     // Discovery plan: the verified position and its two protective orders
     // must still be exactly the same open book. RR never closes or cleans up.
     const was=trailingFilledBook(book),now=trailingFilledBook(end);
@@ -474,5 +529,6 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
  return Object.freeze({plan,run,canSend,stop:()=>{stopped=true;},pendingTraceOperation:()=>pendingTraceOperation,finishTrace:()=>finishTrace?.()});
 }
 const SAMPLE=JSON.stringify({schema:SCHEMA,name:'Market entry and close baseline',steps:[{op:'marketEntry',side:'buy'},{op:'marketClose'}]},null,2);
+const LEG_SAMPLE=JSON.stringify({schema:SCHEMA,name:'Leg discovery: resize and fill one of two',steps:[{op:'bracketPairEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'legResize'},{op:'legExit'}]},null,2);
 const COORDINATED_SAMPLE=JSON.stringify({schema:SCHEMA,name:'Coordinated market reduction and close (P2)',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedReduction'},{op:'coordinatedClose'}]},null,2);
-module.exports={pendingBracketCheck,VERIFY_REASONS,BRACKET_GATES,READ_REASONS,SCENARIO_OPS:Object.freeze(Object.keys(ROUTES)),usesNativeScenario,pendingScenarioExitKey,lateScenarioResult,parseAutomatedScenario,scenarioBookKey,compileStep,createAutomatedScenario,SAMPLE,COORDINATED_SAMPLE,MAX_MS};
+module.exports={pendingBracketCheck,VERIFY_REASONS,BRACKET_GATES,READ_REASONS,SCENARIO_OPS:Object.freeze(Object.keys(ROUTES)),usesNativeScenario,pendingScenarioExitKey,lateScenarioResult,parseAutomatedScenario,scenarioBookKey,compileStep,createAutomatedScenario,SAMPLE,COORDINATED_SAMPLE,LEG_SAMPLE,MAX_MS};
