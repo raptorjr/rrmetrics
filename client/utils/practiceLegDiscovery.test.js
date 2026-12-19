@@ -115,7 +115,7 @@ for(const side of ['buy','sell'])for(const [sibling,outcome,stopSize] of [['redu
   assert.deepEqual(f.sent[1][1],{accountId,orderId:22,size:1});
   const last=r.steps[2];assert.equal(last.legPositionSize,1);assert.equal(last.legStopSize,stopSize);assert.equal(last.legTargetSize,0);
   assert.ok(Number.isInteger(last.requests));
-  assert.match(r.message,sibling==='gone'?/WITHOUT protection/:/remaining protection/);
+  assert.match(r.message,sibling==='gone'?/WITHOUT protection/:/remaining protection are/);
   // RR never cleans up: no fourth mutation.
   assert.equal(f.sent.length,3);
  });

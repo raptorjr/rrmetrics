@@ -499,7 +499,7 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
    if(legPlan(plan)){
     // Discovery plan: RR never closes or cleans up. Report what remains.
     if(!sameScope(scope,end))stop('Final independent open-book check failed.');
-    final=publish('passed','Leg discovery recorded: '+(rows.at(-1)?.outcome??'unknown')+'. A position'+(end.orders.length?' and its remaining protection':' WITHOUT protection')+' is still open: close it in TopstepX. RR does not clean up.');
+    final=publish('passed','Leg discovery recorded: '+(rows.at(-1)?.outcome??'unknown')+'. '+(end.orders.length?'The position and its remaining protection are':'The position is still open WITHOUT protection and is')+' still open: close it in TopstepX. RR does not clean up.');
    }else if(plan.steps.length===1&&plan.steps[0].op==='bracketFillEntry'){
     // Discovery plan: the verified position and its two protective orders
     // must still be exactly the same open book. RR never closes or cleans up.
