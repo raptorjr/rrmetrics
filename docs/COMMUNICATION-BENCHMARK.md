@@ -11,11 +11,12 @@ A repeatable before/after measurement of how RR Metrics talks to TopstepX and to
 3. Starts the checkout's own `server/src/node.ts` with `scripts/perf/redirect-provider.cjs` preloaded. The preload sends `api.topstepx.com` and `rtc.topstepx.com` traffic to the fake provider and refuses every other non-loopback request, so a run can never reach the real provider or the internet. Application code is not changed or configured for this.
 4. Acts like an open Live tab, the way the current client does it:
    - managed mirror enrolment, then the ordinary managed poll (1 s after each response);
-   - the fast-baseline loop (`baseline:true`, 1 s between reads), as `maintainManagedBaseline` runs it;
+   - the fast-baseline loop (`baseline:true`, 1 s between reads, `initial:true` until the first accepted baseline), as `maintainManagedBaseline` runs it;
    - the user event relay (`/api/live/mirror-events`);
    - the contract catalogue, then three markets' initial chart history at once;
    - the market event stream for one contract.
 5. Closes the tab abruptly (no explicit stop, like a phone) and keeps counting what the server still does on its own.
+6. Reopens the tab (like waking a phone) and measures how long until a fast baseline is accepted again.
 
 When client cadence changes (for example push instead of polling), update the simulated client in the same PR so it still behaves like the real one.
 
@@ -26,12 +27,13 @@ When client cadence changes (for example push instead of polling), update the si
 | Provider calls/min, tab open / closed | REST requests reaching the fake TopstepX (hub connections and subscriptions excluded) |
 | … account mirror | `Account/search`, `Position/searchOpen`, `Order/searchOpen`, `Order/v2/query`, `Trade/search` |
 | … charts/archive | `History/retrieveBars`, `Contract/available`, `Contract/searchById` (includes one-time archive backfill) |
+| Fast trading ready after open / reopen | From the tab's first request (or its return after the closed phase) to the first accepted fast baseline |
 | Fast baseline median / p95 | Duration of accepted `baseline:true` mirror reads: how long the browser waits for a fresh independent snapshot |
 | Market tick median / p95 | Provider trade emission → market SSE frame at the client, same clock |
 | Three charts loaded | Time until three concurrent initial `market-bars` loads have all succeeded, retrying local 429s like the client |
 | Browser requests/min, KB/min | Client traffic to RR Metrics, with a per-endpoint breakdown |
 
-Fake latency: 150 ms per REST call, 250 ms per `History/retrieveBars`, a trade and a quote every 500 ms per contract. Repeated runs of the same commit agree within about 5 % (tail percentiles move most); the comparison marks changes under 10 % as noise (≈).
+Fake latency: 150 ms per REST call, 250 ms per `History/retrieveBars`, a trade and a quote every 500 ms per contract. Repeated runs of the same commit agree within about 5 % (tail percentiles move most); the comparison marks changes under 10 %, tick moves under 5 ms and other timing moves under 100 ms as noise (≈).
 
 ## Running it
 

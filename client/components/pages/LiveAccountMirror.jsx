@@ -238,7 +238,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  // barrier without delaying warm display or causing a new provider poll.
  async function maintainManagedBaseline(s,health,signal){
   const valid=()=>!signal.aborted&&sessions.current.get(s.id)===s&&s.fast===health&&health.connected&&s.managed;
-  await runManagedBaseline({signal,valid,capture:()=>({orderBarrier:s.orderProjection.barrier(),positionBarrier:s.positionProjection.barrier(),startedAt:Date.now(),accountEvents:health.diagnostics?.counts?.account}),read:child=>liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode,baseline:true},child),accept:(data,before)=>{
+  await runManagedBaseline({signal,valid,capture:()=>({orderBarrier:s.orderProjection.barrier(),positionBarrier:s.positionProjection.barrier(),startedAt:Date.now(),accountEvents:health.diagnostics?.counts?.account}),read:child=>liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode,baseline:true,...(health.baselineReady?{}:{initial:true})},child),accept:(data,before)=>{
     if(data.sharedSnapshot!==false||data.managedSnapshot!==true||data.managedCurrent!==true||health.unsafe||data.accountReceivedAt<(s.snapshot?.accountReceivedAt??0))return false;
     s.snapshot=mergeMirrorSnapshot(s.snapshot,data);s.orderProjection.reconcile(s.snapshot,before.orderBarrier);s.positionProjection.reconcile(s.snapshot,before.positionBarrier);
     record('fast-baseline');s.fastStale=false;health.baselineReady=true;health.baselinePollStartedAt=before.startedAt;health.baselineAccountEvents=health.diagnostics?.counts?.account===before.accountEvents?before.accountEvents:null;
