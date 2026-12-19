@@ -322,6 +322,7 @@ test('every Practice scenario operation the client accepts survives a save and r
   {name:'native',steps:[{op:'nativeEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'nativeMove',exitKind:'target',offsetTicks:100},{op:'nativeExit'}]},
   {name:'filled bracket',steps:[{op:'nativeFillEntry',side:'sell',offsetTicks:50,stopTicks:200,targetTicks:300},{op:'nativeExit'}]},
   {name:'filled trailing bracket',steps:[{op:'bracketFillEntry',side:'buy',stopTicks:200,targetTicks:300}]},
+  {name:'leg discovery',steps:[{op:'bracketPairEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'legResize'},{op:'legExit'}]},
   {name:'coordinated',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedReduction'},{op:'coordinatedClose'}]}
  ];
  // A new client operation must get a fixture here and a server whitelist entry.
@@ -377,5 +378,22 @@ test('a filled trailing bracket result keeps only its fixed evidence fields on s
   for(const bad of [{...row,trailChildSign:'up'},{...row,trailChildTicks:'200'},{...row,orderId:31}]){
    assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:{...result,steps:[bad]}}})?.practiceScenario?.result,null);
   }
+ }finally{db.close();}
+});
+test('ORDER-08 leg discovery result survives save with its fixed observation fields only',()=>{
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  const owner='leg-owner';db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run(owner,owner+'@example.test','','2026-01-01');
+  const name='Leg discovery buy',source=JSON.stringify({schema:'rr-practice-automated-v1',name,steps:[{op:'bracketPairEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'legResize'},{op:'legExit'}]});
+  const step=(n:number,operation:string,outcome:string,extra:Record<string,unknown>={})=>({step:n,operation,status:'passed',outcome,acknowledged:true,locked:false,requests:6,legPositionSize:n===3?1:2,legTargetSize:n===3?0:n===2?1:2,legStopSize:n===3?1:2,...extra});
+  const result={schema:'rr-practice-automated-result-v1',name,status:'passed',message:'Leg discovery recorded.',durationMs:4000,steps:[step(1,'bracketPairEntry','filled'),step(2,'legResize','leg-resized-sibling-unchanged',{legObservation:'leg-resized-sibling-unchanged',legStopSameOrder:true}),step(3,'legExit','leg-exit-sibling-reduced',{legObservation:'leg-exit-sibling-reduced',legStopSameOrder:true})]};
+  assert.deepEqual(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result}})?.practiceScenario,{source,result});
+  for(const bad of [{...result.steps[2],legObservation:'leg-exit-other'},{...result.steps[2],outcome:'leg-exit-other'},{...result.steps[2],legStopSize:-1},{...result.steps[2],legStopSameOrder:'yes'}]){
+   assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source,result:{...result,steps:[result.steps[0],result.steps[1],bad]}}})?.practiceScenario?.result,null);
+  }
+  // Leg steps never mix into another plan shape.
+  const mixed=JSON.stringify({schema:'rr-practice-automated-v1',name:'mixed',steps:[{op:'bracketPairEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'legResize'},{op:'nativeExit'}]});
+  assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:mixed,result:null}}),null);
+  assert.equal(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario?.source,source);
  }finally{db.close();}
 });

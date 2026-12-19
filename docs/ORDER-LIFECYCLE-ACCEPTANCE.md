@@ -110,6 +110,28 @@ Status: attempt 2 pending (evidence capture fixed, verifier unchanged).
 
 Offline engine harness (`client/utils/practiceScenarioEngine.test.js`): the scenario runner drives the real guarded Practice entry against a fake ProjectX gateway that answers with the attempt 1 book shape (SL re-anchored 3 ticks past the requested distance, one-way TP→SL link). Because `trailPrice` is not yet confirmed, each candidate encoding is a separate case with the current verdict: a positive unsigned distance price verifies on both sides; on a buy, a signed (negative) distance, an absent value or a distance in ticks stays `verify-locked`, sends no second mutation and still records the fixed child evidence. A sell entry's SL is a Buy child, so its signed distance is positive and indistinguishable from the unsigned case. This suggests, but does not prove, that attempt 1's provider did not report a positive unsigned distance; the fake may differ from the provider in other fields. The verifier is unchanged; attempt 2 provides the real values.
 
+## ORDER-08 — One two-contract pair: resize a leg and fill it (discovery, 2026-12-19)
+
+Owner question for Dynamic OCO: can one native OCO pair cover more than one contract and still be split? The public Gateway has no way to attach a bracket to an open position (Order/place brackets only, Auto OCO mode only), so a split must happen inside an existing pair. Two unknowns: (1) does TopstepX accept a **size change on a linked TP leg**, and (2) when that smaller leg fills, does it **reduce, keep or cancel the linked stop**? The SL-across-market gesture needs no probe: it is the same marketable-TP amendment that `nativeExit` already proved (ORDER-06, E-MARKET-CLOSE-01).
+
+Same readiness as ORDER-05/06/07. Three steps, all one mutation each, no retry and no cleanup:
+
+1. `bracketPairEntry` — market entry of **2** contracts with fixed SL and TP (one pair, both legs size 2). Verified with the existing exact filled-bracket reconciler.
+2. `legResize` — Order/modify of the TP with `size: 1` only. Outcome classes: `leg-resized-sibling-unchanged` (SL still 2) or `leg-resized-sibling-resized` (SL also 1). A provider rejection stops the run at `submission` (that rejection is itself the answer).
+3. `legExit` — the one-contract TP moved 20 ticks through the last price so it fills. Outcome classes: `leg-exit-sibling-reduced` (SL 1, desired), `leg-exit-sibling-unchanged` (SL 2, oversized), `leg-exit-sibling-gone` (no protection left on 1 contract) or `leg-exit-sibling-replaced` (old SL retired, a new one-contract stop).
+
+Any other book keeps the durable lock for existing recovery. **The owner closes the remaining position in TopstepX afterwards**; with `sibling-gone` it is briefly unprotected (Practice only, accepted by the owner). Fixed result fields: `legPositionSize`, `legTargetSize`, `legStopSize`, `legStopSameOrder`, `legObservation`, plus the usual per-route request counts.
+
+**Safety scope.** This is the only exception to the rule that RR never resizes a linked protection order, and it lives in `client/utils/practiceLegDiscovery.js`. Commands are prepared only for an automated scenario action (`scenarioBookKey`) on an attested MGC Practice book of exactly one two-contract pair; the normal chart, ticket and any non-Practice path keep the guard. Retire the steps once the evidence is in. Whatever the result, relaxing the guard in the normal path is a separate change with its own evidence.
+
+```json
+{"schema":"rr-practice-automated-v1","name":"Leg discovery buy","steps":[{"op":"bracketPairEntry","side":"buy","stopTicks":300,"targetTicks":300},{"op":"legResize"},{"op":"legExit"}]}
+```
+
+Known limitation: a two-contract market order that fills at two prices fails the existing average-equals-fill check and stops at `verify-locked` after step 1; inspect TopstepX and repeat later.
+
+Status: implemented, fixture-tested (`client/utils/practiceLegDiscovery.test.js`); owner Practice run pending.
+
 ## Evidence and gates
 
 - Record exact deployed revision and its five green CI jobs before practical testing; then paste the reviewed finite JSON into RR. Return Copy test result and, if stopped, the sanitized Trading Diagnostics trace. No credentials, account identifiers, raw positions/orders or personal P/L in GitHub.

@@ -1724,3 +1724,8 @@ A stop dragged to the wrong side of the market on the phone was rejected by the 
 - Exit automation for trailing stops is deliberately not built yet; it follows the real provider evidence.
 
 - ORDER-07 attempt 1 follow-up: the runner's trailing-filled-book shape no longer requires the stop to link back to the target (the provider only links the target to the stop); child evidence is recorded whenever a trailing child exists, with signed tick offsets from the position average and link booleans. The filled-bracket verifier is unchanged and still strict.
+
+## ORDER-08: two-contract leg discovery plan (2026-12-19)
+
+- New Practice-only automated scenario `bracketPairEntry → legResize → legExit`: one two-contract native OCO pair, resize its TP to one contract, then fill that contract, recording whether TopstepX keeps, reduces, replaces or cancels the linked stop. Fixed outcome classes; no retry or cleanup, the owner closes the rest in TopstepX. See ORDER-LIFECYCLE-ACCEPTANCE.md ORDER-08.
+- The "never resize linked protection" guard is unchanged for the normal chart, ticket and non-Practice paths; the single runner-only exception is isolated in `client/utils/practiceLegDiscovery.js`.
