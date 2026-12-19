@@ -1,0 +1,136 @@
+const React=require('react');
+const {useEffect,useRef,useState}=React;
+const {AppModal}=require('../shared/AppModal');
+const {formatDateTimeEST}=require('../../utils/dateUtils');
+
+const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
+const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm text-text-primary';
+const money=value=>value==null?'—':'$'+value.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const actions={remove:'Remove position',restore:'Restore position',update:'Update costs', 'keep-api':'Keep API position'};
+const feeLabels={inclusive:'Fees already include commissions',separate:'Fees and commissions are separate'};
+const batchPath=(id,step)=>'/batches/'+encodeURIComponent(id)+'/'+step;
+
+function Impact({result}){
+ return <div className="space-y-3 text-sm">
+  <dl className="grid grid-cols-2 gap-x-4 gap-y-1">
+   {[
+    ['Positions removed',result.removed],['Positions restored',result.restored],
+    ['Positions updated',result.updated],['API positions kept',result.keptApi],
+    ['Existing positions retained',result.retained],
+    ['Source records removed',result.sourceRecordsRemoved],['Source records restored',result.sourceRecordsAdded],
+    ['Source records changed',result.sourceRecordsChanged],
+   ].map(([label,n])=><div key={label} className="flex justify-between gap-2"><dt className="text-text-secondary">{label}</dt><dd className="font-medium">{n}</dd></div>)}
+  </dl>
+  {!result.effects.length&&<p className="text-text-secondary">No journal position changes.</p>}
+  {!!result.effects.length&&<div className="max-h-64 overflow-auto border border-border rounded-lg">
+   <table className="w-full text-left text-xs"><thead className="bg-bg-input"><tr>{['Position','Change','Net P/L','Fees','Commission'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead>
+    <tbody>{result.effects.map(e=><tr key={e.id} className="border-t border-border">
+     <td className="p-2"><strong>{e.ticker}</strong><div className="text-text-secondary">{formatDateTimeEST(e.enterTime)} – {formatDateTimeEST(e.exitTime)}</div></td>
+     <td className="p-2">{actions[e.action]}</td>
+     {[[e.beforeNet,e.afterNet],[e.beforeFees,e.afterFees],[e.beforeCommissions,e.afterCommissions]].map(([before,after],i)=><td key={i} className="p-2 whitespace-nowrap">{money(before)} → {money(after)}</td>)}
+    </tr>)}</tbody>
+   </table>
+  </div>}
+  {(result.issues.length>0||result.warnings.length>0)&&<div role="alert" className="space-y-1 text-warning">
+   {result.issues.map((i,n)=><p key={n}>{i.contract} · {i.reason} ({i.count}) — {i.action}</p>)}
+   {result.warnings.map((w,n)=><p key={n}>{w}</p>)}
+  </div>}
+ </div>;
+}
+
+function FileAction({request,journal,onClose,onChanged,onRefresh}){
+ const [result,setResult]=useState(null),[error,setError]=useState(''),[attempt,setAttempt]=useState(0);
+ const [confirmed,setConfirmed]=useState(false),[applying,setApplying]=useState(false);
+ const working=useRef(false);
+ const removing=request.action==='exclude',label=removing?'Remove':'Restore';
+ const body={profile:request.profile,sourceAccount:request.account,action:request.action};
+ useEffect(()=>{
+  let current=true;
+  setResult(null);setConfirmed(false);setError('');
+  journal(batchPath(request.batch.id,'preview'),body).then(value=>{
+   if(!current)return;
+   if(value.batch?.id!==request.batch.id||value.sourceAccount!==request.account||value.action!==request.action||
+     typeof value.token!=='string'||!value.token||value.confirmation&&!feeLabels[value.confirmation])
+    throw Error('Unexpected file history preview. Nothing was changed.');
+   setResult(value);
+  }).catch(e=>{if(current)setError(e.message||'Could not preview this file.');});
+  return ()=>{current=false;};
+ },[request,attempt]);
+ const apply=async()=>{
+  if(!result||working.current||result.confirmation&&!confirmed)return;
+  working.current=true;setApplying(true);setError('');
+  try{
+   const value=await journal(batchPath(request.batch.id,'apply'),{...body,token:result.token,
+    ...(result.confirmation?{confirmedFeeMode:result.confirmation}:{})});
+   if(!value.applied||value.batch?.id!==request.batch.id||value.sourceAccount!==request.account||value.action!==request.action||
+     value.batch.status!==(removing?'excluded':'active'))throw Error('Could not confirm the file history change. Review the saved file list.');
+   onChanged(request);
+  }catch(e){
+   // A stale preview or uncertain request must never be automatically retried.
+   setResult(null);setConfirmed(false);setError(e.message||'Could not confirm the change. Review the saved file list.');
+   onRefresh();
+  }finally{working.current=false;setApplying(false);}
+ };
+ return <AppModal title={label+' saved CSV file'} busy={applying} wide onCancel={onClose} initialFocusSelector="[data-history-cancel]">
+  <div className="space-y-3">
+   <div className="text-sm break-words"><strong>{request.batch.filename}</strong><p className="text-text-secondary">{request.account} · {request.batch.format}</p></div>
+   <p className="text-sm text-text-secondary">{removing?'Remove only this file’s contribution to the journal. Independently supported positions are retained; the original CSV on your computer is not deleted.':'Restore this saved file’s retained evidence. The journal will be rechecked before applying any changes.'}</p>
+   {!result&&!error&&<p role="status" className="text-sm">Checking journal impact…</p>}
+   {error&&<div role="alert" className="space-y-2 text-sm text-warning"><p>{error}</p><button type="button" className={button} onClick={()=>{setError('');setAttempt(n=>n+1);}}>Retry preview</button></div>}
+   {result&&<>
+    <Impact result={result}/>
+    {result.confirmation&&<label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} disabled={applying} onChange={e=>setConfirmed(e.target.checked)}/>I confirm the remembered Trades fee interpretation: {feeLabels[result.confirmation]}.</label>}
+   </>}
+   <div className="flex flex-wrap justify-end gap-2">
+    <button type="button" data-history-cancel className={button} disabled={applying} onClick={onClose}>Cancel</button>
+    <button type="button" className={button+(removing?' text-negative':'')} disabled={!result||applying||!!result.confirmation&&!confirmed} onClick={apply}>{applying?'Applying…':label+' file'}</button>
+   </div>
+  </div>
+ </AppModal>;
+}
+
+/** Metadata only; all effects and action tokens come from the scoped server preview. */
+function TopstepFileHistory({prefs,preferredAccount,revision,journal,onChanged,disabled}){
+ const [choice,setChoice]=useState(null),[list,setList]=useState(null),[attempt,setAttempt]=useState(0);
+ const [request,setRequest]=useState(null),[notice,setNotice]=useState(null);
+ const names=[...new Set(prefs.accounts.map(a=>a.name))].sort();
+ const account=names.includes(choice)?choice:choice===''?'':names.includes(preferredAccount)?preferredAccount:names.length===1?names[0]:'';
+ const key=JSON.stringify([prefs.profile,account,revision,attempt]);
+ const refresh=()=>setAttempt(n=>n+1);
+ useEffect(()=>{
+  if(!account)return;
+  let current=true;
+  setList(null);
+  journal('/batches?sourceAccount='+encodeURIComponent(account)).then(value=>{
+   if(!Array.isArray(value.batches))throw Error('Could not read saved files.');
+   if(current)setList({key,batches:value.batches});
+  }).catch(e=>{if(current)setList({key,error:e.message||'Could not read saved files.'});});
+  return ()=>{current=false;};
+ },[key]);
+ const current=list?.key===key?list:null;
+ const batches=current?.batches??[];
+ const changed=action=>{
+  setRequest(null);refresh();
+  setNotice({account:action.account,text:action.action==='exclude'?'File removed from the journal. Its original CSV is unchanged. Clear the staged preview if it still contains this file.':'Saved file restored.'});
+  onChanged?.();
+ };
+ return <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
+  <div className="flex flex-wrap justify-between items-center gap-2"><h3 className="font-semibold">Saved CSV files</h3>{account&&<button type="button" className={button} disabled={!!request} onClick={refresh}>Refresh saved files</button>}</div>
+  <p className="text-xs text-text-secondary">Saved file history is separate from this browser’s staged import. Older CSV history without file tracking remains protected.</p>
+  {names.length>0&&<label className="block text-sm">Saved files account<select className={field} value={account} disabled={!!request||disabled} onChange={e=>{setChoice(e.target.value);setNotice(null);}}>
+   <option value="">Select account</option>{names.map(name=><option key={name} value={name}>{name}</option>)}
+  </select></label>}
+  {!names.length?<p className="text-sm text-text-secondary">No saved CSV accounts yet.</p>:!account?<p className="text-sm text-text-secondary">Select the account to see its files.</p>:!current?<p role="status" className="text-sm">Loading saved files…</p>:current.error?<p role="alert" className="text-sm text-warning">{current.error}</p>:!batches.length?<p className="text-sm text-text-secondary">No tracked files for this account.</p>:
+   <div className="max-h-96 overflow-auto divide-y divide-border">
+    {[...batches].reverse().map(batch=><div key={batch.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+     <div className="min-w-0 flex-1 break-words"><strong>{batch.filename}</strong><p className="text-xs text-text-secondary">{batch.format} · {batch.sourceRows} source rows · Imported {formatDateTimeEST(batch.importedAt)}</p>
+      {batch.status==='excluded'?<p className="text-xs text-text-secondary">Removed {formatDateTimeEST(batch.excludedAt)}</p>:<span className="text-xs text-positive">Active</span>}
+     </div>
+     <button type="button" className={button} disabled={disabled||!!request} aria-label={(batch.status==='active'?'Remove ':'Restore ')+batch.filename} onClick={()=>setRequest({batch,account,profile:prefs.profile,action:batch.status==='active'?'exclude':'restore'})}>{batch.status==='active'?'Remove':'Restore'}</button>
+    </div>)}
+   </div>}
+  {notice?.account===account&&<p role="status" className="text-sm text-positive">{notice.text}</p>}
+  {request&&<FileAction request={request} journal={journal} onClose={()=>setRequest(null)} onChanged={changed} onRefresh={refresh}/>}
+ </section>;
+}
+module.exports=TopstepFileHistory;

@@ -10,7 +10,7 @@ function liveRequest(action,key,body={},signal,fetcher=fetch){
  return request(action,key,body,signal,fetcher);
 }
 async function request(action,key,body={},signal,fetcher=fetch){
- if(!['connections','session','mirror','mirror-disconnect','mirror-settings','market-catalogue','market-bars','market-history-probe','market-archive-step','market-archive-range','market-continuous-preview','market-intraday-coverage','market-registry','selection','journal-statistics','journal-history','journal-chart-executions','lock'].includes(action))throw Error('Invalid Live access operation');
+ if(!['connections','session','stream-shadow','mirror','mirror-disconnect','mirror-settings','market-catalogue','market-bars','market-history-probe','market-archive-step','market-archive-range','market-continuous-preview','market-intraday-coverage','market-registry','selection','journal-statistics','journal-history','journal-chart-executions','lock'].includes(action))throw Error('Invalid Live access operation');
  if(key!=null&&!/^[a-f0-9]{64}$/.test(key||''))throw Error('Enter your RR Live access key');
  let response;
  try{response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-RR-Live-Key':key}:{})},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});}

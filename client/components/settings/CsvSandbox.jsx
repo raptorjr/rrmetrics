@@ -5,6 +5,7 @@ const {adapters,analyze,discoverCostMarkets,resolveCostRates,reconcileTestPositi
 const {formatDateTimeEST,formatTimeEST}=require('../../utils/dateUtils');
 const InfoTooltip=require('../shared/InfoTooltip');
 const CsvTestJournalPanel=require('./CsvTestJournalPanel');
+const TopstepFileHistory=require('./TopstepFileHistory');
 const {restoreCsvFolder,rememberCsvFolder}=require('../../utils/csvFolderPermission');
 const {AppModal}=require('../shared/AppModal');
 const {authFetch}=require('../../helper');
@@ -126,6 +127,7 @@ function CsvSandboxPanel({triggerReload}){
  const {snapshot,config,configure,results,prefs,prefsError,setPrefs}=s;
  const [help,setHelp]=useState(false),[helpError,setHelpError]=useState('');
  const [choice,setChoice]=useState(''),[preview,setPreview]=useState(null),[error,setError]=useState(''),[saved,setSaved]=useState(null),[saving,setSaving]=useState(false);
+ const [historyRevision,setHistoryRevision]=useState(0);
  const names=useMemo(()=>[...new Set(snapshot.records.map(r=>r.account))],[snapshot.records]);
  const source=names.length===1?names[0]:names.includes(choice)?choice:'';
  const options=[...new Set([...s.accounts,...(prefs?.providerAccounts||[]),...(prefs?.accounts||[]).map(a=>a.name)])];
@@ -156,6 +158,7 @@ function CsvSandboxPanel({triggerReload}){
    const result=await journal('/import',{...batch,token:report.token});
    setSaved(result);
    setPrefs(old=>({...old,accounts:[...old.accounts.filter(a=>a.name!==source),{name:source,...result.settings}]}));
+   setHistoryRevision(n=>n+1);
    triggerReload?.();
   }catch(e){setError(e.message);setPreview(null);}finally{setSaving(false);}
  };
@@ -256,9 +259,11 @@ function CsvSandboxPanel({triggerReload}){
    <details className="text-xs"><summary className="cursor-pointer">Reconstructed positions</summary><div className="max-h-64 overflow-auto"><table className="w-full text-left"><thead><tr>{['Exit','Side','Qty','Gross','Net'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{v.completed.map((p,i)=><tr key={i} className="border-t border-border"><td>{formatDateTimeEST(p.exitTime)}</td><td>{p.direction===1?'Long':'Short'}</td><td>{p.size}</td><td>{money(p.gross)}</td><td>{money(p.net)}</td></tr>)}</tbody></table></div></details></div>)}</div>
   </div>)}</details>
  </section>
+ <TopstepFileHistory key={prefs.profile} prefs={prefs} preferredAccount={source} revision={historyRevision} journal={journal} disabled={saving}
+  onChanged={()=>{setPreview(null);setSaved(null);configure({});triggerReload?.();}}/>
  <details><summary className="cursor-pointer text-sm">Isolated test accounts</summary><CsvTestJournalPanel snapshot={snapshot} config={config} configure={configure} triggerReload={triggerReload}/></details>
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-2">
-  <details className="space-y-2"><summary className="cursor-pointer font-semibold">Import history ({snapshot.history.length})</summary>
+  <details className="space-y-2"><summary className="cursor-pointer font-semibold">Staged file history ({snapshot.history.length})</summary>
   {!snapshot.history.length&&<p className="text-sm text-text-secondary">No files processed.</p>}
   {snapshot.history.map((h,i)=><div key={i} className="border-t border-border py-2 text-sm"><div className="flex flex-wrap justify-between gap-2"><strong className="break-all">{h.name}</strong><span className={h.status==='Imported'?'text-positive':'text-warning'}>{h.status}</span></div><p className="text-xs text-text-secondary">{formatDateTimeEST(h.at)} · {h.format||'Not imported'} · {h.added} new · {h.duplicates} duplicate</p>{h.error&&<p className="text-xs text-warning">{h.error}</p>}</div>)}
  </details></section>

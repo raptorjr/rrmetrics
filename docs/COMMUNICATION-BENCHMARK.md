@@ -31,6 +31,7 @@ When client cadence changes (for example push instead of polling), update the si
 | Fast baseline median / p95 | Duration of accepted `baseline:true` mirror reads: how long the browser waits for a fresh independent snapshot |
 | Market tick median / p95 | Provider trade emission → market SSE frame at the client, same clock |
 | Three charts loaded | Time until three concurrent initial `market-bars` loads have all succeeded, retrying local 429s like the client |
+| Stream checks / dropped event detected / false alarms | Stream shadow check: 20 s into the open tab the fake creates two working fixture orders, one announced on the User Hub and one whose event is dropped; detected should be 1 and false alarms 0 (needs ≥ 75 s open) |
 | Browser requests/min, KB/min | Client traffic to RR Metrics, with a per-endpoint breakdown |
 
 Fake latency: 150 ms per REST call, 250 ms per `History/retrieveBars`, a trade and a quote every 500 ms per contract. Repeated runs of the same commit agree within about 5 % (tail percentiles move most); the comparison marks changes under 10 %, tick moves under 5 ms and other timing moves under 100 ms as noise (≈).
