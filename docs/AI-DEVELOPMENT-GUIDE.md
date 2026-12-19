@@ -49,6 +49,7 @@ A GitHub Actions self-hosted runner (labels `self-hosted, babylon`) runs as a co
 - The repository is a public fork, so the Babylon workflow deliberately has no `pull_request` trigger. Never add a `pull_request`/`pull_request_target` trigger or a `self-hosted` job to any other workflow. Fork-PR workflows must require approval (Settings → Actions → General).
 - The runner container gets no Docker socket, no RR Metrics data mounts and no secrets. Do not add them without the owner's explicit approval.
 - Hosted CI (`ci.yml`) remains the gate for PRs and Babylon Deploy approvals. The Babylon run is extra evidence, not a replacement.
+- Communication benchmark: push a commit to `babylon-bench/<topic>` to run `.github/workflows/babylon-benchmark.yml`, which compares provider calls/min, fast-baseline wait, market tick latency, chart loading and client traffic with the merge base on `development`, using a fake TopstepX on loopback (no secrets, no real provider, no orders). Use it for every change that alters provider polling, relay transport or client cadence; see `docs/COMMUNICATION-BENCHMARK.md`.
 
 ## 4. Durable product and architecture direction
 
@@ -278,6 +279,7 @@ Use this only when the user asks to deploy. Before doing so, verify that the int
 - `docs/TOPSTEP-SYNC.md` — Topstep importer, reconciliation, account settings, scheduling, diagnostics, and deployment details.
 - `docs/DEVICE-AUTHENTICATION.md` — passkey setup, recovery, Live integration, security boundaries and acceptance gates.
 - `docs/CALENDAR-AND-PREFERENCES.md` — calendar and display preference behaviour.
+- `docs/COMMUNICATION-BENCHMARK.md` — before/after benchmark of provider API usage, readiness waits, tick latency and client traffic against a fake TopstepX.
 - `CONTRIBUTING.md` — general contributor setup and code conventions.
 
 When a decision changes, update the relevant source of truth rather than relying on a chat transcript. Mark proposals and future ideas as proposals; only mark features complete after verifying the implementation. Keep this guide concise enough to remain useful, but detailed enough that a new AI session can follow the same project rules.

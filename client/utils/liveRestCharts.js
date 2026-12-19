@@ -5,6 +5,20 @@ const {selectLiveStartupMarket}=require('./liveWorkspaceLayout');
 const {createSelectedMarketArchiveScheduler}=require('./liveSelectedMarketArchive');
 // Background REST polling still has a cadence; startup/history uses server admission.
 const MAX_BARS=5000,REST_POLL_MS=2250;
+// Candle loads may run two at a time (the server admits two per connection
+// and still enforces the provider History/retrieveBars budget). Catalogue,
+// archive steps and other actions run alone, in arrival order.
+const SHARED_CHART_ACTIONS=new Set(['market-bars']),CHART_CONCURRENCY=2;
+function createChartLimiter(limit=CHART_CONCURRENCY){
+ let shared=0,exclusive=false;const waiting=[];
+ const fits=w=>!exclusive&&(w.exclusive?shared===0:shared<limit);
+ const pump=()=>{while(waiting.length&&fits(waiting[0])){const w=waiting.shift();if(w.exclusive)exclusive=true;else shared++;w.resolve();}};
+ return {
+  run(isExclusive,fn){
+   return new Promise(resolve=>{waiting.push({exclusive:isExclusive,resolve});pump();}).then(fn).finally(()=>{if(isExclusive)exclusive=false;else shared--;pump();});
+  },
+ };
+}
 const NATIVE_CONTINUOUS_INTERVALS=['1m','5m','15m','30m'];
 function nativeIntradayCapability(value){
  const start=Date.parse(value?.firstHourUtc);
@@ -36,7 +50,7 @@ function mergeRestBars(previous,incoming,initial=false){
  return result.length===previous.length&&result.every((b,i)=>b===previous[i])?previous:result;
 }
 function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,polling=true,diagnostics=null}){
- let markets=[],series={},archives={},visible=[],cursor=0,timer=null,nextAt=0,stopped=false,queue=Promise.resolve(),localQueue=Promise.resolve(),primary=null,queued=0,archiveEnabled=false;
+ let markets=[],series={},archives={},visible=[],cursor=0,timer=null,nextAt=0,stopped=false,limiter=createChartLimiter(),localQueue=Promise.resolve(),primary=null,queued=0,archiveEnabled=false;
  const pending=new Map();
  const alive=()=>!stopped&&!signal.aborted;
  const publish=()=>{if(alive())onChange({markets,series:{...series},archives:{...archives}});};
@@ -51,7 +65,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
   queued++;
   const finish=diagnostics?.start('REST queued request',chartRequestDetails(action,body)),enqueued=diagnostics?.elapsed();
   let queueMs=null,waitMs=0,requestMs=0,attempts=0,rateLimits=0,providerRateLimits=0,localThrottles=0,serverTiming=null,count=null;
-  const task=queue.catch(()=>{}).then(async()=>{
+  const task=limiter.run(!SHARED_CHART_ACTIONS.has(action),async()=>{
    if(diagnostics)queueMs=diagnostics.elapsed()-enqueued;
    for(let retry=0;retry<3;retry++){
     if(!alive())throw Error('Chart request cancelled.');
@@ -71,7 +85,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
    }
   });
   const measured=task.then(value=>{finish?.({outcome:'ok',queueMs,waitMs,requestMs,attempts,rateLimits,providerRateLimits,localThrottles,serverTiming,count});return value;},error=>{finish?.({outcome:alive()?'failed':'cancelled',queueMs,waitMs,requestMs,attempts,rateLimits,providerRateLimits,localThrottles,httpStatus:Number.isInteger(error?.status)?error.status:null});throw error;});
-  queue=measured.finally(()=>{queued--;});return queue;
+  return measured.finally(()=>{queued--;});
  }
  const archive=createSelectedMarketArchiveScheduler({request:key=>serial('market-archive-step',{contractId:key},true),signal,selected:()=>visible.map(symbol=>markets.find(m=>m.displaySymbol===symbol)).filter(Boolean),ready:m=>!!series[m.displaySymbol]&&series[m.displaySymbol].archiveStatus==='saved',canRun:()=>archiveEnabled&&queued===0&&now()>=nextAt,onUpdate:(symbol,data)=>{archives={...archives,[symbol]:data};publish();}});
  function load(symbol,refresh=false,forceInitial=false){
@@ -186,4 +200,4 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
  signal.addEventListener('abort',stop,{once:true});
  return {start,load,setVisible,stop,readCompletedMinute,readHistoricalPage,readRepresentativeArchive};
 }
-module.exports={providerChartMarkets,mergeRestBars,createRestChartSource,REST_POLL_MS};
+module.exports={providerChartMarkets,mergeRestBars,createRestChartSource,createChartLimiter,REST_POLL_MS};

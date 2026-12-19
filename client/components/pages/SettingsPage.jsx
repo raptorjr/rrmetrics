@@ -378,7 +378,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
   const [activeTab, setActiveTab] = useState(()=>new URLSearchParams(location.search).get('settings')==='notifications'?'notifications':'providers');
   const [providerFilter,setProviderFilter]=useState('All');
   const [message, setMessage] = useState(null);
-  const {timeFormat,dateFormat,timeZone}=displayPreferences.settings;
+  const {timeFormat,dateFormat,timeZone,developerTools}=displayPreferences.settings;
   const displayDisabled=!displayPreferences.ready||displayPreferences.busy;
   const handleTimeFormatChange=format=>displayPreferences.save('timeFormat',format);
   const handleDateFormatChange=format=>displayPreferences.save('dateFormat',format);
@@ -1197,7 +1197,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                                   <p className="text-[11px] text-text-muted">Last complete-history import: {conn.lastFullSyncTime ? relativeTime(conn.lastFullSyncTime) : 'Not yet completed'}</p>
                                 </div>
 
-                                {pxDiagnostics[conn.connectionId] && (
+                                {developerTools===true && pxDiagnostics[conn.connectionId] && (
                                   <div className="rounded-lg border border-border bg-bg-surface/70 p-3 text-xs space-y-3">
                                     {pxDiagnostics[conn.connectionId].error ? (
                                       <p className="text-negative">{pxDiagnostics[conn.connectionId].error}</p>
@@ -1404,10 +1404,10 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                                         </button>
                                         <button onClick={async () => { if (await askConfirm({title:'Full historical sync?',message:'Fetch all available Topstep trade and order history for the selected accounts? This uses more API requests than a normal sync.',confirmLabel:'Start sync'})) handlePxSync(conn.connectionId, true); }} disabled={pxSyncingId !== null}
                                           className="px-3 py-1.5 text-text-secondary text-xs font-medium hover:text-text-primary hover:bg-bg-surface rounded-lg transition-colors disabled:opacity-50">Refresh complete trade history</button>
-                                        <button onClick={() => handlePxDiagnostics(conn.connectionId)} disabled={pxDiagnosticLoading !== null || pxSyncingId !== null}
+                                        {developerTools===true&&<button onClick={() => handlePxDiagnostics(conn.connectionId)} disabled={pxDiagnosticLoading !== null || pxSyncingId !== null}
                                           className="px-3 py-1.5 text-text-secondary text-xs font-medium hover:text-text-primary hover:bg-bg-surface rounded-lg transition-colors disabled:opacity-50">
                                           {pxDiagnosticLoading === conn.connectionId ? 'Analyzing stored data…' : 'Analyze stored trades'}
-                                        </button>
+                                        </button>}
 
                                       </>
                                     )}
@@ -1694,6 +1694,15 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
               <option value="auto">Automatic ({detectedTimeZone})</option>
               {TIME_ZONE_OPTIONS.map(zone => <option key={zone} value={zone}>{zone.replace(/_/g, ' ')}</option>)}
             </select>
+          </div>
+
+          {/* Developer tools */}
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-border">
+            <div>
+              <div className="text-text-primary text-sm font-medium">Show developer tools</div>
+              <div className="text-text-tertiary text-xs mt-0.5">Test and diagnostic controls, such as the Automated Practice test and provider evidence</div>
+            </div>
+            <input type="checkbox" aria-label="Show developer tools" className="h-4 w-4" disabled={displayDisabled} checked={developerTools===true} onChange={e=>displayPreferences.save('developerTools',e.target.checked)}/>
           </div>
 
           <div className="mt-4 pt-4 border-t border-border"><ThemeSettings appearance={appearance}/></div>

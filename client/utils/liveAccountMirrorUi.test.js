@@ -77,11 +77,12 @@ test('technical history details are confined to Connections diagnostics; complet
  assert.doesNotMatch(live,/Continuous 1D \/ 1h history from|Local history archive · Backfill cursor/);
  assert.match(mirror,/Historical data<\/p>/);
  assert.match(mirror,/chartDetails\.archiveProgress\.backfillBefore/);
- assert.match(mirror,/>Copy User Hub diagnostics<\/button>/);
+ // Retired by the owner on 2026-12-18; the remaining diagnostics show only with developer tools on.
+ assert.match(mirror,/c\.id===connectionId&&developerTools&&<details[^>]*><summary className="cursor-pointer">Diagnostics<\/summary>/);
  assert.match(mirror,/>Copy chart loading timings<\/button>/);
  assert.match(mirror,/>Register verified MGC history<\/button>/);
  assert.match(mirror,/>Register verified MNQ history<\/button>/);
- assert.doesNotMatch(mirror,/>Copy drawing details<|>Check Thanksgiving candles<|>Compare MGC intraday rollover<|>Check intraday retention<|>Check MNQ March holdout</);
+ assert.doesNotMatch(mirror,/>Copy User Hub diagnostics<|Compare daily session|>Check daily session<|>Copy drawing details<|>Check Thanksgiving candles<|>Compare MGC intraday rollover<|>Check intraday retention<|>Check MNQ March holdout</);
 });
 
 test('shared trading history header uses a leading stateful chevron and a single full-width disclosure button',()=>{

@@ -4,6 +4,36 @@
 - Identical bytes (even renamed) reuse the existing batch; overlapping distinct files can support the same record. Existing pre-tracking source records are protected, not assigned invented file histories.
 - Existing trade identities, exact execution matching and fees remain unchanged. A verified CSV-first exact API match now records an identity alias; subsequent full and append-only journal projection resolves the canonical API key to the original journal row, preserving annotations and blocking conflicting native rows. See [CSV import](csv-import.md) for limits and current behavior. The internal read-only TopstepX batch evidence planner now verifies memberships and reconstructs surviving canonical records for a proposed exclusion or restore, without changing journal rows or batch status. Transactional journal-effect validation, apply, and user-facing controls remain future work; TradeZella and legacy import behavior are unchanged.
 
+## PERF-02: account reads when fresh state is needed, fewer when nobody watches
+
+- Unchanged safety rule: a managed account is current only while its last Topstep REST snapshot is at most ~15 s old, and the scheduled cadence while a browser is connected stays at 10 s. Trade history and management anchors are untouched.
+- `services/AccountMirrorSchedule.ts` pulls the next account read forward when fresh state is needed now: a browser's first fast baseline after open, wake or reconnect (`initial:true`, sent by `LiveAccountMirror` until a baseline is accepted), a browser returning after the server went idle, User Hub ready, or an event the stream model could not apply. Reads are spaced at least 1 s from the previous read start, each reason at most every 5 s, at most 6 triggered reads per minute per connection; error, cooldown and provider rate-limit back-offs are never shortened. The baseline must still come from a snapshot that started after the request.
+- With no browser connected (no mirror request and no user relay stream for 30 s) the server reads every 60 s instead of 10 s; the User Hub stays connected. A returning browser triggers an immediate read.
+- Communication benchmark (sandbox, 90 s open / 120 s closed): fast trading ready after open 10.9 -> 1.0 s, after reopen 9.5 -> 1.6 s; account mirror calls with the tab closed 22 -> 10/min in that window (steady state 24 -> 4/min). One extra read at open (+2.7 calls/min over 90 s). Everything else unchanged.
+
+## PERF-01c: chart history loads two at a time
+
+- The server admitted one chart request per connection and answered any other with an immediate 429 `mirror_busy`, so a multi-market layout loaded its charts one by one with 1.5 s client retries. `ChartRequestSlots` now admits two candle loads (`market-bars`) per connection together; a request without a free slot waits up to 3 s in arrival order instead of failing. Catalogue refresh, the historical probe and background archive steps still run alone, and archive steps never overtake waiting chart requests.
+- The browser's chart request queue (`liveRestCharts.js`) likewise runs up to two candle loads at once; catalogue and archive steps stay exclusive.
+- Provider quota is unchanged: every `History/retrieveBars` call still passes `LiveChartRequestBudget` (40 per 30 s, 5 per second), below TopstepX's 50 per 30 s.
+- Communication benchmark (sandbox): three charts loaded 3341 -> 645 ms, local 429 retries 3 -> 0; account mirror, ticks and baseline unchanged.
+## PERF-01b: market event relay wakes on provider notices
+
+- `/api/live/market-events` used a fixed 200 ms sleep between drains, so every quote and trade waited 0-200 ms on the server before being written. The loop (`services/MarketRelayLoop.ts`) now wakes on each provider notice, as the user relay already does, and coalesces bursts to at most one frame per 50 ms (20 frames/s, previously at most 5/s).
+- Idle behaviour unchanged: authorization re-checked every 250 ms (was 200 ms), heartbeat every 10 s. Gap/end notices now also wake the loop, so a failed stream closes sooner. Frame content, buffering, overflow and continuity rules are unchanged; no extra provider traffic.
+- Communication benchmark (fake TopstepX, sandbox): server-side tick delay median 102 -> 2 ms, p95 193 -> 4 ms; all other metrics unchanged.
+## PERF-01a: journal sync names contracts without a provider lookup
+
+- A ProjectX sync no longer calls `Contract/searchById` for every recently traded contract. The journal ticker is the contract ID's root (`CON.F.US.MGC.G27` -> `MGC`), which is what the lookup produced after stripping the month/year suffix from the provider name (`MGCG7`), and what the stream import already used.
+- One shared helper (`projectXContractTicker` / `projectXContractRoot` in `ProjectXTradeIdentity.ts`) serves REST sync and stream import. Position identity, reconstruction and deduplication are unchanged; the ticker is display data.
+- A failed lookup used to store the full contract ID as the ticker; that case now gets the root too.
+
+## PERF-00: communication benchmark (before/after measurement)
+
+- New `scripts/perf/communication-benchmark.cjs` runs the real server of one or more checkouts against a loopback fake TopstepX (`scripts/perf/fake-topstepx.cjs`) and reports provider calls/min (tab open and closed, split account mirror vs charts/archive), fast-baseline wait, market tick latency, three-chart load time and client traffic. The fake implements no order routes; any order call fails the run.
+- The server is started unchanged with a benchmark-only preload (`scripts/perf/redirect-provider.cjs`) that redirects `api.topstepx.com`/`rtc.topstepx.com` to the fake and refuses all other non-loopback traffic. No application code or configuration changed.
+- `.github/workflows/babylon-benchmark.yml` runs it on the Babylon runner for any push to `babylon-bench/<topic>` and compares with the merge base on `development`; `npm run bench:communication` runs it locally. Details and the development baseline: `docs/COMMUNICATION-BENCHMARK.md`.
+
 ## ORDER-06: a resting bracket parent that fills (`nativeFillEntry`)
 
 - New reviewed step `nativeFillEntry` (fields `side`, `offsetTicks` 50-200, `stopTicks`, `targetTicks` 100-500): one contract, fixed SL, placed as a **limit priced through the market** so it fills at once, with the native Auto OCO TP/SL attached. It must be followed by exactly one `nativeExit`, so the accepted scenario is `nativeFillEntry,nativeExit`. Same attestation as the native family (MGC Practice, Auto OCO, fixed native TP+SL, compact mode off) and only from a completely flat account.
@@ -1645,6 +1675,19 @@ Bound Live read and relay stalls, recover ordinary outages without manual stream
 ### Native Practice chart/ticket parity (2026-12-17)
 The active complete one/two-unit Micro Gold native OCO chart exposes the normal position close X and supported Market context menu, using the existing coordinated guarded close/reduction path. Opposite two-unit Market in the normal ticket no longer inherits the one-unit *entry* restriction. Aggregated protection lines retain native move behavior, not individual cancel or generic edits. Existing provider verification, authorization and recovery unchanged. See E-CHART-12.
 
+### Automated Practice test suites (2026-12-18)
+
+- The Automated Practice test panel also accepts an `rr-practice-suite-v1` suite: 2–6 reviewed scenarios of one mode, run in order with one Run once, stopping at the first that does not pass. Each scenario uses the unchanged single-scenario runner and safeguards; no new operation, retry, skip, resume or cleanup. A filled trailing bracket may only be last. The saved last test (owner preference) accepts a suite source up to 24,000 characters and a strictly whitelisted suite result; a single scenario keeps its 8,000-character limit. See `docs/ORDER-LIFECYCLE-ACCEPTANCE.md`.
+
+### Developer tools toggle and debug cleanup (2026-12-18)
+
+- Settings → Preferences → **Show developer tools** (saved per user with the display preferences, default off; older saved preferences read as off). When off, RR hides the Automated Practice test panel (unless a test is running), the Compact position brackets experiment (unless it is on), Inspect provider order evidence, Order latency details, the Live connection Diagnostics section, the Practice device check and Settings' Analyze stored trades. Trading Diagnostics stays in the Live settings menu.
+- Removed (owner decision): the manual Native OCO unit entry and target exit experiments, the SSE/WebSocket Communication test, the unmounted guided scenario recorder and unused Live connection probes, User Hub diagnostics and the daily session comparison. Order engine, relay and probe server routes are unchanged.
+
+### Automated Practice learning mode (2026-12-18)
+
+- Suites accept `"learning": true`: after a stopped scenario RR sends nothing and pauses; the owner closes everything in TopstepX and presses Continue; RR verifies read-only (ordinary verification read or existing flat recovery) that the account is flat and order-free before the next scenario, else stops. RR never cleans up itself. Findings stay findings (`finished` status, `learning` counts); at most 3 pauses of 10 minutes each. One diagnostics recording now spans a whole suite. Saved suite preference validation accepts the learning fields.
+
 ### Automated Practice pending-order coverage (2026-12-18)
 Reviewed finite JSON scenarios now cover ordinary Stop Market price moves, size-only 1→2→1 limit/stop amendments, and standalone trailing entry placement/distance amendment/cancellation. Show the planned size transitions, observed pending quantity, and expected/observed trailing distance. No provider activation, retry, cleanup or production order-flow change. See [order lifecycle acceptance](ORDER-LIFECYCLE-ACCEPTANCE.md); provider evidence remains a separate gate.
 
@@ -1687,3 +1730,8 @@ A stop dragged to the wrong side of the market on the phone was rejected by the 
 - Exit automation for trailing stops is deliberately not built yet; it follows the real provider evidence.
 
 - ORDER-07 attempt 1 follow-up: the runner's trailing-filled-book shape no longer requires the stop to link back to the target (the provider only links the target to the stop); child evidence is recorded whenever a trailing child exists, with signed tick offsets from the position average and link booleans. The filled-bracket verifier is unchanged and still strict.
+
+## ORDER-08: two-contract leg discovery plan (2026-12-19)
+
+- New Practice-only automated scenario `bracketPairEntry → legResize → legExit`: one two-contract native OCO pair, resize its TP to one contract, then fill that contract, recording whether TopstepX keeps, reduces, replaces or cancels the linked stop. Fixed outcome classes; no retry or cleanup, the owner closes the rest in TopstepX. See ORDER-LIFECYCLE-ACCEPTANCE.md ORDER-08.
+- The "never resize linked protection" guard is unchanged for the normal chart, ticket and non-Practice paths; the single runner-only exception is isolated in `client/utils/practiceLegDiscovery.js`.
