@@ -24,6 +24,7 @@ When client cadence changes (for example push instead of polling), update the si
 
 | Metric | Meaning |
 | --- | --- |
+| App first load / reload, warm server (KB) | `/trades` plus its bundle and stylesheet as a browser fetches them (Accept-Encoding, then a reload obeying Cache-Control: `no-store` downloads again, otherwise immutable/max-age is kept and the rest revalidates by ETag). Needs a built checkout (`npm run build`); the Babylon workflow builds both. The reload is measured at the end of the open phase, when maximum brotli is ready |
 | Provider calls/min, tab open / closed | REST requests reaching the fake TopstepX (hub connections and subscriptions excluded) |
 | … account mirror | `Account/search`, `Position/searchOpen`, `Order/searchOpen`, `Order/v2/query`, `Trade/search` |
 | … charts/archive | `History/retrieveBars`, `Contract/available`, `Contract/searchById` (includes one-time archive backfill) |
@@ -36,7 +37,7 @@ When client cadence changes (for example push instead of polling), update the si
 
 The fake account has a trading day of `--trade-legs` fills (default 200, round trips over the last 24 h) so payload sizes resemble real use; the simulated browser sends `Accept-Encoding: gzip, deflate, br` and byte counts are wire bytes. `RR_BENCH_DUMP=<file>` saves the last full managed mirror payload for size analysis.
 
-Fake latency: 150 ms per REST call, 250 ms per `History/retrieveBars`, a trade and a quote every 500 ms per contract. Repeated runs of the same commit agree within about 5 % (tail percentiles move most); the comparison marks changes under 10 %, tick moves under 5 ms and other timing moves under 100 ms as noise (≈).
+Fake latency: 150 ms per REST call, 250 ms per `History/retrieveBars`, a trade and a quote every 500 ms per contract. Repeated runs of the same commit agree within about 5 % (tail percentiles move most); the comparison marks changes under 10 %, tick moves under 5 ms, readiness moves under 1 s, KB moves under 10 KB and other timing moves under 100 ms as noise (≈).
 
 ## Running it
 

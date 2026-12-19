@@ -1,3 +1,13 @@
+## PERF-06: compressed, content-versioned app bundles
+
+- `middleware/static-assets.ts` serves `/assets/*.js` and `*.css`: each file is compressed once per build (gzip 9 at once, brotli 11 in the background from server start; a request right after a start or rebuild waits up to 2 s for gzip instead of sending the raw file), with `ETag` and `Vary: Accept-Encoding`. Before, the 4.79 MB app bundle and 101 KB stylesheet were sent uncompressed with no caching headers on every page load.
+- `trades.html` / `device-access.html` bundle and stylesheet links get `?v=<content hash>`; a matching URL is marked `private, max-age=31536000, immutable`, any other `private, no-cache`; `/trades` itself is `private, no-cache`.
+- **Unchanged security policy**: while passkey device access is enabled, the device gate still replaces Cache-Control with `no-store` on every response (deliberate). Then the browser keeps nothing between loads and only the compression applies (~4.9 MB -> ~0.8-1.1 MB per load). Allowing the versioned bundle to be cached is an owner decision.
+- `npm test` now also runs `server/src/middleware/*.test.ts` (previously never run, including `local-timing.test.ts` and PERF-04's `compress-json.test.ts`).
+- `scripts/device-auth-preview.cjs` routes match versioned bundle URLs (`appBundle.js*`).
+- Communication benchmark: app first load and reload (browser rules: no-store = download again; otherwise Cache-Control / ETag); the Babylon workflow builds both checkouts. Sandbox, stand-in 4.8 MB bundle: 4899 -> 1082 KB per load (gzip; brotli once warm is smaller).
+- Benchmark noise floors: readiness rows ±1 s (where the scheduled 10 s read falls), KB rows 10 KB.
+
 ## PERF-05: market events over WebSocket
 
 - The Live chart market stream now prefers a WebSocket (`/api/live/market-events-ws`), the same design the account stream has used since COMM-04: the upgrade passes the existing same-origin and Live authorization gate (`relay-probe-authorize`), the browser sends one subscription message (the same body as the SSE request), and the server replays it in-process as the normal `/api/live/market-events` SSE request through every Hono gate, forwarding each frame as one WebSocket message. Separate capacity (16 sockets), 4 KB subscription limit, 8 MB frame limit for the 24 h continuity baseline.

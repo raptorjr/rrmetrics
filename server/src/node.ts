@@ -3,6 +3,7 @@ import { serve } from '@hono/node-server';
 import type {Server} from 'node:http';
 import {installRelayProbeSocket} from './services/RelayProbeSocket';
 import {installUserRelaySocket,installMarketRelaySocket} from './services/UserRelaySocket';
+import {warmStaticAssets} from './middleware/static-assets';
 import app from './index';
 import { ensureDataDirs, getEnv, getPort, getSecretKey } from './config';
 import { getDb, initDb } from './db/connection';
@@ -63,6 +64,8 @@ const main = async () => {
   });
 
   console.log(`RR Metrics server listening on http://localhost:${port}`);
+  // Compress app bundles in the background so the first phone load gets brotli.
+  void warmStaticAssets().catch(()=>{});
 
   runBrokerRefresh(env);
   setInterval(() => runBrokerRefresh(env), BROKER_REFRESH_INTERVAL_MS);

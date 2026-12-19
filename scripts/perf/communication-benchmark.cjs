@@ -117,6 +117,28 @@ function restCalls(calls,from,to){
  return {total,perMinute:round(total/minutes),accountMirrorPerMinute:round(sum(MIRROR_ROUTES)/minutes),chartPerMinute:round(sum(['History/retrieveBars','Contract/available','Contract/searchById'])/minutes),byRoute:Object.fromEntries(Object.entries(byRoute).sort().map(([k,v])=>[k,round(v/minutes)]))};
 }
 
+function rawGet(port,pathname,headers){
+ return new Promise((resolve,reject)=>{const q=http.get({host:'127.0.0.1',port,path:pathname,headers},res=>{const chunks=[];res.on('data',d=>chunks.push(d));res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,body:Buffer.concat(chunks)}));});q.on('error',reject);});
+}
+async function appLoad(port,cookie){
+ const base={Host:SITE.host,Cookie:cookie,'Accept-Encoding':'gzip, deflate, br'};
+ const page=await rawGet(port,'/trades',base);
+ if(page.status!==200)return null;
+ const enc=page.headers['content-encoding'],html=(enc==='br'?zlib.brotliDecompressSync(page.body):enc==='gzip'?zlib.gunzipSync(page.body):page.body).toString();
+ const urls=[...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+\.(?:js|css)(?:\?[^"]*)?)"/g)].map(m=>m[1]))];
+ const first=[];
+ for(const url of urls){const r=await rawGet(port,url,base);if(r.status!==200)return null;first.push({url,bytes:r.body.length,cache:r.headers['cache-control']??'',etag:r.headers.etag??null,lastModified:r.headers['last-modified']??null});}
+ let reload=page.body.length;
+ for(const f of first){
+  // As a browser: no-store = download again, no revalidation.
+  if(/\bno-store\b/.test(f.cache)){const r=await rawGet(port,f.url,base);reload+=r.body.length;continue;}
+  if(/\bimmutable\b/.test(f.cache)||/max-age=(\d+)/.test(f.cache)&&Number(/max-age=(\d+)/.exec(f.cache)[1])>0)continue;
+  const cond=f.etag?{'If-None-Match':f.etag}:f.lastModified?{'If-Modified-Since':f.lastModified}:{};
+  const r=await rawGet(port,f.url,{...base,...cond});reload+=r.body.length;
+ }
+ const kb=n=>Math.round(n/102.4)/10;
+ return {firstKB:kb(page.body.length+first.reduce((n,f)=>n+f.bytes,0)),reloadKB:kb(reload),assets:first.map(f=>({url:f.url.replace(/\?.*$/,''),kb:kb(f.bytes),cache:f.cache||'none'}))};
+}
 async function runCheckout({label,dir},{active,idle,tradeLegs}){
  if(!fs.existsSync(path.join(dir,'server/src/node.ts')))throw Error(label+': not an RR Metrics checkout: '+dir);
  const fake=await startFakeTopstepX({tradeLegs});
@@ -137,8 +159,12 @@ async function runCheckout({label,dir},{active,idle,tradeLegs}){
    if(ok)break;if(i>150)throw Error(label+': server did not start');await sleep(200);
   }
   const c=client(port,cookie),stop=new AbortController(),signal=stop.signal;
+
   const activeFrom=Date.now();
   const result={label,checkout:dir,activeSeconds:active,idleSeconds:idle,tradeLegs};
+  // 0. App load like a browser: first visit, then a reload that honours
+  // Cache-Control and revalidates with ETag. Needs a built checkout.
+  result.appLoad=await appLoad(port,cookie);
   // 1. Enroll the managed account mirror, as the Live page does on open.
   const enroll=await c.post('/api/live/mirror',{connectionId,managed:true,enroll:true,transport:'websocket'});
   result.enroll={status:enroll.status,ms:round(enroll.ms)};
@@ -210,6 +236,8 @@ async function runCheckout({label,dir},{active,idle,tradeLegs}){
   let fixtures=null;
   if(active>=75){await sleep(Math.max(0,activeFrom+20_000-Date.now()));fixtures={announced:fake.fixtureOrder({announce:true}),dropped:fake.fixtureOrder({announce:false})};}
   await sleep(Math.max(0,activeFrom+active*1000-Date.now()));
+  // Reload on a server that has been running a while (maximum brotli ready).
+  const later=result.appLoad?await appLoad(port,cookie):null;if(later)result.appLoad.reloadKB=later.reloadKB;
   const activeTo=Date.now();
   stop.abort();
   const [pollStats,firstBaseline]=await Promise.all([poll,baseline,relay,market]);
@@ -249,6 +277,8 @@ async function runCheckout({label,dir},{active,idle,tradeLegs}){
 }
 
 const METRICS=[
+ ['App first load (KB)','appLoad.firstKB','lower'],
+ ['App reload, warm server (KB)','appLoad.reloadKB','lower'],
  ['Provider calls/min, tab open','providerActive.perMinute','lower'],
  ['… account mirror, tab open','providerActive.accountMirrorPerMinute','lower'],
  ['… charts/archive, tab open','providerActive.chartPerMinute','lower'],
@@ -281,7 +311,8 @@ function markdown(results){
    const d=vals[1]-vals[0],pct=vals[0]?Math.round(d/vals[0]*100):null;
    // Up to ~5 % run-to-run noise was seen between identical commits; flag only >=10 %.
    // …and ignore tiny absolute moves (sub-5 ms timings, sub-100 ms load times).
-   const floor=/tick/i.test(name)?5:/\(ms\)/.test(name)?100:0;
+   // Readiness depends on where the scheduled 10 s read falls: ±1 s between identical runs.
+   const floor=/tick/i.test(name)?5:/ready after/i.test(name)?1000:/\(ms\)/.test(name)?100:/\(KB\)/.test(name)?10:0;
    const meaningful=(vals[0]?Math.abs(d/vals[0])>=0.10:d!==0)&&Math.abs(d)>=floor;
    const good=!meaningful?' ≈':(better==='lower'?d<0:d>0)?' ✅':' ⚠️';
    change=' | '+(d>0?'+':'')+round(d)+(pct===null?'':' ('+(pct>0?'+':'')+pct+'%)')+good;
