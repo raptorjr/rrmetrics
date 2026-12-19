@@ -5,6 +5,9 @@ import {createRequire} from 'node:module';
 import {normalizeStreamOrder,normalizeStreamPosition,normalizeStreamTrade} from './ProjectXUserMirror';
 import {projectLiveHistory} from './ProjectXLiveHistory';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
+import {shadowEventKey} from './StreamShadowCheck';
+// Optional read-only reliability measurement (StreamShadowCheck); never affects state.
+export type ReadModelObserver={event:(key:string|null)=>void;compare:(stream:Record<string,any>,previous:Record<string,any>,rest:Record<string,any>,startedAt:number)=>unknown};
 const require=createRequire(import.meta.url);
 type Snapshot=Record<string,any>;
 type Projection={apply:(s:Snapshot,events:unknown[],receivedAt?:number)=>boolean;reconcile:(s:Snapshot,barrier:number)=>void;project:(s:Snapshot)=>Snapshot;barrier:()=>number;stats:()=>{rejected:number;conflicts:number};reset:()=>void};
@@ -32,7 +35,8 @@ export class LiveAccountReadModel{
  private unsafe=false;
  private faultReason:'order-event'|'position-event'|'account-event'|'trade-event'|'unknown-event'|'projection-conflict'|null=null;
  private cached:Snapshot|null=null;
- constructor(private raw:Snapshot){}
+ constructor(private raw:Snapshot,private readonly observer?:ReadModelObserver){}
+ private observe(target:string,event:unknown){if(!this.observer)return;try{this.observer.event(shadowEventKey(target,event as Record<string,unknown>|null));}catch{}}
  matches(raw:Record<string,unknown>){return this.raw===raw;}
  version(){return this.revision;}
  barrier():Barrier{return {orders:this.orders.barrier(),positions:this.positions.barrier(),sequence:this.sequence};}
@@ -41,11 +45,11 @@ export class LiveAccountReadModel{
   const allowed=new Set<number>(this.raw.accounts.filter((a:Snapshot)=>a.monitored!==false).map((a:Snapshot)=>a.id));
   const invalid=(reason:NonNullable<typeof this.faultReason>)=>{this.unsafe=true;this.faultReason=reason;return false;};
   if(target==='GatewayUserOrder'){
-   const event=normalizeStreamOrder(args,allowed),before=this.orders.stats().rejected;
+   const event=normalizeStreamOrder(args,allowed),before=this.orders.stats().rejected;this.observe(target,event);
    return !!event&&this.orders.apply(this.raw,[event],receivedAt)&&this.orders.stats().rejected===before||invalid('order-event');
   }
   if(target==='GatewayUserPosition'){
-   const event=normalizeStreamPosition(args,allowed),before=this.positions.stats().rejected;
+   const event=normalizeStreamPosition(args,allowed),before=this.positions.stats().rejected;this.observe(target,event);
    return !!event&&this.positions.apply(this.raw,[event],receivedAt)&&this.positions.stats().rejected===before||invalid('position-event');
   }
   if(target==='GatewayUserAccount'){
@@ -56,7 +60,7 @@ export class LiveAccountReadModel{
    this.accounts.set(event.id,{value:event,sequence:++this.sequence,misses:0});return true;
   }
   if(target==='GatewayUserTrade'){
-   const event=normalizeStreamTrade(args,allowed);if(!event)return invalid('trade-event');
+   const event=normalizeStreamTrade(args,allowed);this.observe(target,event);if(!event)return invalid('trade-event');
    const key=event.accountId+':'+event.id;
    this.trades.set(key,{value:event,sequence:++this.sequence,misses:0});
    if(this.trades.size>5000){this.trades.clear();return invalid('trade-event');}
@@ -64,7 +68,9 @@ export class LiveAccountReadModel{
   }
   return invalid('unknown-event');
  }
- publish(raw:Snapshot,barrier:Barrier|null){
+ publish(raw:Snapshot,barrier:Barrier|null,restStartedAt?:number){
+  // Shadow-compare what the stream showed with this REST read before reconciling.
+  if(barrier&&restStartedAt!==undefined&&this.observer)try{this.observer.compare(this.project(),this.raw,raw,restStartedAt);}catch{}
   this.cached=null;this.raw=raw;this.revision++;
   if(!barrier)return;
   const orderConflicts=this.orders.stats().conflicts,positionConflicts=this.positions.stats().conflicts;

@@ -48,7 +48,7 @@ function rest(route,body){
  * @param {{restLatencyMs?:number,barsLatencyMs?:number,tickIntervalMs?:number}} options
  */
 async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickIntervalMs=500}={}){
- const calls=[],marketSockets=new Set(),userSockets=new Set(),emitted=[];
+ const calls=[],marketSockets=new Set(),userSockets=new Set(),emitted=[],orders=[];let nextOrderId=500001;
  let tickSeq=0,orderAttempts=0;
  const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://fake');
@@ -58,7 +58,7 @@ async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickInterv
   if(ORDER_ROUTES.has(route)){orderAttempts++;res.writeHead(403).end();return;}
   let body={};try{body=raw?JSON.parse(raw):{};}catch{}
   if(process.env.RR_BENCH_TRACE)process.stderr.write(route+' '+raw.slice(0,200)+'\n');
-  const result=rest(route,body);
+  const result=route==='Order/v2/query'||route==='Order/searchOpen'?{success:true,errorCode:0,errorMessage:null,orders:orders.filter(o=>o.accountId===body?.filter?.accountId||o.accountId===body?.accountId),...(route==='Order/v2/query'?{totalCount:orders.filter(o=>o.accountId===body?.filter?.accountId).length}:{})}:rest(route,body);
   await sleep(route==='History/retrieveBars'?barsLatencyMs:restLatencyMs);
   if(!result){res.writeHead(404).end();return;}
   res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(result));
@@ -105,6 +105,17 @@ async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickInterv
   origin:'http://127.0.0.1:'+port,
   calls,emitted,
   orderAttempts:()=>orderAttempts,
+  /**
+   * Fixture working order that appears in REST order queries. With announce
+   * the User Hub event is sent too; without it the event is "dropped", which
+   * the stream shadow check must detect. No order route is involved.
+   */
+  fixtureOrder({announce}){
+   const now=new Date().toISOString(),o={id:nextOrderId++,accountId:ACCOUNT.id,contractId:CONTRACTS[0].id,creationTimestamp:now,updateTimestamp:now,status:1,type:1,side:0,size:1,limitPrice:1500,stopPrice:null,trailPrice:null,filledPrice:null,fillVolume:0,parentOrderId:null,linkedOrderId:null};
+   orders.push(o);
+   if(announce)for(const ws of userSockets)if(ws.readyState===1)ws.send(JSON.stringify({type:1,target:'GatewayUserOrder',arguments:[{...o}]})+RS);
+   return o.id;
+  },
   /** Emit one user-hub order event (no real order exists; read-only fixture). */
   userEvent(target,args){for(const ws of userSockets)if(ws.readyState===1)ws.send(JSON.stringify({type:1,target,arguments:args})+RS);},
   async close(){clearInterval(ticker);for(const ws of [...marketSockets,...userSockets])ws.terminate();wss.close();await new Promise(r=>server.close(r));},

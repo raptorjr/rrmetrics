@@ -25,6 +25,8 @@ import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents,createUser
 import {createProjectXNoticeBuffer} from '../services/ProjectXSharedMarketAdapter';
 import {ChartRequestSlots,CHART_SLOT_WAIT_MS} from '../services/ChartRequestSlots';
 import {AccountMirrorSchedule,type MirrorTrigger} from '../services/AccountMirrorSchedule';
+import {StreamShadowTracker} from '../services/StreamShadowCheck';
+import {recordStreamShadow,readStreamShadow} from '../db/stream-shadow';
 import {runMarketRelayLoop} from '../services/MarketRelayLoop';
 import {projectXMarketSessions,marketConnectionKey,expireLiveProviderToken,liveStoredTokenState,liveStoredTokenCurrent,type ProjectXMarketSnapshotLease} from '../services/ProjectXMarketSessions';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
@@ -160,6 +162,13 @@ live.post('/api/live/selection',async c=>{
 // expiry/rejection rather than calling Auth/loginKey or Auth/validate.
 const mirrorActive=new Set<string>(),mirrorNext=new Map<string,{until:number;source:'local'|'provider';endpoint?:string;backoff?:boolean}>();
 const mirrorSchedule=new AccountMirrorSchedule();
+// Read-only stream reliability measurement per owner and connection (StreamShadowCheck).
+const streamShadows=new Map<string,StreamShadowTracker>();
+function streamShadow(db:Db,owner:string,id:string){
+ const key=owner+'\n'+id;let tracker=streamShadows.get(key);
+ if(!tracker){tracker=new StreamShadowTracker((counts,resolved)=>{try{recordStreamShadow(db,owner,id,counts,resolved);}catch{}});streamShadows.set(key,tracker);}
+ return tracker;
+}
 // Pull the next account read forward (fresher, never staler); see AccountMirrorSchedule.
 function wantMirror(db:Db,encryptionKey:string,owner:string,id:string,reason:MirrorTrigger){
  const until=mirrorSchedule.request(id,reason,mirrorNext.get(id),mirrorActive.has(id));
@@ -414,7 +423,7 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
  // scope joins this promise. Individual disconnects cannot cancel it.
  const scope=JSON.stringify([owner,encryptedToken,monitorKey]),demandScope={owner,sourceId:id};
  return mirrorFlights.run(id,scope,async():Promise<MirrorOutcome>=>{
-  const revision=accountDemand.revision(demandScope),startedAt=performance.now();
+  const revision=accountDemand.revision(demandScope),startedAt=performance.now(),startedWall=Date.now();
   const retained=retainedUserHubs.get(id),model=retained?.owner===owner&&retained.version===encryptedToken&&retained.monitorKey===monitorKey?retained.model:null;
   const barrier=model?.barrier()??null;
   if(!allowed())return {status:403,error:'Live account demand revoked.'};
@@ -445,7 +454,7 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
    const response={...publicResult,accounts,histories:[...histories.values()],managementAnchors:managementAnchors.map(publicManagementAnchor)};
    if(mirrorResponses.size>=128&&!mirrorResponses.has(id))mirrorResponses.delete(mirrorResponses.keys().next().value!);
    const currentHub=retainedUserHubs.get(id);
-   if(currentHub?.owner===owner&&currentHub.version===encryptedToken&&currentHub.monitorKey===monitorKey)currentHub.model.publish(response,currentHub.model===model?barrier:null);
+   if(currentHub?.owner===owner&&currentHub.version===encryptedToken&&currentHub.monitorKey===monitorKey)currentHub.model.publish(response,currentHub.model===model?barrier:null,startedWall);
    mirrorResponses.set(id,{owner,token:encryptedToken,monitorKey,at:Date.now(),until:Date.now()+delay,revision,startedAt,response});
    mirrorRejectedTokens.delete(id);accountBaselineWaiters.notify(demandScope);
    backoff=false;
@@ -486,7 +495,8 @@ async function ensureManagedUserHub(db:Db,encryptionKey:string,owner:string,id:s
  try{
   const token=providedToken??await decrypt(version,encryptionKey);
   if(!keep()||retainedUserHubs.has(id)||accountHubRetry.has(id))return;
-  const model=new LiveAccountReadModel(seed.response);
+  const shadow=streamShadow(db,owner,id);shadow.hubReady(null);
+  const model=new LiveAccountReadModel(seed.response,shadow);
   const lease=projectXUserSessions.acquire({key:identity,owner,sourceId:id,version,token,accounts,providerAuthorized,observe:(target,args)=>recordImportWake(db,owner,id,version,accounts,target,args)},keep,(target,args)=>{
    if(target==='GatewayLogout')reject();
    // A compatible shared background subscription can cover a superset.
@@ -499,7 +509,7 @@ async function ensureManagedUserHub(db:Db,encryptionKey:string,owner:string,id:s
   if(!lease){accountHubRetry.set(id,Date.now()+60000);return;}
   const entry={owner,version,monitorKey,lease,authorized:keep,ready:false,model,reject,terminal:undefined as (()=>import('../services/ProjectXServerHub').HubTerminal|null)|undefined};
   retainedUserHubs.set(id,entry);
-  void lease.ready.then(hub=>{entry.ready=true;entry.terminal=()=>hub.terminal?.()??null;
+  void lease.ready.then(hub=>{entry.ready=true;entry.terminal=()=>hub.terminal?.()??null;if(retainedUserHubs.get(id)===entry)shadow.hubReady(Date.now());
    if(retainedUserHubs.get(id)===entry&&!providedToken){accountDemand.invalidate(scope);wantMirror(db,encryptionKey,owner,id,'hub-ready');}sweepAccountHubs();
   }).catch(error=>{
    if(retainedUserHubs.get(id)!==entry)return;
@@ -521,6 +531,8 @@ async function refreshManagedAccount(db:Db,encryptionKey:string,owner:string,id:
  const flight=refreshAccountMirror(db,encryptionKey,id,owner,px,encryptedToken,monitored,monitorKey,allowed);
  if(flight){const result=await flight.promise;if(result.status===200)await ensureManagedUserHub(db,encryptionKey,owner,id,px);}
 }
+// Stream reliability measurement for Trading Diagnostics (own data, read-only).
+live.post('/api/live/stream-shadow',c=>c.json(readStreamShadow(c.get('db'),c.get('user').id)));
 live.post('/api/live/mirror-disconnect',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,owner=c.get('user').id,device=accountDevice(c);
  if(typeof id!=='string'||!id||id.length>128||!device)return c.json({error:'Invalid account demand.'},400);
