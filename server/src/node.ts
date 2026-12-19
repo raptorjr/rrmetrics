@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { serve } from '@hono/node-server';
 import type {Server} from 'node:http';
 import {installRelayProbeSocket} from './services/RelayProbeSocket';
-import {installUserRelaySocket} from './services/UserRelaySocket';
+import {installUserRelaySocket,installMarketRelaySocket} from './services/UserRelaySocket';
 import app from './index';
 import { ensureDataDirs, getEnv, getPort, getSecretKey } from './config';
 import { getDb, initDb } from './db/connection';
@@ -56,6 +56,7 @@ const main = async () => {
   });
 
   installUserRelaySocket(server as Server,async request=>app.fetch(request,env));
+  installMarketRelaySocket(server as Server,async request=>app.fetch(request,env));
   installRelayProbeSocket(server as Server,async(origin,headers)=>{
     const response=await app.fetch(new Request(origin+'/api/live/relay-probe-authorize',{method:'POST',headers}),env);
     return response.status===204;

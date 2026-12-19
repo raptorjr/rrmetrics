@@ -1,3 +1,12 @@
+## PERF-05: market events over WebSocket
+
+- The Live chart market stream now prefers a WebSocket (`/api/live/market-events-ws`), the same design the account stream has used since COMM-04: the upgrade passes the existing same-origin and Live authorization gate (`relay-probe-authorize`), the browser sends one subscription message (the same body as the SSE request), and the server replays it in-process as the normal `/api/live/market-events` SSE request through every Hono gate, forwarding each frame as one WebSocket message. Separate capacity (16 sockets), 4 KB subscription limit, 8 MB frame limit for the 24 h continuity baseline.
+- Why: on the real Babylon path SSE showed burst stalls (COMM-03b: p95 273 ms vs 97 ms for WebSocket, 8 of 32 burst-second frames delayed > 200 ms on SSE, none on WebSocket). The account stream already moved; market data did not.
+- Fallback: if the socket fails before its first frame the browser uses SSE, and keeps SSE for 5 minutes before trying the socket again. After a frame was published a failure is reported to the caller (which restarts), never spliced onto a second stream. Explicit denials (4xx) are reported, not retried on SSE.
+- Fix found by the benchmark: the diagnostics relay-probe socket rejected every WebSocket upgrade except the account relay's path with 403; it now also leaves the market relay path alone.
+- In-process market relay requests are added to the existing identity-tracked relay origin exception (`matchesInternalUserRelayOrigin`), scoped to the exact path.
+- Communication benchmark: the simulated tab uses the market WebSocket with SSE fallback and reports the transport (before: sse, after: websocket); on loopback latency is equal, as expected — the gain is on the real proxy/network path.
+
 ## PERF-04: compressed JSON API responses
 
 - `middleware/compress-json.ts` (on `/api/*`) brotli-compresses JSON responses of 1 KB or more when the browser offers it (gzip otherwise). The decoded body is identical, so no client logic changes. Event streams (SSE), WebSocket upgrades, already-encoded and small responses are untouched, so ticks and relay frames are never buffered.
