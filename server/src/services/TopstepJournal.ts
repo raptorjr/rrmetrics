@@ -402,7 +402,8 @@ export function planTopstepBatchJournalChange(db:Db,user:string,name:string,befo
  const nonzero=(r:RecordRow)=>r.format==='TopstepX Trades'&&r.commissions!==0;
  const confirmation=action==='exclude'&&['inclusive','separate'].includes(mode)&&afterRecords.some(nonzero)&&
   beforeRecords.some(r=>nonzero(r)&&retained.get(JSON.stringify([r.format,r.id]))!==JSON.stringify(r))?mode:null;
- const token=hash([prior,target?{...target,overrides:[...target.overrides].sort()}:null,legs,before.token,after.token,
+ // The ordinary sync refresh timestamp is not evidence; an unchanged sync must not stale a preview.
+ const token=hash([[prior.records_json,prior.links_json,prior.settings_json,prior.connection_id,prior.account_id],target?{...target,overrides:[...target.overrides].sort()}:null,legs,before.token,after.token,
   [...snapshots.entries()],deletes,survivorAliases,effects,confirmation]);
  const write=()=>{
   if(!db.inTransaction)throw Error('File history changes require a transaction.');

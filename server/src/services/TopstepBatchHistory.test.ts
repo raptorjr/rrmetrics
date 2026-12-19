@@ -184,6 +184,7 @@ for(const [label,sql] of [
  ['screenshot',"UPDATE trades SET screenshot='fixture'"],
  ['manual edit',"UPDATE trades SET manual_pl=321"],
  ['tag',"INSERT INTO tags(id,user_id,name,color) VALUES('tag','owner','fixture','#112233'); INSERT INTO trade_tags SELECT id,'tag' FROM trades"],
+ ['rule check',"INSERT INTO strategy_rules(id,user_id,label,type) VALUES('rule','owner','fixture','trade'); INSERT INTO trade_rule_checks(id,user_id,trade_id,rule_id,followed) SELECT 'check','owner',id,'rule',1 FROM trades"],
  ['other provider',"INSERT INTO tradezella_imported_trades(id,user_id,source_account_name,source_fingerprint,trade_id) SELECT 'mapping','owner','Other','fixture',id FROM trades"]
 ])test('file-only position with '+label+' is not deleted',()=>withDb(db=>{
  save(db);db.exec(sql);
@@ -241,3 +242,27 @@ test('authenticated CSV routes expose scoped metadata and require current profil
   assert.equal(count(db,'trades'),0);
  }finally{db.close();}
 });
+
+test('remaining active Trades evidence recalculates inferred Orders rates without retaining the removed rate',()=>withDb(db=>{
+ const lines=trades.split('\r\n');
+ const otherDay=lines[0]+'\r\n'+lines[1].replace('trade-1','other-day').replaceAll('02/03/2025','02/04/2025').replace(',1,20,1,Long,0.5',',2,20,1,Long,1');
+ const extra=orders(order('later-open',30,'Bid','Opening',210,1),order('later-close',40,'Ask','Closing',212,1));
+ save(db,[upload('sole.csv',trades),upload('other-day.csv',otherDay),upload('orders.csv',extra)]);
+ const id=one(db,"SELECT id FROM trades WHERE enter_time LIKE '%09:00:30%'").id;
+ assert.equal(one(db,'SELECT manual_pl FROM trades WHERE id=?',id).manual_pl,18.5);
+ const checked=preview(db);
+ assert.equal(checked.removed,1);assert.equal(checked.updated,1);
+ assert.equal(checked.effects.find(e=>e.id===id)?.afterNet,17);
+ apply(db,'sole.csv','exclude','separate');
+ assert.equal(one(db,'SELECT manual_pl FROM trades WHERE id=?',id).manual_pl,17);
+}));
+
+test('unchanged sync timestamps do not invalidate an otherwise identical preview; partial known API costs survive',()=>withDb(db=>{
+ save(db);connect(db);sync(db,legs.map((l,i)=>({...l,fees:i===3?0.5:null,commissions:0})));
+ const id=one(db,'SELECT id FROM trades').id;
+ const checked=preview(db);
+ db.prepare("UPDATE topstep_csv_journals SET updated_at='2026-12-19T00:00:00.000Z'").run();
+ assert.equal(preview(db).token,checked.token);
+ changeTopstepBatch(db,'owner',batch(db),{...request('exclude'),token:checked.token},true);
+ assert.deepEqual(one(db,'SELECT fees,commissions,manual_pl FROM trades WHERE id=?',id),{fees:0.5,commissions:0,manual_pl:119.5});
+}));
