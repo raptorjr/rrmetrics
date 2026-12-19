@@ -48,7 +48,19 @@ async function run() {
       };
     }, {'orders.csv': orders(opening, partial, closing), 'trades.csv': trades});
     const origin = 'http://localhost:41735';
-    let acknowledged=false, savedSettings=null, writes=0;
+    let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0;
+    let staleApply=false,blockPreview=false;
+    const otherAccount='Other saved fixture account';
+    const batches=[
+      {id:'batch-orders',filename:'orders.csv',format:'TopstepX Orders',sourceRows:3},
+      {id:'batch-trades',filename:'trades.csv',format:'TopstepX Trades',sourceRows:2},
+      {id:'batch-disjoint',filename:'disjoint.csv',format:'TopstepX Orders',sourceRows:2}
+    ].map(b=>({...b,status:'active',importedAt:'2026-07-01T22:30:00Z',excludedAt:null}));
+    await page.addInitScript(()=>{
+      localStorage.setItem('rrmetrics_date_format','dmy-dot');
+      localStorage.setItem('rrmetrics_time_format','24h');
+      localStorage.setItem('rrmetrics_time_zone','Europe/Oslo');
+    });
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       const pathname = url.pathname;
@@ -60,7 +72,7 @@ async function run() {
         if (['/preview.css', '/previewBundle.js'].includes(pathname)) {
           return route.fulfill({path: path.join(output, pathname.slice(1))});
         }
-        if(pathname==='/api/csv/topstep')return route.fulfill({json:{profile:'fixture',acknowledged,accounts:savedSettings?[{name:account,...savedSettings}]:[]}});
+        if(pathname==='/api/csv/topstep')return route.fulfill({json:{profile:'fixture',acknowledged,accounts:savedSettings?[{name:account,...savedSettings},{name:otherAccount,feeMode:'unknown',costs:{}}]:[]}});
         if(pathname==='/api/csv/topstep/help'){
           acknowledged=true;
           return route.fulfill({json:{ok:true}});
@@ -86,6 +98,41 @@ async function run() {
           return route.fulfill({json:{settings,name:account,net:134,token:'fixture-token',display:account,accountId:44,scale:1,
             positions:unresolved?0:2,reported:1,estimated:1,matched:1,added:1,warnings:[],
             issues:unresolved?[{reason:'Trades fee interpretation required',contract:'MGCH5',count:1,action:'Choose whether reported fees include commissions.'}]:[]}});
+        }
+        if(pathname==='/api/csv/topstep/batches'){
+          const scope=url.searchParams.get('sourceAccount');
+          if(route.request().method()!=='GET'||![account,otherAccount].includes(scope))errors.push('Unexpected history scope');
+          return route.fulfill({json:{batches:scope===account&&savedSettings?batches:[]}});
+        }
+        const history=pathname.match(/^\/api\/csv\/topstep\/batches\/([^/]+)\/(preview|apply)$/);
+        if(history){
+          const batch=batches.find(b=>b.id===history[1]),body=route.request().postDataJSON();
+          const excluding=body.action==='exclude';
+          if(!savedSettings||!batch||body.profile!=='fixture'||body.sourceAccount!==account||
+            !['exclude','restore'].includes(body.action)||route.request().method()!=='POST'){
+            errors.push('Unexpected history request');
+            return route.fulfill({status:400,json:{error:'Wrong scope'}});
+          }
+          if(batch.status!==(excluding?'active':'excluded'))return route.fulfill({status:400,json:{error:'File status changed. Select it again.'}});
+          const changesPosition=batch.id==='batch-disjoint';
+          const confirmation=excluding&&batch.id==='batch-trades'?'separate':null;
+          const token='fixture-history-'+batch.id+'-'+body.action+'-'+historyWrites;
+          const result={batch,sourceAccount:account,action:body.action,token,
+            sourceRecordsAdded:excluding?0:2,sourceRecordsRemoved:excluding?2:0,sourceRecordsChanged:0,
+            removed:changesPosition&&excluding?1:0,restored:changesPosition&&!excluding?1:0,updated:0,keptApi:0,retained:1,
+            confirmation,issues:[],warnings:[],effects:changesPosition?[{id:'position',ticker:'MGC',enterTime:'2026-07-01T22:30:00Z',exitTime:'2026-07-01T22:31:00Z',action:excluding?'remove':'restore',
+              beforeNet:excluding?18.5:null,afterNet:excluding?null:18.5,beforeFees:excluding?1:null,afterFees:excluding?null:1,beforeCommissions:excluding?0.5:null,afterCommissions:excluding?null:0.5}]:[]};
+          if(history[2]==='preview'){
+            historyPreviews++;
+            if(body.token!==undefined)errors.push('Unexpected preview token');
+            if(blockPreview)return route.fulfill({status:400,json:{error:'A file-only position has notes. Journal unchanged.'}});
+            return route.fulfill({json:result});
+          }
+          if(body.token!==token||confirmation&&body.confirmedFeeMode!==confirmation)errors.push('History mutation without exact preview/confirmation');
+          if(staleApply){staleApply=false;return route.fulfill({status:400,json:{error:'File history preview changed. Review the new preview and confirm again.'}});}
+          historyWrites++;
+          batch.status=excluding?'excluded':'active';batch.excludedAt=excluding?'2026-07-01T22:32:00Z':null;
+          return route.fulfill({json:{...result,batch,applied:true}});
         }
         if (pathname === '/api/csv-test/accounts' && route.request().method() === 'GET') {
           return route.fulfill({json: {accounts: []}});
@@ -134,6 +181,62 @@ async function run() {
     await page.getByRole('button',{name:'Import to journal'}).click();
     await page.getByText(/Saved .*1 new positions/).waitFor();
     assert.equal(writes,1);
+    // Saved history is server-backed and independently scoped, with explicit
+    // preview and confirmation; a cancelled/blocked/stale preview cannot write.
+    const savedFiles=page.locator('section').filter({has:page.getByRole('heading',{name:'Saved CSV files'})});
+    const historyAccount=page.getByRole('combobox',{name:'Saved files account'});
+    assert.equal(await historyAccount.inputValue(),account);
+    await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
+    await savedFiles.getByText(/Imported 02\.07\.2026 00:30/).first().waitFor();
+    const exclude=()=>savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).click();
+    const modal=page.getByRole('dialog',{name:'Remove saved CSV file'});
+    await exclude();
+    await modal.getByText('Remove position',{exact:true}).waitFor();
+    await modal.getByText(/02\.07\.2026 00:30 – 02\.07\.2026 00:31/).waitFor();
+    assert.equal(historyWrites,0);
+    await modal.getByRole('button',{name:'Cancel'}).click();
+    await modal.waitFor({state:'hidden'});
+    assert.equal(historyWrites,0);
+    await exclude();
+    await modal.getByText('Remove position',{exact:true}).waitFor();
+    staleApply=true;
+    await modal.getByRole('button',{name:'Remove file',exact:true}).click();
+    await modal.getByRole('alert').getByText(/File history preview changed/).waitFor();
+    assert.equal(await modal.getByRole('button',{name:'Remove file',exact:true}).isEnabled(),false);
+    assert.equal(historyWrites,0);
+    await modal.getByRole('button',{name:'Retry preview'}).click();
+    await modal.getByText('Remove position',{exact:true}).waitFor();
+    await modal.getByRole('button',{name:'Remove file',exact:true}).click();
+    await modal.waitFor({state:'hidden'});
+    assert.equal(historyWrites,1);
+    await savedFiles.getByRole('button',{name:'Restore disjoint.csv'}).click();
+    const restored=page.getByRole('dialog',{name:'Restore saved CSV file'});
+    await restored.getByText('Restore position',{exact:true}).waitFor();
+    assert.equal(historyWrites,1);
+    await restored.getByRole('button',{name:'Restore file',exact:true}).click();
+    await restored.waitFor({state:'hidden'});
+    assert.equal(historyWrites,2);
+    await savedFiles.getByRole('button',{name:'Remove trades.csv'}).waitFor();
+    blockPreview=true;
+    await savedFiles.getByRole('button',{name:'Remove trades.csv'}).click();
+    await modal.getByRole('alert').getByText(/position has notes/).waitFor();
+    assert.equal(await modal.getByRole('button',{name:'Remove file',exact:true}).isEnabled(),false);
+    await modal.getByRole('button',{name:'Cancel'}).click();
+    blockPreview=false;
+    await savedFiles.getByRole('button',{name:'Remove trades.csv'}).click();
+    const feeCheck=modal.getByRole('checkbox',{name:/I confirm the remembered Trades fee interpretation/});
+    await feeCheck.waitFor();
+    assert.equal(await modal.getByRole('button',{name:'Remove file',exact:true}).isEnabled(),false);
+    await feeCheck.check();
+    assert.equal(await modal.getByRole('button',{name:'Remove file',exact:true}).isEnabled(),true);
+    await modal.getByRole('button',{name:'Remove file',exact:true}).click();
+    await modal.waitFor({state:'hidden'});
+    assert.equal(historyWrites,3);
+    await savedFiles.getByRole('button',{name:'Restore trades.csv'}).click();
+    await restored.getByRole('button',{name:'Restore file',exact:true}).click();
+    await restored.waitFor({state:'hidden'});
+    assert.equal(historyWrites,4);
+    assert.ok(historyPreviews>=7);
     await upload('invalid.csv', orders(order('bad', 50, 'Bid', 'Opening', 201, 0)));
     await alerts.getByText(/invalid.csv: Row 2: Invalid quantity.*select the corrected file/).waitFor();
     assert.equal(await alerts.count(), 1);
@@ -158,6 +261,11 @@ async function run() {
     assert.equal(await page.getByRole('dialog').count(),0);
     assert.equal(await mapping.inputValue(),'');
     await mapping.selectOption('known:'+account);
+    await historyAccount.selectOption(otherAccount);
+    await savedFiles.getByText('No tracked files for this account.').waitFor();
+    assert.equal(await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).count(),0);
+    await historyAccount.selectOption(account);
+    await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
     assert.equal(await page.locator('select').filter({hasText:'Fees already include commissions'}).inputValue(),'separate');
     await page.getByRole('button',{name:'Import guide'}).click();
     await page.getByRole('dialog').waitFor();
