@@ -14,15 +14,21 @@ import {preferredEncoding} from './compress-json';
 // `?v=<hash>`, which may be cached for a year (`immutable`); any other URL
 // revalidates with the ETag (cheap 304). Still behind the device gate, so
 // caching is `private`. Everything else in /assets falls through to serveStatic.
-// Note: while passkey device access is enabled, the device gate deliberately
-// replaces Cache-Control with no-store on every response; then only the
-// compression applies and each load downloads the compressed files again.
+// While passkey device access is enabled the device gate still sets no-store
+// on every response, except these exact versioned bundle/stylesheet responses
+// (public application code from the open-source build, fetched only with a
+// valid device session). Data, pages and every API response stay no-store.
 const br=promisify(brotliCompress),gz=promisify(gzip);
 const TYPES:Record<string,string>={'.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8'};
 export const IMMUTABLE='private, max-age=31536000, immutable';
 export const REVALIDATE='private, no-cache';
 type Entry={mtimeMs:number;size:number;version:string;raw:Buffer;gzip?:Buffer;br?:Buffer;gzipReady?:Promise<void>;pending?:Promise<void>};
 const cache=new Map<string,Entry>();
+// Responses this middleware created for an exact ?v=<content hash> match.
+// Identity-tracked: a header another handler sets can never qualify.
+const versionedResponses=new WeakSet<Response>();
+/** The device gate keeps caching only for these (see device-auth.ts). */
+export function isVersionedAssetResponse(response:Response|undefined|null){return !!response&&versionedResponses.has(response)&&response.status===200&&response.headers.get('Cache-Control')===IMMUTABLE;}
 function resolveAsset(root:string,urlPath:string){
  if(!/^\/assets\/[A-Za-z0-9_.\-/]+\.(js|css)$/.test(urlPath)||urlPath.includes('..'))return null;
  const file=path.resolve(root,'.'+urlPath),base=path.resolve(root,'assets')+path.sep;
@@ -74,6 +80,8 @@ export function staticAssets(root=PUBLIC_DIR):MiddlewareHandler{
   const body=encoding==='br'&&entry.br?entry.br:encoding&&entry.gzip?entry.gzip:entry.raw;
   if(body!==entry.raw)headers['Content-Encoding']=body===entry.br?'br':'gzip';
   headers['Content-Length']=String(body.length);
-  return new Response(c.req.method==='HEAD'?null:new Uint8Array(body),{status:200,headers});
+  const response=new Response(c.req.method==='HEAD'?null:new Uint8Array(body),{status:200,headers});
+  if(versioned)versionedResponses.add(response);
+  return response;
  };
 }

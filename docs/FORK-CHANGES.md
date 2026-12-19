@@ -1,3 +1,10 @@
+## PERF-07: versioned app bundle may be cached under device access
+
+- Owner decision (2026-12-19): keep everything secure that needs to be, but let the app code be cached. With passkey device access enabled, the device gate still sets `no-store, private` on every response except one: a `200` response created by `staticAssets` for an exact `?v=<content hash>` match of `/assets/*.js|css`, which keeps `private, max-age=31536000, immutable`.
+- The exception is identity-tracked (a `WeakSet` of responses created by the asset middleware), not header-based: a handler that sets the same Cache-Control text, any API response, the pages, uploads, unversioned or stale-version asset URLs all stay `no-store`. A device session is still required to fetch the files; a new release changes the hash, so the browser fetches the new bundle once.
+- What is cached is application code built from the public repository, never journal, account or provider data.
+- Benchmark (sandbox, stand-in bundle): reload on a warm server 668 -> 4.7 KB (page only); first load unchanged.
+
 ## PERF-06: compressed, content-versioned app bundles
 
 - `middleware/static-assets.ts` serves `/assets/*.js` and `*.css`: each file is compressed once per build (gzip 9 at once, brotli 11 in the background from server start; a request right after a start or rebuild waits up to 2 s for gzip instead of sending the raw file), with `ETag` and `Vary: Accept-Encoding`. Before, the 4.79 MB app bundle and 101 KB stylesheet were sent uncompressed with no caching headers on every page load.
