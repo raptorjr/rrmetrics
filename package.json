@@ -31,7 +31,8 @@
     "@radix-ui/react-popover": "^1.1.15",
     "@simplewebauthn/browser": "14.0.0",
     "@simplewebauthn/server": "14.2.0",
-    "@tradecanvas/chart": "https://pkg.pr.new/raptorjr/tradecanvas/@tradecanvas/chart@b2ce1a9",
+    "@tradecanvas/chart": "npm:@raptorjr/tradecanvas-chart@2.17.1-rr.b2ce1a9",
+    "@tradecanvas/core": "npm:@raptorjr/tradecanvas-core@2.17.1-rr.b2ce1a9",
     "bcryptjs": "^2.4.3",
     "better-sqlite3": "^12.11.1",
     "class-variance-authority": "^0.7.1",
@@ -47,8 +48,8 @@
     "lucide-react": "^1.6.0",
     "papaparse": "^5.5.3",
     "tailwind-merge": "^3.5.0",
-    "ws": "8.23.1",
-    "web-push": "3.6.7"
+    "web-push": "3.6.7",
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@babel/core": "^7.28.5",
