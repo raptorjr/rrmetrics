@@ -339,7 +339,7 @@ Live provider account read model: the existing explicit connection supplies a pr
 
 Live account synchronization uses User hub notifications as invalidation hints and provider REST snapshots as authority, not speculative deltas. Reuse ephemeral token; reconnect user stream independently; never authorize execution based on snapshot or canTrade alone. Preserve generation guards, bounded automatic reconciliation and visible stale status; demo controls are development-only. Account timestamps use profile display helpers.
 
-Exception (owner decision 2026-12-21, `docs/DYNAMIC-OCO-ACCEPTANCE.md` REQ-02/REQ-03): with *Verify Practice orders from the live stream* on and not stepped back, an exact post-send stream proof decides native TP/SL moves and first-attempt native unit entries; REST is the backup and the 10 s shadow check keeps running. Extend this only to paths the owner has approved.
+Exception (owner decision 2026-12-21, `docs/DYNAMIC-OCO-ACCEPTANCE.md` REQ-02/REQ-03/REQ-04): with *Verify Practice orders from the live stream* on and not stepped back, an exact post-send stream proof decides native TP/SL moves, first-attempt native unit entries and coordinated market closes/reductions; REST is the backup and the 10 s shadow check keeps running. Extend this only to paths the owner has approved.
 
 Live multi-market charts use one authenticated Market hub and exact-contract independent channels; selected market set is fixed per connection. Live grid reads supplied series only (never historical archive fallback), per-market stale status and shared account reader. Temporary Paper remains single-contract; do not extend it into the permanent execution engine. Provider multi-market execution remains gated. See LIVE-TRADING-ROADMAP.md.
 
