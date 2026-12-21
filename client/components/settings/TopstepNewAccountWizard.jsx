@@ -1,7 +1,8 @@
 const React=require('react');
 const {useEffect,useRef,useState,useMemo}=React;
 const {AppModal}=require('../shared/AppModal');
-const {MAX_BYTES,MAX_STAGED_BYTES,MAX_STAGED_FILES,readCsvFile,parseCsv,recognize,createStaging}=require('../../utils/csvImportSandbox');
+const {MAX_STAGED_BYTES,MAX_STAGED_FILES,createStaging}=require('../../utils/csvImportSandbox');
+const {inspectTopstepFiles}=require('../../utils/topstepCsvFileInspection');
 const {adapters,discoverCostMarkets,resolveCostRates,configuredRate}=require('../../utils/topstepCsvAdapter');
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
 const primary='px-4 py-2 rounded-lg bg-accent text-accent-text font-semibold text-sm disabled:opacity-40';
@@ -10,23 +11,6 @@ const money=v=>v==null?'Unknown':v.toLocaleString(undefined,{minimumFractionDigi
 
 // Read only this wizard's files. Do not copy them into the selected account's
 // staging/folder or write a journal until the exact server preview is confirmed.
-async function inspectFiles(files){
- if(!files.length||files.length>MAX_STAGED_FILES||files.reduce((n,f)=>n+f.size,0)>MAX_STAGED_BYTES)throw Error('Choose a smaller CSV batch (maximum 100 files and 16 MB total).');
- const result=[];
- for(const file of files){
-  try{
-   if(!file.name.toLowerCase().endsWith('.csv')||file.size>MAX_BYTES)throw Error('Choose a CSV file of at most 8 MB.');
-   const raw=await readCsvFile(file),{header}=parseCsv(raw.text);
-   const matches=adapters.filter(a=>a.detect(header));
-   if(matches.length!==1)throw Error('Unrecognized or ambiguous TopstepX CSV format.');
-   const format=matches[0].id;
-   // Trades never proves an account. Orders contain an authoritative name.
-   const accounts=format==='TopstepX Orders'?[...new Set(recognize(raw.text,adapters).records.map(r=>r.account))]:[];
-   result.push({name:file.name,raw,format,accounts});
-  }catch(e){throw Error(file.name+': '+e.message);}
- }
- return result;
-}
 
 function prepareFiles(files,account,profile,feeMode,costs){
  const store=createStaging(),omitted=[];
@@ -40,7 +24,7 @@ function prepareFiles(files,account,profile,feeMode,costs){
  return {records,omitted,batch:{sourceAccount:account,profile,feeMode,costs,files:snapshot.files.filter(f=>f.accounts.includes(account)).map(({name,base64})=>({name,base64}))}};
 }
 
-function TopstepNewAccountWizard({files:initialFiles,prefs,journal,onCancel,onSaved}){
+function TopstepNewAccountWizard({files:initialFiles,initialAccount,prefs,journal,onCancel,onSaved}){
  const [selected,setSelected]=useState(initialFiles),[files,setFiles]=useState(null),[step,setStep]=useState('account');
  const [account,setAccount]=useState(''),[feeMode,setFeeMode]=useState('unknown'),[costs,setCosts]=useState({});
  const [prepared,setPrepared]=useState(null),[report,setReport]=useState(null),[questions,setQuestions]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
@@ -49,11 +33,12 @@ function TopstepNewAccountWizard({files:initialFiles,prefs,journal,onCancel,onSa
  useEffect(()=>{
   let current=true;
   setFiles(null);setError('');setNotice('');setAccount('');setStep('account');setPrepared(null);setReport(null);setQuestions(null);setFeeMode('unknown');setCosts({});
-  inspectFiles(selected).then(result=>{
+  inspectTopstepFiles(selected).then(result=>{
    if(!current)return;
    setFiles(result);
    const names=[...new Set(result.flatMap(f=>f.accounts))];
-   if(names.length===1)setAccount(names[0]);
+   if(selected===initialFiles&&initialAccount&&names.includes(initialAccount))setAccount(initialAccount);
+   else if(names.length===1)setAccount(names[0]);
   }).catch(e=>{if(current)setError(e.message);});
   return()=>{current=false;};
  },[selected]);
@@ -71,7 +56,7 @@ function TopstepNewAccountWizard({files:initialFiles,prefs,journal,onCancel,onSa
     // combined batch before reading, and accept only Trades from this picker.
     if(files.length+additional.length>MAX_STAGED_FILES||files.reduce((n,f)=>n+f.raw.byteCount,0)+additional.reduce((n,f)=>n+f.size,0)>MAX_STAGED_BYTES)
      throw Error('Choose a smaller combined CSV batch (maximum 100 files and 16 MB total).');
-    const supplements=await inspectFiles(additional);
+    const supplements=await inspectTopstepFiles(additional);
     if(!alive.current)return;
     const other=supplements.find(f=>f.format!=='TopstepX Trades');
     if(other)throw Error(other.name+': Select a TopstepX Trades export, not Orders. Your current files are unchanged.');

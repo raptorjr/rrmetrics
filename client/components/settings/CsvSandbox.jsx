@@ -8,6 +8,7 @@ const InfoTooltip=require('../shared/InfoTooltip');
 const CsvTestJournalPanel=require('./CsvTestJournalPanel');
 const TopstepFileHistory=require('./TopstepFileHistory');
 const TopstepNewAccountWizard=require('./TopstepNewAccountWizard');
+const TopstepDropDestination=require('./TopstepDropDestination');
 const {TopstepImportQuestions,importQuestions}=require('./TopstepImportQuestions');
 const {restoreCsvFolder,rememberCsvFolder}=require('../../utils/csvFolderPermission');
 const {AppModal}=require('../shared/AppModal');
@@ -32,6 +33,13 @@ const primary='px-4 py-2 rounded-lg bg-accent text-accent-text font-semibold tex
 const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm text-text-primary';
 const technicalSummary='cursor-pointer text-sm font-medium text-text-primary focus-visible:outline focus-visible:outline-accent rounded-sm';
 const money=v=>v==null?'Unknown':v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const fileDrag=e=>Array.from(e.dataTransfer?.types??[]).includes('Files')||!!e.dataTransfer?.files?.length;
+const leftTarget=e=>!(e.relatedTarget instanceof Node&&e.currentTarget.contains(e.relatedTarget));
+function tileDragOver(e,disabled,setOver){
+ if(!fileDrag(e))return;
+ e.preventDefault();e.dataTransfer.dropEffect=disabled?'none':'copy';setOver(!disabled);
+}
+
 function FileResults({files,saved=false,compact=false}){
  if(!files?.length)return null;
  const count=files.filter(f=>f.status==='new').length;
@@ -49,10 +57,10 @@ function CsvAccountTile({account,summary,selected,disabled,status,onSelect,onSet
  const name=account.name;
  const add=files=>{const list=Array.from(files);if(!disabled&&list.length)onFiles(list);};
  return <article className={'relative flex flex-col rounded-xl border min-w-0 '+(selected||over?'border-accent bg-bg-input':'border-border hover:bg-bg-input/50')}
-  aria-label={'CSV account '+name}
-  onDragOver={e=>{e.preventDefault();if(!disabled){e.dataTransfer.dropEffect='copy';setOver(true);}}}
-  onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOver(false);}}
-  onDrop={e=>{e.preventDefault();setOver(false);add(e.dataTransfer.files);}}>
+  aria-label={'CSV account '+name} data-csv-drop-tile="account"
+  onDragOver={e=>tileDragOver(e,disabled,setOver)}
+  onDragLeave={e=>{if(leftTarget(e))setOver(false);}}
+  onDrop={e=>{if(!fileDrag(e))return;e.preventDefault();e.stopPropagation();setOver(false);add(e.dataTransfer.files);}}>
   <button type="button" aria-pressed={selected} aria-label={'Open CSV account '+name} disabled={disabled}
    className="text-center flex-1 min-w-0 px-3 pt-4 pb-2 space-y-2 rounded-lg focus-visible:outline focus-visible:outline-accent" onClick={onSelect}>
    <TopstepIcon/>
@@ -265,6 +273,7 @@ function CsvSandboxPanel({triggerReload}){
  const [questionDraft,setQuestionDraft]=useState(null),[supplementError,setSupplementError]=useState(''),[supplementNotice,setSupplementNotice]=useState('');
  const [historyRevision,setHistoryRevision]=useState(0),[dialog,setDialog]=useState(null);
  const newFileInput=useRef(null),[newFiles,setNewFiles]=useState(null),[newAccountSaved,setNewAccountSaved]=useState(null),[testWorkspace,setTestWorkspace]=useState(false);
+ const [workspaceOver,setWorkspaceOver]=useState(false),[newOver,setNewOver]=useState(false),[routeFiles,setRouteFiles]=useState(null);
  const names=useMemo(()=>[...new Set(snapshot.records.map(r=>r.account))],[snapshot.records]);
  const source=config.tradesAccount?(names.includes(config.tradesAccount)?config.tradesAccount:''):names.length===1?names[0]:names.includes(choice)?choice:'';
  const options=[...new Set([...s.accounts,...(prefs?.providerAccounts||[]),...(prefs?.accounts||[]).map(a=>a.name)])];
@@ -348,7 +357,7 @@ function CsvSandboxPanel({triggerReload}){
   }
   setHelp(false);
  };
- if(!prefs)return <p role="status">{prefsError?<>{prefsError} <button className={button} onClick={s.refreshPreferences}>Retry</button></>:'Loading Topstep settings…'}</p>;
+ if(!prefs)return <div className="space-y-4"><h1 className="text-2xl font-semibold">CSV import</h1><p role="status">{prefsError?<>{prefsError} <button className={button} onClick={s.refreshPreferences}>Retry</button></>:'Loading Topstep settings…'}</p></div>;
  const effectiveConfig=config.feeMode==='unknown'&&report?.settings.feeMode!=='unknown'&&report?.settings.feeMode
   ?{...config,feeMode:report.settings.feeMode}:config;
  const combined=reconcileTestPositions(snapshot.records,effectiveConfig);
@@ -368,6 +377,30 @@ function CsvSandboxPanel({triggerReload}){
   // Keep a previously selected workspace (and its folder/preview) untouched.
   if(!activeAccount&&!snapshot.history.length)configure({tradesAccount:result.name,feeMode:result.settings.feeMode,costs:{...config.costs,...result.settings.costs}});
   setHistoryRevision(n=>n+1);triggerReload?.();void s.refreshPreferences();
+ };
+ const dropBlocked=saving||s.busy||!!dialog||!!newFiles||!!switchTo||help||!!routeFiles;
+ const startNew=(files,account=null)=>{
+  if(!files.length)return;
+  setNewAccountSaved(null);setNewFiles({files,account});
+ };
+ const routeDrop=(account,files)=>{
+  if(saving||s.busy)return;
+  setRouteFiles(null);
+  if(account!==null&&prefs.accounts.some(a=>a.name===account))selectWorkspace(account,{dialog:'import',files});
+  else startNew(files,account);
+ };
+ const workspaceDragOver=e=>{
+  if(!fileDrag(e))return;
+  e.preventDefault();
+  if(!e.currentTarget.contains(e.target)||dropBlocked){e.dataTransfer.dropEffect='none';setWorkspaceOver(false);return;}
+  if(e.target.closest?.('[data-csv-drop-tile]')){setWorkspaceOver(false);return;}
+  e.dataTransfer.dropEffect='copy';setWorkspaceOver(true);
+ };
+ const workspaceDrop=e=>{
+  if(!fileDrag(e))return;
+  e.preventDefault();setWorkspaceOver(false);setNewOver(false);
+  if(dropBlocked||!e.currentTarget.contains(e.target)||e.target.closest?.('[data-csv-drop-tile]'))return;
+  const files=Array.from(e.dataTransfer.files);if(files.length)setRouteFiles(files);
  };
  const summaries=new Map((prefs.summaries??[]).map(a=>[a.name,a]));
  const costAction=storedAccount?needsQuestions:(report?.issues??combined.issues).some(i=>/cost|fee/i.test(i.reason));
@@ -481,7 +514,7 @@ function CsvSandboxPanel({triggerReload}){
   <p className="text-xs text-text-secondary">Trades files do not contain an account name. Select or enter the exact Topstep account name; Orders files can identify the account automatically.</p>
   </div>}
   {renderFolderSettings()}
-  <div className={'rounded-xl border border-dashed p-5 text-center space-y-2 '+(drag?'border-accent':'border-border')} onDragOver={e=>{e.preventDefault();setDrag(true);}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);if(!saving)void s.add(e.dataTransfer.files);}}>
+  <div className={'rounded-xl border border-dashed p-5 text-center space-y-2 '+(drag?'border-accent':'border-border')} data-csv-drop-tile="test" onDragOver={e=>tileDragOver(e,dropBlocked,setDrag)} onDragLeave={()=>setDrag(false)} onDrop={e=>{if(!fileDrag(e))return;e.preventDefault();e.stopPropagation();setDrag(false);if(!dropBlocked)void s.add(e.dataTransfer.files);}}>
    <p className="font-medium">Drop TopstepX CSV files here</p><button type="button" disabled={s.busy||saving} className={primary} onClick={()=>input.current?.click()}>Select CSV files</button>
    <input ref={input} type="file" accept=".csv,text/csv" multiple hidden onChange={e=>{void s.add(e.target.files);e.target.value='';}}/>
   </div>
@@ -520,7 +553,10 @@ function CsvSandboxPanel({triggerReload}){
    </div>
   </details>;
  };
- return <div className="space-y-4">
+ return <div aria-label="CSV import workspace" className={'relative space-y-4 min-h-[calc(100dvh-4rem)] '+(workspaceOver?'outline outline-2 outline-dashed outline-accent outline-offset-4 rounded-lg':'')}
+  onDragOver={workspaceDragOver} onDragLeave={e=>{if(leftTarget(e))setWorkspaceOver(false);}} onDrop={workspaceDrop}>
+ <h1 className="text-2xl font-semibold">CSV import</h1>
+ {workspaceOver&&<div role="status" className="fixed right-6 top-6 z-40 pointer-events-none rounded-lg bg-bg-surface border border-accent px-4 py-2 text-sm text-accent shadow-lg">Drop CSV files to import</div>}
  <section aria-label="TopstepX CSV imports" className="rounded-xl border border-border bg-bg-surface p-4 sm:p-5 space-y-3">
   <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">TopstepX</h2>
    <div className="flex flex-wrap gap-2">
@@ -528,19 +564,23 @@ function CsvSandboxPanel({triggerReload}){
    </div>
   </div>
   <div className="grid gap-3" style={{gridTemplateColumns:'repeat(auto-fill,minmax(min(100%,14rem),1fr))'}} aria-label="CSV accounts">
-   <div className="rounded-xl border border-dashed border-border p-3 flex flex-col items-center justify-center gap-2 text-center">
+   <div data-csv-drop-tile="new" className={'rounded-xl border border-dashed p-3 flex flex-col items-center justify-center gap-2 text-center '+(newOver?'border-accent bg-bg-input':'border-border')}
+    onDragOver={e=>tileDragOver(e,dropBlocked,setNewOver)}
+    onDragLeave={e=>{if(leftTarget(e))setNewOver(false);}}
+    onDrop={e=>{if(!fileDrag(e))return;e.preventDefault();e.stopPropagation();setWorkspaceOver(false);setNewOver(false);if(!dropBlocked)startNew(Array.from(e.dataTransfer.files));}}>
     <TopstepIcon/>
     <h3 className="text-sm font-semibold">New CSV account</h3>
-    <button type="button" className={primary+' w-full text-xs !py-1.5'} disabled={saving||s.busy} onClick={()=>newFileInput.current?.click()}>Select CSV file</button>
-    <input ref={newFileInput} type="file" accept=".csv,text/csv" multiple hidden onChange={e=>{const files=Array.from(e.target.files);e.target.value='';if(files.length){setNewAccountSaved(null);setNewFiles(files);}}}/>
+    <button type="button" className={primary+' w-full text-xs !py-1.5'} disabled={dropBlocked} title="Select CSV files or drop them on this tile" onClick={()=>newFileInput.current?.click()}>Select CSV file</button>
+    <input ref={newFileInput} type="file" accept=".csv,text/csv" multiple hidden onChange={e=>{const files=Array.from(e.target.files);e.target.value='';if(!dropBlocked)startNew(files);}}/>
    </div>
    {[...prefs.accounts].sort((a,b)=>a.name.localeCompare(b.name)).map(a=><CsvAccountTile key={a.name} account={a} summary={summaries.get(a.name)} selected={activeAccount===a.name}
-    disabled={saving||s.busy} status={statusFor(a.name)} onSelect={()=>selectWorkspace(a.name)} onSettings={()=>selectWorkspace(a.name,{dialog:'settings'})} onReview={()=>selectWorkspace(a.name,{dialog:'import'})}
-    onFiles={files=>selectWorkspace(a.name,{dialog:'import',files})}/>)}
+    disabled={dropBlocked} status={statusFor(a.name)} onSelect={()=>selectWorkspace(a.name)} onSettings={()=>selectWorkspace(a.name,{dialog:'settings'})} onReview={()=>selectWorkspace(a.name,{dialog:'import'})}
+    onFiles={files=>{setWorkspaceOver(false);selectWorkspace(a.name,{dialog:'import',files});}}/>)}
 
   </div>
   {newAccountSaved&&!dialog&&<p role="status" className="text-sm text-positive">Created {newAccountSaved.display} · {newAccountSaved.added} new positions · {newAccountSaved.matched} matched with API</p>}
-  {newFiles&&<TopstepNewAccountWizard files={newFiles} prefs={prefs} journal={journal} onCancel={()=>setNewFiles(null)} onSaved={newAccountComplete}/>}
+  {routeFiles&&<TopstepDropDestination files={routeFiles} prefs={prefs} busy={saving||s.busy} onCancel={()=>setRouteFiles(null)} onRoute={routeDrop}/>}
+  {newFiles&&<TopstepNewAccountWizard files={newFiles.files} initialAccount={newFiles.account} prefs={prefs} journal={journal} onCancel={()=>setNewFiles(null)} onSaved={newAccountComplete}/>}
   {prefsError&&<p role="alert" className="text-sm text-warning">{prefsError} <button className={button} onClick={s.refreshPreferences}>Refresh accounts</button></p>}
   {switchTo&&<AppModal title="Switch CSV account?" onCancel={()=>setSwitchTo(null)}>
    <p className="text-sm text-text-secondary">Switching clears the current browser preview and pauses this account's folder. Saved journal data and original files are unchanged.</p>
@@ -614,9 +654,10 @@ function TopstepCsvImportEntry(){
 }
 function CsvImportPage({triggerReload}){
  const access=useCsvImportAvailability();
+ if(access?.enabled&&!access?.saving)return <CsvSandboxPanel triggerReload={triggerReload}/>;
  return <div className="space-y-4">
   <h1 className="text-2xl font-semibold">CSV import</h1>
-  {access?.saving?<p role="status" className="text-sm text-text-secondary">Updating CSV import setting…</p>:access?.enabled?<CsvSandboxPanel triggerReload={triggerReload}/>:<p className="text-sm text-text-secondary">Enable CSV import in provider settings to get started.</p>}
+  {access?.saving?<p role="status" className="text-sm text-text-secondary">Updating CSV import setting…</p>:<p className="text-sm text-text-secondary">Enable CSV import in provider settings to get started.</p>}
  </div>;
 }
 module.exports={CsvSandboxProvider,CsvSandboxPanel,TopstepCsvImportEntry,CsvImportPage,useCsvImportAvailability};
