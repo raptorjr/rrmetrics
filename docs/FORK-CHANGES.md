@@ -1714,6 +1714,10 @@ The active complete one/two-unit Micro Gold native OCO chart exposes the normal 
 
 - The Automated Practice test panel also accepts an `rr-practice-suite-v1` suite: 2–6 reviewed scenarios of one mode, run in order with one Run once, stopping at the first that does not pass. Each scenario uses the unchanged single-scenario runner and safeguards; no new operation, retry, skip, resume or cleanup. A filled trailing bracket may only be last. The saved last test (owner preference) accepts a suite source up to 24,000 characters and a strictly whitelisted suite result; a single scenario keeps its 8,000-character limit. See `docs/ORDER-LIFECYCLE-ACCEPTANCE.md`.
 
+### Triggered native stop entry scenario (2026-12-21)
+
+- New Practice discovery scenario `bracketStopTrigger` (ORDER-09): one native stop entry 3–20 ticks from the market with fixed or trailing SL and TP. RR verifies the pending bracket like ORDER-06, then only reads the account (about once a second, up to 5–40 s) until it triggers. It records tick-only facts: slippage, and where the children sit relative to the fill and to the trigger price. It passes when the position is protected by both children of that parent. Distances are recorded, not judged. No retry, cancel or cleanup; the open position or the untriggered order is the owner's to close. Allowed in suites and learning mode. The saved-scenario server whitelist was extended for it.
+
 ### Fix: suites could not send orders (2026-12-21)
 
 - A suite run (including learning mode) refused every order before sending: the ticket's authorization asks the running test whether it may still send, and the suite object had no such check, so authorization failed with nothing sent (owner run 2026-12-21: both ORDER-07 scenarios stopped at submission, no orders in TopstepX). The suite now answers for the scenario that is running and refuses between scenarios, while paused and after a stop. A real-engine regression test wires authorization exactly like the ticket. Unrecognised preview/submission refusals are now reported as `preview-unclassified` / `submission-unclassified` instead of a blank reason.

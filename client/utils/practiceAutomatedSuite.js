@@ -16,7 +16,7 @@ const plain=o=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.getPrototypeOf(
 const fail=message=>{throw Error(message);};
 // A discovery scenario deliberately leaves its position and protection open for
 // the owner to close in TopstepX, so nothing may run after it.
-const leavesBookOpen=plan=>plan.steps.length===1&&plan.steps[0].op==='bracketFillEntry';
+const leavesBookOpen=plan=>plan.steps.length===1&&['bracketFillEntry','bracketStopTrigger'].includes(plan.steps[0].op);
 function parseAutomatedSuite(source){
  if(typeof source!=='string'||source.length>MAX_SUITE_CHARS)fail('Suite must be JSON under 24,000 characters.');
  let p;try{p=JSON.parse(source);}catch{fail('Invalid suite JSON.');}

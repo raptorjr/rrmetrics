@@ -136,6 +136,37 @@ Known limitation: a two-contract market order that fills at two prices fails the
 
 Status: implemented, fixture-tested (`client/utils/practiceLegDiscovery.test.js`); owner Practice run pending.
 
+## ORDER-09 — Native stop entry that triggers (discovery, 2026-12-21)
+
+Question: after a native stop parent triggers and fills, where does the provider put the SL and TP: relative to the fill, or to the trigger price? And how much slippage does a Practice stop get? The answer feeds the strict check and Dynamic OCO.
+
+Same readiness as ORDER-05/06/07. One step, one mutation, no retry and no cleanup:
+
+`bracketStopTrigger`: one native stop entry **3–20 ticks** from the last price, with a fixed or trailing SL and a TP at 100–500 ticks. RR first verifies the pending parent and its two suspended children exactly like ORDER-06. It then only reads the whole account, about once a second for up to `waitSeconds` (5–40), until that parent triggers. It passes when the position is protected by both children of that parent (one fixed or trailing stop plus a limit target, linked). The scenario records fixed facts in ticks, never prices:
+- `triggerFillOffsetTicks`: the fill relative to the trigger price (slippage).
+- SL: `trailChildStopOffsetTicks` and `stopFromTriggerTicks`.
+- TP: `targetChildOffsetTicks` and `targetFromTriggerTicks`.
+- Also: `stopChildType`, the trailing sign and ticks, the links, `triggerMs` and `triggerReads`.
+
+Distances are recorded, not judged, until the owner approves a strict rule from real values.
+
+- If the stop does not trigger in time: `trigger-watch` / `stop-not-triggered`, and the order stays working for the owner to cancel in TopstepX.
+- If the book after the trigger is anything else: `trigger-book-unexpected`, with the same evidence.
+- A passed run leaves the position open for the owner, like ORDER-07; in a learning suite RR pauses after it.
+
+```json
+{"schema":"rr-practice-suite-v1","name":"ORDER-09 triggered stops","learning":true,"scenarios":[
+ {"schema":"rr-practice-automated-v1","name":"Triggered stop buy fixed","steps":[{"op":"bracketStopTrigger","side":"buy","offsetTicks":5,"stopKind":"fixed","stopTicks":200,"targetTicks":300,"waitSeconds":40}]},
+ {"schema":"rr-practice-automated-v1","name":"Triggered stop sell fixed","steps":[{"op":"bracketStopTrigger","side":"sell","offsetTicks":5,"stopKind":"fixed","stopTicks":200,"targetTicks":300,"waitSeconds":40}]},
+ {"schema":"rr-practice-automated-v1","name":"Triggered stop buy trailing","steps":[{"op":"bracketStopTrigger","side":"buy","offsetTicks":5,"stopKind":"trailing","stopTicks":200,"targetTicks":300,"waitSeconds":40}]},
+ {"schema":"rr-practice-automated-v1","name":"Triggered stop sell trailing","steps":[{"op":"bracketStopTrigger","side":"sell","offsetTicks":5,"stopKind":"trailing","stopTicks":200,"targetTicks":300,"waitSeconds":40}]}
+]}
+```
+
+Known limits: a stop 5 ticks away only triggers if the price moves that way within the wait, so in a quiet market some scenarios may end `stop-not-triggered`. That outcome is safe, and RR pauses so the owner can cancel the order. A learning suite allows at most 3 pauses, so a four-scenario run reaches the last scenario only if at most three pause (the last one ends the suite without a pause). A stop that triggers before RR's first verification read shows up as a placement finding.
+
+Status: implemented, fixture-tested on the real engine (`client/utils/practiceStopTriggerEngine.test.js`); owner Practice run pending.
+
 ## Evidence and gates
 
 - Record exact deployed revision and its five green CI jobs before practical testing; then paste the reviewed finite JSON into RR. Return Copy test result and, if stopped, the sanitized Trading Diagnostics trace. No credentials, account identifiers, raw positions/orders or personal P/L in GitHub.
