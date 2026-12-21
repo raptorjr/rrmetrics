@@ -179,7 +179,15 @@ Attempt 2 (2026-12-21, release 338f863, offset 3, wait 40 s): three of four scen
 
 Sell trailing was refused before sending (`submission-unclassified`, no `Order/place`). The learning flat check had passed, but 0.6 s later the owner's TopstepX close triggered another Live account refresh (`managed-revision`) while RR was confirming, and the engine refused to send. Fixed: the flat check now requires the account ready and flat on two passes about 3 s apart before the next scenario. The sell trailing case is still to run.
 
-Status: buy/sell fixed and buy trailing recorded; sell trailing pending. A strict distance rule (children at fill ± requested ticks; the trailing stop level may already have trailed) awaits owner approval.
+Strict rule (owner-approved 2026-12-21, effective once sell trailing passes):
+- TP: exactly the fill ± `targetTicks`.
+- Fixed SL: exactly the fill ∓ `stopTicks`.
+- Trailing SL: signed `trailPrice` of exactly `stopTicks` (negative for a Sell child). Its live level lies between the fill (exclusive) and at most 3 ticks beyond `stopTicks`.
+- Anything else stops with `trigger-distance-mismatch` and keeps its evidence. Slippage is recorded, not judged.
+
+Attempt 3 (2026-12-21, release d7a3f46, single scenario): sell trailing passed. It triggered after 20 s with 1 tick of slippage. The SL is a Buy child with a positive `trailPrice` of 200 ticks; its level is +200 from the fill and +199 from the trigger. The TP is −300 from the fill and −301 from the trigger. TP→SL is linked one way only.
+
+Status: **passed 2026-12-21**, all four cases recorded (buy/sell × fixed/trailing). The strict distance rule above is in force from the release that contains it.
 
 ## Evidence and gates
 
