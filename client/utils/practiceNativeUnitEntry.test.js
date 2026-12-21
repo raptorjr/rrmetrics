@@ -232,7 +232,17 @@ test('stream-first native entry (owner decision 2026-12-21): a matched stream pr
   const r=await engine.reconcile({release:true});
   assert.equal(r.outcome,'native-unit-filled',mode);assert.equal(r.locked,false);assert.equal(clears,1);assert.equal(sends,1);
   assert.equal(streamChecks,1,mode);
+  assert.equal(r.streamCheck,{stream:'matched',off:'unavailable','no-match':'unavailable','not-corroborated':'not-corroborated'}[mode],mode);
   if(mode==='stream'){assert.equal(reads,0);assert.equal(parents,0);assert.equal(r.verificationSource,'stream');}
   else{assert.ok(reads>=1,mode);assert.equal(parents,1,mode);assert.notEqual(r.verificationSource,'stream');}
+ }
+});
+test('stream-first entry diagnostics name why the stream did not decide, with fixed words only',async()=>{
+ for(const [status,word] of [[{status:'authority off'},'authority-off'],[{status:'no complete events in time'},'no-events'],[{status:'stream book differs'},'book-differs'],[{status:'receipt different'},'receipt-differs'],[{status:'no watermark'},'no-watermark']]){
+  const f=fixture(false,1);let verifying=false;
+  const engine=createPracticeExecution({durable:true,nativeSnapshotEvidence:true,now:()=>sentAt,verifyNativeUnit:async()=>true,getTrailMarketPrice:()=>3780,read:async()=>verifying?f.after:f.original,readNativeEntryParent:async()=>f.added.parent,readNativeUnitEvidence:async()=>f.evidence,verifyNativeEntryStreamOnly:async()=>status,verifyNativeExecutionStream:()=>({status:'matched'}),send:async()=>({success:true,errorCode:0,orderId:f.ack.orderId})});
+  await engine.confirmPracticeCommand(await engine.preview(f.action));verifying=true;
+  const r=await engine.reconcile({release:true});
+  assert.equal(r.outcome,'native-unit-filled');assert.equal(r.streamCheck,word);
  }
 });

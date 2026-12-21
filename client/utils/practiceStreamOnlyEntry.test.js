@@ -46,5 +46,5 @@ test('stream-first entry refuses anything it cannot prove; the caller then reads
  // Both child links missing: never inferred.
  const noLinks=fixture(0,0,{tweak:v=>({...v,getOrderReceiptsAfter:()=>v.getOrderReceiptsAfter().map(r=>{const d={...r.details};delete d.linkedOrderId;return {...r,details:d};})})});
  assert.notEqual((await run(noLinks))?.status,'matched');
- assert.ok(fs.readFileSync(require.resolve('./projectxPracticeExecution'),'utf8').includes('verifyNativeEntryStreamOnly&&verifyNativeExecutionStream&&!isChain()'));
+ assert.ok(fs.readFileSync(require.resolve('./projectxPracticeExecution'),'utf8').includes("else if(isChain())streamCheck='chain'"));
 });

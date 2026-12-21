@@ -546,6 +546,7 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
     stage='verification';const verifyAt=clock();
     const v=await observeScenarioResult({adapter,nativeExit:step.op==='nativeExit'||step.op==='legExit',legExit:step.op==='legExit',alive,delay,trace,operation,clock,onRead:(result,details,attempts)=>{
      row.verificationAttempts=attempts;row.verificationMs=Math.round(clock()-verifyAt);row.locked=result?.locked===true;
+     if(typeof result?.verificationSource==='string')row.verificationSource=result.verificationSource;if(typeof result?.streamCheck==='string')row.streamCheck=result.streamCheck;
      row.previousQuantity=book.positions[0]?.size??0;
      if(result?.state){row.currentQuantity=result.state.positions.length===1?result.state.positions[0].size:result.state.positions.length===0?0:null;row.workingOrders=result.state.orders.length;}
      if(pendingKind(step.op)){row.previousOrderQuantity=book.orders[0]?.size??0;if(result?.state)row.currentOrderQuantity=result.state.orders.length===1?result.state.orders[0].size:result.state.orders.length===0?0:null;}
