@@ -534,8 +534,10 @@ async function run() {
     assert.equal(await olderToggle.innerText(),'▸ Older files (2)');
     assert.equal(await savedFiles.getByRole('button',{name:'Remove trades.csv'}).count(),0);
     assert.equal(await savedFiles.getByRole('button',{name:'Refresh saved files'}).count(),0);
-    const closeBox=await settings.getByRole('button',{name:'Close',exact:true}).boundingBox(),filesBox=await savedFiles.boundingBox(),settingsBox=await settings.boundingBox();
-    assert.ok(closeBox&&filesBox&&settingsBox&&closeBox.y>=filesBox.y+filesBox.height-1&&settingsBox.x+settingsBox.width-closeBox.x-closeBox.width<30,'Close is in the bottom-right footer');
+    const closeControl=settings.getByRole('button',{name:'Close',exact:true});
+    const closeBox=await closeControl.boundingBox(),settingsBox=await settings.boundingBox();
+    assert.ok(await closeControl.evaluate(el=>el.parentElement===el.parentElement.parentElement.lastElementChild),'Close is after the settings content');
+    assert.ok(closeBox&&settingsBox&&closeBox.y>=settingsBox.y&&settingsBox.y+settingsBox.height-closeBox.y-closeBox.height>=-1&&settingsBox.y+settingsBox.height-closeBox.y-closeBox.height<40&&settingsBox.x+settingsBox.width-closeBox.x-closeBox.width>=-1&&settingsBox.x+settingsBox.width-closeBox.x-closeBox.width<48,'Close sits at the visible bottom-right of the popup: '+JSON.stringify({closeBox,settingsBox}));
     await savedFiles.getByText(/Imported 02\.07\.2026 00:30/).first().waitFor();
     const exclude=()=>savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).click();
     const modal=page.getByRole('dialog',{name:'Remove saved CSV file'});
