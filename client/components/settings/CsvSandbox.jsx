@@ -6,6 +6,7 @@ const {formatDateEST,formatDateTimeEST,formatTimeEST}=require('../../utils/dateU
 const InfoTooltip=require('../shared/InfoTooltip');
 const CsvTestJournalPanel=require('./CsvTestJournalPanel');
 const TopstepFileHistory=require('./TopstepFileHistory');
+const TopstepNewAccountWizard=require('./TopstepNewAccountWizard');
 const {restoreCsvFolder,rememberCsvFolder}=require('../../utils/csvFolderPermission');
 const {AppModal}=require('../shared/AppModal');
 const {authFetch}=require('../../helper');
@@ -159,12 +160,13 @@ function CsvSandboxPanel({triggerReload}){
  const [choice,setChoice]=useState(''),[preview,setPreview]=useState(null),[error,setError]=useState(''),[saved,setSaved]=useState(null),[saving,setSaving]=useState(false);
  const [savedInput,setSavedInput]=useState(null),[switchTo,setSwitchTo]=useState(null);
  const [historyRevision,setHistoryRevision]=useState(0);
+ const newFileInput=useRef(null),[newFiles,setNewFiles]=useState(null),[newAccountSaved,setNewAccountSaved]=useState(null),[testWorkspace,setTestWorkspace]=useState(false);
  const names=useMemo(()=>[...new Set(snapshot.records.map(r=>r.account))],[snapshot.records]);
  const source=config.tradesAccount?(names.includes(config.tradesAccount)?config.tradesAccount:''):names.length===1?names[0]:names.includes(choice)?choice:'';
  const options=[...new Set([...s.accounts,...(prefs?.providerAccounts||[]),...(prefs?.accounts||[]).map(a=>a.name)])];
  const confirmAccount=tradesAccount=>{
   const remembered=prefs.accounts.find(a=>a.name===tradesAccount);
-  configure({tradesAccount,feeMode:remembered?.feeMode??'unknown'});
+  configure({tradesAccount,feeMode:remembered?.feeMode??'unknown',costs:{...config.costs,...remembered?.costs}});
  };
  const clearStaged=()=>{
   setSaved(null);setSavedInput(null);setPreview(null);setError('');setChoice('');s.clear();
@@ -232,6 +234,13 @@ function CsvSandboxPanel({triggerReload}){
  const selectedAccount=useManual?'manual':config.tradesAccount?'known:'+config.tradesAccount:'';
  const activeAccount=config.tradesAccount||source;
  const storedAccount=prefs.accounts.some(a=>a.name===activeAccount);
+ const newAccountComplete=result=>{
+  setNewFiles(null);setNewAccountSaved(result);
+  setPrefs(old=>({...old,accounts:[...old.accounts.filter(a=>a.name!==result.name),{name:result.name,...result.settings}]}));
+  // Keep a previously selected workspace (and its folder/preview) untouched.
+  if(!activeAccount&&!snapshot.history.length)configure({tradesAccount:result.name,feeMode:result.settings.feeMode,costs:{...config.costs,...result.settings.costs}});
+  setHistoryRevision(n=>n+1);triggerReload?.();void s.refreshPreferences();
+ };
  const summaries=new Map((prefs.summaries??[]).map(a=>[a.name,a]));
  const costAction=(report?.issues??combined.issues).some(i=>/cost|fee/i.test(i.reason));
  const feeNeeded=config.feeMode==='unknown'&&(report?.issues??combined.issues).some(i=>/fee interpretation/i.test(i.reason));
@@ -241,10 +250,14 @@ function CsvSandboxPanel({triggerReload}){
   <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">TopstepX CSV accounts</h2>
    <div className="flex flex-wrap gap-2">
    <button className={button} type="button" onClick={()=>setHelp(true)}>Import guide</button>
-   {(activeAccount||snapshot.history.length>0)&&<button className={button} type="button" disabled={saving||s.busy} onClick={()=>selectWorkspace('')}>Add CSV account</button>}</div>
+   </div>
   </div>
-  {prefs.accounts.length===0&&<p className="text-sm text-text-secondary">Set up your first account below. An account is saved when its first import succeeds.</p>}
-  {prefs.accounts.length>0&&<div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3" aria-label="CSV accounts">
+  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3" aria-label="CSV accounts">
+   <div className="rounded-xl border border-dashed border-border p-4 min-h-32 flex flex-col items-center justify-center gap-3 text-center">
+    <h3 className="font-semibold">New CSV account</h3>
+    <button type="button" className={primary} disabled={saving||s.busy} onClick={()=>newFileInput.current?.click()}>Select CSV file</button>
+    <input ref={newFileInput} type="file" accept=".csv,text/csv" multiple hidden onChange={e=>{const files=Array.from(e.target.files);e.target.value='';if(files.length){setNewAccountSaved(null);setNewFiles(files);}}}/>
+   </div>
    {[...prefs.accounts].sort((a,b)=>a.name.localeCompare(b.name)).map(a=>{
     const summary=summaries.get(a.name),selected=activeAccount===a.name;
     return <button type="button" key={a.name} aria-pressed={selected} aria-label={'Open CSV account '+a.name} disabled={saving||s.busy}
@@ -257,13 +270,15 @@ function CsvSandboxPanel({triggerReload}){
      </>:<p className="text-xs text-text-secondary">Saved account · totals unavailable</p>}
     </button>;
    })}
-  </div>}
+  </div>
+  {newAccountSaved&&<div role="status" className="rounded-lg border border-border p-3 text-sm space-y-1"><p className="font-semibold text-positive">Created {newAccountSaved.display} · {newAccountSaved.added} new positions · {newAccountSaved.matched} matched with API</p><FileResults files={newAccountSaved.fileResults} saved/></div>}
+  {newFiles&&<TopstepNewAccountWizard files={newFiles} prefs={prefs} journal={journal} onCancel={()=>setNewFiles(null)} onSaved={newAccountComplete}/>}
   {prefsError&&<p role="alert" className="text-sm text-warning">{prefsError} <button className={button} onClick={s.refreshPreferences}>Refresh accounts</button></p>}
   {switchTo&&<AppModal title="Switch CSV account?" onCancel={()=>setSwitchTo(null)}>
    <p className="text-sm text-text-secondary">Switching clears the current browser preview and pauses this account's folder. Saved journal data and original files are unchanged.</p>
    <div className="flex justify-end gap-2 mt-4"><button className={button} onClick={()=>setSwitchTo(null)}>Cancel</button><button className={primary} onClick={()=>completeSwitch(switchTo.name)}>Switch account</button></div>
   </AppModal>}
-  {(help||!prefs.acknowledged)&&<AppModal title="Import TopstepX history" onCancel={dismiss}>
+  {help&&<AppModal title="Import TopstepX history" onCancel={dismiss}>
    <div className="space-y-3 text-sm">
     <p><strong>Start with Trades</strong> for completed trades, gross P/L, fees and commissions. It has no account name or detailed order history. Confirm the exact Topstep account name before importing.</p>
     <p><strong>Orders</strong> identifies the account and includes filled, cancelled and rejected orders. RR reconstructs positions from fills and estimates trading costs for net P/L.</p>
@@ -274,9 +289,9 @@ function CsvSandboxPanel({triggerReload}){
    </div>
   </AppModal>}
  </section>
- <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
-  <div className="flex flex-wrap justify-between items-center gap-2"><div><h3 className="font-semibold">{activeAccount||(prefs.accounts.length?'Choose an account or set up a new one':'Set up a CSV account')}</h3>
-   <p className="text-xs text-text-secondary">{storedAccount?'Import new files into this account':config.tradesAccount?'New account · saved on first successful import':'Choose the account, or upload an Orders export to identify it.'}</p></div></div>
+ {(storedAccount||testWorkspace)&&<section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
+  <div className="flex flex-wrap justify-between items-center gap-2"><div><h3 className="font-semibold">{activeAccount||'Test journal staging'}</h3>
+   <p className="text-xs text-text-secondary">{storedAccount?'Import new files into this account':'Stage files for an isolated test journal.'}</p></div></div>
   {(!storedAccount||!config.tradesAccount)&&<div className="space-y-2">
   <label className="block text-sm">Trades export account<select className={field} value={selectedAccount} disabled={accountLocked||saving||s.busy} onChange={e=>{const value=e.target.value;setManualAccount(value==='manual');setManualDraft('');if(value.startsWith('known:'))selectWorkspace(value.slice(6));else if(value==='')selectWorkspace('');}}><option value="">Select account</option>{options.map(a=><option key={a} value={'known:'+a}>{a}</option>)}<option value="manual">Enter account manually…</option></select></label>
   {useManual&&<div className="flex flex-wrap items-end gap-2"><label className="block text-sm flex-1">Account name<input className={field} value={accountLocked?config.tradesAccount:manualDraft||config.tradesAccount} disabled={accountLocked||saving||s.busy} onChange={e=>setManualDraft(e.target.value)} placeholder="Exact account name"/></label>{!accountLocked&&<button type="button" className={button} disabled={!manualDraft.trim()||manualDraft.trim().length>250} onClick={()=>selectWorkspace(manualDraft.trim())}>Use account</button>}</div>}
@@ -309,7 +324,7 @@ function CsvSandboxPanel({triggerReload}){
     {report.issues.map((issue,i)=><p key={i}>{issue.contract} · {issue.reason} ({issue.count}) — {issue.action}</p>)}
     {report.warnings.map(w=><p key={w}>{w}</p>)}
    </div>}
-   <button type="button" className={primary} disabled={saving||!report.positions||s.busy||alreadySaved} onClick={save}>{saving?'Saving…':'Import to journal'}</button>
+   {storedAccount&&<button type="button" className={primary} disabled={saving||!report.positions||s.busy||alreadySaved} onClick={save}>{saving?'Saving…':'Import to journal'}</button>}
   </div>}
   </div>
   <details open={costAction&&!feeNeeded?true:undefined} className="space-y-3"><summary className="cursor-pointer text-sm font-medium">Trading cost settings{costAction?' · action needed':''}</summary>
@@ -345,15 +360,15 @@ function CsvSandboxPanel({triggerReload}){
    <div className="grid md:grid-cols-2 gap-3">{[['Trades',r.trades],['Orders',r.orders]].map(([label,v])=>v&&<div key={label} className="rounded-lg bg-bg-input p-3 space-y-1 text-sm"><strong>{label}</strong><div className="flex justify-between"><span>Source rows</span><span>{v.rows}{v.filled!==null?' ('+v.filled+' filled)':''}</span></div><div className="flex justify-between"><span>Complete positions</span><span>{v.completed.length}</span></div><div className="flex justify-between"><span>Gross P/L</span><strong>{money(v.gross)}</strong></div><div className="flex justify-between"><span>Costs {label==='Orders'?'(estimated)':''}</span><span>{money(v.cost)}</span></div>{label==='Orders'&&<><div className="flex justify-between"><span>Fees (estimated)</span><span>{money(v.fees)}</span></div><div className="flex justify-between"><span>Commission (estimated)</span><span>{money(v.commissions)}</span></div></>}<div className="flex justify-between"><span>Net P/L</span><strong>{money(v.net)}</strong></div>{label==='Trades'&&<p className="text-xs text-text-secondary">Reported fees: {money(v.reportedFees)} · commissions: {money(v.reportedCommissions)}</p>}{v.leadingGap?.recovered&&<p className="text-xs text-warning">Missing opening history before {formatDateTimeEST(v.leadingGap.time)}. Later complete positions are included.</p>}{v.warning&&<p role="alert" className="text-xs text-warning">{v.warning}{v.warningAt!==null?' at '+formatDateTimeEST(v.warningAt):''}. Remaining history not reconstructed.</p>}{v.open&&<p className="text-xs text-warning">Unclosed execution sequence.</p>}
    <details className="text-xs"><summary className="cursor-pointer">Reconstructed positions</summary><div className="max-h-64 overflow-auto"><table className="w-full text-left"><thead><tr>{['Exit','Side','Qty','Gross','Net'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{v.completed.map((p,i)=><tr key={i} className="border-t border-border"><td>{formatDateTimeEST(p.exitTime)}</td><td>{p.direction===1?'Long':'Short'}</td><td>{p.size}</td><td>{money(p.gross)}</td><td>{money(p.net)}</td></tr>)}</tbody></table></div></details></div>)}</div>
   </div>)}</details>
- </section>
+ </section>}
  {storedAccount&&<TopstepFileHistory key={prefs.profile+':'+activeAccount} prefs={prefs} lockedAccount={activeAccount} revision={historyRevision} journal={journal} disabled={saving}
   onChanged={()=>{setPreview(null);setSaved(null);setSavedInput(null);configure({});void s.refreshPreferences();triggerReload?.();}}/>}
- <details><summary className="cursor-pointer text-sm">Isolated test accounts</summary><CsvTestJournalPanel snapshot={snapshot} config={config} configure={configure} triggerReload={triggerReload}/></details>
- <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-2">
+ <details onToggle={e=>setTestWorkspace(e.currentTarget.open)}><summary className="cursor-pointer text-sm">Isolated test accounts</summary><CsvTestJournalPanel snapshot={snapshot} config={config} configure={configure} triggerReload={triggerReload}/></details>
+ {(storedAccount||testWorkspace)&&<section className="rounded-xl border border-border bg-bg-surface p-5 space-y-2">
   <details className="space-y-2"><summary className="cursor-pointer font-semibold">Staged file history ({snapshot.history.length})</summary>
   {!snapshot.history.length&&<p className="text-sm text-text-secondary">No files processed.</p>}
   {snapshot.history.map((h,i)=><div key={i} className="border-t border-border py-2 text-sm"><div className="flex flex-wrap justify-between gap-2"><strong className="break-all">{h.name}</strong><span className={h.status==='Imported'?'text-positive':'text-warning'}>{h.status}</span></div><p className="text-xs text-text-secondary">{formatDateTimeEST(h.at)} · {h.format||'Not imported'} · {h.added} new · {h.duplicates} duplicate</p>{h.error&&<p className="text-xs text-warning">{h.error}</p>}</div>)}
- </details></section>
+ </details></section>}
  </div>;
 }
 function TopstepCsvImportEntry({onOpen,open}){
