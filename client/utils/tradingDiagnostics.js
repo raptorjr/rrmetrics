@@ -14,7 +14,7 @@ const WORDS={
  transport:new Set(['websocket','sse']),
  localAction:new Set(['reserve','release','status']),
  stage:new Set(['order-evidence','account-snapshot','terminal-confirmation','validation','release','reservation-or-read','mutation-lock','verification-lock','native-preview-core','socket-upgrade','socket-subscribe','socket-first-frame','socket-established','socket-fallback']),
- source:new Set(['rest','websocket-anchored','websocket-chain','last-price','bid-ask','reviewed-rest']),
+ source:new Set(['stream-only','rest','websocket-anchored','websocket-chain','last-price','bid-ask','reviewed-rest']),
  gesture:new Set(['chart-position-x','ticket-close','position-table-close','chart-menu-close','market-opposite']),
  side:new Set(['Buy','Sell','Long','Short','buy','sell','long','short']),
  component:new Set(['ticket-preferences','entry-controls','chart-series','preferences','journal-status','trades','device','connections','mirror','baseline','market-bars','market-catalogue','market-archive-range','market-continuous-preview','journal-statistics','journal-history','journal-chart-executions','layout','drawings','alerts','mirror-events','market-events','foreground','account-current','fast-baseline','managed-poll-wake'])

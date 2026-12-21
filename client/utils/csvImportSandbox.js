@@ -31,9 +31,9 @@ function recognize(text,adapters,config={}){
  return {format:adapter.id,records};
 }
 function recordKey(record){return JSON.stringify([record.provider,record.format,record.account,record.id]);}
-function createStaging(){
- const data=new Map(),history=[],files=[];
- let stagedBytes=0,stagedRows=0;
+function createStaging(seed){
+ const data=new Map(seed?.data),history=[...(seed?.history??[])],files=[...(seed?.files??[])];
+ let stagedBytes=seed?.stagedBytes??0,stagedRows=seed?.stagedRows??0;
  return {
   import(text,name,adapters,config,raw){
    const at=Date.now();
@@ -67,6 +67,10 @@ function createStaging(){
    finally{if(history.length>100)history.length=100;}
   },
   reject(name,error){const entry={name,at:Date.now(),status:'Needs review',error,added:0,duplicates:0};history.unshift(entry);if(history.length>100)history.length=100;return entry;},
+  // Isolated candidate for a combined read-only preview. Accepted records,
+  // file metadata and history are immutable entries; only the new containers
+  // are mutated. A rejected candidate cannot change the original staging.
+  fork:()=>createStaging({data,history,files,stagedBytes,stagedRows}),
   snapshot:()=>({records:[...data.values()],history:[...history],files:[...files]}),
   clear:()=>{data.clear();history.length=0;files.length=0;stagedBytes=0;stagedRows=0;}
  };

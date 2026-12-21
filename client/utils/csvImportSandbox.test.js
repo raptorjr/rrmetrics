@@ -263,3 +263,21 @@ test('original file bytes are staged only after successful recognition and retai
  stage.clear();
  assert.equal(stage.snapshot().files.length,0);
 });
+
+test('supplemental staging fork preserves the original history, bytes and records until adopted',async()=>{
+ const {readCsvFile}=require('./csvImportSandbox');
+ const original=createStaging(),orders=await readCsvFile(new File([csv(oh,orderRows)],'orders.csv'));
+ const trades=await readCsvFile(new File([csv(th,tradeRows)],'trades.csv'));
+ assert.equal(original.import(orders.text,'orders.csv',adapters,config,orders).status,'Imported');
+ original.reject('bad.csv','Invalid file');
+ const before=original.snapshot(),candidate=original.fork();
+ assert.deepEqual(candidate.snapshot(),before);
+ assert.equal(candidate.import(trades.text,'trades.csv',adapters,config,trades).status,'Imported');
+ assert.equal(candidate.snapshot().files.length,2);
+ assert.equal(candidate.snapshot().records.length,orderRows.length+tradeRows.length);
+ assert.deepEqual(original.snapshot(),before);
+ assert.equal(candidate.import(trades.text,'renamed.csv',adapters,config,trades).status,'Imported');
+ assert.equal(candidate.snapshot().files.length,2);
+ candidate.clear();
+ assert.deepEqual(original.snapshot(),before);
+});

@@ -1826,3 +1826,7 @@ Owner-directed layout refinement: responsive narrow account tiles with accent se
 ### Separate CSV account settings and import review (2026-12-21)
 
 The gear now opens only account-scoped folder/cost settings and saved file history, with section help behind question marks and one account heading. File selection/drop on the tile opens the separate import review, where missing fee/cost questions and diagnostics belong. Pending/rejected staging remains reopenable via the tile's review action; close preserves staging and monitoring. No importer, journal, server endpoint or provider rules changed. See `docs/csv-import.md`.
+
+### Existing-account CSV question-only imports (2026-12-21)
+
+The existing-account import uses the server's combined-history preview to skip answered questions and display only missing fee interpretation or market costs. Users can add a matching Trades CSV to the same open import; supplemental staging is adopted only after content validation and successful combined preview. Rejected files, failed previews and concurrent staging changes preserve existing files and answers. Explicit journal confirmation remains required. New-account wizard, settings layout, file history, provider and backend contracts are unchanged. See `docs/csv-import.md`.

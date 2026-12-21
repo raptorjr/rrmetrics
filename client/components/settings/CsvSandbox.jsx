@@ -1,13 +1,14 @@
 const React=require('react');
 const {Settings:SettingsIcon}=require('lucide-react');
 const {createContext,useContext,useState,useRef,useEffect,useMemo}=React;
-const {MAX_BYTES,readCsvFile,createStaging,createFolderScanner}=require('../../utils/csvImportSandbox');
+const {MAX_BYTES,MAX_STAGED_BYTES,MAX_STAGED_FILES,readCsvFile,parseCsv,createStaging,createFolderScanner}=require('../../utils/csvImportSandbox');
 const {adapters,analyze,discoverCostMarkets,resolveCostRates,reconcileTestPositions}=require('../../utils/topstepCsvAdapter');
 const {formatDateEST,formatDateTimeEST,formatTimeEST}=require('../../utils/dateUtils');
 const InfoTooltip=require('../shared/InfoTooltip');
 const CsvTestJournalPanel=require('./CsvTestJournalPanel');
 const TopstepFileHistory=require('./TopstepFileHistory');
 const TopstepNewAccountWizard=require('./TopstepNewAccountWizard');
+const {TopstepImportQuestions,importQuestions}=require('./TopstepImportQuestions');
 const {restoreCsvFolder,rememberCsvFolder}=require('../../utils/csvFolderPermission');
 const {AppModal}=require('../shared/AppModal');
 const {authFetch}=require('../../helper');
@@ -70,8 +71,8 @@ function CsvSandboxProvider({children}){
  const [snapshot,setSnapshot]=useState(empty),[config,setConfig]=useState(initial),configRef=useRef(config);
  const [directory,setDirectory]=useState(null),[enabled,setEnabled]=useState(false),[status,setStatus]=useState(''),[fileError,setFileError]=useState(''),[busy,setBusy]=useState(false);
  const manualWaiting=useRef(new Map());
- const manualBusy=useRef(false),alive=useRef(true),epoch=useRef(0),folderEpoch=useRef(0);
- const publish=()=>{if(alive.current)setSnapshot(store.current.snapshot());};
+ const manualBusy=useRef(false),alive=useRef(true),epoch=useRef(0),folderEpoch=useRef(0),stageRevision=useRef(0);
+ const publish=()=>{stageRevision.current++;if(alive.current)setSnapshot(store.current.snapshot());};
  const accept=(name,raw,error)=>{
   if(!alive.current)return;
   const result=error?store.current.reject(name,error):store.current.import(raw.text,name,adapters,configRef.current,raw);publish();return result;
@@ -168,6 +169,48 @@ function CsvSandboxProvider({children}){
    if(alive.current){setBusy(false);void retryManual();}
   }
  };
+ // Supplemental Trades must pass the exact combined server preview before
+ // being added to the live browser staging. Watcher activity can invalidate a
+ // candidate while it is being checked; never overwrite a newer snapshot.
+ const supplement=async(files,expected,draft)=>{
+  if(manualBusy.current||!expected||configRef.current.tradesAccount!==expected.sourceAccount||prefs?.profile!==expected.profile)throw Error('The import changed. Review the latest files and try again.');
+  const account=expected.sourceAccount,original=store.current,revision=stageRevision.current,before=configRef.current;
+  const originalFiles=original.snapshot().files,scoped=originalFiles.filter(f=>f.accounts.includes(account));
+  if(scoped.length!==expected.files.length||scoped.some((f,i)=>f.name!==expected.files[i].name||f.base64!==expected.files[i].base64))throw Error('The import changed. Review the latest files and try again.');
+  manualBusy.current=true;setBusy(true);
+  const valid=()=>alive.current&&store.current===original&&stageRevision.current===revision&&configRef.current===before;
+  try{
+   const byteCount=b64=>b64.length/4*3-(b64.endsWith('==')?2:b64.endsWith('=')?1:0);
+   if(originalFiles.length+files.length>MAX_STAGED_FILES||originalFiles.reduce((n,f)=>n+byteCount(f.base64),0)+files.reduce((n,f)=>n+f.size,0)>MAX_STAGED_BYTES)
+    throw Error('Choose a smaller combined CSV batch (maximum 100 files and 16 MB total).');
+   const candidate=original.fork(),known=new Set(originalFiles.map(f=>f.base64));
+   const nextConfig={tradesAccount:account,feeMode:draft.feeMode,costs:draft.costs};
+   let added=0;
+   for(const file of files){
+    try{
+     if(!file.name.toLowerCase().endsWith('.csv')||file.size>MAX_BYTES)throw Error('Choose a CSV file of at most 8 MB.');
+     const raw=await readCsvFile(file);
+     if(!valid())throw Error('The import changed. Review the latest files and try again.');
+     const {header}=parseCsv(raw.text),matches=adapters.filter(a=>a.detect(header));
+     if(matches.length!==1)throw Error('Unrecognized or ambiguous TopstepX CSV format.');
+     if(matches[0].id!=='TopstepX Trades')throw Error('Select a TopstepX Trades export, not Orders. Your current files are unchanged.');
+     if(known.has(raw.base64))continue;
+     const entry=candidate.import(raw.text,file.name,adapters,nextConfig,raw);
+     if(entry.status!=='Imported')throw Error(entry.error);
+     known.add(raw.base64);added++;
+    }catch(e){throw Error(file.name+': '+e.message);}
+   }
+   if(!valid())throw Error('The import changed. Review the latest files and try again.');
+   if(!added)return false;
+   const combined={...expected,feeMode:draft.feeMode,costs:draft.costs,files:candidate.snapshot().files.filter(f=>f.accounts.includes(account)).map(({name,base64})=>({name,base64}))};
+   await journal('/preview',combined);
+   if(!valid())throw Error('New staging or settings arrived during review. Your original files are unchanged; try adding the Trades export again.');
+   // Do not adopt inferred settings from the preview as a manual override.
+   // The normal scoped preview rechecks the accepted candidate before saving.
+   configure({feeMode:draft.feeMode,costs:draft.costs});store.current=candidate;publish();
+   return true;
+  }finally{manualBusy.current=false;if(alive.current){setBusy(false);void retryManual();}}
+ };
  const clear=()=>{setFileError('');manualWaiting.current.clear();epoch.current++;folderEpoch.current++;setEnabled(false);scanner.current.reset();store.current.clear();publish();setStatus('Preview cleared. Saved journals are unchanged. Monitoring paused.');};
  const resume=async()=>{
   if(!directory||!configRef.current.tradesAccount)return;
@@ -179,7 +222,7 @@ function CsvSandboxProvider({children}){
  };
  const accounts=useMemo(()=>[...new Set(snapshot.records.filter(r=>r.format==='TopstepX Orders').map(r=>r.account))].sort(),[snapshot]);
  const results=useMemo(()=>analyze(snapshot.records,config),[snapshot,config]);
- return <Context.Provider value={{setRequested,prefs,prefsError,setPrefs,refreshPreferences,snapshot,config,configure,directory,enabled,status,fileError,busy,choose,add,clear,accounts,results,pause:()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');},resume,retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider>;
+ return <Context.Provider value={{setRequested,prefs,prefsError,setPrefs,refreshPreferences,snapshot,config,configure,directory,enabled,status,fileError,busy,choose,add,supplement,clear,accounts,results,pause:()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');},resume,retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider>;
 }
 function CsvSandboxPanel({triggerReload}){
  const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false),[manualDraft,setManualDraft]=useState('');
@@ -189,6 +232,7 @@ function CsvSandboxPanel({triggerReload}){
  const [help,setHelp]=useState(false),[helpError,setHelpError]=useState('');
  const [choice,setChoice]=useState(''),[preview,setPreview]=useState(null),[error,setError]=useState(''),[saved,setSaved]=useState(null),[saving,setSaving]=useState(false);
  const [savedInput,setSavedInput]=useState(null),[switchTo,setSwitchTo]=useState(null);
+ const [questionDraft,setQuestionDraft]=useState(null),[supplementError,setSupplementError]=useState(''),[supplementNotice,setSupplementNotice]=useState('');
  const [historyRevision,setHistoryRevision]=useState(0),[dialog,setDialog]=useState(null);
  const newFileInput=useRef(null),[newFiles,setNewFiles]=useState(null),[newAccountSaved,setNewAccountSaved]=useState(null),[testWorkspace,setTestWorkspace]=useState(false);
  const names=useMemo(()=>[...new Set(snapshot.records.map(r=>r.account))],[snapshot.records]);
@@ -199,7 +243,7 @@ function CsvSandboxPanel({triggerReload}){
   configure({tradesAccount,feeMode:remembered?.feeMode??'unknown',costs:{...config.costs,...remembered?.costs}});
  };
  const clearStaged=()=>{
-  setSaved(null);setSavedInput(null);setPreview(null);setError('');setChoice('');s.clear();
+  setSaved(null);setSavedInput(null);setPreview(null);setError('');setChoice('');setQuestionDraft(null);setSupplementError('');setSupplementNotice('');s.clear();
  };
  const finishIntent=intent=>{
   if(intent.dialog)setDialog(intent.dialog);
@@ -233,7 +277,7 @@ function CsvSandboxPanel({triggerReload}){
   if(!batch||alreadySaved)return;
   const timer=setTimeout(()=>journal('/preview',batch).then(result=>{
    if(!current)return;
-   if(result.settings.feeMode!=='unknown'&&batch.feeMode==='unknown'&&source===config.tradesAccount){
+   if(result.settings.feeMode!=='unknown'&&batch.feeMode==='unknown'&&source===config.tradesAccount&&!prefs.accounts.some(a=>a.name===source)){
     configure({feeMode:result.settings.feeMode});return;
    }
    setPreview({batch,result});
@@ -241,13 +285,26 @@ function CsvSandboxPanel({triggerReload}){
   return ()=>{current=false;clearTimeout(timer);};
  },[batch,alreadySaved]);
  const report=preview?.batch===batch?preview.result:null;
+ const questions=importQuestions(report),needsQuestions=questions.fee||questions.costs.length>0;
+ const applyAnswers=draft=>{setSupplementError('');setSupplementNotice('');setQuestionDraft(null);configure({feeMode:draft.feeMode,costs:draft.costs});};
+ const addSupplement=async(files,draft)=>{
+  setSupplementError('');setSupplementNotice('');
+  try{
+   if(await s.supplement(files,batch,draft))setQuestionDraft(null);
+   else setSupplementNotice('These Trades files are already included.');
+  }catch(e){setSupplementError(e.message);}
+ };
  const save=async()=>{
-  if(!report||saving||alreadySaved)return;
+  if(!report||saving||s.busy||alreadySaved||needsQuestions)return;
   setSaving(true);setError('');
   try{
    const result=await journal('/import',{...batch,token:report.token});
    setSaved(result);
-   setSavedInput(batch);setPreview(null);
+   // The successfully committed settings, not preview-inferred mode, are
+   // reusable for the next import. Match the saved-input guard to that state.
+   const committedCosts={...config.costs,...result.settings.costs};
+   setSavedInput({...batch,feeMode:result.settings.feeMode,costs:committedCosts});setPreview(null);
+   configure({feeMode:result.settings.feeMode,costs:committedCosts});setQuestionDraft(null);setSupplementError('');setSupplementNotice('');
    setPrefs(old=>({...old,accounts:[...old.accounts.filter(a=>a.name!==source),{name:source,...result.settings}]}));
    setHistoryRevision(n=>n+1);
    triggerReload?.();
@@ -262,12 +319,14 @@ function CsvSandboxPanel({triggerReload}){
   setHelp(false);
  };
  if(!prefs)return <p role="status">{prefsError||'Loading Topstep settings…'}</p>;
- const combined=reconcileTestPositions(snapshot.records,config);
+ const effectiveConfig=config.feeMode==='unknown'&&report?.settings.feeMode!=='unknown'&&report?.settings.feeMode
+  ?{...config,feeMode:report.settings.feeMode}:config;
+ const combined=reconcileTestPositions(snapshot.records,effectiveConfig);
  const reported=combined.positions.filter(p=>p.costSource==='reported').length;
  const totalNet=combined.positions.reduce((n,p)=>n+p.net,0);
  const latestFiles=[...new Map([...snapshot.history].reverse().map(h=>[h.name,h])).values()];
  const fileProblems=latestFiles.filter(h=>h.status!=='Imported');
- const markets=discoverCostMarkets(snapshot.records),rates=resolveCostRates(snapshot.records,config);
+ const markets=discoverCostMarkets(snapshot.records),rates=resolveCostRates(snapshot.records,effectiveConfig);
  const accountLocked=snapshot.records.some(r=>r.format==='TopstepX Trades');
  const useManual=manualAccount||(!options.includes(config.tradesAccount)&&!!config.tradesAccount);
  const selectedAccount=useManual?'manual':config.tradesAccount?'known:'+config.tradesAccount:'';
@@ -281,9 +340,9 @@ function CsvSandboxPanel({triggerReload}){
   setHistoryRevision(n=>n+1);triggerReload?.();void s.refreshPreferences();
  };
  const summaries=new Map((prefs.summaries??[]).map(a=>[a.name,a]));
- const costAction=(report?.issues??combined.issues).some(i=>/cost|fee/i.test(i.reason));
+ const costAction=storedAccount?needsQuestions:(report?.issues??combined.issues).some(i=>/cost|fee/i.test(i.reason));
  const feeNeeded=config.feeMode==='unknown'&&(report?.issues??combined.issues).some(i=>/fee interpretation/i.test(i.reason));
- const feeControl=<label className="block text-sm">Trades fee interpretation<select className={field} value={config.feeMode} onChange={e=>configure({feeMode:e.target.value})}><option value="unknown">Not verified — show gross P/L only</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select></label>;
+ const feeControl=<label className="block text-sm">Trades fee interpretation<select className={field} value={config.feeMode} onChange={e=>{setQuestionDraft(null);configure({feeMode:e.target.value});}}><option value="unknown">Not verified — show gross P/L only</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select></label>;
  const statusFor=name=>{
   if(name!==activeAccount)return null;
   if(s.busy)return {text:'Reading files…'};
@@ -324,7 +383,7 @@ function CsvSandboxPanel({triggerReload}){
     {report.issues.map((issue,i)=><p key={i}>{issue.contract} · {issue.reason} ({issue.count}) — {issue.action}</p>)}
     {report.warnings.map(w=><p key={w}>{w}</p>)}
    </div>}
-   {storedAccount&&<button type="button" className={primary} disabled={saving||!report.positions||s.busy||alreadySaved} onClick={save}>{saving?'Saving…':'Import to journal'}</button>}
+   {storedAccount&&<button type="button" className={primary} disabled={saving||!report.positions||s.busy||alreadySaved||needsQuestions} onClick={save}>{saving?'Saving…':'Import to journal'}</button>}
   </div>}
   </section>
  );
@@ -338,8 +397,8 @@ function CsvSandboxPanel({triggerReload}){
    {visibleMarkets.length>0&&<h4 className="text-sm font-medium">Trading costs by detected market</h4>}
    {visibleMarkets.map(m=>{
     const rate=config.costs[m.key]??{},resolved=rates.get(m.key),fee=resolved.fee.value,commission=resolved.commission.value;
-    const update=(field,value)=>configure({costs:{...config.costs,[m.key]:{...rate,[field]:value}}});
-    const reset=()=>configure({costs:{...config.costs,[m.key]:{}}});
+    const update=(field,value)=>{setQuestionDraft(null);configure({costs:{...config.costs,[m.key]:{...rate,[field]:value}}});};
+    const reset=()=>{setQuestionDraft(null);configure({costs:{...config.costs,[m.key]:{}}});};
     const hint=field=>resolved[field].source==='inferred'?'Estimated from Trades':resolved[field].source==='manual'?'Manual override':'Unknown';
     return <div key={m.key} className="rounded-lg border border-border p-3 space-y-2">
      <div className="flex flex-wrap items-baseline gap-x-2"><strong className="text-sm">{m.market}</strong><span className="text-xs text-text-secondary break-all">{!scoped&&m.account+' · '}{m.contracts.join(', ')}</span></div>
@@ -357,10 +416,11 @@ function CsvSandboxPanel({triggerReload}){
   </div>
   </section>;
  };
+ const diagnosticResults=effectiveConfig===config?results:analyze(snapshot.records,effectiveConfig);
  const renderDiagnostics=()=>(
-  <details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Execution diagnostics ({results.length} contract scopes)</summary>
-  {!results.length&&<p className="text-sm text-text-secondary">No accepted records.</p>}
-  {results.map(r=><div key={JSON.stringify([r.account,r.contract])} className="rounded-lg border border-border p-3 space-y-2">
+  <details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Execution diagnostics ({diagnosticResults.length} contract scopes)</summary>
+  {!diagnosticResults.length&&<p className="text-sm text-text-secondary">No accepted records.</p>}
+  {diagnosticResults.map(r=><div key={JSON.stringify([r.account,r.contract])} className="rounded-lg border border-border p-3 space-y-2">
    <h4 className="font-medium break-words">{r.account} · {r.contract}</h4>
    {r.match&&<p className={'text-xs '+(r.match.exact?'text-positive':'text-text-secondary')}>{r.match.exact?'Exact execution group match':'Different execution coverage'} · {r.match.matched}/{r.match.trades} Trades · {r.match.orders} Orders groups</p>}
    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{[['Trades',r.trades],['Orders',r.orders]].map(([label,v])=>v&&<div key={label} className="rounded-lg bg-bg-input p-3 space-y-1 text-sm"><strong>{label}</strong><div className="flex justify-between"><span>Source rows</span><span>{v.rows}{v.filled!==null?' ('+v.filled+' filled)':''}</span></div><div className="flex justify-between"><span>Complete positions</span><span>{v.completed.length}</span></div><div className="flex justify-between"><span>Gross P/L</span><strong>{money(v.gross)}</strong></div><div className="flex justify-between"><span>Costs {label==='Orders'?'(estimated)':''}</span><span>{money(v.cost)}</span></div>{label==='Orders'&&<><div className="flex justify-between"><span>Fees (estimated)</span><span>{money(v.fees)}</span></div><div className="flex justify-between"><span>Commission (estimated)</span><span>{money(v.commissions)}</span></div></>}<div className="flex justify-between"><span>Net P/L</span><strong>{money(v.net)}</strong></div>{label==='Trades'&&<p className="text-xs text-text-secondary">Reported fees: {money(v.reportedFees)} · commissions: {money(v.reportedCommissions)}</p>}{v.leadingGap?.recovered&&<p className="text-xs text-warning">Missing opening history before {formatDateTimeEST(v.leadingGap.time)}. Later complete positions are included.</p>}{v.warning&&<p role="alert" className="text-xs text-warning">{v.warning}{v.warningAt!==null?' at '+formatDateTimeEST(v.warningAt):''}. Remaining history not reconstructed.</p>}{v.open&&<p className="text-xs text-warning">Unclosed execution sequence.</p>}
@@ -440,10 +500,18 @@ function CsvSandboxPanel({triggerReload}){
  {storedAccount&&dialog==='import'&&<AppModal title={'Import CSV · '+activeAccount} wide dismissOnBackdrop busy={saving||s.busy} onCancel={()=>setDialog(null)}>
   <div className="space-y-3">
    <div className="flex justify-end"><button type="button" className={button} disabled={saving||s.busy} onClick={()=>setDialog(null)}>Close</button></div>
-   {(costAction||feeNeeded)&&!alreadySaved&&renderCostSettings(true)}
-   {renderImportReview()}
-   {!(costAction||feeNeeded)&&!alreadySaved&&markets.some(m=>m.account===activeAccount)&&<details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Trading cost settings</summary>{renderCostSettings(true,false,false)}</details>}
-   {results.length>0&&renderDiagnostics()}
+   {needsQuestions&&!alreadySaved?<><TopstepImportQuestions account={activeAccount} report={report} records={snapshot.records} files={snapshot.files}
+    draft={questionDraft??{feeMode:config.feeMode,costs:config.costs}} setDraft={setQuestionDraft} busy={saving||s.busy}
+    onContinue={applyAnswers} onSupplement={addSupplement} error={supplementError} notice={supplementNotice}/>
+    {s.fileError&&<p role="alert" className="text-sm text-warning">{s.fileError}</p>}
+    {fileProblems.map(h=><p role="alert" key={h.name} className="text-xs text-warning break-words">{h.name}: {h.error}</p>)}
+    {names.some(n=>n!==activeAccount)&&<p role="alert" className="text-sm text-warning">Orders for {names.filter(n=>n!==activeAccount).join(', ')} are not included in this import.</p>}
+    <button type="button" className={button} disabled={s.busy||saving} onClick={clearStaged}>Clear preview</button>
+   </>:<>
+    {renderImportReview()}
+    {report&&!alreadySaved&&markets.some(m=>m.account===activeAccount)&&<details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Trading cost settings</summary>{renderCostSettings(true,false,false)}</details>}
+    {results.length>0&&renderDiagnostics()}
+   </>}
    {snapshot.history.length>0&&renderStagedHistory()}
   </div>
  </AppModal>}

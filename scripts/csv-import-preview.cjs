@@ -117,7 +117,7 @@ async function run() {
             if(Object.keys(expected).length)errors.push('Missing original files');
             savedSettings=settings;writes++;
           }
-          return route.fulfill({json:{settings,name:account,net:134,token:'fixture-token',display:account,accountId:44,scale:1,
+          return route.fulfill({json:{settings,name:body.sourceAccount,net:134,token:'fixture-token',display:body.sourceAccount,accountId:44,scale:1,
             positions:unresolved||missingCosts||extraCosts?0:2,reported:1,estimated:1,matched:1,added:hadSaved?0:1,warnings:[],fileResults,issues}});
         }
         if(pathname==='/api/csv/topstep/batches'){
@@ -567,9 +567,105 @@ async function run() {
     // Remembered cost settings are available without opening any staged review.
     assert.equal(await settings.locator('select').filter({hasText:'Fees already include commissions'}).inputValue(),'separate');
     await closeSettings();
+    // Existing accounts ask only questions returned by the merged server
+    // preview. Complete API evidence bypasses the question screen even for
+    // Orders with no local reported costs. Closing and clearing do not write.
+    apiCostsComplete=true;
+    await accountTile.locator('input[type=file]').setInputFiles(ordersFile);
+    await review.getByRole('button',{name:'Import to journal'}).waitFor();
+    assert.equal(await review.getByRole('heading',{name:'Trading costs needed'}).count(),0);
+    assert.equal(await review.getByRole('button',{name:'Continue',exact:true}).count(),0);
+    assert.equal(await review.getByRole('spinbutton').count(),0);
+    await review.getByRole('button',{name:'Clear preview'}).click();
+    await closeReview();
+    assert.equal(writes,2);
+    apiCostsComplete=false;
+    // Add a Trades export without cancelling or repeating the initial upload.
+    // Only final confirmation may write the combined original file bytes.
+    await accountTile.locator('input[type=file]').setInputFiles([ordersFile,disjoint]);
+    const question=review.locator('section').filter({has:page.getByRole('heading',{name:'Trading costs needed'})});
+    const existingFiles=question.locator('[aria-label="Files in this import"]');
+    const existingSupplement=question.locator('input[aria-label="Add Trades CSV"]');
+    await question.waitFor();
+    assert.equal(await review.getByRole('heading',{name:'Import review'}).count(),0);
+    assert.equal(await question.getByRole('combobox',{name:'Trades fee interpretation'}).count(),0);
+    assert.equal(await question.getByRole('button',{name:'Continue'}).isEnabled(),false);
+    assert.equal(await review.getByRole('button',{name:'Import to journal'}).count(),0);
+    await existingSupplement.setInputFiles(tradesFile);
+    await review.getByRole('button',{name:'Import to journal'}).waitFor();
+    assert.equal(await question.count(),0);
+    assert.deepEqual(lastPreview.files.map(f=>f.name),['orders.csv','disjoint.csv','trades.csv']);
+    assert.equal(writes,2);
+    await review.getByRole('button',{name:'Import to journal'}).click();
+    await review.getByText(/Saved .*0 new positions/).waitFor();
+    await review.getByText('These staged files are already saved. Add more files when ready.').waitFor();
+    assert.equal(writes,3);
+    await review.getByRole('button',{name:'Clear preview'}).click();
+    await closeReview();
+    // The combined server preview can partially resolve cost questions. A
+    // rejected supplemental file or failed read-only preview preserves the
+    // original staging and draft, including across close/reopen.
+    remainingMarket=true;
+    await accountTile.locator('input[type=file]').setInputFiles(multiMarket);
+    await question.waitFor();
+    await existingFiles.getByText('two-markets.csv',{exact:true}).waitFor();
+    const existingMgc=question.locator('div.rounded-lg').filter({has:page.getByText('MGCH5',{exact:true})}).last();
+    const existingFee=existingMgc.getByRole('spinbutton',{name:'Fees / side'});
+    await existingFee.fill('0.5');
+    await closeReview();
+    await openReview();
+    assert.equal(await existingFee.inputValue(),'0.5');
+    const priorSupplementPreviews=ordinaryPreviews;
+    await existingSupplement.setInputFiles(ordersFile);
+    await question.getByRole('alert').getByText(/Select a TopstepX Trades export, not Orders/).waitFor();
+    assert.equal(ordinaryPreviews,priorSupplementPreviews);
+    await existingSupplement.setInputFiles(csv('bad.csv','bad,header\n1,2'));
+    await question.getByRole('alert').getByText(/Unrecognized or ambiguous/).waitFor();
+    assert.equal(ordinaryPreviews,priorSupplementPreviews);
+    failSupplementPreview=true;
+    await existingSupplement.setInputFiles(tradesFile);
+    await question.getByRole('alert').getByText(/Supplement preview unavailable/).waitFor();
+    assert.equal(await existingFiles.getByText('trades.csv',{exact:true}).count(),0);
+    assert.equal(await existingFee.inputValue(),'0.5');
+    await existingSupplement.setInputFiles(tradesFile);
+    await existingFiles.getByText('trades.csv',{exact:true}).waitFor();
+    await question.getByText('MESH5',{exact:true}).waitFor();
+    assert.equal(await question.getByText('MGCH5',{exact:true}).count(),0);
+    assert.equal(await question.getByRole('spinbutton').count(),2);
+    assert.deepEqual(lastPreview.files.map(f=>f.name),['two-markets.csv','trades.csv']);
+    assert.deepEqual(lastPreview.costs[JSON.stringify([account,'MGC'])],{fee:'0.5'});
+    const beforeExistingRepeat=ordinaryPreviews;
+    await existingSupplement.setInputFiles(csv('duplicate-trades.csv',trades));
+    await question.getByText('These Trades files are already included.').waitFor();
+    assert.equal(ordinaryPreviews,beforeExistingRepeat);
+    assert.equal(await existingFiles.getByText('trades.csv',{exact:true}).count(),1);
+    await question.getByRole('spinbutton',{name:'Fees / side'}).fill('0.5');
+    await question.getByRole('spinbutton',{name:'Commission / side'}).fill('0.25');
+    await question.getByRole('button',{name:'Continue'}).click();
+    await review.getByRole('button',{name:'Import to journal'}).waitFor();
+    assert.deepEqual(lastPreview.costs[JSON.stringify([account,'MES'])],{fee:'0.5',commission:'0.25'});
+    assert.equal(writes,3);
+    await review.getByRole('button',{name:'Clear preview'}).click();
+    await closeReview();
+    remainingMarket=false;
+    // A saved account with unknown fee interpretation asks precisely that
+    // question, never for account identity or irrelevant Orders rates.
+    await otherCard.click();
+    await otherTile.locator('input[type=file]').setInputFiles(tradesFile);
+    await question.getByRole('combobox',{name:'Trades fee interpretation'}).waitFor();
+    assert.equal(await question.getByRole('spinbutton').count(),0);
+    assert.equal(await question.getByRole('button',{name:'Add Trades CSV'}).count(),0);
+    assert.equal(await question.getByRole('button',{name:'Continue'}).isEnabled(),false);
+    await question.getByRole('combobox',{name:'Trades fee interpretation'}).selectOption('separate');
+    await question.getByRole('button',{name:'Continue'}).click();
+    await review.getByRole('button',{name:'Import to journal'}).waitFor();
+    assert.equal(lastPreview.sourceAccount,otherAccount);
+    await review.getByRole('button',{name:'Clear preview'}).click();
+    await closeReview();
+    assert.equal(writes,3);
     await page.getByRole('button',{name:'Import guide'}).click();
     await page.getByRole('dialog').waitFor();
-    assert.equal(writes,2);
+    assert.equal(writes,3);
     assert.deepEqual(errors, []);
   } finally {
     try { await browser?.close(); }
