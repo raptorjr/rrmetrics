@@ -583,7 +583,7 @@ async function run() {
     // Add a Trades export without cancelling or repeating the initial upload.
     // Only final confirmation may write the combined original file bytes.
     await accountTile.locator('input[type=file]').setInputFiles([ordersFile,disjoint]);
-    const question=review.locator('section').filter({has:review.getByRole('heading',{name:'Trading costs needed'})});
+    const question=review.locator('section').filter({has:page.getByRole('heading',{name:'Trading costs needed'})});
     const existingFiles=question.locator('[aria-label="Files in this import"]');
     const existingSupplement=question.locator('input[aria-label="Add Trades CSV"]');
     await question.waitFor();
