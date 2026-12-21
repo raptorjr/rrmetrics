@@ -24,10 +24,11 @@ const {verifyAcknowledgedInBackground,nativeTargetMirrorWake,nativeTargetReceipt
 const {skipPracticeConfirmation}=require('../../utils/practiceConfirmationPreferences');
 const {trailLevelTicks,distanceTicks}=require('../../utils/practiceTrailingStop');
 const {bracketFields,bracketRequested,MIN_BRACKET_TICKS,MAX_BRACKET_TICKS}=require('../../utils/practiceNativeBrackets');
-const {nativeEntryAction,validNativeEntryPreference,nativeCloseRequest,nativeCloseUnitAction,coordinatedNativeRequest,coordinatedNativeDraft,nativeTicketDraftError}=require('../../utils/practiceNormalNativeEntry');
+const {nativeEntryAction,validNativeEntryPreference,nativeCloseRequest,nativeCloseUnitAction,coordinatedNativeRequest,coordinatedNativeDraft,nativeTicketDraftError,coordinatedCrossMarketRequest}=require('../../utils/practiceNormalNativeEntry');
 const {STANDBY_TICKS}=require('../../utils/practiceNativeUnitEntry');
 const {practiceChartMenu,practiceChartDraftAllowed,resizeableOrder,editableOrder,quantityClickOrder,quantityAmendment}=require('../../utils/practiceChartMenu');
-const {MOVE_REJECTIONS,CHART_TARGET_REJECTIONS,chartTargetExitRequested,executeChartTargetRelease}=require('../../utils/practiceNativeUnitMove');
+const {MOVE_REJECTIONS,CHART_TARGET_REJECTIONS,executeChartTargetRelease}=require('../../utils/practiceNativeUnitMove');
+const CROSS_MARKET_REJECTIONS={quantity:'Invalid exit quantity. No order sent.',unsupported:'Market exit by drag supports 1–2 contracts of a complete native OCO book. No order sent.',book:'Native OCO book changed. No order sent.'};
 const {authFetch}=require('../../helper');
 const {captureLiveEntryDrawings,saveLiveEntryDrawings}=require('../../utils/liveDrawingEvidence');
 const {captureLiveEntryStrategy,saveLiveEntryStrategy}=require('../../utils/liveStrategyEvidence');
@@ -262,7 +263,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
  useLayoutEffect(()=>{
   if(!actionRef)return;
   chartMenuState.current={...draftState,accountId,contractId,resizeEligible,ready:canManage,quantity,presets:quantityPresets,openTrail,openBracket,canEditTrail,canClose:closeAllowed,canBreakeven:be,submit:draft=>preview(draft.direction,draft),modify,resize,cancel,close:key=>close(key,'chart-menu-close'),breakeven,reject:setError};
-  const actions={contractId,accountId,modify,cancel,close:key=>close(key,'chart-position-x'),openQuantityEditor,nativeMove:intent=>{if(!canManage||blocked||settling||!position)return;if(!Number.isSafeInteger(intent.moveQuantity)||intent.moveQuantity<1||intent.moveQuantity>intent.quantity||intent.moveQuantity>3)return;const next=snapReplayPrice(intent.price,spec);if(!Number.isFinite(next)||next<=0)return;const action={...intent,positionId:position.providerId,price:next,marketPrice:price};if(chartTargetExitRequested(action,position.direction,price)){if(action.moveQuantity!==1){setError(CHART_TARGET_REJECTIONS.quantity);return;}void previewAction({...action,kind:'nativeTargetExit',dragPrice:next,dragMarketPrice:price,nativeBracketConfirmed:true},true);return;}void previewAction({...action,kind:'nativeUnitMove'});},chartMenuItems:(context,options)=>practiceChartMenu(context,()=>chartMenuState.current,options)};
+  const actions={contractId,accountId,modify,cancel,close:key=>close(key,'chart-position-x'),openQuantityEditor,nativeMove:intent=>{if(!canManage||blocked||settling||!position)return;if(!Number.isSafeInteger(intent.moveQuantity)||intent.moveQuantity<1||intent.moveQuantity>intent.quantity||intent.moveQuantity>3)return;const next=snapReplayPrice(intent.price,spec);if(!Number.isFinite(next)||next<=0)return;const action={...intent,positionId:position.providerId,price:next,marketPrice:price};const exit=coordinatedCrossMarketRequest({contractId,position,orders,spec,price},action);if(exit){if(exit.request)void coordinatedClose(exit.request,'chart-cross-market');else setError(CROSS_MARKET_REJECTIONS[exit.error]);return;}void previewAction({...action,kind:'nativeUnitMove'});},chartMenuItems:(context,options)=>practiceChartMenu(context,()=>chartMenuState.current,options)};
   actionRef.current=actions;
   return()=>{chartMenuState.current=null;if(actionRef.current===actions)actionRef.current=null;};
  });
