@@ -203,6 +203,8 @@ function validScenarioResult(plan:Record<string,unknown>,steps:Record<string,unk
    // RR's own fixed failure sentence for an unclassified stop (no digits).
    if(key==='failureDetail'&&typeof value==='string'&&value.length<=160&&/^[A-Z][A-Za-z ,.'()/–-]*\.$/.test(value)&&!/\d/.test(value))continue;
    if(key==='childPriceEvidence'&&(value==='matched'||value==='unreported'))continue;
+   if(key==='verificationSource'&&['stream','stream+rest','rest-book','exact-recovery'].includes(String(value)))continue;
+   if(key==='streamCheck'&&['matched','authority-off','no-watermark','no-events','book-differs','expected-invalid','receipt-differs','not-corroborated','unavailable','no-stream','chain'].includes(String(value)))continue;
    if(key==='failureTrailEncoding'&&['missing','distance-price','distance-ticks','level','other'].includes(String(value)))continue;
    if(key==='failureRoute'&&typeof value==='string'&&scenarioRoutes.includes(value))continue;
    if(key==='failureStage'&&typeof value==='string'&&['compile','preview','confirmation','submission','verification','trigger-watch'].includes(value))continue;
