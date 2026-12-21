@@ -443,7 +443,9 @@ async function run() {
     // even though a separate generic destination dialog is not needed.
     await drop(workspace,[ordersFile]);
     await review.waitFor();
-    await review.getByRole('button',{name:'Import to journal'}).waitFor();
+    // The fixture's saved settings came from Trades evidence, not a manual
+    // rate, so an Orders-only mock preview still has a cost question.
+    await review.getByRole('heading',{name:'Trading costs needed'}).waitFor();
     assert.equal(lastPreview.sourceAccount,account);
     assert.equal(await routeDialog.count(),0);
     assert.equal(writes,1);
