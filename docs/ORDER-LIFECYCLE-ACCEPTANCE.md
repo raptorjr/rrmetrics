@@ -185,7 +185,9 @@ Strict rule (owner-approved 2026-12-21, effective once sell trailing passes):
 - Trailing SL: signed `trailPrice` of exactly `stopTicks` (negative for a Sell child). Its live level lies between the fill (exclusive) and at most 3 ticks beyond `stopTicks`.
 - Anything else stops with `trigger-distance-mismatch` and keeps its evidence. Slippage is recorded, not judged.
 
-Status: buy/sell fixed and buy trailing recorded; sell trailing pending.
+Attempt 3 (2026-12-21, release d7a3f46, single scenario): sell trailing passed. It triggered after 20 s with 1 tick of slippage. The SL is a Buy child with a positive `trailPrice` of 200 ticks; its level is +200 from the fill and +199 from the trigger. The TP is −300 from the fill and −301 from the trigger. TP→SL is linked one way only.
+
+Status: **passed 2026-12-21**, all four cases recorded (buy/sell × fixed/trailing). The strict distance rule above is in force from the release that contains it.
 
 ## Evidence and gates
 
