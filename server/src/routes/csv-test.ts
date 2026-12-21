@@ -3,6 +3,7 @@ import {topstepAvailability,saveTopstepAvailability} from '../services/CsvImport
 import {listTopstepBatches} from '../services/TopstepBatchEvidence';
 import {changeTopstepBatch} from '../services/TopstepBatchHistory';
 import {importTopstepFiles} from '../services/TopstepFileProvenance';
+import {listTopstepFolderWatches,saveTopstepFolderWatch,readTopstepPendingFiles,ignoreTopstepPendingFile} from '../services/CsvFolderMonitor';
 import {Hono} from 'hono';
 import type {Env,AuthContext} from '../bindings';
 import {requiresLogin} from '../middleware/auth';
@@ -56,6 +57,23 @@ for(const action of ['preview','import']){
    if(body.profile!==c.get('user').id)return c.json({error:'Profile changed. Reload before importing.'},409);
    return c.json(importTopstepFiles(c.get('db'),c.get('user').id,body,action==='import'));
   }catch(e:any){return c.json({error:e.code?'Journal import failed. Check account identity and retry.':e.message},400);}
+ });
+}
+csv.get('/api/csv/topstep/folders',requiresLogin,c=>{
+ c.header('Cache-Control','no-store');
+ return c.json(listTopstepFolderWatches(c.get('db'),c.get('user').id));
+});
+for(const action of ['configure','pending','ignore']){
+ csv.post('/api/csv/topstep/folders/'+action,requiresLogin,async c=>{
+  c.header('Cache-Control','no-store');
+  try{
+   if(Number(c.req.header('Content-Length')??0)>64*1024)return c.json({error:'Folder request too large.'},413);
+   const raw=await c.req.text();if(raw.length>64*1024)return c.json({error:'Folder request too large.'},413);
+   const body=JSON.parse(raw),db=c.get('db'),user=c.get('user').id;
+   if(action==='configure')return c.json(await saveTopstepFolderWatch(db,user,body));
+   if(action==='pending')return c.json(readTopstepPendingFiles(db,user,body));
+   return c.json(ignoreTopstepPendingFile(db,user,body));
+  }catch(e:any){return c.json({error:e?.code?'Could not access the background import folder. Check its location and permissions.':e?.message??'Folder request failed.'},400);}
  });
 }
 csv.get('/api/csv/topstep/batches',requiresLogin,c=>{

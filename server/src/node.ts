@@ -21,6 +21,7 @@ import {backgroundProjectXImports} from './services/ProjectXBackgroundImport';
 import {establishStreamBaseline,hasUnverifiedStreamLegs} from './services/ProjectXStreamImport';
 import {chartViewLeases} from './services/chart-view-leases';
 import {pollEconomicCalendar} from './services/EconomicCalendar';
+import {createCsvFolderMonitor} from './services/CsvFolderMonitor';
 
 const BROKER_REFRESH_INTERVAL_MS = 60 * 60 * 1000; // hourly
 const PROJECTX_AUTO_SYNC_POLL_INTERVAL_MS = 15 * 1000;
@@ -38,6 +39,11 @@ const main = async () => {
   getSecretKey();
   initDb();
   await ensureLocalUser(getDb());
+
+  // Independent of mounted clients. Empty/unapproved watch tables do no IO.
+  const csvFolders=createCsvFolderMonitor(getDb());
+  const pollCsvFolders=()=>void csvFolders.poll().catch(()=>console.error('[CSV folder] Background import check failed.'));
+  pollCsvFolders();setInterval(pollCsvFolders,30000).unref();
 
   const env = getEnv();
   const port = getPort();

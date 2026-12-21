@@ -52,6 +52,12 @@ async function run() {
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
+    let backgroundWatches=[],folderWrites=0,backgroundReads=0,ignoredPending=0;
+    const backgroundDigest='a'.repeat(64),invalidDigest='b'.repeat(64);
+    const pendingRows=()=>[
+      {digest:backgroundDigest,filename:'background-trades.csv',bytes:Buffer.byteLength(trades),reviewable:true,status:'review',message:'Import needs review.',firstSeen:'2026-07-02T22:31:00Z'},
+      {digest:invalidDigest,filename:'wrong.csv',bytes:5,reviewable:false,status:'review',message:'Check the original export.',firstSeen:'2026-07-02T22:31:00Z'}
+    ];
     const batches=[
       {id:'batch-orders',filename:'orders.csv',format:'TopstepX Orders',sourceRows:3},
       {id:'batch-trades',filename:'trades.csv',format:'TopstepX Trades',sourceRows:2},
@@ -82,9 +88,32 @@ async function run() {
             const body=route.request().postDataJSON();
             if(body.profile!=='fixture'||typeof body.enabled!=='boolean')errors.push('Invalid CSV setting request');
             if(failSetting){failSetting=false;return route.fulfill({status:400,json:{error:'Setting write failed'}});}
-            importEnabled=body.enabled;settingWrites++;
+            importEnabled=body.enabled;settingWrites++;if(!body.enabled)backgroundWatches=backgroundWatches.map(w=>({...w,enabled:false}));
           }else if(route.request().method()!=='GET')errors.push('Unexpected availability request');
           return route.fulfill({json:{profile:'fixture',enabled:importEnabled??!!savedSettings}});
+        }
+        if(pathname==='/api/csv/topstep/folders'){
+          return route.fulfill({json:{profile:'fixture',watches:backgroundWatches}});
+        }
+        if(pathname==='/api/csv/topstep/folders/configure'){
+          const body=route.request().postDataJSON();
+          if(body.profile!=='fixture'||body.sourceAccount!==otherAccount||typeof body.enabled!=='boolean')errors.push('Invalid background folder configuration');
+          const existing=backgroundWatches.find(w=>w.account===otherAccount);
+          backgroundWatches=[{account:otherAccount,enabled:body.enabled,folder:'/rr-data/csv-import/profile-fixture/account-other',lastScan:null,error:null,lastImport:null,pending:existing?.pending??pendingRows()}];
+          folderWrites++;
+          return route.fulfill({json:{profile:'fixture',watches:backgroundWatches}});
+        }
+        if(pathname==='/api/csv/topstep/folders/pending'){
+          const body=route.request().postDataJSON();
+          if(body.profile!=='fixture'||body.sourceAccount!==otherAccount||JSON.stringify(body.digests)!==JSON.stringify([backgroundDigest]))errors.push('Invalid pending review scope');
+          backgroundReads++;
+          return route.fulfill({json:{profile:'fixture',account:otherAccount,files:[{digest:backgroundDigest,name:'background-trades.csv',base64:Buffer.from(trades).toString('base64')}]}});
+        }
+        if(pathname==='/api/csv/topstep/folders/ignore'){
+          const body=route.request().postDataJSON();
+          if(body.profile!=='fixture'||body.sourceAccount!==otherAccount||body.digest!==invalidDigest)errors.push('Invalid pending ignore scope');
+          backgroundWatches=backgroundWatches.map(w=>({...w,pending:w.pending.filter(p=>p.digest!==body.digest)}));ignoredPending++;
+          return route.fulfill({json:{profile:'fixture',watches:backgroundWatches}});
         }
         if(pathname==='/api/csv/topstep'){
           const activeFiles=batches.filter(b=>b.status==='active').length;
@@ -987,6 +1016,45 @@ async function run() {
     assert.equal(writes,3);
     assert.equal(importEnabled,true);
     assert.equal(settingWrites,5);
+    // Background enrollment is explicit, account-scoped, and separate from
+    // the existing device folder; a pending snapshot uses the same wizard.
+    await page.setViewportSize({width:1280,height:720});
+    await openSettings(otherAccount);
+    const background=settings.getByRole('checkbox',{name:'Enable background imports'});
+    await background.waitFor();
+    await background.click();
+    const enableDialog=page.getByRole('dialog',{name:'Enable background imports?'});
+    await enableDialog.waitFor();
+    await enableDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+    await enableDialog.waitFor({state:'hidden'});
+    assert.equal(folderWrites,0);assert.equal(await background.isChecked(),false);
+    await background.click();
+    await enableDialog.getByRole('button',{name:'Enable',exact:true}).click();
+    await settings.getByText('Folder: /rr-data/csv-import/profile-fixture/account-other',{exact:true}).waitFor();
+    assert.equal(await background.isChecked(),true);assert.equal(folderWrites,1);
+    await settings.getByText('Pending files (2)',{exact:true}).waitFor();
+    await settings.getByRole('button',{name:'Ignore wrong.csv',exact:true}).click();
+    const ignoreDialog=page.getByRole('dialog',{name:'Ignore pending CSV file?'});
+    await ignoreDialog.getByRole('button',{name:'Ignore',exact:true}).click();
+    await settings.getByText('Pending files (1)',{exact:true}).waitFor();
+    assert.equal(ignoredPending,1);
+    await closeSettings();
+    await accountCard.click();
+    await otherTile.getByText('Review pending files (1)',{exact:true}).waitFor();
+    await otherTile.getByRole('button',{name:'Review CSV import for '+otherAccount}).click();
+    await question.getByRole('combobox',{name:'Trades fee interpretation'}).waitFor();
+    assert.equal(backgroundReads,1);assert.equal(writes,3);
+    assert.equal(lastPreview.sourceAccount,otherAccount);
+    assert.equal(lastPreview.files[0].base64,Buffer.from(trades).toString('base64'));
+    await review.getByRole('button',{name:'Clear preview'}).click();
+    await closeReview();
+    await openSettings(otherAccount);
+    assert.equal(await background.isChecked(),true);
+    await background.click();
+    await page.waitForFunction(()=>!document.querySelector('[aria-label="Background import folder"] input[type=checkbox]')?.checked);
+    assert.equal(folderWrites,2);assert.equal(backgroundWatches[0].pending.length,1);
+    await closeSettings();
+    assert.equal(writes,3);
     await page.evaluate(()=>localStorage.clear()); // No device-local feature flag.
     await page.reload();
     await menuItem.waitFor();

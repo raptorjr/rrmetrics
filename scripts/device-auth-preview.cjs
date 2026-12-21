@@ -112,11 +112,25 @@ async function main() {
     const phone=await ctx.newPage();
     await phone.setViewportSize({width:393,height:852});
     const phoneErrors=[];phone.on('pageerror',e=>phoneErrors.push(e.message));
+    // Poll from the runner. Playwright's waitForFunction evaluates its predicate
+    // as a string inside the page on every retry, which the real application CSP
+    // (no unsafe-eval) rejects: it only passes when the condition already holds
+    // on the first check. The fixture must keep that CSP, so never use it here.
+    const waitInPhone=async(predicate,arg,{timeout=12000}={})=>{
+      const end=Date.now()+timeout;
+      do{
+        if(await phone.evaluate(predicate,arg))return;
+        await new Promise(resolve=>setTimeout(resolve,80));
+      }while(Date.now()<end);
+      throw Error('Page condition timed out: '+String(predicate).slice(0,200));
+    };
     // Skip first-run onboarding only for this layout check, retain the actual
     // profile response and all other authenticated routes.
     await phone.route('**/api/account',async route=>{
       if(route.request().method()!=='GET')return route.continue();
-      const response=await route.fetch();
+      // Read-only GET: retry when a reused keep-alive socket was just closed
+      // by the fixture server (ECONNRESET, reported as socket hang up).
+      const response=await route.fetch({maxRetries:2});
       const data=await response.json();if(data.account)data.account.onboardingCompleted=true;
       return route.fulfill({response,json:data});
     });
@@ -375,38 +389,28 @@ async function main() {
     // the prior request without another toggle or provider login.
     await phone.getByRole('button',{name:'Connections',exact:true}).click({timeout:20000});
     await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="true"]').waitFor({timeout:20000});
-    await phone.waitForFunction(()=>JSON.parse(localStorage.getItem('rr.live.connectionIntent.v1')).providers.some(p=>p.id==='resume-fixture'));
+    await waitInPhone(()=>JSON.parse(localStorage.getItem('rr.live.connectionIntent.v1')).providers.some(p=>p.id==='resume-fixture'));
     assert.ok(resumeMirrorReads>=2,'Reload must initiate a fresh mirror automatically');
     // Interrupt the real app. Keep the temporary DB and restart the
     // isolated HTTPS service at exactly the original authorized origin.
-    // Poll from the runner. waitForFunction's repeated page-side eval can
-    // violate the real application CSP, which the fixture must retain.
-    const awaitRecovery=async(predicate,arg,{timeout=12000}={})=>{
-      const end=Date.now()+timeout;
-      do{
-        if(await phone.evaluate(predicate,arg))return;
-        await new Promise(resolve=>setTimeout(resolve,80));
-      }while(Date.now()<end);
-      throw Error('Recovery predicate timed out');
-    };
     const recoveryEvidence=async e=>{
       console.error('Recovery checkpoints',JSON.stringify(await phone.evaluate(()=>window.rrRecoveryTrace?.().slice(-20))),phoneErrors.map(m=>m.slice(0,90)));
       throw e;
     };
-    await awaitRecovery(()=>window.rrRecoveryTrace().some(e=>e.component==='account-current'),null,{timeout:10000}).catch(recoveryEvidence);
+    await waitInPhone(()=>window.rrRecoveryTrace().some(e=>e.component==='account-current'),null,{timeout:10000}).catch(recoveryEvidence);
     const offline=flag=>ctx.setOffline(flag);
     await offline(true);
-    await awaitRecovery(()=>!navigator.onLine);
+    await waitInPhone(()=>!navigator.onLine);
     const exited=new Promise(resolve=>child.once('exit',resolve));child.kill();await exited;
     child=launchFixture(port);assert.equal(await fixturePort(child),port);
     failJournal=true;
     const priorChecks=connectionChecks;
     await offline(false);
     await phone.bringToFront();
-    await awaitRecovery(()=>window.rrRecoveryTrace().some(e=>e.generation>0&&e.component==='journal-history'&&e.result==='unavailable'),null,{timeout:12000}).catch(recoveryEvidence);
+    await waitInPhone(()=>window.rrRecoveryTrace().some(e=>e.generation>0&&e.component==='journal-history'&&e.result==='unavailable'),null,{timeout:12000}).catch(recoveryEvidence);
     failJournal=false;
     const components=['connections','account-current','journal-history','journal-statistics','journal-chart-executions'];
-    await awaitRecovery(names=>{
+    await waitInPhone(names=>{
       const entries=window.rrRecoveryTrace(),generation=entries.at(-1).generation;
       return names.every(name=>entries.some(e=>e.generation===generation&&e.component===name&&e.result==='ok'));
     },components,{timeout:15000}).catch(recoveryEvidence);
@@ -437,7 +441,7 @@ async function main() {
     await demo.getByText('Simulation · Frozen synthetic prices · No broker orders',{exact:true}).waitFor();
     const buy=demo.getByRole('button',{name:/^BUY 1 @ MARKET/});
     await buy.waitFor();
-    await phone.waitForFunction(()=>[...document.querySelectorAll('[data-demo-trading] button')].some(b=>b.textContent.trim().startsWith('BUY 1 @ MARKET')&&!b.disabled));
+    await waitInPhone(()=>[...document.querySelectorAll('[data-demo-trading] button')].some(b=>b.textContent.trim().startsWith('BUY 1 @ MARKET')&&!b.disabled));
     const compact=demo.locator('[data-rr-compact-chart="true"]');
     const chartControls=demo.getByRole('toolbar',{name:'Mobile chart controls'});
     await chartControls.waitFor();
@@ -453,7 +457,7 @@ async function main() {
     for(const tf of ['1m','5m','15m','1h','4h','1d'])await tfPicker.getByRole('button',{name:tf,exact:true}).waitFor();
     assert.equal(await tfPicker.getByRole('button',{name:'30m',exact:true}).count(),0);
     await tfPicker.getByRole('button',{name:'5m',exact:true}).click();
-    await phone.waitForFunction(()=>document.querySelector('.rr-mobile-chart-controls')?.dataset.chartTimeframe==='5m');
+    await waitInPhone(()=>document.querySelector('.rr-mobile-chart-controls')?.dataset.chartTimeframe==='5m');
     await tfButton.click({delay:650});
     const tfEditor=phone.getByRole('dialog',{name:'Timeframe favourites',exact:true});
     await tfEditor.waitFor();
@@ -467,7 +471,7 @@ async function main() {
     // not make the first button look like a second selection.
     assert.equal(await tfPicker.getByRole('button',{name:'5m',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(await tfPicker.getByRole('button',{name:'1m',exact:true}).getAttribute('aria-pressed'),'false');
-    await phone.waitForFunction(()=>document.activeElement?.textContent.trim()==='5m'&&document.activeElement?.closest('dialog')?.open);
+    await waitInPhone(()=>document.activeElement?.textContent.trim()==='5m'&&document.activeElement?.closest('dialog')?.open);
     await phone.keyboard.press('Tab');
     assert.notEqual(await phone.evaluate(()=>document.activeElement?.textContent.trim()),'5m');
     assert.equal(await tfPicker.getByRole('button',{name:'5m',exact:true}).getAttribute('aria-pressed'),'true');
@@ -505,11 +509,11 @@ async function main() {
     assert.equal(await tools.getByRole('button',{name:'Horizontal line',exact:true}).count(),0);
     await tools.getByRole('button',{name:'Anchored VWAP',exact:true}).waitFor();
     await tools.getByRole('button',{name:'Trend line',exact:true}).click();
-    await phone.waitForFunction(()=>document.querySelector('.rr-mobile-chart-controls')?.dataset.activeTool==='trendLine');
+    await waitInPhone(()=>document.querySelector('.rr-mobile-chart-controls')?.dataset.activeTool==='trendLine');
     await draw.click();
-    await phone.waitForFunction(()=>document.querySelector('.rr-mobile-chart-controls')?.dataset.activeTool==='');
+    await waitInPhone(()=>document.querySelector('.rr-mobile-chart-controls')?.dataset.activeTool==='');
     await draw.click();
-    await phone.waitForFunction(()=>document.querySelector('.rr-mobile-chart-controls')?.dataset.activeTool==='trendLine');
+    await waitInPhone(()=>document.querySelector('.rr-mobile-chart-controls')?.dataset.activeTool==='trendLine');
     await draw.click();
     await chartControls.getByRole('button',{name:'More chart options'}).click();
     await demo.locator('.tcw-grid-active-toolbar').waitFor({state:'visible'});
@@ -577,7 +581,7 @@ async function main() {
       await demo.evaluate(el=>{el.style.setProperty('--rr-safe-left','59px');el.style.setProperty('--rr-safe-right','59px');});
       for(const [angle,side,left,right] of [[90,'left','59px','16px'],[-90,'right','16px','59px'],[0,null,'59px','59px']]){
         await phone.evaluate(angle=>{window.orientation=angle;window.dispatchEvent(new Event('orientationchange'));},angle);
-        await phone.waitForFunction(({side,left,right})=>{
+        await waitInPhone(({side,left,right})=>{
           const el=document.querySelector('[data-demo-trading]'),style=getComputedStyle(el);
           return el.getAttribute('data-rr-camera-side')===side&&style.paddingLeft===left&&style.paddingRight===right;
         },{side,left,right});
@@ -610,7 +614,7 @@ async function main() {
     await pos.getByText('No open positions',{exact:true}).waitFor();
     await demo.getByLabel('Scenario').selectOption('pending');
     await phone.getByRole('button',{name:'Reset demo',exact:true}).click();
-    await phone.waitForFunction(()=>[...document.querySelectorAll('[data-demo-trading] button')].some(b=>b.textContent.trim()==='Simulate fill'&&!b.disabled));
+    await waitInPhone(()=>[...document.querySelectorAll('[data-demo-trading] button')].some(b=>b.textContent.trim()==='Simulate fill'&&!b.disabled));
     assert.equal(await demo.getByRole('button',{name:'Simulate fill',exact:true}).count(),2);
     await demo.getByRole('button',{name:'Simulate fill',exact:true}).first().click();
     await pos.getByText('Long × 1',{exact:true}).waitFor();

@@ -1008,6 +1008,48 @@ CREATE TABLE IF NOT EXISTS csv_projectx_position_aliases (
 );
 -- CSV PROVENANCE SCHEMA END
 
+-- CSV FOLDER MONITORING SCHEMA BEGIN (owner-approved 2026-12-21)
+-- Independent of saved import evidence. No enrollment/backfill on upgrade.
+-- The server generates a folder key; browsers cannot supply filesystem paths.
+CREATE TABLE IF NOT EXISTS csv_folder_watches (
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ provider TEXT NOT NULL CHECK(length(provider)>0),
+ source_account_key TEXT NOT NULL CHECK(length(source_account_key) BETWEEN 1 AND 250),
+ folder_key TEXT NOT NULL CHECK(length(folder_key) BETWEEN 1 AND 100 AND folder_key NOT GLOB '*[^a-zA-Z0-9_-]*'),
+ root_key TEXT NOT NULL CHECK(length(root_key)=64 AND root_key NOT GLOB '*[^0-9a-f]*'),
+ enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+ last_scan_at TEXT,
+ last_error TEXT CHECK(last_error IS NULL OR length(last_error)<=500),
+ PRIMARY KEY(user_id,provider,source_account_key),
+ UNIQUE(user_id,folder_key)
+);
+-- Keep only unresolved snapshots and explicit ignore tombstones here.
+-- Successful imports are proved by the existing csv_import_batches table.
+-- No file or journal row is cascade-deleted when pending evidence is cleared.
+CREATE TABLE IF NOT EXISTS csv_folder_pending_files (
+ user_id TEXT NOT NULL,
+ provider TEXT NOT NULL,
+ source_account_key TEXT NOT NULL,
+ content_sha256 TEXT NOT NULL CHECK(length(content_sha256)=64 AND content_sha256 NOT GLOB '*[^0-9a-f]*'),
+ filename TEXT NOT NULL CHECK(length(filename) BETWEEN 1 AND 255
+  AND instr(filename,'/')=0 AND instr(filename,char(92))=0 AND instr(filename,char(0))=0),
+ byte_count INTEGER NOT NULL CHECK(typeof(byte_count)='integer' AND byte_count BETWEEN 1 AND 8388608),
+ payload BLOB,
+ kind TEXT NOT NULL CHECK(kind IN ('candidate','manual','invalid')),
+ status TEXT NOT NULL CHECK(status IN ('queued','review','ignored')),
+ message TEXT CHECK(message IS NULL OR length(message)<=500),
+ attempt_key TEXT CHECK(attempt_key IS NULL OR (length(attempt_key)=64 AND attempt_key NOT GLOB '*[^0-9a-f]*')),
+ first_seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ CHECK((status='ignored' AND payload IS NULL) OR
+       (status IN ('queued','review') AND typeof(payload)='blob' AND length(payload)=byte_count)),
+ PRIMARY KEY(user_id,provider,source_account_key,content_sha256),
+ FOREIGN KEY(user_id,provider,source_account_key)
+  REFERENCES csv_folder_watches(user_id,provider,source_account_key) ON DELETE CASCADE
+);
+-- CSV FOLDER MONITORING SCHEMA END
+
+
 CREATE TABLE IF NOT EXISTS economic_calendar_preferences (
  user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
  filters_json TEXT NOT NULL, feed_enabled INTEGER NOT NULL DEFAULT 0
