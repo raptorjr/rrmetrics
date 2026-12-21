@@ -297,7 +297,7 @@ test('native stream confirmation rechecks parent evidence and authorization; los
 });
 
 const {createPracticeDeviceExecution,readPracticeNativeBook}=require('./projectxPracticeExecution');
-function nativeDeviceFixture({stream=false}={}){
+function nativeDeviceFixture({stream=false,authority=null,tamper=null}={}){
  const f=fixture(false,3);let at=sentAt,barrier=10,receipt=null;const generation={},calls=[];
  let state={...f.original,orders:f.original.orders.map(o=>({...o,creationTimestamp:new Date(sentAt-1000).toISOString()}))};
  const parents=[10,20,30].map(id=>({id,accountId,contractId,status:2,type:2,side:0,size:1,fillVolume:1,filledPrice:3780}));
@@ -317,7 +317,7 @@ function nativeDeviceFixture({stream=false}={}){
   else assert.fail('Unexpected request '+route);
   return {ok:true,status:200,json:async()=>({success:true,errorCode:0,...data})};
  };
- const connect=()=>createPracticeDeviceExecution({getDeviceToken:async()=>'fixture-token',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,durable:true,includeSuspended:true,now:()=>at,fetcher,getTrailMarketPrice:()=>3780,...(stream?{getFastView:()=>nativeView(state,at,generation,barrier,receipt)}:{})});
+ const connect=()=>createPracticeDeviceExecution({getDeviceToken:async()=>'fixture-token',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,durable:true,includeSuspended:true,now:()=>at,fetcher,getTrailMarketPrice:()=>3780,...(stream?{getFastView:()=>{const v=nativeView(state,at,generation,barrier,receipt);return tamper?tamper(v,state):v;}}:{}),...(authority?{streamAuthority:authority}:{})});
  return {connect,calls,get:()=>state,advance:ms=>{at+=ms;}};
 }
 test('integrated direct transport moves three native exits repeatedly within measured request counts',async()=>{
@@ -329,11 +329,11 @@ test('integrated direct transport moves three native exits repeatedly within mea
    const action={kind:'nativeUnitMove',bookKey:nativeMoveBook(state).key,positionId:77,exitKind:'target',previousPrice:from,price:to,quantity:3,moveQuantity:3,marketPrice:3780};
    const start=f.calls.length,ticket=await session.previewNativeMove(action),result=await session.confirmNativeMoveBatch(ticket);
    assert.equal(result.outcome,'native-batch-moved');assert.equal(result.completedSteps,3);assert.equal(session.locked(),false);
-   const calls=f.calls.slice(start);assert.equal(calls.filter(r=>r==='Order/modify').length,3);assert.equal(calls.length,(stream?15:27)+(i===0?1:0));assert.equal(calls.includes('Order/searchById'),false);
+   const calls=f.calls.slice(start);assert.equal(calls.filter(r=>r==='Order/modify').length,3);assert.equal(calls.length,(stream?12:21)+(i===0?1:0));assert.equal(calls.includes('Contract/searchById'),false);/* exact contract metadata cached per session */assert.equal(calls.includes('Order/searchById'),false);
    assert.equal(session.diagnostic().streamPreflightSteps,stream?3:0);assert.equal(session.diagnostic().streamVerifiedSteps,stream?3:0);
    assert.equal(f.get().orders.filter(o=>o.type===1).every(o=>o.limitPrice===to),true);assert.equal(f.get().positions[0].size,3);
   }
-  assert.equal(f.calls.length,5+repeats*(stream?15:27));
+  assert.equal(f.calls.length,5+repeats*(stream?12:21));
  }
 });
 test('native comparison read refreshes both complete books, never stale metadata or truncated rows',async()=>{
@@ -507,4 +507,37 @@ test('explicit chart release executes the prepared native target ticket without 
   await executeChartTargetRelease(a,reviewed,options);assert.equal(sends,1);assert.equal(records,1);assert.ok(authorizations>=1);
   await assert.rejects(executeChartTargetRelease(a,reviewed,options));assert.equal(sends,1);
  }
+});
+
+test('stream verification (owner decision 2026-12-21): exact event + matching stream book replaces the per-step REST book; anything else falls back',async()=>{
+ const run=async(opts)=>{
+  const f=nativeDeviceFixture({stream:true,...opts}),session=await f.connect();
+  const state=f.get(),action={kind:'nativeUnitMove',bookKey:nativeMoveBook(state).key,positionId:77,exitKind:'target',previousPrice:3800,price:3805,quantity:3,moveQuantity:3,marketPrice:3780};
+  const start=f.calls.length,result=await session.confirmNativeMoveBatch(await session.previewNativeMove(action));
+  return {f,session,result,calls:f.calls.slice(start)};
+ };
+ // On: three amendments, no REST book after any of them.
+ const on=await run({authority:()=>true});
+ assert.equal(on.result.outcome,'native-batch-moved');assert.equal(on.result.completedSteps,3);assert.equal(on.session.locked(),false);
+ assert.equal(on.calls.filter(r=>r==='Order/modify').length,3);
+ assert.equal(on.session.diagnostic().streamOnlySteps,3);
+ const off=await run({authority:()=>false});
+ assert.equal(off.result.outcome,'native-batch-moved');assert.equal(off.session.diagnostic().streamOnlySteps,0);
+ assert.ok(on.calls.length<off.calls.length,'stream verification saves requests: '+on.calls.length+' vs '+off.calls.length);
+ // 13 → 4: one reviewed order read, then only the three amendments; the next
+ // step is anchored on the stream-verified book inside the last REST book's 15 s.
+ assert.deepEqual(on.calls,['Order/v2/query','Order/modify','Order/modify','Order/modify']);assert.equal(off.calls.length,13);
+ // Stepped back mid-way: remaining steps read REST.
+ let n=0;const mid=await run({authority:()=>++n<=1});
+ assert.equal(mid.result.outcome,'native-batch-moved');assert.ok(mid.session.diagnostic().streamOnlySteps<3);
+ // Real TopstepX stream: the stop child omits its link field (REST: explicit null).
+ const oneSided=await run({authority:()=>true,tamper:v=>({...v,snapshot:{...v.snapshot,snapshots:v.snapshot.snapshots.map(r=>({...r,orders:r.orders.map(o=>{if(o.linkedOrderId!==null)return o;const c={...o};delete c.linkedOrderId;return c;})}))}})});
+ assert.equal(oneSided.result.outcome,'native-batch-moved');assert.equal(oneSided.session.locked(),false);
+ assert.equal(oneSided.session.diagnostic().streamOnlySteps,3,'one-sided links are the normal provider shape');
+ assert.deepEqual(oneSided.calls,['Order/v2/query','Order/modify','Order/modify','Order/modify']);
+ // A stream book that differs from the expected post-move book (e.g. a missed
+ // fill elsewhere) never releases from the stream: REST decides.
+ const differs=await run({authority:()=>true,tamper:(v)=>({...v,snapshot:{...v.snapshot,snapshots:v.snapshot.snapshots.map(r=>({...r,positions:r.positions.map(p=>({...p,size:p.size-1}))}))}})});
+ assert.equal(differs.session.diagnostic().streamOnlySteps,0);
+ assert.equal(differs.result.outcome,'native-batch-moved');
 });

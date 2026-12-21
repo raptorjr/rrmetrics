@@ -107,3 +107,20 @@ test('normal grouped position X routes only the exact enabled one/two-unit MGC p
   assert.equal(nativeAggregateCloseId(active,{orderId:active.orders[0].id}),null);
  }
 });
+
+test('pending drag display shows the intended result at once and never invents orders',()=>{
+ const {applyPendingNativeDisplay}=require('./liveNativeUnitOverlays');
+ const tp={id:'tp',price:110,quantity:2,draggable:true,meta:{nativeRole:'TP'}},sl={id:'sl',price:90,quantity:2,draggable:true,meta:{nativeRole:'SL'}};
+ const book={nativeUnitAggregate:true,contractId:'C',orders:[tp,sl]};
+ const p={contractId:'C',orderId:'tp',price:112,moveQuantity:2,exit:false};
+ // Whole-line move: same line at the new price, frozen while pending.
+ let b=applyPendingNativeDisplay(book,p);assert.equal(b.orders.find(o=>o.id==='tp').price,112);assert.ok(b.orders.every(o=>!o.draggable&&o.meta.nativePending));
+ // Split: one stays, one shows at the new price.
+ b=applyPendingNativeDisplay(book,{...p,moveQuantity:1});assert.deepEqual(b.orders.filter(o=>o.meta.nativeRole==='TP').map(o=>[o.price,o.quantity]),[[110,1],[112,1]]);
+ // Partial market exit hides the dragged contract; full exit hides every exit line.
+ b=applyPendingNativeDisplay(book,{...p,exit:true,moveQuantity:1});assert.deepEqual(b.orders.map(o=>[o.id,o.quantity]),[['tp',1],['sl',2]]);
+ b=applyPendingNativeDisplay(book,{...p,exit:true,full:true,moveQuantity:2});assert.equal(b.orders.length,0);
+ // Book changed (line gone), wrong market or invalid quantity: real book.
+ for(const q of [{...p,orderId:'gone'},{...p,contractId:'D'},{...p,moveQuantity:3},{...p,moveQuantity:0}])assert.equal(applyPendingNativeDisplay(book,q),book);
+ assert.equal(applyPendingNativeDisplay(book,null),book);
+});
