@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import {SharedRefresh} from '../services/shared-refresh';
 import {createUserRelayTiming} from '../services/UserRelayTiming';
 import {runRelayProbe} from '../services/RelayProbe';
-import {practiceReservation} from '../db/practice-reservation';
+import {practiceReservation,releaseVerifiedFlat,type FlatEvidence} from '../db/practice-reservation';
 import {localTiming} from '../middleware/local-timing';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
 import {streamSSE} from 'hono/streaming';
@@ -182,7 +182,7 @@ function wantMirror(db:Db,encryptionKey:string,owner:string,id:string,reason:Mir
 // browsers during the same provider refresh interval. Never renew their age.
 type MirrorOutcome={status:200;response:Record<string,unknown>}|{status:401|403|409|502;error:string}|{status:429;code:'mirror_cooldown'|'provider_rate_limited';retryAfterMs:number;endpoint?:string};
 const mirrorFlights=new SharedRefresh<MirrorOutcome>();
-const mirrorResponses=new Map<string,{owner:string;token:string;monitorKey:string;at:number;until:number;revision:number;startedAt:number;response:Record<string,unknown>}>();
+const mirrorResponses=new Map<string,{owner:string;token:string;monitorKey:string;at:number;until:number;revision:number;startedAt:number;startedWall?:number;response:Record<string,unknown>}>();
 const retainedUserHubs=new Map<string,{owner:string;version:string;monitorKey:string;lease:NonNullable<ReturnType<typeof projectXUserSessions.acquire>>;authorized:()=>boolean;ready:boolean;model:LiveAccountReadModel;terminal?:()=>import('../services/ProjectXServerHub').HubTerminal|null;reject:()=>void}>();
 const mirrorRejectedTokens=new Map<string,string>();
 const accountHubRetry=new Map<string,number>();
@@ -455,7 +455,7 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
    if(mirrorResponses.size>=128&&!mirrorResponses.has(id))mirrorResponses.delete(mirrorResponses.keys().next().value!);
    const currentHub=retainedUserHubs.get(id);
    if(currentHub?.owner===owner&&currentHub.version===encryptedToken&&currentHub.monitorKey===monitorKey)currentHub.model.publish(response,currentHub.model===model?barrier:null,startedWall);
-   mirrorResponses.set(id,{owner,token:encryptedToken,monitorKey,at:Date.now(),until:Date.now()+delay,revision,startedAt,response});
+   mirrorResponses.set(id,{owner,token:encryptedToken,monitorKey,at:Date.now(),until:Date.now()+delay,revision,startedAt,startedWall,response});
    mirrorRejectedTokens.delete(id);accountBaselineWaiters.notify(demandScope);
    backoff=false;
    return {status:200,response};
@@ -1087,6 +1087,14 @@ live.post('/api/live/practice-reservation',async c=>{
  const known=mirrorAccounts.get(id);
  const eligible=liveProviderEnabled(db,id)&&!!known&&known.owner===user.id&&Date.now()-known.at<=120000&&known.monitored.includes(body.accountId)&&known.practiceEvidenceAccountIds.includes(body.accountId);
  try{
+  // A lock whose owning browser is gone is released only when the latest
+  // complete server account read, taken well after the lock, shows the
+  // locked contract flat with no working orders. Read-only; no provider call.
+  if(body.action!=='release'){
+   const saved=mirrorResponses.get(id),snapshots=saved?.response.snapshots;
+   const evidence:FlatEvidence|null=saved&&saved.owner===user.id&&Number.isFinite(saved.startedWall)&&Array.isArray(snapshots)?{sourceId:id,startedAt:saved.startedWall!,receivedAt:saved.at,snapshots:snapshots as FlatEvidence['snapshots']}:null;
+   releaseVerifiedFlat(db,{owner:user.id,identity:marketConnectionKey(px.username)},evidence);
+  }
   const result=practiceReservation(db,{owner:user.id,identity:marketConnectionKey(px.username),sourceId:id,accountId:body.accountId,contractId:body.contractId,nonce:body.nonce},body.action,Date.now(),eligible);
   return c.json(result,result.ok?200:409);
  }catch{return c.json({error:'Shared execution reservation unavailable.'},503);}
