@@ -1,6 +1,7 @@
 const React=require('react');
 const {useEffect,useRef,useState}=React;
 const {AppModal}=require('../shared/AppModal');
+const InfoTooltip=require('../shared/InfoTooltip');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
 
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
@@ -115,9 +116,7 @@ function TopstepFileHistory({prefs,preferredAccount,lockedAccount,revision,journ
   onChanged?.();
  };
  return <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
-  <div className="flex flex-wrap justify-between items-center gap-2"><h3 className="font-semibold">Saved CSV files</h3>{account&&<button type="button" className={button} disabled={!!request} onClick={refresh}>Refresh saved files</button>}</div>
-  <p className="text-xs text-text-secondary">Saved file history is separate from this browser’s staged import. Older CSV history without file tracking remains protected.</p>
-  {lockedAccount&&<p className="text-sm font-medium break-all">{lockedAccount}</p>}
+  <div className="flex flex-wrap justify-between items-center gap-2"><div className="flex items-center gap-2"><h3 className="font-semibold">Saved CSV files</h3><InfoTooltip label="About saved CSV files" text="Saved file history is separate from this browser’s staged import. Older CSV history without file tracking remains protected."/></div>{account&&<button type="button" className={button} disabled={!!request} onClick={refresh}>Refresh saved files</button>}</div>
   {!lockedAccount&&names.length>0&&<label className="block text-sm">Saved files account<select className={field} value={account} disabled={!!request||disabled} onChange={e=>{setChoice(e.target.value);setNotice(null);}}>
    <option value="">Select account</option>{names.map(name=><option key={name} value={name}>{name}</option>)}
   </select></label>}
