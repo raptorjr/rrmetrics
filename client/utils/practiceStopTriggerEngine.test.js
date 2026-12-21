@@ -51,7 +51,9 @@ function fakeGateway({triggerAfterMs=3000,slipTicks=1,anchorTo='fill',broken=fal
   if(!payload)throw Error('unexpected route '+route);
   return {ok:true,status:200,json:async()=>({success:true,errorCode:0,...payload})};
  };
- return {guard,fetcher,now:()=>at,advance:ms=>{at+=ms;},calls,mutations:()=>calls.filter(c=>MUTATIONS.includes(c.route))};
+ // The owner cancels the whole pending bracket in TopstepX.
+ const ownerCancels=()=>{at+=5000;for(const o of orders)history.set(o.id,{...o,status:3,updateTimestamp:stamp()});orders=[];positions=[];if(placed)placed.done=true;};
+ return {guard,fetcher,ownerCancels,now:()=>at,advance:ms=>{at+=ms;},calls,mutations:()=>calls.filter(c=>MUTATIONS.includes(c.route))};
 }
 
 async function runTrigger(step,gatewayOptions){
@@ -97,4 +99,24 @@ test('a trigger into an unexpected book stops with its fixed evidence and sends 
  const {result,step,gw}=await runTrigger({},{broken:true});
  assert.equal(result.status,'stopped');assert.equal(step.failureReason,'trigger-book-unexpected');assert.equal(step.stopChildType,4);assert.equal(step.triggerFillOffsetTicks,1);
  assert.deepEqual(gw.mutations().map(c=>c.route),['Order/place']);
+});
+
+// Owner run 2026-12-21 (ORDER-09 attempt 1): the stop did not trigger, the owner
+// cancelled it in TopstepX, and the Live account was briefly not ready (managed
+// revision) when Continue was pressed. The flat check refused without reading.
+// It now retries read-only until the account is ready, bounded, sending nothing.
+const {readOnlyFlatRecovery}=require('./practiceAutomatedSuite');
+test('flat check after an owner cancel waits for the account to become ready, read-only and bounded',async()=>{
+ for(const readyAfter of [0,7,25]){
+  const gw=fakeGateway({triggerAfterMs:600000});let ready=true;
+  const s=await createGuardedPracticeEntry({guard:gw.guard,management:true,allowChainedPending:true,username:'fixture',apiKey:'fixture',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>ready,authorizeMutation:async()=>true,getTrailMarketPrice:()=>mark,fetcher:gw.fetcher,now:gw.now,makeTag:()=>'rrp-scenario-fixture'});
+  const trace=createTradingRecorder({wall:gw.now,mono:gw.now});
+  const run=createAutomatedScenario({source:JSON.stringify({schema:'rr-practice-automated-v1',name:'t',steps:[{op:'bracketStopTrigger',side:'buy',offsetTicks:5,stopKind:'fixed',stopTicks:200,targetTicks:300,waitSeconds:5}]}),nativeAttested:true,trace,active:()=>true,mark:()=>mark,clock:gw.now,delay:async ms=>gw.advance(ms),
+   adapter:{locked:s.locked,rateLimited:()=>false,readBook:s.readScenarioBook,preview:s.preview,submitReviewed:s.confirmPracticeCommand,coordinatedClose:s.coordinatedCloseExperiment,reconcile:s.reconcileScenario,canRetry:s.canRetryVerification,diagnostic:s.diagnostic}});
+  assert.equal((await run.run()).steps[0].failureReason,'stop-not-triggered');
+  gw.ownerCancels();ready=false;let waited=0;
+  const flat=await readOnlyFlatRecovery(()=>s,{delay:async ms=>{waited++;gw.advance(ms);if(waited>=readyAfter)ready=true;}})();
+  assert.equal(flat,readyAfter<20,'ready within the bound verifies; never ready stays unverified');
+  assert.deepEqual(gw.mutations().map(c=>c.route),['Order/place'],'the check sends nothing');
+ }
 });

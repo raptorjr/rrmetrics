@@ -1714,6 +1714,10 @@ The active complete one/two-unit Micro Gold native OCO chart exposes the normal 
 
 - The Automated Practice test panel also accepts an `rr-practice-suite-v1` suite: 2–6 reviewed scenarios of one mode, run in order with one Run once, stopping at the first that does not pass. Each scenario uses the unchanged single-scenario runner and safeguards; no new operation, retry, skip, resume or cleanup. A filled trailing bracket may only be last. The saved last test (owner preference) accepts a suite source up to 24,000 characters and a strictly whitelisted suite result; a single scenario keeps its 8,000-character limit. See `docs/ORDER-LIFECYCLE-ACCEPTANCE.md`.
 
+### Fix: learning-mode flat check waits for the account to refresh (2026-12-21)
+
+- After the owner closed orders in TopstepX, RR's Live account was briefly not ready (managed revision), and Continue refused without reading. The read-only flat check now retries about once a second for up to 20 s, sending nothing, and still stops for good if the account is not flat. The pause message now names a stop order that did not trigger and is still working.
+
 ### Triggered native stop entry scenario (2026-12-21)
 
 - New Practice discovery scenario `bracketStopTrigger` (ORDER-09): one native stop entry 3–20 ticks from the market with fixed or trailing SL and TP. RR verifies the pending bracket like ORDER-06, then only reads the account (about once a second, up to 5–40 s) until it triggers. It records tick-only facts: slippage, and where the children sit relative to the fill and to the trigger price. It passes when the position is protected by both children of that parent. Distances are recorded, not judged. No retry, cancel or cleanup; the open position or the untriggered order is the owner's to close. Allowed in suites and learning mode. The saved-scenario server whitelist was extended for it.
