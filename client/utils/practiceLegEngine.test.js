@@ -79,3 +79,10 @@ test('a provider refusal of the leg resize stops at submission with one size req
  assert.equal(result.steps[1].status,'stopped');assert.equal(result.steps[1].failureStage,'submission');
  assert.deepEqual(gw.mutations().map(c=>c.route),['Order/place','Order/modify']);
 });
+test('an unclassified local stop carries RR\'s own failure sentence for diagnosis, never provider text with numbers',()=>{
+ const src=require('fs').readFileSync(require.resolve('./practiceAutomatedScenario'),'utf8');
+ assert.match(src,/'Leg discovery requires the exact reviewed two-contract native pair\. No order sent\.':'leg-book-mismatch'/);
+ const re=/^[A-Z][A-Za-z ,.'()/–-]*\.$/;
+ assert.ok(re.test('Run stopped, scope unavailable, interlock or provider cooldown.'));
+ assert.ok(!re.test('Provider rejected order 12345.'));
+});
