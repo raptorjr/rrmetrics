@@ -1714,6 +1714,10 @@ The active complete one/two-unit Micro Gold native OCO chart exposes the normal 
 
 - The Automated Practice test panel also accepts an `rr-practice-suite-v1` suite: 2–6 reviewed scenarios of one mode, run in order with one Run once, stopping at the first that does not pass. Each scenario uses the unchanged single-scenario runner and safeguards; no new operation, retry, skip, resume or cleanup. A filled trailing bracket may only be last. The saved last test (owner preference) accepts a suite source up to 24,000 characters and a strictly whitelisted suite result; a single scenario keeps its 8,000-character limit. See `docs/ORDER-LIFECYCLE-ACCEPTANCE.md`.
 
+### Fix: suites could not send orders (2026-12-21)
+
+- A suite run (including learning mode) refused every order before sending: the ticket's authorization asks the running test whether it may still send, and the suite object had no such check, so authorization failed with nothing sent (owner run 2026-12-21: both ORDER-07 scenarios stopped at submission, no orders in TopstepX). The suite now answers for the scenario that is running and refuses between scenarios, while paused and after a stop. A real-engine regression test wires authorization exactly like the ticket. Unrecognised preview/submission refusals are now reported as `preview-unclassified` / `submission-unclassified` instead of a blank reason.
+
 ### Developer tools toggle and debug cleanup (2026-12-18)
 
 - Settings → Preferences → **Show developer tools** (saved per user with the display preferences, default off; older saved preferences read as off). When off, RR hides the Automated Practice test panel (unless a test is running), the Compact position brackets experiment (unless it is on), Inspect provider order evidence, Order latency details, the Live connection Diagnostics section, the Practice device check and Settings' Analyze stored trades. Trading Diagnostics stays in the Live settings menu.
