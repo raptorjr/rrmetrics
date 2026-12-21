@@ -1822,3 +1822,7 @@ Owner-requested refinement: add matching Trades CSV directly in the new-account 
 ### Compact CSV account tiles (2026-12-21)
 
 Owner-directed layout refinement: responsive narrow account tiles with accent selection (no Selected label), top-right gear popup for all settings/review/history, direct CSV selection or drop for existing accounts, and compact actionable status. Closing preserves staging and folder monitoring; account switching and file history confirmation remain guarded. New-account wizard and all backend contracts unchanged. See `docs/csv-import.md`.
+
+### Separate CSV account settings and import review (2026-12-21)
+
+The gear now opens only account-scoped folder/cost settings and saved file history, with section help behind question marks and one account heading. File selection/drop on the tile opens the separate import review, where missing fee/cost questions and diagnostics belong. Pending/rejected staging remains reopenable via the tile's review action; close preserves staging and monitoring. No importer, journal, server endpoint or provider rules changed. See `docs/csv-import.md`.
