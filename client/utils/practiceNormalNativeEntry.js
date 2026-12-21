@@ -69,6 +69,32 @@ function coordinatedNativeRequest(state,amount){
  const bookKey=nativeCloseBookKey(p,state.orders);
  return bookKey?{positionId:p.providerId,bookKey,...(amount===p.quantity?{quantity:amount}:{retireTargetId:pairs[0].tp.providerId})}:null;
 }
+// Owner decision 2026-12-21: dragging a TP or SL line past the market means
+// "get out now". TopstepX clamps a marketable limit to the last price, so a
+// TP amendment is not a guaranteed exit. Route the dragged quantity to the
+// accepted coordinated market exit instead: the whole position, or the one
+// native pair that owns the dragged level (farthest opposite child first).
+function crossMarketExitRequested(intent,direction,mark){
+ if(!intent||!['target','stop'].includes(intent.exitKind)||!['long','short'].includes(direction)||!Number.isFinite(intent.price)||!Number.isFinite(mark)||mark<=0)return false;
+ const below=intent.price<=mark,above=intent.price>=mark;
+ return intent.exitKind==='target'?(direction==='long'?below:above):(direction==='long'?above:below);
+}
+function coordinatedCrossMarketRequest(state,intent){
+ const p=state?.position;
+ if(!p||!crossMarketExitRequested(intent,p.direction,state.price))return null;
+ const amount=intent.moveQuantity;
+ if(!Number.isSafeInteger(amount)||amount<1||amount>p.quantity)return {error:'quantity'};
+ if(amount===p.quantity){const full=coordinatedNativeRequest(state,amount);return full?{request:full}:{error:'unsupported'};}
+ const base=coordinatedNativeRequest(state,amount);
+ if(!base?.retireTargetId)return {error:'unsupported'};
+ const pairs=nativeClosePairs(state),tick=state.spec?.tickSize,key=intent.exitKind==='target'?'tp':'sl';
+ const at=v=>Math.abs(v-intent.previousPrice)<=tick*1e-6;
+ const dir=p.direction==='long'?1:-1;
+ // Pairs come farthest stop first. For a stop drag, prefer the farthest target.
+ const ordered=key==='tp'?pairs:[...pairs].sort((a,b)=>dir*(b.tp.rawPrice-a.tp.rawPrice)||a.tp.providerId-b.tp.providerId);
+ const pair=ordered.find(g=>at(g[key].rawPrice));
+ return pair?{request:{...base,retireTargetId:pair.tp.providerId}}:{error:'book'};
+}
 function coordinatedNativeDraft(state,draft){
  if(!state?.entryReady||!state.position||!['long','short'].includes(draft?.direction)||draft.direction===state.position.direction||draft.type!=='market')return null;
  return coordinatedNativeRequest(state,draft.quantity);
@@ -94,4 +120,4 @@ function nativeCloseState(context,price){
  if(!p||!Array.isArray(context.orders)||![1,2].includes(p.type)||p.accountId!==context.accountId||p.contractId!==context.contractId||context.orders.some(o=>o.accountId!==context.accountId||o.contractId!==context.contractId||![0,1].includes(o.side)))return null;
  return {position:{providerId:p.id,direction:p.type===1?'long':'short',quantity:p.size,entryPrice:p.averagePrice},orders:context.orders.map(o=>({providerId:o.id,parentOrderId:o.parentOrderId,linkedOrderId:o.linkedOrderId,providerType:o.type,providerStatus:o.status,direction:o.side===0?'long':'short',quantity:o.size,fillVolume:o.fillVolume,rawPrice:o.type===1?o.limitPrice:o.stopPrice})),price,spec:{tickSize:context.tickSize}};
 }
-module.exports={nativeEntryAction,validNativeEntryPreference,nativeCloseUnitAction,nativeCloseRequest,nativeCloseState,nativeCloseBookKey,coordinatedNativeRequest,coordinatedNativeDraft,nativeTicketDraftError};
+module.exports={nativeEntryAction,validNativeEntryPreference,nativeCloseUnitAction,nativeCloseRequest,nativeCloseState,nativeCloseBookKey,coordinatedNativeRequest,coordinatedNativeDraft,nativeTicketDraftError,crossMarketExitRequested,coordinatedCrossMarketRequest};
