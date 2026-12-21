@@ -35,7 +35,10 @@ test('exact pending and activated bracket children must agree on identities, sta
  assert.equal(match({body:trailBody,children:[{...stop,type:5,trailPrice:1},target]}),false);
  assert.equal(match({body:trailBody,children:[{...stop,type:5,trailPrice:-2},target]}),false);
  assert.equal(match({body:trailBody,children:[{...stop,type:5,trailPrice:3779},target]}),false);
- assert.equal(match({body:trailBody,parent:filled,children:[{...stop,type:5,status:6,trailPrice:1},{...target,status:1,limitPrice:3782.2}]}),true);
+ // VARIANT (signed): a filled parent's working trailing child uses the same signed
+ // distance as a suspended one; the unsigned value no longer verifies a Sell child.
+ assert.equal(match({body:trailBody,parent:filled,children:[{...stop,type:5,status:6,trailPrice:-1},{...target,status:1,limitPrice:3782.2}]}),true);
+ for(const trailPrice of [1,null,0,-2,10])assert.equal(match({body:trailBody,parent:filled,children:[{...stop,type:5,status:6,trailPrice},{...target,status:1,limitPrice:3782.2}]}),false);
 });
 test('active trail edit is allowed only with explicit complete native pair and matching net exposure',()=>{
  const p={id:55,accountId,contractId,type:1,size:2,averagePrice:3780};

@@ -403,7 +403,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  const requestChartExecutions=useCallback((body,signal)=>liveRequest('journal-chart-executions',null,{...body,connectionId},signal),[connectionId]);
  const requestJournalHistory=useCallback((body,signal)=>liveRequest('journal-history',null,{...body,connectionId},signal),[connectionId]);
  const onChartStatus=useCallback(value=>setStates(old=>old[connectionId]&&old[connectionId].marketStream!==value?{...old,[connectionId]:{...old[connectionId],marketStream:value}}:old),[connectionId]);
- const readMarketStream=useCallback((ids,signal,onBatch,view)=>readMarketEvents(null,connectionId,ids,signal,onBatch,fetch,{continuity:true,view,snapshotMinutes:1440}),[connectionId]);
+ const readMarketStream=useCallback((ids,signal,onBatch,view)=>readMarketEvents(null,connectionId,ids,signal,onBatch,fetch,{continuity:true,view,snapshotMinutes:1440,preferSocket:true}),[connectionId]);
  const releaseMarketStream=useCallback(view=>releaseMarketView(connectionId,view),[connectionId]);
  const onStreamRevoked=useCallback(error=>{if(error?.deviceAuthRequired){verificationRequired();return;}pauseProvider(connectionId,'Provider session unavailable — waiting for journal authentication');void refreshConnections();},[connectionId,stopProvider]);
  const refresh=()=>{const s=sessions.current.get(connectionId);if(s)invalidate(s);};

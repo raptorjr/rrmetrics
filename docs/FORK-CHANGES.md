@@ -4,6 +4,39 @@
 - Identical bytes (even renamed) reuse the existing batch; overlapping distinct files can support the same record. Existing pre-tracking source records are protected, not assigned invented file histories.
 - Existing trade identities, exact execution matching and fees remain unchanged. A verified CSV-first exact API match now records an identity alias; subsequent full and append-only journal projection resolves the canonical API key to the original journal row, preserving annotations and blocking conflicting native rows. See [CSV import](csv-import.md) for limits and current behavior. The internal read-only TopstepX batch evidence planner now verifies memberships and reconstructs surviving canonical records for a proposed exclusion or restore, without changing journal rows or batch status. Transactional TopstepX exclusion/restore endpoints now re-prove journal effects, preserve independent API rows, refuse ambiguous or protected changes, and apply status plus journal updates atomically. Saved CSV files now shows persistent, selected-account file history in the TopstepX CSV provider panel. The themed Remove/Restore dialog displays the server-proved journal impact, requires explicit confirmation (including remembered fee interpretation when requested), and refreshes journal/history after success. Staged-only history is labelled separately. Stale or failed actions require fresh preview; originals, independently supported records and protected legacy history remain safe. TradeZella and legacy import behavior are unchanged.
 
+## PERF-07: versioned app bundle may be cached under device access
+
+- Owner decision (2026-12-19): keep everything secure that needs to be, but let the app code be cached. With passkey device access enabled, the device gate still sets `no-store, private` on every response except one: a `200` response created by `staticAssets` for an exact `?v=<content hash>` match of `/assets/*.js|css`, which keeps `private, max-age=31536000, immutable`.
+- The exception is identity-tracked (a `WeakSet` of responses created by the asset middleware), not header-based: a handler that sets the same Cache-Control text, any API response, the pages, uploads, unversioned or stale-version asset URLs all stay `no-store`. A device session is still required to fetch the files; a new release changes the hash, so the browser fetches the new bundle once.
+- What is cached is application code built from the public repository, never journal, account or provider data.
+- Benchmark (sandbox, stand-in bundle): reload on a warm server 668 -> 4.7 KB (page only); first load unchanged.
+
+## PERF-06: compressed, content-versioned app bundles
+
+- `middleware/static-assets.ts` serves `/assets/*.js` and `*.css`: each file is compressed once per build (gzip 9 at once, brotli 11 in the background from server start; a request right after a start or rebuild waits up to 2 s for gzip instead of sending the raw file), with `ETag` and `Vary: Accept-Encoding`. Before, the 4.79 MB app bundle and 101 KB stylesheet were sent uncompressed with no caching headers on every page load.
+- `trades.html` / `device-access.html` bundle and stylesheet links get `?v=<content hash>`; a matching URL is marked `private, max-age=31536000, immutable`, any other `private, no-cache`; `/trades` itself is `private, no-cache`.
+- **Unchanged security policy**: while passkey device access is enabled, the device gate still replaces Cache-Control with `no-store` on every response (deliberate). Then the browser keeps nothing between loads and only the compression applies (~4.9 MB -> ~0.8-1.1 MB per load). Allowing the versioned bundle to be cached is an owner decision.
+- `npm test` now also runs `server/src/middleware/*.test.ts` (previously never run, including `local-timing.test.ts` and PERF-04's `compress-json.test.ts`).
+- `scripts/device-auth-preview.cjs` routes match versioned bundle URLs (`appBundle.js*`).
+- Communication benchmark: app first load and reload (browser rules: no-store = download again; otherwise Cache-Control / ETag); the Babylon workflow builds both checkouts. Sandbox, stand-in 4.8 MB bundle: 4899 -> 1082 KB per load (gzip; brotli once warm is smaller).
+- Benchmark noise floors: readiness rows ±1 s (where the scheduled 10 s read falls), KB rows 10 KB.
+
+## PERF-05: market events over WebSocket
+
+- The Live chart market stream now prefers a WebSocket (`/api/live/market-events-ws`), the same design the account stream has used since COMM-04: the upgrade passes the existing same-origin and Live authorization gate (`relay-probe-authorize`), the browser sends one subscription message (the same body as the SSE request), and the server replays it in-process as the normal `/api/live/market-events` SSE request through every Hono gate, forwarding each frame as one WebSocket message. Separate capacity (16 sockets), 4 KB subscription limit, 8 MB frame limit for the 24 h continuity baseline.
+- Why: on the real Babylon path SSE showed burst stalls (COMM-03b: p95 273 ms vs 97 ms for WebSocket, 8 of 32 burst-second frames delayed > 200 ms on SSE, none on WebSocket). The account stream already moved; market data did not.
+- Fallback: if the socket fails before its first frame the browser uses SSE, and keeps SSE for 5 minutes before trying the socket again. After a frame was published a failure is reported to the caller (which restarts), never spliced onto a second stream. Explicit denials (4xx) are reported, not retried on SSE.
+- Fix found by the benchmark: the diagnostics relay-probe socket rejected every WebSocket upgrade except the account relay's path with 403; it now also leaves the market relay path alone.
+- In-process market relay requests are added to the existing identity-tracked relay origin exception (`matchesInternalUserRelayOrigin`), scoped to the exact path.
+- Communication benchmark: the simulated tab uses the market WebSocket with SSE fallback and reports the transport (before: sse, after: websocket); on loopback latency is equal, as expected — the gain is on the real proxy/network path.
+
+## PERF-04: compressed JSON API responses
+
+- `middleware/compress-json.ts` (on `/api/*`) brotli-compresses JSON responses of 1 KB or more when the browser offers it (gzip otherwise). The decoded body is identical, so no client logic changes. Event streams (SSE), WebSocket upgrades, already-encoded and small responses are untouched, so ticks and relay frames are never buffered.
+- Why: each managed account payload repeats the rolling trade history four times (`history`, `histories` and both inside `managedView`) and is resent about every 5 s. With a 200-leg trading day one payload is ~326 KB; brotli (quality 4, ~0.6 ms) makes it ~5 KB.
+- Communication benchmark (sandbox, 200 trade legs): browser traffic 4793 -> 149 KB/min (account mirror 3842 -> 81 KB/min, chart history 899 -> 14 KB/min); everything else unchanged. If Nginx Proxy Manager already gzipped proxied responses, the real saving is smaller (gzip gives ~25 KB per payload) but brotli is still ~5x smaller.
+- Benchmark: the fake account now has a realistic trading day (`--trade-legs`, default 200) and the simulated browser offers compression and counts wire bytes.
+
 ## PERF-03: Live stream reliability measurement (shadow check)
 
 - Observation only: nothing shown, nothing "current" and nothing tradable changes. Purpose: evidence for whether the 15 s REST freshness rule could safely be relaxed while the User Hub stream is healthy.
@@ -1687,6 +1720,26 @@ The active complete one/two-unit Micro Gold native OCO chart exposes the normal 
 
 - The Automated Practice test panel also accepts an `rr-practice-suite-v1` suite: 2–6 reviewed scenarios of one mode, run in order with one Run once, stopping at the first that does not pass. Each scenario uses the unchanged single-scenario runner and safeguards; no new operation, retry, skip, resume or cleanup. A filled trailing bracket may only be last. The saved last test (owner preference) accepts a suite source up to 24,000 characters and a strictly whitelisted suite result; a single scenario keeps its 8,000-character limit. See `docs/ORDER-LIFECYCLE-ACCEPTANCE.md`.
 
+### Strict distances for triggered stop entries (2026-12-21)
+
+- `bracketStopTrigger` now verifies, by owner approval from ORDER-09 evidence:
+  - TP exactly at the fill ± target ticks.
+  - Fixed SL exactly at the fill ∓ stop ticks.
+  - Trailing SL with the signed requested distance, and a live level between the fill and at most 3 ticks beyond the requested distance.
+- Anything else stops with `trigger-distance-mismatch` and records its evidence.
+
+### Fix: learning-mode flat check waits for the account to refresh (2026-12-21)
+
+- The check now also requires two flat passes about 3 s apart, because a late account refresh 0.6 s after a passed check refused the next order (nothing was sent). After the owner closed orders in TopstepX, RR's Live account was briefly not ready (managed revision), and Continue refused without reading. The read-only flat check now retries about once a second for up to 20 s, sending nothing, and still stops for good if the account is not flat. The pause message now names a stop order that did not trigger and is still working.
+
+### Triggered native stop entry scenario (2026-12-21)
+
+- New Practice discovery scenario `bracketStopTrigger` (ORDER-09): one native stop entry 3–20 ticks from the market with fixed or trailing SL and TP. RR verifies the pending bracket like ORDER-06, then only reads the account (about once a second, up to 5–40 s) until it triggers. It records tick-only facts: slippage, and where the children sit relative to the fill and to the trigger price. It passes when the position is protected by both children of that parent. Distances are recorded, not judged. No retry, cancel or cleanup; the open position or the untriggered order is the owner's to close. Allowed in suites and learning mode. The saved-scenario server whitelist was extended for it.
+
+### Fix: suites could not send orders (2026-12-21)
+
+- A suite run (including learning mode) refused every order before sending: the ticket's authorization asks the running test whether it may still send, and the suite object had no such check, so authorization failed with nothing sent (owner run 2026-12-21: both ORDER-07 scenarios stopped at submission, no orders in TopstepX). The suite now answers for the scenario that is running and refuses between scenarios, while paused and after a stop. A real-engine regression test wires authorization exactly like the ticket. Unrecognised preview/submission refusals are now reported as `preview-unclassified` / `submission-unclassified` instead of a blank reason.
+
 ### Developer tools toggle and debug cleanup (2026-12-18)
 
 - Settings → Preferences → **Show developer tools** (saved per user with the display preferences, default off; older saved preferences read as off). When off, RR hides the Automated Practice test panel (unless a test is running), the Compact position brackets experiment (unless it is on), Inspect provider order evidence, Order latency details, the Live connection Diagnostics section, the Practice device check and Settings' Analyze stored trades. Trading Diagnostics stays in the Live settings menu.
@@ -1743,3 +1796,12 @@ A stop dragged to the wrong side of the market on the phone was rejected by the 
 
 - New Practice-only automated scenario `bracketPairEntry → legResize → legExit`: one two-contract native OCO pair, resize its TP to one contract, then fill that contract, recording whether TopstepX keeps, reduces, replaces or cancels the linked stop. Fixed outcome classes; no retry or cleanup, the owner closes the rest in TopstepX. See ORDER-LIFECYCLE-ACCEPTANCE.md ORDER-08.
 - The "never resize linked protection" guard is unchanged for the normal chart, ticket and non-Practice paths; the single runner-only exception is isolated in `client/utils/practiceLegDiscovery.js`.
+
+## Stuck Practice lock: ended orders and server-verified release (incident 2026-12-21)
+
+- **Cause.** On 18 Dec the phone's stale view still showed a 5-contract position and its stop after the account had gone flat. Dragging that stop sent a modify for an order that had already ended; TopstepX rejected it (errorCode 3). The rejected-modify check from #230 only accepted "still working and unchanged", and flat recovery required the order to have ended *after* the change was sent, so neither Verify nor Recover could ever settle it. The phone kept its unresolved record and re-took the shared reservation on every attempt, blocking the desktop; manual SQL removed only the server row.
+- **Verify order outcome** now also settles an explicitly rejected modify when the exact original order (same id, account, contract, type, side) is terminal at the provider and the locked contract is flat with no working orders (`modify-rejected-order-ended`). The automatic one-time check after a rejection uses the same rule, so this case clears itself once the device is connected. Lost replies and HTTP/transport errors are not eligible.
+- **Recover after closing in TopstepX** for a modify no longer requires the order to have ended after the change; a valid terminal timestamp is still required, with the existing identity, size and flat checks.
+- **Server-verified release.** The reservation route releases a lock when it is at least 2 minutes old and the latest complete server account read (started at least 30 s after the lock was taken, received within the last 30 s, full order coverage, no read error) shows no open position and no working or suspended order on the locked contract. Read-only, no provider call; it runs when any RR device checks the lock. Any incomplete, stale or non-flat read keeps the lock. Constants are in `server/src/db/practice-reservation.ts`.
+- **Visible reasons.** Verify/Recover errors and results now appear inside the "Practice submissions locked" box instead of below the order buttons, and a button that cannot run says why. The other-device banner explains the automatic release.
+- **Not changed:** no extra pre-send provider read before a drag (it would delay every modify); a rejected change to an ended order now clears automatically instead. `server/src/db/*.test.ts` is now part of `npm test`.

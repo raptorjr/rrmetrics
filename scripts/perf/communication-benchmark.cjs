@@ -16,6 +16,7 @@
 'use strict';
 const {spawn,spawnSync}=require('node:child_process');
 const fs=require('node:fs');
+const zlib=require('node:zlib');
 const http=require('node:http');
 const net=require('node:net');
 const os=require('node:os');
@@ -29,12 +30,13 @@ const HERE=__dirname;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 function parseArgs(argv){
- const args={checkouts:[],active:120,idle:90,out:null,markdown:null};
+ const args={checkouts:[],active:120,idle:90,out:null,markdown:null,tradeLegs:200};
  for(let i=0;i<argv.length;i++){
   const a=argv[i],v=argv[i+1];
   if(a==='--checkout'){const [label,dir]=v.split('=');if(!label||!dir)throw Error('--checkout label=path');args.checkouts.push({label,dir:path.resolve(dir)});i++;}
   else if(a==='--active-seconds'){args.active=Number(v);i++;}
   else if(a==='--idle-seconds'){args.idle=Number(v);i++;}
+  else if(a==='--trade-legs'){args.tradeLegs=Number(v);i++;}
   else if(a==='--out'){args.out=v;i++;}
   else if(a==='--markdown'){args.markdown=v;i++;}
   else throw Error('Unknown argument '+a);
@@ -47,7 +49,8 @@ const quantile=(values,q)=>{if(!values.length)return null;const s=[...values].so
 const round=v=>v==null?null:Math.round(v*10)/10;
 
 function client(port,cookie){
- const headers=extra=>({Origin:SITE.origin,Host:SITE.host,'Sec-Fetch-Site':'same-origin',Cookie:cookie,'Content-Type':'application/json',...extra});
+ // Like a browser: offer compression; byte counts are what travels on the wire.
+ const headers=extra=>({Origin:SITE.origin,Host:SITE.host,'Sec-Fetch-Site':'same-origin',Cookie:cookie,'Content-Type':'application/json','Accept-Encoding':'gzip, deflate, br',...extra});
  let requests=0,bytes=0;const byPath={};
  const count=(pathname,n,request)=>{const e=byPath[pathname]??={requests:0,bytes:0};e.bytes+=n;bytes+=n;if(request){e.requests++;requests++;}};
  function post(pathname,body,{signal}={}){
@@ -55,7 +58,7 @@ function client(port,cookie){
    const started=performance.now(),payload=JSON.stringify(body);
    const req=http.request({host:'127.0.0.1',port,path:pathname,method:'POST',headers:headers({'Content-Length':Buffer.byteLength(payload)}),signal},res=>{
     const chunks=[];res.on('data',c=>chunks.push(c));
-    res.on('end',()=>{const buf=Buffer.concat(chunks);count(pathname,buf.length,true);let json=null;try{json=JSON.parse(buf.toString('utf8'));}catch{}resolve({status:res.statusCode,json,bytes:buf.length,ms:performance.now()-started});});
+    res.on('end',()=>{const buf=Buffer.concat(chunks);count(pathname,buf.length,true);const enc=res.headers['content-encoding'];let json=null;try{const text=(enc==='br'?zlib.brotliDecompressSync(buf):enc==='gzip'?zlib.gunzipSync(buf):buf).toString('utf8');json=JSON.parse(text);}catch{}resolve({status:res.statusCode,json,bytes:buf.length,ms:performance.now()-started});});
     res.on('error',reject);
    });
    req.on('error',reject);req.end(payload);
@@ -81,7 +84,24 @@ function client(port,cookie){
    req.on('error',()=>resolve(null));req.end(payload);
   });
  }
- return {post,stream,stats:()=>({requests,bytes,byPath})};
+ // WebSocket relay (as the client prefers it); resolves 'unavailable' if the
+ // upgrade or subscription fails before the first frame, so the caller can fall back.
+ function socket(pathname,body,onFrame,signal){
+  const WS=require('ws');
+  return new Promise(resolve=>{
+   let frames=0,done=false;const finish=v=>{if(!done){done=true;resolve(v);}};
+   const ws=new WS('ws://127.0.0.1:'+port+pathname,{origin:SITE.origin,headers:{Host:SITE.host,Cookie:cookie}});
+   const abort=()=>{try{ws.close();}catch{}finish(frames?'closed':'aborted');};
+   signal.addEventListener('abort',abort,{once:true});
+   ws.on('open',()=>{count(pathname,0,true);ws.send(JSON.stringify(body));});
+   ws.on('message',data=>{frames++;count(pathname,data.length,false);let json=null;try{json=JSON.parse(data.toString());}catch{}onFrame(json,performance.now());});
+   ws.on('unexpected-response',(_q,res)=>{if(process.env.RR_BENCH_TRACE)process.stderr.write('market socket HTTP '+res.statusCode+'\n');res.resume();finish('unavailable');});
+   ws.on('close',(code)=>{if(process.env.RR_BENCH_TRACE)process.stderr.write('market socket close '+code+' frames '+frames+'\n');});
+   ws.on('error',()=>finish(frames?'closed':'unavailable'));
+   ws.on('close',()=>finish(frames?'closed':'unavailable'));
+  });
+ }
+ return {post,stream,socket,stats:()=>({requests,bytes,byPath})};
 }
 function tradePrices(value,contractId,out=[]){
  if(Array.isArray(value)){for(const v of value)tradePrices(v,contractId,out);return out;}
@@ -97,9 +117,31 @@ function restCalls(calls,from,to){
  return {total,perMinute:round(total/minutes),accountMirrorPerMinute:round(sum(MIRROR_ROUTES)/minutes),chartPerMinute:round(sum(['History/retrieveBars','Contract/available','Contract/searchById'])/minutes),byRoute:Object.fromEntries(Object.entries(byRoute).sort().map(([k,v])=>[k,round(v/minutes)]))};
 }
 
-async function runCheckout({label,dir},{active,idle}){
+function rawGet(port,pathname,headers){
+ return new Promise((resolve,reject)=>{const q=http.get({host:'127.0.0.1',port,path:pathname,headers},res=>{const chunks=[];res.on('data',d=>chunks.push(d));res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,body:Buffer.concat(chunks)}));});q.on('error',reject);});
+}
+async function appLoad(port,cookie){
+ const base={Host:SITE.host,Cookie:cookie,'Accept-Encoding':'gzip, deflate, br'};
+ const page=await rawGet(port,'/trades',base);
+ if(page.status!==200)return null;
+ const enc=page.headers['content-encoding'],html=(enc==='br'?zlib.brotliDecompressSync(page.body):enc==='gzip'?zlib.gunzipSync(page.body):page.body).toString();
+ const urls=[...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+\.(?:js|css)(?:\?[^"]*)?)"/g)].map(m=>m[1]))];
+ const first=[];
+ for(const url of urls){const r=await rawGet(port,url,base);if(r.status!==200)return null;first.push({url,bytes:r.body.length,cache:r.headers['cache-control']??'',etag:r.headers.etag??null,lastModified:r.headers['last-modified']??null});}
+ let reload=page.body.length;
+ for(const f of first){
+  // As a browser: no-store = download again, no revalidation.
+  if(/\bno-store\b/.test(f.cache)){const r=await rawGet(port,f.url,base);reload+=r.body.length;continue;}
+  if(/\bimmutable\b/.test(f.cache)||/max-age=(\d+)/.test(f.cache)&&Number(/max-age=(\d+)/.exec(f.cache)[1])>0)continue;
+  const cond=f.etag?{'If-None-Match':f.etag}:f.lastModified?{'If-Modified-Since':f.lastModified}:{};
+  const r=await rawGet(port,f.url,{...base,...cond});reload+=r.body.length;
+ }
+ const kb=n=>Math.round(n/102.4)/10;
+ return {firstKB:kb(page.body.length+first.reduce((n,f)=>n+f.bytes,0)),reloadKB:kb(reload),assets:first.map(f=>({url:f.url.replace(/\?.*$/,''),kb:kb(f.bytes),cache:f.cache||'none'}))};
+}
+async function runCheckout({label,dir},{active,idle,tradeLegs}){
  if(!fs.existsSync(path.join(dir,'server/src/node.ts')))throw Error(label+': not an RR Metrics checkout: '+dir);
- const fake=await startFakeTopstepX();
+ const fake=await startFakeTopstepX({tradeLegs});
  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'rr-bench-'));
  const env={...process.env,DATA_DIR:dataDir,RR_DEVICE_ORIGIN:SITE.origin,RR_BENCH_PROVIDER:fake.origin,NODE_ENV:'production'};
  let server=null;
@@ -117,8 +159,12 @@ async function runCheckout({label,dir},{active,idle}){
    if(ok)break;if(i>150)throw Error(label+': server did not start');await sleep(200);
   }
   const c=client(port,cookie),stop=new AbortController(),signal=stop.signal;
+
   const activeFrom=Date.now();
-  const result={label,checkout:dir,activeSeconds:active,idleSeconds:idle};
+  const result={label,checkout:dir,activeSeconds:active,idleSeconds:idle,tradeLegs};
+  // 0. App load like a browser: first visit, then a reload that honours
+  // Cache-Control and revalidates with ETag. Needs a built checkout.
+  result.appLoad=await appLoad(port,cookie);
   // 1. Enroll the managed account mirror, as the Live page does on open.
   const enroll=await c.post('/api/live/mirror',{connectionId,managed:true,enroll:true,transport:'websocket'});
   result.enroll={status:enroll.status,ms:round(enroll.ms)};
@@ -133,6 +179,7 @@ async function runCheckout({label,dir},{active,idle}){
     const r=await c.post('/api/live/mirror',{connectionId,managed:true,transport:'websocket',...(knownVersion?{knownVersion}:{})},{signal}).catch(()=>null);
     if(!r)break;n++;
     if(r.json?.unchanged!==true&&r.json?.managedVersion){changed++;knownVersion=r.json.managedVersion;}
+    if(process.env.RR_BENCH_DUMP&&r.json?.unchanged!==true&&r.json?.managedSnapshot)fs.writeFileSync(process.env.RR_BENCH_DUMP,JSON.stringify(r.json));
     await sleep(r.status===429?Math.max(1000,r.json?.retryAfterMs??1000):(r.json?.nextPollMs??1000));
    }
    return {requests:n,fullPayloads:changed};
@@ -168,7 +215,7 @@ async function runCheckout({label,dir},{active,idle}){
   result.charts={markets:loads.length,allLoadedMs:round(Math.max(...loads.map(l=>l.doneAt))-chartStarted),throttled429:throttled,statuses:loads.map(l=>l.status)};
   // 5. Market stream for one contract: match unique trade prices to emission.
   const contractId=CONTRACTS[0].id,latencies=[];let connectedAt=null;const seen=new Set();
-  const market=c.stream('/api/live/market-events',{connectionId,contractIds:[contractId],transport:'websocket'},(frame,at)=>{
+  const onMarketFrame=(frame,at)=>{
    if(frame?.status==='connected'&&connectedAt===null){connectedAt=at;return;}
    if(connectedAt===null)return;
    for(const price of tradePrices(frame,contractId)){
@@ -176,12 +223,21 @@ async function runCheckout({label,dir},{active,idle}){
     const emitted=fake.emitted.find(e=>e.contractId===contractId&&e.price===price);
     if(emitted&&emitted.at>=connectedAt)latencies.push(at-emitted.at);
    }
-  },signal);
+  };
+  // Like the client: market WebSocket first, SSE when it is unavailable.
+  let marketTransport='websocket';
+  const market=c.socket('/api/live/market-events-ws',{connectionId,contractIds:[contractId]},onMarketFrame,signal).then(r=>{
+   if(r!=='unavailable'||signal.aborted)return r;
+   marketTransport='sse';connectedAt=null;
+   return c.stream('/api/live/market-events',{connectionId,contractIds:[contractId],transport:'websocket'},onMarketFrame,signal);
+  });
   // Stream shadow check: one fixture order announced on the User Hub, one
   // whose event is dropped. Only the dropped one may be reported as missed.
   let fixtures=null;
   if(active>=75){await sleep(Math.max(0,activeFrom+20_000-Date.now()));fixtures={announced:fake.fixtureOrder({announce:true}),dropped:fake.fixtureOrder({announce:false})};}
   await sleep(Math.max(0,activeFrom+active*1000-Date.now()));
+  // Reload on a server that has been running a while (maximum brotli ready).
+  const later=result.appLoad?await appLoad(port,cookie):null;if(later)result.appLoad.reloadKB=later.reloadKB;
   const activeTo=Date.now();
   stop.abort();
   const [pollStats,firstBaseline]=await Promise.all([poll,baseline,relay,market]);
@@ -189,7 +245,7 @@ async function runCheckout({label,dir},{active,idle}){
   result.providerActive=restCalls(fake.calls,activeFrom,activeTo);
   const accepted=baselines.filter(b=>b.accepted).map(b=>b.ms);
   result.baseline={firstMs:round(firstBaseline),reads:baselines.length,accepted:accepted.length,medianMs:round(quantile(accepted,0.5)),p95Ms:round(quantile(accepted,0.95)),maxMs:round(accepted.length?Math.max(...accepted):null)};
-  result.marketTicks={samples:latencies.length,medianMs:round(quantile(latencies,0.5)),p95Ms:round(quantile(latencies,0.95)),maxMs:round(latencies.length?Math.max(...latencies):null)};
+  result.marketTicks={transport:marketTransport,samples:latencies.length,medianMs:round(quantile(latencies,0.5)),p95Ms:round(quantile(latencies,0.95)),maxMs:round(latencies.length?Math.max(...latencies):null)};
   result.client={requestsPerMinute:round(clientStats.requests/activeMinutes),kilobytesPerMinute:round(clientStats.bytes/1024/activeMinutes),managedPolls:pollStats.requests,byPath:Object.fromEntries(Object.entries(clientStats.byPath).map(([k,v])=>[k,{requestsPerMinute:round(v.requests/activeMinutes),kilobytesPerMinute:round(v.bytes/1024/activeMinutes)}])),fullPayloads:pollStats.fullPayloads,relayFrames:relayFrames.count};
   // 6. Tab closed without an explicit stop: what keeps running on its own?
   const idleFrom=Date.now();
@@ -221,6 +277,8 @@ async function runCheckout({label,dir},{active,idle}){
 }
 
 const METRICS=[
+ ['App first load (KB)','appLoad.firstKB','lower'],
+ ['App reload, warm server (KB)','appLoad.reloadKB','lower'],
  ['Provider calls/min, tab open','providerActive.perMinute','lower'],
  ['… account mirror, tab open','providerActive.accountMirrorPerMinute','lower'],
  ['… charts/archive, tab open','providerActive.chartPerMinute','lower'],
@@ -231,6 +289,7 @@ const METRICS=[
  ['Fast baseline median (ms)','baseline.medianMs','lower'],
  ['Fast baseline p95 (ms)','baseline.p95Ms','lower'],
  ['Fast baselines accepted','baseline.accepted','higher'],
+ ['Market stream transport','marketTicks.transport','none'],
  ['Market tick median (ms)','marketTicks.medianMs','lower'],
  ['Market tick p95 (ms)','marketTicks.p95Ms','lower'],
  ['Three charts loaded (ms)','charts.allLoadedMs','lower'],
@@ -252,7 +311,8 @@ function markdown(results){
    const d=vals[1]-vals[0],pct=vals[0]?Math.round(d/vals[0]*100):null;
    // Up to ~5 % run-to-run noise was seen between identical commits; flag only >=10 %.
    // …and ignore tiny absolute moves (sub-5 ms timings, sub-100 ms load times).
-   const floor=/tick/i.test(name)?5:/\(ms\)/.test(name)?100:0;
+   // Readiness depends on where the scheduled 10 s read falls: ±1 s between identical runs.
+   const floor=/tick/i.test(name)?5:/ready after/i.test(name)?1000:/\(ms\)/.test(name)?100:/\(KB\)/.test(name)?10:0;
    const meaningful=(vals[0]?Math.abs(d/vals[0])>=0.10:d!==0)&&Math.abs(d)>=floor;
    const good=!meaningful?' ≈':(better==='lower'?d<0:d>0)?' ✅':' ⚠️';
    change=' | '+(d>0?'+':'')+round(d)+(pct===null?'':' ('+(pct>0?'+':'')+pct+'%)')+good;
@@ -261,7 +321,7 @@ function markdown(results){
  });
  const routes=results.map(r=>'**'+r.label+'** tab open: '+Object.entries(r.providerActive.byRoute).map(([k,v])=>k+' '+v).join(', ')+' · tab closed: '+(Object.entries(r.providerIdle.byRoute).map(([k,v])=>k+' '+v).join(', ')||'none'));
  const traffic=results.map(r=>'**'+r.label+'** '+Object.entries(r.client.byPath).map(([k,v])=>k.replace('/api/live/','')+' '+v.requestsPerMinute+' req, '+v.kilobytesPerMinute+' KB').join(' · '));
- return ['### RR Metrics communication benchmark','',`Fake TopstepX on loopback, ${results[0].activeSeconds} s with a Live tab open, then ${results[0].idleSeconds} s after it closed. Same scenario for every checkout.`,'',head,sep,...rows,'','Provider calls per minute by route:','',...routes.map(r=>'- '+r),'','Browser traffic per minute by endpoint:','',...traffic.map(r=>'- '+r),''].join('\n');
+ return ['### RR Metrics communication benchmark','',`Fake TopstepX on loopback with ${results[0].tradeLegs} trade legs in the last 24 h, ${results[0].activeSeconds} s with a Live tab open, then ${results[0].idleSeconds} s after it closed. Same scenario for every checkout.`,'',head,sep,...rows,'','Provider calls per minute by route:','',...routes.map(r=>'- '+r),'','Browser traffic per minute by endpoint:','',...traffic.map(r=>'- '+r),''].join('\n');
 }
 
 (async()=>{
