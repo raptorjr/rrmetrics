@@ -1,18 +1,42 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import Database from 'better-sqlite3';
-import {topstepAvailability} from './CsvImportAvailability';
+import {topstepAvailability,saveTopstepAvailability} from './CsvImportAvailability';
 
-test('CSV visibility defaults are owner-scoped and preserve existing workspaces',()=>{
+test('CSV preferences default safely, persist by owner/provider, and do not change journal evidence',()=>{
  const db=new Database(':memory:');
+ const schema=fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8');
  try{
-  db.exec(`CREATE TABLE topstep_csv_journals(user_id TEXT,source_name TEXT);
-   CREATE TABLE csv_provider_help(user_id TEXT,provider TEXT);
-   INSERT INTO topstep_csv_journals VALUES('established','Account');
-   INSERT INTO csv_provider_help VALUES('guided','topstepx'),('other','other-provider');`);
-  assert.deepEqual(topstepAvailability(db,'established'),{profile:'established',enabled:true});
-  assert.deepEqual(topstepAvailability(db,'guided'),{profile:'guided',enabled:true});
-  assert.deepEqual(topstepAvailability(db,'other'),{profile:'other',enabled:false});
-  assert.deepEqual(topstepAvailability(db,'new'),{profile:'new',enabled:false});
+  db.pragma('foreign_keys = ON');db.exec(schema);
+  const profile=db.prepare("INSERT INTO profiles(id,email,password_hash) VALUES(?,?, 'fixture')");
+  for(const id of ['established','guided','other','new'])profile.run(id,id+'@fixture.invalid');
+  db.exec(`INSERT INTO topstep_csv_journals(user_id,source_name,records_json,settings_json,links_json,updated_at)
+   VALUES('established','Account','[]','{}','{}','fixture');
+   INSERT INTO csv_provider_help(user_id,provider) VALUES('guided','topstepx'),('other','other-provider');
+   INSERT INTO csv_provider_settings(user_id,provider,enabled) VALUES('other','other-provider',1);`);
+  const before=db.prepare('SELECT * FROM topstep_csv_journals').all();
+  assert.equal(topstepAvailability(db,'established').enabled,true);
+  assert.equal(topstepAvailability(db,'guided').enabled,true);
+  assert.equal(topstepAvailability(db,'other').enabled,false);
+  assert.equal(topstepAvailability(db,'new').enabled,false);
+  assert.equal(saveTopstepAvailability(db,'established',{profile:'established',enabled:false}).enabled,false);
+  assert.equal(topstepAvailability(db,'established').enabled,false);
+  assert.equal(saveTopstepAvailability(db,'new',{profile:'new',enabled:true}).enabled,true);
+  assert.equal(topstepAvailability(db,'new').enabled,true);
+  assert.throws(()=>saveTopstepAvailability(db,'other',{profile:'new',enabled:false}),/Invalid/);
+  assert.throws(()=>saveTopstepAvailability(db,'new',{profile:'new',enabled:'false'}),/Invalid/);
+  assert.throws(()=>saveTopstepAvailability(db,'new',null),/Invalid/);
+  assert.equal(topstepAvailability(db,'new').enabled,true);
+  assert.equal(topstepAvailability(db,'other').enabled,false);
+  assert.deepEqual(db.prepare('SELECT * FROM topstep_csv_journals').all(),before);
+  assert.equal(db.prepare("SELECT enabled FROM csv_provider_settings WHERE user_id='other' AND provider='other-provider'").pluck().get(),1);
+  // Boot schema is idempotent and explicit false survives restart.
+  db.exec(schema);
+  assert.equal(topstepAvailability(db,'established').enabled,false);
+  assert.equal(saveTopstepAvailability(db,'established',{profile:'established',enabled:true}).enabled,true);
+  db.prepare("DELETE FROM profiles WHERE id='new'").run();
+  assert.equal(db.prepare("SELECT COUNT(*) FROM csv_provider_settings WHERE user_id='new'").pluck().get(),0);
  }finally{db.close();}
 });

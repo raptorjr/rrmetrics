@@ -48,7 +48,7 @@ async function run() {
       };
     }, {'orders.csv': orders(opening, partial, closing), 'trades.csv': trades});
     const origin = 'http://localhost:41735';
-    let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0;
+    let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0,importEnabled=null,settingWrites=0,failSetting=false;
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,quietAllSaved=false;
     const otherAccount='Other saved fixture account';
@@ -78,8 +78,13 @@ async function run() {
           return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#7185c7"/></svg>'});
         }
         if(pathname==='/api/csv/topstep/availability'){
-          if(route.request().method()!=='GET')errors.push('Unexpected availability write');
-          return route.fulfill({json:{profile:'fixture',enabled:!!savedSettings}});
+          if(route.request().method()==='POST'){
+            const body=route.request().postDataJSON();
+            if(body.profile!=='fixture'||typeof body.enabled!=='boolean')errors.push('Invalid CSV setting request');
+            if(failSetting){failSetting=false;return route.fulfill({status:400,json:{error:'Setting write failed'}});}
+            importEnabled=body.enabled;settingWrites++;
+          }else if(route.request().method()!=='GET')errors.push('Unexpected availability request');
+          return route.fulfill({json:{profile:'fixture',enabled:importEnabled??!!savedSettings}});
         }
         if(pathname==='/api/csv/topstep'){
           const activeFiles=batches.filter(b=>b.status==='active').length;
@@ -179,22 +184,13 @@ async function run() {
     assert.equal(await menuItem.count(),0);
     assert.equal(await page.getByRole('heading',{name:'New CSV account'}).count(),0);
     assert.equal(await page.getByRole('button',{name:'Import guide'}).count(),0);
-    await page.evaluate(()=>{
-      const write=Storage.prototype.setItem;
-      Storage.prototype.setItem=function(key,value){
-        if(key==='rrmetrics_csv_import_topstepx:fixture'){
-          Storage.prototype.setItem=write;
-          throw Error('Storage blocked');
-        }
-        return write.call(this,key,value);
-      };
-    });
+    failSetting=true;
     await checkbox.click();
     await page.getByRole('alert').getByText(/Could not save CSV import setting/).waitFor();
     assert.equal(await checkbox.isChecked(),false);
     assert.equal(await menuItem.count(),0);
-    await checkbox.check();await menuItem.waitFor();
-    assert.equal(await page.evaluate(()=>localStorage.getItem('rrmetrics_csv_import_topstepx:fixture')),'true');
+    await checkbox.click();await menuItem.waitFor();
+    assert.equal(importEnabled,true);
     assert.equal(await checkbox.isChecked(),true);
     assert.equal(await page.getByRole('heading',{name:'New CSV account'}).count(),0);
     const open=()=>menuItem.click();
@@ -434,9 +430,10 @@ async function run() {
     await hiddenDetails();
     await accountTile.getByText('Import review pending',{exact:true}).waitFor();
     await providerSettings.click();
-    await checkbox.uncheck();
+    await checkbox.click();
     await menuItem.waitFor({state:'detached'});
-    await checkbox.check();
+    await checkbox.click();
+    await menuItem.waitFor();
     await open();
     await accountTile.getByText('Import review pending',{exact:true}).waitFor();
     await openSettings(account);
@@ -796,7 +793,7 @@ async function run() {
     await providerSettings.click();
     await checkbox.waitFor();
     assert.equal(await checkbox.isChecked(),true);
-    await checkbox.uncheck();
+    await checkbox.click();
     await menuItem.waitFor({state:'detached'});
     assert.equal(await page.getByRole('heading',{name:'New CSV account'}).count(),0);
     await page.reload();
@@ -804,7 +801,8 @@ async function run() {
     await page.waitForFunction(()=>!document.querySelector('input[type=checkbox]').disabled);
     assert.equal(await checkbox.isChecked(),false);
     assert.equal(await menuItem.count(),0);
-    await checkbox.check();
+    await checkbox.click();
+    await menuItem.waitFor();
     await open();
     await accountCard.waitFor();
     await otherCard.waitFor();
@@ -812,8 +810,13 @@ async function run() {
     await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
     await closeSettings();
     assert.equal(writes,3);
-    assert.equal(await page.evaluate(()=>localStorage.getItem('rrmetrics_csv_import_topstepx:fixture')),'true');
-    await page.evaluate(()=>localStorage.removeItem('rrmetrics_csv_import_topstepx:fixture'));
+    assert.equal(importEnabled,true);
+    assert.equal(settingWrites,5);
+    await page.evaluate(()=>localStorage.clear()); // No device-local feature flag.
+    await page.reload();
+    await menuItem.waitFor();
+    assert.equal(await checkbox.isChecked(),true,'Server preference survives clearing browser storage');
+    importEnabled=null; // Existing journal with no prior explicit setting.
     await page.reload();
     await menuItem.waitFor();
     assert.equal(await checkbox.isChecked(),true,'Existing CSV accounts are visible by default');

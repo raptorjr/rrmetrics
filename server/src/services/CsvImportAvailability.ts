@@ -1,9 +1,18 @@
 import type {Db} from '../db/connection';
 
-// Keep existing CSV users' workspace visible on upgrade. Do not read/parse
-// retained journal records or contact a provider to decide menu visibility.
 export function topstepAvailability(db:Db,user:string){
- const enabled=!!(db.prepare('SELECT 1 FROM topstep_csv_journals WHERE user_id=? LIMIT 1').get(user)||
+ const preference=db.prepare("SELECT enabled FROM csv_provider_settings WHERE user_id=? AND provider='topstepx'").get(user) as {enabled:number}|undefined;
+ // Keep existing CSV users' workspace visible on upgrade without backfilling
+ // records, parsing retained history or contacting a provider.
+ const enabled=preference?preference.enabled===1:!!(db.prepare('SELECT 1 FROM topstep_csv_journals WHERE user_id=? LIMIT 1').get(user)||
   db.prepare("SELECT 1 FROM csv_provider_help WHERE user_id=? AND provider='topstepx'").get(user));
  return {profile:user,enabled};
+}
+
+export function saveTopstepAvailability(db:Db,user:string,body:unknown){
+ const input=body as {profile?:unknown;enabled?:unknown}|null;
+ if(!input||input.profile!==user||typeof input.enabled!=='boolean')throw Error('Invalid CSV import setting.');
+ db.prepare(`INSERT INTO csv_provider_settings(user_id,provider,enabled) VALUES(?,'topstepx',?)
+  ON CONFLICT(user_id,provider) DO UPDATE SET enabled=excluded.enabled`).run(user,input.enabled?1:0);
+ return {profile:user,enabled:input.enabled};
 }

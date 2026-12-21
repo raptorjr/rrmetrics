@@ -24,8 +24,6 @@ const Context=createContext(null);
 const AvailabilityContext=createContext(null);
 const useCsvImportAvailability=()=>useContext(AvailabilityContext);
 const TOPSTEP_ICON='/assets/img/topstep.png';
-// Device-local visibility is exact-profile scoped; never copy it across RR logins.
-const csvAvailabilityKey=profile=>'rrmetrics_csv_import_topstepx:'+profile;
 function TopstepIcon(){return <img src={TOPSTEP_ICON} alt="" className="w-12 h-12 rounded-lg object-contain mx-auto" />;}
 const initial=()=>({tradesAccount:'',feeMode:'unknown',costs:{}});
 const empty={records:[],history:[],files:[]};
@@ -72,15 +70,17 @@ function CsvAccountTile({account,summary,selected,disabled,status,onSelect,onSet
 }
 function CsvSandboxProvider({children}){
  const [requested,setRequested]=useState(false);
- const [availability,setAvailability]=useState(null),[availabilityError,setAvailabilityError]=useState(''),[availabilityBusy,setAvailabilityBusy]=useState(false),[availabilityRevision,setAvailabilityRevision]=useState(0);
+ const [availability,setAvailability]=useState(null),[availabilityError,setAvailabilityError]=useState(''),[availabilityBusy,setAvailabilityBusy]=useState(false),[availabilityLoading,setAvailabilityLoading]=useState(true),[availabilityRevision,setAvailabilityRevision]=useState(0);
  const availabilitySaving=useRef(false);
  useEffect(()=>{
-  let active=true;
+  let active=true;setAvailabilityLoading(true);
   journal('/availability').then(data=>{if(active){
-   let saved=null;try{saved=localStorage.getItem(csvAvailabilityKey(data.profile));}catch{}
-   setAvailability({...data,enabled:saved==='true'?true:saved==='false'?false:data.enabled});setAvailabilityError('');
+   if(typeof data.profile!=='string'||typeof data.enabled!=='boolean')throw Error('Invalid CSV import setting.');
+   setAvailability(data);setAvailabilityError('');
+   if(!data.enabled&&directory)pause();
   }})
-   .catch(()=>{if(active)setAvailabilityError('Could not load CSV import setting.');});
+   .catch(()=>{if(active)setAvailabilityError('Could not load CSV import setting.');})
+   .finally(()=>{if(active)setAvailabilityLoading(false);});
   return()=>{active=false;};
  },[availabilityRevision]);
  const [prefs,setPrefs]=useState(null),[prefsError,setPrefsError]=useState('');
@@ -244,13 +244,14 @@ function CsvSandboxProvider({children}){
   if(!availability||availabilitySaving.current||manualBusy.current)return;
   availabilitySaving.current=true;setAvailabilityBusy(true);setAvailabilityError('');
   try{
-   localStorage.setItem(csvAvailabilityKey(availability.profile),String(next));
-   if(alive.current){setAvailability(old=>({...old,enabled:next}));if(!next)pause();}
-  }catch{if(alive.current)setAvailabilityError('Could not save CSV import setting. Previous setting is unchanged.');}
+   const result=await journal('/availability',{profile:availability.profile,enabled:next});
+   if(result.profile!==availability.profile||result.enabled!==next)throw Error('Invalid CSV import setting.');
+   if(alive.current){setAvailability(result);if(!next)pause();}
+  }catch{if(alive.current)setAvailabilityError('Could not save CSV import setting. Retry to confirm the saved value.');}
   finally{availabilitySaving.current=false;if(alive.current)setAvailabilityBusy(false);}
  };
- const access=useMemo(()=>({enabled:availability?.enabled===true,loaded:availability!==null,error:availabilityError,busy:availabilityBusy||busy,saving:availabilityBusy,
-  change:changeAvailability,retry:()=>setAvailabilityRevision(n=>n+1)}),[availability,availabilityError,availabilityBusy,busy]);
+ const access=useMemo(()=>({enabled:availability?.enabled===true,loaded:availability!==null,error:availabilityError,busy:availabilityBusy||availabilityLoading||busy,saving:availabilityBusy,
+  change:changeAvailability,retry:()=>setAvailabilityRevision(n=>n+1)}),[availability,availabilityError,availabilityBusy,availabilityLoading,busy]);
  return <AvailabilityContext.Provider value={access}><Context.Provider value={{setRequested,prefs,prefsError,setPrefs,refreshPreferences,snapshot,config,configure,directory,enabled,status,fileError,busy,choose,add,supplement,clear,accounts,results,pause,resume,retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider></AvailabilityContext.Provider>;
 }
 function CsvSandboxPanel({triggerReload}){
@@ -605,7 +606,7 @@ function TopstepCsvImportEntry(){
     <input type="checkbox" className="accent-accent" checked={access.enabled} disabled={!access.loaded||access.busy} onChange={e=>void access.change(e.target.checked)}/>
     <span>Enable CSV import</span>
    </label>
-   <InfoTooltip label="About CSV import" text="Shows CSV import under Tools on this browser. Turning it off pauses folder monitoring without removing saved accounts, files or journal positions."/>
+   <InfoTooltip label="About CSV import" text="Shows CSV import under Tools for your RR profile. Turning it off pauses this tab's folder monitoring without removing saved accounts, files or journal positions. Other devices use the saved setting when reopened."/>
   </div>
   {access.error?<p role="alert" className="text-xs text-warning">{access.error} <button type="button" className="underline" onClick={access.retry}>Retry</button></p>:!access.loaded?<p role="status" className="text-xs text-text-secondary">Loading CSV import setting…</p>:null}
   {access.saving&&<p role="status" className="text-xs text-text-secondary">Updating CSV import setting…</p>}
@@ -615,7 +616,7 @@ function CsvImportPage({triggerReload}){
  const access=useCsvImportAvailability();
  return <div className="space-y-4">
   <h1 className="text-2xl font-semibold">CSV import</h1>
-  {access?.enabled?<CsvSandboxPanel triggerReload={triggerReload}/>:<p className="text-sm text-text-secondary">Enable CSV import in provider settings to get started.</p>}
+  {access?.saving?<p role="status" className="text-sm text-text-secondary">Updating CSV import setting…</p>:access?.enabled?<CsvSandboxPanel triggerReload={triggerReload}/>:<p className="text-sm text-text-secondary">Enable CSV import in provider settings to get started.</p>}
  </div>;
 }
 module.exports={CsvSandboxProvider,CsvSandboxPanel,TopstepCsvImportEntry,CsvImportPage,useCsvImportAvailability};
