@@ -275,7 +275,7 @@ function CsvSandboxPanel({triggerReload}){
  const [historyRevision,setHistoryRevision]=useState(0),[dialog,setDialog]=useState(null);
  const newFileInput=useRef(null),[newFiles,setNewFiles]=useState(null),[newAccountSaved,setNewAccountSaved]=useState(null),[testWorkspace,setTestWorkspace]=useState(false);
  const [workspaceOver,setWorkspaceOver]=useState(false),[newOver,setNewOver]=useState(false),[routeFiles,setRouteFiles]=useState(null);
- const confirm=useConfirm();
+ const confirmBackgroundAction=useConfirm();
  const [folderWatches,setFolderWatches]=useState([]),[folderLoading,setFolderLoading]=useState(true),[folderError,setFolderError]=useState(''),[folderActionError,setFolderActionError]=useState(''),[folderBusy,setFolderBusy]=useState(false);
  const mounted=useRef(true),folderProfile=useRef(prefs?.profile),folderRequest=useRef(0),folderMutating=useRef(false),lastRefresh=useRef('');
  folderProfile.current=prefs?.profile;
@@ -309,7 +309,7 @@ function CsvSandboxPanel({triggerReload}){
   if(folderMutating.current||!prefs?.profile)return;
   folderMutating.current=true;folderRequest.current++;setFolderBusy(true);setFolderActionError('');
   try{
-   if(enabled&&!await confirm({title:'Enable background imports?',message:'RR will automatically import complete CSV exports from this account’s designated folder, even while the browser is closed. Use only files belonging to '+name+'; Trades exports do not contain an account name.',confirmLabel:'Enable'}))return;
+   if(enabled&&!await confirmBackgroundAction({title:'Enable background imports?',message:'RR will automatically import complete CSV exports from this account’s designated folder, even while the browser is closed. Use only files belonging to '+name+'; Trades exports do not contain an account name.',confirmLabel:'Enable'}))return;
    if(!mounted.current)return;
    adoptFolders(await journal('/folders/configure',{profile:prefs.profile,sourceAccount:name,enabled}));
   }catch(e){if(mounted.current)setFolderActionError(e.message);}
@@ -319,7 +319,7 @@ function CsvSandboxPanel({triggerReload}){
   if(folderMutating.current||!prefs?.profile)return;
   folderMutating.current=true;folderRequest.current++;setFolderBusy(true);setFolderActionError('');
   try{
-   if(!await confirm({title:'Ignore pending CSV file?',message:'RR will skip these exact file bytes in this account’s background folder. Your original file and saved journal are unchanged. You can still import the file manually.',confirmLabel:'Ignore'}))return;
+   if(!await confirmBackgroundAction({title:'Ignore pending CSV file?',message:'RR will skip these exact file bytes in this account’s background folder. Your original file and saved journal are unchanged. You can still import the file manually.',confirmLabel:'Ignore'}))return;
    if(!mounted.current)return;
    adoptFolders(await journal('/folders/ignore',{profile:prefs.profile,sourceAccount:name,digest:pending.digest}));
   }catch(e){if(mounted.current)setFolderActionError(e.message);}
