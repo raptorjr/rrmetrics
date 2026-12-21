@@ -73,7 +73,7 @@ function learningHarness(statuses,{flat=()=>true,scenarios}={}){
 test('learning suite pauses after a stopped scenario, continues only after a verified flat account, and finishes with findings',async()=>{
  const h=learningHarness(['passed','stopped','stopped','passed']);
  const done=h.suiteRun.run();
- await h.untilPaused();assert.deepEqual(h.created,['s0','s1']);assert.equal(h.progress.at(-1).status,'paused');assert.match(h.progress.at(-1).message,/Close every position and order in TopstepX/);
+ await h.untilPaused();assert.deepEqual(h.created,['s0','s1']);assert.equal(h.progress.at(-1).status,'paused');assert.match(h.progress.at(-1).message,/Close every position and cancel every order in TopstepX/);
  assert.equal(h.trace.isRecording(),true,'one recording spans the whole suite');
  h.suiteRun.resume();await h.untilPaused();assert.deepEqual(h.created,['s0','s1','s2']);
  h.suiteRun.resume();
@@ -112,4 +112,16 @@ test('learning suite pauses after a passed discovery scenario that left its book
  const done=h.suiteRun.run();await h.untilPaused();assert.match(h.progress.at(-1).message,/passed and left its position and protective orders open/);
  h.suiteRun.resume();const r=await done;
  assert.equal(r.status,'passed');assert.deepEqual(r.learning,{pauses:1,findings:0});assert.match(r.message,/close them in TopstepX/);assert.deepEqual(h.recoveries,[1]);
+});
+
+test('a stop that did not trigger is named in the pause message',async()=>{
+ const trace=require('./tradingDiagnostics').createTradingRecorder({wall:()=>0,mono:()=>0});
+ const one=n=>({schema:'rr-practice-automated-v1',name:n,steps:[{op:'bracketStopTrigger',side:'buy',offsetTicks:3,stopKind:'fixed',stopTicks:200,targetTicks:300,waitSeconds:40}]});
+ const progress=[];let suiteRun;
+ suiteRun=createAutomatedSuite({suite:parseAutomatedSuite(JSON.stringify({schema:'rr-practice-suite-v1',name:'T',learning:true,scenarios:[one('a'),one('b')]})),trace,clock:()=>0,recoverFlat:async()=>true,onProgress:v=>progress.push(v),
+  createRun:(source,i,t)=>({run:async()=>{t.start();t.stop();return {schema:'rr-practice-automated-result-v1',name:JSON.parse(source).name,status:'stopped',message:'m',steps:[{step:1,operation:'bracketStopTrigger',status:'stopped',failureStage:'trigger-watch',failureReason:'stop-not-triggered'}],durationMs:1};},stop(){}})});
+ const done=suiteRun.run();
+ for(let k=0;k<50&&!suiteRun.paused();k++)await new Promise(r=>setImmediate(r));
+ assert.match(progress.at(-1).message,/did not trigger and is still working/);
+ suiteRun.resume();assert.equal((await done).status,'finished');
 });

@@ -156,16 +156,18 @@ Distances are recorded, not judged, until the owner approves a strict rule from 
 
 ```json
 {"schema":"rr-practice-suite-v1","name":"ORDER-09 triggered stops","learning":true,"scenarios":[
- {"schema":"rr-practice-automated-v1","name":"Triggered stop buy fixed","steps":[{"op":"bracketStopTrigger","side":"buy","offsetTicks":5,"stopKind":"fixed","stopTicks":200,"targetTicks":300,"waitSeconds":40}]},
- {"schema":"rr-practice-automated-v1","name":"Triggered stop sell fixed","steps":[{"op":"bracketStopTrigger","side":"sell","offsetTicks":5,"stopKind":"fixed","stopTicks":200,"targetTicks":300,"waitSeconds":40}]},
- {"schema":"rr-practice-automated-v1","name":"Triggered stop buy trailing","steps":[{"op":"bracketStopTrigger","side":"buy","offsetTicks":5,"stopKind":"trailing","stopTicks":200,"targetTicks":300,"waitSeconds":40}]},
- {"schema":"rr-practice-automated-v1","name":"Triggered stop sell trailing","steps":[{"op":"bracketStopTrigger","side":"sell","offsetTicks":5,"stopKind":"trailing","stopTicks":200,"targetTicks":300,"waitSeconds":40}]}
+ {"schema":"rr-practice-automated-v1","name":"Triggered stop buy fixed","steps":[{"op":"bracketStopTrigger","side":"buy","offsetTicks":3,"stopKind":"fixed","stopTicks":200,"targetTicks":300,"waitSeconds":40}]},
+ {"schema":"rr-practice-automated-v1","name":"Triggered stop sell fixed","steps":[{"op":"bracketStopTrigger","side":"sell","offsetTicks":3,"stopKind":"fixed","stopTicks":200,"targetTicks":300,"waitSeconds":40}]},
+ {"schema":"rr-practice-automated-v1","name":"Triggered stop buy trailing","steps":[{"op":"bracketStopTrigger","side":"buy","offsetTicks":3,"stopKind":"trailing","stopTicks":200,"targetTicks":300,"waitSeconds":40}]},
+ {"schema":"rr-practice-automated-v1","name":"Triggered stop sell trailing","steps":[{"op":"bracketStopTrigger","side":"sell","offsetTicks":3,"stopKind":"trailing","stopTicks":200,"targetTicks":300,"waitSeconds":40}]}
 ]}
 ```
 
 Known limits: a stop 5 ticks away only triggers if the price moves that way within the wait, so in a quiet market some scenarios may end `stop-not-triggered`. That outcome is safe, and RR pauses so the owner can cancel the order. A learning suite allows at most 3 pauses, so a four-scenario run reaches the last scenario only if at most three pause (the last one ends the suite without a pause). A stop that triggers before RR's first verification read shows up as a placement finding.
 
-Status: implemented, fixture-tested on the real engine (`client/utils/practiceStopTriggerEngine.test.js`); owner Practice run pending.
+Attempt 1 (2026-12-21, offset 5, quiet market): the buy stop was verified pending but did not trigger in 40 s (`stop-not-triggered`, 35 read-only reads). The owner cancelled it in TopstepX and pressed Continue about 7 s after RR's Live account went briefly not ready (`managed-revision`). The flat check refused without reading. Fixed: the learning-mode flat check now retries its read-only pass about once a second for up to 20 s while the account refreshes, and the pause message names a stop that did not trigger. The example now uses the minimum offset of 3 ticks.
+
+Status: implemented, fixture-tested on the real engine (`client/utils/practiceStopTriggerEngine.test.js`); owner Practice run pending (best during active hours).
 
 ## Evidence and gates
 
