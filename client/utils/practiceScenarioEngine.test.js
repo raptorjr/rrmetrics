@@ -105,25 +105,32 @@ for(const side of ['buy','sell']){
 const {parseAutomatedSuite,createAutomatedSuite,readOnlyFlatRecovery}=require('./practiceAutomatedSuite');
 async function learningOrder07({trail,flatten=true}){
  const fill=3671.1,gw=fakeGateway({side:null,fill,trail});
- const s=await createGuardedPracticeEntry({guard:gw.guard,management:true,allowChainedPending:true,username:'fixture',apiKey:'fixture',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,authorizeMutation:async()=>true,getTrailMarketPrice:()=>fill,fetcher:gw.fetcher,now:gw.now,makeTag:()=>'rrp-scenario-fixture'});
+ // Authorization is wired exactly like PracticeEntryTicket: it asks the running
+ // test (here the suite) whether it may still send, before and after the
+ // device check. Regression: a suite without canSend refused every order.
+ let run=null,authorizations=0;
+ const authorizeMutation=async()=>{const r=run;if(r&&!r.canSend())return false;authorizations++;return !r||run===r&&r.canSend();};
+ const s=await createGuardedPracticeEntry({guard:gw.guard,management:true,allowChainedPending:true,username:'fixture',apiKey:'fixture',accountId,contractId,secure:true,signal:new AbortController().signal,isReady:()=>true,authorizeMutation,getTrailMarketPrice:()=>fill,fetcher:gw.fetcher,now:gw.now,makeTag:()=>'rrp-scenario-fixture'});
  const trace=createTradingRecorder({wall:gw.now,mono:gw.now});
  const one=side=>({schema:'rr-practice-automated-v1',name:'Filled trailing bracket '+side,steps:[{op:'bracketFillEntry',side,stopTicks:200,targetTicks:300}]});
  const suite=parseAutomatedSuite(JSON.stringify({schema:'rr-practice-suite-v1',name:'ORDER-07 both sides',learning:true,scenarios:[one('buy'),one('sell')]}));
  const adapter={locked:s.locked,rateLimited:()=>!!s.requestReport?.()?.lastRateLimit,readBook:s.readScenarioBook,preview:s.preview,submitReviewed:s.confirmPracticeCommand,coordinatedClose:s.coordinatedCloseExperiment,reconcile:s.reconcileScenario,canRetry:s.canRetryVerification,diagnostic:s.diagnostic};
  let progress=[];
- const run=createAutomatedSuite({suite,trace,clock:gw.now,recoverFlat:readOnlyFlatRecovery(()=>s),onProgress:v=>progress.push(v),
+ run=createAutomatedSuite({suite,trace,clock:gw.now,recoverFlat:readOnlyFlatRecovery(()=>s),onProgress:v=>progress.push(v),
   createRun:(source,i,runTrace)=>createAutomatedScenario({source,nativeAttested:true,trace:runTrace,active:()=>true,mark:()=>fill,clock:gw.now,delay:async ms=>gw.advance(ms),adapter})});
+ assert.equal(run.canSend(),false,'nothing may be sent before a scenario runs');
  const done=run.run();
  for(let k=0;k<200&&!run.paused();k++)await new Promise(r=>setImmediate(r));
- assert.equal(run.paused(),true);
+ assert.equal(run.paused(),true);assert.equal(run.canSend(),false,'nothing may be sent while paused');
  const mutationsAtPause=gw.mutations().length;
  if(flatten)gw.ownerFlattens();
  run.resume();
- return {result:await done,gw,progress,mutationsAtPause,trace:trace.report()};
+ const result=await done;assert.equal(run.canSend(),false);
+ return {result,gw,progress,mutationsAtPause,authorizations,trace:trace.report()};
 }
 test('learning ORDER-07: a locked buy is unlocked read-only after the owner closes in TopstepX, then the sell runs',async()=>{
- const {result,gw,mutationsAtPause,trace}=await learningOrder07({trail:ENCODINGS['signed distance price']});
- assert.equal(mutationsAtPause,1);
+ const {result,gw,mutationsAtPause,authorizations,trace}=await learningOrder07({trail:ENCODINGS['signed distance price']});
+ assert.equal(mutationsAtPause,1);assert.equal(authorizations,2,'each scenario passes the ticket-style authorization once');
  assert.deepEqual(result.scenarios.map(r=>r.status),['stopped','passed'],'sell child signed distance is positive and verifies; buy stays a finding');
  assert.equal(result.scenarios[0].steps[0].failureReason,'verify-locked');assert.equal(result.scenarios[0].steps[0].trailChildSign,'negative');
  assert.equal(result.status,'finished');assert.deepEqual(result.learning,{pauses:1,findings:1});

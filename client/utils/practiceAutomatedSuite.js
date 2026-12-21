@@ -92,7 +92,12 @@ function createAutomatedSuite({suite,createRun,trace,recoverFlat=async()=>false,
    return publish('finished','All '+suite.scenarios.length+' scenarios ran; '+findings+' stopped with findings. Check TopstepX.'+tail);
   }finally{trace.stop();}
  }
- return Object.freeze({suite,run,stop:()=>{stopped=true;current?.stop();waiting?.finish('stop');},resume:()=>{waiting?.finish('continue');},paused:()=>!!waiting,current:()=>current});
+ // The ticket asks the running test whether it may still send right before
+ // authorizing each order (same contract as a single-scenario runner). A suite
+ // answers for the scenario that is running and refuses between scenarios,
+ // while paused and after a stop.
+ const canSend=()=>!stopped&&!waiting&&!!current&&typeof current.canSend==='function'&&current.canSend()===true;
+ return Object.freeze({suite,run,canSend,stop:()=>{stopped=true;current?.stop();waiting?.finish('stop');},resume:()=>{waiting?.finish('continue');},paused:()=>!!waiting,current:()=>current});
 }
 // Learning-mode flat check for a guarded Practice session. Read-only: the
 // ordinary verification read of the last action, else the existing flat
