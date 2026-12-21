@@ -894,6 +894,15 @@ CREATE TABLE IF NOT EXISTS csv_provider_help (
  PRIMARY KEY(user_id,provider)
 );
 
+-- Owner-approved provider visibility preferences. Separate from help
+-- acknowledgment, journal data, connection settings and import evidence.
+CREATE TABLE IF NOT EXISTS csv_provider_settings (
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ provider TEXT NOT NULL,
+ enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),
+ PRIMARY KEY(user_id,provider)
+);
+
 -- CSV PROVENANCE SCHEMA BEGIN (TopstepX production, phase 1)
 -- Storage only. Existing journals are not backfilled or modified here.
 -- The source account key is the adapter's existing immutable source identity

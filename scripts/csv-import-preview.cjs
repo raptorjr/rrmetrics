@@ -48,7 +48,7 @@ async function run() {
       };
     }, {'orders.csv': orders(opening, partial, closing), 'trades.csv': trades});
     const origin = 'http://localhost:41735';
-    let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0;
+    let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0,importEnabled=null,settingWrites=0,failSetting=false;
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,quietAllSaved=false;
     const otherAccount='Other saved fixture account';
@@ -72,6 +72,19 @@ async function run() {
         });
         if (['/preview.css', '/previewBundle.js'].includes(pathname)) {
           return route.fulfill({path: path.join(output, pathname.slice(1))});
+        }
+        if(['/assets/img/topstep.png','/assets/img/logo.svg'].includes(pathname)){
+          // Use the same asset URLs as the app; the fixture has no static asset server.
+          return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#7185c7"/></svg>'});
+        }
+        if(pathname==='/api/csv/topstep/availability'){
+          if(route.request().method()==='POST'){
+            const body=route.request().postDataJSON();
+            if(body.profile!=='fixture'||typeof body.enabled!=='boolean')errors.push('Invalid CSV setting request');
+            if(failSetting){failSetting=false;return route.fulfill({status:400,json:{error:'Setting write failed'}});}
+            importEnabled=body.enabled;settingWrites++;
+          }else if(route.request().method()!=='GET')errors.push('Unexpected availability request');
+          return route.fulfill({json:{profile:'fixture',enabled:importEnabled??!!savedSettings}});
         }
         if(pathname==='/api/csv/topstep'){
           const activeFiles=batches.filter(b=>b.status==='active').length;
@@ -163,10 +176,28 @@ async function run() {
       return route.abort();
     });
     await page.goto(origin);
-    await page.getByRole('button', {name: 'Which Topstep CSV export should I use?'}).click();
-    await page.getByRole('note').getByText(/Use Trades for completed positions and reported costs/).waitFor();
-    const open=()=>page.getByRole('button',{name:'Open CSV import'}).click();
+    const checkbox=page.getByRole('checkbox',{name:'Enable CSV import'});
+    const menuItem=page.getByRole('link',{name:'CSV import',exact:true});
+    const providerSettings=page.getByRole('link',{name:'Settings',exact:true});
+    await checkbox.waitFor();await page.waitForFunction(()=>!document.querySelector('input[type=checkbox]').disabled);
+    assert.equal(await checkbox.isChecked(),false);
+    assert.equal(await menuItem.count(),0);
+    assert.equal(await page.getByRole('heading',{name:'New CSV account'}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Import guide'}).count(),0);
+    failSetting=true;
+    await checkbox.click();
+    await page.getByRole('alert').getByText(/Could not save CSV import setting/).waitFor();
+    assert.equal(await checkbox.isChecked(),false);
+    assert.equal(await menuItem.count(),0);
+    await checkbox.click();await menuItem.waitFor();
+    assert.equal(importEnabled,true);
+    assert.equal(await checkbox.isChecked(),true);
+    assert.equal(await page.getByRole('heading',{name:'New CSV account'}).count(),0);
+    const open=()=>menuItem.click();
     await open();
+    const providerGroup=page.getByRole('region',{name:'TopstepX CSV imports'});
+    await providerGroup.getByRole('heading',{name:'TopstepX',exact:true}).waitFor();
+    await providerGroup.getByRole('button',{name:'Import guide'}).waitFor();
     const tile=page.locator('[aria-label="CSV accounts"]').locator('div').filter({has:page.getByRole('heading',{name:'New CSV account',exact:true})}).last();
     const tileInput=tile.locator('input[type=file]');
     const wizard=page.getByRole('dialog',{name:'New CSV account'});
@@ -179,6 +210,7 @@ async function run() {
     // The new-account tile is the initial action: no account mapping, guide
     // modal, folder picker or generic staging view interrupts the file picker.
     await tile.getByRole('button',{name:'Select CSV file',exact:true}).waitFor();
+    assert.equal(await tile.locator('img[src="/assets/img/topstep.png"]').count(),1);
     assert.equal(await page.getByRole('dialog').count(),0);
     assert.equal(await page.getByRole('button',{name:'Choose import folder'}).count(),0);
     assert.equal(await page.getByRole('combobox',{name:'Trades export account'}).count(),0);
@@ -352,6 +384,8 @@ async function run() {
     };
     await accountCard.waitFor();
     await hiddenDetails();
+    assert.equal(await accountTile.locator('img[src="/assets/img/topstep.png"]').count(),1);
+    assert.equal(await accountTile.getByText(/CSV positions|Active files|Source dates|Linked to Topstep API|Removed files/).count(),0);
     assert.equal(await accountCard.getAttribute('aria-pressed'),'true');
     assert.equal(await accountTile.getByText('Selected',{exact:true}).count(),0);
     assert.ok((await accountTile.getAttribute('class')).includes('border-accent'),'Selected tile is visually highlighted');
@@ -395,6 +429,16 @@ async function run() {
     await closeSettings();
     await hiddenDetails();
     await accountTile.getByText('Import review pending',{exact:true}).waitFor();
+    await providerSettings.click();
+    await checkbox.click();
+    await menuItem.waitFor({state:'detached'});
+    await checkbox.click();
+    await menuItem.waitFor();
+    await open();
+    await accountTile.getByText('Import review pending',{exact:true}).waitFor();
+    await openSettings(account);
+    await settings.getByRole('button',{name:'Resume monitoring'}).waitFor();
+    await closeSettings();
     await openReview();
     await review.getByRole('button',{name:'Import to journal'}).waitFor();
     const advanced=review.locator('details[aria-label="Advanced import details"]');
@@ -470,11 +514,16 @@ async function run() {
     const savedFiles=page.locator('section').filter({has:page.getByRole('heading',{name:'Saved CSV files'})});
     await closeReview();
     await hiddenDetails();
-    await accountCard.getByText(/Source dates: 02\.07\.2026/).waitFor();
+    assert.equal(await accountCard.getByText(/Source dates/).count(),0);
     await accountCard.getByText(/Last file import: 02\.07\.2026 00:30/).waitFor();
     assert.equal(await accountCard.getAttribute('aria-pressed'),'true');
     await openSettings(account);
     await assertCleanSettings();
+    await settings.getByRole('heading',{name:'Account details'}).waitFor();
+    await settings.getByText(/Source dates: 02\.07\.2026/).waitFor();
+    await settings.getByText('Linked to Topstep API',{exact:true}).waitFor();
+    await settings.getByText('CSV positions',{exact:true}).waitFor();
+    await settings.getByText('Active files',{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Import to journal'}).count(),0);
     await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
     await savedFiles.getByText(/Imported 02\.07\.2026 00:30/).first().waitFor();
@@ -500,8 +549,9 @@ async function run() {
     await modal.waitFor({state:'hidden'});
     assert.equal(historyWrites,1);
     await closeSettings();
-    await accountCard.getByText(/1 removed/).waitFor();
+    assert.equal(await accountCard.getByText(/removed/).count(),0);
     await openSettings(account);
+    await settings.getByText('Removed files',{exact:true}).waitFor();
     await savedFiles.getByRole('button',{name:'Restore disjoint.csv'}).click();
     const restored=page.getByRole('dialog',{name:'Restore saved CSV file'});
     await restored.getByText('Restore position',{exact:true}).waitFor();
@@ -736,7 +786,40 @@ async function run() {
     assert.equal(writes,3);
     await page.getByRole('button',{name:'Import guide'}).click();
     await page.getByRole('dialog').waitFor();
+    await page.getByRole('button',{name:'Got it'}).click();
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    await page.setViewportSize({width:1280,height:720});
+    // The real sidebar gates the workspace; disabling it preserves all journals.
+    await providerSettings.click();
+    await checkbox.waitFor();
+    assert.equal(await checkbox.isChecked(),true);
+    await checkbox.click();
+    await menuItem.waitFor({state:'detached'});
+    assert.equal(await page.getByRole('heading',{name:'New CSV account'}).count(),0);
+    await page.reload();
+    await checkbox.waitFor();
+    await page.waitForFunction(()=>!document.querySelector('input[type=checkbox]').disabled);
+    assert.equal(await checkbox.isChecked(),false);
+    assert.equal(await menuItem.count(),0);
+    await checkbox.click();
+    await menuItem.waitFor();
+    await open();
+    await accountCard.waitFor();
+    await otherCard.waitFor();
+    await openSettings(account);
+    await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
+    await closeSettings();
     assert.equal(writes,3);
+    assert.equal(importEnabled,true);
+    assert.equal(settingWrites,5);
+    await page.evaluate(()=>localStorage.clear()); // No device-local feature flag.
+    await page.reload();
+    await menuItem.waitFor();
+    assert.equal(await checkbox.isChecked(),true,'Server preference survives clearing browser storage');
+    importEnabled=null; // Existing journal with no prior explicit setting.
+    await page.reload();
+    await menuItem.waitFor();
+    assert.equal(await checkbox.isChecked(),true,'Existing CSV accounts are visible by default');
     assert.deepEqual(errors, []);
   } finally {
     try { await browser?.close(); }

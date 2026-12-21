@@ -19,6 +19,12 @@ async function journal(path='',data){
  return result;
 }
 const Context=createContext(null);
+// Visibility is independent of the staged import state. Sidebar consumers do
+// not rerender on every folder scan or CSV review.
+const AvailabilityContext=createContext(null);
+const useCsvImportAvailability=()=>useContext(AvailabilityContext);
+const TOPSTEP_ICON='/assets/img/topstep.png';
+function TopstepIcon(){return <img src={TOPSTEP_ICON} alt="" className="w-12 h-12 rounded-lg object-contain mx-auto" />;}
 const initial=()=>({tradesAccount:'',feeMode:'unknown',costs:{}});
 const empty={records:[],history:[],files:[]};
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
@@ -48,17 +54,14 @@ function CsvAccountTile({account,summary,selected,disabled,status,onSelect,onSet
   onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOver(false);}}
   onDrop={e=>{e.preventDefault();setOver(false);add(e.dataTransfer.files);}}>
   <button type="button" aria-pressed={selected} aria-label={'Open CSV account '+name} disabled={disabled}
-   className="text-left flex-1 min-w-0 p-3 space-y-1.5 rounded-lg focus-visible:outline focus-visible:outline-accent" onClick={onSelect}>
-   <strong className="block pr-9 break-words text-sm leading-snug">{name}</strong>
-   {summary?<><p className="text-xs text-text-secondary">{summary.linked?'Linked to Topstep API':'CSV journal'}</p>
-    <div className="grid grid-cols-2 gap-2"><div className="min-w-0"><p className="text-lg font-semibold leading-tight">{summary.positions}</p><p className="text-xs text-text-secondary">CSV positions</p></div><div className="min-w-0"><p className="text-lg font-semibold leading-tight">{summary.activeFiles}</p><p className="text-xs text-text-secondary">Active files</p></div></div>
-    <p className="text-xs text-text-secondary break-words">{summary.start!=null?'Source dates: '+formatDateEST(summary.start)+' – '+formatDateEST(summary.end):'No retained CSV records'}</p>
-    <p className="text-xs text-text-secondary break-words">{summary.lastImport?'Last file import: '+formatDateTimeEST(summary.lastImport):'No tracked file imports'}{summary.removedFiles?' · '+summary.removedFiles+' removed':''}</p>
-   </>:<p className="text-xs text-text-secondary">Saved account · totals unavailable</p>}
+   className="text-center flex-1 min-w-0 px-3 pt-4 pb-2 space-y-2 rounded-lg focus-visible:outline focus-visible:outline-accent" onClick={onSelect}>
+   <TopstepIcon/>
+   <strong className="block break-words text-sm leading-snug">{name}</strong>
+   <p className="text-xs text-text-secondary break-words">{summary?.lastImport?'Last file import: '+formatDateTimeEST(summary.lastImport):summary?'No tracked file imports':'Import date unavailable'}</p>
   </button>
   <button type="button" aria-label={'CSV settings for '+name} title="Account settings and file history" aria-haspopup="dialog"
    disabled={disabled} onClick={onSettings} className="absolute top-2 right-2 w-8 h-8 flex items-center justify-center rounded-md text-text-secondary hover:bg-bg-surface hover:text-text-primary disabled:opacity-40 focus-visible:outline focus-visible:outline-accent"><SettingsIcon size={18} aria-hidden="true"/></button>
-  <div className="px-3 pb-3 space-y-2">
+  <div className="px-3 pb-3 space-y-2 text-center">
    {status&&(status.review?<button type="button" disabled={disabled} aria-label={'Review CSV import for '+name} aria-haspopup="dialog" className={button+' w-full text-xs !py-1.5 '+(status.warning?'text-warning':'text-accent')} onClick={onReview}>{status.text}</button>:<p role="status" className={'text-xs break-words '+(status.warning?'text-warning':'text-text-secondary')}>{status.text}</p>)}
    <button type="button" disabled={disabled} aria-label={'Select CSV files for '+name} title="Select CSV files or drop them on this tile" className={button+' w-full text-xs !py-1.5'} onClick={()=>input.current?.click()}>Select CSV files</button>
    <input ref={input} aria-label={'CSV files for '+name} type="file" accept=".csv,text/csv" multiple hidden onChange={e=>{add(e.target.files);e.target.value='';}}/>
@@ -67,6 +70,19 @@ function CsvAccountTile({account,summary,selected,disabled,status,onSelect,onSet
 }
 function CsvSandboxProvider({children}){
  const [requested,setRequested]=useState(false);
+ const [availability,setAvailability]=useState(null),[availabilityError,setAvailabilityError]=useState(''),[availabilityBusy,setAvailabilityBusy]=useState(false),[availabilityLoading,setAvailabilityLoading]=useState(true),[availabilityRevision,setAvailabilityRevision]=useState(0);
+ const availabilitySaving=useRef(false);
+ useEffect(()=>{
+  let active=true;setAvailabilityLoading(true);
+  journal('/availability').then(data=>{if(active){
+   if(typeof data.profile!=='string'||typeof data.enabled!=='boolean')throw Error('Invalid CSV import setting.');
+   setAvailability(data);setAvailabilityError('');
+   if(!data.enabled&&directory)pause();
+  }})
+   .catch(()=>{if(active)setAvailabilityError('Could not load CSV import setting.');})
+   .finally(()=>{if(active)setAvailabilityLoading(false);});
+  return()=>{active=false;};
+ },[availabilityRevision]);
  const [prefs,setPrefs]=useState(null),[prefsError,setPrefsError]=useState('');
  const store=useRef(null);if(!store.current)store.current=createStaging();
  const [snapshot,setSnapshot]=useState(empty),[config,setConfig]=useState(initial),configRef=useRef(config);
@@ -223,7 +239,20 @@ function CsvSandboxProvider({children}){
  };
  const accounts=useMemo(()=>[...new Set(snapshot.records.filter(r=>r.format==='TopstepX Orders').map(r=>r.account))].sort(),[snapshot]);
  const results=useMemo(()=>analyze(snapshot.records,config),[snapshot,config]);
- return <Context.Provider value={{setRequested,prefs,prefsError,setPrefs,refreshPreferences,snapshot,config,configure,directory,enabled,status,fileError,busy,choose,add,supplement,clear,accounts,results,pause:()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');},resume,retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider>;
+ const pause=()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');};
+ const changeAvailability=async next=>{
+  if(!availability||availabilitySaving.current||manualBusy.current)return;
+  availabilitySaving.current=true;setAvailabilityBusy(true);setAvailabilityError('');
+  try{
+   const result=await journal('/availability',{profile:availability.profile,enabled:next});
+   if(result.profile!==availability.profile||result.enabled!==next)throw Error('Invalid CSV import setting.');
+   if(alive.current){setAvailability(result);if(!next)pause();}
+  }catch{if(alive.current)setAvailabilityError('Could not save CSV import setting. Retry to confirm the saved value.');}
+  finally{availabilitySaving.current=false;if(alive.current)setAvailabilityBusy(false);}
+ };
+ const access=useMemo(()=>({enabled:availability?.enabled===true,loaded:availability!==null,error:availabilityError,busy:availabilityBusy||availabilityLoading||busy,saving:availabilityBusy,
+  change:changeAvailability,retry:()=>setAvailabilityRevision(n=>n+1)}),[availability,availabilityError,availabilityBusy,availabilityLoading,busy]);
+ return <AvailabilityContext.Provider value={access}><Context.Provider value={{setRequested,prefs,prefsError,setPrefs,refreshPreferences,snapshot,config,configure,directory,enabled,status,fileError,busy,choose,add,supplement,clear,accounts,results,pause,resume,retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider></AvailabilityContext.Provider>;
 }
 function CsvSandboxPanel({triggerReload}){
  const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false),[manualDraft,setManualDraft]=useState('');
@@ -319,7 +348,7 @@ function CsvSandboxPanel({triggerReload}){
   }
   setHelp(false);
  };
- if(!prefs)return <p role="status">{prefsError||'Loading Topstep settings…'}</p>;
+ if(!prefs)return <p role="status">{prefsError?<>{prefsError} <button className={button} onClick={s.refreshPreferences}>Retry</button></>:'Loading Topstep settings…'}</p>;
  const effectiveConfig=config.feeMode==='unknown'&&report?.settings.feeMode!=='unknown'&&report?.settings.feeMode
   ?{...config,feeMode:report.settings.feeMode}:config;
  const combined=reconcileTestPositions(snapshot.records,effectiveConfig);
@@ -350,7 +379,6 @@ function CsvSandboxPanel({triggerReload}){
   if(s.fileError||error||fileProblems.length||(!alreadySaved&&(costAction||report?.issues.length||report?.warnings.length||names.some(n=>n!==config.tradesAccount))))return {text:'Review needed',warning:true,review:true};
   if(!alreadySaved&&batch&&batch.files.length)return {text:'Import review pending',review:true};
   if(typeof s.status==='string'&&/could not|permission|not granted|requires a supported/i.test(s.status))return {text:'Folder needs attention',warning:true};
-  if(s.enabled)return {text:'Monitoring folder'};
   return null;
  };
  const sectionHelp=(title,text)=><div className="flex items-center gap-2"><h3 className="font-semibold">{title}</h3><InfoTooltip label={'About '+title.toLowerCase()} text={text}/></div>;
@@ -493,16 +521,17 @@ function CsvSandboxPanel({triggerReload}){
   </details>;
  };
  return <div className="space-y-4">
- <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
-  <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">TopstepX CSV accounts</h2>
+ <section aria-label="TopstepX CSV imports" className="rounded-xl border border-border bg-bg-surface p-4 sm:p-5 space-y-3">
+  <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">TopstepX</h2>
    <div className="flex flex-wrap gap-2">
    <button className={button} type="button" onClick={()=>setHelp(true)}>Import guide</button>
    </div>
   </div>
-  <div className="grid gap-3" style={{gridTemplateColumns:'repeat(auto-fill,minmax(min(100%,17rem),1fr))'}} aria-label="CSV accounts">
-   <div className="rounded-xl border border-dashed border-border p-3 min-h-32 flex flex-col items-center justify-center gap-3 text-center">
-    <h3 className="font-semibold">New CSV account</h3>
-    <button type="button" className={primary} disabled={saving||s.busy} onClick={()=>newFileInput.current?.click()}>Select CSV file</button>
+  <div className="grid gap-3" style={{gridTemplateColumns:'repeat(auto-fill,minmax(min(100%,14rem),1fr))'}} aria-label="CSV accounts">
+   <div className="rounded-xl border border-dashed border-border p-3 flex flex-col items-center justify-center gap-2 text-center">
+    <TopstepIcon/>
+    <h3 className="text-sm font-semibold">New CSV account</h3>
+    <button type="button" className={primary+' w-full text-xs !py-1.5'} disabled={saving||s.busy} onClick={()=>newFileInput.current?.click()}>Select CSV file</button>
     <input ref={newFileInput} type="file" accept=".csv,text/csv" multiple hidden onChange={e=>{const files=Array.from(e.target.files);e.target.value='';if(files.length){setNewAccountSaved(null);setNewFiles(files);}}}/>
    </div>
    {[...prefs.accounts].sort((a,b)=>a.name.localeCompare(b.name)).map(a=><CsvAccountTile key={a.name} account={a} summary={summaries.get(a.name)} selected={activeAccount===a.name}
@@ -531,6 +560,18 @@ function CsvSandboxPanel({triggerReload}){
  {storedAccount&&dialog==='settings'&&<AppModal title={'CSV settings · '+activeAccount} wide dismissOnBackdrop busy={saving||s.busy} onCancel={()=>setDialog(null)} initialFocusSelector="[data-csv-settings-close]">
   <div className="space-y-3">
    <div className="flex justify-end"><button data-csv-settings-close type="button" className={button} disabled={saving||s.busy} onClick={()=>setDialog(null)}>Close</button></div>
+   <section className="rounded-xl border border-border p-3 sm:p-4 space-y-2">
+    {sectionHelp('Account details','Counts describe the saved CSV-supported journal, not the current staged files. Source dates cover retained records. Files without provenance are protected.')}
+    {summaries.has(activeAccount)?(()=>{const summary=summaries.get(activeAccount);return <>
+     <p className="text-sm text-text-secondary">{summary.linked?'Linked to Topstep API':'CSV journal'}</p>
+     <dl className="grid grid-cols-2 gap-2 text-sm">
+      <div><dt className="text-xs text-text-secondary">CSV positions</dt><dd className="font-semibold">{summary.positions}</dd></div>
+      <div><dt className="text-xs text-text-secondary">Active files</dt><dd className="font-semibold">{summary.activeFiles}</dd></div>
+      {summary.removedFiles>0&&<div><dt className="text-xs text-text-secondary">Removed files</dt><dd className="font-semibold">{summary.removedFiles}</dd></div>}
+     </dl>
+     <p className="text-xs text-text-secondary">{summary.start!=null?'Source dates: '+formatDateEST(summary.start)+' – '+formatDateEST(summary.end):'No retained CSV records'}</p>
+    </>;})():<p className="text-xs text-text-secondary">Saved account · totals unavailable</p>}
+   </section>
    {renderFolderSettings()}
    {renderCostSettings(true,false)}
    <TopstepFileHistory key={prefs.profile+':'+activeAccount} prefs={prefs} lockedAccount={activeAccount} revision={historyRevision} journal={journal} disabled={saving}
@@ -556,11 +597,26 @@ function CsvSandboxPanel({triggerReload}){
 
  </div>;
 }
-function TopstepCsvImportEntry({onOpen,open}){
- const guidance='Use Trades for completed positions and reported costs. Confirm which account it came from. Orders identifies the account and shows execution history. Import both for the same account and overlapping dates to cross-check positions and infer consistent costs. You can use either export on its own.';
- return <div className="flex flex-wrap items-center gap-2">
-  <button type="button" className={button} aria-expanded={!!open} onClick={onOpen}>{open?'Close CSV import':'Open CSV import'}</button>
-  <InfoTooltip label="Which Topstep CSV export should I use?" text={guidance}/>
+function TopstepCsvImportEntry(){
+ const access=useCsvImportAvailability();
+ if(!access)return null;
+ return <div className="space-y-1">
+  <div className="flex items-center gap-2">
+   <label className="flex items-center gap-2 text-sm">
+    <input type="checkbox" className="accent-accent" checked={access.enabled} disabled={!access.loaded||access.busy} onChange={e=>void access.change(e.target.checked)}/>
+    <span>Enable CSV import</span>
+   </label>
+   <InfoTooltip label="About CSV import" text="Shows CSV import under Tools for your RR profile. Turning it off pauses this tab's folder monitoring without removing saved accounts, files or journal positions. Other devices use the saved setting when reopened."/>
+  </div>
+  {access.error?<p role="alert" className="text-xs text-warning">{access.error} <button type="button" className="underline" onClick={access.retry}>Retry</button></p>:!access.loaded?<p role="status" className="text-xs text-text-secondary">Loading CSV import setting…</p>:null}
+  {access.saving&&<p role="status" className="text-xs text-text-secondary">Updating CSV import setting…</p>}
  </div>;
 }
-module.exports={CsvSandboxProvider,CsvSandboxPanel,TopstepCsvImportEntry};
+function CsvImportPage({triggerReload}){
+ const access=useCsvImportAvailability();
+ return <div className="space-y-4">
+  <h1 className="text-2xl font-semibold">CSV import</h1>
+  {access?.saving?<p role="status" className="text-sm text-text-secondary">Updating CSV import setting…</p>:access?.enabled?<CsvSandboxPanel triggerReload={triggerReload}/>:<p className="text-sm text-text-secondary">Enable CSV import in provider settings to get started.</p>}
+ </div>;
+}
+module.exports={CsvSandboxProvider,CsvSandboxPanel,TopstepCsvImportEntry,CsvImportPage,useCsvImportAvailability};

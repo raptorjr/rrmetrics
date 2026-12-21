@@ -6,7 +6,7 @@ const { TAG_COLOR_PRESETS } = require('../../utils/tagConstants');
 const Icons = require('../shared/Icons');
 const { useBrokerConnection, TRADOVATE_BROKERS, BROKER_CONFIGS } = require('../../hooks/useBrokerConnection');
 const AccountManagementPanel = require('../settings/AccountManagementPanel');
-const {CsvSandboxPanel,TopstepCsvImportEntry}=require('../settings/CsvSandbox');
+const {TopstepCsvImportEntry}=require('../settings/CsvSandbox');
 const TradeZellaImportPage = require('./TradeZellaImportPage');
 const HistoricalFuturesProviderPanel = require('../settings/HistoricalFuturesProviderPanel');
 const ThemeSettings=require('../settings/ThemeSettings');
@@ -421,7 +421,6 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
   const [editTagName, setEditTagName] = useState('');
   const [editTagColor, setEditTagColor] = useState('');
 
-  const [showTopstepCsv,setShowTopstepCsv]=useState(false);
   const [expandedBroker, setExpandedBroker] = useState(null);
   const providerConfigurationRef=useRef(null),requestedProviderScroll=useRef(null);
   useLayoutEffect(()=>{
@@ -1124,8 +1123,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                         {brokerHeaderBadge(pxConnections)}
                       </div>
                       <div className="px-5 pb-5 border-t border-border pt-4 space-y-4">
-                        <TopstepCsvImportEntry open={showTopstepCsv} onOpen={() => setShowTopstepCsv(value=>!value)} />
-                        {showTopstepCsv && <CsvSandboxPanel triggerReload={triggerReload}/>} 
+                        <TopstepCsvImportEntry /> 
                         {(
                           <>
                             {pxConnections.map(conn => (
