@@ -559,11 +559,10 @@ function CsvSandboxPanel({triggerReload}){
  </section>
  {storedAccount&&dialog==='settings'&&<AppModal title={'CSV settings · '+activeAccount} wide dismissOnBackdrop busy={saving||s.busy} onCancel={()=>setDialog(null)} initialFocusSelector="[data-csv-settings-close]">
   <div className="space-y-3">
-   <div className="flex justify-end"><button data-csv-settings-close type="button" className={button} disabled={saving||s.busy} onClick={()=>setDialog(null)}>Close</button></div>
    <section className="rounded-xl border border-border p-3 sm:p-4 space-y-2">
-    {sectionHelp('Account details','Counts describe the saved CSV-supported journal, not the current staged files. Source dates cover retained records. Files without provenance are protected.')}
+    {sectionHelp('Account details','The Topstep API account status shows whether this CSV account is linked to an API-synced account. Not linked accounts can still import and use CSV history. Counts describe saved CSV-supported positions and tracked files; source dates cover retained records.')}
     {summaries.has(activeAccount)?(()=>{const summary=summaries.get(activeAccount);return <>
-     <p className="text-sm text-text-secondary">{summary.linked?'Linked to Topstep API':'CSV journal'}</p>
+     <p className="text-sm text-text-secondary">Topstep API account: {summary.linked?'Linked':'Not linked'}</p>
      <dl className="grid grid-cols-2 gap-2 text-sm">
       <div><dt className="text-xs text-text-secondary">CSV positions</dt><dd className="font-semibold">{summary.positions}</dd></div>
       <div><dt className="text-xs text-text-secondary">Active files</dt><dd className="font-semibold">{summary.activeFiles}</dd></div>
@@ -576,11 +575,11 @@ function CsvSandboxPanel({triggerReload}){
    {renderCostSettings(true,false)}
    <TopstepFileHistory key={prefs.profile+':'+activeAccount} prefs={prefs} lockedAccount={activeAccount} revision={historyRevision} journal={journal} disabled={saving}
   onChanged={()=>{setPreview(null);setSaved(null);setSavedInput(null);configure({});void s.refreshPreferences();triggerReload?.();}}/>
+   <div className="sticky bottom-0 flex justify-end bg-bg-surface pt-2"><button data-csv-settings-close type="button" className={button} disabled={saving||s.busy} onClick={()=>setDialog(null)}>Close</button></div>
   </div>
  </AppModal>}
  {storedAccount&&dialog==='import'&&<AppModal title={'Import CSV · '+activeAccount} wide dismissOnBackdrop busy={saving||s.busy} onCancel={()=>setDialog(null)} initialFocusSelector="[data-csv-import-close]">
   <div className="space-y-3">
-   <div className="flex justify-end"><button data-csv-import-close type="button" className={button} disabled={saving||s.busy} onClick={()=>setDialog(null)}>Close</button></div>
    {needsQuestions&&!alreadySaved?<><TopstepImportQuestions account={activeAccount} report={report} records={snapshot.records} files={snapshot.files}
     draft={questionDraft??{feeMode:config.feeMode,costs:config.costs}} setDraft={setQuestionDraft} busy={saving||s.busy}
     onContinue={applyAnswers} onSupplement={addSupplement} error={supplementError} notice={supplementNotice}/>
@@ -590,6 +589,7 @@ function CsvSandboxPanel({triggerReload}){
     <button type="button" className={button} disabled={s.busy||saving} onClick={clearStaged}>Clear preview</button>
    </>:renderImportReview(true)}
    {renderAdvancedDetails()}
+   <div className="sticky bottom-0 flex justify-end bg-bg-surface pt-2"><button data-csv-import-close type="button" className={button} disabled={saving||s.busy} onClick={()=>setDialog(null)}>Close</button></div>
   </div>
  </AppModal>}
  <details onToggle={e=>setTestWorkspace(e.currentTarget.open)}><summary className="cursor-pointer text-sm">Isolated test accounts</summary><CsvTestJournalPanel snapshot={snapshot} config={config} configure={configure} triggerReload={triggerReload}/></details>

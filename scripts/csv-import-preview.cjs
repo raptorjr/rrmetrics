@@ -50,7 +50,7 @@ async function run() {
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0,importEnabled=null,settingWrites=0,failSetting=false;
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
-    let staleApply=false,blockPreview=false,quietAllSaved=false;
+    let staleApply=false,blockPreview=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
     const batches=[
       {id:'batch-orders',filename:'orders.csv',format:'TopstepX Orders',sourceRows:3},
@@ -136,7 +136,9 @@ async function run() {
         if(pathname==='/api/csv/topstep/batches'){
           const scope=url.searchParams.get('sourceAccount');
           if(route.request().method()!=='GET'||![account,otherAccount].includes(scope))errors.push('Unexpected history scope');
-          return route.fulfill({json:{batches:scope===account&&savedSettings?batches:[]}});
+          historyReads++;
+          if(failHistoryRead){failHistoryRead=false;return route.fulfill({status:503,json:{error:'Fixture history unavailable'}});}
+          return route.fulfill({json:{batches:scope===account&&savedSettings?[...extraHistory,...batches,...(remoteLatest?[remoteLatest]:[])]:[]}});
         }
         const history=pathname.match(/^\/api\/csv\/topstep\/batches\/([^/]+)\/(preview|apply)$/);
         if(history){
@@ -385,7 +387,7 @@ async function run() {
     await accountCard.waitFor();
     await hiddenDetails();
     assert.equal(await accountTile.locator('img[src="/assets/img/topstep.png"]').count(),1);
-    assert.equal(await accountTile.getByText(/CSV positions|Active files|Source dates|Linked to Topstep API|Removed files/).count(),0);
+    assert.equal(await accountTile.getByText(/CSV positions|Active files|Source dates|Topstep API account|Removed files/).count(),0);
     assert.equal(await accountCard.getAttribute('aria-pressed'),'true');
     assert.equal(await accountTile.getByText('Selected',{exact:true}).count(),0);
     assert.ok((await accountTile.getAttribute('class')).includes('border-accent'),'Selected tile is visually highlighted');
@@ -521,11 +523,21 @@ async function run() {
     await assertCleanSettings();
     await settings.getByRole('heading',{name:'Account details'}).waitFor();
     await settings.getByText(/Source dates: 02\.07\.2026/).waitFor();
-    await settings.getByText('Linked to Topstep API',{exact:true}).waitFor();
+    await settings.getByText('Topstep API account: Linked',{exact:true}).waitFor();
     await settings.getByText('CSV positions',{exact:true}).waitFor();
     await settings.getByText('Active files',{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Import to journal'}).count(),0);
     await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
+    const olderToggle=savedFiles.getByRole('button',{name:/Older files/});
+    const olderRegion=savedFiles.getByRole('region',{name:'Older saved CSV files'});
+    assert.equal(await olderToggle.getAttribute('aria-expanded'),'false');
+    assert.equal(await olderToggle.innerText(),'▸ Older files (2)');
+    assert.equal(await savedFiles.getByRole('button',{name:'Remove trades.csv'}).count(),0);
+    assert.equal(await savedFiles.getByRole('button',{name:'Refresh saved files'}).count(),0);
+    const closeControl=settings.getByRole('button',{name:'Close',exact:true});
+    const closeBox=await closeControl.boundingBox(),settingsBox=await settings.boundingBox();
+    assert.ok(await closeControl.evaluate(el=>el.parentElement===el.parentElement.parentElement.lastElementChild),'Close is after the settings content');
+    assert.ok(closeBox&&settingsBox&&closeBox.y>=settingsBox.y&&settingsBox.y+settingsBox.height-closeBox.y-closeBox.height>=-1&&settingsBox.y+settingsBox.height-closeBox.y-closeBox.height<40&&settingsBox.x+settingsBox.width-closeBox.x-closeBox.width>=-1&&settingsBox.x+settingsBox.width-closeBox.x-closeBox.width<48,'Close sits at the visible bottom-right of the popup: '+JSON.stringify({closeBox,settingsBox}));
     await savedFiles.getByText(/Imported 02\.07\.2026 00:30/).first().waitFor();
     const exclude=()=>savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).click();
     const modal=page.getByRole('dialog',{name:'Remove saved CSV file'});
@@ -559,7 +571,12 @@ async function run() {
     await restored.getByRole('button',{name:'Restore file',exact:true}).click();
     await restored.waitFor({state:'hidden'});
     assert.equal(historyWrites,2);
-    await savedFiles.getByRole('button',{name:'Remove trades.csv'}).waitFor();
+    await page.waitForFunction(()=>{const button=document.querySelector('[aria-label="Remove disjoint.csv"]');return button&&!button.disabled;});
+    const beforeOlder=historyReads;
+    await olderToggle.click();
+    await olderRegion.getByRole('button',{name:'Remove trades.csv'}).waitFor();
+    assert.equal(historyReads,beforeOlder+1,'Expanding older history re-reads the server');
+    await page.waitForFunction(()=>!document.querySelector('[aria-label="Remove trades.csv"]').disabled);
     blockPreview=true;
     await savedFiles.getByRole('button',{name:'Remove trades.csv'}).click();
     await modal.getByRole('alert').getByText(/position has notes/).waitFor();
@@ -619,6 +636,7 @@ async function run() {
     await switching.getByRole('button',{name:'Switch account'}).click();
     await settings.waitFor();
     await savedFiles.getByText('No tracked files for this account.').waitFor();
+    await settings.getByText('Topstep API account: Not linked',{exact:true}).waitFor();
     assert.equal(await settings.getByText('Synthetic CSV folder · Read only').count(),0);
     await closeSettings();
     assert.equal(await otherCard.getAttribute('aria-pressed'),'true');
@@ -808,6 +826,40 @@ async function run() {
     await otherCard.waitFor();
     await openSettings(account);
     await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
+    // Simulate many daily files and a new import on another device while
+    // the settings popup is open. Expanding refreshes the whole metadata
+    // list but only older rows scroll, and the newest stays outside it.
+    extraHistory=Array.from({length:40},(_,i)=>({id:'historical-'+i,filename:'daily-'+i+'.csv',format:'TopstepX Trades',sourceRows:1,status:'active',importedAt:new Date(Date.UTC(2026,0,i+1)).toISOString(),excludedAt:null}));
+    remoteLatest={id:'remote-new',filename:'latest-import.csv',format:'TopstepX Trades',sourceRows:1,status:'active',importedAt:'2026-07-02T22:30:00Z',excludedAt:null};
+    failHistoryRead=true;
+    const beforeFailure=historyReads;
+    await olderToggle.click();
+    await savedFiles.getByRole('alert').getByText('Fixture history unavailable').waitFor();
+    assert.equal(historyReads,beforeFailure+1);
+    assert.equal(await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).isEnabled(),false,'Cached rows cannot act after a failed refresh');
+    await savedFiles.getByRole('button',{name:'Retry',exact:true}).click();
+    await savedFiles.getByRole('button',{name:'Remove latest-import.csv'}).waitFor();
+    assert.equal(historyReads,beforeFailure+2);
+    assert.equal(await olderToggle.getAttribute('aria-expanded'),'true');
+    assert.equal(await olderToggle.innerText(),'▾ Older files (43)');
+    assert.equal(await olderRegion.getByRole('button',{name:'Remove latest-import.csv'}).count(),0);
+    assert.equal(await olderRegion.getByRole('button',{name:'Remove disjoint.csv'}).count(),1);
+    assert.equal(await olderRegion.getByRole('button').count(),43);
+    const scrollInfo=await olderRegion.evaluate(el=>({height:el.clientHeight,scrollHeight:el.scrollHeight,overflow:getComputedStyle(el).overflowY}));
+    assert.ok(scrollInfo.height<=260&&scrollInfo.scrollHeight>scrollInfo.height&&scrollInfo.overflow==='auto','Long history is independently scrollable with bounded height');
+    await olderToggle.click();
+    assert.equal(await olderToggle.getAttribute('aria-expanded'),'false');
+    assert.equal(await olderRegion.count(),0);
+    assert.equal(await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).count(),0);
+    assert.equal(historyReads,beforeFailure+2,'Collapsing does not reload');
+    await olderToggle.click();
+    await olderRegion.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
+    await page.waitForFunction(()=>!document.querySelector('[aria-label="Remove disjoint.csv"]').disabled);
+    assert.equal(historyReads,beforeFailure+3,'Reopening refreshes again');
+    await page.setViewportSize({width:390,height:844});
+    const mobileHistory=await olderRegion.boundingBox(),mobileDialog=await settings.boundingBox(),mobileClose=await settings.getByRole('button',{name:'Close',exact:true}).boundingBox();
+    assert.ok(mobileHistory&&mobileHistory.height<=260&&mobileDialog&&mobileDialog.height<=844*.9+2,'Long history stays bounded on mobile');
+    assert.ok(mobileClose&&mobileDialog&&mobileClose.y>=mobileDialog.y&&mobileClose.y+mobileClose.height<=mobileDialog.y+mobileDialog.height+1,'Close stays within the mobile popup');
     await closeSettings();
     assert.equal(writes,3);
     assert.equal(importEnabled,true);
