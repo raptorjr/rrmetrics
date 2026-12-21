@@ -48,3 +48,7 @@ test('stream-first entry refuses anything it cannot prove; the caller then reads
  assert.notEqual((await run(noLinks))?.status,'matched');
  assert.ok(fs.readFileSync(require.resolve('./projectxPracticeExecution'),'utf8').includes("else if(isChain())streamCheck='chain'"));
 });
+test('the guarded scenario wrapper forwards how a step was verified',()=>{
+ const src=fs.readFileSync(require.resolve('./projectxPracticeExecution'),'utf8');
+ assert.ok(src.includes("{verificationSource:result.verificationSource}")&&src.includes("{streamCheck:result.streamCheck}"));
+});
