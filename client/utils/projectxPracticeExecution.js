@@ -1607,7 +1607,7 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   streamReceipt:engine.streamReceipt,
   reviewFlatRecovery:()=>guard.runOwned(()=>engine.reviewFlatRecovery()),
   confirmFlatRecovery:()=>guard.runOwned(()=>engine.confirmFlatRecovery()),
-  preview:action=>{if(recovered||!management&&action?.type==='trailing'||!(management?['place','modify','modifyTrail','cancel','close','partialClose','breakeven','protectedClose','protectedReduce','protectedAdd','nativeTargetExit','nativeUnitEntry','nativeUnitMove']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
+  preview:action=>{if(recovered||!management&&action?.type==='trailing'||!(management?['place','modify','modifyTrail','cancel','close','partialClose','breakeven','protectedClose','protectedReduce','protectedAdd','nativeTargetExit','nativeUnitEntry','nativeUnitMove','nativeLegResize','nativeLegExit']:['place']).includes(action?.kind)||guard.blocked())fail('Practice action unavailable.');return engine.preview(action);},
   previewNativeMove:action=>{if(recovered||!management||action?.kind!=='nativeUnitMove'||guard.blocked())fail('Practice action unavailable.');return engine.previewNativeMove(action);},
   confirmNativeMoveBatch:ticket=>{if(recovered||!management||ticket?.nativeBatchMove!==true)fail('Practice action unavailable.');return guard.runNew(()=>engine.confirmNativeMoveBatch(ticket));},
   closeNativePosition:request=>{if(recovered||!management||guard.blocked())fail('Practice close unavailable.');return guard.runNew(()=>engine.closeNativePosition(request));},
