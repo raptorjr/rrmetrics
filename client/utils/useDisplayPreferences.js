@@ -5,6 +5,7 @@ const {boundedRead,retryDelay,waitForRetry}=require('./recovery');
 const {DEFAULT_DISPLAY,readLegacyDisplay,mirrorDisplay,validateDisplayPreferences,validDisplayField}=require('../../shared/displayPreferences');
 const {setActiveDisplayPreferences}=require('./dateUtils');
 const {setDeveloperTools}=require('./developerTools');
+const {setStreamVerifiedSince}=require('./streamAuthority');
 const URL='/api/preferences/display';
 const readLocal=()=>{try{return readLegacyDisplay(localStorage);}catch{return null;}};
 const initial=()=>readLocal()||{...DEFAULT_DISPLAY};
@@ -22,7 +23,7 @@ function useDisplayPreferences(){
  const saving=useRef(false),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  const apply=(value,persisted)=>{
-  setActiveDisplayPreferences(value);setDeveloperTools(value?.developerTools===true);
+  setActiveDisplayPreferences(value);setDeveloperTools(value?.developerTools===true);setStreamVerifiedSince(value?.streamVerifiedSince??null);
   if(persisted){try{mirrorDisplay(value,localStorage);}catch{}}
   setSettings(value);
  };

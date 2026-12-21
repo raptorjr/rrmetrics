@@ -650,3 +650,13 @@ Second finding: after the sell exit the account was not current for ~20 s (`mana
 
 ### REQ-01 · contract metadata reuse (owner-approved request reduction, 2026-12-21)
 Exact `Contract/searchById` metadata (id, tick size, active flag) is reused for the same device transport and token for at most 10 minutes after a validated response; invalid responses are never cached. Account eligibility, working/suspended orders and positions are still read fresh exactly as before. Removes one request from every complete book: native entry confirmation 4→3 book reads, a three-unit stream batch move 15→12 requests in the fixture, 27→21 without stream. Next: stream verification with automatic step-back (owner-approved 2026-12-21).
+
+### REQ-02 · stream verification with automatic step-back (owner decision 2026-12-21)
+Owner: "I think the stream is safe … assume that, while we continue to collect data, and step back if we encounter problems." Reliability panel at decision time: 2,343 REST checks, 0 missed, 0 late (61 orders, 9 positions, 18 fills compared).
+
+- **Setting:** Settings → Preferences → *Verify Practice orders from the live stream* (`streamVerifiedSince`, server-stamped time it was turned on; default off).
+- **Scope:** acknowledged native TP/SL price moves only (single and batch). Entries, closes, reductions, ordinary orders and every recovery path are unchanged.
+- **Rule:** the exact post-send User Hub event for the amended child, plus a complete stream book equal to the expected post-move book (reviewed pre-send book with only that child's requested price and event time changed), replaces the REST verification book. Bounded 600 ms wait; anything missing, different or late reads REST exactly as before.
+- **Chaining:** a stream-verified book may anchor the next batch step's preflight, but keeps the time of the last complete REST book, so a stream-only chain ends 15 s after it.
+- **Step-back:** active only after a successful reliability check in the last 2 minutes with no `missed` or `late` finding at or after the time it was turned on. The first such finding switches it off (sticky) with a Settings warning until the owner turns it on again. Failed or unknown checks count as off.
+- **Effect (fixture):** three-unit batch move 13 → 4 requests (one order read plus three amendments). The REST shadow check keeps running every 10 s and continues collecting reliability data.

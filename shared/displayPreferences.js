@@ -3,9 +3,13 @@ const DATE_FORMATS=['auto','dmy-dot','dmy-slash','mdy-slash','ymd-dash'];
 const DISPLAY_KEYS={dateFormat:'rrmetrics_date_format',timeFormat:'rrmetrics_time_format',timeZone:'rrmetrics_time_zone'};
 // Optional, default off: shows developer and test controls (owner decision 2026-12-18).
 // Rows saved before it existed stay valid and read as false.
-const OPTIONAL_DISPLAY=Object.freeze({developerTools:false});
+// Optional: when stream verification was last turned on (ms), or null = off
+// (owner decision 2026-12-21). Any stream miss/late finding after this time
+// steps verification back to REST until it is turned on again.
+const OPTIONAL_DISPLAY=Object.freeze({developerTools:false,streamVerifiedSince:null});
 function validDisplayField(key,value){
  if(key==='developerTools')return typeof value==='boolean';
+ if(key==='streamVerifiedSince')return value===null||Number.isSafeInteger(value)&&value>0;
  if(key==='dateFormat')return DATE_FORMATS.includes(value);
  if(key==='timeFormat')return value==='12h'||value==='24h';
  if(key==='timeZone'){
