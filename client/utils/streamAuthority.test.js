@@ -1,0 +1,21 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');
+const a=require('./streamAuthority');
+test('stream authority is off by default, needs a fresh clean check, and steps back on the first missed or late finding after it was turned on',async()=>{
+ assert.equal(a.streamAuthorityActive(),false);
+ a.setStreamVerifiedSince(1000);
+ assert.equal(a.streamAuthorityActive(5000),false,'no check yet');
+ await a.refreshStreamAuthority(async()=>({findings:[{outcome:'missed',kind:'order',detectedAt:999}]}),5000);
+ assert.equal(a.streamAuthorityActive(5000),true,'older findings do not count');
+ assert.equal(a.streamAuthorityActive(5000+a.STREAM_AUTHORITY_MAX_AGE_MS+1),false,'stale check');
+ await a.refreshStreamAuthority(async()=>{throw new Error('down');},6000);
+ assert.equal(a.streamAuthorityActive(6000),false,'failed check is off');
+ await a.refreshStreamAuthority(async()=>({findings:'bad'}),7000);
+ assert.equal(a.streamAuthorityActive(7000),false,'malformed is off');
+ await a.refreshStreamAuthority(async()=>({findings:[{outcome:'late',kind:'position',detectedAt:1500}]}),8000);
+ assert.equal(a.streamAuthorityActive(8000),false);assert.equal(a.streamAuthorityState(8000).steppedBack.outcome,'late');
+ await a.refreshStreamAuthority(async()=>({findings:[]}),9000);
+ assert.equal(a.streamAuthorityActive(9000),false,'a step-back is sticky until turned on again');
+ a.setStreamVerifiedSince(2000);assert.equal(a.streamAuthorityActive(9000),false,'turning on again needs a new check');
+ await a.refreshStreamAuthority(async()=>({findings:[{outcome:'late',kind:'position',detectedAt:1500}]}),9500);assert.equal(a.streamAuthorityActive(9500),true,'findings before the new start do not count');
+ a.setStreamVerifiedSince(null);await a.refreshStreamAuthority(async()=>({findings:[]}),9000);assert.equal(a.streamAuthorityActive(9000),false);
+});

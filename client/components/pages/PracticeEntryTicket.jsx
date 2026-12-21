@@ -3,6 +3,8 @@ const {createAutomatedScenario,pendingScenarioExitKey,lateScenarioResult,SAMPLE}
 const {parsePracticeTest,createAutomatedSuite,readOnlyFlatRecovery}=require('../../utils/practiceAutomatedSuite');
 const PracticeAutomatedScenarioPanel=require('./PracticeAutomatedScenarioPanel');
 const {useDeveloperTools}=require('../../utils/developerTools');
+const {streamAuthorityActive,refreshStreamAuthority,useStreamAuthority}=require('../../utils/streamAuthority');
+const {liveRequest}=require('../../utils/liveAccess');
 const React=require('react');
 const {useState,useRef,useEffect,useLayoutEffect}=React;
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
@@ -48,6 +50,9 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
  // Developer and test controls (Settings → Preferences). A running test or an
  // enabled experiment stays visible so it can always be stopped or turned off.
  const developerTools=useDeveloperTools();
+ const streamAuthority=useStreamAuthority();
+ // Keep the stream verification step-back check fresh while this ticket is open.
+ useEffect(()=>{if(!streamAuthority.enabled)return;let stop=false;const tick=()=>{if(!stop)void refreshStreamAuthority(()=>liveRequest('stream-shadow',null,{}));};tick();const t=setInterval(tick,60000);return()=>{stop=true;clearInterval(t);};},[streamAuthority.enabled,streamAuthority.since]);
  const session=useRef(null),controller=useRef(null),scope=useRef(null),running=useRef(false),traceOperation=useRef(null);
  const scenarioRun=useRef(null),scenarioLate=useRef(null),[scenarioActive,setScenarioActive]=useState(false),[scenarioResult,setScenarioResult]=useState(null),[scenarioSource,setScenarioSource]=useState(SAMPLE);
  const bindingListeners=useRef(new Set()),manualActionTiming=useRef(null);
@@ -127,7 +132,7 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
   if(controller.current||running.current||!secure||!(guard.blocked()?recoverable:ready||early))return;
   const c=new AbortController();controller.current=c;running.current=true;setBusy(true);setError('');
   try{
-   const next=await createGuardedPracticeEntry({guard,management:true,getDeviceToken:async()=>{
+   const next=await createGuardedPracticeEntry({guard,management:true,streamAuthority:()=>streamAuthorityActive(),getDeviceToken:async()=>{
     const token=await deviceAuth.get({signal:c.signal,secure});
     // Only overlap authentication with a stale but previously eligible
     // exact Practice selection. The initial book read and all execution

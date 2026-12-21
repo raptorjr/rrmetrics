@@ -639,7 +639,7 @@ async function main() {
     await page.locator('#device-list li').filter({hasText:'Virtual desktop (current)'}).waitFor();
     const deviceStatus=(await post(page,'device/status')).data;
     // developerTools is optional and was never saved here, so it reads as off.
-    assert.deepEqual(deviceStatus.displayPreferences,{...prefs,developerTools:false});
+    assert.deepEqual(deviceStatus.displayPreferences,{...prefs,developerTools:false,streamVerifiedSince:null});
     const formatted=await page.evaluate(expiry=>{
       const d=new Date(expiry),tz='Europe/Oslo';
       const parts=new Intl.DateTimeFormat('en-US',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);
