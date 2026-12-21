@@ -49,14 +49,35 @@ const pendingEntry=op=>['limitEntry','stopEntry','trailEntry'].includes(op);
 const pendingMove=op=>['limitMove','stopMove','trailMove'].includes(op);
 const pendingResize=op=>['limitIncrease','limitDecrease','stopIncrease','stopDecrease'].includes(op);
 const pendingCancel=op=>['limitCancel','stopCancel','trailCancel'].includes(op);
-const bracketPendingEntry=op=>['bracketLimitEntry','bracketStopEntry'].includes(op);
+const bracketPendingEntry=op=>['bracketLimitEntry','bracketStopEntry','bracketStopTrigger'].includes(op);
+// Discovery: a native stop entry close to the market, watched read-only until it triggers.
+const TRIGGER_REASONS=Object.freeze(['stop-not-triggered','trigger-book-unexpected','trigger-distance-mismatch','trigger-watch-unclassified']);
+// Owner-approved strict rule (2026-12-21, from ORDER-09 evidence): after the
+// trigger both children are anchored to the actual fill. TP exactly fill ±
+// targetTicks; fixed SL exactly fill ∓ stopTicks; a trailing SL has the signed
+// requested distance and a live level between the fill and at most
+// TRAIL_ANCHOR_SLACK_TICKS beyond the requested distance (the provider anchors
+// a new trailing stop to the last price; ORDER-07 showed up to 3 ticks).
+const TRAIL_ANCHOR_SLACK_TICKS=3;
+function triggeredDistancesMatch(view,step,tick){
+ const fill=view.position.averagePrice,dir=step.side==='buy'?1:-1,ticks=(a,b)=>(a-b)/tick,on=v=>Math.abs(v-Math.round(v))<0.01;
+ const target=ticks(view.target.limitPrice,fill);
+ if(!on(target)||Math.round(target)!==dir*step.targetTicks)return false;
+ const stop=ticks(view.stop.stopPrice,fill);
+ if(!positive(view.stop.stopPrice)||!on(stop))return false;
+ if(step.stopKind==='fixed')return Math.round(stop)===-dir*step.stopTicks;
+ const t=view.stop.trailPrice,childSign=view.stop.side===1?-1:1;
+ if(typeof t!=='number'||!Number.isFinite(t)||!on(t/tick)||Math.round(t/tick)!==childSign*step.stopTicks)return false;
+ const away=-dir*Math.round(stop);
+ return away>=1&&away<=step.stopTicks+TRAIL_ANCHOR_SLACK_TICKS;
+}
 const bracketPendingOp=op=>bracketPendingEntry(op)||op==='bracketCancel';
 const legOp=op=>op==='bracketPairEntry'||op==='legResize'||op==='legExit';
 const LEG_SEQUENCE='bracketPairEntry,legResize,legExit';
 const legPlan=plan=>plan.steps.map(s=>s.op).join(',')===LEG_SEQUENCE;
-const usesNativeScenario=plan=>plan.steps.some(s=>s.op==='bracketPairEntry'||s.op==='nativeEntry'||s.op==='nativeFillEntry'||s.op==='bracketFillEntry'||bracketPendingOp(s.op));
-const ROUTES={bracketPairEntry:'Order/place',legResize:'Order/modify',legExit:'Order/modify',bracketLimitEntry:'Order/place',bracketStopEntry:'Order/place',bracketCancel:'Order/cancel',limitIncrease:'Order/modify',limitDecrease:'Order/modify',stopIncrease:'Order/modify',stopDecrease:'Order/modify',trailEntry:'Order/place',trailMove:'Order/modify',trailCancel:'Order/cancel',coordinatedReduction:'Position/partialCloseContract',coordinatedClose:'Position/closeContract',marketEntry:'Order/place',marketClose:'Position/closeContract',limitEntry:'Order/place',limitMove:'Order/modify',limitCancel:'Order/cancel',stopEntry:'Order/place',stopMove:'Order/modify',stopCancel:'Order/cancel',nativeEntry:'Order/place',nativeMove:'Order/modify',nativeExit:'Order/modify',nativeFillEntry:'Order/place',bracketFillEntry:'Order/place'};
-const OUTCOMES={bracketPairEntry:'filled',bracketLimitEntry:'working',bracketStopEntry:'working',bracketCancel:'cancelled-with-linked-orders',limitIncrease:'modified',limitDecrease:'modified',stopIncrease:'modified',stopDecrease:'modified',trailEntry:'working',trailMove:'modified',trailCancel:'cancelled',coordinatedReduction:'protected-reduced',coordinatedClose:'protected-flat-confirmed',marketEntry:'filled',marketClose:'flat-confirmed',limitEntry:'working',limitMove:'modified',limitCancel:'cancelled',stopEntry:'working',stopMove:'modified',stopCancel:'cancelled',nativeEntry:'native-unit-filled',nativeMove:'native-unit-moved',nativeExit:'native-target-filled',nativeFillEntry:'native-unit-filled',bracketFillEntry:'filled'};
+const usesNativeScenario=plan=>plan.steps.some(s=>s.op==='bracketStopTrigger'||s.op==='bracketPairEntry'||s.op==='nativeEntry'||s.op==='nativeFillEntry'||s.op==='bracketFillEntry'||bracketPendingOp(s.op));
+const ROUTES={bracketStopTrigger:'Order/place',bracketPairEntry:'Order/place',legResize:'Order/modify',legExit:'Order/modify',bracketLimitEntry:'Order/place',bracketStopEntry:'Order/place',bracketCancel:'Order/cancel',limitIncrease:'Order/modify',limitDecrease:'Order/modify',stopIncrease:'Order/modify',stopDecrease:'Order/modify',trailEntry:'Order/place',trailMove:'Order/modify',trailCancel:'Order/cancel',coordinatedReduction:'Position/partialCloseContract',coordinatedClose:'Position/closeContract',marketEntry:'Order/place',marketClose:'Position/closeContract',limitEntry:'Order/place',limitMove:'Order/modify',limitCancel:'Order/cancel',stopEntry:'Order/place',stopMove:'Order/modify',stopCancel:'Order/cancel',nativeEntry:'Order/place',nativeMove:'Order/modify',nativeExit:'Order/modify',nativeFillEntry:'Order/place',bracketFillEntry:'Order/place'};
+const OUTCOMES={bracketStopTrigger:'working',bracketPairEntry:'filled',bracketLimitEntry:'working',bracketStopEntry:'working',bracketCancel:'cancelled-with-linked-orders',limitIncrease:'modified',limitDecrease:'modified',stopIncrease:'modified',stopDecrease:'modified',trailEntry:'working',trailMove:'modified',trailCancel:'cancelled',coordinatedReduction:'protected-reduced',coordinatedClose:'protected-flat-confirmed',marketEntry:'filled',marketClose:'flat-confirmed',limitEntry:'working',limitMove:'modified',limitCancel:'cancelled',stopEntry:'working',stopMove:'modified',stopCancel:'cancelled',nativeEntry:'native-unit-filled',nativeMove:'native-unit-moved',nativeExit:'native-target-filled',nativeFillEntry:'native-unit-filled',bracketFillEntry:'filled'};
 // Discovery steps accept any of their fixed observation classes.
 const outcomeOk=(op,o)=>op==='legResize'?LEG_OUTCOMES.resize.includes(o):op==='legExit'?LEG_OUTCOMES.exit.includes(o):o===OUTCOMES[op];
 const plain=o=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.getPrototypeOf(o)===Object.prototype;
@@ -104,7 +125,7 @@ const REVIEW_FAILURE_REASONS=Object.freeze({
 function parseAutomatedScenario(source){
  if(typeof source!=='string'||source.length>8000)stop('Scenario must be JSON under 8,000 characters.');
  let p;try{p=JSON.parse(source);}catch{stop('Invalid scenario JSON.');}
- if(!keys(p,['schema','name','steps'])||p.schema!==SCHEMA||typeof p.name!=='string'||!p.name.trim()||p.name.length>100||/[\x00-\x1f\x7f]/.test(p.name)||!Array.isArray(p.steps)||p.steps.length<1||p.steps.length>6||p.steps.length<2&&!(plain(p.steps[0])&&p.steps[0].op==='bracketFillEntry'))stop('Expected a version 1 automated scenario with 2–6 steps.');
+ if(!keys(p,['schema','name','steps'])||p.schema!==SCHEMA||typeof p.name!=='string'||!p.name.trim()||p.name.length>100||/[\x00-\x1f\x7f]/.test(p.name)||!Array.isArray(p.steps)||p.steps.length<1||p.steps.length>6||p.steps.length<2&&!(plain(p.steps[0])&&['bracketFillEntry','bracketStopTrigger'].includes(p.steps[0].op)))stop('Expected a version 1 automated scenario with 2–6 steps.');
  // The composite experiment is deliberately limited to a reviewed two-entry,
  // one-reduction, one-close sequence, not arbitrary scripted mutations.
  const coordinated=p.steps.some(s=>plain(s)&&coordinatedOp(s.op));
@@ -114,6 +135,11 @@ function parseAutomatedScenario(source){
  // then fill that one. RR records the provider's reaction and never cleans up.
  if(p.steps.some(s=>plain(s)&&legOp(s.op))){
   if(sequence!==LEG_SEQUENCE||!keys(p.steps[0],['op','side','stopTicks','targetTicks'])||!['buy','sell'].includes(p.steps[0].side)||![p.steps[0].stopTicks,p.steps[0].targetTicks].every(n=>Number.isSafeInteger(n)&&n>=100&&n<=500)||!keys(p.steps[1],['op'])||!keys(p.steps[2],['op']))stop('Leg discovery requires a two-contract market entry with fixed SL and TP at 100–500 ticks, a TP resize and a TP exit.');
+  return Object.freeze({...p,steps:Object.freeze(p.steps.map(s=>Object.freeze({...s})))});
+ }
+ if(p.steps.some(s=>plain(s)&&s.op==='bracketStopTrigger')){
+  const s0=p.steps[0];
+  if(sequence!=='bracketStopTrigger'||!keys(s0,['op','side','offsetTicks','stopKind','stopTicks','targetTicks','waitSeconds'])||!['buy','sell'].includes(s0.side)||!Number.isSafeInteger(s0.offsetTicks)||s0.offsetTicks<3||s0.offsetTicks>20||!['fixed','trailing'].includes(s0.stopKind)||![s0.stopTicks,s0.targetTicks].every(n=>Number.isSafeInteger(n)&&n>=100&&n<=500)||!Number.isSafeInteger(s0.waitSeconds)||s0.waitSeconds<5||s0.waitSeconds>40)stop('Triggered stop scenario requires one native stop entry 3–20 ticks from the market, fixed/trailing SL and TP at 100–500 ticks, and a 5–40 second trigger wait.');
   return Object.freeze({...p,steps:Object.freeze(p.steps.map(s=>Object.freeze({...s})))});
  }
  const bracketPending=p.steps.some(s=>plain(s)&&bracketPendingOp(s.op));
@@ -196,6 +222,56 @@ function trailingFilledBook(b){
  if(!ok(stop)||!ok(target)||stop.linkedOrderId!=null&&stop.linkedOrderId!==target.id||target.linkedOrderId!=null&&target.linkedOrderId!==stop.id||stop.linkedOrderId==null&&target.linkedOrderId==null)return null;
  return {position:p,stop,target,parentId:parent};
 }
+// One filled unit protected by both children of one native parent: a fixed
+// (type 4) or trailing (type 5) stop and a limit target, linked one way or both.
+function triggeredBracketBook(b,stopKind){
+ if(stopKind==='trailing')return trailingFilledBook(b);
+ if(!b||b.activeContract!==true||!id(b.accountId)||typeof b.contractId!=='string'||!positive(b.tickSize)||!Array.isArray(b.positions)||!Array.isArray(b.orders)||b.positions.length!==1||b.orders.length!==2)return null;
+ const p=b.positions[0],stop=b.orders.find(o=>o?.type===4),target=b.orders.find(o=>o?.type===1);
+ if(!stop||!target||p.accountId!==b.accountId||p.contractId!==b.contractId||!id(p.id)||p.size!==1||![1,2].includes(p.type)||!positive(p.averagePrice))return null;
+ const side=p.type===1?1:0,parent=stop.parentOrderId;
+ const ok=o=>o.accountId===b.accountId&&o.contractId===b.contractId&&id(o.id)&&o.side===side&&o.size===1&&o.status===1&&o.fillVolume===0&&id(o.parentOrderId)&&o.parentOrderId===parent;
+ if(!ok(stop)||!ok(target)||!positive(stop.stopPrice)||!positive(target.limitPrice)||stop.linkedOrderId!=null&&stop.linkedOrderId!==target.id||target.linkedOrderId!=null&&target.linkedOrderId!==stop.id||stop.linkedOrderId==null&&target.linkedOrderId==null)return null;
+ return {position:p,stop,target,parentId:parent};
+}
+// Fixed observation fields of a filled bracket: signs, tick counts, booleans
+// and statuses relative to the fill and (for a triggered stop) the trigger
+// price. No prices or IDs.
+function filledChildEvidence(st,trigger){
+ const out={},tick=st?.tickSize,pos=st?.positions?.length===1?st.positions[0]:null;
+ const stop=st?.orders?.find(o=>[4,5].includes(o?.type)&&o.parentOrderId!=null),target=st?.orders?.find(o=>o?.type===1&&o.parentOrderId!=null);
+ const ticks=(a,b)=>typeof a==='number'&&typeof b==='number'&&Number.isFinite(a)&&Number.isFinite(b)&&positive(tick)?Math.round((a-b)/tick):null;
+ if(pos&&positive(trigger))out.triggerFillOffsetTicks=ticks(pos.averagePrice,trigger);
+ if(stop){
+  out.trailChildStatus=stop.status;out.stopChildType=stop.type;
+  if(stop.type===5){const t=stop.trailPrice;out.trailChildSign=typeof t!=='number'||!Number.isFinite(t)?'missing':t<0?'negative':t>0?'positive':'zero';out.trailChildTicks=typeof t==='number'&&Number.isFinite(t)&&positive(tick)?Math.round(Math.abs(t)/tick):null;}
+  out.trailChildHasStopPrice=typeof stop.stopPrice==='number'&&Number.isFinite(stop.stopPrice)&&stop.stopPrice>0;
+  out.trailChildStopOffsetTicks=pos?ticks(stop.stopPrice,pos.averagePrice):null;
+  if(positive(trigger))out.stopFromTriggerTicks=ticks(stop.stopPrice,trigger);
+  out.stopLinksTarget=target?stop.linkedOrderId===target.id:false;
+ }
+ if(target){out.targetChildStatus=target.status;out.targetChildOffsetTicks=pos?ticks(target.limitPrice,pos.averagePrice):null;if(positive(trigger))out.targetFromTriggerTicks=ticks(target.limitPrice,trigger);out.targetLinksStop=stop?target.linkedOrderId===stop.id:false;}
+ return out;
+}
+// Read-only watch after a verified pending stop bracket: no request but the
+// whole-account read, until the same parent triggers into a protected
+// position, the book changes otherwise, or the wait ends.
+async function watchStopTrigger({adapter,step,ack,action,delay,clock,check,trace,operation,row}){
+ const until=clock()+step.waitSeconds*1000,started=clock();let reads=0;
+ for(;;){
+  check();await delay(1000);check();
+  const b=await adapter.readBook();reads++;check();
+  const pending=pendingBracketBook(b);
+  if(pending&&pending.parent.id===ack.orderId){if(clock()>=until)throw Object.assign(Error('Stop entry did not trigger within the wait. It is still working: cancel it in TopstepX.'),{triggerReason:'stop-not-triggered'});continue;}
+  row.triggerReads=reads;row.triggerMs=Math.round(clock()-started);
+  Object.assign(row,filledChildEvidence(b,action.price));
+  const view=triggeredBracketBook(b,step.stopKind);
+  trace.record('verify-end',{operation,attempt:reads,verificationMs:row.triggerMs,locked:false,outcome:view?'filled':'unknown'});
+  if(!view||view.parentId!==ack.orderId||view.position.type!==(step.side==='buy'?1:2))throw Object.assign(Error('Triggered book is not the expected protected position. Check TopstepX.'),{triggerReason:'trigger-book-unexpected'});
+  if(!triggeredDistancesMatch(view,step,b.tickSize))throw Object.assign(Error('Triggered protection is not at the requested distances from the fill. Check TopstepX.'),{triggerReason:'trigger-distance-mismatch'});
+  return b;
+ }
+}
 function scenarioBookKey(b){return baseScenarioBookKey(b)??legBookKey(b);}
 function baseScenarioBookKey(b){
  if(!b||b.activeContract!==true||!id(b.accountId)||typeof b.contractId!=='string'||!positive(b.tickSize)||!Array.isArray(b.positions)||!Array.isArray(b.orders)||b.positions.length>1||b.orders.length>4)return null;
@@ -250,7 +326,7 @@ function compileStep(step,book,mark,{nativeAttested=false}={}){
    return {action:{kind:'cancel',orderId:view.parent.id,scenarioBookKey:key},limit:null};
   }
   if(!empty(book))stop('Expected a completely flat account.');
-  const stopOrder=step.op==='bracketStopEntry',direction=(step.side==='buy'?-1:1)*(stopOrder?-1:1);
+  const stopOrder=step.op==='bracketStopEntry'||step.op==='bracketStopTrigger',direction=(step.side==='buy'?-1:1)*(stopOrder?-1:1);
   const price=Number(((Math.round(mark/book.tickSize)+direction*step.offsetTicks)*book.tickSize).toPrecision(14));
   if(!positive(price)||!(direction<0?price<mark:price>mark))stop('Pending bracket entry requires a fresh non-triggered price.');
   action={kind:'place',type:stopOrder?'stop':'limit',quantity:1,side:step.side,price,brackets:{mode:'auto-oco',stopKind:step.stopKind,stopTicks:step.stopTicks,targetTicks:step.targetTicks},scenarioBookKey:key};
@@ -492,6 +568,12 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
      tally(row);publish('running',result?.locked?'Waiting for authoritative verification of step '+(i+1)+'.':'Checking step '+(i+1)+' evidence.');
     }});
     if(ack?.acknowledged!==true||v?.locked!==false||!outcomeOk(step.op,v.outcome)||!verifiedStep(step,book,v.state,ack,action)){const g=verificationGate(step,book,v,ack,action);throw Object.assign(Error('Unexpected or unverified outcome. Inspect TopstepX.'),{verifyReason:g.reason,verifyDetail:g.detail,verifyTrail:g.trail,verifyOffset:g.offset});}
+    if(step.op==='bracketStopTrigger'){
+     // The pending bracket is verified; now only read until it triggers.
+     row.outcome=v.outcome;row.verificationMs=Math.round(clock()-verifyAt);stage='trigger-watch';phase='watch';publish('running','Pending stop bracket verified. Waiting up to '+step.waitSeconds+' s for the stop to trigger.');
+     book=await watchStopTrigger({adapter,step,ack,action,delay,clock,check,trace,operation,row});
+     row.status='passed';row.outcome='filled';tally(row);phase='between';publish('running','Stop triggered; position and protection verified.');check();continue;
+    }
     row.status='passed';row.outcome=v.outcome;row.verificationMs=Math.round(clock()-verifyAt);tally(row);
     book=v.state;phase='between';publish('running','Step '+(i+1)+' verified.');check();
    }
@@ -500,6 +582,10 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
     // Discovery plan: RR never closes or cleans up. Report what remains.
     if(!sameScope(scope,end))stop('Final independent open-book check failed.');
     final=publish('passed','Leg discovery recorded: '+(rows.at(-1)?.outcome??'unknown')+'. '+(end.orders.length?'The position and its remaining protection are':'The position is still open WITHOUT protection and is')+' still open: close it in TopstepX. RR does not clean up.');
+   }else if(plan.steps.length===1&&plan.steps[0].op==='bracketStopTrigger'){
+    const kind=plan.steps[0].stopKind,was=triggeredBracketBook(book,kind),now=triggeredBracketBook(end,kind);
+    if(!was||!now||!sameScope(scope,end)||was.position.id!==now.position.id||was.parentId!==now.parentId)stop('Final independent open-book check failed.');
+    final=publish('passed','Stop entry triggered; position and both protective orders verified. They are still open: close them in TopstepX. RR does not clean up.');
    }else if(plan.steps.length===1&&plan.steps[0].op==='bracketFillEntry'){
     // Discovery plan: the verified position and its two protective orders
     // must still be exactly the same open book. RR never closes or cleans up.
@@ -511,7 +597,7 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
    final=publish('passed','All steps verified; complete account flat and order-free.');
    }
   }catch(e){
-   const row=rows.at(-1);if(row?.status==='running'){row.status='stopped';row.failureStage=stage;if(stage==='compile')row.failureReason=Object.hasOwn(COMPILE_REASONS,e?.message)?COMPILE_REASONS[e.message]:'compile-unclassified';else if(['preview','submission'].includes(stage)&&Object.hasOwn(REVIEW_FAILURE_REASONS,e?.message))row.failureReason=REVIEW_FAILURE_REASONS[e.message];tally(row);if(stage==='preview')trace.record('preview-error',{operation:currentOperation,reason:row.failureReason??'preflight-stopped'});if(stage==='submission')trace.record('submit-error',{operation:currentOperation,reason:row.failureReason??'unverified-step'});if(stage==='verification'){const f=verificationFailureFields(e);row.failureReason=f.reason;if(f.detail)row.failureDetail=f.detail;if(f.trail)row.failureTrailEncoding=f.trail;if(f.offset){row.trailOffsetTicks=f.offset.ticks;row.trailOnTick=f.offset.onTick;}if(f.route)row.failureRoute=f.route;trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step',cause:f.reason,gate:f.detail??undefined,route:f.route??undefined});}}
+   const row=rows.at(-1);if(row?.status==='running'){row.status='stopped';row.failureStage=stage;if(stage==='compile')row.failureReason=Object.hasOwn(COMPILE_REASONS,e?.message)?COMPILE_REASONS[e.message]:'compile-unclassified';else if(['preview','submission'].includes(stage))row.failureReason=Object.hasOwn(REVIEW_FAILURE_REASONS,e?.message)?REVIEW_FAILURE_REASONS[e.message]:stage+'-unclassified';tally(row);if(stage==='preview')trace.record('preview-error',{operation:currentOperation,reason:row.failureReason??'preflight-stopped'});if(stage==='submission')trace.record('submit-error',{operation:currentOperation,reason:row.failureReason??'unverified-step'});if(stage==='trigger-watch'){row.failureReason=TRIGGER_REASONS.includes(e?.triggerReason)?e.triggerReason:'trigger-watch-unclassified';trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step',cause:row.failureReason});}if(stage==='verification'){const f=verificationFailureFields(e);row.failureReason=f.reason;if(f.detail)row.failureDetail=f.detail;if(f.trail)row.failureTrailEncoding=f.trail;if(f.offset){row.trailOffsetTicks=f.offset.ticks;row.trailOnTick=f.offset.onTick;}if(f.route)row.failureRoute=f.route;trace.record('verify-failure',{operation:currentOperation,reason:'unverified-step',cause:f.reason,gate:f.detail??undefined,route:f.route??undefined});}}
    // Only known fixed messages; never export provider error strings or IDs.
    final=publish('stopped',stopped?'Stopped by owner. Check TopstepX.':row?.status==='stopped'&&row.acknowledged&&stage==='verification'?(row.operation==='nativeExit'&&(row.targetRepricedWorking===true||row.targetPendingReason==='working')?'Target remains working with protection at the last check. Run stopped; check TopstepX. RR will not retry or resume.':'Provider acknowledged the operation, but terminal evidence was not verified. Check TopstepX; no mutation retry or cleanup.'):'Run stopped during '+stage+'. Check TopstepX and the diagnostic report; no automatic retry or cleanup.');
   }finally{
@@ -531,4 +617,4 @@ function createAutomatedScenario({source,adapter,active,mark,nativeAttested=fals
 const SAMPLE=JSON.stringify({schema:SCHEMA,name:'Market entry and close baseline',steps:[{op:'marketEntry',side:'buy'},{op:'marketClose'}]},null,2);
 const LEG_SAMPLE=JSON.stringify({schema:SCHEMA,name:'Leg discovery: resize and fill one of two',steps:[{op:'bracketPairEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'legResize'},{op:'legExit'}]},null,2);
 const COORDINATED_SAMPLE=JSON.stringify({schema:SCHEMA,name:'Coordinated market reduction and close (P2)',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedReduction'},{op:'coordinatedClose'}]},null,2);
-module.exports={pendingBracketCheck,VERIFY_REASONS,BRACKET_GATES,READ_REASONS,SCENARIO_OPS:Object.freeze(Object.keys(ROUTES)),usesNativeScenario,pendingScenarioExitKey,lateScenarioResult,parseAutomatedScenario,scenarioBookKey,compileStep,createAutomatedScenario,SAMPLE,COORDINATED_SAMPLE,LEG_SAMPLE,MAX_MS};
+module.exports={TRIGGER_REASONS,triggeredBracketBook,filledChildEvidence,pendingBracketCheck,VERIFY_REASONS,BRACKET_GATES,READ_REASONS,SCENARIO_OPS:Object.freeze(Object.keys(ROUTES)),usesNativeScenario,pendingScenarioExitKey,lateScenarioResult,parseAutomatedScenario,scenarioBookKey,compileStep,createAutomatedScenario,SAMPLE,COORDINATED_SAMPLE,LEG_SAMPLE,MAX_MS};

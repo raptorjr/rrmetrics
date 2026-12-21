@@ -7,7 +7,7 @@ import {Hono} from 'hono';
 import type {Env,AuthContext} from '../bindings';
 import csvRoutes from '../routes/csv-test';
 import {importTopstepFiles} from './TopstepFileProvenance';
-import {importTopstep,hasCsvBinding} from './TopstepJournal';
+import {importTopstep,hasCsvBinding,topstepPreferences} from './TopstepJournal';
 import {changeTopstepBatch} from './TopstepBatchHistory';
 import {listTopstepBatches} from './TopstepBatchEvidence';
 import {reconcileProjectXHistory} from './ProjectXSync';
@@ -57,6 +57,41 @@ function withDb(fn:(db:Database.Database)=>void){
   fn(db);
  }finally{db.close();}
 }
+
+test('CSV account overview is read-only, scoped to owner and reflects surviving evidence after exclusion and restore',()=>withDb(db=>{
+ save(db,[upload('sole.csv',trades),upload('overlap.csv',trades+'\r\n')]);
+ save(db,[upload('separate.csv',trades)],'Other fixture account',{},'other');
+ const before=db.serialize();
+ const overview=()=>topstepPreferences(db,'owner').summaries;
+ const [summary]=overview();
+ assert.equal(overview().length,1);assert.equal(summary.name,account);
+ assert.equal(summary.positions,1);assert.equal(summary.records,2);
+ assert.equal(summary.start,Date.parse('2025-02-03T09:00:00Z'));
+ assert.equal(summary.end,Date.parse('2025-02-03T09:00:20Z'));
+ assert.equal(summary.activeFiles,2);assert.equal(summary.removedFiles,0);
+ assert.ok(summary.lastImport);assert.deepEqual(db.serialize(),before);
+ apply(db);
+ assert.equal(overview()[0].activeFiles,1);assert.equal(overview()[0].positions,1);
+ apply(db,'overlap.csv');
+ assert.equal(overview()[0].activeFiles,0);assert.equal(overview()[0].removedFiles,2);
+ assert.equal(overview()[0].positions,0);assert.equal(overview()[0].start,null);
+ apply(db,'sole.csv','restore');
+ assert.equal(overview()[0].positions,1);assert.equal(overview()[0].activeFiles,1);
+ assert.equal(topstepPreferences(db,'other').summaries[0].name,'Other fixture account');
+}));
+
+test('file review distinguishes a genuinely new overlap from already-saved bytes without changing deduplication',()=>withDb(db=>{
+ save(db);
+ const files=[upload('renamed.csv',trades),upload('overlap.csv',trades+'\r\n')],input=body(files);
+ const before=db.serialize(),p=importTopstepFiles(db,'owner',input);
+ assert.deepEqual(db.serialize(),before);
+ assert.equal(p.added,0);
+ assert.deepEqual(p.fileResults,[{filename:'renamed.csv',sourceRows:2,status:'already-saved'},
+  {filename:'overlap.csv',sourceRows:2,status:'new'}]);
+ const result=importTopstepFiles(db,'owner',{...input,token:p.token},true);
+ assert.deepEqual(result.fileResults,p.fileResults);
+ assert.equal(count(db,'trades'),1);assert.equal(listTopstepBatches(db,'owner',account).length,2);
+}));
 
 test('sole tracked CSV file is removed and deliberately restored with the same journal identity; wrong-account recovery is isolated',()=>withDb(db=>{
  save(db);

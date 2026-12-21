@@ -1,3 +1,5 @@
+import { staticAssets } from './middleware/static-assets';
+import { compressJson } from './middleware/compress-json';
 import { Hono } from 'hono';
 import { serveStatic } from '@hono/node-server/serve-static';
 import type { Env, AuthContext } from './bindings';
@@ -41,6 +43,7 @@ const app = new Hono<HonoEnv>();
 // Global middleware
 app.use('*', securityHeaders);
 app.use('/api/live/*',localTiming('X-RR-Server-Ms'));
+app.use('/api/*', compressJson);
 app.use('*', authMiddleware);
 app.use('*', deviceAuthMiddleware);
 
@@ -73,6 +76,8 @@ app.route('/', webullRoutes);
 app.route('/', dashboardRoutes);
 app.route('/', economicCalendarRoutes);
 
+// App bundles and styles: compressed once, content-versioned, cached.
+app.use('/assets/*', staticAssets());
 // Static assets from public/ (bundles, css, manifest, service worker, ...)
 app.use('/*', serveStatic({ root: './public' }));
 

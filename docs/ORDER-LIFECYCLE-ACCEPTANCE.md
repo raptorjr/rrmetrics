@@ -106,7 +106,11 @@ Record: how the provider reports the trailing child after the fill (sign and siz
 
 - Attempt 1 (fb7ee6e) stopped with `verify-locked`; the entry itself worked. Market buy filled at 3671.1; the provider created a Sell trailing SL (type 5) and a Sell TP limit (type 1), both parent-linked, suspended then working. The TP was exact (fill +300 ticks = 3701.1) and linked to the SL; the SL did not report a link back (as in ORDER-06). The working SL reported `stopPrice` 3651.1 (fill -200 ticks), then re-anchored to 3650.8 within about 3 ms (the provider trails from the last price 3670.8, i.e. the stop moved DOWN 3 ticks right after activation). Two causes of the stop: (1) a bug in the new runner shape check that required both children to link to each other; (2) the existing filled-bracket verifier requires a positive `trailPrice` equal to the SL distance on a working trailing child, which has not been validated against the provider and is probably wrong (signed or absent). The run's own evidence fields did not record because of (1). Fixed (1) and made the evidence record whenever a trailing child exists, including `trailChildStopOffsetTicks` and `targetChildOffsetTicks` relative to the position average, and whether each child links to the other. No verifier was loosened; the next run reports the missing `trailPrice` facts.
 
-Status: attempt 2 pending (evidence capture fixed, verifier unchanged).
+Status: **passed 2026-12-21** (attempt 3, release 6c0957b, learning suite `ORDER-07 both sides`, one pause, no findings).
+
+Attempt 3 evidence (Practice MGC, stopTicks 200, targetTicks 300, each verified on the first read in about 0.5 s). Buy: filled 3666.5; SL Sell child `trailPrice` negative 200 ticks, level fill −199 ticks (it had already trailed one tick); TP +300 ticks; TP→SL link only. Sell: filled 3665.9; SL Buy child `trailPrice` positive 200 ticks, level fill +197 ticks (already trailed); TP −300 ticks; TP→SL link only. Both left open for the owner to close, as designed.
+
+Attempt 2 evidence (Practice MGC, stopTicks 200, targetTicks 300). Buy: filled, trailing SL is a Sell child with `trailPrice` **negative**, 200 ticks, stop level fill −200 ticks; TP +300 ticks; TP links to SL, SL does not link back; result `verify-locked`. Sell: SL is a Buy child with `trailPrice` positive, 200 ticks, stop level fill +201 ticks; TP −300 ticks; same one-way link; passed. The provider therefore reports a working trailing child after the fill with the same signed distance as a suspended child (negative for a Sell child). With owner approval (2026-12-21) `bracketChildrenMatch` now requires that signed distance on a filled parent; an unsigned distance on a Sell child no longer verifies. Amending a native trailing exit still assumes an unsigned distance and now fails closed until the trailing-exit lifecycle has its own evidence.
 
 Offline engine harness (`client/utils/practiceScenarioEngine.test.js`): the scenario runner drives the real guarded Practice entry against a fake ProjectX gateway that answers with the attempt 1 book shape (SL re-anchored 3 ticks past the requested distance, one-way TP→SL link). Because `trailPrice` is not yet confirmed, each candidate encoding is a separate case with the current verdict: a positive unsigned distance price verifies on both sides; on a buy, a signed (negative) distance, an absent value or a distance in ticks stays `verify-locked`, sends no second mutation and still records the fixed child evidence. A sell entry's SL is a Buy child, so its signed distance is positive and indistinguishable from the unsigned case. This suggests, but does not prove, that attempt 1's provider did not report a positive unsigned distance; the fake may differ from the provider in other fields. The verifier is unchanged; attempt 2 provides the real values.
 
@@ -131,6 +135,59 @@ Any other book keeps the durable lock for existing recovery. **The owner closes 
 Known limitation: a two-contract market order that fills at two prices fails the existing average-equals-fill check and stops at `verify-locked` after step 1; inspect TopstepX and repeat later.
 
 Status: implemented, fixture-tested (`client/utils/practiceLegDiscovery.test.js`); owner Practice run pending.
+
+## ORDER-09 — Native stop entry that triggers (discovery, 2026-12-21)
+
+Question: after a native stop parent triggers and fills, where does the provider put the SL and TP: relative to the fill, or to the trigger price? And how much slippage does a Practice stop get? The answer feeds the strict check and Dynamic OCO.
+
+Same readiness as ORDER-05/06/07. One step, one mutation, no retry and no cleanup:
+
+`bracketStopTrigger`: one native stop entry **3–20 ticks** from the last price, with a fixed or trailing SL and a TP at 100–500 ticks. RR first verifies the pending parent and its two suspended children exactly like ORDER-06. It then only reads the whole account, about once a second for up to `waitSeconds` (5–40), until that parent triggers. It passes when the position is protected by both children of that parent (one fixed or trailing stop plus a limit target, linked). The scenario records fixed facts in ticks, never prices:
+- `triggerFillOffsetTicks`: the fill relative to the trigger price (slippage).
+- SL: `trailChildStopOffsetTicks` and `stopFromTriggerTicks`.
+- TP: `targetChildOffsetTicks` and `targetFromTriggerTicks`.
+- Also: `stopChildType`, the trailing sign and ticks, the links, `triggerMs` and `triggerReads`.
+
+Distances are recorded, not judged, until the owner approves a strict rule from real values.
+
+- If the stop does not trigger in time: `trigger-watch` / `stop-not-triggered`, and the order stays working for the owner to cancel in TopstepX.
+- If the book after the trigger is anything else: `trigger-book-unexpected`, with the same evidence.
+- A passed run leaves the position open for the owner, like ORDER-07; in a learning suite RR pauses after it.
+
+```json
+{"schema":"rr-practice-suite-v1","name":"ORDER-09 triggered stops","learning":true,"scenarios":[
+ {"schema":"rr-practice-automated-v1","name":"Triggered stop buy fixed","steps":[{"op":"bracketStopTrigger","side":"buy","offsetTicks":3,"stopKind":"fixed","stopTicks":200,"targetTicks":300,"waitSeconds":40}]},
+ {"schema":"rr-practice-automated-v1","name":"Triggered stop sell fixed","steps":[{"op":"bracketStopTrigger","side":"sell","offsetTicks":3,"stopKind":"fixed","stopTicks":200,"targetTicks":300,"waitSeconds":40}]},
+ {"schema":"rr-practice-automated-v1","name":"Triggered stop buy trailing","steps":[{"op":"bracketStopTrigger","side":"buy","offsetTicks":3,"stopKind":"trailing","stopTicks":200,"targetTicks":300,"waitSeconds":40}]},
+ {"schema":"rr-practice-automated-v1","name":"Triggered stop sell trailing","steps":[{"op":"bracketStopTrigger","side":"sell","offsetTicks":3,"stopKind":"trailing","stopTicks":200,"targetTicks":300,"waitSeconds":40}]}
+]}
+```
+
+Known limits: a stop 5 ticks away only triggers if the price moves that way within the wait, so in a quiet market some scenarios may end `stop-not-triggered`. That outcome is safe, and RR pauses so the owner can cancel the order. A learning suite allows at most 3 pauses, so a four-scenario run reaches the last scenario only if at most three pause (the last one ends the suite without a pause). A stop that triggers before RR's first verification read shows up as a placement finding.
+
+Attempt 1 (2026-12-21, offset 5, quiet market): the buy stop was verified pending but did not trigger in 40 s (`stop-not-triggered`, 35 read-only reads). The owner cancelled it in TopstepX and pressed Continue about 7 s after RR's Live account went briefly not ready (`managed-revision`). The flat check refused without reading. Fixed: the learning-mode flat check now retries its read-only pass about once a second for up to 20 s while the account refreshes, and the pause message names a stop that did not trigger. The example now uses the minimum offset of 3 ticks.
+
+Attempt 2 (2026-12-21, release 338f863, offset 3, wait 40 s): three of four scenarios passed; each stop triggered within 5–23 s.
+
+| Scenario | Slippage (fill vs trigger) | SL from fill / trigger | TP from fill / trigger |
+|---|---|---|---|
+| Buy fixed | 0 | −200 / −200 | +300 / +300 |
+| Sell fixed | 1 tick worse | +200 / +199 | −300 / −301 |
+| Buy trailing | 1 tick worse | −192 (already trailed) / −191; `trailPrice` negative 200 ticks | +300 / +301 |
+
+**Finding: the provider anchors both children to the actual fill price, not to the trigger price.** The trailing child uses the same signed distance as ORDER-07. TP→SL is linked one way only.
+
+Sell trailing was refused before sending (`submission-unclassified`, no `Order/place`). The learning flat check had passed, but 0.6 s later the owner's TopstepX close triggered another Live account refresh (`managed-revision`) while RR was confirming, and the engine refused to send. Fixed: the flat check now requires the account ready and flat on two passes about 3 s apart before the next scenario. The sell trailing case is still to run.
+
+Strict rule (owner-approved 2026-12-21, effective once sell trailing passes):
+- TP: exactly the fill ± `targetTicks`.
+- Fixed SL: exactly the fill ∓ `stopTicks`.
+- Trailing SL: signed `trailPrice` of exactly `stopTicks` (negative for a Sell child). Its live level lies between the fill (exclusive) and at most 3 ticks beyond `stopTicks`.
+- Anything else stops with `trigger-distance-mismatch` and keeps its evidence. Slippage is recorded, not judged.
+
+Attempt 3 (2026-12-21, release d7a3f46, single scenario): sell trailing passed. It triggered after 20 s with 1 tick of slippage. The SL is a Buy child with a positive `trailPrice` of 200 ticks; its level is +200 from the fill and +199 from the trigger. The TP is −300 from the fill and −301 from the trigger. TP→SL is linked one way only.
+
+Status: **passed 2026-12-21**, all four cases recorded (buy/sell × fixed/trailing). The strict distance rule above is in force from the release that contains it.
 
 ## Evidence and gates
 

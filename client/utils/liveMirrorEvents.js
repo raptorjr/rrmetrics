@@ -7,7 +7,10 @@ function streamReason(value){
 const {boundedRead,record}=require('./recovery');
 const {createRelayFrameCheck,relayTimingFields}=require('./userRelayTiming');
 const tradingTrace=require('./tradingDiagnostics');
-const {readUserRelaySocket}=require('./userRelaySocket');
+const {readUserRelaySocket,readMarketRelaySocket}=require('./userRelaySocket');
+// After a market socket fails before its first frame, use SSE for a while
+// instead of paying the failed upgrade on every reconnect.
+const MARKET_SOCKET_RETRY_MS=5*60_000;let marketSocketUnavailableUntil=0;
 function readLiveEvents(action,key,body,signal,onBatch,validate,fetcher=fetch){
  return boundedRead(action,signal,120000,(child,arm)=>consume(action,key,body,child,batch=>{
   if(batch.status==='connected'){arm(35000);record(action,'connected');}
@@ -78,7 +81,7 @@ function validMinuteSnapshot(s,limit=120){
  let previous=-1;
  return s.bars.every(b=>{const ms=b?.time*1000;if(!minuteMs(ms)||ms<=previous||ms<s.retainedFromMs||ms>s.capturedAtMs||![b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite)||b.volume<0||b.high<Math.max(b.open,b.close,b.low)||b.low>Math.min(b.open,b.close,b.high))return false;previous=ms;return true;});
 }
-function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fetch,{continuity=false,view,snapshotMinutes}={}){
+function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fetch,{continuity=false,view,snapshotMinutes,preferSocket=false,Socket=globalThis.WebSocket,origin=globalThis.location?.origin,connectMs=5000,onTransport=()=>{},now=Date.now}={}){
  const limit=snapshotMinutes===1440?1440:120;
  const allowed=new Set(contractIds);let baselineSeen=false;
  const validContinuity=b=>{
@@ -99,7 +102,25 @@ function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fe
   }else if(b.updates!==undefined)return false;
   return true;
  };
- return readLiveEvents('market-events',key,{connectionId,contractIds,...(continuity?{continuity:1,...(view?{view}:{}),...(snapshotMinutes===1440?{snapshotMinutes}:{})}:{})},signal,onBatch,b=>typeof b.revoked==='boolean'&&typeof b.overflow==='boolean'&&(b.replaced===undefined||typeof b.replaced==='boolean')&&(b.status!=='rate-limited'||Number.isFinite(b.retryAfterMs)&&b.retryAfterMs>0&&b.retryAfterMs<=86400000)&&Array.isArray(b.events)&&b.events.length<=12&&b.events.every(e=>allowed.has(e?.contractId)&&Array.isArray(e.trades)&&e.trades.length<=10000&&e.trades.every(tick)&&quote(e.quote)&&(e.referenceQuote===undefined||e.referenceQuote!==null&&quote(e.referenceQuote)&&Number.isFinite(e.referenceQuote.previousClose)&&e.referenceQuote.previousClose>0))&&validContinuity(b),fetcher);
+ const body={connectionId,contractIds,...(continuity?{continuity:1,...(view?{view}:{}),...(snapshotMinutes===1440?{snapshotMinutes}:{})}:{})};
+ const validate=b=>typeof b.revoked==='boolean'&&typeof b.overflow==='boolean'&&(b.replaced===undefined||typeof b.replaced==='boolean')&&(b.status!=='rate-limited'||Number.isFinite(b.retryAfterMs)&&b.retryAfterMs>0&&b.retryAfterMs<=86400000)&&Array.isArray(b.events)&&b.events.length<=12&&b.events.every(e=>allowed.has(e?.contractId)&&Array.isArray(e.trades)&&e.trades.length<=10000&&e.trades.every(tick)&&quote(e.quote)&&(e.referenceQuote===undefined||e.referenceQuote!==null&&quote(e.referenceQuote)&&Number.isFinite(e.referenceQuote.previousClose)&&e.referenceQuote.previousClose>0))&&validContinuity(b);
+ // WebSocket first (no SSE burst stalls); SSE when the socket is unavailable.
+ // Never splice two streams after a frame was published: the caller restarts.
+ if(preferSocket&&key==null&&Socket&&origin&&now()>=marketSocketUnavailableUntil){
+  return (async()=>{
+   let published=false;onTransport('websocket');
+   try{return await readMarketRelaySocket(body,signal,b=>{published=true;onBatch(b);},validate,{Socket,origin,connectMs,maxFrame:snapshotMinutes===1440?8_000_000:2_000_000});}
+   catch(error){
+    if(published||signal.aborted||[400,401,403,404,409,422,429].includes(error?.status))throw error;
+    marketSocketUnavailableUntil=now()+MARKET_SOCKET_RETRY_MS;
+   }
+   if(signal.aborted)return;
+   onTransport('sse');
+   return readLiveEvents('market-events',key,body,signal,onBatch,validate,fetcher);
+  })();
+ }
+ onTransport('sse');
+ return readLiveEvents('market-events',key,body,signal,onBatch,validate,fetcher);
 }
 // Best effort explicit release; a lost request is bounded by server grace.
 function releaseMarketView(connectionId,view,fetcher=fetch){
@@ -147,4 +168,4 @@ function userStreamDiagnostics(previous,batch,receivedAt=Date.now()){
  if(previous&&(batch.count<previous.count||eventKinds.some(k=>d.counts[k]<previous.counts[k])))return previous;
  return {count:batch.count,counts:Object.fromEntries(eventKinds.map(k=>[k,d.counts[k]])),lastEventKind:d.lastEventKind,lastEventAt:batch.lastEventAt,lastEventReceivedAt:batch.count>(previous?.count??0)?receivedAt:previous?.lastEventReceivedAt??null,lastRelayAt:receivedAt,unrecognizedCount:d.unrecognizedCount,subscribedAccountCount:d.subscribedAccountCount,rejectedTrades:batch.rejectedTrades,rejectedOrders:nonnegative(batch.rejectedOrders)?batch.rejectedOrders:null,...(nonnegative(batch.rejectedPositions)?{rejectedPositions:batch.rejectedPositions}:{}),orderRejectionSamples:sanitizeOrderRejections(batch.orderRejectionSamples)};
 }
-module.exports={readMirrorEvents,readMarketEvents,releaseMarketView,mergeStreamTrades,streamReason,userStreamDiagnostics};
+module.exports={resetMarketSocketPreference:()=>{marketSocketUnavailableUntil=0;},readMirrorEvents,readMarketEvents,releaseMarketView,mergeStreamTrades,streamReason,userStreamDiagnostics};

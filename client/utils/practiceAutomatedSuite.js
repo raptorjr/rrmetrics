@@ -16,7 +16,7 @@ const plain=o=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.getPrototypeOf(
 const fail=message=>{throw Error(message);};
 // A discovery scenario deliberately leaves its position and protection open for
 // the owner to close in TopstepX, so nothing may run after it.
-const leavesBookOpen=plan=>plan.steps.length===1&&plan.steps[0].op==='bracketFillEntry';
+const leavesBookOpen=plan=>plan.steps.length===1&&['bracketFillEntry','bracketStopTrigger'].includes(plan.steps[0].op);
 function parseAutomatedSuite(source){
  if(typeof source!=='string'||source.length>MAX_SUITE_CHARS)fail('Suite must be JSON under 24,000 characters.');
  let p;try{p=JSON.parse(source);}catch{fail('Invalid suite JSON.');}
@@ -78,10 +78,11 @@ function createAutomatedSuite({suite,createRun,trace,recoverFlat=async()=>false,
     pauses++;
     trace.record('controls',{reason:'learning-pause'});
     const pending=waitForOwner();
-    publish('paused','Scenario '+(i+1)+(passed?' passed and left its position and protective orders open.':' stopped.')+' Close every position and order in TopstepX, then press Continue. RR checks that the account is flat before scenario '+(i+2)+'.');
+    const step=report?.steps?.at(-1),what=passed?' passed and left its position and protective orders open.':step?.failureReason==='stop-not-triggered'?' stopped: the stop order did not trigger and is still working with its two children.':' stopped.';
+    publish('paused','Scenario '+(i+1)+what+' Close every position and cancel every order in TopstepX, then press Continue. RR checks that the account is flat before scenario '+(i+2)+'.');
     const decision=await pending;
     if(decision!=='continue')return publish('stopped',decision==='timeout'?'Pause expired after 10 minutes. Later scenarios were not run. Check TopstepX.':'Stopped by owner after scenario '+(i+1)+'. Check TopstepX.');
-    trace.record('controls',{reason:'learning-continue'});publish('running','Checking that the account is flat and order-free.');
+    trace.record('controls',{reason:'learning-continue'});publish('running','Checking that the account is flat and order-free (up to 20 s while the account refreshes).');
     let flat=false;try{flat=await recoverFlat()===true;}catch{flat=false;}
     trace.record('controls',{reason:flat?'learning-flat-verified':'learning-flat-unverified'});
     if(!flat)return publish('stopped','The account was not verified flat and order-free after scenario '+(i+1)+'. Later scenarios were not run. Close everything in TopstepX and use the ticket\'s recovery controls.');
@@ -92,21 +93,48 @@ function createAutomatedSuite({suite,createRun,trace,recoverFlat=async()=>false,
    return publish('finished','All '+suite.scenarios.length+' scenarios ran; '+findings+' stopped with findings. Check TopstepX.'+tail);
   }finally{trace.stop();}
  }
- return Object.freeze({suite,run,stop:()=>{stopped=true;current?.stop();waiting?.finish('stop');},resume:()=>{waiting?.finish('continue');},paused:()=>!!waiting,current:()=>current});
+ // The ticket asks the running test whether it may still send right before
+ // authorizing each order (same contract as a single-scenario runner). A suite
+ // answers for the scenario that is running and refuses between scenarios,
+ // while paused and after a stop.
+ const canSend=()=>!stopped&&!waiting&&!!current&&typeof current.canSend==='function'&&current.canSend()===true;
+ return Object.freeze({suite,run,canSend,stop:()=>{stopped=true;current?.stop();waiting?.finish('stop');},resume:()=>{waiting?.finish('continue');},paused:()=>!!waiting,current:()=>current});
 }
 // Learning-mode flat check for a guarded Practice session. Read-only: the
 // ordinary verification read of the last action, else the existing flat
 // recovery (review then confirm, both whole-account reads). It sends nothing
 // and is true only when the engine is unlocked and the book is flat and free
 // of working or suspended orders.
-function readOnlyFlatRecovery(session,{live=()=>true}={}){
- return async()=>{
+function readOnlyFlatRecovery(session,{live=()=>true,delay=ms=>new Promise(r=>setTimeout(r,ms)),attempts=20,settleMs=3000}={}){
+ // One read-only pass: unlock through the ordinary verification read or the
+ // existing flat recovery, then require a flat, order-free book.
+ const pass=async()=>{
   const s=session();if(!s||!live())return false;
   if(s.locked()){try{await s.reconcile();}catch{/* fall through to flat recovery */}}
   if(s.locked()){await s.reviewFlatRecovery();await s.confirmFlatRecovery();}
   if(s.locked()||!live())return false;
   const book=await s.readScenarioBook();
   return !!scenarioBookKey(book)&&book.positions.length===0&&book.orders.length===0;
+ };
+ // After the owner closes orders in TopstepX the Live account is briefly
+ // not ready until its next full read (owner run 2026-12-21: Continue 7 s
+ // after a managed revision refused without reading). Retry the read-only
+ // pass about once a second for a bounded time; never send anything.
+ // The owner's closes can still arrive (and trigger another Live account
+ // refresh) after the first flat read: owner run 2026-12-21, a refresh 0.6 s
+ // after a verified flat check refused the next order before sending. So
+ // require two flat passes about settleMs apart before the next scenario.
+ return async()=>{
+  let flatSince=null;
+  for(let i=0;i<attempts;i++){
+   if(i>0){await delay(1000);}
+   let ok=false;try{ok=await pass()===true;}catch{ok=false;}
+   if(!live())return false;
+   if(!ok){flatSince=null;continue;}
+   if(flatSince===null){flatSince=i;continue;}
+   if((i-flatSince)*1000>=settleMs)return true;
+  }
+  return false;
  };
 }
 const SUITE_SAMPLE=JSON.stringify({schema:SUITE_SCHEMA,name:'Ordinary order lifecycle',scenarios:[

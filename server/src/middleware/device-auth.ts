@@ -4,6 +4,7 @@ import { DeviceAuthStore, type DeviceSite } from '../services/device-auth-store'
 import { matchesDeviceOrigin, parseDeviceSite } from '../services/device-passkeys';
 import { consumeScheduledProjectXSyncRequest } from '../services/scheduled-projectx-request';
 import { matchesInternalUserRelayOrigin } from '../services/user-relay-request';
+import { isVersionedAssetResponse } from './static-assets';
 import type { Env, AuthContext } from '../bindings';
 
 export const DEVICE_COOKIE = '__Host-rr_device';
@@ -70,8 +71,12 @@ export function createDeviceGate(siteForRequest: () => DeviceSite | null = confi
       return;
     })();
     const headers = response ? response.headers : c.res.headers;
-    headers.set('Cache-Control', 'no-store, private, max-age=0');
-    headers.set('Pragma', 'no-cache');
+    // Only the content-versioned app bundle/stylesheet created by staticAssets
+    // may stay cacheable (private, immutable): application code, no user data.
+    if (!isVersionedAssetResponse(response ?? c.res)) {
+      headers.set('Cache-Control', 'no-store, private, max-age=0');
+      headers.set('Pragma', 'no-cache');
+    }
     headers.set('Referrer-Policy', 'no-referrer');
     return response;
   });

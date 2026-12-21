@@ -73,7 +73,7 @@ function learningHarness(statuses,{flat=()=>true,scenarios}={}){
 test('learning suite pauses after a stopped scenario, continues only after a verified flat account, and finishes with findings',async()=>{
  const h=learningHarness(['passed','stopped','stopped','passed']);
  const done=h.suiteRun.run();
- await h.untilPaused();assert.deepEqual(h.created,['s0','s1']);assert.equal(h.progress.at(-1).status,'paused');assert.match(h.progress.at(-1).message,/Close every position and order in TopstepX/);
+ await h.untilPaused();assert.deepEqual(h.created,['s0','s1']);assert.equal(h.progress.at(-1).status,'paused');assert.match(h.progress.at(-1).message,/Close every position and cancel every order in TopstepX/);
  assert.equal(h.trace.isRecording(),true,'one recording spans the whole suite');
  h.suiteRun.resume();await h.untilPaused();assert.deepEqual(h.created,['s0','s1','s2']);
  h.suiteRun.resume();
@@ -112,4 +112,34 @@ test('learning suite pauses after a passed discovery scenario that left its book
  const done=h.suiteRun.run();await h.untilPaused();assert.match(h.progress.at(-1).message,/passed and left its position and protective orders open/);
  h.suiteRun.resume();const r=await done;
  assert.equal(r.status,'passed');assert.deepEqual(r.learning,{pauses:1,findings:0});assert.match(r.message,/close them in TopstepX/);assert.deepEqual(h.recoveries,[1]);
+});
+
+test('a stop that did not trigger is named in the pause message',async()=>{
+ const trace=require('./tradingDiagnostics').createTradingRecorder({wall:()=>0,mono:()=>0});
+ const one=n=>({schema:'rr-practice-automated-v1',name:n,steps:[{op:'bracketStopTrigger',side:'buy',offsetTicks:3,stopKind:'fixed',stopTicks:200,targetTicks:300,waitSeconds:40}]});
+ const progress=[];let suiteRun;
+ suiteRun=createAutomatedSuite({suite:parseAutomatedSuite(JSON.stringify({schema:'rr-practice-suite-v1',name:'T',learning:true,scenarios:[one('a'),one('b')]})),trace,clock:()=>0,recoverFlat:async()=>true,onProgress:v=>progress.push(v),
+  createRun:(source,i,t)=>({run:async()=>{t.start();t.stop();return {schema:'rr-practice-automated-result-v1',name:JSON.parse(source).name,status:'stopped',message:'m',steps:[{step:1,operation:'bracketStopTrigger',status:'stopped',failureStage:'trigger-watch',failureReason:'stop-not-triggered'}],durationMs:1};},stop(){}})});
+ const done=suiteRun.run();
+ for(let k=0;k<50&&!suiteRun.paused();k++)await new Promise(r=>setImmediate(r));
+ assert.match(progress.at(-1).message,/did not trigger and is still working/);
+ suiteRun.resume();assert.equal((await done).status,'finished');
+});
+
+// Owner run 2026-12-21 (ORDER-09 attempt 2): a Live account refresh came 0.6 s
+// after a flat check passed and the next order was refused before sending.
+// The check now needs the account ready and flat on passes about 3 s apart.
+test('flat check continues only once the account stays ready and flat for about 3 s',async()=>{
+ const {readOnlyFlatRecovery}=require('./practiceAutomatedSuite');
+ const run=async states=>{
+  let i=-1,reads=0;const book={activeContract:true,accountId:1,contractId:'CON.F.US.MGC.G27',tickSize:.1,positions:[],orders:[]};
+  const s={locked:()=>states[Math.min(i,states.length-1)]!=='ready',reconcile:async()=>{},reviewFlatRecovery:async()=>{throw Error('no');},confirmFlatRecovery:async()=>{},readScenarioBook:async()=>{reads++;return book;}};
+  const ok=await readOnlyFlatRecovery(()=>{i++;return s;},{delay:async()=>{}})();
+  return {ok,passes:i+1,reads};
+ };
+ assert.deepEqual(await run(['ready','ready','ready','ready']),{ok:true,passes:4,reads:4});
+ const late=await run(['ready','refreshing','ready','ready','ready','ready']);
+ assert.equal(late.ok,true);assert.equal(late.passes,6,'a refresh after the first flat pass restarts the settle time');
+ assert.equal((await run(['refreshing'])).ok,false);
+ assert.equal((await run(['ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing'])).ok,false,'never settles within the bound');
 });

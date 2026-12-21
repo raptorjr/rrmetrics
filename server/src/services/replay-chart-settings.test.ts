@@ -280,6 +280,23 @@ test('a learning suite keeps mid-list findings and its pause counts; inconsisten
  }finally{db.close();}
 });
 
+test('a triggered stop plan and its tick-only evidence persist; out-of-range plans and unknown fields are refused',()=>{
+ const db=new Database(':memory:');try{
+  db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+  db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run('trig-owner','trig@example.test','','2026-01-01');
+  const step={op:'bracketStopTrigger',side:'buy',offsetTicks:5,stopKind:'fixed',stopTicks:200,targetTicks:300,waitSeconds:40};
+  const source=JSON.stringify({schema:'rr-practice-automated-v1',name:'Trigger',steps:[step]});
+  const result={schema:'rr-practice-automated-result-v1',name:'Trigger',status:'passed',message:'ok',durationMs:9000,steps:[{step:1,operation:'bracketStopTrigger',status:'passed',outcome:'filled',triggerMs:4100,triggerReads:4,triggerFillOffsetTicks:1,stopChildType:4,trailChildStatus:1,trailChildHasStopPrice:true,trailChildStopOffsetTicks:-200,stopFromTriggerTicks:-199,targetChildStatus:1,targetChildOffsetTicks:300,targetFromTriggerTicks:301,stopLinksTarget:false,targetLinksStop:true}]};
+  assert.deepEqual(patchOrderTicketPreferences(db,'trig-owner',{practiceScenario:{source,result}})?.practiceScenario,{source,result});
+  const stopped={...result,status:'stopped',steps:[{step:1,operation:'bracketStopTrigger',status:'stopped',failureStage:'trigger-watch',failureReason:'stop-not-triggered'}]};
+  assert.deepEqual(patchOrderTicketPreferences(db,'trig-owner',{practiceScenario:{source,result:stopped}})?.practiceScenario,{source,result:stopped});
+  for(const bad of [{offsetTicks:2},{offsetTicks:21},{waitSeconds:41},{waitSeconds:undefined},{extra:1}])
+   assert.equal(patchOrderTicketPreferences(db,'trig-owner',{practiceScenario:{source:JSON.stringify({schema:'rr-practice-automated-v1',name:'Trigger',steps:[{...step,...bad}]}),result:null}}),null);
+  assert.equal(patchOrderTicketPreferences(db,'trig-owner',{practiceScenario:{source:JSON.stringify({schema:'rr-practice-automated-v1',name:'Trigger',steps:[step,{op:'bracketCancel'}]}),result:null}}),null);
+  assert.deepEqual(patchOrderTicketPreferences(db,'trig-owner',{practiceScenario:{source,result:{...result,steps:[{...result.steps[0],triggerPrice:3666}]}}})?.practiceScenario,{source,result:null});
+ }finally{db.close();}
+});
+
 test('coordinated Practice P2 preset and sanitized result survive owner preference roundtrip',()=>{
  const db=new Database(':memory:');try{
   db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
@@ -322,6 +339,7 @@ test('every Practice scenario operation the client accepts survives a save and r
   {name:'native',steps:[{op:'nativeEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'nativeMove',exitKind:'target',offsetTicks:100},{op:'nativeExit'}]},
   {name:'filled bracket',steps:[{op:'nativeFillEntry',side:'sell',offsetTicks:50,stopTicks:200,targetTicks:300},{op:'nativeExit'}]},
   {name:'filled trailing bracket',steps:[{op:'bracketFillEntry',side:'buy',stopTicks:200,targetTicks:300}]},
+  {name:'triggered stop',steps:[{op:'bracketStopTrigger',side:'sell',offsetTicks:5,stopKind:'trailing',stopTicks:200,targetTicks:300,waitSeconds:30}]},
   {name:'leg discovery',steps:[{op:'bracketPairEntry',side:'buy',stopTicks:300,targetTicks:300},{op:'legResize'},{op:'legExit'}]},
   {name:'coordinated',steps:[{op:'nativeEntry',side:'buy',stopTicks:200,targetTicks:200},{op:'nativeEntry',side:'buy',stopTicks:400,targetTicks:400},{op:'coordinatedReduction'},{op:'coordinatedClose'}]}
  ];

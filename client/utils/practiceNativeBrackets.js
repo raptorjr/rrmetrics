@@ -50,7 +50,10 @@ function bracketChildrenMatch({body,parent,children,tickSize}){
  const direction=body.side===0?1:-1;
  const stopDistance=Math.abs(body.stopLossBracket.ticks)*tickSize,targetDistance=Math.abs(body.takeProfitBracket.ticks)*tickSize;
  const open=!filled;
- const stopMatches=stop.type===5?open?unreported(stop.trailPrice)||trailSignedMatch(stop,stopDistance,tickSize):near(stop.trailPrice,stopDistance,tickSize):open&&unreported(stop.stopPrice)||near(stop.stopPrice,anchor-direction*stopDistance,tickSize);
+ // VARIANT (signed): a working trailing child after the fill uses the same
+ // signed-distance convention as a suspended one (negative for a Sell child).
+ // An unsigned positive distance on a Sell child no longer verifies.
+ const stopMatches=stop.type===5?open?unreported(stop.trailPrice)||trailSignedMatch(stop,stopDistance,tickSize):trailSignedMatch(stop,stopDistance,tickSize):open&&unreported(stop.stopPrice)||near(stop.stopPrice,anchor-direction*stopDistance,tickSize);
  return stopMatches&&(open&&unreported(target.limitPrice)||near(target.limitPrice,anchor+direction*targetDistance,tickSize));
 }
 function bracketParentFlat(ack,state,row){
