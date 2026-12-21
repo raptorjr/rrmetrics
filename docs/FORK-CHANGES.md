@@ -1834,3 +1834,5 @@ The existing-account import uses the server's combined-history preview to skip a
 ### Quiet CSV import review (2026-12-21)
 
 Existing-account reviews prioritize authoritative new-position/file status, resulting journal totals, relevant estimated costs and actionable warnings. The repeated account name, redundant zero metrics and local-only technical details no longer dominate. One subdued, initially closed Advanced details disclosure contains optional cost settings, execution diagnostics, staged totals and file history. Existing questions, journal confirmation, settings and backend rules are unchanged.
+
+- Advanced CSV review subsections now share the same compact disclosure styling; staged history has no extra frame within Advanced details. No behavior changes.

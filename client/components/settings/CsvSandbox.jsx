@@ -24,6 +24,7 @@ const empty={records:[],history:[],files:[]};
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
 const primary='px-4 py-2 rounded-lg bg-accent text-accent-text font-semibold text-sm disabled:opacity-40';
 const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm text-text-primary';
+const technicalSummary='cursor-pointer text-sm font-medium text-text-primary focus-visible:outline focus-visible:outline-accent rounded-sm';
 const money=v=>v==null?'Unknown':v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 function FileResults({files,saved=false,compact=false}){
  if(!files?.length)return null;
@@ -433,7 +434,7 @@ function CsvSandboxPanel({triggerReload}){
  };
  const diagnosticResults=effectiveConfig===config?results:analyze(snapshot.records,effectiveConfig);
  const renderDiagnostics=()=>(
-  <details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Execution diagnostics ({diagnosticResults.length} contract scopes)</summary>
+  <details className="space-y-2"><summary className={technicalSummary}>Execution diagnostics ({diagnosticResults.length} contract scopes)</summary>
   {!diagnosticResults.length&&<p className="text-sm text-text-secondary">No accepted records.</p>}
   {diagnosticResults.map(r=><div key={JSON.stringify([r.account,r.contract])} className="rounded-lg border border-border p-3 space-y-2">
    <h4 className="font-medium break-words">{r.account} · {r.contract}</h4>
@@ -461,12 +462,13 @@ function CsvSandboxPanel({triggerReload}){
   {renderDiagnostics()}
  </section>
  );
- const renderStagedHistory=()=>(
- <section className="rounded-xl border border-border bg-bg-surface p-3 sm:p-4 space-y-2">
-  <details className="space-y-2"><summary className="cursor-pointer font-semibold">Staged file history ({snapshot.history.length})</summary>
+ const renderStagedHistory=(compact=false)=>{
+  const details=<details className="space-y-2"><summary className={compact?technicalSummary:'cursor-pointer font-semibold'}>Staged file history ({snapshot.history.length})</summary>
   {!snapshot.history.length&&<p className="text-sm text-text-secondary">No files processed.</p>}
   {snapshot.history.map((h,i)=><div key={i} className="border-t border-border py-2 text-sm"><div className="flex flex-wrap justify-between gap-2"><strong className="break-all">{h.name}</strong><span className={h.status==='Imported'?'text-positive':'text-warning'}>{h.status}</span></div><p className="text-xs text-text-secondary">{formatDateTimeEST(h.at)} · {h.format||'Not imported'} · {h.added} new · {h.duplicates} duplicate</p>{h.error&&<p className="text-xs text-warning">{h.error}</p>}</div>)}
- </details></section> );
+  </details>;
+  return compact?details:<section className="rounded-xl border border-border bg-bg-surface p-3 sm:p-4 space-y-2">{details}</section>;
+ };
  const renderAdvancedDetails=()=>{
   const outcome=report??(saved?.name===activeAccount?saved:null);
   const showCosts=report&&!alreadySaved&&!needsQuestions&&markets.some(m=>m.account===activeAccount);
@@ -484,9 +486,9 @@ function CsvSandboxPanel({triggerReload}){
       {outcome.fileResults?.map((f,i)=><p key={i} className="break-words">{f.filename} · {f.sourceRows} {f.sourceRows===1?'row':'rows'}</p>)}
      </>}
     </section>}
-    {showCosts&&<details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Trading cost settings</summary>{renderCostSettings(true,false,false)}</details>}
+    {showCosts&&<details className="space-y-2"><summary className={technicalSummary}>Trading cost settings</summary>{renderCostSettings(true,false,false)}</details>}
     {showDiagnostics&&renderDiagnostics()}
-    {snapshot.history.length>0&&renderStagedHistory()}
+    {snapshot.history.length>0&&renderStagedHistory(true)}
    </div>
   </details>;
  };
