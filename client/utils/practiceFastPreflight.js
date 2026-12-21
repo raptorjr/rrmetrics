@@ -118,8 +118,10 @@ function createPracticeFastPreflight({getView,now=Date.now,observeNative=()=>{}}
   if(!a?.nativeStable||!book||!original||action?.kind!=='nativeUnitMove'||book.key!==original.key||book.key!==action.bookKey)return null;
   const valid=()=>{
    const v=getView?.(),at=now();
-   return anchor===a&&at>=a.start&&at-a.start<=MAX_ANCHOR_MS&&healthy(v)&&v.generation===a.generation&&v.diagnostics.counts.account===a.accountEvents&&v.diagnostics.counts?.position===a.positionEvents&&v.orderBarrier===a.orderBarrier&&matchingView(v,a.context,at);
+   return anchor===a&&at>=a.start&&at-a.start<=MAX_ANCHOR_MS&&healthy(v)&&v.generation===a.generation&&v.diagnostics.counts.account===a.accountEvents&&v.diagnostics.counts?.position===a.positionEvents&&v.orderBarrier===a.orderBarrier&&nativeMatchingReport(v,a.context,at).status==='matched';
   };
+  // Same narrow one-sided-link normalization as the reviewed native paths:
+  // TopstepX links TP→SL one way, and the stream omits the stop's null link.
   return valid()?{context:a.context,valid,source:'native-direct'}:null;
  }
  // Only reuse the exact reviewed direct context with an unchanged complete
