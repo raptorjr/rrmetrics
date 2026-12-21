@@ -9,9 +9,10 @@ const CsvTestJournalPanel=require('./CsvTestJournalPanel');
 const TopstepFileHistory=require('./TopstepFileHistory');
 const TopstepNewAccountWizard=require('./TopstepNewAccountWizard');
 const TopstepDropDestination=require('./TopstepDropDestination');
+const TopstepBackgroundFolder=require('./TopstepBackgroundFolder');
 const {TopstepImportQuestions,importQuestions}=require('./TopstepImportQuestions');
 const {restoreCsvFolder,rememberCsvFolder}=require('../../utils/csvFolderPermission');
-const {AppModal}=require('../shared/AppModal');
+const {AppModal,useConfirm}=require('../shared/AppModal');
 const {authFetch}=require('../../helper');
 async function journal(path='',data){
  const response=await authFetch('/api/csv/topstep'+path,{cache:'no-store',...(data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});
@@ -274,6 +275,56 @@ function CsvSandboxPanel({triggerReload}){
  const [historyRevision,setHistoryRevision]=useState(0),[dialog,setDialog]=useState(null);
  const newFileInput=useRef(null),[newFiles,setNewFiles]=useState(null),[newAccountSaved,setNewAccountSaved]=useState(null),[testWorkspace,setTestWorkspace]=useState(false);
  const [workspaceOver,setWorkspaceOver]=useState(false),[newOver,setNewOver]=useState(false),[routeFiles,setRouteFiles]=useState(null);
+ const confirm=useConfirm();
+ const [folderWatches,setFolderWatches]=useState([]),[folderLoading,setFolderLoading]=useState(true),[folderError,setFolderError]=useState(''),[folderActionError,setFolderActionError]=useState(''),[folderBusy,setFolderBusy]=useState(false);
+ const mounted=useRef(true),folderProfile=useRef(prefs?.profile),folderRequest=useRef(0),folderMutating=useRef(false),lastRefresh=useRef('');
+ folderProfile.current=prefs?.profile;
+ const adoptFolders=data=>{
+  if(data?.profile!==prefs?.profile||data?.profile!==folderProfile.current||!Array.isArray(data.watches))throw Error('Background import settings changed. Reload and retry.');
+  if(mounted.current){setFolderWatches(data.watches);setFolderError('');setFolderLoading(false);}
+ };
+ const refreshFolders=async()=>{
+  if(!prefs?.profile||folderMutating.current)return;
+  const request=++folderRequest.current;
+  try{const data=await journal('/folders');if(mounted.current&&request===folderRequest.current)adoptFolders(data);}
+  catch{if(mounted.current&&request===folderRequest.current){setFolderError('Could not check background imports.');setFolderLoading(false);}}
+ };
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;folderRequest.current++;};},[]);
+ useEffect(()=>{
+  if(!prefs?.profile)return;
+  setFolderLoading(true);setFolderWatches([]);setFolderActionError('');lastRefresh.current='';
+  void refreshFolders();
+  const timer=setInterval(()=>void refreshFolders(),10000);
+  return()=>{clearInterval(timer);folderRequest.current++;};
+ },[prefs?.profile]);
+ // Do not interrupt an unfinished preview just to refresh the account totals.
+ // The tile can independently show the last saved timestamp from the watcher.
+ useEffect(()=>{
+  if(!prefs||dialog||newFiles||saving||s.busy||snapshot.files.length)return;
+  const changed=folderWatches.filter(w=>w.lastImport&&Date.parse(w.lastImport)>Date.parse(prefs.summaries?.find(a=>a.name===w.account)?.lastImport??'1970-01-01T00:00:00Z'));
+  const key=JSON.stringify(changed.map(w=>[w.account,w.lastImport]));
+  if(changed.length&&key!==lastRefresh.current){lastRefresh.current=key;void s.refreshPreferences();triggerReload?.();}
+ },[folderWatches,prefs,dialog,newFiles,saving,s.busy,snapshot.files.length]);
+ const changeFolder=async(name,enabled)=>{
+  if(folderMutating.current||!prefs?.profile)return;
+  folderMutating.current=true;folderRequest.current++;setFolderBusy(true);setFolderActionError('');
+  try{
+   if(enabled&&!await confirm({title:'Enable background imports?',message:'RR will automatically import complete CSV exports from this account’s designated folder, even while the browser is closed. Use only files belonging to '+name+'; Trades exports do not contain an account name.',confirmLabel:'Enable'}))return;
+   if(!mounted.current)return;
+   adoptFolders(await journal('/folders/configure',{profile:prefs.profile,sourceAccount:name,enabled}));
+  }catch(e){if(mounted.current)setFolderActionError(e.message);}
+  finally{folderMutating.current=false;if(mounted.current){setFolderBusy(false);void refreshFolders();}}
+ };
+ const ignorePending=async(name,pending)=>{
+  if(folderMutating.current||!prefs?.profile)return;
+  folderMutating.current=true;folderRequest.current++;setFolderBusy(true);setFolderActionError('');
+  try{
+   if(!await confirm({title:'Ignore pending CSV file?',message:'RR will skip these exact file bytes in this account’s background folder. Your original file and saved journal are unchanged. You can still import the file manually.',confirmLabel:'Ignore'}))return;
+   if(!mounted.current)return;
+   adoptFolders(await journal('/folders/ignore',{profile:prefs.profile,sourceAccount:name,digest:pending.digest}));
+  }catch(e){if(mounted.current)setFolderActionError(e.message);}
+  finally{folderMutating.current=false;if(mounted.current){setFolderBusy(false);void refreshFolders();}}
+ };
  const names=useMemo(()=>[...new Set(snapshot.records.map(r=>r.account))],[snapshot.records]);
  const source=config.tradesAccount?(names.includes(config.tradesAccount)?config.tradesAccount:''):names.length===1?names[0]:names.includes(choice)?choice:'';
  const options=[...new Set([...s.accounts,...(prefs?.providerAccounts||[]),...(prefs?.accounts||[]).map(a=>a.name)])];
@@ -304,6 +355,23 @@ function CsvSandboxPanel({triggerReload}){
   if(intent.dialog&&(snapshot.history.length||snapshot.files.length)){setSwitchTo({name,intent});return;}
   // First mapping may resolve Trades files which are already waiting.
   setManualAccount(false);setManualDraft('');confirmAccount(name);finishIntent(intent);
+ };
+ const reviewBackground=async(name,digests)=>{
+  if(folderMutating.current||s.busy||saving||!prefs?.profile)return;
+  if(!digests.length){selectWorkspace(name,{dialog:'settings'});return;}
+  folderMutating.current=true;folderRequest.current++;setFolderBusy(true);setFolderActionError('');
+  try{
+   const data=await journal('/folders/pending',{profile:prefs.profile,sourceAccount:name,digests});
+   if(data.profile!==prefs.profile||data.account!==name||!Array.isArray(data.files))throw Error('Pending files changed. Refresh and try again.');
+   if(!mounted.current)return;
+   const files=data.files.map(f=>{
+    if(!digests.includes(f.digest)||typeof f.name!=='string'||typeof f.base64!=='string'||f.base64.length>4*Math.ceil(MAX_BYTES/3))throw Error('Invalid pending file.');
+    return new File([Uint8Array.from(atob(f.base64),c=>c.charCodeAt(0))],f.name,{type:'text/csv'});
+   });
+   if(files.length)selectWorkspace(name,{dialog:'import',files});
+   else selectWorkspace(name,{dialog:'settings'});
+  }catch(e){if(mounted.current){setFolderActionError(e.message);selectWorkspace(name,{dialog:'settings'});}}
+  finally{folderMutating.current=false;if(mounted.current){setFolderBusy(false);void refreshFolders();}}
  };
  const batch=useMemo(()=>source&&prefs?{sourceAccount:source,files:snapshot.files.filter(f=>f.accounts.includes(source)).map(({name,base64})=>({name,base64})),
   profile:prefs.profile,feeMode:config.tradesAccount===source?config.feeMode:'unknown',costs:config.costs}:null,[source,prefs,snapshot.files,config]);
@@ -378,7 +446,7 @@ function CsvSandboxPanel({triggerReload}){
   if(!activeAccount&&!snapshot.history.length)configure({tradesAccount:result.name,feeMode:result.settings.feeMode,costs:{...config.costs,...result.settings.costs}});
   setHistoryRevision(n=>n+1);triggerReload?.();void s.refreshPreferences();
  };
- const dropBlocked=saving||s.busy||!!dialog||!!newFiles||!!switchTo||help||!!routeFiles;
+ const dropBlocked=saving||s.busy||folderBusy||!!dialog||!!newFiles||!!switchTo||help||!!routeFiles;
  const startNew=(files,account=null)=>{
   if(!files.length)return;
   setNewAccountSaved(null);setNewFiles({files,account});
@@ -402,24 +470,34 @@ function CsvSandboxPanel({triggerReload}){
   if(dropBlocked||!e.currentTarget.contains(e.target)||e.target.closest?.('[data-csv-drop-tile]'))return;
   const files=Array.from(e.dataTransfer.files);if(files.length)setRouteFiles(files);
  };
- const summaries=new Map((prefs.summaries??[]).map(a=>[a.name,a]));
+ const folderByAccount=new Map(folderWatches.map(w=>[w.account,w]));
+ const summaries=new Map((prefs.summaries??[]).map(a=>{
+  const lastImport=folderByAccount.get(a.name)?.lastImport;
+  return [a.name,lastImport&&Date.parse(lastImport)>Date.parse(a.lastImport??'1970-01-01T00:00:00Z')?{...a,lastImport}:a];
+ }));
  const costAction=storedAccount?needsQuestions:(report?.issues??combined.issues).some(i=>/cost|fee/i.test(i.reason));
  const feeNeeded=config.feeMode==='unknown'&&(report?.issues??combined.issues).some(i=>/fee interpretation/i.test(i.reason));
  const feeControl=<label className="block text-sm">Trades fee interpretation<select className={field} value={config.feeMode} onChange={e=>{setQuestionDraft(null);configure({feeMode:e.target.value});}}><option value="unknown">Not verified — show gross P/L only</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select></label>;
  const statusFor=name=>{
-  if(name!==activeAccount)return null;
-  if(s.busy)return {text:'Reading files…'};
-  if(s.fileError||error||fileProblems.length||(!alreadySaved&&(costAction||report?.issues.length||report?.warnings.length||names.some(n=>n!==config.tradesAccount))))return {text:'Review needed',warning:true,review:true};
-  if(!alreadySaved&&batch&&batch.files.length)return {text:'Import review pending',review:true};
-  if(typeof s.status==='string'&&/could not|permission|not granted|requires a supported/i.test(s.status))return {text:'Folder needs attention',warning:true};
+  if(name===activeAccount){
+   if(s.busy)return {text:'Reading files…'};
+   if(s.fileError||error||fileProblems.length||(!alreadySaved&&(costAction||report?.issues.length||report?.warnings.length||names.some(n=>n!==config.tradesAccount))))return {text:'Review needed',warning:true,review:true};
+   if(!alreadySaved&&batch&&batch.files.length)return {text:'Import review pending',review:true};
+   if(typeof s.status==='string'&&/could not|permission|not granted|requires a supported/i.test(s.status))return {text:'Folder needs attention',warning:true};
+  }
+  const watch=folderByAccount.get(name);
+  if(watch?.pending.length)return {text:'Review pending files ('+watch.pending.length+')',warning:true,review:true,background:true};
+  if(watch?.error)return {text:'Folder needs attention',warning:true,review:true,background:true};
   return null;
  };
  const sectionHelp=(title,text)=><div className="flex items-center gap-2"><h3 className="font-semibold">{title}</h3><InfoTooltip label={'About '+title.toLowerCase()} text={text}/></div>;
  const renderFolderSettings=()=>(
   <section className="rounded-xl border border-border p-3 sm:p-4 space-y-2">
-   {sectionHelp('Import folder','Choose a folder for this account. RR monitors it while open and stages CSV files for your review. Folder permission stays on this device; original files are never changed.')}
+   {sectionHelp('Import folder','Choose a folder for this account. RR monitors it while open and stages CSV files for your review. Folder permission stays on this device; original files are never changed. Background imports instead use the designated server-accessible folder, even when the browser is closed.')}
   <div className="flex flex-wrap items-center gap-2"><button type="button" className={button} disabled={!config.tradesAccount||saving||s.busy} onClick={s.choose}>Choose import folder</button>{s.directory&&<><span className="text-sm">{s.directory.name} · Read only</span><button type="button" className={button} onClick={s.enabled?s.pause:s.resume}>{s.enabled?'Pause monitoring':'Resume monitoring'}</button>{s.enabled&&<button type="button" className={button} onClick={s.retry}>Rescan folder</button>}</>}</div>
   {s.status&&!(typeof s.status==='string'&&s.status.startsWith('Preview cleared.'))&&<p role="status" className="text-xs text-text-secondary">{s.status?.kind==='monitoring'?'Monitoring · '+formatTimeEST(s.status.at):s.status}</p>}
+  <TopstepBackgroundFolder watch={folderByAccount.get(activeAccount)} loading={folderLoading} busy={folderBusy||saving||s.busy} error={folderActionError||folderError}
+   onEnable={enabled=>changeFolder(activeAccount,enabled)} onReview={digests=>reviewBackground(activeAccount,digests)} onIgnore={pending=>ignorePending(activeAccount,pending)} onRetry={()=>{setFolderActionError('');void refreshFolders();}}/>
   </section>
  );
  const renderStagedTotals=()=>(
@@ -574,7 +652,7 @@ function CsvSandboxPanel({triggerReload}){
     <input ref={newFileInput} type="file" accept=".csv,text/csv" multiple hidden onChange={e=>{const files=Array.from(e.target.files);e.target.value='';if(!dropBlocked)startNew(files);}}/>
    </div>
    {[...prefs.accounts].sort((a,b)=>a.name.localeCompare(b.name)).map(a=><CsvAccountTile key={a.name} account={a} summary={summaries.get(a.name)} selected={activeAccount===a.name}
-    disabled={dropBlocked} status={statusFor(a.name)} onSelect={()=>selectWorkspace(a.name)} onSettings={()=>selectWorkspace(a.name,{dialog:'settings'})} onReview={()=>selectWorkspace(a.name,{dialog:'import'})}
+    disabled={dropBlocked} status={statusFor(a.name)} onSelect={()=>selectWorkspace(a.name)} onSettings={()=>selectWorkspace(a.name,{dialog:'settings'})} onReview={()=>statusFor(a.name)?.background?reviewBackground(a.name,(folderByAccount.get(a.name)?.pending??[]).filter(p=>p.reviewable).map(p=>p.digest)):selectWorkspace(a.name,{dialog:'import'})}
     onFiles={files=>{setWorkspaceOver(false);selectWorkspace(a.name,{dialog:'import',files});}}/>)}
 
   </div>
@@ -604,13 +682,13 @@ function CsvSandboxPanel({triggerReload}){
      </table>
     </div>
     <p className="text-xs text-text-secondary">Trades requires the correct account and may require confirmation of whether fees include commissions. Orders includes filled, cancelled and rejected orders; RR can reconstruct positions and use matching Trades or known cost rates to calculate costs. Overlapping imports reuse existing positions.</p>
-    <p className="text-xs text-text-secondary">Use one account per folder. Folder access stays on this device; resume monitoring after reopening and review the destination before saving.</p>
+    <p className="text-xs text-text-secondary">Use one account per folder. Device folder access stays on this device; resume browser monitoring after reopening. Background imports use a server-accessible folder while RR is closed.</p>
     {helpError&&<p role="alert" className="text-warning">{helpError}</p>}
     <div className="sticky bottom-0 flex justify-end bg-bg-surface pt-2"><button data-csv-guide-close type="button" className={button} onClick={dismiss}>Close</button></div>
    </div>
   </AppModal>}
  </section>
- {storedAccount&&dialog==='settings'&&<AppModal title={'CSV settings · '+activeAccount} wide dismissOnBackdrop busy={saving||s.busy} onCancel={()=>setDialog(null)} initialFocusSelector="[data-csv-settings-close]">
+ {storedAccount&&dialog==='settings'&&<AppModal title={'CSV settings · '+activeAccount} wide dismissOnBackdrop busy={saving||s.busy||folderBusy} onCancel={()=>setDialog(null)} initialFocusSelector="[data-csv-settings-close]">
   <div className="space-y-3">
    <section className="rounded-xl border border-border p-3 sm:p-4 space-y-2">
     {sectionHelp('Account details','The Topstep API account status shows whether this CSV account is linked to an API-synced account. Not linked accounts can still import and use CSV history. Counts describe saved CSV-supported positions and tracked files; source dates cover retained records.')}
@@ -628,7 +706,7 @@ function CsvSandboxPanel({triggerReload}){
    {renderCostSettings(true,false)}
    <TopstepFileHistory key={prefs.profile+':'+activeAccount} prefs={prefs} lockedAccount={activeAccount} revision={historyRevision} journal={journal} disabled={saving}
   onChanged={()=>{setPreview(null);setSaved(null);setSavedInput(null);configure({});void s.refreshPreferences();triggerReload?.();}}/>
-   <div className="sticky bottom-0 flex justify-end bg-bg-surface pt-2"><button data-csv-settings-close type="button" className={button} disabled={saving||s.busy} onClick={()=>setDialog(null)}>Close</button></div>
+   <div className="sticky bottom-0 flex justify-end bg-bg-surface pt-2"><button data-csv-settings-close type="button" className={button} disabled={saving||s.busy||folderBusy} onClick={()=>setDialog(null)}>Close</button></div>
   </div>
  </AppModal>}
  {storedAccount&&dialog==='import'&&<AppModal title={'Import CSV · '+activeAccount} wide dismissOnBackdrop busy={saving||s.busy} onCancel={()=>setDialog(null)} initialFocusSelector="[data-csv-import-close]">
@@ -659,7 +737,7 @@ function TopstepCsvImportEntry(){
     <input type="checkbox" className="accent-accent" checked={access.enabled} disabled={!access.loaded||access.busy} onChange={e=>void access.change(e.target.checked)}/>
     <span>Enable CSV import</span>
    </label>
-   <InfoTooltip label="About CSV import" text="Shows CSV import under Tools for your RR profile. Turning it off pauses this tab's folder monitoring without removing saved accounts, files or journal positions. Other devices use the saved setting when reopened."/>
+   <InfoTooltip label="About CSV import" text="Shows CSV import under Tools for your RR profile. Turning it off pauses browser and background folder monitoring without removing saved accounts, pending files or journal positions. Other devices use the saved setting when reopened."/>
   </div>
   {access.error?<p role="alert" className="text-xs text-warning">{access.error} <button type="button" className="underline" onClick={access.retry}>Retry</button></p>:!access.loaded?<p role="status" className="text-xs text-text-secondary">Loading CSV import setting…</p>:null}
   {access.saving&&<p role="status" className="text-xs text-text-secondary">Updating CSV import setting…</p>}

@@ -12,7 +12,12 @@ export function topstepAvailability(db:Db,user:string){
 export function saveTopstepAvailability(db:Db,user:string,body:unknown){
  const input=body as {profile?:unknown;enabled?:unknown}|null;
  if(!input||input.profile!==user||typeof input.enabled!=='boolean')throw Error('Invalid CSV import setting.');
- db.prepare(`INSERT INTO csv_provider_settings(user_id,provider,enabled) VALUES(?,'topstepx',?)
-  ON CONFLICT(user_id,provider) DO UPDATE SET enabled=excluded.enabled`).run(user,input.enabled?1:0);
+ db.transaction(()=>{
+  db.prepare(`INSERT INTO csv_provider_settings(user_id,provider,enabled) VALUES(?,'topstepx',?)
+   ON CONFLICT(user_id,provider) DO UPDATE SET enabled=excluded.enabled`).run(user,input.enabled?1:0);
+  // Provider disable revokes background folder opt-in. Re-enabling the
+  // menu never silently restarts a previously paused watch.
+  if(!input.enabled)db.prepare("UPDATE csv_folder_watches SET enabled=0 WHERE user_id=? AND provider='topstepx'").run(user);
+ }).immediate();
  return {profile:user,enabled:input.enabled};
 }
