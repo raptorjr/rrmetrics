@@ -49,7 +49,7 @@ async function run() {
     }, {'orders.csv': orders(opening, partial, closing), 'trades.csv': trades});
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0;
-    let ordinaryPreviews=0,staleCreate=false;
+    let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false;
     let staleApply=false,blockPreview=false;
     const otherAccount='Other saved fixture account';
     const batches=[
@@ -91,7 +91,7 @@ async function run() {
           const hasTrades=(body.files??[]).some(f=>/trades\.csv$/.test(f.name));
           const hasOrders=(body.files??[]).some(f=>!/trades\.csv$/.test(f.name));
           const unresolved=hasTrades&&body.feeMode==='unknown';
-          const missingCosts=!hasTrades&&hasOrders&&!Object.values(body.costs??{}).some(r=>r.fee!==undefined&&r.commission!==undefined);
+          const missingCosts=!apiCostsComplete&&!hasTrades&&hasOrders&&!Object.values(body.costs??{}).some(r=>r.fee!==undefined&&r.commission!==undefined);
           if(pathname.endsWith('/preview'))ordinaryPreviews++;
           const hadSaved=!!savedSettings;
           const fileResults=(body.files??[]).map(f=>({filename:f.name,sourceRows:f.name==='orders.csv'?3:2,status:hadSaved?'already-saved':'new'}));
@@ -186,9 +186,19 @@ async function run() {
     assert.equal(await wizard.getByRole('button',{name:'Continue'}).isEnabled(),false);
     await cancel();
     assert.equal(writes,0);assert.equal(ordinaryPreviews,0);
+    // Orders with several account names requires an explicit partition choice;
+    // the user must see which other records are excluded.
+    await tileInput.setInputFiles(csv('mixed.csv',orders(opening,order('other',10,'Bid','Opening',200,1,otherAccount))));
+    const mixed=wizard.getByRole('combobox',{name:'Topstep account',exact:true});
+    await mixed.waitFor();
+    assert.equal(await mixed.inputValue(),'');
+    assert.equal(await wizard.getByRole('button',{name:'Continue'}).isEnabled(),false);
+    await mixed.selectOption(account);
+    await wizard.getByRole('alert').getByText(/Orders for Other saved fixture account are not included/).waitFor();
+    await cancel();assert.equal(writes,0);assert.equal(ordinaryPreviews,0);
     // Account-less Trades never inherits a known provider account.
     await tileInput.setInputFiles(tradesFile);
-    const tradeAccount=wizard.getByRole('textbox',{name:'Topstep account name'});
+    const tradeAccount=wizard.getByLabel('Topstep account name');
     await tradeAccount.waitFor();
     assert.equal(await tradeAccount.inputValue(),'');
     assert.equal(await wizard.getByRole('button',{name:'Continue'}).isEnabled(),false);
@@ -217,6 +227,20 @@ async function run() {
     await popup();
     await wizard.getByRole('button',{name:'Create account & import'}).waitFor();
     await cancel();assert.equal(writes,0);
+    // Complete API cost evidence means the Orders wizard skips all cost questions.
+    apiCostsComplete=true;
+    await page.setViewportSize({width:390,height:844});
+    await tileInput.setInputFiles(ordersFile);
+    await detected.waitFor();
+    await popup();
+    await wizard.getByRole('button',{name:'Create account & import'}).waitFor();
+    assert.equal(await wizard.getByRole('spinbutton').count(),0);
+    assert.equal(await wizard.getByRole('combobox',{name:'Trades fee interpretation'}).count(),0);
+    const rect=await wizard.boundingBox();
+    assert.ok(rect&&rect.x>=0&&rect.x+rect.width<=390&&rect.y>=0&&rect.y+rect.height<=844);
+    await cancel();assert.equal(writes,0);
+    await page.setViewportSize({width:1280,height:720});
+    apiCostsComplete=false;
     // A complete first import sends the exact original bytes and creates only
     // after the final confirmation. Matching Trades supply the Orders rates.
     await tileInput.setInputFiles([ordersFile,tradesFile,disjoint]);
