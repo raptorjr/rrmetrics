@@ -1629,7 +1629,7 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   recoveryOnly:!!recovered,
   inspectProtection:engine.inspectProtection,
   readScenarioBook:async()=>{if(recovered||!management||guard.blocked()||engine.locked())fail('Scenario book unavailable.');const state=await engine.readScenarioBook();if(guard.blocked()||engine.locked())fail('Scenario book changed.');return state;},
-  reconcileScenario:()=>{if(recovered||!management||background||submitting||!guard.owns())fail('Scenario reconciliation unavailable.');return (guard.runVerification??guard.runOwned)(async()=>{const result=await engine.reconcile({release:true});return {outcome:result.outcome,locked:guard.blocked()||result.locked,state:result.state};});},
+  reconcileScenario:()=>{if(recovered||!management||background||submitting||!guard.owns())fail('Scenario reconciliation unavailable.');return (guard.runVerification??guard.runOwned)(async()=>{const result=await engine.reconcile({release:true});return {outcome:result.outcome,locked:guard.blocked()||result.locked,state:result.state,...(typeof result.verificationSource==='string'?{verificationSource:result.verificationSource}:{}),...(typeof result.streamCheck==='string'?{streamCheck:result.streamCheck}:{})};});},
   diagnostic:engine.diagnostic,
   requestReport:engine.requestReport,
   streamReceipt:engine.streamReceipt,
