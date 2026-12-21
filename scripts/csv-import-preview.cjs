@@ -209,6 +209,47 @@ async function run() {
     const csv=(name,content)=>({name,mimeType:'text/csv',buffer:Buffer.from(content)});
     const ordersFile=csv('orders.csv',orders(opening,partial,closing)),tradesFile=csv('trades.csv',trades);
     const disjoint=csv('disjoint.csv',orders(order('short',30,'Ask','Opening',210,1),order('cover',40,'Bid','Closing',208,1)));
+    const workspace=page.locator('[aria-label="CSV import workspace"]');
+    const newDropTile=page.locator('[data-csv-drop-tile="new"]');
+    const routeDialog=page.getByRole('dialog',{name:'Import dropped CSV files'});
+    const cancelRoute=async()=>{await routeDialog.getByRole('button',{name:'Cancel'}).click();await routeDialog.waitFor({state:'hidden'});};
+    const drop=async(target,files,{hover=false}={})=>target.evaluate((el,{files,hover})=>{
+      const dt=new DataTransfer();
+      for(const f of files)dt.items.add(new File([f.content],f.name,{type:f.type}));
+      el.dispatchEvent(new DragEvent(hover?'dragover':'drop',{bubbles:true,cancelable:true,dataTransfer:dt}));
+    },{files:files.map(f=>({name:f.name,content:f.buffer.toString(),type:f.mimeType})),hover});
+    // New tile accepts direct drops without involving the workspace router.
+    await newDropTile.waitFor();
+    await drop(newDropTile,[ordersFile],{hover:true});
+    assert.ok((await newDropTile.getAttribute('class')).includes('border-accent'));
+    assert.equal(await page.getByText('Drop CSV files to import',{exact:true}).count(),0);
+    await drop(newDropTile,[ordersFile]);
+    await wizard.getByRole('combobox',{name:'Topstep account'}).waitFor();
+    assert.equal(await routeDialog.count(),0);
+    assert.equal(await wizard.getByRole('combobox',{name:'Topstep account'}).inputValue(),account);
+    await drop(workspace,[tradesFile]);
+    assert.equal(await routeDialog.count(),0);
+    await cancel();
+    // A background drop highlights only during drag, detects Orders and starts
+    // the existing new-account wizard with no extra destination-selection step.
+    await drop(workspace,[ordersFile],{hover:true});
+    await page.getByText('Drop CSV files to import',{exact:true}).waitFor();
+    await drop(workspace,[ordersFile]);
+    await wizard.getByRole('combobox',{name:'Topstep account'}).waitFor();
+    assert.equal(await page.getByText('Drop CSV files to import',{exact:true}).count(),0);
+    await cancel();
+    // Account-less Trades with no saved CSV accounts enters the new-account
+    // wizard, where account identity must still be typed explicitly.
+    await drop(workspace,[tradesFile]);
+    await wizard.getByLabel('Topstep account name').waitFor();
+    assert.equal(await wizard.getByLabel('Topstep account name').inputValue(),'');
+    await cancel();
+    // An unsupported export mixed with a valid file is rejected as a whole.
+    await drop(workspace,[ordersFile,csv('unsupported.csv','not,a,topstep,header\n1,2,3,4')]);
+    await routeDialog.getByRole('alert').getByText(/Unrecognized or ambiguous/).waitFor();
+    assert.equal(await routeDialog.getByRole('button',{name:'Continue'}).count(),0);
+    await cancelRoute();
+    assert.equal(writes,0);assert.equal(ordinaryPreviews,0);
     // The new-account tile is the initial action: no account mapping, guide
     // modal, folder picker or generic staging view interrupts the file picker.
     await tile.getByRole('button',{name:'Select CSV file',exact:true}).waitFor();
@@ -398,6 +439,45 @@ async function run() {
     const cardBox=await accountTile.boundingBox(),gearBox=await gear(account).boundingBox();
     assert.ok(gridBox&&cardBox&&cardBox.width<gridBox.width/4,'Account cards should be compact rather than one third of the desktop grid');
     assert.ok(gearBox&&gearBox.x>=cardBox.x&&gearBox.x+gearBox.width<=cardBox.x+cardBox.width&&gearBox.y<cardBox.y+35,'Gear stays at the top-right of the tile');
+    // An unambiguous Orders workspace drop routes to the exact saved account
+    // even though a separate generic destination dialog is not needed.
+    await drop(workspace,[ordersFile]);
+    await review.waitFor();
+    // The fixture's saved settings came from Trades evidence, not a manual
+    // rate, so an Orders-only mock preview still has a cost question.
+    await review.getByRole('heading',{name:'Trading costs needed'}).waitFor();
+    assert.equal(lastPreview.sourceAccount,account);
+    assert.equal(await routeDialog.count(),0);
+    assert.equal(writes,1);
+    await review.getByRole('button',{name:'Clear preview'}).click();
+    await closeReview();
+    // Account-less Trades must not inherit the highlighted tile.
+    const destination=routeDialog.getByRole('combobox',{name:'Destination account'});
+    await drop(workspace,[tradesFile]);
+    await destination.waitFor();
+    assert.equal(await destination.inputValue(),'');
+    assert.equal(await routeDialog.getByRole('button',{name:'Continue'}).isEnabled(),false);
+    await routeDialog.getByRole('alert').getByText(/Trades exports do not identify the account/).waitFor();
+    await cancelRoute();
+    // With mixed account-bearing Orders, explicitly select a partition. For a
+    // new detected account, the choice carries into the existing new wizard.
+    const newName='New drop account';
+    await drop(workspace,[csv('mixed-drop.csv',orders(opening,order('new-drop',10,'Bid','Opening',200,1,newName)))]);
+    await destination.waitFor();
+    assert.equal(await destination.inputValue(),'');
+    await destination.selectOption('account:'+newName);
+    await routeDialog.getByRole('button',{name:'Continue'}).click();
+    await wizard.getByRole('combobox',{name:'Topstep account'}).waitFor();
+    assert.equal(await wizard.getByRole('combobox',{name:'Topstep account'}).inputValue(),newName);
+    await cancel();
+    // Even a single named Orders file alongside Trades requires confirmation
+    // that the account-less export really belongs to that account.
+    await drop(workspace,[ordersFile,tradesFile]);
+    await destination.waitFor();
+    assert.equal(await destination.inputValue(),'account:'+account);
+    await routeDialog.getByRole('alert').getByText(/every dropped Trades file belongs/).waitFor();
+    await cancelRoute();
+    assert.equal(writes,1);
     // Existing-account staging supports the same watched folder and a manual
     // upload initiated directly from the tile. Closing the popup preserves it.
     await openSettings(account);
@@ -624,6 +704,14 @@ async function run() {
     // Directly selecting a file for a different account requests a switch
     // first; cancellation cannot assign Trades to the previous account.
     const beforeSwitch=ordinaryPreviews;
+    await drop(workspace,[tradesFile]);
+    await destination.waitFor();
+    await destination.selectOption('account:'+otherAccount);
+    await routeDialog.getByRole('button',{name:'Continue'}).click();
+    const routedSwitch=page.getByRole('dialog',{name:'Switch CSV account?'});
+    await routedSwitch.getByRole('button',{name:'Cancel'}).click();
+    assert.equal(await accountCard.getAttribute('aria-pressed'),'true');
+    assert.equal(ordinaryPreviews,beforeSwitch);
     await otherTile.locator('input[type=file]').setInputFiles(tradesFile);
     const switching=page.getByRole('dialog',{name:'Switch CSV account?'});
     await switching.getByRole('button',{name:'Cancel'}).click();
