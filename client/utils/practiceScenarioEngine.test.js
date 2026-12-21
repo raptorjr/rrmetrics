@@ -73,18 +73,20 @@ const ENCODINGS={
  'distance in ticks':({stopTicks})=>stopTicks
 };
 
+// VARIANT (signed): the signed distance verifies on both sides; on a buy (Sell
+// child) the unsigned positive value is now refused like every other encoding.
 for(const side of ['buy','sell']){
- test(`ORDER-07 ${side}: the real engine verifies a positive unsigned trailing distance and leaves the book open`,async()=>{
-  const {result,step,gw}=await runOrder07({side,trail:ENCODINGS['positive distance price']});
+ test(`ORDER-07 ${side}: the real engine verifies a signed trailing distance and leaves the book open`,async()=>{
+  const {result,step,gw}=await runOrder07({side,trail:ENCODINGS['signed distance price']});
   assert.equal(result.status,'passed');assert.match(result.message,/still open/);
   assert.equal(gw.mutations().length,1);
-  assert.equal(step.trailChildSign,'positive');assert.equal(step.trailChildTicks,200);
+  assert.equal(step.trailChildSign,side==='buy'?'negative':'positive');assert.equal(step.trailChildTicks,200);
   assert.equal(step.trailChildStopOffsetTicks,side==='buy'?-203:203);assert.equal(step.targetChildOffsetTicks,side==='buy'?300:-300);
   assert.equal(step.stopLinksTarget,false);assert.equal(step.targetLinksStop,true);
  });
  // A sell entry's SL is a Buy child, whose signed distance is positive and so
- // identical to the unsigned case above; only the buy side can tell them apart.
- for(const name of side==='buy'?['signed distance price','absent','distance in ticks']:['absent','distance in ticks']){
+ // identical to the unsigned case; only the buy side can tell them apart.
+ for(const name of side==='buy'?['positive distance price','absent','distance in ticks']:['absent','distance in ticks']){
   test(`ORDER-07 ${side}: a ${name} trailPrice stays locked with one mutation and records fixed child evidence`,async()=>{
    const {result,step,gw}=await runOrder07({side,trail:ENCODINGS[name]});
    assert.equal(result.status,'stopped');assert.equal(step.failureReason,'verify-locked');
@@ -129,17 +131,19 @@ async function learningOrder07({trail,flatten=true}){
  return {result,gw,progress,mutationsAtPause,authorizations,trace:trace.report()};
 }
 test('learning ORDER-07: a locked buy is unlocked read-only after the owner closes in TopstepX, then the sell runs',async()=>{
- const {result,gw,mutationsAtPause,authorizations,trace}=await learningOrder07({trail:ENCODINGS['signed distance price']});
+ // An unsigned distance on the buy's Sell child is refused since the owner run of
+ // 2026-12-21 showed the provider signs it; on the sell's Buy child it is positive anyway.
+ const {result,gw,mutationsAtPause,authorizations,trace}=await learningOrder07({trail:ENCODINGS['positive distance price']});
  assert.equal(mutationsAtPause,1);assert.equal(authorizations,2,'each scenario passes the ticket-style authorization once');
- assert.deepEqual(result.scenarios.map(r=>r.status),['stopped','passed'],'sell child signed distance is positive and verifies; buy stays a finding');
- assert.equal(result.scenarios[0].steps[0].failureReason,'verify-locked');assert.equal(result.scenarios[0].steps[0].trailChildSign,'negative');
+ assert.deepEqual(result.scenarios.map(r=>r.status),['stopped','passed'],'buy stays a finding; the sell verifies');
+ assert.equal(result.scenarios[0].steps[0].failureReason,'verify-locked');assert.equal(result.scenarios[0].steps[0].trailChildSign,'positive');
  assert.equal(result.status,'finished');assert.deepEqual(result.learning,{pauses:1,findings:1});
  assert.deepEqual(gw.mutations().map(c=>c.route),['Order/place','Order/place'],'RR never cancels or closes');
  assert.ok(trace.events.some(e=>e.reason==='learning-flat-verified'));
  assert.equal(trace.events.filter(e=>e.event==='verify-failure').length,1,'the buy finding is in the same trace');
 });
 test('learning ORDER-07: if the owner has not closed the position, Continue stops the suite without sending anything',async()=>{
- const {result,gw}=await learningOrder07({trail:ENCODINGS['signed distance price'],flatten:false});
+ const {result,gw}=await learningOrder07({trail:ENCODINGS['positive distance price'],flatten:false});
  assert.equal(result.status,'stopped');assert.match(result.message,/not verified flat/);assert.equal(result.scenarios.length,1);
  assert.deepEqual(gw.mutations().map(c=>c.route),['Order/place']);
 });

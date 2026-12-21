@@ -28,7 +28,7 @@ function fixture({reject=false}={}){
    else{
     const filled=p.status===2,anchor=filled?p.filledPrice:b.limitPrice??b.stopPrice;
     assert.equal(Math.sign(b.stopLossBracket.ticks),b.side===0?-1:1);assert.equal(Math.sign(b.takeProfitBracket.ticks),b.side===0?1:-1);
-    const sl=row(43,{type:b.stopLossBracket.type,side:1-b.side,size:b.size,parentOrderId:42,linkedOrderId:44,status:filled?1:8,...(b.stopLossBracket.type===5?{trailPrice:Math.abs(b.stopLossBracket.ticks)*.1}:{stopPrice:anchor+b.stopLossBracket.ticks*.1})});
+    const sl=row(43,{type:b.stopLossBracket.type,side:1-b.side,size:b.size,parentOrderId:42,linkedOrderId:44,status:filled?1:8,...(b.stopLossBracket.type===5?{trailPrice:(b.side===0?-1:1)*Math.abs(b.stopLossBracket.ticks)*.1}:{stopPrice:anchor+b.stopLossBracket.ticks*.1})});
     const tp=row(44,{type:1,side:1-b.side,size:b.size,parentOrderId:42,linkedOrderId:43,status:filled?1:8,limitPrice:anchor+b.takeProfitBracket.ticks*.1});
     setOrders(filled?[sl,tp]:[p,sl,tp]);
     if(filled)positions=[{id:55,accountId,contractId,type:b.side===0?1:2,size:b.size,averagePrice:anchor}];
@@ -62,20 +62,17 @@ test('flat-account attached entry is one native mutation, never independent exit
  assert.deepEqual(await s.reconcile(),{outcome:'cancelled-with-linked-orders',locked:false});
  assert.deepEqual(f.mutations().map(x=>x.route),['Order/place','Order/cancel']);assert.equal(f.auths(),2);
 });
-test('filled entry with native trailing protection verifies actual distance and permits guarded linked trail amendment only',async()=>{
+// VARIANT (signed): the filled entry verifies with a signed trailing child, but
+// amending a native trailing exit still assumes an unsigned distance, so it now
+// fails closed (no Order/modify) until the trailing exit lifecycle is verified.
+test('filled entry with signed native trailing protection verifies; linked trail amendment fails closed',async()=>{
  const f=fixture(),s=await f.open();
  const entry={...action,type:'market',brackets:{...action.brackets,stopKind:'trailing'}};
  await s.confirmPracticeCommand(await s.preview(entry));
  assert.deepEqual(await s.reconcile(),{outcome:'filled',locked:false});
- const modify={kind:'modifyTrail',orderId:43,expectedSize:2,expectedTrailDistance:1,price:3779,marketPrice:3781};
  await assert.rejects(s.preview({kind:'protectedClose',positionId:55,nativeBracketConfirmed:true}));
- await assert.rejects(s.preview({...modify,expectedTrailDistance:.9}));
- const ticket=await s.preview(modify);assert.deepEqual(ticket.body,{accountId,orderId:43,trailPrice:3779});
- await s.confirmPracticeCommand(ticket);
- assert.equal(validRecoveryRecord(f.g.recovery().record,accountId,contractId,f.now()),true);
- assert.deepEqual(await s.reconcile(),{outcome:'modified',locked:false});
- assert.equal(s.diagnostic().trailingDistance.actualTicks,20);
- assert.deepEqual(f.mutations().map(x=>x.route),['Order/place','Order/modify']);
+ await assert.rejects(s.preview({kind:'modifyTrail',orderId:43,expectedSize:2,expectedTrailDistance:-1,price:3779,marketPrice:3781}),/Trailing modification/);
+ assert.deepEqual(f.mutations().map(x=>x.route),['Order/place']);
 });
 test('account mode rejection is a rejected tagged order, not an acknowledged bracket or an automatic mode switch',async()=>{
  const f=fixture({reject:true}),s=await f.open();
