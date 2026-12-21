@@ -661,6 +661,18 @@ Owner: "I think the stream is safe … assume that, while we continue to collect
 - **Step-back:** active only after a successful reliability check in the last 2 minutes with no `missed` or `late` finding at or after the time it was turned on. The first such finding switches it off (sticky) with a Settings warning until the owner turns it on again. Failed or unknown checks count as off.
 - **Effect (fixture):** three-unit batch move 13 → 4 requests (one order read plus three amendments). The REST shadow check keeps running every 10 s and continues collecting reliability data.
 
+### REQ-03 · stream-first native entries (owner decision 2026-12-21)
+Owner: "where possible we should trust the stream, and have REST as a backup and also checking behind the scenes so nothing get lost. But the stream is what we trust, with some small checks."
+
+This supersedes "REST snapshots are the authority" in `docs/AI-DEVELOPMENT-GUIDE.md` for the paths listed under REQ-02/REQ-03 only, under the same setting and the same automatic step-back.
+
+- **Scope:** acknowledged first-attempt native Auto OCO unit entries (market and marketable limit, first unit or added unit). Not chained commands, recovery, closes, reductions or ordinary orders (coordinated exits and batch entries are next).
+- **Rule:** exact post-send events for the parent (filled, matching tag) and both children (working), plus a complete stream book that equals the pre-send book with exactly the new pair added and the position grown by one. TopstepX's one-way TP→SL link is accepted only when the sibling links to the stop. Then the existing receipt proof must also match. Bounded 600 ms wait.
+- **Replaces:** the parent lookup and both REST books (first and confirming).
+- **Backup:** anything missing, different, late, or a receipt proof that does not corroborate, reads the parent and a full REST book and decides from them, as before. Nothing is inferred, nothing is resent.
+- **Behind the scenes:** the REST shadow check keeps comparing every 10 s; a `missed` or `late` finding steps the whole stream authority back.
+- **Trace:** `native-execution-verification` with `source: stream-only` when the stream decided.
+
 ### DOCO-2026-12-21b · market-exit suite passed; chart feedback; one-sided links in the stream path
 Owner suite `Dynamic OCO stream check` on `5224c70`: buy and sell, two native entries, coordinated reduction, coordinated close; all eight steps first attempt, flat and order-free, 0 pauses (4.3 s / 3.8 s, 5–10 requests per step, no Contract/searchById after the session's first read).
 

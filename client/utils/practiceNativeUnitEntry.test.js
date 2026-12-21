@@ -218,3 +218,21 @@ test('a marketable limit native entry is authorized only from a flat book and ac
   const g=fixture(short,1);assert.throws(()=>preparePracticeCommand({...g.action,type:'limit',price},g.original),/./);
  }
 });
+test('stream-first native entry (owner decision 2026-12-21): a matched stream proof replaces the parent read and both REST books; anything else uses REST',async()=>{
+ for(const mode of ['stream','off','no-match','not-corroborated']){
+  const f=fixture(false,1);let verifying=false,reads=0,parents=0,streamChecks=0,sends=0,clears=0;
+  const engine=createPracticeExecution({durable:true,nativeSnapshotEvidence:true,now:()=>sentAt,verifyNativeUnit:async()=>true,getTrailMarketPrice:()=>3780,
+   read:async()=>{if(verifying)reads++;return verifying?f.after:f.original;},
+   readNativeEntryParent:async()=>{parents++;return f.added.parent;},
+   readNativeUnitEvidence:async()=>f.evidence,
+   verifyNativeEntryStreamOnly:async()=>{streamChecks++;return mode==='off'?null:mode==='no-match'?{status:'different'}:{status:'matched',state:f.after,evidence:f.evidence};},
+   verifyNativeExecutionStream:()=>({status:mode==='not-corroborated'?'different':'matched'}),
+   send:async()=>{sends++;return {success:true,errorCode:0,orderId:f.ack.orderId};},onVerified:()=>clears++});
+  await engine.confirmPracticeCommand(await engine.preview(f.action));verifying=true;
+  const r=await engine.reconcile({release:true});
+  assert.equal(r.outcome,'native-unit-filled',mode);assert.equal(r.locked,false);assert.equal(clears,1);assert.equal(sends,1);
+  assert.equal(streamChecks,1,mode);
+  if(mode==='stream'){assert.equal(reads,0);assert.equal(parents,0);assert.equal(r.verificationSource,'stream');}
+  else{assert.ok(reads>=1,mode);assert.equal(parents,1,mode);assert.notEqual(r.verificationSource,'stream');}
+ }
+});
