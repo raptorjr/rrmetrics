@@ -329,11 +329,11 @@ test('integrated direct transport moves three native exits repeatedly within mea
    const action={kind:'nativeUnitMove',bookKey:nativeMoveBook(state).key,positionId:77,exitKind:'target',previousPrice:from,price:to,quantity:3,moveQuantity:3,marketPrice:3780};
    const start=f.calls.length,ticket=await session.previewNativeMove(action),result=await session.confirmNativeMoveBatch(ticket);
    assert.equal(result.outcome,'native-batch-moved');assert.equal(result.completedSteps,3);assert.equal(session.locked(),false);
-   const calls=f.calls.slice(start);assert.equal(calls.filter(r=>r==='Order/modify').length,3);assert.equal(calls.length,(stream?15:27)+(i===0?1:0));assert.equal(calls.includes('Order/searchById'),false);
+   const calls=f.calls.slice(start);assert.equal(calls.filter(r=>r==='Order/modify').length,3);assert.equal(calls.length,(stream?12:21)+(i===0?1:0));assert.equal(calls.includes('Contract/searchById'),false);// exact contract metadata cached per sessionassert.equal(calls.includes('Order/searchById'),false);
    assert.equal(session.diagnostic().streamPreflightSteps,stream?3:0);assert.equal(session.diagnostic().streamVerifiedSteps,stream?3:0);
    assert.equal(f.get().orders.filter(o=>o.type===1).every(o=>o.limitPrice===to),true);assert.equal(f.get().positions[0].size,3);
   }
-  assert.equal(f.calls.length,5+repeats*(stream?15:27));
+  assert.equal(f.calls.length,5+repeats*(stream?12:21));
  }
 });
 test('native comparison read refreshes both complete books, never stale metadata or truncated rows',async()=>{
