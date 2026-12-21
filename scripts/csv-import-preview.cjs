@@ -332,35 +332,67 @@ async function run() {
     await wizard.waitFor({state:'hidden'});
     await page.getByText(/Created .*1 new positions/).waitFor();
     assert.equal(writes,1);
-    // Existing-account staging still supports a watched folder + manual file,
-    // checks overlapping evidence and transports actual original file bytes.
-    const folder=page.getByRole('button',{name:'Choose import folder'});
+    // Compact cards remain the only normal account UI. The highlighted
+    // card does not open a detail panel until the gear (or upload) is used.
+    const accountCard=page.getByRole('button',{name:'Open CSV account '+account});
+    const otherCard=page.getByRole('button',{name:'Open CSV account '+otherAccount});
+    const accountTile=page.getByRole('article',{name:'CSV account '+account,exact:true});
+    const otherTile=page.getByRole('article',{name:'CSV account '+otherAccount,exact:true});
+    const gear=name=>page.getByRole('button',{name:'CSV settings for '+name,exact:true});
+    const settings=page.getByRole('dialog',{name:'CSV account settings'});
+    const closeSettings=async()=>{await settings.getByRole('button',{name:'Close',exact:true}).click();await settings.waitFor({state:'hidden'});};
+    const openSettings=async name=>{await gear(name).click();await settings.waitFor();};
+    const hiddenDetails=async()=>{
+      assert.equal(await page.getByRole('heading',{name:'Import review'}).count(),0);
+      assert.equal(await page.getByRole('heading',{name:'Saved CSV files'}).count(),0);
+      assert.equal(await page.getByRole('button',{name:'Choose import folder'}).count(),0);
+    };
+    await accountCard.waitFor();
+    await hiddenDetails();
+    assert.equal(await accountCard.getAttribute('aria-pressed'),'true');
+    assert.equal(await accountTile.getByText('Selected',{exact:true}).count(),0);
+    assert.ok((await accountTile.getAttribute('class')).includes('border-accent'),'Selected tile is visually highlighted');
+    await accountCard.click();
+    assert.equal(await settings.count(),0);
+    await page.setViewportSize({width:1920,height:1080});
+    const gridBox=await page.locator('[aria-label="CSV accounts"]').boundingBox();
+    const cardBox=await accountTile.boundingBox(),gearBox=await gear(account).boundingBox();
+    assert.ok(gridBox&&cardBox&&cardBox.width<gridBox.width/4,'Account cards should be compact rather than one third of the desktop grid');
+    assert.ok(gearBox&&gearBox.x>=cardBox.x&&gearBox.x+gearBox.width<=cardBox.x+cardBox.width&&gearBox.y<cardBox.y+35,'Gear stays at the top-right of the tile');
+    // Existing-account staging supports the same watched folder and a manual
+    // upload initiated directly from the tile. Closing the popup preserves it.
+    await openSettings(account);
+    const folder=settings.getByRole('button',{name:'Choose import folder'});
     await folder.click();
-    await page.getByText('Synthetic CSV folder · Read only').waitFor();
-    await page.getByText(/5 source records · 1 journal-ready positions/).waitFor();
-    const diagnostics=page.locator('details').filter({has:page.locator('summary',{hasText:'Execution diagnostics'})});
+    await settings.getByText('Synthetic CSV folder · Read only').waitFor();
+    await settings.getByText(/5 source records · 1 journal-ready positions/).waitFor();
+    const diagnostics=settings.locator('details').filter({has:page.locator('summary',{hasText:'Execution diagnostics'})});
     assert.equal(await diagnostics.getAttribute('open'),null);
-    await page.getByText(/Trading cost settings/,{selector:'summary'}).click();
-    assert.equal(await page.getByRole('spinbutton',{name:/Fees \/ side/}).inputValue(),'0.5');
-    assert.equal(await page.getByRole('spinbutton',{name:/Commission \/ side/}).inputValue(),'0.25');
-    await page.getByText('5 source records · 1 journal-ready positions · Net P/L $115.50').waitFor();
-    const manual=page.locator('input[type=file]').last();
-    const upload=(name,content)=>manual.setInputFiles(csv(name,content));
-    await manual.setInputFiles(disjoint);
-    await page.getByText('7 source records · 2 journal-ready positions · Net P/L $134.00').waitFor();
-    await page.getByText(/1 with reported costs · 1 with estimated costs/).waitFor();
-    await page.getByRole('button',{name:'Import to journal'}).click();
-    await page.getByText(/Saved .*0 new positions/).waitFor();
+    await settings.getByText(/Trading cost settings/,{selector:'summary'}).click();
+    assert.equal(await settings.getByRole('spinbutton',{name:/Fees \/ side/}).inputValue(),'0.5');
+    assert.equal(await settings.getByRole('spinbutton',{name:/Commission \/ side/}).inputValue(),'0.25');
+    await settings.getByText('5 source records · 1 journal-ready positions · Net P/L $115.50').waitFor();
+    await closeSettings();
+    await hiddenDetails();
+    await accountTile.getByText('Import review pending',{exact:true}).waitFor();
+    await accountTile.locator('input[type=file]').setInputFiles(disjoint);
+    await settings.waitFor();
+    await settings.getByText('Synthetic CSV folder · Read only').waitFor();
+    await settings.getByText('7 source records · 2 journal-ready positions · Net P/L $134.00').waitFor();
+    await settings.getByText(/1 with reported costs · 1 with estimated costs/).waitFor();
+    await settings.getByRole('button',{name:'Import to journal'}).click();
+    await settings.getByText(/Saved .*0 new positions/).waitFor();
     assert.equal(writes,2);
     // Saved history is server-backed and independently scoped, with explicit
     // preview and confirmation; a cancelled/blocked/stale preview cannot write.
     const savedFiles=page.locator('section').filter({has:page.getByRole('heading',{name:'Saved CSV files'})});
-    const accountCard=page.getByRole('button',{name:'Open CSV account '+account});
-    const otherCard=page.getByRole('button',{name:'Open CSV account '+otherAccount});
+    await closeSettings();
+    await hiddenDetails();
     await accountCard.getByText(/Source dates: 02\.07\.2026/).waitFor();
     await accountCard.getByText(/Last file import: 02\.07\.2026 00:30/).waitFor();
     assert.equal(await accountCard.getAttribute('aria-pressed'),'true');
-    await page.getByText('These staged files are already saved. Add more files when ready.').waitFor();
+    await openSettings(account);
+    await settings.getByText('These staged files are already saved. Add more files when ready.').waitFor();
     assert.equal(await page.getByRole('button',{name:'Import to journal'}).count(),0);
     await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
     await savedFiles.getByText(/Imported 02\.07\.2026 00:30/).first().waitFor();
@@ -385,7 +417,9 @@ async function run() {
     await modal.getByRole('button',{name:'Remove file',exact:true}).click();
     await modal.waitFor({state:'hidden'});
     assert.equal(historyWrites,1);
+    await closeSettings();
     await accountCard.getByText(/1 removed/).waitFor();
+    await openSettings(account);
     await savedFiles.getByRole('button',{name:'Restore disjoint.csv'}).click();
     const restored=page.getByRole('dialog',{name:'Restore saved CSV file'});
     await restored.getByText('Restore position',{exact:true}).waitFor();
@@ -414,25 +448,48 @@ async function run() {
     await restored.waitFor({state:'hidden'});
     assert.equal(historyWrites,4);
     assert.ok(historyPreviews>=7);
-    await upload('invalid.csv', orders(order('bad', 50, 'Bid', 'Opening', 201, 0)));
-    await alerts.getByText(/invalid.csv: Row 2: Invalid quantity.*select the corrected file/).waitFor();
-    assert.equal(await alerts.count(), 1);
-    assert.equal(await diagnostics.getAttribute('open'), null);
-    await page.getByText('7 source records · 2 journal-ready positions · Net P/L $134.00').waitFor();
-    // Cancel an account switch without losing current staging. Confirming
-    // changes account scope and stops the previously bound folder.
-    await otherCard.click();
+    // A direct drop on the existing card opens review and preserves the
+    // previous valid staging; rejection is still shown, never silently ignored.
+    await closeSettings();
+    await accountTile.evaluate((el,fixture)=>{
+      const dt=new DataTransfer();
+      dt.items.add(new File([fixture.content],'invalid.csv',{type:'text/csv'}));
+      el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));
+    },{content:orders(order('bad',50,'Bid','Opening',201,0))});
+    await settings.waitFor();
+    await settings.getByRole('alert').getByText(/invalid.csv: Row 2: Invalid quantity.*select the corrected file/).waitFor();
+    assert.equal(await settings.getByRole('alert').count(),1);
+    assert.equal(await diagnostics.getAttribute('open'),null);
+    await settings.getByText('7 source records · 2 journal-ready positions · Net P/L $134.00').waitFor();
+    await settings.getByRole('button',{name:'Import to journal'}).waitFor();
+    await closeSettings();
+    await hiddenDetails();
+    await accountTile.getByText('Review needed',{exact:true}).waitFor();
+    // Directly selecting a file for a different account requests a switch
+    // first; cancellation cannot assign Trades to the previous account.
+    const beforeSwitch=ordinaryPreviews;
+    await otherTile.locator('input[type=file]').setInputFiles(tradesFile);
     const switching=page.getByRole('dialog',{name:'Switch CSV account?'});
     await switching.getByRole('button',{name:'Cancel'}).click();
     assert.equal(await accountCard.getAttribute('aria-pressed'),'true');
-    await otherCard.click();
+    assert.equal(ordinaryPreviews,beforeSwitch);
+    assert.equal(await settings.count(),0);
+    // Gear opening for another account follows the same guarded switch, then
+    // shows only the selected destination's saved history.
+    await gear(otherAccount).click();
     await switching.getByRole('button',{name:'Switch account'}).click();
-    await otherCard.getByText('Selected').waitFor();
+    await settings.waitFor();
     await savedFiles.getByText('No tracked files for this account.').waitFor();
-    assert.equal(await page.getByText('Synthetic CSV folder · Read only').count(),0);
+    assert.equal(await settings.getByText('Synthetic CSV folder · Read only').count(),0);
+    await closeSettings();
+    assert.equal(await otherCard.getAttribute('aria-pressed'),'true');
+    assert.equal(await otherTile.getByText('Selected',{exact:true}).count(),0);
     await accountCard.click();
+    await hiddenDetails();
+    await openSettings(account);
     await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
-    assert.equal(await page.getByRole('button',{name:'Clear preview'}).isEnabled(),false);
+    assert.equal(await settings.getByRole('button',{name:'Clear preview'}).isEnabled(),false);
+    await closeSettings();
     // A new-account attempt cannot silently relabel an existing account.
     await tileInput.setInputFiles(tradesFile);
     await tradeAccount.fill(account);
@@ -440,7 +497,7 @@ async function run() {
     assert.equal(await wizard.getByRole('button',{name:'Continue'}).isEnabled(),false);
     await cancel();
     assert.equal(await accountCard.getAttribute('aria-pressed'),'true');
-    assert.equal(await page.getByRole('button',{name:'Clear preview'}).isEnabled(),false);
+    await hiddenDetails();
     assert.equal(writes,2);
     await page.reload();
     await open();
@@ -449,11 +506,22 @@ async function run() {
     assert.equal(await page.getByRole('button',{name:'Choose import folder'}).count(),0);
     await page.setViewportSize({width:390,height:844});
     await otherCard.click();
+    await hiddenDetails();
+    const phoneCard=await otherTile.boundingBox();
+    assert.ok(phoneCard&&phoneCard.x>=0&&phoneCard.x+phoneCard.width<=390&&phoneCard.width>250,'Mobile tiles fit without becoming unreadably narrow');
+    await openSettings(otherAccount);
     await savedFiles.getByText('No tracked files for this account.').waitFor();
     assert.equal(await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).count(),0);
-    await accountCard.click();
+    const phonePopup=await settings.boundingBox();
+    assert.ok(phonePopup&&phonePopup.x>=0&&phonePopup.x+phonePopup.width<=390&&phonePopup.y>=0&&phonePopup.y+phonePopup.height<=844,'Settings popup fits mobile viewport');
+    assert.ok(await settings.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Settings popup has no horizontal overflow');
+    await closeSettings();
+    await openSettings(account);
     await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
-    assert.equal(await page.locator('select').filter({hasText:'Fees already include commissions'}).inputValue(),'separate');
+    // Cost settings are deliberately collapsed until requested.
+    await settings.getByText(/Trading cost settings/,{selector:'summary'}).click();
+    assert.equal(await settings.locator('select').filter({hasText:'Fees already include commissions'}).inputValue(),'separate');
+    await closeSettings();
     await page.getByRole('button',{name:'Import guide'}).click();
     await page.getByRole('dialog').waitFor();
     assert.equal(writes,2);
