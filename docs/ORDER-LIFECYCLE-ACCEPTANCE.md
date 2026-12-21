@@ -2,16 +2,32 @@
 
 Status (2026-12-18): **ordinary Limit and Stop Market price/quantity/cancel provider accepted; standalone trailing entry lifecycle (place, distance amendment, cancel) provider accepted on revision `07479a0`; attached pending limit parent with fixed SL/TP (ORDER-05a) provider accepted with unreported child prices; stop parent with trailing SL (ORDER-05b) provider accepted on revision `ffec056` with unreported child prices (both directions: buy stop parent with Sell child, and sell stop parent with Buy child).** The Stop Market runner extension `ae70580` passed all five CI jobs (run 50182371576). The next extensions cover quantity amendments, trailing entries, and pending attached-parent cancellation. Do not treat the mocked transport as evidence that the provider supports a particular operation.
 
-Use the existing locally initiated **Automated Practice test** panel, only on the owner's personally selected, eligible Practice account and exact active delivery. Disable native brackets for these ordinary scenarios. Start flat and free of every working/suspended order, verify that state in TopstepX, keep RR in the foreground, and run one reviewed JSON plan once. Pending orders can fill unexpectedly; the owner retains control and monitors TopstepX. No background execution, replay, auto-cleanup, or live/Combine/XFA/funded-account use. If the run stops, inspect the provider state before any further test. Do not rerun an uncertain action. This procedure does not authorize a provider mutation or deployment.
+Turn on Settings → Preferences → **Show developer tools** first (off by default). Use the existing locally initiated **Automated Practice test** panel, only on the owner's personally selected, eligible Practice account and exact active delivery. Disable native brackets for these ordinary scenarios. Start flat and free of every working/suspended order, verify that state in TopstepX, keep RR in the foreground, and run one reviewed JSON plan once. Pending orders can fill unexpectedly; the owner retains control and monitors TopstepX. No background execution, replay, auto-cleanup, or live/Combine/XFA/funded-account use. If the run stops, inspect the provider state before any further test. Do not rerun an uncertain action. This procedure does not authorize a provider mutation or deployment.
 
 ## Suites (`rr-practice-suite-v1`)
 
-Paste one suite to run 2–6 of the scenarios below in order with a single Run once. Each scenario still runs through the same single-scenario runner (its own review, flat-account start check, device authorization, verification and final check); the suite adds no operation. It stops at the first scenario that does not pass and never runs the rest, retries, skips or cleans up. All scenarios must be the same mode (all ordinary, or all native with the native attestation), names must be distinct, and a filled trailing bracket (which leaves its position open) may only be last. The result lists every scenario that ran; the exported trace is the last scenario's (the stopped one if any). Late native-exit annotation applies only to a single scenario.
+Paste one suite to run 2–6 of the scenarios below in order with a single Run once. Each scenario still runs through the same single-scenario runner (its own review, flat-account start check, device authorization, verification and final check); the suite adds no operation. It stops at the first scenario that does not pass and never runs the rest, retries, skips or cleans up. All scenarios must be the same mode (all ordinary, or all native with the native attestation), names must be distinct, and a filled trailing bracket (which leaves its position open) may only be last. The result lists every scenario that ran, and one diagnostics recording covers the whole suite. Late native-exit annotation applies only to a single scenario.
 
 ```json
 {"schema":"rr-practice-suite-v1","name":"Ordinary pending lifecycles","scenarios":[
  {"schema":"rr-practice-automated-v1","name":"Limit price and quantity lifecycle","steps":[{"op":"limitEntry","side":"buy","offsetTicks":100},{"op":"limitMove","offsetTicks":150},{"op":"limitIncrease"},{"op":"limitDecrease"},{"op":"limitCancel"}]},
  {"schema":"rr-practice-automated-v1","name":"Stop Market price and quantity lifecycle","steps":[{"op":"stopEntry","side":"buy","offsetTicks":100},{"op":"stopMove","offsetTicks":150},{"op":"stopIncrease"},{"op":"stopDecrease"},{"op":"stopCancel"}]}
+]}
+```
+
+### Learning mode (`"learning": true`, owner decision 2026-12-18)
+
+For finding several provider-shape problems in one run. Add `"learning": true` to a suite. When a scenario stops, RR records its evidence, sends nothing more and pauses. Close every position and order in TopstepX, then press **Continue**. RR then checks read-only that the account is flat and free of working or suspended orders: first the ordinary verification read of the last action, else the existing flat recovery (two whole-account reads). Only then does the next scenario start. If the account is not verified flat, or the engine cannot verify the last action read-only, the suite stops for good and the ticket's normal recovery controls apply. **RR never cancels, closes or cleans up itself.**
+
+- A stopped scenario stays a finding; it is never counted as passed. The result status is `finished` when every scenario ran with at least one finding, and records `learning.pauses` and `learning.findings`.
+- At most 3 pauses per run; each pause expires after 10 minutes. Stop works during a pause.
+- A filled trailing bracket may appear anywhere in a learning suite: RR pauses after it so the owner can close the open position before the next scenario.
+- One diagnostics recording covers the whole suite, so the exported trace contains every finding.
+
+```json
+{"schema":"rr-practice-suite-v1","name":"ORDER-07 both sides","learning":true,"scenarios":[
+ {"schema":"rr-practice-automated-v1","name":"Filled trailing bracket buy","steps":[{"op":"bracketFillEntry","side":"buy","stopTicks":200,"targetTicks":300}]},
+ {"schema":"rr-practice-automated-v1","name":"Filled trailing bracket sell","steps":[{"op":"bracketFillEntry","side":"sell","stopTicks":200,"targetTicks":300}]}
 ]}
 ```
 
@@ -93,6 +109,28 @@ Record: how the provider reports the trailing child after the fill (sign and siz
 Status: attempt 2 pending (evidence capture fixed, verifier unchanged).
 
 Offline engine harness (`client/utils/practiceScenarioEngine.test.js`): the scenario runner drives the real guarded Practice entry against a fake ProjectX gateway that answers with the attempt 1 book shape (SL re-anchored 3 ticks past the requested distance, one-way TP→SL link). Because `trailPrice` is not yet confirmed, each candidate encoding is a separate case with the current verdict: a positive unsigned distance price verifies on both sides; on a buy, a signed (negative) distance, an absent value or a distance in ticks stays `verify-locked`, sends no second mutation and still records the fixed child evidence. A sell entry's SL is a Buy child, so its signed distance is positive and indistinguishable from the unsigned case. This suggests, but does not prove, that attempt 1's provider did not report a positive unsigned distance; the fake may differ from the provider in other fields. The verifier is unchanged; attempt 2 provides the real values.
+
+## ORDER-08 — One two-contract pair: resize a leg and fill it (discovery, 2026-12-19)
+
+Owner question for Dynamic OCO: can one native OCO pair cover more than one contract and still be split? The public Gateway has no way to attach a bracket to an open position (Order/place brackets only, Auto OCO mode only), so a split must happen inside an existing pair. Two unknowns: (1) does TopstepX accept a **size change on a linked TP leg**, and (2) when that smaller leg fills, does it **reduce, keep or cancel the linked stop**? The SL-across-market gesture needs no probe: it is the same marketable-TP amendment that `nativeExit` already proved (ORDER-06, E-MARKET-CLOSE-01).
+
+Same readiness as ORDER-05/06/07. Three steps, all one mutation each, no retry and no cleanup:
+
+1. `bracketPairEntry` — market entry of **2** contracts with fixed SL and TP (one pair, both legs size 2). Verified with the existing exact filled-bracket reconciler.
+2. `legResize` — Order/modify of the TP with `size: 1` only. Outcome classes: `leg-resized-sibling-unchanged` (SL still 2) or `leg-resized-sibling-resized` (SL also 1). A provider rejection stops the run at `submission` (that rejection is itself the answer).
+3. `legExit` — the one-contract TP moved 20 ticks through the last price so it fills. Outcome classes: `leg-exit-sibling-reduced` (SL 1, desired), `leg-exit-sibling-unchanged` (SL 2, oversized), `leg-exit-sibling-gone` (no protection left on 1 contract) or `leg-exit-sibling-replaced` (old SL retired, a new one-contract stop).
+
+Any other book keeps the durable lock for existing recovery. **The owner closes the remaining position in TopstepX afterwards**; with `sibling-gone` it is briefly unprotected (Practice only, accepted by the owner). Fixed result fields: `legPositionSize`, `legTargetSize`, `legStopSize`, `legStopSameOrder`, `legObservation`, plus the usual per-route request counts.
+
+**Safety scope.** This is the only exception to the rule that RR never resizes a linked protection order, and it lives in `client/utils/practiceLegDiscovery.js`. Commands are prepared only for an automated scenario action (`scenarioBookKey`) on an attested MGC Practice book of exactly one two-contract pair; the normal chart, ticket and any non-Practice path keep the guard. Retire the steps once the evidence is in. Whatever the result, relaxing the guard in the normal path is a separate change with its own evidence.
+
+```json
+{"schema":"rr-practice-automated-v1","name":"Leg discovery buy","steps":[{"op":"bracketPairEntry","side":"buy","stopTicks":300,"targetTicks":300},{"op":"legResize"},{"op":"legExit"}]}
+```
+
+Known limitation: a two-contract market order that fills at two prices fails the existing average-equals-fill check and stops at `verify-locked` after step 1; inspect TopstepX and repeat later.
+
+Status: implemented, fixture-tested (`client/utils/practiceLegDiscovery.test.js`); owner Practice run pending.
 
 ## Evidence and gates
 

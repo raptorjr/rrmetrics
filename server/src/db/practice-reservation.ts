@@ -33,3 +33,35 @@ export function practiceReservation(db:Db,r:PracticeReservation,action:'reserve'
   return {ok:true,busy:true,owned:true};
  })();
 }
+
+// Read-only release of a reservation whose owning browser can no longer
+// settle it (closed, reloaded, storage lost). The lock exists to cover the
+// window in which a sent order may not yet be visible. Once a complete
+// provider book, read well after the lock was taken, shows no open position
+// and no working or suspended order on the locked contract, nothing remains
+// for the lock to protect. Anything incomplete, old or non-flat keeps it.
+// No provider call, order or retry; the caller supplies an existing snapshot.
+export const STALE_RESERVATION_MS=120_000;
+export const RELEASE_SNAPSHOT_MAX_AGE_MS=30_000;
+export const RELEASE_SNAPSHOT_AFTER_MS=30_000;
+export type FlatEvidence={sourceId:string;startedAt:number;receivedAt:number;snapshots:Array<{accountId:number;positions:Array<{contractId:string}>|null;orders:Array<{contractId:string}>|null;orderCoverage?:string;error:string|null}>};
+export function verifiedFlatRelease(row:{sourceId:string;accountId:number;contractId:string;createdAt:number},evidence:FlatEvidence|null,now=Date.now()){
+ if(!evidence||evidence.sourceId!==row.sourceId)return false;
+ if(now-row.createdAt<STALE_RESERVATION_MS)return false;
+ if(!Number.isFinite(evidence.startedAt)||!Number.isFinite(evidence.receivedAt)||evidence.receivedAt<evidence.startedAt||evidence.receivedAt>now)return false;
+ if(now-evidence.receivedAt>RELEASE_SNAPSHOT_MAX_AGE_MS||evidence.startedAt<row.createdAt+RELEASE_SNAPSHOT_AFTER_MS)return false;
+ const s=evidence.snapshots.filter(x=>x.accountId===row.accountId);
+ if(s.length!==1||s[0].error!==null||s[0].orderCoverage!=='complete'||!Array.isArray(s[0].positions)||!Array.isArray(s[0].orders))return false;
+ return !s[0].positions.some(p=>p.contractId===row.contractId)&&!s[0].orders.some(o=>o.contractId===row.contractId);
+}
+// Remove every reservation for this owner/identity that the evidence proves
+// flat. Returns how many were released.
+export function releaseVerifiedFlat(db:Db,scope:{owner:string;identity:string},evidence:FlatEvidence|null,now=Date.now()){
+ init(db);
+ return db.transaction(()=>{
+  const rows=db.prepare('SELECT * FROM rr_practice_reservations WHERE owner=? OR identity=?').all(scope.owner,scope.identity) as Row[];
+  let released=0;
+  for(const row of rows)if(verifiedFlatRelease(row,evidence,now))released+=db.prepare('DELETE FROM rr_practice_reservations WHERE owner=? AND nonce=? AND createdAt=?').run(row.owner,row.nonce,row.createdAt).changes;
+  return released;
+ })();
+}

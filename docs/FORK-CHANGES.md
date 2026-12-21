@@ -1,3 +1,74 @@
+## PERF-07: versioned app bundle may be cached under device access
+
+- Owner decision (2026-12-19): keep everything secure that needs to be, but let the app code be cached. With passkey device access enabled, the device gate still sets `no-store, private` on every response except one: a `200` response created by `staticAssets` for an exact `?v=<content hash>` match of `/assets/*.js|css`, which keeps `private, max-age=31536000, immutable`.
+- The exception is identity-tracked (a `WeakSet` of responses created by the asset middleware), not header-based: a handler that sets the same Cache-Control text, any API response, the pages, uploads, unversioned or stale-version asset URLs all stay `no-store`. A device session is still required to fetch the files; a new release changes the hash, so the browser fetches the new bundle once.
+- What is cached is application code built from the public repository, never journal, account or provider data.
+- Benchmark (sandbox, stand-in bundle): reload on a warm server 668 -> 4.7 KB (page only); first load unchanged.
+
+## PERF-06: compressed, content-versioned app bundles
+
+- `middleware/static-assets.ts` serves `/assets/*.js` and `*.css`: each file is compressed once per build (gzip 9 at once, brotli 11 in the background from server start; a request right after a start or rebuild waits up to 2 s for gzip instead of sending the raw file), with `ETag` and `Vary: Accept-Encoding`. Before, the 4.79 MB app bundle and 101 KB stylesheet were sent uncompressed with no caching headers on every page load.
+- `trades.html` / `device-access.html` bundle and stylesheet links get `?v=<content hash>`; a matching URL is marked `private, max-age=31536000, immutable`, any other `private, no-cache`; `/trades` itself is `private, no-cache`.
+- **Unchanged security policy**: while passkey device access is enabled, the device gate still replaces Cache-Control with `no-store` on every response (deliberate). Then the browser keeps nothing between loads and only the compression applies (~4.9 MB -> ~0.8-1.1 MB per load). Allowing the versioned bundle to be cached is an owner decision.
+- `npm test` now also runs `server/src/middleware/*.test.ts` (previously never run, including `local-timing.test.ts` and PERF-04's `compress-json.test.ts`).
+- `scripts/device-auth-preview.cjs` routes match versioned bundle URLs (`appBundle.js*`).
+- Communication benchmark: app first load and reload (browser rules: no-store = download again; otherwise Cache-Control / ETag); the Babylon workflow builds both checkouts. Sandbox, stand-in 4.8 MB bundle: 4899 -> 1082 KB per load (gzip; brotli once warm is smaller).
+- Benchmark noise floors: readiness rows ±1 s (where the scheduled 10 s read falls), KB rows 10 KB.
+
+## PERF-05: market events over WebSocket
+
+- The Live chart market stream now prefers a WebSocket (`/api/live/market-events-ws`), the same design the account stream has used since COMM-04: the upgrade passes the existing same-origin and Live authorization gate (`relay-probe-authorize`), the browser sends one subscription message (the same body as the SSE request), and the server replays it in-process as the normal `/api/live/market-events` SSE request through every Hono gate, forwarding each frame as one WebSocket message. Separate capacity (16 sockets), 4 KB subscription limit, 8 MB frame limit for the 24 h continuity baseline.
+- Why: on the real Babylon path SSE showed burst stalls (COMM-03b: p95 273 ms vs 97 ms for WebSocket, 8 of 32 burst-second frames delayed > 200 ms on SSE, none on WebSocket). The account stream already moved; market data did not.
+- Fallback: if the socket fails before its first frame the browser uses SSE, and keeps SSE for 5 minutes before trying the socket again. After a frame was published a failure is reported to the caller (which restarts), never spliced onto a second stream. Explicit denials (4xx) are reported, not retried on SSE.
+- Fix found by the benchmark: the diagnostics relay-probe socket rejected every WebSocket upgrade except the account relay's path with 403; it now also leaves the market relay path alone.
+- In-process market relay requests are added to the existing identity-tracked relay origin exception (`matchesInternalUserRelayOrigin`), scoped to the exact path.
+- Communication benchmark: the simulated tab uses the market WebSocket with SSE fallback and reports the transport (before: sse, after: websocket); on loopback latency is equal, as expected — the gain is on the real proxy/network path.
+
+## PERF-04: compressed JSON API responses
+
+- `middleware/compress-json.ts` (on `/api/*`) brotli-compresses JSON responses of 1 KB or more when the browser offers it (gzip otherwise). The decoded body is identical, so no client logic changes. Event streams (SSE), WebSocket upgrades, already-encoded and small responses are untouched, so ticks and relay frames are never buffered.
+- Why: each managed account payload repeats the rolling trade history four times (`history`, `histories` and both inside `managedView`) and is resent about every 5 s. With a 200-leg trading day one payload is ~326 KB; brotli (quality 4, ~0.6 ms) makes it ~5 KB.
+- Communication benchmark (sandbox, 200 trade legs): browser traffic 4793 -> 149 KB/min (account mirror 3842 -> 81 KB/min, chart history 899 -> 14 KB/min); everything else unchanged. If Nginx Proxy Manager already gzipped proxied responses, the real saving is smaller (gzip gives ~25 KB per payload) but brotli is still ~5x smaller.
+- Benchmark: the fake account now has a realistic trading day (`--trade-legs`, default 200) and the simulated browser offers compression and counts wire bytes.
+
+## PERF-03: Live stream reliability measurement (shadow check)
+
+- Observation only: nothing shown, nothing "current" and nothing tradable changes. Purpose: evidence for whether the 15 s REST freshness rule could safely be relaxed while the User Hub stream is healthy.
+- Topstep stream events have no sequence numbers, so a dropped event is invisible in the stream. `services/StreamShadowCheck.ts` therefore compares every completed REST read (before reconciliation) with what the stream alone showed: previous REST snapshot plus stream events (`LiveAccountReadModel` observer).
+- Findings: `order-missing`/`position-missing`/`trade-missing` (REST has it, the stream never sent it), `order-stale`/`position-stale` (stream showed an older state), `order-extra`/`position-extra` (stream still showed something REST no longer has). Ignored as in flight: changes from the last 1 s before the REST read started and entities the stream touched after that. Checks start only once the hub had been ready before the read. A finding the stream confirms within 30 s is `late`, otherwise `missed`; missed findings record how old the change was when REST caught it (provider timestamp; positions are untimed).
+- Stored per day and per finding (last 2000) in `live_stream_shadow_daily` / `live_stream_shadow_findings`; shown in Trading Diagnostics → Live stream reliability (`POST /api/live/stream-shadow`, own data, existing Live gate).
+- Communication benchmark: the fake TopstepX now creates two fixture orders, one announced on the User Hub and one whose event is dropped; the run reports stream checks, whether the dropped event was detected and false alarms (sandbox: detected 1, false alarms 0). No order routes involved.
+
+## PERF-02: account reads when fresh state is needed, fewer when nobody watches
+
+- Unchanged safety rule: a managed account is current only while its last Topstep REST snapshot is at most ~15 s old, and the scheduled cadence while a browser is connected stays at 10 s. Trade history and management anchors are untouched.
+- `services/AccountMirrorSchedule.ts` pulls the next account read forward when fresh state is needed now: a browser's first fast baseline after open, wake or reconnect (`initial:true`, sent by `LiveAccountMirror` until a baseline is accepted), a browser returning after the server went idle, User Hub ready, or an event the stream model could not apply. Reads are spaced at least 1 s from the previous read start, each reason at most every 5 s, at most 6 triggered reads per minute per connection; error, cooldown and provider rate-limit back-offs are never shortened. The baseline must still come from a snapshot that started after the request.
+- With no browser connected (no mirror request and no user relay stream for 30 s) the server reads every 60 s instead of 10 s; the User Hub stays connected. A returning browser triggers an immediate read.
+- Communication benchmark (sandbox, 90 s open / 120 s closed): fast trading ready after open 10.9 -> 1.0 s, after reopen 9.5 -> 1.6 s; account mirror calls with the tab closed 22 -> 10/min in that window (steady state 24 -> 4/min). One extra read at open (+2.7 calls/min over 90 s). Everything else unchanged.
+
+## PERF-01c: chart history loads two at a time
+
+- The server admitted one chart request per connection and answered any other with an immediate 429 `mirror_busy`, so a multi-market layout loaded its charts one by one with 1.5 s client retries. `ChartRequestSlots` now admits two candle loads (`market-bars`) per connection together; a request without a free slot waits up to 3 s in arrival order instead of failing. Catalogue refresh, the historical probe and background archive steps still run alone, and archive steps never overtake waiting chart requests.
+- The browser's chart request queue (`liveRestCharts.js`) likewise runs up to two candle loads at once; catalogue and archive steps stay exclusive.
+- Provider quota is unchanged: every `History/retrieveBars` call still passes `LiveChartRequestBudget` (40 per 30 s, 5 per second), below TopstepX's 50 per 30 s.
+- Communication benchmark (sandbox): three charts loaded 3341 -> 645 ms, local 429 retries 3 -> 0; account mirror, ticks and baseline unchanged.
+## PERF-01b: market event relay wakes on provider notices
+
+- `/api/live/market-events` used a fixed 200 ms sleep between drains, so every quote and trade waited 0-200 ms on the server before being written. The loop (`services/MarketRelayLoop.ts`) now wakes on each provider notice, as the user relay already does, and coalesces bursts to at most one frame per 50 ms (20 frames/s, previously at most 5/s).
+- Idle behaviour unchanged: authorization re-checked every 250 ms (was 200 ms), heartbeat every 10 s. Gap/end notices now also wake the loop, so a failed stream closes sooner. Frame content, buffering, overflow and continuity rules are unchanged; no extra provider traffic.
+- Communication benchmark (fake TopstepX, sandbox): server-side tick delay median 102 -> 2 ms, p95 193 -> 4 ms; all other metrics unchanged.
+## PERF-01a: journal sync names contracts without a provider lookup
+
+- A ProjectX sync no longer calls `Contract/searchById` for every recently traded contract. The journal ticker is the contract ID's root (`CON.F.US.MGC.G27` -> `MGC`), which is what the lookup produced after stripping the month/year suffix from the provider name (`MGCG7`), and what the stream import already used.
+- One shared helper (`projectXContractTicker` / `projectXContractRoot` in `ProjectXTradeIdentity.ts`) serves REST sync and stream import. Position identity, reconstruction and deduplication are unchanged; the ticker is display data.
+- A failed lookup used to store the full contract ID as the ticker; that case now gets the root too.
+
+## PERF-00: communication benchmark (before/after measurement)
+
+- New `scripts/perf/communication-benchmark.cjs` runs the real server of one or more checkouts against a loopback fake TopstepX (`scripts/perf/fake-topstepx.cjs`) and reports provider calls/min (tab open and closed, split account mirror vs charts/archive), fast-baseline wait, market tick latency, three-chart load time and client traffic. The fake implements no order routes; any order call fails the run.
+- The server is started unchanged with a benchmark-only preload (`scripts/perf/redirect-provider.cjs`) that redirects `api.topstepx.com`/`rtc.topstepx.com` to the fake and refuses all other non-loopback traffic. No application code or configuration changed.
+- `.github/workflows/babylon-benchmark.yml` runs it on the Babylon runner for any push to `babylon-bench/<topic>` and compares with the merge base on `development`; `npm run bench:communication` runs it locally. Details and the development baseline: `docs/COMMUNICATION-BENCHMARK.md`.
+
 ## ORDER-06: a resting bracket parent that fills (`nativeFillEntry`)
 
 - New reviewed step `nativeFillEntry` (fields `side`, `offsetTicks` 50-200, `stopTicks`, `targetTicks` 100-500): one contract, fixed SL, placed as a **limit priced through the market** so it fills at once, with the native Auto OCO TP/SL attached. It must be followed by exactly one `nativeExit`, so the accepted scenario is `nativeFillEntry,nativeExit`. Same attestation as the native family (MGC Practice, Auto OCO, fixed native TP+SL, compact mode off) and only from a completely flat account.
@@ -1643,6 +1714,19 @@ The active complete one/two-unit Micro Gold native OCO chart exposes the normal 
 
 - The Automated Practice test panel also accepts an `rr-practice-suite-v1` suite: 2–6 reviewed scenarios of one mode, run in order with one Run once, stopping at the first that does not pass. Each scenario uses the unchanged single-scenario runner and safeguards; no new operation, retry, skip, resume or cleanup. A filled trailing bracket may only be last. The saved last test (owner preference) accepts a suite source up to 24,000 characters and a strictly whitelisted suite result; a single scenario keeps its 8,000-character limit. See `docs/ORDER-LIFECYCLE-ACCEPTANCE.md`.
 
+### Fix: suites could not send orders (2026-12-21)
+
+- A suite run (including learning mode) refused every order before sending: the ticket's authorization asks the running test whether it may still send, and the suite object had no such check, so authorization failed with nothing sent (owner run 2026-12-21: both ORDER-07 scenarios stopped at submission, no orders in TopstepX). The suite now answers for the scenario that is running and refuses between scenarios, while paused and after a stop. A real-engine regression test wires authorization exactly like the ticket. Unrecognised preview/submission refusals are now reported as `preview-unclassified` / `submission-unclassified` instead of a blank reason.
+
+### Developer tools toggle and debug cleanup (2026-12-18)
+
+- Settings → Preferences → **Show developer tools** (saved per user with the display preferences, default off; older saved preferences read as off). When off, RR hides the Automated Practice test panel (unless a test is running), the Compact position brackets experiment (unless it is on), Inspect provider order evidence, Order latency details, the Live connection Diagnostics section, the Practice device check and Settings' Analyze stored trades. Trading Diagnostics stays in the Live settings menu.
+- Removed (owner decision): the manual Native OCO unit entry and target exit experiments, the SSE/WebSocket Communication test, the unmounted guided scenario recorder and unused Live connection probes, User Hub diagnostics and the daily session comparison. Order engine, relay and probe server routes are unchanged.
+
+### Automated Practice learning mode (2026-12-18)
+
+- Suites accept `"learning": true`: after a stopped scenario RR sends nothing and pauses; the owner closes everything in TopstepX and presses Continue; RR verifies read-only (ordinary verification read or existing flat recovery) that the account is flat and order-free before the next scenario, else stops. RR never cleans up itself. Findings stay findings (`finished` status, `learning` counts); at most 3 pauses of 10 minutes each. One diagnostics recording now spans a whole suite. Saved suite preference validation accepts the learning fields.
+
 ### Automated Practice pending-order coverage (2026-12-18)
 Reviewed finite JSON scenarios now cover ordinary Stop Market price moves, size-only 1→2→1 limit/stop amendments, and standalone trailing entry placement/distance amendment/cancellation. Show the planned size transitions, observed pending quantity, and expected/observed trailing distance. No provider activation, retry, cleanup or production order-flow change. See [order lifecycle acceptance](ORDER-LIFECYCLE-ACCEPTANCE.md); provider evidence remains a separate gate.
 
@@ -1685,3 +1769,17 @@ A stop dragged to the wrong side of the market on the phone was rejected by the 
 - Exit automation for trailing stops is deliberately not built yet; it follows the real provider evidence.
 
 - ORDER-07 attempt 1 follow-up: the runner's trailing-filled-book shape no longer requires the stop to link back to the target (the provider only links the target to the stop); child evidence is recorded whenever a trailing child exists, with signed tick offsets from the position average and link booleans. The filled-bracket verifier is unchanged and still strict.
+
+## ORDER-08: two-contract leg discovery plan (2026-12-19)
+
+- New Practice-only automated scenario `bracketPairEntry → legResize → legExit`: one two-contract native OCO pair, resize its TP to one contract, then fill that contract, recording whether TopstepX keeps, reduces, replaces or cancels the linked stop. Fixed outcome classes; no retry or cleanup, the owner closes the rest in TopstepX. See ORDER-LIFECYCLE-ACCEPTANCE.md ORDER-08.
+- The "never resize linked protection" guard is unchanged for the normal chart, ticket and non-Practice paths; the single runner-only exception is isolated in `client/utils/practiceLegDiscovery.js`.
+
+## Stuck Practice lock: ended orders and server-verified release (incident 2026-12-21)
+
+- **Cause.** On 18 Dec the phone's stale view still showed a 5-contract position and its stop after the account had gone flat. Dragging that stop sent a modify for an order that had already ended; TopstepX rejected it (errorCode 3). The rejected-modify check from #230 only accepted "still working and unchanged", and flat recovery required the order to have ended *after* the change was sent, so neither Verify nor Recover could ever settle it. The phone kept its unresolved record and re-took the shared reservation on every attempt, blocking the desktop; manual SQL removed only the server row.
+- **Verify order outcome** now also settles an explicitly rejected modify when the exact original order (same id, account, contract, type, side) is terminal at the provider and the locked contract is flat with no working orders (`modify-rejected-order-ended`). The automatic one-time check after a rejection uses the same rule, so this case clears itself once the device is connected. Lost replies and HTTP/transport errors are not eligible.
+- **Recover after closing in TopstepX** for a modify no longer requires the order to have ended after the change; a valid terminal timestamp is still required, with the existing identity, size and flat checks.
+- **Server-verified release.** The reservation route releases a lock when it is at least 2 minutes old and the latest complete server account read (started at least 30 s after the lock was taken, received within the last 30 s, full order coverage, no read error) shows no open position and no working or suspended order on the locked contract. Read-only, no provider call; it runs when any RR device checks the lock. Any incomplete, stale or non-flat read keeps the lock. Constants are in `server/src/db/practice-reservation.ts`.
+- **Visible reasons.** Verify/Recover errors and results now appear inside the "Practice submissions locked" box instead of below the order buttons, and a button that cannot run says why. The other-device banner explains the automatic release.
+- **Not changed:** no extra pre-send provider read before a drag (it would delay every modify); a rejected change to an ended order now clears automatically instead. `server/src/db/*.test.ts` is now part of `npm test`.

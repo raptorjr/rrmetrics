@@ -67,18 +67,18 @@ async function main() {
     // session; recovery must neither sign out nor change stored preferences.
     const startupPage=await ctx.newPage();
     await startupPage.setViewportSize({width:393,height:852});
-    await startupPage.route('**/assets/appBundle.js',route=>route.abort());
+    await startupPage.route('**/assets/appBundle.js*',route=>route.abort());
     await startupPage.goto(origin+'/trades');
     await startupPage.locator('#rr-startup[data-startup-code="RR-BOOT-ASSET"]').waitFor();
     assert.equal(await startupPage.getByRole('link',{name:'Open dashboard',exact:true}).isVisible(),true);
     assert.equal(await startupPage.getByRole('link',{name:'Device access',exact:true}).isVisible(),true);
     assert.equal((await post(startupPage,'device/status')).data.authenticated,true);
-    await startupPage.unroute('**/assets/appBundle.js');
-    await startupPage.route('**/assets/appBundle.js',route=>route.fulfill({contentType:'application/javascript',body:'throw new Error("fixture-only startup exception")'}));
+    await startupPage.unroute('**/assets/appBundle.js*');
+    await startupPage.route('**/assets/appBundle.js*',route=>route.fulfill({contentType:'application/javascript',body:'throw new Error("fixture-only startup exception")'}));
     await startupPage.getByRole('link',{name:'Reload',exact:true}).click();
     await startupPage.locator('#rr-startup[data-startup-code="RR-BOOT-SCRIPT"]').waitFor();
     assert.equal(await startupPage.locator('#rr-startup-message').textContent(),'The application could not initialize. (RR-BOOT-SCRIPT)');
-    await startupPage.unroute('**/assets/appBundle.js');
+    await startupPage.unroute('**/assets/appBundle.js*');
     await startupPage.getByRole('link',{name:'Reload',exact:true}).click();
     await startupPage.locator('[data-live-workspace][data-mobile-trading]').waitFor();
     await startupPage.locator('#rr-startup').waitFor({state:'hidden'});
@@ -91,7 +91,7 @@ async function main() {
     assert.equal(await brokenRender.getByRole('link',{name:'Reload',exact:true}).isVisible(),true);
     await brokenRender.close();
     const brokenAccess=await ctx.newPage();
-    await brokenAccess.route('**/assets/deviceAccessBundle.js',route=>route.abort());
+    await brokenAccess.route('**/assets/deviceAccessBundle.js*',route=>route.abort());
     await brokenAccess.goto(origin+'/device-access');
     await brokenAccess.getByText(/RR-BOOT-ACCESS/).waitFor();
     assert.equal(await brokenAccess.getByRole('link',{name:'Reload device access',exact:true}).isVisible(),true);
@@ -638,7 +638,8 @@ async function main() {
     await page.goto(origin+'/device-access');
     await page.locator('#device-list li').filter({hasText:'Virtual desktop (current)'}).waitFor();
     const deviceStatus=(await post(page,'device/status')).data;
-    assert.deepEqual(deviceStatus.displayPreferences,prefs);
+    // developerTools is optional and was never saved here, so it reads as off.
+    assert.deepEqual(deviceStatus.displayPreferences,{...prefs,developerTools:false});
     const formatted=await page.evaluate(expiry=>{
       const d=new Date(expiry),tz='Europe/Oslo';
       const parts=new Intl.DateTimeFormat('en-US',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);

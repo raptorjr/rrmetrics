@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import {SharedRefresh} from '../services/shared-refresh';
 import {createUserRelayTiming} from '../services/UserRelayTiming';
 import {runRelayProbe} from '../services/RelayProbe';
-import {practiceReservation} from '../db/practice-reservation';
+import {practiceReservation,releaseVerifiedFlat,type FlatEvidence} from '../db/practice-reservation';
 import {localTiming} from '../middleware/local-timing';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
 import {streamSSE} from 'hono/streaming';
@@ -23,6 +23,11 @@ import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJou
 import {projectXUserSessions} from '../services/ProjectXUserSessions';
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents,createUserRelayWake } from '../services/ProjectXUserMirror';
 import {createProjectXNoticeBuffer} from '../services/ProjectXSharedMarketAdapter';
+import {ChartRequestSlots,CHART_SLOT_WAIT_MS} from '../services/ChartRequestSlots';
+import {AccountMirrorSchedule,type MirrorTrigger} from '../services/AccountMirrorSchedule';
+import {StreamShadowTracker} from '../services/StreamShadowCheck';
+import {recordStreamShadow,readStreamShadow} from '../db/stream-shadow';
+import {runMarketRelayLoop} from '../services/MarketRelayLoop';
 import {projectXMarketSessions,marketConnectionKey,expireLiveProviderToken,liveStoredTokenState,liveStoredTokenCurrent,type ProjectXMarketSnapshotLease} from '../services/ProjectXMarketSessions';
 import {liveProviderEnabled,readLiveSelection,saveLiveSelection} from '../db/live-preferences';
 import {recordImportWake} from '../services/ProjectXImportWake';
@@ -155,12 +160,29 @@ live.post('/api/live/selection',async c=>{
 
 // Share the existing journal token inside Babylon only. Explicitly refuse
 // expiry/rejection rather than calling Auth/loginKey or Auth/validate.
-const mirrorActive=new Set<string>(),mirrorNext=new Map<string,{until:number;source:'local'|'provider';endpoint?:string}>();
+const mirrorActive=new Set<string>(),mirrorNext=new Map<string,{until:number;source:'local'|'provider';endpoint?:string;backoff?:boolean}>();
+const mirrorSchedule=new AccountMirrorSchedule();
+// Read-only stream reliability measurement per owner and connection (StreamShadowCheck).
+const streamShadows=new Map<string,StreamShadowTracker>();
+function streamShadow(db:Db,owner:string,id:string){
+ const key=owner+'\n'+id;let tracker=streamShadows.get(key);
+ if(!tracker){tracker=new StreamShadowTracker((counts,resolved)=>{try{recordStreamShadow(db,owner,id,counts,resolved);}catch{}});streamShadows.set(key,tracker);}
+ return tracker;
+}
+// Pull the next account read forward (fresher, never staler); see AccountMirrorSchedule.
+function wantMirror(db:Db,encryptionKey:string,owner:string,id:string,reason:MirrorTrigger){
+ const until=mirrorSchedule.request(id,reason,mirrorNext.get(id),mirrorActive.has(id));
+ if(until===null)return;
+ mirrorNext.set(id,{...(mirrorNext.get(id)??{source:'local' as const}),until,backoff:false});
+ const run=()=>void refreshManagedAccount(db,encryptionKey,owner,id).catch(()=>{});
+ // Do not wait for the 1 s demand tick; refreshManagedAccount re-checks every gate.
+ if(until<=Date.now())run();else setTimeout(run,until-Date.now()).unref();
+}
 // Short-lived authoritative successful snapshots, reusable by authorized
 // browsers during the same provider refresh interval. Never renew their age.
 type MirrorOutcome={status:200;response:Record<string,unknown>}|{status:401|403|409|502;error:string}|{status:429;code:'mirror_cooldown'|'provider_rate_limited';retryAfterMs:number;endpoint?:string};
 const mirrorFlights=new SharedRefresh<MirrorOutcome>();
-const mirrorResponses=new Map<string,{owner:string;token:string;monitorKey:string;at:number;until:number;revision:number;startedAt:number;response:Record<string,unknown>}>();
+const mirrorResponses=new Map<string,{owner:string;token:string;monitorKey:string;at:number;until:number;revision:number;startedAt:number;startedWall?:number;response:Record<string,unknown>}>();
 const retainedUserHubs=new Map<string,{owner:string;version:string;monitorKey:string;lease:NonNullable<ReturnType<typeof projectXUserSessions.acquire>>;authorized:()=>boolean;ready:boolean;model:LiveAccountReadModel;terminal?:()=>import('../services/ProjectXServerHub').HubTerminal|null;reject:()=>void}>();
 const mirrorRejectedTokens=new Map<string,string>();
 const accountHubRetry=new Map<string,number>();
@@ -352,12 +374,15 @@ live.post('/api/live/mirror-events',async c=>{
  if(tokenState==='renewed')return c.json({error:'Stored provider session renewed.'},409);
  if(tokenState==='expired')return c.json({error:'Stored journal session expired.'},401);
  c.header('X-Accel-Buffering','no');
+ // An open user relay marks a connected browser for the account scheduler.
+ if(mirrorSchedule.streamOpened(id)&&accountDemand.active({owner:ownerId,sourceId:id}))wantMirror(db,c.env.ENCRYPTION_KEY,ownerId,id,'viewer-returned');
+ let viewerClosed=false;const closeViewer=()=>{if(!viewerClosed){viewerClosed=true;mirrorSchedule.streamClosed(id);}};
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createUserMirrorEvents(known.monitored),wake=createUserRelayWake(controller.signal),timing=createUserRelayTiming();
   let hub:Awaited<ReturnType<typeof connectUserMirror>>|undefined,lease:ReturnType<typeof projectXUserSessions.acquire>=null;
   const send=async(status:string,reason?:string)=>{const batch=events.drain();await timing.write(relayTiming=>stream.writeSSE({data:JSON.stringify({status,...batch,relayTiming,...(reason==='Stored provider session renewed'?{revoked:false}:{}),...(reason?{reason}:{})})}));};
   const event=(target:string,args:unknown,observed:Parameters<typeof timing.observe>[0])=>{timing.observe(observed);events.event(target,args);if(target==='GatewayLogout')expireLiveProviderToken(db,id,px.access_token!);wake.notify();};
-  stream.onAbort(()=>{controller.abort();lease?.release();});
+  stream.onAbort(()=>{controller.abort();lease?.release();closeViewer();});
   try{
    await send('connecting');
    lease=projectXUserSessions.acquire({key:userHubKey,owner:user.id,sourceId:id,version:px.access_token!,token,accounts:known.monitored,providerAuthorized,observe:(target,args)=>recordImportWake(db,ownerId,id,encryptedToken,known.monitored,target,args)},()=>!controller.signal.aborted&&authorized()&&providerAuthorized(),event);
@@ -387,7 +412,7 @@ live.post('/api/live/mirror-events',async c=>{
     await send(renewed?'disconnected':events.revoked()||terminal?.code==='session-revoked'||!authorized()?'revoked':'disconnected',renewed?'Stored provider session renewed':liveStreamFailure(error)).catch(()=>{});
    }
   }
-  finally{controller.abort();lease?.release();}
+  finally{controller.abort();lease?.release();closeViewer();}
  });
 });
 
@@ -398,18 +423,19 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
  // scope joins this promise. Individual disconnects cannot cancel it.
  const scope=JSON.stringify([owner,encryptedToken,monitorKey]),demandScope={owner,sourceId:id};
  return mirrorFlights.run(id,scope,async():Promise<MirrorOutcome>=>{
-  const revision=accountDemand.revision(demandScope),startedAt=performance.now();
+  const revision=accountDemand.revision(demandScope),startedAt=performance.now(),startedWall=Date.now();
   const retained=retainedUserHubs.get(id),model=retained?.owner===owner&&retained.version===encryptedToken&&retained.monitorKey===monitorKey?retained.model:null;
   const barrier=model?.barrier()??null;
   if(!allowed())return {status:403,error:'Live account demand revoked.'};
-  mirrorActive.add(id);
-  let delay=10_000,source:'local'|'provider'='local',endpoint:string|undefined;
+  mirrorActive.add(id);mirrorSchedule.started(id);
+  let delay=10_000,source:'local'|'provider'='local',endpoint:string|undefined,backoff=true;
   try{
    const token=await decrypt(encryptedToken,encryptionKey);
    if(!allowed())return {status:403,error:'Live account demand revoked.'};
    const authorizedFetch:typeof fetch=async(input,init)=>{if(!allowed())throw new MirrorError(502,'Live account demand revoked.');return mirrorProjectXFetch(input,init);};
    const result=await readProjectXMirror(token,AbortSignal.timeout(60_000),authorizedFetch,Date.now,monitored,mirrorAccounts.get(id)?.historyAfter??null);
-   delay=result.minPollMs;
+   // Same cadence while a browser is connected; slower only when none is.
+   delay=mirrorSchedule.cadence(id,result.minPollMs);
    const current=await brokerDb.findById(db,id);
    if(!allowed()||!current||current.owner!==owner||current.broker!=='projectx'||!liveProviderEnabled(db,id))return {status:403,error:'Live access has been revoked.'};
    if(liveStoredTokenState(db,id,encryptedToken)!=='current'||JSON.stringify(monitorIds(db,id))!==monitorKey)return {status:409,error:'Provider account scope changed; refresh again.'};
@@ -428,9 +454,10 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
    const response={...publicResult,accounts,histories:[...histories.values()],managementAnchors:managementAnchors.map(publicManagementAnchor)};
    if(mirrorResponses.size>=128&&!mirrorResponses.has(id))mirrorResponses.delete(mirrorResponses.keys().next().value!);
    const currentHub=retainedUserHubs.get(id);
-   if(currentHub?.owner===owner&&currentHub.version===encryptedToken&&currentHub.monitorKey===monitorKey)currentHub.model.publish(response,currentHub.model===model?barrier:null);
-   mirrorResponses.set(id,{owner,token:encryptedToken,monitorKey,at:Date.now(),until:Date.now()+delay,revision,startedAt,response});
+   if(currentHub?.owner===owner&&currentHub.version===encryptedToken&&currentHub.monitorKey===monitorKey)currentHub.model.publish(response,currentHub.model===model?barrier:null,startedWall);
+   mirrorResponses.set(id,{owner,token:encryptedToken,monitorKey,at:Date.now(),until:Date.now()+delay,revision,startedAt,startedWall,response});
    mirrorRejectedTokens.delete(id);accountBaselineWaiters.notify(demandScope);
+   backoff=false;
    return {status:200,response};
   }catch(e){
    accountDemand.invalidate(demandScope);
@@ -446,7 +473,7 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
     }
    }
    delay=30_000;return {status:502,error:'Could not read the Topstep account snapshot.'};
-  }finally{mirrorActive.delete(id);mirrorNext.set(id,{until:Date.now()+delay,source,endpoint});}
+  }finally{mirrorActive.delete(id);mirrorNext.set(id,{until:mirrorSchedule.finished(id,Date.now()+delay,backoff),source,endpoint,backoff});}
  });
 
 }
@@ -468,7 +495,8 @@ async function ensureManagedUserHub(db:Db,encryptionKey:string,owner:string,id:s
  try{
   const token=providedToken??await decrypt(version,encryptionKey);
   if(!keep()||retainedUserHubs.has(id)||accountHubRetry.has(id))return;
-  const model=new LiveAccountReadModel(seed.response);
+  const shadow=streamShadow(db,owner,id);shadow.hubReady(null);
+  const model=new LiveAccountReadModel(seed.response,shadow);
   const lease=projectXUserSessions.acquire({key:identity,owner,sourceId:id,version,token,accounts,providerAuthorized,observe:(target,args)=>recordImportWake(db,owner,id,version,accounts,target,args)},keep,(target,args)=>{
    if(target==='GatewayLogout')reject();
    // A compatible shared background subscription can cover a superset.
@@ -476,13 +504,13 @@ async function ensureManagedUserHub(db:Db,encryptionKey:string,owner:string,id:s
     const outer=args[0] as Record<string,unknown>,row=outer.data&&typeof outer.data==='object'?outer.data as Record<string,unknown>:outer;
     if(Number.isSafeInteger(row.accountId)&&!accounts.includes(Number(row.accountId)))return;
    }
-   if(!model.event(target,args))accountDemand.invalidate(scope);
+   if(!model.event(target,args)){accountDemand.invalidate(scope);wantMirror(db,encryptionKey,owner,id,'stream-unsafe');}
   },true);
   if(!lease){accountHubRetry.set(id,Date.now()+60000);return;}
   const entry={owner,version,monitorKey,lease,authorized:keep,ready:false,model,reject,terminal:undefined as (()=>import('../services/ProjectXServerHub').HubTerminal|null)|undefined};
   retainedUserHubs.set(id,entry);
-  void lease.ready.then(hub=>{entry.ready=true;entry.terminal=()=>hub.terminal?.()??null;
-   if(retainedUserHubs.get(id)===entry&&!providedToken)accountDemand.invalidate(scope);sweepAccountHubs();
+  void lease.ready.then(hub=>{entry.ready=true;entry.terminal=()=>hub.terminal?.()??null;if(retainedUserHubs.get(id)===entry)shadow.hubReady(Date.now());
+   if(retainedUserHubs.get(id)===entry&&!providedToken){accountDemand.invalidate(scope);wantMirror(db,encryptionKey,owner,id,'hub-ready');}sweepAccountHubs();
   }).catch(error=>{
    if(retainedUserHubs.get(id)!==entry)return;
    const terminal=liveHubTerminal(error);if(terminal?.code==='session-revoked')reject();
@@ -503,6 +531,8 @@ async function refreshManagedAccount(db:Db,encryptionKey:string,owner:string,id:
  const flight=refreshAccountMirror(db,encryptionKey,id,owner,px,encryptedToken,monitored,monitorKey,allowed);
  if(flight){const result=await flight.promise;if(result.status===200)await ensureManagedUserHub(db,encryptionKey,owner,id,px);}
 }
+// Stream reliability measurement for Trading Diagnostics (own data, read-only).
+live.post('/api/live/stream-shadow',c=>c.json(readStreamShadow(c.get('db'),c.get('user').id)));
 live.post('/api/live/mirror-disconnect',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,owner=c.get('user').id,device=accountDevice(c);
  if(typeof id!=='string'||!id||id.length>128||!device)return c.json({error:'Invalid account demand.'},400);
@@ -542,6 +572,7 @@ live.post('/api/live/mirror',async c=>{
   }else if(accountDemand.has(demandScope,device)||(body.enroll===true&&body.baseline!==true))managed=accountDemand.retain(demandScope,device,expiresAt,retainAuthorized,body.transport==='websocket',()=>refreshManagedAccount(db,c.env.ENCRYPTION_KEY,owner,id));
  }
  if(body.managed===true&&!managed&&body.enroll!==true)return c.json({error:'Account monitoring authorization unavailable.'},409);
+ if(mirrorSchedule.seen(id)&&managed)wantMirror(db,c.env.ENCRYPTION_KEY,owner,id,'viewer-returned');
  const cooldown=mirrorNext.get(id),cached=mirrorResponses.get(id);
  const matching=!!cached&&cached.owner===owner&&cached.token===encryptedToken&&cached.monitorKey===monitorKey;
  const managedResponse=(response:Record<string,unknown>,current:boolean,independent=false,baselineTiming?:{baselineWaitMs:number;baselineCooldownMs:number})=>{
@@ -559,6 +590,9 @@ live.post('/api/live/mirror',async c=>{
  if(body.baseline===true){
   if(!managed||body.transport!=='websocket')return c.json({error:'Authorized managed User stream required.'},409);
   const find=()=>{const s=mirrorResponses.get(id);return s&&s.owner===owner&&s.token===encryptedToken&&s.monitorKey===monitorKey&&s.startedAt>requestedAt?s:null;};
+  // First baseline after open, wake or reconnect: read now instead of waiting
+  // for the next scheduled read. The snapshot must still start after this request.
+  if(body.initial===true)wantMirror(db,c.env.ENCRYPTION_KEY,owner,id,'baseline');
   const waitStarted=performance.now(),baselineCooldownMs=Math.max(0,(cooldown?.until??now)-now);
   const next=await accountBaselineWaiters.wait(demandScope,c.req.raw.signal,find);
   const baselineWaitMs=Math.max(0,performance.now()-waitStarted);
@@ -595,7 +629,7 @@ live.post('/api/live/mirror',async c=>{
 
 // Market history has a distinct documented rate limit. Serialize requests
 // per provider, cache discovery, and never authenticate or expose a bearer.
-const chartActive=new Set<string>(),chartNext=new Map<string,number>(),chartCatalogues=new Map<string,{at:number;contracts:ChartContract[]}>();
+const chartSlots=new ChartRequestSlots(),chartNext=new Map<string,number>(),chartCatalogues=new Map<string,{at:number;contracts:ChartContract[]}>();
 const chartHistoryBudget=createLiveChartRequestBudget();
 const archiveRejectedTokens=new Map<string,string>();
 // No new login: only a still-authorized stored journal token for an
@@ -609,7 +643,7 @@ export async function pollPersistentProjectXArchive(db:Db,env:Env){
  try{
   const acquire=async(target:ArchiveTarget):Promise<ArchivePermit|null>=>{
     const {ownerId,connectionId:id}=target,at=Date.now(),digest=readLiveAccessDigest();
-    const free=()=>!chartActive.has(id)&&(chartNext.get(id)??0)<=Date.now()&&!(mirrorNext.get(id)?.source==='provider'&&mirrorNext.get(id)!.until>Date.now());
+    const free=()=>!chartSlots.busy(id)&&(chartNext.get(id)??0)<=Date.now()&&!(mirrorNext.get(id)?.source==='provider'&&mirrorNext.get(id)!.until>Date.now());
     if(admitted||!digest||!free()||projectXGeneralBudget.backgroundWaitMs()>0||!archiveCollectionEnabled(archive,ownerId,id))return null;
     const connection=await brokerDb.findById(db,id),px=await pxConnDb.findByBrokerConnectionId(db,id);
     if(!connection||connection.owner!==ownerId||connection.broker!=='projectx'||!liveProviderEnabled(db,id)||!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at,at))return null;
@@ -619,12 +653,12 @@ export async function pollPersistentProjectXArchive(db:Db,env:Env){
     if(!free()||!archiveCollectionEnabled(archive,ownerId,id)||readLiveAccessDigest()!==digest)return null;
     const admission=chartHistoryBudget.reserve(true);
     if(!admission.allowed)return null;
+    if(!chartSlots.tryAcquire(id,true))return null;
     admitted=true;
-    chartActive.add(id);
     return {token,authorized:async()=>{
       const current=await brokerDb.findById(db,id),stored=await pxConnDb.findByBrokerConnectionId(db,id);
       return readLiveAccessDigest()===digest&&!!current&&current.owner===ownerId&&current.broker==='projectx'&&liveProviderEnabled(db,id)&&stored?.access_token===px.access_token&&validMirrorTokenExpiry(stored.token_expires_at);
-     },release:()=>{chartActive.delete(id);},
+     },release:()=>{chartSlots.release(id,true);},
      backoff:ms=>{chartHistoryBudget.backoff(ms);chartNext.set(id,Date.now()+ms);},
      rejectToken:()=>{archiveRejectedTokens.set(id,fingerprint);}};
    };
@@ -796,8 +830,8 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Topstep connection not found.'},404);
  const now=Date.now();
- for(const [key,value] of chartCatalogues)if(now-value.at>15*60_000&&!chartActive.has(key)&&(chartNext.get(key)??0)<now-60000)chartCatalogues.delete(key);
- for(const [key,until] of chartNext)if(until<=now&&!chartActive.has(key))chartNext.delete(key);
+ for(const [key,value] of chartCatalogues)if(now-value.at>15*60_000&&!chartSlots.busy(key)&&(chartNext.get(key)??0)<now-60000)chartCatalogues.delete(key);
+ for(const [key,until] of chartNext)if(until<=now&&!chartSlots.busy(key))chartNext.delete(key);
  const throttle=(ms:number,code:string)=>{c.header('Retry-After',String(Math.ceil(ms/1000)));return c.json({error:'Market data refresh waiting.',code,retryAfterMs:ms},429);};
  // A warm initial snapshot is local-only and does not consume a provider budget.
  if(kind==='market-bars'&&body.warm===true&&body.initial===true&&body.history===undefined&&body.completedMinute===undefined&&typeof body.contractId==='string'&&chartCatalogues.get(id)?.contracts.some(x=>x.id===body.contractId)){
@@ -811,14 +845,17 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
  }
  const accountCooldown=mirrorNext.get(id);
  if(accountCooldown?.source==='provider'&&accountCooldown.until>now)return throttle(accountCooldown.until-now,'provider_rate_limited');
- const next=chartNext.get(id)??0;
- if(chartActive.has(id)){
-  // Leave a foreground retry a clear turn after the current request.
+ // Candle loads share a small number of slots; catalogue and probes run alone.
+ // A request without a free slot waits briefly in line instead of failing.
+ const exclusive=kind!=='market-bars';
+ if(chartSlots.busy(id))chartHistoryBudget.deferBackground(5_000);
+ if(!await chartSlots.acquire(id,exclusive,CHART_SLOT_WAIT_MS,c.req.raw.signal)){
+  // Leave a foreground retry a clear turn after the current requests.
   chartHistoryBudget.deferBackground(5_000);
   return throttle(1500,'mirror_busy');
  }
- if(next>now)return throttle(next-now,'mirror_cooldown');
- chartActive.add(id);
+ const next=chartNext.get(id)??0;
+ if(next>Date.now()){chartSlots.release(id,exclusive);return throttle(next-Date.now(),'mirror_cooldown');}
  let delay=0,attemptedToken:string|null=null;
  try{
   const px=await pxConnDb.findByBrokerConnectionId(db,id);
@@ -940,7 +977,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
    if(e.status===429){delay=Math.max(60000,e.retryAfterMs??60000);if(kind==='market-bars'||kind==='market-history-probe')chartHistoryBudget.backoff(delay);return throttle(delay,'provider_rate_limited');}
   }
   delay=5000;return c.json({error:'Could not retrieve Topstep market data.'},502);
- }finally{chartActive.delete(id);chartNext.set(id,Date.now()+delay);}
+ }finally{chartSlots.release(id,exclusive);if(delay>0||!chartSlots.busy(id))chartNext.set(id,Math.max(chartNext.get(id)??0,Date.now()+delay));}
 });
 
 // Explicit chart stop, scoped to the authenticated owner and opaque view.
@@ -980,6 +1017,8 @@ live.post('/api/live/market-events',async c=>{
  c.header('X-Accel-Buffering','no');
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createProjectXNoticeBuffer(10000,continuity);
+  // Every provider notice (including gap/end) wakes the relay immediately.
+  const wake=createUserRelayWake(controller.signal),notice=(n:Parameters<typeof events.notice>[0])=>{events.notice(n);wake.notify();};
   let reason='Provider stream ended';
   let lease:ProjectXMarketSnapshotLease|null=null,viewLease:ReturnType<typeof chartViewLeases.attach>=null;
   // A browser relay can fail or overflow while the source itself remains
@@ -1004,20 +1043,15 @@ live.post('/api/live/market-events',async c=>{
    if(validChartView(view)){
     // Retain only the already-open lease of a revocable passkey session.
     // Legacy readers still work, but never outlive their transport.
-    viewLease=chartViewLeases.attach({owner:user.id,sourceId:id},view,authorized,()=>passkeyLiveEnabled(c),acquire,events.notice,()=>controller.abort(),ids);
+    viewLease=chartViewLeases.attach({owner:user.id,sourceId:id},view,authorized,()=>passkeyLiveEnabled(c),acquire,notice,()=>controller.abort(),ids);
     lease=viewLease?.lease??null;
-   }else lease=acquire(()=>!controller.signal.aborted&&authorized(),events.notice);
+   }else lease=acquire(()=>!controller.signal.aborted&&authorized(),notice);
    if(!lease){reason='Market subscription unavailable';await finish();return;}
    if(await lease.ready&&!controller.signal.aborted&&!events.ended()&&authorized()&&!events.failed()){
     const snapshot=(contractId:string,_window?:number,minutes?:ReadonlySet<number>)=>lease!.snapshot(contractId,snapshotMinutes,minutes);
     const baseline=events.initial(ids,snapshot);
-    await stream.writeSSE({data:JSON.stringify({status:'connected',...baseline})});let last=Date.now();
-    while(!controller.signal.aborted&&authorized()&&!events.ended()&&!events.failed()){
-     await stream.sleep(200);
-     if(controller.signal.aborted||!authorized()||events.ended()||events.failed())break;
-     const batch=events.continuation(snapshot);
-     if(batch.events.length||Date.now()-last>=10000){await stream.writeSSE({data:JSON.stringify({status:'connected',...batch})});last=Date.now();}
-    }
+    await stream.writeSSE({data:JSON.stringify({status:'connected',...baseline})});
+    await runMarketRelayLoop({wait:wake.wait,sleep:async ms=>{await stream.sleep(ms);},active:()=>!controller.signal.aborted&&authorized()&&!events.ended()&&!events.failed(),next:()=>events.continuation(snapshot),write:batch=>stream.writeSSE({data:JSON.stringify({status:'connected',...batch})})});
    }
    await finish();
   }catch(error){reason=liveStreamFailure(error);await finish().catch(()=>{});}
@@ -1053,6 +1087,14 @@ live.post('/api/live/practice-reservation',async c=>{
  const known=mirrorAccounts.get(id);
  const eligible=liveProviderEnabled(db,id)&&!!known&&known.owner===user.id&&Date.now()-known.at<=120000&&known.monitored.includes(body.accountId)&&known.practiceEvidenceAccountIds.includes(body.accountId);
  try{
+  // A lock whose owning browser is gone is released only when the latest
+  // complete server account read, taken well after the lock, shows the
+  // locked contract flat with no working orders. Read-only; no provider call.
+  if(body.action!=='release'){
+   const saved=mirrorResponses.get(id),snapshots=saved?.response.snapshots;
+   const evidence:FlatEvidence|null=saved&&saved.owner===user.id&&Number.isFinite(saved.startedWall)&&Array.isArray(snapshots)?{sourceId:id,startedAt:saved.startedWall!,receivedAt:saved.at,snapshots:snapshots as FlatEvidence['snapshots']}:null;
+   releaseVerifiedFlat(db,{owner:user.id,identity:marketConnectionKey(px.username)},evidence);
+  }
   const result=practiceReservation(db,{owner:user.id,identity:marketConnectionKey(px.username),sourceId:id,accountId:body.accountId,contractId:body.contractId,nonce:body.nonce},body.action,Date.now(),eligible);
   return c.json(result,result.ok?200:409);
  }catch{return c.json({error:'Shared execution reservation unavailable.'},503);}

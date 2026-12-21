@@ -15,7 +15,7 @@ function restoredPracticeScenario(settings){
  // A missing or mismatched diagnostic result is dropped on its own; it must
  // never cost the owner their scenario JSON.
  try{const reviewed=require('./practiceAutomatedSuite').parsePracticeTest(saved?.source),result=saved.result;
-  const done=r=>r&&['passed','stopped'].includes(r.status);
+  const done=r=>r&&['passed','stopped',...(reviewed.kind==='suite'&&reviewed.suite.learning?['finished']:[])].includes(r.status);
   const usable=reviewed.kind==='suite'
    ?done(result)&&result.schema==='rr-practice-automated-suite-result-v1'&&result.name===reviewed.suite.name&&Array.isArray(result.scenarios)&&result.scenarios.every(r=>Array.isArray(r?.steps))
    :done(result)&&result.schema==='rr-practice-automated-result-v1'&&result.name===reviewed.plan.name&&Array.isArray(result.steps);

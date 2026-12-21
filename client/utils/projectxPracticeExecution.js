@@ -15,6 +15,7 @@ const nativeUnitMove=require('./practiceNativeUnitMove');
 const {nativeTargetReceiptWake}=require('./practiceQuietVerification');
 const tradingTrace=require('./tradingDiagnostics');
 const {scenarioBookKey}=require('./practiceAutomatedScenario');
+const legDiscovery=require('./practiceLegDiscovery');
 const {freshExecutableQuote}=require('./practiceMarketReadiness');
 const {nativeCloseUnitAction,nativeCloseRequest,nativeCloseState,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
 const {readNativeOrderSet,createPracticeRequestTrace}=require('./practiceNativeOrderReads');
@@ -161,12 +162,19 @@ function protectedIncreaseMatches(ack,state,evidence){
 function preparePracticeCommand(action,context){
  const {accountId,accounts,contractId,tickSize,orders,positions,activeContract}=context;
  if(!practiceEligibility(accounts,accountId)||!contract(contractId)||!Array.isArray(orders)||!Array.isArray(positions))fail('Practice account or exact contract unavailable.');
- if(Object.hasOwn(action,'scenarioBookKey')&&(!['place','modify','modifyTrail','cancel','close','nativeUnitEntry','nativeUnitMove','nativeTargetExit'].includes(action.kind)||!scenarioBookKey(context)||scenarioBookKey(context)!==action.scenarioBookKey))fail('Automated scenario book changed. No order sent.');
+ if(Object.hasOwn(action,'scenarioBookKey')&&(!['place','modify','modifyTrail','cancel','close','nativeUnitEntry','nativeUnitMove','nativeTargetExit','nativeLegResize','nativeLegExit'].includes(action.kind)||!scenarioBookKey(context)||scenarioBookKey(context)!==action.scenarioBookKey))fail('Automated scenario book changed. No order sent.');
  // Use only validated fresh provider state. A selected row from another
  // account or delivery cannot be used for a mutation.
  const scope=rows=>rows.filter(r=>r?.accountId===accountId&&r.contractId===contractId);
  const scopedOrders=scope(orders),scopedPositions=scope(positions);
  const target=(rows,orderId)=>{if(!id(orderId))fail('Invalid order identity.');const found=rows.filter(r=>r.id===orderId);if(found.length!==1)fail('Order no longer available.');return found[0];};
+ // Leg discovery (Practice runner only): the sole exception to the rule
+ // below that a linked protection order is never resized.
+ if(action.kind==='nativeLegResize'||action.kind==='nativeLegExit'){
+  const command=legDiscovery.prepareLegCommand(action,context);
+  if(!command)fail('Leg discovery requires the exact reviewed two-contract native pair. No order sent.');
+  return command;
+ }
  if(action.kind==='nativeUnitEntry'){
   const fields=signedBracketFields(action.brackets,action.side==='buy'?0:action.side==='sell'?1:null);
   const limitEntry=action.type==='limit',body={accountId,contractId,type:limitEntry?1:2,side:action.side==='buy'?0:1,size:1,limitPrice:limitEntry?checkedPrice(action.price,tickSize):null,stopPrice:null,trailPrice:null,customTag:action.customTag,...fields};
@@ -360,7 +368,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
  }
  function review(action,command,context){
   const body={...command.body};for(const key of ['stopLossBracket','takeProfitBracket'])if(body[key])body[key]=Object.freeze({...body[key]});
-  const ticket=Object.freeze({route:command.route,body:Object.freeze(body),...(command.protectedClose===true?{protectedClose:true}:{}),...(command.nativeGroupClose===true?{nativeGroupClose:true}:{}),...(command.nativeTargetExit===true?{nativeTargetExit:true}:{}),...(command.nativeUnitEntry===true?{nativeUnitEntry:true}:{}),...(command.nativeUnitMove===true?{nativeUnitMove:true}:{})});
+  const ticket=Object.freeze({route:command.route,body:Object.freeze(body),...(command.protectedClose===true?{protectedClose:true}:{}),...(command.nativeGroupClose===true?{nativeGroupClose:true}:{}),...(command.nativeTargetExit===true?{nativeTargetExit:true}:{}),...(command.nativeUnitEntry===true?{nativeUnitEntry:true}:{}),...(command.nativeUnitMove===true?{nativeUnitMove:true}:{}),...(typeof command.legDiscovery==='string'?{legDiscovery:command.legDiscovery}:{})});
   pending={ticket,action:{...action},safetyReview:requiresCancellationReview(action,context),fingerprint:snapshotFingerprint(context,action),until:now()+PREVIEW_MS,...(((command.nativeUnitMove===true||command.nativeTargetExit===true)&&confirmNativeMoveState||command.nativeUnitEntry===true&&confirmNativeUnitState)?{nativeContext:context}:{})};
   return ticket;
  }
@@ -739,6 +747,7 @@ function createPracticeExecution({read,send,readOrderEvidence,readReductionEvide
    if(validateFast){let valid=false;try{valid=validateFast()===true;}catch{}if(!valid)return {fastFallback:true};}
    const authDone=clock();
    if(command.nativeUnitMove===true&&!nativeUnitMove.movePriceValid(context,command.body,getTrailMarketPrice?.()))fail('Native split market or price changed. No order sent.');
+   if(command.legDiscovery==='exit'&&!legDiscovery.legExitPriceValid(context,command.body,getTrailMarketPrice?.()))fail('Leg exit market or price changed. No order sent.');
    if(wholeClose&&command.nativeTargetExit===true){
     // A Close position gesture authorizes a bounded market-relative limit,
     // not a fixed chart-drag price. Recalculate once, after authorization,
@@ -1135,7 +1144,8 @@ function flatFail(ack,state,evidence){
  else if(ack.command.route==='Order/modify'){
   if(!evidence)reason='No provider history was found for the original order.';
   else if(![2,3,4,5].includes(evidence.status))reason='The original order is not terminal yet.';
-  else if(!(Date.parse(evidence.updateTimestamp)>=ack.sentAt-5000))reason='The original order history is older than the action.';
+  else if(!Number.isFinite(Date.parse(evidence.updateTimestamp)))reason='The original order history has no valid time.';
+  else reason='The original order does not match the action.';
  }
  const error=new Error('Original contract is not verified flat.'+(reason?' '+reason:''));error.flatRecoveryReason=reason;throw error;
 }
@@ -1157,7 +1167,10 @@ function flatAfterReduction(ack,state,evidence=null){
  const old=c.orders.find(o=>o.id===ack.orderId);
  const requested=ack.command.body.size;
  const allowedSize=!!old&&!!evidence&&(evidence.size===old.size||size(requested,c.contractId)&&evidence.size===requested);
- return !!old&&!!evidence&&evidence.id===old.id&&evidence.accountId===c.accountId&&evidence.contractId===c.contractId&&evidence.type===old.type&&evidence.side===old.side&&allowedSize&&[2,3,4,5].includes(evidence.status)&&Number.isSafeInteger(evidence.fillVolume)&&evidence.fillVolume>=0&&evidence.fillVolume<=evidence.size&&Number.isFinite(Date.parse(evidence.updateTimestamp))&&Date.parse(evidence.updateTimestamp)>=ack.sentAt-5000;
+ // The order may have ended before the change was sent; that is exactly why
+ // a provider rejects it, and it proves the change had no effect. With the
+ // contract flat and order-free, the ending time does not matter.
+ return !!old&&!!evidence&&evidence.id===old.id&&evidence.accountId===c.accountId&&evidence.contractId===c.contractId&&evidence.type===old.type&&evidence.side===old.side&&allowedSize&&[2,3,4,5].includes(evidence.status)&&Number.isSafeInteger(evidence.fillVolume)&&evidence.fillVolume>=0&&evidence.fillVolume<=evidence.size&&Number.isFinite(Date.parse(evidence.updateTimestamp));
 }
 function reconciliationDiagnostic(ack,state,outcome){
  const c=ack.context,old=c.positions.filter(p=>p.contractId===c.contractId),current=state.positions.filter(p=>p.contractId===c.contractId);
@@ -1186,6 +1199,11 @@ function reconciledOutcome(ack,state,evidence){
  const before=beforeOrders.find(r=>r.id===orderId);
  const row=evidence;
  if(explicitModifyRejection(ack)){
+  // The provider rejected a change to an order that is no longer working
+  // (filled, cancelled, expired or rejected), and the locked contract is now
+  // flat with no working orders. Nothing the change could have touched is
+  // left open, whenever the order ended. Identity must still match exactly.
+  if(before&&row&&row.id===orderId&&row.accountId===context.accountId&&row.contractId===context.contractId&&row.type===before.type&&row.side===before.side&&[2,3,4,5].includes(row.status)&&Number.isFinite(Date.parse(row.updateTimestamp))&&orders.length===0&&positions.length===0)return 'modify-rejected-order-ended';
   // Exact original order, still working and untouched, with an identical
   // account book. Any difference (price, size, links, fills, other orders,
   // positions) keeps the durable lock for the existing recovery paths.
@@ -1195,6 +1213,7 @@ function reconciledOutcome(ack,state,evidence){
   if(!before||!row||!open||row.id!==orderId||row.accountId!==context.accountId||row.contractId!==context.contractId||![1,6].includes(before.status)||fields(row)!==fields(before)||fields(open)!==fields(before)||book(orders)!==book(beforeOrders)||!samePositions||state.orders.length!==orders.length||state.positions.length!==positions.length)return null;
   return 'modify-rejected-unchanged';
  }
+ if(legDiscovery.legCommand(ack))return legDiscovery.legOutcome(ack,state,row);
  if(!row||!id(orderId)||row.id!==orderId||row.accountId!==context.accountId||row.contractId!==context.contractId||command.body.customTag&&row.customTag!==command.body.customTag)return null;
  const update=Date.parse(row.updateTimestamp);
  if(!Number.isFinite(update)||update<sentAt-5000)return null;
@@ -1464,6 +1483,7 @@ function validRecoveryRecord(record,accountId,contractId,now=Date.now()){
   validateOpenRows(c.orders,accountId,'order',true);validateOpenRows(c.positions,accountId,'position');
   if([...c.orders,...c.positions].some(r=>r.contractId!==contractId))return false;
   if(Object.hasOwn(record,'coordinatedClose'))return !record.command.nativeUnitMove&&!record.command.nativeUnitEntry&&!record.command.nativeTargetExit&&validCoordinatedRecovery(record)&&nativeGroupClose.validBody(c,b,route);
+  if(Object.hasOwn(record.command,'legDiscovery'))return legDiscovery.validLegRecord(record);
   if(record.command.nativeUnitMove===true)return nativeUnitMove.nativeMove(record)&&record.orderId===b.orderId&&!!nativeUnitMove.validMove(c,b);
   if(record.command.nativeUnitEntry===true)return nativeUnitEntry.nativeUnit(record)&&(!record.acknowledged||id(record.orderId))&&nativeUnitEntry.validUnit(c,b);
   if(record.command.nativeTargetExit===true)return nativeGroupClose.nativeTarget(record)&&record.orderId===b.orderId&&!!nativeGroupClose.targetGroup(c,b);

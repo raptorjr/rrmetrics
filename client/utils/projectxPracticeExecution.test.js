@@ -1497,5 +1497,49 @@ test('a refused flat recovery says what is missing, with fixed non-provider word
  state={...context(),orders:[stopRow]};assert.equal(await reason(),'Working orders remain on this contract.');
  state=context();evidence=null;assert.equal(await reason(),'No provider history was found for the original order.');
  evidence={...stopRow,status:1,updateTimestamp:new Date(now()).toISOString()};assert.equal(await reason(),'The original order is not terminal yet.');
- evidence={...stopRow,status:3,updateTimestamp:new Date(now()-60000).toISOString()};assert.equal(await reason(),'The original order history is older than the action.');
+ evidence={...stopRow,status:3,updateTimestamp:'not a time'};assert.equal(await reason(),'The original order history has no valid time.');
+ evidence={...stopRow,side:0,status:3,updateTimestamp:new Date(now()-60000).toISOString()};assert.equal(await reason(),'The original order does not match the action.');
+ // An order that ended before the change was sent is accepted (incident 2026-12-21).
+ evidence={...stopRow,status:3,updateTimestamp:new Date(now()-60000).toISOString()};assert.equal(await engine.reviewFlatRecovery(),true);
+});
+// Incident 2026-12-18/21: the phone's stale view still showed the position
+// and its stop. The stop had already filled, so the provider rejected the
+// drag (errorCode 3). Neither Verify nor Recover could ever settle it, and
+// the phone re-took the shared lock on every attempt.
+test('a rejected modify of an order that had already ended is verified and released once the contract is flat',async()=>{
+ const now=()=>Date.parse('2026-12-18T17:40:00Z');
+ const staleView={...context(),orders:[{...stopRow,size:5}],positions:[{...heldPosition,size:5}]};
+ let state=staleView,sends=0,released=0;
+ let evidence={...stopRow,size:5,status:2,fillVolume:5,updateTimestamp:new Date(now()-120000).toISOString()};
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,durable:true,onVerified:()=>{released++;},onAcknowledged:()=>{},send:async()=>{sends++;return rejection;}});
+ await assert.rejects(engine.confirmPracticeCommand(await engine.preview({kind:'modify',orderId:8,price:3771})),/not confirmed/);
+ assert.equal(engine.locked(),true);
+ const flat=context();
+ // Anything open on the contract, or evidence that is not exactly the same ended order, keeps the lock.
+ for(const [s,e] of [
+  [{...flat,positions:[{...heldPosition,size:5}]},evidence],
+  [{...flat,orders:[{...stopRow,id:9}]},evidence],
+  [flat,{...evidence,status:1}],
+  [flat,{...evidence,side:0}],
+  [flat,{...evidence,type:1}],
+  [flat,{...evidence,id:9}],
+  [flat,{...evidence,updateTimestamp:'invalid'}],
+  [flat,null]
+ ]){state=s;evidence=e;assert.equal((await engine.reconcile({release:true})).locked,true);}
+ state=flat;evidence={...stopRow,size:5,status:2,fillVolume:5,updateTimestamp:new Date(now()-120000).toISOString()};
+ const result=await engine.reconcile({release:true});
+ assert.equal(result.outcome,'modify-rejected-order-ended');assert.equal(result.locked,false);
+ assert.equal(sends,1,'nothing is resent');assert.equal(released,1);
+});
+test('a lost modify reply is never settled by the ended-order rule; only a flat recovery can retire it',async()=>{
+ const now=()=>Date.parse('2026-12-18T17:40:00Z');
+ let state={...context(),orders:[stopRow],positions:[heldPosition]};
+ const evidence={...stopRow,status:2,fillVolume:1,updateTimestamp:new Date(now()-120000).toISOString()};
+ const engine=createPracticeExecution({read:async()=>state,readOrderEvidence:async()=>evidence,now,durable:true,onAcknowledged:()=>{},send:async()=>{throw new Error('network');}});
+ await assert.rejects(engine.confirmPracticeCommand(await engine.preview({kind:'modify',orderId:8,price:3771})));
+ state=context();
+ assert.equal((await engine.reconcile({release:true})).locked,true);
+ assert.equal(await engine.reviewFlatRecovery(),true);
+ assert.equal(await engine.confirmFlatRecovery(),true);
+ assert.equal(engine.locked(),false);
 });

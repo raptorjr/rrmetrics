@@ -170,3 +170,17 @@ test('local representative preview remains available during provider history bac
   assert.equal(preview.anchor,id);assert.equal(calls.at(-1),'market-continuous-preview');
  }finally{controller.abort();}
 });
+
+test('chart limiter runs two candle loads together, exclusive actions alone and in order',async()=>{
+ const {createChartLimiter}=require('./liveRestCharts');
+ const limiter=createChartLimiter(2),log=[];let running=0,peak=0;
+ const job=(name,exclusive,ms)=>limiter.run(exclusive,async()=>{
+  running++;peak=Math.max(peak,running);log.push('start '+name+' '+running);
+  await new Promise(r=>setTimeout(r,ms));running--;log.push('end '+name);
+ });
+ await Promise.all([job('catalogue',true,5),job('bars1',false,20),job('bars2',false,20),job('bars3',false,5),job('archive',true,5)]);
+ assert.equal(peak,2);
+ assert.deepEqual(log.slice(0,4),['start catalogue 1','end catalogue','start bars1 1','start bars2 2']);
+ assert.ok(log.indexOf('start archive 1')>log.lastIndexOf('end bars3'));
+ assert.ok(log.indexOf('start bars3 1')>0||log.indexOf('start bars3 2')>0);
+});
