@@ -1261,7 +1261,7 @@ test('guarded browser adapter skips all four preflight calls only after an exact
  const prefs={...defaultConfirmations(),pending:false,modify:false,cancel:false};
  enabled=true;let start=calls.length;
  const first=await session.submitDirect(place,()=>prefs);
- assert.equal(first.preflightSource,'rest');assert.deepEqual(calls.slice(start),['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/place']);
+ assert.equal(first.preflightSource,'rest');assert.deepEqual(calls.slice(start),['Account/search','Order/v2/query','Position/searchOpen','Order/place']);
  assert.deepEqual(await session.reconcile(),{outcome:'working',locked:false});
  start=calls.length;
  const modified=await session.submitDirect({kind:'modify',orderId:order.id,quantity:3,expectedSize:order.size,expectedPrice:order.limitPrice},()=>prefs);
@@ -1269,7 +1269,7 @@ test('guarded browser adapter skips all four preflight calls only after an exact
  assert.equal(guard.blocked(),true);assert.deepEqual(await session.reconcile(),{outcome:'modified',locked:false});
  start=calls.length;viewOrder={...order,size:4};
  const cancel=await session.submitDirect({kind:'cancel',orderId:order.id,expectedSize:order.size,expectedPrice:order.limitPrice},()=>prefs);
- assert.equal(cancel.preflightSource,'rest');assert.deepEqual(calls.slice(start),['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/cancel']);
+ assert.equal(cancel.preflightSource,'rest');assert.deepEqual(calls.slice(start),['Account/search','Order/v2/query','Position/searchOpen','Order/cancel']);
  assert.deepEqual(await session.reconcile(),{outcome:'cancelled',locked:false});
  assert.equal(sends,3);assert.equal(auths,3);
 });
@@ -1387,7 +1387,7 @@ test('cold flat native preview uses four direct reads with exact stable stream p
  try{
   const ticket=await f.session.preview(f.action);
   assert.equal(ticket.nativeUnitEntry,true);
-  assert.deepEqual(f.calls.map(x=>x.route).sort(),['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen'].sort());
+  assert.deepEqual(f.calls.map(x=>x.route).sort(),['Account/search','Order/v2/query','Position/searchOpen'].sort());
   assert.equal(f.auths(),0);
   f.calls.length=0;
   const ack=await f.session.confirmPracticeCommand(ticket);
@@ -1412,7 +1412,7 @@ test('cold flat native preview keeps both REST comparison reads when stream proo
   const f=await coldFlatNativePreviewFixture(options);
   try{
    const ticket=await f.session.preview(f.action);assert.equal(ticket.nativeUnitEntry,true);
-   assert.deepEqual(f.calls.map(x=>x.route).sort(),['Account/search','Contract/searchById','Order/v2/query','Position/searchOpen','Order/v2/query','Position/searchOpen'].sort());
+   assert.deepEqual(f.calls.map(x=>x.route).sort(),['Account/search','Order/v2/query','Position/searchOpen','Order/v2/query','Position/searchOpen'].sort());
    assert.equal(f.auths(),0);
   }finally{f.controller.abort();}
  }
@@ -1420,7 +1420,7 @@ test('cold flat native preview keeps both REST comparison reads when stream proo
 test('cold flat preview proof never authorizes a send after the account book changes',async()=>{
  const f=await coldFlatNativePreviewFixture();
  try{
-  const ticket=await f.session.preview(f.action);assert.equal(f.calls.length,4);
+  const ticket=await f.session.preview(f.action);assert.equal(f.calls.length,3);
   f.invalidate();f.calls.length=0;
   f.overrides['Order/v2/query']={orders:[{...orderRow,fillVolume:0,parentOrderId:null,linkedOrderId:null}],totalCount:1};
   await assert.rejects(f.session.confirmPracticeCommand(ticket));
@@ -1542,4 +1542,20 @@ test('a lost modify reply is never settled by the ended-order rule; only a flat 
  assert.equal(await engine.reviewFlatRecovery(),true);
  assert.equal(await engine.confirmFlatRecovery(),true);
  assert.equal(engine.locked(),false);
+});
+
+test('exact contract metadata is reused per transport and token for at most 10 minutes; account and book are always fresh',async()=>{
+ const {calls,fetcher}=directFixture();let at=1000;const now=()=>at;
+ const read=(token='fixture-secret',f=fetcher)=>readPracticeSnapshot({token,accountId,contractId,fetcher:f,now});
+ const count=route=>calls.filter(c=>c.route===route).length;
+ await read();await read();
+ assert.equal(count('Contract/searchById'),1);assert.equal(count('Account/search'),2);assert.equal(count('Order/searchOpen'),2);assert.equal(count('Position/searchOpen'),2);
+ await read('other-token');assert.equal(count('Contract/searchById'),2);
+ at+=10*60*1000+1;await read();assert.equal(count('Contract/searchById'),3);
+ // A different transport never shares the cache.
+ const other=directFixture();await read('fixture-secret',other.fetcher);assert.equal(other.calls.filter(c=>c.route==='Contract/searchById').length,1);
+ // An invalid contract response is never cached.
+ const bad=directFixture({'Contract/searchById':{contract:{...exactContract,tickSize:0}}});
+ await assert.rejects(read('fixture-secret',bad.fetcher));await assert.rejects(read('fixture-secret',bad.fetcher));
+ assert.equal(bad.calls.filter(c=>c.route==='Contract/searchById').length,2);
 });

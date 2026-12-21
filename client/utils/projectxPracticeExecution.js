@@ -1072,6 +1072,22 @@ function validateOpenRows(rows,accountId,kind,includeSuspended=false){
  }
  return rows.map(row=>({...row}));
 }
+// Contract metadata (id, tick size, active flag) is static within a session.
+// Reuse a validated exact response for the same token and contract for at
+// most CONTRACT_CACHE_MS, scoped to the device transport (fetcher); account,
+// order and position state is never cached.
+const CONTRACT_CACHE_MS=10*60*1000,contractCaches=new WeakMap(),defaultContractCache=new Map();
+async function readContract({token,contractId,signal,fetcher,now}){
+ const contractCache=typeof fetcher==='function'?contractCaches.get(fetcher)??contractCaches.set(fetcher,new Map()).get(fetcher):defaultContractCache;
+ const key=token+'\n'+contractId,hit=contractCache.get(key),at=now();
+ if(hit&&at>=hit.at&&at-hit.at<=CONTRACT_CACHE_MS)return {contract:{...hit.contract}};
+ const meta=await post('Contract/searchById',{contractId},token,signal,fetcher),c=meta?.contract;
+ if(c?.id===contractId&&positive(c.tickSize)&&typeof c.activeContract==='boolean'){
+  if(contractCache.size>=32)contractCache.delete(contractCache.keys().next().value);
+  contractCache.set(key,{at,contract:{id:c.id,tickSize:c.tickSize,activeContract:c.activeContract}});
+ }else contractCache.delete(key);
+ return meta;
+}
 async function readPracticeSnapshot({token,accountId,contractId,signal,fetcher,now=Date.now,previouslyVerified=false,includeSuspended=false}){
  if(typeof token!=='string'||!token||!id(accountId)||!contract(contractId)||signal?.aborted)fail('Practice snapshot unavailable.');
  const start=now();
@@ -1081,7 +1097,7 @@ async function readPracticeSnapshot({token,accountId,contractId,signal,fetcher,n
   return result.accounts;
  };
  const stateReads=()=>[
-  post('Contract/searchById',{contractId},token,signal,fetcher),
+  readContract({token,contractId,signal,fetcher,now}),
   includeSuspended?post('Order/v2/query',{filter:{accountId,statuses:[1,6,7,8]},pageSize:500,pageOffset:0,includeTotalCount:true},token,signal,fetcher):post('Order/searchOpen',{accountId},token,signal,fetcher),
   post('Position/searchOpen',{accountId},token,signal,fetcher)
  ];

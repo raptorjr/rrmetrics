@@ -126,14 +126,15 @@ test('native entry warm preview avoids duplicate reads; cold and confirmation re
   const ticket=await session.preview(f.action);previewing=false;
   const count=route=>calls.filter(r=>r===route).length;
   assert.equal(count('Account/search'),mode==='stale'?2:0);
-  assert.equal(count('Contract/searchById'),mode==='stale'?2:0);
+  assert.equal(count('Contract/searchById'),0);// cached exact contract metadata
   assert.equal(count('Order/v2/query'),mode==='stale'?2:0);assert.equal(count('Position/searchOpen'),mode==='stale'?2:0);
   assert.equal(count('Order/searchById'),mode==='stale'?1:0);assert.equal(sends,0);
   calls.length=0;
   if(mode==='revoked'){eligible=false;await assert.rejects(session.confirmPracticeCommand(ticket),/account unavailable/i);assert.equal(sends,0);assert.equal(auths,0);continue;}
   if(mode==='changed-after-preview'){changedAfterPreview=true;await assert.rejects(session.confirmPracticeCommand(ticket),/state changed/);assert.equal(sends,0);assert.equal(auths,0);continue;}
   await session.confirmPracticeCommand(ticket);
-  assert.equal(count('Account/search'),1);assert.equal(count('Contract/searchById'),1);
+  // Contract metadata is reused from the session's validated read (10 min cache).
+  assert.equal(count('Account/search'),1);assert.equal(count('Contract/searchById'),0);
   assert.equal(count('Order/v2/query'),1);assert.equal(count('Position/searchOpen'),1);
   assert.equal(sends,1);assert.equal(auths,1);
  }
