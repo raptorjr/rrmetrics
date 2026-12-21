@@ -15,7 +15,7 @@ const account={id:accountId,name:'PRACTICE',simulated:true,canTrade:true,isVisib
 const round=v=>Number(v.toPrecision(14));
 const MUTATIONS=['Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract'];
 
-function fakeGateway({triggerAfterMs=3000,slipTicks=1,anchorTo='fill',broken=false}={}){
+function fakeGateway({triggerAfterMs=3000,slipTicks=1,anchorTo='fill',broken=false,trailLevelTicks=null,unsignedTrail=false}={}){
  let at=Date.parse('2026-12-22T00:30:00Z'),orders=[],positions=[],locked=false,nonce=0,placed=null;
  const history=new Map(),calls=[],data=new Map(),stamp=()=>new Date(at).toISOString();
  const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
@@ -24,7 +24,8 @@ function fakeGateway({triggerAfterMs=3000,slipTicks=1,anchorTo='fill',broken=fal
  const row=(id,values)=>({id,accountId,contractId,limitPrice:null,stopPrice:null,trailPrice:null,fillVolume:0,parentOrderId:null,linkedOrderId:null,creationTimestamp:stamp(),updateTimestamp:stamp(),...values});
  const set=list=>{orders=list;for(const o of list)history.set(o.id,o);};
  const children=(b,anchor,status)=>{
-  const sl=row(901,{type:b.stopLossBracket.type,side:1-b.side,size:1,status,parentOrderId:900,...(b.stopLossBracket.type===5?{trailPrice:round((b.side===0?-1:1)*Math.abs(b.stopLossBracket.ticks)*tick),stopPrice:status===1?round(anchor+b.stopLossBracket.ticks*tick):null}:{stopPrice:round(anchor+b.stopLossBracket.ticks*tick)})});
+  const dirSl=Math.sign(b.stopLossBracket.ticks),trailTicks=trailLevelTicks??Math.abs(b.stopLossBracket.ticks);
+  const sl=row(901,{type:b.stopLossBracket.type,side:1-b.side,size:1,status,parentOrderId:900,...(b.stopLossBracket.type===5?{trailPrice:round((unsignedTrail&&status===1?1:(b.side===0?-1:1))*Math.abs(b.stopLossBracket.ticks)*tick),stopPrice:status===1?round(anchor+dirSl*trailTicks*tick):null}:{stopPrice:round(anchor+b.stopLossBracket.ticks*tick)})});
   const tp=row(902,{type:1,side:1-b.side,size:1,status,parentOrderId:900,linkedOrderId:901,limitPrice:round(anchor+b.takeProfitBracket.ticks*tick)});
   return [sl,tp];
  };
@@ -75,16 +76,27 @@ test('triggered stop plan accepts only one near-market native stop entry with a 
  assert.throws(()=>parseAutomatedScenario(plan([ok,{op:'bracketCancel'}])));
 });
 
-for(const side of ['buy','sell'])for(const anchorTo of ['fill','trigger'])test(`${side} fixed stop triggers into a protected position; child anchoring (${anchorTo}) is recorded, not judged`,async()=>{
- const {result,step,gw}=await runTrigger({side},{anchorTo,slipTicks:1});
+// Owner-approved strict rule (2026-12-21): the provider anchors both children
+// to the fill (ORDER-09 attempt 2), so a trigger-anchored book is refused.
+for(const side of ['buy','sell'])test(`${side} fixed stop triggers into a protected position at the requested distances from the fill`,async()=>{
+ const {result,step,gw}=await runTrigger({side},{anchorTo:'fill',slipTicks:1});
  assert.equal(result.status,'passed',result.message);assert.match(result.message,/still open/);
  assert.deepEqual(gw.mutations().map(c=>c.route),['Order/place'],'RR never cancels or closes');
  const dir=side==='buy'?1:-1;
  assert.equal(step.outcome,'filled');assert.equal(step.triggerFillOffsetTicks,dir);assert.equal(step.stopChildType,4);
- assert.equal(step.trailChildStopOffsetTicks,anchorTo==='fill'?-200*dir:-201*dir);assert.equal(step.stopFromTriggerTicks,anchorTo==='fill'?-199*dir:-200*dir);
- assert.equal(step.targetChildOffsetTicks,anchorTo==='fill'?300*dir:299*dir);assert.equal(step.targetFromTriggerTicks,anchorTo==='fill'?301*dir:300*dir);
+ assert.equal(step.trailChildStopOffsetTicks,-200*dir);assert.equal(step.stopFromTriggerTicks,-199*dir);
+ assert.equal(step.targetChildOffsetTicks,300*dir);assert.equal(step.targetFromTriggerTicks,301*dir);
  assert.ok(step.triggerMs>=3000&&step.triggerReads>=3);assert.equal(step.targetLinksStop,true);assert.equal(step.stopLinksTarget,false);
  assert.ok(!JSON.stringify(result).includes('3666'),'no prices in the exported result');
+});
+for(const side of ['buy','sell'])test(`${side} fixed children anchored to the trigger price instead of the fill are refused with their evidence`,async()=>{
+ const {result,step,gw}=await runTrigger({side},{anchorTo:'trigger',slipTicks:1});
+ assert.equal(result.status,'stopped');assert.equal(step.failureStage,'trigger-watch');assert.equal(step.failureReason,'trigger-distance-mismatch');
+ assert.equal(step.stopFromTriggerTicks,side==='buy'?-200:200);assert.deepEqual(gw.mutations().map(c=>c.route),['Order/place']);
+});
+for(const [name,opts,side,ok] of [['already trailed 8 ticks',{trailLevelTicks:192},'buy',true],['3 ticks beyond the requested distance',{trailLevelTicks:203},'sell',true],['4 ticks beyond',{trailLevelTicks:204},'buy',false],['an unsigned distance on a Sell child',{unsignedTrail:true},'buy',false],['an unsigned distance on a Buy child (same as signed)',{unsignedTrail:true},'sell',true]])test(`trailing child ${name} is ${ok?'accepted':'refused'}`,async()=>{
+ const {result,step}=await runTrigger({side,stopKind:'trailing'},opts);
+ assert.equal(result.status,ok?'passed':'stopped',result.message);if(!ok)assert.equal(step.failureReason,'trigger-distance-mismatch');
 });
 test('a trailing stop entry that triggers records the signed trailing distance of its child',async()=>{
  const {result,step}=await runTrigger({side:'buy',stopKind:'trailing'},{});

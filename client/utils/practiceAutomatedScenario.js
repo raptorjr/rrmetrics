@@ -51,7 +51,26 @@ const pendingResize=op=>['limitIncrease','limitDecrease','stopIncrease','stopDec
 const pendingCancel=op=>['limitCancel','stopCancel','trailCancel'].includes(op);
 const bracketPendingEntry=op=>['bracketLimitEntry','bracketStopEntry','bracketStopTrigger'].includes(op);
 // Discovery: a native stop entry close to the market, watched read-only until it triggers.
-const TRIGGER_REASONS=Object.freeze(['stop-not-triggered','trigger-book-unexpected','trigger-watch-unclassified']);
+const TRIGGER_REASONS=Object.freeze(['stop-not-triggered','trigger-book-unexpected','trigger-distance-mismatch','trigger-watch-unclassified']);
+// Owner-approved strict rule (2026-12-21, from ORDER-09 evidence): after the
+// trigger both children are anchored to the actual fill. TP exactly fill ±
+// targetTicks; fixed SL exactly fill ∓ stopTicks; a trailing SL has the signed
+// requested distance and a live level between the fill and at most
+// TRAIL_ANCHOR_SLACK_TICKS beyond the requested distance (the provider anchors
+// a new trailing stop to the last price; ORDER-07 showed up to 3 ticks).
+const TRAIL_ANCHOR_SLACK_TICKS=3;
+function triggeredDistancesMatch(view,step,tick){
+ const fill=view.position.averagePrice,dir=step.side==='buy'?1:-1,ticks=(a,b)=>(a-b)/tick,on=v=>Math.abs(v-Math.round(v))<0.01;
+ const target=ticks(view.target.limitPrice,fill);
+ if(!on(target)||Math.round(target)!==dir*step.targetTicks)return false;
+ const stop=ticks(view.stop.stopPrice,fill);
+ if(!positive(view.stop.stopPrice)||!on(stop))return false;
+ if(step.stopKind==='fixed')return Math.round(stop)===-dir*step.stopTicks;
+ const t=view.stop.trailPrice,childSign=view.stop.side===1?-1:1;
+ if(typeof t!=='number'||!Number.isFinite(t)||!on(t/tick)||Math.round(t/tick)!==childSign*step.stopTicks)return false;
+ const away=-dir*Math.round(stop);
+ return away>=1&&away<=step.stopTicks+TRAIL_ANCHOR_SLACK_TICKS;
+}
 const bracketPendingOp=op=>bracketPendingEntry(op)||op==='bracketCancel';
 const legOp=op=>op==='bracketPairEntry'||op==='legResize'||op==='legExit';
 const LEG_SEQUENCE='bracketPairEntry,legResize,legExit';
@@ -249,6 +268,7 @@ async function watchStopTrigger({adapter,step,ack,action,delay,clock,check,trace
   const view=triggeredBracketBook(b,step.stopKind);
   trace.record('verify-end',{operation,attempt:reads,verificationMs:row.triggerMs,locked:false,outcome:view?'filled':'unknown'});
   if(!view||view.parentId!==ack.orderId||view.position.type!==(step.side==='buy'?1:2))throw Object.assign(Error('Triggered book is not the expected protected position. Check TopstepX.'),{triggerReason:'trigger-book-unexpected'});
+  if(!triggeredDistancesMatch(view,step,b.tickSize))throw Object.assign(Error('Triggered protection is not at the requested distances from the fill. Check TopstepX.'),{triggerReason:'trigger-distance-mismatch'});
   return b;
  }
 }
