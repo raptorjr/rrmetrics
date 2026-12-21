@@ -185,7 +185,7 @@ async function run() {
     assert.equal(await checkbox.isChecked(),false);
     assert.equal(await menuItem.count(),0);
     assert.equal(await page.getByRole('heading',{name:'New CSV account'}).count(),0);
-    assert.equal(await page.getByRole('button',{name:'Import guide'}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'TopstepX import guide',exact:true}).count(),0);
     failSetting=true;
     await checkbox.click();
     await page.getByRole('alert').getByText(/Could not save CSV import setting/).waitFor();
@@ -199,7 +199,15 @@ async function run() {
     await open();
     const providerGroup=page.getByRole('region',{name:'TopstepX CSV imports'});
     await providerGroup.getByRole('heading',{name:'TopstepX',exact:true}).waitFor();
-    await providerGroup.getByRole('button',{name:'Import guide'}).waitFor();
+    const guideTrigger=providerGroup.getByRole('button',{name:'TopstepX import guide',exact:true});
+    const guide=page.getByRole('dialog',{name:'Import TopstepX history'});
+    const comparison=guide.getByRole('table',{name:'Orders and Trades CSV comparison'});
+    await guideTrigger.waitFor();
+    assert.equal(await guideTrigger.innerText(),'?');
+    assert.equal(await guideTrigger.getAttribute('aria-haspopup'),'dialog');
+    assert.equal(await guideTrigger.evaluate(el=>el.previousElementSibling?.textContent),'TopstepX');
+    assert.equal(await guide.count(),0);
+    assert.equal(await page.getByText('Prefer Trades',{exact:true}).count(),0);
     const tile=page.locator('[aria-label="CSV accounts"]').locator('div').filter({has:page.getByRole('heading',{name:'New CSV account',exact:true})}).last();
     const tileInput=tile.locator('input[type=file]');
     const wizard=page.getByRole('dialog',{name:'New CSV account'});
@@ -257,10 +265,26 @@ async function run() {
     assert.equal(await page.getByRole('dialog').count(),0);
     assert.equal(await page.getByRole('button',{name:'Choose import folder'}).count(),0);
     assert.equal(await page.getByRole('combobox',{name:'Trades export account'}).count(),0);
-    await page.getByRole('button',{name:'Import guide'}).click();
-    await page.getByRole('button',{name:'Got it'}).click();
-    await page.getByRole('dialog').waitFor({state:'hidden'});
+    await guideTrigger.click();
+    await guide.waitFor();
+    await guide.getByText('Prefer Trades',{exact:true}).waitFor();
+    await guide.getByText(/import both exports for the same account and dates/).waitFor();
+    assert.deepEqual(await comparison.getByRole('columnheader').allTextContents(),['Feature','Orders','Trades']);
+    for(const [label,ordersValue,tradesValue] of [
+      ['Account name','Included','Not included'],
+      ['Completed trades','Reconstructed','Reported'],
+      ['Gross P/L','Calculated','Reported'],
+      ['Fees & commissions','Need rates or matching evidence','Reported'],
+      ['Order history','Included','Not included'],
+    ]){
+      const row=comparison.getByRole('row').filter({has:page.getByRole('rowheader',{name:label,exact:true})});
+      assert.deepEqual(await row.getByRole('cell').allTextContents(),[ordersValue,tradesValue]);
+    }
+    await guide.getByRole('button',{name:'Close',exact:true}).click();
+    await guide.waitFor({state:'hidden'});
     assert.equal(acknowledged,true);
+    assert.equal(await guideTrigger.evaluate(el=>document.activeElement===el),true);
+    assert.equal(writes,0);assert.equal(ordinaryPreviews,0);
     // Unrecognized/malformed files and cancellation create no account.
     await tileInput.setInputFiles(csv('invalid.csv','bad,header\n1,2'));
     await wizard.getByRole('alert').getByText(/Unrecognized or ambiguous/).waitFor();
@@ -890,10 +914,21 @@ async function run() {
     await review.getByRole('button',{name:'Clear preview'}).click();
     await closeReview();
     assert.equal(writes,3);
-    await page.getByRole('button',{name:'Import guide'}).click();
-    await page.getByRole('dialog').waitFor();
-    await page.getByRole('button',{name:'Got it'}).click();
-    await page.getByRole('dialog').waitFor({state:'hidden'});
+    await page.setViewportSize({width:390,height:844});
+    await guideTrigger.click();
+    await guide.waitFor();
+    await comparison.waitFor();
+    const guideBounds=await guide.boundingBox();
+    assert.ok(guideBounds&&guideBounds.x>=0&&guideBounds.x+guideBounds.width<=390&&guideBounds.y>=0&&guideBounds.y+guideBounds.height<=844,'Guide fits mobile viewport');
+    assert.ok(await guide.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Guide has no horizontal overflow');
+    assert.ok(await comparison.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Comparison has no horizontal overflow');
+    await guide.getByRole('button',{name:'Close',exact:true}).click();
+    await guide.waitFor({state:'hidden'});
+    assert.equal(writes,3);
+    await guideTrigger.click();
+    await guide.waitFor();
+    await page.keyboard.press('Escape');
+    await guide.waitFor({state:'hidden'});
     await page.setViewportSize({width:1280,height:720});
     // The real sidebar gates the workspace; disabling it preserves all journals.
     await providerSettings.click();

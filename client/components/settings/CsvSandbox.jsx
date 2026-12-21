@@ -558,10 +558,10 @@ function CsvSandboxPanel({triggerReload}){
  <h1 className="text-2xl font-semibold">CSV import</h1>
  {workspaceOver&&<div role="status" className="fixed right-6 top-6 z-40 pointer-events-none rounded-lg bg-bg-surface border border-accent px-4 py-2 text-sm text-accent shadow-lg">Drop CSV files to import</div>}
  <section aria-label="TopstepX CSV imports" className="rounded-xl border border-border bg-bg-surface p-4 sm:p-5 space-y-3">
-  <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">TopstepX</h2>
-   <div className="flex flex-wrap gap-2">
-   <button className={button} type="button" onClick={()=>setHelp(true)}>Import guide</button>
-   </div>
+  <div className="flex items-center gap-2"><h2 className="text-lg font-semibold">TopstepX</h2>
+   {/* Match the shared InfoTooltip trigger; the existing modal has room for
+       the comparison and retains the guide's saved acknowledgement. */}
+   <button className="dashboard-tile-icon-button shrink-0" type="button" aria-label="TopstepX import guide" aria-haspopup="dialog" title="Import guide" onClick={()=>setHelp(true)}>?</button>
   </div>
   <div className="grid gap-3" style={{gridTemplateColumns:'repeat(auto-fill,minmax(min(100%,14rem),1fr))'}} aria-label="CSV accounts">
    <div data-csv-drop-tile="new" className={'rounded-xl border border-dashed p-3 flex flex-col items-center justify-center gap-2 text-center '+(newOver?'border-accent bg-bg-input':'border-border')}
@@ -586,14 +586,27 @@ function CsvSandboxPanel({triggerReload}){
    <p className="text-sm text-text-secondary">Switching clears the current browser preview and pauses this account's folder. Saved journal data and original files are unchanged.</p>
    <div className="flex justify-end gap-2 mt-4"><button className={button} onClick={()=>setSwitchTo(null)}>Cancel</button><button className={primary} onClick={()=>completeSwitch(switchTo.name,switchTo.intent)}>Switch account</button></div>
   </AppModal>}
-  {help&&<AppModal title="Import TopstepX history" onCancel={dismiss}>
+  {help&&<AppModal title="Import TopstepX history" dismissOnBackdrop onCancel={dismiss} initialFocusSelector="[data-csv-guide-close]">
    <div className="space-y-3 text-sm">
-    <p><strong>Start with Trades</strong> for completed trades, gross P/L, fees and commissions. It has no account name or detailed order history. Confirm the exact Topstep account name before importing.</p>
-    <p><strong>Orders</strong> identifies the account and includes filled, cancelled and rejected orders. RR reconstructs positions from fills and estimates trading costs for net P/L.</p>
-    <p>For the first import, use both exports for the same account and dates if available. RR checks matching fills and learns consistent rates from Trades. Either file works alone. Overlapping imports reuse existing positions.</p>
-    <p>Use one account per folder. Folder access stays on this device. Resume monitoring after reopening and review the destination before saving.</p>
-    {helpError&&<p role="alert">{helpError}</p>}
-    <button type="button" className={button} onClick={dismiss}>Got it</button>
+    <p><strong>Prefer Trades</strong> for routine journal imports: it includes reported P/L and trading costs. For the most complete history, import both exports for the same account and dates.</p>
+    <div className="rounded-lg border border-border overflow-hidden">
+     <table aria-label="Orders and Trades CSV comparison" className="w-full table-fixed text-xs text-left">
+      <thead className="bg-bg-input"><tr><th scope="col" className="w-[38%] p-2 font-medium">Feature</th><th scope="col" className="p-2 font-semibold">Orders</th><th scope="col" className="p-2 font-semibold">Trades</th></tr></thead>
+      <tbody className="divide-y divide-border">
+       {[
+        ['Account name','Included','Not included'],
+        ['Completed trades','Reconstructed','Reported'],
+        ['Gross P/L','Calculated','Reported'],
+        ['Fees & commissions','Need rates or matching evidence','Reported'],
+        ['Order history','Included','Not included'],
+       ].map(([label,orders,trades])=><tr key={label}><th scope="row" className="p-2 font-medium text-text-secondary break-words">{label}</th><td className="p-2 align-top break-words">{orders}</td><td className="p-2 align-top break-words">{trades}</td></tr>)}
+      </tbody>
+     </table>
+    </div>
+    <p className="text-xs text-text-secondary">Trades requires the correct account and may require confirmation of whether fees include commissions. Orders includes filled, cancelled and rejected orders; RR can reconstruct positions and use matching Trades or known cost rates to calculate costs. Overlapping imports reuse existing positions.</p>
+    <p className="text-xs text-text-secondary">Use one account per folder. Folder access stays on this device; resume monitoring after reopening and review the destination before saving.</p>
+    {helpError&&<p role="alert" className="text-warning">{helpError}</p>}
+    <div className="sticky bottom-0 flex justify-end bg-bg-surface pt-2"><button data-csv-guide-close type="button" className={button} onClick={dismiss}>Close</button></div>
    </div>
   </AppModal>}
  </section>
