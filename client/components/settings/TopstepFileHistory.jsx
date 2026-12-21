@@ -1,5 +1,5 @@
 const React=require('react');
-const {useEffect,useRef,useState}=React;
+const {useEffect,useId,useRef,useState}=React;
 const {AppModal}=require('../shared/AppModal');
 const InfoTooltip=require('../shared/InfoTooltip');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
@@ -93,42 +93,68 @@ function FileAction({request,journal,onClose,onChanged,onRefresh}){
 /** Metadata only; all effects and action tokens come from the scoped server preview. */
 function TopstepFileHistory({prefs,preferredAccount,lockedAccount,revision,journal,onChanged,disabled}){
  const [choice,setChoice]=useState(null),[list,setList]=useState(null),[attempt,setAttempt]=useState(0);
- const [request,setRequest]=useState(null),[notice,setNotice]=useState(null);
+ const [request,setRequest]=useState(null),[notice,setNotice]=useState(null),[expandedScope,setExpandedScope]=useState(null);
+ const olderId=useId();
  const names=[...new Set(prefs.accounts.map(a=>a.name))].sort();
  const account=lockedAccount?(names.includes(lockedAccount)?lockedAccount:''):names.includes(choice)?choice:choice===''?'':names.includes(preferredAccount)?preferredAccount:names.length===1?names[0]:'';
- const key=JSON.stringify([prefs.profile,account,revision,attempt]);
+ const scopeKey=JSON.stringify([prefs.profile,account]);
+ const key=JSON.stringify([scopeKey,revision,attempt]);
  const refresh=()=>setAttempt(n=>n+1);
+ const expanded=expandedScope===scopeKey;
  useEffect(()=>{
   if(!account)return;
   let current=true;
-  setList(null);
   journal('/batches?sourceAccount='+encodeURIComponent(account)).then(value=>{
    if(!Array.isArray(value.batches))throw Error('Could not read saved files.');
-   if(current)setList({key,batches:value.batches});
-  }).catch(e=>{if(current)setList({key,error:e.message||'Could not read saved files.'});});
+   if(current)setList({scopeKey,key,batches:[...value.batches].reverse()});
+  }).catch(e=>{
+   if(current)setList(previous=>({scopeKey,key,batches:previous?.scopeKey===scopeKey?previous.batches:[],error:e.message||'Could not read saved files.'}));
+  });
   return ()=>{current=false;};
  },[key]);
- const current=list?.key===key?list:null;
+ // Keep the latest row and disclosure mounted while refreshing. Never display
+ // another account's cached metadata or act on an unconfirmed refreshed list.
+ const current=list?.scopeKey===scopeKey?list:null;
+ const pending=!!account&&current?.key!==key;
+ const error=!pending&&current?.error;
  const batches=current?.batches??[];
+ const toggleOlder=()=>{
+  if(expanded)setExpandedScope(null);
+  else{setExpandedScope(scopeKey);refresh();}
+ };
+ const row=batch=><div key={batch.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+  <div className="min-w-0 flex-1 break-words"><strong>{batch.filename}</strong><p className="text-xs text-text-secondary">{batch.format} · {batch.sourceRows} source rows · Imported {formatDateTimeEST(batch.importedAt)}</p>
+   {batch.status==='excluded'?<p className="text-xs text-text-secondary">Removed {formatDateTimeEST(batch.excludedAt)}</p>:<span className="text-xs text-positive">Active</span>}
+  </div>
+  <button type="button" className={button} disabled={disabled||!!request||pending||!!error} aria-label={(batch.status==='active'?'Remove ':'Restore ')+batch.filename} onClick={()=>setRequest({batch,account,profile:prefs.profile,action:batch.status==='active'?'exclude':'restore'})}>{batch.status==='active'?'Remove':'Restore'}</button>
+ </div>;
  const changed=action=>{
   setRequest(null);refresh();
   setNotice({account:action.account,text:action.action==='exclude'?'File removed from the journal. Its original CSV is unchanged. Clear the staged preview if it still contains this file.':'Saved file restored.'});
   onChanged?.();
  };
  return <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
-  <div className="flex flex-wrap justify-between items-center gap-2"><div className="flex items-center gap-2"><h3 className="font-semibold">Saved CSV files</h3><InfoTooltip label="About saved CSV files" text="Saved file history is separate from this browser’s staged import. Older CSV history without file tracking remains protected."/></div>{account&&<button type="button" className={button} disabled={!!request} onClick={refresh}>Refresh saved files</button>}</div>
-  {!lockedAccount&&names.length>0&&<label className="block text-sm">Saved files account<select className={field} value={account} disabled={!!request||disabled} onChange={e=>{setChoice(e.target.value);setNotice(null);}}>
+  <div className="flex items-center gap-2"><h3 className="font-semibold">Saved CSV files</h3><InfoTooltip label="About saved CSV files" text="The latest tracked file is shown first. Expand older files to refresh the history. Saved file history is separate from this browser’s staged import. Older CSV history without file tracking remains protected."/></div>
+  {!lockedAccount&&names.length>0&&<label className="block text-sm">Saved files account<select className={field} value={account} disabled={!!request||disabled} onChange={e=>{setChoice(e.target.value);setNotice(null);setExpandedScope(null);}}>
    <option value="">Select account</option>{names.map(name=><option key={name} value={name}>{name}</option>)}
   </select></label>}
-  {!names.length?<p className="text-sm text-text-secondary">No saved CSV accounts yet.</p>:!account?<p className="text-sm text-text-secondary">Select the account to see its files.</p>:!current?<p role="status" className="text-sm">Loading saved files…</p>:current.error?<p role="alert" className="text-sm text-warning">{current.error}</p>:!batches.length?<p className="text-sm text-text-secondary">No tracked files for this account.</p>:
-   <div className="max-h-96 overflow-auto divide-y divide-border">
-    {[...batches].reverse().map(batch=><div key={batch.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
-     <div className="min-w-0 flex-1 break-words"><strong>{batch.filename}</strong><p className="text-xs text-text-secondary">{batch.format} · {batch.sourceRows} source rows · Imported {formatDateTimeEST(batch.importedAt)}</p>
-      {batch.status==='excluded'?<p className="text-xs text-text-secondary">Removed {formatDateTimeEST(batch.excludedAt)}</p>:<span className="text-xs text-positive">Active</span>}
+  {!names.length?<p className="text-sm text-text-secondary">No saved CSV accounts yet.</p>:!account?<p className="text-sm text-text-secondary">Select the account to see its files.</p>:<>
+   {pending&&<p role="status" className="text-xs text-text-secondary">{current?'Updating saved files…':'Loading saved files…'}</p>}
+   {error&&<div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-warning"><span>{current.error}</span><button type="button" className={button} disabled={!!request||disabled} onClick={refresh}>Retry</button></div>}
+   {!pending&&!error&&!batches.length&&<p className="text-sm text-text-secondary">No tracked files for this account.</p>}
+   {!!batches.length&&<>
+    {row(batches[0])}
+    {(batches.length>1||expanded)&&<div className="border-t border-border pt-2 space-y-2">
+     <button type="button" className="w-full text-left text-sm text-text-secondary hover:text-text-primary focus-visible:outline focus-visible:outline-accent rounded-sm" aria-expanded={expanded} aria-controls={olderId} disabled={!!request||disabled} onClick={toggleOlder}>
+      <span aria-hidden="true">{expanded?'▾':'▸'}</span> Older files ({batches.length-1})
+     </button>
+     <div id={olderId} hidden={!expanded} role="region" aria-label="Older saved CSV files" tabIndex={expanded?0:undefined} className="max-h-64 overflow-y-auto overscroll-contain divide-y divide-border pr-1 focus-visible:outline focus-visible:outline-accent rounded-sm">
+      {expanded&&batches.slice(1).map(row)}
+      {expanded&&batches.length===1&&!pending&&!error&&<p className="text-xs text-text-secondary py-2">No older files.</p>}
      </div>
-     <button type="button" className={button} disabled={disabled||!!request} aria-label={(batch.status==='active'?'Remove ':'Restore ')+batch.filename} onClick={()=>setRequest({batch,account,profile:prefs.profile,action:batch.status==='active'?'exclude':'restore'})}>{batch.status==='active'?'Remove':'Restore'}</button>
-    </div>)}
-   </div>}
+    </div>}
+   </>}
+  </>}
   {notice?.account===account&&<p role="status" className="text-sm text-positive">{notice.text}</p>}
   {request&&<FileAction request={request} journal={journal} onClose={()=>setRequest(null)} onChanged={changed} onRefresh={refresh}/>}
  </section>;
