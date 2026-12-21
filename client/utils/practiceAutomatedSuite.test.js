@@ -125,3 +125,21 @@ test('a stop that did not trigger is named in the pause message',async()=>{
  assert.match(progress.at(-1).message,/did not trigger and is still working/);
  suiteRun.resume();assert.equal((await done).status,'finished');
 });
+
+// Owner run 2026-12-21 (ORDER-09 attempt 2): a Live account refresh came 0.6 s
+// after a flat check passed and the next order was refused before sending.
+// The check now needs the account ready and flat on passes about 3 s apart.
+test('flat check continues only once the account stays ready and flat for about 3 s',async()=>{
+ const {readOnlyFlatRecovery}=require('./practiceAutomatedSuite');
+ const run=async states=>{
+  let i=-1,reads=0;const book={activeContract:true,accountId:1,contractId:'CON.F.US.MGC.G27',tickSize:.1,positions:[],orders:[]};
+  const s={locked:()=>states[Math.min(i,states.length-1)]!=='ready',reconcile:async()=>{},reviewFlatRecovery:async()=>{throw Error('no');},confirmFlatRecovery:async()=>{},readScenarioBook:async()=>{reads++;return book;}};
+  const ok=await readOnlyFlatRecovery(()=>{i++;return s;},{delay:async()=>{}})();
+  return {ok,passes:i+1,reads};
+ };
+ assert.deepEqual(await run(['ready','ready','ready','ready']),{ok:true,passes:4,reads:4});
+ const late=await run(['ready','refreshing','ready','ready','ready','ready']);
+ assert.equal(late.ok,true);assert.equal(late.passes,6,'a refresh after the first flat pass restarts the settle time');
+ assert.equal((await run(['refreshing'])).ok,false);
+ assert.equal((await run(['ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing','ready','refreshing'])).ok,false,'never settles within the bound');
+});

@@ -167,7 +167,19 @@ Known limits: a stop 5 ticks away only triggers if the price moves that way with
 
 Attempt 1 (2026-12-21, offset 5, quiet market): the buy stop was verified pending but did not trigger in 40 s (`stop-not-triggered`, 35 read-only reads). The owner cancelled it in TopstepX and pressed Continue about 7 s after RR's Live account went briefly not ready (`managed-revision`). The flat check refused without reading. Fixed: the learning-mode flat check now retries its read-only pass about once a second for up to 20 s while the account refreshes, and the pause message names a stop that did not trigger. The example now uses the minimum offset of 3 ticks.
 
-Status: implemented, fixture-tested on the real engine (`client/utils/practiceStopTriggerEngine.test.js`); owner Practice run pending (best during active hours).
+Attempt 2 (2026-12-21, release 338f863, offset 3, wait 40 s): three of four scenarios passed; each stop triggered within 5–23 s.
+
+| Scenario | Slippage (fill vs trigger) | SL from fill / trigger | TP from fill / trigger |
+|---|---|---|---|
+| Buy fixed | 0 | −200 / −200 | +300 / +300 |
+| Sell fixed | 1 tick worse | +200 / +199 | −300 / −301 |
+| Buy trailing | 1 tick worse | −192 (already trailed) / −191; `trailPrice` negative 200 ticks | +300 / +301 |
+
+**Finding: the provider anchors both children to the actual fill price, not to the trigger price.** The trailing child uses the same signed distance as ORDER-07. TP→SL is linked one way only.
+
+Sell trailing was refused before sending (`submission-unclassified`, no `Order/place`). The learning flat check had passed, but 0.6 s later the owner's TopstepX close triggered another Live account refresh (`managed-revision`) while RR was confirming, and the engine refused to send. Fixed: the flat check now requires the account ready and flat on two passes about 3 s apart before the next scenario. The sell trailing case is still to run.
+
+Status: buy/sell fixed and buy trailing recorded; sell trailing pending. A strict distance rule (children at fill ± requested ticks; the trailing stop level may already have trailed) awaits owner approval.
 
 ## Evidence and gates
 
