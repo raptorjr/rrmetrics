@@ -968,7 +968,10 @@ function createPracticeExecution({verifyNativeMoveStreamOnly,read,send,readOrder
     state=confirmed;
    }
    if(outcome==='native-unit-moved'){
-    if(nativeFirstBook&&verifyNativeMoveStream){try{nativeStreamProof=verifyNativeMoveStream(ack,state)??null;}catch{nativeStreamProof=null;}}
+    // A stream-only state was already proven by the exact receipt against the
+    // complete stream book (native one-sided-link matcher); keep that proof.
+    if(streamOnlyVerified===ack)nativeStreamProof={status:'matched'};
+    else if(nativeFirstBook&&verifyNativeMoveStream){try{nativeStreamProof=verifyNativeMoveStream(ack,state)??null;}catch{nativeStreamProof=null;}}
     // The successful mutation response plus a new complete provider book
     // with every exact child, requested price, unchanged net position and
     // zero unexpected fills is sufficient for this price-only action.
@@ -976,8 +979,6 @@ function createPracticeExecution({verifyNativeMoveStreamOnly,read,send,readOrder
     // Explicit recovery retains the stronger historical/terminal checks.
     if(nativeFirstBook&&active()){
      nativeVerificationSource=streamOnlyVerified===ack&&nativeStreamProof?.status==='matched'?'stream':nativeStreamProof?.status==='matched'?'stream+rest':'rest-book';
-     // A stream-only state must be re-proven by the same exact receipt.
-     if(streamOnlyVerified===ack&&nativeStreamProof?.status!=='matched')outcome=null;
     }else{
      const confirmed=await read('reconcile');
      if(!active()||!practiceEligibility(confirmed.accounts,ack.context.accountId)||!nativeUnitMove.assessMove(ack,confirmed,evidence)||snapshotFingerprint(confirmed)!==snapshotFingerprint(state))outcome=null;

@@ -46,7 +46,7 @@ function lockedActionUnavailable(session,controller,running,settling){
  return 'This device has no unresolved order record to verify. If another device shows this lock, use it there.';
 }
 
-function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,prepareEligible=false,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
+function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,prepareEligible=false,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
  // Developer and test controls (Settings → Preferences). A running test or an
  // enabled experiment stays visible so it can always be stopped or turned off.
  const developerTools=useDeveloperTools();
@@ -268,11 +268,15 @@ function PracticeEntryTicket({workspaceVisible=true,compactMode=false,compactAva
  useLayoutEffect(()=>{
   if(!actionRef)return;
   chartMenuState.current={...draftState,accountId,contractId,resizeEligible,ready:canManage,quantity,presets:quantityPresets,openTrail,openBracket,canEditTrail,canClose:closeAllowed,canBreakeven:be,submit:draft=>preview(draft.direction,draft),modify,resize,cancel,close:key=>close(key,'chart-menu-close'),breakeven,reject:setError};
-  const actions={contractId,accountId,modify,cancel,close:key=>close(key,'chart-position-x'),openQuantityEditor,nativeMove:intent=>{if(!canManage||blocked||settling||!position)return;if(!Number.isSafeInteger(intent.moveQuantity)||intent.moveQuantity<1||intent.moveQuantity>intent.quantity||intent.moveQuantity>3)return;const next=snapReplayPrice(intent.price,spec);if(!Number.isFinite(next)||next<=0)return;const action={...intent,positionId:position.providerId,price:next,marketPrice:price};const exit=coordinatedCrossMarketRequest({contractId,position,orders,spec,price},action);if(exit){if(exit.request)void coordinatedClose(exit.request,'chart-cross-market');else setError(CROSS_MARKET_REJECTIONS[exit.error]);return;}void previewAction({...action,kind:'nativeUnitMove'});},chartMenuItems:(context,options)=>practiceChartMenu(context,()=>chartMenuState.current,options)};
+  const actions={contractId,accountId,modify,cancel,close:key=>close(key,'chart-position-x'),openQuantityEditor,nativeMove:intent=>{if(!canManage||blocked||settling||!position)return false;if(!Number.isSafeInteger(intent.moveQuantity)||intent.moveQuantity<1||intent.moveQuantity>intent.quantity||intent.moveQuantity>3)return false;const next=snapReplayPrice(intent.price,spec);if(!Number.isFinite(next)||next<=0)return false;const action={...intent,positionId:position.providerId,price:next,marketPrice:price};const exit=coordinatedCrossMarketRequest({contractId,position,orders,spec,price},action);if(exit){if(exit.request){void coordinatedClose(exit.request,'chart-cross-market');return true;}setError(CROSS_MARKET_REJECTIONS[exit.error]);return false;}void previewAction({...action,kind:'nativeUnitMove'});return true;},chartMenuItems:(context,options)=>practiceChartMenu(context,()=>chartMenuState.current,options)};
   actionRef.current=actions;
   return()=>{chartMenuState.current=null;if(actionRef.current===actions)actionRef.current=null;};
  });
  useLayoutEffect(()=>{onAvailability?.(canManage);return()=>onAvailability?.(false);},[canManage,onAvailability]);
+ // Tell the chart when a gesture has finished, so a pending drag display
+ // snaps back at once on a refusal and otherwise waits for the new book.
+ const gestureActive=useRef(false),gestureError=useRef('');
+ useEffect(()=>{const active=busy||settling||!!ticket,fresh=!!error&&error!==gestureError.current;gestureError.current=error;if(gestureActive.current&&!active)onGestureSettled?.({failed:!!error});else if(!active&&fresh)onGestureSettled?.({failed:true});gestureActive.current=active;},[busy,settling,ticket,error,onGestureSettled]);
  useEffect(()=>{tradingTrace.record('controls',{available:canManage,ready,blocked,busy,settling,connected,marketReady,stale:staleSnapshot,reason:readiness.code});},[canManage,ready,blocked,busy,settling,connected,marketReady,staleSnapshot,readiness.code]);
  async function runScenario(source){
   const s=session.current,c=controller.current;

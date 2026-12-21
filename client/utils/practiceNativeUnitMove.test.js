@@ -530,6 +530,11 @@ test('stream verification (owner decision 2026-12-21): exact event + matching st
  // Stepped back mid-way: remaining steps read REST.
  let n=0;const mid=await run({authority:()=>++n<=1});
  assert.equal(mid.result.outcome,'native-batch-moved');assert.ok(mid.session.diagnostic().streamOnlySteps<3);
+ // Real TopstepX stream: the stop child omits its link field (REST: explicit null).
+ const oneSided=await run({authority:()=>true,tamper:v=>({...v,snapshot:{...v.snapshot,snapshots:v.snapshot.snapshots.map(r=>({...r,orders:r.orders.map(o=>{if(o.linkedOrderId!==null)return o;const c={...o};delete c.linkedOrderId;return c;})}))}})});
+ assert.equal(oneSided.result.outcome,'native-batch-moved');assert.equal(oneSided.session.locked(),false);
+ assert.equal(oneSided.session.diagnostic().streamOnlySteps,3,'one-sided links are the normal provider shape');
+ assert.deepEqual(oneSided.calls,['Order/v2/query','Order/modify','Order/modify','Order/modify']);
  // A stream book that differs from the expected post-move book (e.g. a missed
  // fill elsewhere) never releases from the stream: REST decides.
  const differs=await run({authority:()=>true,tamper:(v)=>({...v,snapshot:{...v.snapshot,snapshots:v.snapshot.snapshots.map(r=>({...r,positions:r.positions.map(p=>({...p,size:p.size-1}))}))}})});

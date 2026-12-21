@@ -103,4 +103,25 @@ function compactPositionMoveIntent(book,payload,mark){
  return {bookKey:source.meta.nativeBookKey,exitKind:kind,previousPrice:source.price,price:payload[fields[0]],quantity:source.quantity,moveQuantity:1};
 }
 
-module.exports={aggregateNativeUnitOrders,enableNativeUnitDrag,nativeAggregateCloseId,nativeMoveIntent,compactNativeUnitOrders,compactPositionMoveIntent,STANDBY_TICKS};
+// Presentation only (owner request 2026-12-21): after a released drag, show
+// the intended result at once instead of the old line until the provider
+// confirms. A move shows the dragged quantity at its new price; a drag past
+// the market (a market exit) hides that quantity, or every exit line when
+// the whole position exits. While pending nothing is draggable. As soon as
+// the book no longer contains the dragged line (provider changed it) the
+// real book is shown; a refusal clears the pending state (snap back).
+function applyPendingNativeDisplay(book,pending){
+ if(!book?.nativeUnitAggregate||!pending||book.contractId!==pending.contractId)return book;
+ const o=book.orders.find(r=>r.id===pending.orderId);
+ if(!o||!Number.isSafeInteger(pending.moveQuantity)||pending.moveQuantity<1||pending.moveQuantity>o.quantity)return book;
+ const frozen=r=>({...r,draggable:false,quantitySplitDraggable:false,quantityEditable:false,meta:{...r.meta,nativePending:true}});
+ let orders;
+ if(pending.exit){
+  orders=pending.full?[]:book.orders.flatMap(r=>r.id!==o.id?[r]:r.quantity>pending.moveQuantity?[{...r,quantity:r.quantity-pending.moveQuantity}]:[]);
+ }else{
+  if(!Number.isFinite(pending.price)||pending.price<=0)return book;
+  orders=book.orders.flatMap(r=>r.id!==o.id?[r]:r.quantity===pending.moveQuantity?[{...r,price:pending.price}]:[{...r,quantity:r.quantity-pending.moveQuantity},{...r,id:r.id+':pending',price:pending.price,quantity:pending.moveQuantity}]);
+ }
+ return {...book,nativePending:true,orders:orders.map(frozen)};
+}
+module.exports={applyPendingNativeDisplay,aggregateNativeUnitOrders,enableNativeUnitDrag,nativeAggregateCloseId,nativeMoveIntent,compactNativeUnitOrders,compactPositionMoveIntent,STANDBY_TICKS};
