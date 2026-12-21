@@ -1830,3 +1830,7 @@ The gear now opens only account-scoped folder/cost settings and saved file histo
 ### Existing-account CSV question-only imports (2026-12-21)
 
 The existing-account import uses the server's combined-history preview to skip answered questions and display only missing fee interpretation or market costs. Users can add a matching Trades CSV to the same open import; supplemental staging is adopted only after content validation and successful combined preview. Rejected files, failed previews and concurrent staging changes preserve existing files and answers. Explicit journal confirmation remains required. New-account wizard, settings layout, file history, provider and backend contracts are unchanged. See `docs/csv-import.md`.
+
+### Quiet CSV import review (2026-12-21)
+
+Existing-account reviews prioritize authoritative new-position/file status, resulting journal totals, relevant estimated costs and actionable warnings. The repeated account name, redundant zero metrics and local-only technical details no longer dominate. One subdued, initially closed Advanced details disclosure contains optional cost settings, execution diagnostics, staged totals and file history. Existing questions, journal confirmation, settings and backend rules are unchanged.

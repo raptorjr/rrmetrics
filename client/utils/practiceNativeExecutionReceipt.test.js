@@ -169,3 +169,59 @@ test('late partial terminal burst inside bounded local observation overlaps book
   if(mode==='timer-stall')assert.equal(delays,1);
  }
 });
+
+// Stream-first coordinated close and reduction (owner decision 2026-12-21).
+const {coordinatedStreamOnly}=require('./practiceStreamOnlyCoordinated');
+const oneSided=f=>{
+ const strip=o=>{if(o.linkedOrderId!==null||o.parentOrderId==null)return o;const c={...o};delete c.linkedOrderId;return c;};
+ const rows=f.receipts.map(r=>({...r,details:strip(r.details)})),snap=f.view.snapshot.snapshots[0];
+ return {...f.view,getOrderReceiptsAfter:()=>rows,snapshot:{...f.view.snapshot,snapshots:[{...snap,orders:snap.orders.map(strip)}]}};
+};
+const streamRun=(f,view=f.view,extra={})=>coordinatedStreamOnly({getView:()=>view,watermark:f.watermark,ack:f.ack,accounts:[account],now,waitMs:0,...extra});
+test('stream-first coordinated close and reduction verify from exact receipts and the matching stream book, both sides, one-sided links',async()=>{
+ for(const side of [0,1])for(const f of [close(side,1),close(side,2),reduction(side)]){
+  for(const view of [f.view,oneSided(f)]){
+   const r=await streamRun(f,view);
+   assert.equal(r?.status,'matched');
+   assert.equal(r.state.orders.length,f.state.orders.length);assert.equal(r.state.positions.length,f.state.positions.length);
+   assert.equal(nativeExecutionReceipt(view,f.watermark,f.ack,r.state,r.evidence,now(),r.reductionProof).status,'matched');
+   if(f.market){assert.equal(r.reductionProof.filledPrice,3700);assert.equal(r.state.positions[0].size,1);}
+  }
+ }
+});
+test('stream-first coordinated verification refuses anything it cannot prove',async()=>{
+ for(const f of [close(0,2),reduction(1)]){
+  const v=f.view,snap=v.snapshot.snapshots[0],market=f.receipts.at(-1);
+  const bad=[
+   {...v,getOrderReceiptsAfter:()=>f.receipts.slice(1)},
+   {...v,getOrderReceiptsAfter:()=>[...f.receipts.slice(0,-1),{...market,status:1}]},
+   {...v,getOrderReceiptsAfter:()=>[{...f.receipts[0],status:1},...f.receipts.slice(1)]},
+   {...v,snapshot:{...v.snapshot,snapshots:[{...snap,orders:[...snap.orders,{...pair(5,0).target,side:'Sell'}]}]}},
+   {...v,snapshot:{...v.snapshot,snapshots:[{...snap,positions:[{id:99,accountId,contractId,side:'Long',size:2,averagePrice:3701}]}]}}
+  ];
+  for(const b of bad)assert.notEqual((await streamRun(f,b))?.status,'matched');
+  assert.equal(await streamRun(f,v,{active:()=>false}),null);
+ }
+ const f=reduction(0),noPrice=f.receipts.map(r=>r.id===80?{...r,details:{...r.details,filledPrice:undefined}}:r);
+ assert.notEqual((await streamRun(f,{...f.view,getOrderReceiptsAfter:()=>noPrice}))?.status,'matched');
+});
+test('engine: a corroborated stream proof replaces the terminal lookups and REST books for coordinated exits; otherwise REST decides',async()=>{
+ for(const kind of ['close','reduction'])for(const mode of ['stream','off','not-corroborated']){
+  const f=kind==='close'?close(0,2):reduction(0);let verifying=false,reads=0,terminal=0,clears=0;
+  const proof=kind==='close'?null:await require('./practiceStreamReceipt').verifyCoordinatedReductionReceipt({getView:()=>f.view,watermark:f.watermark,ack:f.ack,lookup:async()=>f.market,now,returnProof:true});
+  const engine=createPracticeExecution({durable:true,nativeSnapshotEvidence:true,now:()=>sentAt,
+   read:async()=>{if(!verifying)return f.context;reads++;return f.state;},
+   verifyNativeClose:async()=>true,getTrailMarketPrice:()=>3700,
+   readCoordinatedTerminalEvidence:async()=>{terminal++;return kind==='close'?f.evidence:f.retired;},
+   readEarlyReductionEvidence:async()=>proof,readReductionEvidence:async()=>true,
+   verifyCoordinatedStreamOnly:async (ack,accounts)=>mode==='off'?{status:'authority off'}:await coordinatedStreamOnly({getView:()=>f.view,watermark:f.watermark,ack,accounts,now,waitMs:0}),
+   verifyNativeExecutionStream:(ack,state,evidence,p)=>mode==='not-corroborated'&&state!==f.state&&reads===0?{status:'different'}:nativeExecutionReceipt(f.view,f.watermark,ack,state,evidence,now(),p),
+   authorizeMutation:async()=>true,beforeSend:()=>{},onAcknowledged:()=>{},onVerified:()=>clears++,send:async()=>({success:true,errorCode:0})});
+  await engine.coordinatedCloseExperiment(f.request);verifying=true;
+  const r=await engine.reconcile({release:true});
+  assert.equal(r.locked,false,kind+' '+mode);assert.equal(clears,1);
+  assert.equal(r.outcome,kind==='close'?'protected-flat-confirmed':'protected-reduced');
+  if(mode==='stream'){assert.equal(reads,0);assert.equal(terminal,0);assert.equal(r.verificationSource,'stream');assert.equal(r.streamCheck,'matched');}
+  else{assert.ok(reads>=1);assert.equal(terminal,1);assert.equal(r.streamCheck,mode==='off'?'authority-off':'not-corroborated');}
+ }
+});

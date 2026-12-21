@@ -673,6 +673,13 @@ This supersedes "REST snapshots are the authority" in `docs/AI-DEVELOPMENT-GUIDE
 - **Behind the scenes:** the REST shadow check keeps comparing every 10 s; a `missed` or `late` finding steps the whole stream authority back.
 - **Trace:** `native-execution-verification` with `source: stream-only` when the stream decided.
 
+### REQ-04 · stream-first coordinated exits (owner decision 2026-12-21)
+Same decision, setting and step-back as REQ-02/REQ-03. Applies to the acknowledged coordinated market close and one-contract reduction (chart X, drag past market, ticket close, suite steps).
+
+- **Rule:** an exact post-send cancelled event for every retired child, one exact filled event for the closing market order (for a reduction: one contract, with its fill price), and a complete stream book equal to the reviewed book without the retired children and with the stream position (none, or one contract less). The existing closing-order and execution receipt checks must also match before the stream decides.
+- **Replaces:** the retired children's terminal lookups, the closing-order lookup and both REST books.
+- **Backup:** anything else reads REST exactly as before; nothing is inferred or resent. Suite rows show `verificationSource` and `streamCheck`.
+
 ### DOCO-2026-12-21b · market-exit suite passed; chart feedback; one-sided links in the stream path
 Owner suite `Dynamic OCO stream check` on `5224c70`: buy and sell, two native entries, coordinated reduction, coordinated close; all eight steps first attempt, flat and order-free, 0 pauses (4.3 s / 3.8 s, 5–10 requests per step, no Contract/searchById after the session's first read).
 
