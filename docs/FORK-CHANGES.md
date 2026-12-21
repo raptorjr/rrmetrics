@@ -1716,7 +1716,7 @@ The active complete one/two-unit Micro Gold native OCO chart exposes the normal 
 
 ### Fix: learning-mode flat check waits for the account to refresh (2026-12-21)
 
-- After the owner closed orders in TopstepX, RR's Live account was briefly not ready (managed revision), and Continue refused without reading. The read-only flat check now retries about once a second for up to 20 s, sending nothing, and still stops for good if the account is not flat. The pause message now names a stop order that did not trigger and is still working.
+- The check now also requires two flat passes about 3 s apart, because a late account refresh 0.6 s after a passed check refused the next order (nothing was sent). After the owner closed orders in TopstepX, RR's Live account was briefly not ready (managed revision), and Continue refused without reading. The read-only flat check now retries about once a second for up to 20 s, sending nothing, and still stops for good if the account is not flat. The pause message now names a stop order that did not trigger and is still working.
 
 ### Triggered native stop entry scenario (2026-12-21)
 

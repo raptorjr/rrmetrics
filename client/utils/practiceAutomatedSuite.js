@@ -105,7 +105,7 @@ function createAutomatedSuite({suite,createRun,trace,recoverFlat=async()=>false,
 // recovery (review then confirm, both whole-account reads). It sends nothing
 // and is true only when the engine is unlocked and the book is flat and free
 // of working or suspended orders.
-function readOnlyFlatRecovery(session,{live=()=>true,delay=ms=>new Promise(r=>setTimeout(r,ms)),attempts=20}={}){
+function readOnlyFlatRecovery(session,{live=()=>true,delay=ms=>new Promise(r=>setTimeout(r,ms)),attempts=20,settleMs=3000}={}){
  // One read-only pass: unlock through the ordinary verification read or the
  // existing flat recovery, then require a flat, order-free book.
  const pass=async()=>{
@@ -120,11 +120,19 @@ function readOnlyFlatRecovery(session,{live=()=>true,delay=ms=>new Promise(r=>se
  // not ready until its next full read (owner run 2026-12-21: Continue 7 s
  // after a managed revision refused without reading). Retry the read-only
  // pass about once a second for a bounded time; never send anything.
+ // The owner's closes can still arrive (and trigger another Live account
+ // refresh) after the first flat read: owner run 2026-12-21, a refresh 0.6 s
+ // after a verified flat check refused the next order before sending. So
+ // require two flat passes about settleMs apart before the next scenario.
  return async()=>{
+  let flatSince=null;
   for(let i=0;i<attempts;i++){
    if(i>0){await delay(1000);}
-   try{if(await pass()===true)return true;}catch{/* not ready or not flat yet */}
+   let ok=false;try{ok=await pass()===true;}catch{ok=false;}
    if(!live())return false;
+   if(!ok){flatSince=null;continue;}
+   if(flatSince===null){flatSince=i;continue;}
+   if((i-flatSince)*1000>=settleMs)return true;
   }
   return false;
  };
