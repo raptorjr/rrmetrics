@@ -76,3 +76,34 @@ test('normal ticket allows opposite two-unit Market close without permitting two
   assert.notEqual(nativeTicketDraftError({...state,contractId:'CON.F.US.MNQ.G27'},exit),'');
  }
 });
+
+test('a TP or SL dragged past the market becomes the coordinated market exit for that quantity (owner decision 2026-12-21)',()=>{
+ const {coordinatedCrossMarketRequest,crossMarketExitRequested,coordinatedNativeRequest}=require('./practiceNormalNativeEntry');
+ for(const side of ['long','short']){
+  const dir=side==='long'?1:-1,other=side==='long'?'short':'long';
+  // Pair A: TP 104 / SL 98 (long). Pair B: TP 106 / SL 96 (farther stop, farther target).
+  const mk=(id,tp,sl)=>[{providerId:id,parentOrderId:id-1,linkedOrderId:id+1,providerType:1,providerStatus:1,quantity:1,fillVolume:0,direction:other,rawPrice:100+dir*tp},{providerId:id+1,parentOrderId:id-1,providerType:4,providerStatus:1,quantity:1,fillVolume:0,direction:other,rawPrice:100-dir*sl}];
+  const two={contractId:'CON.F.US.MGC.G27',entryReady:true,position:{providerId:7,direction:side,quantity:2,entryPrice:100},orders:[...mk(10,4,2),...mk(20,6,4)],spec:{tickSize:.25},price:100+dir};
+  const tp=(prev,to,moveQuantity,quantity=1)=>({exitKind:'target',previousPrice:100+dir*prev,price:to,quantity,moveQuantity});
+  const sl=(prev,to,moveQuantity,quantity=1)=>({exitKind:'stop',previousPrice:100-dir*prev,price:to,quantity,moveQuantity});
+  const through=100,beyondStop=100+dir*2;
+  // Not crossing: ordinary move, no exit.
+  assert.equal(coordinatedCrossMarketRequest(two,tp(4,100+dir*5,1)),null);
+  assert.equal(coordinatedCrossMarketRequest(two,sl(2,100-dir*1,1)),null);
+  // One contract from the nearer TP retires that TP's own pair (A, id 10).
+  assert.equal(coordinatedCrossMarketRequest(two,tp(4,through,1)).request.retireTargetId,10);
+  // One contract from the farther TP retires pair B.
+  assert.equal(coordinatedCrossMarketRequest(two,tp(6,through,1)).request.retireTargetId,20);
+  // A stop dragged up through the market retires the pair owning that stop.
+  assert.equal(coordinatedCrossMarketRequest(two,sl(4,beyondStop,1)).request.retireTargetId,20);
+  assert.equal(coordinatedCrossMarketRequest(two,sl(2,beyondStop,1)).request.retireTargetId,10);
+  // The whole quantity is the accepted full coordinated close.
+  assert.deepEqual(coordinatedCrossMarketRequest(two,{...tp(4,through,2,2)}).request,coordinatedNativeRequest(two,2));
+  // Unknown level, bad quantity, three units or changed book send nothing.
+  assert.equal(coordinatedCrossMarketRequest(two,tp(5,through,1)).error,'book');
+  assert.equal(coordinatedCrossMarketRequest(two,tp(4,through,3)).error,'quantity');
+  assert.equal(coordinatedCrossMarketRequest({...two,position:{...two.position,quantity:3}},tp(4,through,1)).error,'unsupported');
+  assert.equal(coordinatedCrossMarketRequest({...two,orders:two.orders.slice(1)},tp(4,through,1)).error,'unsupported');
+  assert.equal(crossMarketExitRequested(tp(4,through,1),side,NaN),false);
+ }
+});
