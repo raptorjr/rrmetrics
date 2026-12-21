@@ -25,13 +25,13 @@ const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-pr
 const primary='px-4 py-2 rounded-lg bg-accent text-accent-text font-semibold text-sm disabled:opacity-40';
 const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm text-text-primary';
 const money=v=>v==null?'Unknown':v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
-function FileResults({files,saved=false}){
+function FileResults({files,saved=false,compact=false}){
  if(!files?.length)return null;
  const count=files.filter(f=>f.status==='new').length;
  return <div className="space-y-1 text-sm">
-  <p><strong>{count}</strong> {saved?'new files saved':'new files'} · <strong>{files.length-count}</strong> already saved</p>
+  {compact?(files.length>1&&<p className="text-xs text-text-secondary">{[count>0?count+(count===1?' new file':' new files')+(saved?' saved':''):'',files.length>count?(files.length-count)+' already saved':''].filter(Boolean).join(' · ')}</p>):<p><strong>{count}</strong> {saved?'new files saved':'new files'} · <strong>{files.length-count}</strong> already saved</p>}
   <div className="max-h-40 overflow-auto divide-y divide-border">
-   {files.map((f,i)=><div key={i} className="flex flex-wrap justify-between gap-1 py-1"><span className="break-all">{f.filename} · {f.sourceRows} rows</span><span className={f.status==='new'?'text-positive':'text-text-secondary'}>{f.status==='new'?(saved?'Saved':'New file'):'Already saved'}</span></div>)}
+   {files.map((f,i)=><div key={i} className="flex flex-wrap justify-between gap-1 py-1"><span className="break-all">{f.filename}{!compact&&' · '+f.sourceRows+' rows'}</span><span className={f.status==='new'?'text-positive':'text-text-secondary'}>{f.status==='new'?(saved?'Saved':'New file'):'Already saved'}</span></div>)}
   </div>
  </div>;
 }
@@ -360,7 +360,13 @@ function CsvSandboxPanel({triggerReload}){
   {s.status&&!(typeof s.status==='string'&&s.status.startsWith('Preview cleared.'))&&<p role="status" className="text-xs text-text-secondary">{s.status?.kind==='monitoring'?'Monitoring · '+formatTimeEST(s.status.at):s.status}</p>}
   </section>
  );
- const renderImportReview=()=>(
+ const renderStagedTotals=()=>(
+  <>
+   {(snapshot.records.length>0||fileProblems.length>0)&&<p className="text-sm text-text-secondary">{snapshot.records.length} source records · {combined.positions.length} journal-ready positions{combined.positions.length>0?' · Net P/L $'+money(totalNet):''}</p>}
+   {combined.positions.length>0&&<p className="text-xs text-text-secondary">{reported} with reported costs · {combined.positions.length-reported} with estimated costs. Staged totals exclude saved history not present in this tab.</p>}
+  </>
+ );
+ const renderImportReview=(quiet=false)=>(
   <section className="rounded-xl border border-border p-3 sm:p-4 space-y-3">
   <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Import review</h3><button type="button" className={button} disabled={saving||s.busy||!(snapshot.history.length||s.fileError)} onClick={clearStaged}>Clear preview</button></div>
   {s.fileError&&<p role="alert" className="text-sm text-warning">{s.fileError}</p>}
@@ -368,17 +374,26 @@ function CsvSandboxPanel({triggerReload}){
   {!s.busy&&!s.fileError&&!snapshot.files.length&&!fileProblems.length&&<p className="text-sm text-text-secondary">No new files staged. Select files from the account tile to start.</p>}
   {!alreadySaved&&batch&&!report&&!error&&<p role="status" className="text-sm">Checking new files against saved history…</p>}
   {config.tradesAccount&&names.some(n=>n!==config.tradesAccount)&&<p role="alert" className="text-sm text-warning">Files also contain Orders for {names.filter(n=>n!==config.tradesAccount).join(', ')}. Only {config.tradesAccount} can be imported in this workspace; switch accounts before importing the others.</p>}
-  {!alreadySaved&&(snapshot.records.length>0||fileProblems.length>0)&&<p className="text-sm text-text-secondary">{snapshot.records.length} source records · {combined.positions.length} journal-ready positions{combined.positions.length>0?' · Net P/L $'+money(totalNet):''}</p>}
-  {!alreadySaved&&combined.positions.length>0&&<p className="text-xs text-text-secondary">{reported} with reported costs · {combined.positions.length-reported} with estimated costs. Staged totals exclude saved history not present in this tab.</p>}
+  {!quiet&&!alreadySaved&&renderStagedTotals()}
   {!batch&&combined.issues.length>0&&<div role="alert" className="space-y-2">{combined.issues.map((i,n)=><div key={n} className="text-sm text-warning"><strong>{i.account} · {i.contract}: {i.reason} ({i.count})</strong><p className="text-xs text-text-secondary">{i.action}</p></div>)}</div>}
   {fileProblems.length>0&&<div role="alert" className="space-y-1">{fileProblems.map(h=><p key={h.name} className="text-xs text-warning break-words">{h.name}: {h.error} {h.status==='Awaiting account'?'Choose the Trades account above.':'Check the original export, then rescan or select the corrected file.'}</p>)}</div>}
   {!config.tradesAccount&&names.length>1&&<label>Journal source<select className={field} value={source} onChange={e=>setChoice(e.target.value)}><option value="">Choose account</option>{names.map(n=><option key={n}>{n}</option>)}</select></label>}
   {error&&<p role="alert" className="text-sm text-warning">{error} <button className={button} onClick={()=>configure({})}>Retry preview</button></p>}
-  {saved&&saved.name===activeAccount&&<div role="status" className="rounded-lg border border-border p-3 text-sm space-y-1"><p className="text-positive font-semibold">{alreadySaved?'Saved':'Last import — saved'} {saved.display} · {saved.added} new positions · {saved.matched} matched with API</p><p>{saved.positions} CSV-supported positions after import · Net P/L ${money(saved.net)}</p><FileResults files={saved.fileResults} saved/>{alreadySaved&&<p className="text-text-secondary">These staged files are already saved. Add more files when ready.</p>}{saved.issues?.map((i,n)=><p key={n} className="text-warning">{i.contract} · {i.reason} — {i.action}</p>)}{saved.warnings?.map(w=><p key={w} className="text-warning">{w}</p>)}</div>}
+  {saved&&saved.name===activeAccount&&<div role="status" className="rounded-lg border border-border p-3 text-sm space-y-1"><p className="text-positive font-semibold">{alreadySaved?'Saved':'Last import — saved'}{(!quiet||saved.display!==activeAccount)&&' '+saved.display} · {saved.added} new positions{(!quiet||saved.matched>0)&&' · '+saved.matched+' matched with API'}</p><p>{saved.positions} CSV-supported positions after import · Net P/L ${money(saved.net)}</p><FileResults files={saved.fileResults} compact={quiet} saved/>{alreadySaved&&<p className="text-text-secondary">These staged files are already saved. Add more files when ready.</p>}{saved.issues?.map((i,n)=><p key={n} className="text-warning">{i.contract} · {i.reason} — {i.action}</p>)}{saved.warnings?.map(w=><p key={w} className="text-warning">{w}</p>)}</div>}
   {report&&<div className="space-y-2 text-sm">
-   <p><strong>{report.display}</strong> · {report.accountId?'Topstep #'+report.accountId:'CSV journal · links to the identical Topstep account name on future sync'}{report.scale!==1?' · ×'+report.scale:''}</p>
-   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{[['New positions',report.added],['Matched with API',report.matched],['CSV-supported total',report.positions]].map(([label,count])=><div key={label} className="rounded-lg bg-bg-input p-3"><p className="text-lg font-semibold">{count}</p><p className="text-xs text-text-secondary">{label}</p></div>)}</div>
-   <FileResults files={report.fileResults}/><p className="text-xs text-text-secondary">{report.reported} reported / {report.estimated} estimated costs · Net P/L including saved CSV history ${money(report.net)}</p>
+   {quiet?<>
+    {report.display!==activeAccount&&<p>Destination: <strong>{report.display}</strong></p>}
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1"><p className="text-base font-semibold">{report.added===0?'No new positions':report.added+(report.added===1?' new position':' new positions')}</p>{report.matched>0&&<span className="text-xs text-text-secondary">{report.matched} matched with API</span>}</div>
+    <FileResults files={report.fileResults} compact/>
+    <p className="text-sm text-text-secondary">After import: {report.positions} CSV-supported {report.positions===1?'position':'positions'} · Net P/L ${money(report.net)}</p>
+    {report.estimated>0&&<p className="text-xs text-text-secondary">Includes estimated trading costs for {report.estimated} {report.estimated===1?'position':'positions'}.</p>}
+    {report.scale!==1&&<p className="text-sm text-text-secondary">Account scale ×{report.scale}</p>}
+    {!report.positions&&<p role="alert" className="text-sm text-warning">No complete positions can be saved. Check the export or add complete history.</p>}
+   </>:<>
+    <p><strong>{report.display}</strong> · {report.accountId?'Topstep #'+report.accountId:'CSV journal · links to the identical Topstep account name on future sync'}{report.scale!==1?' · ×'+report.scale:''}</p>
+    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{[['New positions',report.added],['Matched with API',report.matched],['CSV-supported total',report.positions]].map(([label,count])=><div key={label} className="rounded-lg bg-bg-input p-3"><p className="text-lg font-semibold">{count}</p><p className="text-xs text-text-secondary">{label}</p></div>)}</div>
+    <FileResults files={report.fileResults}/><p className="text-xs text-text-secondary">{report.reported} reported / {report.estimated} estimated costs · Net P/L including saved CSV history ${money(report.net)}</p>
+   </>}
    {!!(report.issues.length||report.warnings.length)&&<div role="alert" className="text-warning">
     {report.issues.map((issue,i)=><p key={i}>{issue.contract} · {issue.reason} ({issue.count}) — {issue.action}</p>)}
     {report.warnings.map(w=><p key={w}>{w}</p>)}
@@ -452,6 +467,29 @@ function CsvSandboxPanel({triggerReload}){
   {!snapshot.history.length&&<p className="text-sm text-text-secondary">No files processed.</p>}
   {snapshot.history.map((h,i)=><div key={i} className="border-t border-border py-2 text-sm"><div className="flex flex-wrap justify-between gap-2"><strong className="break-all">{h.name}</strong><span className={h.status==='Imported'?'text-positive':'text-warning'}>{h.status}</span></div><p className="text-xs text-text-secondary">{formatDateTimeEST(h.at)} · {h.format||'Not imported'} · {h.added} new · {h.duplicates} duplicate</p>{h.error&&<p className="text-xs text-warning">{h.error}</p>}</div>)}
  </details></section> );
+ const renderAdvancedDetails=()=>{
+  const outcome=report??(saved?.name===activeAccount?saved:null);
+  const showCosts=report&&!alreadySaved&&!needsQuestions&&markets.some(m=>m.account===activeAccount);
+  const showDiagnostics=!needsQuestions&&diagnosticResults.length>0;
+  if(!snapshot.history.length&&!showCosts&&!showDiagnostics&&!outcome)return null;
+  return <details className="space-y-3" aria-label="Advanced import details">
+   <summary className="cursor-pointer text-xs text-text-secondary hover:text-text-primary focus-visible:outline focus-visible:outline-accent rounded-sm">Advanced details</summary>
+   <div className="space-y-3 pl-2 border-l border-border">
+    {!needsQuestions&&(snapshot.records.length>0||outcome)&&<section className="space-y-1 text-xs text-text-secondary">
+     <h4 className="font-medium text-sm text-text-primary">Import details</h4>
+     {renderStagedTotals()}
+     {outcome&&<>
+      <p>{outcome.accountId?'Topstep #'+outcome.accountId:'CSV journal · links to the identical Topstep account name on future sync'}{outcome.scale!==1?' · ×'+outcome.scale:''}</p>
+      <p>{outcome.reported} reported / {outcome.estimated} estimated costs</p>
+      {outcome.fileResults?.map((f,i)=><p key={i} className="break-words">{f.filename} · {f.sourceRows} {f.sourceRows===1?'row':'rows'}</p>)}
+     </>}
+    </section>}
+    {showCosts&&<details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Trading cost settings</summary>{renderCostSettings(true,false,false)}</details>}
+    {showDiagnostics&&renderDiagnostics()}
+    {snapshot.history.length>0&&renderStagedHistory()}
+   </div>
+  </details>;
+ };
  return <div className="space-y-4">
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
   <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">TopstepX CSV accounts</h2>
@@ -497,9 +535,9 @@ function CsvSandboxPanel({triggerReload}){
   onChanged={()=>{setPreview(null);setSaved(null);setSavedInput(null);configure({});void s.refreshPreferences();triggerReload?.();}}/>
   </div>
  </AppModal>}
- {storedAccount&&dialog==='import'&&<AppModal title={'Import CSV · '+activeAccount} wide dismissOnBackdrop busy={saving||s.busy} onCancel={()=>setDialog(null)}>
+ {storedAccount&&dialog==='import'&&<AppModal title={'Import CSV · '+activeAccount} wide dismissOnBackdrop busy={saving||s.busy} onCancel={()=>setDialog(null)} initialFocusSelector="[data-csv-import-close]">
   <div className="space-y-3">
-   <div className="flex justify-end"><button type="button" className={button} disabled={saving||s.busy} onClick={()=>setDialog(null)}>Close</button></div>
+   <div className="flex justify-end"><button data-csv-import-close type="button" className={button} disabled={saving||s.busy} onClick={()=>setDialog(null)}>Close</button></div>
    {needsQuestions&&!alreadySaved?<><TopstepImportQuestions account={activeAccount} report={report} records={snapshot.records} files={snapshot.files}
     draft={questionDraft??{feeMode:config.feeMode,costs:config.costs}} setDraft={setQuestionDraft} busy={saving||s.busy}
     onContinue={applyAnswers} onSupplement={addSupplement} error={supplementError} notice={supplementNotice}/>
@@ -507,12 +545,8 @@ function CsvSandboxPanel({triggerReload}){
     {fileProblems.map(h=><p role="alert" key={h.name} className="text-xs text-warning break-words">{h.name}: {h.error}</p>)}
     {names.some(n=>n!==activeAccount)&&<p role="alert" className="text-sm text-warning">Orders for {names.filter(n=>n!==activeAccount).join(', ')} are not included in this import.</p>}
     <button type="button" className={button} disabled={s.busy||saving} onClick={clearStaged}>Clear preview</button>
-   </>:<>
-    {renderImportReview()}
-    {report&&!alreadySaved&&markets.some(m=>m.account===activeAccount)&&<details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Trading cost settings</summary>{renderCostSettings(true,false,false)}</details>}
-    {results.length>0&&renderDiagnostics()}
-   </>}
-   {snapshot.history.length>0&&renderStagedHistory()}
+   </>:renderImportReview(true)}
+   {renderAdvancedDetails()}
   </div>
  </AppModal>}
  <details onToggle={e=>setTestWorkspace(e.currentTarget.open)}><summary className="cursor-pointer text-sm">Isolated test accounts</summary><CsvTestJournalPanel snapshot={snapshot} config={config} configure={configure} triggerReload={triggerReload}/></details>

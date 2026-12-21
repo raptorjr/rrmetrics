@@ -50,7 +50,7 @@ async function run() {
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0;
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
-    let staleApply=false,blockPreview=false;
+    let staleApply=false,blockPreview=false,quietAllSaved=false;
     const otherAccount='Other saved fixture account';
     const batches=[
       {id:'batch-orders',filename:'orders.csv',format:'TopstepX Orders',sourceRows:3},
@@ -118,7 +118,7 @@ async function run() {
             savedSettings=settings;writes++;
           }
           return route.fulfill({json:{settings,name:body.sourceAccount,net:134,token:'fixture-token',display:body.sourceAccount,accountId:44,scale:1,
-            positions:unresolved||missingCosts||extraCosts?0:2,reported:1,estimated:1,matched:1,added:hadSaved?0:1,warnings:[],fileResults,issues}});
+            positions:unresolved||missingCosts||extraCosts?0:2,reported:quietAllSaved?2:1,estimated:quietAllSaved?0:1,matched:quietAllSaved?0:1,added:hadSaved?0:1,warnings:[],fileResults,issues}});
         }
         if(pathname==='/api/csv/topstep/batches'){
           const scope=url.searchParams.get('sourceAccount');
@@ -396,12 +396,41 @@ async function run() {
     await hiddenDetails();
     await accountTile.getByText('Import review pending',{exact:true}).waitFor();
     await openReview();
+    await review.getByRole('button',{name:'Import to journal'}).waitFor();
+    const advanced=review.locator('details[aria-label="Advanced import details"]');
+    const advancedSummary=advanced.locator(':scope > summary');
+    const diagnostics=review.getByText(/Execution diagnostics \(/,{selector:'summary'}).locator('..');
+    const costsSummary=review.getByText('Trading cost settings',{selector:'summary',exact:true});
+    const stagedSummary=review.getByText(/Staged file history \(/,{selector:'summary'});
+    const assertQuietReview=async()=>{
+      await advancedSummary.waitFor();
+      assert.equal(await advanced.getAttribute('open'),null);
+      assert.equal(await costsSummary.isVisible(),false);
+      assert.equal(await stagedSummary.isVisible(),false);
+      assert.equal(await review.getByText(/Execution diagnostics \(/,{selector:'summary'}).isVisible(),false);
+      assert.equal(await review.getByText(/source records · .*journal-ready positions/).isVisible(),false);
+      assert.equal(await review.getByText(account,{exact:true}).count(),0);
+      assert.equal(await review.getByRole('spinbutton').count(),0);
+    };
+    await assertQuietReview();
+    await review.getByText('No new positions',{exact:true}).waitFor();
+    await review.getByText('After import: 2 CSV-supported positions · Net P/L $134.00',{exact:true}).waitFor();
+    await review.getByText('Includes estimated trading costs for 1 position.',{exact:true}).waitFor();
+    await advancedSummary.click();
     await review.getByText('5 source records · 1 journal-ready positions · Net P/L $115.50').waitFor();
-    const diagnostics=review.locator('details').filter({has:page.locator('summary',{hasText:'Execution diagnostics'})});
     assert.equal(await diagnostics.getAttribute('open'),null);
-    await review.getByText('Trading cost settings',{selector:'summary',exact:true}).click();
+    await costsSummary.click();
     assert.equal(await review.getByRole('spinbutton',{name:/Fees \/ side/}).inputValue(),'0.5');
     assert.equal(await review.getByRole('spinbutton',{name:/Commission \/ side/}).inputValue(),'0.25');
+    await costsSummary.click();
+    await diagnostics.locator(':scope > summary').click();
+    await review.getByText('Exact execution group match',{exact:false}).waitFor();
+    await diagnostics.locator(':scope > summary').click();
+    await stagedSummary.click();
+    await advanced.getByText(/TopstepX Orders · .*new · .*duplicate/).waitFor();
+    await stagedSummary.click();
+    await advancedSummary.click();
+    await assertQuietReview();
     await closeReview();
     await openSettings(account);
     await assertCleanSettings();
@@ -411,8 +440,14 @@ async function run() {
     await review.waitFor();
     assert.equal(await settings.count(),0);
     assert.equal(await review.getByRole('button',{name:'Choose import folder'}).count(),0);
+    await review.getByRole('button',{name:'Import to journal'}).waitFor();
+    await assertQuietReview();
+    await review.getByText('After import: 2 CSV-supported positions · Net P/L $134.00',{exact:true}).waitFor();
+    await advancedSummary.click();
     await review.getByText('7 source records · 2 journal-ready positions · Net P/L $134.00').waitFor();
     await review.getByText(/1 with reported costs · 1 with estimated costs/).waitFor();
+    await review.getByText('1 reported / 1 estimated costs',{exact:true}).waitFor();
+    await advancedSummary.click();
     await review.getByRole('button',{name:'Import to journal'}).click();
     await review.getByText(/Saved .*0 new positions/).waitFor();
     await review.getByText('These staged files are already saved. Add more files when ready.').waitFor();
@@ -493,9 +528,13 @@ async function run() {
     await review.waitFor();
     await review.getByRole('alert').getByText(/invalid.csv: Row 2: Invalid quantity.*select the corrected file/).waitFor();
     assert.equal(await review.getByRole('alert').count(),1);
+    await review.getByRole('button',{name:'Import to journal'}).waitFor();
+    await assertQuietReview();
+    await advancedSummary.click();
     assert.equal(await diagnostics.getAttribute('open'),null);
     await review.getByText('7 source records · 2 journal-ready positions · Net P/L $134.00').waitFor();
-    await review.getByRole('button',{name:'Import to journal'}).waitFor();
+    await advancedSummary.click();
+    await review.getByRole('alert').getByText(/invalid.csv: Row 2: Invalid quantity/).waitFor();
     await closeReview();
     await hiddenDetails();
     await accountTile.getByText('Review needed',{exact:true}).waitFor();
@@ -567,6 +606,23 @@ async function run() {
     // Remembered cost settings are available without opening any staged review.
     assert.equal(await settings.locator('select').filter({hasText:'Fees already include commissions'}).inputValue(),'separate');
     await closeSettings();
+    // For the usual already-saved Trades review, avoid zero-valued metrics,
+    // duplicate source/account totals and any visible technical controls.
+    quietAllSaved=true;
+    await accountTile.locator('input[type=file]').setInputFiles(tradesFile);
+    await review.getByRole('button',{name:'Import to journal'}).waitFor();
+    await assertQuietReview();
+    await review.getByText('No new positions',{exact:true}).waitFor();
+    const mainReview=review.locator('section').filter({has:page.getByRole('heading',{name:'Import review',exact:true})});
+    await mainReview.getByText('trades.csv',{exact:true}).waitFor();
+    await mainReview.getByText('Already saved',{exact:true}).waitFor();
+    assert.equal(await review.getByText(/matched with API|estimated trading costs/).count(),0);
+    const phoneReview=await review.boundingBox();
+    assert.ok(phoneReview&&phoneReview.x>=0&&phoneReview.x+phoneReview.width<=390&&phoneReview.y>=0&&phoneReview.y+phoneReview.height<=844);
+    assert.ok(await review.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Collapsed review fits mobile without horizontal overflow');
+    await review.getByRole('button',{name:'Clear preview'}).click();
+    await closeReview();
+    quietAllSaved=false;
     // Existing accounts ask only questions returned by the merged server
     // preview. Complete API evidence bypasses the question screen even for
     // Orders with no local reported costs. Closing and clearing do not write.
@@ -587,6 +643,8 @@ async function run() {
     const existingFiles=question.locator('[aria-label="Files in this import"]');
     const existingSupplement=question.locator('input[aria-label="Add Trades CSV"]');
     await question.waitFor();
+    assert.equal(await advanced.getAttribute('open'),null);
+    assert.equal(await stagedSummary.isVisible(),false);
     assert.equal(await review.getByRole('heading',{name:'Import review'}).count(),0);
     assert.equal(await question.getByRole('combobox',{name:'Trades fee interpretation'}).count(),0);
     assert.equal(await question.getByRole('button',{name:'Continue'}).isEnabled(),false);
