@@ -49,7 +49,7 @@ async function run() {
     }, {'orders.csv': orders(opening, partial, closing), 'trades.csv': trades});
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0;
-    let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false;
+    let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false;
     const otherAccount='Other saved fixture account';
     const batches=[
@@ -92,7 +92,14 @@ async function run() {
           const hasOrders=(body.files??[]).some(f=>!/trades\.csv$/.test(f.name));
           const unresolved=hasTrades&&body.feeMode==='unknown';
           const missingCosts=!apiCostsComplete&&!hasTrades&&hasOrders&&!Object.values(body.costs??{}).some(r=>r.fee!==undefined&&r.commission!==undefined);
-          if(pathname.endsWith('/preview'))ordinaryPreviews++;
+          const extraCosts=remainingMarket&&hasOrders&&!Object.entries(body.costs??{}).some(([key,r])=>JSON.parse(key)[1]==='MES'&&r.fee!==undefined&&r.commission!==undefined);
+          if(pathname.endsWith('/preview')){
+            ordinaryPreviews++;lastPreview=body;
+            if(failSupplementPreview&&hasTrades){failSupplementPreview=false;return route.fulfill({status:400,json:{error:'Supplement preview unavailable. Retry.'}});}
+          }
+          const missingIssue=contract=>({reason:'Missing Orders costs',contract,count:1,action:'Import matching Trades or set fees and commissions per side in Trading cost settings.'});
+          const issues=[...(unresolved?[{reason:'Trades fee interpretation required',contract:'MGCH5',count:1,action:'Choose whether reported fees include commissions.'}]:[]),
+            ...(missingCosts?[missingIssue('MGCH5')]:[]),...(extraCosts?[missingIssue('MESH5')]:[])];
           const hadSaved=!!savedSettings;
           const fileResults=(body.files??[]).map(f=>({filename:f.name,sourceRows:f.name==='orders.csv'?3:2,status:hadSaved?'already-saved':'new'}));
           if(pathname.endsWith('/import')){
@@ -111,8 +118,7 @@ async function run() {
             savedSettings=settings;writes++;
           }
           return route.fulfill({json:{settings,name:account,net:134,token:'fixture-token',display:account,accountId:44,scale:1,
-            positions:unresolved||missingCosts?0:2,reported:1,estimated:1,matched:1,added:hadSaved?0:1,warnings:[],fileResults,
-            issues:unresolved?[{reason:'Trades fee interpretation required',contract:'MGCH5',count:1,action:'Choose whether reported fees include commissions.'}]:missingCosts?[{reason:'Missing Orders costs',contract:'MGCH5',count:1,action:'Import matching Trades or set fees and commissions per side in Trading cost settings.'}]:[]}});
+            positions:unresolved||missingCosts||extraCosts?0:2,reported:1,estimated:1,matched:1,added:hadSaved?0:1,warnings:[],fileResults,issues}});
         }
         if(pathname==='/api/csv/topstep/batches'){
           const scope=url.searchParams.get('sourceAccount');
@@ -241,15 +247,81 @@ async function run() {
     await cancel();assert.equal(writes,0);
     await page.setViewportSize({width:1280,height:720});
     apiCostsComplete=false;
-    // A complete first import sends the exact original bytes and creates only
-    // after the final confirmation. Matching Trades supply the Orders rates.
-    await tileInput.setInputFiles([ordersFile,tradesFile,disjoint]);
+    // Supplemental Trades can answer one market while leaving another market
+    // unresolved. Keep the account and manual answer, ignore byte-identical
+    // supplements (even renamed), and ask only the remaining rate question.
+    remainingMarket=true;
+    const multiMarket=csv('two-markets.csv',orders(opening,partial,closing,
+      order('mes-open',30,'Bid','Opening',210,1).replace('MGCH5','MESH5'),
+      order('mes-close',40,'Ask','Closing',211,1).replace('MGCH5','MESH5')));
+    const supplement=wizard.locator('input[aria-label="Add Trades CSV"]');
+    const staged=wizard.locator('[aria-label="Files in this import"]');
+    const addTrades=wizard.getByRole('button',{name:'Add Trades CSV',exact:true});
+    await tileInput.setInputFiles(multiMarket);
     await detected.waitFor();
     await popup();
+    await addTrades.waitFor();
+    await staged.getByText('two-markets.csv',{exact:true}).waitFor();
+    const beforeWrong=ordinaryPreviews;
+    await supplement.setInputFiles(ordersFile);
+    await wizard.getByRole('alert').getByText(/Select a TopstepX Trades export, not Orders/).waitFor();
+    assert.equal(ordinaryPreviews,beforeWrong);
+    assert.equal(await staged.getByText('two-markets.csv',{exact:true}).count(),1);
+    await supplement.setInputFiles(csv('invalid-trades.csv','bad,header\n1,2'));
+    await wizard.getByRole('alert').getByText(/Unrecognized or ambiguous/).waitFor();
+    assert.equal(ordinaryPreviews,beforeWrong);
+    const mgc=wizard.locator('div.rounded-lg').filter({has:page.getByText('MGCH5',{exact:true})}).last();
+    const manualFee=mgc.getByRole('spinbutton',{name:'Fees / side'});
+    await manualFee.fill('0.5');
+    // Clearing a partially entered answer must allow inference, not pin an
+    // explicit unknown commission into the combined request.
+    const manualCommission=mgc.getByRole('spinbutton',{name:'Commission / side'});
+    await manualCommission.fill('0.25');
+    await manualCommission.fill('');
+    failSupplementPreview=true;
+    await supplement.setInputFiles(tradesFile);
+    await wizard.getByRole('alert').getByText(/Supplement preview unavailable/).waitFor();
+    assert.equal(await staged.getByText('trades.csv',{exact:true}).count(),0);
+    assert.equal(await manualFee.inputValue(),'0.5');
+    await supplement.setInputFiles(tradesFile);
+    await fee.waitFor();
+    await staged.getByText('trades.csv',{exact:true}).waitFor();
+    assert.equal(lastPreview.sourceAccount,account);
+    assert.deepEqual(lastPreview.files.map(f=>f.name),['two-markets.csv','trades.csv']);
+    assert.deepEqual(lastPreview.costs[JSON.stringify([account,'MGC'])],{fee:'0.5'});
+    const beforeRepeat=ordinaryPreviews;
+    await supplement.setInputFiles(csv('renamed-trades.csv',trades));
+    await wizard.getByText('These Trades files are already included.').waitFor();
+    assert.equal(ordinaryPreviews,beforeRepeat);
+    assert.equal(await staged.getByText('trades.csv',{exact:true}).count(),1);
+    await fee.selectOption('separate');
+    await popup();
+    await wizard.getByText('MESH5',{exact:true}).waitFor();
+    assert.equal(await wizard.getByRole('spinbutton').count(),2);
+    assert.equal(await wizard.getByText('MGCH5',{exact:true}).count(),0);
+    await wizard.getByRole('spinbutton',{name:'Fees / side'}).fill('0.5');
+    await wizard.getByRole('spinbutton',{name:'Commission / side'}).fill('0.25');
+    await popup();
+    await wizard.getByRole('button',{name:'Create account & import'}).waitFor();
+    assert.equal(lastPreview.feeMode,'separate');
+    assert.deepEqual(lastPreview.costs[JSON.stringify([account,'MGC'])],{fee:'0.5'});
+    assert.deepEqual(lastPreview.costs[JSON.stringify([account,'MES'])],{fee:'0.5',commission:'0.25'});
+    await cancel();assert.equal(writes,0);
+    remainingMarket=false;
+    // A complete first import starts with Orders, adds Trades from the
+    // wizard, transports the exact combined bytes, and writes only on confirm.
+    await tileInput.setInputFiles([ordersFile,disjoint]);
+    await detected.waitFor();
+    await popup();
+    await addTrades.waitFor();
+    await supplement.setInputFiles(tradesFile);
+    await fee.waitFor();
     await fee.selectOption('separate');
     await popup();
     await wizard.getByRole('button',{name:'Create account & import'}).waitFor();
     assert.equal(await wizard.getByRole('spinbutton').count(),0);
+    assert.equal(lastPreview.sourceAccount,account);
+    for(const name of ['orders.csv','disjoint.csv','trades.csv'])await wizard.getByText(name,{exact:true}).waitFor();
     assert.equal(writes,0);
     staleCreate=true;
     await wizard.getByRole('button',{name:'Create account & import'}).click();

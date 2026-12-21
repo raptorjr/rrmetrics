@@ -43,12 +43,12 @@ function prepareFiles(files,account,profile,feeMode,costs){
 function TopstepNewAccountWizard({files:initialFiles,prefs,journal,onCancel,onSaved}){
  const [selected,setSelected]=useState(initialFiles),[files,setFiles]=useState(null),[step,setStep]=useState('account');
  const [account,setAccount]=useState(''),[feeMode,setFeeMode]=useState('unknown'),[costs,setCosts]=useState({});
- const [prepared,setPrepared]=useState(null),[report,setReport]=useState(null),[questions,setQuestions]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const alive=useRef(true),picker=useRef(null),inFlight=useRef(false);
+ const [prepared,setPrepared]=useState(null),[report,setReport]=useState(null),[questions,setQuestions]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+ const alive=useRef(true),picker=useRef(null),tradesPicker=useRef(null),inFlight=useRef(false);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
  useEffect(()=>{
   let current=true;
-  setFiles(null);setError('');setAccount('');setStep('account');setPrepared(null);setReport(null);setQuestions(null);setFeeMode('unknown');setCosts({});
+  setFiles(null);setError('');setNotice('');setAccount('');setStep('account');setPrepared(null);setReport(null);setQuestions(null);setFeeMode('unknown');setCosts({});
   inspectFiles(selected).then(result=>{
    if(!current)return;
    setFiles(result);
@@ -61,14 +61,34 @@ function TopstepNewAccountWizard({files:initialFiles,prefs,journal,onCancel,onSa
  const hasTrades=files?.some(f=>f.format==='TopstepX Trades');
  const savedAccount=prefs.accounts.some(a=>a.name===account.trim());
  const validName=!!account.trim()&&account.trim().length<=250&&!/[\x00-\x1f]/.test(account.trim());
- const check=async(mode=feeMode,rates=costs)=>{
+ const check=async(mode=feeMode,rates=costs,additional=null)=>{
   if(inFlight.current||!files||!validName||savedAccount)return;
-  inFlight.current=true;setBusy(true);setError('');
+  inFlight.current=true;setBusy(true);setError('');setNotice('');
   try{
-   const next=prepareFiles(files,account.trim(),prefs.profile,mode,rates);
-   setPrepared(next);
+   let nextFiles=files;
+   if(additional){
+    // Keep the original account, files and valid answers. Bound the entire
+    // combined batch before reading, and accept only Trades from this picker.
+    if(files.length+additional.length>MAX_STAGED_FILES||files.reduce((n,f)=>n+f.raw.byteCount,0)+additional.reduce((n,f)=>n+f.size,0)>MAX_STAGED_BYTES)
+     throw Error('Choose a smaller combined CSV batch (maximum 100 files and 16 MB total).');
+    const supplements=await inspectFiles(additional);
+    if(!alive.current)return;
+    const other=supplements.find(f=>f.format!=='TopstepX Trades');
+    if(other)throw Error(other.name+': Select a TopstepX Trades export, not Orders. Your current files are unchanged.');
+    nextFiles=[...files];
+    for(const f of supplements){
+     if(!nextFiles.some(existing=>existing.raw.base64===f.raw.base64))nextFiles.push(f);
+    }
+    if(nextFiles.length===files.length){setNotice('These Trades files are already included.');return;}
+   }
+   const next=prepareFiles(nextFiles,account.trim(),prefs.profile,mode,rates);
    const result=await journal('/preview',next.batch);
    if(!alive.current)return;
+   // A supplemental file becomes part of this wizard only after a successful
+   // read-only combined preview. A rejected file or failed request leaves the
+   // previously accepted batch and questions intact.
+   if(additional)setFiles(nextFiles);
+   setPrepared(next);
    const response={batch:next.batch,result};
    setReport(response);
    // The existing server already knows whether complete API evidence can
@@ -76,8 +96,10 @@ function TopstepNewAccountWizard({files:initialFiles,prefs,journal,onCancel,onSa
    // in an Orders export.
    const feeQuestion=result.issues.some(i=>/fee interpretation|fee breakdown/i.test(i.reason));
    const costQuestion=result.issues.some(i=>/missing orders costs|orders trading costs unavailable/i.test(i.reason));
-   if(!feeQuestion&&mode==='unknown'&&result.settings.feeMode!=='unknown')setFeeMode(result.settings.feeMode);
+   // Keep an inferred interpretation as preview evidence, not an explicit
+   // answer. Additional files must allow the server to infer it afresh.
    if(feeQuestion||costQuestion)setQuestions(response);
+   else if(additional)setQuestions(null);
    setStep(feeQuestion||costQuestion?'costs':'review');
   }catch(e){if(alive.current)setError(e.message);}
   finally{inFlight.current=false;if(alive.current)setBusy(false);}
@@ -95,12 +117,26 @@ function TopstepNewAccountWizard({files:initialFiles,prefs,journal,onCancel,onSa
  const feeQuestion=!!result?.issues.some(i=>/fee interpretation|fee breakdown/i.test(i.reason));
  const costIssues=result?.issues.filter(i=>/missing orders costs|orders trading costs unavailable/i.test(i.reason))??[];
  const markets=useMemo(()=>discoverCostMarkets(prepared?.records??[]),[prepared]);
- const rates=useMemo(()=>resolveCostRates(prepared?.records??[],{feeMode,costs}),[prepared,feeMode,costs]);
+ const effectiveFeeMode=feeMode==='unknown'?(result?.settings.feeMode??'unknown'):feeMode;
+ const rates=useMemo(()=>resolveCostRates(prepared?.records??[],{feeMode:effectiveFeeMode,costs}),[prepared,effectiveFeeMode,costs]);
  const costMarkets=markets.filter(m=>m.hasOrders&&costIssues.some(i=>m.contracts.includes(i.contract)));
  const missingRate=costMarkets.some(m=>['fee','commission'].some(k=>rates.get(m.key)[k].value===null));
  const invalidRate=Object.values(costs).some(r=>Object.values(r).some(v=>configuredRate(v)===null));
  const otherNames=detected.filter(n=>n!==account.trim());
- const back=()=>{setError('');if(step==='review'&&questions){setReport(questions);setStep('costs');return;}setStep('account');setReport(null);setPrepared(null);setQuestions(null);setFeeMode('unknown');setCosts({});};
+ const changeAccount=value=>{
+  if(value.trim()!==account.trim()){setFeeMode('unknown');setCosts({});}
+  setAccount(value);setError('');setNotice('');
+ };
+ const back=()=>{setError('');setNotice('');if(step==='review'&&questions){setReport(questions);setStep('costs');return;}setStep('account');setReport(null);setPrepared(null);setQuestions(null);};
+ // An unanswered (cleared) field is not a manual override. This allows newly
+ // supplied Trades evidence to answer it while retaining every valid rate.
+ const updateCost=(key,k,v)=>setCosts(old=>{
+  const rate={...old[key]};
+  if(v==='')delete rate[k];else rate[k]=v;
+  const next={...old};
+  if(Object.keys(rate).length)next[key]=rate;else delete next[key];
+  return next;
+ });
  return <AppModal title="New CSV account" wide busy={busy} onCancel={onCancel}>
   <div className="space-y-4 text-sm">
    <nav aria-label="Import steps" className="flex flex-wrap gap-2 text-xs text-text-secondary">
@@ -116,9 +152,9 @@ function TopstepNewAccountWizard({files:initialFiles,prefs,journal,onCancel,onSa
     </div>
     {files&&<>
      <h4 className="font-semibold">Which account do these files belong to?</h4>
-     {detected.length>0?<label className="block">Topstep account<select className={field} value={account} onChange={e=>{setAccount(e.target.value);setError('');}}>
+     {detected.length>0?<label className="block">Topstep account<select className={field} value={account} disabled={busy} onChange={e=>changeAccount(e.target.value)}>
       <option value="">Choose account</option>{detected.map(n=><option key={n}>{n}</option>)}</select></label>
-     :<label className="block">Topstep account name<input className={field} list="csv-wizard-account-names" value={account} maxLength={250} placeholder="Exact Topstep account name" onChange={e=>{setAccount(e.target.value);setError('');}}/><datalist id="csv-wizard-account-names">{prefs.providerAccounts.map(n=><option key={n} value={n}/>)}</datalist></label>}
+     :<label className="block">Topstep account name<input className={field} list="csv-wizard-account-names" value={account} maxLength={250} disabled={busy} placeholder="Exact Topstep account name" onChange={e=>changeAccount(e.target.value)}/><datalist id="csv-wizard-account-names">{prefs.providerAccounts.map(n=><option key={n} value={n}/>)}</datalist></label>}
      {hasTrades?<p className="text-text-secondary">Trades files do not include an account name. Confirm that the selected account is the original Topstep account.</p>:<p className="text-text-secondary">Account name found in the Orders export.</p>}
      {otherNames.length>0&&account&&<p role="alert" className="text-warning">Only Orders for {account} will be imported. Orders for {otherNames.join(', ')} are not included.</p>}
      {savedAccount&&<p role="alert" className="text-warning">{account.trim()} already has a CSV account. Cancel and use its account tile to add files.</p>}
@@ -126,17 +162,27 @@ function TopstepNewAccountWizard({files:initialFiles,prefs,journal,onCancel,onSa
    </>}
    {step==='costs'&&<>
     <p className="font-semibold">We need a little more information to calculate trading costs.</p>
-    {feeQuestion&&<div className="space-y-2"><label className="block">Trades fee interpretation<select className={field} value={feeMode} onChange={e=>setFeeMode(e.target.value)}>
+    <div className="rounded-lg border border-border p-3 space-y-1" aria-label="Files in this import">
+     {files?.map((f,i)=><div className="flex flex-wrap justify-between gap-1" key={i}><span className="break-all">{f.name}</span><span className="text-xs text-text-secondary">{f.format}</span></div>)}
+    </div>
+    {costIssues.length>0&&<div className="rounded-lg border border-border p-3 space-y-2">
+     <p>Have a matching Trades export? Add it here to use reported costs and infer missing rates.</p>
+     <p className="text-xs text-text-secondary">Select only Trades exports from <strong>{account.trim()}</strong>. Trades files do not identify the account.</p>
+     <button type="button" className={button} disabled={busy||invalidRate} onClick={()=>tradesPicker.current?.click()}>Add Trades CSV</button>
+     <input ref={tradesPicker} aria-label="Add Trades CSV" type="file" accept=".csv,text/csv" multiple hidden onChange={e=>{const additions=Array.from(e.target.files);e.target.value='';if(additions.length)void check(feeMode,costs,additions);}}/>
+     {invalidRate&&<p className="text-xs text-warning">Correct or clear invalid rates before continuing.</p>}
+    </div>}
+    {feeQuestion&&<div className="space-y-2"><label className="block">Trades fee interpretation<select className={field} value={feeMode} disabled={busy} onChange={e=>setFeeMode(e.target.value)}>
      <option value="unknown">Choose how fees are reported</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select></label>
      <p className="text-xs text-text-secondary">Compare the Fees and Commissions columns with the total charged on your Topstep statement. RR needs to know whether adding them would count commissions twice.</p></div>}
-    {!feeQuestion&&costMarkets.length>0&&<div className="space-y-3"><p className="text-text-secondary">Enter the missing historical cost rates per contract, per side (USD). Use 0 only when the real cost was zero. Alternatively, choose matching Trades exports to supply the costs.</p>
+    {!feeQuestion&&costMarkets.length>0&&<div className="space-y-3"><p className="text-text-secondary">Or enter the missing historical cost rates per contract, per side (USD). Use 0 only when the real cost was zero.</p>
      {costMarkets.map(m=>{
       const r=rates.get(m.key),manual=costs[m.key]??{};
-      const update=(k,v)=>setCosts(old=>({...old,[m.key]:{...old[m.key],[k]:v}}));
+      const update=(k,v)=>updateCost(m.key,k,v);
       return <div key={m.key} className="rounded-lg border border-border p-3 space-y-2"><strong>{m.market}</strong><span className="ml-2 text-xs text-text-secondary">{m.contracts.join(', ')}</span>
        <div className="grid grid-cols-2 gap-2">
-        <label>Fees / side<input type="number" min="0" step="0.01" className={field} value={manual.fee??r.fee.value??''} placeholder="Unknown" onChange={e=>update('fee',e.target.value)}/></label>
-        <label>Commission / side<input type="number" min="0" step="0.01" className={field} value={manual.commission??r.commission.value??''} placeholder="Unknown" onChange={e=>update('commission',e.target.value)}/></label>
+        <label>Fees / side<input type="number" min="0" step="0.01" className={field} disabled={busy} value={manual.fee??r.fee.value??''} placeholder="Unknown" onChange={e=>update('fee',e.target.value)}/></label>
+        <label>Commission / side<input type="number" min="0" step="0.01" className={field} disabled={busy} value={manual.commission??r.commission.value??''} placeholder="Unknown" onChange={e=>update('commission',e.target.value)}/></label>
        </div></div>;
      })}
     </div>}
@@ -158,6 +204,7 @@ function TopstepNewAccountWizard({files:initialFiles,prefs,journal,onCancel,onSa
     {!result.positions&&<p role="alert" className="text-warning">No complete positions can be saved. Choose a corrected or more complete export.</p>}
    </>}
    {error&&<p role="alert" className="text-warning">{error}</p>}
+   {notice&&<p role="status" className="text-text-secondary">{notice}</p>}
    {busy&&<p role="status">Checking or saving the import…</p>}
    <div className="flex flex-wrap justify-between gap-2 pt-2 border-t border-border">
     <button type="button" className={button} onClick={onCancel} disabled={busy}>Cancel</button>
