@@ -94,7 +94,9 @@ export function importTopstepFiles(db:Db,user:string,body:any,apply=false){
   const journalBody={sourceAccount:name,records,feeMode:body.feeMode,costs:body.costs};
   const preview=importTopstep(db,user,journalBody);
   const token=hash([preview.token,batches,existingMembers.n,baseline,files.map(f=>[f.digest,f.filename,f.normalized,f.mapping,adapterVersion])]);
-  if(!apply)return {...preview,token};
+  // This describes verified file identity, not a new matching algorithm.
+  const fileResults=files.map(f=>({filename:f.filename,sourceRows:f.rows.length,status:byDigest.has(f.digest)?'already-saved':'new'}));
+  if(!apply)return {...preview,token,fileResults};
   if(body.token!==token||!preview.positions)throw Error('Preview changed or no complete positions. Review the latest preview and retry.');
   const result=importTopstep(db,user,{...journalBody,token:preview.token},true);
 
@@ -125,6 +127,6 @@ export function importTopstepFiles(db:Db,user:string,body:any,apply=false){
    addBatch.run(id,...scope,file.format,file.filename,file.digest,file.bytes,file.normalized,adapterVersion,file.mapping,file.rows.length);
    for(const row of file.rows)addMember.run(id,version(row.record,row.payload,row.digest),...scope,file.format,row.row);
   }
-  return {...result,token};
+  return {...result,token,fileResults};
  }).immediate();
 }

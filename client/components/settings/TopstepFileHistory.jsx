@@ -90,11 +90,11 @@ function FileAction({request,journal,onClose,onChanged,onRefresh}){
 }
 
 /** Metadata only; all effects and action tokens come from the scoped server preview. */
-function TopstepFileHistory({prefs,preferredAccount,revision,journal,onChanged,disabled}){
+function TopstepFileHistory({prefs,preferredAccount,lockedAccount,revision,journal,onChanged,disabled}){
  const [choice,setChoice]=useState(null),[list,setList]=useState(null),[attempt,setAttempt]=useState(0);
  const [request,setRequest]=useState(null),[notice,setNotice]=useState(null);
  const names=[...new Set(prefs.accounts.map(a=>a.name))].sort();
- const account=names.includes(choice)?choice:choice===''?'':names.includes(preferredAccount)?preferredAccount:names.length===1?names[0]:'';
+ const account=lockedAccount?(names.includes(lockedAccount)?lockedAccount:''):names.includes(choice)?choice:choice===''?'':names.includes(preferredAccount)?preferredAccount:names.length===1?names[0]:'';
  const key=JSON.stringify([prefs.profile,account,revision,attempt]);
  const refresh=()=>setAttempt(n=>n+1);
  useEffect(()=>{
@@ -117,7 +117,8 @@ function TopstepFileHistory({prefs,preferredAccount,revision,journal,onChanged,d
  return <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
   <div className="flex flex-wrap justify-between items-center gap-2"><h3 className="font-semibold">Saved CSV files</h3>{account&&<button type="button" className={button} disabled={!!request} onClick={refresh}>Refresh saved files</button>}</div>
   <p className="text-xs text-text-secondary">Saved file history is separate from this browser’s staged import. Older CSV history without file tracking remains protected.</p>
-  {names.length>0&&<label className="block text-sm">Saved files account<select className={field} value={account} disabled={!!request||disabled} onChange={e=>{setChoice(e.target.value);setNotice(null);}}>
+  {lockedAccount&&<p className="text-sm font-medium break-all">{lockedAccount}</p>}
+  {!lockedAccount&&names.length>0&&<label className="block text-sm">Saved files account<select className={field} value={account} disabled={!!request||disabled} onChange={e=>{setChoice(e.target.value);setNotice(null);}}>
    <option value="">Select account</option>{names.map(name=><option key={name} value={name}>{name}</option>)}
   </select></label>}
   {!names.length?<p className="text-sm text-text-secondary">No saved CSV accounts yet.</p>:!account?<p className="text-sm text-text-secondary">Select the account to see its files.</p>:!current?<p role="status" className="text-sm">Loading saved files…</p>:current.error?<p role="alert" className="text-sm text-warning">{current.error}</p>:!batches.length?<p className="text-sm text-text-secondary">No tracked files for this account.</p>:

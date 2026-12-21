@@ -1,4 +1,6 @@
-## CSV import — TopstepX file provenance
+## CSV import — TopstepX file provenance and account workspace
+
+- Account-centered TopstepX CSV workspace: saved account cards show scoped CSV-supported positions, tracked files, source date range and last import; new versus already-saved files are shown in the server-verified import preview; unresolved fee interpretation is inline and unchanged applied staging is marked saved. Account changes pause the prior device-local folder, protect unsaved staging, and switch retained file history. Folder handles are exact profile/account-scoped; reselect legacy unscoped folders once. No new trades, cost, reconciliation, schema or deletion rule. Tools-wide drop area remains next.
 
 - Production TopstepX preview/import now receives original CSV bytes, derives its records with the existing server-side CSV adapters, and stores per-account SHA-256 batches and source-row memberships atomically with journal changes.
 - Identical bytes (even renamed) reuse the existing batch; overlapping distinct files can support the same record. Existing pre-tracking source records are protected, not assigned invented file histories.

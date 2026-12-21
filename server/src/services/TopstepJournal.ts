@@ -21,8 +21,31 @@ const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).d
 const read=(db:Db,user:string)=>db.prepare('SELECT * FROM topstep_csv_journals WHERE user_id=?').all(user) as Journal[];
 
 export function topstepPreferences(db:Db,user:string){
+ const journals=read(db,user);
+ // Read-only CSV overview. Never infer complete calendar coverage, API-only
+ // positions, or memberships for historical records without file provenance.
+ const stats=db.prepare(`SELECT source_account_key,COUNT(*) AS files,
+  SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) AS active,MAX(imported_at) AS lastImport
+  FROM csv_import_batches WHERE user_id=? AND provider='topstepx' GROUP BY source_account_key`).all(user) as
+  {source_account_key:string;files:number;active:number;lastImport:string}[];
+ const byAccount=new Map(stats.map(s=>[s.source_account_key,s]));
+ const summaries=journals.map(j=>{
+  const records=JSON.parse(j.records_json) as RecordRow[];
+  const links=JSON.parse(j.links_json) as Record<string,Link>;
+  let start:number|null=null,end:number|null=null;
+  for(const r of records){
+   for(const time of r.format==='TopstepX Trades'?[r.entryTime,r.exitTime]:[r.createdAt,r.time]){
+    if(typeof time!=='number'||!Number.isFinite(time))continue;
+    start=start===null?time:Math.min(start,time);end=end===null?time:Math.max(end,time);
+   }
+  }
+  const file=byAccount.get(j.source_name);
+  return {name:j.source_name,positions:new Set(Object.values(links).map(l=>l.id)).size,
+   records:records.length,start,end,activeFiles:file?.active??0,removedFiles:(file?.files??0)-(file?.active??0),
+   lastImport:file?.lastImport??null,linked:!!j.connection_id};
+ });
  return {profile:user,providerAccounts:[...new Set(targets(db,user).map(t=>t.name))],acknowledged:!!db.prepare("SELECT 1 FROM csv_provider_help WHERE user_id=? AND provider='topstepx'").get(user),
-  accounts:read(db,user).map(j=>({name:j.source_name,...JSON.parse(j.settings_json)}))};
+  accounts:journals.map(j=>({name:j.source_name,...JSON.parse(j.settings_json)})),summaries};
 }
 
 // Only the original provider name is eligible. Local display names and file names

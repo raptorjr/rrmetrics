@@ -2,7 +2,7 @@ const React=require('react');
 const {createContext,useContext,useState,useRef,useEffect,useMemo}=React;
 const {MAX_BYTES,readCsvFile,createStaging,createFolderScanner}=require('../../utils/csvImportSandbox');
 const {adapters,analyze,discoverCostMarkets,resolveCostRates,reconcileTestPositions}=require('../../utils/topstepCsvAdapter');
-const {formatDateTimeEST,formatTimeEST}=require('../../utils/dateUtils');
+const {formatDateEST,formatDateTimeEST,formatTimeEST}=require('../../utils/dateUtils');
 const InfoTooltip=require('../shared/InfoTooltip');
 const CsvTestJournalPanel=require('./CsvTestJournalPanel');
 const TopstepFileHistory=require('./TopstepFileHistory');
@@ -19,8 +19,19 @@ const Context=createContext(null);
 const initial=()=>({tradesAccount:'',feeMode:'unknown',costs:{}});
 const empty={records:[],history:[],files:[]};
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
+const primary='px-4 py-2 rounded-lg bg-accent text-accent-text font-semibold text-sm disabled:opacity-40';
 const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm text-text-primary';
 const money=v=>v==null?'Unknown':v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+function FileResults({files,saved=false}){
+ if(!files?.length)return null;
+ const count=files.filter(f=>f.status==='new').length;
+ return <div className="space-y-1 text-sm">
+  <p><strong>{count}</strong> {saved?'new files saved':'new files'} · <strong>{files.length-count}</strong> already saved</p>
+  <div className="max-h-40 overflow-auto divide-y divide-border">
+   {files.map((f,i)=><div key={i} className="flex flex-wrap justify-between gap-1 py-1"><span className="break-all">{f.filename} · {f.sourceRows} rows</span><span className={f.status==='new'?'text-positive':'text-text-secondary'}>{f.status==='new'?(saved?'Saved':'New file'):'Already saved'}</span></div>)}
+  </div>
+ </div>;
+}
 function CsvSandboxProvider({children}){
  const [requested,setRequested]=useState(false);
  const [prefs,setPrefs]=useState(null),[prefsError,setPrefsError]=useState('');
@@ -38,9 +49,12 @@ function CsvSandboxProvider({children}){
  const configure=changes=>{
   const previous=configRef.current,next={...previous,...changes};
   if(store.current.snapshot().records.some(r=>r.format==='TopstepX Trades')&&next.tradesAccount!==previous.tradesAccount)return;
+  if(next.tradesAccount!==previous.tradesAccount){
+   folderEpoch.current++;scanner.current.reset();setEnabled(false);setDirectory(null);setStatus('');
+  }
   configRef.current=next;setConfig(next);
   // Only a committed account mapping retries files awaiting that setting.
-  if(next.tradesAccount?.trim()&&next.tradesAccount!==previous.tradesAccount){scanner.current.retryWaiting('account-required');void scan();void retryManual();}
+   if(next.tradesAccount?.trim()&&next.tradesAccount!==previous.tradesAccount){scanner.current.retryWaiting('account-required');void retryManual();}
  };
  const scan=async()=>{
   if(!directory||!enabled)return;
@@ -64,18 +78,33 @@ function CsvSandboxProvider({children}){
   if(requested)journal().then(data=>{
    if(!active)return;
    setPrefs(data);
+   // Even a single saved account is not proof of an account-less Trades
+   // export's ownership. A fresh workspace still requires explicit selection.
    configure({costs:Object.assign({},...data.accounts.map(a=>a.costs))});
-   return restoreCsvFolder(data.profile).then(handle=>{if(active&&alive.current&&!directory&&handle){setDirectory(handle);setStatus('Remembered folder. Configure the Trades account if needed, then resume monitoring.');}}).catch(()=>{});
   }).catch(()=>{if(active)setPrefsError('Could not load Topstep preferences. Reload before importing.');});
   return()=>{active=false;alive.current=false;epoch.current++;folderEpoch.current++;scanner.current.reset();};
  },[requested]);
+ useEffect(()=>{
+  if(!prefs?.profile||!config.tradesAccount)return;
+  let current=true;const generation=folderEpoch.current;
+  restoreCsvFolder(prefs.profile,config.tradesAccount).then(handle=>{
+   if(current&&alive.current&&generation===folderEpoch.current&&handle){setDirectory(handle);setStatus('Remembered account folder. Resume monitoring when ready.');}
+  }).catch(()=>{});
+  return()=>{current=false;};
+ },[prefs?.profile,config.tradesAccount]);
+ const refreshPreferences=async()=>{
+  try{const data=await journal();if(alive.current){setPrefs(data);setPrefsError('');}return true;}
+  catch{if(alive.current)setPrefsError('Could not refresh saved account totals. Retry refresh.');return false;}
+ };
  const choose=async()=>{
+  const account=configRef.current.tradesAccount,profile=prefs?.profile;
+  if(!account||!profile){setStatus('Choose an account before selecting its import folder.');return;}
   if(typeof window.showDirectoryPicker!=='function'){setStatus('Folder selection requires a supported browser such as Chrome or Edge on HTTPS or localhost. Use manual upload instead.');return;}
   try{
    const handle=await window.showDirectoryPicker({mode:'read',id:'rr-csv-sandbox'});
-   if(!alive.current)return;
+   if(!alive.current||configRef.current.tradesAccount!==account)return;
    scanner.current.reset();folderEpoch.current++;setDirectory(handle);setEnabled(true);setStatus('Waiting for stable files…');
-   if(prefs)rememberCsvFolder(handle,prefs.profile).catch(()=>{});
+   rememberCsvFolder(handle,profile,account).catch(()=>{});
   }catch(e){if(e.name!=='AbortError')setStatus('Folder access was not granted. Manual upload is available.');}
  };
  const retryManual=()=>{
@@ -108,17 +137,18 @@ function CsvSandboxProvider({children}){
    if(alive.current){setBusy(false);void retryManual();}
   }
  };
- const clear=()=>{manualWaiting.current.clear();epoch.current++;folderEpoch.current++;setEnabled(false);scanner.current.reset();store.current.clear();const next={...configRef.current,tradesAccount:'',feeMode:'unknown'};configRef.current=next;setConfig(next);publish();setStatus('Preview cleared. Monitoring paused; choose an account before resuming. Saved journals are unchanged.');};
+ const clear=()=>{manualWaiting.current.clear();epoch.current++;folderEpoch.current++;setEnabled(false);scanner.current.reset();store.current.clear();publish();setStatus('Preview cleared. Saved journals are unchanged. Monitoring paused.');};
  const resume=async()=>{
-  if(!directory)return;
+  if(!directory||!configRef.current.tradesAccount)return;
+  const generation=folderEpoch.current;
   try{
    if(directory.requestPermission&&await directory.requestPermission({mode:'read'})!=='granted'){setStatus('Folder access was not granted. Select the folder again.');return;}
-   if(!alive.current)return;scanner.current.reset();setEnabled(true);
+   if(!alive.current||generation!==folderEpoch.current)return;scanner.current.reset();setEnabled(true);
   }catch{setStatus('Folder access could not be restored. Select the folder again.');}
  };
  const accounts=useMemo(()=>[...new Set(snapshot.records.filter(r=>r.format==='TopstepX Orders').map(r=>r.account))].sort(),[snapshot]);
  const results=useMemo(()=>analyze(snapshot.records,config),[snapshot,config]);
- return <Context.Provider value={{setRequested,prefs,prefsError,setPrefs,snapshot,config,configure,directory,enabled,status,busy,choose,add,clear,accounts,results,pause:()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');},resume,retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider>;
+ return <Context.Provider value={{setRequested,prefs,prefsError,setPrefs,refreshPreferences,snapshot,config,configure,directory,enabled,status,busy,choose,add,clear,accounts,results,pause:()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');},resume,retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider>;
 }
 function CsvSandboxPanel({triggerReload}){
  const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false),[manualDraft,setManualDraft]=useState('');
@@ -127,20 +157,39 @@ function CsvSandboxPanel({triggerReload}){
  const {snapshot,config,configure,results,prefs,prefsError,setPrefs}=s;
  const [help,setHelp]=useState(false),[helpError,setHelpError]=useState('');
  const [choice,setChoice]=useState(''),[preview,setPreview]=useState(null),[error,setError]=useState(''),[saved,setSaved]=useState(null),[saving,setSaving]=useState(false);
+ const [savedInput,setSavedInput]=useState(null),[switchTo,setSwitchTo]=useState(null);
  const [historyRevision,setHistoryRevision]=useState(0);
  const names=useMemo(()=>[...new Set(snapshot.records.map(r=>r.account))],[snapshot.records]);
- const source=names.length===1?names[0]:names.includes(choice)?choice:'';
+ const source=config.tradesAccount?(names.includes(config.tradesAccount)?config.tradesAccount:''):names.length===1?names[0]:names.includes(choice)?choice:'';
  const options=[...new Set([...s.accounts,...(prefs?.providerAccounts||[]),...(prefs?.accounts||[]).map(a=>a.name)])];
  const confirmAccount=tradesAccount=>{
   const remembered=prefs.accounts.find(a=>a.name===tradesAccount);
   configure({tradesAccount,feeMode:remembered?.feeMode??'unknown'});
  };
+ const clearStaged=()=>{
+  setSaved(null);setSavedInput(null);setPreview(null);setError('');setChoice('');s.clear();
+ };
+ const completeSwitch=name=>{
+  clearStaged();setSaved(null);setManualAccount(false);setManualDraft('');confirmAccount(name);setSwitchTo(null);
+ };
+ const selectWorkspace=name=>{
+  if(name===config.tradesAccount&&(name||!snapshot.history.length))return;
+  if(config.tradesAccount||name===''){
+   if((snapshot.history.length||snapshot.files.length)&&!(alreadySaved&&names.length===1&&snapshot.history.every(h=>h.status==='Imported'))){setSwitchTo({name});return;}
+   completeSwitch(name);return;
+  }
+  // First mapping may resolve Trades files which are already waiting.
+  setManualAccount(false);setManualDraft('');confirmAccount(name);
+ };
  const batch=useMemo(()=>source&&prefs?{sourceAccount:source,files:snapshot.files.filter(f=>f.accounts.includes(source)).map(({name,base64})=>({name,base64})),
   profile:prefs.profile,feeMode:config.tradesAccount===source?config.feeMode:'unknown',costs:config.costs}:null,[source,prefs,snapshot.files,config]);
+ const alreadySaved=!!(batch&&savedInput&&batch.sourceAccount===savedInput.sourceAccount&&batch.profile===savedInput.profile&&
+  batch.feeMode===savedInput.feeMode&&JSON.stringify(batch.costs)===JSON.stringify(savedInput.costs)&&
+  batch.files.length===savedInput.files.length&&batch.files.every((f,i)=>f.name===savedInput.files[i].name&&f.base64===savedInput.files[i].base64));
  useEffect(()=>{
   let current=true;
   setError('');setPreview(null);
-  if(!batch)return;
+  if(!batch||alreadySaved)return;
   const timer=setTimeout(()=>journal('/preview',batch).then(result=>{
    if(!current)return;
    if(result.settings.feeMode!=='unknown'&&batch.feeMode==='unknown'&&source===config.tradesAccount){
@@ -149,17 +198,19 @@ function CsvSandboxPanel({triggerReload}){
    setPreview({batch,result});
   }).catch(e=>{if(current)setError(e.message);}),250);
   return ()=>{current=false;clearTimeout(timer);};
- },[batch]);
+ },[batch,alreadySaved]);
  const report=preview?.batch===batch?preview.result:null;
  const save=async()=>{
-  if(!report||saving)return;
+  if(!report||saving||alreadySaved)return;
   setSaving(true);setError('');
   try{
    const result=await journal('/import',{...batch,token:report.token});
    setSaved(result);
+   setSavedInput(batch);setPreview(null);
    setPrefs(old=>({...old,accounts:[...old.accounts.filter(a=>a.name!==source),{name:source,...result.settings}]}));
    setHistoryRevision(n=>n+1);
    triggerReload?.();
+   await s.refreshPreferences();
   }catch(e){setError(e.message);setPreview(null);}finally{setSaving(false);}
  };
  const dismiss=async()=>{
@@ -179,11 +230,39 @@ function CsvSandboxPanel({triggerReload}){
  const accountLocked=snapshot.records.some(r=>r.format==='TopstepX Trades');
  const useManual=manualAccount||(!options.includes(config.tradesAccount)&&!!config.tradesAccount);
  const selectedAccount=useManual?'manual':config.tradesAccount?'known:'+config.tradesAccount:'';
+ const activeAccount=config.tradesAccount||source;
+ const storedAccount=prefs.accounts.some(a=>a.name===activeAccount);
+ const summaries=new Map((prefs.summaries??[]).map(a=>[a.name,a]));
+ const costAction=(report?.issues??combined.issues).some(i=>/cost|fee/i.test(i.reason));
+ const feeNeeded=config.feeMode==='unknown'&&(report?.issues??combined.issues).some(i=>/fee interpretation/i.test(i.reason));
+ const feeControl=<label className="block text-sm">Trades fee interpretation<select className={field} value={config.feeMode} onChange={e=>configure({feeMode:e.target.value})}><option value="unknown">Not verified — show gross P/L only</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select></label>;
  return <div className="space-y-4">
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
-  <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-semibold">TopstepX CSV</h2>
+  <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">TopstepX CSV accounts</h2>
+   <div className="flex flex-wrap gap-2">
    <button className={button} type="button" onClick={()=>setHelp(true)}>Import guide</button>
+   {(activeAccount||snapshot.history.length>0)&&<button className={button} type="button" disabled={saving||s.busy} onClick={()=>selectWorkspace('')}>Add CSV account</button>}</div>
   </div>
+  {prefs.accounts.length===0&&<p className="text-sm text-text-secondary">Set up your first account below. An account is saved when its first import succeeds.</p>}
+  {prefs.accounts.length>0&&<div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3" aria-label="CSV accounts">
+   {[...prefs.accounts].sort((a,b)=>a.name.localeCompare(b.name)).map(a=>{
+    const summary=summaries.get(a.name),selected=activeAccount===a.name;
+    return <button type="button" key={a.name} aria-pressed={selected} aria-label={'Open CSV account '+a.name} disabled={saving||s.busy}
+     className={'text-left rounded-xl border p-4 space-y-2 min-w-0 '+(selected?'border-accent bg-bg-input':'border-border hover:bg-bg-input')} onClick={()=>selectWorkspace(a.name)}>
+     <div className="flex flex-wrap justify-between gap-2"><strong className="break-all">{a.name}</strong>{selected&&<span className="text-xs text-accent">Selected</span>}</div>
+     {summary?<><p className="text-xs text-text-secondary">{summary.linked?'Linked to Topstep API':'CSV journal'}</p>
+      <div className="grid grid-cols-2 gap-2"><div><p className="text-lg font-semibold">{summary.positions}</p><p className="text-xs text-text-secondary">CSV-supported positions</p></div><div><p className="text-lg font-semibold">{summary.activeFiles}</p><p className="text-xs text-text-secondary">Active files</p></div></div>
+      <p className="text-xs text-text-secondary">{summary.start!=null?'Source dates: '+formatDateEST(summary.start)+' – '+formatDateEST(summary.end):'No retained CSV records'}</p>
+      <p className="text-xs text-text-secondary">{summary.lastImport?'Last file import: '+formatDateTimeEST(summary.lastImport):'No tracked file imports'}{summary.removedFiles?' · '+summary.removedFiles+' removed':''}</p>
+     </>:<p className="text-xs text-text-secondary">Saved account · totals unavailable</p>}
+    </button>;
+   })}
+  </div>}
+  {prefsError&&<p role="alert" className="text-sm text-warning">{prefsError} <button className={button} onClick={s.refreshPreferences}>Refresh accounts</button></p>}
+  {switchTo&&<AppModal title="Switch CSV account?" onCancel={()=>setSwitchTo(null)}>
+   <p className="text-sm text-text-secondary">Switching clears the current browser preview and pauses this account's folder. Saved journal data and original files are unchanged.</p>
+   <div className="flex justify-end gap-2 mt-4"><button className={button} onClick={()=>setSwitchTo(null)}>Cancel</button><button className={primary} onClick={()=>completeSwitch(switchTo.name)}>Switch account</button></div>
+  </AppModal>}
   {(help||!prefs.acknowledged)&&<AppModal title="Import TopstepX history" onCancel={dismiss}>
    <div className="space-y-3 text-sm">
     <p><strong>Start with Trades</strong> for completed trades, gross P/L, fees and commissions. It has no account name or detailed order history. Confirm the exact Topstep account name before importing.</p>
@@ -194,20 +273,47 @@ function CsvSandboxPanel({triggerReload}){
     <button type="button" className={button} onClick={dismiss}>Got it</button>
    </div>
   </AppModal>}
-  <div className="flex flex-wrap items-center gap-2"><button type="button" className={button} onClick={s.choose}>Choose import folder</button>{s.directory&&<><span className="text-sm">{s.directory.name} · Read only</span><button type="button" className={button} onClick={s.enabled?s.pause:s.resume}>{s.enabled?'Pause monitoring':'Resume monitoring'}</button>{s.enabled&&<button type="button" className={button} onClick={s.retry}>Rescan folder</button>}</>}</div>
-  <p role="status" className="text-xs text-text-secondary">{s.status?.kind==='monitoring'?'Monitoring · '+formatTimeEST(s.status.at):s.status||'Choose a folder or drop CSV files below. Monitoring continues while navigating RR.'}</p>
-  <div className={'rounded-xl border border-dashed p-5 text-center space-y-2 '+(drag?'border-accent':'border-border')} onDragOver={e=>{e.preventDefault();setDrag(true);}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);void s.add(e.dataTransfer.files);}}>
-   <p className="font-medium">Drop TopstepX CSV files here</p><button type="button" disabled={s.busy} className={button} onClick={()=>input.current?.click()}>Select CSV files</button>
-   <input ref={input} type="file" accept=".csv,text/csv" multiple hidden onChange={e=>{void s.add(e.target.files);e.target.value='';}}/>
-  </div>
  </section>
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3">
-  <h3 className="font-semibold">Account and costs</h3>
-  <label className="block text-sm">Trades export account<select className={field} value={selectedAccount} disabled={accountLocked} onChange={e=>{const value=e.target.value;setManualAccount(value==='manual');setManualDraft('');confirmAccount(value.startsWith('known:')?value.slice(6):'');}}><option value="">Select account</option>{options.map(a=><option key={a} value={'known:'+a}>{a}</option>)}<option value="manual">Enter account manually…</option></select></label>
-  {useManual&&<div className="flex flex-wrap items-end gap-2"><label className="block text-sm flex-1">Account name<input className={field} value={accountLocked?config.tradesAccount:manualDraft||config.tradesAccount} disabled={accountLocked} onChange={e=>setManualDraft(e.target.value)} placeholder="Exact account name"/></label>{!accountLocked&&<button type="button" className={button} disabled={!manualDraft.trim()||manualDraft.trim().length>250} onClick={()=>confirmAccount(manualDraft.trim())}>Use account</button>}</div>}
-  <p className="text-xs text-text-secondary">Trades has no account name. Confirm the exact Topstep name to retry waiting files. Clear the preview to change accounts.</p>
-  <details className="space-y-3"><summary className="cursor-pointer text-sm font-medium">Trading cost settings{(report?.issues??combined.issues).some(i=>/cost|fee/i.test(i.reason))?' · action needed':''}</summary>
-  <label className="block text-sm">Trades fee interpretation<select className={field} value={config.feeMode} onChange={e=>configure({feeMode:e.target.value})}><option value="unknown">Not verified — show gross P/L only</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select></label>
+  <div className="flex flex-wrap justify-between items-center gap-2"><div><h3 className="font-semibold">{activeAccount||(prefs.accounts.length?'Choose an account or set up a new one':'Set up a CSV account')}</h3>
+   <p className="text-xs text-text-secondary">{storedAccount?'Import new files into this account':config.tradesAccount?'New account · saved on first successful import':'Choose the account, or upload an Orders export to identify it.'}</p></div></div>
+  {(!storedAccount||!config.tradesAccount)&&<div className="space-y-2">
+  <label className="block text-sm">Trades export account<select className={field} value={selectedAccount} disabled={accountLocked||saving||s.busy} onChange={e=>{const value=e.target.value;setManualAccount(value==='manual');setManualDraft('');if(value.startsWith('known:'))selectWorkspace(value.slice(6));else if(value==='')selectWorkspace('');}}><option value="">Select account</option>{options.map(a=><option key={a} value={'known:'+a}>{a}</option>)}<option value="manual">Enter account manually…</option></select></label>
+  {useManual&&<div className="flex flex-wrap items-end gap-2"><label className="block text-sm flex-1">Account name<input className={field} value={accountLocked?config.tradesAccount:manualDraft||config.tradesAccount} disabled={accountLocked||saving||s.busy} onChange={e=>setManualDraft(e.target.value)} placeholder="Exact account name"/></label>{!accountLocked&&<button type="button" className={button} disabled={!manualDraft.trim()||manualDraft.trim().length>250} onClick={()=>selectWorkspace(manualDraft.trim())}>Use account</button>}</div>}
+  <p className="text-xs text-text-secondary">Trades files do not contain an account name. Select or enter the exact Topstep account name; Orders files can identify the account automatically.</p>
+  </div>}
+  <div className="flex flex-wrap items-center gap-2"><button type="button" className={button} disabled={!config.tradesAccount||saving||s.busy} onClick={s.choose}>Choose import folder</button>{s.directory&&<><span className="text-sm">{s.directory.name} · Read only</span><button type="button" className={button} onClick={s.enabled?s.pause:s.resume}>{s.enabled?'Pause monitoring':'Resume monitoring'}</button>{s.enabled&&<button type="button" className={button} onClick={s.retry}>Rescan folder</button>}</>}</div>
+  <p role="status" className="text-xs text-text-secondary">{s.status?.kind==='monitoring'?'Monitoring · '+formatTimeEST(s.status.at):s.status||(config.tradesAccount?'Choose this account’s folder or drop CSV files. Folder monitoring stages files while RR is open.':'Choose an account to link a folder. You can still upload an Orders file.')}</p>
+  <div className={'rounded-xl border border-dashed p-5 text-center space-y-2 '+(drag?'border-accent':'border-border')} onDragOver={e=>{e.preventDefault();setDrag(true);}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);if(!saving)void s.add(e.dataTransfer.files);}}>
+   <p className="font-medium">Drop TopstepX CSV files here</p><button type="button" disabled={s.busy||saving} className={primary} onClick={()=>input.current?.click()}>Select CSV files</button>
+   <input ref={input} type="file" accept=".csv,text/csv" multiple hidden onChange={e=>{void s.add(e.target.files);e.target.value='';}}/>
+  </div>
+  {feeNeeded&&<div className="rounded-lg border border-warning p-3 space-y-2"><p className="text-sm font-semibold text-warning">Action needed · choose the fee interpretation</p>{feeControl}</div>}
+  <div className="border-t border-border pt-3 space-y-3">
+  <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Import review</h3><button type="button" className={button} disabled={saving||s.busy||!snapshot.history.length} onClick={clearStaged}>Clear preview</button></div>
+  {!snapshot.files.length&&!fileProblems.length&&<p className="text-sm text-text-secondary">No new files staged. Choose or drop files above to start.</p>}
+  {!alreadySaved&&batch&&!report&&!error&&<p role="status" className="text-sm">Checking new files against saved history…</p>}
+  {config.tradesAccount&&names.some(n=>n!==config.tradesAccount)&&<p role="alert" className="text-sm text-warning">Files also contain Orders for {names.filter(n=>n!==config.tradesAccount).join(', ')}. Only {config.tradesAccount} can be imported in this workspace; switch accounts before importing the others.</p>}
+  {!alreadySaved&&(snapshot.records.length>0||fileProblems.length>0)&&<p className="text-sm text-text-secondary">{snapshot.records.length} source records · {combined.positions.length} journal-ready positions{combined.positions.length>0?' · Net P/L $'+money(totalNet):''}</p>}
+  {!alreadySaved&&combined.positions.length>0&&<p className="text-xs text-text-secondary">{reported} with reported costs · {combined.positions.length-reported} with estimated costs. Staged totals exclude saved history not present in this tab.</p>}
+  {!batch&&combined.issues.length>0&&<div role="alert" className="space-y-2">{combined.issues.map((i,n)=><div key={n} className="text-sm text-warning"><strong>{i.account} · {i.contract}: {i.reason} ({i.count})</strong><p className="text-xs text-text-secondary">{i.action}</p></div>)}</div>}
+  {fileProblems.length>0&&<div role="alert" className="space-y-1">{fileProblems.map(h=><p key={h.name} className="text-xs text-warning break-words">{h.name}: {h.error} {h.status==='Awaiting account'?'Choose the Trades account above.':'Check the original export, then rescan or select the corrected file.'}</p>)}</div>}
+  {!config.tradesAccount&&names.length>1&&<label>Journal source<select className={field} value={source} onChange={e=>setChoice(e.target.value)}><option value="">Choose account</option>{names.map(n=><option key={n}>{n}</option>)}</select></label>}
+  {error&&<p role="alert" className="text-sm text-warning">{error} <button className={button} onClick={()=>configure({})}>Retry preview</button></p>}
+  {saved&&saved.name===activeAccount&&<div role="status" className="rounded-lg border border-border p-3 text-sm space-y-1"><p className="text-positive font-semibold">{alreadySaved?'Saved':'Last import — saved'} {saved.display} · {saved.added} new positions · {saved.matched} matched with API</p><p>{saved.positions} CSV-supported positions after import · Net P/L ${money(saved.net)}</p><FileResults files={saved.fileResults} saved/>{alreadySaved&&<p className="text-text-secondary">These staged files are already saved. Add more files when ready.</p>}{saved.issues?.map((i,n)=><p key={n} className="text-warning">{i.contract} · {i.reason} — {i.action}</p>)}{saved.warnings?.map(w=><p key={w} className="text-warning">{w}</p>)}</div>}
+  {report&&<div className="space-y-2 text-sm">
+   <p><strong>{report.display}</strong> · {report.accountId?'Topstep #'+report.accountId:'CSV journal · links to the identical Topstep account name on future sync'}{report.scale!==1?' · ×'+report.scale:''}</p>
+   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{[['New positions',report.added],['Matched with API',report.matched],['CSV-supported total',report.positions]].map(([label,count])=><div key={label} className="rounded-lg bg-bg-input p-3"><p className="text-lg font-semibold">{count}</p><p className="text-xs text-text-secondary">{label}</p></div>)}</div>
+   <FileResults files={report.fileResults}/><p className="text-xs text-text-secondary">{report.reported} reported / {report.estimated} estimated costs · Net P/L including saved CSV history ${money(report.net)}</p>
+   {!!(report.issues.length||report.warnings.length)&&<div role="alert" className="text-warning">
+    {report.issues.map((issue,i)=><p key={i}>{issue.contract} · {issue.reason} ({issue.count}) — {issue.action}</p>)}
+    {report.warnings.map(w=><p key={w}>{w}</p>)}
+   </div>}
+   <button type="button" className={primary} disabled={saving||!report.positions||s.busy||alreadySaved} onClick={save}>{saving?'Saving…':'Import to journal'}</button>
+  </div>}
+  </div>
+  <details open={costAction&&!feeNeeded?true:undefined} className="space-y-3"><summary className="cursor-pointer text-sm font-medium">Trading cost settings{costAction?' · action needed':''}</summary>
+  {!feeNeeded&&feeControl}
   <div className="space-y-2">
    <h4 className="text-sm font-medium">Trading costs by detected market</h4>
    <p className="text-xs text-text-secondary">For Orders exports only. Rates in USD per contract per side are filled from consistent Trades rows when available; edit to override. Enter 0 for an explicitly zero cost. Reported Trades costs are not changed. Rates are isolated to the selected account and market.</p>
@@ -231,25 +337,6 @@ function CsvSandboxPanel({triggerReload}){
     </div>;
    })}
   </div></details>
- </section>
- <section className="rounded-xl border border-border bg-bg-surface p-4 space-y-3">
-  <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Staged import</h3><button type="button" className={button} onClick={()=>{setManualAccount(false);setManualDraft('');setSaved(null);setChoice('');s.clear();}}>Clear preview</button></div>
-  <p className="text-sm text-text-primary">{snapshot.records.length} source records · {combined.positions.length} journal-ready positions{combined.positions.length>0?' · Net P/L $'+money(totalNet):''}</p>
-  {combined.positions.length>0&&<p className="text-xs text-text-secondary">{reported} with reported costs · {combined.positions.length-reported} with estimated costs. Staged totals exclude saved history not present in this tab.</p>}
-  {!batch&&combined.issues.length>0&&<div role="alert" className="space-y-2">{combined.issues.map((i,n)=><div key={n} className="text-sm text-warning"><strong>{i.account} · {i.contract}: {i.reason} ({i.count})</strong><p className="text-xs text-text-secondary">{i.action}</p></div>)}</div>}
-  {fileProblems.length>0&&<div role="alert" className="space-y-1">{fileProblems.map(h=><p key={h.name} className="text-xs text-warning break-words">{h.name}: {h.error} {h.status==='Awaiting account'?'Choose the Trades account above.':'Check the original export, then rescan or select the corrected file.'}</p>)}</div>}
-  {names.length>1&&<label>Journal source<select className={field} value={source} onChange={e=>setChoice(e.target.value)}><option value="">Choose account</option>{names.map(n=><option key={n}>{n}</option>)}</select></label>}
-  {error&&<p role="alert" className="text-sm text-warning">{error} <button className={button} onClick={()=>configure({})}>Retry preview</button></p>}
-  {saved&&saved.name===source&&<p role="status" className="text-sm text-positive">Saved {saved.display} · {saved.added} new positions · {saved.matched} matched with API</p>}
-  {report&&<div className="space-y-2 text-sm">
-   <p><strong>{report.display}</strong> · {report.accountId?'Topstep #'+report.accountId:'CSV journal · links to the identical Topstep account name on future sync'}{report.scale!==1?' · ×'+report.scale:''}</p>
-   <p>Including saved history · {report.added} new · {report.matched} matched with API · {report.reported} reported / {report.estimated} estimated costs · Net P/L ${money(report.net)}</p>
-   {!!(report.issues.length||report.warnings.length)&&<div role="alert" className="text-warning">
-    {report.issues.map((issue,i)=><p key={i}>{issue.contract} · {issue.reason} ({issue.count}) — {issue.action}</p>)}
-    {report.warnings.map(w=><p key={w}>{w}</p>)}
-   </div>}
-   <button type="button" className={button} disabled={saving||!report.positions||s.busy} onClick={save}>{saving?'Saving…':'Import to journal'}</button>
-  </div>}
   <details className="space-y-2"><summary className="cursor-pointer text-sm font-medium">Execution diagnostics ({results.length} contract scopes)</summary>
   {!results.length&&<p className="text-sm text-text-secondary">No accepted records.</p>}
   {results.map(r=><div key={JSON.stringify([r.account,r.contract])} className="rounded-lg border border-border p-3 space-y-2">
@@ -259,8 +346,8 @@ function CsvSandboxPanel({triggerReload}){
    <details className="text-xs"><summary className="cursor-pointer">Reconstructed positions</summary><div className="max-h-64 overflow-auto"><table className="w-full text-left"><thead><tr>{['Exit','Side','Qty','Gross','Net'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{v.completed.map((p,i)=><tr key={i} className="border-t border-border"><td>{formatDateTimeEST(p.exitTime)}</td><td>{p.direction===1?'Long':'Short'}</td><td>{p.size}</td><td>{money(p.gross)}</td><td>{money(p.net)}</td></tr>)}</tbody></table></div></details></div>)}</div>
   </div>)}</details>
  </section>
- <TopstepFileHistory key={prefs.profile} prefs={prefs} preferredAccount={source} revision={historyRevision} journal={journal} disabled={saving}
-  onChanged={()=>{setPreview(null);setSaved(null);configure({});triggerReload?.();}}/>
+ {storedAccount&&<TopstepFileHistory key={prefs.profile+':'+activeAccount} prefs={prefs} lockedAccount={activeAccount} revision={historyRevision} journal={journal} disabled={saving}
+  onChanged={()=>{setPreview(null);setSaved(null);setSavedInput(null);configure({});void s.refreshPreferences();triggerReload?.();}}/>}
  <details><summary className="cursor-pointer text-sm">Isolated test accounts</summary><CsvTestJournalPanel snapshot={snapshot} config={config} configure={configure} triggerReload={triggerReload}/></details>
  <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-2">
   <details className="space-y-2"><summary className="cursor-pointer font-semibold">Staged file history ({snapshot.history.length})</summary>
