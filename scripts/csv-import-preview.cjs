@@ -418,6 +418,19 @@ async function run() {
     await review.getByText('Includes estimated trading costs for 1 position.',{exact:true}).waitFor();
     await advancedSummary.click();
     await review.getByText('5 source records · 1 journal-ready positions · Net P/L $115.50').waitFor();
+    // All three technical disclosures are direct siblings, with identical
+    // typography and alignment, without a separate card around history.
+    const technicalRows=await advanced.locator(':scope > div > details > summary').evaluateAll(rows=>rows.map(row=>{
+      const style=getComputedStyle(row),parent=getComputedStyle(row.parentElement),box=row.getBoundingClientRect();
+      return {fontSize:style.fontSize,fontWeight:style.fontWeight,lineHeight:style.lineHeight,display:style.display,color:style.color,
+        padding:parent.padding,border:parent.borderTopWidth,x:box.x,width:box.width,height:box.height};
+    }));
+    assert.equal(technicalRows.length,3,'Cost settings, diagnostics and staged history are peers');
+    for(const row of technicalRows){
+      assert.deepEqual(row,technicalRows[0],'Technical disclosures share computed style and alignment');
+      assert.equal(row.padding,'0px');
+      assert.equal(row.border,'0px');
+    }
     assert.equal(await diagnostics.getAttribute('open'),null);
     await costsSummary.click();
     assert.equal(await review.getByRole('spinbutton',{name:/Fees \/ side/}).inputValue(),'0.5');
