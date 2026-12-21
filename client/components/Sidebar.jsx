@@ -3,6 +3,7 @@ const { useState, useRef, useEffect, useCallback } = React;
 const {createPortal}=require('react-dom');
 const Icons = require('./shared/Icons');
 const AccountSwitcher = require('./shared/AccountSwitcher');
+const {useCsvImportAvailability}=require('./settings/CsvSandbox');
 const { cn } = require('../lib/utils');
 
 const {MIN_WIDTH,COLLAPSE_THRESHOLD,MAX_WIDTH,readSidebarLayout,saveSidebarLayout,toggleSidebarLayout,snapWidth,sidebarPreviewRect}=require('../utils/sidebarLayout');
@@ -52,6 +53,7 @@ function SidebarLink({item,active,collapsed,expandedWidth,onNavigate}){
 }
 
 const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, trades, selectedAccounts, setSelectedAccounts, accountBrokers, accountMode, onAccountModeChange, replayAccounts, accountLoading, pendingDeviceRequests=0 }) => {
+  const csvImport=useCsvImportAvailability();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [width,setWidth]=useState(()=>readSidebarLayout(localStorage).width);
   const expandedWidth=useRef(readSidebarLayout(localStorage).expandedWidth);

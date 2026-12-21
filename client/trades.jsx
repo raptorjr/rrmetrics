@@ -12,7 +12,7 @@ const useDisplayPreferences=require('./utils/useDisplayPreferences');
 const {filterAccountDomain,filterReplayAccounts,splitReplayAccounts,analyticsPage,tradingPage}=require('./utils/accountScope');
 const { createRoot } = require('react-dom/client');
 const { ConfirmationProvider }=require('./components/shared/AppModal');
-const {CsvSandboxProvider}=require('./components/settings/CsvSandbox');
+const {CsvSandboxProvider,CsvImportPage}=require('./components/settings/CsvSandbox');
 require('./styles/globals.css');
 
 // Context
@@ -496,6 +496,8 @@ const App = () => {
         return null; // Stable Virtual host is rendered independently below.
       case 'settings':
         return <SettingsPage onSyncComplete={triggerReload} onNavigate={navigate} appearance={appearance} displayPreferences={displayPreferences} tags={tags} triggerReload={triggerReload} />;
+      case 'csv-import':
+        return <CsvImportPage triggerReload={triggerReload} />;
       case 'trading-diagnostics':
         return <TradingDiagnosticsPage />;
       case 'syncer':

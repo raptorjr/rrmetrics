@@ -1,4 +1,5 @@
 import {topstepPreferences} from '../services/TopstepJournal';
+import {topstepAvailability} from '../services/CsvImportAvailability';
 import {listTopstepBatches} from '../services/TopstepBatchEvidence';
 import {changeTopstepBatch} from '../services/TopstepBatchHistory';
 import {importTopstepFiles} from '../services/TopstepFileProvenance';
@@ -23,6 +24,10 @@ csv.delete('/api/csv-test/accounts/:id',requiresLogin,c=>{
 csv.get('/api/csv-test/accounts/:id/audit',requiresLogin,c=>{
  try{c.header('Cache-Control','no-store');return c.json(csvTestAudit(c.get('db'),c.get('user').id,c.req.param('id')));}
  catch(e:any){return c.json({error:e?.message??'Could not export test account.'},400);}
+});
+csv.get('/api/csv/topstep/availability',requiresLogin,c=>{
+ c.header('Cache-Control','no-store');
+ return c.json(topstepAvailability(c.get('db'),c.get('user').id));
 });
 csv.get('/api/csv/topstep',requiresLogin,c=>{
  c.header('Cache-Control','no-store');
