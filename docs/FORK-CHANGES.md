@@ -1812,3 +1812,8 @@ A stop dragged to the wrong side of the market on the phone was rejected by the 
 ### TopstepX CSV new-account wizard (2026-12-21)
 
 Owner-directed focused UI iteration: start with a dedicated New CSV account tile and file picker. A modal wizard uses the exact existing TopstepX file parser and read-only server preview to ask account identity and only unresolved cost questions, then creates the account on the explicit token-bound import. Cancelling or rejected files cannot write new journal data; existing selected account and folder staging remain separate. Synthetic browser coverage includes Trades-only and Orders-only questions, invalid/cancelled inputs, exact original bytes, stale preview retry, account selection, duplicate refusal, and prior saved-file controls. No drag-and-drop for this tile yet; existing-account wizard and Tools drop area are follow-ups. See `docs/csv-import.md` for scope and checkpoint.
+
+
+### CSV wizard supplemental Trades (2026-12-21)
+
+Owner-requested refinement: add matching Trades CSV directly in the new-account wizard when Orders costs are missing. Preserve the original files, exact account and valid entered rates, use the existing read-only preview on the combined batch, and ask only the remaining questions. Invalid, repeated, or rejected files do not reset the wizard. Original-byte transactional save remains unchanged. Extended the synthetic Chromium acceptance path; see `docs/csv-import.md`.

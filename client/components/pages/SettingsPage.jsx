@@ -13,6 +13,8 @@ const ThemeSettings=require('../settings/ThemeSettings');
 const NotificationSettings=require('../settings/NotificationSettings');
 const EconomicCalendarSettings=require('../settings/EconomicCalendarSettings');
 const {providerCategories}=require('../../utils/providerCategories');
+const {useStreamAuthority,refreshStreamAuthority}=require('../../utils/streamAuthority');
+const {liveRequest}=require('../../utils/liveAccess');
 
 const TIME_ZONE_OPTIONS = (() => {
   try {
@@ -378,7 +380,9 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
   const [activeTab, setActiveTab] = useState(()=>new URLSearchParams(location.search).get('settings')==='notifications'?'notifications':'providers');
   const [providerFilter,setProviderFilter]=useState('All');
   const [message, setMessage] = useState(null);
-  const {timeFormat,dateFormat,timeZone,developerTools}=displayPreferences.settings;
+  const {timeFormat,dateFormat,timeZone,developerTools,streamVerifiedSince}=displayPreferences.settings;
+  const streamAuthority=useStreamAuthority();
+  useEffect(()=>{if(streamVerifiedSince!=null)void refreshStreamAuthority(()=>liveRequest('stream-shadow',null,{}));},[streamVerifiedSince]);
   const displayDisabled=!displayPreferences.ready||displayPreferences.busy;
   const handleTimeFormatChange=format=>displayPreferences.save('timeFormat',format);
   const handleDateFormatChange=format=>displayPreferences.save('dateFormat',format);
@@ -1703,6 +1707,14 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
               <div className="text-text-tertiary text-xs mt-0.5">Test and diagnostic controls, such as the Automated Practice test and provider evidence</div>
             </div>
             <input type="checkbox" aria-label="Show developer tools" className="h-4 w-4" disabled={displayDisabled} checked={developerTools===true} onChange={e=>displayPreferences.save('developerTools',e.target.checked)}/>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-border">
+            <div>
+              <div className="text-text-primary text-sm font-medium">Verify Practice orders from the live stream</div>
+              <div className="text-text-tertiary text-xs mt-0.5">Confirms a native TP/SL move from the Topstep live stream instead of an extra REST read, which saves requests. Switches itself off at the first missed or late stream change found by the background check.</div>
+              {streamVerifiedSince!=null&&streamAuthority.steppedBack&&<div role="alert" className="text-xs mt-1 text-red-500">Switched off automatically: the stream was {streamAuthority.steppedBack.outcome} for a {streamAuthority.steppedBack.kind??'change'} at {new Date(streamAuthority.steppedBack.detectedAt).toLocaleString()}. REST verification is in use. Turn this off and on again to resume.</div>}
+            </div>
+            <input type="checkbox" aria-label="Verify Practice orders from the live stream" className="h-4 w-4" disabled={displayDisabled} checked={streamVerifiedSince!=null} onChange={e=>displayPreferences.save('streamVerifiedSince',e.target.checked?Date.now():null)}/>
           </div>
 
           <div className="mt-4 pt-4 border-t border-border"><ThemeSettings appearance={appearance}/></div>
