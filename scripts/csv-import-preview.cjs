@@ -49,6 +49,7 @@ async function run() {
     }, {'orders.csv': orders(opening, partial, closing), 'trades.csv': trades});
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0;
+    let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false;
     let staleApply=false,blockPreview=false;
     const otherAccount='Other saved fixture account';
     const batches=[
@@ -87,10 +88,15 @@ async function run() {
         if(['/api/csv/topstep/preview','/api/csv/topstep/import'].includes(pathname)){
           const body=route.request().postDataJSON();
           const settings={feeMode:body.feeMode,costs:body.costs};
-          const unresolved=body.feeMode==='unknown';
+          const hasTrades=(body.files??[]).some(f=>/trades\.csv$/.test(f.name));
+          const hasOrders=(body.files??[]).some(f=>!/trades\.csv$/.test(f.name));
+          const unresolved=hasTrades&&body.feeMode==='unknown';
+          const missingCosts=!apiCostsComplete&&!hasTrades&&hasOrders&&!Object.values(body.costs??{}).some(r=>r.fee!==undefined&&r.commission!==undefined);
+          if(pathname.endsWith('/preview'))ordinaryPreviews++;
           const hadSaved=!!savedSettings;
           const fileResults=(body.files??[]).map(f=>({filename:f.name,sourceRows:f.name==='orders.csv'?3:2,status:hadSaved?'already-saved':'new'}));
           if(pathname.endsWith('/import')){
+            if(staleCreate){staleCreate=false;return route.fulfill({status:400,json:{error:'Preview changed or no complete positions. Review the latest preview and retry.'}});}
             if(body.token!=='fixture-token'||body.sourceAccount!==account||body.profile!=='fixture'||body.records!==undefined||body.files?.length!==3)errors.push('Invalid journal request');
             // Both native File objects from the mocked folder and a manual upload
             // must transport their actual bytes, not collapsed browser records.
@@ -105,8 +111,8 @@ async function run() {
             savedSettings=settings;writes++;
           }
           return route.fulfill({json:{settings,name:account,net:134,token:'fixture-token',display:account,accountId:44,scale:1,
-            positions:unresolved?0:2,reported:1,estimated:1,matched:1,added:hadSaved?0:1,warnings:[],fileResults,
-            issues:unresolved?[{reason:'Trades fee interpretation required',contract:'MGCH5',count:1,action:'Choose whether reported fees include commissions.'}]:[]}});
+            positions:unresolved||missingCosts?0:2,reported:1,estimated:1,matched:1,added:hadSaved?0:1,warnings:[],fileResults,
+            issues:unresolved?[{reason:'Trades fee interpretation required',contract:'MGCH5',count:1,action:'Choose whether reported fees include commissions.'}]:missingCosts?[{reason:'Missing Orders costs',contract:'MGCH5',count:1,action:'Import matching Trades or set fees and commissions per side in Trading cost settings.'}]:[]}});
         }
         if(pathname==='/api/csv/topstep/batches'){
           const scope=url.searchParams.get('sourceAccount');
@@ -155,42 +161,125 @@ async function run() {
     await page.getByRole('note').getByText(/Use Trades for completed positions and reported costs/).waitFor();
     const open=()=>page.getByRole('button',{name:'Open CSV import'}).click();
     await open();
-    await page.getByRole('dialog',{name:'Import TopstepX history'}).waitFor();
+    const tile=page.locator('[aria-label="CSV accounts"]').locator('div').filter({has:page.getByRole('heading',{name:'New CSV account',exact:true})}).last();
+    const tileInput=tile.locator('input[type=file]');
+    const wizard=page.getByRole('dialog',{name:'New CSV account'});
+    const alerts=page.getByRole('alert');
+    const popup=()=>wizard.getByRole('button',{name:'Continue',exact:true}).click();
+    const cancel=async()=>{await wizard.getByRole('button',{name:'Cancel',exact:true}).click();await wizard.waitFor({state:'hidden'});};
+    const csv=(name,content)=>({name,mimeType:'text/csv',buffer:Buffer.from(content)});
+    const ordersFile=csv('orders.csv',orders(opening,partial,closing)),tradesFile=csv('trades.csv',trades);
+    const disjoint=csv('disjoint.csv',orders(order('short',30,'Ask','Opening',210,1),order('cover',40,'Bid','Closing',208,1)));
+    // The new-account tile is the initial action: no account mapping, guide
+    // modal, folder picker or generic staging view interrupts the file picker.
+    await tile.getByRole('button',{name:'Select CSV file',exact:true}).waitFor();
+    assert.equal(await page.getByRole('dialog').count(),0);
+    assert.equal(await page.getByRole('button',{name:'Choose import folder'}).count(),0);
+    assert.equal(await page.getByRole('combobox',{name:'Trades export account'}).count(),0);
+    await page.getByRole('button',{name:'Import guide'}).click();
     await page.getByRole('button',{name:'Got it'}).click();
     await page.getByRole('dialog').waitFor({state:'hidden'});
     assert.equal(acknowledged,true);
+    // Unrecognized/malformed files and cancellation create no account.
+    await tileInput.setInputFiles(csv('invalid.csv','bad,header\n1,2'));
+    await wizard.getByRole('alert').getByText(/Unrecognized or ambiguous/).waitFor();
+    assert.equal(await wizard.getByRole('button',{name:'Continue'}).isEnabled(),false);
+    await cancel();
+    assert.equal(writes,0);assert.equal(ordinaryPreviews,0);
+    // Orders with several account names requires an explicit partition choice;
+    // the user must see which other records are excluded.
+    await tileInput.setInputFiles(csv('mixed.csv',orders(opening,order('other',10,'Bid','Opening',200,1,otherAccount))));
+    const mixed=wizard.getByRole('combobox',{name:'Topstep account',exact:true});
+    await mixed.waitFor();
+    assert.equal(await mixed.inputValue(),'');
+    assert.equal(await wizard.getByRole('button',{name:'Continue'}).isEnabled(),false);
+    await mixed.selectOption(account);
+    await wizard.getByRole('alert').getByText(/Orders for Other saved fixture account are not included/).waitFor();
+    await cancel();assert.equal(writes,0);assert.equal(ordinaryPreviews,0);
+    // Account-less Trades never inherits a known provider account.
+    await tileInput.setInputFiles(tradesFile);
+    const tradeAccount=wizard.getByLabel('Topstep account name');
+    await tradeAccount.waitFor();
+    assert.equal(await tradeAccount.inputValue(),'');
+    assert.equal(await wizard.getByRole('button',{name:'Continue'}).isEnabled(),false);
+    await tradeAccount.fill(account);
+    await popup();
+    const fee=wizard.getByRole('combobox',{name:'Trades fee interpretation'});
+    await fee.waitFor();
+    assert.equal(await wizard.getByRole('button',{name:'Continue'}).isEnabled(),false);
+    await fee.selectOption('separate');
+    await popup();
+    await wizard.getByRole('button',{name:'Create account & import'}).waitFor();
+    await cancel();assert.equal(writes,0);
+    // Orders identify the account, without asking about irrelevant Trades fees.
+    // Server missing-cost evidence triggers only the historical rate questions.
+    await tileInput.setInputFiles(ordersFile);
+    const detected=wizard.getByRole('combobox',{name:'Topstep account'});
+    await detected.waitFor();
+    assert.equal(await detected.inputValue(),account);
+    await popup();
+    const feeRate=wizard.getByRole('spinbutton',{name:'Fees / side'});
+    await feeRate.waitFor();
+    assert.equal(await wizard.getByRole('combobox',{name:'Trades fee interpretation'}).count(),0);
+    assert.equal(await wizard.getByRole('button',{name:'Continue'}).isEnabled(),false);
+    await feeRate.fill('0.5');
+    await wizard.getByRole('spinbutton',{name:'Commission / side'}).fill('0.25');
+    await popup();
+    await wizard.getByRole('button',{name:'Create account & import'}).waitFor();
+    await cancel();assert.equal(writes,0);
+    // Complete API cost evidence means the Orders wizard skips all cost questions.
+    apiCostsComplete=true;
+    await page.setViewportSize({width:390,height:844});
+    await tileInput.setInputFiles(ordersFile);
+    await detected.waitFor();
+    await popup();
+    await wizard.getByRole('button',{name:'Create account & import'}).waitFor();
+    assert.equal(await wizard.getByRole('spinbutton').count(),0);
+    assert.equal(await wizard.getByRole('combobox',{name:'Trades fee interpretation'}).count(),0);
+    const rect=await wizard.boundingBox();
+    assert.ok(rect&&rect.x>=0&&rect.x+rect.width<=390&&rect.y>=0&&rect.y+rect.height<=844);
+    await cancel();assert.equal(writes,0);
+    await page.setViewportSize({width:1280,height:720});
+    apiCostsComplete=false;
+    // A complete first import sends the exact original bytes and creates only
+    // after the final confirmation. Matching Trades supply the Orders rates.
+    await tileInput.setInputFiles([ordersFile,tradesFile,disjoint]);
+    await detected.waitFor();
+    await popup();
+    await fee.selectOption('separate');
+    await popup();
+    await wizard.getByRole('button',{name:'Create account & import'}).waitFor();
+    assert.equal(await wizard.getByRole('spinbutton').count(),0);
+    assert.equal(writes,0);
+    staleCreate=true;
+    await wizard.getByRole('button',{name:'Create account & import'}).click();
+    await wizard.getByRole('alert').getByText(/Preview changed/).waitFor();
+    assert.equal(writes,0);
+    await wizard.getByRole('button',{name:'Retry preview'}).click();
+    await wizard.getByRole('button',{name:'Create account & import'}).click();
+    await wizard.waitFor({state:'hidden'});
+    await page.getByText(/Created .*1 new positions/).waitFor();
+    assert.equal(writes,1);
+    // Existing-account staging still supports a watched folder + manual file,
+    // checks overlapping evidence and transports actual original file bytes.
     const folder=page.getByRole('button',{name:'Choose import folder'});
-    const alerts=page.getByRole('alert');
-    const mapping=page.getByRole('combobox',{name:'Trades export account'});
-    assert.equal(await folder.isEnabled(),false);
-    await mapping.selectOption('known:'+account);
     await folder.click();
     await page.getByText('Synthetic CSV folder · Read only').waitFor();
-    await page.getByText(/5 source records · 0 journal-ready positions/).waitFor();
-    assert.equal(await mapping.isEnabled(), false);
-    await alerts.getByText(/Choose whether reported fees include commissions/).waitFor();
-    const diagnostics = page.locator('details').filter({has: page.locator('summary', {hasText: 'Execution diagnostics'})});
-    assert.equal(await diagnostics.getAttribute('open'), null);
-
-    await page.getByText('Action needed · choose the fee interpretation').waitFor();
-    await page.getByRole('combobox',{name:'Trades fee interpretation'}).selectOption('separate');
-    await page.getByText(/Trading cost settings/, {selector:'summary'}).click();
-    assert.equal(await page.getByRole('spinbutton', {name: /Fees \/ side/}).inputValue(), '0.5');
-    assert.equal(await page.getByRole('spinbutton', {name: /Commission \/ side/}).inputValue(), '0.25');
+    await page.getByText(/5 source records · 1 journal-ready positions/).waitFor();
+    const diagnostics=page.locator('details').filter({has:page.locator('summary',{hasText:'Execution diagnostics'})});
+    assert.equal(await diagnostics.getAttribute('open'),null);
+    await page.getByText(/Trading cost settings/,{selector:'summary'}).click();
+    assert.equal(await page.getByRole('spinbutton',{name:/Fees \/ side/}).inputValue(),'0.5');
+    assert.equal(await page.getByRole('spinbutton',{name:/Commission \/ side/}).inputValue(),'0.25');
     await page.getByText('5 source records · 1 journal-ready positions · Net P/L $115.50').waitFor();
-
-    const manual = page.locator('input[type=file]');
-    const upload = (name, content) => manual.setInputFiles({name, mimeType: 'text/csv', buffer: Buffer.from(content)});
-    await upload('disjoint.csv', orders(
-      order('short', 30, 'Ask', 'Opening', 210, 1),
-      order('cover', 40, 'Bid', 'Closing', 208, 1)
-    ));
+    const manual=page.locator('input[type=file]').last();
+    const upload=(name,content)=>manual.setInputFiles(csv(name,content));
+    await manual.setInputFiles(disjoint);
     await page.getByText('7 source records · 2 journal-ready positions · Net P/L $134.00').waitFor();
     await page.getByText(/1 with reported costs · 1 with estimated costs/).waitFor();
-    assert.equal(writes,0);
     await page.getByRole('button',{name:'Import to journal'}).click();
-    await page.getByText(/Saved .*1 new positions/).waitFor();
-    assert.equal(writes,1);
+    await page.getByText(/Saved .*0 new positions/).waitFor();
+    assert.equal(writes,2);
     // Saved history is server-backed and independently scoped, with explicit
     // preview and confirmation; a cancelled/blocked/stale preview cannot write.
     const savedFiles=page.locator('section').filter({has:page.getByRole('heading',{name:'Saved CSV files'})});
@@ -272,24 +361,20 @@ async function run() {
     await accountCard.click();
     await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Clear preview'}).isEnabled(),false);
-    await page.getByRole('button',{name:'Add CSV account'}).click();
-    await upload('manual-trades.csv', trades);
-    await alerts.getByText(/manual-trades.csv: .*Choose the Trades account above/).waitFor();
-    await upload('still-invalid.csv', orders(order('bad', 50, 'Bid', 'Opening', 201, 0)));
-    await alerts.getByText(/still-invalid.csv: Row 2: Invalid quantity/).waitFor();
-    await mapping.selectOption('manual');
-    await page.getByRole('textbox', {name: 'Account name'}).fill(account);
-    await page.getByRole('button', {name: 'Use account'}).click();
-    await alerts.getByText(/manual-trades.csv: .*Choose the Trades account above/).waitFor({state: 'hidden'});
-    await page.getByText(/2 source records · 1 journal-ready positions/).waitFor();
-    await mapping.waitFor({state:'hidden'});
-    assert.equal(await alerts.getByText(/still-invalid.csv: Row 2: Invalid quantity/).count(), 1);
-    assert.equal(await diagnostics.getAttribute('open'), null);
+    // A new-account attempt cannot silently relabel an existing account.
+    await tileInput.setInputFiles(tradesFile);
+    await tradeAccount.fill(account);
+    await wizard.getByRole('alert').getByText(/already has a CSV account/).waitFor();
+    assert.equal(await wizard.getByRole('button',{name:'Continue'}).isEnabled(),false);
+    await cancel();
+    assert.equal(await accountCard.getAttribute('aria-pressed'),'true');
+    assert.equal(await page.getByRole('button',{name:'Clear preview'}).isEnabled(),false);
+    assert.equal(writes,2);
     await page.reload();
     await open();
-    await page.getByRole('button',{name:'Choose import folder'}).waitFor();
+    await tile.getByRole('button',{name:'Select CSV file',exact:true}).waitFor();
     assert.equal(await page.getByRole('dialog').count(),0);
-    assert.equal(await mapping.inputValue(),'');
+    assert.equal(await page.getByRole('button',{name:'Choose import folder'}).count(),0);
     await page.setViewportSize({width:390,height:844});
     await otherCard.click();
     await savedFiles.getByText('No tracked files for this account.').waitFor();
@@ -299,7 +384,7 @@ async function run() {
     assert.equal(await page.locator('select').filter({hasText:'Fees already include commissions'}).inputValue(),'separate');
     await page.getByRole('button',{name:'Import guide'}).click();
     await page.getByRole('dialog').waitFor();
-    assert.equal(writes,1);
+    assert.equal(writes,2);
     assert.deepEqual(errors, []);
   } finally {
     try { await browser?.close(); }
