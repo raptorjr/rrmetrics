@@ -155,7 +155,7 @@ export function ignoreTopstepPendingFile(db:Db,user:string,body:any,config=csvFo
 }
 function signature(st:fs.Stats){return [st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs].join(':');}
 function regular(st:fs.Stats){return st.isFile()&&!st.isSymbolicLink()&&st.nlink===1;}
-async function readStable(config:RootConfig,w:Watch,folder:string,entry:Entry){
+async function readStable(config:RootConfig,w:Watch,folder:string,entry:Entry,readLimit=entry.size){
  const name=entry.name,target=path.join(folder,name);
  if(!csvName(name)||!samePath(await watchedPath(config,w),folder)||!samePath(await fsp.realpath(target),target))return null;
  const pre=await fsp.lstat(target);
@@ -165,7 +165,7 @@ async function readStable(config:RootConfig,w:Watch,folder:string,entry:Entry){
  try{
   const opened=await handle.stat();
   if(!regular(opened)||signature(opened)!==entry.signature)return null;
-  const buffer=Buffer.alloc(entry.size);
+  const buffer=Buffer.alloc(Math.min(entry.size,readLimit));
   let offset=0;
   while(offset<buffer.length){
    const {bytesRead}=await handle.read(buffer,offset,buffer.length-offset,offset);
@@ -177,6 +177,48 @@ async function readStable(config:RootConfig,w:Watch,folder:string,entry:Entry){
      !samePath(await watchedPath(config,w),folder)||!samePath(await fsp.realpath(target),target))return null;
   return buffer;
  }finally{await handle.close();}
+}
+// This diagnostic does not advance polling observations, parse CSVs, touch
+// journal/queue state or create files. Only the already-enrolled path can be
+// tested (including a paused watch); the request never supplies a path.
+const activeFolderTests=new Set<string>();
+export async function testTopstepFolderAccess(db:Db,user:string,body:any,config=csvFolderRoot()){
+ if(body?.profile!==user||!validAccount(body.sourceAccount)||!accountExists(db,user,body.sourceAccount))
+  throw Error('Choose an existing CSV account.');
+ const account:string=body.sourceAccount;
+ const w=readWatch(db,user,account);
+ const outcome=(state:'not-configured'|'unavailable',message:string)=>({profile:user,account,state,message});
+ if(!w)return outcome('not-configured','No background folder configured.');
+ const key=JSON.stringify(scope(w));
+ if(activeFolderTests.size>=4||activeFolderTests.has(key))return outcome('unavailable','Folder test is busy. Try again shortly.');
+ activeFolderTests.add(key);
+ try{
+  const folder=await watchedPath(config,w),candidates:(Entry&{modified:number})[]=[];
+  let entries=0,csvCount=0,excluded=0;
+  for await(const dirent of await fsp.opendir(folder)){
+   if(++entries>MAX_ENTRIES)return outcome('unavailable','Folder contains too many entries. Move older files elsewhere.');
+   if(!csvName(dirent.name))continue;
+   csvCount++;
+   const st=await fsp.lstat(path.join(folder,dirent.name)).catch(()=>null);
+   if(!st||!regular(st)||st.size<1||st.size>MAX_BYTES){excluded++;continue;}
+   candidates.push({name:dirent.name,signature:signature(st),size:st.size,modified:st.mtimeMs});
+  }
+  const samples:{name:string;readable:boolean}[]=[];
+  for(const entry of candidates.sort((a,b)=>b.modified-a.modified||a.name.localeCompare(b.name)).slice(0,3)){
+   // Exercise the same regular-file and stable-identity checks as the monitor,
+   // but only read one byte per sample; no content returned to the client.
+   const bytes=await readStable(config,w,folder,entry,1).catch(()=>null);
+   samples.push({name:entry.name,readable:bytes?.length===1});
+  }
+  const latest=readWatch(db,user,account);
+  if(!latest||latest.folder_key!==w.folder_key||latest.root_key!==w.root_key||!accountExists(db,user,account)||
+     !samePath(await watchedPath(config,w),folder))return outcome('unavailable','Background folder changed. Check its settings and try again.');
+  return {profile:user,account,state:'reachable' as const,csvCount,excluded,samples};
+ }catch(e:any){
+  return outcome('unavailable',e?.message==='CSV import root changed. Re-enable the background folder to approve it.'?e.message:
+   e?.code==='EACCES'||e?.code==='EPERM'?'RR backend cannot read this folder. Check its permissions.':
+   'RR backend cannot reach this folder. Check its location, mount and permissions.');
+ }finally{activeFolderTests.delete(key);}
 }
 function classify(w:Watch,bytes:Buffer):{kind:Pending['kind'];message:string|null}{
  try{

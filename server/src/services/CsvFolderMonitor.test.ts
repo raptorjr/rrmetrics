@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import Database from 'better-sqlite3';
-import {createCsvFolderMonitor,saveTopstepFolderWatch,listTopstepFolderWatches,readTopstepPendingFiles,ignoreTopstepPendingFile} from './CsvFolderMonitor';
+import {createCsvFolderMonitor,saveTopstepFolderWatch,listTopstepFolderWatches,readTopstepPendingFiles,ignoreTopstepPendingFile,testTopstepFolderAccess} from './CsvFolderMonitor';
 import {importTopstepFiles} from './TopstepFileProvenance';
 import {saveTopstepAvailability} from './CsvImportAvailability';
 
@@ -164,4 +164,41 @@ test('manual import of a pending snapshot uses ordinary provenance and queue cle
  await monitor.poll();
  assert.equal(count(db,'csv_folder_pending_files'),0);
  assert.equal(count(db,'csv_import_batches'),3);
+}));
+
+test('folder access test checks only the scoped enrolled directory and never imports or changes watches/files',()=>withFixture(async(db,root,dir)=>{
+ const test=(user='owner',extra={})=>testTopstepFolderAccess(db,user,{profile:user,sourceAccount:account,...extra},root);
+ assert.equal((await test()).state,'not-configured');
+ assert.equal(fs.existsSync(root.directory),false);
+ await assert.rejects(()=>test('other',{profile:'owner'}),/existing CSV account/);
+ await assert.rejects(()=>test('owner',{sourceAccount:'not an account'}),/existing CSV account/);
+ await saveTopstepFolderWatch(db,'owner',body(account),root);
+ await saveTopstepFolderWatch(db,'owner',body(account,false),root);
+ const folder=watch(db,root).folder;
+ const empty=await test();
+ assert.deepEqual(empty,{profile:'owner',account,state:'reachable',csvCount:0,excluded:0,samples:[]});
+ // Newest files are sampled. Empty, hidden, non-CSV and unsafe links cannot
+ // be reported as readable CSV source files.
+ fs.writeFileSync(path.join(folder,'old.csv'),laterOrders);
+ fs.utimesSync(path.join(folder,'old.csv'),new Date(1000),new Date(1000));
+ fs.writeFileSync(path.join(folder,'new.csv'),trades);
+ fs.writeFileSync(path.join(folder,'empty.csv'),'');
+ fs.writeFileSync(path.join(folder,'.hidden.csv'),trades);
+ fs.writeFileSync(path.join(folder,'notes.txt'),'notes');
+ fs.mkdirSync(path.join(folder,'nested'));
+ fs.writeFileSync(path.join(folder,'nested','nested.csv'),trades);
+ fs.symlinkSync(path.join(folder,'new.csv'),path.join(folder,'link.csv'));
+ const before=JSON.stringify(db.prepare('SELECT * FROM csv_folder_watches').all()),names=fs.readdirSync(folder);
+ const result=await test('owner',{path:dir});
+ assert.deepEqual(result,{profile:'owner',account,state:'reachable',csvCount:4,excluded:2,samples:[{name:'new.csv',readable:true},{name:'old.csv',readable:true}]});
+ assert.equal((await test('other',{path:folder})).state,'not-configured');
+ assert.equal(JSON.stringify(db.prepare('SELECT * FROM csv_folder_watches').all()),before);
+ assert.equal(count(db,'csv_import_batches'),2);assert.equal(count(db,'csv_folder_pending_files'),0);
+ assert.deepEqual(fs.readdirSync(folder),names);assert.equal(fs.readFileSync(path.join(folder,'new.csv'),'utf8'),trades);
+ const changed={directory:path.join(dir,'changed'),create:true};fs.mkdirSync(changed.directory);
+ const moved=await testTopstepFolderAccess(db,'owner',body(account),changed);
+ assert.equal(moved.state,'unavailable');assert.ok('message' in moved);assert.match(moved.message,/root changed/);
+ fs.renameSync(folder,folder+'-moved');
+ assert.equal((await test()).state,'unavailable');
+ assert.equal(fs.existsSync(folder),false,'A test never recreates a missing folder');
 }));

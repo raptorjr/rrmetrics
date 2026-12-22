@@ -10,6 +10,7 @@ const TopstepFileHistory=require('./TopstepFileHistory');
 const TopstepNewAccountWizard=require('./TopstepNewAccountWizard');
 const TopstepDropDestination=require('./TopstepDropDestination');
 const TopstepBackgroundFolder=require('./TopstepBackgroundFolder');
+const TopstepFolderAccess=require('./TopstepFolderAccess');
 const {TopstepImportQuestions,importQuestions}=require('./TopstepImportQuestions');
 const {restoreCsvFolder,rememberCsvFolder}=require('../../utils/csvFolderPermission');
 const {AppModal,useConfirm}=require('../shared/AppModal');
@@ -498,6 +499,9 @@ function CsvSandboxPanel({triggerReload}){
   {s.status&&!(typeof s.status==='string'&&s.status.startsWith('Preview cleared.'))&&<p role="status" className="text-xs text-text-secondary">{s.status?.kind==='monitoring'?'Monitoring · '+formatTimeEST(s.status.at):s.status}</p>}
   <TopstepBackgroundFolder watch={folderByAccount.get(activeAccount)} loading={folderLoading} busy={folderBusy||saving||s.busy} error={folderActionError||folderError}
    onEnable={enabled=>changeFolder(activeAccount,enabled)} onReview={digests=>reviewBackground(activeAccount,digests)} onIgnore={pending=>ignorePending(activeAccount,pending)} onRetry={()=>{setFolderActionError('');void refreshFolders();}}/>
+  {storedAccount&&<TopstepFolderAccess profile={prefs.profile} account={activeAccount} directory={s.directory} serverFolder={folderByAccount.get(activeAccount)?.folder}
+    disabled={folderLoading||folderBusy||saving||s.busy} testServer={()=>journal('/folders/test',{profile:prefs.profile,sourceAccount:activeAccount})}/>}
+
   </section>
  );
  const renderStagedTotals=()=>(

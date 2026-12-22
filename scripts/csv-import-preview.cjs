@@ -33,7 +33,7 @@ async function run() {
         if (options.mode !== 'read') throw Error('Unexpected folder permission mode');
         return {
           name: 'Synthetic CSV folder',
-          async queryPermission() { return 'granted'; },
+          async queryPermission() { return window.__folderPermission || 'granted'; },
           async *entries() {
             for (const [name, contents] of Object.entries(files)) {
               yield [name, {
@@ -52,7 +52,7 @@ async function run() {
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
-    let backgroundWatches=[],folderWrites=0,backgroundReads=0,ignoredPending=0;
+    let backgroundWatches=[],folderWrites=0,backgroundReads=0,ignoredPending=0,folderTests=0,folderTestState='reachable';
     const backgroundDigest='a'.repeat(64),invalidDigest='b'.repeat(64);
     const pendingRows=()=>[
       {digest:backgroundDigest,filename:'background-trades.csv',bytes:Buffer.byteLength(trades),reviewable:true,status:'review',message:'Import needs review.',firstSeen:'2026-07-02T22:31:00Z'},
@@ -94,6 +94,15 @@ async function run() {
         }
         if(pathname==='/api/csv/topstep/folders'){
           return route.fulfill({json:{profile:'fixture',watches:backgroundWatches}});
+        }
+        if(pathname==='/api/csv/topstep/folders/test'){
+          const body=route.request().postDataJSON();folderTests++;
+          if(body.profile!=='fixture'||![account,otherAccount].includes(body.sourceAccount)||Object.keys(body).length!==2)errors.push('Invalid folder test scope');
+          const info={profile:'fixture',account:body.sourceAccount};
+          if(!backgroundWatches.some(w=>w.account===body.sourceAccount))return route.fulfill({json:{...info,state:'not-configured',message:'No background folder configured.'}});
+          if(folderTestState==='unavailable')return route.fulfill({json:{...info,state:'unavailable',message:'RR backend cannot reach this folder. Check its location, mount and permissions.'}});
+          if(folderTestState==='empty')return route.fulfill({json:{...info,state:'reachable',csvCount:0,excluded:0,samples:[]}});
+          return route.fulfill({json:{...info,state:'reachable',csvCount:1,excluded:0,samples:[{name:'background-trades.csv',readable:true}]}});
         }
         if(pathname==='/api/csv/topstep/folders/configure'){
           const body=route.request().postDataJSON();
@@ -558,9 +567,24 @@ async function run() {
       await info.click();
       assert.equal(await settings.getByRole('note').count(),0);
     }
+    const testAccess=settings.getByRole('button',{name:'Test folder access',exact:true});
+    const accessResults=settings.getByRole('status',{name:'Folder access results'});
+    assert.equal(await accessResults.count(),0,'No persistent extra diagnostics before testing');
+    await testAccess.click();
+    await accessResults.getByText('No browser folder selected.',{exact:true}).waitFor();
+    await accessResults.getByText('No background folder configured.',{exact:true}).waitFor();
+    assert.equal(folderTests,1);
     const folder=settings.getByRole('button',{name:'Choose import folder'});
     await folder.click();
     await settings.getByText('Synthetic CSV folder · Read only').waitFor();
+    await accessResults.waitFor({state:'hidden'});
+    await testAccess.click();
+    await accessResults.getByText('Folder reachable · 2 CSV files found',{exact:true}).waitFor();
+    await accessResults.getByText('No background folder configured.',{exact:true}).waitFor();
+    assert.equal(await accessResults.getByText('Readable',{exact:true}).count(),2);
+    assert.equal(await accessResults.getByText('orders.csv',{exact:true}).count(),1);
+    assert.equal(await accessResults.getByText('trades.csv',{exact:true}).count(),1);
+    assert.equal(folderTests,2);assert.equal(writes,1);
     await closeSettings();
     await hiddenDetails();
     await accountTile.getByText('Import review pending',{exact:true}).waitFor();
@@ -573,6 +597,12 @@ async function run() {
     await accountTile.getByText('Import review pending',{exact:true}).waitFor();
     await openSettings(account);
     await settings.getByRole('button',{name:'Resume monitoring'}).waitFor();
+    await page.evaluate(()=>window.__folderPermission='prompt');
+    await testAccess.click();
+    await accessResults.getByText(/Read permission is not granted/).waitFor();
+    await accessResults.getByText('No background folder configured.',{exact:true}).waitFor();
+    await page.evaluate(()=>delete window.__folderPermission);
+    assert.equal(folderTests,3);
     await closeSettings();
     await openReview();
     await review.getByRole('button',{name:'Import to journal'}).waitFor();
@@ -1032,6 +1062,21 @@ async function run() {
     await enableDialog.getByRole('button',{name:'Enable',exact:true}).click();
     await settings.getByText('Folder: /rr-data/csv-import/profile-fixture/account-other',{exact:true}).waitFor();
     assert.equal(await background.isChecked(),true);assert.equal(folderWrites,1);
+    await testAccess.click();
+    await accessResults.getByText('No browser folder selected.',{exact:true}).waitFor();
+    await accessResults.getByText('Folder reachable · 1 CSV file found',{exact:true}).waitFor();
+    await accessResults.getByText('background-trades.csv',{exact:true}).waitFor();
+    await accessResults.getByText('Readable',{exact:true}).waitFor();
+    folderTestState='empty';
+    await testAccess.click();
+    await accessResults.getByText('Folder reachable · No CSV files found',{exact:true}).waitFor();
+    await accessResults.getByText('Check that your exports are in this folder.',{exact:true}).waitFor();
+    folderTestState='unavailable';
+    await testAccess.click();
+    await accessResults.getByText(/RR backend cannot reach this folder/).waitFor();
+    assert.equal(folderTests,6);assert.equal(folderWrites,1);assert.equal(writes,3);
+    folderTestState='reachable';
+
     await settings.getByText('Pending files (2)',{exact:true}).waitFor();
     await settings.getByRole('button',{name:'Ignore wrong.csv',exact:true}).click();
     const ignoreDialog=page.getByRole('dialog',{name:'Ignore pending CSV file?'});
