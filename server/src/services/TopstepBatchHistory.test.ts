@@ -38,10 +38,10 @@ function batch(db:Database.Database,file='sole.csv',name=account,user='owner'){
  return listTopstepBatches(db,user,name).find(b=>b.filename===file)!.id;
 }
 const request=(action:'exclude'|'restore',name=account)=>({sourceAccount:name,action});
-const preview=(db:Database.Database,file='sole.csv',action:'exclude'|'restore'='exclude')=>
- changeTopstepBatch(db,'owner',batch(db,file),request(action));
-function apply(db:Database.Database,file='sole.csv',action:'exclude'|'restore'='exclude',confirmedFeeMode?:string){
- return changeTopstepBatch(db,'owner',batch(db,file),{...request(action),token:preview(db,file,action).token,confirmedFeeMode},true);
+const preview=(db:Database.Database,file='sole.csv',action:'exclude'|'restore'='exclude',retainCosts=true)=>
+ changeTopstepBatch(db,'owner',batch(db,file),{...request(action),retainCosts});
+function apply(db:Database.Database,file='sole.csv',action:'exclude'|'restore'='exclude',confirmedFeeMode?:string,retainCosts=true){
+ return changeTopstepBatch(db,'owner',batch(db,file),{...request(action),retainCosts,token:preview(db,file,action,retainCosts).token,confirmedFeeMode},true);
 }
 function connect(db:Database.Database){
  db.prepare("INSERT INTO broker_connections(id,owner,broker) VALUES(?,'owner','projectx')").run(conn);
@@ -180,12 +180,64 @@ test('API-linked position with wholly missing fee component cannot retain remove
  assert.deepEqual(db.serialize(),before);
 }));
 
+test('retain exact reported historical costs without new rates, even across subsequent imports and restoration',()=>withDb(db=>{
+ const ordersCsv=orders(opening,partial,closing);
+ save(db,[upload('sole.csv',trades),upload('orders.csv',ordersCsv)]);
+ const id=one(db,'SELECT id FROM trades').id;
+ db.prepare("UPDATE trades SET comments='Keep note' WHERE id=?").run(id);
+ const row=()=>one(db,'SELECT id,comments,manual_pl,fees,commissions FROM trades WHERE id=?',id);
+ const initial=row(),before=db.serialize(),batchId=batch(db),p=preview(db);
+ assert.deepEqual(p.retention,{positions:1,enabled:true});
+ assert.equal(p.blocked,null);assert.equal(p.removed,0);assert.equal(p.updated,0);assert.deepEqual(p.effects,[]);
+ assert.deepEqual(db.serialize(),before);
+ const input=request('exclude');
+ assert.throws(()=>changeTopstepBatch(db,'owner',batchId,{...input,token:p.token},true),/Confirm retention/);
+ assert.throws(()=>changeTopstepBatch(db,'owner',batchId,{...input,token:p.token,retainCosts:false},true),/trading cost evidence/);
+ assert.deepEqual(db.serialize(),before);
+ apply(db);
+ const link=()=>Object.values(JSON.parse(one(db,'SELECT links_json FROM topstep_csv_journals').links_json))[0] as any;
+ assert.deepEqual(link().retainedCosts,{batchId,gross:120,fees:3,commissions:1.5});
+ assert.equal(link().cost,'retained');assert.deepEqual(row(),initial);
+ assert.deepEqual(topstepPreferences(db,'owner').accounts[0].costs,{});
+ assert.equal(listTopstepBatches(db,'owner',account).find(b=>b.id===batchId)!.status,'excluded');
+ // Replaying identical bytes and previewing a disjoint Orders position must
+ // not turn retained historical totals into a rate for the new trade.
+ save(db,[upload('orders-again.csv',ordersCsv)]);
+ assert.deepEqual(row(),initial);
+ const laterOrders=orders(order('new-open',30,'Bid','Opening',210,1),order('new-close',40,'Ask','Closing',212,1));
+ const pending=importTopstepFiles(db,'owner',body([upload('later.csv',laterOrders)]));
+ assert.equal(pending.positions,1);assert.ok(pending.issues.some(i=>i.reason==='Missing Orders costs'));
+ assert.deepEqual(row(),initial);
+ // Restoring actual Trades evidence supersedes the retained snapshot.
+ apply(db,'sole.csv','restore');assert.equal(link().retainedCosts,undefined);assert.deepEqual(row(),initial);
+ apply(db);assert.deepEqual(row(),initial);
+ // A fresh matching report with different actual costs supersedes the
+ // snapshot; no change to the trade identity or user annotation.
+ const fresh=trades.replace(',1,20,1,Long,0.5',',2,20,1,Long,0.5');
+ save(db,[upload('fresh.csv',fresh)]);
+ assert.equal(link().retainedCosts,undefined);assert.equal(row().manual_pl,114.5);assert.equal(row().comments,'Keep note');
+}));
+
+test('retained reported costs never replace independently reported API costs',()=>withDb(db=>{
+ save(db,[upload('sole.csv',trades),upload('orders.csv',orders(opening,partial,closing))]);
+ connect(db);sync(db,legs.map(l=>({...l,fees:null})));
+ const initial=one(db,'SELECT id,manual_pl,fees,commissions FROM trades');
+ assert.deepEqual(preview(db).retention,{positions:1,enabled:true});
+ apply(db);
+ assert.deepEqual(one(db,'SELECT id,manual_pl,fees,commissions FROM trades'),initial);
+ sync(db,legs);
+ const updated=one(db,'SELECT id,manual_pl,fees,commissions FROM trades');
+ assert.equal(updated.id,initial.id);assert.equal(updated.fees,2);assert.equal(updated.commissions,1);assert.equal(updated.manual_pl,117);
+ const link=Object.values(JSON.parse(one(db,'SELECT links_json FROM topstep_csv_journals').links_json))[0] as any;
+ assert.equal(link.retainedCosts,undefined);assert.equal(link.cost,'api');
+}));
+
 test('exact surviving Orders with missing costs require inline rates and a fresh explicit removal preview',()=>withDb(db=>{
  save(db,[upload('sole.csv',trades),upload('orders.csv',orders(opening,partial,closing))]);
  const id=one(db,'SELECT id FROM trades').id;
  db.prepare("UPDATE trades SET comments='Keep note' WHERE id=?").run(id);
- const before=db.serialize(),batchId=batch(db),input=request('exclude');
- const blocked=preview(db);
+ const before=db.serialize(),batchId=batch(db),input={...request('exclude'),retainCosts:false};
+ const blocked=preview(db,'sole.csv','exclude',false);
  assert.equal(blocked.token,null);
  assert.match(blocked.blocked?.message??'',/remove its trading cost evidence/);
  assert.deepEqual(blocked.blocked?.report?.issues.map(i=>[i.contract,i.reason]),[['MGCH5','Missing Orders costs']]);
@@ -213,10 +265,10 @@ test('configured costs keep an exact Orders position when reported Trades eviden
  const costs={[JSON.stringify([account,'MGC'])]:{fee:0.75,commission:0.25}};
  save(db,[upload('sole.csv',trades),upload('orders.csv',orders(opening,partial,closing))],account,costs);
  const id=one(db,'SELECT id FROM trades').id;
- const checked=preview(db);
+ const checked=preview(db,'sole.csv','exclude',false);
  assert.equal(checked.removed,0);assert.equal(checked.updated,1);
  assert.equal(checked.effects[0].afterNet,114);
- apply(db);
+ apply(db,'sole.csv','exclude',undefined,false);
  assert.equal(one(db,'SELECT id FROM trades').id,id);
  assert.equal(one(db,'SELECT manual_pl FROM trades').manual_pl,114);
  assert.equal(apply(db,'sole.csv','restore').updated,1);
