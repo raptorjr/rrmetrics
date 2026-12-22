@@ -3,6 +3,7 @@ const {useState,useEffect,useRef}=React;
 const InfoTooltip=require('../shared/InfoTooltip');
 const AccessResult=require('./TopstepFolderAccess');
 const {testDeviceCsvFolder}=require('../../utils/csvFolderAccess');
+const {formatDateTimeEST}=require('../../utils/dateUtils');
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
 const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm text-text-primary';
 function TopstepMonitoringSettings({profile,account,watch,directory,localEnabled,localStatus,disabled,loading,error,onRetry,onMode,onChoose,onStart,onPause,onDisconnect,onConnect,loadChoices,testServer}){
@@ -62,6 +63,7 @@ function TopstepMonitoringSettings({profile,account,watch,directory,localEnabled
     {localStatus&&typeof localStatus==='string'&&!localStatus.startsWith('Preview cleared.')&&<p className="text-xs text-text-secondary">{localStatus}</p>}
    </>:<>
     {watch?.folder&&<p className="text-sm break-all" title={watch.folder}>Folder: {watch.folder}</p>}
+    {watch?.lastScan&&<p className="text-xs text-text-secondary">Last backend check · {formatDateTimeEST(watch.lastScan)}</p>}
     {watch?.error&&<p role="alert" className="text-xs text-warning">{watch.error}</p>}
     {!active&&watch?.folder&&!editing&&<button type="button" className={button} disabled={working} onClick={()=>setEditing(true)}>Change backend folder</button>}
     {!active&&(!watch?.folder||editing)&&<div className="space-y-2">

@@ -551,7 +551,7 @@ function CsvSandboxPanel({triggerReload}){
   <section className="rounded-xl border border-border p-3 sm:p-4 space-y-2">
    {sectionHelp('Import folder','RR monitors it while open only in Browser mode. Background mode watches an approved folder on the RR backend even when the browser is closed. Choose just one method, test the connected folder, then start monitoring. Manual imports do not monitor folders. Original files are unchanged.')}
    {storedAccount?<TopstepMonitoringSettings key={prefs.profile+':'+activeAccount} profile={prefs.profile} account={activeAccount}
-    watch={folderByAccount.get(activeAccount)} directory={s.directory} localEnabled={s.enabled} localStatus={s.status}
+    watch={folderByAccount.get(activeAccount)} directory={s.directory} localEnabled={s.enabled} localStatus={s.status?.kind==='monitoring'?'Last browser check · '+formatTimeEST(s.status.at):s.status}
     disabled={folderBusy||saving||s.busy} loading={folderLoading} error={folderActionError||folderError}
     onRetry={()=>{setFolderActionError('');void refreshFolders();}} onMode={mode=>changeFolderMode(activeAccount,mode)}
     onChoose={s.choose} onStart={mode=>startFolder(activeAccount,mode)} onPause={()=>pauseFolder(activeAccount)} onDisconnect={()=>disconnectFolder(activeAccount)}
