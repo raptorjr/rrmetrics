@@ -1,5 +1,7 @@
 ## CSV import — TopstepX file provenance and account workspace
 
+- API-linked CSV accounts are grouped in an initially collapsed provider subsection, with an attention count when review is needed. The original tiles and all actions remain available on expansion; the normal grid contains new and unlinked accounts. Remove duplicate API link status from Account details. Uses existing server binding metadata, not API online status; no data, monitoring or reconciliation changes.
+
 - Owner-approved saved-file removal simplification: default checked **Retain existing trading costs** preserves only exact reported historical totals for independently reconstructed Orders trades in their existing CSV journal links, without new schema or market rates. Fresh Trades and independently reported API costs retain precedence, no unrelated trade inherits a cost, and incomplete executions stay blocked. Confirming removal persists the totals and file state atomically; unchecking reopens the existing missing-cost flow if needed.
 
 - Saved CSV removal now asks inline for historical Orders costs when surviving evidence reconstructs the exact position but loses its fee/commission evidence. Existing cost normalization, full before/after proof, explicit impact confirmation and transactional settings/file status write remain mandatory; incomplete executions, protected journal data or missing independent API costs receive specific instructions instead of a dead-end retry. No schema or reconciliation-rule changes.

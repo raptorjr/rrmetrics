@@ -1,6 +1,6 @@
 const React=require('react');
 const {Settings:SettingsIcon}=require('lucide-react');
-const {createContext,useContext,useState,useRef,useEffect,useMemo}=React;
+const {createContext,useContext,useState,useRef,useEffect,useMemo,useId}=React;
 const {MAX_BYTES,MAX_STAGED_BYTES,MAX_STAGED_FILES,readCsvFile,parseCsv,createStaging}=require('../../utils/csvImportSandbox');
 const {adapters,analyze,discoverCostMarkets,resolveCostRates,reconcileTestPositions}=require('../../utils/topstepCsvAdapter');
 const {formatDateEST,formatDateTimeEST}=require('../../utils/dateUtils');
@@ -234,6 +234,7 @@ function CsvSandboxPanel({triggerReload}){
  const [historyRevision,setHistoryRevision]=useState(0),[dialog,setDialog]=useState(null);
  const newFileInput=useRef(null),[newFiles,setNewFiles]=useState(null),[newAccountSaved,setNewAccountSaved]=useState(null),[testWorkspace,setTestWorkspace]=useState(false);
  const [workspaceOver,setWorkspaceOver]=useState(false),[newOver,setNewOver]=useState(false),[routeFiles,setRouteFiles]=useState(null);
+ const [linkedExpanded,setLinkedExpanded]=useState(false),linkedRegionId=useId();
  const confirmBackgroundAction=useConfirm();
  const {watches:folderWatches,loading:folderLoading,error:folderError,adopt:adoptFolders,refresh:refreshFolders}=s.browser;
  const [folderActionError,setFolderActionError]=useState(''),[folderBusy,setFolderBusy]=useState(false);
@@ -426,6 +427,17 @@ function CsvSandboxPanel({triggerReload}){
   if(watch?.mode==='browser'&&s.browser.local[name]?.error)return {text:'Folder needs attention',warning:true,review:true,background:true};
   return null;
  };
+ // A saved API binding is not a claim that the provider is online or that
+ // API history is complete. Group only server-proved linked accounts; keep
+ // every CSV action and automatic folder import available.
+ const orderedAccounts=[...prefs.accounts].sort((a,b)=>a.name.localeCompare(b.name));
+ const linkedAccounts=orderedAccounts.filter(a=>summaries.get(a.name)?.linked===true);
+ const ordinaryAccounts=orderedAccounts.filter(a=>summaries.get(a.name)?.linked!==true);
+ const linkedReviewCount=linkedAccounts.filter(a=>statusFor(a.name)?.review).length;
+ const tileGrid={gridTemplateColumns:'repeat(auto-fill,minmax(min(100%,14rem),1fr))'};
+ const accountTile=a=><CsvAccountTile key={a.name} account={a} summary={summaries.get(a.name)} selected={activeAccount===a.name}
+  disabled={dropBlocked} status={statusFor(a.name)} onSelect={()=>selectWorkspace(a.name)} onSettings={()=>selectWorkspace(a.name,{dialog:'settings'})} onReview={()=>statusFor(a.name)?.background?reviewBackground(a.name,(folderByAccount.get(a.name)?.pending??[]).filter(p=>p.reviewable).map(p=>p.digest)):selectWorkspace(a.name,{dialog:'import'})}
+  onFiles={files=>{setWorkspaceOver(false);selectWorkspace(a.name,{dialog:'import',files});}}/>;
  const sectionHelp=(title,text)=><div className="flex items-center gap-2"><h3 className="font-semibold">{title}</h3><InfoTooltip label={'About '+title.toLowerCase()} text={text}/></div>;
  const renderFolderSettings=()=>(
   <section className="rounded-xl border border-border p-3 sm:p-4 space-y-2">
@@ -580,7 +592,7 @@ function CsvSandboxPanel({triggerReload}){
        the comparison and retains the guide's saved acknowledgement. */}
    <button className="dashboard-tile-icon-button shrink-0" type="button" aria-label="TopstepX import guide" aria-haspopup="dialog" title="Import guide" onClick={()=>setHelp(true)}>?</button>
   </div>
-  <div className="grid gap-3" style={{gridTemplateColumns:'repeat(auto-fill,minmax(min(100%,14rem),1fr))'}} aria-label="CSV accounts">
+  <div className="grid gap-3" style={tileGrid} aria-label="CSV accounts">
    <div data-csv-drop-tile="new" className={'rounded-xl border border-dashed p-3 flex flex-col items-center justify-center gap-2 text-center '+(newOver?'border-accent bg-bg-input':'border-border')}
     onDragOver={e=>tileDragOver(e,dropBlocked,setNewOver)}
     onDragLeave={e=>{if(leftTarget(e))setNewOver(false);}}
@@ -590,11 +602,17 @@ function CsvSandboxPanel({triggerReload}){
     <button type="button" className={primary+' w-full text-xs !py-1.5'} disabled={dropBlocked} title="Select CSV files or drop them on this tile" onClick={()=>newFileInput.current?.click()}>Select CSV file</button>
     <input ref={newFileInput} type="file" accept=".csv,text/csv" multiple hidden onChange={e=>{const files=Array.from(e.target.files);e.target.value='';if(!dropBlocked)startNew(files);}}/>
    </div>
-   {[...prefs.accounts].sort((a,b)=>a.name.localeCompare(b.name)).map(a=><CsvAccountTile key={a.name} account={a} summary={summaries.get(a.name)} selected={activeAccount===a.name}
-    disabled={dropBlocked} status={statusFor(a.name)} onSelect={()=>selectWorkspace(a.name)} onSettings={()=>selectWorkspace(a.name,{dialog:'settings'})} onReview={()=>statusFor(a.name)?.background?reviewBackground(a.name,(folderByAccount.get(a.name)?.pending??[]).filter(p=>p.reviewable).map(p=>p.digest)):selectWorkspace(a.name,{dialog:'import'})}
-    onFiles={files=>{setWorkspaceOver(false);selectWorkspace(a.name,{dialog:'import',files});}}/>)}
-
+   {ordinaryAccounts.map(accountTile)}
   </div>
+  {!!linkedAccounts.length&&<div className="border-t border-border pt-3 space-y-3">
+   <button type="button" aria-expanded={linkedExpanded} aria-controls={linkedRegionId} className="w-full flex flex-wrap items-center gap-x-2 gap-y-1 text-left text-sm text-text-secondary hover:text-text-primary focus-visible:outline focus-visible:outline-accent rounded-sm" onClick={()=>setLinkedExpanded(v=>!v)}>
+    <span aria-hidden="true">{linkedExpanded?'▾':'▸'}</span><span>API-linked accounts ({linkedAccounts.length})</span>
+    {linkedReviewCount>0&&<span className="text-xs text-warning">· {linkedReviewCount} {linkedReviewCount===1?'account needs review':'accounts need review'}</span>}
+   </button>
+   <div id={linkedRegionId} role="region" aria-label="API-linked CSV accounts" hidden={!linkedExpanded}>
+    {linkedExpanded&&<div className="grid gap-3" style={tileGrid}>{linkedAccounts.map(accountTile)}</div>}
+   </div>
+  </div>}
   {newAccountSaved&&!dialog&&<p role="status" className="text-sm text-positive">Created {newAccountSaved.display} · {newAccountSaved.added} new positions · {newAccountSaved.matched} matched with API</p>}
   {routeFiles&&<TopstepDropDestination files={routeFiles} prefs={prefs} busy={saving||s.busy} onCancel={()=>setRouteFiles(null)} onRoute={routeDrop}/>}
   {newFiles&&<TopstepNewAccountWizard files={newFiles.files} initialAccount={newFiles.account} prefs={prefs} journal={journal} onCancel={()=>setNewFiles(null)} onSaved={newAccountComplete}/>}
@@ -630,9 +648,8 @@ function CsvSandboxPanel({triggerReload}){
  {storedAccount&&dialog==='settings'&&<AppModal title={'CSV settings · '+activeAccount} wide dismissOnBackdrop busy={saving||s.busy||folderBusy} onCancel={()=>setDialog(null)} initialFocusSelector="[data-csv-settings-close]">
   <div className="space-y-3">
    <section className="rounded-xl border border-border p-3 sm:p-4 space-y-2">
-    {sectionHelp('Account details','The Topstep API account status shows whether this CSV account is linked to an API-synced account. Not linked accounts can still import and use CSV history. Counts describe saved CSV-supported positions and tracked files; source dates cover retained records.')}
+    {sectionHelp('Account details','Counts describe saved CSV-supported positions and tracked files; source dates cover retained records.')}
     {summaries.has(activeAccount)?(()=>{const summary=summaries.get(activeAccount);return <>
-     <p className="text-sm text-text-secondary">Topstep API account: {summary.linked?'Linked':'Not linked'}</p>
      <dl className="grid grid-cols-2 gap-2 text-sm">
       <div><dt className="text-xs text-text-secondary">CSV positions</dt><dd className="font-semibold">{summary.positions}</dd></div>
       <div><dt className="text-xs text-text-secondary">Active files</dt><dd className="font-semibold">{summary.activeFiles}</dd></div>
