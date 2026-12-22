@@ -12,24 +12,26 @@ export function changeTopstepBatch(db:Db,user:string,id:string,body:any,apply=fa
  const name=body?.sourceAccount;
  const action=body?.action as Action;
  if(!['exclude','restore'].includes(action))throw Error('Select a valid CSV file action.');
+ if(body.retainCosts!==undefined&&typeof body.retainCosts!=='boolean')throw Error('Select a valid trading cost retention option.');
  const transaction=db.transaction(()=>{
   const evidence=planTopstepBatchEvidence(db,user,name,id,action);
   const scope={batch:evidence.batch,action,sourceAccount:name,
    sourceRecordsAdded:evidence.added,sourceRecordsRemoved:evidence.removed,sourceRecordsChanged:evidence.changed};
   let journal;
   try{
-   journal=planTopstepBatchJournalChange(db,user,name,evidence.beforeRecords,evidence.afterRecords,action,body.costs);
+   journal=planTopstepBatchJournalChange(db,user,name,evidence.beforeRecords,evidence.afterRecords,action,body.costs,id,body.retainCosts!==false);
   }catch(e){
    if(apply||!(e instanceof TopstepBatchBlocked))throw e;
-   return {...scope,blocked:{message:e.message,report:e.report??null,position:e.position??null},token:null,confirmation:null,
+   return {...scope,blocked:{message:e.message,report:e.report??null,position:e.position??null},token:null,confirmation:null,retention:e.retention??null,
     effects:[],removed:0,restored:0,updated:0,keptApi:0,retained:0,issues:[],warnings:[]};
   }
   const token=hash([evidence.evidenceToken,journal.token]);
   const summary={...scope,token,blocked:null,
    removed:journal.removed,restored:journal.restored,updated:journal.updated,keptApi:journal.keptApi,retained:journal.retained,
-   confirmation:journal.confirmation,effects:journal.effects,issues:journal.issues,warnings:journal.warnings};
+   confirmation:journal.confirmation,retention:journal.retention,effects:journal.effects,issues:journal.issues,warnings:journal.warnings};
   if(!apply)return summary;
   if(body.token!==token)throw Error('File history preview changed. Review the new preview and confirm again.');
+  if(journal.retention.enabled&&body.retainCosts!==true)throw Error('Confirm retention of the existing trading costs before changing this file.');
   if(journal.confirmation&&body.confirmedFeeMode!==journal.confirmation)
    throw Error('Confirm the remembered fee interpretation before changing this file.');
   journal.write();

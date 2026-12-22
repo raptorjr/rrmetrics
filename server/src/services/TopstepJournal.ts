@@ -7,9 +7,12 @@ import {planTopstepCsvApiReconciliation, type CsvPosition} from './TopstepCsvApi
 import {readTopstepPositionAliases,matchedTopstepJournalIdentity,insertTopstepPositionAlias,hasTopstepPositionAlias,type TopstepPositionAlias} from './TopstepPositionAliases';
 
 type RecordRow = Record<string,any>;
-type Position = CsvPosition & {ticker:string;direction:number;size:number;peak:number;entryPrice:number;exitPrice:number};
+type Position = CsvPosition & {source:'Orders'|'Trades'|'Both';ticker:string;direction:number;size:number;peak:number;entryPrice:number;exitPrice:number};
 type Settings = {feeMode:string; costs:RecordRow};
-type Link = {id:string; api:string|null; cost:string};
+// Explicitly retained reported totals for this exact execution key, never rates.
+type RetainedCosts = {batchId:string;gross:number;fees:number;commissions:number};
+type Link = {id:string; api:string|null; cost:string; retainedCosts?:RetainedCosts};
+type Retention = {positions:number;enabled:boolean};
 type ProjectionProof = {position:Position;apiPosition?:ReturnType<typeof reconstructProjectXPositions>['positions'][number];apiFeesKnown:boolean;apiCommissionsKnown:boolean};
 type Journal = {source_name:string;connection_id:string|null;account_id:number|null;records_json:string;settings_json:string;links_json:string};
 type Target = {connection:string;id:number;name:string;display:string;currency:string;eval:number;scale:number;overrides:Set<string>};
@@ -99,7 +102,7 @@ function delivery(code:string,time:number){
  return match[1]+full;
 }
 function project(db:Db,user:string,name:string,prior:Journal|undefined,records:RecordRow[],settings:Settings,
- target:Target|undefined,legs:ProjectXTradeLeg[],apply:boolean,allowMissing=false){
+ target:Target|undefined,legs:ProjectXTradeLeg[],apply:boolean,allowMissing=false,retain=new Map<string,RetainedCosts>()){
  const previous:Record<string,Link>=JSON.parse(prior?.links_json??'{}');
  const links:Record<string,Link>={};
  const scale=target?.scale??1;
@@ -149,13 +152,31 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
  }
  const unpriced:Position[]=[];
  const {positions,issues}=reconcileTestPositions(records,settings,unpriced);
+ // Use only confirmed historical totals on the identical independently
+ // reconstructed Orders position. Never use them to infer market rates.
+ const retainedByKey=new Map<string,RetainedCosts>();
+ const withRetained=(p:Position)=>{
+  if(p.source!=='Orders')return p;
+  const key=hash([user,name,p.contract,p.executionKey]),saved=retain.get(key)??previous[key]?.retainedCosts;
+  if(!saved)return p;
+  if(saved.gross!==p.gross||typeof saved.batchId!=='string'||!saved.batchId||
+     ![saved.fees,saved.commissions].every(n=>Number.isFinite(n)&&n>=0))throw Error('Retained costs no longer match the complete Orders position. Review the source history. Journal unchanged.');
+  retainedByKey.set(key,saved);
+  return {...p,fees:saved.fees,commissions:saved.commissions,costSource:'reported' as const};
+ };
+ for(let i=0;i<positions.length;i++)positions[i]=withRetained(positions[i]);
+ const unresolvedOrders:Position[]=[];
+ for(const p of unpriced){
+  const priced=withRetained(p);
+  if(priced!==p)positions.push(priced);else unresolvedOrders.push(p);
+ }
  const missing=new Map<string,number>();
  const missingOrderPositions:Position[]=[];
  const byTrade=new Map(legs.map(l=>[l.id,l]));
  const incompleteCosts=new Set(legs.filter(l=>l.fees==null||l.commissions==null).map(l=>l.id));
  // Orders alone carry no fee totals. Only a complete matching API round trip
  // can supply both components without a configured or inferred rate.
- for(const {p,match} of compare(unpriced)){
+ for(const {p,match} of compare(unresolvedOrders)){
   const position=match&&byKey.get(match.positionKey);
   if(position&&position.tradeIds.every(id=>!incompleteCosts.has(id))){
    positions.push({...p,fees:position.fees,commissions:position.commissions,costSource:'reported'});
@@ -220,12 +241,16 @@ function project(db:Db,user:string,name:string,prior:Journal|undefined,records:R
   }
   const fees=component('fees'),commissions=component('commissions');
   const gross=position?.grossPL??p.gross;
-  const cost=estimated?p.costSource:position?(Object.keys(match!.historicalCosts).length?'api+reported':'api'):'reported';
+  const apiFeesKnown=!!position?.tradeIds.some(id=>byTrade.get(id)?.fees!=null);
+  const apiCommissionsKnown=!!position?.tradeIds.some(id=>byTrade.get(id)?.commissions!=null);
+  // A fresh Trades report or complete API costs supersede the retained totals.
+  const retained=position&&position.tradeIds.every(id=>!incompleteCosts.has(id))?undefined:retainedByKey.get(key);
+  const cost=retained&&(!apiFeesKnown||!apiCommissionsKnown)?(position?'api+retained':'retained'):
+   estimated?p.costSource:position?(Object.keys(match!.historicalCosts).length?'api+reported':'api'):'reported';
   if(!estimated)reported++;
   net+=(gross-fees-commissions)*scale;
-  links[key]={id,api:apiId,cost};
-  proofs.set(key,{position:p,apiPosition:position,apiFeesKnown:!!position?.tradeIds.some(id=>byTrade.get(id)?.fees!=null),
-   apiCommissionsKnown:!!position?.tradeIds.some(id=>byTrade.get(id)?.commissions!=null)});
+  links[key]={id,api:apiId,cost,...(retained?{retainedCosts:retained}:{})};
+  proofs.set(key,{position:p,apiPosition:position,apiFeesKnown,apiCommissionsKnown});
   rows.push([id,user,p.ticker,position?.enterTime??new Date(p.entryTime).toISOString(),position?.exitTime??new Date(p.exitTime).toISOString(),
    position?.enterPrice??p.entryPrice,position?.exitPrice??p.exitPrice,(position?.quantity??p.direction*p.peak)*scale,
    (gross-fees-commissions)*scale,gross*scale,fees*scale,commissions*scale,target?.eval??0,target?.display??name,
@@ -254,7 +279,7 @@ const projectionColumns=['id','user_id','ticker','enter_time','exit_time','enter
 const unsafeBatch='Cannot prove a safe journal change. Sync/review the original history before changing this file. Journal unchanged.';
 type CostQuestion={contract:string;count:number;reason:string;action:string};
 export class TopstepBatchBlocked extends Error{
- constructor(message:string,readonly report?:{settings:Settings;issues:CostQuestion[];warnings:string[]},readonly position?:{contract:string;enterTime:string;exitTime:string}){super(message);}
+ constructor(message:string,readonly report?:{settings:Settings;issues:CostQuestion[];warnings:string[]},readonly position?:{contract:string;enterTime:string;exitTime:string},readonly retention?:Retention){super(message);}
 }
 const overlapBatch=(p:Position)=>new TopstepBatchBlocked('The remaining files contain only part of a trade or group its executions differently. RR cannot prove that removing this file would preserve the trade. Close this dialog, import a complete matching Trades or Orders export into this account, then try changing the saved file again. No changes saved.',undefined,{contract:p.contract,enterTime:new Date(p.entryTime).toISOString(),exitTime:new Date(p.exitTime).toISOString()});
 function projectionMatches(row:RecordRow|undefined,values:unknown[]){
@@ -305,7 +330,7 @@ const proofIntervals=(proofs:ReadonlyMap<string,ProjectionProof>)=>[...proofs.va
 // Rebuild both projections from identical current account/API evidence. This
 // is a read-only proof until its private writer is invoked by the immediate
 // batch transaction. No provider endpoint or ordinary import is used.
-export function planTopstepBatchJournalChange(db:Db,user:string,name:string,beforeRecords:RecordRow[],afterRecords:RecordRow[],action:'exclude'|'restore',draftCosts?:unknown){
+export function planTopstepBatchJournalChange(db:Db,user:string,name:string,beforeRecords:RecordRow[],afterRecords:RecordRow[],action:'exclude'|'restore',draftCosts:unknown,batchId:string,retainCosts:boolean){
  const prior=read(db,user).find(j=>j.source_name===name);
  if(!prior||JSON.stringify(beforeRecords)!==prior.records_json)throw Error(unsafeBatch);
  const target=resolve(name,prior,targets(db,user));
@@ -318,19 +343,32 @@ export function planTopstepBatchJournalChange(db:Db,user:string,name:string,befo
  const overlapsRemaining=intervalIndex([...recordIntervals(afterRecords),...proofIntervals(baseline.proofs)]);
  const overlapsPrior=intervalIndex(proofIntervals(before.proofs));
  if(Object.keys(oldLinks).length!==oldRows.size||Object.entries(oldLinks).some(([k,l])=>
-   !before.links[k]||l.id!==before.links[k].id||l.api!==before.links[k].api||l.cost!==before.links[k].cost)||
+   !before.links[k]||l.id!==before.links[k].id||l.api!==before.links[k].api||l.cost!==before.links[k].cost||
+   JSON.stringify(l.retainedCosts??null)!==JSON.stringify(before.links[k].retainedCosts??null))||
    JSON.stringify(before.summary.settings)!==prior.settings_json||
    JSON.stringify(baseline.summary.settings)!==prior.settings_json)throw Error(unsafeBatch);
 
- // Ask only for missing costs on independently reconstructed, exact Orders
- // positions. Partial fills, changed execution groups and other ambiguities
- // cannot be resolved by entering rates. All the original row proofs still run
- // below, against the old settings and the separately priced new projection.
+ // Offer exact, unscaled reported cost totals only when the old trade
+ // survives as a complete Orders position without a fresh Trades report.
+ // No estimate, incomplete execution, or API-only survivor can create one.
  const unpriced=new Map(baseline.missingOrderPositions.map(p=>[hash([user,name,p.contract,p.executionKey]),p]));
+ const candidates=new Map<string,RetainedCosts>();
+ if(action==='exclude')for(const [k,proof] of before.proofs){
+  const p=proof.position,next=baseline.proofs.get(k)?.position??unpriced.get(k);
+  if(p.source==='Orders'||p.costSource!=='reported'||next?.source!=='Orders'||p.gross!==next.gross||
+     proof.apiFeesKnown&&proof.apiCommissionsKnown&&baseline.links[k]||![p.fees,p.commissions].every(n=>Number.isFinite(n)&&n>=0))continue;
+  candidates.set(k,{batchId,gross:p.gross,fees:p.fees,commissions:p.commissions});
+ }
+ const retention:Retention={positions:candidates.size,enabled:retainCosts&&candidates.size>0};
+ const selected=retention.enabled?candidates:new Map<string,RetainedCosts>();
+ const prepared=selected.size?project(db,user,name,prior,afterRecords,JSON.parse(prior.settings_json),target,legs,false,true,selected):baseline;
+ // The existing manual-cost path remains available for unresolved estimates
+ // or when the user declines to keep the known historical costs.
+ const stillUnpriced=new Map(prepared.missingOrderPositions.map(p=>[hash([user,name,p.contract,p.executionKey]),p]));
  const needed=new Map<string,CostQuestion>();
  for(const [k,{position:p}] of before.proofs){
-  if(baseline.links[k]||!overlapsRemaining(p))continue;
-  if(!unpriced.has(k))throw overlapBatch(p);
+  if(prepared.links[k]||!overlapsRemaining(p))continue;
+  if(!stillUnpriced.has(k))throw overlapBatch(p);
   const question=needed.get(p.contract)??{contract:p.contract,count:0,reason:'Missing Orders costs',action:'Enter the actual historical fees and commissions per contract per side.'};
   question.count++;needed.set(p.contract,question);
  }
@@ -346,11 +384,11 @@ export function planTopstepBatchJournalChange(db:Db,user:string,name:string,befo
    settings.costs[key]={...settings.costs[key],...clean[key]};
   }
  }
- const after=draftCosts===undefined?baseline:project(db,user,name,prior,afterRecords,settings,target,legs,false,true);
+ const after=draftCosts===undefined?prepared:project(db,user,name,prior,afterRecords,settings,target,legs,false,true,selected);
  if(after.summary.settings.feeMode!==before.summary.settings.feeMode)throw Error(unsafeBatch);
  const nextRows=rowsByKey(after);
- if(needed.size&&[...before.proofs].some(([k,{position:p}])=>!after.links[k]&&unpriced.has(k)&&overlapsRemaining(p)))
-  throw new TopstepBatchBlocked('The remaining Orders export contains the trade, but '+(action==='exclude'?'removing this file would also remove its trading cost evidence.':'restoring this file would leave its trading costs unresolved.')+' Enter the actual historical rates to keep the trade. They will be saved for this account and may affect other Orders positions; review the impact before confirming.',{settings:baseline.summary.settings,issues:[...needed.values()],warnings:[]});
+ if(needed.size&&[...before.proofs].some(([k,{position:p}])=>!after.links[k]&&stillUnpriced.has(k)&&overlapsRemaining(p)))
+  throw new TopstepBatchBlocked('The remaining Orders export contains the trade, but '+(action==='exclude'?'removing this file would also remove its trading cost evidence.':'restoring this file would leave its trading costs unresolved.')+' Enter the actual historical rates to keep the trade. They will be saved for this account and may affect other Orders positions; review the impact before confirming.',{settings:baseline.summary.settings,issues:[...needed.values()],warnings:[]},undefined,retention);
 
  const readRow=db.prepare('SELECT * FROM trades WHERE id=?');
  const readTags=db.prepare('SELECT * FROM trade_tags WHERE trade_id=? ORDER BY tag_id');
@@ -401,7 +439,8 @@ export function planTopstepBatchJournalChange(db:Db,user:string,name:string,befo
    // The execution identity, account and gross P/L must stay unchanged.
    // Only costs and the derived net can change for the same position.
    if(old.some((value,i)=>![8,10,11].includes(i)&&value!==next[i])||link.api!==after.links[k].api)throw Error(unsafeBatch);
-   if(old.some((value,i)=>value!==next[i])||link.cost!==after.links[k].cost)effect('update',old,next);
+   if(selected.has(k)&&(!after.links[k].retainedCosts||old.some((value,i)=>value!==next[i])))throw Error(unsafeBatch);
+   if(old.some((value,i)=>value!==next[i])||link.cost!==after.links[k].cost&&!selected.has(k))effect('update',old,next);
    continue;
   }
   // Any surviving execution in this interval could be an incomplete round
@@ -465,7 +504,7 @@ export function planTopstepBatchJournalChange(db:Db,user:string,name:string,befo
   beforeRecords.some(r=>nonzero(r)&&retained.get(JSON.stringify([r.format,r.id]))!==JSON.stringify(r))?mode:null;
  // The ordinary sync refresh timestamp is not evidence; an unchanged sync must not stale a preview.
  const token=hash([[prior.records_json,prior.links_json,prior.settings_json,prior.connection_id,prior.account_id],target?{...target,overrides:[...target.overrides].sort()}:null,legs,before.token,after.token,
-  [...snapshots.entries()],deletes,survivorAliases,effects,confirmation]);
+  [...snapshots.entries()],deletes,survivorAliases,effects,confirmation,retention,after.links]);
  const write=()=>{
   if(!db.inTransaction)throw Error('File history changes require a transaction.');
   after.write();
@@ -475,7 +514,7 @@ export function planTopstepBatchJournalChange(db:Db,user:string,name:string,befo
  };
  // Effects describe journal row changes; the canonical input counts come
  // separately from the file evidence planner. Kept API rows are not removed.
- return {token,write,effects,confirmation,removed:deletes.length,
+ return {token,write,effects,confirmation,retention,removed:deletes.length,
   restored:effects.filter(e=>e.action==='restore').length,
   updated:effects.filter(e=>e.action==='update').length,
   keptApi:effects.filter(e=>e.action==='keep-api').length,

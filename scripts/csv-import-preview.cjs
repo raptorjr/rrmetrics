@@ -223,15 +223,17 @@ async function run() {
           }
           if(batch.status!==(excluding?'active':'excluded'))return route.fulfill({status:400,json:{error:'File status changed. Select it again.'}});
           const changesPosition=batch.id==='batch-disjoint';
-          const needsCosts=historyCostsNeeded&&excluding&&batch.id==='batch-trades';
+          const canRetain=historyCostsNeeded&&excluding&&batch.id==='batch-trades';
+          const retaining=canRetain&&body.retainCosts===true;
+          const needsCosts=canRetain&&!retaining;
           const costKey=JSON.stringify([account,'MGC']);
           const hasCosts=body.costs?.[costKey]?.fee==='0.75'&&body.costs?.[costKey]?.commission==='0.25';
           const confirmation=excluding&&batch.id==='batch-trades'?'separate':null;
-          const token='fixture-history-'+batch.id+'-'+body.action+'-'+historyWrites+(needsCosts&&hasCosts?'-costs':'');
+          const token='fixture-history-'+batch.id+'-'+body.action+'-'+historyWrites+(retaining?'-retain':needsCosts&&hasCosts?'-costs':'');
           const result={batch,sourceAccount:account,action:body.action,token,
             sourceRecordsAdded:excluding?0:2,sourceRecordsRemoved:excluding?2:0,sourceRecordsChanged:0,
             removed:changesPosition&&excluding?1:0,restored:changesPosition&&!excluding?1:0,updated:needsCosts&&hasCosts?1:0,keptApi:0,retained:1,
-            confirmation,issues:[],warnings:[],effects:changesPosition?[{id:'position',ticker:'MGC',enterTime:'2026-07-01T22:30:00Z',exitTime:'2026-07-01T22:31:00Z',action:excluding?'remove':'restore',
+            confirmation,retention:{positions:canRetain?1:0,enabled:retaining},issues:[],warnings:[],effects:changesPosition?[{id:'position',ticker:'MGC',enterTime:'2026-07-01T22:30:00Z',exitTime:'2026-07-01T22:31:00Z',action:excluding?'remove':'restore',
               beforeNet:excluding?18.5:null,afterNet:excluding?null:18.5,beforeFees:excluding?1:null,afterFees:excluding?null:1,beforeCommissions:excluding?0.5:null,afterCommissions:excluding?null:0.5}]:
               needsCosts&&hasCosts?[{id:'position',ticker:'MGC',enterTime:'2026-07-01T22:30:00Z',exitTime:'2026-07-01T22:31:00Z',action:'update',beforeNet:18.5,afterNet:18,beforeFees:1,afterFees:1.5,beforeCommissions:0.5,afterCommissions:0.5}]:[]};
           if(history[2]==='preview'){
@@ -799,6 +801,18 @@ async function run() {
     blockPreview=false;
     historyCostsNeeded=true;
     await savedFiles.getByRole('button',{name:'Remove trades.csv'}).click();
+    const retainCheck=modal.getByRole('checkbox',{name:'Retain existing trading costs'});
+    await retainCheck.waitFor();
+    assert.equal(await retainCheck.isChecked(),true);
+    await modal.getByText(/P\/L will remain unchanged/).waitFor();
+    assert.equal(await modal.getByRole('heading',{name:'Trading costs needed'}).count(),0);
+    assert.equal(await modal.getByText('Positions removed',{exact:true}).count(),0);
+    await retainCheck.uncheck();
+    await modal.getByRole('heading',{name:'Trading costs needed'}).waitFor();
+    assert.equal(await retainCheck.isChecked(),false);
+    await retainCheck.check();
+    await modal.getByText(/P\/L will remain unchanged/).waitFor();
+    await retainCheck.uncheck();
     await modal.getByRole('heading',{name:'Trading costs needed'}).waitFor();
     const reviewRemoval=modal.getByRole('button',{name:'Review removal',exact:true});
     assert.equal(await reviewRemoval.isEnabled(),false);
@@ -818,9 +832,9 @@ async function run() {
     await modal.getByRole('button',{name:'Cancel'}).click();
     assert.equal(historyWrites,2);
     await savedFiles.getByRole('button',{name:'Remove trades.csv'}).click();
-    await modal.getByRole('spinbutton',{name:'Fees / side'}).fill('0.75');
-    await modal.getByRole('spinbutton',{name:'Commission / side'}).fill('0.25');
-    await reviewRemoval.click();
+    await retainCheck.waitFor();
+    assert.equal(await retainCheck.isChecked(),true);
+    await modal.getByText(/P\/L will remain unchanged/).waitFor();
     const feeCheck=modal.getByRole('checkbox',{name:/I confirm the remembered Trades fee interpretation/});
     await feeCheck.waitFor();
     assert.equal(await modal.getByRole('button',{name:'Remove file',exact:true}).isEnabled(),false);

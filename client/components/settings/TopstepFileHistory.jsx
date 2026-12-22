@@ -45,9 +45,10 @@ function FileAction({request,journal,onClose,onChanged,onRefresh}){
  const [confirmed,setConfirmed]=useState(false),[applying,setApplying]=useState(false);
  const [draft,setDraft]=useState({feeMode:'unknown',costs:{}}),[submitted,setSubmitted]=useState(null);
  const [resolution,setResolution]=useState(null),[editing,setEditing]=useState(false),[checking,setChecking]=useState(true);
+ const [retainCosts,setRetainCosts]=useState(true),[retention,setRetention]=useState(null);
  const working=useRef(false);
  const removing=request.action==='exclude',label=removing?'Remove':'Restore';
- const body={profile:request.profile,sourceAccount:request.account,action:request.action,...(submitted?{costs:submitted}:{})};
+ const body={profile:request.profile,sourceAccount:request.account,action:request.action,retainCosts,...(submitted?{costs:submitted}:{})};
  useEffect(()=>{
   let current=true;
   setResult(null);setConfirmed(false);setError('');setChecking(true);
@@ -56,13 +57,16 @@ function FileAction({request,journal,onClose,onChanged,onRefresh}){
    if(value.batch?.id!==request.batch.id||value.sourceAccount!==request.account||value.action!==request.action||
      (value.blocked?typeof value.blocked.message!=='string'||value.token!==null:typeof value.token!=='string'||!value.token||value.confirmation&&!feeLabels[value.confirmation]))
     throw Error('Unexpected file history preview. Nothing was changed.');
-   setResult(value);
+   setResult(value);setRetention(value.retention?.positions>0?value.retention:null);
    if(value.blocked?.report){setResolution(value.blocked);setEditing(true);}
    else setEditing(false);
   }).catch(e=>{if(current){setError(e.message||'Could not preview this file.');if(submitted)setEditing(true);}}).finally(()=>{if(current)setChecking(false);});
   return ()=>{current=false;};
  },[request,attempt]);
  const refreshPreview=()=>{setSubmitted(null);setResult(null);setEditing(false);setChecking(true);setError('');setAttempt(n=>n+1);};
+ const changeRetention=checked=>{setRetainCosts(checked);setDraft({feeMode:'unknown',costs:{}});refreshPreview();};
+ const unchanged=!!result?.token&&result.retention?.enabled&&!result.effects.length;
+ const quiet=unchanged&&!result.issues.length&&!result.warnings.length;
  const apply=async()=>{
   if(!result?.token||result.blocked||editing||checking||working.current||result.confirmation&&!confirmed)return;
   working.current=true;setApplying(true);setError('');
@@ -82,6 +86,11 @@ function FileAction({request,journal,onClose,onChanged,onRefresh}){
   <div className="space-y-3">
    <div className="text-sm break-words"><strong>{request.batch.filename}</strong><p className="text-text-secondary">{request.account} · {request.batch.format}</p></div>
    <p className="text-sm text-text-secondary">{removing?'Remove only this file’s contribution to the journal. Independently supported positions are retained; the original CSV on your computer is not deleted.':'Restore this saved file’s retained evidence. The journal will be rechecked before applying any changes.'}</p>
+   {unchanged&&<p className="text-sm">All affected trades are independently supported. This file can be removed without changing the journal.</p>}
+   {retention&&<div className="rounded-lg border border-border p-3 space-y-1 text-sm">
+    <label className="flex items-center gap-2 font-medium"><input type="checkbox" checked={retainCosts} disabled={checking||applying} onChange={e=>changeRetention(e.target.checked)}/>Retain existing trading costs</label>
+    <p className="text-xs text-text-secondary ml-5">{retainCosts?unchanged?'Your journal’s P/L will remain unchanged.':('Keep the actual fees and commissions for '+retention.positions+' '+(retention.positions===1?'trade':'trades')+', without changing rates for other trades.'):'RR will use the remaining cost evidence or ask for missing rates.'}</p>
+   </div>}
    {checking&&<p role="status" className="text-sm">Checking journal impact…</p>}
    {result?.blocked&&!editing&&<div role="alert" className="space-y-1 text-sm text-warning">
     {result.blocked.position&&<p><strong>{result.blocked.position.contract}</strong> · {formatDateTimeEST(result.blocked.position.enterTime)} – {formatDateTimeEST(result.blocked.position.exitTime)}</p>}
@@ -96,7 +105,7 @@ function FileAction({request,journal,onClose,onChanged,onRefresh}){
    {error&&!editing&&<div role="alert" className="space-y-2 text-sm text-warning"><p>{error}</p><button type="button" className={button} onClick={refreshPreview}>Retry preview</button></div>}
    {result?.token&&!editing&&!checking&&<>
     {submitted&&<div className="flex flex-wrap items-center justify-between gap-2 text-sm"><p className="text-text-secondary">The entered rates will be saved when you confirm.</p><button type="button" className={button} disabled={applying} onClick={()=>{setEditing(true);setConfirmed(false);}}>Edit trading costs</button></div>}
-    <Impact result={result}/>
+    {!quiet&&<Impact result={result}/>}
     {result.confirmation&&<label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} disabled={applying} onChange={e=>setConfirmed(e.target.checked)}/>I confirm the remembered Trades fee interpretation: {feeLabels[result.confirmation]}.</label>}
    </>}
    <div className="flex flex-wrap justify-end gap-2">
