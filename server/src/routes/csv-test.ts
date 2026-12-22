@@ -1,5 +1,5 @@
 import {topstepPreferences} from '../services/TopstepJournal';
-import {topstepAvailability,saveTopstepAvailability} from '../services/CsvImportAvailability';
+import {topstepAvailability,saveTopstepAvailability,genericAvailability,saveGenericAvailability} from '../services/CsvImportAvailability';
 import {listTopstepBatches} from '../services/TopstepBatchEvidence';
 import {changeTopstepBatch} from '../services/TopstepBatchHistory';
 import {importTopstepFiles} from '../services/TopstepFileProvenance';
@@ -37,6 +37,19 @@ csv.post('/api/csv/topstep/availability',requiresLogin,async c=>{
   const raw=await c.req.text();
   if(raw.length>1024)return c.json({error:'Invalid CSV import setting.'},400);
   return c.json(saveTopstepAvailability(c.get('db'),c.get('user').id,JSON.parse(raw)));
+ }catch{return c.json({error:'Could not save CSV import setting.'},400);}
+});
+csv.get('/api/csv/generic/availability',requiresLogin,c=>{
+ c.header('Cache-Control','no-store');
+ return c.json(genericAvailability(c.get('db'),c.get('user').id));
+});
+csv.post('/api/csv/generic/availability',requiresLogin,async c=>{
+ c.header('Cache-Control','no-store');
+ try{
+  if(Number(c.req.header('Content-Length'))>1024)return c.json({error:'Invalid CSV import setting.'},400);
+  const raw=await c.req.text();
+  if(raw.length>1024)return c.json({error:'Invalid CSV import setting.'},400);
+  return c.json(saveGenericAvailability(c.get('db'),c.get('user').id,JSON.parse(raw)));
  }catch{return c.json({error:'Could not save CSV import setting.'},400);}
 });
 csv.get('/api/csv/topstep',requiresLogin,c=>{

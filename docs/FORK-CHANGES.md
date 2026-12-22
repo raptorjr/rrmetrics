@@ -1,5 +1,7 @@
 ## CSV import — TopstepX file provenance and account workspace
 
+- Generic CSV has its own provider tile and profile-scoped Enable CSV import checkbox (default off). Tools → CSV import appears only when at least one CSV provider is enabled; only enabled providers are shown or offered for routing. Reuses the existing CSV preference table; TopstepX accounts, folder opt-in and imports are unchanged by generic preference changes. Generic remains a read-only mapping preview.
+
 - Generic CSV format questions are now inferred from mapped file values; actual source examples appear only for ambiguous number/date interpretation, mixed cost signs or missing source time zone. Correctly grouped thousands are supported; incompatible conventions and unsafe mixed costs block a valid preview. Fixed numeric values are independent of source conventions. No persistence, schema or TopstepX changes.
 
 - Generic CSV first slice: peer new-account tile, file-first completed-trade mapping and read-only preview, explicit generic fallback for single unknown workspace drops. No saved generic accounts/templates/trades or changes to existing import/reconciliation contracts. See `docs/csv-import.md`.

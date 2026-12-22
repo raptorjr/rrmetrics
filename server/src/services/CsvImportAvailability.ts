@@ -21,3 +21,18 @@ export function saveTopstepAvailability(db:Db,user:string,body:unknown){
  }).immediate();
  return {profile:user,enabled:input.enabled};
 }
+
+// Generic CSV is an independent, explicit opt-in; a Topstep journal or help
+// acknowledgement must not enable an unrelated importer.
+export function genericAvailability(db:Db,user:string){
+ const preference=db.prepare("SELECT enabled FROM csv_provider_settings WHERE user_id=? AND provider='generic'").get(user) as {enabled:number}|undefined;
+ return {profile:user,enabled:preference?.enabled===1};
+}
+
+export function saveGenericAvailability(db:Db,user:string,body:unknown){
+ const input=body as {profile?:unknown;enabled?:unknown}|null;
+ if(!input||input.profile!==user||typeof input.enabled!=='boolean')throw Error('Invalid CSV import setting.');
+ db.prepare(`INSERT INTO csv_provider_settings(user_id,provider,enabled) VALUES(?,'generic',?)
+  ON CONFLICT(user_id,provider) DO UPDATE SET enabled=excluded.enabled`).run(user,input.enabled?1:0);
+ return {profile:user,enabled:input.enabled};
+}
