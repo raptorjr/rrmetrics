@@ -60,14 +60,108 @@ function columnHints(table){
  return {account:accounts.values.length===1?accounts.values[0]:'',multipleAccounts:accounts.values.length>1,
   currency:currencies.values.length===1?currencies.values[0].toUpperCase():'',multipleCurrencies:currencies.values.length>1};
 }
-function numberValue(input,decimal='dot'){
+// Only valid, consistently grouped thousands separators are removed. Test both
+// conventions against the entire mapped source, never guess from the delimiter.
+const NUMBER_PATTERNS={
+ dot:/^[+-]?(?:(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?|\.\d+)$/,
+ comma:/^[+-]?(?:(?:\d+|[1-9]\d{0,2}(?:\.\d{3})+)(?:,\d+)?|,\d+)$/,
+};
+function numberCandidate(input,decimal){
  const s=String(input??'').trim();
  if(!s)return null;
- // Do not silently strip grouping characters or misinterpret a decimal separator.
- const re=decimal==='comma'?/^[+-]?(?:\d+(?:,\d+)?|,\d+)$/ : /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
- const n=Number(decimal==='comma'?s.replace(',','.'):s);
- if(!re.test(s)||!Number.isFinite(n))throw Error('Invalid number: '+s.slice(0,60));
+ if(!NUMBER_PATTERNS[decimal]?.test(s))return undefined;
+ const n=Number(decimal==='comma'?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,''));
+ return Number.isFinite(n)?n:undefined;
+}
+function numberValue(input,decimal='dot'){
+ const n=numberCandidate(input,decimal);
+ if(n===undefined)throw Error('Invalid number: '+String(input??'').trim().slice(0,60));
  return n;
+}
+// A fixed value is entered by the user, not read from the source. It is always
+// ungrouped and can use either decimal separator, independent of the export.
+function fixedNumberValue(input){
+ const s=String(input??'').trim();
+ if(!s)return null;
+ if(!/^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(s))throw Error('Enter fixed numbers without thousands separators.');
+ const n=Number(s.replace(',','.'));
+ if(!Number.isFinite(n))throw Error('Invalid fixed number.');
+ return n;
+}
+const NUMERIC_KEYS=['entryPrice','exitPrice','quantity','gross','net','fees','commissions','totalCost','pointValue'];
+const COST_KEYS=['fees','commissions','totalCost'];
+const dateParts=(y,m,d)=>{
+ const date=new Date(Date.UTC(y,m-1,d));
+ return y>=1000&&date.getUTCFullYear()===y&&date.getUTCMonth()===m-1&&date.getUTCDate()===d?date.toISOString().slice(0,10):null;
+};
+const TIMESTAMP_PATTERN=/^(\d{4}-\d{2}-\d{2}|(?:\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2}\.\d{1,2}\.\d{4}))[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
+function dateCandidates(input){
+ const s=String(input??'').trim();
+ const parts=s.match(/^(\d{1,2})([/.])(\d{1,2})\2(\d{4})[T ]/);
+ if(!parts)return null;
+ const a=Number(parts[1]),b=Number(parts[3]),y=Number(parts[4]);
+ return {dmy:dateParts(y,b,a),mdy:dateParts(y,a,b)};
+}
+function* valuesFor(table,mapping,keys,includeFixed=false){
+ const columns=[...new Set(keys.filter(key=>mapping[key]?.mode==='column').map(key=>mapping[key].column))];
+ for(const row of table.rows)for(const col of columns){const value=String(row[col]??'').trim();if(value)yield value;}
+ if(includeFixed)for(const key of keys)if(mapping[key]?.mode==='fixed'){
+  const value=String(mapping[key].value??'').trim();if(value)yield value;
+ }
+}
+function inferNumberFormat(table,mapping){
+ let dotOnly=null,commaOnly=null,example=null;
+ for(const source of valuesFor(table,mapping,NUMERIC_KEYS.filter(key=>key!=='pointValue'||mapping.gross?.mode==='calc'))){
+  const dot=numberCandidate(source,'dot'),comma=numberCandidate(source,'comma');
+  // Invalid under both conventions is a row validation error, not evidence.
+  if(dot!==undefined&&comma===undefined)dotOnly??=source;
+  if(comma!==undefined&&dot===undefined)commaOnly??=source;
+  if(dot!==undefined&&comma!==undefined&&dot!==comma)example??={source,dot,comma};
+ }
+ if(dotOnly&&commaOnly)return {status:'conflict',examples:[dotOnly,commaOnly]};
+ if(dotOnly||commaOnly)return {status:'resolved',value:dotOnly?'dot':'comma'};
+ return example?{status:'ambiguous',example}:{status:'resolved',value:'dot'};
+}
+function inferDateFormat(table,mapping){
+ let dmyOnly=null,mdyOnly=null,example=null,sameDate=false,zoneExample=null;
+ for(const source of valuesFor(table,mapping,['entryTime','exitTime'],true)){
+  // Time zone is not inferred from locale or number/date convention.
+  const match=source.match(TIMESTAMP_PATTERN);
+  if(!match||Number(match[2])>23||Number(match[3])>59||Number(match[4]||0)>59)continue;
+  if(!zoneExample&&!match[6])zoneExample=source;
+  const c=dateCandidates(source);
+  if(!c)continue;
+  if(c.dmy&&!c.mdy)dmyOnly??=source;
+  if(c.mdy&&!c.dmy)mdyOnly??=source;
+  if(c.dmy&&c.mdy){if(c.dmy!==c.mdy)example??={source,...c};else sameDate=true;}
+ }
+ const format=dmyOnly&&mdyOnly?{status:'conflict',examples:[dmyOnly,mdyOnly]}:
+  dmyOnly||mdyOnly?{status:'resolved',value:dmyOnly?'dmy':'mdy'}:
+  example?{status:'ambiguous',example}:{status:'resolved',value:sameDate?'dmy':'iso'};
+ return {...format,zoneExample};
+}
+function inferCostSign(table,mapping,decimal){
+ if(!decimal)return {status:'waiting'};
+ let positive=null,negative=null;
+ for(const source of valuesFor(table,mapping,COST_KEYS)){
+  const n=numberCandidate(source,decimal);
+  if(n>0)positive??=source;
+  if(n<0)negative??=source;
+ }
+ if(positive&&negative)return {status:'ambiguous',example:{positive,negative}};
+ return {status:'resolved',value:negative?'negative':'positive'};
+}
+function resolveFormat(result,choice,allowed){
+ if(result.status==='resolved')return result.value;
+ if(result.status==='ambiguous'&&allowed.includes(choice))return choice;
+ return null;
+}
+function sourceFormats(table,mapping,settings={}){
+ const number=inferNumberFormat(table,mapping),date=inferDateFormat(table,mapping);
+ const decimal=resolveFormat(number,settings.decimal,['dot','comma']);
+ const dateFormat=resolveFormat(date,settings.dateFormat,['dmy','mdy']);
+ const costs=inferCostSign(table,mapping,decimal);
+ return {number,date,costs,decimal,dateFormat,costSign:resolveFormat(costs,settings.costSign,['positive','negative'])};
 }
 function dateParser({dateFormat='iso',zone=''}={}){
  let formatter=null;
@@ -79,7 +173,7 @@ function dateParser({dateFormat='iso',zone=''}={}){
  return input=>{
   const s=String(input??'').trim();
   // Accept ISO dates or an explicitly chosen day/month or month/day layout.
-  const m=s.match(/^(\d{4}-\d{2}-\d{2}|\d{1,2}[/.]\d{1,2}[/.]\d{4})[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i);
+  const m=s.match(TIMESTAMP_PATTERN);
   if(!m)throw Error('Use a date and 24-hour time together, with seconds if available.');
   let y,mo,d;
   if(/^\d{4}-/.test(m[1]))[y,mo,d]=m[1].split('-').map(Number);
@@ -141,13 +235,20 @@ function previewGeneric(table,mapping,settings){
   if(m.mode==='calc'&&!def.calculate)throw Error(def.label+': no calculation is available.');
   if(def.required&&!['column','fixed','calc'].includes(m.mode))throw Error(def.label+': choose how to obtain this field.');
  }
- const timestamp=dateParser(settings),results=[],errors=[];
+ const formats=sourceFormats(table,mapping,settings);
+ if(formats.number.status==='conflict')throw Error('Mapped numbers use conflicting source formats. Correct the file or mappings before reviewing.');
+ if(formats.date.status==='conflict')throw Error('Mapped dates use conflicting day/month and month/day formats. Correct the file or mappings before reviewing.');
+ if(!formats.decimal)throw Error('Choose how to interpret the example number from the file.');
+ if(!formats.dateFormat)throw Error('Choose how to interpret the example date from the file.');
+ if(!formats.costSign)throw Error('Choose which trading cost sign represents a charge.');
+ if(formats.date.zoneExample&&!String(settings.zone??'').trim())throw Error('Choose the source time zone for timestamps without a UTC offset.');
+ const timestamp=dateParser({...settings,dateFormat:formats.dateFormat}),results=[],errors=[];
  let errorCount=0,validCount=0;
  const totals={gross:0,net:0,totalCost:0},known={gross:0,net:0,totalCost:0};
  for(const [i,row] of table.rows.entries()){
   try{
    const val=key=>mappedValue(row,mapping,key);
-   const numeric=key=>numberValue(val(key),settings.decimal);
+   const numeric=key=>mapping[key]?.mode==='fixed'?fixedNumberValue(val(key)):numberValue(val(key),formats.decimal);
    const instrument=requireValue(val('instrument'),'Instrument');
    const entryTime=timestamp(requireValue(val('entryTime'),'Entry time')),exitTime=timestamp(requireValue(val('exitTime'),'Exit time'));
    if(exitTime<entryTime)throw Error('Exit time precedes entry time.');
@@ -167,7 +268,7 @@ function previewGeneric(table,mapping,settings){
    const cost=key=>{
     const n=numeric(key);
     if(n==null)return null;
-    const positive=settings.costSign==='negative'?-n:n;
+    const positive=mapping[key]?.mode==='column'&&formats.costSign==='negative'?-n:n;
     if(positive<0)throw Error('Trading cost sign disagrees with the selected cost convention.');
     return positive;
    };
@@ -202,4 +303,4 @@ function previewGeneric(table,mapping,settings){
  for(const key of Object.keys(totals))if(errorCount||known[key]!==validCount||!Number.isFinite(totals[key]))totals[key]=null;
  return {account,currency:currency||hints.currency||null,sourceRows:table.rows.length,validCount,errorCount,errors,results,totals,known};
 }
-module.exports={FIELD_DEFS,initialMapping,parseGenericCsv,inspectGenericFile,columnHints,numberValue,dateParser,previewGeneric};
+module.exports={FIELD_DEFS,initialMapping,parseGenericCsv,inspectGenericFile,columnHints,numberValue,dateParser,sourceFormats,previewGeneric};

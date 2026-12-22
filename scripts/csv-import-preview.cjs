@@ -350,6 +350,11 @@ async function run() {
     // Explicitly identify fees as excluding commissions. Review preserves
     // missing information rather than estimating it.
     await genericWizard.getByLabel('Fees (excluding commissions)',{exact:true}).selectOption('column:Fees');
+    const noFormatQuestions=async()=>{
+      for(const name of ['Number interpretation','Date interpretation','Trading cost interpretation','Source time zone','Source decimal separator','Source date format','Source trading cost sign'])
+        assert.equal(await genericWizard.getByLabel(name,{exact:true}).count(),0,'Unnecessary format question: '+name);
+    };
+    await noFormatQuestions();
     await instrumentMap.selectOption('fixed');
     await genericWizard.getByLabel('Instrument fixed value',{exact:true}).fill('ES');
     await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
@@ -371,6 +376,59 @@ async function run() {
     await genericWizard.getByRole('button',{name:'Close',exact:true}).click();
     await genericWizard.waitFor({state:'hidden'});
     await page.setViewportSize({width:1280,height:720});
+    // The usual decimal-comma file, unambiguous source dates and negative
+    // trading costs are handled without any extra settings or questions.
+    const europeanFile=csv('european.csv','Symbol;OpenDate;CloseDate;OpenPrice;ClosePrice;Qty;Side;Gross P/L;Fees;Commissions;Account;Currency\nMES;13/04/2026 10:00Z;13/04/2026 11:00Z;1.234,50;1.235,50;2;Long;20,00;-1,20;-0,80;Generic Demo;USD');
+    const openGenericMapping=async file=>{
+      await genericTile.locator('input[type=file]').setInputFiles(file);
+      await genericWizard.getByLabel('Account name',{exact:true}).waitFor();
+      await genericWizard.getByRole('button',{name:'Continue',exact:true}).click();
+      await instrumentMap.waitFor();
+      await genericWizard.getByLabel('Fees (excluding commissions)',{exact:true}).selectOption('column:Fees');
+    };
+    await openGenericMapping(europeanFile);
+    await noFormatQuestions();
+    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
+    await mapped.getByRole('cell',{name:'18.00 USD',exact:true}).waitFor();
+    await mapped.getByText('1234.5',{exact:true}).waitFor();
+    await mapped.getByText('13.04.2026 12:00',{exact:true}).waitFor();
+    await genericWizard.getByRole('button',{name:'Close',exact:true}).click();
+    await genericWizard.waitFor({state:'hidden'});
+    // A genuinely ambiguous file shows real values and both interpretations.
+    // Explicit answers are required; mixed signs never silently become charges.
+    const ambiguousFile=csv('ambiguous.csv','Symbol;OpenDate;CloseDate;OpenPrice;ClosePrice;Qty;Side;Gross P/L;Fees;Commissions;Account;Currency\nMES;03/04/2026 10:00;03/04/2026 11:00;1,234;1,235;2;Long;20;1;-1;Generic Demo;USD');
+    await openGenericMapping(ambiguousFile);
+    const numberQuestion=genericWizard.getByLabel('Number interpretation',{exact:true});
+    const dateQuestion=genericWizard.getByLabel('Date interpretation',{exact:true});
+    const costQuestion=genericWizard.getByLabel('Trading cost interpretation',{exact:true});
+    const zoneQuestion=genericWizard.getByLabel('Source time zone',{exact:true});
+    await numberQuestion.waitFor();
+    assert.deepEqual(await numberQuestion.locator('option').allTextContents(),['Choose interpretation','1234 (comma separates thousands)','1.234 (comma is decimal)']);
+    assert.deepEqual(await dateQuestion.locator('option').allTextContents(),['Choose interpretation','03.04.2026 (day / month / year)','04.03.2026 (month / day / year)']);
+    assert.equal(await costQuestion.count(),0);
+    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
+    await genericWizard.getByRole('alert').getByText(/interpret the example number/).waitFor();
+    await numberQuestion.selectOption('comma');
+    await dateQuestion.selectOption('dmy');
+    await zoneQuestion.fill('UTC');
+    await costQuestion.waitFor();
+    assert.deepEqual(await costQuestion.locator('option').allTextContents(),['Choose interpretation','Positive amounts, e.g. 1','Negative amounts, e.g. -1']);
+    await costQuestion.selectOption('positive');
+    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
+    await genericWizard.getByRole('alert').getByText(/Trading cost sign disagrees/).waitFor();
+    await genericWizard.getByRole('button',{name:'Back',exact:true}).click();
+    assert.equal(await numberQuestion.inputValue(),'comma');
+    assert.equal(await dateQuestion.inputValue(),'dmy');
+    assert.equal(await zoneQuestion.inputValue(),'UTC');
+    await genericWizard.getByLabel('Commissions',{exact:true}).selectOption('fixed');
+    await genericWizard.getByLabel('Commissions fixed value',{exact:true}).fill('1');
+    assert.equal(await costQuestion.count(),0);
+    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
+    await mapped.getByText('1.234',{exact:true}).waitFor();
+    await mapped.getByText('03.04.2026 12:00',{exact:true}).waitFor();
+    await mapped.getByRole('cell',{name:'18.00 USD',exact:true}).waitFor();
+    await genericWizard.getByRole('button',{name:'Close',exact:true}).click();
+    await genericWizard.waitFor({state:'hidden'});
     // Workspace drops offer a deliberate generic mapping only after a
     // single structurally valid non-Topstep file is recognized.
     await drop(workspace,[genericFile]);

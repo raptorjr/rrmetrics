@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {initialMapping,parseGenericCsv,columnHints,numberValue,dateParser,previewGeneric}=require('./genericCsvPreview');
+const {initialMapping,parseGenericCsv,columnHints,numberValue,dateParser,sourceFormats,previewGeneric}=require('./genericCsvPreview');
 const headers=['Symbol','OpenDate','CloseDate','OpenPrice','ClosePrice','Qty','Side','Gross P/L','Fees','Commissions','Trade ID','Account','Currency'];
 const row={Symbol:'MES',OpenDate:'2026-01-02T23:58:00Z',CloseDate:'2026-01-03T00:02:00Z',OpenPrice:'100',ClosePrice:'102',Qty:'2',Side:'Long','Gross P/L':'20',Fees:'1.2',Commissions:'0.8','Trade ID':'abc',Account:'Sample',Currency:'USD'};
 const table=rows=>({headers,rows});
@@ -95,7 +95,9 @@ test('generic CSV explicit source date format, UTC offsets, DST gaps and folds',
  assert.throws(()=>dateParser({zone:'UTC'})('01/03/2026 12:00'),/source date format/);
  assert.equal(numberValue('1,25','comma'),1.25);
  assert.throws(()=>numberValue('1,25','dot'),/Invalid number/);
- assert.throws(()=>numberValue('1,250.00','dot'),/Invalid number/);
+ assert.equal(numberValue('1,250.00','dot'),1250);
+ assert.equal(numberValue('1.250,00','comma'),1250);
+ assert.throws(()=>numberValue('12,50.00','dot'),/Invalid number/);
  assert.equal(numberValue(''),null);
 });
 test('generic CSV preview limits the sample without limiting validation or totals',()=>{
@@ -103,6 +105,81 @@ test('generic CSV preview limits the sample without limiting validation or total
  const r=previewGeneric(table(Array.from({length:30},()=>row)),m,prefs);
  assert.equal(r.sourceRows,30);assert.equal(r.validCount,30);assert.equal(r.results.length,10);
  assert.equal(r.totals.gross,600);
+});
+test('generic CSV inference uses mapped values from the whole file and both grouping conventions',()=>{
+ const m=initialMapping(headers);
+ m.gross=none;m.commissions=none;
+ const automatic={...prefs,decimal:'auto',dateFormat:'auto',costSign:'auto'};
+ let t=table([{...row,OpenPrice:'1,234',ClosePrice:'1,235'},{...row,OpenPrice:'1.234,50',ClosePrice:'1.235,50'}]);
+ assert.equal(sourceFormats(t,m,automatic).decimal,'comma');
+ assert.equal(previewGeneric(t,m,automatic).results[0].entryPrice,1.234);
+ t=table([{...row,OpenPrice:'1,234',ClosePrice:'1,235'},{...row,OpenPrice:'1,234.50',ClosePrice:'1,235.50'}]);
+ assert.equal(sourceFormats(t,m,automatic).decimal,'dot');
+ assert.equal(previewGeneric(t,m,automatic).results[0].entryPrice,1234);
+ t=table([{...row,OpenPrice:'1,234',ClosePrice:'1,235'}]);
+ const inferred=sourceFormats(t,m,automatic);
+ assert.equal(inferred.number.status,'ambiguous');
+ assert.deepEqual(inferred.number.example,{source:'1,234',dot:1234,comma:1.234});
+ assert.equal(inferred.decimal,null);
+ assert.throws(()=>previewGeneric(t,m,automatic),/interpret the example number/);
+ assert.equal(previewGeneric(t,m,{...automatic,decimal:'dot'}).results[0].entryPrice,1234);
+ assert.equal(previewGeneric(t,m,{...automatic,decimal:'comma'}).results[0].entryPrice,1.234);
+ // Unmapped fee/notes columns cannot drive the decision. Integers alone
+ // produce equal interpretations and require no question.
+ t=table([{...row,OpenPrice:'100',ClosePrice:'102',Fees:'1,23',Commissions:'1.23'}]);
+ assert.equal(sourceFormats(t,m,automatic).number.status,'resolved');
+ t=table([{...row,OpenPrice:'0,123',ClosePrice:'1,25'}]);
+ assert.equal(sourceFormats(t,m,automatic).decimal,'comma');
+ t=table([{...row,OpenPrice:'1,25',ClosePrice:'2.50'}]);
+ assert.equal(sourceFormats(t,m,automatic).number.status,'conflict');
+ assert.throws(()=>previewGeneric(t,m,{...automatic,decimal:'dot'}),/conflicting source formats/);
+});
+test('generic CSV inference asks only for a genuinely ambiguous numeric date',()=>{
+ const m=initialMapping(headers);
+ const auto={...prefs,decimal:'auto',dateFormat:'auto',costSign:'auto'};
+ let t=table([{...row,OpenDate:'03/04/2026 10:00Z',CloseDate:'13/04/2026 10:00Z'}]);
+ assert.equal(sourceFormats(t,m,auto).dateFormat,'dmy');
+ assert.equal(previewGeneric(t,m,auto).results[0].entryTime,'2026-04-03T10:00:00.000Z');
+ t=table([{...row,OpenDate:'03/04/2026 10:00Z',CloseDate:'04/13/2026 10:00Z'}]);
+ assert.equal(sourceFormats(t,m,auto).dateFormat,'mdy');
+ assert.equal(previewGeneric(t,m,auto).results[0].entryTime,'2026-03-04T10:00:00.000Z');
+ t=table([{...row,OpenDate:'03/04/2026 10:00Z',CloseDate:'03/04/2026 11:00Z'}]);
+ const detected=sourceFormats(t,m,auto);
+ assert.equal(detected.date.status,'ambiguous');
+ assert.deepEqual(detected.date.example,{source:'03/04/2026 10:00Z',dmy:'2026-04-03',mdy:'2026-03-04'});
+ assert.throws(()=>previewGeneric(t,m,auto),/interpret the example date/);
+ assert.equal(previewGeneric(t,m,{...auto,dateFormat:'mdy'}).results[0].entryTime,'2026-03-04T10:00:00.000Z');
+ t=table([{...row,OpenDate:'03/03/2026 10:00',CloseDate:'03/03/2026 11:00'}]);
+ assert.equal(sourceFormats(t,m,auto).dateFormat,'dmy');
+ assert.equal(sourceFormats(t,m,auto).date.zoneExample,'03/03/2026 10:00');
+ assert.throws(()=>previewGeneric(t,m,auto),/source time zone/);
+ assert.equal(previewGeneric(t,m,{...auto,zone:'UTC'}).validCount,1);
+ t=table([{...row,OpenDate:'13/04/2026 10:00Z',CloseDate:'04/13/2026 11:00Z'}]);
+ assert.equal(sourceFormats(t,m,auto).date.status,'conflict');
+ assert.throws(()=>previewGeneric(t,m,auto),/conflicting day\/month/);
+});
+test('generic CSV inference normalizes consistent cost signs and never guesses a mixed sign',()=>{
+ const m=initialMapping(headers);m.fees=col('Fees');
+ const auto={...prefs,decimal:'auto',dateFormat:'auto',costSign:'auto'};
+ let t=table([{...row,Fees:'-1.2',Commissions:'-0.8'}]);
+ assert.equal(sourceFormats(t,m,auto).costSign,'negative');
+ assert.deepEqual(previewGeneric(t,m,auto).totals,{gross:20,net:18,totalCost:2});
+ t=table([{...row,Fees:'0',Commissions:'0'}]);
+ assert.equal(sourceFormats(t,m,auto).costSign,'positive');
+ assert.equal(previewGeneric(t,m,auto).totals.net,20);
+ t=table([{...row,Fees:'1.2',Commissions:'-0.8'}]);
+ const detected=sourceFormats(t,m,auto);
+ assert.equal(detected.costs.status,'ambiguous');
+ assert.deepEqual(detected.costs.example,{positive:'1.2',negative:'-0.8'});
+ assert.throws(()=>previewGeneric(t,m,auto),/which trading cost sign/);
+ assert.match(previewGeneric(t,m,{...auto,costSign:'positive'}).errors[0].message,/cost sign/);
+ // Fixed costs and numbers are direct ungrouped user inputs, independent
+ // of the source sign or locale. They don't confuse format detection.
+ m.fees=fixed('1.2');m.instrument=fixed('ES');
+ t=table([{...row,OpenPrice:'100,25',ClosePrice:'102,25',Commissions:'-0,80'}]);
+ assert.equal(sourceFormats(t,m,auto).decimal,'comma');
+ assert.equal(sourceFormats(t,m,auto).costSign,'negative');
+ assert.equal(previewGeneric(t,m,auto).totals.net,18);
 });
 test('generic CSV parser recognizes delimited structure and excludes dedicated TopstepX formats',()=>{
  const parsed=parseGenericCsv('Symbol;Qty;Notes\nMES;2;"hello; world"\n');
