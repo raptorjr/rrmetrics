@@ -896,6 +896,19 @@ CREATE TABLE IF NOT EXISTS csv_provider_help (
 
 -- Owner-approved provider visibility preferences. Separate from help
 -- acknowledgment, journal data, connection settings and import evidence.
+-- Profile-owned Generic CSV mapping definitions. Versions are immutable; the
+-- latest revision is used for recognition and earlier revisions remain auditable.
+CREATE TABLE IF NOT EXISTS csv_generic_formats (
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ format_id TEXT NOT NULL CHECK(length(format_id)=36),
+ version INTEGER NOT NULL CHECK(typeof(version)='integer' AND version BETWEEN 1 AND 100),
+ name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 100),
+ definition_json TEXT NOT NULL CHECK(length(definition_json) BETWEEN 2 AND 65536),
+ archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ PRIMARY KEY(user_id,format_id,version)
+);
+
 CREATE TABLE IF NOT EXISTS csv_provider_settings (
  user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
  provider TEXT NOT NULL,

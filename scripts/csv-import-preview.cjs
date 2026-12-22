@@ -67,7 +67,7 @@ async function run() {
         otherFiles:{'background-trades.csv':trades,'wrong.csv':orders(opening,partial,closing)}});
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0,importEnabled=null,settingWrites=0,failSetting=false;
-    let genericEnabled=false,genericSettingWrites=0,topstepReads=0,folderReads=0;
+    let genericEnabled=false,genericSettingWrites=0,topstepReads=0,folderReads=0,formatWrites=0,savedFormats=[];
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,historyCostsNeeded=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
@@ -103,6 +103,15 @@ async function run() {
         if(['/assets/img/topstep.png','/assets/img/logo.svg'].includes(pathname)){
           // Use the same asset URLs as the app; the fixture has no static asset server.
           return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#7185c7"/></svg>'});
+        }
+        if(pathname==='/api/csv/generic/formats'){
+          if(route.request().method()==='GET')return route.fulfill({json:{profile:'fixture',formats:savedFormats}});
+          const body=route.request().postDataJSON(),old=savedFormats.find(t=>t.id===body.id);
+          if(body.profile!=='fixture'||body.account!==undefined||body.files!==undefined||JSON.stringify(body.definition??{}).includes('Generic Demo'))errors.push('Invalid format scope or account-specific data');
+          if(body.action!=='create'&&(!old||body.version!==old.version))return route.fulfill({status:400,json:{error:'Format changed'}});
+          const format={id:old?.id??'fixture-format-'+(savedFormats.length+1),version:(old?.version??0)+1,name:body.name||old.name,definition:body.definition??old.definition,archived:body.action==='archive'};
+          formatWrites++;savedFormats=[...savedFormats.filter(t=>t.id!==format.id),format];
+          return route.fulfill({json:{profile:'fixture',format}});
         }
         if(pathname==='/api/csv/generic/availability'){
           if(route.request().method()==='POST'){
@@ -509,7 +518,66 @@ async function run() {
     await genericWizard.getByRole('button',{name:'Cancel',exact:true}).click();
     await genericWizard.waitFor({state:'hidden'});
     assert.deepEqual([ordinaryPreviews,writes,historyWrites,settingWrites],beforeGeneric);
+    assert.equal(formatWrites,0,'Preview and cancel never save a template');
+    // Store a reusable format from a fully validated preview.
+    await openGenericMapping(genericFile);
+    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
+    await mapped.getByRole('cell',{name:'18.00 USD',exact:true}).waitFor();
+    await genericWizard.getByLabel('Format name',{exact:true}).fill('Fixture broker');
+    await genericWizard.getByRole('button',{name:'Save format',exact:true}).click();
+    await genericWizard.getByRole('status').getByText(/Format saved/).waitFor();
+    assert.equal(formatWrites,1);
+    assert.equal(savedFormats[0].definition.mapping.fees.column,'Fees');
+    await genericWizard.getByRole('button',{name:'Close',exact:true}).click();
+    await genericWizard.waitFor({state:'hidden'});
+    // New account and filename: reuse the mapping without another mapping step.
+    const secondGeneric=csv('another-account-export.csv',genericFile.buffer.toString().replace('Generic Demo','Other Generic'));
+    await genericTile.locator('input[type=file]').setInputFiles(secondGeneric);
+    await genericWizard.getByLabel('CSV format',{exact:true}).waitFor().catch(async error=>{console.error('Recognized format dialog:',await genericWizard.innerText().catch(()=>'<closed>'),'saved format:',JSON.stringify(savedFormats));throw error;});
+    assert.equal(await genericWizard.getByLabel('CSV format',{exact:true}).inputValue(),savedFormats[0].id);
+    assert.equal(await genericWizard.getByLabel('Account name',{exact:true}).inputValue(),'Other Generic');
+    await genericWizard.getByRole('button',{name:'Continue',exact:true}).click();
+    await mapped.getByRole('cell',{name:'18.00 USD',exact:true}).waitFor();
+    assert.equal(await instrumentMap.count(),0);
+    await genericWizard.getByRole('button',{name:'Back',exact:true}).click();
+    await genericWizard.getByLabel('Commissions',{exact:true}).selectOption('fixed');
+    await genericWizard.getByLabel('Commissions fixed value',{exact:true}).fill('0.8');
+    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
+    await genericWizard.getByRole('button',{name:'Save new format version',exact:true}).click();
+    await genericWizard.getByRole('status').getByText(/Format saved/).waitFor();
+    assert.equal(formatWrites,2);
+    assert.deepEqual(savedFormats[0].definition.mapping.commissions,{mode:'fixed'});
+    await genericWizard.getByRole('button',{name:'Close',exact:true}).click();
+    await genericWizard.waitFor({state:'hidden'});
+    await genericTile.locator('input[type=file]').setInputFiles(secondGeneric);
+    await genericWizard.getByLabel('CSV format',{exact:true}).waitFor();
+    await genericWizard.getByRole('button',{name:'Continue',exact:true}).click();
+    await genericWizard.getByLabel('Commissions fixed value',{exact:true}).waitFor();
+    assert.equal(await genericWizard.getByLabel('Commissions fixed value',{exact:true}).inputValue(),'');
+    await genericWizard.getByRole('button',{name:'Cancel',exact:true}).click();
+    await genericWizard.waitFor({state:'hidden'});
+    // Management reloads the server-backed list, supports rename and archive,
+    // and restores a format without changing its mapping or trade data.
     await providerSettings.click();
+    const formatManager=page.getByRole('region',{name:'Saved CSV formats'});
+    await formatManager.getByRole('button',{name:'Settings for Fixture broker'}).click();
+    const formatDialog=page.getByRole('dialog',{name:'CSV format · Fixture broker'});
+    await formatDialog.getByLabel('Format name',{exact:true}).fill('Renamed broker');
+    await formatDialog.getByRole('button',{name:'Save name'}).click();
+    await formatDialog.waitFor({state:'hidden'});
+    await page.reload();
+    await formatManager.getByRole('button',{name:'Settings for Renamed broker'}).click();
+    const renamedDialog=page.getByRole('dialog',{name:'CSV format · Renamed broker'});
+    await renamedDialog.getByRole('button',{name:'Archive format'}).click();
+    await renamedDialog.waitFor({state:'hidden'});
+    await formatManager.getByText('Archived formats (1)',{exact:true}).click();
+    await formatManager.getByRole('button',{name:'Settings for Renamed broker'}).click();
+    await renamedDialog.getByRole('button',{name:'Restore format'}).click();
+    await renamedDialog.waitFor({state:'hidden'});
+    assert.equal(formatWrites,5);
+    assert.equal(savedFormats[0].archived,false);
+    assert.deepEqual([ordinaryPreviews,writes,historyWrites,settingWrites],beforeGeneric);
+
     await genericCheckbox.click();
     await page.waitForFunction(()=>{const el=document.querySelector('[aria-label="Generic CSV provider settings"] input');return el&&!el.checked&&!el.disabled;});
     assert.equal(await checkbox.isChecked(),true);

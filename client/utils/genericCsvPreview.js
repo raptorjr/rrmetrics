@@ -119,7 +119,7 @@ function inferNumberFormat(table,mapping){
   if(dot!==undefined&&comma!==undefined&&dot!==comma)example??={source,dot,comma};
  }
  if(dotOnly&&commaOnly)return {status:'conflict',examples:[dotOnly,commaOnly]};
- if(dotOnly||commaOnly)return {status:'resolved',value:dotOnly?'dot':'comma'};
+ if(dotOnly||commaOnly)return {status:'resolved',value:dotOnly?'dot':'comma',evidence:true};
  return example?{status:'ambiguous',example}:{status:'resolved',value:'dot'};
 }
 function inferDateFormat(table,mapping){
@@ -136,7 +136,7 @@ function inferDateFormat(table,mapping){
   if(c.dmy&&c.mdy){if(c.dmy!==c.mdy)example??={source,...c};else sameDate=true;}
  }
  const format=dmyOnly&&mdyOnly?{status:'conflict',examples:[dmyOnly,mdyOnly]}:
-  dmyOnly||mdyOnly?{status:'resolved',value:dmyOnly?'dmy':'mdy'}:
+  dmyOnly||mdyOnly?{status:'resolved',value:dmyOnly?'dmy':'mdy',evidence:true}:
   example?{status:'ambiguous',example}:{status:'resolved',value:sameDate?'dmy':'iso'};
  return {...format,zoneExample};
 }
@@ -149,7 +149,7 @@ function inferCostSign(table,mapping,decimal){
   if(n<0)negative??=source;
  }
  if(positive&&negative)return {status:'ambiguous',example:{positive,negative}};
- return {status:'resolved',value:negative?'negative':'positive'};
+ return {status:'resolved',value:negative?'negative':'positive',evidence:!!(positive||negative)};
 }
 function resolveFormat(result,choice,allowed){
  if(result.status==='resolved')return result.value;
