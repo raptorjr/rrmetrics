@@ -660,6 +660,9 @@ async function run() {
     await checkbox.click();
     await menuItem.waitFor();
     await open();
+    await linkedToggle.waitFor();
+    assert.equal(await linkedToggle.getAttribute('aria-expanded'),'false');
+    await linkedToggle.click();
     await openSettings(account);
     await settings.getByText('Synthetic CSV folder · Read only').waitFor();
     assert.equal(await automatic.isChecked(),true);
@@ -965,6 +968,9 @@ async function run() {
     assert.ok(phonePopup&&phonePopup.x>=0&&phonePopup.x+phonePopup.width<=390&&phonePopup.y>=0&&phonePopup.y+phonePopup.height<=844,'Settings popup fits mobile viewport');
     assert.ok(await settings.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Settings popup has no horizontal overflow');
     await closeSettings();
+    await linkedToggle.waitFor();
+    assert.equal(await linkedToggle.getAttribute('aria-expanded'),'false');
+    await linkedToggle.click();
     await openSettings(account);
     await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
     // Remembered cost settings are available without opening any staged review.
