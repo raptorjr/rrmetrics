@@ -1,0 +1,180 @@
+import {createHash,randomUUID} from 'node:crypto';
+import type {Db} from '../db/connection';
+import {normalizeGenericFile,type CompleteGenericTrade} from './GenericCsvSource';
+import {genericAvailability} from './CsvImportAvailability';
+import {changeGenericFormat,listGenericFormats} from './GenericCsvFormats';
+
+const provider='generic',format='completed-trade',adapterVersion='generic-completed-v1';
+const MAX_RECORDS=50000,MAX_BATCHES=5000,MAX_MEMBERSHIPS=250000;
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const sha=(v:string)=>createHash('sha256').update(v).digest('hex');
+const hash=(v:unknown)=>sha(JSON.stringify(v));
+const validId=(v:unknown):v is string=>typeof v==='string'&&uuid.test(v);
+const cleanName=(v:unknown,max:number):v is string=>typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
+const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
+type Account={id:string;user_id:string;name:string;currency_code:string;format_id:string;format_version:number};
+type Version={id:string;record_key:string;payload_json:string;payload_sha256:string;protected_pre_provenance:number;active:number};
+type Batch={id:string;format:string;filename:string;status:string;content_sha256:string;byte_count:number;normalized_sha256:string;mapping_sha256:string;adapter_version:string;source_row_count:number};
+type JournalRow={id:string;ticker:string;enter_time:string;exit_time:string;enter_price:number;exit_price:number;quantity:number;manual_pl:number;gross_pl:number;fees:number;commissions:number;currency_code:string;account:string;tradovate_source:string;broker_connection_id:string|null;projectx_source:string|null;projectx_trade_id:string|null;csv_test_account_id:string|null};
+type Payload=Omit<CompleteGenericTrade,'row'>;
+const projection=(id:string,account:Account|{name:string},t:Payload):JournalRow=>({
+ id,ticker:t.instrument,enter_time:t.entryTime,exit_time:t.exitTime,enter_price:t.entryPrice,exit_price:t.exitPrice,
+ quantity:t.direction==='Short'?-t.quantity:t.quantity,manual_pl:t.net,gross_pl:t.gross,fees:t.fees,commissions:t.commissions,
+ currency_code:t.currency,account:account.name,tradovate_source:'generic-csv',broker_connection_id:null,projectx_source:null,projectx_trade_id:null,csv_test_account_id:null
+});
+const journalId=(accountId:string,key:string)=>'gcsv:'+accountId+':'+sha(key);
+const detailsKey=(t:Payload)=>hash([t.instrument,t.entryTime,t.exitTime,t.entryPrice,t.exitPrice,t.quantity,t.direction,t.gross,t.net,t.fees,t.commissions,t.totalCost,t.currency]);
+const recordKey=(t:Payload)=>t.tradeId?'id:'+hash(t.tradeId):'details:'+detailsKey(t);
+const sameProjection=(actual:JournalRow|undefined,expected:JournalRow)=>!!actual&&Object.entries(expected).every(([key,value])=>actual[key as keyof JournalRow]===value);
+const corrupt=()=>Error('Stored Generic CSV evidence or journal differs from its saved import. Review the account before importing. No changes saved.');
+function readAccount(db:Db,user:string,id:string){
+ return db.prepare('SELECT id,user_id,name,currency_code,format_id,format_version FROM csv_generic_accounts WHERE user_id=? AND id=?').get(user,id) as Account|undefined;
+}
+export function listGenericAccounts(db:Db,user:string){
+ const accounts=db.prepare(`SELECT a.id,a.name,a.currency_code AS currency,a.format_id AS formatId,a.format_version AS formatVersion,
+   (SELECT MAX(b.imported_at) FROM csv_import_batches b WHERE b.user_id=a.user_id AND b.provider='generic'
+     AND b.source_account_key=a.id AND b.status='active') AS lastImport
+   FROM csv_generic_accounts a WHERE a.user_id=? ORDER BY a.name COLLATE NOCASE,a.id`).all(user);
+ return {profile:user,accounts};
+}
+function checkedFormat(db:Db,user:string,id:string,version:number){
+ const stored=db.prepare('SELECT definition_json,archived FROM csv_generic_formats WHERE user_id=? AND format_id=? AND version=?')
+  .get(user,id,version) as {definition_json:string;archived:number}|undefined;
+ if(!stored)throw Error('The saved CSV format revision no longer exists. Review the mapping.');
+ return validateDefinition(JSON.parse(stored.definition_json));
+}
+
+// No HTTP route until removal/review and UI workflow are connected. Preview
+// and apply re-plan from original bytes in the same immediate transaction.
+export function importGenericFile(db:Db,user:string,body:any,apply=false){
+ if(!body||body.profile!==user)throw Error('Profile changed. Reload before importing.');
+ return db.transaction(()=>{
+  if(!genericAvailability(db,user).enabled)throw Error('Enable Generic CSV import in provider settings first.');
+  const existing=validId(body.accountId)&&!body.newAccount?readAccount(db,user,body.accountId):undefined;
+  let id:string,name:string,currency:string,definition:any,formatId:string|null=null,formatVersion:number|null=null,newFormatName:string|null=null;
+  if(existing){
+   id=existing.id;name=existing.name;currency=existing.currency_code;
+   formatId=existing.format_id;formatVersion=existing.format_version;
+   if(body.format&&(body.format.id!==formatId||body.format.version!==formatVersion))throw Error('Use the account’s pinned format revision.');
+   definition=checkedFormat(db,user,formatId,formatVersion);
+  }else{
+   const a=body.newAccount;
+   if(body.accountId!==undefined||!validId(a?.id)||!cleanName(a.name,250)||typeof a.currency!=='string'||!/^[A-Z]{3}$/.test(a.currency))
+    throw Error('Select an existing Generic CSV account or confirm a new account and currency.');
+   id=a.id;name=a.name;currency=a.currency;
+   if(db.prepare('SELECT 1 FROM csv_generic_accounts WHERE id=?').get(id))throw Error('Account identity already exists. Reload and select the saved account.');
+   if((db.prepare('SELECT COUNT(*) FROM csv_generic_accounts WHERE user_id=?').pluck().get(user) as number)>=100)
+    throw Error('This profile has reached the Generic CSV account limit (100).');
+   const f=body.format;
+   if(validId(f?.id)&&Number.isInteger(f.version)){
+    const active=listGenericFormats(db,user).formats.find(item=>item.id===f.id&&item.version===f.version&&!item.archived);
+    if(!active)throw Error('The selected saved format changed. Refresh and review.');
+    formatId=active.id;formatVersion=active.version;definition=active.definition;
+   }else{
+    if(!cleanName(f?.name,100))throw Error('Enter a name for the reviewed CSV format.');
+    newFormatName=f.name;definition=validateDefinition(f.definition);
+    const same=listGenericFormats(db,user).formats.find(item=>item.name.toLowerCase()===newFormatName!.toLowerCase());
+    if(same&&(same.archived||same.name!==newFormatName||JSON.stringify(same.definition)!==JSON.stringify(definition)))
+     throw Error('The saved format name is already in use. Choose or revise that format explicitly.');
+   }
+  }
+  const source=normalizeGenericFile(body.file,{account:name,currency,definition,fixedValues:body.fixedValues});
+  const scope=[user,provider,id,format];
+  // Bound data materialized from previously accepted imports before reading it.
+  const stats=db.prepare(`SELECT COUNT(*) AS count,COALESCE(SUM(length(CAST(payload_json AS BLOB))),0) AS bytes
+   FROM csv_source_record_versions WHERE user_id=? AND provider=? AND source_account_key=? AND format=?`).get(...scope) as {count:number;bytes:number};
+  if(stats.count>MAX_RECORDS||stats.bytes>64*1024*1024)throw corrupt();
+  const versions=db.prepare(`SELECT v.id,v.record_key,v.payload_json,v.payload_sha256,v.protected_pre_provenance,
+   EXISTS(SELECT 1 FROM csv_batch_records m JOIN csv_import_batches b ON b.id=m.batch_id
+     WHERE m.source_record_version_id=v.id AND b.status='active') AS active
+   FROM csv_source_record_versions v WHERE user_id=? AND provider=? AND source_account_key=? AND format=? ORDER BY v.record_key,v.id`).all(...scope) as Version[];
+  const batches=db.prepare(`SELECT id,format,filename,status,content_sha256,byte_count,normalized_sha256,mapping_sha256,adapter_version,source_row_count
+   FROM csv_import_batches WHERE user_id=? AND provider=? AND source_account_key=? ORDER BY id LIMIT ?`).all(user,provider,id,MAX_BATCHES+1) as Batch[];
+  if(batches.length>MAX_BATCHES||batches.some(b=>b.format!==format))throw corrupt();
+  const count=db.prepare('SELECT COUNT(*) FROM csv_batch_records WHERE user_id=? AND provider=? AND source_account_key=?').pluck().get(user,provider,id) as number;
+  if(count>MAX_MEMBERSHIPS)throw corrupt();
+  if(!existing&&(versions.length||batches.length||count))throw corrupt();
+  const batch=batches.find(b=>b.content_sha256===source.contentSha256);
+  if(batch){
+   if(batch.status!=='active')throw Error('This file was excluded. Use explicit file restoration instead.');
+   const members=db.prepare(`SELECT m.source_row,v.payload_sha256 FROM csv_batch_records m
+     JOIN csv_source_record_versions v ON v.id=m.source_record_version_id WHERE m.batch_id=? ORDER BY m.source_row`).all(batch.id) as {source_row:number;payload_sha256:string}[];
+   if(batch.format!==format||batch.byte_count!==source.byteCount||batch.normalized_sha256!==source.normalizedSha256||
+      batch.mapping_sha256!==source.mappingSha256||batch.adapter_version!==adapterVersion||batch.source_row_count!==source.sourceRows||
+      hash(members.map(m=>[m.source_row,m.payload_sha256]))!==source.normalizedSha256)throw corrupt();
+  }else if(batches.length>=MAX_BATCHES||count+source.sourceRows>MAX_MEMBERSHIPS)throw Error('Account file history limit reached. Nothing saved.');
+  const journalRows=db.prepare(`SELECT id,ticker,enter_time,exit_time,enter_price,exit_price,quantity,manual_pl,gross_pl,fees,commissions,
+   currency_code,account,tradovate_source,broker_connection_id,projectx_source,projectx_trade_id,csv_test_account_id FROM trades
+   WHERE user_id=? AND id LIKE ? ORDER BY id LIMIT ?`).all(user,'gcsv:'+id+':%',MAX_RECORDS+1) as JournalRow[];
+  const journal=new Map(journalRows.map(row=>[row.id,row]));
+  if(journal.size>MAX_RECORDS)throw corrupt();
+  const byKey=new Map<string,Version>(),byDetails=new Map<string,{hasIdless:boolean;hasId:boolean}>();
+  function checkDetails(t:Payload){
+   const k=detailsKey(t),prior=byDetails.get(k);
+   if(prior&&(t.tradeId?prior.hasIdless:prior.hasId))
+    throw Error('An ID-less row overlaps an exported ID with identical trade details. Review both exports. No changes saved.');
+   byDetails.set(k,{hasIdless:(prior?.hasIdless??false)||!t.tradeId,hasId:(prior?.hasId??false)||!!t.tradeId});
+  }
+  const supported=new Set<string>();
+  for(const v of versions){
+   const t=JSON.parse(v.payload_json) as Payload;
+   if(v.protected_pre_provenance||sha(v.payload_json)!==v.payload_sha256||recordKey(t)!==v.record_key||t.currency!==currency||byKey.has(v.record_key))throw corrupt();
+   byKey.set(v.record_key,v);checkDetails(t);
+   if(v.active){
+    const jid=journalId(id,v.record_key);supported.add(jid);
+    if(!sameProjection(journal.get(jid),projection(jid,{name},t)))throw corrupt();
+   }
+  }
+  if(journalRows.some(row=>!supported.has(row.id)))throw corrupt();
+  const distinct=new Map<string,typeof source.records[number]>();
+  for(const r of source.records){
+   const prior=byKey.get(r.recordKey);
+   if(prior&&prior.payload_sha256!==r.payloadSha256)throw Error('A previously imported trade identity has different source details. Review the conflicting export. No changes saved.');
+   if(!prior)checkDetails(JSON.parse(r.payloadJson));
+   distinct.set(r.recordKey,r);
+  }
+  if(stats.count+[...distinct.keys()].filter(k=>!byKey.has(k)).length>MAX_RECORDS||
+     stats.bytes+[...distinct.values()].filter(r=>!byKey.has(r.recordKey)).reduce((n,r)=>n+Buffer.byteLength(r.payloadJson),0)>64*1024*1024)
+   throw Error('Account normalized evidence limit reached. Nothing saved.');
+  const newTrades=[...distinct.values()].filter(r=>!byKey.get(r.recordKey)?.active);
+  const token=hash([user,id,name,currency,formatId,formatVersion,newFormatName,definition,source.filename,source.contentSha256,source.mappingSha256,
+    source.normalizedSha256,batches,versions.map(v=>[v.id,v.record_key,v.payload_sha256,v.active]),count,journalRows]);
+  const summary={profile:user,account:{id,name,currency},newAccount:!existing,fileStatus:batch?'already-saved':'new',
+   sourceRows:source.sourceRows,distinctTrades:distinct.size,newTrades:newTrades.length,alreadySaved:distinct.size-newTrades.length,
+   token,results:[...distinct.values()].slice(0,10).map(r=>({row:r.sourceRow,...JSON.parse(r.payloadJson)}))};
+  if(!apply)return summary;
+  if(body.token!==token)throw Error('Preview changed. Review the latest import before saving.');
+  if(batch)return {...summary,saved:true}; // no duplicate batch or journal write
+  if(!existing){
+   if(newFormatName){
+    const saved=changeGenericFormat(db,user,{profile:user,action:'create',name:newFormatName,definition});
+    formatId=saved.id;formatVersion=saved.version;
+   }
+   db.prepare('INSERT INTO csv_generic_accounts(id,user_id,name,currency_code,format_id,format_version) VALUES(?,?,?,?,?,?)')
+    .run(id,user,name,currency,formatId,formatVersion);
+  }
+  const batchId=randomUUID();
+  db.prepare(`INSERT INTO csv_import_batches(id,user_id,provider,source_account_key,format,filename,content_sha256,byte_count,
+   normalized_sha256,adapter_version,mapping_sha256,source_row_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+   .run(batchId,...scope,source.filename,source.contentSha256,source.byteCount,source.normalizedSha256,adapterVersion,source.mappingSha256,source.sourceRows);
+  const insertVersion=db.prepare(`INSERT INTO csv_source_record_versions(id,user_id,provider,source_account_key,format,record_key,payload_sha256,payload_json)
+   VALUES(?,?,?,?,?,?,?,?)`);
+  const member=db.prepare('INSERT INTO csv_batch_records(batch_id,source_record_version_id,user_id,provider,source_account_key,format,source_row) VALUES(?,?,?,?,?,?,?)');
+  const ids=new Map([...byKey].map(([key,v])=>[key,v.id]));
+  for(const r of source.records){
+   let versionId=ids.get(r.recordKey);
+   if(!versionId){
+    versionId=randomUUID();insertVersion.run(versionId,...scope,r.recordKey,r.payloadSha256,r.payloadJson);ids.set(r.recordKey,versionId);
+   }
+   member.run(batchId,versionId,...scope,r.sourceRow);
+  }
+  const insertTrade=db.prepare(`INSERT INTO trades(id,user_id,ticker,enter_time,exit_time,enter_price,exit_price,quantity,manual_pl,gross_pl,
+   fees,commissions,currency_code,account,tradovate_source,comments) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  for(const r of newTrades){
+   const t=JSON.parse(r.payloadJson) as Payload,p=projection(journalId(id,r.recordKey),{name},t);
+   insertTrade.run(p.id,user,p.ticker,p.enter_time,p.exit_time,p.enter_price,p.exit_price,p.quantity,p.manual_pl,p.gross_pl,
+    p.fees,p.commissions,p.currency_code,p.account,p.tradovate_source,t.notes??'');
+  }
+  return {...summary,saved:true,batchId};
+ }).immediate();
+}
