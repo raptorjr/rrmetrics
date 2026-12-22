@@ -328,6 +328,69 @@ async function run() {
       for(const f of files)dt.items.add(new File([f.content],f.name,{type:f.type}));
       el.dispatchEvent(new DragEvent(hover?'dragover':'drop',{bubbles:true,cancelable:true,dataTransfer:dt}));
     },{files:files.map(f=>({name:f.name,content:f.buffer.toString(),type:f.mimeType})),hover});
+    // Generic CSV uses a peer provider group and the same file-first interaction.
+    // The first iteration is read-only: no new accounts, template or journal writes.
+    const genericGroup=page.getByRole('region',{name:'Generic CSV imports'});
+    const genericTile=genericGroup.locator('[data-csv-drop-tile="generic-new"]');
+    const genericWizard=page.getByRole('dialog',{name:'New generic CSV account',exact:true});
+    const genericFile=csv('generic.csv','Symbol,OpenDate,CloseDate,OpenPrice,ClosePrice,Qty,Side,Gross P/L,Fees,Commissions,Account,Currency\nMES,2026-01-02T23:58:00Z,2026-01-03T00:02:00Z,100,102,2,Long,20,1.2,0.8,Generic Demo,USD');
+    const beforeGeneric=[ordinaryPreviews,writes,historyWrites,settingWrites];
+    await genericGroup.getByRole('heading',{name:'Generic CSV',exact:true}).waitFor();
+    await genericTile.getByRole('button',{name:'Select CSV file',exact:true}).waitFor();
+    await genericTile.locator('input[type=file]').setInputFiles(genericFile);
+    await genericWizard.getByLabel('Account name',{exact:true}).waitFor();
+    assert.equal(await genericWizard.getByLabel('Account name',{exact:true}).inputValue(),'Generic Demo');
+    assert.equal(await genericWizard.getByLabel('P/L and cost currency (if known)',{exact:true}).inputValue(),'USD');
+    await genericWizard.getByRole('button',{name:'Continue',exact:true}).click();
+    const instrumentMap=genericWizard.getByLabel('Instrument',{exact:true});
+    await instrumentMap.waitFor();
+    assert.equal(await instrumentMap.inputValue(),'column:Symbol');
+    assert.equal(await genericWizard.getByLabel('Entry time',{exact:true}).inputValue(),'column:OpenDate');
+    assert.equal(await genericWizard.getByLabel('Fees (excluding commissions)',{exact:true}).inputValue(),'none');
+    // Explicitly identify fees as excluding commissions. Review preserves
+    // missing information rather than estimating it.
+    await genericWizard.getByLabel('Fees (excluding commissions)',{exact:true}).selectOption('column:Fees');
+    await instrumentMap.selectOption('fixed');
+    await genericWizard.getByLabel('Instrument fixed value',{exact:true}).fill('ES');
+    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
+    const mapped=genericWizard.getByRole('table',{name:'Mapped trade preview'});
+    await mapped.waitFor();
+    await mapped.getByRole('cell',{name:'ES',exact:true}).waitFor();
+    await mapped.getByRole('cell',{name:'18.00 USD',exact:true}).waitFor();
+    await mapped.getByText('03.01.2026 00:58',{exact:true}).waitFor();
+    await mapped.getByText('03.01.2026 01:02',{exact:true}).waitFor();
+    assert.equal(await genericWizard.getByRole('button',{name:/Import to journal|Save account/}).count(),0);
+    await genericWizard.getByRole('button',{name:'Back',exact:true}).click();
+    assert.equal(await instrumentMap.inputValue(),'fixed');
+    assert.equal(await genericWizard.getByLabel('Instrument fixed value',{exact:true}).inputValue(),'ES');
+    await page.setViewportSize({width:390,height:844});
+    const genericBounds=await genericWizard.boundingBox();
+    assert.ok(genericBounds&&genericBounds.x>=0&&genericBounds.x+genericBounds.width<=390,'Generic wizard fits mobile viewport');
+    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
+    await mapped.waitFor();
+    await genericWizard.getByRole('button',{name:'Close',exact:true}).click();
+    await genericWizard.waitFor({state:'hidden'});
+    await page.setViewportSize({width:1280,height:720});
+    // Workspace drops offer a deliberate generic mapping only after a
+    // single structurally valid non-Topstep file is recognized.
+    await drop(workspace,[genericFile]);
+    await routeDialog.getByRole('button',{name:'Map generic CSV',exact:true}).click();
+    await genericWizard.getByLabel('Account name',{exact:true}).waitFor();
+    await genericWizard.getByRole('button',{name:'Cancel',exact:true}).click();
+    await genericWizard.waitFor({state:'hidden'});
+    await drop(genericTile,[genericFile],{hover:true});
+    assert.ok((await genericTile.getAttribute('class')).includes('border-accent'));
+    await drop(genericTile,[genericFile]);
+    await genericWizard.getByLabel('Account name',{exact:true}).waitFor();
+    assert.equal(await routeDialog.count(),0);
+    await genericWizard.getByRole('button',{name:'Cancel',exact:true}).click();
+    await genericWizard.waitFor({state:'hidden'});
+    // Known Topstep files cannot be deliberately remapped as generic.
+    await drop(genericTile,[ordersFile]);
+    await genericWizard.getByRole('alert').getByText(/recognized TopstepX export/).waitFor();
+    await genericWizard.getByRole('button',{name:'Cancel',exact:true}).click();
+    await genericWizard.waitFor({state:'hidden'});
+    assert.deepEqual([ordinaryPreviews,writes,historyWrites,settingWrites],beforeGeneric);
     // New tile accepts direct drops without involving the workspace router.
     await newDropTile.waitFor();
     await drop(newDropTile,[ordersFile],{hover:true});

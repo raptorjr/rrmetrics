@@ -1,0 +1,168 @@
+const React=require('react');
+const {useEffect,useRef,useState,useMemo}=React;
+const {FileSpreadsheet}=require('lucide-react');
+const {AppModal}=require('../shared/AppModal');
+const InfoTooltip=require('../shared/InfoTooltip');
+const {formatDateTimeEST}=require('../../utils/dateUtils');
+const {FIELD_DEFS,initialMapping,inspectGenericFile,columnHints,previewGeneric}=require('../../utils/genericCsvPreview');
+const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
+const primary='px-4 py-2 rounded-lg bg-accent text-accent-text font-semibold text-sm disabled:opacity-40';
+const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm text-text-primary';
+const fileDrag=e=>Array.from(e.dataTransfer?.types??[]).includes('Files')||!!e.dataTransfer?.files?.length;
+
+function GenericCsvAccountGroup({disabled,onFiles}){
+ const input=useRef(null),[over,setOver]=useState(false);
+ const offer=files=>{if(!disabled&&files.length)onFiles(Array.from(files));};
+ return <section aria-label="Generic CSV imports" className="rounded-xl border border-border bg-bg-surface p-4 sm:p-5 space-y-3">
+  <div className="flex items-center gap-2"><h2 className="text-lg font-semibold">Generic CSV</h2>
+   <InfoTooltip label="About generic CSV import" text="For files not recognized by a dedicated provider importer. Choose or drop a completed-trades CSV, match its columns to trade fields and review the result. This first version is a local preview only; it does not save an account, a format or any trades."/>
+   <span className="text-xs text-text-secondary">Preview only</span>
+  </div>
+  <div className="grid gap-3" style={{gridTemplateColumns:'repeat(auto-fill,minmax(min(100%,14rem),1fr))'}}>
+   <div data-csv-drop-tile="generic-new" className={'rounded-xl border border-dashed p-3 flex flex-col items-center justify-center gap-2 text-center '+(over?'border-accent bg-bg-input':'border-border')}
+    onDragOver={e=>{if(!fileDrag(e))return;e.preventDefault();e.dataTransfer.dropEffect=disabled?'none':'copy';setOver(!disabled);}}
+    onDragLeave={e=>{if(!(e.relatedTarget instanceof Node&&e.currentTarget.contains(e.relatedTarget)))setOver(false);}}
+    onDrop={e=>{if(!fileDrag(e))return;e.preventDefault();e.stopPropagation();setOver(false);offer(e.dataTransfer.files);}}>
+    <FileSpreadsheet size={48} className="text-text-secondary mx-auto" aria-hidden="true"/>
+    <h3 className="text-sm font-semibold">New CSV account</h3>
+    <button type="button" className={primary+' w-full text-xs !py-1.5'} disabled={disabled} title="Select or drop a CSV file" onClick={()=>input.current?.click()}>Select CSV file</button>
+    <input ref={input} aria-label="Generic CSV file" type="file" accept=".csv,text/csv" hidden onChange={e=>{offer(e.target.files);e.target.value='';}}/>
+   </div>
+  </div>
+ </section>;
+}
+function MappingField({def,table,mapping,onChange}){
+ const m=mapping[def.key]??{mode:def.required?'unset':'none'};
+ const selected=m.mode==='column'?'column:'+m.column:m.mode;
+ const sample=m.mode==='column'?table.rows[0]?.[m.column]:null;
+ return <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)] gap-1 sm:gap-3 items-start">
+  <label className="text-sm sm:pt-2" htmlFor={'generic-map-'+def.key}>{def.label}</label>
+  <div className="space-y-1 min-w-0">
+   <select id={'generic-map-'+def.key} className={field} value={selected} onChange={e=>{
+    const next=e.target.value;
+    onChange(def.key,next.startsWith('column:')?{mode:'column',column:next.slice(7)}:next==='fixed'?{mode:'fixed',value:''}:{mode:next});
+   }}>
+    {def.required?<option value="unset">Choose source</option>:<option value="none">Not available</option>}
+    <optgroup label="CSV columns">{table.headers.map(h=><option key={h} value={'column:'+h}>{h}</option>)}</optgroup>
+    <optgroup label="Other sources"><option value="fixed">Fixed value</option>{def.calculate&&<option value="calc">{def.calculate}</option>}</optgroup>
+   </select>
+   {m.mode==='fixed'&&<input className={field} aria-label={def.label+' fixed value'} value={m.value??''} onChange={e=>onChange(def.key,{mode:'fixed',value:e.target.value})} placeholder="Enter value"/>}
+   {sample!=null&&sample!==''&&<p className="text-xs text-text-secondary break-all max-h-10 overflow-hidden">Example: {String(sample).slice(0,150)}</p>}
+  </div>
+ </div>;
+}
+const amount=(v,currency)=>v==null?'Unknown':v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+(currency?' '+currency:'');
+function Review({report}){
+ return <section className="space-y-3">
+  <h3 className="font-semibold">Review import into {report.account}</h3>
+  <p className="text-text-secondary">{report.sourceRows} source rows · {report.validCount} valid completed trades{!report.currency&&' · Currency unknown'}</p>
+  {report.errorCount>0&&<div className="rounded-lg border border-border p-3 text-warning space-y-1" role="alert">
+   <p className="font-semibold">{report.errorCount} {report.errorCount===1?'row needs':'rows need'} correction. No rows have been imported.</p>
+   {report.errors.map(e=><p key={e.row} className="text-xs break-words">Row {e.row}: {e.message}</p>)}
+   {report.errorCount>report.errors.length&&<p className="text-xs">Showing first {report.errors.length} row errors.</p>}
+  </div>}
+  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+   {[['gross','Gross P/L'],['totalCost','Trading costs'],['net','Net P/L']].map(([key,label])=><div className="rounded-lg bg-bg-input p-3" key={key}>
+    <p className="font-semibold tabular-nums break-words">{amount(report.totals[key],report.currency)}</p>
+    <p className="text-xs text-text-secondary">{label}{report.totals[key]==null&&report.known[key]>0?' · '+report.known[key]+' known':''}</p>
+   </div>)}
+  </div>
+  {report.results.length>0&&<div className="rounded-lg border border-border overflow-auto max-h-72">
+   <table aria-label="Mapped trade preview" className="w-full text-xs text-left whitespace-nowrap">
+    <thead className="bg-bg-input sticky top-0"><tr>{['Instrument','Direction','Quantity','Entry','Exit','Gross P/L','Costs','Net P/L'].map(h=><th scope="col" key={h} className="p-2 font-medium">{h}</th>)}</tr></thead>
+    <tbody className="divide-y divide-border">{report.results.map(t=><tr key={t.row}>
+     <td className="p-2 font-medium">{t.instrument}</td><td className="p-2">{t.direction}</td><td className="p-2">{t.quantity}</td>
+     <td className="p-2"><div>{formatDateTimeEST(t.entryTime)}</div><div className="text-text-secondary">{t.entryPrice}</div></td>
+     <td className="p-2"><div>{formatDateTimeEST(t.exitTime)}</div><div className="text-text-secondary">{t.exitPrice}</div></td>
+     <td className="p-2">{amount(t.gross,report.currency)}</td><td className="p-2">{amount(t.totalCost,report.currency)}</td><td className="p-2">{amount(t.net,report.currency)}</td>
+    </tr>)}</tbody>
+   </table>
+  </div>}
+  {report.validCount>report.results.length&&<p className="text-xs text-text-secondary">Showing the first {report.results.length} valid trades.</p>}
+  <p className="text-xs text-text-secondary">Unknown values have not been replaced with zero. Totals require all rows to be valid and the relevant values to be known.</p>
+ </section>;
+}
+function GenericCsvWizard({files,onCancel}){
+ const [selected,setSelected]=useState(files),[table,setTable]=useState(null),[step,setStep]=useState('account'),[mapping,setMapping]=useState({});
+ const [settings,setSettings]=useState({account:'',currency:'',zone:'',dateFormat:'iso',decimal:'dot',costSign:'positive'});
+ const [error,setError]=useState(''),[report,setReport]=useState(null),picker=useRef(null);
+ useEffect(()=>{
+  let active=true;setTable(null);setStep('account');setReport(null);setError('');
+  setSettings({account:'',currency:'',zone:'',dateFormat:'iso',decimal:'dot',costSign:'positive'});
+  if(selected.length!==1){setError('Choose one completed-trades CSV file for this preview.');return()=>{active=false;};}
+  inspectGenericFile(selected[0]).then(parsed=>{
+   if(!active)return;
+   const hints=columnHints(parsed);
+   setTable(parsed);setMapping(initialMapping(parsed.headers));setSettings(old=>({...old,account:hints.account,currency:/^[A-Z]{3}$/.test(hints.currency)?hints.currency:''}));
+  }).catch(e=>{if(active)setError(e.message||'Could not read this CSV file.');});
+  return()=>{active=false;};
+ },[selected]);
+ const hints=useMemo(()=>table&&columnHints(table),[table]);
+ const update=(key,value)=>{setSettings(old=>({...old,[key]:value}));setError('');setReport(null);};
+ const changeMapping=(key,value)=>{setMapping(old=>({...old,[key]:value}));setError('');setReport(null);};
+ const accountValid=!!settings.account.trim()&&!hints?.multipleAccounts&&!hints?.multipleCurrencies;
+ const chosenTimestamp=(row,key)=>mapping[key]?.mode==='column'?row[mapping[key].column]:mapping[key]?.mode==='fixed'?mapping[key].value:'';
+ const dates=useMemo(()=>table&&step==='mapping'?table.rows.flatMap(row=>[chosenTimestamp(row,'entryTime'),chosenTimestamp(row,'exitTime')]).filter(Boolean):[],[table,step,mapping]);
+ const needsZone=dates.some(d=>!/(?:Z|[+-]\d{2}:?\d{2})\s*$/i.test(d));
+ const needsDateFormat=dates.some(d=>/^\d{1,2}[/.]/.test(d.trim()));
+ const costMapped=['fees','commissions','totalCost'].some(k=>['column','fixed'].includes(mapping[k]?.mode));
+ const renderField=def=><MappingField key={def.key} def={def} table={table} mapping={mapping} onChange={changeMapping}/>;
+ const advance=()=>{
+  setError('');
+  if(step==='account'){if(table&&accountValid)setStep('mapping');return;}
+  if(step==='mapping'&&table){
+   try{setReport(previewGeneric(table,mapping,settings));setStep('review');}
+   catch(e){setError(e.message);}
+  }
+ };
+ const back=()=>{setError('');setReport(null);setStep(step==='review'?'mapping':'account');};
+ return <AppModal title="New generic CSV account" wide onCancel={onCancel}>
+  <div className="space-y-4 text-sm">
+   <nav aria-label="Import steps" className="flex flex-wrap gap-2 text-xs text-text-secondary">
+    {['account','mapping','review'].map((s,i)=><span key={s} aria-current={step===s?'step':undefined} className={'rounded px-2 py-1 '+(step===s?'bg-bg-input text-text-primary font-semibold':'')}>{['Account','Map columns','Review'][i]}</span>)}
+   </nav>
+   <p className="text-xs text-text-secondary">Preview only — account, format and trades will not be saved yet.</p>
+   {step==='account'&&<>
+    <section className="rounded-lg border border-border p-3 space-y-2">
+     <strong>Selected file</strong>
+     {selected.map((f,i)=><p className="break-all" key={i}>{f.name}</p>)}
+     {table?<p className="text-text-secondary">{table.rows.length} source rows · {table.headers.length} columns</p>:!error&&<p role="status">Reading CSV file…</p>}
+     <button className={button} type="button" onClick={()=>picker.current?.click()}>Choose different file</button>
+     <input ref={picker} type="file" accept=".csv,text/csv" aria-label="Choose different generic CSV file" hidden onChange={e=>{const next=Array.from(e.target.files);e.target.value='';if(next.length)setSelected(next);}}/>
+    </section>
+    {table&&<>
+     <label className="block">Account name<input className={field} value={settings.account} maxLength={250} placeholder="Enter account name" onChange={e=>update('account',e.target.value)}/></label>
+     <label className="block">P/L and cost currency (if known)<input className={field} value={settings.currency} maxLength={3} placeholder="e.g. USD" onChange={e=>update('currency',e.target.value.toUpperCase())}/></label>
+     {hints.multipleAccounts&&<p className="text-warning" role="alert">This file contains multiple source accounts. Export one account at a time.</p>}
+     {hints.multipleCurrencies&&<p className="text-warning" role="alert">This file contains multiple currencies. Export a single currency at a time.</p>}
+    </>}
+   </>}
+   {step==='mapping'&&table&&<>
+    <section className="rounded-xl border border-border p-3 space-y-3">
+     <div className="flex items-center gap-2"><h3 className="font-semibold">Trade fields</h3><InfoTooltip label="About trade fields" text="RR suggests columns with recognizable names. Check the examples and choose a column or fixed value for each required field. Use signed quantity for direction only when negative quantities represent short positions. This preview supports one row per completed trade."/></div>
+     {FIELD_DEFS.filter(f=>f.required).map(renderField)}
+     {(needsZone||needsDateFormat)&&<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      {needsDateFormat&&<label className="block">Source date format<select className={field} value={settings.dateFormat} onChange={e=>update('dateFormat',e.target.value)}><option value="iso">Select date format</option><option value="dmy">Day / month / year</option><option value="mdy">Month / day / year</option></select></label>}
+      {needsZone&&<label className="block">Source time zone<input className={field} list="generic-source-time-zones" placeholder="Choose time zone" value={settings.zone} onChange={e=>update('zone',e.target.value)}/><datalist id="generic-source-time-zones">{['UTC','America/New_York','America/Chicago','America/Los_Angeles','Europe/Oslo','Europe/London','Europe/Stockholm','Asia/Tokyo','Australia/Sydney'].map(z=><option key={z} value={z}/>)}</datalist></label>}
+     </div>}
+     <label className="block">Source decimal separator<select className={field} value={settings.decimal} onChange={e=>update('decimal',e.target.value)}><option value="dot">Decimal point (1.25)</option><option value="comma">Decimal comma (1,25)</option></select></label>
+    </section>
+    <section className="rounded-xl border border-border p-3 space-y-3">
+     <div className="flex items-center gap-2"><h3 className="font-semibold">Trading costs and P/L</h3><InfoTooltip label="About generic trading costs" text="Only map gross or net P/L when you know which the file reports. Total costs may include commissions; do not map inclusive fees as separate fees again. If both components are known RR can add them. Missing costs stay unknown, not zero. To calculate gross P/L from prices, provide the money value of one price point per unit."/></div>
+     {FIELD_DEFS.filter(f=>['gross','net','fees','commissions','totalCost'].includes(f.key)).map(renderField)}
+     {mapping.gross?.mode==='calc'&&renderField(FIELD_DEFS.find(f=>f.key==='pointValue'))}
+     {costMapped&&<label className="block">Source trading cost sign<select className={field} value={settings.costSign} onChange={e=>update('costSign',e.target.value)}><option value="positive">Costs are positive amounts</option><option value="negative">Costs are negative amounts</option></select></label>}
+    </section>
+    <details className="space-y-2"><summary className="cursor-pointer text-text-secondary">Optional trade details</summary>{FIELD_DEFS.filter(f=>['tradeId','notes'].includes(f.key)).map(renderField)}</details>
+   </>}
+   {step==='review'&&report&&<Review report={report}/>}
+   {error&&<p role="alert" className="text-warning break-words">{error}</p>}
+   <div className="sticky bottom-0 flex justify-end gap-2 bg-bg-surface pt-2">
+    {step!=='account'&&<button className={button} type="button" onClick={back}>Back</button>}
+    <button className={button} type="button" onClick={onCancel}>{step==='review'?'Close':'Cancel'}</button>
+    {step!=='review'&&<button className={primary} type="button" disabled={!table||(step==='account'&&!accountValid)} onClick={advance}>{step==='account'?'Continue':'Review'}</button>}
+   </div>
+  </div>
+ </AppModal>;
+}
+module.exports={GenericCsvAccountGroup,GenericCsvWizard};

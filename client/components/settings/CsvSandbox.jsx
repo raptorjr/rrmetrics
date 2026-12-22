@@ -8,6 +8,7 @@ const InfoTooltip=require('../shared/InfoTooltip');
 const CsvTestJournalPanel=require('./CsvTestJournalPanel');
 const TopstepFileHistory=require('./TopstepFileHistory');
 const TopstepNewAccountWizard=require('./TopstepNewAccountWizard');
+const {GenericCsvAccountGroup,GenericCsvWizard}=require('./GenericCsvWizard');
 const TopstepDropDestination=require('./TopstepDropDestination');
 const TopstepBackgroundFolder=require('./TopstepBackgroundFolder');
 const TopstepMonitoringSettings=require('./TopstepMonitoringSettings');
@@ -233,7 +234,7 @@ function CsvSandboxPanel({triggerReload}){
  const [questionDraft,setQuestionDraft]=useState(null),[supplementError,setSupplementError]=useState(''),[supplementNotice,setSupplementNotice]=useState('');
  const [historyRevision,setHistoryRevision]=useState(0),[dialog,setDialog]=useState(null);
  const newFileInput=useRef(null),[newFiles,setNewFiles]=useState(null),[newAccountSaved,setNewAccountSaved]=useState(null),[testWorkspace,setTestWorkspace]=useState(false);
- const [workspaceOver,setWorkspaceOver]=useState(false),[newOver,setNewOver]=useState(false),[routeFiles,setRouteFiles]=useState(null);
+ const [workspaceOver,setWorkspaceOver]=useState(false),[newOver,setNewOver]=useState(false),[routeFiles,setRouteFiles]=useState(null),[genericFiles,setGenericFiles]=useState(null);
  const [linkedExpanded,setLinkedExpanded]=useState(false),linkedRegionId=useId();
  const confirmBackgroundAction=useConfirm();
  const {watches:folderWatches,loading:folderLoading,error:folderError,adopt:adoptFolders,refresh:refreshFolders}=s.browser;
@@ -384,7 +385,8 @@ function CsvSandboxPanel({triggerReload}){
   if(!activeAccount&&!snapshot.history.length)configure({tradesAccount:result.name,feeMode:result.settings.feeMode,costs:{...config.costs,...result.settings.costs}});
   setHistoryRevision(n=>n+1);triggerReload?.();void s.refreshPreferences();
  };
- const dropBlocked=saving||s.busy||folderBusy||!!dialog||!!newFiles||!!switchTo||help||!!routeFiles;
+ const dropBlocked=saving||s.busy||folderBusy||!!dialog||!!newFiles||!!switchTo||help||!!routeFiles||!!genericFiles;
+ const startGeneric=files=>{if(files.length){setRouteFiles(null);setWorkspaceOver(false);setGenericFiles(files);}};
  const startNew=(files,account=null)=>{
   if(!files.length)return;
   setNewAccountSaved(null);setNewFiles({files,account});
@@ -616,7 +618,7 @@ function CsvSandboxPanel({triggerReload}){
    </div>
   </div>}
   {newAccountSaved&&!dialog&&<p role="status" className="text-sm text-positive">Created {newAccountSaved.display} · {newAccountSaved.added} new positions · {newAccountSaved.matched} matched with API</p>}
-  {routeFiles&&<TopstepDropDestination files={routeFiles} prefs={prefs} busy={saving||s.busy} onCancel={()=>setRouteFiles(null)} onRoute={routeDrop}/>}
+  {routeFiles&&<TopstepDropDestination files={routeFiles} prefs={prefs} busy={saving||s.busy} onCancel={()=>setRouteFiles(null)} onRoute={routeDrop} onGeneric={startGeneric}/>}
   {newFiles&&<TopstepNewAccountWizard files={newFiles.files} initialAccount={newFiles.account} prefs={prefs} journal={journal} onCancel={()=>setNewFiles(null)} onSaved={newAccountComplete}/>}
   {prefsError&&<p role="alert" className="text-sm text-warning">{prefsError} <button className={button} onClick={s.refreshPreferences}>Refresh accounts</button></p>}
   {switchTo&&<AppModal title="Switch CSV account?" onCancel={()=>setSwitchTo(null)}>
@@ -647,6 +649,8 @@ function CsvSandboxPanel({triggerReload}){
    </div>
   </AppModal>}
  </section>
+ <GenericCsvAccountGroup disabled={dropBlocked} onFiles={startGeneric}/>
+ {genericFiles&&<GenericCsvWizard files={genericFiles} onCancel={()=>setGenericFiles(null)}/>}
  {storedAccount&&dialog==='settings'&&<AppModal title={'CSV settings · '+activeAccount} wide dismissOnBackdrop busy={saving||s.busy||folderBusy} onCancel={()=>setDialog(null)} initialFocusSelector="[data-csv-settings-close]">
   <div className="space-y-3">
    <section className="rounded-xl border border-border p-3 sm:p-4 space-y-2">
