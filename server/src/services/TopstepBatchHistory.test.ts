@@ -176,15 +176,37 @@ for(const first of ['csv','api'])test(first+'-first exact API position survives 
 test('API-linked position with wholly missing fee component cannot retain removed CSV cost evidence',()=>withDb(db=>{
  save(db);connect(db);sync(db,legs.map(l=>({...l,fees:null})));
  const before=db.serialize();
- assert.throws(()=>preview(db),/independent fee or commission/);
+ const checked=preview(db);assert.match(checked.blocked?.message??'',/costs missing from the API position/);assert.equal(checked.token,null);
  assert.deepEqual(db.serialize(),before);
 }));
 
-test('surviving partial fills or an Orders-only position without cost evidence block exclusion',()=>withDb(db=>{
+test('exact surviving Orders with missing costs require inline rates and a fresh explicit removal preview',()=>withDb(db=>{
  save(db,[upload('sole.csv',trades),upload('orders.csv',orders(opening,partial,closing))]);
- const before=db.serialize();
- assert.throws(()=>preview(db),/overlap a changed position|lack required costs/);
+ const id=one(db,'SELECT id FROM trades').id;
+ db.prepare("UPDATE trades SET comments='Keep note' WHERE id=?").run(id);
+ const before=db.serialize(),batchId=batch(db),input=request('exclude');
+ const blocked=preview(db);
+ assert.equal(blocked.token,null);
+ assert.match(blocked.blocked?.message??'',/remove its trading cost evidence/);
+ assert.deepEqual(blocked.blocked?.report?.issues.map(i=>[i.contract,i.reason]),[['MGCH5','Missing Orders costs']]);
+ assert.throws(()=>changeTopstepBatch(db,'owner',batchId,{...input,token:null},true),/trading cost evidence/);
+ const key=JSON.stringify([account,'MGC']),costs={[key]:{fee:'0.75',commission:'0.25'}};
+ for(const invalid of [{[JSON.stringify(['wrong','MGC'])]:{fee:0,commission:0}},{[key]:{fee:-1,commission:0}},{[key]:{fee:0,commission:'nope'}}])
+  assert.throws(()=>changeTopstepBatch(db,'owner',batchId,{...input,costs:invalid}),/valid costs/);
+ const partialPreview=changeTopstepBatch(db,'owner',batchId,{...input,costs:{[key]:{fee:0.75}}});
+ assert.equal(partialPreview.token,null);assert.deepEqual(partialPreview.blocked?.report?.settings.costs,{});
+ const p=changeTopstepBatch(db,'owner',batchId,{...input,costs});
+ assert.equal(p.blocked,null);assert.ok(p.token);assert.equal(p.updated,1);assert.equal(p.removed,0);
+ assert.equal(p.effects[0].afterNet,114);assert.deepEqual(db.serialize(),before);
+ assert.throws(()=>changeTopstepBatch(db,'owner',batchId,{...input,costs:{[key]:{fee:1,commission:0.25}},token:p.token},true),/preview changed/);
  assert.deepEqual(db.serialize(),before);
+ const result=changeTopstepBatch(db,'owner',batchId,{...input,costs,token:p.token},true);
+ assert.equal(result.updated,1);
+ assert.deepEqual(one(db,'SELECT id,comments,manual_pl FROM trades'),{id,comments:'Keep note',manual_pl:114});
+ assert.deepEqual(topstepPreferences(db,'owner').accounts[0].costs[key],{fee:0.75,commission:0.25});
+ assert.equal(listTopstepBatches(db,'owner',account).find(b=>b.id===batchId)!.status,'excluded');
+ assert.equal(apply(db,'sole.csv','restore').updated,1);
+ assert.equal(one(db,'SELECT manual_pl FROM trades').manual_pl,115.5);
 }));
 
 test('configured costs keep an exact Orders position when reported Trades evidence is excluded',()=>withDb(db=>{
@@ -224,7 +246,8 @@ for(const [label,sql] of [
 ])test('file-only position with '+label+' is not deleted',()=>withDb(db=>{
  save(db);db.exec(sql);
  const before=db.serialize();
- assert.throws(()=>preview(db),/journal data|safe journal change/);
+ if(label==='manual edit')assert.throws(()=>preview(db),/safe journal change/);
+ else{const checked=preview(db);assert.match(checked.blocked?.message??'',/would lose that data/);assert.equal(checked.token,null);}
  assert.deepEqual(db.serialize(),before);
 }));
 
@@ -248,7 +271,10 @@ test('stale preview, wrong scope and injected status-write failure leave all dat
 test('partial surviving filled Orders evidence cannot be silently discarded',()=>withDb(db=>{
  save(db,[upload('sole.csv',trades),upload('partial.csv',orders(opening,partial))]);
  const before=db.serialize();
- assert.throws(()=>preview(db),/overlap a changed position/);
+ const checked=preview(db);assert.equal(checked.token,null);assert.equal(checked.blocked?.report,null);
+ assert.match(checked.blocked?.message??'',/complete matching Trades or Orders export/);
+ assert.ok(checked.blocked?.position);
+ assert.throws(()=>changeTopstepBatch(db,'owner',batch(db),{...request('exclude'),token:null,costs:{[JSON.stringify([account,'MGC'])]:{fee:0,commission:0}}},true),/cannot prove/);
  assert.deepEqual(db.serialize(),before);
 }));
 

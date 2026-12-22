@@ -2,6 +2,7 @@ const React=require('react');
 const {useEffect,useId,useRef,useState}=React;
 const {AppModal}=require('../shared/AppModal');
 const InfoTooltip=require('../shared/InfoTooltip');
+const {TopstepImportQuestions}=require('./TopstepImportQuestions');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
 
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
@@ -42,23 +43,28 @@ function Impact({result}){
 function FileAction({request,journal,onClose,onChanged,onRefresh}){
  const [result,setResult]=useState(null),[error,setError]=useState(''),[attempt,setAttempt]=useState(0);
  const [confirmed,setConfirmed]=useState(false),[applying,setApplying]=useState(false);
+ const [draft,setDraft]=useState({feeMode:'unknown',costs:{}}),[submitted,setSubmitted]=useState(null);
+ const [resolution,setResolution]=useState(null),[editing,setEditing]=useState(false),[checking,setChecking]=useState(true);
  const working=useRef(false);
  const removing=request.action==='exclude',label=removing?'Remove':'Restore';
- const body={profile:request.profile,sourceAccount:request.account,action:request.action};
+ const body={profile:request.profile,sourceAccount:request.account,action:request.action,...(submitted?{costs:submitted}:{})};
  useEffect(()=>{
   let current=true;
-  setResult(null);setConfirmed(false);setError('');
+  setResult(null);setConfirmed(false);setError('');setChecking(true);
   journal(batchPath(request.batch.id,'preview'),body).then(value=>{
    if(!current)return;
    if(value.batch?.id!==request.batch.id||value.sourceAccount!==request.account||value.action!==request.action||
-     typeof value.token!=='string'||!value.token||value.confirmation&&!feeLabels[value.confirmation])
+     (value.blocked?typeof value.blocked.message!=='string'||value.token!==null:typeof value.token!=='string'||!value.token||value.confirmation&&!feeLabels[value.confirmation]))
     throw Error('Unexpected file history preview. Nothing was changed.');
    setResult(value);
-  }).catch(e=>{if(current)setError(e.message||'Could not preview this file.');});
+   if(value.blocked?.report){setResolution(value.blocked);setEditing(true);}
+   else setEditing(false);
+  }).catch(e=>{if(current){setError(e.message||'Could not preview this file.');if(submitted)setEditing(true);}}).finally(()=>{if(current)setChecking(false);});
   return ()=>{current=false;};
  },[request,attempt]);
+ const refreshPreview=()=>{setSubmitted(null);setResult(null);setEditing(false);setChecking(true);setError('');setAttempt(n=>n+1);};
  const apply=async()=>{
-  if(!result||working.current||result.confirmation&&!confirmed)return;
+  if(!result?.token||result.blocked||editing||checking||working.current||result.confirmation&&!confirmed)return;
   working.current=true;setApplying(true);setError('');
   try{
    const value=await journal(batchPath(request.batch.id,'apply'),{...body,token:result.token,
@@ -76,15 +82,26 @@ function FileAction({request,journal,onClose,onChanged,onRefresh}){
   <div className="space-y-3">
    <div className="text-sm break-words"><strong>{request.batch.filename}</strong><p className="text-text-secondary">{request.account} · {request.batch.format}</p></div>
    <p className="text-sm text-text-secondary">{removing?'Remove only this file’s contribution to the journal. Independently supported positions are retained; the original CSV on your computer is not deleted.':'Restore this saved file’s retained evidence. The journal will be rechecked before applying any changes.'}</p>
-   {!result&&!error&&<p role="status" className="text-sm">Checking journal impact…</p>}
-   {error&&<div role="alert" className="space-y-2 text-sm text-warning"><p>{error}</p><button type="button" className={button} onClick={()=>{setError('');setAttempt(n=>n+1);}}>Retry preview</button></div>}
-   {result&&<>
+   {checking&&<p role="status" className="text-sm">Checking journal impact…</p>}
+   {result?.blocked&&!editing&&<div role="alert" className="space-y-1 text-sm text-warning">
+    {result.blocked.position&&<p><strong>{result.blocked.position.contract}</strong> · {formatDateTimeEST(result.blocked.position.enterTime)} – {formatDateTimeEST(result.blocked.position.exitTime)}</p>}
+    <p>{result.blocked.message}</p>
+   </div>}
+   {editing&&resolution&&!checking&&<>
+    <p className="text-sm text-text-secondary">{resolution.message}</p>
+    <TopstepImportQuestions account={request.account} report={resolution.report} records={[]} files={[]} draft={draft} setDraft={setDraft} busy={checking||applying}
+     error={error} continueLabel={removing?'Review removal':'Review restoration'} onContinue={next=>{setSubmitted(next.costs);setResult(null);setChecking(true);setEditing(false);setAttempt(n=>n+1);}}/>
+    {error&&<button type="button" className={button} onClick={refreshPreview}>Check current history</button>}
+   </>}
+   {error&&!editing&&<div role="alert" className="space-y-2 text-sm text-warning"><p>{error}</p><button type="button" className={button} onClick={refreshPreview}>Retry preview</button></div>}
+   {result?.token&&!editing&&!checking&&<>
+    {submitted&&<div className="flex flex-wrap items-center justify-between gap-2 text-sm"><p className="text-text-secondary">The entered rates will be saved when you confirm.</p><button type="button" className={button} disabled={applying} onClick={()=>{setEditing(true);setConfirmed(false);}}>Edit trading costs</button></div>}
     <Impact result={result}/>
     {result.confirmation&&<label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} disabled={applying} onChange={e=>setConfirmed(e.target.checked)}/>I confirm the remembered Trades fee interpretation: {feeLabels[result.confirmation]}.</label>}
    </>}
    <div className="flex flex-wrap justify-end gap-2">
-    <button type="button" data-history-cancel className={button} disabled={applying} onClick={onClose}>Cancel</button>
-    <button type="button" className={button+(removing?' text-negative':'')} disabled={!result||applying||!!result.confirmation&&!confirmed} onClick={apply}>{applying?'Applying…':label+' file'}</button>
+    <button type="button" data-history-cancel className={button} disabled={applying} onClick={onClose}>{result?.blocked&&!editing?'Close':'Cancel'}</button>
+    {!editing&&!result?.blocked&&<button type="button" className={button+(removing?' text-negative':'')} disabled={!result?.token||editing||checking||applying||!!result.confirmation&&!confirmed} onClick={apply}>{applying?'Applying…':label+' file'}</button>}
    </div>
   </div>
  </AppModal>;
