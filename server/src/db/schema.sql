@@ -1010,16 +1010,23 @@ CREATE TABLE IF NOT EXISTS csv_projectx_position_aliases (
 
 -- CSV FOLDER MONITORING SCHEMA BEGIN (owner-approved 2026-12-21)
 -- Independent of saved import evidence. No enrollment/backfill on upgrade.
--- The server generates a folder key; browsers cannot supply filesystem paths.
+-- One configured method per account. Backend folder keys are restricted to the
+-- approved profile root; browsers cannot supply arbitrary filesystem paths.
 CREATE TABLE IF NOT EXISTS csv_folder_watches (
  user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
  provider TEXT NOT NULL CHECK(length(provider)>0),
  source_account_key TEXT NOT NULL CHECK(length(source_account_key) BETWEEN 1 AND 250),
- folder_key TEXT NOT NULL CHECK(length(folder_key) BETWEEN 1 AND 100 AND folder_key NOT GLOB '*[^a-zA-Z0-9_-]*'),
- root_key TEXT NOT NULL CHECK(length(root_key)=64 AND root_key NOT GLOB '*[^0-9a-f]*'),
+ folder_key TEXT CHECK(folder_key IS NULL OR (length(folder_key) BETWEEN 1 AND 100 AND folder_key NOT GLOB '*[^a-zA-Z0-9_-]*')),
+ root_key TEXT CHECK(root_key IS NULL OR (length(root_key)=64 AND root_key NOT GLOB '*[^0-9a-f]*')),
+ mode TEXT NOT NULL DEFAULT 'background' CHECK(mode IN ('manual','browser','background')),
  enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+ browser_owner TEXT CHECK(browser_owner IS NULL OR (length(browser_owner)=32 AND browser_owner NOT GLOB '*[^0-9a-f]*')),
  last_scan_at TEXT,
  last_error TEXT CHECK(last_error IS NULL OR length(last_error)<=500),
+ CHECK((folder_key IS NULL) = (root_key IS NULL)),
+ CHECK(mode<>'manual' OR enabled=0),
+ CHECK(mode<>'background' OR enabled=0 OR folder_key IS NOT NULL),
+ CHECK((browser_owner IS NOT NULL) = (mode='browser' AND enabled=1)),
  PRIMARY KEY(user_id,provider,source_account_key),
  UNIQUE(user_id,folder_key)
 );

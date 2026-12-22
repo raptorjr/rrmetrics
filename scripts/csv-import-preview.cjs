@@ -52,7 +52,7 @@ async function run() {
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
-    let backgroundWatches=[],folderWrites=0,backgroundReads=0,ignoredPending=0,folderTests=0,folderTestState='reachable';
+    let backgroundWatches=[],folderWrites=0,backgroundReads=0,ignoredPending=0,folderTests=0,browserStarts=0,connectWrites=0,folderTestState='reachable';
     const backgroundDigest='a'.repeat(64),invalidDigest='b'.repeat(64);
     const pendingRows=()=>[
       {digest:backgroundDigest,filename:'background-trades.csv',bytes:Buffer.byteLength(trades),reviewable:true,status:'review',message:'Import needs review.',firstSeen:'2026-07-02T22:31:00Z'},
@@ -104,12 +104,37 @@ async function run() {
           if(folderTestState==='empty')return route.fulfill({json:{...info,state:'reachable',csvCount:0,excluded:0,samples:[]}});
           return route.fulfill({json:{...info,state:'reachable',csvCount:1,excluded:0,samples:[{name:'background-trades.csv',readable:true}]}});
         }
-        if(pathname==='/api/csv/topstep/folders/configure'){
-          const body=route.request().postDataJSON();
-          if(body.profile!=='fixture'||body.sourceAccount!==otherAccount||typeof body.enabled!=='boolean')errors.push('Invalid background folder configuration');
-          const existing=backgroundWatches.find(w=>w.account===otherAccount);
-          backgroundWatches=[{account:otherAccount,enabled:body.enabled,folder:'/rr-data/csv-import/profile-fixture/account-other',lastScan:null,error:null,lastImport:null,pending:existing?.pending??pendingRows()}];
-          folderWrites++;
+        if(['/mode','/choices','/connect','/browser-start','/browser-check','/configure','/disconnect'].some(action=>pathname==='/api/csv/topstep/folders'+action)){
+          const body=route.request().postDataJSON(),name=body.sourceAccount,action=pathname.split('/').pop();
+          if(body.profile!=='fixture'||![account,otherAccount].includes(name))errors.push('Invalid folder settings scope');
+          const existing=backgroundWatches.find(w=>w.account===name);
+          const watch=existing??{account:name,mode:'manual',enabled:false,folder:null,folderKey:null,lastScan:null,error:null,lastImport:null,pending:[]};
+          const baseFolder='/rr-data/csv-import/profile-fixture';
+          if(action==='choices')return route.fulfill({json:{profile:'fixture',account:name,baseFolder,suggested:'Daily-Trades',folders:[{key:'Existing-Folder',path:baseFolder+'/Existing-Folder'}]}});
+          if(action==='browser-check')return route.fulfill({json:{profile:'fixture',account:name,allowed:watch.mode==='browser'&&watch.enabled&&watch.browserOwner===body.browserOwner}});
+          if(action==='mode'){
+            if(watch.enabled)errors.push('Changed active monitoring method');
+            Object.assign(watch,{mode:body.mode,enabled:false,folder:null,folderKey:null,browserOwner:null});
+          }else if(action==='connect'){
+            if(watch.enabled||watch.mode!=='background'||body.folderKey!=='Existing-Folder'||body.create!==false)errors.push('Invalid folder connection');
+            Object.assign(watch,{folder:baseFolder+'/'+body.folderKey,folderKey:body.folderKey});connectWrites++;
+          }else if(action==='browser-start'){
+            if(watch.mode!=='browser'||!/^[a-f0-9]{32}$/.test(body.browserOwner))errors.push('Invalid browser start');
+            Object.assign(watch,{enabled:true,browserOwner:body.browserOwner});browserStarts++;
+          }else if(action==='configure'){
+            if(typeof body.enabled!=='boolean')errors.push('Invalid monitor activation');
+            if(body.browserOwner){
+              if(body.browserOwner===watch.browserOwner)Object.assign(watch,{enabled:false,browserOwner:null});
+            }else{
+              if(body.enabled&&(watch.mode!=='background'||!watch.folder))errors.push('Background monitoring started with no connected folder');
+              watch.enabled=body.enabled;watch.browserOwner=null;
+              if(body.enabled&&!watch.pending.length)watch.pending=pendingRows();
+              folderWrites++;
+            }
+          }else if(action==='disconnect'){
+            Object.assign(watch,{mode:'manual',enabled:false,folder:null,folderKey:null,browserOwner:null});
+          }
+          if(!existing)backgroundWatches.push(watch);
           return route.fulfill({json:{profile:'fixture',watches:backgroundWatches}});
         }
         if(pathname==='/api/csv/topstep/folders/pending'){
@@ -301,7 +326,7 @@ async function run() {
     await tile.getByRole('button',{name:'Select CSV file',exact:true}).waitFor();
     assert.equal(await tile.locator('img[src="/assets/img/topstep.png"]').count(),1);
     assert.equal(await page.getByRole('dialog').count(),0);
-    assert.equal(await page.getByRole('button',{name:'Choose import folder'}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Choose browser folder'}).count(),0);
     assert.equal(await page.getByRole('combobox',{name:'Trades export account'}).count(),0);
     await guideTrigger.click();
     await guide.waitFor();
@@ -485,7 +510,7 @@ async function run() {
     const hiddenDetails=async()=>{
       assert.equal(await page.getByRole('heading',{name:'Import review'}).count(),0);
       assert.equal(await page.getByRole('heading',{name:'Saved CSV files'}).count(),0);
-      assert.equal(await page.getByRole('button',{name:'Choose import folder'}).count(),0);
+      assert.equal(await page.getByRole('button',{name:'Choose browser folder'}).count(),0);
     };
     await accountCard.waitFor();
     await hiddenDetails();
@@ -569,22 +594,27 @@ async function run() {
     }
     const testAccess=settings.getByRole('button',{name:'Test folder access',exact:true});
     const accessResults=settings.getByRole('status',{name:'Folder access results'});
+    const method=settings.getByRole('combobox',{name:'Monitoring method'});
+    const startMonitoring=settings.getByRole('button',{name:'Start monitoring',exact:true});
+    assert.equal(await method.inputValue(),'manual');
     assert.equal(await accessResults.count(),0,'No persistent extra diagnostics before testing');
-    await testAccess.click();
-    await accessResults.getByText('No browser folder selected.',{exact:true}).waitFor();
-    await accessResults.getByText('No background folder configured.',{exact:true}).waitFor();
-    assert.equal(folderTests,1);
-    const folder=settings.getByRole('button',{name:'Choose import folder'});
+    assert.equal(await testAccess.count(),0);
+    await method.selectOption('browser');
+    const folder=settings.getByRole('button',{name:'Choose browser folder'});
     await folder.click();
     await settings.getByText('Synthetic CSV folder · Read only').waitFor();
-    await accessResults.waitFor({state:'hidden'});
+    assert.equal(await startMonitoring.isDisabled(),true);
+    assert.equal(browserStarts,0);
     await testAccess.click();
     await accessResults.getByText('Folder reachable · 2 CSV files found',{exact:true}).waitFor();
-    await accessResults.getByText('No background folder configured.',{exact:true}).waitFor();
+    assert.equal(await accessResults.getByText('RR backend',{exact:true}).count(),0);
     assert.equal(await accessResults.getByText('Readable',{exact:true}).count(),2);
     assert.equal(await accessResults.getByText('orders.csv',{exact:true}).count(),1);
     assert.equal(await accessResults.getByText('trades.csv',{exact:true}).count(),1);
-    assert.equal(folderTests,2);assert.equal(writes,1);
+    assert.equal(folderTests,0);assert.equal(writes,1);assert.equal(browserStarts,0);
+    await startMonitoring.click();
+    await settings.getByText('Monitoring in this browser',{exact:true}).waitFor();
+    assert.equal(await method.isDisabled(),true);assert.equal(browserStarts,1);
     await closeSettings();
     await hiddenDetails();
     await accountTile.getByText('Import review pending',{exact:true}).waitFor();
@@ -596,13 +626,14 @@ async function run() {
     await open();
     await accountTile.getByText('Import review pending',{exact:true}).waitFor();
     await openSettings(account);
-    await settings.getByRole('button',{name:'Resume monitoring'}).waitFor();
+    await startMonitoring.waitFor();
+    assert.equal(await method.inputValue(),'browser');
     await page.evaluate(()=>window.__folderPermission='prompt');
     await testAccess.click();
     await accessResults.getByText(/Read permission is not granted/).waitFor();
-    await accessResults.getByText('No background folder configured.',{exact:true}).waitFor();
+    assert.equal(await startMonitoring.isDisabled(),true);
     await page.evaluate(()=>delete window.__folderPermission);
-    assert.equal(folderTests,3);
+    assert.equal(folderTests,0);assert.equal(browserStarts,1);
     await closeSettings();
     await openReview();
     await review.getByRole('button',{name:'Import to journal'}).waitFor();
@@ -661,7 +692,7 @@ async function run() {
     await accountTile.locator('input[type=file]').setInputFiles(disjoint);
     await review.waitFor();
     assert.equal(await settings.count(),0);
-    assert.equal(await review.getByRole('button',{name:'Choose import folder'}).count(),0);
+    assert.equal(await review.getByRole('button',{name:'Choose browser folder'}).count(),0);
     await review.getByRole('button',{name:'Import to journal'}).waitFor();
     await assertQuietReview();
     await review.getByText('After import: 2 CSV-supported positions · Net P/L $134.00',{exact:true}).waitFor();
@@ -840,7 +871,7 @@ async function run() {
     await open();
     await tile.getByRole('button',{name:'Select CSV file',exact:true}).waitFor();
     assert.equal(await page.getByRole('dialog').count(),0);
-    assert.equal(await page.getByRole('button',{name:'Choose import folder'}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Choose browser folder'}).count(),0);
     await page.setViewportSize({width:390,height:844});
     await otherCard.click();
     await hiddenDetails();
@@ -1050,21 +1081,15 @@ async function run() {
     // the existing device folder; a pending snapshot uses the same wizard.
     await page.setViewportSize({width:1280,height:720});
     await openSettings(otherAccount);
-    const background=settings.getByRole('checkbox',{name:'Enable background imports'});
-    await background.waitFor();
-    await background.click();
-    const enableDialog=page.getByRole('dialog',{name:'Enable background imports?'});
-    await enableDialog.waitFor();
-    await enableDialog.getByRole('button',{name:'Cancel',exact:true}).click();
-    await enableDialog.waitFor({state:'hidden'});
-    assert.equal(folderWrites,0);assert.equal(await background.isChecked(),false);
-    await background.click();
-    await enableDialog.getByRole('button',{name:'Enable',exact:true}).click();
-    await settings.getByText('Folder: /rr-data/csv-import/profile-fixture/account-other',{exact:true}).waitFor();
-    assert.equal(await background.isChecked(),true);assert.equal(folderWrites,1);
+    await method.selectOption('background');
+    await settings.getByRole('combobox',{name:'Backend folder'}).selectOption('existing:Existing-Folder');
+    await settings.getByRole('button',{name:'Connect folder',exact:true}).click();
+    await settings.getByText('Folder: /rr-data/csv-import/profile-fixture/Existing-Folder',{exact:true}).waitFor();
+    assert.equal(connectWrites,1);assert.equal(folderWrites,0);
+    assert.equal(await startMonitoring.isDisabled(),true);
     await testAccess.click();
-    await accessResults.getByText('No browser folder selected.',{exact:true}).waitFor();
     await accessResults.getByText('Folder reachable · 1 CSV file found',{exact:true}).waitFor();
+    assert.equal(await accessResults.getByText('This browser',{exact:true}).count(),0);
     await accessResults.getByText('background-trades.csv',{exact:true}).waitFor();
     await accessResults.getByText('Readable',{exact:true}).waitFor();
     folderTestState='empty';
@@ -1074,9 +1099,21 @@ async function run() {
     folderTestState='unavailable';
     await testAccess.click();
     await accessResults.getByText(/RR backend cannot reach this folder/).waitFor();
-    assert.equal(folderTests,6);assert.equal(folderWrites,1);assert.equal(writes,3);
+    assert.equal(await startMonitoring.isDisabled(),true);
+    assert.equal(folderTests,3);assert.equal(folderWrites,0);assert.equal(writes,3);
     folderTestState='reachable';
-
+    await testAccess.click();
+    await accessResults.getByText('Folder reachable · 1 CSV file found',{exact:true}).waitFor();
+    await startMonitoring.click();
+    const enableDialog=page.getByRole('dialog',{name:'Start background monitoring?'});
+    await enableDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+    await enableDialog.waitFor({state:'hidden'});
+    assert.equal(folderWrites,0);
+    await startMonitoring.click();
+    await enableDialog.getByRole('button',{name:'Start',exact:true}).click();
+    await settings.getByText('Monitoring on RR backend (browser can be closed)',{exact:true}).waitFor();
+    assert.equal(await method.isDisabled(),true);assert.equal(folderWrites,1);
+    assert.equal(folderTests,4);
     await settings.getByText('Pending files (2)',{exact:true}).waitFor();
     await settings.getByRole('button',{name:'Ignore wrong.csv',exact:true}).click();
     const ignoreDialog=page.getByRole('dialog',{name:'Ignore pending CSV file?'});
@@ -1094,10 +1131,16 @@ async function run() {
     await review.getByRole('button',{name:'Clear preview'}).click();
     await closeReview();
     await openSettings(otherAccount);
-    assert.equal(await background.isChecked(),true);
-    await background.click();
-    await page.waitForFunction(()=>!document.querySelector('[aria-label="Background import folder"] input[type=checkbox]')?.checked);
-    assert.equal(folderWrites,2);assert.equal(backgroundWatches[0].pending.length,1);
+    await settings.getByRole('button',{name:'Pause monitoring',exact:true}).click();
+    await settings.getByText(/Not monitoring/).waitFor();
+    assert.equal(folderWrites,2);
+    assert.equal(backgroundWatches.find(w=>w.account===otherAccount).pending.length,1);
+    await settings.getByRole('button',{name:'Disconnect folder',exact:true}).click();
+    const disconnectDialog=page.getByRole('dialog',{name:'Disconnect import folder?'});
+    await disconnectDialog.getByRole('button',{name:'Disconnect',exact:true}).click();
+    await settings.getByText(/No folder is monitored/).waitFor();
+    assert.equal(await method.inputValue(),'manual');
+    assert.equal(backgroundWatches.find(w=>w.account===otherAccount).pending.length,1);
     await closeSettings();
     assert.equal(writes,3);
     await page.evaluate(()=>localStorage.clear()); // No device-local feature flag.

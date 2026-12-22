@@ -7,7 +7,7 @@ async function testDeviceCsvFolder(directory,pickerAvailable){
  if(!directory)return notReady(pickerAvailable?'not-configured':'unsupported',pickerAvailable?'No browser folder selected.':'This browser does not support folder selection.');
  try{
   if(directory.queryPermission&&await directory.queryPermission({mode:'read'})!=='granted')
-   return notReady('unavailable','Read permission is not granted. Resume monitoring or select the folder again.');
+   return notReady('unavailable','Read permission is not granted. Select the folder again to grant read access.');
   let entries=0,csvCount=0,excluded=0;const candidates=[];
   for await(const [name,handle] of directory.entries()){
    if(++entries>MAX_ENTRIES)return notReady('unavailable','Folder contains too many entries. Move older files elsewhere.');

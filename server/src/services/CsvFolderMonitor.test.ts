@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import Database from 'better-sqlite3';
-import {createCsvFolderMonitor,saveTopstepFolderWatch,listTopstepFolderWatches,readTopstepPendingFiles,ignoreTopstepPendingFile,testTopstepFolderAccess} from './CsvFolderMonitor';
+import {createCsvFolderMonitor,saveTopstepFolderWatch,listTopstepFolderWatches,readTopstepPendingFiles,ignoreTopstepPendingFile,testTopstepFolderAccess,listTopstepFolderChoices,connectTopstepFolder,startTopstepBrowserWatch,checkTopstepBrowserWatch,disconnectTopstepFolder,selectTopstepFolderMode} from './CsvFolderMonitor';
 import {importTopstepFiles} from './TopstepFileProvenance';
 import {saveTopstepAvailability} from './CsvImportAvailability';
 
@@ -34,7 +34,20 @@ const withFixture=async(fn:(db:Database.Database,root:{directory:string;create:b
  const dir=mk(),root={directory:path.join(dir,'imports'),create:true},db=openDb(path.join(dir,'fixture.db'));
  try{setup(db);await fn(db,root,dir);}finally{if(db.open)db.close();fs.rmSync(dir,{recursive:true,force:true});}
 };
-const watch=(db:Database.Database,root:{directory:string;create:boolean},user='owner')=>listTopstepFolderWatches(db,user,root).watches.find(w=>w.account===account)!;
+const watch=(db:Database.Database,root:{directory:string;create:boolean},user='owner')=>{
+ const w=listTopstepFolderWatches(db,user,root).watches.find(w=>w.account===account)!;
+ assert.ok(w.folder);
+ return {...w,folder:w.folder};
+};
+const connect=async(db:Database.Database,user:string,root:{directory:string;create:boolean})=>{
+ const options=await listTopstepFolderChoices(db,user,body(account,true,user),root);
+ const key=options.suggested;
+ return connectTopstepFolder(db,user,{...body(account,true,user),folderKey:key,create:!options.folders.some(f=>f.key===key)},root);
+};
+const enable=async(db:Database.Database,user:string,root:{directory:string;create:boolean})=>{
+ if(!listTopstepFolderWatches(db,user,root).watches.find(w=>w.account===account)?.folder)await connect(db,user,root);
+ return saveTopstepFolderWatch(db,user,body(account,true,user),root);
+};
 
 test('server polling independently watches approved account folders and imports stable original bytes once',()=>withFixture(async(db,root)=>{
  const monitor=createCsvFolderMonitor(db,root);
@@ -42,8 +55,9 @@ test('server polling independently watches approved account folders and imports 
  assert.equal(fs.existsSync(root.directory),false,'no opt-in, no folder IO');
  await assert.rejects(()=>saveTopstepFolderWatch(db,'owner',body('missing'),root));
  await assert.rejects(()=>saveTopstepFolderWatch(db,'owner',body(account,true,'other'),root));
- await saveTopstepFolderWatch(db,'owner',{...body(account),path:'/untrusted'},root);
- await saveTopstepFolderWatch(db,'other',body(account,true,'other'),root);
+ await assert.rejects(()=>saveTopstepFolderWatch(db,'owner',{...body(account),path:'/untrusted'},root),/Connect and test/);
+ await enable(db,'owner',root);
+ await enable(db,'other',root);
  const a=watch(db,root),b=watch(db,root,'other');
  assert.notEqual(a.folder,b.folder);
  assert.ok(path.relative(root.directory,a.folder).startsWith('profile-'));
@@ -70,7 +84,7 @@ test('server polling independently watches approved account folders and imports 
 }));
 
 test('unanswered imports retain exact pending bytes after source replacement and database restart; matching Trades resolves them',()=>withFixture(async(db,root,dir)=>{
- await saveTopstepFolderWatch(db,'owner',body(account),root);
+ await enable(db,'owner',root);
  const folder=watch(db,root).folder,monitor=createCsvFolderMonitor(db,root);
  const file=path.join(folder,'orders.csv');
  fs.writeFileSync(file,mesOrders);
@@ -100,7 +114,7 @@ test('unanswered imports retain exact pending bytes after source replacement and
 }));
 
 test('unsafe, malformed and multi-account files cannot auto-import; explicit ignore is durable and does not touch originals',()=>withFixture(async(db,root,dir)=>{
- await saveTopstepFolderWatch(db,'owner',body(account),root);
+ await enable(db,'owner',root);
  const folder=watch(db,root).folder,monitor=createCsvFolderMonitor(db,root);
  fs.writeFileSync(path.join(folder,'wrong.csv'),orders(order('wrong',30,'Bid','Opening',200,1,'Wrong account')));
  fs.writeFileSync(path.join(folder,'mixed.csv'),orders(opening,closing,order('wrong',30,'Bid','Opening',200,1,'Wrong account')));
@@ -128,7 +142,7 @@ test('unsafe, malformed and multi-account files cannot auto-import; explicit ign
 }));
 
 test('provider disable pauses persistent watches; re-enable requires account opt-in; changed root cannot be silently enrolled',()=>withFixture(async(db,root,dir)=>{
- await saveTopstepFolderWatch(db,'owner',body(account),root);
+ await enable(db,'owner',root);
  const monitor=createCsvFolderMonitor(db,root);
  fs.writeFileSync(path.join(watch(db,root).folder,'new.csv'),laterOrders);
  await monitor.poll();
@@ -138,7 +152,7 @@ test('provider disable pauses persistent watches; re-enable requires account opt
  saveTopstepAvailability(db,'owner',{profile:'owner',enabled:true});
  assert.equal(watch(db,root).enabled,false);
  await monitor.poll();assert.equal(count(db,'csv_import_batches'),2);
- await saveTopstepFolderWatch(db,'owner',body(account),root);
+ await enable(db,'owner',root);
  const changed={directory:path.join(dir,'changed'),create:true};
  fs.mkdirSync(changed.directory);
  const different=createCsvFolderMonitor(db,changed);
@@ -150,7 +164,7 @@ test('provider disable pauses persistent watches; re-enable requires account opt
 }));
 
 test('manual import of a pending snapshot uses ordinary provenance and queue cleanup follows batch proof',()=>withFixture(async(db,root)=>{
- await saveTopstepFolderWatch(db,'owner',body(account),root);
+ await enable(db,'owner',root);
  const folder=watch(db,root).folder,monitor=createCsvFolderMonitor(db,root);
  fs.writeFileSync(path.join(folder,'orders.csv'),mesOrders);
  await monitor.poll();await monitor.poll();
@@ -172,8 +186,7 @@ test('folder access test checks only the scoped enrolled directory and never imp
  assert.equal(fs.existsSync(root.directory),false);
  await assert.rejects(()=>test('other',{profile:'owner'}),/existing CSV account/);
  await assert.rejects(()=>test('owner',{sourceAccount:'not an account'}),/existing CSV account/);
- await saveTopstepFolderWatch(db,'owner',body(account),root);
- await saveTopstepFolderWatch(db,'owner',body(account,false),root);
+ await connect(db,'owner',root);
  const folder=watch(db,root).folder;
  const empty=await test();
  assert.deepEqual(empty,{profile:'owner',account,state:'reachable',csvCount:0,excluded:0,samples:[]});
@@ -201,4 +214,52 @@ test('folder access test checks only the scoped enrolled directory and never imp
  fs.renameSync(folder,folder+'-moved');
  assert.equal((await test()).state,'unavailable');
  assert.equal(fs.existsSync(folder),false,'A test never recreates a missing folder');
+}));
+
+test('one monitoring method per account, explicit folder connect/test/start, browser lease, and disconnect preserving pending evidence',()=>withFixture(async(db,root)=>{
+ const request={profile:'owner',sourceAccount:account};
+ await assert.rejects(()=>saveTopstepFolderWatch(db,'owner',{...request,enabled:true},root),/Connect and test/);
+ const options=await listTopstepFolderChoices(db,'owner',request,root);
+ assert.deepEqual(options.folders,[]);assert.equal(fs.existsSync(root.directory),false);
+ selectTopstepFolderMode(db,'owner',{...request,mode:'background'},root);
+ await assert.rejects(()=>connectTopstepFolder(db,'owner',{...request,folderKey:'../escape',create:true},root));
+ assert.equal(fs.existsSync(root.directory),false);
+ await connectTopstepFolder(db,'owner',{...request,folderKey:'Daily-Trades',create:true},root);
+ const folder=watch(db,root).folder;
+ assert.ok(folder.endsWith('Daily-Trades'));assert.equal(watch(db,root).enabled,false);
+ fs.writeFileSync(path.join(folder,'orders.csv'),mesOrders);
+ const monitor=createCsvFolderMonitor(db,root);
+ await monitor.poll();await monitor.poll();assert.equal(count(db,'csv_folder_pending_files'),0);
+ assert.equal((await testTopstepFolderAccess(db,'owner',request,root)).state,'reachable');
+ await saveTopstepFolderWatch(db,'owner',{...request,enabled:true},root);
+ await monitor.poll();await monitor.poll();assert.equal(watch(db,root).pending.length,1);
+ const first=watch(db,root).pending[0];
+ const browser1='1'.repeat(32),browser2='2'.repeat(32);
+ assert.throws(()=>startTopstepBrowserWatch(db,'owner',{...request,browserOwner:browser1},root),/Pause/);
+ assert.throws(()=>selectTopstepFolderMode(db,'owner',{...request,mode:'manual'},root),/Pause/);
+ await saveTopstepFolderWatch(db,'owner',{...request,enabled:false},root);
+ selectTopstepFolderMode(db,'owner',{...request,mode:'browser'},root);
+ assert.equal(listTopstepFolderWatches(db,'owner',root).watches[0].folder,null);
+ startTopstepBrowserWatch(db,'owner',{...request,browserOwner:browser1},root);
+ assert.equal(checkTopstepBrowserWatch(db,'owner',{...request,browserOwner:browser1}).allowed,true);
+ assert.equal(checkTopstepBrowserWatch(db,'owner',{...request,browserOwner:browser2}).allowed,false);
+ assert.throws(()=>startTopstepBrowserWatch(db,'owner',{...request,browserOwner:browser2},root),/Pause/);
+ await assert.rejects(()=>connectTopstepFolder(db,'owner',{...request,folderKey:'Daily-Trades',create:false},root),/Pause/);
+ db.prepare("UPDATE csv_folder_watches SET last_scan_at='2020-01-01T00:00:00Z' WHERE user_id='owner'").run();
+ assert.equal(checkTopstepBrowserWatch(db,'owner',{...request,browserOwner:browser1}).allowed,false);
+ startTopstepBrowserWatch(db,'owner',{...request,browserOwner:browser2},root);
+ await saveTopstepFolderWatch(db,'owner',{...request,enabled:false,browserOwner:browser1},root);
+ assert.equal(checkTopstepBrowserWatch(db,'owner',{...request,browserOwner:browser2}).allowed,true,'Old browser cannot pause a newer monitor');
+ saveTopstepAvailability(db,'owner',{profile:'owner',enabled:false});
+ saveTopstepAvailability(db,'owner',{profile:'owner',enabled:true});
+ assert.equal(checkTopstepBrowserWatch(db,'owner',{...request,browserOwner:browser2}).allowed,false);
+ selectTopstepFolderMode(db,'owner',{...request,mode:'background'},root);
+ assert.ok((await listTopstepFolderChoices(db,'owner',request,root)).folders.some(f=>f.key==='Daily-Trades'));
+ await connectTopstepFolder(db,'owner',{...request,folderKey:'Daily-Trades',create:false},root);
+ disconnectTopstepFolder(db,'owner',request,root);
+ const disconnected=listTopstepFolderWatches(db,'owner',root).watches[0];
+ assert.equal(disconnected.mode,'manual');assert.equal(disconnected.folder,null);assert.equal(disconnected.enabled,false);
+ assert.equal(disconnected.pending[0].digest,first.digest);
+ assert.equal(fs.readFileSync(path.join(folder,'orders.csv'),'utf8'),mesOrders);
+ assert.equal(count(db,'csv_import_batches'),2);
 }));

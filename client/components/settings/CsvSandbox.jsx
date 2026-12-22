@@ -10,9 +10,9 @@ const TopstepFileHistory=require('./TopstepFileHistory');
 const TopstepNewAccountWizard=require('./TopstepNewAccountWizard');
 const TopstepDropDestination=require('./TopstepDropDestination');
 const TopstepBackgroundFolder=require('./TopstepBackgroundFolder');
-const TopstepFolderAccess=require('./TopstepFolderAccess');
+const TopstepMonitoringSettings=require('./TopstepMonitoringSettings');
 const {TopstepImportQuestions,importQuestions}=require('./TopstepImportQuestions');
-const {restoreCsvFolder,rememberCsvFolder}=require('../../utils/csvFolderPermission');
+const {restoreCsvFolder,rememberCsvFolder,forgetCsvFolder}=require('../../utils/csvFolderPermission');
 const {AppModal,useConfirm}=require('../shared/AppModal');
 const {authFetch}=require('../../helper');
 async function journal(path='',data){
@@ -97,6 +97,9 @@ function CsvSandboxProvider({children}){
  const store=useRef(null);if(!store.current)store.current=createStaging();
  const [snapshot,setSnapshot]=useState(empty),[config,setConfig]=useState(initial),configRef=useRef(config);
  const [directory,setDirectory]=useState(null),[enabled,setEnabled]=useState(false),[status,setStatus]=useState(''),[fileError,setFileError]=useState(''),[busy,setBusy]=useState(false);
+ const profileRef=useRef(prefs?.profile),enabledRef=useRef(false),browserOwner=useRef(null);
+ profileRef.current=prefs?.profile;
+ if(!browserOwner.current)browserOwner.current=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
  const manualWaiting=useRef(new Map());
  const manualBusy=useRef(false),alive=useRef(true),epoch=useRef(0),folderEpoch=useRef(0),stageRevision=useRef(0);
  const publish=()=>{stageRevision.current++;if(alive.current)setSnapshot(store.current.snapshot());};
@@ -104,26 +107,45 @@ function CsvSandboxProvider({children}){
   if(!alive.current)return;
   const result=error?store.current.reject(name,error):store.current.import(raw.text,name,adapters,configRef.current,raw);publish();return result;
  };
- const scanner=useRef(null);if(!scanner.current)scanner.current=createFolderScanner({read:readCsvFile,accept});
+ const checkBrowser=async(profile,account)=>{
+  const data=await journal('/folders/browser-check',{profile,sourceAccount:account,browserOwner:browserOwner.current});
+  if(data?.profile!==profile||data?.account!==account||data?.allowed!==true)throw Error('Browser monitoring is no longer active. Check the selected method.');
+ };
+ const stopBrowser=(release=true)=>{
+  const wasEnabled=enabledRef.current,profile=profileRef.current,account=configRef.current.tradesAccount;
+  enabledRef.current=false;folderEpoch.current++;scanner.current.reset();setEnabled(false);
+  if(release&&wasEnabled&&profile&&account)void journal('/folders/configure',{profile,sourceAccount:account,enabled:false,browserOwner:browserOwner.current}).catch(()=>{});
+ };
+ const scanner=useRef(null);if(!scanner.current)scanner.current=createFolderScanner({read:async file=>{
+  const profile=profileRef.current,account=configRef.current.tradesAccount,generation=folderEpoch.current;
+  if(!enabledRef.current)throw Error('Browser monitoring paused.');
+  await checkBrowser(profile,account);
+  const raw=await readCsvFile(file);
+  if(!enabledRef.current||generation!==folderEpoch.current)throw Error('Browser monitoring paused.');
+  await checkBrowser(profile,account);
+  if(!enabledRef.current||generation!==folderEpoch.current)throw Error('Browser monitoring paused.');
+  return raw;
+ },accept});
  const configure=changes=>{
   const previous=configRef.current,next={...previous,...changes};
   if(store.current.snapshot().records.some(r=>r.format==='TopstepX Trades')&&next.tradesAccount!==previous.tradesAccount)return;
   if(next.tradesAccount!==previous.tradesAccount){
-   folderEpoch.current++;scanner.current.reset();setEnabled(false);setDirectory(null);setStatus('');
+   stopBrowser();setDirectory(null);setStatus('');
   }
   configRef.current=next;setConfig(next);
   // Only a committed account mapping retries files awaiting that setting.
    if(next.tradesAccount?.trim()&&next.tradesAccount!==previous.tradesAccount){scanner.current.retryWaiting('account-required');void retryManual();}
  };
  const scan=async()=>{
-  if(!directory||!enabled)return;
+  if(!directory||!enabled||!enabledRef.current)return;
   const current=folderEpoch.current;
   try{
    if(directory.queryPermission&&await directory.queryPermission({mode:'read'})!=='granted')throw Error('Folder permission is no longer granted. Select the folder again.');
-   if(current!==folderEpoch.current||!alive.current)return;
+   await checkBrowser(profileRef.current,configRef.current.tradesAccount);
+   if(current!==folderEpoch.current||!alive.current||!enabledRef.current)return;
    await scanner.current.scan(directory);
    if(alive.current&&current===folderEpoch.current)setStatus({kind:'monitoring',at:Date.now()});
-  }catch(e){if(alive.current&&current===folderEpoch.current){setStatus(e.message||'Folder could not be read.');setEnabled(false);}}
+  }catch(e){if(alive.current&&current===folderEpoch.current){stopBrowser();setStatus(e.message||'Folder could not be read.');}}
  };
  useEffect(()=>{
   if(!enabled||!directory)return;
@@ -147,7 +169,7 @@ function CsvSandboxProvider({children}){
   if(!prefs?.profile||!config.tradesAccount)return;
   let current=true;const generation=folderEpoch.current;
   restoreCsvFolder(prefs.profile,config.tradesAccount).then(handle=>{
-   if(current&&alive.current&&generation===folderEpoch.current&&handle){setDirectory(handle);setStatus('Remembered account folder. Resume monitoring when ready.');}
+   if(current&&alive.current&&generation===folderEpoch.current&&handle){setDirectory(handle);setStatus('Remembered account folder. Test access before starting.');}
   }).catch(()=>{});
   return()=>{current=false;};
  },[prefs?.profile,config.tradesAccount]);
@@ -158,13 +180,13 @@ function CsvSandboxProvider({children}){
  const choose=async()=>{
   const account=configRef.current.tradesAccount,profile=prefs?.profile;
   if(!account||!profile){setStatus('Choose an account before selecting its import folder.');return;}
-  if(typeof window.showDirectoryPicker!=='function'){setStatus('Folder selection requires a supported browser such as Chrome or Edge on HTTPS or localhost. Use manual upload instead.');return;}
+  if(typeof window.showDirectoryPicker!=='function'){setStatus('Folder selection is not supported by this browser. Use manual or background imports instead.');return;}
   try{
    const handle=await window.showDirectoryPicker({mode:'read',id:'rr-csv-sandbox'});
    if(!alive.current||configRef.current.tradesAccount!==account)return;
-   scanner.current.reset();folderEpoch.current++;setDirectory(handle);setEnabled(true);setStatus('Waiting for stable files…');
+   stopBrowser();setDirectory(handle);setStatus('Folder selected. Test access before starting monitoring.');
    rememberCsvFolder(handle,profile,account).catch(()=>{});
-  }catch(e){if(e.name!=='AbortError')setStatus('Folder access was not granted. Manual upload is available.');}
+  }catch(e){if(e.name!=='AbortError')setStatus('Folder access was not granted. Manual import is available.');}
  };
  const retryManual=()=>{
   if(configRef.current.tradesAccount&&manualWaiting.current.size)return add(manualWaiting.current.values());
@@ -238,18 +260,27 @@ function CsvSandboxProvider({children}){
    return true;
   }finally{manualBusy.current=false;if(alive.current){setBusy(false);void retryManual();}}
  };
- const clear=()=>{setFileError('');manualWaiting.current.clear();epoch.current++;folderEpoch.current++;setEnabled(false);scanner.current.reset();store.current.clear();publish();setStatus('Preview cleared. Saved journals are unchanged. Monitoring paused.');};
+ const clear=()=>{setFileError('');manualWaiting.current.clear();epoch.current++;stopBrowser();store.current.clear();publish();setStatus('Preview cleared. Saved journals are unchanged. Monitoring paused.');};
  const resume=async()=>{
-  if(!directory||!configRef.current.tradesAccount)return;
-  const generation=folderEpoch.current;
-  try{
-   if(directory.requestPermission&&await directory.requestPermission({mode:'read'})!=='granted'){setStatus('Folder access was not granted. Select the folder again.');return;}
-   if(!alive.current||generation!==folderEpoch.current)return;scanner.current.reset();setEnabled(true);
-  }catch{setStatus('Folder access could not be restored. Select the folder again.');}
+  const account=configRef.current.tradesAccount,profile=profileRef.current,generation=folderEpoch.current;
+  if(!directory||!account||!profile)throw Error('Choose and test a browser folder first.');
+  if(directory.queryPermission&&await directory.queryPermission({mode:'read'})!=='granted')throw Error('Read permission is not granted. Select the folder again.');
+  const data=await journal('/folders/browser-start',{profile,sourceAccount:account,browserOwner:browserOwner.current});
+  if(!alive.current||generation!==folderEpoch.current||configRef.current.tradesAccount!==account){
+   void journal('/folders/configure',{profile,sourceAccount:account,enabled:false,browserOwner:browserOwner.current}).catch(()=>{});
+   throw Error('Account changed. Select the folder again.');
+  }
+  scanner.current.reset();enabledRef.current=true;setEnabled(true);setStatus('Waiting for stable files…');
+  return data;
+ };
+ const forget=async()=>{
+  const profile=profileRef.current,account=configRef.current.tradesAccount;
+  stopBrowser(false);setDirectory(null);setStatus('');
+  if(profile&&account)await forgetCsvFolder(profile,account).catch(()=>{});
  };
  const accounts=useMemo(()=>[...new Set(snapshot.records.filter(r=>r.format==='TopstepX Orders').map(r=>r.account))].sort(),[snapshot]);
  const results=useMemo(()=>analyze(snapshot.records,config),[snapshot,config]);
- const pause=()=>{folderEpoch.current++;scanner.current.reset();setEnabled(false);setStatus('Monitoring paused.');};
+ const pause=(release=true)=>{stopBrowser(release);setStatus('Monitoring paused.');};
  const changeAvailability=async next=>{
   if(!availability||availabilitySaving.current||manualBusy.current)return;
   availabilitySaving.current=true;setAvailabilityBusy(true);setAvailabilityError('');
@@ -262,7 +293,7 @@ function CsvSandboxProvider({children}){
  };
  const access=useMemo(()=>({enabled:availability?.enabled===true,loaded:availability!==null,error:availabilityError,busy:availabilityBusy||availabilityLoading||busy,saving:availabilityBusy,
   change:changeAvailability,retry:()=>setAvailabilityRevision(n=>n+1)}),[availability,availabilityError,availabilityBusy,availabilityLoading,busy]);
- return <AvailabilityContext.Provider value={access}><Context.Provider value={{setRequested,prefs,prefsError,setPrefs,refreshPreferences,snapshot,config,configure,directory,enabled,status,fileError,busy,choose,add,supplement,clear,accounts,results,pause,resume,retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider></AvailabilityContext.Provider>;
+ return <AvailabilityContext.Provider value={access}><Context.Provider value={{setRequested,prefs,prefsError,setPrefs,refreshPreferences,snapshot,config,configure,directory,enabled,status,fileError,busy,choose,add,supplement,clear,accounts,results,pause,resume,forget,retry:()=>{scanner.current.reset();setStatus('Retrying on next scan…');}}}>{children}</Context.Provider></AvailabilityContext.Provider>;
 }
 function CsvSandboxPanel({triggerReload}){
  const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false),[manualDraft,setManualDraft]=useState('');
@@ -306,16 +337,40 @@ function CsvSandboxPanel({triggerReload}){
   const key=JSON.stringify(changed.map(w=>[w.account,w.lastImport]));
   if(changed.length&&key!==lastRefresh.current){lastRefresh.current=key;void s.refreshPreferences();triggerReload?.();}
  },[folderWatches,prefs,dialog,newFiles,saving,s.busy,snapshot.files.length]);
- const changeFolder=async(name,enabled)=>{
-  if(folderMutating.current||!prefs?.profile)return;
+ const folderMutation=async(name,operation)=>{
+  if(folderMutating.current||!prefs?.profile)return false;
   folderMutating.current=true;folderRequest.current++;setFolderBusy(true);setFolderActionError('');
   try{
-   if(enabled&&!await confirmBackgroundAction({title:'Enable background imports?',message:'RR will automatically import complete CSV exports from this account’s designated folder, even while the browser is closed. Use only files belonging to '+name+'; Trades exports do not contain an account name.',confirmLabel:'Enable'}))return;
-   if(!mounted.current)return;
-   adoptFolders(await journal('/folders/configure',{profile:prefs.profile,sourceAccount:name,enabled}));
-  }catch(e){if(mounted.current)setFolderActionError(e.message);}
+   const data=await operation({profile:prefs.profile,sourceAccount:name});
+   if(data&&mounted.current){adoptFolders(data);return true;}
+   return false;
+  }catch(e){if(mounted.current)setFolderActionError(e.message);return false;}
   finally{folderMutating.current=false;if(mounted.current){setFolderBusy(false);void refreshFolders();}}
  };
+ const changeFolderMode=(name,mode)=>folderMutation(name,async body=>{
+  const result=await journal('/folders/mode',{...body,mode});
+  if(mode!=='browser')await s.forget();
+  return result;
+ });
+ const connectFolder=(name,folderKey,create)=>folderMutation(name,body=>journal('/folders/connect',{...body,folderKey,create}));
+ const startFolder=(name,mode)=>folderMutation(name,async body=>{
+  if(mode==='browser')return s.resume();
+  if(!await confirmBackgroundAction({title:'Start background monitoring?',message:'RR will read CSV exports in the selected folder for '+name+' and import complete trades even when the browser is closed. Files that need review are retained in RR. Your original files are never changed. Use this folder only for this account.',confirmLabel:'Start'}))return null;
+  const result=await journal('/folders/configure',{...body,enabled:true});
+  await s.forget();
+  return result;
+ });
+ const pauseFolder=name=>folderMutation(name,async body=>{
+  const result=await journal('/folders/configure',{...body,enabled:false});
+  s.pause(false);
+  return result;
+ });
+ const disconnectFolder=name=>folderMutation(name,async body=>{
+  if(!await confirmBackgroundAction({title:'Disconnect import folder?',message:'Monitoring stops and RR forgets the connected folder. Saved trades, pending files and original exports are unchanged.',confirmLabel:'Disconnect'}))return null;
+  const result=await journal('/folders/disconnect',body);
+  await s.forget();
+  return result;
+ });
  const ignorePending=async(name,pending)=>{
   if(folderMutating.current||!prefs?.profile)return;
   folderMutating.current=true;folderRequest.current++;setFolderBusy(true);setFolderActionError('');
@@ -494,14 +549,18 @@ function CsvSandboxPanel({triggerReload}){
  const sectionHelp=(title,text)=><div className="flex items-center gap-2"><h3 className="font-semibold">{title}</h3><InfoTooltip label={'About '+title.toLowerCase()} text={text}/></div>;
  const renderFolderSettings=()=>(
   <section className="rounded-xl border border-border p-3 sm:p-4 space-y-2">
-   {sectionHelp('Import folder','Choose a folder for this account. RR monitors it while open and stages CSV files for your review. Folder permission stays on this device; original files are never changed. Background imports instead use the designated server-accessible folder, even when the browser is closed.')}
-  <div className="flex flex-wrap items-center gap-2"><button type="button" className={button} disabled={!config.tradesAccount||saving||s.busy} onClick={s.choose}>Choose import folder</button>{s.directory&&<><span className="text-sm">{s.directory.name} · Read only</span><button type="button" className={button} onClick={s.enabled?s.pause:s.resume}>{s.enabled?'Pause monitoring':'Resume monitoring'}</button>{s.enabled&&<button type="button" className={button} onClick={s.retry}>Rescan folder</button>}</>}</div>
-  {s.status&&!(typeof s.status==='string'&&s.status.startsWith('Preview cleared.'))&&<p role="status" className="text-xs text-text-secondary">{s.status?.kind==='monitoring'?'Monitoring · '+formatTimeEST(s.status.at):s.status}</p>}
-  <TopstepBackgroundFolder watch={folderByAccount.get(activeAccount)} loading={folderLoading} busy={folderBusy||saving||s.busy} error={folderActionError||folderError}
-   onEnable={enabled=>changeFolder(activeAccount,enabled)} onReview={digests=>reviewBackground(activeAccount,digests)} onIgnore={pending=>ignorePending(activeAccount,pending)} onRetry={()=>{setFolderActionError('');void refreshFolders();}}/>
-  {storedAccount&&<TopstepFolderAccess profile={prefs.profile} account={activeAccount} directory={s.directory} serverFolder={folderByAccount.get(activeAccount)?.folder}
-    disabled={folderLoading||folderBusy||saving||s.busy} testServer={()=>journal('/folders/test',{profile:prefs.profile,sourceAccount:activeAccount})}/>}
-
+   {sectionHelp('Import folder','RR monitors it while open only in Browser mode. Background mode watches an approved folder on the RR backend even when the browser is closed. Choose just one method, test the connected folder, then start monitoring. Manual imports do not monitor folders. Original files are unchanged.')}
+   {storedAccount?<TopstepMonitoringSettings key={prefs.profile+':'+activeAccount} profile={prefs.profile} account={activeAccount}
+    watch={folderByAccount.get(activeAccount)} directory={s.directory} localEnabled={s.enabled} localStatus={s.status?.kind==='monitoring'?'Last browser check · '+formatTimeEST(s.status.at):s.status}
+    disabled={folderBusy||saving||s.busy} loading={folderLoading} error={folderActionError||folderError}
+    onRetry={()=>{setFolderActionError('');void refreshFolders();}} onMode={mode=>changeFolderMode(activeAccount,mode)}
+    onChoose={s.choose} onStart={mode=>startFolder(activeAccount,mode)} onPause={()=>pauseFolder(activeAccount)} onDisconnect={()=>disconnectFolder(activeAccount)}
+    onConnect={(key,create)=>connectFolder(activeAccount,key,create)}
+    loadChoices={()=>journal('/folders/choices',{profile:prefs.profile,sourceAccount:activeAccount})}
+    testServer={()=>journal('/folders/test',{profile:prefs.profile,sourceAccount:activeAccount})}/>:
+    <p className="text-xs text-text-secondary">Select an existing CSV account to configure folder monitoring.</p>}
+   <TopstepBackgroundFolder watch={folderByAccount.get(activeAccount)} busy={folderBusy||saving||s.busy}
+    onReview={digests=>reviewBackground(activeAccount,digests)} onIgnore={pending=>ignorePending(activeAccount,pending)}/>
   </section>
  );
  const renderStagedTotals=()=>(
@@ -686,7 +745,7 @@ function CsvSandboxPanel({triggerReload}){
      </table>
     </div>
     <p className="text-xs text-text-secondary">Trades requires the correct account and may require confirmation of whether fees include commissions. Orders includes filled, cancelled and rejected orders; RR can reconstruct positions and use matching Trades or known cost rates to calculate costs. Overlapping imports reuse existing positions.</p>
-    <p className="text-xs text-text-secondary">Use one account per folder. Device folder access stays on this device; resume browser monitoring after reopening. Background imports use a server-accessible folder while RR is closed.</p>
+    <p className="text-xs text-text-secondary">Download normally and select or drop exports on the account tile, or configure one dedicated folder per account in settings.</p>
     {helpError&&<p role="alert" className="text-warning">{helpError}</p>}
     <div className="sticky bottom-0 flex justify-end bg-bg-surface pt-2"><button data-csv-guide-close type="button" className={button} onClick={dismiss}>Close</button></div>
    </div>
