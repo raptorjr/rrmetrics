@@ -5,6 +5,8 @@ const {AppModal}=require('../shared/AppModal');
 const InfoTooltip=require('../shared/InfoTooltip');
 const {formatDateTimeEST,formatDisplayDate}=require('../../utils/dateUtils');
 const {FIELD_DEFS,initialMapping,inspectGenericFile,columnHints,sourceFormats,previewGeneric}=require('../../utils/genericCsvPreview');
+const {useGenericFormats}=require('./GenericCsvFormats');
+const {matchingFormats,createDefinition,templateMapping,templateDifferences}=require('../../utils/genericCsvFormats');
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
 const primary='px-4 py-2 rounded-lg bg-accent text-accent-text font-semibold text-sm disabled:opacity-40';
 const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm text-text-primary';
@@ -15,7 +17,7 @@ function GenericCsvAccountGroup({disabled,onFiles}){
  const offer=files=>{if(!disabled&&files.length)onFiles(Array.from(files));};
  return <section aria-label="Generic CSV imports" className="rounded-xl border border-border bg-bg-surface p-4 sm:p-5 space-y-3">
   <div className="flex items-center gap-2"><h2 className="text-lg font-semibold">Generic CSV</h2>
-   <InfoTooltip label="About generic CSV import" text="For files not recognized by a dedicated provider importer. Choose or drop a completed-trades CSV, match its columns to trade fields and review the result. This first version is a local preview only; it does not save an account, a format or any trades."/>
+   <InfoTooltip label="About generic CSV import" text="For files not recognized by a dedicated provider importer. Choose or drop a completed-trades CSV, match its columns to trade fields and review the result. Save a reusable format after review. Accounts and trades are not saved in this preview version."/>
    <span className="text-xs text-text-secondary">Preview only</span>
   </div>
   <div className="grid gap-3" style={{gridTemplateColumns:'repeat(auto-fill,minmax(min(100%,14rem),1fr))'}}>
@@ -86,8 +88,23 @@ function GenericCsvWizard({files,onCancel,topstepAvailable=true}){
  const [selected,setSelected]=useState(files),[table,setTable]=useState(null),[step,setStep]=useState('account'),[mapping,setMapping]=useState({});
  const [settings,setSettings]=useState({account:'',currency:'',zone:'',dateFormat:'auto',decimal:'auto',costSign:'auto'});
  const [error,setError]=useState(''),[report,setReport]=useState(null),picker=useRef(null);
+ const store=useGenericFormats(),initialized=useRef(null);
+ const [chosen,setChosen]=useState(null),[formatChoice,setFormatChoice]=useState(''),[formatName,setFormatName]=useState(''),[savedNotice,setSavedNotice]=useState('');
+ const matches=useMemo(()=>table&&store.data?matchingFormats(table,store.data.formats):[],[table,store.data]);
+ const chooseFormat=(format,choice)=>{
+  setChosen(format);setFormatChoice(choice);setSavedNotice('');setError('');setReport(null);
+  setMapping(format?templateMapping(format.definition):initialMapping(table.headers));
+  setSettings(old=>({...old,zone:'',dateFormat:'auto',decimal:'auto',costSign:'auto',...format?.definition.conventions}));
+  setFormatName(format?.name??String(selected[0]?.name??'CSV format').replace(/\.csv$/i,'').slice(0,100));
+ };
  useEffect(()=>{
-  let active=true;setTable(null);setStep('account');setReport(null);setError('');
+  if(!table||!store.data||store.loading||initialized.current===table)return;
+  initialized.current=table;
+  if(matches.length===1)chooseFormat(matches[0],matches[0].id);
+  else chooseFormat(null,matches.length?'':'new');
+ },[table,store.data,store.loading,matches]);
+ useEffect(()=>{
+  let active=true;initialized.current=null;setTable(null);setStep('account');setReport(null);setError('');setChosen(null);setFormatChoice('');setSavedNotice('');
   setSettings({account:'',currency:'',zone:'',dateFormat:'auto',decimal:'auto',costSign:'auto'});
   if(selected.length!==1){setError('Choose one completed-trades CSV file for this preview.');return()=>{active=false;};}
   inspectGenericFile(selected[0]).then(parsed=>{
@@ -101,6 +118,20 @@ function GenericCsvWizard({files,onCancel,topstepAvailable=true}){
  const update=(key,value)=>{setSettings(old=>({...old,[key]:value}));setError('');setReport(null);};
  const changeMapping=(key,value)=>{setMapping(old=>({...old,[key]:value}));setError('');setReport(null);};
  const accountValid=!!settings.account.trim()&&!hints?.multipleAccounts&&!hints?.multipleCurrencies;
+ const differences=useMemo(()=>table&&chosen?templateDifferences(table,mapping,settings,chosen.definition):[],[table,mapping,settings,chosen]);
+ const definition=useMemo(()=>{
+  if(step!=='review'||!report||report.errorCount||!report.validCount)return null;
+  try{return createDefinition(table,mapping,settings);}catch{return null;}
+ },[step,report,table,mapping,settings]);
+ const changed=!!definition&&(!chosen||JSON.stringify(definition)!==JSON.stringify(chosen.definition)||formatName.trim()!==chosen.name);
+ const saveFormat=async()=>{
+  if(!changed||!formatName.trim()||store.saving)return;
+  setError('');setSavedNotice('');
+  try{
+   const saved=await store.change({action:chosen?'revise':'create',...(chosen?{id:chosen.id,version:chosen.version}:{}),name:formatName,definition});
+   setChosen(saved);setFormatChoice(saved.id);setFormatName(saved.name);setSavedNotice('Format saved. You can reuse it for another account.');
+  }catch(e){setError(e.message);}
+ };
  // Questions are recomputed from the mapped values, not file names, locale or
  // the first row alone. Explicit answers apply only to unresolved conventions.
  const formats=useMemo(()=>table&&step==='mapping'?sourceFormats(table,mapping,settings):null,[table,step,mapping,settings.decimal,settings.dateFormat,settings.costSign]);
@@ -109,19 +140,25 @@ function GenericCsvWizard({files,onCancel,topstepAvailable=true}){
  const renderField=def=><MappingField key={def.key} def={def} table={table} mapping={mapping} onChange={changeMapping}/>;
  const advance=()=>{
   setError('');
-  if(step==='account'){if(table&&accountValid)setStep('mapping');return;}
+  if(step==='account'){
+   if(!table||!accountValid||!store.data||store.loading||!formatChoice)return;
+   if(chosen&&!differences.length){
+    try{const candidate=previewGeneric(table,mapping,settings);if(!candidate.errorCount&&candidate.validCount){setReport(candidate);setStep('review');return;}}catch{/* missing values stay in the mapping wizard */}
+   }
+   setStep('mapping');return;
+  }
   if(step==='mapping'&&table){
    try{setReport(previewGeneric(table,mapping,settings));setStep('review');}
    catch(e){setError(e.message);}
   }
  };
  const back=()=>{setError('');setReport(null);setStep(step==='review'?'mapping':'account');};
- return <AppModal title="New generic CSV account" wide onCancel={onCancel}>
+ return <AppModal title="New generic CSV account" wide onCancel={onCancel} busy={store.saving}>
   <div className="space-y-4 text-sm">
    <nav aria-label="Import steps" className="flex flex-wrap gap-2 text-xs text-text-secondary">
     {['account','mapping','review'].map((s,i)=><span key={s} aria-current={step===s?'step':undefined} className={'rounded px-2 py-1 '+(step===s?'bg-bg-input text-text-primary font-semibold':'')}>{['Account','Map columns','Review'][i]}</span>)}
    </nav>
-   <p className="text-xs text-text-secondary">Preview only — account, format and trades will not be saved yet.</p>
+   <p className="text-xs text-text-secondary">Preview only — you can save the format, but accounts and trades will not be saved yet.</p>
    {step==='account'&&<>
     <section className="rounded-lg border border-border p-3 space-y-2">
      <strong>Selected file</strong>
@@ -131,6 +168,11 @@ function GenericCsvWizard({files,onCancel,topstepAvailable=true}){
      <input ref={picker} type="file" accept=".csv,text/csv" aria-label="Choose different generic CSV file" hidden onChange={e=>{const next=Array.from(e.target.files);e.target.value='';if(next.length)setSelected(next);}}/>
     </section>
     {table&&<>
+     {store.loading?<p role="status" className="text-xs text-text-secondary">Checking saved formats…</p>:store.error&&!store.data?<p role="alert" className="text-warning">{store.error} <button type="button" className="underline" onClick={store.retry}>Retry</button></p>:matches.length>0&&<label className="block">CSV format<select className={field} value={formatChoice} onChange={e=>{const choice=e.target.value;chooseFormat(matches.find(t=>t.id===choice)??null,choice);}}>
+      {matches.length>1&&<option value="">Choose matching format</option>}
+      {matches.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
+      <option value="new">Map a new format</option>
+     </select></label>}
      <label className="block">Account name<input className={field} value={settings.account} maxLength={250} placeholder="Enter account name" onChange={e=>update('account',e.target.value)}/></label>
      <label className="block">P/L and cost currency (if known)<input className={field} value={settings.currency} maxLength={3} placeholder="e.g. USD" onChange={e=>update('currency',e.target.value.toUpperCase())}/></label>
      {hints.multipleAccounts&&<p className="text-warning" role="alert">This file contains multiple source accounts. Export one account at a time.</p>}
@@ -138,6 +180,9 @@ function GenericCsvWizard({files,onCancel,topstepAvailable=true}){
     </>}
    </>}
    {step==='mapping'&&table&&<>
+    {chosen&&<p className="text-sm text-text-secondary">Using saved format: <strong>{chosen.name}</strong></p>}
+    {differences.length>0&&<p role="alert" className="text-warning">This file differs from the saved format: {differences.join(', ')}. Review the mapping and detected conventions before continuing.</p>}
+
     <section className="rounded-xl border border-border p-3 space-y-3">
      <div className="flex items-center gap-2"><h3 className="font-semibold">Trade fields</h3><InfoTooltip label="About trade fields" text="RR suggests columns with recognizable names. Check the examples and choose a column or fixed value for each required field. Use signed quantity for direction only when negative quantities represent short positions. Fixed numbers use a decimal point or comma without thousands separators. This preview supports one row per completed trade."/></div>
      {FIELD_DEFS.filter(f=>f.required).map(renderField)}
@@ -181,12 +226,23 @@ function GenericCsvWizard({files,onCancel,topstepAvailable=true}){
      </div>}
     </section>}
    </>}
-   {step==='review'&&report&&<Review report={report}/>}
+   {step==='review'&&report&&<>
+    {chosen&&<p className="text-sm text-text-secondary">Format: <strong>{chosen.name}</strong>{chosen.definition.conventions.zone&&' · Source time zone: '+settings.zone}</p>}
+    <Review report={report}/>
+    {definition&&<section className="rounded-lg border border-border p-3 space-y-2">
+     <div className="flex items-center gap-2"><h3 className="font-semibold">CSV format</h3><InfoTooltip label="About saving CSV formats" text="Save the column mapping and source conventions for reuse across accounts. Fixed values, account name, currency and files are not stored in the format. Saving changes creates a new version."/></div>
+     {(!chosen||changed)&&<label className="block">Format name<input className={field} maxLength={100} value={formatName} disabled={store.saving} onChange={e=>{setFormatName(e.target.value);setSavedNotice('');}} placeholder="Broker or prop firm"/></label>}
+     {chosen&&!changed&&!savedNotice&&<p className="text-xs text-text-secondary">Saved format is already up to date.</p>}
+     {savedNotice&&<p role="status" className="text-positive">{savedNotice}</p>}
+     {changed&&<button type="button" className={primary} disabled={store.saving||!formatName.trim()} onClick={()=>void saveFormat()}>{store.saving?'Saving…':chosen?'Save new format version':'Save format'}</button>}
+    </section>}
+    {!definition&&!report.errorCount&&<p className="text-xs text-warning">This file's format cannot be saved. Check the column headers.</p>}
+   </>}
    {error&&<p role="alert" className="text-warning break-words">{error}</p>}
    <div className="sticky bottom-0 flex justify-end gap-2 bg-bg-surface pt-2">
-    {step!=='account'&&<button className={button} type="button" onClick={back}>Back</button>}
-    <button className={button} type="button" onClick={onCancel}>{step==='review'?'Close':'Cancel'}</button>
-    {step!=='review'&&<button className={primary} type="button" disabled={!table||(step==='account'&&!accountValid)} onClick={advance}>{step==='account'?'Continue':'Review'}</button>}
+    {step!=='account'&&<button className={button} type="button" disabled={store.saving} onClick={back}>Back</button>}
+    <button className={button} type="button" disabled={store.saving} onClick={onCancel}>{step==='review'?'Close':'Cancel'}</button>
+    {step!=='review'&&<button className={primary} type="button" disabled={!table||(step==='account'&&(!accountValid||store.loading||!store.data||!formatChoice))} onClick={advance}>{step==='account'?'Continue':'Review'}</button>}
    </div>
   </div>
  </AppModal>;

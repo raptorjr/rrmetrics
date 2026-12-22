@@ -1,3 +1,4 @@
+import {listGenericFormats,changeGenericFormat} from '../services/GenericCsvFormats';
 import {topstepPreferences} from '../services/TopstepJournal';
 import {topstepAvailability,saveTopstepAvailability,genericAvailability,saveGenericAvailability} from '../services/CsvImportAvailability';
 import {listTopstepBatches} from '../services/TopstepBatchEvidence';
@@ -51,6 +52,19 @@ csv.post('/api/csv/generic/availability',requiresLogin,async c=>{
   if(raw.length>1024)return c.json({error:'Invalid CSV import setting.'},400);
   return c.json(saveGenericAvailability(c.get('db'),c.get('user').id,JSON.parse(raw)));
  }catch{return c.json({error:'Could not save CSV import setting.'},400);}
+});
+csv.get('/api/csv/generic/formats',requiresLogin,c=>{
+ c.header('Cache-Control','no-store');
+ return c.json(listGenericFormats(c.get('db'),c.get('user').id));
+});
+csv.post('/api/csv/generic/formats',requiresLogin,async c=>{
+ c.header('Cache-Control','no-store');
+ try{
+  if(Number(c.req.header('Content-Length')??0)>65536)return c.json({error:'CSV format is too large.'},413);
+  const raw=await c.req.text();if(raw.length>65536)return c.json({error:'CSV format is too large.'},413);
+  const user=c.get('user').id,format=changeGenericFormat(c.get('db'),user,JSON.parse(raw));
+  return c.json({profile:user,format});
+ }catch(e:any){return c.json({error:e?.code?'Could not save CSV format.':e?.message??'Could not save CSV format.'},400);}
 });
 csv.get('/api/csv/topstep',requiresLogin,c=>{
  c.header('Cache-Control','no-store');

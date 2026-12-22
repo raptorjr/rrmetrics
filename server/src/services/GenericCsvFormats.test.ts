@@ -1,0 +1,44 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import {listGenericFormats,changeGenericFormat} from './GenericCsvFormats';
+const {initialMapping}=require('../../../client/utils/genericCsvPreview.js');
+const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
+test('generic format versions persist by profile, reject stale revisions and never touch journals',()=>{
+ const db=new Database(':memory:'),schema=fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8');
+ try{
+  db.pragma('foreign_keys = ON');db.exec(schema);
+  const profile=db.prepare("INSERT INTO profiles(id,email,password_hash) VALUES(?,?, 'fixture')");
+  for(const id of ['owner','other'])profile.run(id,id+'@fixture.invalid');
+  db.exec("INSERT INTO topstep_csv_journals(user_id,source_name,records_json,settings_json,links_json,updated_at) VALUES('owner','Account','[]','{}','{}','fixture')");
+  const headers=['Symbol','EntryTime','ExitTime','EntryPrice','ExitPrice','Qty','Side'];
+  const definition=validateDefinition({schemaVersion:1,headers,delimiter:',',mapping:initialMapping(headers),conventions:{decimal:'auto',dateFormat:'auto',costSign:'auto',zone:''}});
+  const create={profile:'owner',action:'create',name:'Broker format',definition};
+  const first=changeGenericFormat(db,'owner',create);
+  assert.equal(first.version,1);
+  assert.deepEqual(changeGenericFormat(db,'owner',create),first,'identical retry is idempotent');
+  assert.deepEqual(listGenericFormats(db,'other').formats,[]);
+  assert.throws(()=>changeGenericFormat(db,'other',create),/Invalid/);
+  assert.throws(()=>changeGenericFormat(db,'other',{profile:'other',action:'archive',id:first.id,version:1}),/changed/);
+  assert.throws(()=>changeGenericFormat(db,'owner',{...create,definition:{...definition,account:'secret'}}),/Unsupported/);
+  const renamed=changeGenericFormat(db,'owner',{profile:'owner',action:'rename',id:first.id,version:1,name:'Renamed'});
+  assert.equal(renamed.version,2);
+  assert.throws(()=>changeGenericFormat(db,'owner',{profile:'owner',action:'archive',id:first.id,version:1}),/changed/);
+  const updated=changeGenericFormat(db,'owner',{profile:'owner',action:'revise',id:first.id,version:2,name:'Renamed',definition:{...definition,conventions:{...definition.conventions,decimal:'dot'}}});
+  assert.equal(updated.version,3);
+  const archived=changeGenericFormat(db,'owner',{profile:'owner',action:'archive',id:first.id,version:3});
+  assert.equal(archived.archived,true);
+  const restored=changeGenericFormat(db,'owner',{profile:'owner',action:'restore',id:first.id,version:4});
+  assert.equal(restored.version,5);
+  assert.deepEqual(listGenericFormats(db,'owner').formats,[restored]);
+  db.exec(schema);
+  assert.deepEqual(listGenericFormats(db,'owner').formats,[restored]);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM csv_generic_formats').pluck().get(),5);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM topstep_csv_journals').pluck().get(),1);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM csv_import_batches').pluck().get(),0);
+  db.prepare("DELETE FROM profiles WHERE id='owner'").run();
+  assert.equal(db.prepare('SELECT COUNT(*) FROM csv_generic_formats').pluck().get(),0);
+ }finally{db.close();}
+});

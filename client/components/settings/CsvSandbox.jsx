@@ -9,6 +9,7 @@ const CsvTestJournalPanel=require('./CsvTestJournalPanel');
 const TopstepFileHistory=require('./TopstepFileHistory');
 const TopstepNewAccountWizard=require('./TopstepNewAccountWizard');
 const {GenericCsvAccountGroup,GenericCsvWizard}=require('./GenericCsvWizard');
+const {GenericCsvFormatManager}=require('./GenericCsvFormats');
 const TopstepDropDestination=require('./TopstepDropDestination');
 const TopstepBackgroundFolder=require('./TopstepBackgroundFolder');
 const TopstepMonitoringSettings=require('./TopstepMonitoringSettings');
@@ -737,12 +738,13 @@ function CsvProviderImportEntry({provider}){
 }
 function TopstepCsvImportEntry(){return <CsvProviderImportEntry provider="topstep"/>;}
 function GenericCsvProviderSettings(){
+ const enabled=useCsvImportAvailability()?.generic?.enabled;
  return <div className="mt-3 bg-bg-surface border border-border rounded-xl overflow-hidden">
   <div className="flex items-center gap-3 p-5">
    <div className="w-10 h-10 rounded-lg bg-bg-page border border-border flex items-center justify-center text-text-secondary"><FileSpreadsheet size={23} aria-hidden="true"/></div>
    <div><h3 className="text-text-primary font-semibold text-sm">Generic CSV</h3><p className="text-text-tertiary text-xs">Map completed-trade CSV exports</p></div>
   </div>
-  <div className="px-5 pb-5 border-t border-border pt-4"><CsvProviderImportEntry provider="generic"/></div>
+  <div className="px-5 pb-5 border-t border-border pt-4 space-y-4"><CsvProviderImportEntry provider="generic"/>{enabled&&<GenericCsvFormatManager/>}</div>
  </div>;
 }
 function CsvImportPage({triggerReload}){
