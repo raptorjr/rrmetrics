@@ -40,15 +40,16 @@ function TopstepImportQuestions({account,report,records,files,draft,setDraft,bus
  const otherIssues=report.issues.filter(i=>!questions.costs.includes(i)&&!/fee interpretation|fee breakdown/i.test(i.reason));
  return <section className="rounded-xl border border-border p-3 sm:p-4 space-y-3 text-sm">
   <div className="flex items-center gap-2"><h3 className="font-semibold">Trading costs needed</h3><InfoTooltip label="About trading costs" text="RR uses matching API costs, reported Trades costs and consistent historical rates when available. Orders-only rates are USD per contract per side. Enter 0 only when the actual cost was zero; reported Trades costs are not overwritten."/></div>
-  <div className="rounded-lg border border-border p-3 space-y-1" aria-label="Files in this import">
+  {!!files.length&&<div className="rounded-lg border border-border p-3 space-y-1" aria-label="Files in this import">
    {files.filter(f=>f.accounts.includes(account)).map((f,i)=><div key={i} className="flex flex-wrap justify-between gap-1"><span className="break-all">{f.name}</span><span className="text-xs text-text-secondary">{f.format}</span></div>)}
-  </div>
-  {questions.costs.length>0&&<div className="space-y-2">
+  </div>}
+  {questions.costs.length>0&&onSupplement&&<div className="space-y-2">
    <p>Add a matching Trades export from this account, or enter the missing rates below.</p>
    <button type="button" className={button} disabled={busy||invalid} onClick={()=>picker.current?.click()}>Add Trades CSV</button>
    <input ref={picker} type="file" aria-label="Add Trades CSV" hidden accept=".csv,text/csv" multiple onChange={e=>{const additions=Array.from(e.target.files);e.target.value='';if(additions.length&&!invalid)void onSupplement(additions,draft);}}/>
    <p className="text-xs text-text-secondary">Trades exports do not identify the account. Use only exports from this account.</p>
   </div>}
+  {questions.costs.length>0&&!onSupplement&&<p>Enter the historical rates in USD per contract per side. Enter 0 only if that component was actually free.</p>}
   {questions.fee&&<div className="space-y-2">
    <div className="flex items-center gap-2"><label htmlFor="existing-import-fee-mode">Trades fee interpretation</label><InfoTooltip label="About Trades fee interpretation" text="Compare Fees and Commissions with the actual total charged on your Topstep statement. If fees already include commissions, adding them again would double-count commissions."/></div>
    <select id="existing-import-fee-mode" className={field} value={draft.feeMode} disabled={busy} onChange={e=>setDraft({...draft,feeMode:e.target.value})}><option value="unknown">Choose how fees are reported</option><option value="inclusive">Fees already include commissions</option><option value="separate">Fees and commissions are separate</option></select>
@@ -64,8 +65,8 @@ function TopstepImportQuestions({account,report,records,files,draft,setDraft,bus
   {otherIssues.length+report.warnings.length>0&&<div role="alert" className="space-y-1 text-warning">{otherIssues.map((i,n)=><p key={n}>{i.contract}: {i.reason} — {i.action}</p>)}{report.warnings.map((w,n)=><p key={n}>{w}</p>)}</div>}
   {error&&<p role="alert" className="text-warning">{error}</p>}
   {notice&&<p role="status">{notice}</p>}
-  {busy&&<p role="status">Checking or adding Trades files…</p>}
-  <div className="flex justify-end"><button type="button" className={primary} disabled={busy||invalid||(questions.fee?draft.feeMode==='unknown':missing)} onClick={()=>onContinue(draft)}>Continue</button></div>
+  {busy&&<p role="status">{onSupplement?'Checking or adding Trades files…':'Checking journal impact…'}</p>}
+  <div className="flex justify-end"><button type="button" className={primary} disabled={busy||invalid||(questions.fee?draft.feeMode==='unknown':missing)} onClick={()=>onContinue(draft)}>{onSupplement?'Continue':'Review removal'}</button></div>
  </section>;
 }
 module.exports={TopstepImportQuestions,importQuestions};

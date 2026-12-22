@@ -68,7 +68,7 @@ async function run() {
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0,importEnabled=null,settingWrites=0,failSetting=false;
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
-    let staleApply=false,blockPreview=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
+    let staleApply=false,blockPreview=false,historyCostsNeeded=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
     let backgroundWatches=[],backgroundReads=0,ignoredPending=0,browserStarts=0,browserUploads=0,browserSaved=0;
     const uploaded=new Set();
@@ -223,20 +223,27 @@ async function run() {
           }
           if(batch.status!==(excluding?'active':'excluded'))return route.fulfill({status:400,json:{error:'File status changed. Select it again.'}});
           const changesPosition=batch.id==='batch-disjoint';
+          const needsCosts=historyCostsNeeded&&excluding&&batch.id==='batch-trades';
+          const costKey=JSON.stringify([account,'MGC']);
+          const hasCosts=body.costs?.[costKey]?.fee==='0.75'&&body.costs?.[costKey]?.commission==='0.25';
           const confirmation=excluding&&batch.id==='batch-trades'?'separate':null;
-          const token='fixture-history-'+batch.id+'-'+body.action+'-'+historyWrites;
+          const token='fixture-history-'+batch.id+'-'+body.action+'-'+historyWrites+(needsCosts&&hasCosts?'-costs':'');
           const result={batch,sourceAccount:account,action:body.action,token,
             sourceRecordsAdded:excluding?0:2,sourceRecordsRemoved:excluding?2:0,sourceRecordsChanged:0,
-            removed:changesPosition&&excluding?1:0,restored:changesPosition&&!excluding?1:0,updated:0,keptApi:0,retained:1,
+            removed:changesPosition&&excluding?1:0,restored:changesPosition&&!excluding?1:0,updated:needsCosts&&hasCosts?1:0,keptApi:0,retained:1,
             confirmation,issues:[],warnings:[],effects:changesPosition?[{id:'position',ticker:'MGC',enterTime:'2026-07-01T22:30:00Z',exitTime:'2026-07-01T22:31:00Z',action:excluding?'remove':'restore',
-              beforeNet:excluding?18.5:null,afterNet:excluding?null:18.5,beforeFees:excluding?1:null,afterFees:excluding?null:1,beforeCommissions:excluding?0.5:null,afterCommissions:excluding?null:0.5}]:[]};
+              beforeNet:excluding?18.5:null,afterNet:excluding?null:18.5,beforeFees:excluding?1:null,afterFees:excluding?null:1,beforeCommissions:excluding?0.5:null,afterCommissions:excluding?null:0.5}]:
+              needsCosts&&hasCosts?[{id:'position',ticker:'MGC',enterTime:'2026-07-01T22:30:00Z',exitTime:'2026-07-01T22:31:00Z',action:'update',beforeNet:18.5,afterNet:18,beforeFees:1,afterFees:1.5,beforeCommissions:0.5,afterCommissions:0.5}]:[]};
           if(history[2]==='preview'){
             historyPreviews++;
             if(body.token!==undefined)errors.push('Unexpected preview token');
-            if(blockPreview)return route.fulfill({status:400,json:{error:'A file-only position has notes. Journal unchanged.'}});
+            if(blockPreview)return route.fulfill({json:{...result,token:null,blocked:{message:'A file-only position has notes. Review the affected trade. No changes saved.',report:null}}});
+            if(needsCosts&&!hasCosts)return route.fulfill({json:{...result,token:null,blocked:{
+              message:'Removing this file would also remove its trading cost evidence. Enter the actual historical rates.',
+              report:{settings:{feeMode:'separate',costs:{}},issues:[{contract:'MGCH5',reason:'Missing Orders costs',count:1}],warnings:[]}}}});
             return route.fulfill({json:result});
           }
-          if(body.token!==token||confirmation&&body.confirmedFeeMode!==confirmation)errors.push('History mutation without exact preview/confirmation');
+          if(body.token!==token||confirmation&&body.confirmedFeeMode!==confirmation||needsCosts&&!hasCosts)errors.push('History mutation without exact preview/confirmation');
           if(staleApply){staleApply=false;return route.fulfill({status:400,json:{error:'File history preview changed. Review the new preview and confirm again.'}});}
           historyWrites++;
           batch.status=excluding?'excluded':'active';batch.excludedAt=excluding?'2026-07-01T22:32:00Z':null;
@@ -786,10 +793,34 @@ async function run() {
     blockPreview=true;
     await savedFiles.getByRole('button',{name:'Remove trades.csv'}).click();
     await modal.getByRole('alert').getByText(/position has notes/).waitFor();
-    assert.equal(await modal.getByRole('button',{name:'Remove file',exact:true}).isEnabled(),false);
-    await modal.getByRole('button',{name:'Cancel'}).click();
+    assert.equal(await modal.getByRole('button',{name:'Remove file',exact:true}).count(),0);
+    assert.equal(await modal.getByRole('button',{name:'Retry preview'}).count(),0);
+    await modal.getByRole('button',{name:'Close'}).click();
     blockPreview=false;
+    historyCostsNeeded=true;
     await savedFiles.getByRole('button',{name:'Remove trades.csv'}).click();
+    await modal.getByRole('heading',{name:'Trading costs needed'}).waitFor();
+    const reviewRemoval=modal.getByRole('button',{name:'Review removal',exact:true});
+    assert.equal(await reviewRemoval.isEnabled(),false);
+    assert.equal(await modal.getByRole('button',{name:'Add Trades CSV'}).count(),0);
+    assert.equal(await modal.getByRole('button',{name:'Remove file',exact:true}).count(),0);
+    await modal.getByRole('spinbutton',{name:'Fees / side'}).fill('0.75');
+    assert.equal(await reviewRemoval.isEnabled(),false);
+    await modal.getByRole('spinbutton',{name:'Commission / side'}).fill('0.25');
+    assert.equal(await reviewRemoval.isEnabled(),true);
+    await reviewRemoval.click();
+    await modal.getByText('Update costs',{exact:true}).waitFor();
+    assert.equal(historyWrites,2);
+    await modal.getByRole('button',{name:'Edit trading costs'}).click();
+    assert.equal(await modal.getByRole('spinbutton',{name:'Fees / side'}).inputValue(),'0.75');
+    await reviewRemoval.click();
+    await modal.getByText('Update costs',{exact:true}).waitFor();
+    await modal.getByRole('button',{name:'Cancel'}).click();
+    assert.equal(historyWrites,2);
+    await savedFiles.getByRole('button',{name:'Remove trades.csv'}).click();
+    await modal.getByRole('spinbutton',{name:'Fees / side'}).fill('0.75');
+    await modal.getByRole('spinbutton',{name:'Commission / side'}).fill('0.25');
+    await reviewRemoval.click();
     const feeCheck=modal.getByRole('checkbox',{name:/I confirm the remembered Trades fee interpretation/});
     await feeCheck.waitFor();
     assert.equal(await modal.getByRole('button',{name:'Remove file',exact:true}).isEnabled(),false);
@@ -798,6 +829,7 @@ async function run() {
     await modal.getByRole('button',{name:'Remove file',exact:true}).click();
     await modal.waitFor({state:'hidden'});
     assert.equal(historyWrites,3);
+    historyCostsNeeded=false;
     await savedFiles.getByRole('button',{name:'Restore trades.csv'}).click();
     await restored.getByRole('button',{name:'Restore file',exact:true}).click();
     await restored.waitFor({state:'hidden'});
