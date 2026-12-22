@@ -3,8 +3,8 @@ const {useEffect,useRef,useState,useMemo}=React;
 const {FileSpreadsheet}=require('lucide-react');
 const {AppModal}=require('../shared/AppModal');
 const InfoTooltip=require('../shared/InfoTooltip');
-const {formatDateTimeEST}=require('../../utils/dateUtils');
-const {FIELD_DEFS,initialMapping,inspectGenericFile,columnHints,previewGeneric}=require('../../utils/genericCsvPreview');
+const {formatDateTimeEST,formatDisplayDate}=require('../../utils/dateUtils');
+const {FIELD_DEFS,initialMapping,inspectGenericFile,columnHints,sourceFormats,previewGeneric}=require('../../utils/genericCsvPreview');
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
 const primary='px-4 py-2 rounded-lg bg-accent text-accent-text font-semibold text-sm disabled:opacity-40';
 const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm text-text-primary';
@@ -84,11 +84,11 @@ function Review({report}){
 }
 function GenericCsvWizard({files,onCancel}){
  const [selected,setSelected]=useState(files),[table,setTable]=useState(null),[step,setStep]=useState('account'),[mapping,setMapping]=useState({});
- const [settings,setSettings]=useState({account:'',currency:'',zone:'',dateFormat:'iso',decimal:'dot',costSign:'positive'});
+ const [settings,setSettings]=useState({account:'',currency:'',zone:'',dateFormat:'auto',decimal:'auto',costSign:'auto'});
  const [error,setError]=useState(''),[report,setReport]=useState(null),picker=useRef(null);
  useEffect(()=>{
   let active=true;setTable(null);setStep('account');setReport(null);setError('');
-  setSettings({account:'',currency:'',zone:'',dateFormat:'iso',decimal:'dot',costSign:'positive'});
+  setSettings({account:'',currency:'',zone:'',dateFormat:'auto',decimal:'auto',costSign:'auto'});
   if(selected.length!==1){setError('Choose one completed-trades CSV file for this preview.');return()=>{active=false;};}
   inspectGenericFile(selected[0]).then(parsed=>{
    if(!active)return;
@@ -101,11 +101,11 @@ function GenericCsvWizard({files,onCancel}){
  const update=(key,value)=>{setSettings(old=>({...old,[key]:value}));setError('');setReport(null);};
  const changeMapping=(key,value)=>{setMapping(old=>({...old,[key]:value}));setError('');setReport(null);};
  const accountValid=!!settings.account.trim()&&!hints?.multipleAccounts&&!hints?.multipleCurrencies;
- const chosenTimestamp=(row,key)=>mapping[key]?.mode==='column'?row[mapping[key].column]:mapping[key]?.mode==='fixed'?mapping[key].value:'';
- const dates=useMemo(()=>table&&step==='mapping'?table.rows.flatMap(row=>[chosenTimestamp(row,'entryTime'),chosenTimestamp(row,'exitTime')]).filter(Boolean):[],[table,step,mapping]);
- const needsZone=dates.some(d=>!/(?:Z|[+-]\d{2}:?\d{2})\s*$/i.test(d));
- const needsDateFormat=dates.some(d=>/^\d{1,2}[/.]/.test(d.trim()));
- const costMapped=['fees','commissions','totalCost'].some(k=>['column','fixed'].includes(mapping[k]?.mode));
+ // Questions are recomputed from the mapped values, not file names, locale or
+ // the first row alone. Explicit answers apply only to unresolved conventions.
+ const formats=useMemo(()=>table&&step==='mapping'?sourceFormats(table,mapping,settings):null,[table,step,mapping,settings.decimal,settings.dateFormat,settings.costSign]);
+ const sourceDateLabel=iso=>formatDisplayDate(iso+'T12:00:00Z','UTC');
+ const formatExample=value=>String(value??'').slice(0,100);
  const renderField=def=><MappingField key={def.key} def={def} table={table} mapping={mapping} onChange={changeMapping}/>;
  const advance=()=>{
   setError('');
@@ -139,21 +139,47 @@ function GenericCsvWizard({files,onCancel}){
    </>}
    {step==='mapping'&&table&&<>
     <section className="rounded-xl border border-border p-3 space-y-3">
-     <div className="flex items-center gap-2"><h3 className="font-semibold">Trade fields</h3><InfoTooltip label="About trade fields" text="RR suggests columns with recognizable names. Check the examples and choose a column or fixed value for each required field. Use signed quantity for direction only when negative quantities represent short positions. This preview supports one row per completed trade."/></div>
+     <div className="flex items-center gap-2"><h3 className="font-semibold">Trade fields</h3><InfoTooltip label="About trade fields" text="RR suggests columns with recognizable names. Check the examples and choose a column or fixed value for each required field. Use signed quantity for direction only when negative quantities represent short positions. Fixed numbers use a decimal point or comma without thousands separators. This preview supports one row per completed trade."/></div>
      {FIELD_DEFS.filter(f=>f.required).map(renderField)}
-     {(needsZone||needsDateFormat)&&<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-      {needsDateFormat&&<label className="block">Source date format<select className={field} value={settings.dateFormat} onChange={e=>update('dateFormat',e.target.value)}><option value="iso">Select date format</option><option value="dmy">Day / month / year</option><option value="mdy">Month / day / year</option></select></label>}
-      {needsZone&&<label className="block">Source time zone<input className={field} list="generic-source-time-zones" placeholder="Choose time zone" value={settings.zone} onChange={e=>update('zone',e.target.value)}/><datalist id="generic-source-time-zones">{['UTC','America/New_York','America/Chicago','America/Los_Angeles','Europe/Oslo','Europe/London','Europe/Stockholm','Asia/Tokyo','Australia/Sydney'].map(z=><option key={z} value={z}/>)}</datalist></label>}
-     </div>}
-     <label className="block">Source decimal separator<select className={field} value={settings.decimal} onChange={e=>update('decimal',e.target.value)}><option value="dot">Decimal point (1.25)</option><option value="comma">Decimal comma (1,25)</option></select></label>
     </section>
     <section className="rounded-xl border border-border p-3 space-y-3">
-     <div className="flex items-center gap-2"><h3 className="font-semibold">Trading costs and P/L</h3><InfoTooltip label="About generic trading costs" text="Only map gross or net P/L when you know which the file reports. Total costs may include commissions; do not map inclusive fees as separate fees again. If both components are known RR can add them. Missing costs stay unknown, not zero. To calculate gross P/L from prices, provide the money value of one price point per unit."/></div>
+     <div className="flex items-center gap-2"><h3 className="font-semibold">Trading costs and P/L</h3><InfoTooltip label="About generic trading costs" text="Only map gross or net P/L when you know which the file reports. Total costs may include commissions; do not map inclusive fees as separate fees again. If both components are known RR can add them. Enter fixed costs as positive charges. Missing costs stay unknown, not zero. To calculate gross P/L from prices, provide the money value of one price point per unit."/></div>
      {FIELD_DEFS.filter(f=>['gross','net','fees','commissions','totalCost'].includes(f.key)).map(renderField)}
      {mapping.gross?.mode==='calc'&&renderField(FIELD_DEFS.find(f=>f.key==='pointValue'))}
-     {costMapped&&<label className="block">Source trading cost sign<select className={field} value={settings.costSign} onChange={e=>update('costSign',e.target.value)}><option value="positive">Costs are positive amounts</option><option value="negative">Costs are negative amounts</option></select></label>}
     </section>
     <details className="space-y-2"><summary className="cursor-pointer text-text-secondary">Optional trade details</summary>{FIELD_DEFS.filter(f=>['tradeId','notes'].includes(f.key)).map(renderField)}</details>
+    {formats&&(formats.number.status!=='resolved'||formats.date.status!=='resolved'||formats.date.zoneExample||formats.costs.status==='ambiguous')&&<section className="rounded-xl border border-border p-3 space-y-3">
+     <h3 className="font-semibold">Information needed</h3>
+     {formats?.number.status==='conflict'&&<p role="alert" className="text-warning break-words">Mapped numbers use incompatible formats: {formatExample(formats.number.examples[0])} and {formatExample(formats.number.examples[1])}. Correct the file or mappings.</p>}
+     {formats?.number.status==='ambiguous'&&<label className="block">How should RR interpret <strong>{formatExample(formats.number.example.source)}</strong>?
+      <select aria-label="Number interpretation" className={field} value={settings.decimal==='auto'?'':settings.decimal} onChange={e=>update('decimal',e.target.value||'auto')}>
+       <option value="">Choose interpretation</option>
+       <option value="dot">{String(formats.number.example.dot)} ({formats.number.example.source.includes(',')?'comma separates thousands':'point is decimal'})</option>
+       <option value="comma">{String(formats.number.example.comma)} ({formats.number.example.source.includes(',')?'comma is decimal':'point separates thousands'})</option>
+      </select>
+     </label>}
+     {formats?.date.status==='conflict'&&<p role="alert" className="text-warning break-words">Mapped dates use incompatible formats: {formatExample(formats.date.examples[0])} and {formatExample(formats.date.examples[1])}. Correct the file or mappings.</p>}
+     {formats?.date.status==='ambiguous'&&<label className="block">Which date does <strong>{formatExample(formats.date.example.source)}</strong> represent?
+      <select aria-label="Date interpretation" className={field} value={settings.dateFormat==='auto'?'':settings.dateFormat} onChange={e=>update('dateFormat',e.target.value||'auto')}>
+       <option value="">Choose interpretation</option>
+       <option value="dmy">{sourceDateLabel(formats.date.example.dmy)} (day / month / year)</option>
+       <option value="mdy">{sourceDateLabel(formats.date.example.mdy)} (month / day / year)</option>
+      </select>
+     </label>}
+     {formats?.date.zoneExample&&<label className="block">What time zone does <strong>{formatExample(formats.date.zoneExample)}</strong> use?
+      <input aria-label="Source time zone" className={field} list="generic-source-time-zones" placeholder="Choose time zone" value={settings.zone} onChange={e=>update('zone',e.target.value)}/><datalist id="generic-source-time-zones">{['UTC','America/New_York','America/Chicago','America/Los_Angeles','Europe/Oslo','Europe/London','Europe/Stockholm','Asia/Tokyo','Australia/Sydney'].map(z=><option key={z} value={z}/>)}</datalist>
+     </label>}
+     {formats?.costs.status==='ambiguous'&&<div className="space-y-1">
+      <label className="block">Which values represent trading costs?
+       <select aria-label="Trading cost interpretation" className={field} value={settings.costSign==='auto'?'':settings.costSign} onChange={e=>update('costSign',e.target.value||'auto')}>
+        <option value="">Choose interpretation</option>
+        <option value="positive">Positive amounts, e.g. {formatExample(formats.costs.example.positive)}</option>
+        <option value="negative">Negative amounts, e.g. {formatExample(formats.costs.example.negative)}</option>
+       </select>
+      </label>
+      <p className="text-xs text-warning">The file contains both signs. Values of the other sign may be rebates or corrections and will need review rather than being treated as charges.</p>
+     </div>}
+    </section>}
    </>}
    {step==='review'&&report&&<Review report={report}/>}
    {error&&<p role="alert" className="text-warning break-words">{error}</p>}
