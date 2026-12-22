@@ -3,7 +3,7 @@ import {topstepAvailability,saveTopstepAvailability} from '../services/CsvImport
 import {listTopstepBatches} from '../services/TopstepBatchEvidence';
 import {changeTopstepBatch} from '../services/TopstepBatchHistory';
 import {importTopstepFiles} from '../services/TopstepFileProvenance';
-import {listTopstepFolderWatches,saveTopstepFolderWatch,readTopstepPendingFiles,ignoreTopstepPendingFile} from '../services/CsvFolderMonitor';
+import {listTopstepFolderWatches,saveTopstepFolderWatch,readTopstepPendingFiles,ignoreTopstepPendingFile,testTopstepFolderAccess} from '../services/CsvFolderMonitor';
 import {Hono} from 'hono';
 import type {Env,AuthContext} from '../bindings';
 import {requiresLogin} from '../middleware/auth';
@@ -63,7 +63,7 @@ csv.get('/api/csv/topstep/folders',requiresLogin,c=>{
  c.header('Cache-Control','no-store');
  return c.json(listTopstepFolderWatches(c.get('db'),c.get('user').id));
 });
-for(const action of ['configure','pending','ignore']){
+for(const action of ['configure','pending','ignore','test']){
  csv.post('/api/csv/topstep/folders/'+action,requiresLogin,async c=>{
   c.header('Cache-Control','no-store');
   try{
@@ -72,6 +72,7 @@ for(const action of ['configure','pending','ignore']){
    const body=JSON.parse(raw),db=c.get('db'),user=c.get('user').id;
    if(action==='configure')return c.json(await saveTopstepFolderWatch(db,user,body));
    if(action==='pending')return c.json(readTopstepPendingFiles(db,user,body));
+   if(action==='test')return c.json(await testTopstepFolderAccess(db,user,body));
    return c.json(ignoreTopstepPendingFile(db,user,body));
   }catch(e:any){return c.json({error:e?.code?'Could not access the background import folder. Check its location and permissions.':e?.message??'Folder request failed.'},400);}
  });
