@@ -66,6 +66,7 @@ function FileAction({request,journal,onClose,onChanged,onRefresh}){
  const refreshPreview=()=>{setSubmitted(null);setResult(null);setEditing(false);setChecking(true);setError('');setAttempt(n=>n+1);};
  const changeRetention=checked=>{setRetainCosts(checked);setDraft({feeMode:'unknown',costs:{}});refreshPreview();};
  const unchanged=!!result?.token&&result.retention?.enabled&&!result.effects.length;
+ const quiet=unchanged&&!result.issues.length&&!result.warnings.length;
  const apply=async()=>{
   if(!result?.token||result.blocked||editing||checking||working.current||result.confirmation&&!confirmed)return;
   working.current=true;setApplying(true);setError('');
@@ -104,7 +105,7 @@ function FileAction({request,journal,onClose,onChanged,onRefresh}){
    {error&&!editing&&<div role="alert" className="space-y-2 text-sm text-warning"><p>{error}</p><button type="button" className={button} onClick={refreshPreview}>Retry preview</button></div>}
    {result?.token&&!editing&&!checking&&<>
     {submitted&&<div className="flex flex-wrap items-center justify-between gap-2 text-sm"><p className="text-text-secondary">The entered rates will be saved when you confirm.</p><button type="button" className={button} disabled={applying} onClick={()=>{setEditing(true);setConfirmed(false);}}>Edit trading costs</button></div>}
-    {!unchanged&&<Impact result={result}/>}
+    {!quiet&&<Impact result={result}/>}
     {result.confirmation&&<label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} disabled={applying} onChange={e=>setConfirmed(e.target.checked)}/>I confirm the remembered Trades fee interpretation: {feeLabels[result.confirmation]}.</label>}
    </>}
    <div className="flex flex-wrap justify-end gap-2">

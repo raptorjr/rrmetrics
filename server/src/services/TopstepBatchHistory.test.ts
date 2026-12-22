@@ -265,6 +265,7 @@ test('configured costs keep an exact Orders position when reported Trades eviden
  const costs={[JSON.stringify([account,'MGC'])]:{fee:0.75,commission:0.25}};
  save(db,[upload('sole.csv',trades),upload('orders.csv',orders(opening,partial,closing))],account,costs);
  const id=one(db,'SELECT id FROM trades').id;
+ const keep=preview(db);assert.deepEqual(keep.retention,{positions:1,enabled:true});assert.deepEqual(keep.effects,[]);
  const checked=preview(db,'sole.csv','exclude',false);
  assert.equal(checked.removed,0);assert.equal(checked.updated,1);
  assert.equal(checked.effects[0].afterNet,114);
