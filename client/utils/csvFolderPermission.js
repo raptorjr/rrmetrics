@@ -20,4 +20,5 @@ function folderStore(mode,operation){
 const folderKey=(profile,account)=>'topstep-account:'+JSON.stringify([profile,account]);
 const restoreCsvFolder=(profile,account)=>folderStore('readonly',store=>store.get(folderKey(profile,account)));
 const rememberCsvFolder=(handle,profile,account)=>folderStore('readwrite',store=>store.put(handle,folderKey(profile,account)));
-module.exports={restoreCsvFolder,rememberCsvFolder};
+const forgetCsvFolder=(profile,account)=>folderStore('readwrite',store=>store.delete(folderKey(profile,account)));
+module.exports={restoreCsvFolder,rememberCsvFolder,forgetCsvFolder};

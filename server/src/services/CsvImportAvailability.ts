@@ -17,7 +17,7 @@ export function saveTopstepAvailability(db:Db,user:string,body:unknown){
    ON CONFLICT(user_id,provider) DO UPDATE SET enabled=excluded.enabled`).run(user,input.enabled?1:0);
   // Provider disable revokes background folder opt-in. Re-enabling the
   // menu never silently restarts a previously paused watch.
-  if(!input.enabled)db.prepare("UPDATE csv_folder_watches SET enabled=0 WHERE user_id=? AND provider='topstepx'").run(user);
+  if(!input.enabled)db.prepare("UPDATE csv_folder_watches SET enabled=0,browser_owner=NULL WHERE user_id=? AND provider='topstepx'").run(user);
  }).immediate();
  return {profile:user,enabled:input.enabled};
 }
