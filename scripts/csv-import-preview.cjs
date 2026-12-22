@@ -28,31 +28,49 @@ async function run() {
     page.setDefaultTimeout(12000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(files => {
-      window.showDirectoryPicker = async options => {
-        if (options.mode !== 'read') throw Error('Unexpected folder permission mode');
-        return {
-          name: 'Synthetic CSV folder',
-          async queryPermission() { return window.__folderPermission || 'granted'; },
-          async *entries() {
-            for (const [name, contents] of Object.entries(files)) {
-              yield [name, {
-                kind: 'file',
-                async getFile() {
-                  return new File([contents], name, {type: 'text/csv', lastModified: 1});
-                },
-              }];
-            }
-          },
-        };
+    await page.addInitScript(({files,otherFiles}) => {
+      const folder=name=>({
+        name,
+        async isSameEntry(other){return name===other.name;},
+        async queryPermission(){return window.__folderPermission||'granted';},
+        async *entries(){
+          const entries=name==='Other CSV folder'?otherFiles:files;
+          for(const [filename,contents] of Object.entries({...entries,...(window.__extraFolderFiles||{})})){
+            yield [filename,{kind:'file',async getFile(){return new File([contents],filename,{type:'text/csv',lastModified:1});}}];
+          }
+        }
+      });
+      window.showDirectoryPicker=async options=>{
+        if(options.mode!=='read')throw Error('Unexpected folder permission mode');
+        return folder(window.__folderName||'Synthetic CSV folder');
       };
-    }, {'orders.csv': orders(opening, partial, closing), 'trades.csv': trades});
+      // Synthetic directory handles contain functions and cannot be structured
+      // cloned. Substitute ONLY the CSV handle store to exercise restoration
+      // after a real reload; all other IndexedDB databases remain native.
+      const open=indexedDB.open.bind(indexedDB);
+      indexedDB.open=(name,version)=>{
+        if(name!=='rrmetrics-csv-folder')return open(name,version);
+        const req={};
+        setTimeout(()=>{
+          req.result={close(){},transaction(){
+            const tx={objectStore(){return {
+              get(key){const item={};const stored=localStorage.getItem('fixture-handle:'+key);item.result=stored?folder(stored):undefined;setTimeout(()=>tx.oncomplete?.(),0);return item;},
+              put(handle,key){localStorage.setItem('fixture-handle:'+key,handle.name);setTimeout(()=>tx.oncomplete?.(),0);return {};},
+              delete(key){localStorage.removeItem('fixture-handle:'+key);setTimeout(()=>tx.oncomplete?.(),0);return {};}
+            };}};
+            return tx;
+          }};req.onsuccess?.();
+        },0);return req;
+      };
+    }, {files:{'orders.csv':orders(opening,partial,closing),'trades.csv':trades,'unrelated.csv':'Name,Email\nPerson,person@example.invalid','music.mp3':'not a CSV'},
+        otherFiles:{'background-trades.csv':trades,'wrong.csv':orders(opening,partial,closing)}});
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0,importEnabled=null,settingWrites=0,failSetting=false;
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
-    let backgroundWatches=[],folderWrites=0,backgroundReads=0,ignoredPending=0,folderTests=0,browserStarts=0,connectWrites=0,folderTestState='reachable';
+    let backgroundWatches=[],backgroundReads=0,ignoredPending=0,browserStarts=0,browserUploads=0,browserSaved=0;
+    const uploaded=new Set();
     const backgroundDigest='a'.repeat(64),invalidDigest='b'.repeat(64);
     const pendingRows=()=>[
       {digest:backgroundDigest,filename:'background-trades.csv',bytes:Buffer.byteLength(trades),reviewable:true,status:'review',message:'Import needs review.',firstSeen:'2026-07-02T22:31:00Z'},
@@ -95,47 +113,37 @@ async function run() {
         if(pathname==='/api/csv/topstep/folders'){
           return route.fulfill({json:{profile:'fixture',watches:backgroundWatches}});
         }
-        if(pathname==='/api/csv/topstep/folders/test'){
-          const body=route.request().postDataJSON();folderTests++;
-          if(body.profile!=='fixture'||![account,otherAccount].includes(body.sourceAccount)||Object.keys(body).length!==2)errors.push('Invalid folder test scope');
-          const info={profile:'fixture',account:body.sourceAccount};
-          if(!backgroundWatches.some(w=>w.account===body.sourceAccount))return route.fulfill({json:{...info,state:'not-configured',message:'No background folder configured.'}});
-          if(folderTestState==='unavailable')return route.fulfill({json:{...info,state:'unavailable',message:'RR backend cannot reach this folder. Check its location, mount and permissions.'}});
-          if(folderTestState==='empty')return route.fulfill({json:{...info,state:'reachable',csvCount:0,excluded:0,samples:[]}});
-          return route.fulfill({json:{...info,state:'reachable',csvCount:1,excluded:0,samples:[{name:'background-trades.csv',readable:true}]}});
-        }
-        if(['/mode','/choices','/connect','/browser-start','/browser-check','/configure','/disconnect'].some(action=>pathname==='/api/csv/topstep/folders'+action)){
+        if(['/mode','/browser-start','/browser-check','/browser-ingest'].some(action=>pathname==='/api/csv/topstep/folders'+action)){
           const body=route.request().postDataJSON(),name=body.sourceAccount,action=pathname.split('/').pop();
           if(body.profile!=='fixture'||![account,otherAccount].includes(name))errors.push('Invalid folder settings scope');
           const existing=backgroundWatches.find(w=>w.account===name);
           const watch=existing??{account:name,mode:'manual',enabled:false,folder:null,folderKey:null,lastScan:null,error:null,lastImport:null,pending:[]};
-          const baseFolder='/rr-data/csv-import/profile-fixture';
-          if(action==='choices')return route.fulfill({json:{profile:'fixture',account:name,baseFolder,suggested:'Daily-Trades',folders:[{key:'Existing-Folder',path:baseFolder+'/Existing-Folder'}]}});
           if(action==='browser-check')return route.fulfill({json:{profile:'fixture',account:name,allowed:watch.mode==='browser'&&watch.enabled&&watch.browserOwner===body.browserOwner}});
           if(action==='mode'){
-            if(watch.enabled)errors.push('Changed active monitoring method');
-            Object.assign(watch,{mode:body.mode,enabled:false,folder:null,folderKey:null,browserOwner:null});
-          }else if(action==='connect'){
-            if(watch.enabled||watch.mode!=='background'||body.folderKey!=='Existing-Folder'||body.create!==false)errors.push('Invalid folder connection');
-            Object.assign(watch,{folder:baseFolder+'/'+body.folderKey,folderKey:body.folderKey});connectWrites++;
+            if(!['manual','browser'].includes(body.mode))errors.push('Unexpected import mode');
+            Object.assign(watch,{mode:body.mode,enabled:false,browserOwner:null});
           }else if(action==='browser-start'){
             if(watch.mode!=='browser'||!/^[a-f0-9]{32}$/.test(body.browserOwner))errors.push('Invalid browser start');
             Object.assign(watch,{enabled:true,browserOwner:body.browserOwner});browserStarts++;
-          }else if(action==='configure'){
-            if(typeof body.enabled!=='boolean')errors.push('Invalid monitor activation');
-            if(body.browserOwner){
-              if(body.browserOwner===watch.browserOwner)Object.assign(watch,{enabled:false,browserOwner:null});
-            }else{
-              if(body.enabled&&(watch.mode!=='background'||!watch.folder))errors.push('Background monitoring started with no connected folder');
-              watch.enabled=body.enabled;watch.browserOwner=null;
-              if(body.enabled&&!watch.pending.length)watch.pending=pendingRows();
-              folderWrites++;
+          }else if(action==='browser-ingest'){
+            if(!watch.enabled||watch.mode!=='browser'||watch.browserOwner!==body.browserOwner||importEnabled===false)errors.push('Import without active browser permission');
+            const expected=name===account?{'orders.csv':orders(opening,partial,closing),'trades.csv':trades}:{'background-trades.csv':trades,'wrong.csv':orders(opening,partial,closing)};
+            let unseen=false;
+            for(const f of body.files??[]){
+              if(!expected[f.name]||f.base64!==Buffer.from(expected[f.name]).toString('base64'))errors.push('Unexpected browser file or bytes '+f.name);
+              const key=JSON.stringify([name,f.base64]);if(!uploaded.has(key)){uploaded.add(key);unseen=true;}
             }
-          }else if(action==='disconnect'){
-            Object.assign(watch,{mode:'manual',enabled:false,folder:null,folderKey:null,browserOwner:null});
+            browserUploads++;
+            if(unseen&&name===otherAccount)watch.pending=pendingRows();
+            if(unseen&&name===account)browserSaved++;
+            return route.fulfill({json:{profile:'fixture',account:name,watches:backgroundWatches,imported:unseen&&name===account}});
           }
           if(!existing)backgroundWatches.push(watch);
           return route.fulfill({json:{profile:'fixture',watches:backgroundWatches}});
+        }
+        if(pathname.startsWith('/api/csv/topstep/folders/')&&!['pending','ignore'].includes(pathname.split('/').pop())){
+          errors.push('Retired folder endpoint called: '+pathname);
+          return route.fulfill({status:404,json:{error:'Retired endpoint'}});
         }
         if(pathname==='/api/csv/topstep/folders/pending'){
           const body=route.request().postDataJSON();
@@ -326,7 +334,7 @@ async function run() {
     await tile.getByRole('button',{name:'Select CSV file',exact:true}).waitFor();
     assert.equal(await tile.locator('img[src="/assets/img/topstep.png"]').count(),1);
     assert.equal(await page.getByRole('dialog').count(),0);
-    assert.equal(await page.getByRole('button',{name:'Choose browser folder'}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Choose folder'}).count(),0);
     assert.equal(await page.getByRole('combobox',{name:'Trades export account'}).count(),0);
     await guideTrigger.click();
     await guide.waitFor();
@@ -510,7 +518,7 @@ async function run() {
     const hiddenDetails=async()=>{
       assert.equal(await page.getByRole('heading',{name:'Import review'}).count(),0);
       assert.equal(await page.getByRole('heading',{name:'Saved CSV files'}).count(),0);
-      assert.equal(await page.getByRole('button',{name:'Choose browser folder'}).count(),0);
+      assert.equal(await page.getByRole('button',{name:'Choose folder'}).count(),0);
     };
     await accountCard.waitFor();
     await hiddenDetails();
@@ -580,7 +588,7 @@ async function run() {
     };
     await assertCleanSettings();
     for(const [name,help] of [
-      ['import folder',/RR monitors it while open/],
+      ['import method',/while RR is open/],
       ['trading cost settings',/Orders-only rates use USD/],
       ['saved CSV files',/Older CSV history without file tracking remains protected/],
     ]){
@@ -592,50 +600,46 @@ async function run() {
       await info.click();
       assert.equal(await settings.getByRole('note').count(),0);
     }
-    const testAccess=settings.getByRole('button',{name:'Test folder access',exact:true});
-    const accessResults=settings.getByRole('status',{name:'Folder access results'});
-    const method=settings.getByRole('combobox',{name:'Monitoring method'});
-    const startMonitoring=settings.getByRole('button',{name:'Start monitoring',exact:true});
-    assert.equal(await method.inputValue(),'manual');
-    assert.equal(await accessResults.count(),0,'No persistent extra diagnostics before testing');
-    assert.equal(await testAccess.count(),0);
-    await method.selectOption('browser');
-    const folder=settings.getByRole('button',{name:'Choose browser folder'});
+    const manual=settings.getByRole('radio',{name:'Manual import',exact:true});
+    const browserMode=settings.getByRole('radio',{name:'Browser import',exact:true});
+    const method=settings.getByRole('radiogroup',{name:'Import method'});
+    assert.equal(await manual.isChecked(),true);
+    assert.equal(await method.getByRole('radio').count(),2);
+    assert.equal(await settings.getByRole('button',{name:'Choose folder',exact:true}).count(),0);
+    const noExtraControls=async()=>{
+      assert.equal(await settings.getByRole('button',{name:/Test folder access|Start monitoring|Pause monitoring|Disconnect folder/}).count(),0);
+      assert.equal(await settings.getByText(/Background monitoring|RR backend|Last browser check/).count(),0);
+    };
+    await noExtraControls();
+    await browserMode.click();
+    const folder=settings.getByRole('button',{name:'Choose folder',exact:true});
+    await folder.waitFor();
+    assert.equal(browserStarts,0);
+    const autoSave=page.waitForResponse(r=>r.url().endsWith('/folders/browser-ingest')&&r.request().postDataJSON().sourceAccount===account);
     await folder.click();
     await settings.getByText('Synthetic CSV folder · Read only').waitFor();
-    assert.equal(await startMonitoring.isDisabled(),true);
-    assert.equal(browserStarts,0);
-    await testAccess.click();
-    await accessResults.getByText('Folder reachable · 2 CSV files found',{exact:true}).waitFor();
-    assert.equal(await accessResults.getByText('RR backend',{exact:true}).count(),0);
-    assert.equal(await accessResults.getByText('Readable',{exact:true}).count(),2);
-    assert.equal(await accessResults.getByText('orders.csv',{exact:true}).count(),1);
-    assert.equal(await accessResults.getByText('trades.csv',{exact:true}).count(),1);
-    assert.equal(folderTests,0);assert.equal(writes,1);assert.equal(browserStarts,0);
-    await startMonitoring.click();
-    await settings.getByText('Monitoring in this browser',{exact:true}).waitFor();
-    assert.equal(await method.isDisabled(),true);assert.equal(browserStarts,1);
+    await noExtraControls();
     await closeSettings();
     await hiddenDetails();
-    await accountTile.getByText('Import review pending',{exact:true}).waitFor();
     await providerSettings.click();
+    // No CSV workspace is mounted when the folder discovery completes.
+    await autoSave;assert.equal(browserSaved,1);assert.equal(writes,1);
     await checkbox.click();
     await menuItem.waitFor({state:'detached'});
     await checkbox.click();
     await menuItem.waitFor();
     await open();
-    await accountTile.getByText('Import review pending',{exact:true}).waitFor();
     await openSettings(account);
-    await startMonitoring.waitFor();
-    assert.equal(await method.inputValue(),'browser');
-    await page.evaluate(()=>window.__folderPermission='prompt');
-    await testAccess.click();
-    await accessResults.getByText(/Read permission is not granted/).waitFor();
-    assert.equal(await startMonitoring.isDisabled(),true);
-    await page.evaluate(()=>delete window.__folderPermission);
-    assert.equal(folderTests,0);assert.equal(browserStarts,1);
+    await settings.getByText('Synthetic CSV folder · Read only').waitFor();
+    assert.equal(await browserMode.isChecked(),true);
+    await page.evaluate(()=>{window.__folderPermission='prompt';window.dispatchEvent(new Event('focus'));});
+    await settings.getByRole('alert').getByText(/Folder access is no longer granted/).waitFor();
+    await page.evaluate(()=>{delete window.__folderPermission;window.dispatchEvent(new Event('focus'));});
+    assert.equal(browserSaved,1);
     await closeSettings();
-    await openReview();
+    // The independent manual review path still stages original files.
+    await accountTile.locator('input[type=file]').setInputFiles([ordersFile,tradesFile]);
+    await review.waitFor();
     await review.getByRole('button',{name:'Import to journal'}).waitFor();
     const advanced=review.locator('details[aria-label="Advanced import details"]');
     const advancedSummary=advanced.locator(':scope > summary');
@@ -692,7 +696,7 @@ async function run() {
     await accountTile.locator('input[type=file]').setInputFiles(disjoint);
     await review.waitFor();
     assert.equal(await settings.count(),0);
-    assert.equal(await review.getByRole('button',{name:'Choose browser folder'}).count(),0);
+    assert.equal(await review.getByRole('button',{name:'Choose folder'}).count(),0);
     await review.getByRole('button',{name:'Import to journal'}).waitFor();
     await assertQuietReview();
     await review.getByText('After import: 2 CSV-supported positions · Net P/L $134.00',{exact:true}).waitFor();
@@ -871,7 +875,7 @@ async function run() {
     await open();
     await tile.getByRole('button',{name:'Select CSV file',exact:true}).waitFor();
     assert.equal(await page.getByRole('dialog').count(),0);
-    assert.equal(await page.getByRole('button',{name:'Choose browser folder'}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Choose folder'}).count(),0);
     await page.setViewportSize({width:390,height:844});
     await otherCard.click();
     await hiddenDetails();
@@ -1077,43 +1081,21 @@ async function run() {
     assert.equal(writes,3);
     assert.equal(importEnabled,true);
     assert.equal(settingWrites,5);
-    // Background enrollment is explicit, account-scoped, and separate from
-    // the existing device folder; a pending snapshot uses the same wizard.
+    // Another account gets its own folder; insufficient or ambiguous data
+    // remains in the same existing pending-files wizard, even in Manual mode.
     await page.setViewportSize({width:1280,height:720});
     await openSettings(otherAccount);
-    await method.selectOption('background');
-    await settings.getByRole('combobox',{name:'Backend folder'}).selectOption('existing:Existing-Folder');
-    await settings.getByRole('button',{name:'Connect folder',exact:true}).click();
-    await settings.getByText('Folder: /rr-data/csv-import/profile-fixture/Existing-Folder',{exact:true}).waitFor();
-    assert.equal(connectWrites,1);assert.equal(folderWrites,0);
-    assert.equal(await startMonitoring.isDisabled(),true);
-    await testAccess.click();
-    await accessResults.getByText('Folder reachable · 1 CSV file found',{exact:true}).waitFor();
-    assert.equal(await accessResults.getByText('This browser',{exact:true}).count(),0);
-    await accessResults.getByText('background-trades.csv',{exact:true}).waitFor();
-    await accessResults.getByText('Readable',{exact:true}).waitFor();
-    folderTestState='empty';
-    await testAccess.click();
-    await accessResults.getByText('Folder reachable · No CSV files found',{exact:true}).waitFor();
-    await accessResults.getByText('Check that your exports are in this folder.',{exact:true}).waitFor();
-    folderTestState='unavailable';
-    await testAccess.click();
-    await accessResults.getByText(/RR backend cannot reach this folder/).waitFor();
-    assert.equal(await startMonitoring.isDisabled(),true);
-    assert.equal(folderTests,3);assert.equal(folderWrites,0);assert.equal(writes,3);
-    folderTestState='reachable';
-    await testAccess.click();
-    await accessResults.getByText('Folder reachable · 1 CSV file found',{exact:true}).waitFor();
-    await startMonitoring.click();
-    const enableDialog=page.getByRole('dialog',{name:'Start background monitoring?'});
-    await enableDialog.getByRole('button',{name:'Cancel',exact:true}).click();
-    await enableDialog.waitFor({state:'hidden'});
-    assert.equal(folderWrites,0);
-    await startMonitoring.click();
-    await enableDialog.getByRole('button',{name:'Start',exact:true}).click();
-    await settings.getByText('Monitoring on RR backend (browser can be closed)',{exact:true}).waitFor();
-    assert.equal(await method.isDisabled(),true);assert.equal(folderWrites,1);
-    assert.equal(folderTests,4);
+    assert.equal(await manual.isChecked(),true);
+    await browserMode.click();
+    // A directory already enrolled for the first account cannot be reused.
+    await settings.getByRole('button',{name:'Choose folder',exact:true}).click();
+    await settings.getByRole('alert').getByText(/Choose a different folder for this account/).waitFor();
+    await page.evaluate(()=>window.__folderName='Other CSV folder');
+    const otherUpload=page.waitForResponse(r=>r.url().endsWith('/folders/browser-ingest')&&r.request().postDataJSON().sourceAccount===otherAccount);
+    await settings.getByRole('button',{name:'Choose folder',exact:true}).click();
+    await settings.getByText('Other CSV folder · Read only').waitFor();
+    await otherUpload;
+    await noExtraControls();
     await settings.getByText('Pending files (2)',{exact:true}).waitFor();
     await settings.getByRole('button',{name:'Ignore wrong.csv',exact:true}).click();
     const ignoreDialog=page.getByRole('dialog',{name:'Ignore pending CSV file?'});
@@ -1131,18 +1113,22 @@ async function run() {
     await review.getByRole('button',{name:'Clear preview'}).click();
     await closeReview();
     await openSettings(otherAccount);
-    await settings.getByRole('button',{name:'Pause monitoring',exact:true}).click();
-    await settings.getByText(/Not monitoring/).waitFor();
-    assert.equal(folderWrites,2);
-    assert.equal(backgroundWatches.find(w=>w.account===otherAccount).pending.length,1);
-    await settings.getByRole('button',{name:'Disconnect folder',exact:true}).click();
-    const disconnectDialog=page.getByRole('dialog',{name:'Disconnect import folder?'});
-    await disconnectDialog.getByRole('button',{name:'Disconnect',exact:true}).click();
-    await settings.getByText(/No folder is monitored/).waitFor();
-    assert.equal(await method.inputValue(),'manual');
+    await manual.click();
+    await settings.getByRole('button',{name:'Change folder',exact:true}).waitFor({state:'hidden'});
+    assert.equal(await manual.isChecked(),true);
+    assert.equal(await settings.getByRole('button',{name:'Change folder',exact:true}).count(),0);
+    assert.equal(backgroundWatches.find(w=>w.account===otherAccount).mode,'manual');
     assert.equal(backgroundWatches.find(w=>w.account===otherAccount).pending.length,1);
     await closeSettings();
     assert.equal(writes,3);
+    const beforeReloadUploads=browserUploads;
+    const restoredBrowserUpload=page.waitForResponse(r=>r.url().endsWith('/folders/browser-ingest')&&r.request().postDataJSON().sourceAccount===account);
+    await page.reload();
+    await menuItem.waitFor();
+    await restoredBrowserUpload;
+    assert.ok(browserUploads>beforeReloadUploads,'Remembered browser folder scanned without opening Tools after reload');
+    assert.equal(browserSaved,1,'Repeat bytes not imported again');
+    assert.equal(backgroundWatches.find(w=>w.account===otherAccount).mode,'manual');
     await page.evaluate(()=>localStorage.clear()); // No device-local feature flag.
     await page.reload();
     await menuItem.waitFor();

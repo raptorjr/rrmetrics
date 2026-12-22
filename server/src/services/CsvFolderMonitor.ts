@@ -54,7 +54,8 @@ function active(w:Watch|undefined){
 }
 function current(db:Db,w:Watch){
  const latest=readWatch(db,w.user_id,w.source_account_key);
- return !!latest&&latest.mode==='background'&&latest.enabled===1&&latest.folder_key===w.folder_key&&latest.root_key===w.root_key&&
+ return !!latest&&latest.mode===w.mode&&active(latest)&&
+  (w.mode==='browser'?latest.browser_owner===w.browser_owner&&!!w.browser_owner:latest.folder_key===w.folder_key&&latest.root_key===w.root_key)&&
   accountExists(db,w.user_id,w.source_account_key)&&topstepAvailability(db,w.user_id).enabled;
 }
 async function rootPath(config:RootConfig,create=false){
@@ -133,6 +134,26 @@ export async function listTopstepFolderChoices(db:Db,user:string,body:any,config
   result.folders.sort((a,b)=>a.key.localeCompare(b.key));
   return result;
  }catch{return {...result,folders:[],error:'RR backend cannot list the profile import folder.'};}
+}
+// Background folder import is retired. Existing installations may still
+// contain previously enabled watches; stop them without deleting evidence.
+export function retireTopstepBackgroundWatches(db:Db){
+ db.prepare(`UPDATE csv_folder_watches SET mode='manual',enabled=0,folder_key=NULL,root_key=NULL,browser_owner=NULL,last_scan_at=NULL,last_error=NULL
+  WHERE provider='topstepx' AND mode='background'`).run();
+}
+export function setTopstepBrowserImportMode(db:Db,user:string,body:any,config=csvFolderRoot()){
+ const account=accountFromRequest(db,user,body);
+ if(!['manual','browser'].includes(body.mode)||!topstepAvailability(db,user).enabled)throw Error('Choose Manual or Browser import.');
+ db.transaction(()=>{
+  ensureWatchCapacity(db,user,account);
+  const w=readWatch(db,user,account);
+  if(w?.mode===body.mode)return;
+  // Selecting Manual explicitly revokes any active browser lease.
+  db.prepare(`INSERT INTO csv_folder_watches(user_id,provider,source_account_key,mode,enabled)
+    VALUES(?,?,?,?,0) ON CONFLICT(user_id,provider,source_account_key) DO UPDATE SET
+    mode=excluded.mode,enabled=0,browser_owner=NULL,folder_key=NULL,root_key=NULL,last_scan_at=NULL,last_error=NULL`).run(user,provider,account,body.mode);
+ }).immediate();
+ return listTopstepFolderWatches(db,user,config);
 }
 export function listTopstepFolderWatches(db:Db,user:string,config=csvFolderRoot()){
  const rows=db.prepare("SELECT * FROM csv_folder_watches WHERE user_id=? AND provider='topstepx' ORDER BY source_account_key").all(user) as Watch[];
@@ -404,6 +425,32 @@ function applyPending(db:Db,w:Watch){
   // original bytes; do not leak internal filesystem/SQLite error details.
   if(current(db,w))db.transaction(()=>markReview('Import could not be verified. Review the files and account before saving.')).immediate();
  }
+}
+// Browser-side selection provides only stable, explicitly scoped CSV bytes.
+ // No backend directory reads; the same bounded queue, exact-byte provenance
+ // and preview/apply transaction used by the original monitor are reused.
+export function ingestTopstepBrowserFiles(db:Db,user:string,body:any,config=csvFolderRoot()){
+ const account=accountFromRequest(db,user,body),w=readWatch(db,user,account);
+ if(!w||w.mode!=='browser'||!validBrowserOwner(body.browserOwner)||body.browserOwner!==w.browser_owner||!current(db,w))
+  throw Error('Browser import is no longer active for this account.');
+ if(!Array.isArray(body.files)||!body.files.length||body.files.length>MAX_STAGED_FILES)throw Error('Choose a bounded CSV batch.');
+ let total=0;
+ const files=body.files.map((f:any)=>{
+  if(typeof f?.name!=='string'||!csvName(f.name)||typeof f.base64!=='string'||f.base64.length>4*Math.ceil(MAX_BYTES/3))
+   throw Error('Invalid CSV file.');
+  const bytes=Buffer.from(f.base64,'base64');
+  if(!bytes.length||bytes.length>MAX_BYTES||bytes.toString('base64')!==f.base64)throw Error('Invalid CSV file bytes.');
+  total+=bytes.length;if(total>MAX_STAGED_BYTES)throw Error('CSV batch is too large.');
+  return {name:f.name as string,bytes};
+ });
+ const count=()=>Number(db.prepare('SELECT COUNT(*) FROM csv_import_batches WHERE '+scopeWhere).pluck().get(...scope(w)));
+ const before=count();
+ db.transaction(()=>{
+  if(!current(db,w))throw Error('Browser import is no longer active for this account.');
+  for(const f of files)if(!enqueue(db,w,f.name,f.bytes))throw Error('Browser import was paused.');
+  applyPending(db,w);
+ }).immediate();
+ return {...listTopstepFolderWatches(db,user,config),account,imported:count()>before};
 }
 export function createCsvFolderMonitor(db:Db,config=csvFolderRoot()){
  const observations=new Map<string,Observations>();

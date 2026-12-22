@@ -3,7 +3,7 @@ import {topstepAvailability,saveTopstepAvailability} from '../services/CsvImport
 import {listTopstepBatches} from '../services/TopstepBatchEvidence';
 import {changeTopstepBatch} from '../services/TopstepBatchHistory';
 import {importTopstepFiles} from '../services/TopstepFileProvenance';
-import {listTopstepFolderWatches,saveTopstepFolderWatch,readTopstepPendingFiles,ignoreTopstepPendingFile,testTopstepFolderAccess,listTopstepFolderChoices,connectTopstepFolder,startTopstepBrowserWatch,checkTopstepBrowserWatch,disconnectTopstepFolder,selectTopstepFolderMode} from '../services/CsvFolderMonitor';
+import {listTopstepFolderWatches,readTopstepPendingFiles,ignoreTopstepPendingFile,startTopstepBrowserWatch,checkTopstepBrowserWatch,setTopstepBrowserImportMode,ingestTopstepBrowserFiles} from '../services/CsvFolderMonitor';
 import {Hono} from 'hono';
 import type {Env,AuthContext} from '../bindings';
 import {requiresLogin} from '../middleware/auth';
@@ -63,24 +63,21 @@ csv.get('/api/csv/topstep/folders',requiresLogin,c=>{
  c.header('Cache-Control','no-store');
  return c.json(listTopstepFolderWatches(c.get('db'),c.get('user').id));
 });
-for(const action of ['configure','pending','ignore','test','choices','connect','browser-start','browser-check','disconnect','mode']){
+for(const action of ['pending','ignore','browser-start','browser-check','browser-ingest','mode']){
  csv.post('/api/csv/topstep/folders/'+action,requiresLogin,async c=>{
   c.header('Cache-Control','no-store');
   try{
-   if(Number(c.req.header('Content-Length')??0)>64*1024)return c.json({error:'Folder request too large.'},413);
-   const raw=await c.req.text();if(raw.length>64*1024)return c.json({error:'Folder request too large.'},413);
+   const limit=action==='browser-ingest'?32*1024*1024:64*1024;
+   if(Number(c.req.header('Content-Length')??0)>limit)return c.json({error:'Folder request too large.'},413);
+   const raw=await c.req.text();if(raw.length>limit)return c.json({error:'Folder request too large.'},413);
    const body=JSON.parse(raw),db=c.get('db'),user=c.get('user').id;
-   if(action==='configure')return c.json(await saveTopstepFolderWatch(db,user,body));
    if(action==='pending')return c.json(readTopstepPendingFiles(db,user,body));
-   if(action==='test')return c.json(await testTopstepFolderAccess(db,user,body));
-   if(action==='choices')return c.json(await listTopstepFolderChoices(db,user,body));
-   if(action==='connect')return c.json(await connectTopstepFolder(db,user,body));
    if(action==='browser-start')return c.json(startTopstepBrowserWatch(db,user,body));
    if(action==='browser-check')return c.json(checkTopstepBrowserWatch(db,user,body));
-   if(action==='disconnect')return c.json(disconnectTopstepFolder(db,user,body));
-   if(action==='mode')return c.json(selectTopstepFolderMode(db,user,body));
+   if(action==='browser-ingest')return c.json(ingestTopstepBrowserFiles(db,user,body));
+   if(action==='mode')return c.json(setTopstepBrowserImportMode(db,user,body));
    return c.json(ignoreTopstepPendingFile(db,user,body));
-  }catch(e:any){return c.json({error:e?.code?'Could not access the background import folder. Check its location and permissions.':e?.message??'Folder request failed.'},400);}
+  }catch(e:any){return c.json({error:e?.code?'Could not process CSV import. Retry when RR is reachable.':e?.message??'Folder request failed.'},400);}
  });
 }
 csv.get('/api/csv/topstep/batches',requiresLogin,c=>{
