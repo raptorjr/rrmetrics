@@ -84,7 +84,8 @@ test('folder scanner discards a file changed during read or reset',async()=>{
 test('CSV import UI renders all timestamps through shared display helpers',()=>{
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/settings/CsvSandbox.jsx'),'utf8');
  assert.doesNotMatch(source,/\.toLocale(?:DateString|TimeString|String)\(\)/);
- assert.match(source,/formatTimeEST\(s\.status\.at\)/);
+ // Browser import now exposes no scan timestamp; journal timestamps still use shared helpers.
+ assert.doesNotMatch(source,/Last browser check|Last backend check/);
  for(const instant of ['p.exitTime','h.at','v.warningAt'])assert.ok(source.includes('formatDateTimeEST('+instant+')'));
 });
 

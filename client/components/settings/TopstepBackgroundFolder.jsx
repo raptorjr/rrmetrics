@@ -3,7 +3,7 @@ const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-pr
 function TopstepBackgroundFolder({watch,busy,onReview,onIgnore}){
  const pending=watch?.pending??[],reviewable=pending.filter(p=>p.reviewable);
  if(!pending.length)return null;
- return <div className="border-t border-border pt-3 space-y-2" aria-label="Pending background import files">
+ return <div className="border-t border-border pt-3 space-y-2" aria-label="Pending automatic import files">
   {pending.length>0&&<div className="space-y-2">
    <div className="flex items-center justify-between gap-2">
     <h4 className="text-sm font-medium">Pending files ({pending.length})</h4>

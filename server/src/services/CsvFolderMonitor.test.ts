@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import Database from 'better-sqlite3';
-import {createCsvFolderMonitor,saveTopstepFolderWatch,listTopstepFolderWatches,readTopstepPendingFiles,ignoreTopstepPendingFile,testTopstepFolderAccess,listTopstepFolderChoices,connectTopstepFolder,startTopstepBrowserWatch,checkTopstepBrowserWatch,disconnectTopstepFolder,selectTopstepFolderMode} from './CsvFolderMonitor';
+import {createCsvFolderMonitor,saveTopstepFolderWatch,listTopstepFolderWatches,readTopstepPendingFiles,ignoreTopstepPendingFile,testTopstepFolderAccess,listTopstepFolderChoices,connectTopstepFolder,startTopstepBrowserWatch,checkTopstepBrowserWatch,disconnectTopstepFolder,selectTopstepFolderMode,retireTopstepBackgroundWatches,setTopstepBrowserImportMode,ingestTopstepBrowserFiles} from './CsvFolderMonitor';
 import {importTopstepFiles} from './TopstepFileProvenance';
 import {saveTopstepAvailability} from './CsvImportAvailability';
 
@@ -262,4 +262,40 @@ test('one monitoring method per account, explicit folder connect/test/start, bro
  assert.equal(disconnected.pending[0].digest,first.digest);
  assert.equal(fs.readFileSync(path.join(folder,'orders.csv'),'utf8'),mesOrders);
  assert.equal(count(db,'csv_import_batches'),2);
+}));
+
+test('browser import automatically saves complete exports, retains review bytes and Manual immediately revokes access; retired backend does no work',()=>withFixture(async(db,root)=>{
+ const request={profile:'owner',sourceAccount:account};
+ await enable(db,'owner',root);
+ const folder=watch(db,root).folder;
+ fs.writeFileSync(path.join(folder,'review.csv'),mesOrders);
+ const legacy=createCsvFolderMonitor(db,root);await legacy.poll();await legacy.poll();
+ const pending=watch(db,root).pending[0];assert.ok(pending);
+ retireTopstepBackgroundWatches(db);
+ const mode=()=>listTopstepFolderWatches(db,'owner',root).watches[0];
+ assert.equal(mode().mode,'manual');assert.equal(mode().enabled,false);assert.equal(mode().pending[0].digest,pending.digest);
+ fs.writeFileSync(path.join(folder,'later.csv'),laterOrders);
+ await legacy.poll();await legacy.poll();assert.equal(count(db,'csv_import_batches'),2);
+ assert.throws(()=>setTopstepBrowserImportMode(db,'owner',{...request,mode:'background'},root),/Manual or Browser/);
+ // Keep the old pending review separate from the new eligible batch.
+ ignoreTopstepPendingFile(db,'owner',{...request,digest:pending.digest},root);
+ setTopstepBrowserImportMode(db,'owner',{...request,mode:'browser'},root);
+ const owner='d'.repeat(32),body={...request,browserOwner:owner};
+ startTopstepBrowserWatch(db,'owner',body,root);
+ assert.throws(()=>ingestTopstepBrowserFiles(db,'owner',{...body,browserOwner:'e'.repeat(32),files:[fixture('later.csv',laterOrders)]},root),/no longer active/);
+ assert.throws(()=>ingestTopstepBrowserFiles(db,'owner',{...body,files:[fixture('../later.csv',laterOrders)]},root),/Invalid CSV file/);
+ const result=ingestTopstepBrowserFiles(db,'owner',{...body,files:[fixture('later.csv',laterOrders)]},root);
+ assert.equal(result.imported,true);assert.equal(count(db,'csv_import_batches'),3);
+ assert.equal(ingestTopstepBrowserFiles(db,'owner',{...body,files:[fixture('renamed.csv',laterOrders)]},root).imported,false);
+ // New evidence that needs additional fees remains reviewable, preserving bytes.
+ const replacement=mesOrders.replaceAll('later-open','another-open').replaceAll('later-close','another-close');
+ const deferred=ingestTopstepBrowserFiles(db,'owner',{...body,files:[fixture('review-new.csv',replacement)]},root);
+ assert.equal(deferred.imported,false);assert.equal(mode().pending.length,1);
+ const digest=mode().pending[0].digest;
+ setTopstepBrowserImportMode(db,'owner',{...request,mode:'manual'},root);
+ assert.equal(mode().mode,'manual');assert.equal(mode().enabled,false);
+ assert.throws(()=>ingestTopstepBrowserFiles(db,'owner',{...body,files:[fixture('later.csv',laterOrders)]},root),/no longer active/);
+ const read=readTopstepPendingFiles(db,'owner',{...request,digests:[digest]});
+ assert.equal(Buffer.from(read.files[0].base64,'base64').toString(),replacement);
+ assert.equal(fs.readFileSync(path.join(folder,'later.csv'),'utf8'),laterOrders);
 }));
