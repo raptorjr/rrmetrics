@@ -127,7 +127,7 @@ function useTopstepBrowserImport(availability,journal,onImported){
  };
  const choose=async account=>{
   if(!current()||mutating.current)return;
-  if(typeof window.showDirectoryPicker!=='function'){local(account,{error:'This browser does not support folder selection. Use Manual import.'});return;}
+  if(typeof window.showDirectoryPicker!=='function'){local(account,{error:'This browser does not support folder selection. Select or drop CSV files on the account tile.'});return;}
   mutating.current=true;state.current.revision++;
   const s=state.current;
   try{
@@ -137,7 +137,7 @@ function useTopstepBrowserImport(availability,journal,onImported){
    s.handles.set(account,handle);s.scans.delete(account);local(account,{name:handle.name,error:''});
    try{await rememberCsvFolder(handle,profile,account);}
    catch{if(current())local(account,{error:'The folder could not be remembered. Choose it again after reopening RR.'});}
-  }catch(e){if(e.name!=='AbortError'&&current())local(account,{error:'Folder access was not granted. Choose another folder or use Manual import.'});}
+  }catch(e){if(e.name!=='AbortError'&&current())local(account,{error:'Folder access was not granted. Choose another folder, or select or drop CSV files on the account tile.'});}
   finally{mutating.current=false;void kick.current();}
  };
  return {...view,adopt,setMode,choose,refresh:()=>void kick.current()};
