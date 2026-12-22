@@ -1,5 +1,7 @@
 ## CSV import — TopstepX file provenance and account workspace
 
+- Generic CSV first slice: peer new-account tile, file-first completed-trade mapping and read-only preview, explicit generic fallback for single unknown workspace drops. No saved generic accounts/templates/trades or changes to existing import/reconciliation contracts. See `docs/csv-import.md`.
+
 - Add compact question-mark help beside the CSV import workspace heading for dropping CSV files onto existing and new account tiles or elsewhere in the view. No import behavior changes.
 
 - API-linked CSV accounts are grouped in an initially collapsed provider subsection, with an attention count when review is needed. The original tiles and all actions remain available on expansion; the normal grid contains new and unlinked accounts. Remove duplicate API link status from Account details. Uses existing server binding metadata, not API online status; no data, monitoring or reconciliation changes.

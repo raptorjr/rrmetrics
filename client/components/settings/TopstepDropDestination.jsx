@@ -1,6 +1,7 @@
 const React=require('react');
 const {useEffect,useMemo,useRef,useState}=React;
 const {AppModal}=require('../shared/AppModal');
+const {inspectGenericFile}=require('../../utils/genericCsvPreview');
 const {inspectTopstepFiles,dropDestinations,filesForDropDestination}=require('../../utils/topstepCsvFileInspection');
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
 const primary='px-4 py-2 rounded-lg bg-accent text-accent-text font-semibold text-sm disabled:opacity-40';
@@ -8,8 +9,8 @@ const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-s
 
 // The workspace drop has no implied destination. Read-only inspection runs
 // before touching any selected account, staging, folder or server preview.
-function TopstepDropDestination({files,prefs,busy,onCancel,onRoute}){
- const [inspection,setInspection]=useState(null),[error,setError]=useState(''),[choice,setChoice]=useState('');
+function TopstepDropDestination({files,prefs,busy,onCancel,onRoute,onGeneric}){
+ const [inspection,setInspection]=useState(null),[error,setError]=useState(''),[choice,setChoice]=useState(''),[genericCandidate,setGenericCandidate]=useState(false);
  const routed=useRef(false);
  useEffect(()=>{
   let active=true;
@@ -17,7 +18,15 @@ function TopstepDropDestination({files,prefs,busy,onCancel,onRoute}){
    if(!active)return;
    // Only keep routing metadata here, not a second copy of file bytes.
    setInspection(result.map(({name,format,accounts})=>({name,format,accounts})));
-  }).catch(e=>{if(active)setError(e.message||'Could not read these CSV files.');});
+  }).catch(async e=>{
+   if(!active)return;
+   // Only offer explicit mapping for one structurally valid non-Topstep CSV.
+   // Never repurpose a malformed recognized Topstep export or mixed batch.
+   if(onGeneric&&files.length===1){
+    try{await inspectGenericFile(files[0]);if(active)setGenericCandidate(true);return;}catch{/* preserve Topstep routing error */}
+   }
+   if(active)setError(e.message||'Could not read these CSV files.');
+  });
   return()=>{active=false;};
  },[files]);
  const plan=useMemo(()=>inspection?dropDestinations(inspection,prefs.accounts.map(a=>a.name)):null,[inspection,prefs.accounts]);
@@ -31,7 +40,8 @@ function TopstepDropDestination({files,prefs,busy,onCancel,onRoute}){
  useEffect(()=>{if(plan?.automatic&&!busy)route(plan.automatic);},[plan,busy,onRoute]);
  return <AppModal title="Import dropped CSV files" wide onCancel={onCancel}>
   <div className="space-y-3 text-sm">
-   {!inspection&&!error&&<p role="status">Identifying CSV files…</p>}
+   {!inspection&&!error&&!genericCandidate&&<p role="status">Identifying CSV files…</p>}
+   {genericCandidate&&<p>This file is not a recognized TopstepX export. Map its columns to preview completed trades as a generic CSV.</p>}
    {error&&<p role="alert" className="text-warning">{error} Your current account and preview are unchanged.</p>}
    {plan&&!plan.automatic&&<>
     <div className="text-text-secondary max-h-32 overflow-auto space-y-1">
@@ -48,6 +58,7 @@ function TopstepDropDestination({files,prefs,busy,onCancel,onRoute}){
    <div className="flex justify-end gap-2">
     <button type="button" className={button} onClick={onCancel}>Cancel</button>
     {plan&&!plan.automatic&&<button type="button" className={primary} disabled={!selected||busy||!!error} onClick={()=>route(selected)}>Continue</button>}
+    {genericCandidate&&<button type="button" className={primary} disabled={busy} onClick={()=>onGeneric(files)}>Map generic CSV</button>}
    </div>
   </div>
  </AppModal>;
