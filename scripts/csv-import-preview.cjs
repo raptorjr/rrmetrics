@@ -70,6 +70,7 @@ async function run() {
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,historyCostsNeeded=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
+    let accountLinked=true;
     let backgroundWatches=[],backgroundReads=0,ignoredPending=0,browserStarts=0,browserUploads=0,browserSaved=0;
     const uploaded=new Set();
     const backgroundDigest='a'.repeat(64),invalidDigest='b'.repeat(64);
@@ -161,7 +162,7 @@ async function run() {
         if(pathname==='/api/csv/topstep'){
           const activeFiles=batches.filter(b=>b.status==='active').length;
           const summary={name:account,positions:batches[2].status==='active'?2:1,records:7,start:Date.parse('2026-07-01T22:30:00Z'),
-            end:Date.parse('2026-07-01T22:31:00Z'),activeFiles,removedFiles:3-activeFiles,lastImport:'2026-07-01T22:30:00Z',linked:true};
+            end:Date.parse('2026-07-01T22:31:00Z'),activeFiles,removedFiles:3-activeFiles,lastImport:'2026-07-01T22:30:00Z',linked:accountLinked};
           return route.fulfill({json:{profile:'fixture',providerAccounts:[account],acknowledged,
             accounts:savedSettings?[{name:account,...savedSettings},{name:otherAccount,feeMode:'unknown',costs:{}}]:[],
             summaries:savedSettings?[summary,{name:otherAccount,positions:0,records:0,start:null,end:null,activeFiles:0,removedFiles:0,lastImport:null,linked:false}]:[]}});
@@ -530,7 +531,19 @@ async function run() {
       assert.equal(await page.getByRole('heading',{name:'Saved CSV files'}).count(),0);
       assert.equal(await page.getByRole('button',{name:'Choose folder'}).count(),0);
     };
+    const linkedToggle=page.getByRole('button',{name:/API-linked accounts/});
+    const linkedRegion=page.getByRole('region',{name:'API-linked CSV accounts'});
+    const normalGrid=page.locator('[aria-label="CSV accounts"]');
+    await linkedToggle.waitFor();
+    assert.equal(await linkedToggle.getAttribute('aria-expanded'),'false');
+    assert.equal(await accountCard.count(),0,'Linked account starts collapsed');
+    await otherTile.waitFor();
+    assert.equal(await normalGrid.getByRole('article',{name:'CSV account '+otherAccount,exact:true}).count(),1);
+    assert.equal(await normalGrid.getByRole('heading',{name:'New CSV account'}).count(),1);
+    await linkedToggle.click();
     await accountCard.waitFor();
+    assert.equal(await linkedRegion.getByRole('article',{name:'CSV account '+account,exact:true}).count(),1);
+    assert.equal(await normalGrid.getByRole('article',{name:'CSV account '+account,exact:true}).count(),0);
     await hiddenDetails();
     assert.equal(await accountTile.locator('img[src="/assets/img/topstep.png"]').count(),1);
     assert.equal(await accountTile.getByText(/CSV positions|Active files|Source dates|Topstep API account|Removed files/).count(),0);
@@ -546,6 +559,9 @@ async function run() {
     assert.ok(gearBox&&gearBox.x>=cardBox.x&&gearBox.x+gearBox.width<=cardBox.x+cardBox.width&&gearBox.y<cardBox.y+35,'Gear stays at the top-right of the tile');
     // An unambiguous Orders workspace drop routes to the exact saved account
     // even though a separate generic destination dialog is not needed.
+    await linkedToggle.click();
+    assert.equal(await linkedToggle.getAttribute('aria-expanded'),'false');
+    assert.equal(await accountCard.count(),0);
     await drop(workspace,[ordersFile]);
     await review.waitFor();
     // The fixture's saved settings came from Trades evidence, not a manual
@@ -554,8 +570,14 @@ async function run() {
     assert.equal(lastPreview.sourceAccount,account);
     assert.equal(await routeDialog.count(),0);
     assert.equal(writes,1);
+    await closeReview();
+    await linkedToggle.getByText('· 1 account needs review',{exact:true}).waitFor();
+    assert.equal(await linkedToggle.getAttribute('aria-expanded'),'false');
+    await linkedToggle.click();
+    await openReview();
     await review.getByRole('button',{name:'Clear preview'}).click();
     await closeReview();
+    assert.equal(await linkedToggle.getByText(/account needs review/).count(),0);
     // Account-less Trades must not inherit the highlighted tile.
     const destination=routeDialog.getByRole('combobox',{name:'Destination account'});
     await drop(workspace,[tradesFile]);
@@ -595,6 +617,7 @@ async function run() {
       assert.equal(await settings.getByRole('button',{name:'Import to journal'}).count(),0);
       assert.equal(await settings.getByText(/Execution diagnostics|Staged file history/).count(),0);
       assert.equal(await settings.getByText(account,{exact:true}).count(),0);
+      assert.equal(await settings.getByText(/Topstep API account:/).count(),0);
     };
     await assertCleanSettings();
     for(const [name,help] of [
@@ -738,7 +761,7 @@ async function run() {
     await assertCleanSettings();
     await settings.getByRole('heading',{name:'Account details'}).waitFor();
     await settings.getByText(/Source dates: 02\.07\.2026/).waitFor();
-    await settings.getByText('Topstep API account: Linked',{exact:true}).waitFor();
+    assert.equal(await settings.getByText(/Topstep API account:/).count(),0);
     await settings.getByText('CSV positions',{exact:true}).waitFor();
     await settings.getByText('Active files',{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Import to journal'}).count(),0);
@@ -896,7 +919,7 @@ async function run() {
     await switching.getByRole('button',{name:'Switch account'}).click();
     await settings.waitFor();
     await savedFiles.getByText('No tracked files for this account.').waitFor();
-    await settings.getByText('Topstep API account: Not linked',{exact:true}).waitFor();
+    assert.equal(await settings.getByText(/Topstep API account:/).count(),0);
     assert.equal(await settings.getByText('Synthetic CSV folder · Read only').count(),0);
     await closeSettings();
     assert.equal(await otherCard.getAttribute('aria-pressed'),'true');
@@ -1093,8 +1116,12 @@ async function run() {
     await checkbox.click();
     await menuItem.waitFor();
     await open();
-    await accountCard.waitFor();
+    await linkedToggle.waitFor();
+    assert.equal(await linkedToggle.getAttribute('aria-expanded'),'false');
+    assert.equal(await accountCard.count(),0);
     await otherCard.waitFor();
+    await linkedToggle.click();
+    await accountCard.waitFor();
     await openSettings(account);
     await savedFiles.getByRole('button',{name:'Remove disjoint.csv'}).waitFor();
     // Simulate many daily files and a new import on another device while
@@ -1206,6 +1233,15 @@ async function run() {
     await page.reload();
     await menuItem.waitFor();
     assert.equal(await checkbox.isChecked(),true,'Existing CSV accounts are visible by default');
+    // The authoritative link status, not the account name or old selection,
+    // controls grouping. No data or settings change when the flag changes.
+    accountLinked=false;
+    await page.reload();
+    await menuItem.waitFor();
+    await open();
+    await normalGrid.getByRole('article',{name:'CSV account '+account,exact:true}).waitFor();
+    assert.equal(await linkedToggle.count(),0);
+    assert.equal(await normalGrid.getByRole('article').count(),2);
     assert.deepEqual(errors, []);
   } finally {
     try { await browser?.close(); }
