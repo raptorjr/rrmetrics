@@ -185,9 +185,9 @@ const activeFolderTests=new Set<string>();
 export async function testTopstepFolderAccess(db:Db,user:string,body:any,config=csvFolderRoot()){
  if(body?.profile!==user||!validAccount(body.sourceAccount)||!accountExists(db,user,body.sourceAccount))
   throw Error('Choose an existing CSV account.');
- const account=body.sourceAccount;
+ const account:string=body.sourceAccount;
  const w=readWatch(db,user,account);
- const outcome=(state:string,message:string)=>({profile:user,account,state,message});
+ const outcome=(state:'not-configured'|'unavailable',message:string)=>({profile:user,account,state,message});
  if(!w)return outcome('not-configured','No background folder configured.');
  const key=JSON.stringify(scope(w));
  if(activeFolderTests.size>=4||activeFolderTests.has(key))return outcome('unavailable','Folder test is busy. Try again shortly.');
@@ -213,7 +213,7 @@ export async function testTopstepFolderAccess(db:Db,user:string,body:any,config=
   const latest=readWatch(db,user,account);
   if(!latest||latest.folder_key!==w.folder_key||latest.root_key!==w.root_key||!accountExists(db,user,account)||
      !samePath(await watchedPath(config,w),folder))return outcome('unavailable','Background folder changed. Check its settings and try again.');
-  return {profile:user,account,state:'reachable',csvCount,excluded,samples};
+  return {profile:user,account,state:'reachable' as const,csvCount,excluded,samples};
  }catch(e:any){
   return outcome('unavailable',e?.message==='CSV import root changed. Re-enable the background folder to approve it.'?e.message:
    e?.code==='EACCES'||e?.code==='EPERM'?'RR backend cannot read this folder. Check its permissions.':

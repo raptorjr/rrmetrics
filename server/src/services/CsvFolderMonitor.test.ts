@@ -197,7 +197,7 @@ test('folder access test checks only the scoped enrolled directory and never imp
  assert.deepEqual(fs.readdirSync(folder),names);assert.equal(fs.readFileSync(path.join(folder,'new.csv'),'utf8'),trades);
  const changed={directory:path.join(dir,'changed'),create:true};fs.mkdirSync(changed.directory);
  const moved=await testTopstepFolderAccess(db,'owner',body(account),changed);
- assert.equal(moved.state,'unavailable');assert.match(moved.message??'',/root changed/);
+ assert.equal(moved.state,'unavailable');assert.ok('message' in moved);assert.match(moved.message,/root changed/);
  fs.renameSync(folder,folder+'-moved');
  assert.equal((await test()).state,'unavailable');
  assert.equal(fs.existsSync(folder),false,'A test never recreates a missing folder');
