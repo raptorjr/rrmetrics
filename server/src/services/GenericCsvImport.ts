@@ -12,22 +12,22 @@ const hash=(v:unknown)=>sha(JSON.stringify(v));
 const validId=(v:unknown):v is string=>typeof v==='string'&&uuid.test(v);
 const cleanName=(v:unknown,max:number):v is string=>typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
 const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
-type Account={id:string;user_id:string;name:string;currency_code:string;format_id:string;format_version:number};
+export type Account={id:string;user_id:string;name:string;currency_code:string;format_id:string;format_version:number};
 type Version={id:string;record_key:string;payload_json:string;payload_sha256:string;protected_pre_provenance:number;active:number};
 type Batch={id:string;format:string;filename:string;status:string;content_sha256:string;byte_count:number;normalized_sha256:string;mapping_sha256:string;adapter_version:string;source_row_count:number};
-type JournalRow={id:string;ticker:string;enter_time:string;exit_time:string;enter_price:number;exit_price:number;quantity:number;manual_pl:number;gross_pl:number;fees:number;commissions:number;currency_code:string;account:string;tradovate_source:string;broker_connection_id:string|null;projectx_source:string|null;projectx_trade_id:string|null;csv_test_account_id:string|null};
-type Payload=Omit<CompleteGenericTrade,'row'>;
-const projection=(id:string,account:Account|{name:string},t:Payload):JournalRow=>({
+export type JournalRow={id:string;ticker:string;enter_time:string;exit_time:string;enter_price:number;exit_price:number;quantity:number;manual_pl:number;gross_pl:number;fees:number;commissions:number;currency_code:string;account:string;tradovate_source:string;broker_connection_id:string|null;projectx_source:string|null;projectx_trade_id:string|null;csv_test_account_id:string|null};
+export type Payload=Omit<CompleteGenericTrade,'row'>;
+export const projection=(id:string,account:Account|{name:string},t:Payload):JournalRow=>({
  id,ticker:t.instrument,enter_time:t.entryTime,exit_time:t.exitTime,enter_price:t.entryPrice,exit_price:t.exitPrice,
  quantity:t.direction==='Short'?-t.quantity:t.quantity,manual_pl:t.net,gross_pl:t.gross,fees:t.fees,commissions:t.commissions,
  currency_code:t.currency,account:account.name,tradovate_source:'generic-csv',broker_connection_id:null,projectx_source:null,projectx_trade_id:null,csv_test_account_id:null
 });
-const journalId=(accountId:string,key:string)=>'gcsv:'+accountId+':'+sha(key);
+export const journalId=(accountId:string,key:string)=>'gcsv:'+accountId+':'+sha(key);
 const detailsKey=(t:Payload)=>hash([t.instrument,t.entryTime,t.exitTime,t.entryPrice,t.exitPrice,t.quantity,t.direction,t.gross,t.net,t.fees,t.commissions,t.totalCost,t.currency]);
-const recordKey=(t:Payload)=>t.tradeId?'id:'+hash(t.tradeId):'details:'+detailsKey(t);
-const sameProjection=(actual:JournalRow|undefined,expected:JournalRow)=>!!actual&&Object.entries(expected).every(([key,value])=>actual[key as keyof JournalRow]===value);
+export const recordKey=(t:Payload)=>t.tradeId?'id:'+hash(t.tradeId):'details:'+detailsKey(t);
+export const sameProjection=(actual:JournalRow|undefined,expected:JournalRow)=>!!actual&&Object.entries(expected).every(([key,value])=>actual[key as keyof JournalRow]===value);
 const corrupt=()=>Error('Stored Generic CSV evidence or journal differs from its saved import. Review the account before importing. No changes saved.');
-function readAccount(db:Db,user:string,id:string){
+export function readAccount(db:Db,user:string,id:string){
  return db.prepare('SELECT id,user_id,name,currency_code,format_id,format_version FROM csv_generic_accounts WHERE user_id=? AND id=?').get(user,id) as Account|undefined;
 }
 export function listGenericAccounts(db:Db,user:string){
