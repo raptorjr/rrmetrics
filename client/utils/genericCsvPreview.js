@@ -219,7 +219,7 @@ function mappedValue(row,mapping,key){
 }
 function requireValue(value,label){if(value==null||value==='')throw Error(label+' is missing.');return value;}
 const near=(a,b)=>Math.abs(a-b)<=Math.max(0.005,Math.max(Math.abs(a),Math.abs(b))*1e-10);
-function previewGeneric(table,mapping,settings){
+function previewGeneric(table,mapping,settings,collectTrade){
  const hints=columnHints(table);
  if(hints.multipleAccounts)throw Error('This file contains multiple source accounts. Export one account at a time.');
  if(hints.multipleCurrencies)throw Error('This file contains multiple currencies. Export a single currency at a time.');
@@ -295,6 +295,7 @@ function previewGeneric(table,mapping,settings){
    if(net==null&&gross!=null&&totalCost!=null)net=gross-totalCost;
    if([gross,net,totalCost].some(x=>x!=null&&!Number.isFinite(x)))throw Error('Calculated values exceed numeric limits.');
    const trade={row:i+2,instrument,entryTime,exitTime,entryPrice,exitPrice,quantity,direction,gross,net,fees,commissions,totalCost,tradeId:val('tradeId')||null,notes:val('notes')||null};
+   if(collectTrade)collectTrade(trade);
    validCount++;
    for(const key of Object.keys(totals)){if(trade[key]!=null){known[key]++;totals[key]+=trade[key];}}
    if(results.length<10)results.push(trade);
