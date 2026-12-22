@@ -1,5 +1,7 @@
 ## CSV import — TopstepX file provenance and account workspace
 
+- Add compact question-mark help beside the CSV import workspace heading for dropping CSV files onto existing and new account tiles or elsewhere in the view. No import behavior changes.
+
 - API-linked CSV accounts are grouped in an initially collapsed provider subsection, with an attention count when review is needed. The original tiles and all actions remain available on expansion; the normal grid contains new and unlinked accounts. Remove duplicate API link status from Account details. Uses existing server binding metadata, not API online status; no data, monitoring or reconciliation changes.
 
 - Owner-approved saved-file removal simplification: default checked **Retain existing trading costs** preserves only exact reported historical totals for independently reconstructed Orders trades in their existing CSV journal links, without new schema or market rates. Fresh Trades and independently reported API costs retain precedence, no unrelated trade inherits a cost, and incomplete executions stay blocked. Confirming removal persists the totals and file state atomically; unchecking reopens the existing missing-cost flow if needed.

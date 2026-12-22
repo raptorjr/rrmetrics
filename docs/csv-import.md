@@ -270,3 +270,7 @@ Owner-approved extension to the existing CSV-only journal link JSON; no SQLite s
 ### API-linked CSV accounts
 
 The TopstepX CSV workspace shows new and ordinary CSV accounts in the main tile grid. Accounts with an existing server-proved API binding are grouped below in a compact, initially collapsed **API-linked accounts (count)** section. Open it for the same account tiles, last import date, gear, manual/drop and pending review actions. Pending reviews or folder errors are counted on the collapsed header, so actionable work is not hidden. Grouping follows refreshed server binding metadata, not provider online status or an assumption of complete API history. Missing metadata leaves the tile in the ordinary group. Account details no longer repeats Linked/Not linked. No account binding, disconnect, monitoring, import, history or journal behavior changes.
+
+### CSV workspace drag-and-drop help
+
+The question mark beside the CSV import heading opens optional shared help explaining direct drops onto existing account tiles, drops onto New CSV account, and drops elsewhere in the workspace. RR identifies the destination from supported account-bearing exports when possible; otherwise the existing routing and import wizard request the missing information. Reading help performs no import or settings write. The provider-specific comparison guide remains separate.

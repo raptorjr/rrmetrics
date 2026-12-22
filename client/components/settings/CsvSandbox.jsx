@@ -584,7 +584,9 @@ function CsvSandboxPanel({triggerReload}){
  };
  return <div aria-label="CSV import workspace" className={'relative space-y-4 min-h-[calc(100dvh-4rem)] '+(workspaceOver?'outline outline-2 outline-dashed outline-accent outline-offset-4 rounded-lg':'')}
   onDragOver={workspaceDragOver} onDragLeave={e=>{if(leftTarget(e))setWorkspaceOver(false);}} onDrop={workspaceDrop}>
- <h1 className="text-2xl font-semibold">CSV import</h1>
+ <div className="flex items-center gap-2"><h1 className="text-2xl font-semibold">CSV import</h1>
+  <InfoTooltip label="About CSV drag and drop" text={"Drop CSV files on an existing account tile to import into that account, or on New CSV account to create one.\n\nDrop files elsewhere in the CSV import view and RR identifies the account when possible, or asks you to choose. The import wizard asks for any missing information."}/>
+ </div>
  {workspaceOver&&<div role="status" className="fixed right-6 top-6 z-40 pointer-events-none rounded-lg bg-bg-surface border border-accent px-4 py-2 text-sm text-accent shadow-lg">Drop CSV files to import</div>}
  <section aria-label="TopstepX CSV imports" className="rounded-xl border border-border bg-bg-surface p-4 sm:p-5 space-y-3">
   <div className="flex items-center gap-2"><h2 className="text-lg font-semibold">TopstepX</h2>
