@@ -533,7 +533,7 @@ async function run() {
     // New account and filename: reuse the mapping without another mapping step.
     const secondGeneric=csv('another-account-export.csv',genericFile.buffer.toString().replace('Generic Demo','Other Generic'));
     await genericTile.locator('input[type=file]').setInputFiles(secondGeneric);
-    await genericWizard.getByLabel('CSV format',{exact:true}).waitFor();
+    await genericWizard.getByLabel('CSV format',{exact:true}).waitFor().catch(async error=>{console.error('Recognized format dialog:',await genericWizard.innerText().catch(()=>'<closed>'),'saved format:',JSON.stringify(savedFormats));throw error;});
     assert.equal(await genericWizard.getByLabel('CSV format',{exact:true}).inputValue(),savedFormats[0].id);
     assert.equal(await genericWizard.getByLabel('Account name',{exact:true}).inputValue(),'Other Generic');
     await genericWizard.getByRole('button',{name:'Continue',exact:true}).click();

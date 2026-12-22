@@ -168,7 +168,7 @@ function GenericCsvWizard({files,onCancel,topstepAvailable=true}){
      <input ref={picker} type="file" accept=".csv,text/csv" aria-label="Choose different generic CSV file" hidden onChange={e=>{const next=Array.from(e.target.files);e.target.value='';if(next.length)setSelected(next);}}/>
     </section>
     {table&&<>
-     {store.loading?<p role="status" className="text-xs text-text-secondary">Checking saved formats…</p>:store.error&&!store.data?<p role="alert" className="text-warning">{store.error} <button type="button" className="underline" onClick={store.retry}>Retry</button></p>:matches.length>0&&<label className="block">CSV format<select className={field} value={formatChoice} onChange={e=>{const choice=e.target.value;chooseFormat(matches.find(t=>t.id===choice)??null,choice);}}>
+     {store.loading?<p role="status" className="text-xs text-text-secondary">Checking saved formats…</p>:store.error&&!store.data?<p role="alert" className="text-warning">{store.error} <button type="button" className="underline" onClick={store.retry}>Retry</button></p>:matches.length>0&&<label className="block">CSV format<select aria-label="CSV format" className={field} value={formatChoice} onChange={e=>{const choice=e.target.value;chooseFormat(matches.find(t=>t.id===choice)??null,choice);}}>
       {matches.length>1&&<option value="">Choose matching format</option>}
       {matches.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
       <option value="new">Map a new format</option>
