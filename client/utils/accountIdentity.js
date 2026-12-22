@@ -5,6 +5,13 @@ const getTradeAccountKey = (trade, accountBrokers = {}) => {
   const name = trade.account || 'Manual';
   if(trade.tradovateSource==='csv-test'&&trade.csvTestAccountId)return 'csv-test::'+trade.csvTestAccountId;
 
+  // Generic CSV trades encode the account UUID in their durable journal ID.
+  // A display-name change or collision cannot change the account scope.
+  if(trade.tradovateSource==='generic-csv'){
+    const match=String(trade._id||'').match(/^gcsv:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):[0-9a-f]{64}$/);
+    if(match)return 'generic-csv::'+match[1];
+  }
+
   if (trade.projectxSource === 'topstep-csv') return 'topstep-csv::'+name;
 
   // ProjectX/Topstep trade IDs encode both the connection and exchange account ID.
@@ -32,6 +39,7 @@ const getTradeAccountEntries = (trades = [], accountBrokers = {}) => {
       let provider = 'manual';
       if (key.startsWith('csv-test::')) provider = 'csv-test';
       else if (key.startsWith('topstep-csv::') || key.startsWith('projectx::')) provider = 'projectx';
+      else if (key.startsWith('generic-csv::')) provider = 'generic-csv';
       else if (key.startsWith('tradezella::')) provider = 'tradezella';
       else if (trade.brokerConnectionId) provider = trade.provider || accountBrokers[name] || 'broker';
       entries.set(key, { key, name, provider });
