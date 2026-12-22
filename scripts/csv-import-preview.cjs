@@ -67,6 +67,7 @@ async function run() {
         otherFiles:{'background-trades.csv':trades,'wrong.csv':orders(opening,partial,closing)}});
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0,importEnabled=null,settingWrites=0,failSetting=false;
+    let genericEnabled=false,genericSettingWrites=0,topstepReads=0,folderReads=0;
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,historyCostsNeeded=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
@@ -103,6 +104,14 @@ async function run() {
           // Use the same asset URLs as the app; the fixture has no static asset server.
           return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#7185c7"/></svg>'});
         }
+        if(pathname==='/api/csv/generic/availability'){
+          if(route.request().method()==='POST'){
+            const body=route.request().postDataJSON();
+            if(body.profile!=='fixture'||typeof body.enabled!=='boolean')errors.push('Invalid generic CSV setting request');
+            genericEnabled=body.enabled;genericSettingWrites++;
+          }else if(route.request().method()!=='GET')errors.push('Unexpected generic availability request');
+          return route.fulfill({json:{profile:'fixture',enabled:genericEnabled}});
+        }
         if(pathname==='/api/csv/topstep/availability'){
           if(route.request().method()==='POST'){
             const body=route.request().postDataJSON();
@@ -113,6 +122,7 @@ async function run() {
           return route.fulfill({json:{profile:'fixture',enabled:importEnabled??!!savedSettings}});
         }
         if(pathname==='/api/csv/topstep/folders'){
+          folderReads++;
           return route.fulfill({json:{profile:'fixture',watches:backgroundWatches}});
         }
         if(['/mode','/browser-start','/browser-check','/browser-ingest'].some(action=>pathname==='/api/csv/topstep/folders'+action)){
@@ -160,6 +170,7 @@ async function run() {
           return route.fulfill({json:{profile:'fixture',watches:backgroundWatches}});
         }
         if(pathname==='/api/csv/topstep'){
+          topstepReads++;
           const activeFiles=batches.filter(b=>b.status==='active').length;
           const summary={name:account,positions:batches[2].status==='active'?2:1,records:7,start:Date.parse('2026-07-01T22:30:00Z'),
             end:Date.parse('2026-07-01T22:31:00Z'),activeFiles,removedFiles:3-activeFiles,lastImport:'2026-07-01T22:30:00Z',linked:accountLinked};
@@ -260,7 +271,8 @@ async function run() {
       return route.abort();
     });
     await page.goto(origin);
-    const checkbox=page.getByRole('checkbox',{name:'Enable CSV import'});
+    const checkbox=page.getByRole('region',{name:'Topstep provider settings'}).getByRole('checkbox',{name:'Enable CSV import'});
+    const genericCheckbox=page.getByRole('region',{name:'Generic CSV provider settings'}).getByRole('checkbox',{name:'Enable CSV import'});
     const menuItem=page.getByRole('link',{name:'CSV import',exact:true});
     const providerSettings=page.getByRole('link',{name:'Settings',exact:true});
     await checkbox.waitFor();await page.waitForFunction(()=>!document.querySelector('input[type=checkbox]').disabled);
@@ -268,6 +280,43 @@ async function run() {
     assert.equal(await menuItem.count(),0);
     assert.equal(await page.getByRole('heading',{name:'New CSV account'}).count(),0);
     assert.equal(await page.getByRole('button',{name:'TopstepX import guide',exact:true}).count(),0);
+    // The generic provider can independently reveal Tools, with no Topstep
+    // account/folder fetch and no attempt to reinterpret a recognized export.
+    await genericCheckbox.waitFor();
+    assert.equal(await genericCheckbox.isChecked(),false);
+    await genericCheckbox.click();
+    await menuItem.waitFor();
+    assert.equal(genericEnabled,true);
+    assert.equal(importEnabled,null);
+    await page.reload();
+    await menuItem.waitFor();
+    assert.equal(await genericCheckbox.isChecked(),true);
+    assert.equal(await checkbox.isChecked(),false);
+    await menuItem.click();
+    const genericOnlyGroup=page.getByRole('region',{name:'Generic CSV imports'});
+    const genericOnlyWorkspace=page.locator('[aria-label="CSV import workspace"]');
+    const genericOnlyWizard=page.getByRole('dialog',{name:'New generic CSV account',exact:true});
+    await genericOnlyGroup.waitFor();
+    assert.equal(await page.getByRole('region',{name:'TopstepX CSV imports'}).count(),0);
+    assert.equal(await page.getByText('Isolated test accounts',{exact:true}).count(),0);
+    assert.equal(topstepReads,0);assert.equal(folderReads,0);
+    await genericOnlyWorkspace.evaluate(el=>{
+      const dt=new DataTransfer();
+      dt.items.add(new File(['Symbol,OpenDate,CloseDate,OpenPrice,ClosePrice,Qty,Side\nMES,2026-01-01T10:00Z,2026-01-01T11:00Z,100,101,1,Long'],'generic-only.csv',{type:'text/csv'}));
+      el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));
+    });
+    await genericOnlyWizard.getByLabel('Account name',{exact:true}).waitFor();
+    await genericOnlyWizard.getByRole('button',{name:'Cancel',exact:true}).click();
+    await genericOnlyWizard.waitFor({state:'hidden'});
+    await genericOnlyGroup.locator('input[type=file]').setInputFiles({name:'orders.csv',mimeType:'text/csv',buffer:Buffer.from(orders(opening,partial,closing))});
+    await genericOnlyWizard.getByRole('alert').getByText(/Enable CSV import for Topstep in provider settings/).waitFor();
+    await genericOnlyWizard.getByRole('button',{name:'Cancel',exact:true}).click();
+    await genericOnlyWizard.waitFor({state:'hidden'});
+    assert.equal(topstepReads,0);assert.equal(folderReads,0);assert.equal(writes,0);
+    await providerSettings.click();
+    await genericCheckbox.click();
+    await menuItem.waitFor({state:'detached'});
+    assert.equal(genericEnabled,false);assert.equal(genericSettingWrites,2);
     failSetting=true;
     await checkbox.click();
     await page.getByRole('alert').getByText(/Could not save CSV import setting/).waitFor();
@@ -334,6 +383,17 @@ async function run() {
     const genericTile=genericGroup.locator('[data-csv-drop-tile="generic-new"]');
     const genericWizard=page.getByRole('dialog',{name:'New generic CSV account',exact:true});
     const genericFile=csv('generic.csv','Symbol,OpenDate,CloseDate,OpenPrice,ClosePrice,Qty,Side,Gross P/L,Fees,Commissions,Account,Currency\nMES,2026-01-02T23:58:00Z,2026-01-03T00:02:00Z,100,102,2,Long,20,1.2,0.8,Generic Demo,USD');
+    assert.equal(await genericGroup.count(),0,'Topstep-only workspace hides generic tiles');
+    await drop(workspace,[genericFile]);
+    await routeDialog.getByRole('alert').getByText(/Unrecognized or ambiguous/).waitFor();
+    assert.equal(await routeDialog.getByRole('button',{name:'Map generic CSV',exact:true}).count(),0);
+    await cancelRoute();
+    await providerSettings.click();
+    await genericCheckbox.click();
+    await page.waitForFunction(()=>{const el=document.querySelector('[aria-label="Generic CSV provider settings"] input');return el?.checked&&!el.disabled;});
+    assert.equal(await checkbox.isChecked(),true);
+    await open();
+    await providerGroup.waitFor();
     const beforeGeneric=[ordinaryPreviews,writes,historyWrites,settingWrites];
     await genericGroup.getByRole('heading',{name:'Generic CSV',exact:true}).waitFor();
     await genericTile.getByRole('button',{name:'Select CSV file',exact:true}).waitFor();
@@ -449,6 +509,15 @@ async function run() {
     await genericWizard.getByRole('button',{name:'Cancel',exact:true}).click();
     await genericWizard.waitFor({state:'hidden'});
     assert.deepEqual([ordinaryPreviews,writes,historyWrites,settingWrites],beforeGeneric);
+    await providerSettings.click();
+    await genericCheckbox.click();
+    await page.waitForFunction(()=>{const el=document.querySelector('[aria-label="Generic CSV provider settings"] input');return el&&!el.checked&&!el.disabled;});
+    assert.equal(await checkbox.isChecked(),true);
+    assert.equal(await menuItem.count(),1,'Disabling generic does not hide the Topstep tool');
+    await open();
+    await providerGroup.waitFor();
+    assert.equal(await genericGroup.count(),0);
+    assert.equal(genericSettingWrites,4);
     // New tile accepts direct drops without involving the workspace router.
     await newDropTile.waitFor();
     await drop(newDropTile,[ordersFile],{hover:true});
@@ -1389,6 +1458,21 @@ async function run() {
     await normalGrid.getByRole('article',{name:'CSV account '+account,exact:true}).waitFor();
     assert.equal(await linkedToggle.count(),0);
     assert.equal(await normalGrid.getByRole('article').count(),2);
+    // Disabling Topstep with Generic still enabled leaves the tool and only
+    // the generic mapping group. Disabling the last provider hides the tool.
+    await providerSettings.click();
+    await genericCheckbox.click();
+    await page.waitForFunction(()=>{const el=document.querySelector('[aria-label="Generic CSV provider settings"] input');return el?.checked&&!el.disabled;});
+    await checkbox.click();
+    await page.waitForFunction(()=>{const el=document.querySelector('[aria-label="Topstep provider settings"] input');return el&&!el.checked&&!el.disabled;});
+    await menuItem.waitFor();
+    await open();
+    await genericGroup.waitFor();
+    assert.equal(await providerGroup.count(),0);
+    await providerSettings.click();
+    await genericCheckbox.click();
+    await menuItem.waitFor({state:'detached'});
+    assert.equal(writes,3);
     assert.deepEqual(errors, []);
   } finally {
     try { await browser?.close(); }

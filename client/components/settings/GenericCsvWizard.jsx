@@ -82,7 +82,7 @@ function Review({report}){
   <p className="text-xs text-text-secondary">Unknown values have not been replaced with zero. Totals require all rows to be valid and the relevant values to be known.</p>
  </section>;
 }
-function GenericCsvWizard({files,onCancel}){
+function GenericCsvWizard({files,onCancel,topstepAvailable=true}){
  const [selected,setSelected]=useState(files),[table,setTable]=useState(null),[step,setStep]=useState('account'),[mapping,setMapping]=useState({});
  const [settings,setSettings]=useState({account:'',currency:'',zone:'',dateFormat:'auto',decimal:'auto',costSign:'auto'});
  const [error,setError]=useState(''),[report,setReport]=useState(null),picker=useRef(null);
@@ -94,7 +94,7 @@ function GenericCsvWizard({files,onCancel}){
    if(!active)return;
    const hints=columnHints(parsed);
    setTable(parsed);setMapping(initialMapping(parsed.headers));setSettings(old=>({...old,account:hints.account,currency:/^[A-Z]{3}$/.test(hints.currency)?hints.currency:''}));
-  }).catch(e=>{if(active)setError(e.message||'Could not read this CSV file.');});
+  }).catch(e=>{if(active)setError(!topstepAvailable&&e.message?.includes('recognized TopstepX export')?'This is a recognized TopstepX export. Enable CSV import for Topstep in provider settings to import it.':e.message||'Could not read this CSV file.');});
   return()=>{active=false;};
  },[selected]);
  const hints=useMemo(()=>table&&columnHints(table),[table]);

@@ -6,7 +6,8 @@ const { TAG_COLOR_PRESETS } = require('../../utils/tagConstants');
 const Icons = require('../shared/Icons');
 const { useBrokerConnection, TRADOVATE_BROKERS, BROKER_CONFIGS } = require('../../hooks/useBrokerConnection');
 const AccountManagementPanel = require('../settings/AccountManagementPanel');
-const {TopstepCsvImportEntry}=require('../settings/CsvSandbox');
+const {TopstepCsvImportEntry,GenericCsvProviderSettings}=require('../settings/CsvSandbox');
+const {FileSpreadsheet}=require('lucide-react');
 const TradeZellaImportPage = require('./TradeZellaImportPage');
 const HistoricalFuturesProviderPanel = require('../settings/HistoricalFuturesProviderPanel');
 const ThemeSettings=require('../settings/ThemeSettings');
@@ -1001,6 +1002,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
             const providers = [
               ...TRADOVATE_BROKERS,
               { key: 'projectx', label: 'Topstep', icon: '/assets/img/topstep.png', subtitle: 'Prop trading firm' },
+              { key: 'generic_csv', label: 'Generic CSV', icon: null, subtitle: 'Completed-trade CSV import', importProvider: true },
               { key: 'tradezella', label: 'TradeZella', icon: null, subtitle: 'Trading journal CSV import', importProvider: true },
               { key: 'historical_futures', label: 'Historical Futures', icon: null, subtitle: 'Historical OHLCV market data', importProvider: true },
               { key: 'robinhood', label: 'Robinhood', icon: BROKER_CONFIGS.robinhood.icon, subtitle: BROKER_CONFIGS.robinhood.subtitle, comingSoon: true },
@@ -1048,7 +1050,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                           isExpanded ? 'border-accent ring-1 ring-accent/20 cursor-pointer' : 'border-border hover:border-accent/40 hover:bg-bg-page/50 cursor-pointer'
                         }`}
                       >
-                        {provider.icon ? <img src={provider.icon} alt={provider.label} className="w-10 h-10 rounded-lg object-contain" /> : provider.key === 'tradezella' ? <div className="w-10 h-10 rounded-lg bg-[#6d4aff]/15 border border-[#8b72ff]/30 flex items-center justify-center text-[#a895ff] font-bold text-sm tracking-tight">TZ</div> : provider.key === 'historical_futures' ? <div className="w-10 h-10 rounded-lg bg-accent/10 border border-accent/20 flex items-center justify-center text-accent font-bold text-sm tracking-tight">HF</div> : <div className="w-10 h-10 rounded-lg bg-bg-page border border-border flex items-center justify-center text-text-secondary font-semibold text-sm">{provider.label.slice(0, 2).toUpperCase()}</div>}
+                        {provider.icon ? <img src={provider.icon} alt={provider.label} className="w-10 h-10 rounded-lg object-contain" /> : provider.key === 'generic_csv' ? <div className="w-10 h-10 rounded-lg bg-bg-page border border-border flex items-center justify-center text-text-secondary"><FileSpreadsheet size={23} aria-hidden="true"/></div> : provider.key === 'tradezella' ? <div className="w-10 h-10 rounded-lg bg-[#6d4aff]/15 border border-[#8b72ff]/30 flex items-center justify-center text-[#a895ff] font-bold text-sm tracking-tight">TZ</div> : provider.key === 'historical_futures' ? <div className="w-10 h-10 rounded-lg bg-accent/10 border border-accent/20 flex items-center justify-center text-accent font-bold text-sm tracking-tight">HF</div> : <div className="w-10 h-10 rounded-lg bg-bg-page border border-border flex items-center justify-center text-text-secondary font-semibold text-sm">{provider.label.slice(0, 2).toUpperCase()}</div>}
                         <span className="text-text-primary font-semibold text-sm leading-tight">{provider.label}</span>
                         {provider.importProvider ? (
                           <span className="text-xs px-2 py-0.5 rounded-full bg-text-secondary/10 text-text-secondary">{provider.key === 'historical_futures' ? 'Market Data' : 'CSV Import'}</span>
@@ -1079,6 +1081,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                     />
                   </div>
                 )}
+                {expandedBroker === 'generic_csv' && <GenericCsvProviderSettings/>}
                 {expandedBroker === 'tradezella' && (
                   <div className="mt-3 bg-bg-surface border border-border rounded-xl overflow-hidden">
                     <div className="flex items-center gap-3 p-5">
