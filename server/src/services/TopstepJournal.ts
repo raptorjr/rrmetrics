@@ -256,7 +256,7 @@ type CostQuestion={contract:string;count:number;reason:string;action:string};
 export class TopstepBatchBlocked extends Error{
  constructor(message:string,readonly report?:{settings:Settings;issues:CostQuestion[];warnings:string[]},readonly position?:{contract:string;enterTime:string;exitTime:string}){super(message);}
 }
-const overlapBatch=(p:Position)=>new TopstepBatchBlocked('The remaining files contain only part of a trade or group its executions differently. RR cannot prove that removing this file would preserve the trade. Close this dialog, import a complete matching Trades or Orders export into this account, then try removal again. No changes saved.',undefined,{contract:p.contract,enterTime:new Date(p.entryTime).toISOString(),exitTime:new Date(p.exitTime).toISOString()});
+const overlapBatch=(p:Position)=>new TopstepBatchBlocked('The remaining files contain only part of a trade or group its executions differently. RR cannot prove that removing this file would preserve the trade. Close this dialog, import a complete matching Trades or Orders export into this account, then try changing the saved file again. No changes saved.',undefined,{contract:p.contract,enterTime:new Date(p.entryTime).toISOString(),exitTime:new Date(p.exitTime).toISOString()});
 function projectionMatches(row:RecordRow|undefined,values:unknown[]){
  return !!row&&row.currency_code==='USD'&&projectionColumns.every((k,i)=>row[k]===values[i]);
 }
@@ -350,7 +350,7 @@ export function planTopstepBatchJournalChange(db:Db,user:string,name:string,befo
  if(after.summary.settings.feeMode!==before.summary.settings.feeMode)throw Error(unsafeBatch);
  const nextRows=rowsByKey(after);
  if(needed.size&&[...before.proofs].some(([k,{position:p}])=>!after.links[k]&&unpriced.has(k)&&overlapsRemaining(p)))
-  throw new TopstepBatchBlocked('The remaining Orders export contains the trade, but removing this file would also remove its trading cost evidence. Enter the actual historical rates to keep the trade. They will be saved for this account and may affect other Orders positions; review the impact before confirming.',{settings,issues:[...needed.values()],warnings:[]});
+  throw new TopstepBatchBlocked('The remaining Orders export contains the trade, but '+(action==='exclude'?'removing this file would also remove its trading cost evidence.':'restoring this file would leave its trading costs unresolved.')+' Enter the actual historical rates to keep the trade. They will be saved for this account and may affect other Orders positions; review the impact before confirming.',{settings:baseline.summary.settings,issues:[...needed.values()],warnings:[]});
 
  const readRow=db.prepare('SELECT * FROM trades WHERE id=?');
  const readTags=db.prepare('SELECT * FROM trade_tags WHERE trade_id=? ORDER BY tag_id');

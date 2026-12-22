@@ -194,7 +194,7 @@ test('exact surviving Orders with missing costs require inline rates and a fresh
  for(const invalid of [{[JSON.stringify(['wrong','MGC'])]:{fee:0,commission:0}},{[key]:{fee:-1,commission:0}},{[key]:{fee:0,commission:'nope'}}])
   assert.throws(()=>changeTopstepBatch(db,'owner',batchId,{...input,costs:invalid}),/valid costs/);
  const partialPreview=changeTopstepBatch(db,'owner',batchId,{...input,costs:{[key]:{fee:0.75}}});
- assert.equal(partialPreview.token,null);
+ assert.equal(partialPreview.token,null);assert.deepEqual(partialPreview.blocked?.report?.settings.costs,{});
  const p=changeTopstepBatch(db,'owner',batchId,{...input,costs});
  assert.equal(p.blocked,null);assert.ok(p.token);assert.equal(p.updated,1);assert.equal(p.removed,0);
  assert.equal(p.effects[0].afterNet,114);assert.deepEqual(db.serialize(),before);

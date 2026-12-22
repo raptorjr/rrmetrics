@@ -62,6 +62,7 @@ function FileAction({request,journal,onClose,onChanged,onRefresh}){
   }).catch(e=>{if(current){setError(e.message||'Could not preview this file.');if(submitted)setEditing(true);}}).finally(()=>{if(current)setChecking(false);});
   return ()=>{current=false;};
  },[request,attempt]);
+ const refreshPreview=()=>{setSubmitted(null);setResult(null);setEditing(false);setChecking(true);setError('');setAttempt(n=>n+1);};
  const apply=async()=>{
   if(!result?.token||result.blocked||editing||checking||working.current||result.confirmation&&!confirmed)return;
   working.current=true;setApplying(true);setError('');
@@ -89,9 +90,10 @@ function FileAction({request,journal,onClose,onChanged,onRefresh}){
    {editing&&resolution&&!checking&&<>
     <p className="text-sm text-text-secondary">{resolution.message}</p>
     <TopstepImportQuestions account={request.account} report={resolution.report} records={[]} files={[]} draft={draft} setDraft={setDraft} busy={checking||applying}
-     error={error} onContinue={next=>{setSubmitted(next.costs);setResult(null);setChecking(true);setEditing(false);setAttempt(n=>n+1);}}/>
+     error={error} continueLabel={removing?'Review removal':'Review restoration'} onContinue={next=>{setSubmitted(next.costs);setResult(null);setChecking(true);setEditing(false);setAttempt(n=>n+1);}}/>
+    {error&&<button type="button" className={button} onClick={refreshPreview}>Check current history</button>}
    </>}
-   {error&&!editing&&<div role="alert" className="space-y-2 text-sm text-warning"><p>{error}</p><button type="button" className={button} onClick={()=>{setError('');setAttempt(n=>n+1);}}>Retry preview</button></div>}
+   {error&&!editing&&<div role="alert" className="space-y-2 text-sm text-warning"><p>{error}</p><button type="button" className={button} onClick={refreshPreview}>Retry preview</button></div>}
    {result?.token&&!editing&&!checking&&<>
     {submitted&&<div className="flex flex-wrap items-center justify-between gap-2 text-sm"><p className="text-text-secondary">The entered rates will be saved when you confirm.</p><button type="button" className={button} disabled={applying} onClick={()=>{setEditing(true);setConfirmed(false);}}>Edit trading costs</button></div>}
     <Impact result={result}/>

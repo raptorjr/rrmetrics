@@ -15,7 +15,7 @@ function importQuestions(report){
 // Only the server knows which historical positions lack costs after merging
 // saved CSV and matching API evidence. Local markets explain the questions,
 // including contracts present only in saved history, but never invent them.
-function TopstepImportQuestions({account,report,records,files,draft,setDraft,busy,onContinue,onSupplement,error,notice}){
+function TopstepImportQuestions({account,report,records,files,draft,setDraft,busy,onContinue,onSupplement,error,notice,continueLabel}){
  const picker=useRef(null);
  const questions=importQuestions(report),effectiveMode=draft.feeMode==='unknown'?report.settings.feeMode:draft.feeMode;
  const scopedRecords=records.filter(r=>r.account===account);
@@ -66,7 +66,7 @@ function TopstepImportQuestions({account,report,records,files,draft,setDraft,bus
   {error&&<p role="alert" className="text-warning">{error}</p>}
   {notice&&<p role="status">{notice}</p>}
   {busy&&<p role="status">{onSupplement?'Checking or adding Trades files…':'Checking journal impact…'}</p>}
-  <div className="flex justify-end"><button type="button" className={primary} disabled={busy||invalid||(questions.fee?draft.feeMode==='unknown':missing)} onClick={()=>onContinue(draft)}>{onSupplement?'Continue':'Review removal'}</button></div>
+  <div className="flex justify-end"><button type="button" className={primary} disabled={busy||invalid||(questions.fee?draft.feeMode==='unknown':missing)} onClick={()=>onContinue(draft)}>{continueLabel??'Continue'}</button></div>
  </section>;
 }
 module.exports={TopstepImportQuestions,importQuestions};
