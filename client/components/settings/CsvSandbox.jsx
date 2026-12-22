@@ -429,12 +429,12 @@ function CsvSandboxPanel({triggerReload}){
  const sectionHelp=(title,text)=><div className="flex items-center gap-2"><h3 className="font-semibold">{title}</h3><InfoTooltip label={'About '+title.toLowerCase()} text={text}/></div>;
  const renderFolderSettings=()=>(
   <section className="rounded-xl border border-border p-3 sm:p-4 space-y-2">
-   {sectionHelp('Import method','Manual import uses files selected or dropped on the tile. Browser import reads only CSV files from your chosen folder while RR is open. RR imports recognized trading exports automatically when all information is known; other imports wait for review. Use a dedicated folder for this account; Trades exports do not identify their account. Original files are never changed. Chrome may restrict some folders. Choose Manual import to pause; the selected folder is remembered on this device.')}
+   {sectionHelp('Automatic import','RR reads only CSV files from your chosen folder while RR is open. Recognized trading exports are imported automatically when all information is known; other imports wait for review. Use a dedicated folder for this account; Trades exports do not identify their account. Original files are never changed. Chrome may restrict some folders. Uncheck to pause; your selected folder is remembered on this device. You can always select or drop files on the account tile.')}
    {storedAccount?<TopstepMonitoringSettings key={prefs.profile+':'+activeAccount} watch={folderByAccount.get(activeAccount)} local={s.browser.local[activeAccount]}
     disabled={folderBusy||saving||s.busy} loading={folderLoading} error={folderActionError||folderError}
     onRetry={()=>{setFolderActionError('');void refreshFolders();}} onMode={mode=>changeFolderMode(activeAccount,mode)}
     onChoose={()=>chooseFolder(activeAccount)}/>:
-    <p className="text-xs text-text-secondary">Select an existing CSV account to configure import mode.</p>}
+    <p className="text-xs text-text-secondary">Select an existing CSV account to enable automatic browser import.</p>}
    <TopstepBackgroundFolder watch={folderByAccount.get(activeAccount)} busy={folderBusy||saving||s.busy}
     onReview={digests=>reviewBackground(activeAccount,digests)} onIgnore={pending=>ignorePending(activeAccount,pending)}/>
   </section>
@@ -621,7 +621,7 @@ function CsvSandboxPanel({triggerReload}){
      </table>
     </div>
     <p className="text-xs text-text-secondary">Trades requires the correct account and may require confirmation of whether fees include commissions. Orders includes filled, cancelled and rejected orders; RR can reconstruct positions and use matching Trades or known cost rates to calculate costs. Overlapping imports reuse existing positions.</p>
-    <p className="text-xs text-text-secondary">Download normally and select or drop exports on the account tile, or choose a folder for Browser import in account settings.</p>
+    <p className="text-xs text-text-secondary">Download normally and select or drop exports on the account tile, or enable automatic browser import in account settings.</p>
     {helpError&&<p role="alert" className="text-warning">{helpError}</p>}
     <div className="sticky bottom-0 flex justify-end bg-bg-surface pt-2"><button data-csv-guide-close type="button" className={button} onClick={dismiss}>Close</button></div>
    </div>

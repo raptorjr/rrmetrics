@@ -42,6 +42,7 @@ async function run() {
       });
       window.showDirectoryPicker=async options=>{
         if(options.mode!=='read')throw Error('Unexpected folder permission mode');
+        window.__folderPickCount=(window.__folderPickCount||0)+1;
         return folder(window.__folderName||'Synthetic CSV folder');
       };
       // Synthetic directory handles contain functions and cannot be structured
@@ -588,7 +589,7 @@ async function run() {
     };
     await assertCleanSettings();
     for(const [name,help] of [
-      ['import method',/while RR is open/],
+      ['automatic import',/while RR is open/],
       ['trading cost settings',/Orders-only rates use USD/],
       ['saved CSV files',/Older CSV history without file tracking remains protected/],
     ]){
@@ -600,18 +601,16 @@ async function run() {
       await info.click();
       assert.equal(await settings.getByRole('note').count(),0);
     }
-    const manual=settings.getByRole('radio',{name:'Manual import',exact:true});
-    const browserMode=settings.getByRole('radio',{name:'Browser import',exact:true});
-    const method=settings.getByRole('radiogroup',{name:'Import method'});
-    assert.equal(await manual.isChecked(),true);
-    assert.equal(await method.getByRole('radio').count(),2);
+    const automatic=settings.getByRole('checkbox',{name:'Enable automatic browser import',exact:true});
+    assert.equal(await automatic.isChecked(),false);
+    assert.equal(await settings.getByRole('radio').count(),0);
     assert.equal(await settings.getByRole('button',{name:'Choose folder',exact:true}).count(),0);
     const noExtraControls=async()=>{
       assert.equal(await settings.getByRole('button',{name:/Test folder access|Start monitoring|Pause monitoring|Disconnect folder/}).count(),0);
       assert.equal(await settings.getByText(/Background monitoring|RR backend|Last browser check/).count(),0);
     };
     await noExtraControls();
-    await browserMode.click();
+    await automatic.click();
     const folder=settings.getByRole('button',{name:'Choose folder',exact:true});
     await folder.waitFor();
     assert.equal(browserStarts,0);
@@ -631,7 +630,16 @@ async function run() {
     await open();
     await openSettings(account);
     await settings.getByText('Synthetic CSV folder · Read only').waitFor();
-    assert.equal(await browserMode.isChecked(),true);
+    assert.equal(await automatic.isChecked(),true);
+    const pickCount=await page.evaluate(()=>window.__folderPickCount||0);
+    await automatic.click();
+    await settings.getByRole('button',{name:'Change folder',exact:true}).waitFor({state:'hidden'});
+    assert.equal(await automatic.isChecked(),false);
+    assert.equal(backgroundWatches.find(w=>w.account===account).mode,'manual');
+    await automatic.click();
+    await settings.getByText('Synthetic CSV folder · Read only').waitFor();
+    assert.equal(await automatic.isChecked(),true);
+    assert.equal(await page.evaluate(()=>window.__folderPickCount||0),pickCount,'Re-enable remembers folder without another picker');
     await page.evaluate(()=>{window.__folderPermission='prompt';window.dispatchEvent(new Event('focus'));});
     await settings.getByRole('alert').getByText(/Folder access is no longer granted/).waitFor();
     await page.evaluate(()=>{delete window.__folderPermission;window.dispatchEvent(new Event('focus'));});
@@ -1085,8 +1093,8 @@ async function run() {
     // remains in the same existing pending-files wizard, even in Manual mode.
     await page.setViewportSize({width:1280,height:720});
     await openSettings(otherAccount);
-    assert.equal(await manual.isChecked(),true);
-    await browserMode.click();
+    assert.equal(await automatic.isChecked(),false);
+    await automatic.click();
     // A directory already enrolled for the first account cannot be reused.
     await settings.getByRole('button',{name:'Choose folder',exact:true}).click();
     await settings.getByRole('alert').getByText(/Choose a different folder for this account/).waitFor();
@@ -1113,9 +1121,9 @@ async function run() {
     await review.getByRole('button',{name:'Clear preview'}).click();
     await closeReview();
     await openSettings(otherAccount);
-    await manual.click();
+    await automatic.click();
     await settings.getByRole('button',{name:'Change folder',exact:true}).waitFor({state:'hidden'});
-    assert.equal(await manual.isChecked(),true);
+    assert.equal(await automatic.isChecked(),false);
     assert.equal(await settings.getByRole('button',{name:'Change folder',exact:true}).count(),0);
     assert.equal(backgroundWatches.find(w=>w.account===otherAccount).mode,'manual');
     assert.equal(backgroundWatches.find(w=>w.account===otherAccount).pending.length,1);
@@ -1129,6 +1137,21 @@ async function run() {
     assert.ok(browserUploads>beforeReloadUploads,'Remembered browser folder scanned without opening Tools after reload');
     assert.equal(browserSaved,1,'Repeat bytes not imported again');
     assert.equal(backgroundWatches.find(w=>w.account===otherAccount).mode,'manual');
+    await open();
+    await openSettings(otherAccount);
+    assert.equal(await automatic.isChecked(),false,'Paused setting survives reopening RR');
+    const picksAfterReload=await page.evaluate(()=>window.__folderPickCount||0);
+    const resumeOther=page.waitForResponse(r=>r.url().endsWith('/folders/browser-ingest')&&r.request().postDataJSON().sourceAccount===otherAccount);
+    await automatic.click();
+    await settings.getByText('Other CSV folder · Read only').waitFor();
+    assert.equal(await page.evaluate(()=>window.__folderPickCount||0),picksAfterReload,'Paused folder persisted across reload');
+    await resumeOther;
+    assert.equal(browserSaved,1,'Re-enable does not duplicate saved files');
+    await automatic.click();
+    await settings.getByRole('button',{name:'Change folder',exact:true}).waitFor({state:'hidden'});
+    assert.equal(await automatic.isChecked(),false);
+    await closeSettings();
+    await providerSettings.click();
     await page.evaluate(()=>localStorage.clear()); // No device-local feature flag.
     await page.reload();
     await menuItem.waitFor();
