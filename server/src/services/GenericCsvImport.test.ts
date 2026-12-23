@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import {importGenericFile,listGenericAccounts} from './GenericCsvImport';
+import {importGenericFile,listGenericAccounts,getGenericAccount} from './GenericCsvImport';
 import {saveGenericAvailability} from './CsvImportAvailability';
 const {initialMapping}=require('../../../client/utils/genericCsvPreview.js');
 const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
@@ -46,6 +46,10 @@ test('generic import transaction creates format, stable account, original file m
   for(const table of ['csv_generic_accounts','csv_generic_formats','csv_import_batches','csv_source_record_versions','csv_batch_records','trades'])
    assert.equal(count(db,table),1);
   assert.deepEqual(listGenericAccounts(db,'other').accounts,[]);
+  const detail=getGenericAccount(db,'owner',id);
+  assert.equal(detail.account.id,id);assert.equal(detail.account.format.version,1);
+  assert.deepEqual(detail.account.format.definition,definition);
+  assert.throws(()=>getGenericAccount(db,'other',id),/Select an existing/);
   db.prepare("UPDATE trades SET comments='Owner annotation' WHERE id=?").run(t.id);
   const retry=apply(db,scoped([row('one')]));
   assert.equal(retry.fileStatus,'already-saved');assert.equal(retry.newTrades,0);

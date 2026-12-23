@@ -44,8 +44,17 @@ function checkedFormat(db:Db,user:string,id:string,version:number){
  return validateDefinition(JSON.parse(stored.definition_json));
 }
 
-// No HTTP route until removal/review and UI workflow are connected. Preview
-// and apply re-plan from original bytes in the same immediate transaction.
+export function getGenericAccount(db:Db,user:string,id:string){
+ const a=validId(id)?readAccount(db,user,id):undefined;
+ if(!a)throw Error('Select an existing Generic CSV account.');
+ const row=db.prepare('SELECT name,archived FROM csv_generic_formats WHERE user_id=? AND format_id=? AND version=?')
+  .get(user,a.format_id,a.format_version) as {name:string;archived:number}|undefined;
+ if(!row)throw corrupt();
+ return {profile:user,account:{id:a.id,name:a.name,currency:a.currency_code,format:{id:a.format_id,version:a.format_version,name:row.name,
+  archived:!!row.archived,definition:checkedFormat(db,user,a.format_id,a.format_version)}}};
+}
+
+// Preview and apply re-plan from original bytes in the same immediate transaction.
 export function importGenericFile(db:Db,user:string,body:any,apply=false){
  if(!body||body.profile!==user)throw Error('Profile changed. Reload before importing.');
  return db.transaction(()=>{
