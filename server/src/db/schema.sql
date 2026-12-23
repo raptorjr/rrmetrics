@@ -916,6 +916,7 @@ CREATE TABLE IF NOT EXISTS csv_generic_accounts (
  id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36),
  user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
  name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 250 AND name=trim(name)),
+ source_account_name TEXT CHECK(source_account_name IS NULL OR (length(source_account_name) BETWEEN 1 AND 250 AND source_account_name=trim(source_account_name))),
  currency_code TEXT NOT NULL CHECK(length(currency_code)=3 AND currency_code NOT GLOB '*[^A-Z]*'),
  format_id TEXT NOT NULL,
  format_version INTEGER NOT NULL CHECK(typeof(format_version)='integer' AND format_version BETWEEN 1 AND 100),
