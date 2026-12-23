@@ -26,8 +26,8 @@ test('rejects ambiguous or conflicting identities and incomplete cost evidence',
  const identical=normalizeGenericFile(file([row('same'),row('same')]),config);
  assert.equal(identical.records[0].recordKey,identical.records[1].recordKey);
  assert.throws(()=>normalizeGenericFile(file([row('same'),row('same','7','2','1')]),config),/Conflicting rows/);
- assert.throws(()=>normalizeGenericFile(file([row(''),row('')]),config),/ambiguous/);
- assert.throws(()=>normalizeGenericFile(file([row('one'),row('')]),config),/ambiguous/);
+ assert.equal(normalizeGenericFile(file([row(''),row('')]),config).records.length,2); // import asks for confirmation
+ assert.throws(()=>normalizeGenericFile(file([row('one'),row('')]),config),/with and without an exported ID/);
  assert.throws(()=>normalizeGenericFile(file([row('one','8','','')]),config),/must be known/);
  const derived=normalizeGenericFile(file([row('one','8','1','')]),config);
  assert.equal(JSON.parse(derived.records[0].payloadJson).commissions,1);

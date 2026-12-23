@@ -78,7 +78,8 @@ export function normalizeGenericFile(file:unknown,config:unknown){
   const old=seenIds.get(recordKey);
   if(t.tradeId&&old&&old!==payloadSha256)throw Error('Conflicting rows share the exported trade ID. Review the source export.');
   const prior=seenDetails.get(detailsKey);
-  if(prior!==undefined&&(!prior||!t.tradeId))throw Error('Identical trade details without a unique exported ID are ambiguous. Review the source export.');
+  // Identical ID-less rows can be separate fills; the import asks for confirmation.
+  if(prior!==undefined&&prior!==!!t.tradeId)throw Error('Identical trade details appear both with and without an exported ID. Review the source export.');
   seenIds.set(recordKey,payloadSha256);
   seenDetails.set(detailsKey,!!t.tradeId);
   records.push({sourceRow:row,recordKey,detailsKey,payloadJson,payloadSha256});

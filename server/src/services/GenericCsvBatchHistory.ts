@@ -1,15 +1,11 @@
-import {createHash} from 'node:crypto';
 import type {Db} from '../db/connection';
-import {readAccount,projection,journalId,recordKey,sameProjection,type Payload,type JournalRow,type Account} from './GenericCsvImport';
+import {readAccount,type Account} from './GenericCsvImport';
+import {loadLedger,journalWriter,adapterVersion,hash,projection,journalId,detailsKey,sameProjection} from './GenericCsvLedger';
 import {genericAvailability} from './CsvImportAvailability';
-const provider='generic',format='completed-trade',adapterVersion='generic-completed-v1';
+const provider='generic',format='completed-trade';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const hash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
-const sha=(v:string)=>createHash('sha256').update(v).digest('hex');
-const invalid=()=>Error('Stored Generic CSV history or journal differs from its original evidence. Review the account before changing history.');
+const invalid=()=>Error('Stored Generic CSV history is inconsistent. Review the account before changing history.');
 type Batch={id:string;filename:string;format:string;status:'active'|'excluded';byte_count:number;content_sha256:string;normalized_sha256:string;mapping_sha256:string;adapter_version:string;source_row_count:number;imported_at:string;excluded_at:string|null};
-type Version={id:string;record_key:string;payload_sha256:string;payload_json:string;protected_pre_provenance:number};
-type Member={batch_id:string;source_record_version_id:string;source_row:number};
 function accountFor(db:Db,user:string,id:unknown){
  const account=typeof id==='string'&&uuid.test(id)?readAccount(db,user,id):undefined;
  if(!account)throw Error('Select an existing Generic CSV account.');
@@ -27,63 +23,22 @@ export function listGenericBatches(db:Db,user:string,accountId:unknown){
  return {profile:user,accountId:account.id,batches:batchesFor(db,user,account.id).map(b=>({id:b.id,filename:b.filename,status:b.status,
   sourceRows:b.source_row_count,byteCount:b.byte_count,contentSha256:b.content_sha256,importedAt:b.imported_at,excludedAt:b.excluded_at}))};
 }
-// The same provenance and journal integrity checks protect file actions,
-// account renames, and removal. No identity or matching semantics change.
-function verifiedHistory(db:Db,user:string,account:Account,batches:Batch[]){
- const scope=[user,provider,account.id,format];
-  const stats=db.prepare(`SELECT COUNT(*) AS count,COALESCE(SUM(length(CAST(payload_json AS BLOB))),0) AS bytes
-   FROM csv_source_record_versions WHERE user_id=? AND provider=? AND source_account_key=? AND format=?`).get(...scope) as {count:number;bytes:number};
-  if(stats.count>50000||stats.bytes>64*1024*1024)throw invalid();
-  const versions=db.prepare(`SELECT id,record_key,payload_sha256,payload_json,protected_pre_provenance FROM csv_source_record_versions
-   WHERE user_id=? AND provider=? AND source_account_key=? AND format=? ORDER BY record_key,id`).all(...scope) as Version[];
-  const byId=new Map<string,{v:Version;t:Payload}>(),keys=new Set<string>();
-  for(const v of versions){
-   const t=JSON.parse(v.payload_json) as Payload;
-   if(v.protected_pre_provenance||sha(v.payload_json)!==v.payload_sha256||recordKey(t)!==v.record_key||
-      t.currency!==account.currency_code||keys.has(v.record_key))throw invalid();
-   keys.add(v.record_key);byId.set(v.id,{v,t});
-  }
-  const members=db.prepare(`SELECT batch_id,source_record_version_id,source_row FROM csv_batch_records
-   WHERE user_id=? AND provider=? AND source_account_key=? AND format=? ORDER BY batch_id,source_row LIMIT 250001`).all(...scope) as Member[];
-  if(members.length>250000)throw invalid();
-  const group=new Map<string,Member[]>(),knownBatches=new Set(batches.map(b=>b.id));
-  for(const m of members){
-   if(!knownBatches.has(m.batch_id)||!byId.has(m.source_record_version_id))throw invalid();
-   const list=group.get(m.batch_id)??[];list.push(m);group.set(m.batch_id,list);
-  }
-  const active=new Set<string>(),all=new Set<string>();
-  for(const b of batches){
-   const list=group.get(b.id)??[];
-   if(list.length!==b.source_row_count||list.some((m,i)=>m.source_row!==i+2)||
-      hash(list.map(m=>[m.source_row,byId.get(m.source_record_version_id)!.v.payload_sha256]))!==b.normalized_sha256)throw invalid();
-   const before=b.status==='active';
-   for(const m of list){all.add(m.source_record_version_id);if(before)active.add(m.source_record_version_id);}
-  }
-  if(all.size!==versions.length)throw invalid();
-  const rows=db.prepare(`SELECT id,ticker,enter_time,exit_time,enter_price,exit_price,quantity,manual_pl,gross_pl,fees,commissions,currency_code,
-   account,tradovate_source,broker_connection_id,projectx_source,projectx_trade_id,csv_test_account_id
-   FROM trades WHERE user_id=? AND id LIKE ? ORDER BY id LIMIT 50001`).all(user,'gcsv:'+account.id+':%') as JournalRow[];
-  const journal=new Map(rows.map(r=>[r.id,r]));
-  if(rows.length!==active.size)throw invalid();
-  for(const v of active){
-   const {v:version,t}=byId.get(v)!;const id=journalId(account.id,version.record_key);
-   if(!sameProjection(journal.get(id),projection(id,account,t)))throw invalid();
-  }
- return {versions,members,byId,group,active,rows};
-}
-function assertUnprotected(db:Db,user:string,account:Account,byId:ReturnType<typeof verifiedHistory>['byId'],selected:Iterable<string>,message:string){
-  // Do not delete user edits, tags, annotations, or evidence attached by a
-  // different importer. A source-provided note that is unchanged is not an edit.
+// Never delete owner edits, tags, annotations, or evidence attached by another
+// importer. A source-provided note that is unchanged is not an edit. Rows the
+// owner already deleted have nothing left to protect.
+function assertUnprotected(db:Db,user:string,account:Account,ledger:ReturnType<typeof loadLedger>,keys:Iterable<string>,subject:string){
   const protectedRow=db.prepare(`SELECT 1 FROM trades t WHERE t.user_id=? AND t.id=? AND
    (t.comments<>? OR t.is_eval<>0 OR t.screenshot IS NOT NULL OR t.image_attachments<>'[]' OR
     EXISTS(SELECT 1 FROM trade_tags WHERE trade_id=t.id) OR
     EXISTS(SELECT 1 FROM trade_rule_checks WHERE trade_id=t.id) OR
     EXISTS(SELECT 1 FROM tradezella_imported_trades WHERE trade_id=t.id) OR
     EXISTS(SELECT 1 FROM csv_projectx_position_aliases WHERE journal_trade_id=t.id))`);
-  for(const v of selected){
-   const {v:version,t}=byId.get(v)!;
-   if(protectedRow.get(user,journalId(account.id,version.record_key),t.notes??''))throw Error(message);
+  const found:string[]=[];
+  for(const key of keys){
+   const {t}=ledger.byId.get(ledger.current.get(key)!)!,id=journalId(account.id,key),row=ledger.journal.get(id);
+   if(row&&(!sameProjection(row,projection(id,account,t))||protectedRow.get(user,id,t.notes??'')))found.push(row.ticker);
   }
+  if(found.length)throw Error(`${subject} ${found.length} ${found.length===1?'trade':'trades'} (${[...new Set(found)].slice(0,5).join(', ')}) with journal edits, annotations, tags or other import evidence. Remove those annotations, or delete the affected trades in the journal, then try again. Nothing removed.`);
 }
 export function changeGenericBatch(db:Db,user:string,batchId:string,body:any,apply=false){
  if(body?.profile!==user||!uuid.test(batchId)||!['exclude','restore'].includes(body.action))throw Error('Select a valid file action.');
@@ -92,28 +47,30 @@ export function changeGenericBatch(db:Db,user:string,batchId:string,body:any,app
   const account=accountFor(db,user,body.accountId),batches=batchesFor(db,user,account.id);
   const selected=batches.find(b=>b.id===batchId),exclude=body.action==='exclude';
   if(!selected||selected.status!==(exclude?'active':'excluded'))throw Error('File status changed or file not found. Refresh history.');
-  const {versions,members,byId,group,active,rows}=verifiedHistory(db,user,account,batches);
-  const next=new Set<string>();
-  for(const b of batches)if(b.id===batchId?!exclude:b.status==='active')
-   for(const m of group.get(b.id)??[])next.add(m.source_record_version_id);
-  const removed=[...active].filter(v=>!next.has(v)),restored=[...next].filter(v=>!active.has(v));
-  assertUnprotected(db,user,account,byId,removed,'This file is the only support for a trade with journal edits, annotations or other import evidence. Nothing removed.');
-  const token=hash([user,account,body.action,batchId,batches,versions.map(v=>[v.id,v.record_key,v.payload_sha256]),members,rows]);
+  const ledger=loadLedger(db,user,account),{current,byId,journal}=ledger;
+  const next=ledger.currentFor(b=>b.id===batchId?!exclude:b.status==='active');
+  const removed=[...current.keys()].filter(key=>!next.has(key)),restored=[...next.keys()].filter(key=>!current.has(key));
+  assertUnprotected(db,user,account,ledger,removed,'This file is the only support for');
+  // Another version of a trade can now apply. Edited and deleted rows stay as they are.
+  const updated=[...next].filter(([key,versionId])=>{
+   const before=current.get(key);
+   if(!before||before===versionId)return false;
+   const id=journalId(account.id,key),old=byId.get(before)!.t;
+   return detailsKey(old)!==detailsKey(byId.get(versionId)!.t)&&sameProjection(journal.get(id),projection(id,account,old));
+  });
+  const present=removed.map(key=>journalId(account.id,key)).filter(id=>journal.has(id));
+  const token=hash([user,account,body.action,batchId,ledger.fingerprint]);
   const result={profile:user,accountId:account.id,batchId,action:body.action,filename:selected.filename,
-   removedTrades:removed.length,restoredTrades:restored.length,retainedTrades:active.size-removed.length,token};
+   removedTrades:present.length,restoredTrades:restored.length,updatedTrades:updated.length,retainedTrades:journal.size-present.length,token};
   if(!apply)return result;
   if(body.token!==token)throw Error('File history changed. Review the latest preview before saving.');
-  const remove=db.prepare("DELETE FROM trades WHERE user_id=? AND id=? AND tradovate_source='generic-csv'");
-  for(const v of removed){
-   const version=byId.get(v)!.v;
-   if(remove.run(user,journalId(account.id,version.record_key)).changes!==1)throw invalid();
-  }
-  const insert=db.prepare(`INSERT INTO trades(id,user_id,ticker,enter_time,exit_time,enter_price,exit_price,quantity,manual_pl,gross_pl,
-   fees,commissions,currency_code,account,tradovate_source,comments) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-  for(const v of restored){
-   const {v:version,t}=byId.get(v)!,p=projection(journalId(account.id,version.record_key),account,t);
-   insert.run(p.id,user,p.ticker,p.enter_time,p.exit_time,p.enter_price,p.exit_price,p.quantity,p.manual_pl,p.gross_pl,
-    p.fees,p.commissions,p.currency_code,p.account,p.tradovate_source,t.notes??'');
+  const remove=db.prepare("DELETE FROM trades WHERE user_id=? AND id=? AND tradovate_source='generic-csv'"),write=journalWriter(db,user);
+  for(const id of present)if(remove.run(user,id).changes!==1)throw invalid();
+  for(const key of restored){const {t}=byId.get(next.get(key)!)!;write.insert(projection(journalId(account.id,key),account,t),t.notes);}
+  for(const [key,versionId] of updated)write.update(projection(journalId(account.id,key),account,byId.get(versionId)!.t));
+  for(const [key,versionId] of next){
+   const before=current.get(key),row=journal.get(journalId(account.id,key));
+   if(before&&row)write.refreshNote(row,byId.get(before)!.t.notes,byId.get(versionId)!.t.notes);
   }
   const status=exclude?'excluded':'active';
   if(db.prepare(`UPDATE csv_import_batches SET status=?,excluded_at=? WHERE id=? AND user_id=? AND provider=? AND source_account_key=? AND status=?`)
@@ -134,17 +91,13 @@ export function changeGenericAccount(db:Db,user:string,id:string,body:any,apply=
   const name=rename?body.name:account.name;
   if(typeof name!=='string'||name!==name.trim()||!name.length||name.length>250||/[\x00-\x1f\x7f]/.test(name)||rename&&name===account.name)
    throw Error('Enter a different valid account name (up to 250 characters).');
-  const batches=batchesFor(db,user,id),{versions,members,byId,active,rows}=verifiedHistory(db,user,account,batches);
-  // A foreign format or stray record version in the account scope cannot be
-  // silently discarded. All active journal rows must have proven membership.
-  if(db.prepare("SELECT 1 FROM csv_source_record_versions WHERE user_id=? AND provider='generic' AND source_account_key=? AND format<>? LIMIT 1").get(user,id,format)||
-     db.prepare("SELECT 1 FROM csv_batch_records WHERE user_id=? AND provider='generic' AND source_account_key=? AND format<>? LIMIT 1").get(user,id,format))throw invalid();
+  const batches=batchesFor(db,user,id),ledger=loadLedger(db,user,account),{versions,rows}=ledger;
   const independent=db.prepare(`SELECT 1 FROM trades t WHERE t.user_id=? AND t.id=? AND
    (t.tradovate_order_id IS NOT NULL OR
     EXISTS(SELECT 1 FROM tradezella_imported_trades WHERE trade_id=t.id) OR
     EXISTS(SELECT 1 FROM csv_projectx_position_aliases WHERE journal_trade_id=t.id))`);
   for(const row of rows)if(independent.get(user,row.id))throw Error('This account has trades with independent import evidence. Nothing changed.');
-  if(!rename)assertUnprotected(db,user,account,byId,active,'This account has trades with journal edits, annotations, tags or other import evidence. Nothing removed.');
+  if(!rename)assertUnprotected(db,user,account,ledger,ledger.current.keys(),'This account has');
   const watch=db.prepare("SELECT mode FROM csv_folder_watches WHERE user_id=? AND provider='generic' AND source_account_key=?").get(user,id) as {mode:string}|undefined;
   // Never materialize pending CSV payloads in the preview. Their metadata and
   // original-byte digest are enough to bind the exact scoped queue.
@@ -152,7 +105,7 @@ export function changeGenericAccount(db:Db,user:string,id:string,body:any,apply=
    FROM csv_folder_pending_files WHERE user_id=? AND provider='generic' AND source_account_key=? ORDER BY content_sha256 LIMIT 5401`).all(user,id) as {status:string}[];
   if(pending.length>5400)throw invalid();
   const sourceAccountName=account.source_account_name??account.name;
-  const token=hash([user,account,body.action,name,batches,versions.map(v=>[v.id,v.record_key,v.payload_sha256]),members,rows,watch?.mode??null,pending]);
+  const token=hash([user,account,body.action,name,ledger.fingerprint,watch?.mode??null,pending]);
   const result={profile:user,accountId:id,action:body.action,oldName:account.name,name,sourceAccountName,
    tradeCount:rows.length,activeFiles:batches.filter(b=>b.status==='active').length,removedFiles:batches.filter(b=>b.status==='excluded').length,
    pendingFiles:pending.filter(p=>p.status!=='ignored').length,ignoredFiles:pending.filter(p=>p.status==='ignored').length,token};

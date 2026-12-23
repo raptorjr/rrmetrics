@@ -32,6 +32,8 @@ Do not deploy to the user's running Unraid installation unless the user explicit
 
 ## Parallel development — CSV import ownership and review (owner direction 2026-12-18)
 
+**Superseded 2026-12-23:** the owner handed CSV import to Claude to finish, fix and merge. The ChatGPT ownership, integration-branch and hand-over steps below are history; new CSV work uses the ordinary branch and PR workflow into `development`. The import data safety and test rules below still apply.
+
 ChatGPT owns CSV import work in parallel with Claude's work elsewhere in RR Metrics. This section overrides any conflicting older workflow, auto-merge or release-handoff instructions for ChatGPT's CSV work.
 
 ### Synchronization and PRs

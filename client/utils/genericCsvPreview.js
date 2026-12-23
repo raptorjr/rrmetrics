@@ -63,15 +63,25 @@ function columnHints(table){
 // Only valid, consistently grouped thousands separators are removed. Test both
 // conventions against the entire mapped source, never guess from the delimiter.
 const NUMBER_PATTERNS={
- dot:/^[+-]?(?:(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?|\.\d+)$/,
- comma:/^[+-]?(?:(?:\d+|[1-9]\d{0,2}(?:\.\d{3})+)(?:,\d+)?|,\d+)$/,
+ dot:/^(?:(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?|\.\d+)$/,
+ comma:/^(?:(?:\d+|[1-9]\d{0,2}(?:\.\d{3})+)(?:,\d+)?|,\d+)$/,
 };
+// Statement notation: one currency symbol, and one sign or accounting
+// parentheses for a negative amount: $1.50, -$1.50, $-1.50, ($1.50), $(1.50).
+const AMOUNT=/^(\()?\s*([+-])?\s*([$€£¥])?\s*(\()?\s*([+-])?\s*([\d.,]+)\s*([$€£¥])?\s*(\))?$/;
+function amountParts(input){
+ const m=String(input??'').trim().replace(/\u2212/g,'-').match(AMOUNT);
+ if(!m)return null;
+ const open=[m[1],m[4]].filter(Boolean).length,signs=[m[2],m[5]].filter(Boolean),symbols=[m[3],m[7]].filter(Boolean);
+ if(open!==(m[8]?1:0)||open+signs.length>1||symbols.length>1)return null;
+ return {digits:m[6],negative:open===1||signs[0]==='-',symbol:symbols[0]??null};
+}
 function numberCandidate(input,decimal){
- const s=String(input??'').trim();
- if(!s)return null;
- if(!NUMBER_PATTERNS[decimal]?.test(s))return undefined;
- const n=Number(decimal==='comma'?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,''));
- return Number.isFinite(n)?n:undefined;
+ if(!String(input??'').trim())return null;
+ const parts=amountParts(input);
+ if(!parts||!NUMBER_PATTERNS[decimal]?.test(parts.digits))return undefined;
+ const s=parts.digits,n=Number(decimal==='comma'?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,''));
+ return Number.isFinite(n)?(parts.negative&&n?-n:n):undefined;
 }
 function numberValue(input,decimal='dot'){
  const n=numberCandidate(input,decimal);
@@ -94,10 +104,12 @@ const dateParts=(y,m,d)=>{
  const date=new Date(Date.UTC(y,m-1,d));
  return y>=1000&&date.getUTCFullYear()===y&&date.getUTCMonth()===m-1&&date.getUTCDate()===d?date.toISOString().slice(0,10):null;
 };
-const TIMESTAMP_PATTERN=/^(\d{4}-\d{2}-\d{2}|(?:\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2}\.\d{1,2}\.\d{4}))[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
+const TIMESTAMP_PATTERN=/^(\d{4}-\d{2}-\d{2}|(?:\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2}\.\d{1,2}\.\d{4}))(?:T|,?\s+)(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?\s*(AM|PM)?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
+// 24-hour value of a matched time, or NaN when it is not a valid clock time.
+const clockHour=m=>{const h=Number(m[2]);return !m[6]?(h<24?h:NaN):h<1||h>12?NaN:h%12+(m[6].toUpperCase()==='PM'?12:0);};
 function dateCandidates(input){
  const s=String(input??'').trim();
- const parts=s.match(/^(\d{1,2})([/.])(\d{1,2})\2(\d{4})[T ]/);
+ const parts=s.match(/^(\d{1,2})([/.])(\d{1,2})\2(\d{4})(?:T|,?\s)/);
  if(!parts)return null;
  const a=Number(parts[1]),b=Number(parts[3]),y=Number(parts[4]);
  return {dmy:dateParts(y,b,a),mdy:dateParts(y,a,b)};
@@ -127,8 +139,8 @@ function inferDateFormat(table,mapping){
  for(const source of valuesFor(table,mapping,['entryTime','exitTime'],true)){
   // Time zone is not inferred from locale or number/date convention.
   const match=source.match(TIMESTAMP_PATTERN);
-  if(!match||Number(match[2])>23||Number(match[3])>59||Number(match[4]||0)>59)continue;
-  if(!zoneExample&&!match[6])zoneExample=source;
+  if(!match||Number.isNaN(clockHour(match))||Number(match[3])>59||Number(match[4]||0)>59)continue;
+  if(!zoneExample&&!match[7])zoneExample=source;
   const c=dateCandidates(source);
   if(!c)continue;
   if(c.dmy&&!c.mdy)dmyOnly??=source;
@@ -174,7 +186,7 @@ function dateParser({dateFormat='iso',zone=''}={}){
   const s=String(input??'').trim();
   // Accept ISO dates or an explicitly chosen day/month or month/day layout.
   const m=s.match(TIMESTAMP_PATTERN);
-  if(!m)throw Error('Use a date and 24-hour time together, with seconds if available.');
+  if(!m)throw Error('Use a date and time together, such as 2026-01-31 15:45:00 or 01/31/2026 3:45:00 PM.');
   let y,mo,d;
   if(/^\d{4}-/.test(m[1]))[y,mo,d]=m[1].split('-').map(Number);
   else{
@@ -182,10 +194,10 @@ function dateParser({dateFormat='iso',zone=''}={}){
    const [a,b,c]=m[1].split(/[/.]/).map(Number);
    [y,mo,d]=dateFormat==='dmy'?[c,b,a]:[c,a,b];
   }
-  const h=Number(m[2]),min=Number(m[3]),sec=Number(m[4]||0),ms=Number((m[5]||'').padEnd(3,'0'));
+  const h=clockHour(m),min=Number(m[3]),sec=Number(m[4]||0),ms=Number((m[5]||'').padEnd(3,'0'));
   const naive=Date.UTC(y,mo-1,d,h,min,sec,ms),check=new Date(naive);
-  if(y<1000||check.getUTCFullYear()!==y||check.getUTCMonth()!==mo-1||check.getUTCDate()!==d||h>23||min>59||sec>59)throw Error('Invalid calendar date or time.');
-  const offset=m[6];
+  if(y<1000||check.getUTCFullYear()!==y||check.getUTCMonth()!==mo-1||check.getUTCDate()!==d||Number.isNaN(h)||min>59||sec>59)throw Error('Invalid calendar date or time.');
+  const offset=m[7];
   if(offset){
    if(offset.toUpperCase()==='Z')return new Date(naive).toISOString();
    const clean=offset.replace(':',''),oh=Number(clean.slice(1,3)),om=Number(clean.slice(3));
@@ -279,7 +291,13 @@ function previewGeneric(table,mapping,settings,collectTrade){
  for(const [i,row] of table.rows.entries()){
   try{
    const val=key=>mappedValue(row,mapping,key);
-   const numeric=key=>mapping[key]?.mode==='fixed'?fixedNumberValue(val(key)):numberValue(val(key),formats.decimal);
+   const numeric=key=>{
+    const value=val(key);
+    if(mapping[key]?.mode==='fixed')return fixedNumberValue(value);
+    const symbol=amountParts(value)?.symbol,expected={'€':'EUR','£':'GBP'}[symbol];
+    if(expected&&currency&&currency!==expected)throw Error('The amount '+value.slice(0,60)+' is not in the account currency '+currency+'.');
+    return numberValue(value,formats.decimal);
+   };
    const instrument=requireValue(val('instrument'),'Instrument');
    const entryTime=timestamp(requireValue(val('entryTime'),'Entry time')),exitTime=timestamp(requireValue(val('exitTime'),'Exit time'));
    if(exitTime<entryTime)throw Error('Exit time precedes entry time.');

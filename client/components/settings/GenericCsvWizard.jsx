@@ -63,6 +63,20 @@ function Review({report}){
   <p className="text-xs text-text-secondary">Unknown values have not been replaced with zero. Totals require all rows to be valid and the relevant values to be known.</p>
  </section>;
 }
+const CHANGED_FIELDS=[['quantity','Quantity'],['entryPrice','Entry price'],['exitPrice','Exit price'],['gross','Gross P/L'],['fees','Fees'],['commissions','Commissions'],['net','Net P/L']];
+function ChangedTrades({review,choice,onChoice,disabled}){
+ const count=review.changedTrades;
+ return <fieldset className="rounded-lg border border-border p-3 space-y-2" disabled={disabled}>
+  <legend className="px-1 font-semibold text-warning">{count} saved {count===1?'trade has':'trades have'} different values in this file</legend>
+  <ul aria-label="Changed trades" className="max-h-56 overflow-auto divide-y divide-border">{review.changes.map((c,i)=><li key={i} className="py-2 text-xs">
+   <p className="font-medium">{c.instrument} · {formatDateTimeEST(c.entryTime)}{c.edited&&<span className="text-warning"> · edited in the journal</span>}</p>
+   <p className="text-text-secondary">{CHANGED_FIELDS.filter(([key])=>c.before[key]!==c.after[key]).map(([key,label])=>label+': '+(c.before[key]??'none')+' → '+(c.after[key]??'none')).join(' · ')||'Trade details differ'}</p>
+  </li>)}</ul>
+  {count>review.changes.length&&<p className="text-xs text-text-secondary">Showing the first {review.changes.length} changed trades.</p>}
+  <label className="flex items-start gap-2"><input type="radio" name="generic-changed-trades" className="accent-accent mt-1" checked={choice==='update'} onChange={()=>onChoice('update')}/> <span>Update them to the values in this file. Notes and tags are kept.{review.editedChanges>0&&' This replaces your journal edits on '+review.editedChanges+(review.editedChanges===1?' trade.':' trades.')}</span></label>
+  <label className="flex items-start gap-2"><input type="radio" name="generic-changed-trades" className="accent-accent mt-1" checked={choice==='keep'} onChange={()=>onChoice('keep')}/> <span>Keep the current journal values.</span></label>
+ </fieldset>;
+}
 function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=true}){
  const [selected,setSelected]=useState(files),[table,setTable]=useState(null),[step,setStep]=useState('account'),[mapping,setMapping]=useState({});
  const [settings,setSettings]=useState({account:'',currency:'',zone:'',dateFormat:'auto',decimal:'auto',costSign:'auto'});
@@ -71,6 +85,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
  const [pinned,setPinned]=useState(null),[pinnedError,setPinnedError]=useState(''),[pinRetry,setPinRetry]=useState(0);
  const [remember,setRemember]=useState(!account);
  const [marketRates,setMarketRates]=useState({}),[rememberRates,setRememberRates]=useState(true),[ackMarketOverlap,setAckMarketOverlap]=useState(false);
+ const [changeChoice,setChangeChoice]=useState(''),[ackIdentical,setAckIdentical]=useState(false);
  const [saving,setSaving]=useState(false),[serverReview,setServerReview]=useState(null),[requestBody,setRequestBody]=useState(null);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  useEffect(()=>{
@@ -171,15 +186,16 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
     ...(account?{accountId:account.id,format:{id:chosen.id,version:chosen.version}}:{newAccount:{id:newId.current,name:settings.account.trim(),currency:settings.currency.trim().toUpperCase()},format:chosen?{id:chosen.id,version:chosen.version}:{name:formatName.trim(),definition}})};
    const result=await genericRequest('/preview',body);
    if(result.profile!==profile||result.account?.id!==(account?.id??newId.current)||!result.token||!Number.isInteger(result.newTrades)||!Array.isArray(result.results))throw Error('Could not verify import preview.');
-   if(mounted.current){setRequestBody(body);setServerReview(result);setAckMarketOverlap(false);setStep('journal');}
+   if(mounted.current){setRequestBody(body);setServerReview(result);setAckMarketOverlap(false);setChangeChoice('');setAckIdentical(false);setStep('journal');}
   }catch(e){if(mounted.current)setError(e.message);}
   finally{working.current=false;if(mounted.current)setSaving(false);}
  };
+ const decided=!!serverReview&&(!serverReview.revisionOverlapReview||ackMarketOverlap)&&(!serverReview.changedTrades||!!changeChoice)&&(!serverReview.identicalTrades||ackIdentical);
  const saveJournal=async()=>{
-  if(!serverReview||!requestBody||working.current||(serverReview.marketOverlapReview||serverReview.revisionOverlapReview)&&!ackMarketOverlap)return;
+  if(!serverReview||!requestBody||working.current||!decided)return;
   working.current=true;setSaving(true);setError('');
   try{
-   const result=await genericRequest('/import',{...requestBody,token:serverReview.token});
+   const result=await genericRequest('/import',{...requestBody,token:serverReview.token,...(serverReview.changedTrades?{changedTrades:changeChoice}:{}),...(serverReview.identicalTrades?{confirmIdentical:true}:{})});
    if(result.profile!==requestBody.profile||result.account?.id!==serverReview.account.id||result.saved!==true)throw Error('Could not verify the saved import. Reload accounts before retrying.');
    if(mounted.current)onSaved?.();
   }catch(e){if(mounted.current){setError(e.message);setServerReview(null);setRequestBody(null);setStep('review');}}
@@ -290,7 +306,11 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
     <p>{serverReview.sourceRows} source rows · {serverReview.distinctTrades} distinct trades · <strong>{serverReview.newTrades} new</strong> · {serverReview.alreadySaved} already saved</p>
     {requestBody?.rememberFixedValues&&<p className="text-xs text-text-secondary">The confirmed fixed values will also be saved for this account's future imports.</p>}
     {requestBody?.rememberMarketRates&&<p className="text-xs text-text-secondary">The confirmed market rates will also be saved for this account's future imports.</p>}
-    {(serverReview.marketOverlapReview||serverReview.revisionOverlapReview)&&<label className="flex items-start gap-2 text-warning"><input type="checkbox" checked={ackMarketOverlap} onChange={e=>setAckMarketOverlap(e.target.checked)} disabled={saving}/> {serverReview.revisionOverlapReview?'The format revision differs from earlier import evidence and the trade identities may not be comparable.':'Rates differ from prior trades in a market without exported trade IDs.'} I have checked for overlapping trades before importing.</label>}
+    {serverReview.replacesRemovedFile&&<p className="text-xs text-text-secondary">You removed this file earlier. Importing replaces its old saved values with the ones shown here.</p>}
+    {serverReview.deletedTrades>0&&<p className="text-xs text-text-secondary">{serverReview.deletedTrades} {serverReview.deletedTrades===1?'trade':'trades'} you deleted in the journal will stay deleted.</p>}
+    {serverReview.changedTrades>0&&<ChangedTrades review={serverReview} choice={changeChoice} onChoice={setChangeChoice} disabled={saving}/>}
+    {serverReview.identicalTrades>0&&<label className="flex items-start gap-2 text-warning"><input type="checkbox" className="accent-accent mt-1" checked={ackIdentical} onChange={e=>setAckIdentical(e.target.checked)} disabled={saving}/> <span>{serverReview.identicalTrades} {serverReview.identicalTrades===1?'row is':'rows are'} identical to another trade and {serverReview.identicalTrades===1?'has':'have'} no trade ID. Import them as separate trades.</span></label>}
+    {serverReview.revisionOverlapReview&&<label className="flex items-start gap-2 text-warning"><input type="checkbox" className="accent-accent mt-1" checked={ackMarketOverlap} onChange={e=>setAckMarketOverlap(e.target.checked)} disabled={saving}/> <span>The format revision reads trade details differently from earlier imports, so RR may not recognize trades that are already saved. I have checked for overlapping trades.</span></label>}
     {serverReview.fileStatus==='already-saved'&&<p className="text-text-secondary">This exact file is already saved. No duplicate trades will be created.</p>}
     <div className="overflow-auto rounded-lg border border-border max-h-72"><table aria-label="Server-checked trades" className="w-full text-xs whitespace-nowrap text-left"><thead><tr>{['Instrument','Entry','Exit','Gross P/L','Fees','Commissions','Net P/L'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody className="divide-y divide-border">{serverReview.results.map(t=><tr key={t.row}><td className="p-2">{t.instrument}</td><td className="p-2">{formatDateTimeEST(t.entryTime)}</td><td className="p-2">{formatDateTimeEST(t.exitTime)}</td>{['gross','fees','commissions','net'].map(key=><td key={key} className="p-2">{amount(t[key],serverReview.account.currency)}</td>)}</tr>)}</tbody></table></div>
     <p className="text-xs text-text-secondary">The server checked every row. {serverReview.distinctTrades>serverReview.results.length&&'Showing the first '+serverReview.results.length+' trades. '}Confirm to save file evidence and new journal trades together.</p>
@@ -300,7 +320,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
     {step!=='account'&&<button className={button} type="button" disabled={store.saving||saving} onClick={back}>Back</button>}
     <button className={button} type="button" disabled={store.saving||saving} onClick={onCancel}>{step==='review'?'Close':'Cancel'}</button>
     {step==='review'&&<button className={primary} type="button" disabled={!canReviewJournal||saving||store.saving} onClick={()=>void reviewJournal()}>{saving?'Checking…':'Review journal import'}</button>}
-    {step==='journal'&&<button className={primary} type="button" disabled={saving||(serverReview?.marketOverlapReview||serverReview?.revisionOverlapReview)&&!ackMarketOverlap} onClick={()=>void saveJournal()}>{saving?'Saving…':'Import to journal'}</button>}
+    {step==='journal'&&<button className={primary} type="button" disabled={saving||!decided} onClick={()=>void saveJournal()}>{saving?'Saving…':'Import to journal'}</button>}
     {!['review','journal'].includes(step)&&<button className={primary} type="button" disabled={saving||!table||(step==='account'&&(!accountValid||store.loading||!store.data||!formatChoice))} onClick={advance}>{step==='account'?'Continue':'Review'}</button>}
    </div>
   </div>
