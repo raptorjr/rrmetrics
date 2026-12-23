@@ -112,6 +112,7 @@ export function ingestGenericBrowserFiles(db:Db,user:string,body:any){
     }
     const request={profile:user,accountId:id,format:{id:detail.format.id,version:detail.format.version},file:{name:f.name,base64:f.base64},fixedValues:detail.fixedValues,marketRates:detail.marketRates};
     const preview=importGenericFile(db,user,request);
+    if(preview.revisionOverlapReview)throw Error('The saved format revision differs from earlier import evidence. Review possible overlap before saving this file.');
     if(preview.marketOverlapReview)throw Error('Market rates differ from earlier imports without reliable trade IDs. Review overlap before saving this file.');
     importGenericFile(db,user,{...request,token:preview.token},true);
     return true;

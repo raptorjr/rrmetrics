@@ -1,5 +1,5 @@
 import {listGenericFolderWatches,setGenericFolderMode,startGenericBrowserWatch,checkGenericBrowserWatch,ingestGenericBrowserFiles,readGenericPendingFile,ignoreGenericPendingFile} from '../services/GenericCsvFolderMonitor';
-import {getGenericAccount,listGenericAccounts,importGenericFile,saveGenericFixedValues,saveGenericMarketRates} from '../services/GenericCsvImport';
+import {getGenericAccount,listGenericAccounts,importGenericFile,saveGenericFixedValues,saveGenericMarketRates,changeGenericAccountRevision} from '../services/GenericCsvImport';
 import {listGenericBatches,changeGenericBatch} from '../services/GenericCsvBatchHistory';
 import {listGenericFormats,changeGenericFormat} from '../services/GenericCsvFormats';
 import {topstepPreferences} from '../services/TopstepJournal';
@@ -96,6 +96,16 @@ csv.post('/api/csv/generic/accounts/:id/market-rates',requiresLogin,async c=>{
   return c.json(saveGenericMarketRates(c.get('db'),c.get('user').id,c.req.param('id'),JSON.parse(raw)));
  }catch(e:any){return c.json({error:e?.code?'Could not save market rates.':e?.message??'Could not save market rates.'},400);}
 });
+for(const action of ['preview','apply']){
+ csv.post('/api/csv/generic/accounts/:id/revision/'+action,requiresLogin,async c=>{
+  c.header('Cache-Control','no-store');
+  try{
+   if(Number(c.req.header('Content-Length')??0)>65536)return c.json({error:'Format revision request is too large.'},413);
+   const raw=await c.req.text();if(raw.length>65536)return c.json({error:'Format revision request is too large.'},413);
+   return c.json(changeGenericAccountRevision(c.get('db'),c.get('user').id,c.req.param('id'),JSON.parse(raw),action==='apply'));
+  }catch(e:any){return c.json({error:e?.code?'Could not update account format.':e?.message??'Could not update account format.'},400);}
+ });
+}
 for(const action of ['preview','import']){
  csv.post('/api/csv/generic/'+action,requiresLogin,async c=>{
   c.header('Cache-Control','no-store');

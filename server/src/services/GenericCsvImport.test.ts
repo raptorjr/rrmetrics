@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import {importGenericFile,listGenericAccounts,getGenericAccount,saveGenericFixedValues,saveGenericMarketRates} from './GenericCsvImport';
+import {importGenericFile,listGenericAccounts,getGenericAccount,saveGenericFixedValues,saveGenericMarketRates,changeGenericAccountRevision} from './GenericCsvImport';
 import {setGenericFolderMode,startGenericBrowserWatch,checkGenericBrowserWatch,ingestGenericBrowserFiles,listGenericFolderWatches,readGenericPendingFile,ignoreGenericPendingFile} from './GenericCsvFolderMonitor';
 import {changeGenericBatch} from './GenericCsvBatchHistory';
+import {changeGenericFormat} from './GenericCsvFormats';
 import {saveGenericAvailability} from './CsvImportAvailability';
 const {initialMapping}=require('../../../client/utils/genericCsvPreview.js');
 const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
@@ -256,5 +257,113 @@ test('market rates save atomically by account, support automatic imports and que
   assert.deepEqual(db.prepare("SELECT fees,commissions,manual_pl FROM trades WHERE id LIKE ? AND ticker='MGC'").get('gcsv:'+id+':%'),before);
   assert.equal(ingestGenericBrowserFiles(db,'owner',{...watch,files:[file([row('new-id','8.75','','')],'known-id.csv')]}).imported,true);
   assert.equal(count(db,'trades'),4);
+ }finally{db.close();}
+});
+
+
+test('reviewed format revision adoption preserves old evidence, compatible settings and other accounts, and pauses changed mapping',()=>{
+ const db=fixture();
+ try{
+  const original=validateDefinition({...definition,mapping:{...definition.mapping,fees:{mode:'market'},commissions:{mode:'fixed'}}});
+  const first={...initial,format:{name:'Revision format',definition:original},file:file([row('','8','','')]),marketRates:{MGC:{fees:'1'}},rememberMarketRates:true,fixedValues:{commissions:'1'},rememberFixedValues:true};
+  const saved=apply(db,first);
+  apply(db,{...first,newAccount:{...first.newAccount,id:otherId}});
+  const detail=getGenericAccount(db,'owner',id).account;
+  const fmt=detail.format.id;
+  const watch={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+  setGenericFolderMode(db,'owner',{...watch,mode:'browser'});startGenericBrowserWatch(db,'owner',watch);
+  const snapshot=Object.fromEntries(['trades','csv_import_batches','csv_source_record_versions','csv_batch_records'].map(t=>[t,db.prepare('SELECT * FROM '+t).all()]));
+  const revised=validateDefinition({...original,mapping:{...original.mapping,commissions:{mode:'column',column:'Commission'}}});
+  changeGenericFormat(db,'owner',{profile:'owner',action:'revise',id:fmt,version:1,name:'Revision format',definition:revised});
+  assert.equal(getGenericAccount(db,'owner',id).account.format.version,1);
+  assert.equal(getGenericAccount(db,'owner',id).account.latestFormat.version,2);
+  const body={profile:'owner',formatId:fmt,expectedVersion:1,targetVersion:2};
+  const plan=changeGenericAccountRevision(db,'owner',id,body);
+  assert.deepEqual(plan.changedFields,['commissions']);assert.deepEqual(plan.removedFixedValues,['commissions']);
+  assert.equal(plan.removedRateCount,0);assert.equal(plan.pauseAutomatic,true);
+  assert.equal(getGenericAccount(db,'owner',id).account.format.version,1);
+  assert.throws(()=>changeGenericAccountRevision(db,'other',id,{...body,profile:'other'}),/existing Generic/);
+  assert.throws(()=>changeGenericAccountRevision(db,'owner',id,{...body,token:'stale'},true),/preview changed/i);
+  assert.throws(()=>changeGenericAccountRevision(db,'owner',id,{...body,targetVersion:3}),/revision changed/);
+  changeGenericAccountRevision(db,'owner',id,{...body,token:plan.token},true);
+  const latest=getGenericAccount(db,'owner',id).account;
+  assert.equal(latest.id,id);assert.equal(latest.format.version,2);
+  assert.deepEqual(latest.fixedValues,{});assert.deepEqual(latest.marketRates,{MGC:{fees:'1'}});
+  assert.equal(getGenericAccount(db,'owner',otherId).account.format.version,1);
+  for(const [table,rows] of Object.entries(snapshot))assert.deepEqual(db.prepare('SELECT * FROM '+table).all(),rows);
+  assert.equal(listGenericFolderWatches(db,'owner').watches[0].mode,'manual');
+  assert.equal(checkGenericBrowserWatch(db,'owner',watch).allowed,false);
+  assert.throws(()=>importGenericFile(db,'owner',{profile:'owner',accountId:id,format:{id:fmt,version:1},file:first.file}),/pinned format/);
+  const pending=file([row('','8','','1')],'revision-overlap.csv');
+  const preview=importGenericFile(db,'owner',{profile:'owner',accountId:id,file:pending});
+  assert.equal(preview.revisionOverlapReview,true);
+  setGenericFolderMode(db,'owner',{...watch,mode:'browser'});startGenericBrowserWatch(db,'owner',watch);
+  const queued=ingestGenericBrowserFiles(db,'owner',{...watch,files:[pending]});
+  assert.equal(queued.imported,false);assert.match(queued.watches[0].pending[0].message??'',/format revision differs/);
+  assert.equal(count(db,'trades'),2);
+  // File restore still uses original evidence, never the updated mapping.
+  const batchId=(saved as any).batchId;
+  const exclude={profile:'owner',accountId:id,action:'exclude'};
+  const removal=changeGenericBatch(db,'owner',batchId,exclude);
+  changeGenericBatch(db,'owner',batchId,{...exclude,token:removal.token},true);
+  const restore={...exclude,action:'restore'};
+  const restored=changeGenericBatch(db,'owner',batchId,restore);
+  changeGenericBatch(db,'owner',batchId,{...restore,token:restored.token},true);
+  assert.equal(count(db,'trades'),2);assert.deepEqual(db.pragma('foreign_key_check'),[]);
+ }finally{db.close();}
+});
+
+test('rename-only revision leaves monitoring and stable-ID imports intact; stale and archived revision plans reject',()=>{
+ const db=fixture();
+ try{
+  apply(db,initial);
+  const fmt=getGenericAccount(db,'owner',id).account.format.id;
+  const watch={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+  setGenericFolderMode(db,'owner',{...watch,mode:'browser'});startGenericBrowserWatch(db,'owner',watch);
+  changeGenericFormat(db,'owner',{profile:'owner',action:'rename',id:fmt,version:1,name:'Renamed'});
+  const body={profile:'owner',formatId:fmt,expectedVersion:1,targetVersion:2};
+  const plan=changeGenericAccountRevision(db,'owner',id,body);
+  assert.equal(plan.definitionChanged,false);assert.equal(plan.pauseAutomatic,false);
+  changeGenericAccountRevision(db,'owner',id,{...body,token:plan.token},true);
+  assert.equal(checkGenericBrowserWatch(db,'owner',watch).allowed,true);
+  assert.equal(ingestGenericBrowserFiles(db,'owner',{...watch,files:[file([row('two')],'rename-followup.csv')]}).imported,true);
+  const revised=validateDefinition({...definition,mapping:{...definition.mapping,direction:{mode:'calc'}}});
+  changeGenericFormat(db,'owner',{profile:'owner',action:'revise',id:fmt,version:2,name:'Renamed',definition:revised});
+  const next={...body,expectedVersion:2,targetVersion:3};
+  const nextPlan=changeGenericAccountRevision(db,'owner',id,next);
+  changeGenericFormat(db,'owner',{profile:'owner',action:'archive',id:fmt,version:3});
+  assert.throws(()=>changeGenericAccountRevision(db,'owner',id,{...next,token:nextPlan.token},true),/revision changed/);
+  assert.throws(()=>changeGenericAccountRevision(db,'owner',id,{...next,targetVersion:4}),/revision changed/);
+  assert.equal(getGenericAccount(db,'owner',id).account.format.version,2);
+  changeGenericFormat(db,'owner',{profile:'owner',action:'restore',id:fmt,version:4});
+  const final={...body,expectedVersion:2,targetVersion:5};
+  const finalPlan=changeGenericAccountRevision(db,'owner',id,final);
+  changeGenericAccountRevision(db,'owner',id,{...final,token:finalPlan.token},true);
+  const preview=importGenericFile(db,'owner',{profile:'owner',accountId:id,file:file([row('two'),row('three')],'stable-overlap.csv')});
+  assert.equal(preview.revisionOverlapReview,false);assert.equal(preview.newTrades,1);assert.equal(preview.alreadySaved,1);
+  setGenericFolderMode(db,'owner',{...watch,mode:'browser'});startGenericBrowserWatch(db,'owner',watch);
+  assert.equal(ingestGenericBrowserFiles(db,'owner',{...watch,files:[file([row('two'),row('three')],'stable-overlap.csv')]}).imported,true);
+  assert.equal(count(db,'trades'),3);
+ }finally{db.close();}
+});
+
+test('revision preview clears rate defaults when instrument or quantity mapping changes, and is stale after settings edits',()=>{
+ const db=fixture();
+ try{
+  const original=validateDefinition({...definition,mapping:{...definition.mapping,fees:{mode:'market'},commissions:{mode:'fixed'}}});
+  apply(db,{...initial,format:{name:'Basis',definition:original},file:file([row('one','8','','')]),marketRates:{MGC:{fees:'1'}},rememberMarketRates:true,fixedValues:{commissions:'1'},rememberFixedValues:true});
+  const detail=getGenericAccount(db,'owner',id).account,fmt=detail.format.id;
+  const revised=validateDefinition({...original,mapping:{...original.mapping,quantity:{mode:'fixed'}}});
+  changeGenericFormat(db,'owner',{profile:'owner',action:'revise',id:fmt,version:1,name:'Basis',definition:revised});
+  const body={profile:'owner',formatId:fmt,expectedVersion:1,targetVersion:2};
+  const plan=changeGenericAccountRevision(db,'owner',id,body);
+  assert.equal(plan.removedRateCount,1);assert.deepEqual(plan.removedFixedValues,[]);
+  saveGenericFixedValues(db,'owner',id,{profile:'owner',formatId:fmt,formatVersion:1,expectedFixedValues:{commissions:'1'},fixedValues:{commissions:'2'}});
+  assert.throws(()=>changeGenericAccountRevision(db,'owner',id,{...body,token:plan.token},true),/preview changed/i);
+  const current=changeGenericAccountRevision(db,'owner',id,body);
+  changeGenericAccountRevision(db,'owner',id,{...body,token:current.token},true);
+  const saved=getGenericAccount(db,'owner',id).account;
+  assert.deepEqual(saved.marketRates,{});assert.deepEqual(saved.fixedValues,{commissions:'2'});
+  assert.equal(count(db,'trades'),1);
  }finally{db.close();}
 });
