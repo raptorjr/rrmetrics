@@ -56,7 +56,7 @@ async function run() {
           req.result={close(){},transaction(){
             const tx={objectStore(){return {
               get(key){const item={};const stored=localStorage.getItem('fixture-handle:'+key);item.result=stored?folder(stored):undefined;setTimeout(()=>tx.oncomplete?.(),0);return item;},
-              put(handle,key){localStorage.setItem('fixture-handle:'+key,handle.name);setTimeout(()=>tx.oncomplete?.(),0);return {};},
+              put(handle,key){if(handle)localStorage.setItem('fixture-handle:'+key,handle.name);else localStorage.removeItem('fixture-handle:'+key);setTimeout(()=>tx.oncomplete?.(),0);return {};},
               delete(key){localStorage.removeItem('fixture-handle:'+key);setTimeout(()=>tx.oncomplete?.(),0);return {};}
             };}};
             return tx;
@@ -67,7 +67,7 @@ async function run() {
         otherFiles:{'background-trades.csv':trades,'wrong.csv':orders(opening,partial,closing)}});
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0,importEnabled=null,settingWrites=0,failSetting=false;
-    let genericEnabled=false,genericSettingWrites=0,topstepReads=0,folderReads=0,formatWrites=0,savedFormats=[],genericAccounts=[],genericBatches=[],genericWrites=0,genericHistoryWrites=0,genericWatches=[],genericUploads=0;
+    let genericEnabled=false,genericSettingWrites=0,topstepReads=0,folderReads=0,formatWrites=0,savedFormats=[],genericAccounts=[],genericBatches=[],genericWrites=0,genericHistoryWrites=0,genericWatches=[],genericUploads=0,revisionWrites=0,manageWrites=0,rateWrites=0;
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,historyCostsNeeded=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
@@ -126,12 +126,41 @@ async function run() {
         if(pathname==='/api/csv/generic/accounts')return route.fulfill({json:{profile:'fixture',accounts:genericAccounts}});
         if(pathname.startsWith('/api/csv/generic/accounts/')){
           const account=genericAccounts.find(a=>a.id===pathname.split('/')[5]);
+          assert.ok(account);
+          const detail=()=>({...account,fixedValues:account.fixedValues??{},marketRates:account.marketRates??{},markets:['MES'],latestFormat:savedFormats.find(f=>f.id===account.format.id)??account.format});
+          if(pathname.includes('/revision/')){
+            const body=route.request().postDataJSON(),latest=detail().latestFormat;
+            assert.equal(body.profile,'fixture');assert.equal(body.formatId,account.format.id);
+            assert.equal(body.expectedVersion,account.format.version);assert.equal(body.targetVersion,latest.version);
+            const result={profile:'fixture',accountId:account.id,fromVersion:account.format.version,toVersion:latest.version,fromName:account.format.name,toName:latest.name,definitionChanged:true,changedFields:['commissions'],changedConventions:[],headersChanged:false,removedFixedValues:['commissions'],removedRateCount:0,pauseAutomatic:true,token:'fixture-revision-token'};
+            if(pathname.endsWith('/apply')){
+              assert.equal(body.token,result.token);revisionWrites++;
+              account.format=latest;account.formatVersion=latest.version;account.fixedValues={};
+              const watch=genericWatches.find(w=>w.account===account.id);if(watch){watch.enabled=false;watch.mode='manual';}
+              result.saved=true;result.account=detail();
+            }
+            return route.fulfill({json:result});
+          }
+          if(pathname.includes('/manage/')){
+            const body=route.request().postDataJSON();assert.equal(body.profile,'fixture');assert.ok(['rename','remove'].includes(body.action));
+            const result={profile:'fixture',accountId:account.id,action:body.action,oldName:account.name,name:body.name,sourceAccountName:account.sourceAccountName,tradeCount:1,activeFiles:1,removedFiles:0,pendingFiles:0,ignoredFiles:1,token:'fixture-manage-token'};
+            if(pathname.endsWith('/apply')){
+              assert.equal(body.token,result.token);manageWrites++;result.saved=true;
+              if(body.action==='rename')account.name=body.name;
+              else{genericAccounts=genericAccounts.filter(a=>a.id!==account.id);genericBatches=genericBatches.filter(b=>b.accountId!==account.id);genericWatches=genericWatches.filter(w=>w.account!==account.id);}
+            }
+            return route.fulfill({json:result});
+          }
+          if(pathname.endsWith('/market-rates')){
+            const body=route.request().postDataJSON();assert.equal(body.profile,'fixture');assert.equal(body.formatId,account.format.id);assert.equal(body.formatVersion,account.format.version);
+            assert.deepEqual(body.expectedMarketRates,account.marketRates??{});account.marketRates=body.marketRates;rateWrites++;
+          }
           if(pathname.endsWith('/fixed-values')){
             const body=route.request().postDataJSON();assert.equal(body.profile,'fixture');
             assert.deepEqual(body.expectedFixedValues,account.fixedValues??{});
             account.fixedValues=Object.fromEntries(Object.entries(body.fixedValues).filter(([,value])=>value.trim()));
           }
-          return route.fulfill({json:{profile:'fixture',account:{...account,fixedValues:account.fixedValues??{},format:account.format}}});
+          return route.fulfill({json:{profile:'fixture',account:detail()}});
         }
         if(['/api/csv/generic/preview','/api/csv/generic/import'].includes(pathname)){
           const body=route.request().postDataJSON(),account=genericAccounts.find(a=>a.id===body.accountId)??body.newAccount;
@@ -144,7 +173,7 @@ async function run() {
             assert.equal(body.token,result.token);genericWrites++;
             if(!prior){
               const format=body.format.definition?{...body.format,id:'journal-format',version:1}:savedFormats.find(f=>f.id===body.format.id);
-              genericAccounts.push({...result.account,fixedValues:body.rememberFixedValues?body.fixedValues:{},format,formatId:format.id,formatVersion:format.version,lastImport:'2026-01-03T00:02:00Z'});
+              genericAccounts.push({...result.account,sourceAccountName:'Generic Demo',marketRates:body.rememberMarketRates?body.marketRates:{},fixedValues:body.rememberFixedValues?body.fixedValues:{},format,formatId:format.id,formatVersion:format.version,lastImport:'2026-01-03T00:02:00Z'});
               genericBatches.push({id:'fixture-batch',accountId:account.id,filename:body.file.name,status:'active',sourceRows:1,importedAt:'2026-01-03T00:02:00Z'});
             }
             result.saved=true;
@@ -1667,6 +1696,89 @@ async function run() {
     assert.equal(await savedWizard.getByLabel('Commissions fixed value',{exact:true}).inputValue(),'0.8');
     await savedWizard.getByRole('button',{name:'Cancel',exact:true}).click();
     await savedWizard.waitFor({state:'hidden'});
+    // A shared mapping update must not change a pinned account until confirmed.
+    const pinnedVersion=genericAccounts[0].formatVersion;
+    await genericTile.locator('input[type=file]').setInputFiles(secondGeneric);
+    await genericWizard.getByLabel('CSV format',{exact:true}).waitFor();
+    await genericWizard.getByRole('button',{name:'Continue',exact:true}).click();
+    await genericWizard.getByLabel('Commissions',{exact:true}).selectOption('market');
+    await genericWizard.getByLabel('MES commissions round-trip rate',{exact:true}).fill('0.4');
+    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
+    await mapped.getByRole('cell',{name:'18.00 USD',exact:true}).waitFor();
+    await genericWizard.getByRole('button',{name:'Save new format version',exact:true}).click();
+    await genericWizard.getByRole('status').getByText(/Format saved/).waitFor();
+    assert.equal(genericAccounts[0].formatVersion,pinnedVersion);
+    assert.equal(savedFormats[0].definition.mapping.commissions.mode,'market');
+    assert.ok(!JSON.stringify(savedFormats[0].definition).includes('0.4'));
+    await genericWizard.getByRole('button',{name:'Close',exact:true}).click();
+    await genericWizard.waitFor({state:'hidden'});
+    await savedTile.getByRole('button',{name:'Settings for Generic Demo'}).click();
+    await genericHistory.getByRole('button',{name:'Review format update'}).click();
+    const revisionPreview=genericHistory.locator('[aria-label="Format revision preview"]');
+    await revisionPreview.getByText(/Fixed value → Market rate/).waitFor();
+    await revisionPreview.getByText(/Automatic import will switch to Manual/).waitFor();
+    assert.equal(revisionWrites,0);
+    await revisionPreview.getByRole('button',{name:'Cancel update'}).click();
+    assert.equal(revisionWrites,0);
+    await genericHistory.getByRole('button',{name:'Review format update'}).click();
+    await revisionPreview.getByRole('button',{name:'Use latest revision'}).click();
+    const gearRate=genericHistory.getByLabel('MES commissions round-trip rate',{exact:true});
+    await gearRate.waitFor();
+    assert.equal(revisionWrites,1);
+    assert.deepEqual(genericAccounts[0].fixedValues,{});
+    assert.equal(genericBatches.length,1);
+    assert.equal(await gearRate.inputValue(),'');
+    await gearRate.fill('0.4');
+    await genericHistory.getByRole('button',{name:'Save market rates'}).click();
+    await genericHistory.getByText('Market rates saved.',{exact:true}).waitFor();
+    assert.equal(rateWrites,1);
+    assert.deepEqual(genericAccounts[0].marketRates,{MES:{commissions:'0.4'}});
+    await genericHistory.getByRole('button',{name:'Close',exact:true}).click();
+    await savedTile.locator('input[type=file]').setInputFiles(genericFile);
+    await savedWizard.getByText(/Saved format:/).waitFor();
+    await savedWizard.getByRole('button',{name:'Continue',exact:true}).click();
+    await savedWizard.getByRole('table',{name:'Mapped trade preview'}).waitFor();
+    await savedWizard.getByRole('button',{name:'Back',exact:true}).click();
+    assert.equal(await savedWizard.getByLabel('MES commissions round-trip rate',{exact:true}).inputValue(),'0.4');
+    await savedWizard.getByRole('button',{name:'Cancel',exact:true}).click();
+    await savedWizard.waitFor({state:'hidden'});
+    // Rename preserves the same account tile and broker source identity.
+    const stableId=genericAccounts[0].id;
+    await savedTile.getByRole('button',{name:'Settings for Generic Demo'}).click();
+    const management=genericHistory.locator('[aria-label="Account management"]');
+    await management.getByLabel('RR account name').fill('My renamed account');
+    await management.getByRole('button',{name:'Review rename'}).click();
+    const actionPreview=management.locator('[aria-label="Account action preview"]');
+    await actionPreview.getByText(/Rename Generic Demo to My renamed account/).waitFor();
+    assert.equal(manageWrites,0);
+    await actionPreview.getByRole('button',{name:'Confirm rename'}).click();
+    await genericHistory.waitFor({state:'hidden'});
+    await savedTile.getByRole('heading',{name:'My renamed account',exact:true}).waitFor();
+    assert.equal(genericAccounts[0].id,stableId);
+    assert.equal(genericAccounts[0].sourceAccountName,'Generic Demo');
+    assert.equal(genericBatches.length,1);
+    assert.equal(manageWrites,1);
+    await savedTile.getByRole('button',{name:'Settings for My renamed account'}).click();
+    const renamedGear=page.getByRole('dialog',{name:'Generic CSV account · My renamed account'});
+    await renamedGear.getByText('CSV source account: Generic Demo',{exact:true}).waitFor();
+    await renamedGear.getByRole('button',{name:'Review account removal'}).click();
+    const removePreview=renamedGear.locator('[aria-label="Account action preview"]');
+    const permanent=removePreview.getByRole('button',{name:'Permanently remove account'});
+    await permanent.waitFor();
+    assert.equal(await permanent.isDisabled(),true);
+    await removePreview.getByRole('checkbox',{name:/I understand this account removal is permanent/}).check();
+    await removePreview.getByRole('button',{name:'Cancel action'}).click();
+    assert.equal(manageWrites,1);
+    await renamedGear.getByRole('button',{name:'Review account removal'}).click();
+    await permanent.waitFor();
+    assert.equal(await permanent.isDisabled(),true);
+    await removePreview.getByRole('checkbox',{name:/I understand this account removal is permanent/}).check();
+    await permanent.click();
+    await renamedGear.waitFor({state:'hidden'});
+    await savedTile.waitFor({state:'detached'});
+    assert.equal(manageWrites,2);
+    assert.equal(genericAccounts.length,0);assert.equal(genericBatches.length,0);assert.equal(genericWatches.length,0);
+    assert.equal(savedFormats.length,1);assert.equal(genericWrites,2);
     await providerSettings.click();
     await genericCheckbox.click();
     await menuItem.waitFor({state:'detached'});
