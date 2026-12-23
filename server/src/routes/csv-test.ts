@@ -1,3 +1,5 @@
+import {getGenericAccount,listGenericAccounts,importGenericFile} from '../services/GenericCsvImport';
+import {listGenericBatches,changeGenericBatch} from '../services/GenericCsvBatchHistory';
 import {listGenericFormats,changeGenericFormat} from '../services/GenericCsvFormats';
 import {topstepPreferences} from '../services/TopstepJournal';
 import {topstepAvailability,saveTopstepAvailability,genericAvailability,saveGenericAvailability} from '../services/CsvImportAvailability';
@@ -66,6 +68,40 @@ csv.post('/api/csv/generic/formats',requiresLogin,async c=>{
   return c.json({profile:user,format});
  }catch(e:any){return c.json({error:e?.code?'Could not save CSV format.':e?.message??'Could not save CSV format.'},400);}
 });
+csv.get('/api/csv/generic/accounts',requiresLogin,c=>{
+ c.header('Cache-Control','no-store');
+ return c.json(listGenericAccounts(c.get('db'),c.get('user').id));
+});
+csv.get('/api/csv/generic/accounts/:id',requiresLogin,c=>{
+ c.header('Cache-Control','no-store');
+ try{return c.json(getGenericAccount(c.get('db'),c.get('user').id,c.req.param('id')));}
+ catch(e:any){return c.json({error:e?.code?'Could not load account.':e?.message??'Could not load account.'},400);}
+});
+for(const action of ['preview','import']){
+ csv.post('/api/csv/generic/'+action,requiresLogin,async c=>{
+  c.header('Cache-Control','no-store');
+  try{
+   if(Number(c.req.header('Content-Length')??0)>16*1024*1024)return c.json({error:'CSV request exceeds the limit.'},413);
+   const raw=await c.req.text();if(raw.length>16*1024*1024)return c.json({error:'CSV request exceeds the limit.'},413);
+   return c.json(importGenericFile(c.get('db'),c.get('user').id,JSON.parse(raw),action==='import'));
+  }catch(e:any){return c.json({error:e?.code?'Could not process Generic CSV.':e?.message??'Could not process Generic CSV.'},400);}
+ });
+}
+csv.get('/api/csv/generic/batches',requiresLogin,c=>{
+ c.header('Cache-Control','no-store');
+ try{return c.json(listGenericBatches(c.get('db'),c.get('user').id,c.req.query('accountId')));}
+ catch(e:any){return c.json({error:e?.code?'Could not load file history.':e?.message??'Could not load file history.'},400);}
+});
+for(const action of ['preview','apply']){
+ csv.post('/api/csv/generic/batches/:id/'+action,requiresLogin,async c=>{
+  c.header('Cache-Control','no-store');
+  try{
+   if(Number(c.req.header('Content-Length')??0)>65536)return c.json({error:'File history request exceeds the limit.'},413);
+   const raw=await c.req.text();if(raw.length>65536)return c.json({error:'File history request exceeds the limit.'},413);
+   return c.json(changeGenericBatch(c.get('db'),c.get('user').id,c.req.param('id')??'',JSON.parse(raw),action==='apply'));
+  }catch(e:any){return c.json({error:e?.code?'Could not change file history.':e?.message??'Could not change file history.'},400);}
+ });
+}
 csv.get('/api/csv/topstep',requiresLogin,c=>{
  c.header('Cache-Control','no-store');
  return c.json(topstepPreferences(c.get('db'),c.get('user').id));

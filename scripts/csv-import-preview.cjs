@@ -67,7 +67,7 @@ async function run() {
         otherFiles:{'background-trades.csv':trades,'wrong.csv':orders(opening,partial,closing)}});
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0,importEnabled=null,settingWrites=0,failSetting=false;
-    let genericEnabled=false,genericSettingWrites=0,topstepReads=0,folderReads=0,formatWrites=0,savedFormats=[];
+    let genericEnabled=false,genericSettingWrites=0,topstepReads=0,folderReads=0,formatWrites=0,savedFormats=[],genericAccounts=[],genericBatches=[],genericWrites=0,genericHistoryWrites=0;
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,historyCostsNeeded=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
@@ -103,6 +103,40 @@ async function run() {
         if(['/assets/img/topstep.png','/assets/img/logo.svg'].includes(pathname)){
           // Use the same asset URLs as the app; the fixture has no static asset server.
           return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#7185c7"/></svg>'});
+        }
+        if(pathname==='/api/csv/generic/accounts')return route.fulfill({json:{profile:'fixture',accounts:genericAccounts}});
+        if(pathname.startsWith('/api/csv/generic/accounts/')){
+          const account=genericAccounts.find(a=>a.id===pathname.split('/').pop());
+          return route.fulfill({json:{profile:'fixture',account:{...account,format:account.format}}});
+        }
+        if(['/api/csv/generic/preview','/api/csv/generic/import'].includes(pathname)){
+          const body=route.request().postDataJSON(),account=genericAccounts.find(a=>a.id===body.accountId)??body.newAccount;
+          assert.equal(body.profile,'fixture');
+          assert.match(account.id,/^[a-f0-9-]{36}$/);
+          assert.equal(Buffer.from(body.file.base64,'base64').toString(),genericFile.buffer.toString());
+          const prior=genericBatches.find(b=>b.accountId===account.id);
+          const result={profile:'fixture',account:{id:account.id,name:account.name,currency:account.currency},sourceRows:1,distinctTrades:1,newTrades:prior?0:1,alreadySaved:prior?1:0,fileStatus:prior?'already-saved':'new',token:'fixture-import-token',results:[{row:2,instrument:'MES',entryTime:'2026-01-02T23:58:00Z',exitTime:'2026-01-03T00:02:00Z',gross:20,net:18,fees:1.2,commissions:0.8}]};
+          if(pathname.endsWith('/import')){
+            assert.equal(body.token,result.token);genericWrites++;
+            if(!prior){
+              const format=body.format.definition?{...body.format,id:'journal-format',version:1}:savedFormats.find(f=>f.id===body.format.id);
+              genericAccounts.push({...result.account,format,formatId:format.id,formatVersion:format.version,lastImport:'2026-01-03T00:02:00Z'});
+              genericBatches.push({id:'fixture-batch',accountId:account.id,filename:body.file.name,status:'active',sourceRows:1,importedAt:'2026-01-03T00:02:00Z'});
+            }
+            result.saved=true;
+          }
+          return route.fulfill({json:result});
+        }
+        if(pathname==='/api/csv/generic/batches'){
+          const accountId=new URL(route.request().url()).searchParams.get('accountId');
+          return route.fulfill({json:{profile:'fixture',accountId,batches:genericBatches.filter(b=>b.accountId===accountId)}});
+        }
+        if(pathname.startsWith('/api/csv/generic/batches/')){
+          const body=route.request().postDataJSON(),batch=genericBatches.find(b=>b.accountId===body.accountId&&b.id===pathname.split('/')[5]);
+          assert.ok(batch);assert.equal(body.profile,'fixture');
+          const result={profile:'fixture',accountId:body.accountId,batchId:batch.id,action:body.action,filename:batch.filename,removedTrades:body.action==='exclude'?1:0,restoredTrades:body.action==='restore'?1:0,retainedTrades:0,token:'fixture-history-token'};
+          if(pathname.endsWith('/apply')){assert.equal(body.token,result.token);genericHistoryWrites++;batch.status=body.action==='exclude'?'excluded':'active';result.saved=true;}
+          return route.fulfill({json:result});
         }
         if(pathname==='/api/csv/generic/formats'){
           if(route.request().method()==='GET')return route.fulfill({json:{profile:'fixture',formats:savedFormats}});
@@ -1537,6 +1571,45 @@ async function run() {
     await open();
     await genericGroup.waitFor();
     assert.equal(await providerGroup.count(),0);
+    // Confirmed import is the only write. Same account + same bytes is idempotent.
+    await genericTile.locator('input[type=file]').setInputFiles(genericFile);
+    await genericWizard.getByLabel('CSV format',{exact:true}).waitFor();
+    await genericWizard.getByRole('button',{name:'Continue',exact:true}).click();
+    await genericWizard.getByLabel('Commissions fixed value',{exact:true}).fill('0.8');
+    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
+    await genericWizard.getByRole('button',{name:'Review journal import',exact:true}).click();
+    await genericWizard.getByRole('region',{name:'Journal import confirmation'}).waitFor();
+    assert.equal(genericWrites,0);
+    await genericWizard.getByRole('button',{name:'Import to journal',exact:true}).click();
+    await genericWizard.waitFor({state:'hidden'});
+    assert.equal(genericWrites,1);
+    const savedTile=genericGroup.locator('[data-csv-drop-tile="generic-'+genericAccounts[0].id+'"]');
+    await savedTile.getByRole('heading',{name:'Generic Demo',exact:true}).waitFor();
+    await savedTile.locator('input[type=file]').setInputFiles(genericFile);
+    const savedWizard=page.getByRole('dialog',{name:'Import generic CSV · Generic Demo'});
+    await savedWizard.getByText(/Saved format:/).waitFor();
+    assert.equal(await savedWizard.getByLabel('Account name',{exact:true}).isDisabled(),true);
+    await savedWizard.getByRole('button',{name:'Continue',exact:true}).click();
+    await savedWizard.getByLabel('Commissions fixed value',{exact:true}).fill('0.8');
+    assert.equal(await savedWizard.getByLabel('Instrument',{exact:true}).isDisabled(),true);
+    await savedWizard.getByRole('button',{name:'Review',exact:true}).click();
+    await savedWizard.getByRole('button',{name:'Review journal import',exact:true}).click();
+    await savedWizard.getByText(/exact file is already saved/).waitFor();
+    await savedWizard.getByRole('button',{name:'Import to journal',exact:true}).click();
+    await savedWizard.waitFor({state:'hidden'});
+    assert.equal(genericWrites,2);assert.equal(genericBatches.length,1);
+    await savedTile.getByRole('button',{name:'Settings for Generic Demo'}).click();
+    const genericHistory=page.getByRole('dialog',{name:'Generic CSV account · Generic Demo'});
+    await genericHistory.getByRole('button',{name:'Remove',exact:true}).click();
+    await genericHistory.getByRole('region',{name:'File action preview'}).waitFor();
+    assert.equal(genericHistoryWrites,0);
+    await genericHistory.getByRole('button',{name:'Confirm removal'}).click();
+    await genericHistory.getByRole('button',{name:'Restore',exact:true}).click();
+    assert.equal(genericHistoryWrites,1);
+    await genericHistory.getByRole('button',{name:'Confirm restore'}).click();
+    await genericHistory.getByRole('button',{name:'Remove',exact:true}).waitFor();
+    assert.equal(genericHistoryWrites,2);
+    await genericHistory.getByRole('button',{name:'Close',exact:true}).click();
     await providerSettings.click();
     await genericCheckbox.click();
     await menuItem.waitFor({state:'detached'});

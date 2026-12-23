@@ -232,7 +232,7 @@ function CsvSandboxProvider({children}){
  const access=useMemo(()=>({enabled:topstep.enabled||generic.enabled,topstep,generic}),[topstep,generic]);
  return <BrowserImportRevisionContext.Provider value={browserRevision}><AvailabilityContext.Provider value={access}><Context.Provider value={{setRequested,prefs,prefsError,setPrefs,refreshPreferences,snapshot,config,configure,browser,fileError,busy,add,supplement,clear,accounts,results}}>{children}</Context.Provider></AvailabilityContext.Provider></BrowserImportRevisionContext.Provider>;
 }
-function CsvSandboxPanel({triggerReload,genericEnabled=false,genericFiles,setGenericFiles}){
+function CsvSandboxPanel({triggerReload,genericEnabled=false,genericFiles,setGenericFiles,genericRevision,onGenericChanged}){
  const s=useContext(Context),input=useRef(null),[drag,setDrag]=useState(false),[manualAccount,setManualAccount]=useState(false),[manualDraft,setManualDraft]=useState('');
  useEffect(()=>{s?.setRequested(true);},[]);
  if(!s)return null;
@@ -375,7 +375,7 @@ function CsvSandboxPanel({triggerReload,genericEnabled=false,genericFiles,setGen
  };
  if(!prefs){
   const loading=<section aria-label="TopstepX CSV imports" className="rounded-xl border border-border bg-bg-surface p-4 space-y-2"><h2 className="text-lg font-semibold">TopstepX</h2><p role="status">{prefsError?<>{prefsError} <button className={button} onClick={s.refreshPreferences}>Retry</button></>:'Loading Topstep settings…'}</p></section>;
-  return genericEnabled?<GenericCsvWorkspace files={genericFiles} onFiles={setGenericFiles} before={loading}/>:<div className="space-y-4"><CsvWorkspaceHeading topstep/>{loading}</div>;
+  return genericEnabled?<GenericCsvWorkspace files={genericFiles} onFiles={setGenericFiles} before={loading} revision={genericRevision} onChanged={onGenericChanged}/>:<div className="space-y-4"><CsvWorkspaceHeading topstep/>{loading}</div>;
  }
  const effectiveConfig=config.feeMode==='unknown'&&report?.settings.feeMode!=='unknown'&&report?.settings.feeMode
   ?{...config,feeMode:report.settings.feeMode}:config;
@@ -398,7 +398,7 @@ function CsvSandboxPanel({triggerReload,genericEnabled=false,genericFiles,setGen
   setHistoryRevision(n=>n+1);triggerReload?.();void s.refreshPreferences();
  };
  const dropBlocked=saving||s.busy||folderBusy||!!dialog||!!newFiles||!!switchTo||help||!!routeFiles||!!genericFiles;
- const startGeneric=files=>{if(genericEnabled&&files.length){setRouteFiles(null);setWorkspaceOver(false);setGenericFiles(files);}};
+ const startGeneric=(files,account=null)=>{if(genericEnabled&&files.length){setRouteFiles(null);setWorkspaceOver(false);setGenericFiles(files,account);}};
  const startNew=(files,account=null)=>{
   if(!files.length)return;
   setNewAccountSaved(null);setNewFiles({files,account});
@@ -659,7 +659,7 @@ function CsvSandboxPanel({triggerReload,genericEnabled=false,genericFiles,setGen
    </div>
   </AppModal>}
  </section>
- {genericEnabled&&<GenericCsvAccountGroup disabled={dropBlocked} onFiles={startGeneric}/>}
+ {genericEnabled&&<GenericCsvAccountGroup disabled={dropBlocked} onFiles={startGeneric} revision={genericRevision} onChanged={onGenericChanged}/>}
  {storedAccount&&dialog==='settings'&&<AppModal title={'CSV settings · '+activeAccount} wide dismissOnBackdrop busy={saving||s.busy||folderBusy} onCancel={()=>setDialog(null)} initialFocusSelector="[data-csv-settings-close]">
   <div className="space-y-3">
    <section className="rounded-xl border border-border p-3 sm:p-4 space-y-2">
@@ -703,9 +703,9 @@ function CsvWorkspaceHeading({topstep=false,generic=false}){
  const text=topstep?"Drop CSV files on an existing account tile to import into that account, or on New CSV account to create one.\n\nDrop files elsewhere in the CSV import view and RR identifies the account when possible, or asks you to choose. The import wizard asks for any missing information."+ (generic?" For an unrecognized completed-trade CSV, you can choose generic mapping.":""):"Drop one completed-trades CSV onto the New CSV account tile or anywhere in this view to map its columns and preview the trades. The wizard asks for any missing information.";
  return <div className="flex items-center gap-2"><h1 className="text-2xl font-semibold">CSV import</h1><InfoTooltip label="About CSV drag and drop" text={text}/></div>;
 }
-function GenericCsvWorkspace({files,onFiles,before}){
+function GenericCsvWorkspace({files,onFiles,before,revision,onChanged}){
  const [over,setOver]=useState(false);
- const start=next=>{setOver(false);if(!files&&next.length)onFiles(next);};
+ const start=(next,account=null)=>{setOver(false);if(!files&&next.length)onFiles(next,account);};
  return <div aria-label="CSV import workspace" className={'relative space-y-4 min-h-[calc(100dvh-4rem)] '+(over?'outline outline-2 outline-dashed outline-accent outline-offset-4 rounded-lg':'')}
   onDragOver={e=>{
    if(!fileDrag(e))return;e.preventDefault();
@@ -718,7 +718,7 @@ function GenericCsvWorkspace({files,onFiles,before}){
   <CsvWorkspaceHeading generic/>
   {over&&<div role="status" className="fixed right-6 top-6 z-40 pointer-events-none rounded-lg bg-bg-surface border border-accent px-4 py-2 text-sm text-accent shadow-lg">Drop CSV files to import</div>}
   {before}
-  <GenericCsvAccountGroup disabled={!!files} onFiles={start}/>
+  <GenericCsvAccountGroup disabled={!!files} onFiles={start} revision={revision} onChanged={onChanged}/>
  </div>;
 }
 function CsvProviderImportEntry({provider}){
@@ -749,16 +749,19 @@ function GenericCsvProviderSettings(){
 }
 function CsvImportPage({triggerReload}){
  const access=useCsvImportAvailability();
- const [genericFiles,setGenericFiles]=useState(null);
+ const [genericFiles,setGenericFilesState]=useState(null),[genericRevision,setGenericRevision]=useState(0);
+ const setGenericFiles=(files,account=null)=>setGenericFilesState(files?{files,account}:null);
+ const genericChanged=()=>{setGenericRevision(n=>n+1);triggerReload?.();};
+ const genericSaved=()=>{setGenericFilesState(null);genericChanged();};
  const topstep=access?.topstep?.enabled&&!access.topstep.saving;
  const generic=access?.generic?.enabled&&!access.generic.saving;
  useEffect(()=>{if(!access?.generic?.enabled)setGenericFiles(null);},[access?.generic?.enabled]);
  return <>
-  {topstep?<CsvSandboxPanel triggerReload={triggerReload} genericEnabled={generic} genericFiles={genericFiles} setGenericFiles={setGenericFiles}/>:generic?<GenericCsvWorkspace files={genericFiles} onFiles={setGenericFiles}/>:<div className="space-y-4">
+  {topstep?<CsvSandboxPanel triggerReload={triggerReload} genericEnabled={generic} genericFiles={genericFiles} setGenericFiles={setGenericFiles} genericRevision={genericRevision} onGenericChanged={genericChanged}/>:generic?<GenericCsvWorkspace files={genericFiles} onFiles={setGenericFiles} revision={genericRevision} onChanged={genericChanged}/>:<div className="space-y-4">
    <h1 className="text-2xl font-semibold">CSV import</h1>
    {access?.topstep?.saving||access?.generic?.saving?<p role="status" className="text-sm text-text-secondary">Updating CSV import setting…</p>:<p className="text-sm text-text-secondary">Enable CSV import in provider settings to get started.</p>}
   </div>}
-  {generic&&genericFiles&&<GenericCsvWizard files={genericFiles} onCancel={()=>setGenericFiles(null)} topstepAvailable={!!topstep}/>}
+  {generic&&genericFiles&&<GenericCsvWizard files={genericFiles.files} account={genericFiles.account} onSaved={genericSaved} onCancel={()=>setGenericFiles(null)} topstepAvailable={!!topstep}/>}
  </>;
 }
 module.exports={CsvSandboxProvider,CsvSandboxPanel,TopstepCsvImportEntry,GenericCsvProviderSettings,CsvImportPage,useCsvImportAvailability,useCsvImportRevision};
