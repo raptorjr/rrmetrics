@@ -18,7 +18,7 @@ function validateDefinition(input){
  const mapping={};
  for(const f of FIELD_DEFS){
   const item=input.mapping[f.key];
-  if(!item||!exactKeys(item,['mode','column'])||!['column','fixed','calc','none'].includes(item.mode)||
+  if(!item||!exactKeys(item,['mode','column'])||!['column','fixed','calc','none','market'].includes(item.mode)||(item.mode==='market'&&!['fees','commissions'].includes(f.key))||
      (item.mode==='column'?!signature.headers.includes(item.column):Object.hasOwn(item,'column'))||
      (f.required&&item.mode==='none')||(item.mode==='calc'&&!f.calculate))
    throw Error('Invalid mapping for '+f.label+'.');

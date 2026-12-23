@@ -1,5 +1,5 @@
 import {listGenericFolderWatches,setGenericFolderMode,startGenericBrowserWatch,checkGenericBrowserWatch,ingestGenericBrowserFiles,readGenericPendingFile,ignoreGenericPendingFile} from '../services/GenericCsvFolderMonitor';
-import {getGenericAccount,listGenericAccounts,importGenericFile,saveGenericFixedValues} from '../services/GenericCsvImport';
+import {getGenericAccount,listGenericAccounts,importGenericFile,saveGenericFixedValues,saveGenericMarketRates} from '../services/GenericCsvImport';
 import {listGenericBatches,changeGenericBatch} from '../services/GenericCsvBatchHistory';
 import {listGenericFormats,changeGenericFormat} from '../services/GenericCsvFormats';
 import {topstepPreferences} from '../services/TopstepJournal';
@@ -86,6 +86,15 @@ csv.post('/api/csv/generic/accounts/:id/fixed-values',requiresLogin,async c=>{
   const raw=await c.req.text();if(raw.length>limit)return c.json({error:'Fixed value settings are too large.'},413);
   return c.json(saveGenericFixedValues(c.get('db'),c.get('user').id,c.req.param('id'),JSON.parse(raw)));
  }catch(e:any){return c.json({error:e?.code?'Could not save fixed values.':e?.message??'Could not save fixed values.'},400);}
+});
+csv.post('/api/csv/generic/accounts/:id/market-rates',requiresLogin,async c=>{
+ c.header('Cache-Control','no-store');
+ try{
+  const limit=192*1024;
+  if(Number(c.req.header('Content-Length')??0)>limit)return c.json({error:'Market rate settings are too large.'},413);
+  const raw=await c.req.text();if(raw.length>limit)return c.json({error:'Market rate settings are too large.'},413);
+  return c.json(saveGenericMarketRates(c.get('db'),c.get('user').id,c.req.param('id'),JSON.parse(raw)));
+ }catch(e:any){return c.json({error:e?.code?'Could not save market rates.':e?.message??'Could not save market rates.'},400);}
 });
 for(const action of ['preview','import']){
  csv.post('/api/csv/generic/'+action,requiresLogin,async c=>{

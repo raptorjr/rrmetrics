@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 
 // Original-byte validation only; no account, journal or batch writes in this module.
-const {parseGenericCsv,previewGeneric}=require('../../../client/utils/genericCsvPreview.js');
+const {parseGenericCsv,previewGeneric,validateMarketRates,marketRateKeys,discoverMarkets}=require('../../../client/utils/genericCsvPreview.js');
 const {validateDefinition,matchingFormats,templateMapping,templateDifferences}=require('../../../client/utils/genericCsvFormats.js');
 const {MAX_BYTES}=require('../../../client/utils/csvImportSandbox.js') as {MAX_BYTES:number};
 const sha=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex');
@@ -30,7 +30,10 @@ export function completeGenericTrade(trade:Trade,currency:string):CompleteGeneri
   throw Error('P/L and trading cost components disagree.');
  return {...trade,gross,net,fees,commissions,totalCost,currency};
 }
-export const genericMappingDigest=(definition:unknown,fixed:Record<string,unknown>,currency:string)=>hash([definition,Object.entries(fixed).sort(),currency]);
+export const genericMappingDigest=(definition:any,fixed:Record<string,unknown>,currency:string,rates:unknown={})=>{
+ const legacy=[definition,Object.entries(fixed).sort(),currency];
+ return hash(marketRateKeys(definition.mapping).length?[...legacy,validateMarketRates(definition.mapping,rates)]:legacy);
+};
 export function normalizeGenericFile(file:unknown,config:unknown){
  if(!plain(file)||typeof file.name!=='string'||file.name.length>4096||
     typeof file.base64!=='string'||!file.base64.length||file.base64.length>4*Math.ceil(MAX_BYTES/3)||
@@ -56,7 +59,9 @@ export function normalizeGenericFile(file:unknown,config:unknown){
   if(typeof value!=='string'||!value.trim()||value.length>10000||value.includes('\0'))throw Error('Provide each reviewed fixed mapping value.');
   item.value=value.trim();
  }
- const settings={account:config.account,currency,...definition.conventions};
+ const rates=validateMarketRates(mapping,config.marketRates??{});
+ const usedRates=Object.fromEntries(discoverMarkets(table,mapping).filter((market:string)=>Object.hasOwn(rates,market)).map((market:string)=>[market,rates[market]]));
+ const settings={account:config.account,currency,...definition.conventions,marketRates:rates};
  if(templateDifferences(table,mapping,settings,definition).length)throw Error('Source format evidence differs from the reviewed format. Review mapping and conventions again.');
  const records:{sourceRow:number;recordKey:string;detailsKey:string;payloadJson:string;payloadSha256:string}[]=[];
  const seenIds=new Map<string,string>(),seenDetails=new Map<string,boolean>();
@@ -82,5 +87,5 @@ export function normalizeGenericFile(file:unknown,config:unknown){
   throw Error('Row '+(report.errors[0]?.row??'?')+': '+(report.errors[0]?.message??'Incomplete source validation.')+' No trades saved.');
  return {filename,byteCount:bytes.length,contentSha256:sha(bytes),sourceRows:records.length,
   normalizedSha256:hash(records.map(r=>[r.sourceRow,r.payloadSha256])),
-  mappingSha256:genericMappingDigest(definition,fixed,currency),records,report,definition};
+  mappingSha256:genericMappingDigest(definition,fixed,currency,usedRates),records,report,definition};
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import {importGenericFile,listGenericAccounts,getGenericAccount,saveGenericFixedValues} from './GenericCsvImport';
+import {importGenericFile,listGenericAccounts,getGenericAccount,saveGenericFixedValues,saveGenericMarketRates} from './GenericCsvImport';
 import {setGenericFolderMode,startGenericBrowserWatch,checkGenericBrowserWatch,ingestGenericBrowserFiles,listGenericFolderWatches,readGenericPendingFile,ignoreGenericPendingFile} from './GenericCsvFolderMonitor';
 import {changeGenericBatch} from './GenericCsvBatchHistory';
 import {saveGenericAvailability} from './CsvImportAvailability';
@@ -214,5 +214,47 @@ test('changed saved fixed values with ID-less history are never automatically ap
   const result=ingestGenericBrowserFiles(db,'owner',{...watch,files:[file([row('one','7','1','2')],'overlap.csv')]});
   assert.equal(result.imported,false);assert.match(result.watches[0].pending[0].message??'',/Fixed values differ/);
   assert.equal(count(db,'trades'),1);
+ }finally{db.close();}
+});
+
+
+test('market rates save atomically by account, support automatic imports and queue missing or changed ID-less rates',()=>{
+ const db=fixture();
+ try{
+  const marketDef=validateDefinition({...definition,mapping:{...definition.mapping,fees:{mode:'market'},commissions:{mode:'market'}}});
+  const rates={MGC:{fees:'0.25',commissions:'0.75'}};
+  const first={...initial,format:{name:'Markets',definition:marketDef},file:file([row('','9','','')]),marketRates:rates,rememberMarketRates:true};
+  const preview=importGenericFile(db,'owner',first);
+  assert.equal(count(db,'csv_generic_accounts'),0);
+  assert.equal(preview.results[0].fees,0.25);
+  apply(db,first);
+  const detail=getGenericAccount(db,'owner',id).account;
+  assert.deepEqual(detail.marketRates,rates);
+  assert.deepEqual(detail.markets,['MGC']);
+  apply(db,{...first,newAccount:{...first.newAccount,id:otherId},rememberMarketRates:false});
+  assert.deepEqual(getGenericAccount(db,'owner',otherId).account.marketRates,{});
+  const request={profile:'owner',formatId:detail.format.id,formatVersion:detail.format.version,expectedMarketRates:rates,marketRates:{...rates,MES:{fees:'0',commissions:'1'}}};
+  assert.throws(()=>saveGenericMarketRates(db,'other',id,{...request,profile:'other'}),/existing Generic/);
+  saveGenericMarketRates(db,'owner',id,request);
+  assert.throws(()=>saveGenericMarketRates(db,'owner',id,request),/settings changed/);
+  // Adding an unrelated rate does not invalidate the exact previously imported file.
+  assert.equal(apply(db,{profile:'owner',accountId:id,file:first.file}).newTrades,0);
+  const watch={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+  setGenericFolderMode(db,'owner',{...watch,mode:'browser'});startGenericBrowserWatch(db,'owner',watch);
+  const mes=file([row('','9','','').replace('MGC','MES')],'mes.csv');
+  assert.equal(ingestGenericBrowserFiles(db,'owner',{...watch,files:[mes]}).imported,true);
+  const unknown=file([row('new','9','','').replace('MGC','MNQ')],'unknown.csv');
+  const pending=ingestGenericBrowserFiles(db,'owner',{...watch,files:[unknown]});
+  assert.equal(pending.imported,false);assert.match(pending.watches[0].pending[0].message??'',/rate for MNQ/);
+  const before=db.prepare("SELECT fees,commissions,manual_pl FROM trades WHERE id LIKE ? AND ticker='MGC'").get('gcsv:'+id+':%');
+  const changed={...request.marketRates,MGC:{fees:'0.5',commissions:'0.75'}};
+  saveGenericMarketRates(db,'owner',id,{...request,expectedMarketRates:request.marketRates,marketRates:changed});
+  const overlap=file([row('','8.75','','')],'overlap.csv');
+  assert.equal(importGenericFile(db,'owner',{profile:'owner',accountId:id,file:overlap}).marketOverlapReview,true);
+  assert.equal(ingestGenericBrowserFiles(db,'owner',{...watch,files:[overlap]}).imported,false);
+  assert.ok(listGenericFolderWatches(db,'owner').watches[0].pending.some(p=>/Market rates differ/.test(p.message??'')));
+  assert.deepEqual(db.prepare("SELECT fees,commissions,manual_pl FROM trades WHERE id LIKE ? AND ticker='MGC'").get('gcsv:'+id+':%'),before);
+  assert.equal(ingestGenericBrowserFiles(db,'owner',{...watch,files:[file([row('new-id','8.75','','')],'known-id.csv')]}).imported,true);
+  assert.equal(count(db,'trades'),4);
  }finally{db.close();}
 });

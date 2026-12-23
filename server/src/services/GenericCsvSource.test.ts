@@ -43,3 +43,22 @@ test('rejects ambiguous or conflicting identities and incomplete cost evidence',
  assert.throws(()=>normalizeGenericFile({...file([row('one')]),base64:'!!!!'},config),/valid original/);
  assert.throws(()=>normalizeGenericFile(file([row('one')],[...headers.slice(0,-1),'Different']),config),/headers/);
 });
+
+test('market rates are explicit round-trip costs per unit, exact-symbol and independent of reported costs',()=>{
+ const marketDefinition=validateDefinition({...definition,mapping:{...definition.mapping,fees:{mode:'market'}}});
+ const marketRates={MGC:{fees:'0.25'},MES:{fees:'0'}};
+ const costs={...config,definition:marketDefinition,marketRates};
+ const trade=row('market','8.5','','1').replace(',1,Long,',',2,Long,');
+ const parsed=normalizeGenericFile(file([trade,trade.replace('MGC','MES').replace('8.5','9').replace('market','zero')]),costs);
+ assert.deepEqual(parsed.records.map(r=>JSON.parse(r.payloadJson).fees),[0.5,0]);
+ assert.deepEqual(parsed.records.map(r=>JSON.parse(r.payloadJson).commissions),[1,1]);
+ assert.throws(()=>normalizeGenericFile(file([trade]),{...costs,marketRates:{}}),/rate for MGC/);
+ assert.throws(()=>normalizeGenericFile(file([trade.replace('MGC','MGCG7')]),costs),/rate for MGCG7/);
+ assert.throws(()=>normalizeGenericFile(file([trade]),{...costs,marketRates:{MGC:{fees:'-1'}}}),/nonnegative/);
+ assert.throws(()=>normalizeGenericFile(file([trade]),{...costs,marketRates:{MGC:{commissions:'1'}}}),/Unexpected/);
+ assert.throws(()=>normalizeGenericFile(file([trade.replace('8.5','8')]),costs),/disagree/);
+ assert.throws(()=>validateDefinition({...definition,mapping:{...definition.mapping,quantity:{mode:'market'}}}),/Invalid mapping/);
+ const single=normalizeGenericFile(file([trade]),costs);
+ assert.equal(single.mappingSha256,normalizeGenericFile(file([trade]),{...costs,marketRates:{MGC:{fees:'0.25'},OTHER:{fees:'50'}}}).mappingSha256);
+ assert.notEqual(single.mappingSha256,normalizeGenericFile(file([trade.replace('8.5','8')]),{...costs,marketRates:{MGC:{fees:'0.5'}}}).mappingSha256);
+});

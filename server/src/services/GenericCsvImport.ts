@@ -13,7 +13,12 @@ const hash=(v:unknown)=>sha(JSON.stringify(v));
 const validId=(v:unknown):v is string=>typeof v==='string'&&uuid.test(v);
 const cleanName=(v:unknown,max:number):v is string=>typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
 const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
-export type Account={id:string;user_id:string;name:string;currency_code:string;format_id:string;format_version:number;fixed_values_json:string};
+const {validateMarketRates,marketRateKeys,fixedNumberValue}=require('../../../client/utils/genericCsvPreview.js');
+type MarketRates=Record<string,Partial<Record<'fees'|'commissions',string>>>;
+function storedMarketRates(definition:any,json:string):MarketRates{
+ try{return validateMarketRates(definition.mapping,JSON.parse(json));}catch{throw Error('Saved market rates are invalid. Review account settings.');}
+}
+export type Account={id:string;user_id:string;name:string;currency_code:string;format_id:string;format_version:number;fixed_values_json:string;market_rates_json:string};
 type Version={id:string;record_key:string;payload_json:string;payload_sha256:string;protected_pre_provenance:number;active:number};
 type Batch={id:string;format:string;filename:string;status:string;content_sha256:string;byte_count:number;normalized_sha256:string;mapping_sha256:string;adapter_version:string;source_row_count:number};
 export type JournalRow={id:string;ticker:string;enter_time:string;exit_time:string;enter_price:number;exit_price:number;quantity:number;manual_pl:number;gross_pl:number;fees:number;commissions:number;currency_code:string;account:string;tradovate_source:string;broker_connection_id:string|null;projectx_source:string|null;projectx_trade_id:string|null;csv_test_account_id:string|null};
@@ -29,7 +34,7 @@ export const recordKey=(t:Payload)=>t.tradeId?'id:'+hash(t.tradeId):'details:'+d
 export const sameProjection=(actual:JournalRow|undefined,expected:JournalRow)=>!!actual&&Object.entries(expected).every(([key,value])=>actual[key as keyof JournalRow]===value);
 const corrupt=()=>Error('Stored Generic CSV evidence or journal differs from its saved import. Review the account before importing. No changes saved.');
 export function readAccount(db:Db,user:string,id:string){
- return db.prepare('SELECT id,user_id,name,currency_code,format_id,format_version,fixed_values_json FROM csv_generic_accounts WHERE user_id=? AND id=?').get(user,id) as Account|undefined;
+ return db.prepare('SELECT id,user_id,name,currency_code,format_id,format_version,fixed_values_json,market_rates_json FROM csv_generic_accounts WHERE user_id=? AND id=?').get(user,id) as Account|undefined;
 }
 export function listGenericAccounts(db:Db,user:string){
  const accounts=db.prepare(`SELECT a.id,a.name,a.currency_code AS currency,a.format_id AS formatId,a.format_version AS formatVersion,
@@ -53,7 +58,9 @@ export function getGenericAccount(db:Db,user:string,id:string){
   .get(user,a.format_id,a.format_version) as {name:string;archived:number}|undefined;
  if(!row)throw corrupt();
  const definition=checkedFormat(db,user,a.format_id,a.format_version);
- return {profile:user,account:{id:a.id,name:a.name,currency:a.currency_code,fixedValues:storedFixedValues(definition,a.fixed_values_json),format:{id:a.format_id,version:a.format_version,name:row.name,
+ const marketRates=storedMarketRates(definition,a.market_rates_json);
+ const markets=marketRateKeys(definition.mapping).length?db.prepare("SELECT DISTINCT ticker FROM trades WHERE user_id=? AND id LIKE ? ORDER BY ticker LIMIT 500").pluck().all(user,'gcsv:'+a.id+':%') as string[]:[];
+ return {profile:user,account:{id:a.id,name:a.name,currency:a.currency_code,marketRates,markets:[...new Set([...Object.keys(marketRates),...markets])].sort(),fixedValues:storedFixedValues(definition,a.fixed_values_json),format:{id:a.format_id,version:a.format_version,name:row.name,
   archived:!!row.archived,definition}}};
 }
 
@@ -68,6 +75,19 @@ export function saveGenericFixedValues(db:Db,user:string,id:string,body:any){
     JSON.stringify(validateFixedValues(detail.format.definition,body.expectedFixedValues))!==JSON.stringify(detail.fixedValues))throw Error('Account settings changed. Reload and review.');
   const values=validateFixedValues(detail.format.definition,body.fixedValues);
   db.prepare('UPDATE csv_generic_accounts SET fixed_values_json=? WHERE user_id=? AND id=?').run(JSON.stringify(values),user,id);
+  return getGenericAccount(db,user,id);
+ }).immediate();
+}
+// Market rates are an independent compare-and-set account preference.
+export function saveGenericMarketRates(db:Db,user:string,id:string,body:any){
+ if(body?.profile!==user)throw Error('Profile changed. Reload before saving.');
+ return db.transaction(()=>{
+  if(!genericAvailability(db,user).enabled)throw Error('Enable Generic CSV import first.');
+  const detail=getGenericAccount(db,user,id).account,mapping=detail.format.definition.mapping;
+  if(body.formatId!==detail.format.id||body.formatVersion!==detail.format.version||
+    JSON.stringify(validateMarketRates(mapping,body.expectedMarketRates))!==JSON.stringify(detail.marketRates))throw Error('Account settings changed. Reload and review.');
+  const rates=validateMarketRates(mapping,body.marketRates);
+  db.prepare('UPDATE csv_generic_accounts SET market_rates_json=? WHERE user_id=? AND id=?').run(JSON.stringify(rates),user,id);
   return getGenericAccount(db,user,id);
  }).immediate();
 }
@@ -107,7 +127,10 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
   if(body.rememberFixedValues!==undefined&&typeof body.rememberFixedValues!=='boolean')throw Error('Invalid fixed value preference.');
   const remember=body.rememberFixedValues===true;
   const defaults=remember?validateFixedValues(definition,body.fixedValues??{},true):null;
-  const source=normalizeGenericFile(body.file,{account:name,currency,definition,fixedValues:defaults??body.fixedValues});
+  if(body.rememberMarketRates!==undefined&&typeof body.rememberMarketRates!=='boolean')throw Error('Invalid market rate preference.');
+  const rememberRates=body.rememberMarketRates===true;
+  const rates=validateMarketRates(definition.mapping,body.marketRates??(existing?storedMarketRates(definition,existing.market_rates_json):{}));
+  const source=normalizeGenericFile(body.file,{account:name,currency,definition,fixedValues:defaults??body.fixedValues,marketRates:rates});
   const scope=[user,provider,id,format];
   // Bound data materialized from previously accepted imports before reading it.
   const stats=db.prepare(`SELECT COUNT(*) AS count,COALESCE(SUM(length(CAST(payload_json AS BLOB))),0) AS bytes
@@ -166,14 +189,29 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
      stats.bytes+[...distinct.values()].filter(r=>!byKey.has(r.recordKey)).reduce((n,r)=>n+Buffer.byteLength(r.payloadJson),0)>64*1024*1024)
    throw Error('Account normalized evidence limit reached. Nothing saved.');
   const newTrades=[...distinct.values()].filter(r=>!byKey.get(r.recordKey)?.active);
+  // Rate changes can change ID-less fallback identities. Do not infer a new
+  // identity from changed economics during automatic import. Unrelated new
+  // markets do not invalidate earlier market evidence.
+  const rateKeys=marketRateKeys(definition.mapping) as ('fees'|'commissions')[];
+  const idlessMarkets=new Set(source.records.filter(r=>r.recordKey.startsWith('details:')).map(r=>(JSON.parse(r.payloadJson) as Payload).instrument));
+  const marketOverlapReview=rateKeys.length>0&&versions.some(v=>{
+   const prior=JSON.parse(v.payload_json) as Payload;
+   return idlessMarkets.has(prior.instrument)&&rateKeys.some(key=>{
+    const expected=fixedNumberValue(rates[prior.instrument][key])*prior.quantity;
+    return expected!==prior[key];
+   });
+  });
   const token=hash([user,id,name,currency,formatId,formatVersion,newFormatName,definition,source.filename,source.contentSha256,source.mappingSha256,
-    source.normalizedSha256,remember,existing?.fixed_values_json??null,batches,versions.map(v=>[v.id,v.record_key,v.payload_sha256,v.active]),count,journalRows]);
+    source.normalizedSha256,remember,existing?.fixed_values_json??null,rememberRates,rates,existing?.market_rates_json??null,batches,versions.map(v=>[v.id,v.record_key,v.payload_sha256,v.active]),count,journalRows]);
   const summary={profile:user,account:{id,name,currency},newAccount:!existing,fileStatus:batch?'already-saved':'new',
    sourceRows:source.sourceRows,distinctTrades:distinct.size,newTrades:newTrades.length,alreadySaved:distinct.size-newTrades.length,
-   token,results:[...distinct.values()].slice(0,10).map(r=>({row:r.sourceRow,...JSON.parse(r.payloadJson)}))};
+   token,marketOverlapReview,results:[...distinct.values()].slice(0,10).map(r=>({row:r.sourceRow,...JSON.parse(r.payloadJson)}))};
   if(!apply)return summary;
   if(body.token!==token)throw Error('Preview changed. Review the latest import before saving.');
-  const saveDefaults=()=>{if(defaults)db.prepare('UPDATE csv_generic_accounts SET fixed_values_json=? WHERE user_id=? AND id=?').run(JSON.stringify(defaults),user,id);};
+  const saveDefaults=()=>{
+   if(defaults)db.prepare('UPDATE csv_generic_accounts SET fixed_values_json=? WHERE user_id=? AND id=?').run(JSON.stringify(defaults),user,id);
+   if(rememberRates)db.prepare('UPDATE csv_generic_accounts SET market_rates_json=? WHERE user_id=? AND id=?').run(JSON.stringify(rates),user,id);
+  };
   if(batch){saveDefaults();return {...summary,saved:true};} // no duplicate batch or journal write
   if(!existing){
    if(newFormatName){
