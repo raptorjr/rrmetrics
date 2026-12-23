@@ -1,7 +1,7 @@
 // Dynamic OCO step 1 against an offline fake of TopstepX Position Brackets.
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {createBracketTrading,bracketView,hiddenDistance,bracketDraftKind,ticksFromField,validBracketEntryPreference,hideFarBracketLines,FAR_TICKS}=require('./practiceBracketTrading');
+const {createBracketTrading,bracketView,hiddenDistance,bracketDraftKind,ticksFromField,validBracketEntryPreference,hideFarBracketLines,pendingBracketLine,bracketButtonMove,FAR_TICKS}=require('./practiceBracketTrading');
 const accountId=77,contractId='CON.F.US.MGC.G27',tick=.1;
 const r=v=>Number((Math.round(v/tick)*tick).toPrecision(14));
 function topstep({risk=500,bracket=true,target=true,lag=0,answer={},fill=true,readFails=0,others=[]}={}){
@@ -145,4 +145,19 @@ test('the chart hides only full-size native lines that are far away',()=>{
 test('selling more than is held closes the position and never opens the other side',async()=>{
  const t=topstep();t.trade(0,2);const o=await t.engine.reduce({quantity:5,seen:t.seen()});
  assert.equal(o.status,'done');assert.equal(t.seen(),null);assert.deepEqual(t.routes(),['Position/closeContract']);
+});
+test('SL and TP dragged out of the position line bring back the hidden native order',async()=>{
+ const line=(id,type,price)=>({id,side:'sell',type,price,quantity:1,meta:{parentOrderId:null}});
+ const raw={contractId:'C',positions:[{id:'p',side:'buy',entryPrice:3600,quantity:1}],orders:[line('sl','stop',1600),line('tp','limit',3610)]},book=hideFarBracketLines(raw,tick);
+ assert.deepEqual(bracketButtonMove(book,{positionId:'p',stopLoss:3590}),{kind:'stop',order:raw.orders[0],price:3590});
+ for(const payload of [{positionId:'p',takeProfit:3620},{positionId:'x',stopLoss:3590},{positionId:'p',stopLoss:null},{positionId:'p',stopLoss:3590,takeProfit:3620}])assert.equal(bracketButtonMove(book,payload),null);
+ assert.equal(bracketButtonMove(hideFarBracketLines({...raw,orders:[raw.orders[1]]},tick),{positionId:'p',stopLoss:3590}),null);
+ const shown=pendingBracketLine(book,{contractId:'C',orderId:'sl',price:3590});
+ assert.deepEqual(shown.orders.map(o=>[o.id,o.price]),[['tp',3610],['sl',3590]]);assert.equal(shown.noStop,false);assert.equal(shown.hiddenLines.length,0);
+ assert.equal(pendingBracketLine(book,{contractId:'other',orderId:'sl',price:3590}),book);
+ // Adding a line on the wrong side of the market is refused, not a close.
+ const t=topstep();t.trade(0,1);await t.engine.setLine({kind:'stop',ticks:null});const sent=t.sent.length;
+ const wrong=await t.engine.setLine({kind:'stop',price:3700});assert.equal(wrong.status,'blocked');assert.equal(t.sent.length,sent);assert.ok(t.seen());
+ assert.equal((await t.engine.setLine({kind:'stop',price:3595})).status,'done');
+ assert.equal((await t.engine.setLine({kind:'stop',price:3700})).status,'done');assert.equal(t.seen(),null);
 });

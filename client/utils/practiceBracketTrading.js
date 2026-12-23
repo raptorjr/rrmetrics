@@ -10,7 +10,7 @@ const {practiceQuantityCeiling}=require('./projectxPracticeExecution');
 // "No SL" / "No TP" is the native order moved far away, never cancelled: once
 // cancelled it cannot be recreated through the API. TopstepX accepted 20,000
 // ticks for both on MGC (ORDER-11 test 8), the largest distance tried.
-const FAR_TICKS=20000,HIDDEN_TICKS=10000,MAX_TICKS=3000,DEFAULT_TICKS=100;
+const FAR_TICKS=20000,HIDDEN_TICKS=10000,MAX_TICKS=3000;
 const TAG=/^rrp-[a-zA-Z0-9-]{1,80}$/;
 const READ_WAITS=Object.freeze([150,250,350,500,700,1000,1500]);
 const FILL_MS=15000,BRACKET_MS=6000,MOVE_MS=5000;
@@ -43,7 +43,24 @@ function hideFarBracketLines(book,tickSize){
  if(!p||!positive(tickSize))return book;
  const hidden=o=>o.meta?.parentOrderId==null&&o.side!==p.side&&o.quantity===p.quantity&&['limit','stop'].includes(o.type)&&hiddenDistance(o.price,p.entryPrice,tickSize);
  const far=book.orders.filter(hidden);
- return far.length?{...book,orders:book.orders.filter(o=>!hidden(o)),noStop:far.some(o=>o.type==='stop')}:book;
+ return far.length?{...book,orders:book.orders.filter(o=>!hidden(o)),noStop:far.some(o=>o.type==='stop'),hiddenLines:far}:book;
+}
+// After a drop, show the line where it was dropped until TopstepX's book does.
+function pendingBracketLine(book,{contractId,orderId,price}){
+ if(book.contractId!==contractId)return book;
+ const added=book.hiddenLines?.find(o=>o.id===orderId);
+ if(!added)return {...book,orders:book.orders.map(o=>o.id===orderId?{...o,price}:o)};
+ return {...book,orders:[...book.orders,{...added,price,draggable:false}],hiddenLines:book.hiddenLines.filter(o=>o!==added),noStop:book.noStop&&added.type!=='stop'};
+}
+// The position line's SL or TP button was dragged to a price: which hidden
+// native order that brings back. Null when that side has no single hidden one.
+function bracketButtonMove(book,payload){
+ const p=book?.positions?.length===1?book.positions[0]:null;
+ if(!p||payload?.positionId!==p.id||!book.hiddenLines)return null;
+ const fields=['stopLoss','takeProfit'].filter(k=>Object.hasOwn(payload,k));
+ if(fields.length!==1||!positive(payload[fields[0]]))return null;
+ const kind=fields[0]==='stopLoss'?'stop':'target',rows=book.hiddenLines.filter(o=>o.type===(kind==='stop'?'stop':'limit'));
+ return rows.length===1?{kind,order:rows[0],price:payload[fields[0]]}:null;
 }
 // What a Buy or Sell press means for the current position. No flips: more than
 // the open quantity closes the position and the rest is never sent.
@@ -170,10 +187,13 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   const level=price!==undefined?at(price):at(levelFor(view,kind,ticks));
   if(ticks===null)return moveNative(view,kind,level);
   const m=mark();if(!positive(m))return outcome('blocked','No fresh market price. Nothing was sent.');
-  // Owner decision: dragging past the market means get out now, at market.
-  if(crossed(view,kind,level,m))return price!==undefined?closeAt(view,view.position.size):outcome('blocked','The price already passed that '+labelOf[kind]+' level. Nothing was sent.');
+  // Owner decision: dragging a line past the market means get out now, at
+  // market. A line that is only being added has nothing to trigger yet: its
+  // button starts at the entry price, often already past the market.
+  const adding=price!==undefined&&hiddenDistance(view[kind][kind==='stop'?'stopPrice':'limitPrice'],view.position.averagePrice,tickSize);
+  if(crossed(view,kind,level,m))return price!==undefined&&!adding?closeAt(view,view.position.size):outcome('blocked','The price already passed that '+labelOf[kind]+' level. Nothing was sent.');
   return moveNative(view,kind,level);
  }
  return Object.freeze({enter,reduce,setLine});
 }
-module.exports={FAR_TICKS,HIDDEN_TICKS,MAX_TICKS,DEFAULT_TICKS,validBracketEntryPreference,ticksFromField,bracketView,hiddenDistance,hideFarBracketLines,bracketDraftKind,createBracketTrading};
+module.exports={FAR_TICKS,HIDDEN_TICKS,MAX_TICKS,validBracketEntryPreference,ticksFromField,bracketView,hiddenDistance,hideFarBracketLines,pendingBracketLine,bracketButtonMove,bracketDraftKind,createBracketTrading};

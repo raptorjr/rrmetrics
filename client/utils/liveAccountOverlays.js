@@ -71,7 +71,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  const exit=(order,price)=>!demoBook&&series?.contract?.id===book?.contractId?potentialExit(order,price,book,spec):null;
  const demoBook=book?.editable||book?.contractId?.startsWith('RR-DEMO:');
  const palette=replayPositionColors(colorPosition,mark,spec,colors);
- chart.setTradingConfig({lineButtons:editable&&book?.nativeCompact?{...readOnlyButtons,addStops:true,close:true}:editable&&book?.nativeUnitAggregate?{...readOnlyButtons,close:book.nativeCoordinatedClose===true}:editable&&!book?.nativeUnitAggregate?(practice?{...readOnlyButtons,cancel:true,close:book.orders.length===0||book.practiceProtectedClose===true}:executionButtons):readOnlyButtons,tagSide,pricePrecision:spec.decimals,
+ chart.setTradingConfig({lineButtons:editable&&book?.nativeCompact?{...readOnlyButtons,addStops:true,close:true}:editable&&book?.nativeUnitAggregate?{...readOnlyButtons,close:book.nativeCoordinatedClose===true}:editable&&!book?.nativeUnitAggregate?(practice?{...readOnlyButtons,addStops:!!book.hiddenLines?.length,cancel:true,close:book.orders.length===0||book.practiceProtectedClose===true}:executionButtons):readOnlyButtons,tagSide,pricePrecision:spec.decimals,
   positionColors:palette,
   orderMergeTickSize:editable&&book?.nativeUnitMoveEditable&&Number.isFinite(series?.contract?.tickSize)&&series.contract.tickSize>0?series.contract.tickSize:undefined,
   orderMergeAllowed:(source,destination,quantity)=>!!(editable&&book?.nativeUnitMoveEditable&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,Date.now()).ready&&book.nativeMergeAllowed?.(source,destination,quantity,mark)),
@@ -95,7 +95,11 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  });
  // Do not replace native lines on every quote.
  const orders=(book?.orders??[]).map(o=>({...o,draggable:editable&&(!o.meta?.nativeUnitAggregate||book.nativeUnitMoveEditable)&&o.draggable&&(!practice||['limit','stop'].includes(o.type)),...(o.quantityEditable?{quantityEditable:editable&&practice&&!o.meta?.nativeUnitAggregate}: {}),...(o.meta?.nativeUnitAggregate?{quantityEditable:false,quantitySplitDraggable:!!(editable&&book.nativeUnitMoveEditable&&o.quantitySplitDraggable)}:{})}));
- const positions=(book?.positions??[]).map(p=>({...p,pointValue:finite(spec.pointValue)?spec.pointValue:1}));
+ // The chart offers an SL or TP button for each side the position has not
+ // got. A side that already has its own line is marked with a level that is
+ // never drawn, so only the missing one is offered.
+ const taken=type=>book.hiddenLines?.length&&!book.hiddenLines.some(o=>o.type===type);
+ const positions=(book?.positions??[]).map(p=>({...p,...(taken('stop')?{stopLoss:NaN}:{}),...(taken('limit')?{takeProfit:NaN}:{}),pointValue:finite(spec.pointValue)?spec.pointValue:1}));
  if(JSON.stringify(chart.getOrders?.())!==JSON.stringify(orders))chart.setOrders(orders);
  if(JSON.stringify(chart.getPositions?.())!==JSON.stringify(positions))chart.setPositions(positions);
 }
